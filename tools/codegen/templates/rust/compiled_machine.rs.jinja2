@@ -1,0 +1,269 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
+
+{#
+    The machine a host names, and, for a document of the compiled class, the
+    machine printed as its own transition body (docs/adr/0159).
+
+    `compiled` is the plan the generator made of the document's effects
+    (`sce_build::effect_plan::EffectPlan`, spelled by `rust_compiled_machine`
+    in generator.rs), or none for a document outside the class: for each atomic
+    state and each event, the candidates in the order the selection asks them,
+    and for each the effect class it takes; the effects, each the exits, the
+    content and the entries in Appendix D's order, the state the machine is in
+    afterwards and whether the run ends there; and which states and transitions
+    have something to run. This template prints the plan and derives nothing of
+    its own.
+
+    Each state's onentry, onexit and initial content, and each transition's
+    guard and content, is one function of the policy, written from the same
+    action templates and the same guard macro as the hooks `Engine` calls, and
+    an effect calls them in order. The effects share the functions, so a block
+    that several effects run is written once and the compiler decides where a
+    copy of it is the smaller.
+
+    A host names the machine by the alias, whichever form it is, and the
+    constant beside it says which.
+#}
+{% from 'guard_macros.rs.jinja2' import guard_expr %}
+{% set form_ident = (machine_name | to_snake_case | upper) ~ "_FORM" %}
+
+// ======================================================================
+// The machine a host names (docs/adr/0159)
+// ======================================================================
+
+{% if compiled %}
+/// The form the machine a host names is printed in: its own transition body,
+/// since its document is of the compiled class (docs/adr/0159).
+pub const {{ form_ident }}: ::sce_rust_runtime::MachineForm = ::sce_rust_runtime::MachineForm::Compiled;
+
+/// The machine a host names: the document's own transition body
+/// (docs/adr/0159). `Engine` over the same policy is printed too, for a host
+/// that queues its events or posts them from other threads.
+pub type {{ machine_name }}Machine{{ policy_generics_use }} = {{ machine_name }}Compiled{{ policy_generics_use }};
+
+// Each state's onentry, onexit and initial content, and each transition's
+// guard and content, as one function of the policy that the effects below
+// call (docs/adr/0159).
+impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
+{% for function in compiled.enter %}
+    fn sce_enter_{{ function.number }}(&mut self) {
+{% for block in model.states[function.id].on_entry_blocks %}
+{% for action in block %}
+{% include 'actions/' ~ action.type ~ '.rs.jinja2' %}
+{% endfor %}
+{% endfor %}
+    }
+
+{% endfor %}
+{% for function in compiled.initial %}
+    fn sce_initial_{{ function.number }}(&mut self) {
+{% for action in model.states[function.id].initial_transition_actions %}
+{% include 'actions/' ~ action.type ~ '.rs.jinja2' %}
+{% endfor %}
+    }
+
+{% endfor %}
+{% for function in compiled.exit %}
+    fn sce_exit_{{ function.number }}(&mut self) {
+{% for block in model.states[function.id].on_exit_blocks %}
+{% for action in block %}
+{% include 'actions/' ~ action.type ~ '.rs.jinja2' %}
+{% endfor %}
+{% endfor %}
+    }
+
+{% endfor %}
+{% for function in compiled.contents %}
+    fn sce_content_{{ function.number }}(&mut self) {
+{% for action in model.states[function.source].transitions[function.index].actions %}
+{% include 'actions/' ~ action.type ~ '.rs.jinja2' %}
+{% endfor %}
+    }
+
+{% endfor %}
+{% for function in compiled.guards %}
+    fn sce_guard_{{ function.number }}(&mut self) -> bool {
+        {{ guard_expr(model.states[function.source].transitions[function.index], model) }}
+    }
+
+{% endfor %}
+}
+
+/// The machine printed as its own transition body (docs/adr/0159): the policy,
+/// and what its run keeps.
+///
+/// Driven as `Engine` drives the same policy, and answering as it answers:
+/// `initialize`, `process_event` and `stop` run what the engine runs, in the
+/// order it runs it, and through `Deref` the machine answers its current
+/// state, whether its run ended in a top-level final, the counts of the events
+/// it discarded and of those it never looked at, and, with the runtime's
+/// `transition-observer` feature, each transition it takes, by the names
+/// `EngineState` answers them. It links none of the engine: one event is one
+/// `match` on the state and the event.
+pub struct {{ machine_name }}Compiled{{ policy_generics_decl }} {
+    policy: {{ machine_name }}Policy{{ policy_generics_use }},
+    run: ::sce_rust_runtime::CompiledRun<{{ machine_name }}State, {{ machine_name }}Event>,
+}
+
+impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use }} {
+    /// Held when a machine is built: the document of a compiled machine takes
+    /// the reactive turn (docs/adr/0148), which the runtime answers from the
+    /// tables and the policy, so the generator's class and the runtime's
+    /// cannot part in silence.
+    const REACTIVE: () = assert!(
+        <{{ machine_name }}Policy{{ policy_generics_use }} as ::sce_rust_runtime::StatePolicy>::REACTIVE_TURN,
+        "the document of a compiled machine takes the reactive turn (docs/adr/0148)"
+    );
+
+    /// A machine over `policy` that has not started, as `Engine::new` builds
+    /// one. A `const fn`, so a bare-metal program can place one in a `static`.
+    pub const fn new(policy: {{ machine_name }}Policy{{ policy_generics_use }}) -> Self {
+        let () = Self::REACTIVE;
+        Self {
+            policy,
+            run: ::sce_rust_runtime::CompiledRun::new({{ machine_name }}State::{{ default_state_id | to_state_variant }}),
+        }
+    }
+
+    /// A machine over `policy` that has not started, written into `slot`, as
+    /// `Engine::new_in_place` writes one: the slot may be uninitialised, and
+    /// what it held is overwritten without being dropped.
+    pub fn new_in_place(slot: &mut ::core::mem::MaybeUninit<Self>, policy: {{ machine_name }}Policy{{ policy_generics_use }}) -> &mut Self {
+        slot.write(Self::new(policy))
+    }
+
+    /// The policy the machine runs.
+    pub fn policy(&self) -> &{{ machine_name }}Policy{{ policy_generics_use }} {
+        &self.policy
+    }
+{% if has_native_actions %}
+
+    /// The host the `<sce:action>` operations are dispatched to.
+    pub fn actions(&self) -> &A {
+        self.policy.actions()
+    }
+{% endif %}
+
+    /// Enter the initial configuration: the run starts, and the states the
+    /// document's initial transition enters are entered in entry order. A run
+    /// whose entry reaches a top-level final ends at once. Its start cannot be
+    /// refused: the document needs no script engine.
+    pub fn initialize(&mut self) -> Result<(), ::core::convert::Infallible> {
+        self.run.start();
+        self.sce_effect_{{ compiled.initial_effect }}();
+        Ok(())
+    }
+
+    /// Take `event`: the first candidate of the state's cell for it whose
+    /// guard holds, and its effect. An event no transition takes is counted
+    /// as discarded, and one told a machine that is not running as unseen,
+    /// as `Engine::process_event` counts them.
+    #[inline(never)]
+    pub fn process_event(&mut self, event: {{ machine_name }}Event) {
+        if !self.run.is_running() {
+            self.run.refuse(event);
+            return;
+        }
+        match self.run.get_current_state() {
+{% for state in compiled.states %}
+{% if state.cells %}
+            {{ machine_name }}State::{{ state.id | to_state_variant }} => match event {
+{% for cell in state.cells %}
+                {{ machine_name }}Event::{{ cell.event | to_event_variant }} => {
+{% for candidate in cell.candidates %}
+{% if candidate.guarded %}
+                    if self.policy.sce_guard_{{ candidate.transition }}() {
+                        self.run.observe({{ machine_name }}State::{{ candidate.source | to_state_variant }}, {{ candidate.index }});
+                        self.sce_effect_{{ candidate.effect }}();
+                        return;
+                    }
+{% else %}
+                    self.run.observe({{ machine_name }}State::{{ candidate.source | to_state_variant }}, {{ candidate.index }});
+                    self.sce_effect_{{ candidate.effect }}();
+                    return;
+{% endif %}
+{% endfor %}
+                }
+{% endfor %}
+                _ => {}
+            },
+{% endif %}
+{% endfor %}
+            _ => {}
+        }
+        self.run.discard(event);
+    }
+
+    /// Stop the run: one that has not ended exits every active state, the
+    /// atomic state first, as Appendix D's exitInterpreter exits them, and
+    /// takes no event after. A run that ended was exited when it ended.
+    pub fn stop(&mut self) {
+        if self.run.is_running() {
+            match self.run.get_current_state() {
+{% for state in compiled.states %}
+{% if state.stop_exits %}
+                {{ machine_name }}State::{{ state.id | to_state_variant }} => {
+{% for exit in state.stop_exits %}
+                    self.policy.sce_exit_{{ exit }}();
+{% endfor %}
+                }
+{% endif %}
+{% endfor %}
+                _ => {}
+            }
+        }
+        self.run.exit();
+    }
+{% for effect in compiled.effects %}
+
+    fn sce_effect_{{ loop.index0 }}(&mut self) {
+{% for exit in effect.exits %}
+        self.policy.sce_exit_{{ exit }}();
+{% endfor %}
+{% if effect.content is not none %}
+        self.policy.sce_content_{{ effect.content }}();
+{% endif %}
+{% for entry in effect.entries %}
+{% if entry.enter %}
+        self.policy.sce_enter_{{ entry.state }}();
+{% endif %}
+{% if entry.initial %}
+        self.policy.sce_initial_{{ entry.state }}();
+{% endif %}
+{% endfor %}
+        self.run.enter({{ machine_name }}State::{{ effect.next | to_state_variant }});
+{% if effect.ends %}
+        self.run.end_in({{ machine_name }}State::{{ effect.next | to_state_variant }});
+{% for exit in effect.end_exits %}
+        self.policy.sce_exit_{{ exit }}();
+{% endfor %}
+        self.run.exit();
+{% endif %}
+    }
+{% endfor %}
+}
+
+impl{{ policy_generics_decl }} ::core::ops::Deref for {{ machine_name }}Compiled{{ policy_generics_use }} {
+    type Target = ::sce_rust_runtime::CompiledRun<{{ machine_name }}State, {{ machine_name }}Event>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.run
+    }
+}
+
+impl{{ policy_generics_decl }} ::core::ops::DerefMut for {{ machine_name }}Compiled{{ policy_generics_use }} {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.run
+    }
+}
+{% else %}
+/// The form the machine a host names is printed in: `Engine` over the
+/// document's tables, since its document is not of the compiled class
+/// (docs/adr/0159).
+pub const {{ form_ident }}: ::sce_rust_runtime::MachineForm = ::sce_rust_runtime::MachineForm::Tables;
+
+/// The machine a host names: `Engine` over the document's tables
+/// (docs/adr/0159).
+pub type {{ machine_name }}Machine{{ policy_generics_use }} = ::sce_rust_runtime::Engine<{{ machine_name }}Policy{{ policy_generics_use }}>;
+{% endif %}

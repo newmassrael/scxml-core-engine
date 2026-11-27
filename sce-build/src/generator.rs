@@ -3185,6 +3185,175 @@ fn rust_candidate_rows(
     }))
 }
 
+/// The machine of a document of the compiled class as the Rust template prints
+/// it beside `Engine<P>` (docs/adr/0159): the plan of its effects
+/// ([`EffectPlan`](crate::effect_plan::EffectPlan)), made from the tables
+/// [`rust_tables`] writes and over the events [`rust_numbered_events`]
+/// numbers, spelled by the ids and names the template declares; `None` for a
+/// document outside the class, whose machine is `Engine<P>` alone.
+///
+/// The rows and the events are `model`'s, as [`rust_tables`] reads them, so
+/// every event a cell names is a variant of the machine's enum. The class is
+/// judged on `lowered`, the model the template renders, whose guards and
+/// `<sce:action>` calls the backend has lowered, so it is judged on what is
+/// printed. Each state's onentry, onexit and initial content, and each
+/// transition's guard and content, is one function of the policy the effects
+/// call: the lists of those functions say which are written, and an effect
+/// names only the ones that have something to run.
+fn rust_compiled_machine(model: &SCXMLModel, lowered: &SCXMLModel) -> Option<serde_json::Value> {
+    use crate::document_tables::{DocumentTables, TransitionOrigin};
+    use crate::effect_plan::{Effect, EffectPlan};
+
+    let tables = DocumentTables::of(model).ok()?;
+    let events = rust_numbered_events(model);
+    let names: Vec<String> = events
+        .iter()
+        .map(|event| filters::event_wire_name((*event).to_string()))
+        .collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let selection = tables.selection(model, &names).ok()?;
+    let null_event = u16::try_from(events.len()).ok()?;
+    let plan = EffectPlan::of(lowered, &tables, &selection, null_event).ok()?;
+
+    let id = |state: u16| tables.states[usize::from(state)].id.as_str();
+    let state_of = |state: u16| lowered.states.get(id(state));
+    let enters = |state: u16| {
+        state_of(state).is_some_and(|s| s.on_entry_blocks.iter().any(|block| !block.is_empty()))
+    };
+    let exits = |state: u16| {
+        state_of(state).is_some_and(|s| s.on_exit_blocks.iter().any(|block| !block.is_empty()))
+    };
+    let initial =
+        |state: u16| state_of(state).is_some_and(|s| !s.initial_transition_actions.is_empty());
+    let acting_exits =
+        |states: &[u16]| -> Vec<u16> { states.iter().copied().filter(|&s| exits(s)).collect() };
+    let effect_json = |effect: &Effect| {
+        let entries: Vec<serde_json::Value> = effect
+            .entries
+            .iter()
+            .filter(|step| enters(step.state) || (step.by_default && initial(step.state)))
+            .map(|step| {
+                serde_json::json!({
+                    "state": step.state,
+                    "enter": enters(step.state),
+                    "initial": step.by_default && initial(step.state),
+                })
+            })
+            .collect();
+        // A run that ends is exited where it ended, as Appendix D's
+        // exitInterpreter exits it: the top-level <final>, alone.
+        let end_exits = if effect.ends {
+            plan.state(effect.next)
+                .map(|state| acting_exits(&state.stop_exits))
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        serde_json::json!({
+            "exits": acting_exits(&effect.exits),
+            "content": effect.content,
+            "entries": entries,
+            "next": id(effect.next),
+            "ends": effect.ends,
+            "end_exits": end_exits,
+        })
+    };
+    // An effect is printed by the calls it makes, so effects that differ only
+    // in states with nothing to run are one function: the effect classes of
+    // the printed body. The initial entry is one more effect, printed with the
+    // others.
+    let mut effects: Vec<serde_json::Value> = Vec::new();
+    let mut class_of = |effect: &Effect| -> usize {
+        let printed = effect_json(effect);
+        match effects.iter().position(|known| *known == printed) {
+            Some(position) => position,
+            None => {
+                effects.push(printed);
+                effects.len() - 1
+            }
+        }
+    };
+    let classes: Vec<usize> = plan.effects.iter().map(&mut class_of).collect();
+    let initial_effect = class_of(&plan.initial);
+    let states: Vec<serde_json::Value> = plan
+        .states
+        .iter()
+        .map(|state| {
+            let cells: Vec<serde_json::Value> = state
+                .cells
+                .iter()
+                .map(|cell| {
+                    let candidates: Vec<serde_json::Value> = cell
+                        .candidates
+                        .iter()
+                        .map(|candidate| {
+                            serde_json::json!({
+                                "transition": candidate.transition,
+                                "source": id(candidate.source),
+                                "index": candidate.index_in_source,
+                                "guarded": candidate.guarded,
+                                "effect": classes[candidate.effect],
+                            })
+                        })
+                        .collect();
+                    serde_json::json!({
+                        "event": events[usize::from(cell.event)],
+                        "candidates": candidates,
+                    })
+                })
+                .collect();
+            serde_json::json!({
+                "id": id(state.state),
+                "cells": cells,
+                "stop_exits": acting_exits(&state.stop_exits),
+            })
+        })
+        .collect();
+    // The policy's functions: one for each state's onentry, onexit and initial
+    // content that has a call, and for each written transition's guard and
+    // content.
+    let numbered = |pick: &dyn Fn(u16) -> bool| -> Vec<serde_json::Value> {
+        (0..tables.states.len())
+            .filter_map(|number| u16::try_from(number).ok())
+            .filter(|&number| pick(number))
+            .map(|number| serde_json::json!({ "number": number, "id": id(number) }))
+            .collect()
+    };
+    let mut guards: Vec<serde_json::Value> = Vec::new();
+    let mut contents: Vec<serde_json::Value> = Vec::new();
+    for (number, row) in tables.transitions.iter().enumerate() {
+        let (TransitionOrigin::Written { index_in_source }, Some(source)) =
+            (row.origin, row.source)
+        else {
+            continue;
+        };
+        let function = || {
+            serde_json::json!({
+                "number": number,
+                "source": id(source),
+                "index": index_in_source,
+            })
+        };
+        let transition = u16::try_from(number).ok()?;
+        if crate::effect_plan::is_guarded(lowered, &tables, transition) {
+            guards.push(function());
+        }
+        if row.has_content {
+            contents.push(function());
+        }
+    }
+    Some(serde_json::json!({
+        "states": states,
+        "effects": effects,
+        "initial_effect": initial_effect,
+        "enter": numbered(&enters),
+        "exit": numbered(&exits),
+        "initial": numbered(&initial),
+        "guards": guards,
+        "contents": contents,
+    }))
+}
+
 /// `text`, a condition or a statement of a Rust machine, with each test of
 /// whether a state is active (`In()`) asked of the engine, which keeps the
 /// configuration (docs/adr/0064), and the state resolved here to its variant
@@ -4195,6 +4364,10 @@ fn render_rust(
         });
     }
     let scheduler_basis = scheduler.basis_lines();
+    // docs/adr/0159: a document of the compiled class is printed as its own
+    // transition body beside `Engine<P>`, from the plan of its effects; any
+    // other is printed over its tables alone.
+    let compiled = rust_compiled_machine(model, &model_lowered);
     model_lowered.into_artifact_coordinates();
     // docs/adr/0086, section 16.3: the class the machine is generated for, a
     // deployment's where one places it, which chooses where it keeps its
@@ -4209,6 +4382,7 @@ fn render_rust(
         keeps_inline => crate::forge::composed_lowering::rust_machine_keeps_inline(platform_class),
         max_configuration => microstep_bounds.configuration,
         tables => minijinja::Value::from_serialize(&tables),
+        compiled => minijinja::Value::from_serialize(&compiled),
         max_send_id => bounds.send_id,
         internal_queue_depth => internal_queue_depth,
         internal_queue_basis => &internal_queue_basis,

@@ -2771,6 +2771,8 @@ impl{{ policy_generics_decl }} StatePolicy for {{ machine_name }}Policy{{ policy
     }
 {% endif %}
 }
+
+{% include 'compiled_machine.rs.jinja2' %}
 {% if model.test_component %}
 
 // ======================================================================
