@@ -11,7 +11,7 @@
 //! configuration from the selection rows and computes the sets. Both are one
 //! copy in the runtime, reached through the tables.
 //!
-//! For every generatable document of the corpus in the class, the two
+//! For every generatable document of the corpus in the class, the three
 //! consumer-shaped documents of `tests/integration/static_class` among them,
 //! the tables are built twice from one model, as the generator builds them:
 //! the row walk's and the general walk's. Seeded random sequences of the
@@ -27,19 +27,14 @@
 
 mod common;
 
-use std::collections::VecDeque;
-use std::mem::MaybeUninit;
-
 use sce_build::document_tables::{DocumentTables, StateKind};
 use sce_rust_runtime::helpers::microstep::{
-    enter_initial_configuration, exit_interpreter, microstep, select_transitions, Behaviour,
-    Entered, Scratch, SliceVec, WalkStep,
+    enter_initial_configuration, exit_interpreter, microstep, select_transitions, Entered, Scratch,
+    SliceVec,
 };
-use sce_rust_runtime::helpers::run_store::RunStoreMut;
-use sce_rust_runtime::helpers::state_set::Word;
 use sce_rust_runtime::helpers::tables as rt;
-use sce_rust_runtime::{state_scratch, state_words};
 
+use common::journal_machine::{Answers, Buffers, Call, Hooks, Machine, Rng};
 use common::runtime_tables;
 
 /// The seeds each document is run with.
@@ -52,166 +47,6 @@ const EVENTS: usize = 48;
 /// transitions or raised events cycle is stopped here, at the same step on
 /// both walks.
 const MACROSTEP_BUDGET: usize = 64;
-
-/// A small xorshift generator: a run is a function of its seed alone, so a
-/// failure names the seed that reproduces it.
-struct Rng(u64);
-
-impl Rng {
-    fn draw(&mut self) -> u64 {
-        self.0 ^= self.0 >> 12;
-        self.0 ^= self.0 << 25;
-        self.0 ^= self.0 >> 27;
-        self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
-    }
-
-    fn below(&mut self, n: usize) -> usize {
-        (self.draw() % n as u64) as usize
-    }
-}
-
-/// One call a walker made of the machine, in the order it made it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Call {
-    /// A guard asked, and what it answered.
-    Guard(rt::TransitionId, bool),
-    /// A state's `<onexit>`.
-    Exit(rt::StateId),
-    /// A transition's content.
-    Content(rt::TransitionId),
-    /// A state's `<onentry>`, and whether it was entered by default.
-    Enter(rt::StateId, bool),
-}
-
-/// What the document's behaviour does that the walkers can see, the same for
-/// both runs of one seed.
-struct Hooks {
-    /// For each transition, whether it is guarded: an unguarded transition's
-    /// guard holds, as the generated `guard_holds` answers it.
-    guarded: Vec<bool>,
-    /// For each state, the event its entry raises: `done.state.<parent>` for
-    /// a `<final>` child of a compound state, where the machine numbers it.
-    raises: Vec<Option<u16>>,
-    /// What every guarded transition's guard answers is drawn from.
-    seed: u64,
-}
-
-impl Hooks {
-    /// What `transition`'s guard answers when it is the `asked`-th guard of
-    /// the run: a function of the seed, the transition and the count, so two
-    /// runs that ask the same guards in the same order are answered alike.
-    fn answer(&self, transition: rt::TransitionId, asked: u64) -> bool {
-        let mut rng = Rng((self.seed ^ (u64::from(transition.0) << 32) ^ asked) | 1);
-        rng.draw() & 1 == 0
-    }
-}
-
-/// The machine both walks drive: its run store, the internal queue its entry
-/// hooks raise into, and the journal of every call.
-struct Machine<'h> {
-    hooks: &'h Hooks,
-    configuration: Vec<Word>,
-    /// No `<history>` in the class, so nothing is recorded.
-    records: Vec<Word>,
-    recorded: Vec<bool>,
-    internal: VecDeque<u16>,
-    journal: Vec<Call>,
-    asked: u64,
-}
-
-impl<'h> Machine<'h> {
-    fn new(hooks: &'h Hooks, states: usize) -> Self {
-        Self {
-            hooks,
-            configuration: vec![0; state_words(states)],
-            records: Vec::new(),
-            recorded: Vec::new(),
-            internal: VecDeque::new(),
-            journal: Vec::new(),
-            asked: 0,
-        }
-    }
-
-    /// The active states, in document order.
-    fn active(&mut self, states: usize) -> Vec<u16> {
-        let store = self.store();
-        (0..states as u16)
-            .filter(|&state| store.as_ref().is_active(rt::StateId(state)))
-            .collect()
-    }
-}
-
-impl Behaviour for Machine<'_> {
-    fn store(&mut self) -> RunStoreMut<'_> {
-        RunStoreMut::new(
-            &mut self.configuration,
-            &mut self.records,
-            &mut self.recorded,
-        )
-    }
-
-    fn first_enabled_transition(
-        &mut self,
-        _state: rt::StateId,
-        _event: rt::EventId,
-    ) -> Option<rt::TransitionId> {
-        panic!("tables that carry selection or candidate rows never ask the machine to select")
-    }
-
-    fn guard_holds(&mut self, transition: rt::TransitionId) -> bool {
-        let holds =
-            !self.hooks.guarded[transition.index()] || self.hooks.answer(transition, self.asked);
-        self.asked += 1;
-        self.journal.push(Call::Guard(transition, holds));
-        holds
-    }
-
-    fn exit_state(&mut self, state: rt::StateId) {
-        self.journal.push(Call::Exit(state));
-    }
-
-    fn execute_transition_content(&mut self, transition: rt::TransitionId) {
-        self.journal.push(Call::Content(transition));
-    }
-
-    fn enter_state(&mut self, state: rt::StateId, is_default_entry: bool) {
-        self.journal.push(Call::Enter(state, is_default_entry));
-        if let Some(event) = self.hooks.raises[state.index()] {
-            self.internal.push_back(event);
-        }
-    }
-
-    fn execute_history_default_content(&mut self, _history: rt::HistoryId) {
-        panic!("a document of the class has no <history>")
-    }
-}
-
-/// The buffers a call into the procedures borrows, of the document's sizes.
-struct Buffers {
-    sets: Vec<Word>,
-    walk: Vec<MaybeUninit<WalkStep>>,
-    defaults: Vec<MaybeUninit<(rt::StateId, rt::HistoryId)>>,
-    enabled: Vec<MaybeUninit<rt::TransitionId>>,
-}
-
-impl Buffers {
-    fn of(doc: &DocumentTables) -> Self {
-        Self {
-            sets: vec![0; state_scratch(doc.states.len())],
-            walk: vec![MaybeUninit::uninit(); doc.bounds.entry_walk.max(1)],
-            defaults: vec![MaybeUninit::uninit(); doc.bounds.history_defaults.max(1)],
-            enabled: vec![MaybeUninit::uninit(); doc.bounds.enabled.max(1)],
-        }
-    }
-
-    fn scratch(&mut self) -> Scratch<'_> {
-        Scratch {
-            sets: &mut self.sets,
-            walk: &mut self.walk,
-            history_defaults: &mut self.defaults,
-        }
-    }
-}
 
 /// What one run observed: the configuration and `Entered` after every step,
 /// the configuration once the interpreter is exited, the journal, and whether
@@ -404,7 +239,7 @@ fn every_document_of_the_class_runs_on_the_class_walker_as_on_the_general_interp
                     .map(|_| rng.below(3) == 0)
                     .collect(),
                 raises: raises.clone(),
-                seed: rng.draw(),
+                answers: Answers::Seeded(rng.draw()),
             };
             let events: Vec<u16> = if names.is_empty() {
                 Vec::new()
@@ -442,11 +277,11 @@ fn every_document_of_the_class_runs_on_the_class_walker_as_on_the_general_interp
             consumer_shaped += 1;
         }
     }
-    // The two consumer-shaped documents were run, and the class was run over
+    // The three consumer-shaped documents were run, and the class was run over
     // real documents and not over none: many documents, many steps, guards
     // asked, done.state events raised and runs that ended.
     assert_eq!(
-        consumer_shaped, 2,
+        consumer_shaped, 3,
         "the documents of tests/integration/static_class"
     );
     assert!(

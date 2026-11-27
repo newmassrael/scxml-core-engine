@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A session machine of the compiled class (docs/adr/0159), shaped as the
+  session and link machines of a downstream bare-metal consumer's image are:
+  every effect is an <sce:action> call, no transition is eventless, nothing is
+  raised, sent or invoked, and the one <final> is a child of the <scxml>
+  element. Its document is of the reactive class (docs/adr/0148), and the
+  generator prints its machine as its own transition body beside Engine<P>.
+
+  It reaches every rule a printed body takes from the plan of its effects:
+  - an entry into a compound state by its initial attribute (opening) and by
+    an <initial> element whose transition has content (established), which
+    runs after the state's onentry only when the state is entered by default;
+  - a transition held by a compound state and taken from each of its children
+    (timeout, close), which exits the child, then the compound, in exit order;
+  - an external self-transition of a compound state (retry), which exits it
+    and enters it again by default;
+  - an internal transition of a compound state into one of its children
+    (restart), which exits only below it;
+  - a targetless transition with content (ping in established) and one with
+    none (ping in idle);
+  - a top-level <final> whose entry ends the run and whose onexit runs when
+    the run is exited.
+
+  Its compound states' children answer disjoint events, the sequential shape
+  of a protocol's stages, so no child leaves unhandled what a sibling answers.
+
+  Held by sce-build/tests/the_effect_plan_does_what_the_class_walker_does.rs,
+  which holds the plan of its effects to the class walker over every pair of a
+  state and an event, by
+  sce-build/tests/the_class_walker_runs_as_the_general_interpreter_does.rs,
+  and by backends/rust/tests/tests/a_compiled_machine_runs_as_its_engine_does.rs,
+  which drives the printed body and Engine<P> side by side.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       name="reactive_session"
+       initial="idle"
+       datamodel="null">
+  <state id="idle">
+    <onentry>
+      <sce:action name="note_idle" effect="notice"/>
+    </onentry>
+    <transition event="open" target="opening">
+      <sce:action name="dial" effect="notice"/>
+    </transition>
+    <transition event="ping"/>
+    <transition event="close" target="closed"/>
+  </state>
+  <state id="opening" initial="awaiting_ack">
+    <onentry>
+      <sce:action name="arm_timer" effect="notice"/>
+    </onentry>
+    <onexit>
+      <sce:action name="disarm_timer" effect="notice"/>
+    </onexit>
+    <transition event="timeout" target="idle">
+      <sce:action name="report_timeout" effect="notice"/>
+    </transition>
+    <transition event="retry" target="opening"/>
+    <transition event="close" target="closed"/>
+    <state id="awaiting_ack">
+      <onentry>
+        <sce:action name="send_init" effect="notice"/>
+      </onentry>
+      <transition event="ack" target="confirming"/>
+    </state>
+    <state id="confirming">
+      <onentry>
+        <sce:action name="send_open" effect="notice"/>
+      </onentry>
+      <onexit>
+        <sce:action name="left_confirming" effect="notice"/>
+      </onexit>
+      <transition event="confirmed" target="established"/>
+    </state>
+  </state>
+  <state id="established">
+    <initial>
+      <transition target="quiet">
+        <sce:action name="start_lease" effect="notice"/>
+      </transition>
+    </initial>
+    <onentry>
+      <sce:action name="note_established" effect="notice"/>
+    </onentry>
+    <onexit>
+      <sce:action name="stop_lease" effect="notice"/>
+    </onexit>
+    <transition event="ping">
+      <sce:action name="note_ping" effect="notice"/>
+    </transition>
+    <transition event="restart" type="internal" target="quiet"/>
+    <transition event="close" target="closed">
+      <sce:action name="send_close" effect="notice"/>
+    </transition>
+    <state id="quiet">
+      <transition event="data" target="busy"/>
+    </state>
+    <state id="busy">
+      <onentry>
+        <sce:action name="start_send" effect="notice"/>
+      </onentry>
+      <onexit>
+        <sce:action name="stop_send" effect="notice"/>
+      </onexit>
+      <transition event="drained" target="quiet"/>
+    </state>
+  </state>
+  <final id="closed">
+    <onentry>
+      <sce:action name="note_closed" effect="notice"/>
+    </onentry>
+    <onexit>
+      <sce:action name="release" effect="notice"/>
+    </onexit>
+  </final>
+</scxml>
