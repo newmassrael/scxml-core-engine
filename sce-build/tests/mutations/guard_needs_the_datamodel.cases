@@ -25,7 +25,7 @@ mutation_tests -p sce-build --features cli --test guard_needs_the_datamodel --te
 # emitted tree, so the templates are runtime inputs rather than compiled
 # code; `guard_needs_the_datamodel` calls the frontend directly.
 mutation_targets sce-build/src/parser.rs sce-build/src/ecmascript/mod.rs sce-build/tests/cli_guard_emission.rs
-mutation_runtime_targets tools/codegen/templates/rust/process_transition.rs.jinja2 tools/codegen/templates/kotlin/process_event.kt.jinja2
+mutation_runtime_targets tools/codegen/templates/rust/guard_macros.rs.jinja2 tools/codegen/templates/kotlin/process_event.kt.jinja2
 
 mutation_case "the classifier falls through to native again" <<'PY'
 edit("sce-build/src/parser.rs",
@@ -47,9 +47,11 @@ PY
 
 # Re-aimed 2026-09-24: the Rust guard moved into `process_transition.rs.jinja2`'s
 # one `guard_expr` macro when the per-state selection became
-# `first_enabled_transition`; the decided arm is unchanged.
+# `first_enabled_transition`; the decided arm is unchanged. Re-aimed
+# 2026-11-28: the macro moved to `guard_macros.rs.jinja2`, which
+# `guard_holds` and a compiled machine's guards both import (docs/adr/0159).
 mutation_case "the Rust guard arm prints the author's text again" <<'PY'
-edit("tools/codegen/templates/rust/process_transition.rs.jinja2",
+edit("tools/codegen/templates/rust/guard_macros.rs.jinja2",
      """{%- else -%}{{ 'true' if trans.cond_constant else 'false' }}""",
      """{%- else -%}{{ trans.cond }}""")
 PY

@@ -1,0 +1,22 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
+
+{# The guard a transition is taken under, in the one form this machine can
+   evaluate it: a guard lowered to Rust at generate time (a typed-payload
+   comparison, a sce-static condition), a pure In() predicate, the script
+   engine, or a value decided at build time. An In() is asked of the engine,
+   which keeps the configuration (`rust_in_predicate`).
+
+   One macro for both places a Rust machine evaluates a guard: the policy's
+   `guard_holds` (process_transition.rs.jinja2), which the engine asks, and
+   the guard functions of a machine printed as its own transition body
+   (compiled_machine.rs.jinja2, docs/adr/0159), so the two forms cannot take a
+   transition under two answers. The caller passes `model` because an
+   imported macro does not see the includer's context. #}
+{% macro guard_expr(trans, model) -%}
+{%- if trans.native_guard -%}{{ trans.native_guard | rust_in_predicate }}
+{%- elif trans.is_pure_in_predicate -%}{{ trans.cond_cpp | rust_in_predicate }}
+{%- elif model.needs_script_engine -%}self.safe_evaluate_guard("{{ trans.cond | to_lua_guard | escape_rust }}", engine)
+{%- else -%}{{ 'true' if trans.cond_constant else 'false' }}
+{%- endif -%}
+{%- endmacro %}

@@ -49,18 +49,8 @@
 {%- import '_macros/sce_map_marker.jinja2' as sce_map %}
 {%- import '_macros/sce_annotation_marker.jinja2' as annot %}
 
-{# The guard a transition is taken under, in the one form this machine can
-   evaluate it: a guard lowered to Rust at generate time (a typed-payload
-   comparison, a sce-static condition), a pure In() predicate, the script
-   engine, or a value decided at build time. An In() is asked of the engine,
-   which keeps the configuration (`rust_in_predicate`). #}
-{% macro guard_expr(trans) -%}
-{%- if trans.native_guard -%}{{ trans.native_guard | rust_in_predicate }}
-{%- elif trans.is_pure_in_predicate -%}{{ trans.cond_cpp | rust_in_predicate }}
-{%- elif model.needs_script_engine -%}self.safe_evaluate_guard("{{ trans.cond | to_lua_guard | escape_rust }}", engine)
-{%- else -%}{{ 'true' if trans.cond_constant else 'false' }}
-{%- endif -%}
-{%- endmacro %}
+{# The guard a transition is taken under: guard_macros.rs.jinja2. #}
+{% from 'guard_macros.rs.jinja2' import guard_expr %}
 
 {% if model.needs_script_engine %}
     // §scxml-5.10: the event whose transitions are about to be selected is the
@@ -166,7 +156,7 @@
    match on the round's snapshot (docs/SCE_TEST_PROFILE.md §12.3). #}
 {% if trans.cond or trans.native_guard %}
             // {{ state_id }}, transition {{ trans.transition_index }}
-            {{ tables.written[state_id][trans.transition_index] }} => {{ guard_expr(trans) }},
+            {{ tables.written[state_id][trans.transition_index] }} => {{ guard_expr(trans, model) }},
 {% endif %}
 {% endfor %}
 {% endfor %}
