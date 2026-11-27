@@ -486,6 +486,8 @@ pub fn stable_sort_by_key<T, K: Ord, F: FnMut(&T) -> K>(buf: &mut [T], mut f: F)
 pub mod action_realization;
 pub mod clock;
 // Documented by the module's own `//!`; see `payload_reading` below for why no `///` here.
+pub mod compiled;
+// Documented by the module's own `//!`; see `payload_reading` below for why no `///` here.
 pub mod donedata_storage;
 pub mod engine;
 pub mod event;
@@ -593,6 +595,9 @@ pub mod transition_observer;
 /// root because every generated host interface that states a duty spells it.
 pub use action_realization::ActionRealization;
 pub use clock::SceClock;
+/// docs/adr/0159: what a machine printed as its own transition body keeps
+/// beside its policy, and the form the generator printed a machine in.
+pub use compiled::{CompiledRun, MachineForm};
 pub use donedata_storage::{DoneDataStorage, NoDoneData};
 pub use engine::PullScheduler;
 /// §scxml-6.2.4: why [`Engine::initialize_as_root`] refused a start.
