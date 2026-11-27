@@ -109,6 +109,10 @@ pub mod document_tables;
 /// module docs for what that signature cost.
 pub mod ecmascript;
 pub mod ecmascript_acceptance;
+/// What every pair of an atomic state and an event does to a machine of the
+/// compiled class: the plan its printed transition body is written from
+/// (docs/adr/0159).
+pub mod effect_plan;
 /// §scxml-3.12.1 event descriptors — the one definition of which
 /// events a transition's `event` attribute matches.
 pub mod event_descriptor;
