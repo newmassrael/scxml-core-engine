@@ -80,6 +80,17 @@ arguments = ["generate", "tests/integration/{document}.scxml", "-l", "rust", "-o
 place = "backends/rust/tests/src/integration/{document}"
 keep = ["*.rs"]
 
+# The session machine of the compiled class (docs/adr/0159): the generator
+# prints its machine as its own transition body beside `Engine<P>`, and
+# tests/a_compiled_machine_runs_as_its_engine_does.rs drives the two side by
+# side. Only the Rust backend prints that body, so the document is no stem of
+# the seven channels; it sits with the other documents of its class in
+# tests/integration/static_class.
+[[generation]]
+arguments = ["generate", "tests/integration/static_class/reactive_session.scxml", "-l", "rust", "-o", "{out}", "--children"]
+place = "backends/rust/tests/src/integration/reactive_session"
+keep = ["*.rs"]
+
 # The AI supervision loop example, for a host serving `x-sce-host`. It is an
 # example, not a fixture: examples/ai_loop/ai_loop_example.cpp drives it
 # through the C++ AOT engine and tests/ai_loop.rs through this one, so a

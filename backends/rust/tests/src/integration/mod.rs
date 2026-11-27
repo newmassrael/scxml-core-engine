@@ -55,6 +55,12 @@
 //! docs/adr/0115, D15), through which `tests/a_scenario_of_the_turnstile_is_its_run.rs`
 //! replays each scenario TLC gives of it. It belongs to that fixture and to
 //! no channel contract.
+//! `reactive_session` is the seventh: a document of the compiled class
+//! (docs/adr/0159), whose machine only the Rust backend prints as its own
+//! transition body beside `Engine<P>`, so the seven-channel contract has
+//! nothing to hold in the other channels. It lives with the other documents of
+//! its class at `tests/integration/static_class/reactive_session.scxml`, and
+//! `tests/a_compiled_machine_runs_as_its_engine_does.rs` drives the two forms.
 
 // One module per directory the trees placed under src/integration, each read
 // from its `mod.rs` in OUT_DIR: `#[path]` cannot take `env!("OUT_DIR")`, so
