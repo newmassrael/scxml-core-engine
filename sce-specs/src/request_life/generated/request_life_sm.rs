@@ -2728,3 +2728,17 @@ impl StatePolicy for RequestLifePolicy {
         self.session_id = Some(session_id.to_string());
     }
 }
+
+// ======================================================================
+// The machine a host names (docs/adr/0159)
+// ======================================================================
+
+/// The form the machine a host names is printed in: `Engine` over the
+/// document's tables, since its document is not of the compiled class
+/// (docs/adr/0159).
+pub const REQUEST_LIFE_FORM: ::sce_rust_runtime::MachineForm =
+    ::sce_rust_runtime::MachineForm::Tables;
+
+/// The machine a host names: `Engine` over the document's tables
+/// (docs/adr/0159).
+pub type RequestLifeMachine = ::sce_rust_runtime::Engine<RequestLifePolicy>;

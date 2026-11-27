@@ -496,7 +496,7 @@ mod tests {
     }
 
     /// The effect a state's cell for `event` takes by its candidate `at`.
-    fn effect<'p>(plan: &'p EffectPlan, state: u16, event: u16, at: usize) -> &'p Effect {
+    fn effect(plan: &EffectPlan, state: u16, event: u16, at: usize) -> &Effect {
         let cell = plan
             .state(state)
             .and_then(|state| state.cells.iter().find(|cell| cell.event == event))
