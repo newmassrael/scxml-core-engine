@@ -193,9 +193,12 @@ fn a_kind_that_takes_no_parameter_refuses_a_declaration() {
   </datamodel>
 </scxml>
 "#;
-    assert_eq!(
-        refused(text),
-        (DiagnosticCode::TypeParamKindNotParametric, Some(4))
+    let got = refused(text);
+    assert!(
+        matches!(got, (DiagnosticCode::TypeParamKindNotParametric, Some(4))),
+        "{}: {:?}",
+        got.0.as_str(),
+        got.1
     );
     // An event schema takes a type parameter, and an algorithm parameter is
     // an algorithm's alone.
@@ -208,9 +211,12 @@ fn a_kind_that_takes_no_parameter_refuses_a_declaration() {
   </sce:algorithm-param>"#,
         r#"    <data id="element" sce:type="$E" sce:direction="in"/>"#,
     );
-    assert_eq!(
-        refused(&text),
-        (DiagnosticCode::TypeParamKindNotParametric, Some(5))
+    let got = refused(&text);
+    assert!(
+        matches!(got, (DiagnosticCode::TypeParamKindNotParametric, Some(5))),
+        "{}: {:?}",
+        got.0.as_str(),
+        got.1
     );
 }
 
@@ -262,27 +268,36 @@ fn a_use_names_a_declared_parameter_of_its_sort() {
         r#"    <data id="element" sce:type="$E" sce:direction="in"/>
     <data id="other" sce:type="list<$F>[4]" sce:direction="in"/>"#,
     );
-    assert_eq!(
-        refused(&text),
-        (DiagnosticCode::TypeParamUnknownParameter, Some(7))
+    let got = refused(&text);
+    assert!(
+        matches!(got, (DiagnosticCode::TypeParamUnknownParameter, Some(7))),
+        "{}: {:?}",
+        got.0.as_str(),
+        got.1
     );
     // A type parameter where a bound is written.
     let text = schema(
         r#"  <sce:type-param name="N"/>"#,
         r#"    <data id="label" sce:type="string[$N]" sce:direction="in"/>"#,
     );
-    assert_eq!(
-        refused(&text),
-        (DiagnosticCode::TypeParamUnknownParameter, Some(6))
+    let got = refused(&text);
+    assert!(
+        matches!(got, (DiagnosticCode::TypeParamUnknownParameter, Some(6))),
+        "{}: {:?}",
+        got.0.as_str(),
+        got.1
     );
     // A document that declares none names none.
     let text = schema(
         "",
         r#"    <data id="element" sce:type="$E" sce:direction="in"/>"#,
     );
-    assert_eq!(
-        refused(&text),
-        (DiagnosticCode::TypeParamUnknownParameter, Some(6))
+    let got = refused(&text);
+    assert!(
+        matches!(got, (DiagnosticCode::TypeParamUnknownParameter, Some(6))),
+        "{}: {:?}",
+        got.0.as_str(),
+        got.1
     );
 }
 
@@ -293,13 +308,21 @@ fn a_parameter_nothing_names_is_refused() {
   <sce:bound-param name="N"/>"#,
         r#"    <data id="element" sce:type="$E" sce:direction="in"/>"#,
     );
-    assert_eq!(
-        refused(&text),
-        (DiagnosticCode::TypeParamParameterUnused, Some(5))
+    let got = refused(&text);
+    assert!(
+        matches!(got, (DiagnosticCode::TypeParamParameterUnused, Some(5))),
+        "{}: {:?}",
+        got.0.as_str(),
+        got.1
     );
     // An algorithm parameter the body never calls.
     let text = generic_algorithm(BEFORE).replace("before(a, b)", "a === b");
-    assert_eq!(refused(&text).0, DiagnosticCode::TypeParamParameterUnused);
+    let got = refused(&text).0;
+    assert!(
+        matches!(got, DiagnosticCode::TypeParamParameterUnused),
+        "{}",
+        got.as_str()
+    );
 }
 
 #[test]
@@ -308,9 +331,11 @@ fn an_algorithm_parameter_carries_no_contract() {
         "    </sce:signature>\n",
         "    </sce:signature>\n    <sce:require cond=\"true\"/>\n",
     );
-    assert_eq!(
-        refused(&generic_algorithm(&with_contract)).0,
-        DiagnosticCode::TypeParamAlgorithmParamContract
+    let got = refused(&generic_algorithm(&with_contract)).0;
+    assert!(
+        matches!(got, DiagnosticCode::TypeParamAlgorithmParamContract),
+        "{}",
+        got.as_str()
     );
 }
 
@@ -364,9 +389,11 @@ fn an_import_passes_each_parameter_exactly_one_argument() {
     // A parameter left without its argument.
     let missing = import_with(dir.path(), r#"    <sce:type-arg name="E" type="uint64"/>"#)
         .expect_err("the import is refused");
-    assert_eq!(
-        code_of(&missing).0,
-        DiagnosticCode::TypeParamArgumentMissing
+    let got = code_of(&missing).0;
+    assert!(
+        matches!(got, DiagnosticCode::TypeParamArgumentMissing),
+        "{}",
+        got.as_str()
     );
     // An argument no parameter takes.
     let unknown = import_with(
@@ -376,9 +403,11 @@ fn an_import_passes_each_parameter_exactly_one_argument() {
     <sce:type-arg name="F" type="uint64"/>"#,
     )
     .expect_err("the import is refused");
-    assert_eq!(
-        code_of(&unknown).0,
-        DiagnosticCode::TypeParamArgumentUnknown
+    let got = code_of(&unknown).0;
+    assert!(
+        matches!(got, DiagnosticCode::TypeParamArgumentUnknown),
+        "{}",
+        got.as_str()
     );
     // An argument of another sort than its parameter.
     let sort = import_with(
@@ -387,7 +416,12 @@ fn an_import_passes_each_parameter_exactly_one_argument() {
     <sce:type-arg name="N" type="uint64"/>"#,
     )
     .expect_err("the import is refused");
-    assert_eq!(code_of(&sort).0, DiagnosticCode::TypeParamArgumentUnknown);
+    let got = code_of(&sort).0;
+    assert!(
+        matches!(got, DiagnosticCode::TypeParamArgumentUnknown),
+        "{}",
+        got.as_str()
+    );
     // An argument to a document that declares none.
     std::fs::write(
         dir.path().join("plain.scxml"),
@@ -414,9 +448,11 @@ fn an_import_passes_each_parameter_exactly_one_argument() {
         .expect("the schema reads")
         .parse()
         .expect_err("the import is refused");
-    assert_eq!(
-        code_of(&refused).0,
-        DiagnosticCode::TypeParamArgumentUnknown
+    let got = code_of(&refused).0;
+    assert!(
+        matches!(got, DiagnosticCode::TypeParamArgumentUnknown),
+        "{}",
+        got.as_str()
     );
 }
 
