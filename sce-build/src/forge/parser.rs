@@ -544,6 +544,16 @@ pub fn parse_forge_with_imports_and_plugin(
     )?;
 
     let imports = parse_imports(&root, diag)?;
+    // docs/adr/0166, D1: the parameters a generic declares, read for every
+    // kind so a kind that takes none refuses a declaration by name, and every
+    // use held to them before a kind's reader meets a `$`.
+    let parameters = crate::forge::type_param::read_parameters(&root, kind, diag)?;
+    crate::forge::type_param::hold_uses(
+        &root,
+        &parameters,
+        diag,
+        crate::forge::type_param::Uses::Every,
+    )?;
     // ADR 0057 §3: a feature condition is read in a statechart only. One on an
     // import of another kind's document would be read by nothing.
     if let Some(gated) = sce_children(&root, "import").find(|import| {
@@ -617,6 +627,7 @@ pub fn parse_forge_with_imports_and_plugin(
         cycles,
         kind_basis,
         requirements,
+        parameters,
     }))
 }
 
@@ -671,6 +682,7 @@ pub fn parse_inline_forge(
         // An inline kind is a node of its statechart: a claim on it is the
         // statechart's, read by the statechart's walk, not the kind's own.
         requirements: Vec::new(),
+        parameters: Default::default(),
     })
 }
 
@@ -11965,7 +11977,7 @@ fn read_boolean_attr(
     }
 }
 
-fn parse_algorithm_signature(
+pub(crate) fn parse_algorithm_signature(
     node: &roxmltree::Node,
     doc_name: &str,
 ) -> Result<AlgorithmSignature, Located<ForgeError>> {
@@ -16355,6 +16367,8 @@ pub fn parse_imports(
         // `validate_cross_codec_flag_bind` once both parent and leaf
         // models are in scope.
         let flag_binds = parse_flag_binds(&child, doc_name)?;
+        // docs/adr/0166, D3: the arguments of a generic document's parameters.
+        let arguments = crate::forge::type_param::read_arguments(&child, doc_name)?;
 
         imports.push(ForgeImport {
             src,
@@ -16367,6 +16381,7 @@ pub fn parse_imports(
             // (ADR 0057 §7); a forge document is written against none.
             presence: None,
             requires: None,
+            arguments,
         });
     }
 

@@ -205,6 +205,7 @@ pub fn statechart_parsed_forge(mut model: crate::model::SCXMLModel) -> ParsedFor
         // A statechart's claims are its nodes', its root's among them, and
         // stay in its model, where its own walk reads them.
         requirements: Vec::new(),
+        parameters: Default::default(),
     }
 }
 

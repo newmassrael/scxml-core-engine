@@ -3757,7 +3757,7 @@ pub fn compile_forge_from_string(
 ) -> Result<generator::GeneratedOutput, forge::error::Located<forge::error::ForgeError>> {
     use forge::error::{Located, ValidationError};
 
-    let doc = forge::parser::parse_forge(content, label)?.ok_or_else(|| {
+    let parsed = forge::parser::parse_forge_with_imports(content, label)?.ok_or_else(|| {
         Located::new(
             ValidationError::WrongPipeline {
                 kind: forge::model::ForgeKind::Statechart,
@@ -3769,6 +3769,9 @@ pub fn compile_forge_from_string(
             None,
         )
     })?;
+    // docs/adr/0166, D6: a generic generates nothing of its own.
+    forge::type_param::hold_root(&parsed, label.diagnostic_label)?;
+    let doc = parsed.document;
 
     // SCE Protocol-Synthesis RFC §synth-5-O — forge IR provenance pre-emit
     // guard. Mirrors the SCXML-side `validate_emission_provenance`
@@ -3873,6 +3876,8 @@ pub fn compile_forge_with_deploy(
                     None,
                 )
             })?;
+    // docs/adr/0166, D6: a generic generates nothing of its own.
+    forge::type_param::hold_root(&parsed, label.diagnostic_label)?;
     let extern_decls = parsed.externs.clone();
     let mut doc = parsed.document;
 
@@ -5297,6 +5302,11 @@ pub fn compile_forge_from_parsed(
     options: &ForgeCompileOptions,
 ) -> Result<generator::GeneratedOutput, forge::error::Located<forge::error::ForgeError>> {
     use forge::error::Located;
+
+    // docs/adr/0166, D6: the root document held to the arguments the command
+    // line gives it. A generic generates nothing of its own, each instance
+    // being the document its arguments make, so none reaches a generator.
+    forge::type_param::hold_root(parsed, label.diagnostic_label)?;
 
     // What the deployment says this codec's storing forms hold is read before
     // anything sizes one (docs/adr/0077 §7). The parsed document stays the

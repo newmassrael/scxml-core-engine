@@ -131,6 +131,24 @@ impl Bound {
         }
     }
 
+    /// A bound written alone, as an `<sce:bound-arg bound>` writes one
+    /// (docs/adr/0166, D3): a number, `name=N` or a bound parameter `$N`,
+    /// read as the bracket of a text reads it.
+    pub fn read(text: &str) -> Result<Self, TypeRefusal> {
+        let bracket = format!("[{text}]");
+        let mut cursor = Cursor {
+            text: &bracket,
+            pos: 0,
+        };
+        match read_bracket(&mut cursor, 0, Counted::Bytes)? {
+            Some(bound) if cursor.pos == bracket.len() => Ok(bound),
+            _ => Err(TypeRefusal::BadBound {
+                place: text.to_string(),
+                written: text.to_string(),
+            }),
+        }
+    }
+
     /// This bound with the lower count `min`: a list of at least `min`
     /// elements.
     pub fn at_least(self, min: u32) -> Self {
@@ -1203,6 +1221,12 @@ fn is_alias(text: &str) -> bool {
         .next()
         .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
         && chars.all(is_word)
+}
+
+/// Whether `text` names a parameter of a generic document (docs/adr/0166,
+/// D1): an alias's spelling, a letter or `_` and then letters, digits and `_`.
+pub fn is_parameter_name(text: &str) -> bool {
+    is_alias(text)
 }
 
 /// The scalar a keyword names: a fixed-width number or `bool`.

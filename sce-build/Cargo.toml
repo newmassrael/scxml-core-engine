@@ -2265,5 +2265,12 @@ name = "formal_judge"
 path = "tests/formal_judge.rs"
 required-features = ["cli"]
 
+# Spawns `sce-codegen` to give a generic document's parameters their arguments
+# on the command line, so it carries the `cli` gate.
+[[test]]
+name = "a_document_declares_its_parameters_and_an_import_passes_their_arguments"
+path = "tests/a_document_declares_its_parameters_and_an_import_passes_their_arguments.rs"
+required-features = ["cli"]
+
 [lints]
 workspace = true

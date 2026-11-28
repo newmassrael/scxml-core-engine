@@ -11788,7 +11788,7 @@ assertions is held to.
 
 ---
 
-## Appendix — `DiagnosticCode` index (595 codes)
+## Appendix — `DiagnosticCode` index (602 codes)
 
 This appendix is the **drift-guarded coverage target** for the
 `acceptance_doc_covers_every_code` test. Every slash-path string in
@@ -12353,6 +12353,13 @@ Codes that the author can avoid by writing a better SCXML /
 | `mesh/codegen-journal-read-refused` | Mesh Codegen |
 | `formal/no-translation` | Formal |
 | `formal/property-refused` | Formal |
+| `type-param/kind-not-parametric` | Validation |
+| `type-param/unknown-parameter` | Validation |
+| `type-param/parameter-unused` | Validation |
+| `type-param/algorithm-param-contract` | Validation |
+| `type-param/argument-missing` | Import |
+| `type-param/argument-unknown` | Import |
+| `type-param/argument-flag-in-a-set` | Cli |
 
 ### Diagnostic-only
 

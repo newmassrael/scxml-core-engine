@@ -342,6 +342,7 @@ mod tests {
                     flag_binds: Vec::new(),
                     presence: None,
                     requires: None,
+                    arguments: Default::default(),
                 }],
             },
         ];
@@ -366,6 +367,7 @@ mod tests {
                     flag_binds: Vec::new(),
                     presence: None,
                     requires: None,
+                    arguments: Default::default(),
                 }],
             },
             ManifestEntry {
@@ -382,6 +384,7 @@ mod tests {
                     flag_binds: Vec::new(),
                     presence: None,
                     requires: None,
+                    arguments: Default::default(),
                 }],
             },
         ];
@@ -413,6 +416,7 @@ mod tests {
                     flag_binds: Vec::new(),
                     presence: None,
                     requires: None,
+                    arguments: Default::default(),
                 })
                 .collect(),
         }

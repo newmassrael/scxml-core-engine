@@ -111,6 +111,7 @@ pub mod text_bound;
 pub mod text_template;
 pub mod transform_dep_check;
 pub mod type_ctx;
+pub mod type_param;
 pub mod typed_invoke;
 pub mod types;
 pub mod union_check;

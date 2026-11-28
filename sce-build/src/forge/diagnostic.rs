@@ -3180,6 +3180,35 @@ pub enum DiagnosticCode {
     /// nothing (docs/adr/0115, D15).
     #[serde(rename = "formal/property-refused")]
     FormalPropertyRefused,
+    // ── Type parameters of a generic document (docs/adr/0166) ──
+    /// A parameter declared by a document of a kind that takes none
+    /// (docs/adr/0166, D1).
+    #[serde(rename = "type-param/kind-not-parametric")]
+    TypeParamKindNotParametric,
+    /// A `$P` that names no parameter of the document, or one of another
+    /// sort (docs/adr/0166, D1).
+    #[serde(rename = "type-param/unknown-parameter")]
+    TypeParamUnknownParameter,
+    /// A parameter no slot, type or call of its document names
+    /// (docs/adr/0166, D1).
+    #[serde(rename = "type-param/parameter-unused")]
+    TypeParamParameterUnused,
+    /// A contract on an `<sce:algorithm-param>` before a signature carries
+    /// one (docs/adr/0166, D2).
+    #[serde(rename = "type-param/algorithm-param-contract")]
+    TypeParamAlgorithmParamContract,
+    /// An import, or the command line, that leaves a parameter of a generic
+    /// without an argument (docs/adr/0166, D3).
+    #[serde(rename = "type-param/argument-missing")]
+    TypeParamArgumentMissing,
+    /// An argument that names no parameter, one of another sort, or any
+    /// argument to a document that declares none (docs/adr/0166, D3).
+    #[serde(rename = "type-param/argument-unknown")]
+    TypeParamArgumentUnknown,
+    /// `--type-arg`, `--bound-arg` or `--algorithm-arg` beside
+    /// `--with-imports` or with `orchestrate` (docs/adr/0166, D6).
+    #[serde(rename = "type-param/argument-flag-in-a-set")]
+    TypeParamArgumentFlagInASet,
 
     // ── Mesh pipeline ────────────────────────────────────────
     // Deploy stage
@@ -4681,6 +4710,14 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         FormalNoTranslation,
         FormalIsolation,
         FormalPropertyRefused,
+        // ADR 0166, D1 to D3 and D6: a generic's declarations and arguments
+        TypeParamKindNotParametric,
+        TypeParamUnknownParameter,
+        TypeParamParameterUnused,
+        TypeParamAlgorithmParamContract,
+        TypeParamArgumentMissing,
+        TypeParamArgumentUnknown,
+        TypeParamArgumentFlagInASet,
         // Mesh Deploy
         MeshDeployRead,
         MeshDeployParse,
@@ -5058,6 +5095,14 @@ impl DiagnosticCode {
             FormalNoTranslation => Some("ADR 0115 D7"),
             FormalIsolation => Some("ADR 0115 D11"),
             FormalPropertyRefused => Some("ADR 0115 D15"),
+
+            // ── Type parameters of a generic document (docs/adr/0166) ──
+            TypeParamKindNotParametric | TypeParamUnknownParameter | TypeParamParameterUnused => {
+                Some("ADR 0166 D1")
+            }
+            TypeParamAlgorithmParamContract => Some("ADR 0166 D2"),
+            TypeParamArgumentMissing | TypeParamArgumentUnknown => Some("ADR 0166 D3"),
+            TypeParamArgumentFlagInASet => Some("ADR 0166 D6"),
 
             // ── Forge XSD ────────────────────────────────────────
             XmlSchemaValidation => Some("SCE Forge XSD"),
@@ -6491,6 +6536,13 @@ impl DiagnosticCode {
             | FormalNoTranslation
             | FormalIsolation
             | FormalPropertyRefused
+            | TypeParamKindNotParametric
+            | TypeParamUnknownParameter
+            | TypeParamParameterUnused
+            | TypeParamAlgorithmParamContract
+            | TypeParamArgumentMissing
+            | TypeParamArgumentUnknown
+            | TypeParamArgumentFlagInASet
             | MeshDeployRead
             | MeshDeployParse
             | MeshDeployUnsupportedVersion
@@ -7152,6 +7204,13 @@ impl DiagnosticCode {
             FormalNoTranslation => "formal/no-translation",
             FormalIsolation => "formal/isolation",
             FormalPropertyRefused => "formal/property-refused",
+            TypeParamKindNotParametric => "type-param/kind-not-parametric",
+            TypeParamUnknownParameter => "type-param/unknown-parameter",
+            TypeParamParameterUnused => "type-param/parameter-unused",
+            TypeParamAlgorithmParamContract => "type-param/algorithm-param-contract",
+            TypeParamArgumentMissing => "type-param/argument-missing",
+            TypeParamArgumentUnknown => "type-param/argument-unknown",
+            TypeParamArgumentFlagInASet => "type-param/argument-flag-in-a-set",
             MeshDeployRead => "mesh/deploy-read",
             MeshDeployParse => "mesh/deploy-parse",
             MeshDeployUnsupportedVersion => "mesh/deploy-unsupported-version",
@@ -9436,6 +9495,46 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
             actual: Some(value.clone()),
             fix: None,
             key_fragments: vec![value.clone(), reason.clone()],
+        },
+        // docs/adr/0166, D1: the kind as written is `actual`; which kind the
+        // document is, or whether the declaration goes, is the author's, so
+        // no fix.
+        ValidationError::KindNotParametric { element, kind, .. } => DiagnosticPayload {
+            code: DiagnosticCode::TypeParamKindNotParametric,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(kind.clone()),
+            fix: None,
+            key_fragments: vec![element.clone(), kind.clone()],
+        },
+        // docs/adr/0166, D1: the use as written is `actual`; the parameter it
+        // meant is the author's to declare or name, so no fix.
+        ValidationError::UnknownParameter { place, written, .. } => DiagnosticPayload {
+            code: DiagnosticCode::TypeParamUnknownParameter,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(written.clone()),
+            fix: None,
+            key_fragments: vec![place.clone(), written.clone()],
+        },
+        // docs/adr/0166, D1: the parameter is `actual`; whether it goes or is
+        // used is the author's, so no fix.
+        ValidationError::ParameterUnused { element, name } => DiagnosticPayload {
+            code: DiagnosticCode::TypeParamParameterUnused,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(name.clone()),
+            fix: None,
+            key_fragments: vec![element.clone(), name.clone()],
+        },
+        // docs/adr/0166, D2: the contract's element is `actual`.
+        ValidationError::AlgorithmParamContract { name, contract } => DiagnosticPayload {
+            code: DiagnosticCode::TypeParamAlgorithmParamContract,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(contract.clone()),
+            fix: None,
+            key_fragments: vec![name.clone(), contract.clone()],
         },
         ValidationError::JournalValueAssigned {
             element,
@@ -12902,6 +13001,29 @@ fn import_fields(e: &ImportError) -> DiagnosticPayload {
             fix: None,
             key_fragments: vec![src.clone()],
         },
+        // docs/adr/0166, D3: the parameter is `actual`; its argument is the
+        // author's to write, so no fix.
+        ImportError::ArgumentMissing {
+            site,
+            parameter,
+            document,
+            ..
+        } => DiagnosticPayload {
+            code: DiagnosticCode::TypeParamArgumentMissing,
+            stage: Stage::Import,
+            expected: None,
+            actual: Some(parameter.clone()),
+            fix: None,
+            key_fragments: vec![site.clone(), parameter.clone(), document.clone()],
+        },
+        ImportError::ArgumentUnknown { site, argument, .. } => DiagnosticPayload {
+            code: DiagnosticCode::TypeParamArgumentUnknown,
+            stage: Stage::Import,
+            expected: None,
+            actual: Some(argument.clone()),
+            fix: None,
+            key_fragments: vec![site.clone(), argument.clone()],
+        },
         ImportError::ReadError { src, .. } => DiagnosticPayload {
             code: DiagnosticCode::ImportReadError,
             stage: Stage::Import,
@@ -15058,6 +15180,31 @@ mod tests {
                 r#"{"v":1,"id":"fnv1a:7cec8a8357830a5a","code":"import/not-forge","stage":"import","message":"<sce:import src=\"neighbour.scxml\">: not a forge document (no sce:kind)","actual":"neighbour.scxml"}"#,
             ),
             (
+                // An import that gives a parameter no argument (docs/adr/0166, D3):
+                // the parameter is `actual`.
+                "type-param/argument-missing",
+                ImportError::ArgumentMissing {
+                    site: "<sce:import src=\"orset_entry.scxml\">".into(),
+                    sort: "type".into(),
+                    parameter: "E".into(),
+                    document: "orset_entry".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:c3ce70b3eedcf509","code":"type-param/argument-missing","stage":"import","spec":"ADR 0166 D3","message":"<sce:import src=\"orset_entry.scxml\">: the type parameter `E` of `orset_entry` has no argument; every parameter takes exactly one, never inferred and never defaulted (docs/adr/0166, D3)","actual":"E"}"#,
+            ),
+            (
+                // An argument no parameter takes (docs/adr/0166, D3): the argument
+                // is `actual`.
+                "type-param/argument-unknown",
+                ImportError::ArgumentUnknown {
+                    site: "<sce:import src=\"orset_entry.scxml\">".into(),
+                    argument: "the type argument `F`".into(),
+                    reason: "names no parameter of `orset_entry`, whose parameters are `E`".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:5ecf7c37f5f557a9","code":"type-param/argument-unknown","stage":"import","spec":"ADR 0166 D3","message":"<sce:import src=\"orset_entry.scxml\">: the type argument `F` names no parameter of `orset_entry`, whose parameters are `E` (docs/adr/0166, D3)","actual":"the type argument `F`"}"#,
+            ),
+            (
                 "forge/strict-equality",
                 ExprError::StrictEquality { operator: "==", strict: "===" }.into(),
                 r#"{"v":1,"id":"fnv1a:056d2165b00f16bd","code":"expression/strict-equality","stage":"expression","spec":"SCE Forge §3.4","message":"loose == is not permitted in Extended SCXML. Use === instead.","actual":"==","fix":{"kind":"replace_with","to":"==="}}"#,
@@ -15537,6 +15684,52 @@ mod tests {
                 }
                 .into(),
                 r#"{"v":1,"id":"fnv1a:233a70d5df8b7a62","code":"validation/quote-refused","stage":"validation","spec":"ADR 0116 D4","message":"<send> sce:on-behalf=\"_x.principal\": no deployment lists this machine among those its receiver takes a quote from, and every quote is refused until one does (docs/adr/0116, D4)","actual":"_x.principal"}"#,
+            ),
+            (
+                // A statechart declares a type parameter (docs/adr/0166, D1): the
+                // kind as written is `actual`.
+                "type-param/kind-not-parametric",
+                ValidationError::KindNotParametric {
+                    element: "<sce:type-param name=\"E\">".into(),
+                    kind: "statechart".into(),
+                    takes: crate::forge::type_param::PARAMETRIC_KINDS.into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:9773146514d7aab1","code":"type-param/kind-not-parametric","stage":"validation","spec":"ADR 0166 D1","message":"<sce:type-param name=\"E\"> in a statechart document: a parameter is declared by an algorithm, an event schema, a union or a codec of sce:encoding=\"cbor\" alone, whose every slot is of the one type grammar and which keeps no state between two calls (docs/adr/0166, D1)","actual":"statechart"}"#,
+            ),
+            (
+                // A use of a parameter the document does not declare (docs/adr/0166,
+                // D1): the use is `actual`.
+                "type-param/unknown-parameter",
+                ValidationError::UnknownParameter {
+                    place: "<data> type=\"list<$F>[4]\"".into(),
+                    written: "$F".into(),
+                    reason: "names no parameter of the document".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:701e406ab2832950","code":"type-param/unknown-parameter","stage":"validation","spec":"ADR 0166 D1","message":"<data> type=\"list<$F>[4]\": `$F` names no parameter of the document (docs/adr/0166, D1)","actual":"$F"}"#,
+            ),
+            (
+                // A parameter nothing names (docs/adr/0166, D1): the parameter is
+                // `actual`.
+                "type-param/parameter-unused",
+                ValidationError::ParameterUnused {
+                    element: "<sce:bound-param name=\"N\">".into(),
+                    name: "N".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:8cde5097042da0f0","code":"type-param/parameter-unused","stage":"validation","spec":"ADR 0166 D1","message":"<sce:bound-param name=\"N\">: no slot, type or call of the document names the parameter `N`, so an instance's identity would hang on an argument that changes none of its values (docs/adr/0166, D1)","actual":"N"}"#,
+            ),
+            (
+                // A contract on an algorithm parameter (docs/adr/0166, D2): the
+                // contract's element is `actual`.
+                "type-param/algorithm-param-contract",
+                ValidationError::AlgorithmParamContract {
+                    name: "before".into(),
+                    contract: "<sce:require>".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:ade8b98793647d94","code":"type-param/algorithm-param-contract","stage":"validation","spec":"ADR 0166 D2","message":"<sce:algorithm-param name=\"before\"> holds <sce:require>: an algorithm parameter carries no contract until a signature has one (docs/adr/0166, D2)","actual":"<sce:require>"}"#,
             ),
             (
                 // A CBOR entry whose largest encoding is past 2^64 - 1 bytes
@@ -21802,6 +21995,16 @@ mod tests {
                 },
                 r#"{"v":1,"id":"fnv1a:608b8b5d5553011d","code":"cli/profile-unusable","stage":"cli","message":"the authoring profile spec/profile.json cannot be used: not an authoring profile: unknown field `naming`, expected `name` or `interface`","actual":"spec/profile.json"}"#,
             ),
+            (
+                // An argument flag in a run that generates a set (docs/adr/0166,
+                // D6): the flag is `actual`.
+                "type-param/argument-flag-in-a-set",
+                CliError::ArgumentFlagInASet {
+                    flag: "--type-arg".into(),
+                    route: "beside --with-imports".into(),
+                },
+                r#"{"v":1,"id":"fnv1a:9c4f3d0cf6aa6895","code":"type-param/argument-flag-in-a-set","stage":"cli","spec":"ADR 0166 D6","message":"--type-arg binds a parameter of the one document generated, and a parameter's name is its own document's: it is refused beside --with-imports, where an import passes each generic its arguments (docs/adr/0166, D6)","actual":"--type-arg"}"#,
+            ),
         ]
     }
 
@@ -22928,6 +23131,15 @@ mod tests {
             | FormalNoTranslation
             // The repair is a property that says something: no candidate list.
             | FormalPropertyRefused
+            // docs/adr/0166: the repair of each is the author's (which
+            // parameter to declare, use or give an argument): no candidate list.
+            | TypeParamKindNotParametric
+            | TypeParamUnknownParameter
+            | TypeParamParameterUnused
+            | TypeParamAlgorithmParamContract
+            | TypeParamArgumentMissing
+            | TypeParamArgumentUnknown
+            | TypeParamArgumentFlagInASet
             | MeshDeployRead
             | MeshDeployParse
             | MeshDeployDuplicateMachine
@@ -23864,6 +24076,10 @@ mod tests {
                 | CliDiagramUnavailable | CliDiagramDoesNotFit | CliProfileUnusable
                 | FormalDeclaration | FormalVerdict | FormalToolUnavailable
                 | FormalNoTranslation | FormalIsolation | FormalPropertyRefused
+                | TypeParamKindNotParametric | TypeParamUnknownParameter
+                | TypeParamParameterUnused | TypeParamAlgorithmParamContract
+                | TypeParamArgumentMissing | TypeParamArgumentUnknown
+                | TypeParamArgumentFlagInASet
                 | MeshDeployRead | MeshDeployParse | MeshDeployUnsupportedVersion
                 | MeshDeployDuplicateMachine | MeshDeployInvalidOrderingTimings
                 | MeshDeployChildEntryShape | MeshDeployChildUnknownParent
@@ -24088,9 +24304,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            595,
+            602,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 595 distinct variants to match the DiagnosticCode \
+             expected 602 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -25025,6 +25241,18 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             // The judge of a document's properties reads a properties document,
             // no statechart this harness drives.
             | FormalPropertyRefused
+            // docs/adr/0166: a generic's declarations and an import's arguments,
+            // read on forge documents; a statechart refuses a declaration at
+            // its root, which no anchored statechart writes yet.
+            | TypeParamKindNotParametric
+            | TypeParamUnknownParameter
+            | TypeParamParameterUnused
+            | TypeParamAlgorithmParamContract
+            | TypeParamArgumentMissing
+            | TypeParamArgumentUnknown
+            // docs/adr/0166, D6: a flag of the command line, refused before any
+            // document is read; its namespace is the facility's, not `cli/`.
+            | TypeParamArgumentFlagInASet
             | MeshDeployRead
             | MeshDeployParse
             | MeshDeployUnsupportedVersion

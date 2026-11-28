@@ -2039,6 +2039,30 @@ SCE_ERROR_CONTRACT.md §10) rides there regardless of this flag.
     #[arg(long = "limit", global = true, value_name = "NAME=N")]
     limit: Vec<String>,
 
+    /// Give a type parameter of the generic document `generate` or
+    /// `lower-algorithm` reads its argument: `--type-arg E=uint64`, the type
+    /// written as an `<sce:type-arg type>` writes it (docs/adr/0166, D6).
+    /// Repeatable, one per parameter. The flags name the instance a host calls
+    /// with no document that imports it, and bind the parameters of the root
+    /// document alone: a parameter's name belongs to its document, unlike a
+    /// limit's, so they are refused beside `--with-imports` and with
+    /// `orchestrate` (`type-param/argument-flag-in-a-set`).
+    #[arg(long = "type-arg", global = true, value_name = "NAME=TYPE")]
+    type_arg: Vec<String>,
+
+    /// Give a bound parameter of the root document its argument:
+    /// `--bound-arg N=256` or `--bound-arg N=tags_max=256`, written as an
+    /// `<sce:bound-arg bound>` writes it (docs/adr/0166, D6). As
+    /// `--type-arg`.
+    #[arg(long = "bound-arg", global = true, value_name = "NAME=BOUND")]
+    bound_arg: Vec<String>,
+
+    /// Give an algorithm parameter of the root document its argument, the
+    /// document of an algorithm: `--algorithm-arg before=due_first.scxml`
+    /// (docs/adr/0166, D6). As `--type-arg`.
+    #[arg(long = "algorithm-arg", global = true, value_name = "NAME=DOCUMENT")]
+    algorithm_arg: Vec<String>,
+
     #[command(subcommand)]
     command: Commands,
 }
@@ -4841,6 +4865,27 @@ pub fn main() {
         }),
     };
     let _limits_scope = crate::limits::scope(&limits);
+    // The arguments of the root document's parameters, for the whole run
+    // (docs/adr/0166, D6), refused where no one document is generated.
+    let arguments = match crate::forge::type_param::arguments_from_flags(
+        &cli.type_arg,
+        &cli.bound_arg,
+        &cli.algorithm_arg,
+    ) {
+        Ok(arguments) => arguments,
+        Err(detail) => cli_exit(CliError::Usage { detail }),
+    };
+    if let Some(refused) = argument_flags_refusal(
+        &cli.command,
+        &[
+            ("--type-arg", cli.type_arg.as_slice()),
+            ("--bound-arg", cli.bound_arg.as_slice()),
+            ("--algorithm-arg", cli.algorithm_arg.as_slice()),
+        ],
+    ) {
+        cli_exit(refused);
+    }
+    let _arguments_scope = crate::forge::type_param::scope(&arguments);
     if cli.assert_unchanged {
         if let Some(detail) = assert_unchanged_refusal(&cli.command) {
             cli_exit(CliError::Usage { detail });
@@ -5241,6 +5286,34 @@ fn plan_refusal(command: &Commands, plan_children: bool) -> Option<String> {
              list of files a run of the command with the same arguments would write"
                 .to_string(),
         ),
+    }
+}
+
+/// Why the argument flags (`--type-arg`, `--bound-arg`, `--algorithm-arg`)
+/// cannot apply to `command`, or `None` where none is given or the command
+/// generates one document (docs/adr/0166, D6). `given` pairs each flag with
+/// what the command line wrote of it.
+fn argument_flags_refusal(command: &Commands, given: &[(&str, &[String])]) -> Option<CliError> {
+    let flag = given
+        .iter()
+        .find(|(_, written)| !written.is_empty())
+        .map(|(flag, _)| (*flag).to_string())?;
+    match command {
+        Commands::Generate(args) if args.with_imports => Some(CliError::ArgumentFlagInASet {
+            flag,
+            route: "beside --with-imports".to_string(),
+        }),
+        Commands::Orchestrate(_) => Some(CliError::ArgumentFlagInASet {
+            flag,
+            route: "with orchestrate".to_string(),
+        }),
+        Commands::Generate(_) | Commands::LowerAlgorithm { .. } => None,
+        _ => Some(CliError::Usage {
+            detail: format!(
+                "{flag} names the instance of a generic document that generate or \
+                 lower-algorithm makes (docs/adr/0166, D6), and applies to those two alone"
+            ),
+        }),
     }
 }
 

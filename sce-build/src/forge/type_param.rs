@@ -1,0 +1,964 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+//! The parameters a generic document declares, and the arguments an import
+//! passes them (docs/adr/0166, D1 to D3 and D6).
+//!
+//! A document of the `algorithm`, `event-schema` or `union` kind, or a
+//! `codec` of `sce:encoding="cbor"`, may declare type parameters
+//! (`<sce:type-param name of>`), bound parameters (`<sce:bound-param name
+//! min>`) and, an algorithm alone, algorithm parameters
+//! (`<sce:algorithm-param name>` holding a `<sce:signature>`), as the first
+//! children of its root. A use writes the parameter with the sigil `$`: a
+//! type as `$E` wherever the grammar takes a type, a bound as `[$N]`, and an
+//! algorithm by its name where an imported algorithm's alias is called.
+//!
+//! An import of a generic gives each parameter exactly one argument
+//! (`<sce:type-arg name type>`, `<sce:bound-arg name bound>`,
+//! `<sce:algorithm-arg name ref>`). `sce-codegen`'s `--type-arg`,
+//! `--bound-arg` and `--algorithm-arg` give the root document's, read as an
+//! import's are ([`scope`]).
+//!
+//! What this module holds is the reading: the declarations, the arguments, and
+//! the rules a reader decides alone. A generic generates nothing of its own:
+//! each instance is the document its arguments make (D5), and until an
+//! instance is made a generic and every import of one are refused by name
+//! where they would be generated ([`hold_import`], [`hold_root`]).
+
+use std::cell::RefCell;
+use std::collections::BTreeSet;
+
+use serde::Serialize;
+
+use crate::forge::error::{ForgeError, GenerateError, ImportError, Located, ValidationError};
+use crate::forge::model::{AlgorithmSignature, ForgeKind, ParsedForge, SCE_NAMESPACE};
+use crate::forge::parser::{located, sce_children, sce_children_among};
+use crate::forge::value_type::{is_parameter_name, Bound, WrittenType};
+
+/// The kinds that take parameters, as a refusal names them (D1).
+pub const PARAMETRIC_KINDS: &str =
+    "an algorithm, an event schema, a union or a codec of sce:encoding=\"cbor\"";
+
+/// The elements that declare a parameter, in the order D1 lists them.
+const DECLARATIONS: &[&str] = &["type-param", "bound-param", "algorithm-param"];
+
+/// What a contract on an algorithm parameter is written with, refused until a
+/// signature carries one (D2).
+const CONTRACTS: &[&str] = &["require", "ensure"];
+
+/// A class a type parameter's `of=` names (D2): a structural predicate the
+/// build decides of every type, so a type holds a class in one way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum TypeClass {
+    /// Not an `optional` at its top.
+    Present,
+    /// Holds no map and no set at any depth.
+    Wire,
+    /// A key a body compares with `===`.
+    Key,
+    /// What one field of a record an algorithm takes holds.
+    Entry,
+    /// A fixed-width number, `bool` or an enum.
+    Scalar,
+    /// A type that writes no bound at its top.
+    Fixed,
+    /// A record type.
+    Record,
+    /// A type that has its one deterministic CBOR form.
+    Cbor,
+    /// The eight integer types.
+    Integer,
+    /// `uint8` to `uint64`.
+    Unsigned,
+    /// `int8` to `int64`.
+    Signed,
+    /// `float32` and `float64`.
+    Float,
+}
+
+impl TypeClass {
+    /// Every class, in the order D2's table lists them.
+    pub const ALL: [Self; 12] = [
+        Self::Present,
+        Self::Wire,
+        Self::Key,
+        Self::Entry,
+        Self::Scalar,
+        Self::Fixed,
+        Self::Record,
+        Self::Cbor,
+        Self::Integer,
+        Self::Unsigned,
+        Self::Signed,
+        Self::Float,
+    ];
+
+    /// The class as `of=` spells it.
+    pub fn as_attr(self) -> &'static str {
+        match self {
+            Self::Present => "present",
+            Self::Wire => "wire",
+            Self::Key => "key",
+            Self::Entry => "entry",
+            Self::Scalar => "scalar",
+            Self::Fixed => "fixed",
+            Self::Record => "record",
+            Self::Cbor => "cbor",
+            Self::Integer => "integer",
+            Self::Unsigned => "unsigned",
+            Self::Signed => "signed",
+            Self::Float => "float",
+        }
+    }
+
+    /// The class `word` spells, or `None` for a word that is none.
+    pub fn from_attr(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|class| class.as_attr() == word)
+    }
+}
+
+/// `<sce:type-param name of>`: a type the document does not fix, ranging over
+/// the types that hold every class of `classes` (every type where it is
+/// empty).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct TypeParameter {
+    pub name: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub classes: Vec<TypeClass>,
+    /// The declaration's line, where a refusal of it is placed.
+    #[serde(skip)]
+    pub line: Option<u32>,
+}
+
+/// `<sce:bound-param name min>`: a bound of at least `min` and at most
+/// 2^32 - 1.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct BoundParameter {
+    pub name: String,
+    pub min: u32,
+    #[serde(skip)]
+    pub line: Option<u32>,
+}
+
+/// `<sce:algorithm-param name>`: an algorithm of the declared signature, given
+/// at each import, called by its name.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct AlgorithmParameter {
+    pub name: String,
+    pub signature: AlgorithmSignature,
+    #[serde(skip)]
+    pub line: Option<u32>,
+}
+
+/// The sort of a parameter: what its argument is and where it is written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sort {
+    Type,
+    Bound,
+    Algorithm,
+}
+
+impl Sort {
+    /// The sort as a refusal names it.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Type => "type",
+            Self::Bound => "bound",
+            Self::Algorithm => "algorithm",
+        }
+    }
+}
+
+/// The parameters one document declares (D1), each name unique among them.
+#[derive(Debug, Clone, Default, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct Parameters {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub types: Vec<TypeParameter>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub bounds: Vec<BoundParameter>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub algorithms: Vec<AlgorithmParameter>,
+}
+
+impl Parameters {
+    /// Whether the document declares none: a written document, not a generic.
+    pub fn is_empty(&self) -> bool {
+        self.types.is_empty() && self.bounds.is_empty() && self.algorithms.is_empty()
+    }
+
+    /// The sort of the parameter `name` names, or `None` for a name no
+    /// parameter has.
+    pub fn sort_of(&self, name: &str) -> Option<Sort> {
+        if self.types.iter().any(|p| p.name == name) {
+            Some(Sort::Type)
+        } else if self.bounds.iter().any(|p| p.name == name) {
+            Some(Sort::Bound)
+        } else if self.algorithms.iter().any(|p| p.name == name) {
+            Some(Sort::Algorithm)
+        } else {
+            None
+        }
+    }
+
+    /// Every parameter's name, sort and line, in declaration order by sort.
+    pub fn each(&self) -> Vec<(&str, Sort, Option<u32>)> {
+        let types = self
+            .types
+            .iter()
+            .map(|p| (p.name.as_str(), Sort::Type, p.line));
+        let bounds = self
+            .bounds
+            .iter()
+            .map(|p| (p.name.as_str(), Sort::Bound, p.line));
+        let algorithms = self
+            .algorithms
+            .iter()
+            .map(|p| (p.name.as_str(), Sort::Algorithm, p.line));
+        types.chain(bounds).chain(algorithms).collect()
+    }
+}
+
+/// `<sce:type-arg name type>`: the type a parameter is given, in the
+/// importer's names.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct TypeArgument {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub ty: WrittenType,
+    #[serde(skip)]
+    pub line: Option<u32>,
+}
+
+/// `<sce:bound-arg name bound>`: a number, a named limit of the importer, or
+/// a bound parameter of a generic importer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct BoundArgument {
+    pub name: String,
+    pub bound: Bound,
+    #[serde(skip)]
+    pub line: Option<u32>,
+}
+
+/// `<sce:algorithm-arg name ref>`: the alias of an algorithm the importer
+/// imports, or an algorithm parameter of a generic importer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct AlgorithmArgument {
+    pub name: String,
+    #[serde(rename = "ref")]
+    pub alias: String,
+    #[serde(skip)]
+    pub line: Option<u32>,
+}
+
+/// The arguments one import passes (D3), or the command line passes the root
+/// document (D6).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct Arguments {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub types: Vec<TypeArgument>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub bounds: Vec<BoundArgument>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub algorithms: Vec<AlgorithmArgument>,
+}
+
+impl Arguments {
+    /// Whether no argument is passed.
+    pub fn is_empty(&self) -> bool {
+        self.types.is_empty() && self.bounds.is_empty() && self.algorithms.is_empty()
+    }
+
+    /// Every argument's name and sort, in the order of the sorts.
+    pub fn each(&self) -> Vec<(&str, Sort)> {
+        let types = self.types.iter().map(|a| (a.name.as_str(), Sort::Type));
+        let bounds = self.bounds.iter().map(|a| (a.name.as_str(), Sort::Bound));
+        let algorithms = self
+            .algorithms
+            .iter()
+            .map(|a| (a.name.as_str(), Sort::Algorithm));
+        types.chain(bounds).chain(algorithms).collect()
+    }
+}
+
+/// The 1-based line `node` starts on.
+fn line_of(node: &roxmltree::Node) -> Option<u32> {
+    Some(node.document().text_pos_at(node.range().start).row)
+}
+
+/// `node`'s attribute `attr`, or the refusal of its absence.
+fn required<'a>(
+    node: &roxmltree::Node<'a, '_>,
+    element: &str,
+    attr: &str,
+    doc_name: &str,
+) -> Result<&'a str, Located<ForgeError>> {
+    node.attribute(attr).ok_or_else(|| {
+        located(
+            node,
+            doc_name,
+            ValidationError::MissingAttribute {
+                element: element.to_string(),
+                attr: attr.to_string(),
+            },
+        )
+    })
+}
+
+/// A parameter's or an argument's `name`, held to the spelling a use writes
+/// after its sigil.
+fn read_name(
+    node: &roxmltree::Node,
+    element: &str,
+    doc_name: &str,
+) -> Result<String, Located<ForgeError>> {
+    let name = required(node, element, "name", doc_name)?;
+    if !is_parameter_name(name) {
+        return Err(located(
+            node,
+            doc_name,
+            ValidationError::AttributeRuleViolated {
+                element: element.to_string(),
+                attr: "name".into(),
+                value: name.to_string(),
+                rule: "a parameter's name is spelled as an alias is, a letter or `_` and then \
+                       letters, digits and `_` (docs/adr/0166, D1)"
+                    .into(),
+            },
+        ));
+    }
+    Ok(name.to_string())
+}
+
+/// What a document of `kind` is, as a refusal of a declaration names it, and
+/// whether it takes type and bound parameters (D1).
+fn takes_parameters(root: &roxmltree::Node, kind: ForgeKind) -> (String, bool) {
+    match kind {
+        ForgeKind::Algorithm | ForgeKind::EventSchema | ForgeKind::Union => {
+            (kind.as_attr().to_string(), true)
+        }
+        ForgeKind::Codec => match root.attribute((SCE_NAMESPACE, "encoding")) {
+            Some("cbor") => (kind.as_attr().to_string(), true),
+            Some(other) => (format!("codec of sce:encoding=\"{other}\""), false),
+            None => ("codec of the binary encoding".to_string(), false),
+        },
+        _ => (kind.as_attr().to_string(), false),
+    }
+}
+
+/// The parameters `root` declares, a document of `kind` (D1 and D2): every
+/// forge document is read through here, so a kind that takes none refuses a
+/// declaration by name, before anything reads a type of it.
+pub(crate) fn read_parameters(
+    root: &roxmltree::Node,
+    kind: ForgeKind,
+    doc_name: &str,
+) -> Result<Parameters, Located<ForgeError>> {
+    hold_declarations_first(root, doc_name)?;
+    let (kind_text, parametric) = takes_parameters(root, kind);
+    let mut parameters = Parameters::default();
+    let mut names: BTreeSet<String> = BTreeSet::new();
+    for node in sce_children_among(root, DECLARATIONS) {
+        let local = node.tag_name().name();
+        let element = format!("<sce:{local}>");
+        let name = read_name(&node, &element, doc_name)?;
+        let written = format!("<sce:{local} name=\"{name}\">");
+        let admitted = if local == "algorithm-param" {
+            kind == ForgeKind::Algorithm
+        } else {
+            parametric
+        };
+        if !admitted {
+            let takes = if local == "algorithm-param" {
+                "an algorithm"
+            } else {
+                PARAMETRIC_KINDS
+            };
+            return Err(located(
+                &node,
+                doc_name,
+                ValidationError::KindNotParametric {
+                    element: written,
+                    kind: kind_text,
+                    takes: takes.to_string(),
+                },
+            ));
+        }
+        if !names.insert(name.clone()) {
+            return Err(located(
+                &node,
+                doc_name,
+                ValidationError::DuplicateId {
+                    kind,
+                    what: "parameter".into(),
+                    id: name,
+                },
+            ));
+        }
+        let line = line_of(&node);
+        match local {
+            "type-param" => {
+                let mut classes = Vec::new();
+                for word in node.attribute("of").unwrap_or_default().split_whitespace() {
+                    let Some(class) = TypeClass::from_attr(word) else {
+                        return Err(located(
+                            &node,
+                            doc_name,
+                            ValidationError::InvalidAttribute {
+                                element: written,
+                                attr: "of".into(),
+                                value: word.to_string(),
+                                allowed: TypeClass::ALL
+                                    .iter()
+                                    .map(|class| class.as_attr().to_string())
+                                    .collect(),
+                            },
+                        ));
+                    };
+                    if !classes.contains(&class) {
+                        classes.push(class);
+                    }
+                }
+                parameters.types.push(TypeParameter {
+                    name,
+                    classes,
+                    line,
+                });
+            }
+            "bound-param" => {
+                let min = match node.attribute("min") {
+                    None => 1,
+                    Some(text) => match text.trim().parse::<u32>() {
+                        Ok(min) if min > 0 => min,
+                        _ => {
+                            return Err(located(
+                                &node,
+                                doc_name,
+                                ValidationError::AttributeRuleViolated {
+                                    element: written,
+                                    attr: "min".into(),
+                                    value: text.to_string(),
+                                    rule: "the fewest a bound parameter ranges over, a positive \
+                                           integer that fits in 32 bits (docs/adr/0166, D2)"
+                                        .into(),
+                                },
+                            ))
+                        }
+                    },
+                };
+                parameters.bounds.push(BoundParameter { name, min, line });
+            }
+            _ => {
+                if let Some(contract) = sce_children_among(&node, CONTRACTS).next() {
+                    return Err(located(
+                        &contract,
+                        doc_name,
+                        ValidationError::AlgorithmParamContract {
+                            name,
+                            contract: format!("<sce:{}>", contract.tag_name().name()),
+                        },
+                    ));
+                }
+                let Some(signature) = sce_children(&node, "signature").next() else {
+                    return Err(located(
+                        &node,
+                        doc_name,
+                        ValidationError::MissingElement {
+                            kind: ForgeKind::Algorithm,
+                            element: "sce:signature".into(),
+                        },
+                    ));
+                };
+                let signature =
+                    crate::forge::parser::parse_algorithm_signature(&signature, doc_name)?;
+                parameters.algorithms.push(AlgorithmParameter {
+                    name,
+                    signature,
+                    line,
+                });
+            }
+        }
+    }
+    Ok(parameters)
+}
+
+/// Whether `node` declares a parameter.
+fn is_declaration(node: &roxmltree::Node) -> bool {
+    node.tag_name().namespace() == Some(SCE_NAMESPACE)
+        && DECLARATIONS.contains(&node.tag_name().name())
+}
+
+/// The declarations are the first children of the root, before its imports
+/// (D1): one place a reader of the document finds every parameter.
+fn hold_declarations_first(
+    root: &roxmltree::Node,
+    doc_name: &str,
+) -> Result<(), Located<ForgeError>> {
+    let mut other = None;
+    for child in root.children().filter(roxmltree::Node::is_element) {
+        if !is_declaration(&child) {
+            if other.is_none() {
+                other = Some(child);
+            }
+        } else if let Some(before) = other {
+            return Err(located(
+                &child,
+                doc_name,
+                ValidationError::AttributeRuleViolated {
+                    element: format!("<sce:{}>", child.tag_name().name()),
+                    attr: "(element)".into(),
+                    value: String::new(),
+                    rule: format!(
+                        "a document declares its parameters as the first children of its \
+                         <scxml> root, and this one follows <{}> (docs/adr/0166, D1)",
+                        before.tag_name().name()
+                    ),
+                },
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// A statechart declares no parameter (D1: its types reach the events it takes
+/// and sends, and an event's name names one schema), and names none.
+pub(crate) fn refuse_in_statechart(
+    root: &roxmltree::Node,
+    doc_name: &str,
+) -> Result<(), Located<ForgeError>> {
+    if let Some(node) = root
+        .children()
+        .find(|child| child.is_element() && is_declaration(child))
+    {
+        let local = node.tag_name().name();
+        let name = node.attribute("name").unwrap_or_default();
+        return Err(located(
+            &node,
+            doc_name,
+            ValidationError::KindNotParametric {
+                element: format!("<sce:{local} name=\"{name}\">"),
+                kind: ForgeKind::Statechart.as_attr().to_string(),
+                takes: PARAMETRIC_KINDS.to_string(),
+            },
+        ));
+    }
+    hold_uses(root, &Parameters::default(), doc_name, Uses::TypesOnly)
+}
+
+/// The arguments `import`, an `<sce:import>`, passes (D3).
+pub(crate) fn read_arguments(
+    import: &roxmltree::Node,
+    doc_name: &str,
+) -> Result<Arguments, Located<ForgeError>> {
+    let mut arguments = Arguments::default();
+    let mut names: BTreeSet<String> = BTreeSet::new();
+    for node in sce_children_among(import, &["type-arg", "bound-arg", "algorithm-arg"]) {
+        let local = node.tag_name().name();
+        let element = format!("<sce:{local}>");
+        let name = read_name(&node, &element, doc_name)?;
+        let written = format!("<sce:{local} name=\"{name}\">");
+        if !names.insert(name.clone()) {
+            return Err(located(
+                &node,
+                doc_name,
+                ValidationError::AttributeRuleViolated {
+                    element: written,
+                    attr: "name".into(),
+                    value: name,
+                    rule: "each parameter takes exactly one argument at an import \
+                           (docs/adr/0166, D3)"
+                        .into(),
+                },
+            ));
+        }
+        let line = line_of(&node);
+        match local {
+            "type-arg" => {
+                let text = required(&node, &written, "type", doc_name)?;
+                let ty = WrittenType::read(text).map_err(|refusal| {
+                    located(
+                        &node,
+                        doc_name,
+                        ValidationError::AttributeRuleViolated {
+                            element: written.clone(),
+                            attr: "type".into(),
+                            value: text.to_string(),
+                            rule: refusal.rule(),
+                        },
+                    )
+                })?;
+                arguments.types.push(TypeArgument { name, ty, line });
+            }
+            "bound-arg" => {
+                let text = required(&node, &written, "bound", doc_name)?;
+                let bound = Bound::read(text).map_err(|refusal| {
+                    located(
+                        &node,
+                        doc_name,
+                        ValidationError::AttributeRuleViolated {
+                            element: written.clone(),
+                            attr: "bound".into(),
+                            value: text.to_string(),
+                            rule: refusal.rule(),
+                        },
+                    )
+                })?;
+                arguments.bounds.push(BoundArgument { name, bound, line });
+            }
+            _ => {
+                let alias = required(&node, &written, "ref", doc_name)?.to_string();
+                arguments
+                    .algorithms
+                    .push(AlgorithmArgument { name, alias, line });
+            }
+        }
+    }
+    Ok(arguments)
+}
+
+/// Which uses [`hold_uses`] reads: a statechart's `sce:type` alone, whose
+/// expressions may spell `$` as an ECMAScript name does, or every use a
+/// generic writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Uses {
+    TypesOnly,
+    Every,
+}
+
+/// The parameter names `text` reads after `prefix` (`_x.limits.$`,
+/// `_x.types.$`): what an expression reads a bound's number or a numeric
+/// type's width by (D2).
+fn read_after<'t>(text: &'t str, prefix: &str) -> Vec<&'t str> {
+    text.match_indices(prefix)
+        .map(|(at, _)| {
+            let rest = &text[at + prefix.len()..];
+            let len = rest
+                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                .unwrap_or(rest.len());
+            &rest[..len]
+        })
+        .collect()
+}
+
+/// Every use of a parameter in `root` names one the document declares, of
+/// the sort written there (`type-param/unknown-parameter`), and every
+/// parameter has a use (`type-param/parameter-unused`), D1: a parameter no
+/// slot, type or call names would make an instance's identity hang on an
+/// argument that changes none of its values.
+pub(crate) fn hold_uses(
+    root: &roxmltree::Node,
+    parameters: &Parameters,
+    doc_name: &str,
+    uses: Uses,
+) -> Result<(), Located<ForgeError>> {
+    let mut used: BTreeSet<String> = BTreeSet::new();
+    for node in root.descendants().filter(roxmltree::Node::is_element) {
+        let sce_element = node.tag_name().namespace() == Some(SCE_NAMESPACE);
+        let local = node.tag_name().name();
+        for attr in node.attributes() {
+            let value = attr.value();
+            let place = format!("<{local}> {}=\"{value}\"", attr.name());
+            let mut met = |name: &str, sort: Sort| -> Result<(), Located<ForgeError>> {
+                match parameters.sort_of(name) {
+                    Some(declared) if declared == sort => {
+                        used.insert(name.to_string());
+                        Ok(())
+                    }
+                    found => Err(located(
+                        &node,
+                        doc_name,
+                        ValidationError::UnknownParameter {
+                            place: place.clone(),
+                            written: format!("${name}"),
+                            reason: match found {
+                                Some(declared) => format!(
+                                    "names the {} parameter `{name}` where a {} is written",
+                                    declared.word(),
+                                    sort.word()
+                                ),
+                                None => "names no parameter of the document".to_string(),
+                            },
+                        },
+                    )),
+                }
+            };
+            let holds_a_type = attr.name() == "type"
+                && (attr.namespace() == Some(SCE_NAMESPACE)
+                    || (sce_element && attr.namespace().is_none()));
+            if holds_a_type && value.contains('$') {
+                if let Ok(ty) = WrittenType::read(value) {
+                    for name in ty.type_params() {
+                        met(name, Sort::Type)?;
+                    }
+                    for name in ty.bound_params() {
+                        met(name, Sort::Bound)?;
+                    }
+                }
+            }
+            if uses == Uses::TypesOnly {
+                continue;
+            }
+            if sce_element && local == "bound-arg" && attr.name() == "bound" {
+                if let Some(name) = value.trim().strip_prefix('$') {
+                    met(name, Sort::Bound)?;
+                }
+            }
+            for name in read_after(value, "_x.limits.$") {
+                met(name, Sort::Bound)?;
+            }
+            for name in read_after(value, "_x.types.$") {
+                met(name, Sort::Type)?;
+            }
+            // An algorithm parameter is used where it is called, by an
+            // expression or a `<sce:call target>`, or handed on to an import.
+            if parameters.algorithms.is_empty() {
+                continue;
+            }
+            let mut callees: Vec<String> = Vec::new();
+            if sce_element
+                && ((local == "call" && attr.name() == "target")
+                    || (local == "algorithm-arg" && attr.name() == "ref"))
+            {
+                callees.push(value.trim().to_string());
+            } else if let Ok((whole, others)) = crate::forge::expr::called_names(value) {
+                callees.extend(whole);
+                callees.extend(others);
+            }
+            for callee in callees {
+                if parameters.algorithms.iter().any(|p| p.name == callee) {
+                    used.insert(callee);
+                }
+            }
+        }
+    }
+    if let Some((name, _, line)) = parameters
+        .each()
+        .into_iter()
+        .find(|(name, _, _)| !used.contains(*name))
+    {
+        let sort = parameters.sort_of(name).unwrap_or(Sort::Type);
+        return Err(Located::new(
+            ValidationError::ParameterUnused {
+                element: format!("<sce:{}-param name=\"{name}\">", sort.word()),
+                name: name.to_string(),
+            }
+            .into(),
+            doc_name,
+            line,
+            None,
+        ));
+    }
+    Ok(())
+}
+
+/// Each parameter of `parameters` has exactly one argument in `arguments`,
+/// of its sort, and each argument names a parameter (D3). `site` says where
+/// the arguments are written, `document` names the generic.
+pub fn hold_arguments(
+    parameters: &Parameters,
+    arguments: &Arguments,
+    site: &str,
+    document: &str,
+) -> Result<(), ImportError> {
+    for (name, sort) in arguments.each() {
+        let reason = match parameters.sort_of(name) {
+            Some(declared) if declared == sort => continue,
+            Some(declared) => format!(
+                "gives the {} parameter `{name}` of `{document}` a {} argument",
+                declared.word(),
+                sort.word()
+            ),
+            None if parameters.is_empty() => {
+                format!("is given to `{document}`, which declares no parameter")
+            }
+            None => format!(
+                "names no parameter of `{document}`, whose parameters are {}",
+                parameters
+                    .each()
+                    .iter()
+                    .map(|(name, _, _)| format!("`{name}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        };
+        return Err(ImportError::ArgumentUnknown {
+            site: site.to_string(),
+            argument: format!("the {} argument `{name}`", sort.word()),
+            reason,
+        });
+    }
+    let given: BTreeSet<&str> = arguments.each().into_iter().map(|(name, _)| name).collect();
+    if let Some((name, sort, _)) = parameters
+        .each()
+        .into_iter()
+        .find(|(name, _, _)| !given.contains(name))
+    {
+        return Err(ImportError::ArgumentMissing {
+            site: site.to_string(),
+            sort: sort.word().to_string(),
+            parameter: name.to_string(),
+            document: document.to_string(),
+        });
+    }
+    Ok(())
+}
+
+/// The refusal of an instance this build cannot make: a generic generates
+/// nothing of its own, and its instance at its arguments is the document its
+/// elaboration makes (D5 and D6), which is no part of this build.
+fn no_instance(document: &str) -> GenerateError {
+    GenerateError::unsupported(format!(
+        "`{document}` is a generic document (docs/adr/0166, D1), which generates nothing of \
+         its own; its instance at its arguments is the document the elaboration of D5 makes, \
+         and no elaboration is part of this build"
+    ))
+}
+
+/// The document an import reads, `parsed`, held to the arguments the import
+/// passes it (D3): every parameter has its argument and every argument its
+/// parameter, and a generic, with every argument given, is refused where it
+/// would be read as an instance, since none is made ([`no_instance`]). A
+/// written document that is passed no argument is read as it always was.
+pub fn hold_import(
+    parsed: &ParsedForge,
+    src: &str,
+    arguments: &Arguments,
+    doc_name: &str,
+) -> Result<(), Located<ForgeError>> {
+    if parsed.parameters.is_empty() && arguments.is_empty() {
+        return Ok(());
+    }
+    let document = parsed.document.name().to_string();
+    let site = format!("<sce:import src=\"{src}\">");
+    hold_arguments(&parsed.parameters, arguments, &site, &document)
+        .map_err(|refused| Located::new(refused.into(), doc_name, None, None))?;
+    Err(Located::new(
+        no_instance(&document).into(),
+        doc_name,
+        None,
+        None,
+    ))
+}
+
+thread_local! {
+    static ROOT: RefCell<Arguments> = RefCell::new(Arguments::default());
+}
+
+/// The arguments `sce-codegen`'s `--type-arg`, `--bound-arg` and
+/// `--algorithm-arg` give the root document, for a thread's run, until the
+/// guard is dropped (D6): the one document generated, never a set, which
+/// refuses them (`type-param/argument-flag-in-a-set`).
+pub struct Scope {
+    before: Option<Arguments>,
+}
+
+impl Drop for Scope {
+    fn drop(&mut self) {
+        if let Some(before) = self.before.take() {
+            ROOT.with(|root| *root.borrow_mut() = before);
+        }
+    }
+}
+
+/// Run under `arguments` as the root document's, until the guard is dropped.
+pub fn scope(arguments: &Arguments) -> Scope {
+    let before = ROOT.with(|root| root.replace(arguments.clone()));
+    Scope {
+        before: Some(before),
+    }
+}
+
+/// The root document, `parsed`, held to the arguments the command line gives
+/// it (D6), read as an import's are: a written document given none is
+/// generated as it always was, and a generic, given every argument, is refused
+/// where it would be generated, since no instance is made ([`no_instance`]).
+pub fn hold_root(parsed: &ParsedForge, doc_name: &str) -> Result<(), Located<ForgeError>> {
+    let arguments = ROOT.with(|root| root.borrow().clone());
+    if parsed.parameters.is_empty() && arguments.is_empty() {
+        return Ok(());
+    }
+    let document = parsed.document.name().to_string();
+    hold_arguments(
+        &parsed.parameters,
+        &arguments,
+        "the command line (--type-arg, --bound-arg, --algorithm-arg)",
+        &document,
+    )
+    .map_err(|refused| Located::new(refused.into(), doc_name, None, None))?;
+    Err(Located::new(
+        no_instance(&document).into(),
+        doc_name,
+        None,
+        None,
+    ))
+}
+
+/// The arguments the command line writes, each `NAME=VALUE` read as the
+/// import's element of its sort reads its attribute (D6), or the sentence of
+/// the first that is not one.
+pub fn arguments_from_flags(
+    types: &[String],
+    bounds: &[String],
+    algorithms: &[String],
+) -> Result<Arguments, String> {
+    fn split<'t>(flag: &str, text: &'t str) -> Result<(&'t str, &'t str), String> {
+        match text.split_once('=') {
+            Some((name, value)) if is_parameter_name(name.trim()) => Ok((name.trim(), value)),
+            _ => Err(format!(
+                "{flag} {text}: expected NAME=VALUE, NAME a parameter's name (docs/adr/0166, D6)"
+            )),
+        }
+    }
+    let mut arguments = Arguments::default();
+    let mut names: BTreeSet<String> = BTreeSet::new();
+    let mut claim = |flag: &str, name: &str| {
+        if names.insert(name.to_string()) {
+            Ok(())
+        } else {
+            Err(format!("{flag} {name}: the parameter is given twice"))
+        }
+    };
+    for text in types {
+        let (name, value) = split("--type-arg", text)?;
+        claim("--type-arg", name)?;
+        let ty = WrittenType::read(value)
+            .map_err(|refusal| format!("--type-arg {text}: {}", refusal.rule()))?;
+        arguments.types.push(TypeArgument {
+            name: name.to_string(),
+            ty,
+            line: None,
+        });
+    }
+    for text in bounds {
+        // A bound's own spelling holds `=` (`name=N`): the parameter's name is
+        // what comes before the first.
+        let (name, value) = split("--bound-arg", text)?;
+        claim("--bound-arg", name)?;
+        let bound = Bound::read(value)
+            .map_err(|refusal| format!("--bound-arg {text}: {}", refusal.rule()))?;
+        arguments.bounds.push(BoundArgument {
+            name: name.to_string(),
+            bound,
+            line: None,
+        });
+    }
+    for text in algorithms {
+        let (name, value) = split("--algorithm-arg", text)?;
+        claim("--algorithm-arg", name)?;
+        arguments.algorithms.push(AlgorithmArgument {
+            name: name.to_string(),
+            alias: value.to_string(),
+            line: None,
+        });
+    }
+    Ok(arguments)
+}

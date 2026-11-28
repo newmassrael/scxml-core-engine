@@ -55050,6 +55050,7 @@ mod tests {
             flag_binds: Vec::new(),
             presence: None,
             requires: None,
+            arguments: Default::default(),
         }];
         let opts = crate::ForgeCompileOptions {
             go_module_prefix: None,
@@ -55070,6 +55071,7 @@ mod tests {
             flag_binds: Vec::new(),
             presence: None,
             requires: None,
+            arguments: Default::default(),
         }];
         let opts = crate::ForgeCompileOptions {
             go_module_prefix: Some("".to_string()),
@@ -55090,6 +55092,7 @@ mod tests {
             flag_binds: Vec::new(),
             presence: None,
             requires: None,
+            arguments: Default::default(),
         }];
         let opts = crate::ForgeCompileOptions {
             go_module_prefix: Some("github.com/acme /gen".to_string()),
@@ -55110,6 +55113,7 @@ mod tests {
             flag_binds: Vec::new(),
             presence: None,
             requires: None,
+            arguments: Default::default(),
         }];
         let opts = crate::ForgeCompileOptions {
             go_module_prefix: Some("github.com/acme/gen".to_string()),
@@ -55140,6 +55144,7 @@ mod tests {
             flag_binds: Vec::new(),
             presence: None,
             requires: None,
+            arguments: Default::default(),
         }];
         let opts = crate::ForgeCompileOptions {
             go_module_prefix: None,
@@ -55161,6 +55166,7 @@ mod tests {
             flag_binds: Vec::new(),
             presence: None,
             requires: None,
+            arguments: Default::default(),
         }
     }
 
@@ -55174,6 +55180,7 @@ mod tests {
             flag_binds: Vec::new(),
             presence: None,
             requires: None,
+            arguments: Default::default(),
         }
     }
 

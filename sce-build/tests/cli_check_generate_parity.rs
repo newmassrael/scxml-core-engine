@@ -378,6 +378,32 @@ const GENERATE_FLAGS: &[FlagFacts] = &[
          returns, which is a refusal; global, so `check` carries it too — \
          measured by `a_limit_moves_every_bound_that_names_it`",
     ),
+    f(
+        "--type-arg",
+        Reach::Verdict,
+        None,
+        "rust",
+        "binds a type parameter of the generic document read, refused where \
+         no parameter takes it (docs/adr/0166, D6); global, so `check` \
+         carries it too — measured by \
+         `a_document_declares_its_parameters_and_an_import_passes_their_arguments`",
+    ),
+    f(
+        "--bound-arg",
+        Reach::Verdict,
+        None,
+        "rust",
+        "binds a bound parameter of the generic document read, as \
+         `--type-arg` binds a type parameter (docs/adr/0166, D6)",
+    ),
+    f(
+        "--algorithm-arg",
+        Reach::Verdict,
+        None,
+        "rust",
+        "binds an algorithm parameter of the generic document read, as \
+         `--type-arg` binds a type parameter (docs/adr/0166, D6)",
+    ),
     // ⚠ Rooted at the fixture's own directory, not `.`: the source hash
     // covers every `*.scxml` under the root, and at the repository root
     // that set includes the documents other tests write while this one
