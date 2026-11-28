@@ -27,7 +27,7 @@ use sce_forge_runtime::codec::VecSink;
 pub struct CodecZenohSourceInfoZidField;
 
 impl ::sce_forge_runtime::codec::HoldsBytes<CodecZenohSourceInfoZidField> for ::sce_forge_runtime::codec::Inline {
-    type Bytes = ::sce_forge_runtime::codec::InlineBytes<16>;
+    type Bytes = ::sce_forge_runtime::codec::SceBytes<16, ::sce_forge_runtime::portable::Inline>;
 }
 
 /// What `CodecZenohSourceInfoIn` and the codecs it holds ask of a storage profile.

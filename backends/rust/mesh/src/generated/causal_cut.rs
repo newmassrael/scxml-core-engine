@@ -16,18 +16,20 @@ use super::causal_entry;
 use super::causal_known;
 use super::envelope_id;
 
-use sce_portable_bytes::{CapacityExceeded, SceOwnedList};
+use sce_portable_bytes::{BoundedList, CapacityExceeded};
 
 #[allow(clippy::all)]
 #[allow(unused_assignments)]
 #[inline]
-pub fn causal_cut(
+pub fn causal_cut<SceStorage: ::sce_portable_bytes::ListStorage>(
     members: u32,
     known: &[causal_known::CausalKnownPayload],
-    out: &mut SceOwnedList<causal_entry::CausalEntryPayload, 64>,
+    out: &mut BoundedList<causal_entry::CausalEntryPayload, 64, SceStorage>,
 ) -> Result<(), CapacityExceeded> {
-    let mut holders = SceOwnedList::<envelope_id::EnvelopeIdPayload, 64>::with_capacity(64);
-    let mut named = SceOwnedList::<envelope_id::EnvelopeIdPayload, 64>::with_capacity(64);
+    let mut holders =
+        BoundedList::<envelope_id::EnvelopeIdPayload, 64, SceStorage>::with_capacity(64);
+    let mut named =
+        BoundedList::<envelope_id::EnvelopeIdPayload, 64, SceStorage>::with_capacity(64);
     let mut first_hi: u64 = 0;
     let mut first_lo: u64 = 0;
     let mut found: bool = false;
@@ -68,7 +70,8 @@ pub fn causal_cut(
     out.clear();
     out.reserve(64);
     if holders.len() as u32 >= members {
-        let mut listed = SceOwnedList::<envelope_id::EnvelopeIdPayload, 64>::with_capacity(64);
+        let mut listed =
+            BoundedList::<envelope_id::EnvelopeIdPayload, 64, SceStorage>::with_capacity(64);
         let mut fresh: bool = false;
         let mut low: u64 = 0;
         for &author in known.iter() {
@@ -93,7 +96,9 @@ pub fn causal_cut(
                 listed.push(judged)?;
                 low = author.seq;
                 let mut naming =
-                    SceOwnedList::<envelope_id::EnvelopeIdPayload, 64>::with_capacity(64);
+                    BoundedList::<envelope_id::EnvelopeIdPayload, 64, SceStorage>::with_capacity(
+                        64,
+                    );
                 for &entry in known.iter() {
                     if entry.hi == author.hi && entry.lo == author.lo {
                         if entry.seq < low {

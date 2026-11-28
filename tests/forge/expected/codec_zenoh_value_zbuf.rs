@@ -31,7 +31,7 @@ use super::codec_zenoh_value_slice::CodecZenohValueSliceOwned;
 pub struct CodecZenohValueZbufValueField;
 
 impl ::sce_forge_runtime::codec::HoldsBytes<CodecZenohValueZbufValueField> for ::sce_forge_runtime::codec::Inline {
-    type Bytes = ::sce_forge_runtime::codec::InlineBytes<4294967295>;
+    type Bytes = ::sce_forge_runtime::codec::SceBytes<4294967295, ::sce_forge_runtime::portable::Inline>;
 }
 
 /// The field `slices` of `CodecZenohValueZbuf`, which a storage profile
