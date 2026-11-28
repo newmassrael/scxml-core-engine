@@ -789,8 +789,15 @@ TEST_F(NativeActionRunsUnderTheInterpreterTest, AReleaseThatCannotBeHonouredIsRe
          R"(<sce:action name="take" effect="duty" released-by="give"/></transition></state>)"
          R"(<state id="t"><onexit><sce:action name="give" effect="duty"/></onexit></state>)",
          "take", "give",
-         "released-by is stated only on an action of an <onentry>: it names the action of the same state's <onexit> "
-         "that gives back what the entry took"},
+         "released-by is stated only on an action that is a direct child of an <onentry>: it names the action of the "
+         "same state's <onexit> that gives back what the entry took"},
+        {"inside a <foreach> of an <onentry>",
+         R"(<state id="s"><onentry><foreach array="[1, 2]" item="x">)"
+         R"(<sce:action name="take" effect="duty" released-by="give"/></foreach></onentry>)"
+         R"(<onexit><sce:action name="give" effect="duty"/></onexit></state>)",
+         "take", "give",
+         "released-by is stated only on an action that is a direct child of an <onentry>: it names the action of the "
+         "same state's <onexit> that gives back what the entry took"},
         {"on a notice",
          R"(<state id="s"><onentry><sce:action name="note" effect="notice" released-by="give"/></onentry>)"
          R"(<onexit><sce:action name="give" effect="duty"/></onexit></state>)",

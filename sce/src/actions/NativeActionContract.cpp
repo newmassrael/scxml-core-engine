@@ -22,16 +22,18 @@ namespace {
 
 using ActionList = std::vector<std::shared_ptr<IActionNode>>;
 
-void collect(const ActionList &actions, const IStateNode &state, Site site, std::vector<Occurrence> &out) {
+// `direct` is whether `actions` is the block itself, written in the state, rather than a
+// block an `<if>` or a `<foreach>` of it holds.
+void collect(const ActionList &actions, const IStateNode &state, Site site, bool direct, std::vector<Occurrence> &out) {
     for (const auto &node : actions) {
         if (const auto *native = dynamic_cast<const NativeAction *>(node.get())) {
-            out.push_back(Occurrence{native, &state, site});
+            out.push_back(Occurrence{native, &state, site, direct});
         } else if (const auto *conditional = dynamic_cast<const IfAction *>(node.get())) {
             for (const auto &branch : conditional->getBranches()) {
-                collect(branch.actions, state, site, out);
+                collect(branch.actions, state, site, false, out);
             }
         } else if (const auto *loop = dynamic_cast<const ForeachAction *>(node.get())) {
-            collect(loop->getIterationActions(), state, site, out);
+            collect(loop->getIterationActions(), state, site, false, out);
         }
     }
 }
@@ -60,19 +62,19 @@ std::vector<Occurrence> occurrences(const SCXMLModel &model) {
     std::vector<Occurrence> out;
     for (const IStateNode *state : states) {
         for (const auto &block : state->getEntryActionBlocks()) {
-            collect(block, *state, Site::Entry, out);
+            collect(block, *state, Site::Entry, true, out);
         }
         for (const auto &block : state->getExitActionBlocks()) {
-            collect(block, *state, Site::Exit, out);
+            collect(block, *state, Site::Exit, true, out);
         }
         if (const auto initial = state->getInitialTransition()) {
-            collect(initial->getActionNodes(), *state, Site::Initial, out);
+            collect(initial->getActionNodes(), *state, Site::Initial, true, out);
         }
         // A `<history>` carries one transition, the default configuration it
         // stands for; any other state's transitions are the ones an event takes.
         const Site transitionSite = state->getType() == Type::HISTORY ? Site::HistoryDefault : Site::Transition;
         for (const auto &transition : state->getTransitions()) {
-            collect(transition->getActionNodes(), *state, transitionSite, out);
+            collect(transition->getActionNodes(), *state, transitionSite, true, out);
         }
     }
     return out;
@@ -130,9 +132,9 @@ void require(const SCXMLModel &model) {
         if (action.getReleasedBy().empty()) {
             continue;
         }
-        if (occurrence->site != Site::Entry) {
-            refuseRelease(action, "released-by is stated only on an action of an <onentry>: it names the action of "
-                                  "the same state's <onexit> that gives back what the entry took");
+        if (occurrence->site != Site::Entry || !occurrence->direct) {
+            refuseRelease(action, "released-by is stated only on an action that is a direct child of an <onentry>: it "
+                                  "names the action of the same state's <onexit> that gives back what the entry took");
         }
         if (action.getEffect() != NativeAction::Effect::Duty) {
             refuseRelease(action, std::string("a ") + word(action) +
@@ -145,7 +147,7 @@ void require(const SCXMLModel &model) {
             refuseRelease(action, "names no <sce:action> of this document");
         }
         const bool onExit = std::any_of(all.begin(), all.end(), [&](const Occurrence &other) {
-            return other.state == occurrence->state && other.site == Site::Exit &&
+            return other.state == occurrence->state && other.site == Site::Exit && other.direct &&
                    other.action->getOperation() == release;
         });
         if (!onExit) {
