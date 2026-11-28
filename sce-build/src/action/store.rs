@@ -42,9 +42,20 @@ pub trait ContentStore {
     fn record_action_result(&self, action: &Digest, result: &ActionResult) -> io::Result<()>;
 }
 
+/// The first line of a `CACHEDIR.TAG` file, by the Cache Directory Tagging
+/// Specification (<https://bford.info/cachedir/>), the file cargo writes into
+/// `target/`.
+pub const CACHEDIR_TAG_SIGNATURE: &str = "Signature: 8a477f597d28d172789f06886806bc55";
+
 /// The local action cache: `<root>/cas/<hash>` for blobs and
 /// `<root>/ac/<hash>` for encoded results, each fanned out under the hash's
 /// first two characters.
+///
+/// The root carries a `CACHEDIR.TAG`, written with the first entry: every
+/// file under it can be produced again, and a reader that walks the user's
+/// home tells a cache from state by that file alone. bx is such a reader: it
+/// records what a unit read and wrote outside its copy, and a run that adds
+/// entries here wrote nothing the next run depends on.
 pub struct LocalStore {
     root: PathBuf,
 }
@@ -89,18 +100,41 @@ impl LocalStore {
             .join(&digest.hash))
     }
 
+    /// Write an entry of a table, tagging the root as a cache first.
+    fn write_entry(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+        self.tag_as_cache()?;
+        Self::write_atomically(path, bytes)
+    }
+
+    /// Put the `CACHEDIR.TAG` at the root unless it is there.
+    fn tag_as_cache(&self) -> io::Result<()> {
+        let tag = self.root.join("CACHEDIR.TAG");
+        if tag.is_file() {
+            return Ok(());
+        }
+        Self::write_atomically(
+            &tag,
+            format!(
+                "{CACHEDIR_TAG_SIGNATURE}\n\
+                 # The action cache of sce-build (docs/adr/0097, section 3).\n\
+                 # Regenerable: every entry is produced again by the action it records.\n"
+            )
+            .as_bytes(),
+        )
+    }
+
     /// Write `bytes` to `path` so that a reader sees either no file or the
     /// whole one: into a file beside it that no other writer names (this
     /// process's id and a counter of its writes), then renamed over it.
     fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
         static WRITES: AtomicU64 = AtomicU64::new(0);
-        let dir = path.parent().expect("a table path has a parent");
+        let dir = path.parent().expect("a store path has a parent");
         fs::create_dir_all(dir)?;
         let staged = dir.join(format!(
             ".{}.{}.{}.partial",
             path.file_name()
                 .and_then(|n| n.to_str())
-                .expect("a table file is named by a hex digest"),
+                .expect("a store file is named in UTF-8"),
             std::process::id(),
             WRITES.fetch_add(1, Ordering::Relaxed)
         ));
@@ -162,7 +196,7 @@ impl ContentStore for LocalStore {
         let digest = Digest::of(bytes);
         let path = self.path("cas", &digest)?;
         if !path.exists() {
-            Self::write_atomically(&path, bytes)?;
+            self.write_entry(&path, bytes)?;
         }
         Ok(digest)
     }
@@ -201,7 +235,7 @@ impl ContentStore for LocalStore {
                 ),
             ));
         }
-        Self::write_atomically(&self.path("ac", action)?, &result.encode_to_vec())
+        self.write_entry(&self.path("ac", action)?, &result.encode_to_vec())
     }
 }
 
@@ -256,6 +290,21 @@ mod tests {
         store.write_blob(b"never stored").unwrap();
         store.record_action_result(&action, &result).unwrap();
         assert_eq!(store.action_result(&action).unwrap(), Some(result));
+    }
+
+    /// The root is a cache by the tagging specification once it holds an
+    /// entry, so a reader of the home skips it without knowing this store.
+    #[test]
+    fn the_root_is_tagged_as_a_cache_with_its_first_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = LocalStore::at(dir.path().join("actions"));
+        let tag = store.root().join("CACHEDIR.TAG");
+        assert!(!tag.exists(), "a store that holds nothing made its root");
+        store.write_blob(b"generated").unwrap();
+        let first = fs::read_to_string(&tag).unwrap();
+        assert!(first.starts_with(CACHEDIR_TAG_SIGNATURE), "{first}");
+        store.write_blob(b"generated again").unwrap();
+        assert_eq!(fs::read_to_string(&tag).unwrap(), first);
     }
 
     /// A digest is a file name here, so a malformed one could name a path

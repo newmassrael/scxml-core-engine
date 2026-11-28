@@ -309,6 +309,9 @@ source "$REPO_ROOT/scripts/lib/rust_toolchains.sh"
 # The one rule for how many compiles a build of this repository runs at once,
 # here for the build of a gate's image (`gate_image`).
 source "$REPO_ROOT/scripts/lib/sce_build_jobs.sh"
+# The tag that marks a container gate's kept home, Cargo home and target as a
+# cache (`gate_in_container`).
+source "$REPO_ROOT/scripts/lib/cachedir_tag.sh"
 if [[ ! "$SCE_RUST_RELEASE" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
     printf 'gate: rust-toolchain.toml pins %q (SCE_RUST_RELEASE), not a release on a `channel = "1.91.0"` line\n' \
         "$SCE_RUST_RELEASE" >&2
@@ -769,6 +772,11 @@ gate_in_container() {
         user=(--user "$(id -u):$(id -g)")
     fi
     cache="${XDG_CACHE_HOME:-$HOME/.cache}/sce-gate-containers/$slug"
+    # Everything kept here is produced again by a run (the image's home, the
+    # Cargo home over the host's registry, the target), so it is a cache.
+    sce_cachedir_tag "$cache" \
+        "The kept home, Cargo home and target of the container gate $slug (scripts/gate)." \
+        "Regenerable; a run of the gate produces it again." || return 3
     # The toolchain's mount point is made here, by the caller, rather than by
     # the daemon inside the image's home.
     mkdir -p "$cache/home/.local/rust/$release" "$cache/cargo" "$cache/target"

@@ -52,6 +52,9 @@ unset _sce_mesh_rev
 # mapping and once without would be rebuilt by each.
 source "$SCE_REPO_ROOT/scripts/lib/reproducible_paths.sh"
 
+# The tag that marks a directory as a cache (`sce_gate_build_cache` below).
+source "$SCE_REPO_ROOT/scripts/lib/cachedir_tag.sh"
+
 # Fail the gate with a message that names the slug. The slug — not a stage
 # number — is the stable identifier: it survives reordering, so a failure
 # message, a doc reference and a memory note all keep pointing at the same
@@ -459,8 +462,8 @@ _sce_gate_build_progress() {
 #
 # Every CMake tree a gate builds in is a directory of the checkout that git
 # ignores (`build`, `build_*`), kept from one run to the next, and tagged as a
-# cache by the Cache Directory Tagging Specification (`CACHEDIR.TAG`, the file
-# cargo writes into `target/`). Two readers depend on the pair:
+# cache (`sce_cachedir_tag`, scripts/lib/cachedir_tag.sh). Two readers depend
+# on the pair:
 #   * the build itself: a tree kept in the checkout slot a build machine reuses
 #     is built incrementally, where a `mktemp -d` tree was configured and built
 #     from nothing on every run. Measured 2026-11-24: `ecma262-lowered-cpp`
@@ -472,18 +475,10 @@ _sce_gate_build_progress() {
 #     untagged tree is not linked, so a narrowed unit would build cold.
 # The contents are regenerable by definition, which is what lets a tree whose
 # generator no longer matches be emptied instead of refused (below).
-SCE_GATE_CACHEDIR_SIGNATURE="Signature: 8a477f597d28d172789f06886806bc55"
 sce_gate_build_cache() {
-    local dir="$1"
-    mkdir -p "$dir" || return 1
-    [[ -f "$dir/CACHEDIR.TAG" ]] && return 0
-    printf '%s
-%s
-%s
-' "$SCE_GATE_CACHEDIR_SIGNATURE" \
-        "# A build tree of the scxml-core-engine gates (scripts/gates/lib.sh)." \
-        "# Regenerable; bx links it into the copies narrowed checks run in." \
-        >"$dir/CACHEDIR.TAG"
+    sce_cachedir_tag "$1" \
+        "A build tree of the scxml-core-engine gates (scripts/gates/lib.sh)." \
+        "Regenerable; bx links it into the copies narrowed checks run in."
 }
 
 # Configure `<source>` into the kept build tree `<dir>` with Ninja where it is

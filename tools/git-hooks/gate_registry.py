@@ -2169,6 +2169,9 @@ RUNNER_INPUTS = (
     # What the gate library sources for every gate: the mapping that keeps
     # Cargo's home out of what a Rust build writes.
     "scripts/lib/reproducible_paths.sh",
+    # What the runner and the gate library source for every gate: the tag that
+    # marks a kept directory as a cache.
+    "scripts/lib/cachedir_tag.sh",
     # What the gate library runs around every suite a gate runs, and when one
     # fails, to name the smallest command that reproduces it
     # (`sce_gate_tested`), and the reading of a ctest tree it asks then.
