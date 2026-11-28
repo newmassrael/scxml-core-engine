@@ -10088,30 +10088,14 @@
         {
           "properties": {
             "depth": {
-              "anyOf": [
-                {
-                  "format": "uint32",
-                  "minimum": 1.0,
-                  "type": "integer"
-                },
-                {
-                  "pattern": "^\\$[A-Za-z_][A-Za-z0-9_]*$",
-                  "type": "string"
-                }
-              ]
+              "format": "uint32",
+              "minimum": 1.0,
+              "type": "integer"
             },
             "nodes": {
-              "anyOf": [
-                {
-                  "format": "uint32",
-                  "minimum": 1.0,
-                  "type": "integer"
-                },
-                {
-                  "pattern": "^\\$[A-Za-z_][A-Za-z0-9_]*$",
-                  "type": "string"
-                }
-              ]
+              "format": "uint32",
+              "minimum": 1.0,
+              "type": "integer"
             },
             "record": {
               "type": "string"
@@ -10126,30 +10110,14 @@
         {
           "properties": {
             "depth": {
-              "anyOf": [
-                {
-                  "format": "uint32",
-                  "minimum": 1.0,
-                  "type": "integer"
-                },
-                {
-                  "pattern": "^\\$[A-Za-z_][A-Za-z0-9_]*$",
-                  "type": "string"
-                }
-              ]
+              "format": "uint32",
+              "minimum": 1.0,
+              "type": "integer"
             },
             "nodes": {
-              "anyOf": [
-                {
-                  "format": "uint32",
-                  "minimum": 1.0,
-                  "type": "integer"
-                },
-                {
-                  "pattern": "^\\$[A-Za-z_][A-Za-z0-9_]*$",
-                  "type": "string"
-                }
-              ]
+              "format": "uint32",
+              "minimum": 1.0,
+              "type": "integer"
             },
             "union": {
               "type": "string"
@@ -11285,30 +11253,14 @@
         {
           "properties": {
             "depth": {
-              "anyOf": [
-                {
-                  "format": "uint32",
-                  "minimum": 1.0,
-                  "type": "integer"
-                },
-                {
-                  "pattern": "^\\$[A-Za-z_][A-Za-z0-9_]*$",
-                  "type": "string"
-                }
-              ]
+              "format": "uint32",
+              "minimum": 1.0,
+              "type": "integer"
             },
             "nodes": {
-              "anyOf": [
-                {
-                  "format": "uint32",
-                  "minimum": 1.0,
-                  "type": "integer"
-                },
-                {
-                  "pattern": "^\\$[A-Za-z_][A-Za-z0-9_]*$",
-                  "type": "string"
-                }
-              ]
+              "format": "uint32",
+              "minimum": 1.0,
+              "type": "integer"
             },
             "record": {
               "type": "string"
@@ -11323,30 +11275,14 @@
         {
           "properties": {
             "depth": {
-              "anyOf": [
-                {
-                  "format": "uint32",
-                  "minimum": 1.0,
-                  "type": "integer"
-                },
-                {
-                  "pattern": "^\\$[A-Za-z_][A-Za-z0-9_]*$",
-                  "type": "string"
-                }
-              ]
+              "format": "uint32",
+              "minimum": 1.0,
+              "type": "integer"
             },
             "nodes": {
-              "anyOf": [
-                {
-                  "format": "uint32",
-                  "minimum": 1.0,
-                  "type": "integer"
-                },
-                {
-                  "pattern": "^\\$[A-Za-z_][A-Za-z0-9_]*$",
-                  "type": "string"
-                }
-              ]
+              "format": "uint32",
+              "minimum": 1.0,
+              "type": "integer"
             },
             "union": {
               "type": "string"
