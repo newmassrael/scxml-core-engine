@@ -142,19 +142,19 @@ fn the_payload_is_held_in_the_machine_types_each_record_declared_once() {
         &code,
         &[
             "pub struct BatchReaderBatchSentPayload {",
-            "    pub items: ::sce_rust_runtime::portable::BoundedList<BatchReaderItemRecord, 3>,",
-            "    pub grid: ::sce_rust_runtime::portable::BoundedList<::sce_rust_runtime::portable::BoundedList<u8, 2>, 2>,",
-            "    pub levels: ::sce_rust_runtime::portable::BoundedList<BatchReaderSignalLevelEnum, 2>,",
-            "    pub maybe: ::sce_rust_runtime::portable::BoundedList<Option<u16>, 2>,",
-            "    pub spare: Option<::sce_rust_runtime::portable::BoundedList<u8, 2>>,",
-            "    pub note: ::sce_rust_runtime::portable::SceString<4>,",
-            "    pub late: ::sce_rust_runtime::portable::BoundedList<u8, 2>,",
+            "    pub items: ::sce_rust_runtime::portable::BoundedList<BatchReaderItemRecord, 3, SceStorage>,",
+            "    pub grid: ::sce_rust_runtime::portable::BoundedList<::sce_rust_runtime::portable::BoundedList<u8, 2, SceStorage>, 2, SceStorage>,",
+            "    pub levels: ::sce_rust_runtime::portable::BoundedList<BatchReaderSignalLevelEnum, 2, SceStorage>,",
+            "    pub maybe: ::sce_rust_runtime::portable::BoundedList<Option<u16>, 2, SceStorage>,",
+            "    pub spare: Option<::sce_rust_runtime::portable::BoundedList<u8, 2, SceStorage>>,",
+            "    pub note: ::sce_rust_runtime::portable::SceString<4, SceStorage>,",
+            "    pub late: ::sce_rust_runtime::portable::BoundedList<u8, 2, SceStorage>,",
             "pub struct BatchReaderItemRecord {",
-            "    pub label: ::sce_rust_runtime::portable::SceString<8>,",
+            "    pub label: ::sce_rust_runtime::portable::SceString<8, SceStorage>,",
             "    pub level: BatchReaderSignalLevelEnum,",
             "    pub due: Option<i64>,",
-            "    pub blob: ::sce_rust_runtime::portable::SceBytes<4>,",
-            "    pub tags: ::sce_rust_runtime::portable::BoundedList<::sce_rust_runtime::portable::SceString<8>, 4>,",
+            "    pub blob: ::sce_rust_runtime::portable::SceBytes<4, SceStorage>,",
+            "    pub tags: ::sce_rust_runtime::portable::BoundedList<::sce_rust_runtime::portable::SceString<8, SceStorage>, 4, SceStorage>,",
         ],
     );
     for header in [
@@ -186,13 +186,13 @@ fn the_lift_reads_each_field_by_its_type_at_every_depth() {
         &code,
         &[
             r#"PayloadFields::decode_with_defaults(data, "{\"late\":[]}")?"#,
-            r#"items: fields.field("items").and_then(|v| v.list::<_, 3>(|v| v.record(None, |r| Ok(BatchReaderItemRecord { id: r.field("id").and_then(|v| v.unsigned::<u32>())?, "#,
-            r#"tags: r.field("tags").and_then(|v| v.list::<_, 4>(|v| v.text::<8>()))? }))))?,"#,
-            r#"blob: r.field("blob").and_then(|v| v.bytes::<4>())?, "#,
-            r#"grid: fields.field("grid").and_then(|v| v.list::<_, 2>(|v| v.list::<_, 2>(|v| v.unsigned::<u8>())))?,"#,
-            r#"maybe: fields.field("maybe").and_then(|v| v.list::<_, 2>(|v| v.optional(|v| v.unsigned::<u16>())))?,"#,
-            r#"spare: fields.field("spare").and_then(|v| v.optional(|v| v.list::<_, 2>(|v| v.unsigned::<u8>())))?,"#,
-            r#"note: fields.field("note").and_then(|v| v.text::<4>())?,"#,
+            r#"items: fields.field("items").and_then(|v| v.list::<_, 3, SceStorage>(|v| v.record(None, |r| Ok(BatchReaderItemRecord { id: r.field("id").and_then(|v| v.unsigned::<u32>())?, "#,
+            r#"tags: r.field("tags").and_then(|v| v.list::<_, 4, SceStorage>(|v| v.text::<8, SceStorage>()))? }))))?,"#,
+            r#"blob: r.field("blob").and_then(|v| v.bytes::<4, SceStorage>())?, "#,
+            r#"grid: fields.field("grid").and_then(|v| v.list::<_, 2, SceStorage>(|v| v.list::<_, 2, SceStorage>(|v| v.unsigned::<u8>())))?,"#,
+            r#"maybe: fields.field("maybe").and_then(|v| v.list::<_, 2, SceStorage>(|v| v.optional(|v| v.unsigned::<u16>())))?,"#,
+            r#"spare: fields.field("spare").and_then(|v| v.optional(|v| v.list::<_, 2, SceStorage>(|v| v.unsigned::<u8>())))?,"#,
+            r#"note: fields.field("note").and_then(|v| v.text::<4, SceStorage>())?,"#,
         ],
     );
 }
@@ -302,8 +302,8 @@ fn a_machine_without_an_allocator_reads_the_payload_in_bounded_types() {
     holds(
         &code,
         &[
-            "    pub items: ::sce_rust_runtime::portable::BoundedList<BatchReaderItemRecord, 3>,",
-            "    pub tags: ::sce_rust_runtime::portable::BoundedList<::sce_rust_runtime::portable::SceString<8>, 4>,",
+            "    pub items: ::sce_rust_runtime::portable::BoundedList<BatchReaderItemRecord, 3, SceStorage>,",
+            "    pub tags: ::sce_rust_runtime::portable::BoundedList<::sce_rust_runtime::portable::SceString<8, SceStorage>, 4, SceStorage>,",
             "sce_forge_runtime::algorithm::at_ref(&ev.items, i)?.tags",
         ],
     );
@@ -386,7 +386,7 @@ fn a_list_is_taken_whole_into_a_variable_whose_type_it_fits() {
     holds(
         &code,
         &[
-            "late: ::sce_rust_runtime::portable::BoundedList<u8, 4>,",
+            "late: ::sce_rust_runtime::portable::BoundedList<u8, 4, SceStorage>,",
             "self.late = ::sce_rust_runtime::portable::BoundedList::widened_map(&ev.late, |v| *v);",
         ],
     );

@@ -5408,8 +5408,14 @@ fn rust_bound_local(
 /// ([`rust_lent_map_type`]).
 fn rust_map_type(key: &str, value: Option<&str>, bound: &str) -> String {
     match value {
-        Some(value) => format!("::sce_rust_runtime::BoundedMap<{key}, {value}, {bound}>"),
-        None => format!("::sce_rust_runtime::BoundedSet<{key}, {bound}>"),
+        Some(value) => format!(
+            "::sce_rust_runtime::BoundedMap<{key}, {value}, {bound}, {}>",
+            crate::forge::composed_lowering::RUST_STORAGE
+        ),
+        None => format!(
+            "::sce_rust_runtime::BoundedSet<{key}, {bound}, {}>",
+            crate::forge::composed_lowering::RUST_STORAGE
+        ),
     }
 }
 
@@ -5455,14 +5461,16 @@ fn rust_lent_map_type(
             }
             AlgorithmValueType::Scalar(scalar) => target.scalar_type(scalar),
             AlgorithmValueType::Text { max } => format!(
-                "{}::SceString<{}>",
+                "{}::SceString<{}, {}>",
                 crate::forge::composed_lowering::RUST_PORTABLE,
-                held_to(max, side)
+                held_to(max, side),
+                crate::forge::composed_lowering::RUST_STORAGE
             ),
             AlgorithmValueType::Bytes { max } => format!(
-                "{}::SceBytes<{}>",
+                "{}::SceBytes<{}, {}>",
                 crate::forge::composed_lowering::RUST_PORTABLE,
-                held_to(max, side)
+                held_to(max, side),
+                crate::forge::composed_lowering::RUST_STORAGE
             ),
             AlgorithmValueType::Optional { .. }
             | AlgorithmValueType::Union { .. }
@@ -6005,8 +6013,19 @@ impl StaticTarget for RustTarget {
         let from_algorithm = |alias: &str, from: &str| {
             rust_record_from_unit(self, &crossing, alias, from, RustHeld::Lent)
         };
+        // A record that holds a text or a byte string is generic over the
+        // storage of what it holds, and the adapter names it in the machine's
+        // (docs/adr/0086, section 16.3).
         let algorithm_record = |alias: &str| {
-            plain(alias).map(|schema| event_schema_payload_type(&schema.name, Language::Rust))
+            plain(alias).map(|schema| {
+                format!(
+                    "{}{}",
+                    event_schema_payload_type(&schema.name, Language::Rust),
+                    crate::forge::schema_unit_type::rust_storage_arguments(
+                        crate::forge::schema_unit_type::rust_entries_hold_storage(&schema.fields)
+                    )
+                )
+            })
         };
         // What a record that crosses a call is held as where the call is: the
         // machine's own record, or the parts a reader holds the payload of the
@@ -6754,8 +6773,9 @@ impl StaticTarget for RustTarget {
     // failure) before it writes.
     fn bounded_string(&self, value: &str, capacity: u32) -> String {
         format!(
-            "{}::SceString::<{capacity}>::from_text(&{value})?",
-            crate::forge::composed_lowering::RUST_PORTABLE
+            "{}::SceString::<{capacity}, {}>::from_text(&{value})?",
+            crate::forge::composed_lowering::RUST_PORTABLE,
+            crate::forge::composed_lowering::RUST_STORAGE
         )
     }
     // ... and a byte string into the place's own `SceBytes<N>`: a variable's, a
@@ -6763,8 +6783,9 @@ impl StaticTarget for RustTarget {
     // [`owns_a_buffer`]), or one a payload carried, under that place's bound.
     fn bounded_bytes(&self, value: &str, capacity: u32) -> String {
         format!(
-            "{}::SceBytes::<{capacity}>::from_slice(&{value})?",
-            crate::forge::composed_lowering::RUST_PORTABLE
+            "{}::SceBytes::<{capacity}, {}>::from_slice(&{value})?",
+            crate::forge::composed_lowering::RUST_PORTABLE,
+            crate::forge::composed_lowering::RUST_STORAGE
         )
     }
     // ... and a text proven to fit (docs/adr/0133) through the constructor that
@@ -6772,8 +6793,9 @@ impl StaticTarget for RustTarget {
     // machine is compiled, so it answers no `Result` and needs no `?`.
     fn fitting_string(&self, value: &str, bound: u64, capacity: u32) -> String {
         format!(
-            "{}::SceString::<{capacity}>::within::<{bound}>(&{value})",
-            crate::forge::composed_lowering::RUST_PORTABLE
+            "{}::SceString::<{capacity}, {}>::within::<{bound}>(&{value})",
+            crate::forge::composed_lowering::RUST_PORTABLE,
+            crate::forge::composed_lowering::RUST_STORAGE
         )
     }
     // Each constructor copies the value it is lent, so the value is lowered
@@ -6795,7 +6817,12 @@ impl StaticTarget for RustTarget {
         let macro_name = if bytes { "sce_bytes" } else { "sce_text" };
         Some(
             crate::forge::expr::rust_literal(written, bytes)
-                .map(|literal| format!("{portable}::{macro_name}!({bound}, {literal})"))
+                .map(|literal| {
+                    format!(
+                        "{portable}::{macro_name}!({bound}, {}, {literal})",
+                        crate::forge::composed_lowering::RUST_STORAGE
+                    )
+                })
                 .ok_or_else(|| {
                     format!(
                         "`{}` is no literal, and a text or a byte string starts at one",
@@ -6998,8 +7025,9 @@ impl StaticTarget for RustTarget {
             .collect();
         // The runtime holds every pointer to `path_bound` bytes, so the text fits.
         let path = format!(
-            "{}::SceString::<{path_bound}>::from_text(sce_refusal.pointer()).unwrap_or_default()",
+            "{}::SceString::<{path_bound}, {}>::from_text(sce_refusal.pointer()).unwrap_or_default()",
             crate::forge::composed_lowering::RUST_PORTABLE,
+            crate::forge::composed_lowering::RUST_STORAGE,
         );
         let members = lift.refusal_members(
             self,
@@ -7097,9 +7125,10 @@ impl StaticTarget for RustTarget {
         }
         let part = |ty: &AlgorithmValueType| match ty {
             AlgorithmValueType::Text { max: Some(bound) } => format!(
-                "{}::SceString::<{}>::widened",
+                "{}::SceString::<{}, {}>::widened",
                 crate::forge::composed_lowering::RUST_PORTABLE,
-                bound.max
+                bound.max,
+                crate::forge::composed_lowering::RUST_STORAGE
             ),
             AlgorithmValueType::Scalar(_)
             | AlgorithmValueType::Text { .. }
@@ -7532,7 +7561,16 @@ impl StaticTarget for RustTarget {
     ) -> Option<crate::forge::types::MapUnit> {
         let (ty, (into, back)) = match part {
             MapUnitPart::Record { alias, schema } => (
-                crate::forge::generator::event_schema_payload_type(&schema.name, Language::Rust),
+                format!(
+                    "{}{}",
+                    crate::forge::generator::event_schema_payload_type(
+                        &schema.name,
+                        Language::Rust
+                    ),
+                    crate::forge::schema_unit_type::rust_storage_arguments(
+                        crate::forge::schema_unit_type::rust_entries_hold_storage(&schema.fields)
+                    )
+                ),
                 enum_crossing_function_names(&self.record_type(machine, alias)),
             ),
             MapUnitPart::Enum { alias, model } => (
@@ -32555,7 +32593,7 @@ mod tests {
         assert_eq!(field("other").init, "Some(7)");
         assert_eq!(
             field("title").ty,
-            "Option<::sce_rust_runtime::portable::SceString<4>>"
+            "Option<::sce_rust_runtime::portable::SceString<4, SceStorage>>"
         );
         assert_eq!(field("title").saved_kind, "optional");
         assert!(
@@ -32579,7 +32617,7 @@ mod tests {
         assert_eq!(write[0].native_code, "self.due = None;");
         assert!(
             write[1].native_code.contains(
-                "self.title = Some(::sce_rust_runtime::portable::SceString::<4>::from_text(&\"abc\")?);"
+                "self.title = Some(::sce_rust_runtime::portable::SceString::<4, SceStorage>::from_text(&\"abc\")?);"
             ),
             "{}",
             write[1].native_code
@@ -33580,8 +33618,8 @@ mod tests {
         assert_eq!(
             inits,
             [
-                "::sce_rust_runtime::portable::sce_text!(16, \"idle\")",
-                "::sce_rust_runtime::portable::sce_text!(16, \"x\")",
+                "::sce_rust_runtime::portable::sce_text!(16, SceStorage, \"idle\")",
+                "::sce_rust_runtime::portable::sce_text!(16, SceStorage, \"x\")",
             ],
         );
         // A literal and a read of another variable are lent to the constructor
@@ -33591,13 +33629,14 @@ mod tests {
         // answers no `Result` (docs/adr/0133).
         assert_eq!(statements.len(), 2, "{statements:?}");
         assert!(
-            statements[0]
-                .contains("::sce_rust_runtime::portable::SceString::<16>::within::<4>(&\"busy\")"),
+            statements[0].contains(
+                "::sce_rust_runtime::portable::SceString::<16, SceStorage>::within::<4>(&\"busy\")"
+            ),
             "{statements:?}"
         );
         assert!(
             statements[1].contains(
-                "::sce_rust_runtime::portable::SceString::<16>::within::<16>(&&self.label[..])"
+                "::sce_rust_runtime::portable::SceString::<16, SceStorage>::within::<16>(&&self.label[..])"
             ),
             "{statements:?}"
         );

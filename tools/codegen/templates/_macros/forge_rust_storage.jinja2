@@ -17,9 +17,9 @@ impl {{ runtime }}::Holds{{ field.kind }}<{{ tag }}> for {{ profile }} {
 {% if field.kind == "List" %}
     type List<T> = ::sce_forge_runtime::heapless::Vec<T, {{ field.capacity }}> where T: Default + ::core::fmt::Debug + Clone + PartialEq;
 {% elif field.kind == "Str" %}
-    type Str = {{ runtime }}::InlineStr<{{ field.capacity }}>;
+    type Str = {{ runtime }}::SceString<{{ field.capacity }}, ::sce_forge_runtime::portable::Inline>;
 {% else %}
-    type Bytes = {{ runtime }}::InlineBytes<{{ field.capacity }}>;
+    type Bytes = {{ runtime }}::SceBytes<{{ field.capacity }}, ::sce_forge_runtime::portable::Inline>;
 {% endif %}
 }
 {%- endmacro %}

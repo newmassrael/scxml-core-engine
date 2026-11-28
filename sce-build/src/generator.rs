@@ -2749,6 +2749,14 @@ pub struct StatechartCodegenOptions {
     /// Separate from [`Self::host_processor_types`] because they are
     /// separate contracts; see that field. Empty ⇒ unchanged behaviour.
     pub host_invoker_types: Vec<String>,
+    /// docs/adr/0086, section 16.3: the `platform.class` the machine is
+    /// generated for where no deployment is given, which chooses where a Rust
+    /// machine keeps its collections (`Inline` on `mcu` and with none,
+    /// `Heap` on `ap`). The library equivalent of `sce-codegen generate
+    /// --platform-class`. A deployment that places the machine states its
+    /// class itself ([`crate::apply_deploy_model_mutations`]), and is what is
+    /// read where both are given.
+    pub platform_class: Option<crate::mesh::deploy::PlatformClass>,
 }
 
 /// Generate Rust code from an analyzed SCXMLModel (filesystem-based).
@@ -4193,6 +4201,9 @@ fn render_rust(
         machine_name => machine_name,
         license_config => minijinja::Value::from_serialize(license_config()),
         no_std => options.no_std,
+        rust_storage => crate::forge::composed_lowering::rust_machine_storage(
+            model.platform_class.or(options.platform_class),
+        ),
         max_configuration => microstep_bounds.configuration,
         tables => minijinja::Value::from_serialize(&tables),
         max_send_id => bounds.send_id,

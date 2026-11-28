@@ -107,13 +107,13 @@ fn expected(language: Language) -> &'static [&'static str] {
         // The output is the caller's destination; each working list is a local
         // of its own bound, `mut` since the body appends to it.
         Language::Rust => &[
-            "out: &mut SceOwnedList<",
-            ", 5>",
+            "out: &mut BoundedList<",
+            ", 5, SceStorage>",
             "out.clear();",
             "out.reserve(5);",
-            "let mut seen = SceOwnedList::<",
-            ", 3>::with_capacity(3);",
-            "let mut his = SceOwnedList::<u64, 7>::with_capacity(7);",
+            "let mut seen = BoundedList::<",
+            ", 3, SceStorage>::with_capacity(3);",
+            "let mut his = BoundedList::<u64, 7, SceStorage>::with_capacity(7);",
             "for &s in seen.iter() {",
             "for &h in his.iter() {",
         ],

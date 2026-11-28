@@ -42,7 +42,8 @@
 //!   own maps inline and allocates nothing, and the storage that holds them in
 //!   the value with the same lookup where its host lends them, a run being lent
 //!   to one map. One that takes its caller's seed is lent no storage to follow,
-//!   and its locals take the default (`DefaultMapStorage`).
+//!   and its locals are held in the value (`Inline`), as every working
+//!   collection of a unit that names no storage is (docs/adr/0086, section 16.3).
 //!
 //! Each map an algorithm is lent or writes into is a variable of its caller,
 //! kept in the storage the caller chose for it as it chose its bound, so the
@@ -61,6 +62,7 @@
 
 use std::collections::HashMap;
 
+use crate::forge::composed_lowering::RUST_STORAGE;
 use crate::forge::error::{ForgeError, GenerateError};
 use crate::forge::model::{
     AlgorithmBinding, AlgorithmModel, AlgorithmStmt, AlgorithmValueType, SceType,
@@ -134,8 +136,8 @@ impl BoundedPart {
     /// The type it is held in, of the bound `bound`.
     fn ty(self, bound: &str) -> String {
         match self {
-            Self::Text => format!("{RUST_ALGORITHM_MAP_CRATE}::SceString<{bound}>"),
-            Self::Bytes => format!("{RUST_ALGORITHM_MAP_CRATE}::SceBytes<{bound}>"),
+            Self::Text => format!("{RUST_ALGORITHM_MAP_CRATE}::SceString<{bound}, {RUST_STORAGE}>"),
+            Self::Bytes => format!("{RUST_ALGORITHM_MAP_CRATE}::SceBytes<{bound}, {RUST_STORAGE}>"),
         }
     }
 
@@ -145,10 +147,10 @@ impl BoundedPart {
     pub(crate) fn widened(self, bound: &str, from: &str) -> String {
         match self {
             Self::Text => {
-                format!("{RUST_ALGORITHM_MAP_CRATE}::SceString::<{bound}>::widened(&{from})")
+                format!("{RUST_ALGORITHM_MAP_CRATE}::SceString::<{bound}, {RUST_STORAGE}>::widened(&{from})")
             }
             Self::Bytes => {
-                format!("{RUST_ALGORITHM_MAP_CRATE}::SceBytes::<{bound}>::widened(&{from})")
+                format!("{RUST_ALGORITHM_MAP_CRATE}::SceBytes::<{bound}, {RUST_STORAGE}>::widened(&{from})")
             }
         }
     }
@@ -159,10 +161,14 @@ impl BoundedPart {
     pub(crate) fn checked(self, bound: &str, from: &str) -> String {
         let built = match self {
             Self::Text => {
-                format!("{RUST_ALGORITHM_MAP_CRATE}::SceString::<{bound}>::from_text(&({from}))")
+                format!(
+                    "{RUST_ALGORITHM_MAP_CRATE}::SceString::<{bound}, {RUST_STORAGE}>::from_text(&({from}))"
+                )
             }
             Self::Bytes => {
-                format!("{RUST_ALGORITHM_MAP_CRATE}::SceBytes::<{bound}>::from_slice(&({from}))")
+                format!(
+                    "{RUST_ALGORITHM_MAP_CRATE}::SceBytes::<{bound}, {RUST_STORAGE}>::from_slice(&({from}))"
+                )
             }
         };
         format!(
@@ -177,7 +183,7 @@ impl BoundedPart {
 pub(crate) fn literal_text(bound: &str, literal: &str) -> String {
     let spelled = format!("{literal:?}");
     format!(
-        "{RUST_ALGORITHM_MAP_CRATE}::SceString::<{bound}>::proven::<{{ {spelled}.len() }}>({spelled})"
+        "{RUST_ALGORITHM_MAP_CRATE}::SceString::<{bound}, {RUST_STORAGE}>::proven::<{{ {spelled}.len() }}>({spelled})"
     )
 }
 
@@ -267,15 +273,14 @@ impl RustAlgorithmMaps {
                 }
             };
             let storage = format!("S{index}");
-            let spelled =
-                MapSpelling::of(&param.sce_type, &bound, Some(&storage), part, Some(index))?
-                    .ok_or_else(|| {
-                        refused(format!(
-                            "holds `{}` of {}, a map whose key or value no algorithm's map holds",
-                            param.name,
-                            param.sce_type.as_attr()
-                        ))
-                    })?;
+            let spelled = MapSpelling::of(&param.sce_type, &bound, &storage, part, Some(index))?
+                .ok_or_else(|| {
+                    refused(format!(
+                        "holds `{}` of {}, a map whose key or value no algorithm's map holds",
+                        param.name,
+                        param.sce_type.as_attr()
+                    ))
+                })?;
             maps.bounds.extend(spelled.generics.iter().cloned());
             maps.bounds.push(storage_bound(&storage));
             maps.insert(
@@ -368,19 +373,32 @@ impl RustAlgorithmMaps {
                         .push(storage_bound(RUST_ALGORITHM_OUTPUT_STORAGE));
                     Some(RUST_ALGORITHM_OUTPUT_STORAGE.to_string())
                 }
-                MapRole::Working { .. } => maps.working_storage.clone(),
+                // A working map no lent map or destination gives a storage is
+                // held in the value, as every working collection of an algorithm
+                // with no destination is (docs/adr/0086, section 16.3).
+                MapRole::Working { .. } => Some(
+                    maps.working_storage
+                        .clone()
+                        .unwrap_or_else(|| format!("{RUST_ALGORITHM_MAP_CRATE}::Inline")),
+                ),
                 MapRole::Lent { .. } => None,
             };
             // A local holds its entries, so a text or a byte string in it states
             // its bound, which no caller gives it.
-            let spelled = MapSpelling::of(ty, &bound.to_string(), storage.as_deref(), part, None)?
-                .ok_or_else(|| {
-                    refused(format!(
-                        "holds the local `{name}` of {}, a map whose key or value no algorithm's \
+            let spelled = MapSpelling::of(
+                ty,
+                &bound.to_string(),
+                storage.as_deref().unwrap_or(RUST_ALGORITHM_OUTPUT_STORAGE),
+                part,
+                None,
+            )?
+            .ok_or_else(|| {
+                refused(format!(
+                    "holds the local `{name}` of {}, a map whose key or value no algorithm's \
                      map holds, or whose text or byte string states no bound",
-                        ty.as_attr()
-                    ))
-                })?;
+                    ty.as_attr()
+                ))
+            })?;
             maps.insert(name, ty, spelled, role);
         }
         if maps.seed_source.is_none() {
@@ -577,18 +595,19 @@ struct MapSpelling {
 
 impl MapSpelling {
     /// The map or set `ty` of the bound `bound`, kept in the storage the
-    /// function names `storage` or, where it is `None`, in the default one;
+    /// function names `storage` (docs/adr/0086, section 16.3: no map's type
+    /// leaves its storage unnamed);
     /// each part spelled by `part`, a text or a byte string by the bound it
     /// states or, for the parameter at `param`, the caller's; `Ok(None)` for a
     /// part spelled by neither.
     fn of(
         ty: &AlgorithmValueType,
         bound: &str,
-        storage: Option<&str>,
+        storage: &str,
         part: PartSpelling<'_>,
         param: Option<usize>,
     ) -> Result<Option<Self>, ForgeError> {
-        let stored = storage.map_or_else(String::new, |storage| format!(", {storage}"));
+        let stored = format!(", {storage}");
         let mut generics = Vec::new();
         let mut spell = |held: &AlgorithmValueType,
                          side: &str|
@@ -1014,7 +1033,7 @@ mod tests {
         let stated = MapSpelling::of(
             &read("map<string[8], uint32>"),
             "N0",
-            Some("S0"),
+            "S0",
             &scalar,
             Some(0),
         )
@@ -1022,33 +1041,40 @@ mod tests {
         .expect("held");
         assert_eq!(
             stated.ty,
-            "::sce_portable_bytes::BoundedMap<::sce_portable_bytes::SceString<8>, u32, N0, S0>"
+            "::sce_portable_bytes::BoundedMap<::sce_portable_bytes::SceString<8, SceStorage>, u32, N0, S0>"
         );
         assert_eq!(stated.key_bound.as_deref(), Some("8"));
         assert!(stated.generics.is_empty());
-        let callers = MapSpelling::of(
-            &read("map<uint32, bytes>"),
-            "N2",
-            Some("S2"),
+        let callers = MapSpelling::of(&read("map<uint32, bytes>"), "N2", "S2", &scalar, Some(2))
+            .expect("spelled")
+            .expect("held");
+        assert_eq!(
+            callers.ty,
+            "::sce_portable_bytes::BoundedMap<u32, ::sce_portable_bytes::SceBytes<V2, SceStorage>, N2, S2>"
+        );
+        assert_eq!(callers.generics, ["const V2: usize"]);
+        let local = MapSpelling::of(
+            &read("set<uint32>[4]"),
+            "4",
+            "::sce_portable_bytes::Inline",
             &scalar,
-            Some(2),
+            None,
         )
         .expect("spelled")
         .expect("held");
         assert_eq!(
-            callers.ty,
-            "::sce_portable_bytes::BoundedMap<u32, ::sce_portable_bytes::SceBytes<V2>, N2, S2>"
+            local.ty,
+            "::sce_portable_bytes::BoundedSet<u32, 4, ::sce_portable_bytes::Inline>"
         );
-        assert_eq!(callers.generics, ["const V2: usize"]);
-        let local = MapSpelling::of(&read("set<uint32>[4]"), "4", None, &scalar, None)
-            .expect("spelled")
-            .expect("held");
-        assert_eq!(local.ty, "::sce_portable_bytes::BoundedSet<u32, 4>");
-        assert!(
-            MapSpelling::of(&read("set<string>[4]"), "4", None, &scalar, None)
-                .expect("spelled")
-                .is_none()
-        );
+        assert!(MapSpelling::of(
+            &read("set<string>[4]"),
+            "4",
+            "::sce_portable_bytes::Inline",
+            &scalar,
+            None
+        )
+        .expect("spelled")
+        .is_none());
         assert_eq!(storage_bound("SR"), "SR: ::sce_portable_bytes::MapStorage");
         // docs/adr/0154, D3: a map the function builds is kept in the owned
         // storage of the one it follows, which a lent map has.
@@ -1058,7 +1084,7 @@ mod tests {
         );
         assert_eq!(
             literal_text("K0", "ab"),
-            "::sce_portable_bytes::SceString::<K0>::proven::<{ \"ab\".len() }>(\"ab\")"
+            "::sce_portable_bytes::SceString::<K0, SceStorage>::proven::<{ \"ab\".len() }>(\"ab\")"
         );
     }
 }

@@ -435,7 +435,7 @@ fn rust_prints_an_entry_of_every_type_of_the_language() {
             "list<optional<uint16>>[3]",
             false,
             &[
-                "pub v: ::sce_forge_runtime::codec::BoundedList<Option<u16>, 3>,",
+                "pub v: ::sce_forge_runtime::codec::BoundedList<Option<u16>, 3, ::sce_forge_runtime::portable::Inline>,",
                 "if cbor::take_null(&mut c)? {",
                 "None => cbor::write_null(w)?,",
             ],
