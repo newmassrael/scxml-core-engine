@@ -105,6 +105,14 @@ mod view_generated;
 // crate's pure no_std no-alloc baseline.
 pub use heapless;
 
+// Re-export the language's bounded collections and their storages, so a
+// generated unit names where a text, a byte string or a list keeps its
+// elements as `sce_forge_runtime::portable::Inline` or
+// `sce_forge_runtime::portable::Heap` (docs/adr/0086, section 16.3) without a
+// separate dependency edge, apart from this crate's codec profiles of the same
+// names (`codec::Inline`, `codec::Heap`).
+pub use sce_portable_bytes as portable;
+
 #[cfg(feature = "alloc")]
 pub mod procedure;
 

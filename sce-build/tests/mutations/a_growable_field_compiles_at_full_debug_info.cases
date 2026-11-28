@@ -3,7 +3,8 @@
 # Run with
 # `scripts/mutate sce-build/tests/mutations/a_growable_field_compiles_at_full_debug_info.cases`.
 #
-# `GrowBytes` and `GrowStr` name `{ usize::MAX }` as their bound. A field that
+# `GrowBytes` and `GrowStr` are the byte string and the text of the bound
+# `{ usize::MAX }` on the heap (docs/adr/0086, section 16.3). A field that
 # carried `N` as a marker array compiles at reduced debug info, which is what a
 # build machine and the disk-bound CI lane use, and is refused at the full debug
 # info of cargo's default dev profile. The test states that level itself, so its
@@ -23,22 +24,28 @@ mutation_oracles sce-build/tests/forge_conformance.rs
 mutation_case "a growable byte field carries its bound as a marker array" <<'PY'
 LIB = "backends/rust/portable-bytes/src/lib.rs"
 edit(LIB,
-     r'''pub struct HeapList<T, const N: usize>(alloc::vec::Vec<T>);''',
-     r'''pub struct HeapList<T, const N: usize>(alloc::vec::Vec<T>, core::marker::PhantomData<[T; N]>);''')
+     r'''pub struct BoundedList<T, const N: usize, S: ListStorage>(S::Elements<T, N>);''',
+     r'''pub struct BoundedList<T, const N: usize, S: ListStorage>(S::Elements<T, N>, core::marker::PhantomData<[T; N]>);''')
 edit(LIB,
-     r'''Ok(Self(s.to_vec()))''',
-     r'''Ok(Self(s.to_vec(), core::marker::PhantomData))''')
+     r'''Self(self.0.duplicate())''',
+     r'''Self(self.0.duplicate(), core::marker::PhantomData)''')
 edit(LIB,
-     r'''Self(alloc::vec::Vec::new())''',
-     r'''Self(alloc::vec::Vec::new(), core::marker::PhantomData)''')
+     r'''Self(<S::Elements<T, N> as ElementStore<T>>::empty())''',
+     r'''Self(<S::Elements<T, N> as ElementStore<T>>::empty(), core::marker::PhantomData)''')
+edit(LIB,
+     r'''Ok(Self(items))''',
+     r'''Ok(Self(items, core::marker::PhantomData))''')
 PY
 
 mutation_case "a growable text field carries its bound as a marker array" <<'PY'
 LIB = "backends/rust/portable-bytes/src/lib.rs"
 edit(LIB,
-     r'''pub struct HeapStr<const N: usize>(alloc::string::String);''',
-     r'''pub struct HeapStr<const N: usize>(alloc::string::String, core::marker::PhantomData<[u8; N]>);''')
+     r'''pub struct SceString<const N: usize, S: ListStorage>(S::Text<N>);''',
+     r'''pub struct SceString<const N: usize, S: ListStorage>(S::Text<N>, core::marker::PhantomData<[u8; N]>);''')
 edit(LIB,
-     r'''Ok(Self(alloc::string::String::from(s)))''',
-     r'''Ok(Self(alloc::string::String::from(s), core::marker::PhantomData))''')
+     r'''Self(self.0.clone())''',
+     r'''Self(self.0.clone(), core::marker::PhantomData)''')
+edit(LIB,
+     r'''Self(<S::Text<N> as TextStore>::empty())''',
+     r'''Self(<S::Text<N> as TextStore>::empty(), core::marker::PhantomData)''')
 PY

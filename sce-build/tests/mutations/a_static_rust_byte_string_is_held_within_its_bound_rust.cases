@@ -60,8 +60,8 @@ PY
 
 mutation_case "a saved byte string past the bound is read back" <<'PY'
 edit("backends/rust/runtime/src/saved_state.rs",
-     "    crate::SceBytes::<N>::from_slice(&bytes).map_err(|_| {",
-     "    crate::SceBytes::<N>::from_slice(&bytes).or_else(|_| Ok(crate::SceBytes::<N>::new())).map_err(|_: sce_portable_bytes::CapacityExceeded| {")
+     "    crate::SceBytes::<N, S>::from_slice(&bytes).map_err(|_| {",
+     "    crate::SceBytes::<N, S>::from_slice(&bytes).or_else(|_| Ok(crate::SceBytes::<N, S>::new())).map_err(|_: sce_portable_bytes::CapacityExceeded| {")
 PY
 
 mutation_case "a character past U+00FF is cut to a byte" <<'PY'
