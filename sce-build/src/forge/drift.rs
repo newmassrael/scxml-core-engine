@@ -411,10 +411,16 @@ impl SourceSet {
 /// (`crate::limits`): not a file, so it is never a path a build system watches.
 const LIMITS_ENTRY: &str = "limits";
 
+/// The canonical key the platform class a build was given is folded in under
+/// ([`ClosureOptions::platform_class`]): not a file either.
+const PLATFORM_CLASS_ENTRY: &str = "platform-class";
+
 /// Is `rel` a document of the set, and not the `deploy.yaml` or the limits a build
 /// was given, which the digest folds in beside the documents?
 fn is_a_document(rel: &Path) -> bool {
-    rel != Path::new("deploy.yaml") && rel != Path::new(LIMITS_ENTRY)
+    rel != Path::new("deploy.yaml")
+        && rel != Path::new(LIMITS_ENTRY)
+        && rel != Path::new(PLATFORM_CLASS_ENTRY)
 }
 
 /// Fold the limits this thread's generator runs under into the set, when it runs
@@ -454,6 +460,11 @@ pub struct ClosureOptions<'a> {
     /// The `deploy.yaml` the run is given. Every document of the run is
     /// generated under it, so it is in every closure the run takes.
     pub deploy_yaml: Option<&'a Path>,
+    /// The platform class the run generates for where no deployment places
+    /// the machine (`--platform-class`, docs/adr/0086, section 16.3): it
+    /// chooses where a Rust machine keeps its collections, so a tree built for
+    /// one class does not pass for the tree built for the other.
+    pub platform_class: Option<crate::mesh::deploy::PlatformClass>,
 }
 
 /// The one `source:` a file generated from every document of a directory
@@ -526,6 +537,7 @@ impl InputClosure {
                 let _ = reader.read(&member);
             }
             reader.read_deploy(options.deploy_yaml)?;
+            reader.fold_platform_class(options.platform_class);
             keys.sort();
             keys.dedup();
             if let Some(closure) = reader.finish(keys) {
@@ -566,6 +578,7 @@ impl InputClosure {
             for member in crate::import_closure::reads(&documents, walk) {
                 let _ = reader.read(&member);
             }
+            reader.fold_platform_class(options.platform_class);
             if let Some(closure) = reader.finish(vec![SET_FORM_SEED.to_string()]) {
                 return Ok(closure);
             }
@@ -864,6 +877,17 @@ impl ClosureReader {
         self.witnesses.extend(before);
         self.paths.push(deploy.to_path_buf());
         Ok(())
+    }
+
+    /// The platform class the run was given, under its canonical key, where it
+    /// was given one: a tree built for no class has the digest it always had.
+    fn fold_platform_class(&mut self, class: Option<crate::mesh::deploy::PlatformClass>) {
+        if let Some(class) = class {
+            self.entries.insert(
+                PathBuf::from(PLATFORM_CLASS_ENTRY),
+                sha256_bytes(class.as_str().as_bytes()),
+            );
+        }
     }
 
     /// The closure, when nothing it read moved while it was read; `None`

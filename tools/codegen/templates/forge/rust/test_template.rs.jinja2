@@ -11,6 +11,12 @@
 {# Every enum, record and union is named through the sibling module of its
    document (`super::<snake>`), so the unit has no import line to leave
    unread. #}
+{# docs/adr/0086, section 16.3: a template is a unit generated with no
+   deployment, so it names the storage of every collection it holds `Inline`. #}
+/// Where the template keeps each text, byte string and list it names.
+#[allow(dead_code)]
+type SceStorage = {{ rust_storage }};
+
 /// The type the template `{{ template_name }}` matches: `{{ template_type }}`, as the
 /// unit of its type declares it.
 #[allow(dead_code)]

@@ -2303,6 +2303,14 @@ struct GenerateArgs {
     /// sce-portable-emit-probe crate gates both directions.
     #[arg(long)]
     no_std: bool,
+    /// The `platform.class` of the machine the document is generated for
+    /// where no `--deploy` places it (docs/adr/0086, section 16.3): `mcu`,
+    /// whose Rust machine keeps every collection it holds in itself
+    /// (`Inline`), as a machine generated with no class does, or `ap`, whose
+    /// Rust machine grows each to its bound (`Heap`). A deployment states the
+    /// class of the machine it places, so the two are not given together.
+    #[arg(long, value_parser = parse_platform_class, conflicts_with = "deploy")]
+    platform_class: Option<crate::mesh::deploy::PlatformClass>,
     /// Generate the variant of the document these features denote (ADR 0057
     /// §6): comma-separated, `--features` alone for the variant with no
     /// feature on.
@@ -6726,6 +6734,7 @@ fn document_set_drift_context(
             include_dirs,
             input_root: input_root.map(Path::new),
             deploy_yaml: deploy_path.map(Path::new),
+            platform_class: None,
         },
     )
 }
@@ -7448,6 +7457,16 @@ fn cmd_check(args: CheckArgs, error_format: ErrorFormat) {
 
 /// `generate`: one document, through [`cmd_generate`], or, with
 /// `--with-imports`, every document a set reaches.
+/// `--platform-class`, spelled as a deployment's `platform.class` is
+/// (docs/adr/0086, section 16.3).
+fn parse_platform_class(text: &str) -> Result<crate::mesh::deploy::PlatformClass, String> {
+    match text {
+        "ap" => Ok(crate::mesh::deploy::PlatformClass::Ap),
+        "mcu" => Ok(crate::mesh::deploy::PlatformClass::Mcu),
+        other => Err(format!("`{other}` is no platform class: `ap` or `mcu`")),
+    }
+}
+
 fn run_generate(args: GenerateArgs, error_format: ErrorFormat) {
     if args.with_imports {
         if args.children {
@@ -8133,6 +8152,7 @@ fn run_drift_context(args: &GenerateArgs) -> DriftContext {
             include_dirs: &include_dirs,
             input_root: args.input_root.as_deref().map(Path::new),
             deploy_yaml: args.deploy.as_deref().map(Path::new),
+            platform_class: args.platform_class,
         },
     )
 }
@@ -8218,6 +8238,7 @@ fn cmd_generate(
         partition,
         const_fold_budget,
         no_std,
+        platform_class,
         features,
         host_processor,
         host_invoker,
@@ -9175,6 +9196,7 @@ fn cmd_generate(
         };
         let codegen_options = crate::generator::StatechartCodegenOptions {
             no_std,
+            platform_class,
             ..Default::default()
         };
         // The engine target is the run's selection, or the backend's
@@ -13181,6 +13203,7 @@ fn cmd_transition_table(
                 include_dirs: &[],
                 input_root: input_root.map(Path::new),
                 deploy_yaml: deploy.map(Path::new),
+                platform_class: None,
             },
         );
         crate::transition_table::TransitionTableHeader::new(&model.name, ctx.header.source_hex())
@@ -15431,6 +15454,7 @@ fn cmd_payload_schema(
             include_dirs: &closure_include_dirs,
             input_root: input_root.map(Path::new),
             deploy_yaml: deploy.map(Path::new),
+            platform_class: None,
         },
     );
     let doc_label = crate::DocumentLabel::for_input_path(scxml_path);
@@ -15824,6 +15848,7 @@ fn cmd_verify(
         include_dirs: &[],
         input_root: None,
         deploy_yaml: deploy.map(Path::new),
+        platform_class: None,
     };
     let documents = VerifyDocuments::under(&roots);
     // One closure per seed list: the files of one document share it.

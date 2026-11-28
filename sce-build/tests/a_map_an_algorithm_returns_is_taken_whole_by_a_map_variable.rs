@@ -247,7 +247,7 @@ fn the_interpreter_writes_the_call_into_the_assign() {
 fn a_rust_adapter_builds_the_map_in_a_destination_of_the_returns_bound() {
     let code = generated("rust", &["rs"]);
     for held in [
-        "let mut r: ::sce_rust_runtime::BoundedMap<u32, i32, 2> = \
+        "let mut r: ::sce_rust_runtime::BoundedMap<u32, i32, 2, SceStorage> = \
          ::sce_rust_runtime::FromSeed::from_seed(sce_seed.derive(0));",
         "sce_seed: ::sce_rust_runtime::MapSeed",
         ".clear(); for (sce_key, sce_value) in sce_returned.iter() {",

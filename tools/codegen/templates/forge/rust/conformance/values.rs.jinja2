@@ -9,13 +9,14 @@
    holds the name a variant declares: the variant of that name. `label` names the
    value in a panic. #}
 {% macro enum_value(document, variants, raw, label) %}match {{ raw }}.as_str().expect("{{ label }}: a value of an enum is the name a variant declares") { {% for v in variants %}"{{ v.name }}" => fixtures::{{ document }}::{{ document | to_pascal_case }}::{{ v.ident }}, {% endfor %}other => panic!("{{ label }}: no variant is declared as {other}") }{% endmacro %}
-{# A record's `string` field is the runtime's bounded text, `SceString<N>` with
-   the schema's `max-size`; the oracle's text is built into it with the fallible
+{# A record's `string` field is the runtime's bounded text, `SceString<N, S>` with
+   the schema's `max-size`, held `Inline` by the harness (docs/adr/0086, section
+   16.3); the oracle's text is built into it with the fallible
    copy a host uses, and read back as the `&str` it compares as. A field that
    holds a value of an enum is the enum fixture's own type, which the oracle
    writes as the name a variant declares: the value is the variant of that name,
    and an expected value is built the same way and compared as the enum. #}
-{% macro field_value(fld, raw, fixture) %}{% if fld.enum_document is defined %}{{ enum_value(fld.enum_document, fld.variants, raw, fixture ~ "." ~ fld.name) }}{% elif fld.type == "string" %}::sce_portable_bytes::SceString::<{{ fld.max_size }}>::from_text({{ raw | rust_unmarshal("string") }}).expect("{{ fixture }}.{{ fld.name }}: the case text fits the schema's bound"){% else %}{{ raw | rust_unmarshal(fld.type) }}{% endif %}{% endmacro %}
+{% macro field_value(fld, raw, fixture) %}{% if fld.enum_document is defined %}{{ enum_value(fld.enum_document, fld.variants, raw, fixture ~ "." ~ fld.name) }}{% elif fld.type == "string" %}::sce_portable_bytes::SceString::<{{ fld.max_size }}, ::sce_portable_bytes::Inline>::from_text({{ raw | rust_unmarshal("string") }}).expect("{{ fixture }}.{{ fld.name }}: the case text fits the schema's bound"){% else %}{{ raw | rust_unmarshal(fld.type) }}{% endif %}{% endmacro %}
 {# A value of the union `u` (docs/adr/0092), read from the oracle's JSON `raw`,
    which holds the wire's object: the tag under its key, beside the fields of
    its case (section 2). The value is the case the tag names, holding the
@@ -29,5 +30,7 @@
    declares (D6 item 4). #}
 {% macro saved_part(part, raw) %}{% if part.record is defined %}fixtures::{{ part.record }}::{{ part.record | to_pascal_case }}Payload { {% for fld in part.fields %}{{ fld.ident }}: {{ (raw ~ "[\"" ~ fld.name ~ "\"]") | rust_saved_unmarshal(fld.type) }}, {% endfor %}}{% else %}{{ raw | rust_saved_unmarshal(part) }}{% endif %}{% endmacro %}
 {# The Rust type a key or a value of a map is held in: a record the type its
-   unit declares, every other part the type of its canonical type. #}
-{% macro part_type(part) %}{% if part.record is defined %}fixtures::{{ part.record }}::{{ part.record | to_pascal_case }}Payload{% else %}{{ part | rust_type }}{% endif %}{% endmacro %}
+   unit declares, every other part the type of its canonical type. A record that
+   holds a text or a byte string is generic over the storage of what it holds
+   (docs/adr/0086, section 16.3), which the harness holds `Inline`. #}
+{% macro part_type(part) %}{% if part.record is defined %}fixtures::{{ part.record }}::{{ part.record | to_pascal_case }}Payload{% if part.fields | selectattr("type", "in", ["string", "bytes"]) | list %}<::sce_portable_bytes::Inline>{% endif %}{% else %}{{ part | rust_type }}{% endif %}{% endmacro %}

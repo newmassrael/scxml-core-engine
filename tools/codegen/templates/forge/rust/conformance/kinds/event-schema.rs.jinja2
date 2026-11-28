@@ -27,12 +27,24 @@
            as, then cast to the field: an unsuffixed literal is an `i32`
            before `as _` applies, so a value past `i32` (a millisecond wall
            time) was a compile error rather than a value. #}
+{% if f.fields | selectattr("sce_type", "equalto", "string") | list %}
+        {# A payload that holds a text is generic over the storage of what it
+           holds (docs/adr/0086, section 16.3); the harness holds it `Inline`. #}
+        fn held<const N: usize>(
+            text: &str,
+        ) -> Result<
+            ::sce_portable_bytes::SceString<N, ::sce_portable_bytes::Inline>,
+            ::sce_portable_bytes::CapacityExceeded,
+        > {
+            ::sce_portable_bytes::SceString::from_text(text)
+        }
+{% endif %}
         let payload = fixtures::{{ f.name }}::{{ f.name | to_pascal_case }}Payload {
 {% for field in f.fields %}
 {% if field.sce_type == "bool" %}
             {{ field.name | to_snake_case }}: {{ field.value }},
 {% elif field.sce_type == "string" %}
-            {{ field.name | to_snake_case }}: ::sce_portable_bytes::SceString::from_text("{{ field.value }}")
+            {{ field.name | to_snake_case }}: held("{{ field.value }}")
                 .expect("{{ f.name }}.{{ field.name }}: the text fits the schema's bound"),
 {% elif field.enum_document is defined %}
 {# A value of an enum is the variant the manifest names, the enum fixture's own

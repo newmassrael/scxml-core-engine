@@ -106,6 +106,7 @@ pub(super) fn render_test_template_rust(
 
     let mut ctx = l.base_context(&m.name);
     ctx.insert("template_name".into(), m.name.clone().into());
+    ctx.insert("rust_storage".into(), format!("{PORTABLE}::Inline").into());
     ctx.insert("template_type".into(), m.template_type.to_string().into());
     ctx.insert("value_type".into(), value_type.into());
     ctx.insert("parameters".into(), serde_json::Value::Array(parameters));
@@ -648,8 +649,11 @@ fn rust_enum_type(scope: &TypeScope, alias: &str) -> Option<String> {
 /// module.
 pub(super) fn rust_record_type(record: &ScopedRecord) -> String {
     format!(
-        "super::{}",
-        event_schema_payload_type(&record.name, Language::Rust)
+        "super::{}{}",
+        event_schema_payload_type(&record.name, Language::Rust),
+        crate::forge::schema_unit_type::rust_storage_arguments(
+            crate::forge::schema_unit_type::rust_record_holds_storage(record)
+        )
     )
 }
 
@@ -663,7 +667,14 @@ fn rust_union_type(union: &ScopedUnion) -> String {
         false,
         &crate::ForgeCompileOptions::default(),
     );
-    format!("super::{}::{}", identity.namespace, identity.type_name)
+    format!(
+        "super::{}::{}{}",
+        identity.namespace,
+        identity.type_name,
+        crate::forge::schema_unit_type::rust_storage_arguments(
+            crate::forge::schema_unit_type::rust_union_holds_storage(union)
+        )
+    )
 }
 
 /// What a Rust template's unit names from outside it, read in the template's
@@ -950,7 +961,11 @@ impl TemplateSpelling for RustSpelling {
                 let literal = format!("\"{}\"", filters::escape_rust(text.to_string()));
                 Ok(match purpose {
                     Use::Compare => literal,
-                    Use::Build => format!("{PORTABLE}::sce_text!({}, {literal})", max.max),
+                    Use::Build => format!(
+                        "{PORTABLE}::sce_text!({}, {}, {literal})",
+                        max.max,
+                        crate::forge::composed_lowering::RUST_STORAGE
+                    ),
                 })
             }
             TypeOf::Bytes { max } => {
@@ -962,7 +977,11 @@ impl TemplateSpelling for RustSpelling {
                 let literal = format!("b\"{octets}\"");
                 Ok(match purpose {
                     Use::Compare => format!("{literal}[..]"),
-                    Use::Build => format!("{PORTABLE}::sce_bytes!({}, {literal})", max.max),
+                    Use::Build => format!(
+                        "{PORTABLE}::sce_bytes!({}, {}, {literal})",
+                        max.max,
+                        crate::forge::composed_lowering::RUST_STORAGE
+                    ),
                 })
             }
             TypeOf::Scalar(_)

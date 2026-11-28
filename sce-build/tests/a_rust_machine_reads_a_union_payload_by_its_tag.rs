@@ -66,7 +66,9 @@ fn the_payload_holds_the_union_in_the_machines_own_sum() {
         &[
             "pub struct StaticUnionShapesSentPayload {",
             &format!("    pub one: {UNION},"),
-            &format!("    pub many: ::sce_rust_runtime::portable::BoundedList<{UNION}, 3>,"),
+            &format!(
+                "    pub many: ::sce_rust_runtime::portable::BoundedList<{UNION}, 3, SceStorage>,"
+            ),
             &format!("    pub maybe: Option<{UNION}>,"),
             &format!(
                 "pub enum {UNION} {{\n    Dot,\n    Circle(StaticUnionRadiusRecord),\n    \
@@ -94,7 +96,7 @@ fn the_lift_reads_the_tag_first_and_the_seam_writes_each_case() {
         &code,
         &[
             r#"one: fields.field("one").and_then(|v| v.union("kind", |v| v.name()"#,
-            r#"many: fields.field("many").and_then(|v| v.list_within::<_, 3>(1, |v| v.union("kind","#,
+            r#"many: fields.field("many").and_then(|v| v.list_within::<_, 3, SceStorage>(1, |v| v.union("kind","#,
             r#"maybe: fields.field("maybe").and_then(|v| v.optional(|v| v.union("kind","#,
             &format!("StaticUnionKindEnum::Dot => Ok({UNION}::Dot), "),
             &format!(

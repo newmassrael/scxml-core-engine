@@ -917,7 +917,7 @@ fn forge_rust_algorithm_cobs_encode_runtime() {
          \x20   use crate::algorithm_cobs_encode::algorithm_cobs_encode as cobs;\n\
          \n\
          \x20   fn ck(input: &[u8], want: &[u8]) {{\n\
-         \x20       let mut got = sce_portable_bytes::SceBytes::<32>::new();\n\
+         \x20       let mut got = sce_portable_bytes::SceBytes::<32, sce_portable_bytes::Inline>::new();\n\
          \x20       cobs(input, &mut got).expect(\"COBS output fits the 32-byte buffer\");\n\
          \x20       assert_eq!(got.as_slice(), want, \"COBS({{input:02x?}})\");\n\
          \x20   }}\n\
@@ -975,7 +975,9 @@ fn a_rust_list_far_larger_than_the_stack_is_written_where_its_caller_holds_it() 
 #[test]
 fn the_list_is_written_where_the_caller_holds_it() {
     // Made on the test's own thread, whose stack holds it, and moved to the heap.
-    let mut out = std::boxed::Box::new(sce_portable_bytes::SceOwnedList::<u64, 65536>::new());
+    let mut out = std::boxed::Box::new(
+        sce_portable_bytes::BoundedList::<u64, 65536, sce_portable_bytes::Inline>::new(),
+    );
     let worker = std::thread::Builder::new()
         .stack_size(128 * 1024)
         .spawn(move || {
@@ -1061,7 +1063,7 @@ fn a_rust_list_destination_is_reserved_for_its_bound_once_it_is_emptied() {
         .find(|text| text.contains("pub fn short_run("))
         .expect("a file defines the algorithm");
     assert!(
-        body.contains("out: &mut SceOwnedList<u64, 12>"),
+        body.contains("out: &mut BoundedList<u64, 12, SceStorage>"),
         "the destination is a parameter of the list's bound:\n{body}"
     );
     assert!(
@@ -8318,7 +8320,7 @@ mod tests {
         "a text bounded by its length's width: {codec}"
     );
     assert!(
-        codec.contains("InlineStr<255>"),
+        codec.contains("SceString<255, ::sce_forge_runtime::portable::Inline>"),
         "Inline holds the text at its bound: {codec}"
     );
     assert!(
@@ -19722,11 +19724,11 @@ pub fn copied(frame: &[u8]) -> Option<CodecZenohRequestOwned<Mcu>> {
     assert_eq!(name, "mcu.rs");
     // The capacity it is given, and the bound where it is given none.
     assert!(
-        text.contains("HoldsBytes<super::codec_zenoh_msg_put::CodecZenohMsgPutPayloadField> for Mcu {\n    type Bytes = ::sce_forge_runtime::codec::InlineBytes<64>;"),
+        text.contains("HoldsBytes<super::codec_zenoh_msg_put::CodecZenohMsgPutPayloadField> for Mcu {\n    type Bytes = ::sce_forge_runtime::codec::SceBytes<64, ::sce_forge_runtime::portable::Inline>;"),
         "{text}"
     );
     assert!(
-        text.contains("HoldsStr<super::codec_cbor_map::CodecCborMapSourceField> for Mcu {\n    type Str = ::sce_forge_runtime::codec::InlineStr<64>;"),
+        text.contains("HoldsStr<super::codec_cbor_map::CodecCborMapSourceField> for Mcu {\n    type Str = ::sce_forge_runtime::codec::SceString<64, ::sce_forge_runtime::portable::Inline>;"),
         "{text}"
     );
     files.push((name, text));

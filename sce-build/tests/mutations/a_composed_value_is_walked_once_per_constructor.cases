@@ -28,16 +28,16 @@ PY
 # A list is read past its bound: one element too many is kept.
 mutation_case "a list is read with no bound" <<'PY'
 edit("sce-build/src/forge/composed_lowering/rust.rs",
-     r'''        format!("{value}.list::<_, {max}>(|v| {elem})")''',
-     r'''        format!("{value}.list::<_, {}>(|v| {elem})", max + 1)''')
+     r'''        format!("{value}.list::<_, {max}, {RUST_STORAGE}>(|v| {elem})")''',
+     r'''        format!("{value}.list::<_, {}, {RUST_STORAGE}>(|v| {elem})", max + 1)''')
 PY
 
 # A list is held in a type whose bound is not the list's own (docs/adr/0086,
 # section 7.4): the machine would hold one element past it.
 mutation_case "a list is held past its bound" <<'PY'
 edit("sce-build/src/forge/composed_lowering/rust.rs",
-     r'''    format!("{RUST_PORTABLE}::BoundedList<{elem}, {max}>")''',
-     r'''    format!("{RUST_PORTABLE}::BoundedList<{elem}, {}>", max + 1)''')
+     r'''    format!("{RUST_PORTABLE}::BoundedList<{elem}, {max}, {RUST_STORAGE}>")''',
+     r'''    format!("{RUST_PORTABLE}::BoundedList<{elem}, {}, {RUST_STORAGE}>", max + 1)''')
 PY
 
 # A byte string of a smaller bound is copied into a place of a larger one as
@@ -55,8 +55,8 @@ PY
 # A text is read with no bound, so a text past it is kept (section 4.4).
 mutation_case "a text is read with no bound" <<'PY'
 edit("sce-build/src/forge/composed_lowering/rust.rs",
-     r'''        format!("{value}.text::<{max}>()")''',
-     r'''        format!("{value}.text::<{}>()", u32::MAX)''')
+     r'''        format!("{value}.text::<{max}, {RUST_STORAGE}>()")''',
+     r'''        format!("{value}.text::<{}, {RUST_STORAGE}>()", u32::MAX)''')
 PY
 
 # A text of a smaller bound is copied into a place of a larger one as though

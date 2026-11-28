@@ -91,13 +91,22 @@ pub struct CapacityExceeded;
 /// the storage of every collection a machine holds. Sealed: the bound is held
 /// by the collections' own constructors, written once over what the two
 /// storages give them, and no other storage can break what they rely on.
-pub trait ListStorage: list_storage::Sealed {
+pub trait ListStorage: list_storage::Sealed + Sized {
     /// The elements of a list of at most `N` values of `T`.
     #[doc(hidden)]
     type Elements<T, const N: usize>: ElementStore<T> + IntoIterator<Item = T>;
     /// The bytes of a text of at most `N` UTF-8 bytes.
     #[doc(hidden)]
     type Text<const N: usize>: TextStore;
+
+    /// The empty list in this storage, its element and its bound taken from
+    /// the place it is written into: what a generated unit that names its
+    /// storage by one identifier (a machine's alias, an algorithm's type
+    /// parameter) starts a list in, `<SceStorage as ListStorage>::empty_list()`,
+    /// where neither the element nor the bound is spelled at the site.
+    fn empty_list<T, const N: usize>() -> BoundedList<T, N, Self> {
+        BoundedList::new()
+    }
 }
 
 /// The bound reserved in the value, `heapless`'s inline vector and text: the
@@ -887,6 +896,17 @@ mod tests {
         assert!(inline.push(5_000_000_001).is_ok());
         assert_eq!(inline.push(0), Err(CapacityExceeded));
         assert_eq!(inline.as_slice(), &[-5i64, 5_000_000_001]);
+    }
+
+    // A list started by its storage's own empty value takes its element and its
+    // bound from the place it is written into, and holds that bound.
+    #[test]
+    fn a_storage_starts_an_empty_list_of_the_place_it_is_written_into() {
+        let mut list: BoundedList<u16, 2, Inline> = <Inline as ListStorage>::empty_list();
+        assert!(list.is_empty());
+        assert!(list.push(1).is_ok());
+        assert!(list.push(2).is_ok());
+        assert_eq!(list.push(3), Err(CapacityExceeded));
     }
 
     // A literal is built whole by the macro of its type, its length judged at
