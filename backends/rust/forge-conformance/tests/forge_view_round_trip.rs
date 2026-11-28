@@ -196,7 +196,7 @@ type CodecZenohRequest<'a> =
 type CodecZenohResponse<'a> =
     CodecZenohResponseIn<sce_forge_runtime::codec::Lent<'a, sce_forge_runtime::codec::Heap>>;
 use sce_forge_runtime::codec::{
-    CodecError, Copying, Heap, HoldsBytes, HoldsList, HoldsStr, InlineBytes, InlineStr, SceCursor,
+    CodecError, Copying, Heap, HoldsBytes, HoldsList, HoldsStr, SceBytes, SceCursor, SceString,
     VecSink,
 };
 
@@ -628,10 +628,10 @@ impl<Tag> HoldsList<Tag> for Scant {
         T: Default + core::fmt::Debug + Clone + PartialEq;
 }
 impl<Tag> HoldsStr<Tag> for Scant {
-    type Str = InlineStr<2>;
+    type Str = SceString<2, sce_forge_runtime::portable::Inline>;
 }
 impl<Tag> HoldsBytes<Tag> for Scant {
-    type Bytes = InlineBytes<2>;
+    type Bytes = SceBytes<2, sce_forge_runtime::portable::Inline>;
 }
 impl Copying for Scant {}
 

@@ -11,7 +11,7 @@
 // by the crate's build script (build.rs, tree `rust-static-datamodel`); the C++ suite holds the
 // same templates to the same values (`tests/integration/ATestTemplateMatchesItsValuesTest.cpp`).
 
-use sce_portable_bytes::{BoundedList, SceString};
+use sce_portable_bytes::{BoundedList, Inline, SceString};
 use sce_rust_tests::integration::static_datamodel::{
     card_payment, card_within, elapsed_at_most, every_matcher, job_report, job_report_of,
     job_status, order_customer, order_line, order_line_bounded, order_line_exact, order_payment,
@@ -19,12 +19,15 @@ use sce_rust_tests::integration::static_datamodel::{
     shape_radius_minimal, shape_rect_minimal, union_shape_minimal, voucher_is,
 };
 
-type JobStatus = job_status::JobStatusPayload;
-type OrderLine = order_line::OrderLinePayload;
-type Card = card_payment::CardPaymentPayload;
+// The templates are units generated with no deployment, so a record and a
+// union that hold a text, a byte string or a list are held `Inline` by them
+// (docs/adr/0086, section 16.3).
+type JobStatus = job_status::JobStatusPayload<Inline>;
+type OrderLine = order_line::OrderLinePayload<Inline>;
+type Card = card_payment::CardPaymentPayload<Inline>;
 type Color = paint_color::PaintColor;
-type Order = order_placed::OrderPlacedPayload;
-type Payment = order_payment::OrderPayment;
+type Order = order_placed::OrderPlacedPayload<Inline>;
+type Payment = order_payment::OrderPayment<Inline>;
 type Shape = union_shape_minimal::UnionShapeMinimal;
 
 /// U+00E9, one character of two UTF-8 bytes.
@@ -34,12 +37,12 @@ const E_ACUTE: &str = "\u{e9}";
 const LIMIT: u32 = 100;
 
 /// `written` as a text of at most `N` bytes, which it fits.
-fn text<const N: usize>(written: &str) -> SceString<N> {
+fn text<const N: usize>(written: &str) -> SceString<N, Inline> {
     SceString::from_text(written).expect("the text fits its bound")
 }
 
 /// `items` as the codes of a job status, which hold at most four.
-fn codes(items: &[u8]) -> BoundedList<u8, 4> {
+fn codes(items: &[u8]) -> BoundedList<u8, 4, Inline> {
     BoundedList::from_slice(items).expect("the codes fit their bound")
 }
 
@@ -188,7 +191,7 @@ fn a_specific_templates_value_matches_its_template() {
 /// A specific template whose values are partly its parameters.
 #[test]
 fn a_specific_templates_value_holds_the_parameters_it_is_given() {
-    let note: SceString<32> = text("late");
+    let note: SceString<32, Inline> = text("late");
     let report = job_report_of::value(5, &note, 9);
     assert_eq!(report.elapsed_ms, 5);
     assert_eq!(report.note.as_ref(), Some(&note));
