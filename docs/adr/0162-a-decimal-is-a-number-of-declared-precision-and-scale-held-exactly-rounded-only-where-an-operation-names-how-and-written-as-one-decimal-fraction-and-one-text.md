@@ -2,7 +2,8 @@
 
 - Status: Accepted (2026-11-29) under the owner's standing rule, by the main session the owner delegated the decision
   to, after an independent review; amended on acceptance as listed in "Amended on acceptance".
-- Built: nothing. No step of "Order of work" is built, and no proof, model or test of it has been run.
+- Built: step 2 of "Order of work" (the type in the grammar, its sizes, the forge AST export, every match over
+  the type and every lane's refusal by name); steps 3 to 11 are not. No proof or model of it has been run.
 - Amended by: ADR 0156 D17 (2026-11-29): D13's model depends on ADR 0156 D17 (its order steps 2a to 2c), which
   translates the `sce-static` data model; `Construct::Decimal` is the arm D17's refusal table names, and step 9 lifts
   it after step 2c. A decimal's coefficient is an integer of D17, so one past TLC's integers is TLC's cut
@@ -933,6 +934,30 @@ recommends.
 20. D3 and open question 12: a capped product with no integer digit of its operands is refused at build time.
 21. D12 and D13: the replay of a decimal document is on Rust and the model alone, said in `docs/formal/README.md`;
     `lang_supports_fixture` reads `DECIMAL_BACKENDS`.
+
+## Decided while building step 2
+
+Each a reading of the record where the tree, not the text, decided the form; none changes what a decimal is.
+
+1. **The constructor is `TypeOf::Decimal(DecimalType)`**, beside `Text` and `List`, and not a variant of `SceType`: its
+   parameters are part of the type as a bound is, and `SceType` names a scalar of one fixed spelling, read by
+   positions that hold no type of the grammar (a codec's field, a flag's carrier, a content line's entry), each of
+   which refuses `decimal(P, S)` as a word it does not take. D12's closed list is so read as the matches over
+   `TypeOf`: each catch-all over it is a named arm, and each match serves a decimal or refuses it by name. A match
+   over `SceType` never meets one, `forge/quantity_codegen.rs` among them, so `sce:scale` and `sce:offset` on a
+   decimal are refused where the field is read (`validation/attribute-rule-violated`), and `sce:quantity` is read
+   there as a unit alone.
+2. **A lane that serves a decimal refuses a document that declares one by name until the step that lowers each
+   place** (`forge::decimal_lanes::refusal`, naming "Order of work"), so no step writes a Rust unit the crate of
+   step 3 does not back; every other backend refuses it naming `DECIMAL_BACKENDS`
+   (`value_type::decimal_unserved_on`). A slot (a statechart's variable, an algorithm's parameter, local and
+   return) refuses one as a composition whose landing is that order of work (`Composition::landing`).
+3. **The grammars of the text (`S`, `G`) are refused by name until step 5** (`GrammarError::DecimalText`), which
+   writes them with the reader; `J` and `C` are built here, from the parameters alone.
+4. **`sce:retain` and `sce:initial` on a decimal field are refused until its literal is read** (step 4), and
+   `sce:default` is refused as a composition's is until then.
+5. **The type alphabet of `schemas/sce-forge-ext.xsd` gains `(` and `)`**, the parentheses of the parameters; the
+   structure is the reader's to judge, as for every other constructor.
 
 ## Sources
 
