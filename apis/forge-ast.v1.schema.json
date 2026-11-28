@@ -384,6 +384,22 @@
       ],
       "type": "object"
     },
+    "AlgorithmArgument": {
+      "description": "`<sce:algorithm-arg name ref>`: the alias of an algorithm the importer imports, or an algorithm parameter of a generic importer.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "ref": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "ref"
+      ],
+      "type": "object"
+    },
     "AlgorithmConst": {
       "description": "Build-time const inside an algorithm body. RFC §synth-5-A v1 admits the scalar literal form (`<sce:const name=... type=... init=\"...\"/>`). The `<sce:const sce:compute-at=\"build\">` form with an `<sce:fold>` body resolves through RFC §synth-5-F build-time const-fold; the parser + model own the IR shape, and the host interpreter plus per-language emit lower it.",
       "properties": {
@@ -470,6 +486,22 @@
       "required": [
         "name",
         "type"
+      ],
+      "type": "object"
+    },
+    "AlgorithmParameter": {
+      "description": "`<sce:algorithm-param name>`: an algorithm of the declared signature, given at each import, called by its name.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "signature": {
+          "$ref": "#/definitions/AlgorithmSignature"
+        }
+      },
+      "required": [
+        "name",
+        "signature"
       ],
       "type": "object"
     },
@@ -954,6 +986,35 @@
         }
       ]
     },
+    "Arguments": {
+      "description": "The arguments one import passes (D3), or the command line passes the root document (D6).",
+      "properties": {
+        "algorithms": {
+          "items": {
+            "$ref": "#/definitions/AlgorithmArgument"
+          },
+          "type": "array"
+        },
+        "bounds": {
+          "items": {
+            "$ref": "#/definitions/BoundArgument"
+          },
+          "type": "array"
+        },
+        "types": {
+          "items": {
+            "$ref": "#/definitions/TypeArgument"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "algorithms",
+        "bounds",
+        "types"
+      ],
+      "type": "object"
+    },
     "BackpressurePolicy": {
       "description": "`<sce:backpressure>` policy — RFC §synth-5-C body. All three policies parse, and the rust template lowers them uniformly (the policy threading into the runtime crate is an implementation concern of `sce-link-runtime`).",
       "oneOf": [
@@ -1140,6 +1201,50 @@
           "type": "object"
         }
       ]
+    },
+    "BoundArgument": {
+      "description": "`<sce:bound-arg name bound>`: a number, a named limit of the importer, or a bound parameter of a generic importer.",
+      "properties": {
+        "bound": {
+          "anyOf": [
+            {
+              "format": "uint32",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            {
+              "pattern": "^\\$[A-Za-z_][A-Za-z0-9_]*$",
+              "type": "string"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "bound",
+        "name"
+      ],
+      "type": "object"
+    },
+    "BoundParameter": {
+      "description": "`<sce:bound-param name min>`: a bound of at least `min` and at most 2^32 - 1.",
+      "properties": {
+        "min": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "min",
+        "name"
+      ],
+      "type": "object"
     },
     "BufferPoolVariant": {
       "description": "`<sce:variant>` on `<scxml sce:kind=\"buffer-pool\">` — RFC §synth-5-M lines 2676-2698. The reassembly variant of §synth-5-E carries three additional fields (`max-fragments-per-message`, `reassembly-timeout-ms`, `per-peer-quota`) bundled on the `Reassembly` arm via the [`ReassemblyConfig`] payload. The `Default` arm covers the absence of `<sce:variant>` (regular RX/TX/stage pool) — the plain buffer-pool behavior of `<scxml sce:kind=\"buffer-pool\">`.\n\n**Why a sum type**: the three reassembly-specific fields are cross-field-coupled — all three required when `variant=Reassembly`, all three forbidden when `variant=Default`. Lifting the discriminator + payload into a single enum makes that invariant type-system-enforced at every consumer; flat `Option<u32>` fields would spread the coupling across the `BufferPoolModel` struct.\n\nFuture variants per spec §synth-5-E lines 1166-1180 \"FSM extension policy\" (TX-only, crypto-DMA, etc.) add new arms additively — the existing `Default` / `Reassembly` arms are stable.\n\n**Backend coverage (spec line 2659-2664)**: reassembly variant inherits §synth-5-E backend coverage — emits only on `(rust, *)` and `(c11, bare_metal)`. The existing `codegen/mcu-class-kind-on-non-mcu-language` diagnostic on the `ForgeKind::BufferPool` axis gates non-MCU targets; no reassembly-specific MCU-class diagnostic exists.",
@@ -5096,6 +5201,14 @@
           "description": "Alias used in expressions to reference the imported kind.",
           "type": "string"
         },
+        "arguments": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Arguments"
+            }
+          ],
+          "description": "The arguments the import passes the parameters of a generic document (`<sce:type-arg>`, `<sce:bound-arg>`, `<sce:algorithm-arg>`, docs/adr/0166, D3). Empty for an import of a document that declares none, and left out of the manifest then, so its JSON stays as it was."
+        },
         "embed_dispatch": {
           "anyOf": [
             {
@@ -5462,9 +5575,17 @@
             "text": {
               "properties": {
                 "max": {
-                  "format": "uint32",
-                  "minimum": 0.0,
-                  "type": "integer"
+                  "anyOf": [
+                    {
+                      "format": "uint32",
+                      "minimum": 0.0,
+                      "type": "integer"
+                    },
+                    {
+                      "pattern": "^\\$[A-Za-z_][A-Za-z0-9_]*$",
+                      "type": "string"
+                    }
+                  ]
                 },
                 "trust": {
                   "$ref": "#/definitions/HoleTrust"
@@ -6720,6 +6841,35 @@
       ],
       "type": "object"
     },
+    "Parameters": {
+      "description": "The parameters one document declares (D1), each name unique among them.",
+      "properties": {
+        "algorithms": {
+          "items": {
+            "$ref": "#/definitions/AlgorithmParameter"
+          },
+          "type": "array"
+        },
+        "bounds": {
+          "items": {
+            "$ref": "#/definitions/BoundParameter"
+          },
+          "type": "array"
+        },
+        "types": {
+          "items": {
+            "$ref": "#/definitions/TypeParameter"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "algorithms",
+        "bounds",
+        "types"
+      ],
+      "type": "object"
+    },
     "ParsedForge": {
       "description": "Parsed forge result — combines the document model with cross-file imports. The `imports` field is empty for standalone documents (no `<sce:import>` elements).",
       "properties": {
@@ -6759,6 +6909,14 @@
           ],
           "default": null,
           "description": "`<sce:kind-basis>` — why the document is the kind it declares ([`crate::forge::kind_basis`]). `null` when the document states none. A statechart's is carried here too on the AST export ([`crate::forge::ast_export::statechart_parsed_forge`]), so one field answers for every kind."
+        },
+        "parameters": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Parameters"
+            }
+          ],
+          "description": "The type, bound and algorithm parameters the document declares (docs/adr/0166, D1): a generic document, which generates nothing of its own, each instance being the document its arguments make. Left out of the export of a document that declares none, which is every document written before the facility, so their export stays as it was."
         },
         "requirements": {
           "default": [],
@@ -9351,6 +9509,130 @@
       ],
       "type": "object"
     },
+    "TypeArgument": {
+      "description": "`<sce:type-arg name type>`: the type a parameter is given, in the importer's names.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/definitions/WrittenType"
+        }
+      },
+      "required": [
+        "name",
+        "type"
+      ],
+      "type": "object"
+    },
+    "TypeClass": {
+      "description": "A class a type parameter's `of=` names (D2): a structural predicate the build decides of every type, so a type holds a class in one way.",
+      "oneOf": [
+        {
+          "description": "Not an `optional` at its top.",
+          "enum": [
+            "present"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Holds no map and no set at any depth.",
+          "enum": [
+            "wire"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "A key a body compares with `===`.",
+          "enum": [
+            "key"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "What one field of a record an algorithm takes holds.",
+          "enum": [
+            "entry"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "A fixed-width number, `bool` or an enum.",
+          "enum": [
+            "scalar"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "A type that writes no bound at its top.",
+          "enum": [
+            "fixed"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "A record type.",
+          "enum": [
+            "record"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "A type that has its one deterministic CBOR form.",
+          "enum": [
+            "cbor"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "The eight integer types.",
+          "enum": [
+            "integer"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "`uint8` to `uint64`.",
+          "enum": [
+            "unsigned"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "`int8` to `int64`.",
+          "enum": [
+            "signed"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "`float32` and `float64`.",
+          "enum": [
+            "float"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "TypeParameter": {
+      "description": "`<sce:type-param name of>`: a type the document does not fix, ranging over the types that hold every class of `classes` (every type where it is empty).",
+      "properties": {
+        "classes": {
+          "items": {
+            "$ref": "#/definitions/TypeClass"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "classes",
+        "name"
+      ],
+      "type": "object"
+    },
     "UnionCase": {
       "description": "One `<sce:case>` of a [`UnionModel`].",
       "properties": {
@@ -9456,9 +9738,17 @@
         {
           "properties": {
             "string": {
-              "format": "uint32",
-              "minimum": 1.0,
-              "type": "integer"
+              "anyOf": [
+                {
+                  "format": "uint32",
+                  "minimum": 1.0,
+                  "type": "integer"
+                },
+                {
+                  "pattern": "^\\$[A-Za-z_][A-Za-z0-9_]*$",
+                  "type": "string"
+                }
+              ]
             }
           },
           "required": [
@@ -9469,9 +9759,17 @@
         {
           "properties": {
             "bytes": {
-              "format": "uint32",
-              "minimum": 1.0,
-              "type": "integer"
+              "anyOf": [
+                {
+                  "format": "uint32",
+                  "minimum": 1.0,
+                  "type": "integer"
+                },
+                {
+                  "pattern": "^\\$[A-Za-z_][A-Za-z0-9_]*$",
+                  "type": "string"
+                }
+              ]
             }
           },
           "required": [
@@ -9518,9 +9816,17 @@
               "$ref": "#/definitions/ValueType"
             },
             "max": {
-              "format": "uint32",
-              "minimum": 1.0,
-              "type": "integer"
+              "anyOf": [
+                {
+                  "format": "uint32",
+                  "minimum": 1.0,
+                  "type": "integer"
+                },
+                {
+                  "pattern": "^\\$[A-Za-z_][A-Za-z0-9_]*$",
+                  "type": "string"
+                }
+              ]
             },
             "min": {
               "format": "uint32",
@@ -9540,9 +9846,17 @@
               "$ref": "#/definitions/ValueType"
             },
             "max": {
-              "format": "uint32",
-              "minimum": 1.0,
-              "type": "integer"
+              "anyOf": [
+                {
+                  "format": "uint32",
+                  "minimum": 1.0,
+                  "type": "integer"
+                },
+                {
+                  "pattern": "^\\$[A-Za-z_][A-Za-z0-9_]*$",
+                  "type": "string"
+                }
+              ]
             },
             "value": {
               "$ref": "#/definitions/ValueType"
@@ -9558,9 +9872,17 @@
         {
           "properties": {
             "max": {
-              "format": "uint32",
-              "minimum": 1.0,
-              "type": "integer"
+              "anyOf": [
+                {
+                  "format": "uint32",
+                  "minimum": 1.0,
+                  "type": "integer"
+                },
+                {
+                  "pattern": "^\\$[A-Za-z_][A-Za-z0-9_]*$",
+                  "type": "string"
+                }
+              ]
             },
             "set": {
               "$ref": "#/definitions/ValueType"
@@ -9569,6 +9891,17 @@
           "required": [
             "max",
             "set"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "param": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "param"
           ],
           "type": "object"
         }
@@ -9989,10 +10322,18 @@
           "description": "`<sce:nest name row order bound>`: the group's rows, cut by their order, and the count of them all.",
           "properties": {
             "bound": {
-              "description": "The most rows it holds, cut by its order (D2), by name (D8).",
-              "format": "uint32",
-              "minimum": 0.0,
-              "type": "integer"
+              "anyOf": [
+                {
+                  "format": "uint32",
+                  "minimum": 0.0,
+                  "type": "integer"
+                },
+                {
+                  "pattern": "^\\$[A-Za-z_][A-Za-z0-9_]*$",
+                  "type": "string"
+                }
+              ],
+              "description": "The most rows it holds, cut by its order (D2), by name (D8)."
             },
             "fields": {
               "items": {
@@ -10129,10 +10470,18 @@
       "description": "`<sce:result type key bound>` (docs/adr/0151, D2).",
       "properties": {
         "bound": {
-          "description": "The most rows the value holds, cut by the order (D2), by name (D8).",
-          "format": "uint32",
-          "minimum": 0.0,
-          "type": "integer"
+          "anyOf": [
+            {
+              "format": "uint32",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            {
+              "pattern": "^\\$[A-Za-z_][A-Za-z0-9_]*$",
+              "type": "string"
+            }
+          ],
+          "description": "The most rows the value holds, cut by the order (D2), by name (D8)."
         },
         "key": {
           "description": "The fields of that record the result is keyed by.",
@@ -10486,9 +10835,17 @@
         {
           "properties": {
             "string": {
-              "format": "uint32",
-              "minimum": 1.0,
-              "type": "integer"
+              "anyOf": [
+                {
+                  "format": "uint32",
+                  "minimum": 1.0,
+                  "type": "integer"
+                },
+                {
+                  "pattern": "^\\$[A-Za-z_][A-Za-z0-9_]*$",
+                  "type": "string"
+                }
+              ]
             }
           },
           "required": [
@@ -10499,9 +10856,17 @@
         {
           "properties": {
             "bytes": {
-              "format": "uint32",
-              "minimum": 1.0,
-              "type": "integer"
+              "anyOf": [
+                {
+                  "format": "uint32",
+                  "minimum": 1.0,
+                  "type": "integer"
+                },
+                {
+                  "pattern": "^\\$[A-Za-z_][A-Za-z0-9_]*$",
+                  "type": "string"
+                }
+              ]
             }
           },
           "required": [
@@ -10548,9 +10913,17 @@
               "$ref": "#/definitions/WrittenType"
             },
             "max": {
-              "format": "uint32",
-              "minimum": 1.0,
-              "type": "integer"
+              "anyOf": [
+                {
+                  "format": "uint32",
+                  "minimum": 1.0,
+                  "type": "integer"
+                },
+                {
+                  "pattern": "^\\$[A-Za-z_][A-Za-z0-9_]*$",
+                  "type": "string"
+                }
+              ]
             },
             "min": {
               "format": "uint32",
@@ -10569,9 +10942,17 @@
               "$ref": "#/definitions/WrittenType"
             },
             "max": {
-              "format": "uint32",
-              "minimum": 1.0,
-              "type": "integer"
+              "anyOf": [
+                {
+                  "format": "uint32",
+                  "minimum": 1.0,
+                  "type": "integer"
+                },
+                {
+                  "pattern": "^\\$[A-Za-z_][A-Za-z0-9_]*$",
+                  "type": "string"
+                }
+              ]
             },
             "value": {
               "$ref": "#/definitions/WrittenType"
@@ -10586,9 +10967,17 @@
         {
           "properties": {
             "max": {
-              "format": "uint32",
-              "minimum": 1.0,
-              "type": "integer"
+              "anyOf": [
+                {
+                  "format": "uint32",
+                  "minimum": 1.0,
+                  "type": "integer"
+                },
+                {
+                  "pattern": "^\\$[A-Za-z_][A-Za-z0-9_]*$",
+                  "type": "string"
+                }
+              ]
             },
             "set": {
               "$ref": "#/definitions/WrittenType"
@@ -10596,6 +10985,17 @@
           },
           "required": [
             "set"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "param": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "param"
           ],
           "type": "object"
         }
