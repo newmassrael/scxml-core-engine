@@ -357,6 +357,9 @@ pub(crate) fn rust_holds_storage(ty: &ValueType, scope: &TypeScope) -> bool {
         // A number, a truth value, an enum and a decimal (docs/adr/0162) are
         // of a fixed width, and hold nothing a storage keeps.
         ValueType::Scalar(_) | ValueType::Decimal(_) => false,
+        ValueType::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     }
 }
 
@@ -440,6 +443,9 @@ pub(crate) fn rust_storage_conversion(ty: &ValueType, scope: &TypeScope, value: 
         | ValueType::Set { .. }
         | ValueType::Scalar(_)
         | ValueType::Decimal(_) => value.to_string(),
+        ValueType::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     }
 }
 
