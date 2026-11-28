@@ -692,10 +692,15 @@ fn parse_typed_field<T>(
             line: line.number,
             why: "a field needs `<id>:`".to_string(),
         })?;
-    let type_word = words.next().ok_or_else(|| ParseError {
-        line: line.number,
-        why: "a field needs a type".to_string(),
-    })?;
+    // The type ends at the first space outside its brackets
+    // ([`split_type_word`]): a member's bracket is spelled with one.
+    let (type_word, clauses) = split_type_word(after_words(line.text, 2));
+    if type_word.is_empty() {
+        return Err(ParseError {
+            line: line.number,
+            why: "a field needs a type".to_string(),
+        });
+    }
     let sce_type = read_type(type_word).ok_or_else(|| ParseError {
         line: line.number,
         why: format!("`{type_word}` is not an sce:type"),
@@ -739,7 +744,7 @@ fn parse_typed_field<T>(
     // Clauses, in the order the renderer writes them. Anything else is
     // an error: a clause silently skipped is exactly the loss the pair
     // exists to detect.
-    let rest: Vec<&str> = words.collect();
+    let rest: Vec<&str> = clauses.split_whitespace().collect();
     let mut i = 0;
     while i < rest.len() {
         match rest[i] {
@@ -1574,8 +1579,8 @@ fn parse_algorithm(head: &Line<'_>, body: &[&Line<'_>]) -> Result<AlgorithmModel
         });
     }
 
-    // The return's type ends at the first space outside its angle brackets,
-    // as a variable's does ([`split_type_word`]): a map's is spelled with one.
+    // The return's type ends at the first space outside its brackets, as a
+    // variable's does ([`split_type_word`]): a map's is spelled with one.
     let tail = tail.trim_start();
     let (arrow, returned) = match tail.strip_prefix("->") {
         Some(after) => {
@@ -2544,20 +2549,23 @@ fn parse_cbor_codec(head: &Line<'_>, body: &[&Line<'_>]) -> Result<CodecModel, P
             .get(1)
             .and_then(|v| v.strip_suffix(':'))
             .ok_or_else(|| fail("a cbor entry needs `<id>:`".to_string()))?;
-        let type_word = lw.get(2).copied().unwrap_or("");
+        // The type ends at the first space outside its brackets
+        // ([`split_type_word`]): a map's and a member's are spelled with one.
+        let (type_word, clauses) = split_type_word(after_words(line.text, 2));
         let written = crate::forge::value_type::WrittenType::read(type_word)
             .map_err(|_| fail(format!("`{type_word}` is not an sce:type")))?;
-        if lw.get(3).copied() != Some("key") {
+        let cw: Vec<&str> = clauses.split_whitespace().collect();
+        if cw.first().copied() != Some("key") {
             return Err(fail(
                 "a cbor entry's type is followed by `key <n>`".to_string(),
             ));
         }
-        let key = lw
-            .get(4)
+        let key = cw
+            .get(1)
             .and_then(|v| v.parse::<u8>().ok())
             .ok_or_else(|| fail("a cbor entry's key is not a number".to_string()))?;
         let mut length = None;
-        let mut rest = lw[5..].iter();
+        let mut rest = cw[2..].iter();
         while let Some(word) = rest.next() {
             let mut number = |what: &str| {
                 rest.next()
@@ -3292,16 +3300,18 @@ fn parse_statechart(
 /// clauses after the space that ends it.
 ///
 /// Not the first space. A type is spelled with a space inside it, the one
-/// after the comma of `map<K, T>` (docs/adr/0108, D1), and nowhere outside its
-/// angle brackets, so the type ends at the first space at depth zero. Split at
-/// the first space, `map<uint8, uint8>` read as the type `map<uint8,` and the
-/// page of every map variable could not be read back.
+/// after the comma of `map<K, T>` (docs/adr/0108, D1) and those of a member's
+/// bracket, `record:Node[512, depth 16]` (docs/adr/0164, D3), and nowhere
+/// outside its angle and square brackets, so the type ends at the first space
+/// at depth zero. Split at the first space, `map<uint8, uint8>` read as the
+/// type `map<uint8,` and the page of every map variable could not be read
+/// back.
 fn split_type_word(text: &str) -> (&str, &str) {
     let mut depth = 0usize;
     for (i, c) in text.char_indices() {
         match c {
-            '<' => depth += 1,
-            '>' => depth = depth.saturating_sub(1),
+            '<' | '[' => depth += 1,
+            '>' | ']' => depth = depth.saturating_sub(1),
             ' ' if depth == 0 => return (&text[..i], &text[i + 1..]),
             _ => {}
         }
@@ -3309,17 +3319,32 @@ fn split_type_word(text: &str) -> (&str, &str) {
     (text, "")
 }
 
+/// `text` after its first `n` words and the spaces after them: where a type of
+/// the one grammar begins on a line whose leading words are single words, as a
+/// field's `in <id>:` and a CBOR entry's `entry <id>:` are.
+fn after_words(text: &str, n: usize) -> &str {
+    let mut rest = text.trim_start();
+    for _ in 0..n {
+        rest = rest
+            .split_once(char::is_whitespace)
+            .map_or("", |(_, after)| after.trim_start());
+    }
+    rest
+}
+
 /// The parameters of an algorithm's head, `text` split at each comma outside
-/// angle brackets: a map's type is spelled with a comma inside them, the one
-/// of `map<K, T>` (docs/adr/0108, D1), which divides no two parameters.
+/// angle and square brackets: a map's type is spelled with a comma inside
+/// them, the one of `map<K, T>` (docs/adr/0108, D1), and so is a member's
+/// bracket, `[512, depth 16]` (docs/adr/0164, D3), neither of which divides
+/// two parameters.
 fn split_top_level_commas(text: &str) -> Vec<&str> {
     let mut parts = Vec::new();
     let mut depth = 0usize;
     let mut start = 0;
     for (i, c) in text.char_indices() {
         match c {
-            '<' => depth += 1,
-            '>' => depth = depth.saturating_sub(1),
+            '<' | '[' => depth += 1,
+            '>' | ']' => depth = depth.saturating_sub(1),
             ',' if depth == 0 => {
                 parts.push(&text[start..i]);
                 start = i + 1;
@@ -4736,5 +4761,30 @@ mod tests {
             ("set<string[8]>", "direction out")
         );
         assert_eq!(split_type_word("uint32"), ("uint32", ""));
+        // A member's bracket holds a space after its comma (docs/adr/0164, D3).
+        assert_eq!(
+            split_type_word("union:Tree[tree_nodes=1, depth 1] max-size 4"),
+            ("union:Tree[tree_nodes=1, depth 1]", "max-size 4")
+        );
+        assert_eq!(
+            split_type_word("list<record:Pair[8, depth 2]>[4] = x"),
+            ("list<record:Pair[8, depth 2]>[4]", "= x")
+        );
+    }
+
+    /// An algorithm's head divides its parameters at no comma inside a
+    /// member's bracket, and a field's type begins after its two leading
+    /// words.
+    #[test]
+    fn a_member_bracket_divides_no_parameters_and_a_type_follows_its_leading_words() {
+        assert_eq!(
+            split_top_level_commas("a: record:Node[8, depth 2], b: uint8"),
+            vec!["a: record:Node[8, depth 2]", " b: uint8"]
+        );
+        assert_eq!(
+            after_words("  in pair: record:Pair[8, depth 1]", 2),
+            "record:Pair[8, depth 1]"
+        );
+        assert_eq!(after_words("in", 2), "");
     }
 }
