@@ -228,11 +228,11 @@ fn rust_holds_each_list_of_enum_values_in_the_enums_own_type() {
     let kept = rust_unit("status_kept", &status_kept());
     holds(
         &kept,
-        "out: &mut SceOwnedList<probe_status::ProbeStatus, 8>",
+        "out: &mut BoundedList<probe_status::ProbeStatus, 8, SceStorage>",
     );
     holds(
         &kept,
-        "let mut rest = SceOwnedList::<probe_status::ProbeStatus, 6>::with_capacity(6);",
+        "let mut rest = BoundedList::<probe_status::ProbeStatus, 6, SceStorage>::with_capacity(6);",
     );
     holds(&kept, "for &r in rest.iter() {");
     holds(&kept, "rest.push(s)?;");
@@ -254,10 +254,10 @@ fn rust_holds_each_list_of_enum_values_in_the_enums_own_type() {
 const MAIN: &str = r#"
 use probe_level::ProbeLevel;
 use probe_status::ProbeStatus::{self, Done, Open};
-use sce_portable_bytes::SceOwnedList;
+use sce_portable_bytes::{Inline, ListStorage};
 
 fn kept(xs: &[ProbeStatus], wanted: ProbeStatus, at: u32) -> Option<Vec<ProbeStatus>> {
-    let mut out = SceOwnedList::new();
+    let mut out = <Inline as ListStorage>::empty_list();
     status_kept::status_kept(xs, wanted, at, &mut out)
         .ok()
         .map(|()| out.as_slice().to_vec())
@@ -277,7 +277,7 @@ fn main() {
     // An index outside the list fails, as it does over a list of numbers.
     assert_eq!(kept(&[Done], Done, 1), None);
     assert_eq!(kept(&[], Done, 0), None);
-    let mut levels = SceOwnedList::new();
+    let mut levels = <Inline as ListStorage>::empty_list();
     let unnamed = ProbeLevel::from_underlying(4);
     let given = [ProbeLevel::Low, unnamed, ProbeLevel::High];
     assert!(levels_kept::levels_kept(&given, &mut levels).is_ok());

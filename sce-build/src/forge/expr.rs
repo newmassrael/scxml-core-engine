@@ -1591,7 +1591,7 @@ pub(crate) fn transpile_list_argument(
 /// How `target` lends the list a caller holds at `path`, typed `ty`, to a
 /// parameter of another algorithm that takes a list, which reads it and does
 /// not write it. A Rust list parameter is a slice already and is handed as it
-/// is; a list local (`SceOwnedList<T, N>`) and the list field of a record
+/// is; a list local (`BoundedList<T, N, SceStorage>`) and the list field of a record
 /// (`BoundedList<T, N>`) are lent as the slice of the elements they hold, the
 /// one type a list parameter is on every Rust slot. A record's field is spelled
 /// as the body reads it ([`rename_identifiers`]), every other place as its
@@ -13936,9 +13936,11 @@ pub(crate) const STATE_ADAPTER_PREFIX: &str = "sceAdapt_";
 pub(crate) const SWIFT_STATE_ADAPTER_PREFIX: &str = "call_";
 
 /// The empty destination a Rust caller hands an algorithm that returns a list
-/// (docs/adr/0082). Its element and bound are the algorithm's parameter's, which the
-/// call infers.
-pub(crate) const RUST_LIST_DESTINATION: &str = "sce_portable_bytes::SceOwnedList::new()";
+/// (docs/adr/0082), in the storage the caller names its collections in
+/// (`SceStorage`, docs/adr/0086, section 16.3). Its element and bound are the
+/// algorithm's parameter's, which the call infers.
+pub(crate) const RUST_LIST_DESTINATION: &str =
+    "<SceStorage as ::sce_portable_bytes::ListStorage>::empty_list()";
 
 /// `call` — a call to a `may-fail` algorithm, spelled `symbol(args)` in
 /// `target` — as the calling `may-fail` body passes its failure on and keeps

@@ -42,8 +42,8 @@ mutation_oracles backends/rust/tests/tests/static_scenarios.rs backends/rust/tes
 # variable as it was. The mutant swallows it, taking the empty value instead.
 mutation_case "an assignment to a byte string past its bound is not refused" <<'PY'
 edit("sce-build/src/forge/static_lowering.rs",
-     "            \"{}::SceBytes::<{capacity}>::from_slice(&{value})?\",",
-     "            \"{}::SceBytes::<{capacity}>::from_slice(&{value}).unwrap_or_default()\",")
+     "            \"{}::SceBytes::<{capacity}, {}>::from_slice(&{value})?\",",
+     "            \"{}::SceBytes::<{capacity}, {}>::from_slice(&{value}).unwrap_or_default()\",")
 PY
 
 mutation_case "a byte string is saved as an array of numbers" <<'PY'

@@ -188,7 +188,7 @@ fn rust_holds_an_absent_field_as_an_option_and_writes_it_as_null() {
             "pub due: Option<i64>",
             "pub done: Option<bool>",
             "pub note: Option<::sce_rust_runtime::SceString>",
-            "pub blob: Option<::sce_rust_runtime::SceBytes<8>>",
+            "pub blob: Option<::sce_rust_runtime::SceBytes<8, SceStorage>>",
             // An absent value is `null` and a present one what the field is
             // written as, the key written either way.
             "optional_json(",

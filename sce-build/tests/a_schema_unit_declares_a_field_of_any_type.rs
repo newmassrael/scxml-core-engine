@@ -212,12 +212,12 @@ fn every_backend_declares_each_composed_field_of_the_batch() {
             "rust",
             &[
                 "use super::event_batch_item;",
-                "pub items: ::sce_portable_bytes::BoundedList<event_batch_item::EventBatchItemPayload, 3>,",
-                "pub grid: ::sce_portable_bytes::BoundedList<::sce_portable_bytes::BoundedList<u8, 2>, 2>,",
-                "pub maybe: ::sce_portable_bytes::BoundedList<Option<u16>, 2>,",
-                "pub spare: Option<::sce_portable_bytes::BoundedList<u8, 2>>,",
-                "pub note: ::sce_portable_bytes::SceString<4>,",
-                "pub late: ::sce_portable_bytes::BoundedList<u8, 2>,",
+                "pub items: ::sce_portable_bytes::BoundedList<event_batch_item::EventBatchItemPayload::<SceStorage>, 3, SceStorage>,",
+                "pub grid: ::sce_portable_bytes::BoundedList<::sce_portable_bytes::BoundedList<u8, 2, SceStorage>, 2, SceStorage>,",
+                "pub maybe: ::sce_portable_bytes::BoundedList<Option<u16>, 2, SceStorage>,",
+                "pub spare: Option<::sce_portable_bytes::BoundedList<u8, 2, SceStorage>>,",
+                "pub note: ::sce_portable_bytes::SceString<4, SceStorage>,",
+                "pub late: ::sce_portable_bytes::BoundedList<u8, 2, SceStorage>,",
                 "pub const ITEMS_MAX_COUNT: u32 = 3;",
             ][..],
         ),
@@ -307,7 +307,7 @@ fn every_backend_declares_a_record_that_holds_a_list_of_texts() {
     for (language, fragment) in [
         (
             "rust",
-            "pub tags: ::sce_portable_bytes::BoundedList<::sce_portable_bytes::SceString<8>, 4>,",
+            "pub tags: ::sce_portable_bytes::BoundedList<::sce_portable_bytes::SceString<8, SceStorage>, 4, SceStorage>,",
         ),
         ("kotlin", "val tags: List<String>"),
         (

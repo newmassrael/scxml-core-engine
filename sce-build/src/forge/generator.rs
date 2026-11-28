@@ -4003,6 +4003,44 @@ pub(crate) fn event_schema_payload_type(
     }
 }
 
+/// The type another document names the record the event-schema import `import`
+/// declares by, on `lang`: its payload struct ([`event_schema_payload_type`]),
+/// on Rust named in the storage of its holder, `::<SceStorage>`, where the record
+/// holds a collection and so is generic over it (docs/adr/0086, section 16.3).
+pub(crate) fn rust_unit_record_type(
+    import: &ImportContext,
+    lang: crate::generator::Language,
+) -> String {
+    let payload = event_schema_payload_type(&import.document_name, lang);
+    if lang != crate::generator::Language::Rust {
+        return payload;
+    }
+    let holds = import
+        .record_type
+        .as_ref()
+        .is_some_and(crate::forge::schema_unit_type::rust_record_holds_storage);
+    format!(
+        "{payload}{}",
+        crate::forge::schema_unit_type::rust_storage_arguments(holds)
+    )
+}
+
+/// The Rust type the union import `import` names, through the sibling module
+/// its unit is (`<snake>::<Pascal>`), named in the storage of its holder where
+/// a case's record holds a collection (docs/adr/0086, section 16.3).
+pub(crate) fn rust_unit_union_type(import: &ImportContext) -> String {
+    let holds = import
+        .union_type
+        .as_ref()
+        .is_some_and(crate::forge::schema_unit_type::rust_union_holds_storage);
+    format!(
+        "{}::{}{}",
+        import.namespace,
+        import.type_name,
+        crate::forge::schema_unit_type::rust_storage_arguments(holds)
+    )
+}
+
 /// The derives of the Rust payload struct of an event schema whose fields are of
 /// the types `fields`. Plain data, every field a fixed-width number, a `bool` or
 /// an enum, or an optional one of these, is `Copy` as well (the record rule's
@@ -4264,11 +4302,13 @@ impl crate::forge::schema_unit_type::UnitNames for SchemaUnitNames<'_> {
     fn scalar(&self, ty: &SceType) -> String {
         self.l.type_name(ty).into_owned()
     }
+    // A Rust record generic over the storage of what it holds is named in the
+    // storage of the unit that holds it (docs/adr/0086, section 16.3).
     fn record(&self, alias: &str) -> Option<String> {
         self.imports
             .iter()
             .find(|i| i.kind == "event-schema" && i.alias == alias)
-            .map(|i| event_schema_payload_type(&i.document_name, self.l.lang))
+            .map(|i| rust_unit_record_type(i, self.l.lang))
     }
     // The type the union's own unit declares, as the import line that brings
     // its unit into scope names it ([`forge_import_identity`]): Rust's
@@ -4287,7 +4327,8 @@ impl crate::forge::schema_unit_type::UnitNames for SchemaUnitNames<'_> {
             .iter()
             .find(|i| i.kind == "union" && i.alias == alias)
             .map(|i| match self.l.lang {
-                Language::Rust | Language::Cpp => format!("{}::{}", i.namespace, i.type_name),
+                Language::Rust => rust_unit_union_type(i),
+                Language::Cpp => format!("{}::{}", i.namespace, i.type_name),
                 Language::Go | Language::Python => format!("{}.{}", i.namespace, i.type_name),
                 // C has no namespace: the unit's typedef, named by its document
                 // (`<snake>_t`), which its `#include` declares.
@@ -4690,8 +4731,16 @@ fn render_event_schema(
                 _ => None,
             };
             let rs_type = match (text_bound, bytes_bound) {
-                (Some(bound), _) => format!("::sce_portable_bytes::SceString<{bound}>").into(),
-                (None, Some(bound)) => format!("::sce_portable_bytes::SceBytes<{bound}>").into(),
+                (Some(bound), _) => format!(
+                    "::sce_portable_bytes::SceString<{bound}, {}>",
+                    crate::forge::composed_lowering::RUST_STORAGE
+                )
+                .into(),
+                (None, Some(bound)) => format!(
+                    "::sce_portable_bytes::SceBytes<{bound}, {}>",
+                    crate::forge::composed_lowering::RUST_STORAGE
+                )
+                .into(),
                 (None, None) => resolved.clone(),
             };
             let cpp_type: std::borrow::Cow<'static, str> = match text_bound {
@@ -4977,6 +5026,42 @@ fn render_event_schema(
         }
     }
     ctx.insert("fields".into(), serde_json::json!(fields));
+    // docs/adr/0086, section 16.3: a Rust payload whose field names the storage
+    // of what it holds, a text, a byte string or a list at any depth, is generic
+    // over that storage, and is converted into another storage at the same
+    // bounds field by field; a field that names none is taken as it is.
+    let rust_generic = _lang == crate::generator::Language::Rust
+        && fields.iter().any(|f| {
+            f["rs_type"]
+                .as_str()
+                .is_some_and(|ty| ty.contains(crate::forge::composed_lowering::RUST_STORAGE))
+        });
+    let rust_storage_conversions: Vec<serde_json::Value> = if rust_generic {
+        typed
+            .iter()
+            .zip(&fields)
+            .map(|((id, ty), spelled)| {
+                let field = event_schema_field_ident(id, crate::generator::Language::Rust);
+                let read = format!("self.{field}");
+                let holds = spelled["rs_type"]
+                    .as_str()
+                    .is_some_and(|ty| ty.contains(crate::forge::composed_lowering::RUST_STORAGE));
+                let value = if holds {
+                    crate::forge::schema_unit_type::rust_storage_conversion(ty, &scope, &read)
+                } else {
+                    read
+                };
+                serde_json::json!({ "field": field, "value": value })
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    ctx.insert("rust_generic".into(), rust_generic.into());
+    ctx.insert(
+        "rust_storage_conversions".into(),
+        serde_json::json!(rust_storage_conversions),
+    );
     // docs/adr/0108, D1 and D6 item 4: a payload whose every field is a key (a
     // fixed-width integer, a truth value, a value of an enum, or a text or a
     // byte string the schema bounds) is a key of a map by those fields, in the order the schema
@@ -5500,8 +5585,12 @@ fn render_union_rust(
             "variant": variant,
             "kind": format!("{kind_type}::{ident}"),
             "view": view,
-            "record": record.map(|import| {
-                event_schema_payload_type(&import.document_name, Language::Rust)
+            "record": record.map(|import| rust_unit_record_type(import, Language::Rust)),
+            "generic": record.is_some_and(|import| {
+                import
+                    .record_type
+                    .as_ref()
+                    .is_some_and(crate::forge::schema_unit_type::rust_record_holds_storage)
             }),
         }));
     }
@@ -5520,6 +5609,10 @@ fn render_union_rust(
             .derives_attr()
             .into(),
     );
+    // docs/adr/0086, section 16.3: a union whose case holds a record generic
+    // over its storage is generic over it too, and named in its holder's.
+    let rust_generic = cases.iter().any(|c| c["generic"].as_bool() == Some(true));
+    ctx.insert("rust_generic".into(), rust_generic.into());
     ctx.insert("cases".into(), serde_json::json!(cases));
     l.render(env, "union", ctx)
 }
@@ -6794,7 +6887,10 @@ fn rust_record_present_type(l: &LangCtx, f: &EntryField) -> String {
     match f.sce_type.present_type() {
         SceType::Bytes => {
             let cap = crate::forge::limits::resolve_bytes_max(f.max_size);
-            format!("::sce_rust_runtime::SceBytes<{cap}>")
+            format!(
+                "::sce_rust_runtime::SceBytes<{cap}, {}>",
+                crate::forge::composed_lowering::RUST_STORAGE
+            )
         }
         SceType::String => "::sce_rust_runtime::SceString".to_string(),
         other => l.type_name(other).into_owned(),
@@ -43978,7 +44074,10 @@ fn lower_text_write(
             )
             .map_err(|refusal| site.place(refusal))?;
             match lang {
-                Language::Rust => format!("::sce_portable_bytes::sce_text!({bound}, {literal})"),
+                Language::Rust => format!(
+                    "::sce_portable_bytes::sce_text!({bound}, {}, {literal})",
+                    crate::forge::composed_lowering::RUST_STORAGE
+                ),
                 Language::C11 => format!(
                     "{}({literal})",
                     crate::forge::static_lowering::c_string_storage_of(bound)
@@ -44005,7 +44104,10 @@ fn lower_text_write(
             );
             match lang {
                 Language::Rust => {
-                    format!("::sce_portable_bytes::SceString::<{bound}>::widened(&{member})")
+                    format!(
+                        "::sce_portable_bytes::SceString::<{bound}, {}>::widened(&{member})",
+                        crate::forge::composed_lowering::RUST_STORAGE
+                    )
                 }
                 Language::C11 => format!(
                     "{}({member}.data)",
@@ -44614,13 +44716,48 @@ fn collect_append_buffers(
     }
 }
 
+/// The generics and the body of a Rust algorithm whose signature is
+/// `signature` and whose generics are `generics` (`<...>` or empty), with the
+/// storage its collections are named in (docs/adr/0086, section 16.3): a type
+/// parameter where the signature names it, which a call infers from the
+/// collection its caller lends or the place it writes the answer into; the
+/// storage held in the value, declared first in `body` at `pad`, where only the
+/// body names it; neither where nothing does.
+fn rust_algorithm_storage(
+    generics: String,
+    signature: &str,
+    body: String,
+    pad: &str,
+) -> (String, String) {
+    use crate::forge::composed_lowering::RUST_STORAGE;
+    if signature.contains(RUST_STORAGE) {
+        let bound = format!("{RUST_STORAGE}: ::sce_portable_bytes::ListStorage");
+        let generics = match generics
+            .strip_prefix('<')
+            .and_then(|inner| inner.strip_suffix('>'))
+        {
+            Some(inner) => format!("<{inner}, {bound}>"),
+            None => format!("<{bound}>"),
+        };
+        (generics, body)
+    } else if body.contains(RUST_STORAGE) {
+        (
+            generics,
+            format!("{pad}type {RUST_STORAGE} = ::sce_portable_bytes::Inline;\n{body}"),
+        )
+    } else {
+        (generics, body)
+    }
+}
+
 /// Per-backend spelling of an algorithm `list<T>` (SCE_FORGE.md §4.12,
 /// generalised from the `bytes` buffer). One place answers every question a
 /// list asks of a backend, so the declaration, the append, the return and the
 /// signature cannot disagree about which container is in use.
 ///
-/// The containers follow the `bytes` table: Rust the profile-portable
-/// `SceOwnedList<T, N>` (fixed on the heap-free tier, growable with `alloc`),
+/// The containers follow the `bytes` table: Rust the language's
+/// `BoundedList<T, N, SceStorage>`, in the storage its caller chose for the
+/// destination (docs/adr/0086, section 16.3),
 /// C11 a by-value result struct with a fixed `items[N]`, C++ `std::vector`,
 /// Go a slice, Python a `list`, Kotlin the runtime's `SceListBuf` returned as
 /// the primitive array of the element (an unsigned element as the stdlib's
@@ -44719,7 +44856,11 @@ impl<'a> ListSpelling<'a> {
     /// The Rust destination of a list of capacity `cap`: the caller's storage the
     /// algorithm writes its list into (docs/adr/0082), never a value it returns.
     fn rust_destination(&self, cap: u32) -> String {
-        format!("SceOwnedList<{}, {cap}>", self.elem_name)
+        format!(
+            "BoundedList<{}, {cap}, {}>",
+            self.elem_name,
+            crate::forge::composed_lowering::RUST_STORAGE
+        )
     }
 
     /// The function's return type for a list. Rust and C11 return only whether
@@ -44800,7 +44941,11 @@ impl<'a> ListSpelling<'a> {
     /// that builds it: the destination's type, its arguments written out, since
     /// a type alias infers no const argument from the binding.
     fn rust_working(&self, cap: u32) -> String {
-        format!("SceOwnedList::<{}, {cap}>", self.elem_name)
+        format!(
+            "BoundedList::<{}, {cap}, {}>",
+            self.elem_name,
+            crate::forge::composed_lowering::RUST_STORAGE
+        )
     }
 
     /// Declaration of an empty buffer on a backend whose buffers grow, the
@@ -51893,7 +52038,11 @@ fn render_algorithm(
                 (false, Some(list)) => {
                     format!("{local}: &mut {}", list.rust_destination(buffer.cap))
                 }
-                (false, None) => format!("{local}: &mut SceBytes<{}>", buffer.cap),
+                (false, None) => format!(
+                    "{local}: &mut SceBytes<{}, {}>",
+                    buffer.cap,
+                    crate::forge::composed_lowering::RUST_STORAGE
+                ),
                 (true, Some(_)) => {
                     format!("{} *{local}", c11_list_destination_type(&primary_symbol))
                 }
@@ -52127,10 +52276,10 @@ fn render_algorithm(
             match lang {
                 // A `may-fail` algorithm names its error by path.
                 Language::Rust if may_fail => {
-                    "use sce_portable_bytes::SceOwnedList;\n\n".to_string()
+                    "use sce_portable_bytes::BoundedList;\n\n".to_string()
                 }
                 Language::Rust => {
-                    "use sce_portable_bytes::{SceOwnedList, CapacityExceeded};\n\n".to_string()
+                    "use sce_portable_bytes::{BoundedList, CapacityExceeded};\n\n".to_string()
                 }
                 Language::Kotlin => kotlin_list_buffer_import(&append_buffers).to_string(),
                 // The destination the caller holds and the function writes
@@ -52149,7 +52298,7 @@ fn render_algorithm(
         (Some(SceType::Bytes), Language::Rust) => {
             let mut names = vec!["SceBytes"];
             if append_buffers.values().any(|b| b.ty.list_elem().is_some()) {
-                names.push("SceOwnedList");
+                names.push("BoundedList");
             }
             // A `may-fail` algorithm names its error by path.
             if !may_fail {
@@ -52396,14 +52545,26 @@ fn render_algorithm(
     );
     // The bound of each map a Rust algorithm is lent, which its caller's
     // variable states (docs/adr/0108, D5); nothing for any other algorithm.
-    ctx.insert(
-        "generics".into(),
-        rust_maps
-            .as_ref()
-            .map(crate::forge::rust_algorithm_map::RustAlgorithmMaps::generics)
-            .unwrap_or_default()
-            .into(),
-    );
+    let generics = rust_maps
+        .as_ref()
+        .map(crate::forge::rust_algorithm_map::RustAlgorithmMaps::generics)
+        .unwrap_or_default();
+    // docs/adr/0086, section 16.3: a Rust algorithm whose signature names the
+    // storage of a collection (a destination, a record or a union that holds
+    // one, a map's text) is generic over it, so its caller's storage is its
+    // own; one that names it only in its body holds its working collections in
+    // the value, as every unit with no deployment does.
+    let (generics, body) = if lang == Language::Rust {
+        rust_algorithm_storage(
+            generics,
+            &format!("{params_str} -> {return_type}"),
+            body,
+            &"    ".repeat(body_indent),
+        )
+    } else {
+        (generics, body)
+    };
+    ctx.insert("generics".into(), generics.into());
     ctx.insert("params_str".into(), params_str.into());
     ctx.insert("return_type".into(), return_type.into());
     // RFC §synth-5-A line 311 (item C7 lowering, 2026-05-13):
@@ -54145,7 +54306,7 @@ mod tests {
         holds(
             "Rust",
             &rust.defs,
-            &["pub frame: ::sce_rust_runtime::SceBytes<8>,"],
+            &["pub frame: ::sce_rust_runtime::SceBytes<8, SceStorage>,"],
         );
 
         let go = build_go_event_payload(&model, &events, &[]).lift;

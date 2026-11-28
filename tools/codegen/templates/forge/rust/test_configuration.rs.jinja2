@@ -8,6 +8,14 @@
 // Runtime: {{ runtime_dep }}
 // Do not edit — regenerate from the source SCXML file.
 
+{# docs/adr/0086, section 16.3: a configuration is a unit generated with no
+   deployment, so the records it reads from a trace name the storage of what
+   they hold `Inline`. #}
+/// Where the records this configuration reads keep each text, byte string and
+/// list they hold.
+#[allow(dead_code)]
+type SceStorage = ::sce_portable_bytes::Inline;
+
 {# Every component's machine is named through the sibling module its statechart
    is generated as (`super::<name>_sm`), so the unit has no import line to leave
    unread. Every field of the configuration is written, an empty table as

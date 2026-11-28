@@ -8289,9 +8289,19 @@ fn validate_and_enrich_imports(
                         }
                     },
                 };
+                // docs/adr/0086, section 16.3: a Rust record that holds a
+                // collection is generic over its storage, and an algorithm names
+                // it in its own (`<SceStorage>`).
+                let generic = *language == generator::Language::Rust
+                    && ctx
+                        .record_type
+                        .as_ref()
+                        .is_some_and(forge::schema_unit_type::rust_record_holds_storage);
                 ctx.record = sm.map(|sm| forge::generator::RecordImport {
-                    qualified_type: forge::generator::event_schema_payload_type(
-                        &sm.name, *language,
+                    qualified_type: format!(
+                        "{}{}",
+                        forge::generator::event_schema_payload_type(&sm.name, *language),
+                        forge::schema_unit_type::rust_storage_arguments(generic)
                     ),
                     fields: sm
                         .fields
@@ -10114,9 +10124,24 @@ fn algorithm_record_slots(
         let forge::model::ForgeDocument::EventSchema(sm) = &parsed.document else {
             return None;
         };
+        // docs/adr/0086, section 16.3: a Rust record that holds a collection
+        // is named in the storage of the algorithm that holds it.
+        let generic = language == generator::Language::Rust
+            && forge::schema_unit_type::rust_record_holds_storage(
+                &forge::import_source::scoped_record(
+                    &source.path,
+                    sm,
+                    &parsed.imports,
+                    source.path.parent().unwrap_or(callee_base),
+                ),
+            );
         Some((
             forge::types::RecordId::intern(&forge::stdlib::identity(&source.path), &sm.name),
-            forge::generator::event_schema_payload_type(&sm.name, language),
+            format!(
+                "{}{}",
+                forge::generator::event_schema_payload_type(&sm.name, language),
+                forge::schema_unit_type::rust_storage_arguments(generic)
+            ),
         ))
     };
     // The union document the callee's import `alias` names, by its identity, read
@@ -11045,6 +11070,14 @@ pub fn apply_deploy_model_mutations(
     // not changed (D3).
     model.principal_proved =
         mesh::principal::proves_person(&cfg.machine_key_for(&model.name), &cfg);
+    // docs/adr/0086, section 16.3: the deployment chooses where the machine
+    // keeps its collections, by the class of the platform it places it on.
+    let key = cfg.machine_key_for(&model.name);
+    model.platform_class = cfg
+        .device_for_machine(&key)
+        .and_then(|device| device.machines.get(&key))
+        .and_then(|machine| machine.platform.as_ref())
+        .map(|platform| platform.class);
     Ok(DeployFacts {
         static_analyzer: cfg.build.as_ref().and_then(|b| b.static_analyzer),
     })

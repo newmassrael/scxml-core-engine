@@ -5783,12 +5783,12 @@ fn each_lane_holds_a_list_of_texts_in_its_own_type() {
     let rust = generated_files(dir.path(), &["rs"]);
     assert!(
         rust.contains(
-            "::sce_rust_runtime::portable::BoundedList<::sce_rust_runtime::portable::SceString<4>, 3>"
+            "::sce_rust_runtime::portable::BoundedList<::sce_rust_runtime::portable::SceString<4, SceStorage>, 3, SceStorage>"
         ),
         "Rust holds the list in the portable list of its bounded text:\n{rust}"
     );
     assert!(
-        rust.contains("::sce_rust_runtime::portable::SceString::<4>::from_text("),
+        rust.contains("::sce_rust_runtime::portable::SceString::<4, SceStorage>::from_text("),
         "an appended text is built by the element's checked constructor:\n{rust}"
     );
 
@@ -6270,7 +6270,10 @@ enum Reach {
 const SCENARIO_DRIVERS: &[(&str, &str, Reach)] = &[
     (
         "rust",
-        "backends/rust/tests/tests/static_scenarios.rs",
+        // Included by tests/static_scenarios.rs and tests/static_scenarios_ap.rs,
+        // which replay it on the machines of each class (docs/adr/0086,
+        // section 16.3).
+        "backends/rust/tests/tests/static_scenarios/replay.rs",
         Reach::Names("static_datamodel/scenarios/{s}.json"),
     ),
     (
