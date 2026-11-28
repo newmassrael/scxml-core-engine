@@ -28,7 +28,7 @@ use sce_forge_runtime::codec::VecSink;
 pub struct CodecZenohTimestampZidField;
 
 impl ::sce_forge_runtime::codec::HoldsBytes<CodecZenohTimestampZidField> for ::sce_forge_runtime::codec::Inline {
-    type Bytes = ::sce_forge_runtime::codec::InlineBytes<16>;
+    type Bytes = ::sce_forge_runtime::codec::SceBytes<16, ::sce_forge_runtime::portable::Inline>;
 }
 
 /// What `CodecZenohTimestampIn` and the codecs it holds ask of a storage profile.

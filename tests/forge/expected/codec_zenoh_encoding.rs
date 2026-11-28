@@ -28,7 +28,7 @@ use sce_forge_runtime::codec::VecSink;
 pub struct CodecZenohEncodingSchemaField;
 
 impl ::sce_forge_runtime::codec::HoldsStr<CodecZenohEncodingSchemaField> for ::sce_forge_runtime::codec::Inline {
-    type Str = ::sce_forge_runtime::codec::InlineStr<255>;
+    type Str = ::sce_forge_runtime::codec::SceString<255, ::sce_forge_runtime::portable::Inline>;
 }
 
 /// What `CodecZenohEncodingIn` and the codecs it holds ask of a storage profile.

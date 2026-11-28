@@ -28,7 +28,7 @@ use sce_forge_runtime::codec::VecSink;
 pub struct CodecZenohLocatorLocatorField;
 
 impl ::sce_forge_runtime::codec::HoldsStr<CodecZenohLocatorLocatorField> for ::sce_forge_runtime::codec::Inline {
-    type Str = ::sce_forge_runtime::codec::InlineStr<255>;
+    type Str = ::sce_forge_runtime::codec::SceString<255, ::sce_forge_runtime::portable::Inline>;
 }
 
 /// What `CodecZenohLocatorIn` and the codecs it holds ask of a storage profile.
