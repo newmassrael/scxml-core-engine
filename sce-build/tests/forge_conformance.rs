@@ -1060,8 +1060,15 @@ fn a_rust_list_destination_is_reserved_for_its_bound_once_it_is_emptied() {
     let body = files
         .iter()
         .map(|(_, text)| text.as_str())
-        .find(|text| text.contains("pub fn short_run("))
+        .find(|text| text.contains("pub fn short_run<"))
         .expect("a file defines the algorithm");
+    // The destination is kept in the storage its caller chose, a type parameter
+    // of the algorithm (docs/adr/0086, section 16.3), so the function is named
+    // with its generics.
+    assert!(
+        body.contains("pub fn short_run<SceStorage: ::sce_portable_bytes::ListStorage>("),
+        "the algorithm is generic over the storage of its destination:\n{body}"
+    );
     assert!(
         body.contains("out: &mut BoundedList<u64, 12, SceStorage>"),
         "the destination is a parameter of the list's bound:\n{body}"
