@@ -35,7 +35,7 @@ use common::calendar::{
 use common::repair::{lose_everything, MINUTE, OLD_LIMIT_MINUTES};
 use common::*;
 use sce_rust_runtime::{Engine, StatePolicy};
-use sce_rust_scenarios::integration::static_datamodel::record_list_sm::{
+use sce_rust_scenarios::integration::static_datamodel_ap::record_list_sm::{
     RecordListPersist, RecordListPolicy,
 };
 use sce_rust_world::{Outcome, Taken, World};
