@@ -119,9 +119,10 @@ sce_gate_tested \
 
 # The composed-payload probe: a machine that reads a payload of lists of
 # records that hold lists of texts, and takes a list whole into a variable,
-# holds every one of them in `BoundedList<T, N>`, `SceString<N>` and
-# `SceBytes<N>`, which are inline without an allocator (docs/adr/0086, section
-# 7.4). The host tests run where an allocator is, so only this build shows that
+# holds every one of them in `BoundedList<T, N, SceStorage>`,
+# `SceString<N, SceStorage>` and `SceBytes<N, SceStorage>`, its storage the
+# `Inline` a machine generated with no deployment declares, which never
+# allocates (docs/adr/0086, sections 7.4 and 16.3). The host tests run where an allocator is, so only this build shows that
 # the generated machine names no `Vec` and no `String`. A crate of its own, so
 # the steps that stage other machines into `nostd-build` cannot replace it.
 sce_gate_step "composed-payload probe (no_std thumb)"

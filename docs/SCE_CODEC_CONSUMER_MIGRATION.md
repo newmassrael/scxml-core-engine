@@ -4473,3 +4473,56 @@ Landing: the commit that adds this section.
   `/sce-mesh/1/` bare as it was and `/sce-mesh/2/` framed, and answers `404` to any other version, so a relay older
   than this refuses a new client when it connects rather than misrouting its frames. Move the relay first, then
   the clients.
+
+## Every Rust collection names its storage, and a deployment chooses it (ADR 0086 §16.3)
+
+Landing: the commits that add this section. The committed trees `mesh-rust` and `specs` and the forge goldens are
+generated again; the Rust machines of `rust-static-datamodel` are generated twice, once per class.
+
+- **The storage is the last parameter of every collection's type, and none has a default.**
+  `BoundedList<T, N>`, `SceString<N>` and `SceBytes<N>` are `BoundedList<T, N, S>`, `SceString<N, S>` and
+  `SceBytes<N, S>`, `S` one of the map's markers: `Inline`, the bound reserved in the value, which never allocates
+  in any build, or `Heap`, grown as the value fills and never past its bound, which exists under
+  `sce-portable-bytes/alloc`. `BoundedMap<K, V, N, S>` and `BoundedSet<K, N, S>` lose their default, and
+  `DefaultMapStorage` is gone. The storage no longer follows the crate's `alloc` feature, which Cargo turned on for
+  every crate of a build once one asked for it.
+- **The families are folded.** `HeapList`, `InlineList` and `SceOwnedList` are `BoundedList`; `HeapBytes` and
+  `InlineBytes` are `SceBytes`; `HeapStr` and `InlineStr` are `SceString`. A heap list's `N` is a bound, no longer
+  advisory: its push past `N` answers `CapacityExceeded`. A codec's storage profile holds a field `Inline` in
+  `SceString<N, sce_forge_runtime::portable::Inline>` and `SceBytes<N, sce_forge_runtime::portable::Inline>`
+  (`sce_forge_runtime::portable` re-exports the crate whole, beside the codec's own `codec::Inline` and
+  `codec::Heap` profiles); `GrowStr` and `GrowBytes` are the text and byte string of the bound `usize::MAX` on the
+  heap.
+- **A generated Rust machine declares its storage once.** Every machine file declares
+  `pub type SceStorage = ::sce_rust_runtime::portable::Inline;`, or `Heap`, and names it in every collection
+  type it holds, its payload structs and records among them. It is `Heap` for a machine a deployment places on a
+  platform of `class: ap`, and `Inline` for one of `class: mcu` and for one generated with no deployment.
+  `sce-codegen generate --platform-class ap|mcu` states the class where no `--deploy` is given; the two are not
+  given together. A host builds a value the machine takes in `machine::SceStorage`.
+- **A schema unit's record that holds a text, a byte string or a list is generic over the storage of what it
+  holds**: `pub struct <Schema>Payload<SceStorage: ListStorage>`, and so is a union whose case holds one. A record
+  of numbers, truth values and enums alone is unchanged. Another unit names a generic one with the turbofish,
+  `schema::SchemaPayload::<SceStorage>`, which a type, a struct literal and a pattern all read. A value moves to
+  the other storage at the same bounds with `into_storage::<R>()`, which cannot fail; a collection converts with
+  `From` (`BoundedList<T, N, Inline>` into `BoundedList<T, N, Heap>` and back, the same for `SceString`), and
+  `map_each` converts each element of a list of records.
+- **A generated algorithm is generic over the storage of the collections its signature names**: a list or byte
+  string destination is `&mut BoundedList<T, N, SceStorage>` or `&mut SceBytes<N, SceStorage>`, with
+  `SceStorage: ListStorage` among its generics, and a record or a map's text it takes is named in the same
+  storage. A caller's argument chooses it, as a map's storage was chosen. An algorithm that names a collection only
+  in its body holds it `Inline`. A CBOR codec holds its owned texts, byte strings and lists `Inline`.
+- **What stops compiling, and how to write it now.**
+  - A type written without its storage: name it, `SceString<16, Inline>`, or the machine's `machine::SceStorage`.
+  - A turbofish that named the bound alone: `SceString::<16>::from_text(..)` is
+    `SceString::<16, Inline>::from_text(..)`; a value built where its place's type is written infers the storage
+    as before.
+  - The runtime's readers take the storage after the bound: `PayloadValue::text::<N, S>()`, `bytes::<N, S>()`,
+    `list::<T, N, S>(..)`, `list_within::<T, N, S>(..)`, `saved_state::bounded_within::<T, N, S>(..)`,
+    `request_bytes_field::<CAP, S>(..)`.
+  - The literal macros take the storage: `sce_text!(16, Inline, "idle")`, `sce_bytes!(4, Inline, b"ab")`.
+  - A destination for a generated algorithm that returns a list: `<Inline as ListStorage>::empty_list()`, or a
+    list of a written type, `BoundedList::<u16, 4, Inline>::new()`; one of the old `SceOwnedList::new()` leaves the
+    storage unknown.
+  - `try_from_vec` and `into_vec` are `Heap`'s alone; `try_from_iter` builds a list of any storage from a `Vec`.
+  - A `use .. as Alias` of a record that became generic names it with its storage where it is a type:
+    `type Card = card::CardPayload<Inline>;`.
