@@ -4499,8 +4499,10 @@ generated again; the Rust machines of `rust-static-datamodel` are generated twic
   among them; the public name is the machine's, so the machines of one package, which its index re-exports whole,
   do not clash. It is `Heap` for a machine a deployment places on a platform of `class: ap`, and `Inline` for one
   of `class: mcu` and for one generated with no deployment. `sce-codegen generate --platform-class ap|mcu` states
-  the class where no `--deploy` is given; the two are not given together. A host builds a value the machine takes
-  in `machine::<Machine>Storage`.
+  the class where no `--deploy` is given; the two are not given together. A build script, which no deployment
+  speaks for, names its host's class with `sce_build::compile_scxml_for_class(files, PlatformClass::Ap)`;
+  `compile_scxml` keeps generating `Inline`. A host builds a value the machine takes in
+  `machine::<Machine>Storage`.
 - **A schema unit's record that holds a text, a byte string or a list is generic over the storage of what it
   holds**: `pub struct <Schema>Payload<SceStorage: ListStorage>`, and so is a union whose case holds one. A record
   of numbers, truth values and enums alone is unchanged. Another unit names a generic one with the turbofish,
