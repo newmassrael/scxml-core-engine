@@ -552,7 +552,7 @@ The `sce:` namespace contains attributes from two distinct subsystems. Each attr
 
 ### 3.7 Type parameters
 
-Decided by [ADR 0166](docs/adr/0166-a-document-may-take-types-and-bounds-as-parameters-checked-once-under-their-classes-and-each-import-generates-the-document-its-arguments-make.md) (D1 to D10), which is the reference; this section states the rules a document is held to. Built so far: nothing (the record's order of work builds it step by step).
+Decided by [ADR 0166](docs/adr/0166-a-document-may-take-types-and-bounds-as-parameters-checked-once-under-their-classes-and-each-import-generates-the-document-its-arguments-make.md) (D1 to D10), which is the reference; this section states the rules a document is held to. Built so far: the grammar, the declarations, the arguments and the command line's flags (step 2 of the record's order of work), with `kind-not-parametric`, `unknown-parameter`, `parameter-unused`, `algorithm-param-contract`, `argument-missing`, `argument-unknown` and `argument-flag-in-a-set`. Until the elaboration of D5 makes an instance, a generic document and every import of one are refused by name where they would be generated (`generate/unsupported-feature`).
 
 **Who declares.** A document declares its parameters as the first children of its `<scxml>` root, before its imports. Four kinds take them, those whose every slot is of the one type grammar (ADR 0086 §1) and that keep no state between two calls: `algorithm`, `event-schema`, `union` and a `codec` of `sce:encoding="cbor"`. Every other kind, a statechart and a `view` among them, refuses a declaration (`type-param/kind-not-parametric`).
 

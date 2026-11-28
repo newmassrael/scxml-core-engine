@@ -5107,6 +5107,15 @@ pub struct ForgeImport {
     /// the binding-completeness invariant).
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub flag_binds: Vec<FlagBind>,
+    /// The arguments the import passes the parameters of a generic document
+    /// (`<sce:type-arg>`, `<sce:bound-arg>`, `<sce:algorithm-arg>`,
+    /// docs/adr/0166, D3). Empty for an import of a document that declares
+    /// none, and left out of the manifest then, so its JSON stays as it was.
+    #[serde(
+        skip_serializing_if = "crate::forge::type_param::Arguments::is_empty",
+        default
+    )]
+    pub arguments: crate::forge::type_param::Arguments,
     /// The condition under which this import is present, in a statechart
     /// written against a feature model (ADR 0057 §7); see
     /// [`crate::model::State::presence`]. `None` in a forge document, which is
@@ -9137,6 +9146,16 @@ pub struct ParsedForge {
     /// item G3). Always emitted, even empty, for the reason `externs` gives.
     #[serde(default)]
     pub requirements: Vec<crate::provenance::RequirementId>,
+    /// The type, bound and algorithm parameters the document declares
+    /// (docs/adr/0166, D1): a generic document, which generates nothing of its
+    /// own, each instance being the document its arguments make. Left out of
+    /// the export of a document that declares none, which is every document
+    /// written before the facility, so their export stays as it was.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::forge::type_param::Parameters::is_empty"
+    )]
+    pub parameters: crate::forge::type_param::Parameters,
 }
 
 /// One `<sce:extern>` declaration after parse-time validation has
@@ -9277,6 +9296,7 @@ mod tests {
             flag_binds: Vec::new(),
             presence: None,
             requires: None,
+            arguments: Default::default(),
         };
         let json = serde_json::to_value(&imp).expect("serialize ForgeImport");
         assert!(

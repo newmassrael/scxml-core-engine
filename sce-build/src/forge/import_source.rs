@@ -29,10 +29,15 @@ use crate::forge::value_type::{
 };
 use crate::DocumentLabel;
 
-/// An imported document's text, and the path it was read from.
+/// An imported document's text, the path it was read from, and what the
+/// reference that names it wrote: its `src`, and the arguments an import
+/// passes a generic document (docs/adr/0166, D3), none for a reference by
+/// `src` alone.
 pub struct ImportSource {
     pub path: PathBuf,
     pub content: String,
+    pub src: String,
+    pub arguments: crate::forge::type_param::Arguments,
 }
 
 impl ImportSource {
@@ -43,7 +48,9 @@ impl ImportSource {
     /// read from the standard library this generator embeds, never from
     /// disk ([`crate::forge::stdlib`]).
     pub fn read(base_dir: &Path, import: &ForgeImport) -> Result<Self, ImportError> {
-        Self::read_src(base_dir, &import.src)
+        let mut source = Self::read_src(base_dir, &import.src)?;
+        source.arguments = import.arguments.clone();
+        Ok(source)
     }
 
     /// [`Self::read`] for an import known by its `src` alone — what a reader
@@ -56,6 +63,8 @@ impl ImportSource {
                 Some(content) => Ok(Self {
                     path,
                     content: content.to_string(),
+                    src: src.to_string(),
+                    arguments: Default::default(),
                 }),
                 None => Err(ImportError::FileNotFound {
                     src: src.to_string(),
@@ -79,7 +88,12 @@ impl ImportSource {
                 src: src.to_string(),
                 source,
             })?;
-        Ok(Self { path, content })
+        Ok(Self {
+            path,
+            content,
+            src: src.to_string(),
+            arguments: Default::default(),
+        })
     }
 
     /// The document the `<sce:element-type>` of a bounded collection, a queue
@@ -116,8 +130,25 @@ impl ImportSource {
 
     /// The document parsed, or `None` when it is a plain statechart —
     /// one this pipeline does not own.
+    ///
+    /// Held to the arguments the reference passes (docs/adr/0166, D3), here
+    /// where every reader of an imported document reads it, so no reader meets
+    /// a generic's parameters where it expects a written document's types:
+    /// a parameter without its argument and an argument without its
+    /// parameter are refused, and so is a generic given every argument, whose
+    /// instance no part of this build makes (`type_param::hold_import`).
     pub fn parse(&self) -> Result<Option<ParsedForge>, Located<ForgeError>> {
-        crate::forge::parser::parse_forge_with_imports(&self.content, self.label())
+        let label = self.label();
+        let parsed = crate::forge::parser::parse_forge_with_imports(&self.content, label)?;
+        if let Some(parsed) = &parsed {
+            crate::forge::type_param::hold_import(
+                parsed,
+                &self.src,
+                &self.arguments,
+                label.diagnostic_label,
+            )?;
+        }
+        Ok(parsed)
     }
 
     /// Whether the document is a `test-component` (docs/SCE_TEST_PROFILE.md

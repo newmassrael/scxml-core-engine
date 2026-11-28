@@ -430,6 +430,18 @@ pub enum CliError {
         fault: crate::authoring_profile::ProfileFault,
         detail: String,
     },
+
+    /// `--type-arg`, `--bound-arg` or `--algorithm-arg` given to a run that
+    /// generates a set (docs/adr/0166, D6): the flags bind the parameters of
+    /// the one document generated, and a parameter's name belongs to its own
+    /// document, unlike a limit's, so in a set they would name no parameter
+    /// of any one. `flag` is the first flag given, `route` says which set.
+    #[error(
+        "{flag} binds a parameter of the one document generated, and a parameter's name is its \
+         own document's: it is refused {route}, where an import passes each generic its \
+         arguments (docs/adr/0166, D6)"
+    )]
+    ArgumentFlagInASet { flag: String, route: String },
 }
 
 impl CliError {
@@ -775,6 +787,15 @@ impl SingleDiagnostic for CliError {
                 DiagnosticCode::CliProfileUnusable,
                 vec![fault.as_str().to_string()],
                 Some(path.clone()),
+                None,
+            ),
+            // The flag and the route key the record; the flag is `actual`,
+            // and the repair, an import in the set that passes the arguments,
+            // is the author's to write, so no fix.
+            CliError::ArgumentFlagInASet { flag, route } => (
+                DiagnosticCode::TypeParamArgumentFlagInASet,
+                vec![flag.clone(), route.clone()],
+                Some(flag.clone()),
                 None,
             ),
         };

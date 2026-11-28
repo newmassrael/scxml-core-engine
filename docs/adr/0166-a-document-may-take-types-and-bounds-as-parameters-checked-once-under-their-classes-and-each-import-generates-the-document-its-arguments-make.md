@@ -2,7 +2,9 @@
 
 - Status: Accepted (2026-11-29) under the owner's standing rule, by the main session the owner delegated the decision
   to, after an independent review; amended on acceptance as listed in "Amended on acceptance".
-- Built: nothing. No step of "Order of work" is built, and no test of it has been run.
+- Built: steps 1 and 2 of "Order of work" (`SCE_FORGE.md` §3.7; the grammar, the three declarations, the three
+  arguments and the command line's flags, with the codes of step 2). Until step 4 makes an instance, a generic and
+  every import of one are refused by name (`generate/unsupported-feature`) where they would be generated.
 - Date: 2026-11-28 (proposed); 2026-11-29 (accepted)
 - Written under the owner's standing rule (the most long-term correct structure, textbook in its foundations, cost
   ignored) and the owner's scope rule of 2026-11-22: a facility is built on the backends a consumer needs, Rust by

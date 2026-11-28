@@ -193,10 +193,14 @@
        any depth, a union of a `&lt;sce:import kind="union"&gt;` among them
        (`read_cbor_entry_type`, docs/adr/0101 section 1), and a composition no
        backend lowers in a position yet is refused there by name
-       (`generate/unsupported-feature`), never by this declaration. -->
+       (`generate/unsupported-feature`), never by this declaration.
+
+       `$` begins a parameter of a generic document, a type (`$E`) or a bound
+       (`[$N]`) (docs/adr/0166, D1); which parameters a document declares is
+       its reader's to hold (`type-param/unknown-parameter`). -->
   <xs:simpleType name="valueTypeExpression">
     <xs:restriction base="xs:string">
-      <xs:pattern value="\s*[A-Za-z_][A-Za-z0-9_:&lt;&gt;\[\]=.,\-\s]*"/>
+      <xs:pattern value="\s*[A-Za-z_$][A-Za-z0-9_:&lt;&gt;\[\]=.,\-\s$]*"/>
     </xs:restriction>
   </xs:simpleType>
 
@@ -925,6 +929,13 @@
              binding-completeness, source resolution, width
              agreement, and carrier-before-embed ordering. -->
         <xs:element ref="sce:flag-bind" minOccurs="0" maxOccurs="unbounded"/>
+        <!-- docs/adr/0166, D3: the arguments of a generic document's
+             parameters, one per parameter, in any order. -->
+        <xs:choice minOccurs="0" maxOccurs="unbounded">
+          <xs:element ref="sce:type-arg"/>
+          <xs:element ref="sce:bound-arg"/>
+          <xs:element ref="sce:algorithm-arg"/>
+        </xs:choice>
       </xs:sequence>
       <xs:attribute name="src" type="xs:string" use="required"/>
       <xs:attribute name="kind" type="sce:kindType" use="required"/>
@@ -1504,6 +1515,62 @@
       <xs:attribute name="test-case" type="xs:string" use="required"/>
       <xs:attribute name="guard" type="xs:string"/>
       <xs:attribute name="requires" type="xs:string"/>
+    </xs:complexType>
+  </xs:element>
+
+  <!-- docs/adr/0166, D1 and D2: the parameters of a generic document, the
+       first children of its `<scxml>` root. A type parameter ranges over
+       the types that hold every class `of` names; a bound parameter over the
+       bounds of at least `min`; an algorithm parameter over the algorithms
+       whose signature fits its `<sce:signature>`. `of`, `min` and the
+       children of an algorithm parameter are `xs:string` and lax: the parser
+       owns their refusals (`validation/invalid-attribute`,
+       `type-param/algorithm-param-contract`), which a schema type would
+       pre-empt. -->
+  <xs:element name="type-param">
+    <xs:complexType>
+      <xs:attribute name="name" type="xs:NCName" use="required"/>
+      <xs:attribute name="of" type="xs:string"/>
+    </xs:complexType>
+  </xs:element>
+
+  <xs:element name="bound-param">
+    <xs:complexType>
+      <xs:attribute name="name" type="xs:NCName" use="required"/>
+      <xs:attribute name="min" type="xs:string"/>
+    </xs:complexType>
+  </xs:element>
+
+  <xs:element name="algorithm-param">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:any namespace="##any" processContents="lax"
+                minOccurs="0" maxOccurs="unbounded"/>
+      </xs:sequence>
+      <xs:attribute name="name" type="xs:NCName" use="required"/>
+    </xs:complexType>
+  </xs:element>
+
+  <!-- docs/adr/0166, D3: an argument an `<sce:import>` passes a parameter of
+       the document it names, written in the importer's names. -->
+  <xs:element name="type-arg">
+    <xs:complexType>
+      <xs:attribute name="name" type="xs:NCName" use="required"/>
+      <xs:attribute name="type" type="xs:string" use="required"/>
+    </xs:complexType>
+  </xs:element>
+
+  <xs:element name="bound-arg">
+    <xs:complexType>
+      <xs:attribute name="name" type="xs:NCName" use="required"/>
+      <xs:attribute name="bound" type="xs:string" use="required"/>
+    </xs:complexType>
+  </xs:element>
+
+  <xs:element name="algorithm-arg">
+    <xs:complexType>
+      <xs:attribute name="name" type="xs:NCName" use="required"/>
+      <xs:attribute name="ref" type="xs:string" use="required"/>
     </xs:complexType>
   </xs:element>
 

@@ -1776,6 +1776,66 @@ pub enum ValidationError {
     #[error("<send> sce:on-behalf=\"{value}\": {reason} (docs/adr/0116, D4)")]
     QuoteRefused { value: String, reason: String },
 
+    /// docs/adr/0166, D1: a parameter declared by a document of a kind that
+    /// takes none. Four kinds take type and bound parameters, those whose
+    /// every slot is of the one type grammar and which keep no state between
+    /// two calls (an algorithm, an event schema, a union and a CBOR codec),
+    /// and an algorithm alone takes an algorithm parameter. `element` is the
+    /// declaration, `kind` the document's kind as written (the record's
+    /// `actual`), `takes` the kinds that would take it.
+    ///
+    /// Wire code: `type-param/kind-not-parametric`.
+    #[error(
+        "{element} in a {kind} document: a parameter is declared by {takes} alone, whose every \
+         slot is of the one type grammar and which keeps no state between two calls \
+         (docs/adr/0166, D1)"
+    )]
+    KindNotParametric {
+        element: String,
+        kind: String,
+        takes: String,
+    },
+
+    /// docs/adr/0166, D1: a use `$P` that names no parameter the document
+    /// declares, or one of another sort (a bound where a type is written, or
+    /// the reverse). `place` is the attribute that writes it, `written` the
+    /// use (the record's `actual`), `reason` which of the two it is.
+    ///
+    /// Wire code: `type-param/unknown-parameter`.
+    #[error("{place}: `{written}` {reason} (docs/adr/0166, D1)")]
+    UnknownParameter {
+        place: String,
+        written: String,
+        reason: String,
+    },
+
+    /// docs/adr/0166, D1: a parameter no slot, type or call of its document
+    /// names. An instance's identity would hang on an argument that changes
+    /// none of its values, and two instances would be two types of the same
+    /// values. `element` is the declaration, `name` the parameter (the
+    /// record's `actual`).
+    ///
+    /// Wire code: `type-param/parameter-unused`.
+    #[error(
+        "{element}: no slot, type or call of the document names the parameter `{name}`, so an \
+         instance's identity would hang on an argument that changes none of its values \
+         (docs/adr/0166, D1)"
+    )]
+    ParameterUnused { element: String, name: String },
+
+    /// docs/adr/0166, D2: a contract (`<sce:require>`, `<sce:ensure>`) on an
+    /// `<sce:algorithm-param>`, refused until a signature carries one (docs/adr/0115,
+    /// D10), when an argument fits a declared contract by the plug-in match.
+    /// `name` is the parameter, `contract` the element (the record's
+    /// `actual`).
+    ///
+    /// Wire code: `type-param/algorithm-param-contract`.
+    #[error(
+        "<sce:algorithm-param name=\"{name}\"> holds {contract}: an algorithm parameter carries \
+         no contract until a signature has one (docs/adr/0166, D2)"
+    )]
+    AlgorithmParamContract { name: String, contract: String },
+
     /// docs/adr/0101, section 4.4: the largest encoding of a value of `ty` at
     /// `place` is past 2^64 - 1 bytes, so the build has no number to size an
     /// encode, a buffer or a slot by. Raised where `C` of a CBOR codec's entry
@@ -6883,6 +6943,38 @@ pub enum ImportError {
     /// Cannot read the imported file.
     #[error("<sce:import src=\"{src}\">: cannot read: {source}")]
     ReadError { src: String, source: std::io::Error },
+
+    /// docs/adr/0166, D3: a parameter of a generic document left without an
+    /// argument where its arguments are written, an import or the command
+    /// line (`site`). Every parameter has exactly one, and none is inferred
+    /// or defaulted. `sort` is the parameter's (`type`, `bound`,
+    /// `algorithm`), `parameter` its name (the record's `actual`),
+    /// `document` the generic's.
+    ///
+    /// Wire code: `type-param/argument-missing`.
+    #[error(
+        "{site}: the {sort} parameter `{parameter}` of `{document}` has no argument; every \
+         parameter takes exactly one, never inferred and never defaulted (docs/adr/0166, D3)"
+    )]
+    ArgumentMissing {
+        site: String,
+        sort: String,
+        parameter: String,
+        document: String,
+    },
+
+    /// docs/adr/0166, D3: an argument that names no parameter of the document
+    /// it is given to, one given to a document that declares none, or one of
+    /// another sort than its parameter. `argument` names it (the record's
+    /// `actual`), `reason` which it is.
+    ///
+    /// Wire code: `type-param/argument-unknown`.
+    #[error("{site}: {argument} {reason} (docs/adr/0166, D3)")]
+    ArgumentUnknown {
+        site: String,
+        argument: String,
+        reason: String,
+    },
 }
 
 // ── Stage 6: Dependency manifest ───────────────────────────────

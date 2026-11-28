@@ -1014,6 +1014,12 @@ references against a real document and drift silently.
 | `traceability/sourcemap-source-hash-mismatch` | `generate` | no | SCE Protocol-Synthesis RFC §5.O |
 | `traceability/state-id-collision` | `generate` | `replace_one_of` | SCE Protocol-Synthesis RFC §5.O |
 | `traceability/symbol-name-exceeds-c-identifier-limit` | `generate` | no | SCE Protocol-Synthesis RFC §5.O |
+| `type-param/algorithm-param-contract` | `validation` | no | ADR 0166 D2 |
+| `type-param/argument-missing` | `import` | no | ADR 0166 D3 |
+| `type-param/argument-unknown` | `import` | no | ADR 0166 D3 |
+| `type-param/kind-not-parametric` | `validation` | no | ADR 0166 D1 |
+| `type-param/parameter-unused` | `validation` | no | ADR 0166 D1 |
+| `type-param/unknown-parameter` | `validation` | no | ADR 0166 D1 |
 | `validation/attribute-rule-violated` | `validation` | no |  |
 | `validation/audit-entry-schema` | `validation` | no | ADR 0109 D14 |
 | `validation/bound-attribute-superseded` | `validation` | `move_bound_into_type` | ADR 0086 §1.3 |
@@ -1198,6 +1204,7 @@ references against a real document and drift silently.
 | `forge/source-hash-input-uncovered` | `cli` | no | SCE Protocol-Synthesis RFC §6.2.6 |
 | `forge/source-hash-mismatch` | `cli` | no | SCE Protocol-Synthesis RFC §6.2.6 |
 | `forge/source-hash-walk-unbounded` | `cli` | no | SCE Protocol-Synthesis RFC §6.2.6 |
+| `type-param/argument-flag-in-a-set` | `cli` | no | ADR 0166 D6 |
 
 ### 5.3 Mesh
 

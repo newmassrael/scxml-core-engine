@@ -3505,6 +3505,8 @@ impl SCXMLParser {
         //     machine sends whose sender and receiver declare
         //     different schemas (or only one side declares one)
         //     surface as `mesh/event-schema-mismatch`.
+        // docs/adr/0166, D1: a statechart declares no parameter and names none.
+        crate::forge::type_param::refuse_in_statechart(&root, diag_label)?;
         let forge_imports = crate::forge::parser::parse_imports(&root, diag_label)?;
         // The same reader a forge root uses, so both pipelines hold a
         // `<sce:kind-basis>` to one set of rules.
