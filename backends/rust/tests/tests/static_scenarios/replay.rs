@@ -113,17 +113,51 @@ use tree::static_wire_enum_sm::{StaticWireEnumPersist, StaticWireEnumPolicy};
 use tree::static_wire_wide_sm::{StaticWireWidePersist, StaticWireWidePolicy};
 use tree::static_wrapping_counter_sm::{StaticWrappingCounterPersist, StaticWrappingCounterPolicy};
 use tree::sync_client_sm::{SyncClientPersist, SyncClientPolicy};
+
+/// The stack each replay runs on, far past what any machine here needs.
+///
+/// A machine of `tree` that keeps its collections in itself (`Inline`) is as
+/// large as its bounds: the standard shared record list holds lists of up to
+/// 1024 records, and lists of up to 512 whose every record holds a text of up
+/// to 96 bytes, all in the value (docs/adr/0086, section 16.3). A build
+/// without optimisation copies that value through every frame between the test
+/// and a step, and copies each list an action hands an algorithm into the
+/// frames of the call, which a test thread's stack of 2 MiB does not hold. A
+/// host on a microcontroller places such a machine in a `static`; the replay
+/// gives it a stack it fits, of which a run uses only what it touches.
+const REPLAY_STACK_BYTES: usize = 128 << 20;
+
+/// Runs `test`, the whole of one test, the building of its machine included, on
+/// a thread of [`REPLAY_STACK_BYTES`] named as the test's own, and fails as it
+/// fails, with its own panic.
+fn on_a_stack_the_machine_fits(test: impl FnOnce() + Send + 'static) {
+    let name = std::thread::current()
+        .name()
+        .unwrap_or("replay")
+        .to_string();
+    let run = std::thread::Builder::new()
+        .name(name)
+        .stack_size(REPLAY_STACK_BYTES)
+        .spawn(test)
+        .expect("a thread for the replay");
+    if let Err(panic) = run.join() {
+        std::panic::resume_unwind(panic);
+    }
+}
+
 // What one step does and what it is held to is `sce_rust_scenarios::replay`.
 
 #[test]
 fn sync_client_runs_its_scenario() {
-    replay(
-        Engine::new(SyncClientPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/sync_client.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(SyncClientPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/sync_client.json"
+            ),
+        );
+    });
 }
 
 // An event arrives by name from outside the document, so the names it can
@@ -131,50 +165,58 @@ fn sync_client_runs_its_scenario() {
 // transition whose descriptor is a token prefix of it.
 #[test]
 fn static_event_arrival_delivers_a_name_the_document_does_not_write() {
-    replay(
-        Engine::new(StaticEventArrivalPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_event_arrival.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticEventArrivalPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_event_arrival.json"
+            ),
+        );
+    });
 }
 
 // ...and where the document listens with `event="*"`, a name no descriptor
 // it writes extends is delivered as the wildcard event, not dropped.
 #[test]
 fn static_event_wildcard_takes_a_name_the_document_does_not_write() {
-    replay(
-        Engine::new(StaticEventWildcardPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_event_wildcard.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticEventWildcardPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_event_wildcard.json"
+            ),
+        );
+    });
 }
 
 #[test]
 fn static_counter_counts_to_the_flag_and_lets_go() {
-    replay(
-        Engine::new(StaticCounterPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_counter.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticCounterPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_counter.json"
+            ),
+        );
+    });
 }
 
 // A top-level final's <donedata> params are read from the machine's fields
 // when it is entered, and the pair whose value does not fit is left out.
 #[test]
 fn static_donedata_hands_the_done_event_its_params() {
-    replay(
-        Engine::new(StaticDonedataPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_donedata.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticDonedataPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_donedata.json"
+            ),
+        );
+    });
 }
 
 // A byte string crosses a <param> and a <donedata> as its byte-exact Latin-1 text:
@@ -182,39 +224,45 @@ fn static_donedata_hands_the_done_event_its_params() {
 // event's data.
 #[test]
 fn static_bytes_wire_carries_a_byte_string_as_its_latin1_text() {
-    replay(
-        Engine::new(StaticBytesWirePolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_bytes_wire.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticBytesWirePolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_bytes_wire.json"
+            ),
+        );
+    });
 }
 
 // A top-level final whose <donedata> names a record in its `<content expr>` hands
 // its done event the pairs of the record's fields, read when the state is entered.
 #[test]
 fn static_donedata_record_is_the_pairs_of_its_fields() {
-    replay(
-        Engine::new(StaticDonedataRecordPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_donedata_record.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticDonedataRecordPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_donedata_record.json"
+            ),
+        );
+    });
 }
 
 // A top-level final whose <donedata> is inline <content> hands its done event the
 // text as the string it spells, with no script engine to read it as a number.
 #[test]
 fn static_donedata_content_is_the_text_it_spells() {
-    replay(
-        Engine::new(StaticDonedataContentPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_donedata_content.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticDonedataContentPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_donedata_content.json"
+            ),
+        );
+    });
 }
 
 // A top-level final whose <donedata> carries a <content expr> that names one value
@@ -222,123 +270,145 @@ fn static_donedata_content_is_the_text_it_spells() {
 // string quoted, and one that cannot be computed as the empty string.
 #[test]
 fn static_donedata_content_value_is_the_whole_data() {
-    replay(
-        Engine::new(StaticDonedataContentPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_donedata_content_value.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticDonedataContentPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_donedata_content_value.json"
+            ),
+        );
+    });
 }
 
 #[test]
 fn static_donedata_content_text_is_the_whole_data() {
-    replay(
-        Engine::new(StaticDonedataContentPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_donedata_content_text.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticDonedataContentPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_donedata_content_text.json"
+            ),
+        );
+    });
 }
 
 #[test]
 fn static_donedata_content_that_cannot_be_computed_is_the_empty_string() {
-    replay(
-        Engine::new(StaticDonedataContentPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_donedata_content_lost.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticDonedataContentPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_donedata_content_lost.json"
+            ),
+        );
+    });
 }
 
 #[test]
 fn static_counter_counts_to_its_bound() {
-    replay(
-        Engine::new(StaticCounterPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_counter_bound.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticCounterPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_counter_bound.json"
+            ),
+        );
+    });
 }
 
 #[test]
 fn static_overflow_keeps_its_value_and_says_so() {
-    replay(
-        Engine::new(StaticOverflowPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_overflow.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticOverflowPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_overflow.json"
+            ),
+        );
+    });
 }
 
 #[test]
 fn static_wrapping_counter_wraps_and_saturates_and_raises_nothing() {
-    replay(
-        Engine::new(StaticWrappingCounterPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_wrapping_counter.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticWrappingCounterPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_wrapping_counter.json"
+            ),
+        );
+    });
 }
 
 #[test]
 fn static_block_ends_at_the_error_that_ends_it() {
-    replay(
-        Engine::new(StaticBlockEndsPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_block_ends.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticBlockEndsPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_block_ends.json"
+            ),
+        );
+    });
 }
 
 #[test]
 fn static_block_ends_list_ends_at_a_full_list() {
-    replay(
-        Engine::new(StaticBlockEndsListPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_block_ends_list.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticBlockEndsListPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_block_ends_list.json"
+            ),
+        );
+    });
 }
 
 #[test]
 fn static_list_fills_to_its_capacity_and_is_emptied() {
-    replay(
-        Engine::new(StaticListPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_list.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticListPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_list.json"
+            ),
+        );
+    });
 }
 
 #[test]
 fn static_list_assign_takes_what_an_algorithm_returns_whole() {
-    replay(
-        Engine::new(StaticListAssignPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_list_assign.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticListAssignPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_list_assign.json"
+            ),
+        );
+    });
 }
 
 #[test]
 fn static_list_index_reads_an_element_and_refuses_one_that_is_not_there() {
-    replay(
-        Engine::new(StaticListIndexPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_list_index.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticListIndexPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_list_index.json"
+            ),
+        );
+    });
 }
 
 // A list of texts (docs/adr/0086, section 7.3): each element held to the bound
@@ -346,79 +416,93 @@ fn static_list_index_reads_an_element_and_refuses_one_that_is_not_there() {
 // append is, read by an index, walked and emptied.
 #[test]
 fn static_list_text_holds_each_text_to_its_elements_bound() {
-    replay(
-        Engine::new(StaticListTextPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_list_text.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticListTextPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_list_text.json"
+            ),
+        );
+    });
 }
 
 #[test]
 fn static_record_steps_no_further_than_the_month_allows() {
-    replay(
-        Engine::new(StaticRecordPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_record.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticRecordPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_record.json"
+            ),
+        );
+    });
 }
 
 #[test]
 fn static_list_call_hands_a_list_to_an_algorithm_to_be_read() {
-    replay(
-        Engine::new(StaticListCallPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_list_call.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticListCallPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_list_call.json"
+            ),
+        );
+    });
 }
 
 #[test]
 fn static_record_call_hands_a_record_to_an_algorithm_and_takes_it_back_whole() {
-    replay(
-        Engine::new(StaticRecordCallPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_record_call.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticRecordCallPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_record_call.json"
+            ),
+        );
+    });
 }
 
 #[test]
 fn static_record_fields_updates_a_record_a_field_at_a_time() {
-    replay(
-        Engine::new(StaticRecordFieldsPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_record_fields.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticRecordFieldsPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_record_fields.json"
+            ),
+        );
+    });
 }
 
 #[test]
 fn static_record_enum_holds_an_enum_in_a_field_of_a_record() {
-    replay(
-        Engine::new(StaticRecordEnumPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_record_enum.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticRecordEnumPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_record_enum.json"
+            ),
+        );
+    });
 }
 
 #[test]
 fn static_record_real32_holds_a_single_field_as_the_single_nearest_the_payload() {
-    replay(
-        Engine::new(StaticRecordReal32Policy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_record_real32.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticRecordReal32Policy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_record_real32.json"
+            ),
+        );
+    });
 }
 
 // A record's bytes field is held to the bytes its schema declares, and saved as its
@@ -427,13 +511,15 @@ fn static_record_real32_holds_a_single_field_as_the_single_nearest_the_payload()
 // list of such records holds copies with their bytes.
 #[test]
 fn static_record_bytes_holds_a_bytes_field_within_the_bound_its_schema_declares() {
-    replay(
-        Engine::new(StaticRecordBytesPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_record_bytes.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticRecordBytesPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_record_bytes.json"
+            ),
+        );
+    });
 }
 
 // The bytes an event's payload carries are read into a bytes variable, into a
@@ -441,13 +527,15 @@ fn static_record_bytes_holds_a_bytes_field_within_the_bound_its_schema_declares(
 // that does not read as its schema is refused whole.
 #[test]
 fn static_payload_bytes_reads_the_bytes_an_event_carries_within_their_bounds() {
-    replay(
-        Engine::new(StaticPayloadBytesPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_payload_bytes.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticPayloadBytesPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_payload_bytes.json"
+            ),
+        );
+    });
 }
 
 // A composed payload is read at depths 1 to 3, and a delivery outside its type at any
@@ -455,24 +543,28 @@ fn static_payload_bytes_reads_the_bytes_an_event_carries_within_their_bounds() {
 // once (docs/adr/0086, sections 4.2, 6 and 14.2).
 #[test]
 fn static_composed_payload_reads_a_payload_at_any_depth_and_refuses_one_outside_its_type() {
-    replay(
-        Engine::new(StaticComposedPayloadPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_composed_payload.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticComposedPayloadPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_composed_payload.json"
+            ),
+        );
+    });
 }
 
 #[test]
 fn static_record_string_holds_a_string_field_within_the_bound_its_schema_declares() {
-    replay(
-        Engine::new(StaticRecordStringPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_record_string.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticRecordStringPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_record_string.json"
+            ),
+        );
+    });
 }
 
 // A text template rendered into a string variable (docs/adr/0087, section 3.1):
@@ -480,24 +572,28 @@ fn static_record_string_holds_a_string_field_within_the_bound_its_schema_declare
 // removed, and a hole that fails writing nothing.
 #[test]
 fn static_render_puts_each_hole_into_the_variable_that_holds_the_text() {
-    replay(
-        Engine::new(StaticRenderPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_render.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticRenderPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_render.json"
+            ),
+        );
+    });
 }
 
 #[test]
 fn static_record_real_holds_a_real_field_to_the_bit() {
-    replay(
-        Engine::new(StaticRecordRealPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_record_real.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticRecordRealPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_record_real.json"
+            ),
+        );
+    });
 }
 
 // A 64-bit integer crosses a `<send>`'s `<param>` as the text of its digits and is
@@ -505,13 +601,15 @@ fn static_record_real_holds_a_real_field_to_the_bit() {
 // sent, and a number past 2^53 - 1 is refused where it is read.
 #[test]
 fn static_wire_wide_carries_a_64_bit_integer_as_its_digits() {
-    replay(
-        Engine::new(StaticWireWidePolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_wire_wide.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticWireWidePolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_wire_wide.json"
+            ),
+        );
+    });
 }
 
 // A text read into a record of a schema, or its refusal kept as a record of the
@@ -519,13 +617,15 @@ fn static_wire_wide_carries_a_64_bit_integer_as_its_digits() {
 // (docs/adr/0087, section 9.1).
 #[test]
 fn static_lift_reads_a_text_into_a_record_or_keeps_its_refusal() {
-    replay(
-        Engine::new(StaticLiftPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_lift.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticLiftPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_lift.json"
+            ),
+        );
+    });
 }
 
 // A text read into a record that holds a list of records, or its refusal kept, at
@@ -537,52 +637,60 @@ fn static_lift_reads_a_text_into_a_record_or_keeps_its_refusal() {
 // (docs/adr/0108, D2 to D4).
 #[test]
 fn static_map_puts_reads_and_removes_by_key() {
-    replay(
-        Engine::new(StaticMapPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_map.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticMapPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_map.json"
+            ),
+        );
+    });
 }
 
 // A full map answers `full` as a value where the put names an outcome, and
 // fails where it names none (docs/adr/0108, D4).
 #[test]
 fn static_map_full_answers_full_and_fails_without_an_outcome() {
-    replay(
-        Engine::new(StaticMapFullPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_map_full.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticMapFullPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_map_full.json"
+            ),
+        );
+    });
 }
 
 // A map of records: a field read at a key, and the value taken whole into a
 // record variable as a copy (docs/adr/0108, D2 and D3).
 #[test]
 fn static_map_record_reads_a_field_and_copies_a_value() {
-    replay(
-        Engine::new(StaticMapRecordPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_map_record.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticMapRecordPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_map_record.json"
+            ),
+        );
+    });
 }
 
 // A map keyed by a record of two 64-bit halves, compared field by field, and
 // looked up by the payload taken whole (docs/adr/0108, D1 and D3).
 #[test]
 fn static_map_composite_key_keeps_swapped_halves_apart() {
-    replay(
-        Engine::new(StaticMapCompositeKeyPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_map_composite_key.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticMapCompositeKeyPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_map_composite_key.json"
+            ),
+        );
+    });
 }
 
 // The order of a map's entries is the order their keys were first put, and a
@@ -590,13 +698,15 @@ fn static_map_composite_key_keeps_swapped_halves_apart() {
 // D6).
 #[test]
 fn static_map_order_walks_the_entries_in_the_order_they_were_put() {
-    replay(
-        Engine::new(StaticMapOrderPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_map_order.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticMapOrderPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_map_order.json"
+            ),
+        );
+    });
 }
 
 // A table lent to an algorithm that writes each peer's latest generation into
@@ -604,13 +714,15 @@ fn static_map_order_walks_the_entries_in_the_order_they_were_put() {
 // full table (docs/adr/0108, D6 items 2 and 4).
 #[test]
 fn static_map_take_lends_its_table_to_an_algorithm_that_writes_it_in_place() {
-    replay(
-        Engine::new(StaticMapTakePolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_map_take.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticMapTakePolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_map_take.json"
+            ),
+        );
+    });
 }
 
 // A map an algorithm returns, built in the adapter's destination of the
@@ -618,13 +730,15 @@ fn static_map_take_lends_its_table_to_an_algorithm_that_writes_it_in_place() {
 // keeps what it held where the call fails (docs/adr/0108, D5).
 #[test]
 fn static_map_returned_takes_the_map_an_algorithm_returns_whole() {
-    replay(
-        Engine::new(StaticMapReturnedPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_map_returned.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticMapReturnedPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_map_returned.json"
+            ),
+        );
+    });
 }
 
 // The table a router keeps by key expression and by peer (docs/adr/0108, D12):
@@ -633,13 +747,15 @@ fn static_map_returned_takes_the_map_an_algorithm_returns_whole() {
 // (docs/adr/0086, section 7.3) and removed after the walk.
 #[test]
 fn linkstate_interest_keeps_each_peer_under_each_key_expression() {
-    replay(
-        Engine::new(LinkstateInterestPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/linkstate_interest.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(LinkstateInterestPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/linkstate_interest.json"
+            ),
+        );
+    });
 }
 
 // A map whose value is a map (docs/adr/0108, D12): the empty inner map put at a
@@ -648,13 +764,15 @@ fn linkstate_interest_keeps_each_peer_under_each_key_expression() {
 // write and creates nothing.
 #[test]
 fn static_map_nested_writes_a_map_held_at_a_key_in_place() {
-    replay(
-        Engine::new(StaticMapNestedPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_map_nested.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticMapNestedPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_map_nested.json"
+            ),
+        );
+    });
 }
 
 // A map whose value is a list (docs/adr/0108, D12): the empty list put at a key,
@@ -662,13 +780,15 @@ fn static_map_nested_writes_a_map_held_at_a_key_in_place() {
 // stands; an append through a key that is absent creates nothing.
 #[test]
 fn static_map_list_appends_to_a_list_held_at_a_key() {
-    replay(
-        Engine::new(StaticMapListPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_map_list.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticMapListPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_map_list.json"
+            ),
+        );
+    });
 }
 
 // A map whose value is a record that holds a list (docs/adr/0108, D12 rule 9):
@@ -676,37 +796,43 @@ fn static_map_list_appends_to_a_list_held_at_a_key() {
 // `rows[1].tags`, read, walked and emptied where it stands.
 #[test]
 fn static_map_record_list_appends_to_the_list_a_held_record_holds() {
-    replay(
-        Engine::new(StaticMapRecordListPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_map_record_list.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticMapRecordListPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_map_record_list.json"
+            ),
+        );
+    });
 }
 
 // A set of texts: a held key is `replaced` and stays where it was, one past the
 // bound is `full`, and a walk meets the keys in order (docs/adr/0108, D1 to D5).
 #[test]
 fn static_set_holds_its_keys_in_the_order_they_were_put() {
-    replay(
-        Engine::new(StaticSetPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_set.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticSetPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_set.json"
+            ),
+        );
+    });
 }
 
 #[test]
 fn static_lift_list_reads_a_text_into_a_record_that_holds_a_list() {
-    replay(
-        Engine::new(StaticLiftListPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_lift_list.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticLiftListPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_lift_list.json"
+            ),
+        );
+    });
 }
 
 // A payload that holds a union, read by testing its tag; a union variable built
@@ -715,35 +841,39 @@ fn static_lift_list_reads_a_text_into_a_record_that_holds_a_list() {
 // its tag (docs/adr/0092, sections 4 and 6.1).
 #[test]
 fn static_union_reads_writes_lifts_and_restores_a_union_by_its_tag() {
-    replay_with_hosts(
-        Engine::new(StaticUnionPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        Hosts::none().restorer(|saved| {
-            Engine::<StaticUnionPolicy>::restore_with(
-                StaticUnionPolicy::new(),
-                saved,
-                SceClock::default(),
-                0,
-            )
-            .expect("the saved machine restores")
-        }),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_union.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay_with_hosts(
+            Engine::new(StaticUnionPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            Hosts::none().restorer(|saved| {
+                Engine::<StaticUnionPolicy>::restore_with(
+                    StaticUnionPolicy::new(),
+                    saved,
+                    SceClock::default(),
+                    0,
+                )
+                .expect("the saved machine restores")
+            }),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_union.json"
+            ),
+        );
+    });
 }
 
 // The payload of an event is a record of its schema taken whole: it replaces a
 // record variable in one assignment and is appended whole to a list.
 #[test]
 fn static_whole_payload_is_taken_whole_as_a_record() {
-    replay(
-        Engine::new(StaticWholePayloadPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_whole_payload.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticWholePayloadPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_whole_payload.json"
+            ),
+        );
+    });
 }
 
 // A delivery written against an earlier revision of a schema that grew lacks the
@@ -752,35 +882,41 @@ fn static_whole_payload_is_taken_whole_as_a_record() {
 // not read.
 #[test]
 fn static_schema_revision_takes_the_defaults_of_the_fields_added_since() {
-    replay(
-        Engine::new(StaticSchemaRevisionPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_schema_revision.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticSchemaRevisionPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_schema_revision.json"
+            ),
+        );
+    });
 }
 
 #[test]
 fn static_record_list_index_reads_a_field_of_the_element_it_indexes() {
-    replay(
-        Engine::new(StaticRecordListIndexPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_record_list_index.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticRecordListIndexPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_record_list_index.json"
+            ),
+        );
+    });
 }
 
 #[test]
 fn static_record_list_appends_a_record_whole_and_walks_it_by_field() {
-    replay(
-        Engine::new(StaticRecordListPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_record_list.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticRecordListPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_record_list.json"
+            ),
+        );
+    });
 }
 
 // A native host action takes the machine's variables as typed arguments, each
@@ -794,20 +930,22 @@ fn static_record_list_appends_a_record_whole_and_walks_it_by_field() {
 // they are one file.
 #[test]
 fn static_host_call_tells_its_host_what_the_datamodel_held() {
-    use scenarios_tree::static_host_call_sm::{
-        RecordingStaticHostCallActions, StaticHostCallPersist, StaticHostCallPolicy,
-    };
-    let mut seen = 0usize;
-    replay_with_host(
-        Engine::new(StaticHostCallPolicy::new(
-            RecordingStaticHostCallActions::default(),
-        )),
-        |engine| engine.save().expect("saves"),
-        |engine| hosts::static_host_call(engine, &mut seen),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_host_call.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        use scenarios_tree::static_host_call_sm::{
+            RecordingStaticHostCallActions, StaticHostCallPersist, StaticHostCallPolicy,
+        };
+        let mut seen = 0usize;
+        replay_with_host(
+            Engine::new(StaticHostCallPolicy::new(
+                RecordingStaticHostCallActions::default(),
+            )),
+            |engine| engine.save().expect("saves"),
+            |engine| hosts::static_host_call(engine, &mut seen),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_host_call.json"
+            ),
+        );
+    });
 }
 
 // A machine that states a duty (docs/adr/0038): `engaged` takes the duty
@@ -818,20 +956,22 @@ fn static_host_call_tells_its_host_what_the_datamodel_held() {
 // holds what the host was told, in order.
 #[test]
 fn static_host_duty_gives_its_host_the_duty_and_its_release() {
-    use scenarios_tree::static_host_duty_sm::{
-        RecordingStaticHostDutyActions, StaticHostDutyPersist, StaticHostDutyPolicy,
-    };
-    let mut seen = 0usize;
-    replay_with_host(
-        Engine::new(StaticHostDutyPolicy::new_simulated(
-            RecordingStaticHostDutyActions::default(),
-        )),
-        |engine| engine.save().expect("saves"),
-        |engine| hosts::static_host_duty(engine, &mut seen),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_host_duty.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        use scenarios_tree::static_host_duty_sm::{
+            RecordingStaticHostDutyActions, StaticHostDutyPersist, StaticHostDutyPolicy,
+        };
+        let mut seen = 0usize;
+        replay_with_host(
+            Engine::new(StaticHostDutyPolicy::new_simulated(
+                RecordingStaticHostDutyActions::default(),
+            )),
+            |engine| engine.save().expect("saves"),
+            |engine| hosts::static_host_duty(engine, &mut seen),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_host_duty.json"
+            ),
+        );
+    });
 }
 
 // A child that declares `<sce:action>`s is built with the host its parent's host
@@ -842,36 +982,40 @@ fn static_host_duty_gives_its_host_the_duty_and_its_release() {
 // `static_host_call`'s is.
 #[test]
 fn static_child_host_gives_each_start_of_its_child_a_host_of_its_own() {
-    use scenarios_tree::static_child_host_sm::{StaticChildHostPersist, StaticChildHostPolicy};
-    let book = hosts::ChildHosts::default();
-    replay_with_hosts(
-        Engine::new(StaticChildHostPolicy::new(hosts::static_child_host(&book))),
-        |engine| engine.save().expect("saves"),
-        Hosts::none().child_hosts(|| book.take()),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_child_host.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        use scenarios_tree::static_child_host_sm::{StaticChildHostPersist, StaticChildHostPolicy};
+        let book = hosts::ChildHosts::default();
+        replay_with_hosts(
+            Engine::new(StaticChildHostPolicy::new(hosts::static_child_host(&book))),
+            |engine| engine.save().expect("saves"),
+            Hosts::none().child_hosts(|| book.take()),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_child_host.json"
+            ),
+        );
+    });
 }
 
 // A hybrid `<invoke>` is given the host answered for the candidate it starts and for
 // no other.
 #[test]
 fn static_child_host_hybrid_gives_a_candidate_the_host_answered_for_it() {
-    use scenarios_tree::static_child_host_hybrid_sm::{
-        StaticChildHostHybridPersist, StaticChildHostHybridPolicy,
-    };
-    let book = hosts::ChildHosts::default();
-    replay_with_hosts(
-        Engine::new(StaticChildHostHybridPolicy::new(
-            hosts::static_child_host_hybrid(&book),
-        )),
-        |engine| engine.save().expect("saves"),
-        Hosts::none().child_hosts(|| book.take()),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_child_host_hybrid.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        use scenarios_tree::static_child_host_hybrid_sm::{
+            StaticChildHostHybridPersist, StaticChildHostHybridPolicy,
+        };
+        let book = hosts::ChildHosts::default();
+        replay_with_hosts(
+            Engine::new(StaticChildHostHybridPolicy::new(
+                hosts::static_child_host_hybrid(&book),
+            )),
+            |engine| engine.save().expect("saves"),
+            Hosts::none().child_hosts(|| book.take()),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_child_host_hybrid.json"
+            ),
+        );
+    });
 }
 
 // A child session that talks to a Mesh peer is given a router of its own by the
@@ -881,14 +1025,16 @@ fn static_child_host_hybrid_gives_a_candidate_the_host_answered_for_it() {
 // parent's router answered for it.
 #[test]
 fn static_child_mesh_gives_each_child_a_router_of_its_own() {
-    use scenarios_tree::static_child_mesh_sm::{StaticChildMeshPersist, StaticChildMeshPolicy};
-    replay(
-        Engine::new(StaticChildMeshPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_child_mesh.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        use scenarios_tree::static_child_mesh_sm::{StaticChildMeshPersist, StaticChildMeshPolicy};
+        replay(
+            Engine::new(StaticChildMeshPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_child_mesh.json"
+            ),
+        );
+    });
 }
 
 // A child session an <invoke> started is driven through its parent by
@@ -896,26 +1042,30 @@ fn static_child_mesh_gives_each_child_a_router_of_its_own() {
 // parent as `done.invoke`, which the parent counts.
 #[test]
 fn static_invoke_counts_the_run_of_the_child_it_drives() {
-    replay(
-        Engine::new(StaticInvokePolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_invoke.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticInvokePolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_invoke.json"
+            ),
+        );
+    });
 }
 
 // An <invoke> hands its child the values its <param>s and `namelist` name, as
 // they stand when the invoke executes, after the entry actions, and once.
 #[test]
 fn static_invoke_params_hands_the_child_its_values_once() {
-    replay(
-        Engine::new(StaticInvokeParamsPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_invoke_params.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticInvokeParamsPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_invoke_params.json"
+            ),
+        );
+    });
 }
 
 // A string an <invoke> hands its child is held to the bound the child declared,
@@ -923,13 +1073,15 @@ fn static_invoke_params_hands_the_child_its_values_once() {
 // child still starts.
 #[test]
 fn static_invoke_string_holds_a_handed_string_to_the_childs_bound() {
-    replay(
-        Engine::new(StaticInvokeStringPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_invoke_string.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticInvokeStringPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_invoke_string.json"
+            ),
+        );
+    });
 }
 
 // A child's variable of `optional<T>` is handed the whole optional value its
@@ -937,13 +1089,15 @@ fn static_invoke_string_holds_a_handed_string_to_the_childs_bound() {
 // absent variable absent, and one past the bound the child declared left out.
 #[test]
 fn static_invoke_optional_hands_a_child_an_optional_value() {
-    replay(
-        Engine::new(StaticInvokeOptionalPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_invoke_optional.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticInvokeOptionalPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_invoke_optional.json"
+            ),
+        );
+    });
 }
 
 // A tree of sessions saved and restored between steps (docs/adr/0045): the
@@ -951,24 +1105,26 @@ fn static_invoke_optional_hands_a_child_an_optional_value() {
 // started again, so every step holds what a run without the restores holds.
 #[test]
 fn static_invoke_tree_carries_on_across_a_restore() {
-    let mut engine = Engine::new(StaticInvokeTreePolicy::new());
-    engine.set_clock(SceClock::Manual(0));
-    replay_with_hosts(
-        engine,
-        |engine| engine.save_at(0).expect("saves"),
-        Hosts::none().restorer(|saved| {
-            Engine::<StaticInvokeTreePolicy>::restore_with(
-                StaticInvokeTreePolicy::new(),
-                saved,
-                SceClock::Manual(0),
-                0,
-            )
-            .expect("the saved tree restores")
-        }),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_invoke_tree.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        let mut engine = Engine::new(StaticInvokeTreePolicy::new());
+        engine.set_clock(SceClock::Manual(0));
+        replay_with_hosts(
+            engine,
+            |engine| engine.save_at(0).expect("saves"),
+            Hosts::none().restorer(|saved| {
+                Engine::<StaticInvokeTreePolicy>::restore_with(
+                    StaticInvokeTreePolicy::new(),
+                    saved,
+                    SceClock::Manual(0),
+                    0,
+                )
+                .expect("the saved tree restores")
+            }),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_invoke_tree.json"
+            ),
+        );
+    });
 }
 
 // A statechart that invokes the standard shared record list by its library name is
@@ -977,13 +1133,15 @@ fn static_invoke_tree_carries_on_across_a_restore() {
 // written over, and nothing for a write the list already held.
 #[test]
 fn record_list_parent_is_told_what_each_register_holds() {
-    replay(
-        Engine::new(RecordListParentPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/record_list_parent.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(RecordListParentPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/record_list_parent.json"
+            ),
+        );
+    });
 }
 
 // Two changes that clear one value at once, given in both orders, leave the value gone
@@ -991,13 +1149,15 @@ fn record_list_parent_is_told_what_each_register_holds() {
 // register a change moved once (docs/adr/0085, section 9.3).
 #[test]
 fn record_list_takes_two_concurrent_clears_in_either_order() {
-    replay(
-        Engine::new(RecordListParentPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/record_list_concurrent_clears.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(RecordListParentPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/record_list_concurrent_clears.json"
+            ),
+        );
+    });
 }
 
 // A statechart that invokes a list that keeps a journal is told each change's verdict:
@@ -1006,26 +1166,30 @@ fn record_list_takes_two_concurrent_clears_in_either_order() {
 // section 3.3).
 #[test]
 fn record_list_parent_is_told_each_verdict() {
-    replay(
-        Engine::new(RecordListParentPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/record_list_verdict.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(RecordListParentPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/record_list_verdict.json"
+            ),
+        );
+    });
 }
 
 // Leaving the state that holds an <invoke> cancels the child, which then ends
 // nothing and counts nothing.
 #[test]
 fn static_invoke_abort_cancels_the_child_with_the_state_that_holds_it() {
-    replay(
-        Engine::new(StaticInvokePolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_invoke_abort.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticInvokePolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_invoke_abort.json"
+            ),
+        );
+    });
 }
 
 // A <history> remembers what its parent held when it was left, and entering it
@@ -1034,24 +1198,28 @@ fn static_invoke_abort_cancels_the_child_with_the_state_that_holds_it() {
 // scenario states the whole active configuration of each step.
 #[test]
 fn static_history_brings_back_what_its_parent_held() {
-    replay(
-        Engine::new(StaticHistoryPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_history.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticHistoryPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_history.json"
+            ),
+        );
+    });
 }
 
 #[test]
 fn static_foreach_walks_a_list_and_a_failing_body_ends_the_block() {
-    replay(
-        Engine::new(StaticForeachPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_foreach.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticForeachPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_foreach.json"
+            ),
+        );
+    });
 }
 
 // docs/adr/0048: a condition, a transform, two lookups, an interpolation and a
@@ -1059,46 +1227,54 @@ fn static_foreach_walks_a_list_and_a_failing_body_ends_the_block() {
 // error.execution.
 #[test]
 fn static_forge_calls_calls_the_kinds_that_are_functions() {
-    replay(
-        Engine::new(StaticForgeCallsPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_forge_calls.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticForgeCallsPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_forge_calls.json"
+            ),
+        );
+    });
 }
 
 #[test]
 fn static_real_is_a_native_binary64_field() {
-    replay(
-        Engine::new(StaticRealPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_real.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticRealPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_real.json"
+            ),
+        );
+    });
 }
 
 #[test]
 fn static_real32_is_a_native_binary32_field() {
-    replay(
-        Engine::new(StaticReal32Policy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_real32.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticReal32Policy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_real32.json"
+            ),
+        );
+    });
 }
 
 #[test]
 fn static_enum_holds_a_layout_and_the_one_it_came_from() {
-    replay(
-        Engine::new(StaticEnumPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_enum.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticEnumPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_enum.json"
+            ),
+        );
+    });
 }
 
 // docs/adr/0047: a value of an enum read as the number its variant declares and a
@@ -1106,26 +1282,30 @@ fn static_enum_holds_a_layout_and_the_one_it_came_from() {
 // is error.execution.
 #[test]
 fn static_enum_number_reads_an_enum_as_its_number_and_back() {
-    replay(
-        Engine::new(StaticEnumNumberPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_enum_number.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticEnumNumberPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_enum_number.json"
+            ),
+        );
+    });
 }
 
 // The `eventexpr` of a <send> is a string computed from the machine's fields when
 // the send runs, and names the event the send delivers.
 #[test]
 fn static_send_event_is_named_when_the_send_runs() {
-    replay(
-        Engine::new(StaticSendEventPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_send_event.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticSendEventPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_send_event.json"
+            ),
+        );
+    });
 }
 
 // The `targetexpr` of a <send> is a string computed from the machine's fields when
@@ -1134,13 +1314,15 @@ fn static_send_event_is_named_when_the_send_runs() {
 // in none of them is error.communication with nothing sent.
 #[test]
 fn static_send_target_is_chosen_among_the_declared_routes() {
-    replay(
-        Engine::new(StaticSendTargetPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_send_target.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticSendTargetPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_send_target.json"
+            ),
+        );
+    });
 }
 
 // The `typeexpr` of a <send> is a string computed from the machine's fields when
@@ -1149,13 +1331,15 @@ fn static_send_target_is_chosen_among_the_declared_routes() {
 // entry names, and a value in none of them is error.execution with nothing sent.
 #[test]
 fn static_send_type_is_chosen_among_the_declared_processors() {
-    replay(
-        Engine::new(StaticSendTypePolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_send_type.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticSendTypePolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_send_type.json"
+            ),
+        );
+    });
 }
 
 // Four delayed sends armed on entering a state are delivered when each is due,
@@ -1164,30 +1348,34 @@ fn static_send_type_is_chosen_among_the_declared_processors() {
 // scenario's `advance_ms` steps move on.
 #[test]
 fn static_timers_deliver_each_send_when_it_is_due() {
-    let mut engine = Engine::new(StaticTimersPolicy::new());
-    engine.set_clock(SceClock::Manual(0));
-    replay(
-        engine,
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_timers.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        let mut engine = Engine::new(StaticTimersPolicy::new());
+        engine.set_clock(SceClock::Manual(0));
+        replay(
+            engine,
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_timers.json"
+            ),
+        );
+    });
 }
 
 // The same machine stopped: a <cancel> by the id of the longest send removes that
 // one and no other, so the machine never ends.
 #[test]
 fn static_timers_stop_cancels_the_send_its_id_names_and_no_other() {
-    let mut engine = Engine::new(StaticTimersPolicy::new());
-    engine.set_clock(SceClock::Manual(0));
-    replay(
-        engine,
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_timers_stop.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        let mut engine = Engine::new(StaticTimersPolicy::new());
+        engine.set_clock(SceClock::Manual(0));
+        replay(
+            engine,
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_timers_stop.json"
+            ),
+        );
+    });
 }
 
 // The `delayexpr` of a <send> is a string computed from the machine's fields
@@ -1195,15 +1383,17 @@ fn static_timers_stop_cancels_the_send_its_id_names_and_no_other() {
 // manual clock, which the scenario's `advance_ms` steps move on.
 #[test]
 fn static_send_delay_is_computed_when_the_send_runs() {
-    let mut engine = Engine::new(StaticSendDelayPolicy::new());
-    engine.set_clock(SceClock::Manual(0));
-    replay(
-        engine,
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_send_delay.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        let mut engine = Engine::new(StaticSendDelayPolicy::new());
+        engine.set_clock(SceClock::Manual(0));
+        replay(
+            engine,
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_send_delay.json"
+            ),
+        );
+    });
 }
 
 // The `sendidexpr` of a <cancel> is a string computed when the cancel runs, the
@@ -1211,15 +1401,17 @@ fn static_send_delay_is_computed_when_the_send_runs() {
 // the scenario's `advance_ms` steps move on.
 #[test]
 fn static_cancel_expr_removes_the_send_its_id_names() {
-    let mut engine = Engine::new(StaticCancelExprPolicy::new());
-    engine.set_clock(SceClock::Manual(0));
-    replay(
-        engine,
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_cancel_expr.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        let mut engine = Engine::new(StaticCancelExprPolicy::new());
+        engine.set_clock(SceClock::Manual(0));
+        replay(
+            engine,
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_cancel_expr.json"
+            ),
+        );
+    });
 }
 
 // The `idlocation` of a <send> names a string variable the machine writes the
@@ -1228,15 +1420,17 @@ fn static_cancel_expr_removes_the_send_its_id_names() {
 // on.
 #[test]
 fn static_send_idlocation_hands_the_document_an_id_a_cancel_can_name() {
-    let mut engine = Engine::new(StaticSendIdlocationPolicy::new());
-    engine.set_clock(SceClock::Manual(0));
-    replay(
-        engine,
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_send_idlocation.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        let mut engine = Engine::new(StaticSendIdlocationPolicy::new());
+        engine.set_clock(SceClock::Manual(0));
+        replay(
+            engine,
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_send_idlocation.json"
+            ),
+        );
+    });
 }
 
 // The `<content expr>` of a <send> names a record, which crosses as the pairs
@@ -1244,13 +1438,15 @@ fn static_send_idlocation_hands_the_document_an_id_a_cancel_can_name() {
 // is on, taken whole.
 #[test]
 fn static_send_content_carries_the_record_it_names() {
-    replay(
-        Engine::new(StaticSendContentPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_send_content.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticSendContentPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_send_content.json"
+            ),
+        );
+    });
 }
 
 // The `namelist` of a <send> names variables the machine holds, each carried as
@@ -1258,13 +1454,15 @@ fn static_send_content_carries_the_record_it_names() {
 // them as the name its enum declares.
 #[test]
 fn static_send_namelist_carries_the_variables_it_names() {
-    replay(
-        Engine::new(StaticSendNamelistPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_send_namelist.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticSendNamelistPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_send_namelist.json"
+            ),
+        );
+    });
 }
 
 // A <send> hands its event the pairs of its <param>s, read from the machine's
@@ -1273,13 +1471,15 @@ fn static_send_namelist_carries_the_variables_it_names() {
 // missing.
 #[test]
 fn static_send_params_cross_as_the_typed_values_of_the_machine() {
-    replay(
-        Engine::new(StaticSendParamsPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_send_params.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticSendParamsPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_send_params.json"
+            ),
+        );
+    });
 }
 
 // A statechart hands the algorithms the records and lists it holds, and the
@@ -1287,13 +1487,15 @@ fn static_send_params_cross_as_the_typed_values_of_the_machine() {
 // whole, written only when the call succeeded.
 #[test]
 fn static_state_algorithm_hands_state_to_an_algorithm_and_takes_it_back() {
-    replay(
-        Engine::new(StaticStateAlgorithmPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_state_algorithm.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticStateAlgorithmPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_state_algorithm.json"
+            ),
+        );
+    });
 }
 
 // A statechart hands the standard text algorithms the record and the list of
@@ -1301,13 +1503,15 @@ fn static_state_algorithm_hands_state_to_an_algorithm_and_takes_it_back() {
 // text past the bound is refused where the payload is taken, the state as it was.
 #[test]
 fn static_text_record_hands_bounded_text_to_an_algorithm_and_takes_it_back() {
-    replay(
-        Engine::new(StaticTextRecordPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_text_record.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticTextRecordPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_text_record.json"
+            ),
+        );
+    });
 }
 
 // A statechart hands the algorithms records whose field is a value of an enum, and
@@ -1315,13 +1519,15 @@ fn static_text_record_hands_bounded_text_to_an_algorithm_and_takes_it_back() {
 // the enum: each crosses by the name its variant is declared with.
 #[test]
 fn static_state_algorithm_enum_hands_an_enum_to_an_algorithm_and_takes_it_back() {
-    replay(
-        Engine::new(StaticStateAlgorithmEnumPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_state_algorithm_enum.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticStateAlgorithmEnumPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_state_algorithm_enum.json"
+            ),
+        );
+    });
 }
 
 // A string variable is held to the UTF-8 bytes it declares, not its
@@ -1329,13 +1535,15 @@ fn static_state_algorithm_enum_hands_an_enum_to_an_algorithm_and_takes_it_back()
 // `error.execution` and ends its block.
 #[test]
 fn static_string_capacity_holds_a_string_to_its_bytes() {
-    replay(
-        Engine::new(StaticStringCapacityPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_string_capacity.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticStringCapacityPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_string_capacity.json"
+            ),
+        );
+    });
 }
 
 // A string literal holds the text its escapes denote, whatever quote the author
@@ -1344,13 +1552,15 @@ fn static_string_capacity_holds_a_string_to_its_bytes() {
 // character past the Basic Multilingual Plane each arrive as themselves.
 #[test]
 fn static_string_literal_holds_the_text_its_escapes_denote() {
-    replay(
-        Engine::new(StaticStringLiteralPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_string_literal.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticStringLiteralPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_string_literal.json"
+            ),
+        );
+    });
 }
 
 // A bytes variable is held to the bytes it declares, as a string is to its UTF-8
@@ -1359,26 +1569,30 @@ fn static_string_literal_holds_the_text_its_escapes_denote() {
 // the scenario reads it back as.
 #[test]
 fn static_bytes_holds_a_byte_string_to_its_bound() {
-    replay(
-        Engine::new(StaticBytesPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_bytes.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticBytesPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_bytes.json"
+            ),
+        );
+    });
 }
 
 // An event's payload carries an enum field, the variant's declared name: a guard
 // compares it to a variant and an assignment stores it in a variable of the enum.
 #[test]
 fn static_payload_enum_reads_a_variant_the_event_names() {
-    replay(
-        Engine::new(StaticPayloadEnumPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_payload_enum.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticPayloadEnumPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_payload_enum.json"
+            ),
+        );
+    });
 }
 
 // An event's payload carries an enum field beside a list of records its schema's
@@ -1386,13 +1600,15 @@ fn static_payload_enum_reads_a_variant_the_event_names() {
 // variant and to a variable of the enum and stored in that variable.
 #[test]
 fn static_payload_enum_grown_reads_the_variant_beside_a_list() {
-    replay(
-        Engine::new(StaticPayloadEnumGrownPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_payload_enum_grown.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticPayloadEnumGrownPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_payload_enum_grown.json"
+            ),
+        );
+    });
 }
 
 // The payload of the event a transition is on is carried on as the <param>s of
@@ -1400,13 +1616,15 @@ fn static_payload_enum_grown_reads_the_variant_beside_a_list() {
 // where the send runs.
 #[test]
 fn static_payload_relay_carries_on_what_its_event_carried() {
-    replay(
-        Engine::new(StaticPayloadRelayPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_payload_relay.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticPayloadRelayPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_payload_relay.json"
+            ),
+        );
+    });
 }
 
 // An enum value as a <param> crosses as the name its enum declares for it: a
@@ -1414,24 +1632,28 @@ fn static_payload_relay_carries_on_what_its_event_carried() {
 // through the schema.
 #[test]
 fn static_wire_enum_carries_the_name_its_enum_declares() {
-    replay(
-        Engine::new(StaticWireEnumPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_wire_enum.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticWireEnumPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_wire_enum.json"
+            ),
+        );
+    });
 }
 
 #[test]
 fn static_payload_reads_the_fields_of_its_event() {
-    replay(
-        Engine::new(StaticPayloadPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_payload.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticPayloadPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_payload.json"
+            ),
+        );
+    });
 }
 
 // Values that may be absent (docs/adr/0055): set, cleared, tested, read where a
@@ -1440,13 +1662,15 @@ fn static_payload_reads_the_fields_of_its_event() {
 // back through its saved state, which holds an absent value as `null`.
 #[test]
 fn static_optional_holds_tests_reads_and_carries_a_value_that_may_be_absent() {
-    replay(
-        Engine::new(StaticOptionalPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_optional.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticOptionalPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_optional.json"
+            ),
+        );
+    });
 }
 
 // A record that may be absent (docs/adr/0055, step 9): taken whole from a payload, a
@@ -1456,13 +1680,15 @@ fn static_optional_holds_tests_reads_and_carries_a_value_that_may_be_absent() {
 // one as the object its fields make.
 #[test]
 fn static_optional_record_holds_reads_and_writes_a_record_that_may_be_absent() {
-    replay(
-        Engine::new(StaticOptionalRecordPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_optional_record.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticOptionalRecordPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_optional_record.json"
+            ),
+        );
+    });
 }
 
 // A statechart hands algorithms values that may be absent and holds the ones they
@@ -1471,13 +1697,15 @@ fn static_optional_record_holds_reads_and_writes_a_record_that_may_be_absent() {
 // them. Read back through its saved state, as static_optional is.
 #[test]
 fn static_state_algorithm_optional_hands_an_algorithm_a_value_that_may_be_absent() {
-    replay(
-        Engine::new(StaticStateAlgorithmOptionalPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_state_algorithm_optional.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticStateAlgorithmOptionalPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_state_algorithm_optional.json"
+            ),
+        );
+    });
 }
 
 // A log replayed through a revision that widened a field (docs/adr/0055,
@@ -1487,13 +1715,15 @@ fn static_state_algorithm_optional_hands_an_algorithm_a_value_that_may_be_absent
 // lacks the day, a field of the first revision, is refused.
 #[test]
 fn static_optional_widened_reads_an_older_entry_present_and_a_newer_null_absent() {
-    replay(
-        Engine::new(StaticOptionalWidenedPolicy::new()),
-        |engine| engine.save().expect("saves"),
-        include_str!(
-            "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_optional_widened.json"
-        ),
-    );
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticOptionalWidenedPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_optional_widened.json"
+            ),
+        );
+    });
 }
 
 // A run of several machines, one machine at a time. The scenarios below are a
@@ -1506,18 +1736,20 @@ macro_rules! a_copy_does_what_it_did_in_the_world {
     ($($test:ident: $module:ident::{$policy:ident, $persist:ident} $(@ $manual:ident)? => $scenario:literal;)*) => {$(
         #[test]
         fn $test() {
-            use tree::$module::{$persist, $policy};
-            #[allow(unused_mut)]
-            let mut engine = Engine::new($policy::new());
-            $(engine.set_clock(SceClock::$manual(0));)?
-            replay(
-                engine,
-                |engine| engine.save().expect("saves"),
-                include_str!(concat!(
-                    "../../../../../sce-build/tests/fixtures/",
-                    $scenario
-                )),
-            );
+            on_a_stack_the_machine_fits(|| {
+                use tree::$module::{$persist, $policy};
+                #[allow(unused_mut)]
+                let mut engine = Engine::new($policy::new());
+                $(engine.set_clock(SceClock::$manual(0));)?
+                replay(
+                    engine,
+                    |engine| engine.save().expect("saves"),
+                    include_str!(concat!(
+                        "../../../../../sce-build/tests/fixtures/",
+                        $scenario
+                    )),
+                );
+            });
         }
     )*};
 }
