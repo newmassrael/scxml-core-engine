@@ -1274,6 +1274,10 @@ mod tests {
                 case_value(union, case, members)
             }
             ValueType::Map { .. } | ValueType::Set { .. } => unreachable!("{NO_MAP_PAYLOAD}"),
+            ValueType::Decimal(_) => unreachable!(
+                "a decimal's grammar lands with its reader ({})",
+                crate::forge::value_type::DECIMAL_LANDING
+            ),
         }
     }
 
@@ -1318,6 +1322,10 @@ mod tests {
                 case_value(union, case, members)
             }
             ValueType::Map { .. } | ValueType::Set { .. } => unreachable!("{NO_MAP_PAYLOAD}"),
+            ValueType::Decimal(_) => unreachable!(
+                "a decimal's grammar lands with its reader ({})",
+                crate::forge::value_type::DECIMAL_LANDING
+            ),
         }
     }
 
@@ -1394,6 +1402,10 @@ mod tests {
                 out
             }
             ValueType::Map { .. } | ValueType::Set { .. } => unreachable!("{NO_MAP_PAYLOAD}"),
+            ValueType::Decimal(_) => unreachable!(
+                "a decimal's grammar lands with its reader ({})",
+                crate::forge::value_type::DECIMAL_LANDING
+            ),
         }
     }
 

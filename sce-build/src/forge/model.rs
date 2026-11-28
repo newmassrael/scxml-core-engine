@@ -1484,6 +1484,9 @@ impl SchemaField {
             ValueType::Map { .. } | ValueType::Set { .. } => {
                 FieldStart::Unstarted("a map or a set".to_string())
             }
+            // docs/adr/0162, D6: a decimal a later revision adds starts at the
+            // default its revision states, which is read with its text.
+            ValueType::Decimal(_) => FieldStart::Unstarted("a decimal".to_string()),
             // A scalar, a text and a byte string are one entry, taken above.
             ValueType::Scalar(_) | ValueType::Text { .. } | ValueType::Bytes { .. } => {
                 unreachable!("a field of a scalar, a text or a byte string is one entry")
@@ -3790,7 +3793,8 @@ impl CborEntry {
             | ValueType::Union { .. }
             | ValueType::List { .. }
             | ValueType::Map { .. }
-            | ValueType::Set { .. } => None,
+            | ValueType::Set { .. }
+            | ValueType::Decimal(_) => None,
         }
     }
 
@@ -6100,6 +6104,14 @@ impl AlgorithmModel {
     /// refuses it by. `None` for an algorithm that holds none.
     pub fn first_map(&self) -> Option<(&str, &AlgorithmValueType)> {
         self.first_held(|ty| ty.map_key().is_some())
+    }
+
+    /// The first decimal the algorithm holds, at any depth of a parameter, a
+    /// local or its return, named as [`Self::first_map`] names a map, with its
+    /// type: what a lane that serves no decimal refuses it by (docs/adr/0162,
+    /// D12). `None` for an algorithm that holds none.
+    pub fn first_decimal(&self) -> Option<(&str, &AlgorithmValueType)> {
+        self.first_held(|ty| ty.decimal_inside().is_some())
     }
 
     /// The first list of the values of an enum the algorithm holds, named as

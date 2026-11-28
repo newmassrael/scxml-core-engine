@@ -1980,6 +1980,13 @@ name = "an_event_field_of_any_type_is_refused_by_name_where_it_is_not_lowered"
 path = "tests/an_event_field_of_any_type_is_refused_by_name_where_it_is_not_lowered.rs"
 required-features = ["cli"]
 
+# A decimal is read with its precision and its scale, and refused by name by
+# every lane that does not serve it (docs/adr/0162, Order of work step 2).
+[[test]]
+name = "a_decimal_type_is_read_with_its_precision_and_scale"
+path = "tests/a_decimal_type_is_read_with_its_precision_and_scale.rs"
+required-features = ["cli"]
+
 # A Rust machine reads a composed payload at any depth (docs/adr/0086, section 6).
 # It runs `sce-codegen`, so it carries the `cli` gate.
 [[test]]

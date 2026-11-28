@@ -615,7 +615,9 @@ fn rust_parameter(id: &str) -> String {
 /// is lent (`&T`).
 fn passed_by_value(ty: &ValueType) -> bool {
     match ty {
-        TypeOf::Scalar(_) => true,
+        // A decimal is a value of one fixed size, passed as a number is
+        // (docs/adr/0162, D12).
+        TypeOf::Scalar(_) | TypeOf::Decimal(_) => true,
         TypeOf::Optional { elem } => matches!(**elem, TypeOf::Scalar(_)),
         TypeOf::Text { .. }
         | TypeOf::Bytes { .. }
@@ -742,7 +744,15 @@ impl JoinSpelling for RustSpelling {
                 }
             }
             TypeOf::Bytes { .. } => format!("{}[..] {operator} {rhs}", at.at.base),
-            _ => format!("{} {operator} {rhs}", at.at.place),
+            TypeOf::Scalar(_)
+            | TypeOf::Text { .. }
+            | TypeOf::Optional { .. }
+            | TypeOf::Record { .. }
+            | TypeOf::Union { .. }
+            | TypeOf::List { .. }
+            | TypeOf::Map { .. }
+            | TypeOf::Set { .. }
+            | TypeOf::Decimal(_) => format!("{} {operator} {rhs}", at.at.place),
         }
     }
 
@@ -758,7 +768,15 @@ impl JoinSpelling for RustSpelling {
         }
         let counted = match &at.ty {
             TypeOf::Text { .. } => format!("{base}.chars().count()"),
-            _ => format!("{base}.len()"),
+            TypeOf::Scalar(_)
+            | TypeOf::Bytes { .. }
+            | TypeOf::Optional { .. }
+            | TypeOf::Record { .. }
+            | TypeOf::Union { .. }
+            | TypeOf::List { .. }
+            | TypeOf::Map { .. }
+            | TypeOf::Set { .. }
+            | TypeOf::Decimal(_) => format!("{base}.len()"),
         };
         format!("{counted} {operator} {n}")
     }
@@ -939,7 +957,14 @@ impl TemplateSpelling for RustSpelling {
                     Use::Build => format!("{PORTABLE}::sce_bytes!({}, {literal})", max.max),
                 })
             }
-            _ => Err(refused()),
+            TypeOf::Scalar(_)
+            | TypeOf::Optional { .. }
+            | TypeOf::Record { .. }
+            | TypeOf::Union { .. }
+            | TypeOf::List { .. }
+            | TypeOf::Map { .. }
+            | TypeOf::Set { .. }
+            | TypeOf::Decimal(_) => Err(refused()),
         }
     }
 

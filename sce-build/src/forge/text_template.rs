@@ -68,7 +68,15 @@ pub fn hole_kind(ty: &ValueType, trust: Option<HoleTrust>) -> Result<HoleKind, S
             no_trust("a value of an enum")?;
             Ok(HoleKind::Enum(reference.clone()))
         }
-        other => Err(format!(
+        other @ (ValueType::Scalar(_)
+        | ValueType::Bytes { .. }
+        | ValueType::Optional { .. }
+        | ValueType::Record { .. }
+        | ValueType::Union { .. }
+        | ValueType::List { .. }
+        | ValueType::Map { .. }
+        | ValueType::Set { .. }
+        | ValueType::Decimal(_)) => Err(format!(
             "is of {other}, whose text is not the same on every backend: a hole is a string[B], \
              a fixed-width integer or a value of a closed enum"
         )),

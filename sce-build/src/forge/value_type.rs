@@ -7,6 +7,7 @@
 //!
 //! ```text
 //! T ::= uint8 | uint16 | uint32 | uint64 | int8 | int16 | int32 | int64 | float32 | float64 | bool
+//!     | decimal(P, S)
 //!     | enum:<alias>
 //!     | string[B] | bytes[B]
 //!     | optional<T>
@@ -15,10 +16,21 @@
 //!     | list<T>[B]
 //!     | map<K, T>[B] | set<K>[B]
 //! K ::= uint8 | uint16 | uint32 | uint64 | int8 | int16 | int32 | int64 | bool
+//!     | decimal(P, S)
 //!     | enum:<alias> | string[B] | bytes[B]
 //!     | record:<alias>            -- every field of the record is itself a K
 //! B ::= <positive integer> | <limit name>=<positive integer>
+//! P ::= an integer from 1 to 38
+//! S ::= an integer from 0 to P
 //! ```
+//!
+//! A decimal, `decimal(P, S)`, holds the numbers of at most `P` significant
+//! digits of which `S` follow the point, each held as an integer coefficient at
+//! that scale (docs/adr/0162, D1). Its parameters are what a value means, not
+//! bounds: no name carries them and no build moves them. It is a key, its
+//! equality being exact and its every value bounded (D2). Which lanes serve it
+//! is one table, [`crate::forge::codegen_matrix::DECIMAL_BACKENDS`], and every
+//! other lane refuses it by name ([`decimal_unserved`]).
 //!
 //! A record is a product, holding every one of its fields; a union is a sum,
 //! holding exactly one of the cases its document declares, told apart by a tag
@@ -145,6 +157,116 @@ impl schemars::JsonSchema for Bound {
     }
 }
 
+/// The parameters of `decimal(P, S)` (docs/adr/0162, D1): the numbers
+/// `c · 10^-scale` for every integer `c` with `|c| <= 10^precision - 1`,
+/// `precision` digits in all and `scale` of them after the point, as SQL's
+/// `NUMERIC(p, s)`. A value of the type is its coefficient `c`, so the scale
+/// fixes one representation of each number the type holds (D2).
+///
+/// Built only by [`Self::new`], which holds the parameters to the grammar: a
+/// precision from 1 to [`Self::MAX_PRECISION`] and a scale from 0 to the
+/// precision. Serialized as `{"precision": P, "scale": S}`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+pub struct DecimalType {
+    precision: u8,
+    scale: u8,
+}
+
+impl DecimalType {
+    /// The most digits a decimal holds: the most a 128-bit two's-complement
+    /// integer holds whole, `10^38 - 1 < 2^127` (docs/adr/0162, D1).
+    pub const MAX_PRECISION: u8 = 38;
+
+    /// `decimal(precision, scale)`, or `None` where the parameters are outside
+    /// the grammar.
+    pub fn new(precision: u8, scale: u8) -> Option<Self> {
+        ((1..=Self::MAX_PRECISION).contains(&precision) && scale <= precision)
+            .then_some(Self { precision, scale })
+    }
+
+    /// `P`: the most significant digits a value has.
+    pub fn precision(self) -> u8 {
+        self.precision
+    }
+
+    /// `S`: the digits after the point.
+    pub fn scale(self) -> u8 {
+        self.scale
+    }
+
+    /// The largest coefficient a value has, `10^precision - 1`, its magnitude at
+    /// the type's scale.
+    pub fn largest_coefficient(self) -> u128 {
+        10u128.pow(u32::from(self.precision)) - 1
+    }
+
+    /// `J(decimal(p, s))` (docs/adr/0162, D9): the canonical text as a string,
+    /// its quotes, a minus sign, the integer digits (a lone `0` where the
+    /// type has none) and, where `s > 0`, a point and `s` digits. Tight: the
+    /// value of least coefficient is that long.
+    pub fn json_max_len(self) -> u64 {
+        let integer = u64::from((self.precision - self.scale).max(1));
+        let fraction = match self.scale {
+            0 => 0,
+            s => u64::from(s) + 1,
+        };
+        3 + integer + fraction
+    }
+
+    /// `C(decimal(p, s))` (docs/adr/0162, D8): RFC 8949's decimal fraction
+    /// `4([-s, c])`, its tag and its array head, the exponent `-s`, and the
+    /// mantissa in preferred serialization, an integer of major type 0 or 1 where
+    /// one holds it and a bignum of no leading zero byte where none does. Tight:
+    /// a value of largest magnitude is that long.
+    pub fn cbor_max_len(self) -> u64 {
+        // The exponent `-s`: zero, or the negative integer whose argument is
+        // `s - 1`.
+        let exponent = cbor_head_len(u64::from(self.scale.saturating_sub(1)));
+        // The mantissa of largest magnitude, each sign: `c` of major type 0 or
+        // tag 2, and `-c` of major type 1 or tag 3, whose argument is `c - 1`.
+        let largest = self.largest_coefficient();
+        let mantissa = cbor_mantissa_len(largest).max(cbor_mantissa_len(largest - 1));
+        2 + exponent + mantissa
+    }
+
+    /// The canonical text of zero at this scale (docs/adr/0162, D9): `0`, or `0.`
+    /// and `scale` zeros; zero has no sign.
+    pub fn zero_text(self) -> String {
+        match self.scale {
+            0 => "0".to_string(),
+            s => format!("0.{}", "0".repeat(usize::from(s))),
+        }
+    }
+
+    /// `J` or `C`, as [`size`] asks.
+    fn size(self, measure: Measure) -> u64 {
+        match measure {
+            Measure::Json => self.json_max_len(),
+            Measure::Cbor(_) => self.cbor_max_len(),
+        }
+    }
+}
+
+/// The length of a decimal fraction's mantissa whose argument is `n` (RFC 8949
+/// sections 3.4.3 and 4.1): one head where `n` fits 64 bits, else a bignum's
+/// tag, the head of its byte string and its bytes, with no leading zero.
+fn cbor_mantissa_len(n: u128) -> u64 {
+    match u64::try_from(n) {
+        Ok(n) => cbor_head_len(n),
+        Err(_) => {
+            let bytes = u64::from(u128::BITS - n.leading_zeros()).div_ceil(8);
+            1 + cbor_head_len(bytes) + bytes
+        }
+    }
+}
+
+impl fmt::Display for DecimalType {
+    /// The type as the grammar spells it: `decimal(9, 2)`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "decimal({}, {})", self.precision, self.scale)
+    }
+}
+
 /// A type of the grammar, generic over what stands where a bound is written:
 /// [`Bound`] in a [`ValueType`], whose every bound is stated, and
 /// `Option<Bound>` in a [`WrittenType`], a type as written before a legacy
@@ -159,7 +281,8 @@ impl schemars::JsonSchema for Bound {
 /// own name, its bound beside it: `{"string": 8}`, `{"bytes": 4}`,
 /// `{"optional": "int64"}`, `{"record": "Item"}`, `{"union": "Shape"}`,
 /// `{"list": "uint8", "max": 2}`, `{"map": "uint32", "value": "int64", "max":
-/// 4}`, `{"set": "uint32", "max": 4}`. A text, byte string or list whose bound
+/// 4}`, `{"set": "uint32", "max": 4}`, `{"decimal": {"precision": 9, "scale":
+/// 2}}`. A text, byte string or list whose bound
 /// is not written (an algorithm's parameter, whose outermost bound is its
 /// argument's) is the shape it had before a type held bounds: `"string"`,
 /// `"bytes"`, `{"list": "uint8"}`; a map or a set leaves out its `max`.
@@ -196,6 +319,11 @@ pub enum TypeOf<B> {
     /// each was first put: a map whose value carries nothing (docs/adr/0108,
     /// D1).
     Set { key: Box<TypeOf<B>>, max: B },
+    /// `decimal(P, S)`: a number of at most `P` significant digits, `S` of them
+    /// after the point, held exactly as its coefficient at that scale
+    /// (docs/adr/0162, D1). Like a number it states no bound: its sizes are terms
+    /// of its parameters.
+    Decimal(DecimalType),
 }
 
 impl<B: BoundSlot> Serialize for TypeOf<B> {
@@ -276,6 +404,11 @@ impl<B: BoundSlot> Serialize for TypeOf<B> {
                 }
                 map.end()
             }
+            Self::Decimal(decimal) => {
+                let mut map = serializer.serialize_map(Some(1))?;
+                map.serialize_entry("decimal", decimal)?;
+                map.end()
+            }
         }
     }
 }
@@ -336,6 +469,26 @@ impl<B: BoundSlot> schemars::JsonSchema for TypeOf<B> {
                     "type": "object",
                     "required": set_required,
                     "properties": {"set": this, "max": bound}
+                },
+                {
+                    "type": "object",
+                    "required": ["decimal"],
+                    "properties": {"decimal": {
+                        "type": "object",
+                        "required": ["precision", "scale"],
+                        "properties": {
+                            "precision": {
+                                "type": "integer",
+                                "minimum": 1,
+                                "maximum": DecimalType::MAX_PRECISION
+                            },
+                            "scale": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": DecimalType::MAX_PRECISION
+                            }
+                        }
+                    }}
                 }
             ]
         }))
@@ -419,6 +572,7 @@ impl<B: BoundSlot> fmt::Display for TypeOf<B> {
                 write!(f, "set<{key}>")?;
                 bracket(f, max)
             }
+            Self::Decimal(decimal) => write!(f, "{decimal}"),
         }
     }
 }
@@ -426,7 +580,7 @@ impl<B: BoundSlot> fmt::Display for TypeOf<B> {
 impl<B> TypeOf<B> {
     /// The name of the constructor at the top of the type, as a refusal names
     /// it: `list`, `map`, `set`, `optional`, `record`, `union`, `string`,
-    /// `bytes`, or the scalar's own spelling.
+    /// `bytes`, `decimal`, or the scalar's own spelling.
     pub fn constructor(&self) -> String {
         match self {
             Self::Scalar(t) => t.as_attr(),
@@ -438,6 +592,7 @@ impl<B> TypeOf<B> {
             Self::List { .. } => "list".to_string(),
             Self::Map { .. } => "map".to_string(),
             Self::Set { .. } => "set".to_string(),
+            Self::Decimal(_) => "decimal".to_string(),
         }
     }
 
@@ -464,7 +619,8 @@ impl<B> TypeOf<B> {
             | Self::Optional { .. }
             | Self::Record { .. }
             | Self::Union { .. }
-            | Self::List { .. } => None,
+            | Self::List { .. }
+            | Self::Decimal(_) => None,
         }
     }
 
@@ -480,7 +636,8 @@ impl<B> TypeOf<B> {
             | Self::Record { .. }
             | Self::Union { .. }
             | Self::List { .. }
-            | Self::Set { .. } => None,
+            | Self::Set { .. }
+            | Self::Decimal(_) => None,
         }
     }
 
@@ -506,10 +663,14 @@ impl<B> TypeOf<B> {
                 | Self::Union { .. }
                 | Self::List { .. }
                 | Self::Map { .. }
-                | Self::Set { .. } => false,
+                | Self::Set { .. }
+                | Self::Decimal(_) => false,
             },
             Self::Map { value, .. } => value.held_at_a_key(),
             Self::Optional { .. } | Self::Union { .. } => false,
+            // A decimal is held at a key where a lowering holds one (docs/adr/0162,
+            // Order of work), and no lowering of a statechart's map does yet.
+            Self::Decimal(_) => false,
         }
     }
 
@@ -522,6 +683,19 @@ impl<B> TypeOf<B> {
             self,
             Self::Map { .. } | Self::Set { .. } | Self::List { .. }
         )
+    }
+
+    /// The first decimal the type holds at any depth, itself included, in the
+    /// order its parts are written; `None` for a type that holds none. A
+    /// record's and a union's decimals are their own documents'.
+    pub fn decimal_inside(&self) -> Option<DecimalType> {
+        let mut found = None;
+        self.walk(&mut |ty| {
+            if let (None, Self::Decimal(decimal)) = (found, ty) {
+                found = Some(*decimal);
+            }
+        });
+        found
     }
 
     /// The aliases of every union the type names, in the order they are
@@ -576,7 +750,8 @@ impl<B> TypeOf<B> {
             | Self::Text { .. }
             | Self::Bytes { .. }
             | Self::Record { .. }
-            | Self::Union { .. } => {}
+            | Self::Union { .. }
+            | Self::Decimal(_) => {}
         }
     }
 
@@ -592,7 +767,8 @@ impl<B> TypeOf<B> {
             | Self::Text { .. }
             | Self::Bytes { .. }
             | Self::Record { .. }
-            | Self::Union { .. } => 1,
+            | Self::Union { .. }
+            | Self::Decimal(_) => 1,
         }
     }
 
@@ -611,7 +787,8 @@ impl<B> TypeOf<B> {
             | Self::Set { .. }
             | Self::Record { .. }
             | Self::Union { .. }
-            | Self::Optional { .. } => None,
+            | Self::Optional { .. }
+            | Self::Decimal(_) => None,
         }
     }
 
@@ -627,7 +804,8 @@ impl<B> TypeOf<B> {
             | Self::Map { .. }
             | Self::Set { .. }
             | Self::Record { .. }
-            | Self::Union { .. } => None,
+            | Self::Union { .. }
+            | Self::Decimal(_) => None,
         }
     }
 }
@@ -639,9 +817,11 @@ impl<B> TypeOf<B> {
 fn not_a_key_by_constructor<B>(key: &TypeOf<B>) -> Option<NotAKeyWhy> {
     match key {
         TypeOf::Scalar(SceType::Float32 | SceType::Float64) => Some(NotAKeyWhy::Float),
-        TypeOf::Scalar(_) | TypeOf::Text { .. } | TypeOf::Bytes { .. } | TypeOf::Record { .. } => {
-            None
-        }
+        TypeOf::Scalar(_)
+        | TypeOf::Text { .. }
+        | TypeOf::Bytes { .. }
+        | TypeOf::Record { .. }
+        | TypeOf::Decimal(_) => None,
         TypeOf::Optional { .. } => Some(NotAKeyWhy::MayBeAbsent),
         TypeOf::Union { .. } => Some(NotAKeyWhy::Union),
         TypeOf::List { .. } | TypeOf::Map { .. } | TypeOf::Set { .. } => {
@@ -697,6 +877,12 @@ pub enum TypeRefusal {
         key: String,
         why: NotAKeyWhy,
     },
+    /// `decimal` whose parameters break the grammar (docs/adr/0162, D1): a
+    /// precision outside 1 to 38, a scale past the precision, a parameter that
+    /// is not a whole number written in decimal digits with no sign and no
+    /// leading zero (a limit name among them), or a parameter left out. `place`
+    /// is the decimal as written.
+    DecimalParameters { place: String },
 }
 
 /// What makes a type no key of a map or a set (docs/adr/0108, D1). A key's
@@ -765,9 +951,9 @@ impl TypeRefusal {
         match self {
             Self::Unknown { written } => format!(
                 "`{written}` names no type: a type is a number (uint8 to uint64, int8 to \
-                 int64, float32, float64), bool, enum:<alias>, string[N], bytes[N], \
-                 optional<T>, record:<alias>, union:<alias>, list<T>[N], map<K, T>[N] or \
-                 set<K>[N]"
+                 int64, float32, float64, decimal(P, S)), bool, enum:<alias>, string[N], \
+                 bytes[N], optional<T>, record:<alias>, union:<alias>, list<T>[N], \
+                 map<K, T>[N] or set<K>[N]"
             ),
             Self::Malformed { place, expected } => {
                 format!("the type is not complete after `{place}`: {expected}")
@@ -832,6 +1018,13 @@ impl TypeRefusal {
                  enum:<alias>, string[N], bytes[N] or a record whose every field is a key, \
                  whose equality is exact and whose every value is bounded (docs/adr/0108, D1)",
                 why.sentence()
+            ),
+            Self::DecimalParameters { place } => format!(
+                "`{place}` is no decimal type: a decimal is `decimal(P, S)`, its precision P \
+                 a whole number from 1 to {max} and its scale S one from 0 to P, both written, \
+                 each in decimal digits with no sign and no leading zero, as in \
+                 `decimal(9, 2)` (docs/adr/0162, D1)",
+                max = DecimalType::MAX_PRECISION
             ),
         }
     }
@@ -931,7 +1124,7 @@ impl WrittenType {
             | Self::Map { max, .. }
             | Self::Set { max, .. } => Some(max),
             Self::Optional { elem } => elem.outer_bound(),
-            Self::Scalar(_) | Self::Record { .. } | Self::Union { .. } => None,
+            Self::Scalar(_) | Self::Record { .. } | Self::Union { .. } | Self::Decimal(_) => None,
         }
     }
 
@@ -947,7 +1140,7 @@ impl WrittenType {
             | Self::Map { .. }
             | Self::Set { .. } => Some(self),
             Self::Optional { elem } => elem.outermost_bounded(),
-            Self::Scalar(_) | Self::Record { .. } | Self::Union { .. } => None,
+            Self::Scalar(_) | Self::Record { .. } | Self::Union { .. } | Self::Decimal(_) => None,
         }
     }
 
@@ -993,7 +1186,7 @@ impl WrittenType {
             Self::Optional { elem } => Ok(Self::Optional {
                 elem: Box::new(elem.set_outer(bound, place)?),
             }),
-            Self::Scalar(_) | Self::Record { .. } | Self::Union { .. } => {
+            Self::Scalar(_) | Self::Record { .. } | Self::Union { .. } | Self::Decimal(_) => {
                 Err(TypeRefusal::NothingToBound {
                     place: place.to_string(),
                 })
@@ -1014,6 +1207,7 @@ impl WrittenType {
         };
         Ok(match self {
             Self::Scalar(t) => ValueType::Scalar(t),
+            Self::Decimal(decimal) => ValueType::Decimal(decimal),
             Self::Text { max } => ValueType::Text {
                 max: required(max)?,
             },
@@ -1091,7 +1285,8 @@ impl WrittenType {
             | Self::Text { .. }
             | Self::Bytes { .. }
             | Self::Record { .. }
-            | Self::Union { .. } => None,
+            | Self::Union { .. }
+            | Self::Decimal(_) => None,
             Self::Optional { elem } => elem.unbounded_inside(),
             Self::List { elem, .. } => (**elem).clone().bounded().err(),
             Self::Map { key, value, .. } => (**key)
@@ -1120,6 +1315,7 @@ impl WrittenType {
         };
         match self {
             Self::Scalar(t) => Self::Scalar(t),
+            Self::Decimal(decimal) => Self::Decimal(decimal),
             Self::Record { alias } => Self::Record { alias },
             Self::Union { alias } => Self::Union { alias },
             Self::Text { max } => Self::Text { max: bound(max) },
@@ -1165,7 +1361,8 @@ fn value_leaf(ty: &ValueType) -> Option<(SceType, Option<&Bound>)> {
         | ValueType::Union { .. }
         | ValueType::List { .. }
         | ValueType::Map { .. }
-        | ValueType::Set { .. } => None,
+        | ValueType::Set { .. }
+        | ValueType::Decimal(_) => None,
     }
 }
 
@@ -1190,7 +1387,8 @@ impl ValueType {
             | Self::Union { .. }
             | Self::List { .. }
             | Self::Map { .. }
-            | Self::Set { .. } => Err(Composition::of(self)),
+            | Self::Set { .. }
+            | Self::Decimal(_) => Err(Composition::of(self)),
         }
     }
 
@@ -1221,7 +1419,8 @@ impl ValueType {
             | Self::Record { .. }
             | Self::Union { .. }
             | Self::Map { .. }
-            | Self::Set { .. } => None,
+            | Self::Set { .. }
+            | Self::Decimal(_) => None,
         }
     }
 
@@ -1236,7 +1435,8 @@ impl ValueType {
             | Self::Record { .. }
             | Self::Union { .. }
             | Self::Map { .. }
-            | Self::Set { .. } => None,
+            | Self::Set { .. }
+            | Self::Decimal(_) => None,
         }
     }
 
@@ -1252,7 +1452,7 @@ impl ValueType {
             | Self::Map { max, .. }
             | Self::Set { max, .. } => Some((max, self)),
             Self::Optional { elem } => elem.outermost_bound(),
-            Self::Scalar(_) | Self::Record { .. } | Self::Union { .. } => None,
+            Self::Scalar(_) | Self::Record { .. } | Self::Union { .. } | Self::Decimal(_) => None,
         }
     }
 
@@ -1261,6 +1461,7 @@ impl ValueType {
     pub fn written(&self) -> WrittenType {
         match self {
             Self::Scalar(t) => WrittenType::Scalar(t.clone()),
+            Self::Decimal(decimal) => WrittenType::Decimal(*decimal),
             Self::Text { max } => WrittenType::Text {
                 max: Some(max.clone()),
             },
@@ -1382,6 +1583,8 @@ fn read_type(cursor: &mut Cursor<'_>) -> Result<WrittenType, TypeRefusal> {
             let max = read_bracket(cursor, start, Counted::Bytes)?;
             return Ok(WrittenType::Bytes { max });
         }
+        // docs/adr/0162, D1: both parameters, in parentheses.
+        "decimal" => WrittenType::Decimal(read_decimal_parameters(cursor, start)?),
         "enum" | "record" | "union" => {
             if cursor.peek() != Some(':') {
                 return Err(TypeRefusal::Malformed {
@@ -1430,6 +1633,61 @@ fn read_type(cursor: &mut Cursor<'_>) -> Result<WrittenType, TypeRefusal> {
         return Err(TypeRefusal::BoundOnUnboundable { place });
     }
     Ok(ty)
+}
+
+/// The `(P, S)` after `decimal` (docs/adr/0162, D1), or the refusal of the
+/// decimal as written, to its closing parenthesis where it has one: a
+/// parameter left out or out of its range, and one that is no whole number
+/// written in decimal digits with no sign and no leading zero, are one breach
+/// of the grammar.
+fn read_decimal_parameters(
+    cursor: &mut Cursor<'_>,
+    start: usize,
+) -> Result<DecimalType, TypeRefusal> {
+    let text = cursor.text;
+    let refused = || {
+        let rest = &text[start..];
+        let written = match rest.find(')') {
+            Some(end) => &rest[..=end],
+            None => rest,
+        };
+        TypeRefusal::DecimalParameters {
+            place: written.trim().to_string(),
+        }
+    };
+    if !cursor.eat('(') {
+        return Err(refused());
+    }
+    let precision = read_decimal_parameter(cursor);
+    if !cursor.eat(',') {
+        return Err(refused());
+    }
+    let scale = read_decimal_parameter(cursor);
+    if !cursor.eat(')') {
+        return Err(refused());
+    }
+    precision
+        .zip(scale)
+        .and_then(|(precision, scale)| DecimalType::new(precision, scale))
+        .ok_or_else(refused)
+}
+
+/// One parameter of a decimal, read to the next `,` or `)`: its value where it
+/// is a whole number written in decimal digits with no sign and no leading
+/// zero, as a bound is (docs/adr/0086, section 1.3), or `None`.
+fn read_decimal_parameter(cursor: &mut Cursor<'_>) -> Option<u8> {
+    cursor.skip_ws();
+    let written = cursor
+        .take_while(|c| !matches!(c, ',' | ')' | '<' | '>' | '[' | ']'))
+        .trim();
+    let canonical = !written.is_empty()
+        && written.bytes().all(|b| b.is_ascii_digit())
+        && (written == "0" || !written.starts_with('0'));
+    if canonical {
+        written.parse().ok()
+    } else {
+        None
+    }
 }
 
 /// The `<T>` after `optional` or `list`.
@@ -1632,11 +1890,15 @@ impl Composition {
     }
 
     /// The record that lands the lowering of this composition where it is
-    /// one of its own: a map's and a set's, docs/adr/0108 (D10). `None` for
-    /// a composition of docs/adr/0086, whose refusals name it as they always
-    /// did.
+    /// one of its own: a map's and a set's, docs/adr/0108 (D10), and a
+    /// decimal's, docs/adr/0162 (its order of work). `None` for a composition
+    /// of docs/adr/0086, whose refusals name it as they always did.
     pub fn landing(&self) -> Option<&'static str> {
-        matches!(self.constructor.as_str(), "map" | "set").then_some(MAP_LANDING)
+        match self.constructor.as_str() {
+            "map" | "set" => Some(MAP_LANDING),
+            "decimal" => Some(DECIMAL_LANDING),
+            _ => None,
+        }
     }
 }
 
@@ -1675,6 +1937,59 @@ pub fn union_unlowered(alias: &str) -> String {
         crate::forge::union_check::NOT_LOWERED_YET
     )
 }
+
+/// The record a refusal of a decimal names where a lane that serves one does
+/// not lower it in that place yet: the order of work that lands each place, one
+/// step at a time (docs/adr/0162, "Order of work"). A slot holds no decimal
+/// until the step that lowers its expressions, and a position refuses one by
+/// name until then ([`Composition::landing`]).
+pub const DECIMAL_LANDING: &str = "docs/adr/0162, Order of work";
+
+/// The sentence of the refusal of a decimal, spelled `place`, by a place a lane
+/// that serves one does not lower it in yet: the type is the language's, and
+/// each place's lowering lands a step at a time ([`DECIMAL_LANDING`]). One
+/// wording for every such refusal, as [`map_unlowered`] is for a map.
+pub fn decimal_unlowered(place: &str) -> String {
+    format!(
+        "`{place}`: a decimal is a type of the language, and no lowering holds one here yet \
+         ({DECIMAL_LANDING})"
+    )
+}
+
+/// The record that says which lanes serve a decimal (docs/adr/0162, D12).
+pub const DECIMAL_LANES: &str = "docs/adr/0162, D12";
+
+/// The sentence of the refusal of a decimal, spelled `place`, by the backend
+/// `lang`, which does not serve one (docs/adr/0162, D12): the type is the
+/// language's, and the lanes that serve it are the ones
+/// [`crate::forge::codegen_matrix::DECIMAL_BACKENDS`] lists, named here from
+/// that one table. One wording for every lane's refusal, as
+/// [`union_unlowered`] is for a union.
+pub fn decimal_unserved_on(place: &str, lang: crate::generator::Language) -> String {
+    decimal_unserved(
+        place,
+        &format!(
+            "the {} backend",
+            crate::forge::codegen_matrix::language_wire_name(lang)
+        ),
+    )
+}
+
+/// [`decimal_unserved_on`]'s sentence for `lane`, as the refusal names it: a
+/// backend (`the kotlin backend`), or a lane that is no backend (`the
+/// Interpreter`, `the TTCN-3 export`).
+pub fn decimal_unserved(place: &str, lane: &str) -> String {
+    let served: Vec<&str> = crate::forge::codegen_matrix::DECIMAL_BACKENDS
+        .iter()
+        .map(|lang| crate::forge::codegen_matrix::language_wire_name(*lang))
+        .collect();
+    format!(
+        "`{place}`: a decimal is a type of the language, and {lane} does not serve one; the \
+         lanes that serve one are {} ({DECIMAL_LANES})",
+        served.join(", ")
+    )
+}
+
 // ── A slot: an algorithm's parameter, return and local, a statechart's variable ──
 
 /// The scalar a text reads as through [`WrittenType::scalar`].
@@ -1751,7 +2066,8 @@ impl WrittenType {
             | Self::Union { .. }
             | Self::Map { .. }
             | Self::Set { .. }
-            | Self::Optional { .. } => None,
+            | Self::Optional { .. }
+            | Self::Decimal(_) => None,
         }
     }
 
@@ -1776,7 +2092,8 @@ impl WrittenType {
             | Self::List { .. }
             | Self::Map { .. }
             | Self::Set { .. }
-            | Self::Optional { .. } => None,
+            | Self::Optional { .. }
+            | Self::Decimal(_) => None,
         }
     }
 
@@ -1792,7 +2109,8 @@ impl WrittenType {
             | Self::List { .. }
             | Self::Map { .. }
             | Self::Set { .. }
-            | Self::Optional { .. } => None,
+            | Self::Optional { .. }
+            | Self::Decimal(_) => None,
         }
     }
 
@@ -1842,17 +2160,32 @@ impl WrittenType {
             Self::Scalar(_) | Self::Text { .. } | Self::Bytes { .. } | Self::Record { .. } => {
                 Ok(self)
             }
-            Self::Union { .. } | Self::Map { .. } | Self::Set { .. } => Err(Composition::of(self)),
+            Self::Union { .. } | Self::Map { .. } | Self::Set { .. } | Self::Decimal(_) => {
+                Err(Composition::of(self))
+            }
             Self::List { elem, .. } => match &**elem {
                 Self::Scalar(t) if Self::list_elem_admitted(t) => Ok(self),
                 Self::Record { .. } => Ok(self),
-                other => Err(Composition::of(other)),
+                other @ (Self::Scalar(_)
+                | Self::Text { .. }
+                | Self::Bytes { .. }
+                | Self::Optional { .. }
+                | Self::Union { .. }
+                | Self::List { .. }
+                | Self::Map { .. }
+                | Self::Set { .. }
+                | Self::Decimal(_)) => Err(Composition::of(other)),
             },
             Self::Optional { elem } => match &**elem {
                 Self::Scalar(_) | Self::Text { .. } | Self::Bytes { .. } | Self::Record { .. } => {
                     Ok(self)
                 }
-                other => Err(Composition::of(other)),
+                other @ (Self::Optional { .. }
+                | Self::Union { .. }
+                | Self::List { .. }
+                | Self::Map { .. }
+                | Self::Set { .. }
+                | Self::Decimal(_)) => Err(Composition::of(other)),
             },
         }
     }
@@ -1873,7 +2206,16 @@ impl WrittenType {
             Self::Union { .. } if unions => Ok(self),
             Self::Optional { elem } if unions && matches!(**elem, Self::Union { .. }) => Ok(self),
             Self::List { .. } if texts && self.is_list_of_texts() => Ok(self),
-            _ => self.slot_view(),
+            Self::Scalar(_)
+            | Self::Text { .. }
+            | Self::Bytes { .. }
+            | Self::Optional { .. }
+            | Self::Record { .. }
+            | Self::Union { .. }
+            | Self::List { .. }
+            | Self::Map { .. }
+            | Self::Set { .. }
+            | Self::Decimal(_) => self.slot_view(),
         }
     }
 
@@ -1928,7 +2270,13 @@ impl WrittenType {
                 key.slot_view()?;
                 Ok(self)
             }
-            _ => self.slot_view(),
+            Self::Scalar(_)
+            | Self::Text { .. }
+            | Self::Bytes { .. }
+            | Self::Optional { .. }
+            | Self::Record { .. }
+            | Self::List { .. }
+            | Self::Decimal(_) => self.slot_view(),
         }
     }
 
@@ -1974,7 +2322,10 @@ impl WrittenType {
                     max,
                 )
             }
-            other @ (Self::Scalar(_) | Self::Record { .. } | Self::Union { .. }) => (other, None),
+            other @ (Self::Scalar(_)
+            | Self::Record { .. }
+            | Self::Union { .. }
+            | Self::Decimal(_)) => (other, None),
         }
     }
 }
@@ -2389,6 +2740,7 @@ fn size(
 ) -> Result<u64, SizeError> {
     match ty {
         ValueType::Scalar(t) => scalar_size(t, measure, env),
+        ValueType::Decimal(decimal) => Ok(decimal.size(measure)),
         ValueType::Text { max } | ValueType::Bytes { max } => {
             let b = u64::from(max.max);
             match measure {
@@ -2830,7 +3182,10 @@ fn depth_at(
     records: &mut Vec<String>,
 ) -> Result<u32, SizeError> {
     match ty {
-        ValueType::Scalar(_) | ValueType::Text { .. } | ValueType::Bytes { .. } => Ok(0),
+        ValueType::Scalar(_)
+        | ValueType::Text { .. }
+        | ValueType::Bytes { .. }
+        | ValueType::Decimal(_) => Ok(0),
         ValueType::Optional { elem } => depth_at(elem, env, records),
         ValueType::List { elem, .. } => Ok(depth_at(elem, env, records)?.saturating_add(1)),
         ValueType::Record { alias } => {
@@ -2882,9 +3237,10 @@ fn pointer_at(
     records: &mut Vec<String>,
 ) -> Result<(String, u64), SizeError> {
     match ty {
-        ValueType::Scalar(_) | ValueType::Text { .. } | ValueType::Bytes { .. } => {
-            Ok((String::new(), 0))
-        }
+        ValueType::Scalar(_)
+        | ValueType::Text { .. }
+        | ValueType::Bytes { .. }
+        | ValueType::Decimal(_) => Ok((String::new(), 0)),
         ValueType::Optional { elem } => pointer_at(elem, env, records),
         ValueType::List { elem, max } => {
             // A list of no element has no index to point at.
@@ -2991,6 +3347,10 @@ pub enum GrammarError {
     /// A map or a set, spelled `place`, which has no wire form yet
     /// (docs/adr/0108, D7), and so no grammar.
     NoWireForm { place: String },
+    /// A decimal, spelled `place`: its JSON spelling is its canonical text
+    /// (docs/adr/0162, D9), whose grammar lands with its reader and writer, a
+    /// step of that record's order of work, and is refused by name until then.
+    DecimalText { place: String },
 }
 
 impl fmt::Display for GrammarError {
@@ -3025,6 +3385,12 @@ impl fmt::Display for GrammarError {
                  schema's `$defs` would name alike"
             ),
             Self::NoWireForm { place } => f.write_str(&no_wire_form(place)),
+            Self::DecimalText { place } => write!(
+                f,
+                "`{place}` is a decimal, whose JSON spelling is its canonical text \
+                 (docs/adr/0162, D9), and whose grammar is written with the reader of that text, \
+                 which no lane has yet ({DECIMAL_LANDING})"
+            ),
         }
     }
 }
@@ -3782,6 +4148,11 @@ fn json_schema(
                 place: ty.to_string(),
             })
         }
+        ValueType::Decimal(_) => {
+            return Err(GrammarError::DecimalText {
+                place: ty.to_string(),
+            })
+        }
     })
 }
 
@@ -4268,6 +4639,11 @@ fn gbnf(
                 place: ty.to_string(),
             })
         }
+        ValueType::Decimal(_) => {
+            return Err(GrammarError::DecimalText {
+                place: ty.to_string(),
+            })
+        }
     })
 }
 
@@ -4476,7 +4852,15 @@ pub fn fits_but_for_count(
 pub fn count_left_to_send(from: &ValueType, to: &ValueType) -> Option<u32> {
     let to = match to {
         ValueType::Optional { elem } => elem.as_ref(),
-        other => other,
+        other @ (ValueType::Scalar(_)
+        | ValueType::Text { .. }
+        | ValueType::Bytes { .. }
+        | ValueType::Record { .. }
+        | ValueType::Union { .. }
+        | ValueType::List { .. }
+        | ValueType::Map { .. }
+        | ValueType::Set { .. }
+        | ValueType::Decimal(_)) => other,
     };
     match (from, to) {
         (ValueType::List { max: held, .. }, ValueType::List { max: asked, .. })
@@ -4583,6 +4967,19 @@ fn fits_at(
                 Ok(())
             }
         }
+        // docs/adr/0162, D5: a decimal fits a place whose every value it is,
+        // one of no fewer fraction digits and no fewer integer digits. One of
+        // more fraction digits than the place is no value of it: it would be
+        // rounded, which no store does unasked (D4).
+        (ValueType::Decimal(a), ValueType::Decimal(b)) => {
+            if a.scale() > b.scale() {
+                Err(misfit(MisfitReason::Constructor))
+            } else if a.precision() - a.scale() > b.precision() - b.scale() {
+                Err(misfit(MisfitReason::Bound))
+            } else {
+                Ok(())
+            }
+        }
         (
             ValueType::Scalar(_)
             | ValueType::Text { .. }
@@ -4591,7 +4988,8 @@ fn fits_at(
             | ValueType::Map { .. }
             | ValueType::Set { .. }
             | ValueType::Record { .. }
-            | ValueType::Union { .. },
+            | ValueType::Union { .. }
+            | ValueType::Decimal(_),
             _,
         ) => Err(misfit(MisfitReason::Constructor)),
     }
@@ -5754,6 +6152,7 @@ mod tests {
             ValueType::Map { .. } | ValueType::Set { .. } => {
                 unreachable!("{NO_MAP_WIRE_FORM}")
             }
+            ValueType::Decimal(decimal) => maximal_decimal_text(*decimal),
         }
     }
 
@@ -5822,6 +6221,54 @@ mod tests {
                 v
             }
         }
+    }
+
+    /// The canonical text of the decimal of least coefficient, `-(10^p - 1)` at
+    /// scale `s`, as a JSON string (docs/adr/0162, D9): its sign, its integer
+    /// digits or a lone `0`, and its point and fraction.
+    fn maximal_decimal_text(decimal: DecimalType) -> String {
+        let (p, s) = (
+            usize::from(decimal.precision()),
+            usize::from(decimal.scale()),
+        );
+        let integer = if p > s {
+            "9".repeat(p - s)
+        } else {
+            "0".to_string()
+        };
+        let fraction = if s > 0 {
+            format!(".{}", "9".repeat(s))
+        } else {
+            String::new()
+        };
+        format!("\"-{integer}{fraction}\"")
+    }
+
+    /// The decimal fraction of the decimal of least coefficient (docs/adr/0162,
+    /// D8): tag 4, an array of two, the exponent `-s`, and the mantissa
+    /// `-(10^p - 1)`, of major type 1 where its argument fits 64 bits and a
+    /// negative bignum of no leading zero byte where it does not.
+    fn maximal_decimal_cbor(decimal: DecimalType) -> Vec<u8> {
+        let mut v = vec![0xc4, 0x82];
+        v.extend(match decimal.scale() {
+            0 => cbor_head(0, 0),
+            s => cbor_head(1, u64::from(s) - 1),
+        });
+        let argument = 10u128.pow(u32::from(decimal.precision())) - 2;
+        match u64::try_from(argument) {
+            Ok(n) => v.extend(cbor_head(1, n)),
+            Err(_) => {
+                let bytes: Vec<u8> = argument
+                    .to_be_bytes()
+                    .into_iter()
+                    .skip_while(|b| *b == 0)
+                    .collect();
+                v.push(0xc3);
+                v.extend(cbor_head(2, bytes.len() as u64));
+                v.extend(bytes);
+            }
+        }
+        v
     }
 
     fn maximal_cbor(t: &ValueType, env: &Table) -> Vec<u8> {
@@ -5940,6 +6387,7 @@ mod tests {
             ValueType::Map { .. } | ValueType::Set { .. } => {
                 unreachable!("{NO_MAP_WIRE_FORM}")
             }
+            ValueType::Decimal(decimal) => maximal_decimal_cbor(*decimal),
         }
     }
 
@@ -5969,6 +6417,19 @@ mod tests {
             "optional<list<uint8>[2]>",
             "list<list<string[8]>[4]>[3]",
             "list<string[30]>[24]",
+            // docs/adr/0162, D8 and D9: at the edges of the exponent's one-byte
+            // head, of an integer mantissa and of 128 bits.
+            "decimal(9, 2)",
+            "decimal(1, 0)",
+            "decimal(1, 1)",
+            "decimal(24, 24)",
+            "decimal(25, 25)",
+            "decimal(19, 0)",
+            "decimal(20, 0)",
+            "decimal(38, 0)",
+            "decimal(38, 38)",
+            "optional<decimal(5, 3)>",
+            "list<decimal(9, 2)>[2]",
         ] {
             let t = ty(text);
             assert_eq!(
@@ -6158,6 +6619,7 @@ mod tests {
             ValueType::Scalar(SceType::Enum(r)) => {
                 [format!("enum:{}", document_of(&r.alias))].into()
             }
+            ValueType::Decimal(decimal) => [decimal.to_string()].into(),
             ValueType::Scalar(s) => [s.as_attr()].into(),
             ValueType::Record { alias } => [format!("record:{}", document_of(alias))].into(),
             ValueType::Union { alias } => [format!("union:{}", document_of(alias))].into(),

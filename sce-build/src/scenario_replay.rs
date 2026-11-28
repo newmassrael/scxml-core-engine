@@ -825,9 +825,10 @@ impl Holds {
     ) -> Result<Self, UnreadType> {
         use crate::forge::value_type::ValueType;
         Ok(match ty {
-            ValueType::Scalar(_) | ValueType::Text { .. } | ValueType::Bytes { .. } => {
-                Self::Present
-            }
+            ValueType::Scalar(_)
+            | ValueType::Text { .. }
+            | ValueType::Bytes { .. }
+            | ValueType::Decimal(_) => Self::Present,
             ValueType::Optional { elem } => Self::Optional(Box::new(Self::of_type(elem, scope)?)),
             ValueType::List { elem, .. } => Self::List(Box::new(Self::of_type(elem, scope)?)),
             ValueType::Record { alias } => {
@@ -932,7 +933,8 @@ impl Holds {
             | Some(
                 AlgorithmValueType::Scalar(_)
                 | AlgorithmValueType::Text { .. }
-                | AlgorithmValueType::Bytes { .. },
+                | AlgorithmValueType::Bytes { .. }
+                | AlgorithmValueType::Decimal(_),
             ) => Self::Present,
             Some(AlgorithmValueType::List { elem, .. }) => match elem.record_alias() {
                 Some(alias) => Self::List(Box::new(record(alias)?)),
@@ -949,7 +951,15 @@ impl Holds {
             Some(AlgorithmValueType::Optional { elem }) => {
                 Self::Optional(Box::new(match &**elem {
                     AlgorithmValueType::Union { alias } => union(alias)?,
-                    other => match other.record_alias() {
+                    other @ (AlgorithmValueType::Scalar(_)
+                    | AlgorithmValueType::Text { .. }
+                    | AlgorithmValueType::Bytes { .. }
+                    | AlgorithmValueType::Optional { .. }
+                    | AlgorithmValueType::Record { .. }
+                    | AlgorithmValueType::List { .. }
+                    | AlgorithmValueType::Map { .. }
+                    | AlgorithmValueType::Set { .. }
+                    | AlgorithmValueType::Decimal(_)) => match other.record_alias() {
                         Some(alias) => record(alias)?,
                         None => Self::Present,
                     },

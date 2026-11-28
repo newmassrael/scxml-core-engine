@@ -7215,7 +7215,15 @@ fn held_by_a_composed_value(path: &str, ctx: &TypeCtx<'_>, renames: &HashMap<&st
                 ctx.value_of(root).is_some_and(|place| {
                     let held = match place.ty {
                         crate::forge::value_type::ValueType::Optional { elem } => *elem,
-                        other => other,
+                        other @ (crate::forge::value_type::ValueType::Scalar(_)
+                        | crate::forge::value_type::ValueType::Text { .. }
+                        | crate::forge::value_type::ValueType::Bytes { .. }
+                        | crate::forge::value_type::ValueType::Record { .. }
+                        | crate::forge::value_type::ValueType::Union { .. }
+                        | crate::forge::value_type::ValueType::List { .. }
+                        | crate::forge::value_type::ValueType::Map { .. }
+                        | crate::forge::value_type::ValueType::Set { .. }
+                        | crate::forge::value_type::ValueType::Decimal(_)) => other,
                     };
                     match held {
                         crate::forge::value_type::ValueType::Union { .. } => true,
@@ -7231,7 +7239,13 @@ fn held_by_a_composed_value(path: &str, ctx: &TypeCtx<'_>, renames: &HashMap<&st
                                 },
                             )
                         }
-                        _ => false,
+                        crate::forge::value_type::ValueType::Scalar(_)
+                        | crate::forge::value_type::ValueType::Text { .. }
+                        | crate::forge::value_type::ValueType::Bytes { .. }
+                        | crate::forge::value_type::ValueType::Optional { .. }
+                        | crate::forge::value_type::ValueType::Map { .. }
+                        | crate::forge::value_type::ValueType::Set { .. }
+                        | crate::forge::value_type::ValueType::Decimal(_) => false,
                     }
                 })
             };
@@ -8416,7 +8430,15 @@ fn rust_unit_enum(
     }
     let (elem, optional) = match &at.ty {
         ValueType::Optional { elem } => (elem.as_ref(), true),
-        other => (other, false),
+        other @ (ValueType::Scalar(_)
+        | ValueType::Text { .. }
+        | ValueType::Bytes { .. }
+        | ValueType::Record { .. }
+        | ValueType::Union { .. }
+        | ValueType::List { .. }
+        | ValueType::Map { .. }
+        | ValueType::Set { .. }
+        | ValueType::Decimal(_)) => (other, false),
     };
     let ValueType::Scalar(SceType::Enum(reference)) = elem else {
         return None;
@@ -8750,7 +8772,15 @@ fn c_unit_record<'c>(
             crate::forge::value_type::ValueType::Record { alias } => {
                 ctx.map_units.records.get(&alias)
             }
-            _ => None,
+            crate::forge::value_type::ValueType::Scalar(_)
+            | crate::forge::value_type::ValueType::Text { .. }
+            | crate::forge::value_type::ValueType::Bytes { .. }
+            | crate::forge::value_type::ValueType::Optional { .. }
+            | crate::forge::value_type::ValueType::Union { .. }
+            | crate::forge::value_type::ValueType::List { .. }
+            | crate::forge::value_type::ValueType::Map { .. }
+            | crate::forge::value_type::ValueType::Set { .. }
+            | crate::forge::value_type::ValueType::Decimal(_) => None,
         },
         _ => None,
     }
@@ -8918,7 +8948,14 @@ fn c_map_probe(
                 (probe("SCE_MAP_KEY_UINT", key), raw("sce_map_key_uint64"))
             }
         }
-        other => return Err(unspelled(span, &format!("a key of type `{other}`"))),
+        other @ (ValueType::Optional { .. }
+        | ValueType::Union { .. }
+        | ValueType::List { .. }
+        | ValueType::Map { .. }
+        | ValueType::Set { .. }
+        | ValueType::Decimal(_)) => {
+            return Err(unspelled(span, &format!("a key of type `{other}`")))
+        }
     })
 }
 
@@ -9085,7 +9122,15 @@ fn judge_key(
                 )));
             }
         }
-        other => {
+        other @ (ValueType::Scalar(_)
+        | ValueType::Text { .. }
+        | ValueType::Bytes { .. }
+        | ValueType::Optional { .. }
+        | ValueType::Union { .. }
+        | ValueType::List { .. }
+        | ValueType::Map { .. }
+        | ValueType::Set { .. }
+        | ValueType::Decimal(_)) => {
             if enum_held_by(key, ctx).is_some() || is_enum_value(key, ctx) {
                 return Err(unfit(
                     "a value of an enum is no number, bool, text or byte string \
@@ -9484,11 +9529,20 @@ fn reject_undeclared_member(
                     None => Ok(()),
                 }
             }
-            other => Err(ExprError::MemberOfNonRecord {
-                name: base,
-                member: member.to_string(),
-                ty: InferredType::of_value(other).declared_spelling(),
-            }),
+            other @ (crate::forge::value_type::ValueType::Scalar(_)
+            | crate::forge::value_type::ValueType::Text { .. }
+            | crate::forge::value_type::ValueType::Bytes { .. }
+            | crate::forge::value_type::ValueType::Optional { .. }
+            | crate::forge::value_type::ValueType::List { .. }
+            | crate::forge::value_type::ValueType::Map { .. }
+            | crate::forge::value_type::ValueType::Set { .. }
+            | crate::forge::value_type::ValueType::Decimal(_)) => {
+                Err(ExprError::MemberOfNonRecord {
+                    name: base,
+                    member: member.to_string(),
+                    ty: InferredType::of_value(other).declared_spelling(),
+                })
+            }
         };
     }
     let Some(&base_ty) = ctx.vars.get(base.as_str()) else {

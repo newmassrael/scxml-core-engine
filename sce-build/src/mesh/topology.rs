@@ -5223,7 +5223,15 @@ fn position_in_requests(
         let holds_a_position = match &declared.sce_type {
             TypeOf::Scalar(SceType::Uint64) => true,
             TypeOf::Optional { elem } => matches!(**elem, TypeOf::Scalar(SceType::Uint64)),
-            _ => false,
+            TypeOf::Scalar(_)
+            | TypeOf::Text { .. }
+            | TypeOf::Bytes { .. }
+            | TypeOf::Record { .. }
+            | TypeOf::Union { .. }
+            | TypeOf::List { .. }
+            | TypeOf::Map { .. }
+            | TypeOf::Set { .. }
+            | TypeOf::Decimal(_) => false,
         };
         if !holds_a_position {
             return Err(refuse(format!(
@@ -5272,7 +5280,8 @@ fn key_bytes(sce_type: &crate::forge::value_type::ValueType) -> Option<u32> {
         | TypeOf::Union { .. }
         | TypeOf::List { .. }
         | TypeOf::Map { .. }
-        | TypeOf::Set { .. } => None,
+        | TypeOf::Set { .. }
+        | TypeOf::Decimal(_) => None,
     }
 }
 

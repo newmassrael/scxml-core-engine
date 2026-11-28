@@ -369,7 +369,15 @@ impl CSpelling {
 fn equal_present(left: &str, right: &str, ty: &ValueType) -> String {
     match ty {
         TypeOf::Text { .. } => format!("strcmp({left}.data, {right}.data) == 0"),
-        _ => format!("{left} == {right}"),
+        TypeOf::Scalar(_)
+        | TypeOf::Bytes { .. }
+        | TypeOf::Optional { .. }
+        | TypeOf::Record { .. }
+        | TypeOf::Union { .. }
+        | TypeOf::List { .. }
+        | TypeOf::Map { .. }
+        | TypeOf::Set { .. }
+        | TypeOf::Decimal(_) => format!("{left} == {right}"),
     }
 }
 
@@ -428,7 +436,15 @@ impl JoinSpelling for CSpelling {
                 self.counts_characters.set(true);
                 format!("{TEXT_LENGTH}({place}.data) {operator} {n}u")
             }
-            _ => format!("{place}.len {operator} {n}u"),
+            TypeOf::Scalar(_)
+            | TypeOf::Bytes { .. }
+            | TypeOf::Optional { .. }
+            | TypeOf::Record { .. }
+            | TypeOf::Union { .. }
+            | TypeOf::List { .. }
+            | TypeOf::Map { .. }
+            | TypeOf::Set { .. }
+            | TypeOf::Decimal(_) => format!("{place}.len {operator} {n}u"),
         }
     }
 
@@ -664,7 +680,14 @@ impl TemplateSpelling for CSpelling {
                     }
                 })
             }
-            _ => Err(refused()),
+            TypeOf::Scalar(_)
+            | TypeOf::Optional { .. }
+            | TypeOf::Record { .. }
+            | TypeOf::Union { .. }
+            | TypeOf::List { .. }
+            | TypeOf::Map { .. }
+            | TypeOf::Set { .. }
+            | TypeOf::Decimal(_) => Err(refused()),
         }
     }
 

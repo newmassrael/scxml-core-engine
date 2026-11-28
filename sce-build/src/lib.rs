@@ -4345,6 +4345,14 @@ pub fn compile_forge_with_deploy(
     // arm for a backend that renders nothing.
     forge::codegen_matrix::check(doc.kind(), language)
         .map_err(|e| Located::in_file(forge::error::ForgeError::from(e), label.diagnostic_label))?;
+    // A backend that serves no decimal (docs/adr/0162, D12) refuses a document
+    // that declares one by name, as [`compile_forge_from_parsed`] does.
+    if let Some(refused) = forge::decimal_lanes::refusal(&doc, language) {
+        return Err(Located::in_file(
+            forge::error::ForgeError::from(refused),
+            label.diagnostic_label,
+        ));
+    }
     // A declaration has nothing to resolve or render, and imports nothing.
     if forge::codegen_matrix::lookup(doc.kind(), language)
         == forge::codegen_matrix::EmitOutcome::Declaration
@@ -5332,6 +5340,15 @@ pub fn compile_forge_from_parsed(
     // `forge::namespace` for the four shapes that each slipped past or
     // were misnamed.
     forge::namespace::check(parsed, label.diagnostic_label)?;
+
+    // A backend that serves no decimal (docs/adr/0162, D12) refuses a document
+    // that declares one by name, before it reads the document's imports.
+    if let Some(refused) = forge::decimal_lanes::refusal(&parsed.document, language) {
+        return Err(Located::in_file(
+            forge::error::ForgeError::from(refused),
+            label.diagnostic_label,
+        ));
+    }
 
     let template_base = locate_template_base().map_err(|missing| {
         Located::in_file(
@@ -10177,7 +10194,8 @@ fn algorithm_record_slots(
             // callee's own document is refused where its slot is read.
             AlgorithmValueType::Union { .. }
             | AlgorithmValueType::Map { .. }
-            | AlgorithmValueType::Set { .. } => None,
+            | AlgorithmValueType::Set { .. }
+            | AlgorithmValueType::Decimal(_) => None,
             AlgorithmValueType::Record { alias } => {
                 schema(alias).map(|(id, qualified_type)| CalleeSlot::Record { id, qualified_type })
             }
@@ -10485,7 +10503,16 @@ pub(crate) fn discover_stateless_signature(
                             {
                                 elem.clone()
                             }
-                            _ => return None,
+                            forge::model::AlgorithmValueType::Scalar(_)
+                            | forge::model::AlgorithmValueType::Text { .. }
+                            | forge::model::AlgorithmValueType::Bytes { .. }
+                            | forge::model::AlgorithmValueType::Optional { .. }
+                            | forge::model::AlgorithmValueType::Record { .. }
+                            | forge::model::AlgorithmValueType::Union { .. }
+                            | forge::model::AlgorithmValueType::List { .. }
+                            | forge::model::AlgorithmValueType::Map { .. }
+                            | forge::model::AlgorithmValueType::Set { .. }
+                            | forge::model::AlgorithmValueType::Decimal(_) => return None,
                         };
                         Some(ListReturn {
                             params,

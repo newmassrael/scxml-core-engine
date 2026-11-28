@@ -829,7 +829,15 @@ impl CppSpelling {
                 self.counts_characters.set(true);
                 format!("{TEXT_LENGTH}({})", at.at.expr)
             }
-            _ => format!("{}.size()", at.at.expr),
+            TypeOf::Scalar(_)
+            | TypeOf::Bytes { .. }
+            | TypeOf::Optional { .. }
+            | TypeOf::Record { .. }
+            | TypeOf::Union { .. }
+            | TypeOf::List { .. }
+            | TypeOf::Map { .. }
+            | TypeOf::Set { .. }
+            | TypeOf::Decimal(_) => format!("{}.size()", at.at.expr),
         }
     }
 }
@@ -957,7 +965,14 @@ impl TemplateSpelling for CppSpelling {
                     }
                 })
             }
-            _ => Err(refused()),
+            TypeOf::Scalar(_)
+            | TypeOf::Optional { .. }
+            | TypeOf::Record { .. }
+            | TypeOf::Union { .. }
+            | TypeOf::List { .. }
+            | TypeOf::Map { .. }
+            | TypeOf::Set { .. }
+            | TypeOf::Decimal(_) => Err(refused()),
         }
     }
 

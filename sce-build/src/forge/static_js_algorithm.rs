@@ -436,9 +436,22 @@ fn collect_buffers<'a>(stmts: &'a [AlgorithmStmt], out: &mut HashMap<&'a str, Bu
                         AlgorithmValueType::Scalar(elem) => Some(BufferElement::Scalar(elem)),
                         AlgorithmValueType::Record { .. } => Some(BufferElement::Record),
                         AlgorithmValueType::Union { .. } => Some(BufferElement::Union),
-                        _ => None,
+                        AlgorithmValueType::Text { .. }
+                        | AlgorithmValueType::Bytes { .. }
+                        | AlgorithmValueType::Optional { .. }
+                        | AlgorithmValueType::List { .. }
+                        | AlgorithmValueType::Map { .. }
+                        | AlgorithmValueType::Set { .. }
+                        | AlgorithmValueType::Decimal(_) => None,
                     },
-                    _ => None,
+                    AlgorithmValueType::Scalar(_)
+                    | AlgorithmValueType::Text { .. }
+                    | AlgorithmValueType::Optional { .. }
+                    | AlgorithmValueType::Record { .. }
+                    | AlgorithmValueType::Union { .. }
+                    | AlgorithmValueType::Map { .. }
+                    | AlgorithmValueType::Set { .. }
+                    | AlgorithmValueType::Decimal(_) => None,
                 };
                 if let Some(element) = element {
                     out.insert(name, Buffer { capacity, element });
@@ -751,7 +764,8 @@ impl Body<'_> {
             | ValueType::Union { .. }
             | ValueType::List { .. }
             | ValueType::Map { .. }
-            | ValueType::Set { .. } => Err(refusal(
+            | ValueType::Set { .. }
+            | ValueType::Decimal(_) => Err(refusal(
                 self.algorithm,
                 format!("{element} of `{written}`, a key or a value of type `{ty}`"),
             )),
@@ -1293,7 +1307,13 @@ fn holds(ty: &AlgorithmValueType) -> bool {
             // form (docs/adr/0099, "Still open" item 2), as a list of records is
             // an array of theirs.
             AlgorithmValueType::Record { .. } | AlgorithmValueType::Union { .. } => true,
-            _ => false,
+            AlgorithmValueType::Text { .. }
+            | AlgorithmValueType::Bytes { .. }
+            | AlgorithmValueType::Optional { .. }
+            | AlgorithmValueType::List { .. }
+            | AlgorithmValueType::Map { .. }
+            | AlgorithmValueType::Set { .. }
+            | AlgorithmValueType::Decimal(_) => false,
         },
         AlgorithmValueType::Record { .. } => true,
         // A union is the plain object of its wire form (docs/adr/0092, section
@@ -1305,6 +1325,8 @@ fn holds(ty: &AlgorithmValueType) -> bool {
         // this lowering does not spell is refused by name where a statement
         // writes one.
         AlgorithmValueType::Map { .. } | AlgorithmValueType::Set { .. } => true,
+        // The Interpreter serves no decimal (docs/adr/0162, D12).
+        AlgorithmValueType::Decimal(_) => false,
         // A value that may be absent is `null` or its present value
         // (docs/adr/0055): a number, a `bool`, a text, a value of an enum (its
         // declared name) or a record (a plain object). A byte string is the array
@@ -1326,7 +1348,8 @@ fn holds_optional(elem: &AlgorithmValueType) -> bool {
         | AlgorithmValueType::Map { .. }
         | AlgorithmValueType::Set { .. }
         | AlgorithmValueType::Optional { .. }
-        | AlgorithmValueType::Union { .. } => false,
+        | AlgorithmValueType::Union { .. }
+        | AlgorithmValueType::Decimal(_) => false,
     }
 }
 
@@ -1489,12 +1512,14 @@ pub(crate) fn lower(m: &AlgorithmModel, imports: &Imports) -> Result<String, For
         // A list and a union are returned by name, never judged as an operand
         // (SCE_FORGE.md §4.12; docs/adr/0092, "Decided while landing step 5"
         // item 4), and so is a map or a set, the array of a local's entries
-        // (docs/adr/0108, D5).
+        // (docs/adr/0108, D5). A decimal is held by no algorithm the
+        // Interpreter lowers, and was refused above (`holds`).
         Some(
             AlgorithmValueType::List { .. }
             | AlgorithmValueType::Union { .. }
             | AlgorithmValueType::Map { .. }
-            | AlgorithmValueType::Set { .. },
+            | AlgorithmValueType::Set { .. }
+            | AlgorithmValueType::Decimal(_),
         ) => InferredType::Unknown,
         // An optional return takes `null`, a value of its element or an optional
         // value (docs/adr/0055).

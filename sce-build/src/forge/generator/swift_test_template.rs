@@ -839,6 +839,10 @@ pub(super) fn unwritten(ty: &ValueType, scope: &TypeScope) -> Option<String> {
         TypeOf::Map { .. } | TypeOf::Set { .. } => Some(format!(
             "`{ty}`: a map or a set has no wire form, and no Swift lowering (docs/adr/0108, D7)"
         )),
+        TypeOf::Decimal(_) => Some(crate::forge::value_type::decimal_unserved_on(
+            &ty.to_string(),
+            crate::generator::Language::Swift,
+        )),
     }
 }
 
@@ -923,7 +927,15 @@ impl JoinSpelling for SwiftSpelling {
         let place = &at.at.expr;
         match &at.ty {
             TypeOf::Text { .. } => format!("{} {operator} {n}", text_length_call(place)),
-            _ => format!("{place}.count {operator} {n}"),
+            TypeOf::Scalar(_)
+            | TypeOf::Bytes { .. }
+            | TypeOf::Optional { .. }
+            | TypeOf::Record { .. }
+            | TypeOf::Union { .. }
+            | TypeOf::List { .. }
+            | TypeOf::Map { .. }
+            | TypeOf::Set { .. }
+            | TypeOf::Decimal(_) => format!("{place}.count {operator} {n}"),
         }
     }
 
@@ -1105,7 +1117,14 @@ impl TemplateSpelling for SwiftSpelling {
             }
             TypeOf::Text { .. } => Ok(swift_text_literal(text)),
             TypeOf::Bytes { .. } => swift_bytes_literal(text).ok_or_else(refused),
-            _ => Err(refused()),
+            TypeOf::Scalar(_)
+            | TypeOf::Optional { .. }
+            | TypeOf::Record { .. }
+            | TypeOf::Union { .. }
+            | TypeOf::List { .. }
+            | TypeOf::Map { .. }
+            | TypeOf::Set { .. }
+            | TypeOf::Decimal(_) => Err(refused()),
         }
     }
 

@@ -272,6 +272,10 @@ fn shape(ty: &BuildType, scope: &TypeScope) -> Shape {
         BuildType::Map { .. } | BuildType::Set { .. } => {
             panic!("a map has no wire form, and the encoder holds none")
         }
+        // A decimal's signed form is its decimal fraction (docs/adr/0162, D8),
+        // which the encoder maps once its CBOR lands; no type of this test
+        // holds one.
+        BuildType::Decimal(_) => panic!("the encoder holds no decimal yet"),
     }
 }
 

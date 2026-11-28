@@ -175,7 +175,9 @@ pub fn marks_of<T>(schema: &crate::forge::model::EventSchemaModel<T>) -> String 
 /// depth.
 fn holds_composite(ty: &ValueType) -> bool {
     match ty {
-        TypeOf::Scalar(_) | TypeOf::Text { .. } | TypeOf::Bytes { .. } => false,
+        TypeOf::Scalar(_) | TypeOf::Text { .. } | TypeOf::Bytes { .. } | TypeOf::Decimal(_) => {
+            false
+        }
         TypeOf::Optional { elem } | TypeOf::List { elem, .. } => holds_composite(elem),
         TypeOf::Record { .. } | TypeOf::Union { .. } | TypeOf::Map { .. } | TypeOf::Set { .. } => {
             true
@@ -216,6 +218,8 @@ fn value_json_max(ty: &ValueType, record: &ScopedRecord) -> u64 {
             })
             .unwrap_or(NUMBER_JSON_MAX),
         TypeOf::Scalar(_) => NUMBER_JSON_MAX,
+        // docs/adr/0162, D9: its canonical text, a string.
+        TypeOf::Decimal(decimal) => decimal.json_max_len(),
         TypeOf::Text { max } | TypeOf::Bytes { max } => 2 + ESCAPED_BYTE_MAX * u64::from(max.max),
         TypeOf::Optional { elem } => value_json_max(elem, record).max(4),
         TypeOf::List { elem, max } => {
@@ -241,7 +245,15 @@ fn request_text_bound(model: &SCXMLModel, info: &UnsupportedInvokeInfo, name: &s
         .find(|(id, _)| id == name)
         .and_then(|(_, ty)| match ty {
             TypeOf::Text { max } => Some(max.max),
-            _ => None,
+            TypeOf::Scalar(_)
+            | TypeOf::Bytes { .. }
+            | TypeOf::Optional { .. }
+            | TypeOf::Record { .. }
+            | TypeOf::Union { .. }
+            | TypeOf::List { .. }
+            | TypeOf::Map { .. }
+            | TypeOf::Set { .. }
+            | TypeOf::Decimal(_) => None,
         })
 }
 

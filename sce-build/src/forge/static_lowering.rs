@@ -5468,7 +5468,8 @@ fn rust_lent_map_type(
             | AlgorithmValueType::Union { .. }
             | AlgorithmValueType::List { .. }
             | AlgorithmValueType::Map { .. }
-            | AlgorithmValueType::Set { .. } => return None,
+            | AlgorithmValueType::Set { .. }
+            | AlgorithmValueType::Decimal(_) => return None,
         })
     };
     match ty {
@@ -5484,7 +5485,8 @@ fn rust_lent_map_type(
         | AlgorithmValueType::Record { .. }
         | AlgorithmValueType::Union { .. }
         | AlgorithmValueType::List { .. }
-        | AlgorithmValueType::Optional { .. } => None,
+        | AlgorithmValueType::Optional { .. }
+        | AlgorithmValueType::Decimal(_) => None,
     }
 }
 
@@ -7091,7 +7093,16 @@ impl StaticTarget for RustTarget {
                 crate::forge::composed_lowering::RUST_PORTABLE,
                 bound.max
             ),
-            _ => "::core::clone::Clone::clone".to_string(),
+            AlgorithmValueType::Scalar(_)
+            | AlgorithmValueType::Text { .. }
+            | AlgorithmValueType::Bytes { .. }
+            | AlgorithmValueType::Optional { .. }
+            | AlgorithmValueType::Record { .. }
+            | AlgorithmValueType::Union { .. }
+            | AlgorithmValueType::List { .. }
+            | AlgorithmValueType::Map { .. }
+            | AlgorithmValueType::Set { .. }
+            | AlgorithmValueType::Decimal(_) => "::core::clone::Clone::clone".to_string(),
         };
         Some(match to {
             AlgorithmValueType::Map {
@@ -7105,7 +7116,14 @@ impl StaticTarget for RustTarget {
                 "::sce_rust_runtime::BoundedSet::widened_map(&{value}, {})",
                 part(key)
             ),
-            _ => return None,
+            AlgorithmValueType::Scalar(_)
+            | AlgorithmValueType::Text { .. }
+            | AlgorithmValueType::Bytes { .. }
+            | AlgorithmValueType::Optional { .. }
+            | AlgorithmValueType::Record { .. }
+            | AlgorithmValueType::Union { .. }
+            | AlgorithmValueType::List { .. }
+            | AlgorithmValueType::Decimal(_) => return None,
         })
     }
     // docs/adr/0108, D5: the adapter answers the map it had the algorithm
@@ -8113,11 +8131,25 @@ fn map_units_of(
                         @ (AlgorithmValueType::Map { .. } | AlgorithmValueType::Set { .. }) => {
                             at = Some(held);
                         }
-                        held => parts.push(held),
+                        held @ (AlgorithmValueType::Scalar(_)
+                        | AlgorithmValueType::Text { .. }
+                        | AlgorithmValueType::Bytes { .. }
+                        | AlgorithmValueType::Optional { .. }
+                        | AlgorithmValueType::Record { .. }
+                        | AlgorithmValueType::Union { .. }
+                        | AlgorithmValueType::List { .. }
+                        | AlgorithmValueType::Decimal(_)) => parts.push(held),
                     }
                 }
                 AlgorithmValueType::Set { key, .. } => parts.push(key.as_ref()),
-                _ => {}
+                AlgorithmValueType::Scalar(_)
+                | AlgorithmValueType::Text { .. }
+                | AlgorithmValueType::Bytes { .. }
+                | AlgorithmValueType::Optional { .. }
+                | AlgorithmValueType::Record { .. }
+                | AlgorithmValueType::Union { .. }
+                | AlgorithmValueType::List { .. }
+                | AlgorithmValueType::Decimal(_) => {}
             }
         }
         for part in parts {
@@ -8143,7 +8175,15 @@ fn map_units_of(
                 AlgorithmValueType::Scalar(SceType::Enum(reference)) => {
                     hold_enum(&mut units, &reference.alias);
                 }
-                _ => {}
+                AlgorithmValueType::Scalar(_)
+                | AlgorithmValueType::Text { .. }
+                | AlgorithmValueType::Bytes { .. }
+                | AlgorithmValueType::Optional { .. }
+                | AlgorithmValueType::Union { .. }
+                | AlgorithmValueType::List { .. }
+                | AlgorithmValueType::Map { .. }
+                | AlgorithmValueType::Set { .. }
+                | AlgorithmValueType::Decimal(_) => {}
             }
         }
     }
@@ -8433,7 +8473,15 @@ fn held_whole_at_a_key(ty: &crate::forge::value_type::ValueType, rewrites: &Rewr
         crate::forge::value_type::ValueType::Record { alias } => {
             !rewrites.schemas.contains_key(alias) && rewrites.type_scope.records.contains_key(alias)
         }
-        other => other.is_container(),
+        other @ (crate::forge::value_type::ValueType::Scalar(_)
+        | crate::forge::value_type::ValueType::Text { .. }
+        | crate::forge::value_type::ValueType::Bytes { .. }
+        | crate::forge::value_type::ValueType::Optional { .. }
+        | crate::forge::value_type::ValueType::Union { .. }
+        | crate::forge::value_type::ValueType::List { .. }
+        | crate::forge::value_type::ValueType::Map { .. }
+        | crate::forge::value_type::ValueType::Set { .. }
+        | crate::forge::value_type::ValueType::Decimal(_)) => other.is_container(),
     }
 }
 
@@ -8590,6 +8638,10 @@ fn map_part(
                 crate::forge::value_type::map_unlowered(&ty.to_string())
             )))
         }
+        ValueType::Decimal(_) => Err(GenerateError::unsupported(format!(
+            "`{written}`: {}",
+            crate::forge::value_type::decimal_unlowered(&ty.to_string())
+        ))),
     }
 }
 
@@ -8789,7 +8841,15 @@ impl UnionStart {
             {
                 Some(Self::Absent)
             }
-            _ => None,
+            AlgorithmValueType::Scalar(_)
+            | AlgorithmValueType::Text { .. }
+            | AlgorithmValueType::Bytes { .. }
+            | AlgorithmValueType::Optional { .. }
+            | AlgorithmValueType::Record { .. }
+            | AlgorithmValueType::List { .. }
+            | AlgorithmValueType::Map { .. }
+            | AlgorithmValueType::Set { .. }
+            | AlgorithmValueType::Decimal(_) => None,
         }
     }
 }
@@ -8833,7 +8893,15 @@ fn union_variable_field(
         .ok_or_else(|| refused("its type is no type of the language".to_string()))?;
     let union_ty = match &ty {
         ValueType::Optional { elem } => (**elem).clone(),
-        other => other.clone(),
+        other @ (ValueType::Scalar(_)
+        | ValueType::Text { .. }
+        | ValueType::Bytes { .. }
+        | ValueType::Record { .. }
+        | ValueType::Union { .. }
+        | ValueType::List { .. }
+        | ValueType::Map { .. }
+        | ValueType::Set { .. }
+        | ValueType::Decimal(_)) => other.clone(),
     };
     let ValueType::Union { alias } = &union_ty else {
         return Err(refused("it holds no union".to_string()));
@@ -10409,7 +10477,14 @@ pub fn lower(
                             elem_bound: None,
                         }
                     }
-                    other => {
+                    other @ (AlgorithmValueType::Text { .. }
+                    | AlgorithmValueType::Bytes { .. }
+                    | AlgorithmValueType::Optional { .. }
+                    | AlgorithmValueType::Union { .. }
+                    | AlgorithmValueType::List { .. }
+                    | AlgorithmValueType::Map { .. }
+                    | AlgorithmValueType::Set { .. }
+                    | AlgorithmValueType::Decimal(_)) => {
                         return Err(composition_not_lowered(
                             &format!("<data id=\"{}\">", var.id),
                             other,
@@ -11968,6 +12043,11 @@ impl<'t> TypeDeclarations<'t> {
                     None => ty,
                 }
             }
+            AlgorithmValueType::Decimal(_) => {
+                return Err(unheld(crate::forge::value_type::decimal_unlowered(
+                    &part.to_string(),
+                )))
+            }
             AlgorithmValueType::Optional { .. }
             | AlgorithmValueType::Union { .. }
             | AlgorithmValueType::List { .. }
@@ -12058,7 +12138,14 @@ fn map_type_of(
     let (key_part, value_part) = match ty {
         AlgorithmValueType::Map { key, value, .. } => (key.as_ref(), Some(value.as_ref())),
         AlgorithmValueType::Set { key, .. } => (key.as_ref(), None),
-        _ => return Err(map_not_lowered(element, lang)),
+        AlgorithmValueType::Scalar(_)
+        | AlgorithmValueType::Text { .. }
+        | AlgorithmValueType::Bytes { .. }
+        | AlgorithmValueType::Optional { .. }
+        | AlgorithmValueType::Record { .. }
+        | AlgorithmValueType::Union { .. }
+        | AlgorithmValueType::List { .. }
+        | AlgorithmValueType::Decimal(_) => return Err(map_not_lowered(element, lang)),
     };
     let key = declarations.map_part(key_part, true, records, element)?;
     let value = value_part
@@ -12159,7 +12246,16 @@ fn map_value_part(
                         in_place: true,
                     }
                 }
-                other => {
+                other @ (AlgorithmValueType::Scalar(_)
+                | AlgorithmValueType::Text { .. }
+                | AlgorithmValueType::Bytes { .. }
+                | AlgorithmValueType::Optional { .. }
+                | AlgorithmValueType::Record { .. }
+                | AlgorithmValueType::Union { .. }
+                | AlgorithmValueType::List { .. }
+                | AlgorithmValueType::Map { .. }
+                | AlgorithmValueType::Set { .. }
+                | AlgorithmValueType::Decimal(_)) => {
                     return Err(unheld(format!(
                         "a list of `{other}` held at a key of a map has no {lang} lowering yet \
                          ({})",
@@ -12189,7 +12285,13 @@ fn map_value_part(
                 in_place: true,
             }
         }
-        _ => HeldValue {
+        AlgorithmValueType::Scalar(_)
+        | AlgorithmValueType::Text { .. }
+        | AlgorithmValueType::Bytes { .. }
+        | AlgorithmValueType::Optional { .. }
+        | AlgorithmValueType::Record { .. }
+        | AlgorithmValueType::Union { .. }
+        | AlgorithmValueType::Decimal(_) => HeldValue {
             held: declarations.map_part(value, false, records, element)?,
             elem: None,
             in_place: false,
@@ -12461,14 +12563,28 @@ fn saved_composed_record(
         match ty {
             ValueType::Bytes { .. } => true,
             ValueType::List { elem, .. } | ValueType::Optional { elem } => any_bytes(elem),
-            _ => false,
+            ValueType::Scalar(_)
+            | ValueType::Text { .. }
+            | ValueType::Record { .. }
+            | ValueType::Union { .. }
+            | ValueType::Map { .. }
+            | ValueType::Set { .. }
+            | ValueType::Decimal(_) => false,
         }
     }
     let mut fields = Vec::with_capacity(schema.fields.len());
     for field in &schema.fields {
         let (present, optional) = match &field.sce_type {
             ValueType::Optional { elem } => (&**elem, true),
-            other => (other, false),
+            other @ (ValueType::Scalar(_)
+            | ValueType::Text { .. }
+            | ValueType::Bytes { .. }
+            | ValueType::Record { .. }
+            | ValueType::Union { .. }
+            | ValueType::List { .. }
+            | ValueType::Map { .. }
+            | ValueType::Set { .. }
+            | ValueType::Decimal(_)) => (other, false),
         };
         let (saved_type, bound) = match present {
             ValueType::Bytes { max } => ("bytes".to_string(), Some(max.max)),
@@ -12479,7 +12595,15 @@ fn saved_composed_record(
                     field.id, schema.name
                 ))
             }
-            other => (other.to_string(), None),
+            other @ (ValueType::Scalar(_)
+            | ValueType::Text { .. }
+            | ValueType::Optional { .. }
+            | ValueType::Record { .. }
+            | ValueType::Union { .. }
+            | ValueType::List { .. }
+            | ValueType::Map { .. }
+            | ValueType::Set { .. }
+            | ValueType::Decimal(_)) => (other.to_string(), None),
         };
         fields.push(StaticRecordField {
             id: field.id.clone(),
@@ -12520,7 +12644,12 @@ fn held_records(
             .into_iter()
             .filter_map(|(part, at)| part.record_alias().map(|alias| (alias, true, Some(at))))
             .collect(),
-        _ => Vec::new(),
+        AlgorithmValueType::Scalar(_)
+        | AlgorithmValueType::Text { .. }
+        | AlgorithmValueType::Bytes { .. }
+        | AlgorithmValueType::Optional { .. }
+        | AlgorithmValueType::Union { .. }
+        | AlgorithmValueType::Decimal(_) => Vec::new(),
     }
 }
 
@@ -13153,7 +13282,7 @@ fn records_held<'a, B>(
                 steps.pop();
             }
         }
-        TypeOf::Scalar(_) | TypeOf::Text { .. } | TypeOf::Bytes { .. } => {}
+        TypeOf::Scalar(_) | TypeOf::Text { .. } | TypeOf::Bytes { .. } | TypeOf::Decimal(_) => {}
     }
 }
 
@@ -13228,7 +13357,14 @@ fn record_lineage(record: &crate::forge::value_type::ScopedRecord) -> SavedRecor
                     Err(_) => match ty {
                         ValueType::List { .. } => "[]".to_string(),
                         ValueType::Optional { .. } => "null".to_string(),
-                        _ => return None,
+                        ValueType::Scalar(_)
+                        | ValueType::Text { .. }
+                        | ValueType::Bytes { .. }
+                        | ValueType::Record { .. }
+                        | ValueType::Union { .. }
+                        | ValueType::Map { .. }
+                        | ValueType::Set { .. }
+                        | ValueType::Decimal(_) => return None,
                     },
                 };
                 Some(SavedAddedField {
@@ -14113,7 +14249,15 @@ impl Rewrites<'_> {
                     None => read.to_string(),
                 }
             }
-            _ => return None,
+            crate::forge::value_type::ValueType::Scalar(_)
+            | crate::forge::value_type::ValueType::Text { .. }
+            | crate::forge::value_type::ValueType::Bytes { .. }
+            | crate::forge::value_type::ValueType::Optional { .. }
+            | crate::forge::value_type::ValueType::Union { .. }
+            | crate::forge::value_type::ValueType::List { .. }
+            | crate::forge::value_type::ValueType::Map { .. }
+            | crate::forge::value_type::ValueType::Set { .. }
+            | crate::forge::value_type::ValueType::Decimal(_) => return None,
         };
         Some(format!("{}({copy})", unit.back))
     }
@@ -19745,7 +19889,14 @@ fn c11_map_part_value(ty: &crate::forge::value_type::ValueType, value: &str) -> 
     match ty {
         ValueType::Text { max } => format!("{}({value})", c_string_storage_of(max.max)),
         ValueType::Bytes { max } => format!("{}({value})", c_bytes_storage_of(max.max)),
-        _ => value.to_string(),
+        ValueType::Scalar(_)
+        | ValueType::Optional { .. }
+        | ValueType::Record { .. }
+        | ValueType::Union { .. }
+        | ValueType::List { .. }
+        | ValueType::Map { .. }
+        | ValueType::Set { .. }
+        | ValueType::Decimal(_) => value.to_string(),
     }
 }
 
@@ -19856,7 +20007,12 @@ fn c11_map_key_feed(part: (&str, &crate::forge::model::AlgorithmValueType)) -> O
         AlgorithmValueType::Record { .. } => {
             format!("{}_map_key(key, sink);", held.trim_end_matches("_t"))
         }
-        _ => return None,
+        AlgorithmValueType::Optional { .. }
+        | AlgorithmValueType::Union { .. }
+        | AlgorithmValueType::List { .. }
+        | AlgorithmValueType::Map { .. }
+        | AlgorithmValueType::Set { .. }
+        | AlgorithmValueType::Decimal(_) => return None,
     })
 }
 
@@ -19883,7 +20039,9 @@ fn c11_map_part_saved_write(
         | AlgorithmValueType::Map { .. }
         | AlgorithmValueType::Set { .. }
         | AlgorithmValueType::List { .. } => format!("{held}_saved_write(w, &({value}));"),
-        _ => return None,
+        AlgorithmValueType::Optional { .. }
+        | AlgorithmValueType::Union { .. }
+        | AlgorithmValueType::Decimal(_) => return None,
     })
 }
 
@@ -19935,7 +20093,9 @@ fn c11_map_part_saved_read(
         AlgorithmValueType::List { .. } => {
             format!("{held}_saved_read({member}, {what}, &{dest}, err)")
         }
-        _ => return None,
+        AlgorithmValueType::Optional { .. }
+        | AlgorithmValueType::Union { .. }
+        | AlgorithmValueType::Decimal(_) => return None,
     })
 }
 
@@ -21297,7 +21457,14 @@ impl StaticTarget for CTarget {
                         // A text of a bound is the buffer a `string[N]` variable is
                         // held in (docs/adr/0086, section 7.3).
                         crate::forge::model::AlgorithmValueType::Text { max: Some(_) } => true,
-                        _ => false,
+                        crate::forge::model::AlgorithmValueType::Text { .. }
+                        | crate::forge::model::AlgorithmValueType::Bytes { .. }
+                        | crate::forge::model::AlgorithmValueType::Optional { .. }
+                        | crate::forge::model::AlgorithmValueType::Union { .. }
+                        | crate::forge::model::AlgorithmValueType::List { .. }
+                        | crate::forge::model::AlgorithmValueType::Map { .. }
+                        | crate::forge::model::AlgorithmValueType::Set { .. }
+                        | crate::forge::model::AlgorithmValueType::Decimal(_) => false,
                     });
             }
             !matches!(
@@ -21338,7 +21505,15 @@ impl StaticTarget for CTarget {
             // present value of an optional one, and a map's key and value.
             let map_value = match value_type {
                 crate::forge::model::AlgorithmValueType::Map { value, .. } => Some(value.as_ref()),
-                _ => None,
+                crate::forge::model::AlgorithmValueType::Scalar(_)
+                | crate::forge::model::AlgorithmValueType::Text { .. }
+                | crate::forge::model::AlgorithmValueType::Bytes { .. }
+                | crate::forge::model::AlgorithmValueType::Optional { .. }
+                | crate::forge::model::AlgorithmValueType::Record { .. }
+                | crate::forge::model::AlgorithmValueType::Union { .. }
+                | crate::forge::model::AlgorithmValueType::List { .. }
+                | crate::forge::model::AlgorithmValueType::Set { .. }
+                | crate::forge::model::AlgorithmValueType::Decimal(_) => None,
             };
             let held = [
                 value_type.record_alias(),
@@ -26679,7 +26854,14 @@ fn lower_action(
                             can_fail: true,
                         }
                     }
-                    _ => lower(&action.expr, slot)?,
+                    crate::forge::value_type::ValueType::Scalar(_)
+                    | crate::forge::value_type::ValueType::Optional { .. }
+                    | crate::forge::value_type::ValueType::Record { .. }
+                    | crate::forge::value_type::ValueType::Union { .. }
+                    | crate::forge::value_type::ValueType::List { .. }
+                    | crate::forge::value_type::ValueType::Map { .. }
+                    | crate::forge::value_type::ValueType::Set { .. }
+                    | crate::forge::value_type::ValueType::Decimal(_) => lower(&action.expr, slot)?,
                 };
                 // The `<assign>` the write is, for a lowering that rewrites the
                 // document itself (the Interpreter's): a holder assigned whole is
@@ -26894,7 +27076,15 @@ fn lower_action(
                             crate::forge::model::AlgorithmValueType::Scalar(elem) => {
                                 Some((elem.clone(), *capacity))
                             }
-                            _ => None,
+                            crate::forge::model::AlgorithmValueType::Text { .. }
+                            | crate::forge::model::AlgorithmValueType::Bytes { .. }
+                            | crate::forge::model::AlgorithmValueType::Optional { .. }
+                            | crate::forge::model::AlgorithmValueType::Record { .. }
+                            | crate::forge::model::AlgorithmValueType::Union { .. }
+                            | crate::forge::model::AlgorithmValueType::List { .. }
+                            | crate::forge::model::AlgorithmValueType::Map { .. }
+                            | crate::forge::model::AlgorithmValueType::Set { .. }
+                            | crate::forge::model::AlgorithmValueType::Decimal(_) => None,
                         })
                         .and_then(|(elem, capacity)| {
                             let (whole, _) = crate::forge::expr::called_names(&action.expr).ok()?;
@@ -27190,7 +27380,14 @@ fn lower_action(
                         can_fail: false,
                     }
                 }
-                other => {
+                other @ (crate::forge::model::AlgorithmValueType::Text { .. }
+                | crate::forge::model::AlgorithmValueType::Bytes { .. }
+                | crate::forge::model::AlgorithmValueType::Optional { .. }
+                | crate::forge::model::AlgorithmValueType::Union { .. }
+                | crate::forge::model::AlgorithmValueType::List { .. }
+                | crate::forge::model::AlgorithmValueType::Map { .. }
+                | crate::forge::model::AlgorithmValueType::Set { .. }
+                | crate::forge::model::AlgorithmValueType::Decimal(_)) => {
                     return Err(composition_not_lowered(
                         &format!("<sce:append target=\"{list}\">"),
                         other,
@@ -27524,7 +27721,14 @@ fn lower_action(
             let capacity = match &place.ty {
                 crate::forge::value_type::ValueType::Map { max, .. }
                 | crate::forge::value_type::ValueType::Set { max, .. } => Some(max.max),
-                _ => None,
+                crate::forge::value_type::ValueType::Scalar(_)
+                | crate::forge::value_type::ValueType::Text { .. }
+                | crate::forge::value_type::ValueType::Bytes { .. }
+                | crate::forge::value_type::ValueType::Optional { .. }
+                | crate::forge::value_type::ValueType::Record { .. }
+                | crate::forge::value_type::ValueType::Union { .. }
+                | crate::forge::value_type::ValueType::List { .. }
+                | crate::forge::value_type::ValueType::Decimal(_) => None,
             }
             .ok_or_else(|| unlowered("its target names no map or set of a stated bound"))?;
             let key_place = place
@@ -27830,7 +28034,14 @@ fn lower_action(
                             let list = target.bounded_record_list(&record_ty, Some(*capacity));
                             (record_ty, list.ty)
                         }
-                        other => {
+                        other @ (crate::forge::model::AlgorithmValueType::Text { .. }
+                        | crate::forge::model::AlgorithmValueType::Bytes { .. }
+                        | crate::forge::model::AlgorithmValueType::Optional { .. }
+                        | crate::forge::model::AlgorithmValueType::Union { .. }
+                        | crate::forge::model::AlgorithmValueType::List { .. }
+                        | crate::forge::model::AlgorithmValueType::Map { .. }
+                        | crate::forge::model::AlgorithmValueType::Set { .. }
+                        | crate::forge::model::AlgorithmValueType::Decimal(_)) => {
                             return Err(composition_not_lowered(
                                 &format!("<foreach array=\"{list}\">"),
                                 other,
@@ -28346,7 +28557,15 @@ fn lower_map_foreach(
     };
     let record_of = |at: &Place| match &at.ty {
         ValueType::Record { alias } => Some(alias.clone()),
-        _ => None,
+        ValueType::Scalar(_)
+        | ValueType::Text { .. }
+        | ValueType::Bytes { .. }
+        | ValueType::Optional { .. }
+        | ValueType::Union { .. }
+        | ValueType::List { .. }
+        | ValueType::Map { .. }
+        | ValueType::Set { .. }
+        | ValueType::Decimal(_) => None,
     };
     // Plain data a loop binds a copy of: a number, a bool, a value of an enum,
     // and a record the target holds as one ([`StaticTarget::record_view`]); a
@@ -28359,7 +28578,14 @@ fn lower_map_foreach(
                 .record_view(&target.record_type(rewrites.machine, alias), schema)
                 .is_none()
         }),
-        _ => false,
+        ValueType::Text { .. }
+        | ValueType::Bytes { .. }
+        | ValueType::Optional { .. }
+        | ValueType::Union { .. }
+        | ValueType::List { .. }
+        | ValueType::Map { .. }
+        | ValueType::Set { .. }
+        | ValueType::Decimal(_) => false,
     };
     // A target that walks a map in a loop of its own walks a copy of it only
     // where the body writes it, at any depth (docs/adr/0108, D6 item 3), and
@@ -28867,7 +29093,15 @@ fn whole_union_copy(
     let Some(to) = ctx.value_of(location).filter(|to| {
         let held = match &to.ty {
             ValueType::Optional { elem } => &**elem,
-            other => other,
+            other @ (ValueType::Scalar(_)
+            | ValueType::Text { .. }
+            | ValueType::Bytes { .. }
+            | ValueType::Record { .. }
+            | ValueType::Union { .. }
+            | ValueType::List { .. }
+            | ValueType::Map { .. }
+            | ValueType::Set { .. }
+            | ValueType::Decimal(_)) => other,
         };
         location.split('.').count() == 1 && matches!(held, ValueType::Union { .. })
     }) else {
@@ -30159,7 +30393,15 @@ fn landing_field_type(
     )?;
     match &field.ty {
         ValueType::Scalar(scalar) => Some(InferredType::from_sce_type(scalar)),
-        _ => None,
+        ValueType::Text { .. }
+        | ValueType::Bytes { .. }
+        | ValueType::Optional { .. }
+        | ValueType::Record { .. }
+        | ValueType::Union { .. }
+        | ValueType::List { .. }
+        | ValueType::Map { .. }
+        | ValueType::Set { .. }
+        | ValueType::Decimal(_) => None,
     }
 }
 

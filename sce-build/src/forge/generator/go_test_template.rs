@@ -463,7 +463,15 @@ impl<'s> GoReading<'s> {
         let optional = self.type_of(at);
         let held = self.inner_of(&at.ty, "an optional value", |ty| match ty {
             TypeOf::Optional { elem } => Some(elem.as_ref()),
-            _ => None,
+            TypeOf::Scalar(_)
+            | TypeOf::Text { .. }
+            | TypeOf::Bytes { .. }
+            | TypeOf::Record { .. }
+            | TypeOf::Union { .. }
+            | TypeOf::List { .. }
+            | TypeOf::Map { .. }
+            | TypeOf::Set { .. }
+            | TypeOf::Decimal(_) => None,
         });
         let none = format!(
             "{OPTIONAL}.None[{}]()",
@@ -505,7 +513,15 @@ impl<'s> CanonicalForm for GoReading<'s> {
                     .find(|(field, _)| field.as_str() == id)
                     .map(|(_, ty)| (ty.clone(), &record.scope))
             }),
-            _ => None,
+            TypeOf::Scalar(_)
+            | TypeOf::Text { .. }
+            | TypeOf::Bytes { .. }
+            | TypeOf::Optional { .. }
+            | TypeOf::Union { .. }
+            | TypeOf::List { .. }
+            | TypeOf::Map { .. }
+            | TypeOf::Set { .. }
+            | TypeOf::Decimal(_) => None,
         };
         let (ty, field_scope) = declared.unwrap_or_else(|| {
             self.spelling.refuse(format!(
@@ -548,7 +564,15 @@ impl<'s> CanonicalForm for GoReading<'s> {
         let scope: &'s TypeScope = bound.scope;
         let union_scope: Option<&'s TypeScope> = match &bound.ty {
             TypeOf::Union { alias } => scope.unions.get(alias).map(|union| &union.scope),
-            _ => None,
+            TypeOf::Scalar(_)
+            | TypeOf::Text { .. }
+            | TypeOf::Bytes { .. }
+            | TypeOf::Optional { .. }
+            | TypeOf::Record { .. }
+            | TypeOf::List { .. }
+            | TypeOf::Map { .. }
+            | TypeOf::Set { .. }
+            | TypeOf::Decimal(_) => None,
         };
         let union_scope = union_scope.unwrap_or_else(|| {
             self.spelling.refuse(format!(
@@ -570,7 +594,15 @@ impl<'s> CanonicalForm for GoReading<'s> {
     fn list_element(&self, list: &GoReadingAt<'s>, bound: GoReadingAt<'s>) -> GoReadingAt<'s> {
         let ty = self.inner_of(&list.ty, "a list", |ty| match ty {
             TypeOf::List { elem, .. } => Some(elem.as_ref()),
-            _ => None,
+            TypeOf::Scalar(_)
+            | TypeOf::Text { .. }
+            | TypeOf::Bytes { .. }
+            | TypeOf::Optional { .. }
+            | TypeOf::Record { .. }
+            | TypeOf::Union { .. }
+            | TypeOf::Map { .. }
+            | TypeOf::Set { .. }
+            | TypeOf::Decimal(_) => None,
         });
         GoReadingAt {
             ty,
@@ -584,7 +616,15 @@ impl<'s> CanonicalForm for GoReading<'s> {
     fn optional_value(&self, field: &GoReadingAt<'s>, bound: GoReadingAt<'s>) -> GoReadingAt<'s> {
         let ty = self.inner_of(&field.ty, "an optional value", |ty| match ty {
             TypeOf::Optional { elem } => Some(elem.as_ref()),
-            _ => None,
+            TypeOf::Scalar(_)
+            | TypeOf::Text { .. }
+            | TypeOf::Bytes { .. }
+            | TypeOf::Record { .. }
+            | TypeOf::Union { .. }
+            | TypeOf::List { .. }
+            | TypeOf::Map { .. }
+            | TypeOf::Set { .. }
+            | TypeOf::Decimal(_) => None,
         });
         GoReadingAt { ty, ..bound }
     }
@@ -1059,7 +1099,15 @@ impl JoinSpelling for GoSpelling {
         let place = &at.at.expr;
         match &at.ty {
             TypeOf::Text { .. } => format!("{TEXT_LENGTH}({place}) {operator} {n}"),
-            _ => format!("len({place}) {operator} {n}"),
+            TypeOf::Scalar(_)
+            | TypeOf::Bytes { .. }
+            | TypeOf::Optional { .. }
+            | TypeOf::Record { .. }
+            | TypeOf::Union { .. }
+            | TypeOf::List { .. }
+            | TypeOf::Map { .. }
+            | TypeOf::Set { .. }
+            | TypeOf::Decimal(_) => format!("len({place}) {operator} {n}"),
         }
     }
 
@@ -1250,7 +1298,14 @@ impl TemplateSpelling for GoSpelling {
                     .collect();
                 Ok(format!("[]byte{{{}}}", octets.join(", ")))
             }
-            _ => Err(refused()),
+            TypeOf::Scalar(_)
+            | TypeOf::Optional { .. }
+            | TypeOf::Record { .. }
+            | TypeOf::Union { .. }
+            | TypeOf::List { .. }
+            | TypeOf::Map { .. }
+            | TypeOf::Set { .. }
+            | TypeOf::Decimal(_) => Err(refused()),
         }
     }
 
@@ -1284,7 +1339,15 @@ impl TemplateSpelling for GoSpelling {
             TypeOf::Optional { elem } => {
                 format!("optional.None[{}]()", self.type_of(elem, at.scope))
             }
-            other => {
+            other @ (TypeOf::Scalar(_)
+            | TypeOf::Text { .. }
+            | TypeOf::Bytes { .. }
+            | TypeOf::Record { .. }
+            | TypeOf::Union { .. }
+            | TypeOf::List { .. }
+            | TypeOf::Map { .. }
+            | TypeOf::Set { .. }
+            | TypeOf::Decimal(_)) => {
                 self.refuse(format!(
                     "an <sce:omit> stands where a value of {other} is sent"
                 ));
@@ -1300,7 +1363,15 @@ impl TemplateSpelling for GoSpelling {
             TypeOf::Optional { elem } => {
                 format!("optional.Some[{}]({value})", self.type_of(elem, at.scope))
             }
-            _ => value,
+            TypeOf::Scalar(_)
+            | TypeOf::Text { .. }
+            | TypeOf::Bytes { .. }
+            | TypeOf::Record { .. }
+            | TypeOf::Union { .. }
+            | TypeOf::List { .. }
+            | TypeOf::Map { .. }
+            | TypeOf::Set { .. }
+            | TypeOf::Decimal(_) => value,
         }
     }
 

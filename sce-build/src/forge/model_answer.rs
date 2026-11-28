@@ -167,7 +167,15 @@ fn answer_schema_bound(model: &SCXMLModel, info: &UnsupportedInvokeInfo) -> Opti
         .find(|(id, _)| id == ANSWER_SCHEMA_FIELD)
         .and_then(|(_, ty)| match ty {
             TypeOf::Text { max } => Some(max.max),
-            _ => None,
+            TypeOf::Scalar(_)
+            | TypeOf::Bytes { .. }
+            | TypeOf::Optional { .. }
+            | TypeOf::Record { .. }
+            | TypeOf::Union { .. }
+            | TypeOf::List { .. }
+            | TypeOf::Map { .. }
+            | TypeOf::Set { .. }
+            | TypeOf::Decimal(_) => None,
         })
 }
 

@@ -225,7 +225,10 @@ fn kotlin_bound_check(ty: &ValueType, path: &str, value: &str, depth: usize) -> 
                 )
             })
         }
-        ValueType::Scalar(_) | ValueType::Record { .. } | ValueType::Union { .. } => None,
+        ValueType::Scalar(_)
+        | ValueType::Record { .. }
+        | ValueType::Union { .. }
+        | ValueType::Decimal(_) => None,
         // A record a payload holds has no map at any depth: an event schema's
         // field that holds one is refused where the schema is read
         // (`validation/map-in-wire-position`, docs/adr/0108, D7), so no check
@@ -286,6 +289,12 @@ fn kotlin_saved_write(ty: &ValueType, value: &str, depth: usize) -> Result<Strin
                 "SavedValues.list({value}) {{ {element} -> {} }}",
                 kotlin_saved_write(elem, &element, depth + 1)?
             )
+        }
+        ValueType::Decimal(_) => {
+            return Err(crate::forge::value_type::decimal_unserved_on(
+                &ty.to_string(),
+                crate::generator::Language::Kotlin,
+            ))
         }
         // docs/adr/0108, D10: no Kotlin machine holds a map yet.
         ValueType::Map { .. } | ValueType::Set { .. } => {
@@ -365,6 +374,12 @@ impl KotlinSavedReader<'_, '_> {
                     "{}.fromSaved({saved}, {what})",
                     self.spelling.union_type(&held.union.name)
                 )
+            }
+            ValueType::Decimal(_) => {
+                return Err(crate::forge::value_type::decimal_unserved_on(
+                    &ty.to_string(),
+                    crate::generator::Language::Kotlin,
+                ))
             }
             // docs/adr/0108, D10: no Kotlin machine holds a map yet.
             ValueType::Map { .. } | ValueType::Set { .. } => {

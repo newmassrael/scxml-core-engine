@@ -334,7 +334,7 @@ fn cpp_bound_check(
                 }
             }
         }
-        ValueType::Scalar(_) => None,
+        ValueType::Scalar(_) | ValueType::Decimal(_) => None,
         // The record of the case the value is in, checked as a record is, at
         // the union's own path: a field of a case stands at the union's place
         // (docs/adr/0092, section 2.1). The case is told by its alternative,
@@ -1271,6 +1271,12 @@ fn cpp_saved_writer(
                 cpp_saved_writer(elem, within, names, spelling, depth + 1)?
             )
         }
+        ValueType::Decimal(_) => {
+            return Err(crate::forge::value_type::decimal_unserved_on(
+                &ty.to_string(),
+                crate::generator::Language::Cpp,
+            ))
+        }
         // docs/adr/0108, D10: no C++ machine holds a map yet.
         ValueType::Map { .. } | ValueType::Set { .. } => {
             return Err(crate::forge::value_type::map_unlowered(&ty.to_string()))
@@ -1321,6 +1327,12 @@ fn cpp_saved_reader(
             max.min,
             cpp_saved_reader(elem, within, names, spelling, depth + 1)?
         ),
+        ValueType::Decimal(_) => {
+            return Err(crate::forge::value_type::decimal_unserved_on(
+                &ty.to_string(),
+                crate::generator::Language::Cpp,
+            ))
+        }
         // docs/adr/0108, D10: no C++ machine holds a map yet.
         ValueType::Map { .. } | ValueType::Set { .. } => {
             return Err(crate::forge::value_type::map_unlowered(&ty.to_string()))

@@ -309,7 +309,15 @@ impl ListElem {
     pub fn union_alias(self) -> Option<&'static str> {
         match self.value() {
             ValueType::Union { alias } => Some(alias.as_str()),
-            _ => None,
+            ValueType::Scalar(_)
+            | ValueType::Text { .. }
+            | ValueType::Bytes { .. }
+            | ValueType::Optional { .. }
+            | ValueType::Record { .. }
+            | ValueType::List { .. }
+            | ValueType::Map { .. }
+            | ValueType::Set { .. }
+            | ValueType::Decimal(_) => None,
         }
     }
 
@@ -318,7 +326,16 @@ impl ListElem {
     pub fn enum_alias(self) -> Option<&'static str> {
         match self.value() {
             ValueType::Scalar(SceType::Enum(reference)) => Some(reference.alias.as_str()),
-            _ => None,
+            ValueType::Scalar(_)
+            | ValueType::Text { .. }
+            | ValueType::Bytes { .. }
+            | ValueType::Optional { .. }
+            | ValueType::Record { .. }
+            | ValueType::Union { .. }
+            | ValueType::List { .. }
+            | ValueType::Map { .. }
+            | ValueType::Set { .. }
+            | ValueType::Decimal(_) => None,
         }
     }
 
@@ -434,6 +451,10 @@ impl OptionalElem {
             // statechart holds one inside an optional value (docs/adr/0108,
             // D10), so each is refused by name before an expression is typed.
             ValueType::Map { .. } | ValueType::Set { .. } => Self::Record,
+            // A decimal has no operand type yet: its expressions land with its
+            // typing (docs/adr/0162, Order of work), and no statechart holds one
+            // until then, so it is refused by name before an expression is typed.
+            ValueType::Decimal(_) => Self::Record,
             ValueType::List { elem, .. } => Self::List(ListElem::of_value(elem)),
             ValueType::Optional { elem } => Self::of_element(elem),
         }
@@ -895,7 +916,7 @@ impl InferredType {
             ValueType::Record { .. } | ValueType::Union { .. } => Self::Unknown,
             // A map and a set are no operand (docs/adr/0108, D2): each is read
             // through `len`, `has` and the value at a key (D3).
-            ValueType::Map { .. } | ValueType::Set { .. } => Self::Unknown,
+            ValueType::Map { .. } | ValueType::Set { .. } | ValueType::Decimal(_) => Self::Unknown,
             ValueType::List { elem, .. } => Self::List(ListElem::of_value(elem)),
         }
     }
@@ -1828,7 +1849,15 @@ impl MapUnits {
         match ty {
             ValueType::Record { alias } => self.records.get(alias),
             ValueType::Scalar(SceType::Enum(reference)) => self.enums.get(&reference.alias),
-            _ => None,
+            ValueType::Scalar(_)
+            | ValueType::Text { .. }
+            | ValueType::Bytes { .. }
+            | ValueType::Optional { .. }
+            | ValueType::Union { .. }
+            | ValueType::List { .. }
+            | ValueType::Map { .. }
+            | ValueType::Set { .. }
+            | ValueType::Decimal(_) => None,
         }
     }
 
@@ -1840,7 +1869,15 @@ impl MapUnits {
             AlgorithmValueType::Scalar(SceType::Enum(reference)) => {
                 self.enums.get(&reference.alias)
             }
-            _ => None,
+            AlgorithmValueType::Scalar(_)
+            | AlgorithmValueType::Text { .. }
+            | AlgorithmValueType::Bytes { .. }
+            | AlgorithmValueType::Optional { .. }
+            | AlgorithmValueType::Union { .. }
+            | AlgorithmValueType::List { .. }
+            | AlgorithmValueType::Map { .. }
+            | AlgorithmValueType::Set { .. }
+            | AlgorithmValueType::Decimal(_) => None,
         }
     }
 }
@@ -1935,7 +1972,15 @@ impl<'a> TypeCtx<'a> {
         }
         match self.value_of(name)?.ty {
             ValueType::Record { alias } => self.map_units.records.get(&alias),
-            _ => None,
+            ValueType::Scalar(_)
+            | ValueType::Text { .. }
+            | ValueType::Bytes { .. }
+            | ValueType::Optional { .. }
+            | ValueType::Union { .. }
+            | ValueType::List { .. }
+            | ValueType::Map { .. }
+            | ValueType::Set { .. }
+            | ValueType::Decimal(_) => None,
         }
     }
 

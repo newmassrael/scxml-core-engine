@@ -836,7 +836,15 @@ impl JoinSpelling for PythonSpelling {
         let place = &at.at.expr;
         match &at.ty {
             TypeOf::Text { .. } => format!("{TEXT_LENGTH}({place}) {operator} {n}"),
-            _ => format!("len({place}) {operator} {n}"),
+            TypeOf::Scalar(_)
+            | TypeOf::Bytes { .. }
+            | TypeOf::Optional { .. }
+            | TypeOf::Record { .. }
+            | TypeOf::Union { .. }
+            | TypeOf::List { .. }
+            | TypeOf::Map { .. }
+            | TypeOf::Set { .. }
+            | TypeOf::Decimal(_) => format!("len({place}) {operator} {n}"),
         }
     }
 
@@ -1010,7 +1018,14 @@ impl TemplateSpelling for PythonSpelling {
                     .collect();
                 Ok(format!("b\"{octets}\""))
             }
-            _ => Err(refused()),
+            TypeOf::Scalar(_)
+            | TypeOf::Optional { .. }
+            | TypeOf::Record { .. }
+            | TypeOf::Union { .. }
+            | TypeOf::List { .. }
+            | TypeOf::Map { .. }
+            | TypeOf::Set { .. }
+            | TypeOf::Decimal(_) => Err(refused()),
         }
     }
 

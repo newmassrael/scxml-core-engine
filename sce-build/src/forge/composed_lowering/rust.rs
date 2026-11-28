@@ -345,6 +345,23 @@ pub(crate) fn rust_bytes_type(max: u32) -> String {
     format!("{RUST_PORTABLE}::SceBytes<{max}>")
 }
 
+/// The type a Rust unit holds a decimal in (docs/adr/0162, D12): the value of
+/// the `sce-decimal` crate `sce_portable_bytes` re-exports, its coefficient in
+/// the narrowest of `i32`, `i64` and `i128` that holds every value of the
+/// type, and its precision and scale its parameters, so the type carries them.
+pub(crate) fn rust_decimal_type(decimal: crate::forge::value_type::DecimalType) -> String {
+    let carrier = match decimal.precision() {
+        0..=9 => "Decimal32",
+        10..=18 => "Decimal64",
+        _ => "Decimal128",
+    };
+    format!(
+        "::sce_portable_bytes::decimal::{carrier}<{}, {}>",
+        decimal.precision(),
+        decimal.scale()
+    )
+}
+
 /// The empty list a Rust machine starts a list variable at, its element and
 /// bound taken from the place ([`rust_bounded_list`]).
 pub(crate) const RUST_EMPTY_LIST: &str = "::sce_rust_runtime::portable::BoundedList::new()";
@@ -396,7 +413,14 @@ pub(crate) fn rust_saved_read(
         // machine holds a value in refuses one by name before any read of it
         // is written ([`machine_type`]), and its saved form lands with it.
         ValueType::Map { .. } | ValueType::Set { .. } => None,
-        _ => None,
+        // A decimal is a value of one type the machine holds whole, read by
+        // its own `SavedValue` as a number is (docs/adr/0162, D9).
+        ValueType::Scalar(_)
+        | ValueType::Text { .. }
+        | ValueType::Bytes { .. }
+        | ValueType::Record { .. }
+        | ValueType::Union { .. }
+        | ValueType::Decimal(_) => None,
     }
 }
 

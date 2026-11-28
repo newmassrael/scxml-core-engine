@@ -182,7 +182,8 @@ pub fn composed_defaults_wire(
                     | ValueType::Record { .. }
                     | ValueType::Union { .. }
                     | ValueType::Map { .. }
-                    | ValueType::Set { .. } => return None,
+                    | ValueType::Set { .. }
+                    | ValueType::Decimal(_) => return None,
                 },
             };
             Some(format!("{}:{default}", json_text(&f.id)))
@@ -219,9 +220,26 @@ impl PresentEnum for ValueType {
             ValueType::Scalar(SceType::Enum(reference)) => Some(reference),
             ValueType::Optional { elem } => match &**elem {
                 ValueType::Scalar(SceType::Enum(reference)) => Some(reference),
-                _ => None,
+                ValueType::Scalar(_)
+                | ValueType::Text { .. }
+                | ValueType::Bytes { .. }
+                | ValueType::Optional { .. }
+                | ValueType::Record { .. }
+                | ValueType::Union { .. }
+                | ValueType::List { .. }
+                | ValueType::Map { .. }
+                | ValueType::Set { .. }
+                | ValueType::Decimal(_) => None,
             },
-            _ => None,
+            ValueType::Scalar(_)
+            | ValueType::Text { .. }
+            | ValueType::Bytes { .. }
+            | ValueType::Record { .. }
+            | ValueType::Union { .. }
+            | ValueType::List { .. }
+            | ValueType::Map { .. }
+            | ValueType::Set { .. }
+            | ValueType::Decimal(_) => None,
         }
     }
 }
