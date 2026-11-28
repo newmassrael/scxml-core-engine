@@ -1562,6 +1562,9 @@ fn compile_scxml_configured(
         event_extra_derives: event_extra_derives.to_vec(),
         host_processor_types: host_processor_types.to_vec(),
         host_invoker_types: host_invoker_types.to_vec(),
+        // No deployment places a machine a build script generates, so it keeps its
+        // collections in Inline storage (docs/adr/0086, section 16.3).
+        platform_class: None,
     };
 
     for scxml_path in scxml_files {
