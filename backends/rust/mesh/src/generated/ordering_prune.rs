@@ -14,15 +14,15 @@
 
 use super::ordering_slot;
 
-use sce_portable_bytes::{CapacityExceeded, SceOwnedList};
+use sce_portable_bytes::{BoundedList, CapacityExceeded};
 
 #[allow(clippy::all)]
 #[allow(unused_assignments)]
 #[inline]
-pub fn ordering_prune(
+pub fn ordering_prune<SceStorage: ::sce_portable_bytes::ListStorage>(
     pending: &[ordering_slot::OrderingSlotPayload],
     next: u64,
-    out: &mut SceOwnedList<ordering_slot::OrderingSlotPayload, 256>,
+    out: &mut BoundedList<ordering_slot::OrderingSlotPayload, 256, SceStorage>,
 ) -> Result<(), CapacityExceeded> {
     out.clear();
     out.reserve(256);

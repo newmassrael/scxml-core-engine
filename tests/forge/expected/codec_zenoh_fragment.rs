@@ -27,7 +27,7 @@ use sce_forge_runtime::codec::VecSink;
 pub struct CodecZenohFragmentPayloadField;
 
 impl ::sce_forge_runtime::codec::HoldsBytes<CodecZenohFragmentPayloadField> for ::sce_forge_runtime::codec::Inline {
-    type Bytes = ::sce_forge_runtime::codec::InlineBytes<65536>;
+    type Bytes = ::sce_forge_runtime::codec::SceBytes<65536, ::sce_forge_runtime::portable::Inline>;
 }
 
 /// What `CodecZenohFragmentIn` and the codecs it holds ask of a storage profile.

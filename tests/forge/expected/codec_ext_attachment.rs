@@ -27,7 +27,7 @@ use sce_forge_runtime::codec::VecSink;
 pub struct CodecExtAttachmentBodyField;
 
 impl ::sce_forge_runtime::codec::HoldsBytes<CodecExtAttachmentBodyField> for ::sce_forge_runtime::codec::Inline {
-    type Bytes = ::sce_forge_runtime::codec::InlineBytes<64>;
+    type Bytes = ::sce_forge_runtime::codec::SceBytes<64, ::sce_forge_runtime::portable::Inline>;
 }
 
 /// What `CodecExtAttachmentIn` and the codecs it holds ask of a storage profile.

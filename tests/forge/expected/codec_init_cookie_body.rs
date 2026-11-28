@@ -27,7 +27,7 @@ use sce_forge_runtime::codec::VecSink;
 pub struct CodecInitCookieBodyCookieField;
 
 impl ::sce_forge_runtime::codec::HoldsBytes<CodecInitCookieBodyCookieField> for ::sce_forge_runtime::codec::Inline {
-    type Bytes = ::sce_forge_runtime::codec::InlineBytes<64>;
+    type Bytes = ::sce_forge_runtime::codec::SceBytes<64, ::sce_forge_runtime::portable::Inline>;
 }
 
 /// What `CodecInitCookieBodyIn` and the codecs it holds ask of a storage profile.
