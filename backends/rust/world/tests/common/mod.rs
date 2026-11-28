@@ -22,8 +22,9 @@ use serde_json::Value;
 include!(concat!(env!("OUT_DIR"), "/machines.rs"));
 
 /// The standard shared record list, as the scenarios replay it: the document the trust layer
-/// secures.
-pub use sce_rust_scenarios::integration::static_datamodel::record_list_sm::{
+/// secures, generated for an application processor as every machine of the world is
+/// (`static_datamodel_ap`, docs/adr/0086, section 16.3).
+pub use sce_rust_scenarios::integration::static_datamodel_ap::record_list_sm::{
     RecordListPersist, RecordListPolicy as RecordList,
 };
 pub use sheet_peer::{SheetPeerPersist, SheetPeerPolicy as Peer};
