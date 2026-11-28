@@ -616,10 +616,14 @@ impl RequestLifeEvent {
 /// Where this machine keeps every text, byte string, list and map it holds
 /// (docs/adr/0086, section 16.3): the storage its deployment chose, `Inline`
 /// for a machine of `platform.class: mcu` and for one generated with no
-/// deployment, `Heap` for one of `ap`. Every collection type of the machine
-/// names it, and a host names it to build a value the machine takes.
+/// deployment, `Heap` for one of `ap`. A host names it to build a value the
+/// machine takes. Named for the machine, so the machines of one package, which
+/// its index re-exports whole, each keep their own.
 #[allow(dead_code)]
-pub type SceStorage = ::sce_rust_runtime::portable::Inline;
+pub type RequestLifeStorage = ::sce_rust_runtime::portable::Inline;
+
+#[allow(dead_code)]
+type SceStorage = RequestLifeStorage;
 
 // ── NL→IR Item C1 Path A: EventSchema typed `_event.data` payload ──
 #[derive(Clone, Debug, Default, PartialEq)]
