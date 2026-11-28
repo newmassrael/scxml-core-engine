@@ -18,7 +18,7 @@
 // form is refused, naming where it stands; and a trace of one record of each
 // type replays to a log that holds each value as the trace does.
 
-use sce_portable_bytes::{BoundedList, SceString};
+use sce_portable_bytes::{BoundedList, Inline, SceString};
 use sce_rust_runtime::json::{self, Value};
 use sce_rust_runtime::test::{
     run_suite_with_traces, Execute, Features, ModuleParameters, Suite, Trace, TraceInput,
@@ -29,15 +29,18 @@ use sce_rust_tests::integration::static_datamodel::{
     order_payment, order_placed, paint_color, replays_every_form, shape_kind_open, voucher_payment,
 };
 
-type Order = order_placed::OrderPlacedPayload;
-type OrderLine = order_line::OrderLinePayload;
-type Customer = order_customer::OrderCustomerPayload;
-type Payment = order_payment::OrderPayment;
-type Card = card_payment::CardPaymentPayload;
-type Voucher = voucher_payment::VoucherPaymentPayload;
+// The suite's configuration is a unit generated with no deployment, so a record
+// and a union that hold a text, a byte string or a list are read into `Inline`
+// (docs/adr/0086, section 16.3).
+type Order = order_placed::OrderPlacedPayload<Inline>;
+type OrderLine = order_line::OrderLinePayload<Inline>;
+type Customer = order_customer::OrderCustomerPayload<Inline>;
+type Payment = order_payment::OrderPayment<Inline>;
+type Card = card_payment::CardPaymentPayload<Inline>;
+type Voucher = voucher_payment::VoucherPaymentPayload<Inline>;
 type Color = paint_color::PaintColor;
-type Status = job_status::JobStatusPayload;
-type Extras = form_extras::FormExtrasPayload;
+type Status = job_status::JobStatusPayload<Inline>;
+type Extras = form_extras::FormExtrasPayload<Inline>;
 type Shape = shape_kind_open::ShapeKindOpen;
 
 /// The writer of a record's canonical form, and its reader.
@@ -45,12 +48,12 @@ type Writer<V> = fn(&V) -> Value;
 type Reader<V> = fn(&Value) -> Result<V, TraceRefusal>;
 
 /// `written` as a text of at most `N` bytes, which it fits.
-fn text<const N: usize>(written: &str) -> SceString<N> {
+fn text<const N: usize>(written: &str) -> SceString<N, Inline> {
     SceString::from_text(written).expect("the text fits its bound")
 }
 
 /// `items` as a list of at most `N` elements, which they fit.
-fn list<T: Clone, const N: usize>(items: &[T]) -> BoundedList<T, N> {
+fn list<T: Clone, const N: usize>(items: &[T]) -> BoundedList<T, N, Inline> {
     BoundedList::from_slice(items).expect("the elements fit their bound")
 }
 

@@ -24,6 +24,7 @@
 name = "rust-static-datamodel"
 roots = [
     "backends/rust/tests/src/integration/static_datamodel",
+    "backends/rust/tests/src/integration/static_datamodel_ap",
     "backends/rust/tests/src/integration/static_datamodel_large",
 ]
 committed = false
@@ -136,6 +137,35 @@ arguments = [
 place = "backends/rust/tests/src/integration/static_datamodel"
 keep = ["*.rs"]
 
+# Every machine above, and the standard machine a scenario names, generated
+# again for a machine of `platform.class: ap` (docs/adr/0086, section 16.3):
+# each collection it holds grown on the heap (`SceStorage = Heap`) where the
+# tree above holds it in the machine (`Inline`, as a machine generated with no
+# deployment does). A module of its own, `static_datamodel_ap`, whose
+# `source-hash` names the class it was built for;
+# tests/static_scenarios_ap.rs replays every scenario on it, as
+# tests/static_scenarios.rs replays every one on the machines above, so each
+# scenario is replayed under both classes.
+[[generation]]
+each = { files = "sce-build/tests/fixtures/static_datamodel/*.scxml", containing = 'datamodel="sce-static"', except = [
+    "static_hosted_first",
+    "static_hosted_second",
+    "static_hybrid_first",
+    "static_hybrid_holder",
+    "static_hybrid_second",
+    "static_hybrid_watcher",
+    "static_mesh_relay",
+], as = "machine" }
+arguments = ["generate", "sce-build/tests/fixtures/static_datamodel/{machine}.scxml", "--with-imports", "--platform-class", "ap", "-l", "rust", "-o", "{out}"]
+place = "backends/rust/tests/src/integration/static_datamodel_ap"
+keep = ["*.rs"]
+skip_unsupported = true
+
+[[generation]]
+arguments = ["generate", "sce:std/shared/record_list.scxml", "--with-imports", "--platform-class", "ap", "-l", "rust", "-o", "{out}"]
+place = "backends/rust/tests/src/integration/static_datamodel_ap"
+keep = ["*.rs"]
+
 # The signing and sealing machine built with the bounds of its records moved
 # (docs/adr/0109, D17), each as the relation the table of standard types holds
 # it to asks, and every document it imports: a module of its own,
@@ -153,6 +183,12 @@ arguments = [
 ]
 place = "backends/rust/tests/src/integration/static_datamodel_large"
 keep = ["*.rs"]
+
+[[index]]
+directories = "backends/rust/tests/src/integration/static_datamodel_ap"
+file = "mod.rs"
+header = "// GENERATED -- DO NOT EDIT (sce-codegen materialize rust-static-datamodel)\n\n"
+entries = [{ files = "*.rs", line = "pub mod {module};\n" }]
 
 [[index]]
 directories = "backends/rust/tests/src/integration/static_datamodel_large"
