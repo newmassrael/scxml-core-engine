@@ -314,7 +314,7 @@ pub fn check_document(
     for (i, member) in model.members.iter().enumerate() {
         let taken_by = if model.members[..i].iter().any(|m| m.name == member.name) {
             Some("another member of the document")
-        } else if imports.iter().any(|alias| *alias == member.name) {
+        } else if imports.contains(&member.name) {
             Some("the alias of an import")
         } else {
             None

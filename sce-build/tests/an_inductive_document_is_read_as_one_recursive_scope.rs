@@ -324,9 +324,13 @@ fn a_depth_bound_past_a_node_bound_a_build_moved_is_refused() {
 #[test]
 fn a_use_with_no_bracket_is_refused() {
     let error = refused(&field_document("record:Pair"));
-    assert_eq!(
-        code_of(&error),
-        DiagnosticCode::ValidationAttributeRuleViolated
+    assert!(
+        matches!(
+            code_of(&error),
+            DiagnosticCode::ValidationAttributeRuleViolated
+        ),
+        "{:?}",
+        code_of(&error)
     );
     assert!(
         matches!(&validation(error), ValidationError::AttributeRuleViolated { rule, .. }
@@ -337,9 +341,13 @@ fn a_use_with_no_bracket_is_refused() {
 #[test]
 fn a_bracket_on_a_record_that_is_no_member_is_refused() {
     let error = refused(&field_document("record:Number[8]"));
-    assert_eq!(
-        code_of(&error),
-        DiagnosticCode::ValidationAttributeRuleViolated
+    assert!(
+        matches!(
+            code_of(&error),
+            DiagnosticCode::ValidationAttributeRuleViolated
+        ),
+        "{:?}",
+        code_of(&error)
     );
     assert!(
         matches!(&validation(error), ValidationError::AttributeRuleViolated { rule, .. }
@@ -347,7 +355,11 @@ fn a_bracket_on_a_record_that_is_no_member_is_refused() {
     );
     // An alias no import gives offers the members the document imports.
     let error = refused(&field_document("record:Nope[8]"));
-    assert_eq!(code_of(&error), DiagnosticCode::ValidationInvalidAttribute);
+    assert!(
+        matches!(code_of(&error), DiagnosticCode::ValidationInvalidAttribute),
+        "{:?}",
+        code_of(&error)
+    );
     assert!(
         matches!(&validation(error), ValidationError::InvalidAttribute { allowed, .. }
             if allowed == &["record:Pair[N]".to_string()]),
@@ -357,9 +369,13 @@ fn a_bracket_on_a_record_that_is_no_member_is_refused() {
 #[test]
 fn a_depth_bound_past_the_node_bound_is_refused() {
     let error = refused(&field_document("record:Pair[4, depth 5]"));
-    assert_eq!(
-        code_of(&error),
-        DiagnosticCode::ValidationAttributeRuleViolated
+    assert!(
+        matches!(
+            code_of(&error),
+            DiagnosticCode::ValidationAttributeRuleViolated
+        ),
+        "{:?}",
+        code_of(&error)
     );
     assert!(
         matches!(&validation(error), ValidationError::AttributeRuleViolated { rule, .. }
@@ -376,9 +392,13 @@ fn a_bracket_on_a_member_inside_its_document_is_refused() {
     </datamodel>
   </sce:record>"#,
     ));
-    assert_eq!(
-        code_of(&error),
-        DiagnosticCode::ValidationAttributeRuleViolated
+    assert!(
+        matches!(
+            code_of(&error),
+            DiagnosticCode::ValidationAttributeRuleViolated
+        ),
+        "{:?}",
+        code_of(&error)
     );
     assert!(
         matches!(&validation(error), ValidationError::AttributeRuleViolated { rule, .. }
@@ -389,9 +409,13 @@ fn a_bracket_on_a_member_inside_its_document_is_refused() {
 #[test]
 fn a_node_bound_below_the_least_value_is_refused() {
     let error = checked("pair_field.scxml").expect_err("two nodes hold no pair");
-    assert_eq!(
-        code_of(&error.error),
-        DiagnosticCode::InductiveBoundBelowLeastValue
+    assert!(
+        matches!(
+            code_of(&error.error),
+            DiagnosticCode::InductiveBoundBelowLeastValue
+        ),
+        "{:?}",
+        code_of(&error.error)
     );
     match validation(error.error) {
         ValidationError::InductiveBoundBelowLeastValue {
@@ -413,9 +437,13 @@ fn a_node_bound_below_the_least_value_is_refused() {
 #[test]
 fn a_depth_bound_below_the_least_depth_is_refused() {
     let error = checked("pair_shallow.scxml").expect_err("one level holds no pair");
-    assert_eq!(
-        code_of(&error.error),
-        DiagnosticCode::InductiveBoundBelowLeastValue
+    assert!(
+        matches!(
+            code_of(&error.error),
+            DiagnosticCode::InductiveBoundBelowLeastValue
+        ),
+        "{:?}",
+        code_of(&error.error)
     );
     match validation(error.error) {
         ValidationError::InductiveBoundBelowLeastValue {
@@ -440,9 +468,13 @@ fn a_node_bound_a_build_moved_below_the_least_value_is_refused() {
         .expect("a node bound of two is a bound");
     let error = inductive::check_uses("probe", &moved, &scope, "probe.scxml", None)
         .expect_err("the moved bound holds no pair");
-    assert_eq!(
-        code_of(&error.error),
-        DiagnosticCode::InductiveBoundBelowLeastValue
+    assert!(
+        matches!(
+            code_of(&error.error),
+            DiagnosticCode::InductiveBoundBelowLeastValue
+        ),
+        "{:?}",
+        code_of(&error.error)
     );
     // At the build's own bound it is a value.
     let written = WrittenType::read("record:Pair[pair_nodes=8]")
@@ -460,18 +492,26 @@ fn a_use_within_the_least_value_and_depth_is_accepted() {
 #[test]
 fn a_use_of_a_union_member_as_a_record_is_refused() {
     let error = checked("pair_wrong_sort.scxml").expect_err("Tree is a union member");
-    assert_eq!(
-        code_of(&error.error),
-        DiagnosticCode::ValidationAttributeRuleViolated
+    assert!(
+        matches!(
+            code_of(&error.error),
+            DiagnosticCode::ValidationAttributeRuleViolated
+        ),
+        "{:?}",
+        code_of(&error.error)
     );
 }
 
 #[test]
 fn an_import_of_a_member_its_document_does_not_declare_is_refused() {
     let error = checked("pair_no_member.scxml").expect_err("the tree declares no Triple");
-    assert_eq!(
-        code_of(&error.error),
-        DiagnosticCode::ValidationInvalidAttribute
+    assert!(
+        matches!(
+            code_of(&error.error),
+            DiagnosticCode::ValidationInvalidAttribute
+        ),
+        "{:?}",
+        code_of(&error.error)
     );
     match validation(error.error) {
         ValidationError::InvalidAttribute {
@@ -499,17 +539,25 @@ fn an_import_of_an_inductive_document_names_its_member_and_no_other_does() {
     <data id="value" sce:type="uint8" sce:direction="in"/>
   </datamodel>
 </scxml>"#;
-    assert_eq!(
-        code_of(&refused(without)),
-        DiagnosticCode::ValidationMissingAttribute
+    assert!(
+        matches!(
+            code_of(&refused(without)),
+            DiagnosticCode::ValidationMissingAttribute
+        ),
+        "{:?}",
+        code_of(&refused(without))
     );
     let stray = without.replace(
         r#"kind="inductive" src="pair_tree.scxml" as="Pair""#,
         r#"kind="event-schema" src="number.scxml" member="Number" as="Number""#,
     );
-    assert_eq!(
-        code_of(&refused(&stray)),
-        DiagnosticCode::ValidationAttributeRuleViolated
+    assert!(
+        matches!(
+            code_of(&refused(&stray)),
+            DiagnosticCode::ValidationAttributeRuleViolated
+        ),
+        "{:?}",
+        code_of(&refused(&stray))
     );
 }
 
@@ -518,9 +566,13 @@ fn a_member_that_holds_a_map_stands_in_no_wire_position() {
     // The trie itself holds its children in a map: its document is accepted.
     checked("key_trie.scxml").unwrap_or_else(|e| panic!("a trie is a tree: {e:?}"));
     let error = checked("trie_field.scxml").expect_err("an event's field is on the wire");
-    assert_eq!(
-        code_of(&error.error),
-        DiagnosticCode::ValidationMapInWirePosition
+    assert!(
+        matches!(
+            code_of(&error.error),
+            DiagnosticCode::ValidationMapInWirePosition
+        ),
+        "{:?}",
+        code_of(&error.error)
     );
 }
 
@@ -540,7 +592,11 @@ fn a_member_on_no_cycle_of_its_document_is_refused() {
     </datamodel>
   </sce:record>"#,
     ));
-    assert_eq!(code_of(&error), DiagnosticCode::InductiveMemberNotRecursive);
+    assert!(
+        matches!(code_of(&error), DiagnosticCode::InductiveMemberNotRecursive),
+        "{:?}",
+        code_of(&error)
+    );
     assert!(
         matches!(&validation(error), ValidationError::InductiveMemberNotRecursive { member, .. }
             if member == "Leaf"),
@@ -557,7 +613,11 @@ fn a_member_with_no_finite_value_is_refused_naming_its_field() {
     </datamodel>
   </sce:record>"#,
     ));
-    assert_eq!(code_of(&error), DiagnosticCode::InductiveUninhabited);
+    assert!(
+        matches!(code_of(&error), DiagnosticCode::InductiveUninhabited),
+        "{:?}",
+        code_of(&error)
+    );
     match validation(error) {
         ValidationError::InductiveUninhabited { member, field, .. } => {
             assert_eq!(member, "Node");
@@ -578,7 +638,11 @@ fn a_member_name_taken_twice_or_by_an_import_is_refused() {
         "{node}
 {node}"
     )));
-    assert_eq!(code_of(&error), DiagnosticCode::InductiveMemberNameTaken);
+    assert!(
+        matches!(code_of(&error), DiagnosticCode::InductiveMemberNameTaken),
+        "{:?}",
+        code_of(&error)
+    );
     assert!(
         matches!(&validation(error), ValidationError::InductiveMemberNameTaken { taken_by, .. }
             if taken_by == "another member of the document"),
@@ -586,7 +650,11 @@ fn a_member_name_taken_twice_or_by_an_import_is_refused() {
     let error = refused(&inductive_document(&format!(
         "  <sce:import kind=\"event-schema\" src=\"number.scxml\" as=\"Node\"/>\n{node}"
     )));
-    assert_eq!(code_of(&error), DiagnosticCode::InductiveMemberNameTaken);
+    assert!(
+        matches!(code_of(&error), DiagnosticCode::InductiveMemberNameTaken),
+        "{:?}",
+        code_of(&error)
+    );
     assert!(
         matches!(&validation(error), ValidationError::InductiveMemberNameTaken { taken_by, .. }
             if taken_by == "the alias of an import"),
@@ -611,7 +679,11 @@ fn a_case_whose_record_is_no_member_and_no_import_is_refused() {
     </datamodel>
   </sce:record>"#,
     ));
-    assert_eq!(code_of(&error), DiagnosticCode::ValidationInvalidAttribute);
+    assert!(
+        matches!(code_of(&error), DiagnosticCode::ValidationInvalidAttribute),
+        "{:?}",
+        code_of(&error)
+    );
     assert!(
         matches!(&validation(error), ValidationError::InvalidAttribute { attr, allowed, .. }
             if attr == "record" && allowed == &["Pair".to_string()]),
@@ -633,9 +705,13 @@ fn a_later_revision_adds_no_field_that_holds_a_member_of_its_document() {
   </sce:record>
 </scxml>"#,
     );
-    assert_eq!(
-        code_of(&error),
-        DiagnosticCode::ValidationAttributeRuleViolated
+    assert!(
+        matches!(
+            code_of(&error),
+            DiagnosticCode::ValidationAttributeRuleViolated
+        ),
+        "{:?}",
+        code_of(&error)
     );
     assert!(
         matches!(&validation(error), ValidationError::AttributeRuleViolated { attr, .. }
@@ -648,7 +724,11 @@ fn a_later_revision_adds_no_field_that_holds_a_member_of_its_document() {
 /// `error` is a refusal by name, `generate/unsupported-feature`, whose detail
 /// holds `names`.
 fn refused_by_name(error: ForgeError, names: &str) {
-    assert_eq!(code_of(&error), DiagnosticCode::GenerateUnsupportedFeature);
+    assert!(
+        matches!(code_of(&error), DiagnosticCode::GenerateUnsupportedFeature),
+        "{:?}",
+        code_of(&error)
+    );
     match error {
         ForgeError::Generate(boxed) => match *boxed {
             GenerateError::UnsupportedFeature { detail, .. } => {
