@@ -7,6 +7,10 @@
   is judged at the levels of ADR 0115, D9 names the read model of a whole deployment, D11's reference evaluator is
   the one crate the theorem is proved of, and the order of work puts the theorems and the model before the operators
   ("Amended on acceptance", 12 to 15).
+- Amended by: ADR 0165 (2026-11-29), D2: an enum's value is ordered by the number its document declares for it, its
+  canonical atom (ADR 0047; ADR 0108 D1 as amended 2026-11-28), and not by the place it is declared in. The two
+  agree wherever a document numbers its values in the order it declares them, and the number orders an open enum's
+  values that no variant declares too, so keys, views and graphs share one order.
 - Landed: nothing. No step of "Order of work" is built, and no model or test of it has been run.
 - Amended 2026-11-29 (ADR 0156 D17, accepted with its review's amendments): D7's model per document, the
   `<sce:noninterference>` statements judged on its self-composition, and step 4 of "Order of work" rest on the
@@ -238,7 +242,10 @@ not a relation).
   - a text by its Unicode code points, which is the order of its UTF-8 bytes, with no collation (a collation is a
     property of a language and a locale, the Unicode Collation Algorithm of Unicode Technical Standard #10, and is not
     in scope); bytes as unsigned bytes; in both, a prefix before what extends it;
-  - an enum by the order its document declares its values;
+  - an enum by the number its document declares for each value (ADR 0047), which is its canonical atom as a key
+    (ADR 0108 D1), so a key, a view and a graph order it alike; it is the order the document declares its values in
+    wherever it numbers them in that order, and it orders the values an open enum holds that no variant declares
+    (amended by ADR 0165, 2026-11-29);
   - a record by its fields, in the order its schema declares them, the first that differs deciding; a field of several
     record shapes (ADR 0092) by its tag, in the order declared, and then by the record;
   - a list by its elements in the same way, a prefix first; a set and a map as the list of their entries in the order

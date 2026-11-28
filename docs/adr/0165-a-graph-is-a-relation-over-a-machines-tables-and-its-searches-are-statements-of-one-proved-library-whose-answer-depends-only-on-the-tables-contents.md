@@ -2,7 +2,13 @@
 
 - Status: Accepted (2026-11-29) under the owner's standing rule, by the main session the owner delegated the decision
   to, after an independent review; amended on acceptance as listed in "Amended on acceptance".
-- Landed: nothing. No step of "Order of work" is built, and no proof, model or test of it has been run.
+- Landed: step 2 (2026-11-29), on the branch that builds it, its proof, model and tests judged where it lands: the
+  comparison in `sce-portable-bytes` (`compare`, its scalars and combinator in `compare/scalar.rs` proved against
+  `backends/rust/formal-spec/compare.rs`), its test
+  `backends/rust/portable-bytes/tests/every_key_compares_by_one_total_order.rs`, its entry in `docs/formal/proofs.json` and `docs/formal/Compare.tla` in `docs/formal/models.json`. With it, of
+  step 3, the judge's `includes` and its test `sce-build/tests/a_proof_holds_the_specification_it_includes.rs`,
+  without which step 2's proof cannot be read: Verus reads the proved file with the specification it includes by
+  path. Steps 3 to 8 are otherwise not built.
 - Amended by: ADR 0156 D17 (2026-11-29): what D9 and step 7 wait for, "a translation of the `sce-static` data model
   into the generated model, and the module of a map", is ADR 0156 D17, its order steps 2a to 2c, and
   `docs/formal/Map.tla`; "neither is a step of any record yet" no longer holds. `docs/formal/Compare.tla` is built by
@@ -830,6 +836,11 @@ main session; amendment 5 carries the main session's later decision on the downs
 22. D3 and Open question 7: the refusal of results in `inout` slots is kept, with the pattern of a local copied by
     `<sce:put>`s that name their outcomes, or a map returned.
 23. Open question 9: the topological order is kept, as what serves the census's two schema rows.
+24. D2 and C0, decided by step 2 (2026-11-29, the main session): ADR 0151 D2 is amended so that an enum's value is
+    ordered by the number its document declares for it, its canonical atom (ADR 0047; ADR 0108 D1 as amended), and
+    not by the place it is declared in. A key, a view and a graph then share one order, it orders an open enum's
+    values that no variant declares, and it is the order of declaration wherever the values are numbered in that
+    order. ADR 0151's header carries the line.
 
 ## Sources
 
