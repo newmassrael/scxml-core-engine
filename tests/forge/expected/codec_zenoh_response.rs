@@ -73,7 +73,7 @@ use super::codec_zenoh_err::CodecZenohErrOwned;
 pub struct CodecZenohResponseSuffixField;
 
 impl ::sce_forge_runtime::codec::HoldsStr<CodecZenohResponseSuffixField> for ::sce_forge_runtime::codec::Inline {
-    type Str = ::sce_forge_runtime::codec::InlineStr<65535>;
+    type Str = ::sce_forge_runtime::codec::SceString<65535, ::sce_forge_runtime::portable::Inline>;
 }
 
 /// The field `extensions` of `CodecZenohResponse`, which a storage profile

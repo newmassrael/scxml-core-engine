@@ -14,16 +14,16 @@
 
 use super::ordering_slot;
 
-use sce_portable_bytes::{CapacityExceeded, SceOwnedList};
+use sce_portable_bytes::{BoundedList, CapacityExceeded};
 
 #[allow(clippy::all)]
 #[allow(unused_assignments)]
 #[inline]
-pub fn ordering_hold(
+pub fn ordering_hold<SceStorage: ::sce_portable_bytes::ListStorage>(
     pending: &[ordering_slot::OrderingSlotPayload],
     seq: u64,
     now: i64,
-    out: &mut SceOwnedList<ordering_slot::OrderingSlotPayload, 256>,
+    out: &mut BoundedList<ordering_slot::OrderingSlotPayload, 256, SceStorage>,
 ) -> Result<(), CapacityExceeded> {
     let arrived = ordering_slot::OrderingSlotPayload {
         seq: seq,

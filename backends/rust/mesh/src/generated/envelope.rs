@@ -133,8 +133,13 @@ pub struct Envelope<'a> {
     /// Map key 19.
     pub causal_epoch: Option<u64>,
     /// Map key 20.
-    pub causal_vector:
-        Option<::sce_forge_runtime::codec::BoundedList<causal_entry::CausalEntryPayload, 64>>,
+    pub causal_vector: Option<
+        ::sce_forge_runtime::codec::BoundedList<
+            causal_entry::CausalEntryPayload,
+            64,
+            ::sce_forge_runtime::portable::Inline,
+        >,
+    >,
     /// Map key 21.
     pub instance: Option<::sce_forge_runtime::codec::Text<'a, 64>>,
     /// Map key 22.
@@ -180,7 +185,11 @@ impl<'a> Envelope<'a> {
         let mut child_session_id: Option<::sce_forge_runtime::codec::Text<'a, 262144>> = None;
         let mut causal_epoch: Option<u64> = None;
         let mut causal_vector: Option<
-            ::sce_forge_runtime::codec::BoundedList<causal_entry::CausalEntryPayload, 64>,
+            ::sce_forge_runtime::codec::BoundedList<
+                causal_entry::CausalEntryPayload,
+                64,
+                ::sce_forge_runtime::portable::Inline,
+            >,
         > = None;
         let mut instance: Option<::sce_forge_runtime::codec::Text<'a, 64>> = None;
         let mut causal_partner: Option<::sce_forge_runtime::codec::Bytes<'a, 16, 16>> = None;
@@ -428,6 +437,7 @@ impl<'a> Envelope<'a> {
                         let mut list: ::sce_forge_runtime::codec::BoundedList<
                             causal_entry::CausalEntryPayload,
                             64,
+                            ::sce_forge_runtime::portable::Inline,
                         > = ::sce_forge_runtime::codec::BoundedList::new();
                         for _ in 0..len {
                             list.push(decode_record_causal_entry(&mut c)?)?;
@@ -550,7 +560,7 @@ pub struct EnvelopeIdField;
 impl ::sce_forge_runtime::codec::HoldsBytes<EnvelopeIdField>
     for ::sce_forge_runtime::codec::Inline
 {
-    type Bytes = ::sce_forge_runtime::codec::InlineBytes<16>;
+    type Bytes = ::sce_forge_runtime::codec::SceBytes<16, ::sce_forge_runtime::portable::Inline>;
 }
 
 /// The field `source` of `Envelope`, which a storage profile
@@ -561,7 +571,7 @@ pub struct EnvelopeSourceField;
 impl ::sce_forge_runtime::codec::HoldsStr<EnvelopeSourceField>
     for ::sce_forge_runtime::codec::Inline
 {
-    type Str = ::sce_forge_runtime::codec::InlineStr<262144>;
+    type Str = ::sce_forge_runtime::codec::SceString<262144, ::sce_forge_runtime::portable::Inline>;
 }
 
 /// The field `event_type` of `Envelope`, which a storage profile
@@ -572,7 +582,7 @@ pub struct EnvelopeEventTypeField;
 impl ::sce_forge_runtime::codec::HoldsStr<EnvelopeEventTypeField>
     for ::sce_forge_runtime::codec::Inline
 {
-    type Str = ::sce_forge_runtime::codec::InlineStr<262144>;
+    type Str = ::sce_forge_runtime::codec::SceString<262144, ::sce_forge_runtime::portable::Inline>;
 }
 
 /// The field `data` of `Envelope`, which a storage profile
@@ -583,7 +593,8 @@ pub struct EnvelopeDataField;
 impl ::sce_forge_runtime::codec::HoldsBytes<EnvelopeDataField>
     for ::sce_forge_runtime::codec::Inline
 {
-    type Bytes = ::sce_forge_runtime::codec::InlineBytes<16777216>;
+    type Bytes =
+        ::sce_forge_runtime::codec::SceBytes<16777216, ::sce_forge_runtime::portable::Inline>;
 }
 
 /// The field `subject` of `Envelope`, which a storage profile
@@ -594,7 +605,7 @@ pub struct EnvelopeSubjectField;
 impl ::sce_forge_runtime::codec::HoldsStr<EnvelopeSubjectField>
     for ::sce_forge_runtime::codec::Inline
 {
-    type Str = ::sce_forge_runtime::codec::InlineStr<262144>;
+    type Str = ::sce_forge_runtime::codec::SceString<262144, ::sce_forge_runtime::portable::Inline>;
 }
 
 /// The field `correlation_id` of `Envelope`, which a storage profile
@@ -605,7 +616,7 @@ pub struct EnvelopeCorrelationIdField;
 impl ::sce_forge_runtime::codec::HoldsBytes<EnvelopeCorrelationIdField>
     for ::sce_forge_runtime::codec::Inline
 {
-    type Bytes = ::sce_forge_runtime::codec::InlineBytes<16>;
+    type Bytes = ::sce_forge_runtime::codec::SceBytes<16, ::sce_forge_runtime::portable::Inline>;
 }
 
 /// The field `reply_to` of `Envelope`, which a storage profile
@@ -616,7 +627,7 @@ pub struct EnvelopeReplyToField;
 impl ::sce_forge_runtime::codec::HoldsStr<EnvelopeReplyToField>
     for ::sce_forge_runtime::codec::Inline
 {
-    type Str = ::sce_forge_runtime::codec::InlineStr<262144>;
+    type Str = ::sce_forge_runtime::codec::SceString<262144, ::sce_forge_runtime::portable::Inline>;
 }
 
 /// The field `invoke_id` of `Envelope`, which a storage profile
@@ -627,7 +638,7 @@ pub struct EnvelopeInvokeIdField;
 impl ::sce_forge_runtime::codec::HoldsBytes<EnvelopeInvokeIdField>
     for ::sce_forge_runtime::codec::Inline
 {
-    type Bytes = ::sce_forge_runtime::codec::InlineBytes<16>;
+    type Bytes = ::sce_forge_runtime::codec::SceBytes<16, ::sce_forge_runtime::portable::Inline>;
 }
 
 /// The field `rpc_error_message` of `Envelope`, which a storage profile
@@ -638,7 +649,7 @@ pub struct EnvelopeRpcErrorMessageField;
 impl ::sce_forge_runtime::codec::HoldsStr<EnvelopeRpcErrorMessageField>
     for ::sce_forge_runtime::codec::Inline
 {
-    type Str = ::sce_forge_runtime::codec::InlineStr<262144>;
+    type Str = ::sce_forge_runtime::codec::SceString<262144, ::sce_forge_runtime::portable::Inline>;
 }
 
 /// The field `routing_id` of `Envelope`, which a storage profile
@@ -649,7 +660,7 @@ pub struct EnvelopeRoutingIdField;
 impl ::sce_forge_runtime::codec::HoldsBytes<EnvelopeRoutingIdField>
     for ::sce_forge_runtime::codec::Inline
 {
-    type Bytes = ::sce_forge_runtime::codec::InlineBytes<16>;
+    type Bytes = ::sce_forge_runtime::codec::SceBytes<16, ::sce_forge_runtime::portable::Inline>;
 }
 
 /// The field `parallel_id` of `Envelope`, which a storage profile
@@ -660,7 +671,7 @@ pub struct EnvelopeParallelIdField;
 impl ::sce_forge_runtime::codec::HoldsStr<EnvelopeParallelIdField>
     for ::sce_forge_runtime::codec::Inline
 {
-    type Str = ::sce_forge_runtime::codec::InlineStr<262144>;
+    type Str = ::sce_forge_runtime::codec::SceString<262144, ::sce_forge_runtime::portable::Inline>;
 }
 
 /// The field `region_id` of `Envelope`, which a storage profile
@@ -671,7 +682,7 @@ pub struct EnvelopeRegionIdField;
 impl ::sce_forge_runtime::codec::HoldsStr<EnvelopeRegionIdField>
     for ::sce_forge_runtime::codec::Inline
 {
-    type Str = ::sce_forge_runtime::codec::InlineStr<262144>;
+    type Str = ::sce_forge_runtime::codec::SceString<262144, ::sce_forge_runtime::portable::Inline>;
 }
 
 /// The field `child_session_id` of `Envelope`, which a storage profile
@@ -682,7 +693,7 @@ pub struct EnvelopeChildSessionIdField;
 impl ::sce_forge_runtime::codec::HoldsStr<EnvelopeChildSessionIdField>
     for ::sce_forge_runtime::codec::Inline
 {
-    type Str = ::sce_forge_runtime::codec::InlineStr<262144>;
+    type Str = ::sce_forge_runtime::codec::SceString<262144, ::sce_forge_runtime::portable::Inline>;
 }
 
 /// The field `instance` of `Envelope`, which a storage profile
@@ -693,7 +704,7 @@ pub struct EnvelopeInstanceField;
 impl ::sce_forge_runtime::codec::HoldsStr<EnvelopeInstanceField>
     for ::sce_forge_runtime::codec::Inline
 {
-    type Str = ::sce_forge_runtime::codec::InlineStr<64>;
+    type Str = ::sce_forge_runtime::codec::SceString<64, ::sce_forge_runtime::portable::Inline>;
 }
 
 /// The field `causal_partner` of `Envelope`, which a storage profile
@@ -913,8 +924,13 @@ pub struct EnvelopeOwned<S: EnvelopeStorage = ::sce_forge_runtime::codec::Defaul
     /// Map key 19.
     pub causal_epoch: Option<u64>,
     /// Map key 20.
-    pub causal_vector:
-        Option<::sce_forge_runtime::codec::BoundedList<causal_entry::CausalEntryPayload, 64>>,
+    pub causal_vector: Option<
+        ::sce_forge_runtime::codec::BoundedList<
+            causal_entry::CausalEntryPayload,
+            64,
+            ::sce_forge_runtime::portable::Inline,
+        >,
+    >,
     /// Map key 21.
     pub instance: Option<
         ::sce_forge_runtime::codec::Bounded<
@@ -1125,7 +1141,13 @@ pub trait EnvelopeSource {
     /// The entry with key 20.
     fn causal_vector(
         &self,
-    ) -> Option<&::sce_forge_runtime::codec::BoundedList<causal_entry::CausalEntryPayload, 64>>;
+    ) -> Option<
+        &::sce_forge_runtime::codec::BoundedList<
+            causal_entry::CausalEntryPayload,
+            64,
+            ::sce_forge_runtime::portable::Inline,
+        >,
+    >;
     /// The entry with key 21.
     fn instance(&self) -> Option<::sce_forge_runtime::codec::Text<'_, 64>>;
     /// The entry with key 22.
@@ -1192,8 +1214,13 @@ impl<T: EnvelopeSource + ?Sized> EnvelopeSource for &T {
     }
     fn causal_vector(
         &self,
-    ) -> Option<&::sce_forge_runtime::codec::BoundedList<causal_entry::CausalEntryPayload, 64>>
-    {
+    ) -> Option<
+        &::sce_forge_runtime::codec::BoundedList<
+            causal_entry::CausalEntryPayload,
+            64,
+            ::sce_forge_runtime::portable::Inline,
+        >,
+    > {
         (**self).causal_vector()
     }
     fn instance(&self) -> Option<::sce_forge_runtime::codec::Text<'_, 64>> {
@@ -1264,8 +1291,13 @@ impl<'a> EnvelopeSource for Envelope<'a> {
     }
     fn causal_vector(
         &self,
-    ) -> Option<&::sce_forge_runtime::codec::BoundedList<causal_entry::CausalEntryPayload, 64>>
-    {
+    ) -> Option<
+        &::sce_forge_runtime::codec::BoundedList<
+            causal_entry::CausalEntryPayload,
+            64,
+            ::sce_forge_runtime::portable::Inline,
+        >,
+    > {
         self.causal_vector.as_ref()
     }
     fn instance(&self) -> Option<::sce_forge_runtime::codec::Text<'_, 64>> {
@@ -1354,8 +1386,13 @@ impl<S: EnvelopeStorage> EnvelopeSource for EnvelopeOwned<S> {
     }
     fn causal_vector(
         &self,
-    ) -> Option<&::sce_forge_runtime::codec::BoundedList<causal_entry::CausalEntryPayload, 64>>
-    {
+    ) -> Option<
+        &::sce_forge_runtime::codec::BoundedList<
+            causal_entry::CausalEntryPayload,
+            64,
+            ::sce_forge_runtime::portable::Inline,
+        >,
+    > {
         self.causal_vector.as_ref()
     }
     fn instance(&self) -> Option<::sce_forge_runtime::codec::Text<'_, 64>> {

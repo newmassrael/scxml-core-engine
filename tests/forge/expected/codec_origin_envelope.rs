@@ -28,7 +28,7 @@ use super::codec_origin_leaf::CodecOriginLeafOwned;
 pub struct CodecOriginEnvelopeNoteField;
 
 impl ::sce_forge_runtime::codec::HoldsStr<CodecOriginEnvelopeNoteField> for ::sce_forge_runtime::codec::Inline {
-    type Str = ::sce_forge_runtime::codec::InlineStr<16>;
+    type Str = ::sce_forge_runtime::codec::SceString<16, ::sce_forge_runtime::portable::Inline>;
 }
 
 /// The field `items` of `CodecOriginEnvelope`, which a storage profile
