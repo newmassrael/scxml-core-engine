@@ -6,7 +6,8 @@
 //! generates. A machine holding a list, a text, a byte string and a map names
 //! `Inline` for each when it is generated for a machine of `platform.class: mcu`
 //! or with no deployment, and `Heap` for one of `ap`: the machine declares the
-//! storage once, `SceStorage`, and every collection type it holds names it. The
+//! storage once, `StorageProbeStorage` (the machine's name and `Storage`), and
+//! every collection type it holds names it through `SceStorage`. The
 //! class is read from a deployment that places the machine, or from
 //! `--platform-class` where no deployment is given.
 
@@ -22,7 +23,7 @@ const DOCUMENT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
   <datamodel>
     <data id="tags" sce:type="list&lt;uint16&gt;[4]" sce:direction="out"/>
     <data id="label" sce:type="string[16]" expr="'idle'" sce:direction="out"/>
-    <data id="frame" sce:type="bytes[8]" sce:direction="out"/>
+    <data id="frame" sce:type="bytes[8]" expr="'ab'" sce:direction="out"/>
     <data id="counts" sce:type="map&lt;uint32, uint32&gt;[4]" sce:direction="out"/>
   </datamodel>
   <state id="idle"/>
@@ -111,10 +112,15 @@ fn generated_with_deployment(class: &str) -> String {
 /// `code` declares its storage as `marker`, and each collection it holds names
 /// that storage.
 fn holds_each_collection_in(code: &str, marker: &str, how: &str) {
-    let declared = format!("pub type SceStorage = ::sce_rust_runtime::portable::{marker};");
+    let declared =
+        format!("pub type StorageProbeStorage = ::sce_rust_runtime::portable::{marker};");
     assert!(
         code.contains(&declared),
         "{how}: the machine declares its storage as {marker}:\n{code}"
+    );
+    assert!(
+        code.contains("type SceStorage = StorageProbeStorage;"),
+        "{how}: the machine names its storage by the one identifier its types name:\n{code}"
     );
     for held in [
         "::sce_rust_runtime::portable::BoundedList<u16, 4, SceStorage>",
@@ -130,7 +136,7 @@ fn holds_each_collection_in(code: &str, marker: &str, how: &str) {
     let other = if marker == "Inline" { "Heap" } else { "Inline" };
     assert!(
         !code.contains(&format!(
-            "pub type SceStorage = ::sce_rust_runtime::portable::{other};"
+            "pub type StorageProbeStorage = ::sce_rust_runtime::portable::{other};"
         )),
         "{how}: the machine declares one storage, {marker}:\n{code}"
     );
