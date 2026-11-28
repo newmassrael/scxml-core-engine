@@ -550,6 +550,54 @@ The `sce:` namespace contains attributes from two distinct subsystems. Each attr
 <!--   ^^^^^^^ Forge (codegen)  ^^^^^^^ Mesh (runtime) -->
 ```
 
+### 3.7 Type parameters
+
+Decided by [ADR 0166](docs/adr/0166-a-document-may-take-types-and-bounds-as-parameters-checked-once-under-their-classes-and-each-import-generates-the-document-its-arguments-make.md) (D1 to D10), which is the reference; this section states the rules a document is held to. Built so far: nothing (the record's order of work builds it step by step).
+
+**Who declares.** A document declares its parameters as the first children of its `<scxml>` root, before its imports. Four kinds take them, those whose every slot is of the one type grammar (ADR 0086 §1) and that keep no state between two calls: `algorithm`, `event-schema`, `union` and a `codec` of `sce:encoding="cbor"`. Every other kind, a statechart and a `view` among them, refuses a declaration (`type-param/kind-not-parametric`).
+
+| Element | Declares | Used as |
+|---|---|---|
+| `<sce:type-param name="E" of="key entry"/>` | a type, ranging over the bounded types that hold every class `of=` names (every type where `of` is absent) | `$E` wherever the grammar takes a type |
+| `<sce:bound-param name="N" min="1"/>` | a bound of at least `min` (1 where absent) and at most 2^32-1 | `[$N]`, `[J..$N]` with `J <= min`, and `_x.limits.$N` |
+| `<sce:algorithm-param name="before">` holding a `<sce:signature>` | an algorithm of that signature; an `algorithm` document's alone, and it carries no contract (`type-param/algorithm-param-contract`) | called by its name, as an imported algorithm's alias is |
+
+Each name is unique among the document's parameters, and each parameter is named by some slot, type or call of its document (`type-param/parameter-unused`). A `$P` that names no parameter of the document, or one of another sort, is `type-param/unknown-parameter`. The sigil keeps a parameter apart from a scalar keyword, an alias and a limit name, and the template expander reads `{$name}` alone, so `$E` is no template token.
+
+**The classes** a type parameter's `of=` names are a closed list, each a structural predicate the build decides of every type, so an argument holds a class in one way and every class is coherent. An unknown class is `validation/invalid-attribute`.
+
+| Class | Holds of | Grants in the generic | Implies |
+|---|---|---|---|
+| `present` | a type that is not an `optional` at its top | `optional<$T>` | |
+| `wire` | a type that holds no map and no set at any depth | an event schema's field, a CBOR entry, a type inside another type of an algorithm's slot | |
+| `key` | an integer, `bool`, an enum, a bounded text, or a flat record of these | `===` and `!==` with ADR 0108 D1's equality; a map's key, a set's element | `present`, `wire` |
+| `entry` | a fixed-width number, `bool`, an enum or a bounded text | a field of a record an algorithm names | `present`, `wire` |
+| `scalar` | a fixed-width number, `bool` or an enum | a local initialised or assigned whole; the element of a list an algorithm holds | `entry`, `fixed` |
+| `fixed` | a fixed-width number, `bool`, an enum, a record or a union | a view of `$T` stands where a value of `$T` stands | `present`, `wire` |
+| `record` | a record type, an instance of a parametric schema included | a union's case; the element of a list of records an algorithm holds | `fixed` |
+| `cbor` | a type that holds no map and no set at any depth | to be imported a CBOR codec at | `wire` |
+| `integer` | the eight integer types | the integer operations and literals; `_x.types.$W.bits`, `.min`, `.max` | `key`, `scalar` |
+| `unsigned` | `uint8` to `uint64` | as `integer` | `integer` |
+| `signed` | `int8` to `int64` | as `integer` | `integer` |
+| `float` | `float32` and `float64` | the operations and literals of a float; `_x.types.$W.bits` | `scalar` |
+
+Nothing else is granted: a value of a parameter's type is reached only through a class it holds, an algorithm parameter whose signature names its type, or a CBOR codec imported under `cbor`.
+
+**An import passes the arguments.**
+
+```xml
+<sce:import kind="algorithm" src="orset_union.scxml" as="tagsUnion">
+  <sce:type-arg name="E" type="string[tag_text=32]"/>
+  <sce:bound-arg name="N" bound="tags_max=256"/>
+</sce:import>
+```
+
+Every parameter has exactly one argument at every import, written in the importer's names (its aliases, its named limits, and its own parameters where it is generic): `<sce:type-arg name type>`, `<sce:bound-arg name bound>` (a number, a named limit or a bound parameter) and `<sce:algorithm-arg name ref>` (the alias of an imported algorithm, or an algorithm parameter). A parameter without an argument is `type-param/argument-missing`; an argument that names no parameter, or any argument on an import of a document that declares none, is `type-param/argument-unknown`; an argument outside its parameter's classes, a bound below its `min` and an algorithm whose signature does not fit are `type-param/argument-outside-class`; arguments of one document's imports that name one another's aliases in a cycle are `type-param/argument-cycle`. An argument is never inferred and has no default, and is given at an import, never in a type (`record:Entry<uint64>` is no type).
+
+**An instance is its generic and its arguments**, each argument canonical (a record, a union and an enum by its document's identity, a bound by its number): two imports at equal canonical arguments name one type and one unit, and an instance fits only an instance of the same generic at equal arguments. An instance of a parametric schema is a record and no event's schema (`type-param/instance-as-event`); in a saved state it is named by its family's event and its arguments (`merge.orset_entry<string[32]>`), and a revision of a generic keeps its parameters (`type-param/revision-changes-parameters`) and adds a field whose type holds a parameter only where a reader takes its default without a literal (`type-param/added-field-without-default`).
+
+**Checked once, generated per instance.** A generic is checked where it is read, its parameters abstract, a rule met at a parameter only where its classes entail the rule's condition (`type-param/class-not-held`), a numeric class at each of its members. Each instance is then made by substituting its arguments into the generic's tree, judged again by every check a written document is, and generated as that written document on every backend and the Interpreter, with no type erased and no type at run time; an instance refused by a rule the check once covers is `type-param/instance-breaks-its-generic`. A generic alone generates nothing (`type-param/uninstantiated`); `--type-arg NAME=TYPE`, `--bound-arg NAME=BOUND` and `--algorithm-arg NAME=DOCUMENT` bind the root document's parameters, and are refused in a set (`type-param/argument-flag-in-a-set`). An instance's unit is named by the generic's name and an injective encoding of its arguments; two that agree in their significant initial characters after shortening are `type-param/instance-name-collision`.
+
 ---
 
 ## 4. Kind Specifications
