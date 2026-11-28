@@ -91,7 +91,14 @@ pub struct CapacityExceeded;
 /// the storage of every collection a machine holds. Sealed: the bound is held
 /// by the collections' own constructors, written once over what the two
 /// storages give them, and no other storage can break what they rely on.
-pub trait ListStorage: list_storage::Sealed + Sized {
+///
+/// A marker is a plain value, `Copy`, `Debug` and compared by equality, so a
+/// record or a union generic over its storage derives `Clone`, `Debug` and
+/// `PartialEq` for every storage, the bound each derive puts on the parameter
+/// being one every storage meets.
+pub trait ListStorage:
+    list_storage::Sealed + Sized + Copy + core::fmt::Debug + PartialEq + Eq
+{
     /// The elements of a list of at most `N` values of `T`.
     #[doc(hidden)]
     type Elements<T, const N: usize>: ElementStore<T> + IntoIterator<Item = T>;
@@ -1267,13 +1274,24 @@ mod tests {
     #[cfg(feature = "alloc")]
     #[test]
     fn a_collection_answers_alike_on_every_storage() {
-        fn list_answers<S: ListStorage>() -> (
-            [Result<(), CapacityExceeded>; 4],
-            Result<(), CapacityExceeded>,
-            Result<BoundedList<u16, 3, S>, CapacityExceeded>,
-            Result<BoundedList<u16, 3, S>, CapacityExceeded>,
+        /// What an append answers, and a list built whole.
+        type Appended = Result<(), CapacityExceeded>;
+        /// A list of three in the storage `S`, or its refusal.
+        type Built<S> = Result<BoundedList<u16, 3, S>, CapacityExceeded>;
+        /// A text of four bytes in the storage `S`, or its refusal.
+        type Text<S> = Result<SceString<4, S>, CapacityExceeded>;
+        /// What each operation of a list answers in one storage.
+        type ListAnswers<S> = (
+            [Appended; 4],
+            Appended,
+            Built<S>,
+            Built<S>,
             BoundedList<u16, 3, S>,
-        ) {
+        );
+        /// What each operation of a text answers in one storage.
+        type TextAnswers<S> = (Text<S>, Text<S>, Appended, SceString<4, S>);
+
+        fn list_answers<S: ListStorage>() -> ListAnswers<S> {
             let mut list = BoundedList::<u16, 3, S>::new();
             let pushes = [list.push(1), list.push(2), list.push(3), list.push(4)];
             let mut appended = BoundedList::<u16, 3, S>::new();
@@ -1288,12 +1306,7 @@ mod tests {
                 appended,
             )
         }
-        fn text_answers<S: ListStorage>() -> (
-            Result<SceString<4, S>, CapacityExceeded>,
-            Result<SceString<4, S>, CapacityExceeded>,
-            Result<(), CapacityExceeded>,
-            SceString<4, S>,
-        ) {
+        fn text_answers<S: ListStorage>() -> TextAnswers<S> {
             let mut held = SceString::<4, S>::from_text("ab").expect("two bytes fit four");
             let past = held.try_push_str("cde");
             (
