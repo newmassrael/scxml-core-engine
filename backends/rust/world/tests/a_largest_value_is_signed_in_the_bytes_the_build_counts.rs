@@ -276,6 +276,9 @@ fn shape(ty: &BuildType, scope: &TypeScope) -> Shape {
         // which the encoder maps once its CBOR lands; no type of this test
         // holds one.
         BuildType::Decimal(_) => panic!("the encoder holds no decimal yet"),
+        // No type of this test holds a tree of a member of an inductive
+        // document, whose sizes are the build's (docs/adr/0164, D4).
+        BuildType::Inductive { .. } => panic!("the encoder holds no tree yet"),
         // A type parameter is no type of a value: only an instance's concrete types reach an
         // encoder (docs/adr/0166, D5 and D6).
         BuildType::Param { .. } => panic!("a type parameter reaches no encoder"),

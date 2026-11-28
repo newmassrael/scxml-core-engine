@@ -116,6 +116,9 @@ pub(crate) fn unit_type(
     // No unit holds a map or a set: it has no wire form, so no event schema's
     // field holds one (docs/adr/0108, D7), and it is refused by name.
     let keyed = |ty: &ValueType| crate::forge::value_type::map_unlowered(&ty.to_string());
+    // No unit holds a value of a member of an inductive document yet
+    // (docs/adr/0164, D13), and it is refused by name.
+    let tree = |ty: &ValueType| crate::forge::value_type::inductive_unlowered(&ty.to_string());
     let inner = |elem: &ValueType, c11: &mut C11Declarations| unit_type(lang, elem, names, c11);
     Ok(match lang {
         Language::Rust => match ty {
@@ -129,6 +132,7 @@ pub(crate) fn unit_type(
                 crate::forge::composed_lowering::rust_decimal_type(*decimal)
             }
             ValueType::Map { .. } | ValueType::Set { .. } => return Err(keyed(ty)),
+            ValueType::Inductive { .. } => return Err(tree(ty)),
             ValueType::List { elem, max } => format!(
                 "::sce_portable_bytes::BoundedList<{}, {}>",
                 inner(elem, c11)?,
@@ -152,6 +156,7 @@ pub(crate) fn unit_type(
                 ))
             }
             ValueType::Map { .. } | ValueType::Set { .. } => return Err(keyed(ty)),
+            ValueType::Inductive { .. } => return Err(tree(ty)),
             ValueType::List { elem, .. } => format!("List<{}>", inner(elem, c11)?),
             ValueType::Param { .. } => {
                 unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
@@ -171,6 +176,7 @@ pub(crate) fn unit_type(
                 ))
             }
             ValueType::Map { .. } | ValueType::Set { .. } => return Err(keyed(ty)),
+            ValueType::Inductive { .. } => return Err(tree(ty)),
             ValueType::List { elem, max } => {
                 crate::forge::composed_lowering::cpp_bounded_list(&inner(elem, c11)?, max.max)
             }
@@ -192,6 +198,7 @@ pub(crate) fn unit_type(
                 ))
             }
             ValueType::Map { .. } | ValueType::Set { .. } => return Err(keyed(ty)),
+            ValueType::Inductive { .. } => return Err(tree(ty)),
             ValueType::List { elem, .. } => format!("[]{}", inner(elem, c11)?),
             ValueType::Param { .. } => {
                 unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
@@ -211,6 +218,7 @@ pub(crate) fn unit_type(
                 ))
             }
             ValueType::Map { .. } | ValueType::Set { .. } => return Err(keyed(ty)),
+            ValueType::Inductive { .. } => return Err(tree(ty)),
             ValueType::List { elem, .. } => format!("list[{}]", inner(elem, c11)?),
             ValueType::Param { .. } => {
                 unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
@@ -230,6 +238,7 @@ pub(crate) fn unit_type(
                 ))
             }
             ValueType::Map { .. } | ValueType::Set { .. } => return Err(keyed(ty)),
+            ValueType::Inductive { .. } => return Err(tree(ty)),
             ValueType::List { elem, .. } => format!("[{}]", inner(elem, c11)?),
             ValueType::Param { .. } => {
                 unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
@@ -261,6 +270,7 @@ pub(crate) fn unit_type(
                 ))
             }
             ValueType::Map { .. } | ValueType::Set { .. } => return Err(keyed(ty)),
+            ValueType::Inductive { .. } => return Err(tree(ty)),
             ValueType::List { elem, max } => {
                 let item = inner(elem, c11)?;
                 c11.declare(
@@ -318,6 +328,11 @@ fn c11_mangle(ty: &ValueType, names: &dyn UnitNames) -> String {
         ValueType::Decimal(decimal) => {
             format!("decimal_{}_{}", decimal.precision(), decimal.scale())
         }
+        // By its member and its node bound; [`unit_type`] refuses one before it
+        // names one (docs/adr/0164, D13).
+        ValueType::Inductive {
+            sort, alias, nodes, ..
+        } => format!("{}_{alias}_{}", sort.word(), nodes.max),
         ValueType::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
         }

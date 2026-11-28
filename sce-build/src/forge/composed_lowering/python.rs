@@ -193,6 +193,13 @@ fn python_saved_writer(
         ValueType::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
         }
+        // docs/adr/0164, D13: no lowering holds a value of a member of an
+        // inductive document yet.
+        ValueType::Inductive { .. } => {
+            return Err(crate::forge::value_type::inductive_unlowered(
+                &ty.to_string(),
+            ))
+        }
     })
 }
 
@@ -247,6 +254,13 @@ fn python_saved_reader(
         }
         ValueType::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
+        // docs/adr/0164, D13: no lowering holds a value of a member of an
+        // inductive document yet.
+        ValueType::Inductive { .. } => {
+            return Err(crate::forge::value_type::inductive_unlowered(
+                &ty.to_string(),
+            ))
         }
     })
 }
@@ -356,6 +370,9 @@ fn python_check_type(ty: &ValueType) -> Option<String> {
         // (`validation/map-in-wire-position`, docs/adr/0108, D7), so no check
         // is written for one.
         ValueType::Map { .. } | ValueType::Set { .. } | ValueType::Decimal(_) => None,
+        // Nor a tree of a member of an inductive document, refused by name
+        // where the payload is lowered (docs/adr/0164, D13).
+        ValueType::Inductive { .. } => None,
         ValueType::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
         }
@@ -670,7 +687,10 @@ impl ComposedSpelling for PythonComposed<'_> {
         Some(match ty {
             ValueType::List { .. } => format!("list({})", held.text),
             // No unit holds a map, which has no wire form (docs/adr/0108, D7).
-            ValueType::Map { .. } | ValueType::Set { .. } | ValueType::Decimal(_) => return None,
+            ValueType::Map { .. }
+            | ValueType::Set { .. }
+            | ValueType::Decimal(_)
+            | ValueType::Inductive { .. } => return None,
             ValueType::Scalar(_)
             | ValueType::Text { .. }
             | ValueType::Bytes { .. }

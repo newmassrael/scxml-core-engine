@@ -1140,7 +1140,8 @@ fn plain(ty: &ValueType) -> bool {
         | ValueType::List { .. }
         | ValueType::Map { .. }
         | ValueType::Set { .. }
-        | ValueType::Decimal(_) => false,
+        | ValueType::Decimal(_)
+        | ValueType::Inductive { .. } => false,
         ValueType::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
         }
@@ -1181,7 +1182,8 @@ pub fn copier(
             | ValueType::Map { .. }
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
-            | ValueType::Param { .. }) => other,
+            | ValueType::Param { .. }
+            | ValueType::Inductive { .. }) => other,
         };
         return Ok(match present {
             ValueType::Union { .. } => spelling.copy_union(held),
@@ -1194,7 +1196,8 @@ pub fn copier(
             | ValueType::Map { .. }
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
-            | ValueType::Param { .. } => spelling.copy_whole(held, plain(from)),
+            | ValueType::Param { .. }
+            | ValueType::Inductive { .. } => spelling.copy_whole(held, plain(from)),
         });
     }
     let element = Held::reference(spelling.copy_binding());
@@ -1286,6 +1289,13 @@ pub fn machine_type(
         ValueType::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
         }
+        // docs/adr/0164, D13: no lowering holds a value of a member of an
+        // inductive document yet.
+        ValueType::Inductive { .. } => {
+            return Err(crate::forge::value_type::inductive_unlowered(
+                &ty.to_string(),
+            ))
+        }
     })
 }
 
@@ -1369,6 +1379,13 @@ pub fn held_records(
         ValueType::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
         }
+        // docs/adr/0164, D13: no lowering holds a value of a member of an
+        // inductive document yet.
+        ValueType::Inductive { .. } => {
+            return Err(crate::forge::value_type::inductive_unlowered(
+                &ty.to_string(),
+            ))
+        }
     }
     Ok(())
 }
@@ -1404,6 +1421,8 @@ pub fn union_reached(
                 walk(key, within, records, seen).or_else(|| walk(value, within, records, seen))
             }
             ValueType::Set { key, .. } => walk(key, within, records, seen),
+            // A member's tree is no union a machine holds (docs/adr/0164, D13).
+            ValueType::Inductive { .. } => None,
             ValueType::Record { alias } => {
                 let held = records.record(within, alias).ok()?;
                 // Each record is walked once, so the walk ends whatever names
@@ -1639,6 +1658,13 @@ pub fn reader(
         ValueType::Map { .. } | ValueType::Set { .. } => {
             return Err(crate::forge::value_type::map_unlowered(&ty.to_string()))
         }
+        // docs/adr/0164, D13: no lowering holds a value of a member of an
+        // inductive document yet.
+        ValueType::Inductive { .. } => {
+            return Err(crate::forge::value_type::inductive_unlowered(
+                &ty.to_string(),
+            ))
+        }
         ValueType::Record { alias } => {
             let held = records.record(within, alias)?;
             let fields = field_readers(held, records, enums, spelling)?;
@@ -1766,6 +1792,13 @@ pub fn writer(
         ValueType::Map { .. } | ValueType::Set { .. } => {
             return Err(crate::forge::value_type::map_unlowered(&ty.to_string()))
         }
+        // docs/adr/0164, D13: no lowering holds a value of a member of an
+        // inductive document yet.
+        ValueType::Inductive { .. } => {
+            return Err(crate::forge::value_type::inductive_unlowered(
+                &ty.to_string(),
+            ))
+        }
         ValueType::Record { alias } => {
             let record = records.record(within, alias)?;
             spelling.write_record(&field_writers(record, records, spelling, held)?)
@@ -1837,7 +1870,8 @@ fn names_a_declared_type(ty: &ValueType) -> bool {
     match ty {
         ValueType::Scalar(SceType::Enum(_))
         | ValueType::Record { .. }
-        | ValueType::Union { .. } => true,
+        | ValueType::Union { .. }
+        | ValueType::Inductive { .. } => true,
         ValueType::Optional { elem } | ValueType::List { elem, .. } => names_a_declared_type(elem),
         ValueType::Map { key, value, .. } => {
             names_a_declared_type(key) || names_a_declared_type(value)
@@ -1998,6 +2032,11 @@ fn part_from_unit(
         ValueType::Map { .. } | ValueType::Set { .. } => {
             Err(crate::forge::value_type::map_unlowered(&ty.to_string()))
         }
+        // docs/adr/0164, D13: no lowering holds a value of a member of an
+        // inductive document yet.
+        ValueType::Inductive { .. } => Err(crate::forge::value_type::inductive_unlowered(
+            &ty.to_string(),
+        )),
         // A number, a truth value, a text, a byte string, and a list or a
         // value that may be absent of them: one type in the unit and the
         // machine.
@@ -2095,7 +2134,8 @@ fn field_from_unit(
             | ValueType::Map { .. }
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
-            | ValueType::Param { .. } => part_from_unit(&field, enums, spelling, held),
+            | ValueType::Param { .. }
+            | ValueType::Inductive { .. } => part_from_unit(&field, enums, spelling, held),
         },
         ValueType::Scalar(_)
         | ValueType::Text { .. }
@@ -2105,7 +2145,8 @@ fn field_from_unit(
         | ValueType::Map { .. }
         | ValueType::Set { .. }
         | ValueType::Decimal(_)
-        | ValueType::Param { .. } => part_from_unit(&field, enums, spelling, held),
+        | ValueType::Param { .. }
+        | ValueType::Inductive { .. } => part_from_unit(&field, enums, spelling, held),
     }
 }
 

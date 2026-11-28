@@ -113,7 +113,8 @@ pub fn unlowered_part(e: &CborEntry) -> Option<&ValueType> {
         | ValueType::Union { .. }
         | ValueType::Map { .. }
         | ValueType::Set { .. }
-        | ValueType::Decimal(_) => false,
+        | ValueType::Decimal(_)
+        | ValueType::Inductive { .. } => false,
     };
     (!printed).then_some(present)
 }
@@ -438,7 +439,8 @@ pub(crate) fn record_field(ty: &ValueType) -> Option<(&'static str, Option<u32>)
         | ValueType::Map { .. }
         | ValueType::Set { .. }
         | ValueType::Decimal(_)
-        | ValueType::Param { .. } => None,
+        | ValueType::Param { .. }
+        | ValueType::Inductive { .. } => None,
     }
 }
 
@@ -869,7 +871,8 @@ fn scalar_record_field_type(l: &LangCtx, ty: &ValueType) -> String {
         | ValueType::Map { .. }
         | ValueType::Set { .. }
         | ValueType::Decimal(_)
-        | ValueType::Param { .. } => String::new(),
+        | ValueType::Param { .. }
+        | ValueType::Inductive { .. } => String::new(),
     }
 }
 
@@ -1031,7 +1034,8 @@ fn render_c(
         | ValueType::Map { .. }
         | ValueType::Set { .. }
         | ValueType::Decimal(_)
-        | ValueType::Param { .. }) => scalar_record_field_type(&l, other),
+        | ValueType::Param { .. }
+        | ValueType::Inductive { .. }) => scalar_record_field_type(&l, other),
     })?;
     crate::forge::generator::insert_c_codec_symbols(&mut ctx, &m.name);
     // A required text or byte string is a fixed array of its capacity beside
@@ -1557,7 +1561,8 @@ fn record_contexts(
             | ValueType::Map { .. }
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
-            | ValueType::Param { .. } => None,
+            | ValueType::Param { .. }
+            | ValueType::Inductive { .. } => None,
         };
         serde_json::json!({
             "name": crate::forge::generator::event_schema_field_ident(&f.id, lang),

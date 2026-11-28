@@ -845,7 +845,8 @@ impl JoinSpelling for PythonSpelling {
             | TypeOf::Map { .. }
             | TypeOf::Set { .. }
             | TypeOf::Decimal(_)
-            | TypeOf::Param { .. } => format!("len({place}) {operator} {n}"),
+            | TypeOf::Param { .. }
+            | TypeOf::Inductive { .. } => format!("len({place}) {operator} {n}"),
         }
     }
 
@@ -1027,7 +1028,8 @@ impl TemplateSpelling for PythonSpelling {
             | TypeOf::Map { .. }
             | TypeOf::Set { .. }
             | TypeOf::Decimal(_)
-            | TypeOf::Param { .. } => Err(refused()),
+            | TypeOf::Param { .. }
+            | TypeOf::Inductive { .. } => Err(refused()),
         }
     }
 

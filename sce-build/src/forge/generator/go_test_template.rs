@@ -472,7 +472,8 @@ impl<'s> GoReading<'s> {
             | TypeOf::Map { .. }
             | TypeOf::Set { .. }
             | TypeOf::Decimal(_)
-            | TypeOf::Param { .. } => None,
+            | TypeOf::Param { .. }
+            | TypeOf::Inductive { .. } => None,
         });
         let none = format!(
             "{OPTIONAL}.None[{}]()",
@@ -523,7 +524,8 @@ impl<'s> CanonicalForm for GoReading<'s> {
             | TypeOf::Map { .. }
             | TypeOf::Set { .. }
             | TypeOf::Decimal(_)
-            | TypeOf::Param { .. } => None,
+            | TypeOf::Param { .. }
+            | TypeOf::Inductive { .. } => None,
         };
         let (ty, field_scope) = declared.unwrap_or_else(|| {
             self.spelling.refuse(format!(
@@ -575,7 +577,8 @@ impl<'s> CanonicalForm for GoReading<'s> {
             | TypeOf::Map { .. }
             | TypeOf::Set { .. }
             | TypeOf::Decimal(_)
-            | TypeOf::Param { .. } => None,
+            | TypeOf::Param { .. }
+            | TypeOf::Inductive { .. } => None,
         };
         let union_scope = union_scope.unwrap_or_else(|| {
             self.spelling.refuse(format!(
@@ -606,7 +609,8 @@ impl<'s> CanonicalForm for GoReading<'s> {
             | TypeOf::Map { .. }
             | TypeOf::Set { .. }
             | TypeOf::Decimal(_)
-            | TypeOf::Param { .. } => None,
+            | TypeOf::Param { .. }
+            | TypeOf::Inductive { .. } => None,
         });
         GoReadingAt {
             ty,
@@ -629,7 +633,8 @@ impl<'s> CanonicalForm for GoReading<'s> {
             | TypeOf::Map { .. }
             | TypeOf::Set { .. }
             | TypeOf::Decimal(_)
-            | TypeOf::Param { .. } => None,
+            | TypeOf::Param { .. }
+            | TypeOf::Inductive { .. } => None,
         });
         GoReadingAt { ty, ..bound }
     }
@@ -1113,7 +1118,8 @@ impl JoinSpelling for GoSpelling {
             | TypeOf::Map { .. }
             | TypeOf::Set { .. }
             | TypeOf::Decimal(_)
-            | TypeOf::Param { .. } => format!("len({place}) {operator} {n}"),
+            | TypeOf::Param { .. }
+            | TypeOf::Inductive { .. } => format!("len({place}) {operator} {n}"),
         }
     }
 
@@ -1312,7 +1318,8 @@ impl TemplateSpelling for GoSpelling {
             | TypeOf::Map { .. }
             | TypeOf::Set { .. }
             | TypeOf::Decimal(_)
-            | TypeOf::Param { .. } => Err(refused()),
+            | TypeOf::Param { .. }
+            | TypeOf::Inductive { .. } => Err(refused()),
         }
     }
 
@@ -1355,7 +1362,8 @@ impl TemplateSpelling for GoSpelling {
             | TypeOf::Map { .. }
             | TypeOf::Set { .. }
             | TypeOf::Decimal(_)
-            | TypeOf::Param { .. }) => {
+            | TypeOf::Param { .. }
+            | TypeOf::Inductive { .. }) => {
                 self.refuse(format!(
                     "an <sce:omit> stands where a value of {other} is sent"
                 ));
@@ -1380,7 +1388,8 @@ impl TemplateSpelling for GoSpelling {
             | TypeOf::Map { .. }
             | TypeOf::Set { .. }
             | TypeOf::Decimal(_)
-            | TypeOf::Param { .. } => value,
+            | TypeOf::Param { .. }
+            | TypeOf::Inductive { .. } => value,
         }
     }
 

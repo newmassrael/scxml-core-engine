@@ -318,7 +318,8 @@ impl ListElem {
             | ValueType::Map { .. }
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
-            | ValueType::Param { .. } => None,
+            | ValueType::Param { .. }
+            | ValueType::Inductive { .. } => None,
         }
     }
 
@@ -337,7 +338,8 @@ impl ListElem {
             | ValueType::Map { .. }
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
-            | ValueType::Param { .. } => None,
+            | ValueType::Param { .. }
+            | ValueType::Inductive { .. } => None,
         }
     }
 
@@ -457,6 +459,10 @@ impl OptionalElem {
             // typing (docs/adr/0162, Order of work), and no statechart holds one
             // until then, so it is refused by name before an expression is typed.
             ValueType::Decimal(_) => Self::Record,
+            // A tree of a member of an inductive document, like a record, has
+            // no operand type; no statechart holds one yet (docs/adr/0164,
+            // D13), so it is refused by name before an expression is typed.
+            ValueType::Inductive { .. } => Self::Record,
             ValueType::List { elem, .. } => Self::List(ListElem::of_value(elem)),
             ValueType::Optional { elem } => Self::of_element(elem),
             ValueType::Param { .. } => {
@@ -922,6 +928,9 @@ impl InferredType {
             // A map and a set are no operand (docs/adr/0108, D2): each is read
             // through `len`, `has` and the value at a key (D3).
             ValueType::Map { .. } | ValueType::Set { .. } | ValueType::Decimal(_) => Self::Unknown,
+            // A tree is read through its places, never as an operand
+            // (docs/adr/0164, D6).
+            ValueType::Inductive { .. } => Self::Unknown,
             ValueType::List { elem, .. } => Self::List(ListElem::of_value(elem)),
             ValueType::Param { .. } => {
                 unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
@@ -1866,7 +1875,8 @@ impl MapUnits {
             | ValueType::Map { .. }
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
-            | ValueType::Param { .. } => None,
+            | ValueType::Param { .. }
+            | ValueType::Inductive { .. } => None,
         }
     }
 
@@ -1887,7 +1897,8 @@ impl MapUnits {
             | AlgorithmValueType::Map { .. }
             | AlgorithmValueType::Set { .. }
             | AlgorithmValueType::Decimal(_)
-            | AlgorithmValueType::Param { .. } => None,
+            | AlgorithmValueType::Param { .. }
+            | AlgorithmValueType::Inductive { .. } => None,
         }
     }
 }
@@ -1991,7 +2002,8 @@ impl<'a> TypeCtx<'a> {
             | ValueType::Map { .. }
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
-            | ValueType::Param { .. } => None,
+            | ValueType::Param { .. }
+            | ValueType::Inductive { .. } => None,
         }
     }
 

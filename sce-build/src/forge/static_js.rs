@@ -689,7 +689,8 @@ pub(crate) fn key_descriptor(
         | ValueType::List { .. }
         | ValueType::Map { .. }
         | ValueType::Set { .. }
-        | ValueType::Decimal(_) => None,
+        | ValueType::Decimal(_)
+        | ValueType::Inductive { .. } => None,
         ValueType::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
         }

@@ -432,6 +432,10 @@ const FIXTURE_PER_KIND: &[(&str, &str)] = &[
     // view table, a join of each kind, a where, a group of every column and an
     // order.
     ("view", "view_ast_export_min.scxml"),
+    // docs/adr/0164, D1: an inductive document of a record member and a union
+    // member that recurse through each other, a case of each kind among the
+    // union's.
+    ("inductive", "inductive_ast_export_min.scxml"),
 ];
 
 #[test]

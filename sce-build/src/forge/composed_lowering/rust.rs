@@ -421,7 +421,8 @@ pub(crate) fn rust_saved_read(
         | ValueType::Record { .. }
         | ValueType::Union { .. }
         | ValueType::Decimal(_)
-        | ValueType::Param { .. } => None,
+        | ValueType::Param { .. }
+        | ValueType::Inductive { .. } => None,
     }
 }
 

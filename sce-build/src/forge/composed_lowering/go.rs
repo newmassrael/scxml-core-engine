@@ -278,6 +278,13 @@ fn go_saved_writer(
         ValueType::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
         }
+        // docs/adr/0164, D13: no lowering holds a value of a member of an
+        // inductive document yet.
+        ValueType::Inductive { .. } => {
+            return Err(crate::forge::value_type::inductive_unlowered(
+                &ty.to_string(),
+            ))
+        }
     })
 }
 
@@ -340,6 +347,13 @@ fn go_saved_reader(
         }
         ValueType::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
+        // docs/adr/0164, D13: no lowering holds a value of a member of an
+        // inductive document yet.
+        ValueType::Inductive { .. } => {
+            return Err(crate::forge::value_type::inductive_unlowered(
+                &ty.to_string(),
+            ))
         }
     })
 }
@@ -495,6 +509,13 @@ fn go_bound_check(
         }
         ValueType::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
+        // docs/adr/0164, D13: no lowering holds a value of a member of an
+        // inductive document yet.
+        ValueType::Inductive { .. } => {
+            return Err(crate::forge::value_type::inductive_unlowered(
+                &ty.to_string(),
+            ))
         }
     })
 }
@@ -902,7 +923,10 @@ impl ComposedSpelling for GoComposed<'_> {
         Some(match ty {
             ValueType::List { .. } => self.copy_whole(held, false),
             // No unit holds a map, which has no wire form (docs/adr/0108, D7).
-            ValueType::Map { .. } | ValueType::Set { .. } | ValueType::Decimal(_) => return None,
+            ValueType::Map { .. }
+            | ValueType::Set { .. }
+            | ValueType::Decimal(_)
+            | ValueType::Inductive { .. } => return None,
             ValueType::Scalar(_)
             | ValueType::Text { .. }
             | ValueType::Bytes { .. }

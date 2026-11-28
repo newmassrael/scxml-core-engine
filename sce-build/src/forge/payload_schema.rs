@@ -1278,6 +1278,7 @@ mod tests {
                 "a decimal's grammar lands with its reader ({})",
                 crate::forge::value_type::DECIMAL_LANDING
             ),
+            ValueType::Inductive { .. } => unreachable!("{NO_MEMBER_PAYLOAD}"),
             ValueType::Param { .. } => {
                 unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
             }
@@ -1287,6 +1288,10 @@ mod tests {
     /// Why the walks of a value below meet no map: a map has no wire form, so
     /// no event schema's field holds one (docs/adr/0108, D7).
     const NO_MAP_PAYLOAD: &str = "no fixture schema holds a map, which has no wire form";
+
+    /// Why the walks of a value below meet no member of an inductive document:
+    /// no fixture schema holds one (docs/adr/0164, D2).
+    const NO_MEMBER_PAYLOAD: &str = "no fixture schema holds a member of an inductive document";
 
     /// The value of `ty` that holds least: a list as many of its element's
     /// smallest as its lower count needs (docs/adr/0086, section 15).
@@ -1329,6 +1334,7 @@ mod tests {
                 "a decimal's grammar lands with its reader ({})",
                 crate::forge::value_type::DECIMAL_LANDING
             ),
+            ValueType::Inductive { .. } => unreachable!("{NO_MEMBER_PAYLOAD}"),
             ValueType::Param { .. } => {
                 unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
             }
@@ -1412,6 +1418,7 @@ mod tests {
                 "a decimal's grammar lands with its reader ({})",
                 crate::forge::value_type::DECIMAL_LANDING
             ),
+            ValueType::Inductive { .. } => unreachable!("{NO_MEMBER_PAYLOAD}"),
             ValueType::Param { .. } => {
                 unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
             }

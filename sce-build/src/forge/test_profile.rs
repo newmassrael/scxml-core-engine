@@ -143,7 +143,13 @@ pub fn union_reached(ty: &ValueType, scope: &TypeScope) -> Option<String> {
             union_reached(key, scope).or_else(|| union_reached(value, scope))
         }
         TypeOf::Set { key, .. } => union_reached(key, scope),
-        TypeOf::Scalar(_) | TypeOf::Text { .. } | TypeOf::Bytes { .. } | TypeOf::Decimal(_) => None,
+        // A test's type holds no tree of a member of an inductive document,
+        // refused where the type is read (docs/adr/0164, D13).
+        TypeOf::Scalar(_)
+        | TypeOf::Text { .. }
+        | TypeOf::Bytes { .. }
+        | TypeOf::Decimal(_)
+        | TypeOf::Inductive { .. } => None,
         TypeOf::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
         }
@@ -191,7 +197,11 @@ pub fn fieldless_record_reached(ty: &ValueType, scope: &TypeScope) -> Option<Str
             fieldless_record_reached(key, scope).or_else(|| fieldless_record_reached(value, scope))
         }
         TypeOf::Set { key, .. } => fieldless_record_reached(key, scope),
-        TypeOf::Scalar(_) | TypeOf::Text { .. } | TypeOf::Bytes { .. } | TypeOf::Decimal(_) => None,
+        TypeOf::Scalar(_)
+        | TypeOf::Text { .. }
+        | TypeOf::Bytes { .. }
+        | TypeOf::Decimal(_)
+        | TypeOf::Inductive { .. } => None,
         TypeOf::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
         }
@@ -211,7 +221,8 @@ pub fn holds_float(ty: &ValueType) -> bool {
         | TypeOf::Bytes { .. }
         | TypeOf::Record { .. }
         | TypeOf::Union { .. }
-        | TypeOf::Decimal(_) => false,
+        | TypeOf::Decimal(_)
+        | TypeOf::Inductive { .. } => false,
         TypeOf::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
         }
@@ -265,6 +276,10 @@ pub fn literal_of(ty: &ValueType, text: &str) -> Result<(), String> {
             ty.constructor()
         )),
         TypeOf::Decimal(_) => Err(crate::forge::value_type::decimal_unlowered(&ty.to_string())),
+        // Nor a tree of a member of an inductive document (docs/adr/0164, D13).
+        TypeOf::Inductive { .. } => Err(crate::forge::value_type::inductive_unlowered(
+            &ty.to_string(),
+        )),
         TypeOf::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
         }
@@ -332,7 +347,8 @@ pub fn present(ty: &ValueType) -> &ValueType {
         | TypeOf::Map { .. }
         | TypeOf::Set { .. }
         | TypeOf::Decimal(_)
-        | TypeOf::Param { .. }) => other,
+        | TypeOf::Param { .. }
+        | TypeOf::Inductive { .. }) => other,
     }
 }
 
@@ -354,6 +370,7 @@ pub fn matcher_admitted(form: &TestMatcherForm, ty: &ValueType) -> Result<(), St
             | TypeOf::Map { .. }
             | TypeOf::Set { .. }
             | TypeOf::Optional { .. }
+            | TypeOf::Inductive { .. }
             | TypeOf::Decimal(_) => false,
             TypeOf::Param { .. } => {
                 unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
@@ -438,7 +455,8 @@ pub fn list_element(ty: &ValueType) -> Option<&ValueType> {
         | TypeOf::Map { .. }
         | TypeOf::Set { .. }
         | TypeOf::Decimal(_)
-        | TypeOf::Param { .. } => None,
+        | TypeOf::Param { .. }
+        | TypeOf::Inductive { .. } => None,
     }
 }
 

@@ -308,6 +308,12 @@ pub(super) fn type_expr(
             &ty.to_string(),
             "the TTCN-3 export",
         ))),
+        // docs/adr/0164, D13: the export writes no recursive type, and refuses
+        // a value of a member of an inductive document by name.
+        TypeOf::Inductive { .. } => Err(site.refuse(format!(
+            "{ty} is a value of a member of an inductive document, which the TTCN-3 export \
+             does not write (docs/adr/0164, D13)"
+        ))),
         TypeOf::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
         }
@@ -429,7 +435,8 @@ fn record(
             | TypeOf::Map { .. }
             | TypeOf::Set { .. }
             | TypeOf::Decimal(_)
-            | TypeOf::Param { .. }) => (type_expr(other, &document.scope, &site)?, false),
+            | TypeOf::Param { .. }
+            | TypeOf::Inductive { .. }) => (type_expr(other, &document.scope, &site)?, false),
         };
         fields.push(Field {
             name: field.id.clone(),

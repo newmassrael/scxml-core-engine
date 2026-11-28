@@ -843,6 +843,9 @@ pub(super) fn unwritten(ty: &ValueType, scope: &TypeScope) -> Option<String> {
             &ty.to_string(),
             crate::generator::Language::Swift,
         )),
+        TypeOf::Inductive { .. } => Some(crate::forge::value_type::inductive_unlowered(
+            &ty.to_string(),
+        )),
         TypeOf::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
         }
@@ -939,7 +942,8 @@ impl JoinSpelling for SwiftSpelling {
             | TypeOf::Map { .. }
             | TypeOf::Set { .. }
             | TypeOf::Decimal(_)
-            | TypeOf::Param { .. } => format!("{place}.count {operator} {n}"),
+            | TypeOf::Param { .. }
+            | TypeOf::Inductive { .. } => format!("{place}.count {operator} {n}"),
         }
     }
 
@@ -1129,7 +1133,8 @@ impl TemplateSpelling for SwiftSpelling {
             | TypeOf::Map { .. }
             | TypeOf::Set { .. }
             | TypeOf::Decimal(_)
-            | TypeOf::Param { .. } => Err(refused()),
+            | TypeOf::Param { .. }
+            | TypeOf::Inductive { .. } => Err(refused()),
         }
     }
 

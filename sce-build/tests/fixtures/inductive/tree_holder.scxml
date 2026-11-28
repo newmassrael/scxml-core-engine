@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0164, D6 and D11: a statechart that holds a tree of labelled
+     nodes in a variable of the type record:Tree[8], built whole from its
+     label; its model refuses the variable by name. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       initial="idle"
+       datamodel="sce-static"
+       name="tree_holder">
+  <sce:import kind="inductive" src="labelled_tree.scxml" member="Node" as="Tree"/>
+  <datamodel>
+    <data id="tree" sce:type="record:Tree[8]">
+      <sce:set name="label" expr="0"/>
+    </data>
+  </datamodel>
+  <state id="idle">
+    <transition event="tick" target="idle"/>
+  </state>
+</scxml>

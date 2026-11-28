@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A field that holds a tree of the union member at bounds its smallest value
+     fits: one node on one level is a leaf (docs/adr/0164, D3). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="pair_fits" sce:event-name="inductive.fits">
+  <sce:import kind="inductive" src="pair_tree.scxml" member="Tree" as="Tree"/>
+  <datamodel>
+    <data id="tree" sce:type="union:Tree[tree_nodes=1, depth 1]" sce:direction="in"/>
+  </datamodel>
+</scxml>

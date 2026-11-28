@@ -62,7 +62,8 @@ impl Place {
             | ValueType::Map { .. }
             | ValueType::Set { .. }
             | ValueType::Record { .. }
-            | ValueType::Union { .. } => true,
+            | ValueType::Union { .. }
+            | ValueType::Inductive { .. } => true,
             ValueType::Optional { elem } => matches!(
                 **elem,
                 ValueType::List { .. }
@@ -94,7 +95,8 @@ impl Place {
             | ValueType::Map { .. }
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
-            | ValueType::Param { .. } => None,
+            | ValueType::Param { .. }
+            | ValueType::Inductive { .. } => None,
         }
     }
 
@@ -115,7 +117,8 @@ impl Place {
             | ValueType::Map { .. }
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
-            | ValueType::Param { .. } => None,
+            | ValueType::Param { .. }
+            | ValueType::Inductive { .. } => None,
         }
     }
 
@@ -147,7 +150,8 @@ impl Place {
             | ValueType::Union { .. }
             | ValueType::List { .. }
             | ValueType::Decimal(_)
-            | ValueType::Param { .. } => None,
+            | ValueType::Param { .. }
+            | ValueType::Inductive { .. } => None,
         }
     }
 
@@ -169,7 +173,8 @@ impl Place {
             | ValueType::List { .. }
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
-            | ValueType::Param { .. } => None,
+            | ValueType::Param { .. }
+            | ValueType::Inductive { .. } => None,
         }
     }
 }
@@ -572,7 +577,8 @@ pub fn holds_composition(base: Option<&TypeScope>, at: &Place) -> bool {
             | ValueType::Map { .. }
             | ValueType::Set { .. }
             | ValueType::Record { .. }
-            | ValueType::Union { .. } => true,
+            | ValueType::Union { .. }
+            | ValueType::Inductive { .. } => true,
             ValueType::Optional { elem } => composed(elem),
             // docs/adr/0166, D5: a parameter's shape is its instance's.
             ValueType::Scalar(_)
@@ -594,7 +600,8 @@ pub fn holds_composition(base: Option<&TypeScope>, at: &Place) -> bool {
         | ValueType::Map { .. }
         | ValueType::Set { .. }
         | ValueType::Decimal(_)
-        | ValueType::Param { .. }) => composed(other),
+        | ValueType::Param { .. }
+        | ValueType::Inductive { .. }) => composed(other),
     }
 }
 

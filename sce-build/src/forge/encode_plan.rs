@@ -1910,7 +1910,8 @@ fn shape_of(ty: &ValueType, env: &dyn TypeEnv, records: &mut Vec<String>) -> Cbo
         ValueType::Map { .. }
         | ValueType::Set { .. }
         | ValueType::Decimal(_)
-        | ValueType::Param { .. } => CborShape::Unresolved {
+        | ValueType::Param { .. }
+        | ValueType::Inductive { .. } => CborShape::Unresolved {
             what: ty.to_string(),
         },
     }
@@ -2028,7 +2029,8 @@ pub fn lacked_value(
         | ValueType::Map { .. }
         | ValueType::Set { .. }
         | ValueType::Decimal(_)
-        | ValueType::Param { .. } => default_cbor(ty, added.default.as_deref()?, env),
+        | ValueType::Param { .. }
+        | ValueType::Inductive { .. } => default_cbor(ty, added.default.as_deref()?, env),
     }
 }
 
@@ -2085,7 +2087,8 @@ fn default_cbor(ty: &ValueType, text: &str, env: &dyn TypeEnv) -> Option<Vec<u8>
         | ValueType::Map { .. }
         | ValueType::Set { .. }
         | ValueType::Decimal(_)
-        | ValueType::Param { .. } => None,
+        | ValueType::Param { .. }
+        | ValueType::Inductive { .. } => None,
     }
 }
 

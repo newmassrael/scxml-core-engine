@@ -347,7 +347,7 @@ use crate::forge::model::{
     TransformModel, ValidatorModel, WorkerModel,
 };
 use crate::forge::model::{ExplorationModel, PropertiesModel, Property, PropertyForm};
-use crate::forge::model::{HoleKind, TemplatePart, UnionModel};
+use crate::forge::model::{HoleKind, InductiveModel, MemberBody, TemplatePart, UnionModel};
 use crate::forge::model::{
     TestCaseModel, TestConfigurationModel, TestMatcher, TestMatcherForm, TestPortTypeModel,
     TestSuiteModel, TestTemplateModel, TestValue,
@@ -580,6 +580,7 @@ pub fn render_nodes(
         ForgeDocument::FeatureModel(m) => Ok(render_feature_model(m)),
         ForgeDocument::TextTemplate(m) => Ok(render_text_template(m)),
         ForgeDocument::Union(m) => Ok(render_union(m)),
+        ForgeDocument::Inductive(m) => render_inductive(m),
         ForgeDocument::TestTemplate(m) => Ok(render_test_template(m)),
         ForgeDocument::TestPortType(m) => Ok(render_test_port_type(m)),
         ForgeDocument::TestConfiguration(m) => Ok(render_test_configuration(m)),
@@ -2539,6 +2540,13 @@ fn render_text_template(m: &TextTemplateModel) -> Vec<Node> {
 /// one word wherever it stands.
 fn render_union(m: &UnionModel) -> Vec<Node> {
     let mut out = Out::new();
+    union_lines(&mut out, m);
+    out.nodes
+}
+
+/// A union's head line and its cases nested under it: a union document's, and
+/// a union member's of an inductive document, written alike.
+fn union_lines(out: &mut Out, m: &UnionModel) {
     out.line_of(vec![
         Part::Word(Word::Union),
         Part::Text(format!(
@@ -2557,7 +2565,40 @@ fn render_union(m: &UnionModel) -> Vec<Node> {
             out.line(&line);
         }
     });
-    out.nodes
+}
+
+/// An inductive document (docs/adr/0164, D1): its head, its revision where it
+/// states one, and each member nested under it in document order, a record
+/// member as the line `record <name>` and its fields as an event schema's are
+/// written, a union member as a union is.
+fn render_inductive(m: &InductiveModel) -> Result<Vec<Node>, Unsupported> {
+    let mut out = Out::new();
+    out.line_of(vec![
+        Part::Word(Word::Inductive),
+        Part::Text(text(&m.name).into_owned()),
+    ]);
+    out.nested(|out| {
+        if let Some(revision) = m.revision {
+            out.line(&format!("revision {revision}"));
+        }
+        for member in &m.members {
+            match &member.body {
+                MemberBody::Record { fields } => {
+                    out.line(&format!("record {}", text(&member.name)));
+                    out.nested(|out| {
+                        for f in fields {
+                            render_typed_field(f, &f.sce_type.to_string(), out);
+                        }
+                    });
+                }
+                MemberBody::Union(union) => union_lines(out, union),
+            }
+        }
+    });
+    if let Some(gap) = out.refused {
+        return Err(Unsupported::feature("inductive", gap));
+    }
+    Ok(out.nodes)
 }
 
 // ── Test profile (docs/SCE_TEST_PROFILE.md §11) ────────────────

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A field that holds a trie, whose nodes hold a map of children: a value of
+     it stands in no wire position (docs/adr/0164, D9). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="trie_field" sce:event-name="inductive.trie">
+  <sce:import kind="inductive" src="key_trie.scxml" member="Node" as="Trie"/>
+  <datamodel>
+    <data id="routes" sce:type="record:Trie[16]" sce:direction="in"/>
+  </datamodel>
+</scxml>

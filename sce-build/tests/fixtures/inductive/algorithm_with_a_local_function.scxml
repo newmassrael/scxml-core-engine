@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0164, D8: an algorithm whose local function recurses on the
+     parts of a configuration value, its measure the value. No lowering holds a
+     recursion yet, so the document is refused by name at its local function. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="algorithm" name="config_has_none">
+  <sce:import kind="inductive" src="tree_value.scxml" member="Value" as="Config"/>
+  <sce:import kind="enum" src="value_kind.scxml" as="ValueKind"/>
+  <sce:signature>
+    <sce:param name="v" type="union:Config[64]"/>
+    <sce:return type="bool"/>
+  </sce:signature>
+  <sce:body>
+    <sce:return expr="hasNone(v)"/>
+  </sce:body>
+  <sce:function name="hasNone">
+    <sce:signature>
+      <sce:param name="v" type="union:Config[64]"/>
+      <sce:measure param="v"/>
+      <sce:return type="bool"/>
+    </sce:signature>
+    <sce:body>
+      <sce:if cond="v.kind === ValueKind.none">
+        <sce:return expr="true"/>
+      </sce:if>
+      <sce:return expr="false"/>
+    </sce:body>
+  </sce:function>
+</scxml>

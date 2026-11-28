@@ -537,6 +537,13 @@ pub(crate) fn c11_path_len(
         ValueType::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
         }
+        // docs/adr/0164, D13: no lowering holds a value of a member of an
+        // inductive document yet.
+        ValueType::Inductive { .. } => {
+            return Err(crate::forge::value_type::inductive_unlowered(
+                &ty.to_string(),
+            ))
+        }
     })
 }
 
@@ -1105,7 +1112,8 @@ impl ComposedSpelling for C11Composed<'_> {
                     | ValueType::Map { .. }
                     | ValueType::Set { .. }
                     | ValueType::Decimal(_)
-                    | ValueType::Param { .. } => return None,
+                    | ValueType::Param { .. }
+                    | ValueType::Inductive { .. } => return None,
                 };
                 let list = self.list_type(&elem, max.max);
                 let value = value_of(held);
@@ -1117,7 +1125,8 @@ impl ComposedSpelling for C11Composed<'_> {
             | ValueType::Map { .. }
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
-            | ValueType::Param { .. } => None,
+            | ValueType::Param { .. }
+            | ValueType::Inductive { .. } => None,
         }
     }
     // A unit holds a list or a value that may be absent inside a composition
@@ -1147,7 +1156,8 @@ impl ComposedSpelling for C11Composed<'_> {
             | ValueType::Map { .. }
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
-            | ValueType::Param { .. } => false,
+            | ValueType::Param { .. }
+            | ValueType::Inductive { .. } => false,
         }
     }
     // A C11 machine holds an enum in the type its document's own header
@@ -1823,6 +1833,11 @@ fn c11_saved_writer(
         ValueType::Map { .. } | ValueType::Set { .. } => {
             return Err(crate::forge::value_type::map_unlowered(&ty.to_string()))
         }
+        // docs/adr/0164, D13: no lowering holds a value of a member of an
+        // inductive document yet.
+        ValueType::Inductive { .. } => {
+            return Err(crate::forge::value_type::inductive_unlowered(&ty.to_string()))
+        }
         ValueType::Param { .. } => unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING),
     })
 }
@@ -1922,6 +1937,13 @@ fn c11_saved_reader(
         }
         ValueType::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
+        // docs/adr/0164, D13: no lowering holds a value of a member of an
+        // inductive document yet.
+        ValueType::Inductive { .. } => {
+            return Err(crate::forge::value_type::inductive_unlowered(
+                &ty.to_string(),
+            ))
         }
     })
 }

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0164, D1 and D9: a trie of key paths, each node holding its
+     children by their chunk in a map, and a child for a wildcard chunk. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="inductive" name="key_trie">
+  <sce:import kind="event-schema" src="number.scxml" as="Route"/>
+  <sce:record name="Node">
+    <datamodel>
+      <data id="route" sce:type="optional&lt;record:Route&gt;" sce:direction="in"/>
+      <data id="literal" sce:type="map&lt;string[chunk=16], record:Node&gt;[fanout=4]" sce:direction="in"/>
+      <data id="wild" sce:type="optional&lt;record:Node&gt;" sce:direction="in"/>
+    </datamodel>
+  </sce:record>
+</scxml>

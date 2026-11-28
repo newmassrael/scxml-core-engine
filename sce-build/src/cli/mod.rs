@@ -15436,6 +15436,9 @@ fn cmd_payload_schema(
     {
         error_format.emit_forge_and_exit(&positions.authored(e));
     }
+    if let Err(e) = crate::forge::inductive::check(&parsed, base_dir, doc_label.diagnostic_label) {
+        error_format.emit_forge_and_exit(&positions.authored(e));
+    }
     let format = match format {
         PayloadSchemaFormat::JsonSchema => crate::forge::payload_schema::PayloadFormat::JsonSchema,
         PayloadSchemaFormat::Gbnf => crate::forge::payload_schema::PayloadFormat::Gbnf,

@@ -567,7 +567,8 @@ pub(crate) fn record_field_place(
         | ValueType::Map { .. }
         | ValueType::Set { .. }
         | ValueType::Decimal(_)
-        | ValueType::Param { .. } => false,
+        | ValueType::Param { .. }
+        | ValueType::Inductive { .. } => false,
     };
     holds_a_record.then_some((path, place))
 }
@@ -921,7 +922,8 @@ pub(crate) fn holds_whole_union(ty: &crate::forge::value_type::ValueType) -> boo
         | ValueType::Map { .. }
         | ValueType::Set { .. }
         | ValueType::Decimal(_)
-        | ValueType::Param { .. } => false,
+        | ValueType::Param { .. }
+        | ValueType::Inductive { .. } => false,
     }
 }
 
@@ -1135,7 +1137,8 @@ fn enum_field_aliases(
             | crate::forge::value_type::ValueType::Map { .. }
             | crate::forge::value_type::ValueType::Set { .. }
             | crate::forge::value_type::ValueType::Decimal(_)
-            | crate::forge::value_type::ValueType::Param { .. } => None,
+            | crate::forge::value_type::ValueType::Param { .. }
+            | crate::forge::value_type::ValueType::Inductive { .. } => None,
         }
     }
     schema
@@ -1157,7 +1160,8 @@ fn enum_field_aliases(
             | ValueType::Map { .. }
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
-            | ValueType::Param { .. }) => enum_alias(ty).map(|alias| (field.id.clone(), alias)),
+            | ValueType::Param { .. }
+            | ValueType::Inductive { .. }) => enum_alias(ty).map(|alias| (field.id.clone(), alias)),
         })
 }
 
@@ -1201,6 +1205,9 @@ impl crate::forge::value_type::TypeIdentity for StatechartNames {
         from == to
     }
     fn same_union(&self, from: &str, to: &str) -> bool {
+        from == to
+    }
+    fn same_member(&self, from: &str, to: &str) -> bool {
         from == to
     }
 }
@@ -1248,6 +1255,19 @@ impl crate::forge::value_type::TypeIdentity for ScopedNames<'_> {
             scope
                 .and_then(|scope| scope.unions.get(alias))
                 .map(|union| union.identity.clone())
+        };
+        matches!(
+            (identity(self.from, from), identity(self.to, to)),
+            (Some(a), Some(b)) if a == b
+        )
+    }
+    // Two members are one type when their aliases resolve to one member of one
+    // inductive document (docs/adr/0164, D1).
+    fn same_member(&self, from: &str, to: &str) -> bool {
+        let identity = |scope: Option<&crate::forge::value_type::TypeScope>, alias: &str| {
+            scope
+                .and_then(|scope| scope.members.get(alias))
+                .map(|member| member.identity.clone())
         };
         matches!(
             (identity(self.from, from), identity(self.to, to)),
@@ -2602,7 +2622,8 @@ impl<'a> Judge<'a> {
             | ValueType::Map { .. }
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
-            | ValueType::Param { .. }) => {
+            | ValueType::Param { .. }
+            | ValueType::Inductive { .. }) => {
                 let slot = other
                     .scalar()
                     .map_or(InferredType::Unknown, InferredType::from_sce_type);
@@ -3022,7 +3043,8 @@ impl<'a> Judge<'a> {
                     | ValueType::Map { .. }
                     | ValueType::Set { .. }
                     | ValueType::Decimal(_)
-                    | ValueType::Param { .. }) => {
+                    | ValueType::Param { .. }
+                    | ValueType::Inductive { .. }) => {
                         let slot = other
                             .scalar()
                             .map_or(InferredType::Unknown, InferredType::from_sce_type);
@@ -3227,7 +3249,8 @@ impl<'a> Judge<'a> {
             | ValueType::Map { .. }
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
-            | ValueType::Param { .. }) => {
+            | ValueType::Param { .. }
+            | ValueType::Inductive { .. }) => {
                 let slot = other
                     .scalar()
                     .map_or(InferredType::Unknown, InferredType::from_sce_type);
@@ -3368,7 +3391,8 @@ impl<'a> Judge<'a> {
                 | crate::forge::model::AlgorithmValueType::Map { .. }
                 | crate::forge::model::AlgorithmValueType::Set { .. }
                 | crate::forge::model::AlgorithmValueType::Decimal(_)
-                | crate::forge::model::AlgorithmValueType::Param { .. } => None,
+                | crate::forge::model::AlgorithmValueType::Param { .. }
+                | crate::forge::model::AlgorithmValueType::Inductive { .. } => None,
             }
         };
         let location_fits = variable(location).is_some_and(|var| {
@@ -3858,7 +3882,8 @@ impl<'a> Judge<'a> {
             | crate::forge::model::AlgorithmValueType::Union { .. }
             | crate::forge::model::AlgorithmValueType::List { .. }
             | crate::forge::model::AlgorithmValueType::Decimal(_)
-            | crate::forge::model::AlgorithmValueType::Param { .. } => {
+            | crate::forge::model::AlgorithmValueType::Param { .. }
+            | crate::forge::model::AlgorithmValueType::Inductive { .. } => {
                 return Err(unread(crate::forge::value_type::map_unlowered(
                     &keyed.to_string(),
                 )))
@@ -4232,7 +4257,8 @@ impl<'a> Judge<'a> {
                 | crate::forge::model::AlgorithmValueType::Map { .. }
                 | crate::forge::model::AlgorithmValueType::Set { .. }
                 | crate::forge::model::AlgorithmValueType::Decimal(_)
-                | crate::forge::model::AlgorithmValueType::Param { .. } => return None,
+                | crate::forge::model::AlgorithmValueType::Param { .. }
+                | crate::forge::model::AlgorithmValueType::Inductive { .. } => return None,
             },
             crate::forge::model::AlgorithmValueType::Scalar(_)
             | crate::forge::model::AlgorithmValueType::Text { .. }
@@ -4242,7 +4268,8 @@ impl<'a> Judge<'a> {
             | crate::forge::model::AlgorithmValueType::Map { .. }
             | crate::forge::model::AlgorithmValueType::Set { .. }
             | crate::forge::model::AlgorithmValueType::Decimal(_)
-            | crate::forge::model::AlgorithmValueType::Param { .. } => return None,
+            | crate::forge::model::AlgorithmValueType::Param { .. }
+            | crate::forge::model::AlgorithmValueType::Inductive { .. } => return None,
         };
         let at_expr = action.spellings.get("expr");
         let written = action.expr.trim();
@@ -4295,7 +4322,8 @@ impl<'a> Judge<'a> {
                     | ValueType::Map { .. }
                     | ValueType::Set { .. }
                     | ValueType::Decimal(_)
-                    | ValueType::Param { .. } => return false,
+                    | ValueType::Param { .. }
+                    | ValueType::Inductive { .. } => return false,
                 },
                 _ => return false,
             };
@@ -4488,7 +4516,8 @@ impl<'a> Judge<'a> {
             | ValueType::Map { .. }
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
-            | ValueType::Param { .. }) => (present, false),
+            | ValueType::Param { .. }
+            | ValueType::Inductive { .. }) => (present, false),
         };
         let record = crate::forge::value_path::Place {
             ty,
@@ -7039,7 +7068,8 @@ impl<'a> Judge<'a> {
             | crate::forge::model::AlgorithmValueType::List { .. }
             | crate::forge::model::AlgorithmValueType::Set { .. }
             | crate::forge::model::AlgorithmValueType::Decimal(_)
-            | crate::forge::model::AlgorithmValueType::Param { .. } => None,
+            | crate::forge::model::AlgorithmValueType::Param { .. }
+            | crate::forge::model::AlgorithmValueType::Inductive { .. } => None,
         });
         let (held, part, at) = match map_value {
             Some(value) => (Some(value), format!("a value of the map `{list}`"), "key"),

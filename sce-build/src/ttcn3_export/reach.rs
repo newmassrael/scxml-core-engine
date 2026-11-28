@@ -184,6 +184,7 @@ pub(super) fn check_document(
     crate::forge::cycle_check::check(parsed, dir, label)?;
     crate::forge::schema_revision::check(parsed, dir, label)?;
     crate::forge::union_check::check(parsed, dir, label)?;
+    crate::forge::inductive::check(parsed, dir, label)?;
     crate::forge::test_template_check::check(parsed, dir, label)?;
     crate::forge::test_profile_assembly::check(parsed, dir, label)?;
     Ok(())

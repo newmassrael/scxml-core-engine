@@ -641,6 +641,15 @@ impl LentNames<'_> {
             AlgorithmValueType::Param { .. } => {
                 unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
             }
+            // docs/adr/0164, D13: no call crosses a tree of a member of an
+            // inductive document yet.
+            AlgorithmValueType::Inductive { .. } => {
+                return Err(format!(
+                    "its {} holds {}",
+                    self.what,
+                    crate::forge::value_type::inductive_unlowered(&ty.to_string())
+                ))
+            }
         })
     }
 }
@@ -817,10 +826,13 @@ fn value_signature(
                 | AlgorithmValueType::Map { .. }
                 | AlgorithmValueType::Set { .. }
                 | AlgorithmValueType::Decimal(_)
-                | AlgorithmValueType::Param { .. }) => Err(composed(other)),
+                | AlgorithmValueType::Param { .. }
+                | AlgorithmValueType::Inductive { .. }) => Err(composed(other)),
             },
             AlgorithmValueType::Decimal(_) => Err(composed(ty)),
-            AlgorithmValueType::Map { .. } | AlgorithmValueType::Set { .. } => Err(composed(ty)),
+            AlgorithmValueType::Map { .. }
+            | AlgorithmValueType::Set { .. }
+            | AlgorithmValueType::Inductive { .. } => Err(composed(ty)),
             AlgorithmValueType::Optional { elem } => match &**elem {
                 // A value that may be absent, of a number, a `bool` or a text: the
                 // same type on both sides, handed over and taken back as it is
@@ -852,7 +864,8 @@ fn value_signature(
                 | AlgorithmValueType::Map { .. }
                 | AlgorithmValueType::Set { .. }
                 | AlgorithmValueType::Decimal(_)
-                | AlgorithmValueType::Param { .. }) => Err(composed(other)),
+                | AlgorithmValueType::Param { .. }
+                | AlgorithmValueType::Inductive { .. }) => Err(composed(other)),
             },
             AlgorithmValueType::Param { .. } => {
                 unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
@@ -900,7 +913,8 @@ fn value_signature(
                 | AlgorithmValueType::Union { .. }
                 | AlgorithmValueType::List { .. }
                 | AlgorithmValueType::Decimal(_)
-                | AlgorithmValueType::Param { .. }) => slot(&name, ty),
+                | AlgorithmValueType::Param { .. }
+                | AlgorithmValueType::Inductive { .. }) => slot(&name, ty),
             }
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -919,7 +933,8 @@ fn value_signature(
             | AlgorithmValueType::Union { .. }
             | AlgorithmValueType::List { .. }
             | AlgorithmValueType::Decimal(_)
-            | AlgorithmValueType::Param { .. }) => slot("return", t),
+            | AlgorithmValueType::Param { .. }
+            | AlgorithmValueType::Inductive { .. }) => slot("return", t),
         })
         .transpose()?;
     let max_size = match &ret {
@@ -963,7 +978,8 @@ fn returned_length(signature: &AlgorithmSignature) -> Option<u32> {
         | AlgorithmValueType::Map { .. }
         | AlgorithmValueType::Set { .. }
         | AlgorithmValueType::Decimal(_)
-        | AlgorithmValueType::Param { .. }) => returned,
+        | AlgorithmValueType::Param { .. }
+        | AlgorithmValueType::Inductive { .. }) => returned,
     };
     if !matches!(
         present,

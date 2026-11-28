@@ -2592,6 +2592,12 @@ pub fn generate_cpp_with_imports_and_externs(
                 crate::forge::view::backend_unsupported(m, crate::generator::Language::Cpp).into(),
             )
         }
+        // docs/adr/0164, D13: an inductive document is read and checked, and
+        // refused by name on a backend not in
+        // `codegen_matrix::INDUCTIVE_BACKENDS`.
+        ForgeDocument::Inductive(m) => {
+            return Err(crate::forge::inductive::document_unlowered(m).into())
+        }
         // docs/adr/0092, section 7, the C++ row: a union is a struct of one
         // `std::variant`, an alternative per case. A backend not in
         // `codegen_matrix::UNION_BACKENDS` refuses its document by name in its
@@ -4892,7 +4898,8 @@ fn render_event_schema(
                 | ValueType::Optional { .. }
                 | ValueType::Record { .. }
                 | ValueType::Union { .. }
-                | ValueType::Decimal(_) => return None,
+                | ValueType::Decimal(_)
+                | ValueType::Inductive { .. } => return None,
                 ValueType::Param { .. } => {
                     unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
                 }
@@ -30493,6 +30500,12 @@ pub fn generate_kotlin_with_imports(
             )
             .into())
         }
+        // docs/adr/0164, D13: an inductive document is read and checked, and
+        // refused by name on a backend not in
+        // `codegen_matrix::INDUCTIVE_BACKENDS`.
+        ForgeDocument::Inductive(m) => {
+            return Err(crate::forge::inductive::document_unlowered(m).into())
+        }
         // docs/adr/0092, section 7: Kotlin lowers a union to a sealed
         // interface, one case per variant of its tag's enum.
         ForgeDocument::Union(m) => render_union_kotlin(&env, m, imports, options)?,
@@ -30759,6 +30772,12 @@ pub fn generate_rust_with_imports_and_externs(
                 crate::generator::Language::Rust,
             )
             .into())
+        }
+        // docs/adr/0164, D13: an inductive document is read and checked, and
+        // refused by name on a backend not in
+        // `codegen_matrix::INDUCTIVE_BACKENDS`.
+        ForgeDocument::Inductive(m) => {
+            return Err(crate::forge::inductive::document_unlowered(m).into())
         }
         // docs/adr/0092, section 7: Rust lowers a union to an enum, one
         // variant per variant of its tag's enum.
@@ -35351,6 +35370,12 @@ pub fn generate_go_with_imports(
                 crate::forge::view::backend_unsupported(m, crate::generator::Language::Go).into(),
             )
         }
+        // docs/adr/0164, D13: an inductive document is read and checked, and
+        // refused by name on a backend not in
+        // `codegen_matrix::INDUCTIVE_BACKENDS`.
+        ForgeDocument::Inductive(m) => {
+            return Err(crate::forge::inductive::document_unlowered(m).into())
+        }
         // docs/adr/0092, section 7, the Go row: a union is a value struct of
         // its tag and one member per case that holds a record.
         ForgeDocument::Union(m) => render_union_go(&env, m, imports, options)?,
@@ -35669,6 +35694,12 @@ pub fn generate_python_with_imports(
             )
             .into())
         }
+        // docs/adr/0164, D13: an inductive document is read and checked, and
+        // refused by name on a backend not in
+        // `codegen_matrix::INDUCTIVE_BACKENDS`.
+        ForgeDocument::Inductive(m) => {
+            return Err(crate::forge::inductive::document_unlowered(m).into())
+        }
         // docs/adr/0092, section 7, the Python row: a union is a class and one
         // frozen dataclass per case derived from it.
         ForgeDocument::Union(m) => render_union_python(&env, m, imports, options)?,
@@ -35952,6 +35983,12 @@ pub fn generate_swift_with_imports(
         ForgeDocument::View(m) => {
             return Err(crate::forge::view::backend_unsupported(m, Language::Swift).into())
         }
+        // docs/adr/0164, D13: an inductive document is read and checked, and
+        // refused by name on a backend not in
+        // `codegen_matrix::INDUCTIVE_BACKENDS`.
+        ForgeDocument::Inductive(m) => {
+            return Err(crate::forge::inductive::document_unlowered(m).into())
+        }
         _ => {
             return match crate::forge::codegen_matrix::lookup(doc.kind(), Language::Swift) {
                 crate::forge::codegen_matrix::EmitOutcome::Declaration => {
@@ -36156,7 +36193,8 @@ fn swift_algorithm_unlowered(m: &AlgorithmModel, imports: &[SwiftImport]) -> Opt
             | AlgorithmValueType::Map { .. }
             | AlgorithmValueType::Set { .. }
             | AlgorithmValueType::Decimal(_)
-            | AlgorithmValueType::Param { .. } => false,
+            | AlgorithmValueType::Param { .. }
+            | AlgorithmValueType::Inductive { .. } => false,
         })
     }
     // A byte string is a read-only parameter, the `[UInt8]` its length and bytes are
@@ -37003,6 +37041,12 @@ pub fn generate_c11_with_imports_and_externs(
             return Err(
                 crate::forge::view::backend_unsupported(m, crate::generator::Language::C11).into(),
             )
+        }
+        // docs/adr/0164, D13: an inductive document is read and checked, and
+        // refused by name on a backend not in
+        // `codegen_matrix::INDUCTIVE_BACKENDS`.
+        ForgeDocument::Inductive(m) => {
+            return Err(crate::forge::inductive::document_unlowered(m).into())
         }
         // docs/adr/0092, section 7, the C11 row: a union is a struct of its tag
         // and a C `union` of its cases' records.
@@ -42188,7 +42232,8 @@ fn sce_type_of_list_elem(elem: crate::forge::types::ListElem) -> SceType {
         | crate::forge::value_type::ValueType::Map { .. }
         | crate::forge::value_type::ValueType::Set { .. }
         | crate::forge::value_type::ValueType::Decimal(_)
-        | crate::forge::value_type::ValueType::Param { .. }) => {
+        | crate::forge::value_type::ValueType::Param { .. }
+        | crate::forge::value_type::ValueType::Inductive { .. }) => {
             unreachable!("a list element of {other} has no scalar type")
         }
     }
@@ -42483,6 +42528,7 @@ fn c11_algorithm_optional(
         | AlgorithmValueType::List { .. }
         | AlgorithmValueType::Map { .. }
         | AlgorithmValueType::Set { .. }
+        | AlgorithmValueType::Inductive { .. }
         | AlgorithmValueType::Union { .. }
         | AlgorithmValueType::Optional { .. }
         | AlgorithmValueType::Decimal(_) => Err(refused("")),
@@ -43359,7 +43405,8 @@ fn c11_algorithm_map_held(
         | AlgorithmValueType::List { .. }
         | AlgorithmValueType::Set { .. }
         | AlgorithmValueType::Decimal(_)
-        | AlgorithmValueType::Param { .. } => None,
+        | AlgorithmValueType::Param { .. }
+        | AlgorithmValueType::Inductive { .. } => None,
     };
     let key_held = part_of(key)?;
     let value_held = value.map(part_of).transpose()?;
@@ -43425,7 +43472,8 @@ fn c11_map_part_type(
         | ValueType::List { .. }
         | ValueType::Map { .. }
         | ValueType::Set { .. }
-        | ValueType::Decimal(_) => Err(GenerateError::unsupported(format!(
+        | ValueType::Decimal(_)
+        | ValueType::Inductive { .. } => Err(GenerateError::unsupported(format!(
             "the map `{map}` an algorithm is lent holds a key or a value of type `{part}`, \
              which a c11 algorithm reads in no type of a map's entry ({})",
             crate::forge::value_type::MAP_LANDING
@@ -44666,7 +44714,8 @@ impl<'a> ListSpelling<'a> {
             | AlgorithmValueType::Map { .. }
             | AlgorithmValueType::Set { .. }
             | AlgorithmValueType::Decimal(_)
-            | AlgorithmValueType::Param { .. }) => {
+            | AlgorithmValueType::Param { .. }
+            | AlgorithmValueType::Inductive { .. }) => {
                 return Err(crate::forge::static_lowering::composition_not_lowered(
                     &format!("list<{other}>"),
                     other,
@@ -45656,7 +45705,8 @@ fn c11_algorithm_map_part_value(
         | ValueType::List { .. }
         | ValueType::Map { .. }
         | ValueType::Set { .. }
-        | ValueType::Decimal(_) => Err(GenerateError::unsupported(format!(
+        | ValueType::Decimal(_)
+        | ValueType::Inductive { .. } => Err(GenerateError::unsupported(format!(
             "`{name}` as a key or a value of type `{ty}` of a map ({})",
             crate::forge::value_type::MAP_LANDING
         ))
@@ -45932,7 +45982,8 @@ fn lower_c11_map_walk(
                     | ValueType::List { .. }
                     | ValueType::Map { .. }
                     | ValueType::Set { .. }
-                    | ValueType::Decimal(_),
+                    | ValueType::Decimal(_)
+                    | ValueType::Inductive { .. },
                 )
                 | None => format!("const {held} {local} = *(const {held} *){read_at};"),
                 Some(ValueType::Param { .. }) => {
@@ -46153,6 +46204,7 @@ fn lower_rust_map_stmt(
             | AlgorithmValueType::Map { .. }
             | AlgorithmValueType::Set { .. }
             | AlgorithmValueType::Optional { .. }
+            | AlgorithmValueType::Inductive { .. }
             | AlgorithmValueType::Decimal(_) => Err(pipeline(format!(
                 "`{name}` as a part of a map of {ty}, which the map's declaration refused"
             ))),
@@ -47391,7 +47443,8 @@ fn lower_algorithm_stmt(
                     | AlgorithmValueType::Map { .. }
                     | AlgorithmValueType::Set { .. }
                     | AlgorithmValueType::Decimal(_)
-                    | AlgorithmValueType::Param { .. }) => {
+                    | AlgorithmValueType::Param { .. }
+                    | AlgorithmValueType::Inductive { .. }) => {
                         return Err(crate::forge::static_lowering::composition_not_lowered(
                             "<sce:append>",
                             other,
@@ -49743,7 +49796,9 @@ impl StatelessFunction {
             | ForgeDocument::TestSuite(_)
             // A view's value is held by the machine that declares it
             // (docs/adr/0151, D9), never called.
-            | ForgeDocument::View(_) => None,
+            | ForgeDocument::View(_)
+            // An inductive document declares types (docs/adr/0164, D1).
+            | ForgeDocument::Inductive(_) => None,
         }
     }
 
@@ -50984,7 +51039,8 @@ impl<'a> AlgorithmTypes<'a> {
                     | ValueType::Map { .. }
                     | ValueType::Set { .. }
                     | ValueType::Decimal(_)
-                    | ValueType::Param { .. } => return None,
+                    | ValueType::Param { .. }
+                    | ValueType::Inductive { .. } => return None,
                 },
                 _ => return None,
             };
@@ -51705,6 +51761,7 @@ fn render_algorithm(
                 | AlgorithmValueType::Map { .. }
                 | AlgorithmValueType::Set { .. }
                 | AlgorithmValueType::Optional { .. }
+                | AlgorithmValueType::Inductive { .. }
                 | AlgorithmValueType::Decimal(_) => None,
                 AlgorithmValueType::Param { .. } => {
                     unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
@@ -55045,6 +55102,7 @@ mod tests {
             src: "transform.scxml".to_string(),
             kind: ForgeKind::Transform,
             alias: "t".to_string(),
+            member: None,
             line: None,
             embed_dispatch: None,
             flag_binds: Vec::new(),
@@ -55066,6 +55124,7 @@ mod tests {
             src: "transform.scxml".to_string(),
             kind: ForgeKind::Transform,
             alias: "t".to_string(),
+            member: None,
             line: None,
             embed_dispatch: None,
             flag_binds: Vec::new(),
@@ -55087,6 +55146,7 @@ mod tests {
             src: "transform.scxml".to_string(),
             kind: ForgeKind::Transform,
             alias: "t".to_string(),
+            member: None,
             line: None,
             embed_dispatch: None,
             flag_binds: Vec::new(),
@@ -55108,6 +55168,7 @@ mod tests {
             src: "transform.scxml".to_string(),
             kind: ForgeKind::Transform,
             alias: "t".to_string(),
+            member: None,
             line: None,
             embed_dispatch: None,
             flag_binds: Vec::new(),
@@ -55139,6 +55200,7 @@ mod tests {
             src: "transform.scxml".to_string(),
             kind: ForgeKind::Transform,
             alias: "t".to_string(),
+            member: None,
             line: None,
             embed_dispatch: None,
             flag_binds: Vec::new(),
@@ -55161,6 +55223,7 @@ mod tests {
             src: "temperature_transform.scxml".to_string(),
             kind: ForgeKind::Transform,
             alias: "temp".to_string(),
+            member: None,
             line: None,
             embed_dispatch: None,
             flag_binds: Vec::new(),
@@ -55175,6 +55238,7 @@ mod tests {
             src: "simple_codec.scxml".to_string(),
             kind: ForgeKind::Codec,
             alias: "frame".to_string(),
+            member: None,
             line: None,
             embed_dispatch: None,
             flag_binds: Vec::new(),

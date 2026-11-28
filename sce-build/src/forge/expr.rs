@@ -7224,7 +7224,8 @@ fn held_by_a_composed_value(path: &str, ctx: &TypeCtx<'_>, renames: &HashMap<&st
                         | crate::forge::value_type::ValueType::Map { .. }
                         | crate::forge::value_type::ValueType::Set { .. }
                         | crate::forge::value_type::ValueType::Decimal(_)
-                        | crate::forge::value_type::ValueType::Param { .. }) => other,
+                        | crate::forge::value_type::ValueType::Param { .. }
+                        | crate::forge::value_type::ValueType::Inductive { .. }) => other,
                     };
                     match held {
                         crate::forge::value_type::ValueType::Union { .. } => true,
@@ -7247,7 +7248,8 @@ fn held_by_a_composed_value(path: &str, ctx: &TypeCtx<'_>, renames: &HashMap<&st
                         | crate::forge::value_type::ValueType::Map { .. }
                         | crate::forge::value_type::ValueType::Set { .. }
                         | crate::forge::value_type::ValueType::Decimal(_)
-                        | crate::forge::value_type::ValueType::Param { .. } => false,
+                        | crate::forge::value_type::ValueType::Param { .. }
+                        | crate::forge::value_type::ValueType::Inductive { .. } => false,
                     }
                 })
             };
@@ -8441,7 +8443,8 @@ fn rust_unit_enum(
         | ValueType::Map { .. }
         | ValueType::Set { .. }
         | ValueType::Decimal(_)
-        | ValueType::Param { .. }) => (other, false),
+        | ValueType::Param { .. }
+        | ValueType::Inductive { .. }) => (other, false),
     };
     let ValueType::Scalar(SceType::Enum(reference)) = elem else {
         return None;
@@ -8784,7 +8787,8 @@ fn c_unit_record<'c>(
             | crate::forge::value_type::ValueType::Map { .. }
             | crate::forge::value_type::ValueType::Set { .. }
             | crate::forge::value_type::ValueType::Decimal(_)
-            | crate::forge::value_type::ValueType::Param { .. } => None,
+            | crate::forge::value_type::ValueType::Param { .. }
+            | crate::forge::value_type::ValueType::Inductive { .. } => None,
         },
         _ => None,
     }
@@ -8958,7 +8962,8 @@ fn c_map_probe(
         | ValueType::Map { .. }
         | ValueType::Set { .. }
         | ValueType::Decimal(_)
-        | ValueType::Param { .. }) => {
+        | ValueType::Param { .. }
+        | ValueType::Inductive { .. }) => {
             return Err(unspelled(span, &format!("a key of type `{other}`")))
         }
     })
@@ -9136,7 +9141,8 @@ fn judge_key(
         | ValueType::Map { .. }
         | ValueType::Set { .. }
         | ValueType::Decimal(_)
-        | ValueType::Param { .. }) => {
+        | ValueType::Param { .. }
+        | ValueType::Inductive { .. }) => {
             if enum_held_by(key, ctx).is_some() || is_enum_value(key, ctx) {
                 return Err(unfit(
                     "a value of an enum is no number, bool, text or byte string \
@@ -9543,7 +9549,8 @@ fn reject_undeclared_member(
             | crate::forge::value_type::ValueType::Map { .. }
             | crate::forge::value_type::ValueType::Set { .. }
             | crate::forge::value_type::ValueType::Decimal(_)
-            | crate::forge::value_type::ValueType::Param { .. }) => {
+            | crate::forge::value_type::ValueType::Param { .. }
+            | crate::forge::value_type::ValueType::Inductive { .. }) => {
                 Err(ExprError::MemberOfNonRecord {
                     name: base,
                     member: member.to_string(),

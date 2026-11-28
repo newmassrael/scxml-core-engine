@@ -80,7 +80,8 @@ pub fn path_bound(alias: &str, scope: &TypeScope) -> Option<u32> {
             | ValueType::Map { .. }
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
-            | ValueType::Param { .. } => None,
+            | ValueType::Param { .. }
+            | ValueType::Inductive { .. } => None,
         })
 }
 

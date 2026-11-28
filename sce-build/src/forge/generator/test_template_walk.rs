@@ -704,7 +704,8 @@ impl<B: TemplateSpelling> TemplateWalk<'_, B> {
             | TypeOf::Map { .. }
             | TypeOf::Set { .. }
             | TypeOf::Decimal(_)
-            | TypeOf::Param { .. } => at.clone(),
+            | TypeOf::Param { .. }
+            | TypeOf::Inductive { .. } => at.clone(),
         }
     }
 
@@ -806,7 +807,8 @@ impl<B: TemplateSpelling> TemplateWalk<'_, B> {
             | TypeOf::Map { .. }
             | TypeOf::Set { .. }
             | TypeOf::Decimal(_)
-            | TypeOf::Param { .. }) => Err(self.refused(format!(
+            | TypeOf::Param { .. }
+            | TypeOf::Inductive { .. }) => Err(self.refused(format!(
                 "a <sce:list-match> stands where a value of {other} is matched"
             ))),
         }
@@ -1005,7 +1007,8 @@ impl<B: TemplateSpelling> TemplateWalk<'_, B> {
                     | TypeOf::Map { .. }
                     | TypeOf::Set { .. }
                     | TypeOf::Decimal(_)
-                    | TypeOf::Param { .. } => None,
+                    | TypeOf::Param { .. }
+                    | TypeOf::Inductive { .. } => None,
                 };
                 let (least, most) =
                     range.ok_or_else(|| self.refused(format!("a value range over {}", at.ty)))?;
@@ -1082,7 +1085,8 @@ impl<B: TemplateSpelling> TemplateWalk<'_, B> {
             | TypeOf::Map { .. }
             | TypeOf::Set { .. }
             | TypeOf::Decimal(_)
-            | TypeOf::Param { .. }) => {
+            | TypeOf::Param { .. }
+            | TypeOf::Inductive { .. }) => {
                 return Err(self.refused(format!("a length restriction on {other}")))
             }
         }
@@ -1604,7 +1608,8 @@ pub(crate) fn canonical_form<S: CanonicalForm>(
                 | TypeOf::Map { .. }
                 | TypeOf::Set { .. }
                 | TypeOf::Decimal(_)
-                | TypeOf::Param { .. }) => canonical_form(spelling, other, &element, scope)?,
+                | TypeOf::Param { .. }
+                | TypeOf::Inductive { .. }) => canonical_form(spelling, other, &element, scope)?,
             };
             spelling.list(at, max, &binding, written)
         }
@@ -1634,7 +1639,8 @@ pub(crate) fn canonical_form<S: CanonicalForm>(
                         | TypeOf::Map { .. }
                         | TypeOf::Set { .. }
                         | TypeOf::Decimal(_)
-                        | TypeOf::Param { .. }) => spelling.held_field(canonical_form(
+                        | TypeOf::Param { .. }
+                        | TypeOf::Inductive { .. }) => spelling.held_field(canonical_form(
                             spelling,
                             other,
                             &field,
@@ -1680,6 +1686,9 @@ pub(crate) fn canonical_form<S: CanonicalForm>(
         // (docs/adr/0108, D7); a test's type that holds one is refused where
         // it is read.
         TypeOf::Map { .. } | TypeOf::Set { .. } | TypeOf::Decimal(_) => return Err(formless(ty)),
+        // No test's type holds a value of a member of an inductive document
+        // yet (docs/adr/0164, D13), refused where it is read.
+        TypeOf::Inductive { .. } => return Err(formless(ty)),
         TypeOf::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
         }

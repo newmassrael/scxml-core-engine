@@ -171,17 +171,19 @@ pub fn marks_of<T>(schema: &crate::forge::model::EventSchemaModel<T>) -> String 
         .join(";")
 }
 
-/// Whether a value of `ty` holds a record, a union, a map or a set at any
-/// depth.
+/// Whether a value of `ty` holds a record, a union, a map, a set or a tree of
+/// a member of an inductive document at any depth.
 fn holds_composite(ty: &ValueType) -> bool {
     match ty {
         TypeOf::Scalar(_) | TypeOf::Text { .. } | TypeOf::Bytes { .. } | TypeOf::Decimal(_) => {
             false
         }
         TypeOf::Optional { elem } | TypeOf::List { elem, .. } => holds_composite(elem),
-        TypeOf::Record { .. } | TypeOf::Union { .. } | TypeOf::Map { .. } | TypeOf::Set { .. } => {
-            true
-        }
+        TypeOf::Record { .. }
+        | TypeOf::Union { .. }
+        | TypeOf::Map { .. }
+        | TypeOf::Set { .. }
+        | TypeOf::Inductive { .. } => true,
         TypeOf::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
         }
@@ -230,9 +232,11 @@ fn value_json_max(ty: &ValueType, record: &ScopedRecord) -> u64 {
             2 + each * u64::from(max.max)
         }
         // Refused before a size is asked for ([`holds_composite`]).
-        TypeOf::Record { .. } | TypeOf::Union { .. } | TypeOf::Map { .. } | TypeOf::Set { .. } => {
-            u64::MAX / 2
-        }
+        TypeOf::Record { .. }
+        | TypeOf::Union { .. }
+        | TypeOf::Map { .. }
+        | TypeOf::Set { .. }
+        | TypeOf::Inductive { .. } => u64::MAX / 2,
         TypeOf::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
         }
@@ -260,7 +264,8 @@ fn request_text_bound(model: &SCXMLModel, info: &UnsupportedInvokeInfo, name: &s
             | TypeOf::Map { .. }
             | TypeOf::Set { .. }
             | TypeOf::Decimal(_)
-            | TypeOf::Param { .. } => None,
+            | TypeOf::Param { .. }
+            | TypeOf::Inductive { .. } => None,
         })
 }
 

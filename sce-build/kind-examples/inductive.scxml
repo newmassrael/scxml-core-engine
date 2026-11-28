@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- inductive: a recursive group of types, records and unions that name each
+     other. A job waits on the jobs it depends on, each a job again, and may
+     hold the record of its completion, the event-schema example beside this
+     file. A document that holds a tree of jobs imports the member Job and
+     states its node bound where it uses it: record:Job[64]. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="inductive" name="job_tree">
+  <sce:import kind="event-schema" src="event-schema.scxml" as="JobCompleted"/>
+  <sce:record name="Job">
+    <datamodel>
+      <data id="done" sce:type="optional&lt;record:JobCompleted&gt;" sce:direction="in"/>
+      <data id="after" sce:type="list&lt;record:Job&gt;[fanout=8]" sce:direction="in"/>
+    </datamodel>
+  </sce:record>
+</scxml>

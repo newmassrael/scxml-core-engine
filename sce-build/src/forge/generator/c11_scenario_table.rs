@@ -790,6 +790,15 @@ impl Table<'_> {
                     crate::generator::Language::C11
                 )
             )),
+            // No machine holds a tree of a member of an inductive document yet
+            // (docs/adr/0164, D13): a document that declares one is refused by
+            // name before a scenario is tabled.
+            TypeOf::Inductive { sort, alias, .. } => Err(format!(
+                "{place} is a tree of the member `{}:{alias}` of an inductive document, which no \
+                 machine holds yet ({})",
+                sort.word(),
+                crate::forge::value_type::INDUCTIVE_LANDING
+            )),
             TypeOf::Param { .. } => {
                 unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
             }

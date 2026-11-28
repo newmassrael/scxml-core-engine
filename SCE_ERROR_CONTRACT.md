@@ -877,6 +877,10 @@ references against a real document and drift silently.
 | `import/kind-mismatch` | `import` | `replace_with` |  |
 | `import/not-forge` | `import` | no |  |
 | `import/read-error` | `import` | no |  |
+| `inductive/bound-below-least-value` | `validation` | no | ADR 0164 D3 |
+| `inductive/member-name-taken` | `validation` | no | ADR 0164 D2 |
+| `inductive/member-not-recursive` | `validation` | no | ADR 0164 D2 |
+| `inductive/uninhabited` | `validation` | no | ADR 0164 D2 |
 | `io/filesystem` | `io` | no |  |
 | `link/backpressure-undeclared` | `validation` | no | SCE Protocol-Synthesis RFC §5.C |
 | `link/class-unsupported-on-target` | `validation` | `replace_one_of` | SCE Protocol-Synthesis RFC §5.C |

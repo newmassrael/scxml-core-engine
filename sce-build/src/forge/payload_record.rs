@@ -255,7 +255,8 @@ fn bytes_bound(model: &SCXMLModel, alias: &str, field: &str) -> Option<(u32, Opt
             | TypeOf::Map { .. }
             | TypeOf::Set { .. }
             | TypeOf::Decimal(_)
-            | TypeOf::Param { .. } => None,
+            | TypeOf::Param { .. }
+            | TypeOf::Inductive { .. } => None,
         })
 }
 
@@ -343,6 +344,11 @@ fn describe_value(
         }
         TypeOf::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
+        TypeOf::Inductive { .. } => {
+            return Err(crate::forge::value_type::inductive_unlowered(
+                &ty.to_string(),
+            ))
         }
     })
 }
@@ -694,7 +700,8 @@ pub(crate) fn zero_of(ty: &ValueType) -> serde_json::Value {
         | TypeOf::Record { .. }
         | TypeOf::Union { .. }
         | TypeOf::Map { .. }
-        | TypeOf::Set { .. } => serde_json::Value::Null,
+        | TypeOf::Set { .. }
+        | TypeOf::Inductive { .. } => serde_json::Value::Null,
         TypeOf::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
         }

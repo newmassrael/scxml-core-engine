@@ -98,6 +98,9 @@ pub fn pictures(
         // A view is a query of operators, or rules of relations; the
         // pseudocode page carries it (docs/adr/0151, D1).
         ForgeDocument::View(_) => Ok(Vec::new()),
+        // An inductive document is its members, each a record or a union; the
+        // pseudocode page carries it (docs/adr/0164, D1).
+        ForgeDocument::Inductive(_) => Ok(Vec::new()),
         // A broadcast log has no picture of its own yet, as a queue has none:
         // the pseudocode page and the field table carry it.
         ForgeDocument::BroadcastLog(_) => Ok(Vec::new()),

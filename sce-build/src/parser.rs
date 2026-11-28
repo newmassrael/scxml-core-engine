@@ -1125,11 +1125,15 @@ fn enforce_static_datamodel(
             // union variable is built the same way, its tag and then the
             // fields of that case (docs/adr/0092, section 6.1 item 5); the
             // judge holds the children to that rule.
+            // A value of a member of an inductive document is built whole the
+            // same way, as the record or the union its member is
+            // (docs/adr/0164, D6).
             let is_record = matches!(
                 written,
                 Some(
                     crate::forge::value_type::WrittenType::Record { .. }
                         | crate::forge::value_type::WrittenType::Union { .. }
+                        | crate::forge::value_type::WrittenType::Inductive { .. }
                 )
             );
             if is_record {
@@ -3811,6 +3815,10 @@ impl SCXMLParser {
                 crate::forge::import_source::type_scope_and_marks(&model.forge_imports, dir);
             model.imported_type_scope = type_scope;
             model.imported_marks = marks;
+            // A variable of a member of an inductive document is held to its
+            // member's least value and least depth, and each import to the
+            // member it names, against the scope just read (docs/adr/0164, D3).
+            crate::forge::inductive::check_statechart(&model, dir, diag_label)?;
             // A schema whose field is a list, a record or an optional over
             // either is held whole: the statechart's expressions are typed over
             // it at any depth (docs/adr/0086, section 6), the readers of the
@@ -4145,7 +4153,11 @@ impl SCXMLParser {
         let built_whole = !from_deployment
             && value_type.as_ref().is_some_and(|ty| {
                 ty.record_alias().is_some()
-                    || matches!(ty, crate::forge::model::AlgorithmValueType::Union { .. })
+                    || matches!(
+                        ty,
+                        crate::forge::model::AlgorithmValueType::Union { .. }
+                            | crate::forge::model::AlgorithmValueType::Inductive { .. }
+                    )
             });
         let record_fields = if built_whole {
             crate::forge::parser::read_record_fields(data, source_name, element)?

@@ -876,6 +876,10 @@ impl Holds {
             // admits `null` nowhere in its entries, an optional field of a record
             // value among them, which no scenario of a map states yet.
             ValueType::Map { .. } | ValueType::Set { .. } => Self::Present,
+            // No lane holds a value of a member of an inductive document yet
+            // (docs/adr/0164, D13): a document that declares one is refused by
+            // name before a scenario is replayed.
+            ValueType::Inductive { .. } => Self::Present,
             ValueType::Param { .. } => {
                 unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
             }
@@ -951,6 +955,9 @@ impl Holds {
             // that declares one is refused by name before a scenario is
             // replayed.
             Some(AlgorithmValueType::Map { .. } | AlgorithmValueType::Set { .. }) => Self::Present,
+            // No statechart holds a value of a member of an inductive document
+            // yet (docs/adr/0164, D13), refused by name the same way.
+            Some(AlgorithmValueType::Inductive { .. }) => Self::Present,
             Some(AlgorithmValueType::Optional { elem }) => {
                 Self::Optional(Box::new(match &**elem {
                     AlgorithmValueType::Union { alias } => union(alias)?,
@@ -963,7 +970,8 @@ impl Holds {
                     | AlgorithmValueType::Map { .. }
                     | AlgorithmValueType::Set { .. }
                     | AlgorithmValueType::Decimal(_)
-                    | AlgorithmValueType::Param { .. }) => match other.record_alias() {
+                    | AlgorithmValueType::Param { .. }
+                    | AlgorithmValueType::Inductive { .. }) => match other.record_alias() {
                         Some(alias) => record(alias)?,
                         None => Self::Present,
                     },

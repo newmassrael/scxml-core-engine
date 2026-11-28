@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0164, D2: a binary tree, whose smallest pair is the pair of two
+     leaves: three nodes on two levels. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="inductive" name="pair_tree">
+  <sce:import kind="enum" src="tree_kind.scxml" as="TreeKind"/>
+  <sce:union name="Tree">
+    <datamodel>
+      <data id="kind" sce:type="enum:TreeKind">
+        <sce:case variant="leaf"/>
+        <sce:case variant="pair" record="Pair"/>
+      </data>
+    </datamodel>
+  </sce:union>
+  <sce:record name="Pair">
+    <datamodel>
+      <data id="left" sce:type="union:Tree" sce:direction="in"/>
+      <data id="right" sce:type="union:Tree" sce:direction="in"/>
+    </datamodel>
+  </sce:record>
+</scxml>

@@ -127,6 +127,11 @@
       "prose": "When a reply arrives, the device shows a notice: the sender's name, the reply's number and the words the sender wrote. The words come from another person and must be marked where they begin and end, so that nothing in them reads as part of the notice. The notice is never longer than its display line allows, and it is the same text on every device."
     },
     {
+      "id": "settings-tree",
+      "kind": "inductive",
+      "prose": "A device keeps its settings as a tree. A setting is a flag, a number, a piece of text, a list of settings, or a group of settings each under its own name, and a list or a group may hold more lists and groups inside it, as deep as the settings need. The whole tree never holds more than five hundred settings."
+    },
+    {
       "id": "reminder-time",
       "kind": "union",
       "prose": "A reminder's time is one of three kinds. At a clock time, it gives the hour and the minute. Before an event, it gives the number of minutes before the event starts. Never, it gives nothing more. Which kind a reminder is decides which of these numbers it has, and a reminder never carries a number its kind does not use."

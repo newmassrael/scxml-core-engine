@@ -5578,6 +5578,12 @@ pub fn compile_forge_from_parsed(
     // (docs/adr/0092, section 1.1).
     forge::union_check::check(parsed, base_dir, label.diagnostic_label)?;
 
+    // An inductive document's union members are held to the same rules, and
+    // every member an import names, and every use of one against its least
+    // value and its least depth, is judged where the inductive documents are
+    // read (docs/adr/0164, D1 to D3).
+    forge::inductive::check(parsed, base_dir, label.diagnostic_label)?;
+
     // A test template's positions below a field of an imported record or a
     // case of an imported union are typed by those documents, and its
     // references by the templates they name: what the parser could not ask
@@ -7772,6 +7778,13 @@ fn validate_and_enrich_imports(
             // (docs/adr/0092, section 1.1). Its imports are written relative
             // to it.
             forge::union_check::check(
+                &parsed,
+                source.path.parent().unwrap_or(base_dir),
+                &src_label,
+            )?;
+            // So is an inductive document it imports (docs/adr/0164, D1 to
+            // D3).
+            forge::inductive::check(
                 &parsed,
                 source.path.parent().unwrap_or(base_dir),
                 &src_label,
@@ -10205,7 +10218,8 @@ fn algorithm_record_slots(
             AlgorithmValueType::Union { .. }
             | AlgorithmValueType::Map { .. }
             | AlgorithmValueType::Set { .. }
-            | AlgorithmValueType::Decimal(_) => None,
+            | AlgorithmValueType::Decimal(_)
+            | AlgorithmValueType::Inductive { .. } => None,
             // docs/adr/0166, D5: a generic is called as its instances, whose
             // slots are of concrete types; a parameter holds no slot here.
             AlgorithmValueType::Param { .. } => None,
@@ -10526,7 +10540,8 @@ pub(crate) fn discover_stateless_signature(
                             | forge::model::AlgorithmValueType::Map { .. }
                             | forge::model::AlgorithmValueType::Set { .. }
                             | forge::model::AlgorithmValueType::Decimal(_)
-                            | forge::model::AlgorithmValueType::Param { .. } => return None,
+                            | forge::model::AlgorithmValueType::Param { .. }
+                            | forge::model::AlgorithmValueType::Inductive { .. } => return None,
                         };
                         Some(ListReturn {
                             params,
@@ -10712,7 +10727,10 @@ fn discover_stateful_member_methods(
         | ForgeDocument::Exploration(_)
         // A view's value is read where a machine holds it (docs/adr/0151,
         // D9); nothing is called on its alias.
-        | ForgeDocument::View(_) => Vec::new(),
+        | ForgeDocument::View(_)
+        // An inductive document declares types, each named through an import
+        // of one member (docs/adr/0164, D1); nothing is called on its alias.
+        | ForgeDocument::Inductive(_) => Vec::new(),
     }
 }
 

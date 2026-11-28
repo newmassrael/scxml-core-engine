@@ -123,6 +123,7 @@ impl BoundedPart {
             | AlgorithmValueType::Map { .. }
             | AlgorithmValueType::Set { .. }
             | AlgorithmValueType::Optional { .. }
+            | AlgorithmValueType::Inductive { .. }
             | AlgorithmValueType::Decimal(_) => None,
             AlgorithmValueType::Param { .. } => {
                 unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
@@ -418,7 +419,8 @@ impl RustAlgorithmMaps {
             | AlgorithmValueType::Union { .. }
             | AlgorithmValueType::List { .. }
             | AlgorithmValueType::Optional { .. }
-            | AlgorithmValueType::Decimal(_) => return,
+            | AlgorithmValueType::Decimal(_)
+            | AlgorithmValueType::Inductive { .. } => return,
             AlgorithmValueType::Param { .. } => {
                 unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
             }
@@ -605,6 +607,7 @@ impl MapSpelling {
                 | AlgorithmValueType::Map { .. }
                 | AlgorithmValueType::Set { .. }
                 | AlgorithmValueType::Optional { .. }
+                | AlgorithmValueType::Inductive { .. }
                 | AlgorithmValueType::Decimal(_) => None,
                 AlgorithmValueType::Param { .. } => {
                     unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
@@ -648,7 +651,8 @@ impl MapSpelling {
             | AlgorithmValueType::Union { .. }
             | AlgorithmValueType::List { .. }
             | AlgorithmValueType::Optional { .. }
-            | AlgorithmValueType::Decimal(_) => None,
+            | AlgorithmValueType::Decimal(_)
+            | AlgorithmValueType::Inductive { .. } => None,
             AlgorithmValueType::Param { .. } => {
                 unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
             }

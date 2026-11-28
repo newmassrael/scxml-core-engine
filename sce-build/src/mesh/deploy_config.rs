@@ -369,6 +369,9 @@ fn conform(value: &Yaml, ty: &ValueType, env: &dyn TypeEnv, at: &str) -> Result<
         ValueType::Decimal(_) => Err(fault(crate::forge::value_type::decimal_unlowered(
             &ty.to_string(),
         ))),
+        ValueType::Inductive { .. } => Err(fault(crate::forge::value_type::inductive_unlowered(
+            &ty.to_string(),
+        ))),
         ValueType::Param { .. } => Err(fault(
             crate::forge::value_type::GENERIC_GENERATES_NOTHING.to_string(),
         )),

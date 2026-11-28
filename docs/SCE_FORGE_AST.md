@@ -224,6 +224,7 @@ The closed enum, in declaration order:
 | `properties` | `PropertiesModel` | What one machine promises (docs/adr/0115, D15): the `machine` it is of, the `observers`, and the `assumptions` and `guarantees`, each a property with its `req`, its `form` and the conditions of that form; a declaration that emits nothing. |
 | `exploration` | `ExplorationModel` | The finite values a search of one machine is made over (docs/adr/0115, D15): the `machine`, the `outside` event names and their `most`; a declaration that emits nothing. |
 | `view` | `ViewModel` | A read model (docs/adr/0151, D1 and D5): the `viewer`, the `tables` each with its `source` (a `type` or a `view`) and its `visibility`, and the `body`, a `query` (`from`, the `steps` of each `join` and `where`, the `shape`, a `group` or a `select`, the `order` and the `result` with its `record`, `key` and `bound`) or the `relations`, each with its `rewrite` of `terms` and the `excluded` rewrite. |
+| `inductive` | `InductiveModel` | A recursive group of types (docs/adr/0164, D1): its `revision` where it states one, and its `members` in document order, each with its `name` and a `body` keyed by `sort`, a `record` with its `fields` as an event schema writes them or a `union` with its `tag`, `tag_enum` and `cases` as a union document writes them. |
 
 A `test-component` (§11.5) is a statechart and is exported through the `statechart` arm:
 its ports, timers, module parameters, statements and PTC invocations are under

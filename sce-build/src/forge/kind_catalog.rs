@@ -1125,6 +1125,51 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
             ],
             example: Example::Document(include_str!("../../kind-examples/view.scxml")),
         },
+        K::Inductive => KindGuide {
+            role: KindRole::DataFormat,
+            summary: "A recursive group of types: records and unions, each a member, that may \
+                      name each other, so that a value of a member is a tree of at most the \
+                      number of nodes its use states.",
+            choose_when: &[
+                "the text describes data that holds data of its own kind: a configuration \
+                 value whose lists and objects hold values, a trie of key paths, the syntax \
+                 tree of an expression, the nested fields of a dissected message",
+                "the text bounds how much of the data there may be, and not how deep it nests",
+            ],
+            distinct_from: &[
+                apart!(
+                    K::EventSchema,
+                    "an event schema is one record whose fields hold no record of its own \
+                     kind; a record that holds itself, directly or through others, is a member \
+                     of an inductive document",
+                ),
+                apart!(
+                    K::Union,
+                    "a union whose cases never hold the union again is a union document; one \
+                     whose cases hold it, through their records, is a member of an inductive \
+                     document",
+                ),
+                apart!(
+                    K::BoundedCollection,
+                    "a bounded collection is a table of slots addressed by handles; the nodes \
+                     of a tree are reached only through their parent, and no handle names one",
+                ),
+            ],
+            notes: &[
+                "one <sce:record name> or <sce:union name> per member, each holding a \
+                 <datamodel> written as an event schema's or a union document's is; inside the \
+                 document a member is named record:<name> or union:<name>, with no import and \
+                 no bracket",
+                "every member lies on a cycle of the document and has a finite value: a member \
+                 that no member names again is an event schema or a union of its own",
+                "another document imports one member at a time, <sce:import kind=\"inductive\" \
+                 src member as>, and states its node bound where it uses it, record:<alias>[N], \
+                 or a depth bound beside it, union:<alias>[N, depth D]",
+                "no backend lowers a value of a member yet, so generation refuses it by name; \
+                 Rust and C11 are its lanes (docs/adr/0164, D13)",
+            ],
+            example: Example::Document(include_str!("../../kind-examples/inductive.scxml")),
+        },
     }
 }
 

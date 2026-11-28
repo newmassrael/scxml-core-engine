@@ -1870,6 +1870,24 @@ pub enum DiagnosticCode {
     #[serde(rename = "view/backend-unsupported")]
     ViewBackendUnsupported,
 
+    // ── docs/adr/0164, D2 and D3: an inductive document and the uses of its
+    //    members. Each is decided by the documents a build reads, before
+    //    anything is generated.
+    /// A member of an inductive document on no cycle of the document.
+    #[serde(rename = "inductive/member-not-recursive")]
+    InductiveMemberNotRecursive,
+    /// A member of an inductive document with no finite value, naming the
+    /// field or the cases that cannot be filled.
+    #[serde(rename = "inductive/uninhabited")]
+    InductiveUninhabited,
+    /// Two members of one name, or a member named as an import's alias.
+    #[serde(rename = "inductive/member-name-taken")]
+    InductiveMemberNameTaken,
+    /// A node bound below its member's least value, or a depth bound below its
+    /// least depth, as written or after a build moved it by name.
+    #[serde(rename = "inductive/bound-below-least-value")]
+    InductiveBoundBelowLeastValue,
+
     // ── §synth-5-J-2 Rust no_std variant rejection (item C3).
     //    Producer: `cmd_generate` walks the parsed SCXML model when
     //    `--no-std` is passed to `sce-codegen generate -l rust` and
@@ -4541,6 +4559,10 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         ViewExpressionMayFail,
         ViewAggregateMayOverflow,
         ViewBackendUnsupported,
+        InductiveMemberNotRecursive,
+        InductiveUninhabited,
+        InductiveMemberNameTaken,
+        InductiveBoundBelowLeastValue,
         // Codegen Rust no_std variant rejection (SCE Protocol-Synthesis RFC §synth-5-J-2,
         // item C3)
         CodegenNoStdScriptNotSupported,
@@ -5092,6 +5114,10 @@ impl DiagnosticCode {
             ViewRelationCycleThroughExclusion => Some("ADR 0151 D5"),
             ViewTableWithoutVisibility | ViewViewerMismatch => Some("ADR 0151 D6"),
             ViewBackendUnsupported => Some("ADR 0151 D11"),
+            InductiveMemberNotRecursive | InductiveUninhabited | InductiveMemberNameTaken => {
+                Some("ADR 0164 D2")
+            }
+            InductiveBoundBelowLeastValue => Some("ADR 0164 D3"),
             FormalNoTranslation => Some("ADR 0115 D7"),
             FormalIsolation => Some("ADR 0115 D11"),
             FormalPropertyRefused => Some("ADR 0115 D15"),
@@ -6733,6 +6759,10 @@ impl DiagnosticCode {
             | ViewExpressionMayFail
             | ViewAggregateMayOverflow
             | ViewBackendUnsupported
+            | InductiveMemberNotRecursive
+            | InductiveUninhabited
+            | InductiveMemberNameTaken
+            | InductiveBoundBelowLeastValue
             | ValidationMigrationChainBroken => DerivationClass::ProductOnly,
         }
     }
@@ -7161,6 +7191,10 @@ impl DiagnosticCode {
             ViewExpressionMayFail => "view/expression-may-fail",
             ViewAggregateMayOverflow => "view/aggregate-may-overflow",
             ViewBackendUnsupported => "view/backend-unsupported",
+            InductiveMemberNotRecursive => "inductive/member-not-recursive",
+            InductiveUninhabited => "inductive/uninhabited",
+            InductiveMemberNameTaken => "inductive/member-name-taken",
+            InductiveBoundBelowLeastValue => "inductive/bound-below-least-value",
             TimerPeriodBelowTickRate => "timer/period-below-tick-rate",
             TimerSlotOverflow => "timer/slot-overflow",
             ExternSymbolNotInWhitelist => "extern/symbol-not-in-whitelist",
@@ -9344,6 +9378,64 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
                 case.clone(),
                 record.clone(),
                 field.clone(),
+            ],
+        },
+        // docs/adr/0164, D2 and D3. The member, or the bound, the rule is
+        // broken at is what the row spells; each repair is the author's (a
+        // field made optional, a case added, a name changed, a bound raised),
+        // so neither `expected` nor `fix`.
+        ValidationError::InductiveMemberNotRecursive { document, member } => DiagnosticPayload {
+            code: DiagnosticCode::InductiveMemberNotRecursive,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(member.clone()),
+            fix: None,
+            key_fragments: vec![document.clone(), member.clone()],
+        },
+        ValidationError::InductiveUninhabited {
+            document,
+            member,
+            field,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::InductiveUninhabited,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(member.clone()),
+            fix: None,
+            key_fragments: vec![document.clone(), member.clone(), field.clone()],
+        },
+        ValidationError::InductiveMemberNameTaken {
+            document,
+            member,
+            taken_by,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::InductiveMemberNameTaken,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(member.clone()),
+            fix: None,
+            key_fragments: vec![document.clone(), member.clone(), taken_by.clone()],
+        },
+        ValidationError::InductiveBoundBelowLeastValue {
+            element,
+            value,
+            member,
+            unit,
+            bound,
+            least,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::InductiveBoundBelowLeastValue,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(bound.to_string()),
+            fix: None,
+            key_fragments: vec![
+                element.clone(),
+                value.clone(),
+                member.clone(),
+                unit.clone(),
+                bound.to_string(),
+                least.to_string(),
             ],
         },
         // ── docs/adr/0151, D12: the refusals of a view's plan. Each repair is
@@ -15230,7 +15322,7 @@ mod tests {
             (
                 "forge/unsupported-kind",
                 ValidationError::UnsupportedKind("bogus".into()).into(),
-                r#"{"v":1,"id":"fnv1a:812898e1a23fda4d","code":"validation/unsupported-kind","stage":"validation","spec":"SCE Forge §3.2","message":"unsupported sce:kind value: 'bogus'","actual":"bogus","fix":{"kind":"replace_one_of","candidates":["statechart","transform","lookup","condition","codec","procedure","validator","filter","interpolation","timer","observer","algorithm","link","buffer-pool","worker","bounded-collection","enum","event-schema","queue","feature-model","broadcast-log","text-template","union","test-template","test-port-type","test-component","test-configuration","test-case","test-suite","properties","exploration","view"]}}"#,
+                r#"{"v":1,"id":"fnv1a:812898e1a23fda4d","code":"validation/unsupported-kind","stage":"validation","spec":"SCE Forge §3.2","message":"unsupported sce:kind value: 'bogus'","actual":"bogus","fix":{"kind":"replace_one_of","candidates":["statechart","transform","lookup","condition","codec","procedure","validator","filter","interpolation","timer","observer","algorithm","link","buffer-pool","worker","bounded-collection","enum","event-schema","queue","feature-model","broadcast-log","text-template","union","test-template","test-port-type","test-component","test-configuration","test-case","test-suite","properties","exploration","view","inductive"]}}"#,
             ),
             (
                 "forge/duplicate-id",
@@ -15600,6 +15692,56 @@ mod tests {
                 }
                 .into(),
                 r#"{"v":1,"id":"fnv1a:4a393eeefed3dd8c","code":"validation/union-tag-collision","stage":"validation","spec":"ADR 0092 §1.1","message":"union 'date_expression', case 'absolute': the record 'CivilDate' declares the field 'kind', the key the union's tag is written under — the tag and a case's fields stand beside each other in one object, so no case's record declares the tag's key: rename the field or the tag","actual":"kind"}"#,
+            ),
+            (
+                // A member on no cycle of its document (docs/adr/0164, D2): the
+                // member is `actual`.
+                "forge/inductive-member-not-recursive",
+                ValidationError::InductiveMemberNotRecursive {
+                    document: "config_value".into(),
+                    member: "Leaf".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:0eaf6b238a206f21","code":"inductive/member-not-recursive","stage":"validation","spec":"ADR 0164 D2","message":"inductive 'config_value', member 'Leaf': no member of the document names it again through the members it names, so it is no recursive type: declare it an event schema or a union of its own (docs/adr/0164, D2)","actual":"Leaf"}"#,
+            ),
+            (
+                // A member with no finite value (docs/adr/0164, D2): the member
+                // is `actual`, the field that cannot be filled in the message.
+                "forge/inductive-uninhabited",
+                ValidationError::InductiveUninhabited {
+                    document: "chain".into(),
+                    member: "Node".into(),
+                    field: "the field 'next'".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:a1f9f473a5f73929","code":"inductive/uninhabited","stage":"validation","spec":"ADR 0164 D2","message":"inductive 'chain', member 'Node': the field 'next' cannot hold a finite value, so the member has none and its type no value (docs/adr/0164, D2): a tree ends where a field is optional, a list may be empty or a union has a case that holds no member","actual":"Node"}"#,
+            ),
+            (
+                // A member named as an import's alias (docs/adr/0164, D2): the
+                // name is `actual`.
+                "forge/inductive-member-name-taken",
+                ValidationError::InductiveMemberNameTaken {
+                    document: "config_value".into(),
+                    member: "Value".into(),
+                    taken_by: "the alias of an import".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:8762fbeac7bb1c9e","code":"inductive/member-name-taken","stage":"validation","spec":"ADR 0164 D2","message":"inductive 'config_value': the member name 'Value' is taken by the alias of an import: a member's name is unique in its document and is no alias the document imports (docs/adr/0164, D2)","actual":"Value"}"#,
+            ),
+            (
+                // A node bound below the member's least value (docs/adr/0164,
+                // D3): the bound is `actual`, the least value in the message.
+                "forge/inductive-bound-below-least-value",
+                ValidationError::InductiveBoundBelowLeastValue {
+                    element: "<data id=\"config\">".into(),
+                    value: "union:Config[2]".into(),
+                    member: "config_value/Value".into(),
+                    unit: "nodes".into(),
+                    bound: 2,
+                    least: 3,
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:50aeda0a35cf4b33","code":"inductive/bound-below-least-value","stage":"validation","spec":"ADR 0164 D3","message":"<data id=\"config\">: `union:Config[2]` bounds a value of the member 'config_value/Value' at 2 nodes, and its smallest value holds 3 nodes: the type has no value (docs/adr/0164, D3); raise the bound to at least 3","actual":"2"}"#,
             ),
             (
                 // A map whose key is a float (docs/adr/0108, D1): the type as
@@ -23548,7 +23690,13 @@ mod tests {
             | ViewViewerMismatch
             | ViewExpressionMayFail
             | ViewAggregateMayOverflow
-            | ViewBackendUnsupported => NeutralOrDeterministic,
+            | ViewBackendUnsupported
+            // docs/adr/0164, D2 and D3: each repair is the author's choice of a
+            // field, a case, a name or a bound, and none is offered.
+            | InductiveMemberNotRecursive
+            | InductiveUninhabited
+            | InductiveMemberNameTaken
+            | InductiveBoundBelowLeastValue => NeutralOrDeterministic,
         }
     }
 
@@ -24292,7 +24440,11 @@ mod tests {
                 | ViewViewerMismatch
                 | ViewExpressionMayFail
                 | ViewAggregateMayOverflow
-                | ViewBackendUnsupported => true,
+                | ViewBackendUnsupported
+                | InductiveMemberNotRecursive
+                | InductiveUninhabited
+                | InductiveMemberNameTaken
+                | InductiveBoundBelowLeastValue => true,
             }
         }
         for &code in ALL_DIAGNOSTIC_CODES {
@@ -24304,9 +24456,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            602,
+            606,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 602 distinct variants to match the DiagnosticCode \
+             expected 606 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -25493,7 +25645,13 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | ViewViewerMismatch
             | ViewExpressionMayFail
             | ViewAggregateMayOverflow
-            | ViewBackendUnsupported => Registered(NoAnchor::NotYetMeasured),
+            | ViewBackendUnsupported
+            // docs/adr/0164: placed on the member or the use the refusal is
+            // about, through `Located`; no scenario raises one yet.
+            | InductiveMemberNotRecursive
+            | InductiveUninhabited
+            | InductiveMemberNameTaken
+            | InductiveBoundBelowLeastValue => Registered(NoAnchor::NotYetMeasured),
 
             // ── Registered(CoordinateNotThreaded, RaisedBeforeAnyResolvingStage) ──
             // Measured, and each here for its OWN reason.

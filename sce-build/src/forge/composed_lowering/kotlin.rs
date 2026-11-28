@@ -234,6 +234,9 @@ fn kotlin_bound_check(ty: &ValueType, path: &str, value: &str, depth: usize) -> 
         // (`validation/map-in-wire-position`, docs/adr/0108, D7), so no check
         // is written for one.
         ValueType::Map { .. } | ValueType::Set { .. } => None,
+        // Nor a tree of a member of an inductive document, refused by name
+        // where the payload is lowered (docs/adr/0164, D13).
+        ValueType::Inductive { .. } => None,
         ValueType::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
         }
@@ -305,6 +308,13 @@ fn kotlin_saved_write(ty: &ValueType, value: &str, depth: usize) -> Result<Strin
         }
         ValueType::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
+        // docs/adr/0164, D13: no lowering holds a value of a member of an
+        // inductive document yet.
+        ValueType::Inductive { .. } => {
+            return Err(crate::forge::value_type::inductive_unlowered(
+                &ty.to_string(),
+            ))
         }
     })
 }
@@ -393,6 +403,13 @@ impl KotlinSavedReader<'_, '_> {
             }
             ValueType::Param { .. } => {
                 unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+            }
+            // docs/adr/0164, D13: no lowering holds a value of a member of an
+            // inductive document yet.
+            ValueType::Inductive { .. } => {
+                return Err(crate::forge::value_type::inductive_unlowered(
+                    &ty.to_string(),
+                ))
             }
         })
     }

@@ -13,6 +13,8 @@
 //!     | optional<T>
 //!     | record:<alias>
 //!     | union:<alias>
+//!     | record:<alias>[N] | union:<alias>[N]           -- a member of an inductive document
+//!     | record:<alias>[N, depth N] | union:<alias>[N, depth N]
 //!     | list<T>[B]
 //!     | map<K, T>[B] | set<K>[B]
 //!     | $<name>                    -- a type parameter of the document (docs/adr/0166, D1)
@@ -38,6 +40,14 @@
 //! holding exactly one of the cases its document declares, told apart by a tag
 //! of a closed enum (docs/adr/0092, section 1). Each names its document by an
 //! alias, and its shape is read from that document through [`TypeEnv`].
+//!
+//! A record or a union that is a member of an inductive document
+//! (docs/adr/0164, D1) is a recursive type, the least fixed point of the
+//! equations its document's members state, so a value of it is a finite tree.
+//! A use of a member outside its document writes one bracket, its node bound,
+//! the most nodes a value holds, and after a comma, where it states one, its
+//! depth bound ([`TypeOf::Inductive`], D3); inside its document a member is
+//! named with no bracket, a part of the value it stands in.
 //!
 //! A map holds at most its bound of entries, each a key and a value, no two
 //! keys equal; a set is a map whose value carries nothing (docs/adr/0108, D1).
@@ -383,6 +393,72 @@ pub enum TypeOf<B> {
     /// instance writes its argument in its place (D5); like a record it states
     /// no bound of its own.
     Param { name: String },
+    /// `record:<alias>[N]` or `union:<alias>[N, depth D]`: a value of the
+    /// member `alias` names of an inductive document, a finite tree of at most
+    /// `nodes` nodes and, where `depth` is stated, of at most that many levels
+    /// (docs/adr/0164, D3). `sort` is the constructor the use writes, which
+    /// is the member's own. The bracket is written on every use of a member
+    /// outside its document and on no other record or union, so it is part of
+    /// the type as written, whatever stands in the other bound slots; whether
+    /// `alias` names a member of that sort, and whether the bounds leave the
+    /// type a value, is judged where the document's imports are read
+    /// ([`crate::forge::inductive`]).
+    Inductive {
+        sort: MemberSort,
+        alias: String,
+        nodes: Bound,
+        depth: Option<Bound>,
+    },
+}
+
+/// The constructor a member of an inductive document is (docs/adr/0164, D1):
+/// a record member, a product of its fields, or a union member, a sum of its
+/// cases. A use of the member writes it as its prefix.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "lowercase")]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub enum MemberSort {
+    Record,
+    Union,
+}
+
+impl MemberSort {
+    /// The constructor's name as the grammar spells it: `record` or `union`.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Record => "record",
+            Self::Union => "union",
+        }
+    }
+}
+
+/// One use of a member of an inductive document a type holds
+/// ([`TypeOf::member_uses`]): the constructor it writes, the alias of the
+/// import it names, and its bounds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MemberUse<'a> {
+    pub sort: MemberSort,
+    pub alias: &'a str,
+    pub nodes: &'a Bound,
+    pub depth: Option<&'a Bound>,
+}
+
+/// A node bound or a depth bound as the bracket of a member's use writes it,
+/// without the brackets: `512` or `config_nodes=512`.
+fn bound_inside(bound: &Bound) -> String {
+    match &bound.limit {
+        Some(name) => format!("{name}={}", bound.max),
+        None => bound.max.to_string(),
+    }
+}
+
+/// The bracket of a member's use (docs/adr/0164, D3): its node bound, and its
+/// depth bound after a comma where it states one.
+fn member_bracket(nodes: &Bound, depth: Option<&Bound>) -> String {
+    match depth {
+        Some(depth) => format!("[{}, depth {}]", bound_inside(nodes), bound_inside(depth)),
+        None => format!("[{}]", bound_inside(nodes)),
+    }
 }
 
 impl<B: BoundSlot> Serialize for TypeOf<B> {
@@ -475,6 +551,23 @@ impl<B: BoundSlot> Serialize for TypeOf<B> {
                 map.serialize_entry("param", name)?;
                 map.end()
             }
+            // docs/adr/0164, D3: keyed by its constructor as a record or a
+            // union is, its node bound beside it and its depth bound where it
+            // states one.
+            Self::Inductive {
+                sort,
+                alias,
+                nodes,
+                depth,
+            } => {
+                let mut map = serializer.serialize_map(Some(2 + usize::from(depth.is_some())))?;
+                map.serialize_entry(sort.word(), alias)?;
+                map.serialize_entry("nodes", nodes)?;
+                if let Some(depth) = depth {
+                    map.serialize_entry("depth", depth)?;
+                }
+                map.end()
+            }
         }
     }
 }
@@ -562,7 +655,17 @@ impl<B: BoundSlot> schemars::JsonSchema for TypeOf<B> {
                         }
                     }}
                 },
-                {"type": "object", "required": ["param"], "properties": {"param": {"type": "string"}}}
+                {"type": "object", "required": ["param"], "properties": {"param": {"type": "string"}}},
+                {
+                    "type": "object",
+                    "required": ["record", "nodes"],
+                    "properties": {"record": {"type": "string"}, "nodes": bound, "depth": bound}
+                },
+                {
+                    "type": "object",
+                    "required": ["union", "nodes"],
+                    "properties": {"union": {"type": "string"}, "nodes": bound, "depth": bound}
+                }
             ]
         }))
         .expect("the schema of a type is a JSON schema")
@@ -654,6 +757,17 @@ impl<B: BoundSlot> fmt::Display for TypeOf<B> {
             }
             Self::Decimal(decimal) => write!(f, "{decimal}"),
             Self::Param { name } => write!(f, "${name}"),
+            Self::Inductive {
+                sort,
+                alias,
+                nodes,
+                depth,
+            } => write!(
+                f,
+                "{}:{alias}{}",
+                sort.word(),
+                member_bracket(nodes, depth.as_ref())
+            ),
         }
     }
 }
@@ -675,6 +789,9 @@ impl<B> TypeOf<B> {
             Self::Set { .. } => "set".to_string(),
             Self::Decimal(_) => "decimal".to_string(),
             Self::Param { name } => format!("${name}"),
+            // docs/adr/0164, D3: the grammar gains no constructor; a member's
+            // use is its record or its union.
+            Self::Inductive { sort, .. } => sort.word().to_string(),
         }
     }
 
@@ -703,7 +820,8 @@ impl<B> TypeOf<B> {
             | Self::Union { .. }
             | Self::List { .. }
             | Self::Decimal(_)
-            | Self::Param { .. } => None,
+            | Self::Param { .. }
+            | Self::Inductive { .. } => None,
         }
     }
 
@@ -721,7 +839,8 @@ impl<B> TypeOf<B> {
             | Self::List { .. }
             | Self::Set { .. }
             | Self::Decimal(_)
-            | Self::Param { .. } => None,
+            | Self::Param { .. }
+            | Self::Inductive { .. } => None,
         }
     }
 
@@ -730,7 +849,9 @@ impl<B> TypeOf<B> {
     /// string or a record; a list of fixed-width numbers, bools or records, as a
     /// list variable holds one; a set; or a map whose value is again one of
     /// these. An optional value and a union are none, and nor is a list of
-    /// anything else, a map held inside a list among it.
+    /// anything else, a map held inside a list among it. A value of a member of
+    /// an inductive document is none: no lowering holds one yet
+    /// (docs/adr/0164, D13).
     pub fn held_at_a_key(&self) -> bool {
         match self {
             Self::Scalar(_)
@@ -749,10 +870,11 @@ impl<B> TypeOf<B> {
                 | Self::Map { .. }
                 | Self::Set { .. }
                 | Self::Decimal(_)
-                | Self::Param { .. } => false,
+                | Self::Param { .. }
+                | Self::Inductive { .. } => false,
             },
             Self::Map { value, .. } => value.held_at_a_key(),
-            Self::Optional { .. } | Self::Union { .. } => false,
+            Self::Optional { .. } | Self::Union { .. } | Self::Inductive { .. } => false,
             // A decimal is held at a key where a lowering holds one (docs/adr/0162,
             // Order of work), and no lowering of a statechart's map does yet.
             Self::Decimal(_) => false,
@@ -799,6 +921,31 @@ impl<B> TypeOf<B> {
         out
     }
 
+    /// Every use of a member of an inductive document the type holds, in the
+    /// order they are written, at every depth (docs/adr/0164, D3). A record or
+    /// a union written with no bracket is no use of a member, and is among
+    /// [`Self::record_aliases`] and [`Self::union_aliases`] instead.
+    pub fn member_uses(&self) -> Vec<MemberUse<'_>> {
+        let mut out = Vec::new();
+        self.walk(&mut |ty| {
+            if let Self::Inductive {
+                sort,
+                alias,
+                nodes,
+                depth,
+            } = ty
+            {
+                out.push(MemberUse {
+                    sort: *sort,
+                    alias,
+                    nodes,
+                    depth: depth.as_ref(),
+                });
+            }
+        });
+        out
+    }
+
     /// The aliases of every enum the type names, in the order they are
     /// written, at every depth.
     pub fn enum_aliases(&self) -> Vec<&str> {
@@ -834,13 +981,15 @@ impl<B> TypeOf<B> {
                 value.walk(visit);
             }
             Self::Set { key, .. } => key.walk(visit),
+            // A member's fields are its own document's, as a record's are.
             Self::Scalar(_)
             | Self::Text { .. }
             | Self::Bytes { .. }
             | Self::Record { .. }
             | Self::Union { .. }
             | Self::Decimal(_)
-            | Self::Param { .. } => {}
+            | Self::Param { .. }
+            | Self::Inductive { .. } => {}
         }
     }
 
@@ -858,7 +1007,8 @@ impl<B> TypeOf<B> {
             | Self::Record { .. }
             | Self::Union { .. }
             | Self::Decimal(_)
-            | Self::Param { .. } => 1,
+            | Self::Param { .. }
+            | Self::Inductive { .. } => 1,
         }
     }
 
@@ -879,7 +1029,8 @@ impl<B> TypeOf<B> {
             | Self::Union { .. }
             | Self::Optional { .. }
             | Self::Decimal(_)
-            | Self::Param { .. } => None,
+            | Self::Param { .. }
+            | Self::Inductive { .. } => None,
         }
     }
 
@@ -897,7 +1048,8 @@ impl<B> TypeOf<B> {
             | Self::Record { .. }
             | Self::Union { .. }
             | Self::Decimal(_)
-            | Self::Param { .. } => None,
+            | Self::Param { .. }
+            | Self::Inductive { .. } => None,
         }
     }
 
@@ -932,6 +1084,9 @@ impl<B: BoundSlot> TypeOf<B> {
                 | Self::Union { .. }
                 | Self::Decimal(_)
                 | Self::Param { .. } => None,
+                // A member's bracket is read by its own rule, which names no
+                // bound parameter (docs/adr/0164, D3).
+                Self::Inductive { .. } => None,
             };
             if let Some(param) = max.and_then(|bound| bound.param.as_deref()) {
                 out.push(param);
@@ -958,6 +1113,7 @@ fn not_a_key_by_constructor<B>(key: &TypeOf<B>) -> Option<NotAKeyWhy> {
         TypeOf::List { .. } | TypeOf::Map { .. } | TypeOf::Set { .. } => {
             Some(NotAKeyWhy::Collection)
         }
+        TypeOf::Inductive { .. } => Some(NotAKeyWhy::Inductive),
         // docs/adr/0166, D2 and D4: a parameter is a key where it holds the
         // class `key`, which the check once decides of its declaration.
         TypeOf::Param { .. } => None,
@@ -992,6 +1148,14 @@ pub enum TypeRefusal {
     BothForms { place: String },
     /// An attribute states a bound beside a type that has none to state.
     NothingToBound { place: String },
+    /// A depth bound past the node bound of a member's use, as written or
+    /// after a build moved either (docs/adr/0164, D3): a path from the root of
+    /// a tree holds no more nodes than the tree.
+    DepthPastNodes {
+        place: String,
+        depth: u32,
+        nodes: u32,
+    },
     /// A list's lower count past its bound, as written or after a build moved
     /// the bound (docs/adr/0086, section 15.2): the type has no value.
     CountPastBound {
@@ -1033,6 +1197,10 @@ pub enum NotAKeyWhy {
     /// A list, a map or a set: a collection is compared by no equality a key
     /// has.
     Collection,
+    /// A value of a member of an inductive document (docs/adr/0164, D9): its
+    /// values are bounded only through its bracket, and a key held inside a
+    /// node of its own document would put one node in two places of a term.
+    Inductive,
     /// A record one of whose fields is no key: the field's name, its path from
     /// the key's record where it lies in a record of a field
     /// (`peer.half`), and why its type is none.
@@ -1053,6 +1221,9 @@ impl NotAKeyWhy {
             Self::MayBeAbsent => "an optional value is no key: a key is present".to_string(),
             Self::Union => "a union is no key".to_string(),
             Self::Collection => "a list, a map or a set is no key".to_string(),
+            Self::Inductive => "a value of a member of an inductive document is no key: it is a \
+                                tree, and nothing asks for a tree as a key (docs/adr/0164, D9)"
+                .to_string(),
             Self::Field { field, ty, why } => format!(
                 "its field `{field}` is a `{ty}`, and every field of a record key is itself a \
                  key: {}",
@@ -1099,7 +1270,10 @@ impl TypeRefusal {
             ),
             Self::BoundOnUnboundable { place } => format!(
                 "`{place}` takes no bound: a bound is written after a string, a bytes, a \
-                 list, a map or a set, the types whose values have a length"
+                 list, a map or a set, the types whose values have a length, and a node \
+                 bound after a record or a union that is a member of an inductive document \
+                 imported with <sce:import kind=\"inductive\">, used outside its document \
+                 (docs/adr/0164, D3)"
             ),
             Self::NestedOptional { place } => format!(
                 "`{place}` is an optional value inside an optional value, and the wire spells \
@@ -1118,6 +1292,15 @@ impl TypeRefusal {
             Self::NothingToBound { place } => format!(
                 "`{place}` has no length to bound: an attribute bound stands beside a \
                  string, a bytes, a list, a map or a set"
+            ),
+            Self::DepthPastNodes {
+                place,
+                depth,
+                nodes,
+            } => format!(
+                "the depth bound {depth} of `{place}` is past its node bound {nodes}: a path \
+                 from the root of a tree holds no more nodes than the tree, so a depth bound \
+                 is at most the node bound (docs/adr/0164, D3)"
             ),
             Self::CountPastBound { place, least, most } => format!(
                 "the lower count {least} of `{place}` is past its bound {most}: a list holds \
@@ -1264,11 +1447,14 @@ impl WrittenType {
             | Self::Map { max, .. }
             | Self::Set { max, .. } => Some(max),
             Self::Optional { elem } => elem.outer_bound(),
+            // A node bound bounds no length: no legacy attribute is its
+            // synonym (docs/adr/0164, D3).
             Self::Scalar(_)
             | Self::Record { .. }
             | Self::Union { .. }
             | Self::Decimal(_)
-            | Self::Param { .. } => None,
+            | Self::Param { .. }
+            | Self::Inductive { .. } => None,
         }
     }
 
@@ -1288,7 +1474,8 @@ impl WrittenType {
             | Self::Record { .. }
             | Self::Union { .. }
             | Self::Decimal(_)
-            | Self::Param { .. } => None,
+            | Self::Param { .. }
+            | Self::Inductive { .. } => None,
         }
     }
 
@@ -1338,7 +1525,8 @@ impl WrittenType {
             | Self::Record { .. }
             | Self::Union { .. }
             | Self::Decimal(_)
-            | Self::Param { .. } => Err(TypeRefusal::NothingToBound {
+            | Self::Param { .. }
+            | Self::Inductive { .. } => Err(TypeRefusal::NothingToBound {
                 place: place.to_string(),
             }),
         }
@@ -1367,6 +1555,28 @@ impl WrittenType {
             Self::Record { alias } => ValueType::Record { alias },
             Self::Union { alias } => ValueType::Union { alias },
             Self::Param { name } => ValueType::Param { name },
+            // docs/adr/0164, D3: the depth bound is at most the node bound, as
+            // written and after a build moved either.
+            Self::Inductive {
+                sort,
+                alias,
+                nodes,
+                depth,
+            } => {
+                if let Some(depth) = depth.as_ref().filter(|depth| depth.max > nodes.max) {
+                    return Err(TypeRefusal::DepthPastNodes {
+                        place: place.clone(),
+                        depth: depth.max,
+                        nodes: nodes.max,
+                    });
+                }
+                ValueType::Inductive {
+                    sort,
+                    alias,
+                    nodes,
+                    depth,
+                }
+            }
             Self::Optional { elem } => ValueType::Optional {
                 elem: Box::new(elem.bounded()?),
             },
@@ -1438,7 +1648,8 @@ impl WrittenType {
             | Self::Record { .. }
             | Self::Union { .. }
             | Self::Decimal(_)
-            | Self::Param { .. } => None,
+            | Self::Param { .. }
+            | Self::Inductive { .. } => None,
             Self::Optional { elem } => elem.unbounded_inside(),
             Self::List { elem, .. } => (**elem).clone().bounded().err(),
             Self::Map { key, value, .. } => (**key)
@@ -1471,6 +1682,19 @@ impl WrittenType {
             Self::Record { alias } => Self::Record { alias },
             Self::Union { alias } => Self::Union { alias },
             Self::Param { name } => Self::Param { name },
+            // docs/adr/0164, D3: a node bound and a depth bound are each moved
+            // by their name, as every bound is.
+            Self::Inductive {
+                sort,
+                alias,
+                nodes,
+                depth,
+            } => Self::Inductive {
+                sort,
+                alias,
+                nodes: bound(Some(nodes)).expect("a stated bound stays stated"),
+                depth: bound(depth),
+            },
             Self::Text { max } => Self::Text { max: bound(max) },
             Self::Bytes { max } => Self::Bytes { max: bound(max) },
             Self::Optional { elem } => Self::Optional {
@@ -1516,7 +1740,8 @@ fn value_leaf(ty: &ValueType) -> Option<(SceType, Option<&Bound>)> {
         | ValueType::List { .. }
         | ValueType::Map { .. }
         | ValueType::Set { .. }
-        | ValueType::Decimal(_) => None,
+        | ValueType::Decimal(_)
+        | ValueType::Inductive { .. } => None,
     }
 }
 
@@ -1543,7 +1768,8 @@ impl ValueType {
             | Self::Map { .. }
             | Self::Set { .. }
             | Self::Decimal(_)
-            | Self::Param { .. } => Err(Composition::of(self)),
+            | Self::Param { .. }
+            | Self::Inductive { .. } => Err(Composition::of(self)),
         }
     }
 
@@ -1576,7 +1802,8 @@ impl ValueType {
             | Self::Map { .. }
             | Self::Set { .. }
             | Self::Decimal(_)
-            | Self::Param { .. } => None,
+            | Self::Param { .. }
+            | Self::Inductive { .. } => None,
         }
     }
 
@@ -1593,7 +1820,8 @@ impl ValueType {
             | Self::Map { .. }
             | Self::Set { .. }
             | Self::Decimal(_)
-            | Self::Param { .. } => None,
+            | Self::Param { .. }
+            | Self::Inductive { .. } => None,
         }
     }
 
@@ -1613,7 +1841,8 @@ impl ValueType {
             | Self::Record { .. }
             | Self::Union { .. }
             | Self::Decimal(_)
-            | Self::Param { .. } => None,
+            | Self::Param { .. }
+            | Self::Inductive { .. } => None,
         }
     }
 
@@ -1652,6 +1881,17 @@ impl ValueType {
                 max: Some(max.clone()),
             },
             Self::Param { name } => WrittenType::Param { name: name.clone() },
+            Self::Inductive {
+                sort,
+                alias,
+                nodes,
+                depth,
+            } => WrittenType::Inductive {
+                sort: *sort,
+                alias: alias.clone(),
+                nodes: nodes.clone(),
+                depth: depth.clone(),
+            },
         }
     }
 }
@@ -1782,14 +2022,36 @@ fn read_type(cursor: &mut Cursor<'_>) -> Result<WrittenType, TypeRefusal> {
                     written: cursor.since(start),
                 });
             }
-            match word {
-                "enum" => WrittenType::Scalar(SceType::Enum(crate::forge::model::EnumRef {
+            let sort = match word {
+                "enum" => {
+                    return no_bound_follows(
+                        cursor,
+                        start,
+                        WrittenType::Scalar(SceType::Enum(crate::forge::model::EnumRef {
+                            alias: alias.to_string(),
+                        })),
+                    )
+                }
+                "record" => MemberSort::Record,
+                _ => MemberSort::Union,
+            };
+            // docs/adr/0164, D3: a bracket after a record or a union is the
+            // node bound of a use of a member of an inductive document.
+            cursor.skip_ws();
+            if cursor.peek() == Some('[') {
+                let (nodes, depth) = read_member_bracket(cursor, start)?;
+                return Ok(WrittenType::Inductive {
+                    sort,
                     alias: alias.to_string(),
-                })),
-                "record" => WrittenType::Record {
+                    nodes,
+                    depth,
+                });
+            }
+            match sort {
+                MemberSort::Record => WrittenType::Record {
                     alias: alias.to_string(),
                 },
-                _ => WrittenType::Union {
+                MemberSort::Union => WrittenType::Union {
                     alias: alias.to_string(),
                 },
             }
@@ -1808,7 +2070,16 @@ fn read_type(cursor: &mut Cursor<'_>) -> Result<WrittenType, TypeRefusal> {
             }
         },
     };
-    // A type of no length takes no bound.
+    no_bound_follows(cursor, start, ty)
+}
+
+/// `ty`, read from `start`, when no bracket follows it: a type of no length
+/// takes no bound.
+fn no_bound_follows(
+    cursor: &mut Cursor<'_>,
+    start: usize,
+    ty: WrittenType,
+) -> Result<WrittenType, TypeRefusal> {
     cursor.skip_ws();
     if cursor.peek() == Some('[') {
         let place = cursor.since(start);
@@ -1870,6 +2141,93 @@ fn read_decimal_parameter(cursor: &mut Cursor<'_>) -> Option<u8> {
     } else {
         None
     }
+}
+
+/// The bracket after a use of a member of an inductive document
+/// (docs/adr/0164, D3): its node bound, written as every bound is (`N` or
+/// `name=N`), and after a comma, where it states one, `depth` and its depth
+/// bound, written the same way: `[512]`, `[config_nodes=512, depth 16]`. A
+/// lower count is no part of either, and a depth bound past the node bound
+/// leaves no tree whose every path is within it.
+fn read_member_bracket(
+    cursor: &mut Cursor<'_>,
+    start: usize,
+) -> Result<(Bound, Option<Bound>), TypeRefusal> {
+    let before = cursor.pos;
+    let place = cursor.text[start..before].trim().to_string();
+    // The cursor stands on the `[`.
+    let open = cursor.pos + 1;
+    let Some(close) = cursor.text[open..].find(']') else {
+        return Err(TypeRefusal::Malformed {
+            place: cursor.since(start),
+            expected: "a `]` closes the node bound",
+        });
+    };
+    let inside = &cursor.text[open..open + close];
+    cursor.pos = open + close + 1;
+    let refused = |written: &str| TypeRefusal::BadBound {
+        place: place.clone(),
+        written: written.trim().to_string(),
+    };
+    let one_bound = |text: &str| -> Result<Bound, TypeRefusal> {
+        let text = text.trim();
+        let positive = |value: &str| -> Option<u32> {
+            let value = value.trim();
+            if value.is_empty() || !value.chars().all(|c| c.is_ascii_digit()) {
+                return None;
+            }
+            value.parse::<u32>().ok().filter(|n| *n > 0)
+        };
+        match text.split_once('=') {
+            Some((name, value)) => {
+                let name = name.trim();
+                let starts_well = name
+                    .chars()
+                    .next()
+                    .is_some_and(|c| c.is_ascii_alphabetic() || c == '_');
+                if !starts_well || !name.chars().all(is_limit_name) {
+                    return Err(refused(text));
+                }
+                Ok(Bound::named(
+                    name,
+                    positive(value).ok_or_else(|| refused(text))?,
+                ))
+            }
+            None => Ok(Bound::of(positive(text).ok_or_else(|| refused(text))?)),
+        }
+    };
+    let (nodes_text, depth_text) = match inside.split_once(',') {
+        Some((nodes, depth)) => (nodes, Some(depth)),
+        None => (inside, None),
+    };
+    let nodes = one_bound(nodes_text)?;
+    let depth = match depth_text {
+        None => None,
+        Some(text) => {
+            let Some(bound) = text.trim_start().strip_prefix("depth") else {
+                return Err(TypeRefusal::Malformed {
+                    place: cursor.since(start),
+                    expected: "the second part of a member's bracket is its depth bound, as \
+                               in `record:Node[512, depth 16]`",
+                });
+            };
+            if !bound.starts_with(char::is_whitespace) {
+                return Err(TypeRefusal::Malformed {
+                    place: cursor.since(start),
+                    expected: "a space follows `depth`, as in `record:Node[512, depth 16]`",
+                });
+            }
+            Some(one_bound(bound)?)
+        }
+    };
+    if let Some(depth) = depth.as_ref().filter(|depth| depth.max > nodes.max) {
+        return Err(TypeRefusal::DepthPastNodes {
+            place: cursor.since(start),
+            depth: depth.max,
+            nodes: nodes.max,
+        });
+    }
+    Ok((nodes, depth))
 }
 
 /// The `<T>` after `optional` or `list`.
@@ -2061,7 +2419,12 @@ impl Composition {
     pub fn of<B: BoundSlot>(ty: &TypeOf<B>) -> Self {
         Self {
             place: ty.to_string(),
-            constructor: ty.constructor(),
+            constructor: match ty {
+                // docs/adr/0164, D13: named as the tree it is, so its refusal
+                // names the record that lands it ([`Self::landing`]).
+                TypeOf::Inductive { sort, .. } => format!("{INDUCTIVE_PREFIX}{}", sort.word()),
+                other => other.constructor(),
+            },
         }
     }
 
@@ -2080,16 +2443,39 @@ impl Composition {
     }
 
     /// The record that lands the lowering of this composition where it is
-    /// one of its own: a map's and a set's, docs/adr/0108 (D10), and a
-    /// decimal's, docs/adr/0162 (its order of work). `None` for a composition
-    /// of docs/adr/0086, whose refusals name it as they always did.
+    /// one of its own: a map's and a set's, docs/adr/0108 (D10), a decimal's,
+    /// docs/adr/0162 (its order of work), and a value of a member of an
+    /// inductive document's, docs/adr/0164 (D13). `None` for a composition of
+    /// docs/adr/0086, whose refusals name it as they always did.
     pub fn landing(&self) -> Option<&'static str> {
+        if self.constructor.starts_with(INDUCTIVE_PREFIX) {
+            return Some(INDUCTIVE_LANDING);
+        }
         match self.constructor.as_str() {
             "map" | "set" => Some(MAP_LANDING),
             "decimal" => Some(DECIMAL_LANDING),
             _ => None,
         }
     }
+}
+
+/// What a composition names the constructor of a value of a member of an
+/// inductive document by, before `record` or `union`: `inductive record`.
+const INDUCTIVE_PREFIX: &str = "inductive ";
+
+/// The record a refusal of a value of a member of an inductive document names:
+/// the decision of the lanes that lower one (docs/adr/0164, D13).
+pub const INDUCTIVE_LANDING: &str = "docs/adr/0164, D13";
+
+/// The sentence of the refusal of a value of a member of an inductive
+/// document, spelled `place`, by a position or a walk that holds none yet: the
+/// type is the language's, and its lowering lands on the lanes D13 names. One
+/// wording for every such refusal, as [`map_unlowered`] is for a map.
+pub fn inductive_unlowered(place: &str) -> String {
+    format!(
+        "`{place}`: a value of a member of an inductive document is a type of the \
+         language, and no lowering holds one here yet ({INDUCTIVE_LANDING})"
+    )
 }
 
 /// The record a refusal of a map or a set names: the decision that lands it
@@ -2258,7 +2644,8 @@ impl WrittenType {
             | Self::Set { .. }
             | Self::Optional { .. }
             | Self::Decimal(_)
-            | Self::Param { .. } => None,
+            | Self::Param { .. }
+            | Self::Inductive { .. } => None,
         }
     }
 
@@ -2272,7 +2659,9 @@ impl WrittenType {
     }
 
     /// The import alias a record names, or `None` for any other type. An
-    /// optional record is not a record: it may be absent.
+    /// optional record is not a record: it may be absent. A use of a record
+    /// member of an inductive document is a tree, not a record a slot holds
+    /// whole, and is not one either (docs/adr/0164, D3).
     pub fn record_alias(&self) -> Option<&str> {
         match self {
             Self::Record { alias } => Some(alias),
@@ -2285,7 +2674,8 @@ impl WrittenType {
             | Self::Set { .. }
             | Self::Optional { .. }
             | Self::Decimal(_)
-            | Self::Param { .. } => None,
+            | Self::Param { .. }
+            | Self::Inductive { .. } => None,
         }
     }
 
@@ -2303,7 +2693,8 @@ impl WrittenType {
             | Self::Set { .. }
             | Self::Optional { .. }
             | Self::Decimal(_)
-            | Self::Param { .. } => None,
+            | Self::Param { .. }
+            | Self::Inductive { .. } => None,
         }
     }
 
@@ -2347,7 +2738,8 @@ impl WrittenType {
     /// ([`Self::algorithm_view`]) (docs/adr/0092, landing order). A map and a
     /// set are held by no slot yet, at any depth (docs/adr/0108, D10): each
     /// is refused by name, its constructor naming the record that lands it
-    /// ([`Composition::landing`]).
+    /// ([`Composition::landing`]). So is a value of a member of an inductive
+    /// document, at any depth (docs/adr/0164, D13).
     pub fn slot_view(&self) -> Result<&Self, Composition> {
         match self {
             // docs/adr/0166, D4 and D5: a parameter stands where its classes
@@ -2358,9 +2750,11 @@ impl WrittenType {
             | Self::Bytes { .. }
             | Self::Record { .. }
             | Self::Param { .. } => Ok(self),
-            Self::Union { .. } | Self::Map { .. } | Self::Set { .. } | Self::Decimal(_) => {
-                Err(Composition::of(self))
-            }
+            Self::Union { .. }
+            | Self::Map { .. }
+            | Self::Set { .. }
+            | Self::Decimal(_)
+            | Self::Inductive { .. } => Err(Composition::of(self)),
             Self::List { elem, .. } => match &**elem {
                 Self::Scalar(t) if Self::list_elem_admitted(t) => Ok(self),
                 Self::Record { .. } | Self::Param { .. } => Ok(self),
@@ -2372,7 +2766,8 @@ impl WrittenType {
                 | Self::List { .. }
                 | Self::Map { .. }
                 | Self::Set { .. }
-                | Self::Decimal(_)) => Err(Composition::of(other)),
+                | Self::Decimal(_)
+                | Self::Inductive { .. }) => Err(Composition::of(other)),
             },
             Self::Optional { elem } => match &**elem {
                 Self::Scalar(_)
@@ -2385,7 +2780,8 @@ impl WrittenType {
                 | Self::List { .. }
                 | Self::Map { .. }
                 | Self::Set { .. }
-                | Self::Decimal(_)) => Err(Composition::of(other)),
+                | Self::Decimal(_)
+                | Self::Inductive { .. }) => Err(Composition::of(other)),
             },
         }
     }
@@ -2416,7 +2812,8 @@ impl WrittenType {
             | Self::Map { .. }
             | Self::Set { .. }
             | Self::Decimal(_)
-            | Self::Param { .. } => self.slot_view(),
+            | Self::Param { .. }
+            | Self::Inductive { .. } => self.slot_view(),
         }
     }
 
@@ -2478,7 +2875,8 @@ impl WrittenType {
             | Self::Record { .. }
             | Self::List { .. }
             | Self::Decimal(_)
-            | Self::Param { .. } => self.slot_view(),
+            | Self::Param { .. }
+            | Self::Inductive { .. } => self.slot_view(),
         }
     }
 
@@ -2524,11 +2922,13 @@ impl WrittenType {
                     max,
                 )
             }
+            // A node bound is no outer bound: it stays in the type.
             other @ (Self::Scalar(_)
             | Self::Record { .. }
             | Self::Union { .. }
             | Self::Decimal(_)
-            | Self::Param { .. }) => (other, None),
+            | Self::Param { .. }
+            | Self::Inductive { .. }) => (other, None),
         }
     }
 }
@@ -2584,6 +2984,43 @@ pub trait TypeEnv {
     /// declaration order, and the scope its own document names those records
     /// in; `None` when no union goes by that alias.
     fn union_type(&self, alias: &str) -> Option<&ScopedUnion>;
+    /// The member of an inductive document `alias` names (docs/adr/0164, D1):
+    /// its sort, its least value and its least depth, and a cycle of its
+    /// document it is on; `None` when no inductive import goes by that alias,
+    /// as a table that holds no inductive document answers.
+    fn member(&self, _alias: &str) -> Option<&ScopedMember> {
+        None
+    }
+}
+
+/// A member of an inductive document, as a use of it is judged and a fold
+/// meets it (docs/adr/0164, D1 to D3): what tells it from every other member,
+/// the name it is saved by, its sort, the fewest nodes and the fewest levels a
+/// value of it holds, and a cycle of its document it lies on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScopedMember {
+    /// The document it is declared in, and the member: what tells two members
+    /// apart across documents.
+    pub identity: String,
+    /// Its lineage, `<document name>/<member>` (docs/adr/0164, D1): the name
+    /// its revisions and its saved shape are keyed by.
+    pub lineage: String,
+    /// `record` or `union`.
+    pub sort: MemberSort,
+    /// The fewest nodes a value of it holds, its least value: a node bound
+    /// below it leaves the type no value.
+    pub least_nodes: u64,
+    /// The fewest levels a value of it holds, its least depth: a depth bound
+    /// below it leaves the type no value.
+    pub least_depth: u64,
+    /// A cycle of its document through it, by member name, the member first
+    /// and last: every member lies on one (docs/adr/0164, D2).
+    pub cycle: Vec<String>,
+    /// The first map or set a value of it may hold, spelled as its member's
+    /// field writes it, in it or in a member it reaches: a value of a member
+    /// that holds one stands in no wire position (docs/adr/0164, D9). `None`
+    /// when it holds none.
+    pub map_place: Option<String>,
 }
 
 /// An enum, as a size reads it: the name of its document, its variants, its
@@ -2729,6 +3166,9 @@ pub struct TypeScope {
     pub enums: std::collections::BTreeMap<String, ScopedEnum>,
     pub records: std::collections::BTreeMap<String, ScopedRecord>,
     pub unions: std::collections::BTreeMap<String, ScopedUnion>,
+    /// The members of inductive documents the document imports, each by the
+    /// alias of its import (docs/adr/0164, D1).
+    pub members: std::collections::BTreeMap<String, ScopedMember>,
 }
 
 impl TypeEnv for TypeScope {
@@ -2756,6 +3196,9 @@ impl TypeEnv for TypeScope {
     }
     fn union_type(&self, alias: &str) -> Option<&ScopedUnion> {
         self.unions.get(alias)
+    }
+    fn member(&self, alias: &str) -> Option<&ScopedMember> {
+        self.members.get(alias)
     }
 }
 
@@ -3030,9 +3473,36 @@ fn size(
         ValueType::Map { .. } | ValueType::Set { .. } => Err(SizeError::NoWireForm {
             place: ty.to_string(),
         }),
+        ValueType::Inductive { alias, .. } => Err(member_holds_itself(alias, env)),
         ValueType::Param { .. } => Err(SizeError::Parameter {
             place: ty.to_string(),
         }),
+    }
+}
+
+/// The refusal of a fold over a value of the member `alias` names of an
+/// inductive document (docs/adr/0164, D2): every member lies on a cycle of its
+/// document, so a fold that stops at a record met again on its path refuses the
+/// type as one that holds itself, naming that cycle. An alias no inductive
+/// import gives is unresolved.
+fn member_holds_itself(alias: &str, env: &dyn TypeEnv) -> SizeError {
+    match env.member(alias) {
+        Some(member) => SizeError::ContainsItself {
+            cycle: member.cycle.clone(),
+        },
+        None => SizeError::Unresolved {
+            alias: alias.to_string(),
+        },
+    }
+}
+
+/// [`member_holds_itself`], as a grammar refuses it.
+fn member_has_no_grammar(alias: &str, env: &dyn TypeEnv) -> GrammarError {
+    match member_holds_itself(alias, env) {
+        SizeError::ContainsItself { cycle } => GrammarError::ContainsItself { cycle },
+        _ => GrammarError::Unresolved {
+            alias: alias.to_string(),
+        },
     }
 }
 
@@ -3164,6 +3634,9 @@ pub fn payload_json_max_len(
         }
         fn union_type(&self, alias: &str) -> Option<&ScopedUnion> {
             self.env.union_type(alias)
+        }
+        fn member(&self, alias: &str) -> Option<&ScopedMember> {
+            self.env.member(alias)
         }
     }
     json_max_len(
@@ -3431,6 +3904,7 @@ fn depth_at(
         ValueType::Map { .. } | ValueType::Set { .. } => Err(SizeError::NoWireForm {
             place: ty.to_string(),
         }),
+        ValueType::Inductive { alias, .. } => Err(member_holds_itself(alias, env)),
         ValueType::Param { .. } => Err(SizeError::Parameter {
             place: ty.to_string(),
         }),
@@ -3510,6 +3984,7 @@ fn pointer_at(
         ValueType::Map { .. } | ValueType::Set { .. } => Err(SizeError::NoWireForm {
             place: ty.to_string(),
         }),
+        ValueType::Inductive { alias, .. } => Err(member_holds_itself(alias, env)),
         ValueType::Param { .. } => Err(SizeError::Parameter {
             place: ty.to_string(),
         }),
@@ -4383,6 +4858,7 @@ fn json_schema(
                 place: ty.to_string(),
             })
         }
+        ValueType::Inductive { alias, .. } => return Err(member_has_no_grammar(alias, env)),
         ValueType::Param { .. } => {
             return Err(GrammarError::Parameter {
                 place: ty.to_string(),
@@ -4879,6 +5355,7 @@ fn gbnf(
                 place: ty.to_string(),
             })
         }
+        ValueType::Inductive { alias, .. } => return Err(member_has_no_grammar(alias, env)),
         ValueType::Param { .. } => {
             return Err(GrammarError::Parameter {
                 place: ty.to_string(),
@@ -4955,6 +5432,9 @@ pub trait TypeIdentity {
     /// Whether the union `from` names is the union `to` names: one document,
     /// or two revisions of one union (docs/adr/0092, section 6.1, item 7).
     fn same_union(&self, from: &str, to: &str) -> bool;
+    /// Whether the member of an inductive document `from` names is the member
+    /// `to` names: one member of one document (docs/adr/0164, D1).
+    fn same_member(&self, from: &str, to: &str) -> bool;
 }
 
 /// Why a value of one type may not stand where another is expected: the
@@ -5101,7 +5581,8 @@ pub fn count_left_to_send(from: &ValueType, to: &ValueType) -> Option<u32> {
         | ValueType::Map { .. }
         | ValueType::Set { .. }
         | ValueType::Decimal(_)
-        | ValueType::Param { .. }) => other,
+        | ValueType::Param { .. }
+        | ValueType::Inductive { .. }) => other,
     };
     match (from, to) {
         (ValueType::List { max: held, .. }, ValueType::List { max: asked, .. })
@@ -5229,6 +5710,37 @@ fn fits_at(
                 Ok(())
             }
         }
+        // docs/adr/0164, D6: a tree of one member fits a place of it whose node
+        // bound, and depth bound where the place states one, are at least its
+        // own; a tree of no stated depth holds every depth its nodes allow.
+        (
+            ValueType::Inductive {
+                sort: s,
+                alias: u,
+                nodes: a,
+                depth: d,
+            },
+            ValueType::Inductive {
+                sort: t,
+                alias: v,
+                nodes: b,
+                depth: e,
+            },
+        ) => {
+            if s != t || !identity.same_member(u, v) {
+                return Err(misfit(MisfitReason::Identity));
+            }
+            let deeper = match (d, e) {
+                (_, None) => false,
+                (None, Some(_)) => true,
+                (Some(d), Some(e)) => d.max > e.max,
+            };
+            if a.max > b.max || deeper {
+                Err(misfit(MisfitReason::Bound))
+            } else {
+                Ok(())
+            }
+        }
         (
             ValueType::Scalar(_)
             | ValueType::Text { .. }
@@ -5239,7 +5751,8 @@ fn fits_at(
             | ValueType::Record { .. }
             | ValueType::Union { .. }
             | ValueType::Decimal(_)
-            | ValueType::Param { .. },
+            | ValueType::Param { .. }
+            | ValueType::Inductive { .. },
             _,
         ) => Err(misfit(MisfitReason::Constructor)),
     }
@@ -5688,7 +6201,6 @@ mod tests {
             "uint8[4]",
             "bool[1]",
             "enum:Level[2]",
-            "record:Item[3]",
             "optional<string[8]>[2]",
         ] {
             assert!(
@@ -6415,9 +6927,15 @@ mod tests {
                 unreachable!("{NO_MAP_WIRE_FORM}")
             }
             ValueType::Decimal(decimal) => maximal_decimal_text(*decimal),
+            ValueType::Inductive { .. } => unreachable!("{NO_MEMBER_IN_TABLE}"),
             ValueType::Param { .. } => unreachable!("{NO_PARAMETER_VALUE}"),
         }
     }
+
+    /// Why the writers of a largest value below meet no member of an
+    /// inductive document: the table holds none, and the size of one is
+    /// refused as a type that holds itself (docs/adr/0164, D2).
+    const NO_MEMBER_IN_TABLE: &str = "the table holds no member of an inductive document";
 
     /// Why the writers of a largest value below meet no map: a map has no
     /// wire form yet (docs/adr/0108, D7), and its size is refused by name
@@ -6656,6 +7174,7 @@ mod tests {
                 unreachable!("{NO_MAP_WIRE_FORM}")
             }
             ValueType::Decimal(decimal) => maximal_decimal_cbor(*decimal),
+            ValueType::Inductive { .. } => unreachable!("{NO_MEMBER_IN_TABLE}"),
             ValueType::Param { .. } => unreachable!("{NO_PARAMETER_VALUE}"),
         }
     }
@@ -6875,6 +7394,9 @@ mod tests {
         fn same_union(&self, from: &str, to: &str) -> bool {
             document_of(from) == document_of(to)
         }
+        fn same_member(&self, from: &str, to: &str) -> bool {
+            document_of(from) == document_of(to)
+        }
     }
 
     /// Every value of `t`, each spelled once, independent of the relation: a
@@ -6928,6 +7450,11 @@ mod tests {
                 keyed_values("map", &values_of(key), Some(values.as_slice()), max.max)
             }
             ValueType::Set { key, max } => keyed_values("set", &values_of(key), None, max.max),
+            ValueType::Inductive { .. } => {
+                unreachable!(
+                    "the types \"fits\" is held to here hold no member of an inductive document"
+                )
+            }
             ValueType::Param { .. } => unreachable!("{NO_PARAMETER_VALUE}"),
         }
     }
@@ -8045,12 +8572,20 @@ mod tests {
                 alias: "Shape".into()
             }
         );
-        // A union states no bound of its own: a bracket on it and an attribute
-        // beside it are refused as on a record, and so is a missing alias.
-        assert!(matches!(
+        // A union states no bound of its own: an attribute beside it is refused
+        // as beside a record, and so is a missing alias. A bracket after it is
+        // the node bound of a use of a member of an inductive document
+        // (docs/adr/0164, D3), refused where the document's imports are read
+        // when the alias names a union document.
+        assert_eq!(
             WrittenType::read("union:Shape[3]"),
-            Err(TypeRefusal::BoundOnUnboundable { .. })
-        ));
+            Ok(TypeOf::Inductive {
+                sort: MemberSort::Union,
+                alias: "Shape".into(),
+                nodes: Bound::of(3),
+                depth: None,
+            })
+        );
         assert!(matches!(
             union.clone().with_outer_bound(Bound::of(3)),
             Err(TypeRefusal::NothingToBound { .. })

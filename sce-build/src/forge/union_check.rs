@@ -16,8 +16,10 @@
 use std::path::Path;
 
 use crate::forge::error::{ForgeError, GenerateError, Located, ValidationError};
-use crate::forge::import_source::{enum_model, parse_quietly};
-use crate::forge::model::{ForgeDocument, ForgeKind, ParsedForge, UnionCase, UnionModel};
+use crate::forge::import_source::{enum_model_in, parse_quietly};
+use crate::forge::model::{
+    ForgeDocument, ForgeImport, ForgeKind, ParsedForge, UnionCase, UnionModel,
+};
 
 /// Why a backend does not generate a union, as every refusal of one says it:
 /// the type is the language's, and its lowering on a backend is a step of the
@@ -55,7 +57,23 @@ pub fn check(
     let ForgeDocument::Union(union) = &parsed.document else {
         return Ok(());
     };
-    let Some(tag_enum) = enum_model(parsed, base_dir, &union.tag_enum) else {
+    check_union(union, &parsed.imports, base_dir, |_| None, document)
+}
+
+/// [`check`]'s rules of one union, whose tag's enum and cases' event schemas
+/// `imports` (written relative to `base_dir`) name: a union document, or a
+/// union member of an inductive document (docs/adr/0164, D1), whose case may
+/// hold a record member of its own document instead. `member_fields` gives
+/// the field ids of the record member a case names, and `None` for a name no
+/// record member has, which a case's record is then read as an import of.
+pub(crate) fn check_union(
+    union: &UnionModel,
+    imports: &[ForgeImport],
+    base_dir: &Path,
+    member_fields: impl Fn(&str) -> Option<Vec<String>>,
+    document: &str,
+) -> Result<(), Located<ForgeError>> {
+    let Some(tag_enum) = enum_model_in(imports, base_dir, &union.tag_enum) else {
         return Ok(());
     };
     if !tag_enum.strict_variants {
@@ -143,19 +161,24 @@ pub fn check(
         let Some(alias) = &case.record else {
             continue;
         };
-        let Some(import) = parsed
-            .imports
-            .iter()
-            .find(|i| i.alias == *alias && i.kind == ForgeKind::EventSchema)
-        else {
-            continue;
+        let field_ids = match member_fields(alias) {
+            Some(ids) => ids,
+            None => {
+                let Some(import) = imports
+                    .iter()
+                    .find(|i| i.alias == *alias && i.kind == ForgeKind::EventSchema)
+                else {
+                    continue;
+                };
+                let Some(ForgeDocument::EventSchema(schema)) =
+                    parse_quietly(base_dir, import).map(|p| p.document)
+                else {
+                    continue;
+                };
+                schema.fields.iter().map(|f| f.id.clone()).collect()
+            }
         };
-        let Some(ForgeDocument::EventSchema(schema)) =
-            parse_quietly(base_dir, import).map(|p| p.document)
-        else {
-            continue;
-        };
-        if let Some(field) = schema.fields.iter().find(|f| f.id == union.tag) {
+        if let Some(field) = field_ids.iter().find(|id| **id == union.tag) {
             // Placed on the tag, whose `id` is the colliding key and so the
             // line that holds `actual`; the case and its record are named in
             // the message.
@@ -164,7 +187,7 @@ pub fn check(
                     document: union.name.clone(),
                     case: case.variant.clone(),
                     record: alias.clone(),
-                    field: field.id.clone(),
+                    field: field.clone(),
                 }
                 .into(),
                 document,

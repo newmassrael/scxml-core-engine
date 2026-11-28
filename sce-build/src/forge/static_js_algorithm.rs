@@ -443,7 +443,8 @@ fn collect_buffers<'a>(stmts: &'a [AlgorithmStmt], out: &mut HashMap<&'a str, Bu
                         | AlgorithmValueType::Map { .. }
                         | AlgorithmValueType::Set { .. }
                         | AlgorithmValueType::Decimal(_)
-                        | AlgorithmValueType::Param { .. } => None,
+                        | AlgorithmValueType::Param { .. }
+                        | AlgorithmValueType::Inductive { .. } => None,
                     },
                     AlgorithmValueType::Scalar(_)
                     | AlgorithmValueType::Text { .. }
@@ -453,7 +454,8 @@ fn collect_buffers<'a>(stmts: &'a [AlgorithmStmt], out: &mut HashMap<&'a str, Bu
                     | AlgorithmValueType::Map { .. }
                     | AlgorithmValueType::Set { .. }
                     | AlgorithmValueType::Decimal(_)
-                    | AlgorithmValueType::Param { .. } => None,
+                    | AlgorithmValueType::Param { .. }
+                    | AlgorithmValueType::Inductive { .. } => None,
                 };
                 if let Some(element) = element {
                     out.insert(name, Buffer { capacity, element });
@@ -767,7 +769,8 @@ impl Body<'_> {
             | ValueType::List { .. }
             | ValueType::Map { .. }
             | ValueType::Set { .. }
-            | ValueType::Decimal(_) => Err(refusal(
+            | ValueType::Decimal(_)
+            | ValueType::Inductive { .. } => Err(refusal(
                 self.algorithm,
                 format!("{element} of `{written}`, a key or a value of type `{ty}`"),
             )),
@@ -1319,7 +1322,8 @@ fn holds(ty: &AlgorithmValueType) -> bool {
             | AlgorithmValueType::Map { .. }
             | AlgorithmValueType::Set { .. }
             | AlgorithmValueType::Decimal(_)
-            | AlgorithmValueType::Param { .. } => false,
+            | AlgorithmValueType::Param { .. }
+            | AlgorithmValueType::Inductive { .. } => false,
         },
         AlgorithmValueType::Record { .. } => true,
         // A union is the plain object of its wire form (docs/adr/0092, section
@@ -1333,6 +1337,9 @@ fn holds(ty: &AlgorithmValueType) -> bool {
         AlgorithmValueType::Map { .. } | AlgorithmValueType::Set { .. } => true,
         // The Interpreter serves no decimal (docs/adr/0162, D12).
         AlgorithmValueType::Decimal(_) => false,
+        // A value of a member of an inductive document is no slot's yet
+        // (docs/adr/0164, D13), refused by the view above.
+        AlgorithmValueType::Inductive { .. } => false,
         // A value that may be absent is `null` or its present value
         // (docs/adr/0055): a number, a `bool`, a text, a value of an enum (its
         // declared name) or a record (a plain object). A byte string is the array
@@ -1356,6 +1363,7 @@ fn holds_optional(elem: &AlgorithmValueType) -> bool {
         AlgorithmValueType::List { .. }
         | AlgorithmValueType::Map { .. }
         | AlgorithmValueType::Set { .. }
+        | AlgorithmValueType::Inductive { .. }
         | AlgorithmValueType::Optional { .. }
         | AlgorithmValueType::Union { .. }
         | AlgorithmValueType::Decimal(_) => false,
@@ -1531,7 +1539,8 @@ pub(crate) fn lower(m: &AlgorithmModel, imports: &Imports) -> Result<String, For
             | AlgorithmValueType::Union { .. }
             | AlgorithmValueType::Map { .. }
             | AlgorithmValueType::Set { .. }
-            | AlgorithmValueType::Decimal(_),
+            | AlgorithmValueType::Decimal(_)
+            | AlgorithmValueType::Inductive { .. },
         ) => InferredType::Unknown,
         // An optional return takes `null`, a value of its element or an optional
         // value (docs/adr/0055).

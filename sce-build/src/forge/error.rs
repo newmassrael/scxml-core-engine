@@ -1545,6 +1545,73 @@ pub enum ValidationError {
         field: String,
     },
 
+    /// docs/adr/0164, D2: a member of an inductive document that lies on no
+    /// cycle of the document: it names no member through which it is named
+    /// again, so it is no recursive type, and is an event schema or a union of
+    /// its own. One fact has one spelling.
+    ///
+    /// Wire code: `inductive/member-not-recursive`.
+    #[error(
+        "inductive '{document}', member '{member}': no member of the document names it again \
+         through the members it names, so it is no recursive type: declare it an event schema \
+         or a union of its own (docs/adr/0164, D2)"
+    )]
+    InductiveMemberNotRecursive { document: String, member: String },
+
+    /// docs/adr/0164, D2: a member of an inductive document with no finite
+    /// value, the least fixed point of its document leaving it out. `field`
+    /// names what cannot be filled: a record member's field, or every case of a
+    /// union member.
+    ///
+    /// Wire code: `inductive/uninhabited`.
+    #[error(
+        "inductive '{document}', member '{member}': {field} cannot hold a finite value, so the \
+         member has none and its type no value (docs/adr/0164, D2): a tree ends where a field \
+         is optional, a list may be empty or a union has a case that holds no member"
+    )]
+    InductiveUninhabited {
+        document: String,
+        member: String,
+        field: String,
+    },
+
+    /// docs/adr/0164, D2: two members of one inductive document of one name,
+    /// or a member named as an alias the document imports. `taken_by` says
+    /// which.
+    ///
+    /// Wire code: `inductive/member-name-taken`.
+    #[error(
+        "inductive '{document}': the member name '{member}' is taken by {taken_by}: a member's \
+         name is unique in its document and is no alias the document imports (docs/adr/0164, D2)"
+    )]
+    InductiveMemberNameTaken {
+        document: String,
+        member: String,
+        taken_by: String,
+    },
+
+    /// docs/adr/0164, D3: a use of a member of an inductive document whose
+    /// node bound is below the member's least value, or whose depth bound is
+    /// below its least depth (`unit` says which: `nodes` or `levels`), as
+    /// written or after a build moved it by name, so the type has no value.
+    /// `element` is the position, `value` the type as it stands there and
+    /// `member` the member's lineage.
+    ///
+    /// Wire code: `inductive/bound-below-least-value`.
+    #[error(
+        "{element}: `{value}` bounds a value of the member '{member}' at {bound} {unit}, and its \
+         smallest value holds {least} {unit}: the type has no value (docs/adr/0164, D3); raise \
+         the bound to at least {least}"
+    )]
+    InductiveBoundBelowLeastValue {
+        element: String,
+        value: String,
+        member: String,
+        unit: String,
+        bound: u32,
+        least: u64,
+    },
+
     /// docs/adr/0151, D2: the key a view's result names is not one the build
     /// infers by the rules of functional dependency (a table's key; a join's
     /// pair of keys, or the left side's alone where it joins on the right

@@ -5469,7 +5469,8 @@ fn rust_lent_map_type(
             | AlgorithmValueType::List { .. }
             | AlgorithmValueType::Map { .. }
             | AlgorithmValueType::Set { .. }
-            | AlgorithmValueType::Decimal(_) => return None,
+            | AlgorithmValueType::Decimal(_)
+            | AlgorithmValueType::Inductive { .. } => return None,
             AlgorithmValueType::Param { .. } => {
                 unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
             }
@@ -5489,7 +5490,8 @@ fn rust_lent_map_type(
         | AlgorithmValueType::Union { .. }
         | AlgorithmValueType::List { .. }
         | AlgorithmValueType::Optional { .. }
-        | AlgorithmValueType::Decimal(_) => None,
+        | AlgorithmValueType::Decimal(_)
+        | AlgorithmValueType::Inductive { .. } => None,
         AlgorithmValueType::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
         }
@@ -7109,7 +7111,8 @@ impl StaticTarget for RustTarget {
             | AlgorithmValueType::Map { .. }
             | AlgorithmValueType::Set { .. }
             | AlgorithmValueType::Decimal(_)
-            | AlgorithmValueType::Param { .. } => "::core::clone::Clone::clone".to_string(),
+            | AlgorithmValueType::Param { .. }
+            | AlgorithmValueType::Inductive { .. } => "::core::clone::Clone::clone".to_string(),
         };
         Some(match to {
             AlgorithmValueType::Map {
@@ -7131,7 +7134,8 @@ impl StaticTarget for RustTarget {
             | AlgorithmValueType::Union { .. }
             | AlgorithmValueType::List { .. }
             | AlgorithmValueType::Decimal(_)
-            | AlgorithmValueType::Param { .. } => return None,
+            | AlgorithmValueType::Param { .. }
+            | AlgorithmValueType::Inductive { .. } => return None,
         })
     }
     // docs/adr/0108, D5: the adapter answers the map it had the algorithm
@@ -8147,7 +8151,8 @@ fn map_units_of(
                         | AlgorithmValueType::Union { .. }
                         | AlgorithmValueType::List { .. }
                         | AlgorithmValueType::Decimal(_)
-                        | AlgorithmValueType::Param { .. }) => parts.push(held),
+                        | AlgorithmValueType::Param { .. }
+                        | AlgorithmValueType::Inductive { .. }) => parts.push(held),
                     }
                 }
                 AlgorithmValueType::Set { key, .. } => parts.push(key.as_ref()),
@@ -8159,7 +8164,8 @@ fn map_units_of(
                 | AlgorithmValueType::Union { .. }
                 | AlgorithmValueType::List { .. }
                 | AlgorithmValueType::Decimal(_)
-                | AlgorithmValueType::Param { .. } => {}
+                | AlgorithmValueType::Param { .. }
+                | AlgorithmValueType::Inductive { .. } => {}
             }
         }
         for part in parts {
@@ -8194,7 +8200,8 @@ fn map_units_of(
                 | AlgorithmValueType::Map { .. }
                 | AlgorithmValueType::Set { .. }
                 | AlgorithmValueType::Decimal(_)
-                | AlgorithmValueType::Param { .. } => {}
+                | AlgorithmValueType::Param { .. }
+                | AlgorithmValueType::Inductive { .. } => {}
             }
         }
     }
@@ -8493,7 +8500,8 @@ fn held_whole_at_a_key(ty: &crate::forge::value_type::ValueType, rewrites: &Rewr
         | crate::forge::value_type::ValueType::Map { .. }
         | crate::forge::value_type::ValueType::Set { .. }
         | crate::forge::value_type::ValueType::Decimal(_)
-        | crate::forge::value_type::ValueType::Param { .. }) => other.is_container(),
+        | crate::forge::value_type::ValueType::Param { .. }
+        | crate::forge::value_type::ValueType::Inductive { .. }) => other.is_container(),
     }
 }
 
@@ -8653,6 +8661,10 @@ fn map_part(
         ValueType::Decimal(_) => Err(GenerateError::unsupported(format!(
             "`{written}`: {}",
             crate::forge::value_type::decimal_unlowered(&ty.to_string())
+        ))),
+        ValueType::Inductive { .. } => Err(GenerateError::unsupported(format!(
+            "`{written}`: {}",
+            crate::forge::value_type::inductive_unlowered(&ty.to_string())
         ))),
         ValueType::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
@@ -8865,7 +8877,8 @@ impl UnionStart {
             | AlgorithmValueType::Map { .. }
             | AlgorithmValueType::Set { .. }
             | AlgorithmValueType::Decimal(_)
-            | AlgorithmValueType::Param { .. } => None,
+            | AlgorithmValueType::Param { .. }
+            | AlgorithmValueType::Inductive { .. } => None,
         }
     }
 }
@@ -8918,7 +8931,8 @@ fn union_variable_field(
         | ValueType::Map { .. }
         | ValueType::Set { .. }
         | ValueType::Decimal(_)
-        | ValueType::Param { .. }) => other.clone(),
+        | ValueType::Param { .. }
+        | ValueType::Inductive { .. }) => other.clone(),
     };
     let ValueType::Union { alias } = &union_ty else {
         return Err(refused("it holds no union".to_string()));
@@ -10502,7 +10516,8 @@ pub fn lower(
                     | AlgorithmValueType::Map { .. }
                     | AlgorithmValueType::Set { .. }
                     | AlgorithmValueType::Decimal(_)
-                    | AlgorithmValueType::Param { .. }) => {
+                    | AlgorithmValueType::Param { .. }
+                    | AlgorithmValueType::Inductive { .. }) => {
                         return Err(composition_not_lowered(
                             &format!("<data id=\"{}\">", var.id),
                             other,
@@ -12070,7 +12085,8 @@ impl<'t> TypeDeclarations<'t> {
             | AlgorithmValueType::Union { .. }
             | AlgorithmValueType::List { .. }
             | AlgorithmValueType::Map { .. }
-            | AlgorithmValueType::Set { .. } => {
+            | AlgorithmValueType::Set { .. }
+            | AlgorithmValueType::Inductive { .. } => {
                 return Err(unheld(crate::forge::value_type::map_unlowered(
                     &part.to_string(),
                 )))
@@ -12167,7 +12183,8 @@ fn map_type_of(
         | AlgorithmValueType::Union { .. }
         | AlgorithmValueType::List { .. }
         | AlgorithmValueType::Decimal(_)
-        | AlgorithmValueType::Param { .. } => return Err(map_not_lowered(element, lang)),
+        | AlgorithmValueType::Param { .. }
+        | AlgorithmValueType::Inductive { .. } => return Err(map_not_lowered(element, lang)),
     };
     let key = declarations.map_part(key_part, true, records, element)?;
     let value = value_part
@@ -12278,7 +12295,8 @@ fn map_value_part(
                 | AlgorithmValueType::Map { .. }
                 | AlgorithmValueType::Set { .. }
                 | AlgorithmValueType::Decimal(_)
-                | AlgorithmValueType::Param { .. }) => {
+                | AlgorithmValueType::Param { .. }
+                | AlgorithmValueType::Inductive { .. }) => {
                     return Err(unheld(format!(
                         "a list of `{other}` held at a key of a map has no {lang} lowering yet \
                          ({})",
@@ -12315,7 +12333,8 @@ fn map_value_part(
         | AlgorithmValueType::Record { .. }
         | AlgorithmValueType::Union { .. }
         | AlgorithmValueType::Decimal(_)
-        | AlgorithmValueType::Param { .. } => HeldValue {
+        | AlgorithmValueType::Param { .. }
+        | AlgorithmValueType::Inductive { .. } => HeldValue {
             held: declarations.map_part(value, false, records, element)?,
             elem: None,
             in_place: false,
@@ -12594,7 +12613,8 @@ fn saved_composed_record(
             | ValueType::Map { .. }
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
-            | ValueType::Param { .. } => false,
+            | ValueType::Param { .. }
+            | ValueType::Inductive { .. } => false,
         }
     }
     let mut fields = Vec::with_capacity(schema.fields.len());
@@ -12610,7 +12630,8 @@ fn saved_composed_record(
             | ValueType::Map { .. }
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
-            | ValueType::Param { .. }) => (other, false),
+            | ValueType::Param { .. }
+            | ValueType::Inductive { .. }) => (other, false),
         };
         let (saved_type, bound) = match present {
             ValueType::Bytes { max } => ("bytes".to_string(), Some(max.max)),
@@ -12630,7 +12651,8 @@ fn saved_composed_record(
             | ValueType::Map { .. }
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
-            | ValueType::Param { .. }) => (other.to_string(), None),
+            | ValueType::Param { .. }
+            | ValueType::Inductive { .. }) => (other.to_string(), None),
         };
         fields.push(StaticRecordField {
             id: field.id.clone(),
@@ -12677,7 +12699,8 @@ fn held_records(
         | AlgorithmValueType::Optional { .. }
         | AlgorithmValueType::Union { .. }
         | AlgorithmValueType::Decimal(_)
-        | AlgorithmValueType::Param { .. } => Vec::new(),
+        | AlgorithmValueType::Param { .. }
+        | AlgorithmValueType::Inductive { .. } => Vec::new(),
     }
 }
 
@@ -13310,7 +13333,13 @@ fn records_held<'a, B>(
                 steps.pop();
             }
         }
-        TypeOf::Scalar(_) | TypeOf::Text { .. } | TypeOf::Bytes { .. } | TypeOf::Decimal(_) => {}
+        // No statechart holds a tree of a member of an inductive document yet
+        // (docs/adr/0164, D13), and no saved state does.
+        TypeOf::Scalar(_)
+        | TypeOf::Text { .. }
+        | TypeOf::Bytes { .. }
+        | TypeOf::Decimal(_)
+        | TypeOf::Inductive { .. } => {}
         TypeOf::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
         }
@@ -13396,7 +13425,8 @@ fn record_lineage(record: &crate::forge::value_type::ScopedRecord) -> SavedRecor
                         | ValueType::Map { .. }
                         | ValueType::Set { .. }
                         | ValueType::Decimal(_)
-                        | ValueType::Param { .. } => return None,
+                        | ValueType::Param { .. }
+                        | ValueType::Inductive { .. } => return None,
                     },
                 };
                 Some(SavedAddedField {
@@ -14290,7 +14320,8 @@ impl Rewrites<'_> {
             | crate::forge::value_type::ValueType::Map { .. }
             | crate::forge::value_type::ValueType::Set { .. }
             | crate::forge::value_type::ValueType::Decimal(_)
-            | crate::forge::value_type::ValueType::Param { .. } => return None,
+            | crate::forge::value_type::ValueType::Param { .. }
+            | crate::forge::value_type::ValueType::Inductive { .. } => return None,
         };
         Some(format!("{}({copy})", unit.back))
     }
@@ -19930,7 +19961,8 @@ fn c11_map_part_value(ty: &crate::forge::value_type::ValueType, value: &str) -> 
         | ValueType::Map { .. }
         | ValueType::Set { .. }
         | ValueType::Decimal(_)
-        | ValueType::Param { .. } => value.to_string(),
+        | ValueType::Param { .. }
+        | ValueType::Inductive { .. } => value.to_string(),
     }
 }
 
@@ -20047,7 +20079,8 @@ fn c11_map_key_feed(part: (&str, &crate::forge::model::AlgorithmValueType)) -> O
         | AlgorithmValueType::Map { .. }
         | AlgorithmValueType::Set { .. }
         | AlgorithmValueType::Decimal(_)
-        | AlgorithmValueType::Param { .. } => return None,
+        | AlgorithmValueType::Param { .. }
+        | AlgorithmValueType::Inductive { .. } => return None,
     })
 }
 
@@ -20077,7 +20110,8 @@ fn c11_map_part_saved_write(
         AlgorithmValueType::Optional { .. }
         | AlgorithmValueType::Union { .. }
         | AlgorithmValueType::Decimal(_)
-        | AlgorithmValueType::Param { .. } => return None,
+        | AlgorithmValueType::Param { .. }
+        | AlgorithmValueType::Inductive { .. } => return None,
     })
 }
 
@@ -20132,7 +20166,8 @@ fn c11_map_part_saved_read(
         AlgorithmValueType::Optional { .. }
         | AlgorithmValueType::Union { .. }
         | AlgorithmValueType::Decimal(_)
-        | AlgorithmValueType::Param { .. } => return None,
+        | AlgorithmValueType::Param { .. }
+        | AlgorithmValueType::Inductive { .. } => return None,
     })
 }
 
@@ -21502,7 +21537,8 @@ impl StaticTarget for CTarget {
                         | crate::forge::model::AlgorithmValueType::Map { .. }
                         | crate::forge::model::AlgorithmValueType::Set { .. }
                         | crate::forge::model::AlgorithmValueType::Decimal(_)
-                        | crate::forge::model::AlgorithmValueType::Param { .. } => false,
+                        | crate::forge::model::AlgorithmValueType::Param { .. }
+                        | crate::forge::model::AlgorithmValueType::Inductive { .. } => false,
                     });
             }
             !matches!(
@@ -21552,7 +21588,8 @@ impl StaticTarget for CTarget {
                 | crate::forge::model::AlgorithmValueType::List { .. }
                 | crate::forge::model::AlgorithmValueType::Set { .. }
                 | crate::forge::model::AlgorithmValueType::Decimal(_)
-                | crate::forge::model::AlgorithmValueType::Param { .. } => None,
+                | crate::forge::model::AlgorithmValueType::Param { .. }
+                | crate::forge::model::AlgorithmValueType::Inductive { .. } => None,
             };
             let held = [
                 value_type.record_alias(),
@@ -26901,7 +26938,8 @@ fn lower_action(
                     | crate::forge::value_type::ValueType::Map { .. }
                     | crate::forge::value_type::ValueType::Set { .. }
                     | crate::forge::value_type::ValueType::Decimal(_)
-                    | crate::forge::value_type::ValueType::Param { .. } => {
+                    | crate::forge::value_type::ValueType::Param { .. }
+                    | crate::forge::value_type::ValueType::Inductive { .. } => {
                         lower(&action.expr, slot)?
                     }
                 };
@@ -27127,7 +27165,8 @@ fn lower_action(
                             | crate::forge::model::AlgorithmValueType::Map { .. }
                             | crate::forge::model::AlgorithmValueType::Set { .. }
                             | crate::forge::model::AlgorithmValueType::Decimal(_)
-                            | crate::forge::model::AlgorithmValueType::Param { .. } => None,
+                            | crate::forge::model::AlgorithmValueType::Param { .. }
+                            | crate::forge::model::AlgorithmValueType::Inductive { .. } => None,
                         })
                         .and_then(|(elem, capacity)| {
                             let (whole, _) = crate::forge::expr::called_names(&action.expr).ok()?;
@@ -27431,7 +27470,8 @@ fn lower_action(
                 | crate::forge::model::AlgorithmValueType::Map { .. }
                 | crate::forge::model::AlgorithmValueType::Set { .. }
                 | crate::forge::model::AlgorithmValueType::Decimal(_)
-                | crate::forge::model::AlgorithmValueType::Param { .. }) => {
+                | crate::forge::model::AlgorithmValueType::Param { .. }
+                | crate::forge::model::AlgorithmValueType::Inductive { .. }) => {
                     return Err(composition_not_lowered(
                         &format!("<sce:append target=\"{list}\">"),
                         other,
@@ -27773,7 +27813,8 @@ fn lower_action(
                 | crate::forge::value_type::ValueType::Union { .. }
                 | crate::forge::value_type::ValueType::List { .. }
                 | crate::forge::value_type::ValueType::Decimal(_)
-                | crate::forge::value_type::ValueType::Param { .. } => None,
+                | crate::forge::value_type::ValueType::Param { .. }
+                | crate::forge::value_type::ValueType::Inductive { .. } => None,
             }
             .ok_or_else(|| unlowered("its target names no map or set of a stated bound"))?;
             let key_place = place
@@ -28087,7 +28128,8 @@ fn lower_action(
                         | crate::forge::model::AlgorithmValueType::Map { .. }
                         | crate::forge::model::AlgorithmValueType::Set { .. }
                         | crate::forge::model::AlgorithmValueType::Decimal(_)
-                        | crate::forge::model::AlgorithmValueType::Param { .. }) => {
+                        | crate::forge::model::AlgorithmValueType::Param { .. }
+                        | crate::forge::model::AlgorithmValueType::Inductive { .. }) => {
                             return Err(composition_not_lowered(
                                 &format!("<foreach array=\"{list}\">"),
                                 other,
@@ -28612,7 +28654,8 @@ fn lower_map_foreach(
         | ValueType::Map { .. }
         | ValueType::Set { .. }
         | ValueType::Decimal(_)
-        | ValueType::Param { .. } => None,
+        | ValueType::Param { .. }
+        | ValueType::Inductive { .. } => None,
     };
     // Plain data a loop binds a copy of: a number, a bool, a value of an enum,
     // and a record the target holds as one ([`StaticTarget::record_view`]); a
@@ -28633,7 +28676,8 @@ fn lower_map_foreach(
         | ValueType::Map { .. }
         | ValueType::Set { .. }
         | ValueType::Decimal(_)
-        | ValueType::Param { .. } => false,
+        | ValueType::Param { .. }
+        | ValueType::Inductive { .. } => false,
     };
     // A target that walks a map in a loop of its own walks a copy of it only
     // where the body writes it, at any depth (docs/adr/0108, D6 item 3), and
@@ -29150,7 +29194,8 @@ fn whole_union_copy(
             | ValueType::Map { .. }
             | ValueType::Set { .. }
             | ValueType::Decimal(_)
-            | ValueType::Param { .. }) => other,
+            | ValueType::Param { .. }
+            | ValueType::Inductive { .. }) => other,
         };
         location.split('.').count() == 1 && matches!(held, ValueType::Union { .. })
     }) else {
@@ -30451,7 +30496,8 @@ fn landing_field_type(
         | ValueType::Map { .. }
         | ValueType::Set { .. }
         | ValueType::Decimal(_)
-        | ValueType::Param { .. } => None,
+        | ValueType::Param { .. }
+        | ValueType::Inductive { .. } => None,
     }
 }
 

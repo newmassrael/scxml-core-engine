@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The tag of the configuration value beside this file (docs/adr/0164, D1):
+     four kinds of value, one of which carries nothing. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="enum" name="value_kind" sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="none" value="0"/>
+      <sce:variant name="number" value="1"/>
+      <sce:variant name="array" value="2"/>
+      <sce:variant name="object" value="3"/>
+    </data>
+  </datamodel>
+</scxml>

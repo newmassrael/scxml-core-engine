@@ -383,7 +383,8 @@ fn literal(ty: &ValueType, text: &str) -> Option<String> {
         | TypeOf::Map { .. }
         | TypeOf::Set { .. }
         | TypeOf::Decimal(_)
-        | TypeOf::Param { .. } => None,
+        | TypeOf::Param { .. }
+        | TypeOf::Inductive { .. } => None,
     }
 }
 
@@ -638,7 +639,8 @@ impl<'r> Writer<'r> {
                 | TypeOf::Map { .. }
                 | TypeOf::Set { .. }
                 | TypeOf::Decimal(_)
-                | TypeOf::Param { .. } => false,
+                | TypeOf::Param { .. }
+                | TypeOf::Inductive { .. } => false,
             };
             if !scalar {
                 return Err(site.refuse(format!(
@@ -923,7 +925,8 @@ impl<'r> Writer<'r> {
             | TypeOf::Map { .. }
             | TypeOf::Set { .. }
             | TypeOf::Decimal(_)
-            | TypeOf::Param { .. } => Ok(value),
+            | TypeOf::Param { .. }
+            | TypeOf::Inductive { .. } => Ok(value),
         }
     }
 

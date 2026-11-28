@@ -372,6 +372,9 @@ fn read_value<'v>(ty: &ValueType, at: &Place<'v>, scope: &TypeScope) -> Result<(
         TypeOf::Map { .. } | TypeOf::Set { .. } | TypeOf::Decimal(_) => {
             Err(Unread::NoForm(formless(ty)))
         }
+        // Nor has a value of a member of an inductive document, which the
+        // export does not write (docs/adr/0164, D13).
+        TypeOf::Inductive { .. } => Err(Unread::NoForm(formless(ty))),
         TypeOf::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
         }
@@ -463,7 +466,8 @@ fn read_list<'v>(
             | TypeOf::Map { .. }
             | TypeOf::Set { .. }
             | TypeOf::Decimal(_)
-            | TypeOf::Param { .. }) => read_value(other, &element, scope)?,
+            | TypeOf::Param { .. }
+            | TypeOf::Inductive { .. }) => read_value(other, &element, scope)?,
         }
     }
     Ok(())
@@ -498,7 +502,8 @@ fn read_record<'v>(alias: &str, at: &Place<'v>, scope: &TypeScope) -> Result<(),
             | TypeOf::Map { .. }
             | TypeOf::Set { .. }
             | TypeOf::Decimal(_)
-            | TypeOf::Param { .. }) => {
+            | TypeOf::Param { .. }
+            | TypeOf::Inductive { .. }) => {
                 let value = from_canonical::field(object, id, &what)
                     .map_err(|refusal| at.refused(refusal))?;
                 read_value(held, &at.inner(value, id, what), &record.scope)?;

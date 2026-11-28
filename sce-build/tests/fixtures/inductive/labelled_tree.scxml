@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0164, D6: a tree of labelled nodes, each holding at most four
+     children; its smallest value is one node. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="inductive" name="labelled_tree">
+  <sce:record name="Node">
+    <datamodel>
+      <data id="label" sce:type="uint8" sce:direction="in"/>
+      <data id="children" sce:type="list&lt;record:Node&gt;[4]" sce:direction="in"/>
+    </datamodel>
+  </sce:record>
+</scxml>
