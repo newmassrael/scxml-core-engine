@@ -9637,6 +9637,24 @@ pub fn lower(
     };
     refuse_event_origin(model, target)?;
     refuse_principal(model, target)?;
+    // A host action inside an `<if>` or a `<foreach>` (docs/adr/0167, D3) is
+    // called once per pass where the backend lowers it there (D4). A backend
+    // that renders each call into its host interface does not yet, and refuses
+    // it by name rather than leave the call out (D5); the Interpreter runs the
+    // document's own content, each call where it stands.
+    if !target.lowers_host_action_arguments() {
+        if let Some(action) = crate::forge::native_action::first_nested_native(model) {
+            return Err(GenerateError::unsupported_at(
+                format!(
+                    "<sce:action name=\"{}\"> inside <if> or <foreach> has no {} lowering \
+                     yet (docs/adr/0167, D5)",
+                    action.native_action_name,
+                    target.name()
+                ),
+                action.source_location.clone(),
+            ));
+        }
+    }
     let lang = target.name();
     // The schemas the machine reads, one entry per field: every use of one that
     // holds a list, a record or an optional over either was refused where the

@@ -1204,6 +1204,14 @@ name = "a_host_action_takes_an_argument_that_may_be_absent"
 path = "tests/a_host_action_takes_an_argument_that_may_be_absent.rs"
 required-features = ["cli"]
 
+# A host effect per element (docs/adr/0167, D3 and D6): a host action inside a
+# loop and a branch under the static data model, and what stays refused. It runs
+# `sce-codegen`, so it carries the `cli` gate.
+[[test]]
+name = "a_host_effect_per_element_is_a_declared_effect_inside_foreach"
+path = "tests/a_host_effect_per_element_is_a_declared_effect_inside_foreach.rs"
+required-features = ["cli"]
+
 # A host-run result's field that may be absent (docs/adr/0055, step 10): the
 # record each backend generates and the refusal of a request. It runs
 # `sce-codegen`, so it carries the `cli` gate.

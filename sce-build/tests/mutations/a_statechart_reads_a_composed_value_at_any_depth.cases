@@ -39,11 +39,13 @@ edit("sce-build/src/forge/expr.rs",
      r'''    if stands == ReadThrough::Operand && false {''')
 PY
 
-# A loop walks only a list variable: a list the payload holds is refused.
+# A loop walks no list the payload holds: such a list is refused.
 mutation_case "a loop walks no list the payload holds" <<'PY'
 edit("sce-build/src/forge/static_datamodel.rs",
-     r'''        let held = crate::forge::expr::written_place(array).and_then(|path| ctx.value_of(&path));''',
-     r'''        let held = self.list_var(array).and_then(|_| ctx.value_of(array));''')
+     r'''    let held = crate::forge::expr::written_place(array).and_then(|path| ctx.value_of(&path));''',
+     r'''    let held = crate::forge::expr::written_place(array)
+        .filter(|_| !array.starts_with("_event"))
+        .and_then(|path| ctx.value_of(&path));''')
 PY
 
 # No gate decides what is lowered: a composed read reaches the backends.

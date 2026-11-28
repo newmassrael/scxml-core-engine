@@ -631,6 +631,160 @@ pub(crate) fn chain_conds(action: &Action) -> Vec<&str> {
         .collect()
 }
 
+/// A block an action nests, with the facts proven where its condition is read
+/// and where it runs ([`nested_blocks_proving`]).
+pub(crate) type ProvenBlock<'a> = (
+    crate::model::NestedBlock<'a>,
+    narrowing::Facts,
+    narrowing::Facts,
+);
+
+/// Each block `action` nests, through the model's one definition of what lies
+/// inside an action ([`Action::nested_blocks`]), with the facts proven where its
+/// condition is read and where it runs, `proven` holding where the action
+/// stands. Each condition of an `<if>` chain is read where every earlier one is
+/// false, each block where its own is true besides, and the `<else>` where all
+/// are false ([`narrowing::Chain`]). One reading for the judge and for the check
+/// of a host action's arguments ([`crate::forge::native_action`]), so a call in
+/// a branch is typed under the facts the judge reads the branch under.
+pub(crate) fn nested_blocks_proving<'a>(
+    proven: &narrowing::Facts,
+    action: &'a Action,
+) -> Vec<ProvenBlock<'a>> {
+    let chain = narrowing::Chain::of(proven, &chain_conds(action));
+    let mut elseif = 0;
+    action
+        .nested_blocks()
+        .into_iter()
+        .map(|block| {
+            let (cond_facts, block_facts) = match block.role {
+                crate::model::BlockRole::Body => (proven.clone(), proven.clone()),
+                crate::model::BlockRole::Then => (chain.cond(0), chain.block(0)),
+                crate::model::BlockRole::ElseIf => {
+                    elseif += 1;
+                    (chain.cond(elseif), chain.block(elseif))
+                }
+                crate::model::BlockRole::Else => (chain.otherwise(), chain.otherwise()),
+            };
+            (block, cond_facts, block_facts)
+        })
+        .collect()
+}
+
+/// What a `<foreach>` of this data model walks (§scxml-4.6): a list a variable,
+/// the payload or an enclosing loop's item holds, or a map or a set variable, or
+/// one held at a key of a map. One reading for the judge and for the check of a
+/// host action's arguments ([`crate::forge::native_action`]), so a call inside a
+/// loop is typed over the variables the judge binds there.
+pub(crate) struct LoopWalk {
+    /// The map or set variable the loop walks, and whether it walks a map or a
+    /// set held at a key of it; `None` for a loop over a list.
+    pub(crate) map: Option<(String, bool)>,
+    /// What each pass's item holds: an element of the list, the value of a
+    /// map's entry, or a set's key. `None` for an `array` that names none of
+    /// them, which the judge refuses.
+    pub(crate) element: Option<crate::forge::value_path::Place>,
+    /// The key of a map's entry, which `sce:key` binds beside the item; `None`
+    /// for a list or a set.
+    pub(crate) key: Option<crate::forge::value_path::Place>,
+}
+
+/// The [`LoopWalk`] of a loop whose `array` attribute is `array`, read in `ctx`.
+pub(crate) fn loop_walk(scope: &StaticScope, ctx: &TypeCtx<'_>, array: &str) -> LoopWalk {
+    let array = array.trim();
+    // The list is a place a value holds, at any depth: a list variable, a
+    // list the payload holds, or one an enclosing loop's item holds
+    // (docs/adr/0086, section 6.1), written as an expression reads it, an
+    // index into a list on the way included (`_event.data.items[0].tags`).
+    let held = crate::forge::expr::written_place(array).and_then(|path| ctx.value_of(&path));
+    // A map or a set variable is walked in the order its keys were first
+    // put (docs/adr/0108, D2 and D5): the item is the value of each entry
+    // and the key, `sce:key`, its key; a set's item is the key, and it
+    // binds no other.
+    // ... and so is a map or a set held at a key of one, `m[k]`
+    // (docs/adr/0108, D12 rule 8), the variable it is held in the one a
+    // body that writes it along any path writes.
+    let walked_root = match scope.map_place(array) {
+        Some(Ok(place)) => Some((place.variable.id.clone(), !place.steps.is_empty())),
+        Some(Err(_)) | None => None,
+    };
+    let keyed = held.as_ref().filter(|place| place.is_keyed());
+    let map = walked_root.filter(|_| keyed.is_some());
+    let (element, key) = match keyed.filter(|_| map.is_some()) {
+        Some(walked) => match walked.map_value() {
+            Some(value) => (Some(value), walked.map_key()),
+            None => (walked.map_key(), None),
+        },
+        None => (held.as_ref().and_then(|list| list.element()), None),
+    };
+    LoopWalk { map, element, key }
+}
+
+/// The variables a `<foreach>` binds in its body (§scxml-4.6): its `item`, a
+/// value of `element`, its `index` where one is written, and the key `key_place`
+/// holds where `sce:key` is written over a map (docs/adr/0108, D5). A record
+/// item or key is read one entry per field of its schema among `records`, the
+/// document's records by alias. One binding for the judge and for the check of a
+/// host action's arguments ([`crate::forge::native_action`]).
+pub(crate) fn foreach_variables(
+    scope: &StaticScope,
+    records: &std::collections::BTreeMap<String, crate::forge::model::EntrySchema>,
+    action: &Action,
+    element: &crate::forge::value_path::Place,
+    key_place: Option<&crate::forge::value_path::Place>,
+) -> crate::forge::type_ctx::LoopVariables {
+    let index = action.index.trim();
+    let key = action.key.trim();
+    let variables = crate::forge::type_ctx::LoopVariables::of_place(
+        action.item.trim(),
+        (!index.is_empty()).then_some(index),
+        Some(element.clone()),
+        record_schema(scope, records, element),
+    );
+    match key_place.filter(|_| !key.is_empty()) {
+        Some(at) => variables.with_key(crate::forge::type_ctx::LoopVariables::of_place(
+            key,
+            None,
+            Some(at.clone()),
+            record_schema(scope, records, at),
+        )),
+        None => variables,
+    }
+}
+
+/// The schema among `records` of the record `place` holds, by the alias the
+/// statechart names it by ([`statechart_record_alias`]); `None` for a value
+/// that is no record, or a record the statechart does not import.
+fn record_schema<'r>(
+    scope: &StaticScope,
+    records: &'r std::collections::BTreeMap<String, crate::forge::model::EntrySchema>,
+    place: &crate::forge::value_path::Place,
+) -> Option<&'r crate::forge::model::EntrySchema> {
+    statechart_record_alias(&scope.type_scope, place).and_then(|alias| records.get(&alias))
+}
+
+/// The alias this statechart names the record `place` holds by: the alias
+/// the place names it by where the place is read in the statechart's own
+/// scope, `base`, and otherwise the alias of the statechart's import of the
+/// same record document. `None` for a value that is no record, or a record
+/// the statechart does not import.
+fn statechart_record_alias(
+    base: &crate::forge::value_type::TypeScope,
+    place: &crate::forge::value_path::Place,
+) -> Option<String> {
+    let crate::forge::value_type::ValueType::Record { alias } = &place.ty else {
+        return None;
+    };
+    if place.scope.is_empty() {
+        return Some(alias.clone());
+    }
+    let identity = crate::forge::value_path::record_identity(Some(base), place)?;
+    base.records
+        .iter()
+        .find(|(_, record)| record.identity == identity)
+        .map(|(alias, _)| alias.clone())
+}
+
 /// Whether `written` is the literal `null`, an absent optional value
 /// (docs/adr/0055), however it is parenthesised: what the lowering gives a
 /// place of a known optional type whole as its absent value
@@ -6461,18 +6615,7 @@ impl<'a> Judge<'a> {
         // its block. Each condition of an `<if>` chain is read where every
         // earlier one is false, each block where its own is true besides, and
         // the `<else>` where all are false ([`narrowing::Chain`]).
-        let chain = narrowing::Chain::of(&ctx.proven, &chain_conds(action));
-        let mut elseif = 0;
-        for block in action.nested_blocks() {
-            let (cond_facts, block_facts) = match block.role {
-                crate::model::BlockRole::Body => (ctx.proven.clone(), ctx.proven.clone()),
-                crate::model::BlockRole::Then => (chain.cond(0), chain.block(0)),
-                crate::model::BlockRole::ElseIf => {
-                    elseif += 1;
-                    (chain.cond(elseif), chain.block(elseif))
-                }
-                crate::model::BlockRole::Else => (chain.otherwise(), chain.otherwise()),
-            };
+        for (block, cond_facts, block_facts) in nested_blocks_proving(&ctx.proven, action) {
             if let Some(cond) = block.cond.filter(|_| !block.cond_is_native) {
                 self.expr(
                     &proving(ctx, &cond_facts),
@@ -6519,35 +6662,11 @@ impl<'a> Judge<'a> {
                 value,
             )
         };
-        // The list is a place a value holds, at any depth: a list variable, a
-        // list the payload holds, or one an enclosing loop's item holds
-        // (docs/adr/0086, section 6.1), written as an expression reads it, an
-        // index into a list on the way included (`_event.data.items[0].tags`).
-        let held = crate::forge::expr::written_place(array).and_then(|path| ctx.value_of(&path));
-        // A map or a set variable is walked in the order its keys were first
-        // put (docs/adr/0108, D2 and D5): the item is the value of each entry
-        // and the key, `sce:key`, its key; a set's item is the key, and it
-        // binds no other.
-        // ... and so is a map or a set held at a key of one, `m[k]`
-        // (docs/adr/0108, D12 rule 8), the variable it is held in the one a
-        // body that writes it along any path writes.
-        let walked_root = match self.scope.map_place(array) {
-            Some(Ok(place)) => Some((place.variable.id.clone(), !place.steps.is_empty())),
-            Some(Err(_)) | None => None,
-        };
-        let map = walked_root
-            .as_ref()
-            .and(held.as_ref())
-            .filter(|place| place.is_keyed());
-        let nested = walked_root.as_ref().is_some_and(|(_, nested)| *nested);
-        let (element, key_place) = match map {
-            Some(map) => match map.map_value() {
-                Some(value) => (Some(value), map.map_key()),
-                None => (map.map_key(), None),
-            },
-            None => (held.as_ref().and_then(|list| list.element()), None),
-        };
-        let Some(element) = element else {
+        // What the loop walks: a list, a map or a set, wherever it is held
+        // ([`loop_walk`]).
+        let walk = loop_walk(self.scope, ctx, array);
+        let map = walk.map.as_ref();
+        let Some(element) = walk.element.as_ref() else {
             return Err(place(
                 "array",
                 "a <foreach> of this data model walks a list variable, a map or a set variable, \
@@ -6561,7 +6680,7 @@ impl<'a> Judge<'a> {
         // judged as any expression's are. A list, a map or a set variable is no
         // value an expression reads ([`StaticScope::list_read_as_value`],
         // [`StaticScope::map_read_as_value`]), and holds none.
-        if self.list_var(array).is_none() && (map.is_none() || nested) {
+        if self.list_var(array).is_none() && map.is_none_or(|(_, nested)| *nested) {
             self.expr(
                 ctx,
                 array,
@@ -6580,7 +6699,7 @@ impl<'a> Judge<'a> {
             ));
         }
         // Only a map's entry has a key apart from its item.
-        if !key.is_empty() && key_place.is_none() {
+        if !key.is_empty() && walk.key.is_none() {
             let walks = match map {
                 Some(_) => format!(
                     "the set `{array}` holds keys that carry no value: its item is each key, \
@@ -6626,30 +6745,14 @@ impl<'a> Judge<'a> {
         // A record item is a record an append in the body may take by name,
         // under the alias the statechart names its schema by; so is a record
         // key of a map's entry (docs/adr/0108, D5).
-        let record_item = self.statechart_record_alias(&element);
-        let key_place = key_place.filter(|_| !key.is_empty());
-        let record_key = key_place
+        let record_item = self.statechart_record_alias(element);
+        let record_key = walk
+            .key
             .as_ref()
+            .filter(|_| !key.is_empty())
             .and_then(|at| self.statechart_record_alias(at));
-        let loop_variables = crate::forge::type_ctx::LoopVariables::of_place(
-            item,
-            (!index.is_empty()).then_some(index),
-            Some(element),
-            record_item
-                .as_deref()
-                .and_then(|alias| self.schemas.get(alias)),
-        );
-        let loop_variables = match key_place {
-            Some(at) => loop_variables.with_key(crate::forge::type_ctx::LoopVariables::of_place(
-                key,
-                None,
-                Some(at),
-                record_key
-                    .as_deref()
-                    .and_then(|alias| self.schemas.get(alias)),
-            )),
-            None => loop_variables,
-        };
+        let loop_variables =
+            foreach_variables(self.scope, self.schemas, action, element, walk.key.as_ref());
         let mut inner = loop_variables.bind(ctx);
         // A fact proven before the loop holds in its body only if nothing in
         // the body ends it: a turn follows the end of the one before
@@ -6689,7 +6792,7 @@ impl<'a> Judge<'a> {
         // The map the body walks is no map a `<sce:call>` in it writes in place
         // ([`Self::call`]).
         let walks_a_map = map.is_some();
-        if let Some((root, _)) = walked_root.as_ref().filter(|_| walks_a_map) {
+        if let Some((root, _)) = map {
             self.walked_maps.borrow_mut().push(root.clone());
         }
         let judged = self.actions(&inner, &action.actions, state);
@@ -6711,18 +6814,7 @@ impl<'a> Judge<'a> {
     /// record document. `None` for a value that is no record, or a record the
     /// statechart does not import.
     fn statechart_record_alias(&self, place: &crate::forge::value_path::Place) -> Option<String> {
-        let crate::forge::value_type::ValueType::Record { alias } = &place.ty else {
-            return None;
-        };
-        if place.scope.is_empty() {
-            return Some(alias.clone());
-        }
-        let base = &self.scope.type_scope;
-        let identity = crate::forge::value_path::record_identity(Some(base), place)?;
-        base.records
-            .iter()
-            .find(|(_, record)| record.identity == identity)
-            .map(|(alias, _)| alias.clone())
+        statechart_record_alias(&self.scope.type_scope, place)
     }
 
     /// The place `written` names, when it is one taken whole: a name a value

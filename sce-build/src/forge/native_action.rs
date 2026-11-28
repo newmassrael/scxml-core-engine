@@ -20,9 +20,13 @@
 //!   an `<onentry>`/`<onexit>` block, or initial executable content (an
 //!   `<initial>` transition or a history state's default transition). The
 //!   §scxml-G-7 example itself places a Custom Action Element directly in
-//!   `<onentry>`. Nesting inside `<if>`/`<foreach>` is rejected — that call
-//!   site is conditional or iterated, which v1 does not lower (the same
-//!   limitation holds on a transition and in entry/exit alike).
+//!   `<onentry>`. Under `datamodel="sce-static"` it stands wherever
+//!   executable content stands, inside `<if>` and `<foreach>` at any depth,
+//!   its arguments typed over the scope it stands in, a loop's variables
+//!   included (docs/adr/0167, D3). Under any other data model nesting inside
+//!   `<if>`/`<foreach>` is rejected: an argument there names a field of the
+//!   triggering event's payload, and a loop of a script data model is its
+//!   engine's.
 //! - **Arguments.** Reading a typed argument needs the *triggering event's*
 //!   payload in scope, which happens only on a `<transition>`. There, every
 //!   `<sce:arg>` is a bare `_event.data.<field>` reference resolving to a
@@ -162,22 +166,42 @@ pub(crate) fn argument_payload_events(model: &SCXMLModel) -> BTreeSet<String> {
 /// this to refuse the construct with a clear `generate/unsupported-feature`
 /// diagnostic instead of failing on a missing per-language action template.
 pub fn document_has_native_actions(model: &SCXMLModel) -> bool {
-    model.states.values().any(|state| {
-        state
-            .transitions
-            .iter()
-            .flat_map(|t| t.actions.iter())
-            .chain(state.on_entry_blocks.iter().flatten())
-            .chain(state.on_exit_blocks.iter().flatten())
-            .chain(state.initial_transition_actions.iter())
-            .chain(state.initial_history_default_actions.iter())
-            .any(|a| first_native(a).is_some())
-    })
+    model
+        .states
+        .values()
+        .flat_map(state_actions)
+        .any(|a| first_native(a).is_some())
+}
+
+/// The first `<sce:action>` of `model` that stands inside an `<if>` or a
+/// `<foreach>` rather than directly in its block, in the order of the sorted
+/// states (docs/adr/0167, D3): what a backend that lowers no call there yet
+/// refuses by name (D5).
+pub(crate) fn first_nested_native(model: &SCXMLModel) -> Option<&Action> {
+    model
+        .states
+        .values()
+        .flat_map(state_actions)
+        .filter(|a| !is_native(a))
+        .find_map(first_native)
+}
+
+/// The actions written directly in the blocks of `state`: its transitions',
+/// its `<onentry>`s' and `<onexit>`s', its initial transition's and a
+/// history's default transition's. What each nests is reached through them.
+fn state_actions(state: &crate::model::State) -> impl Iterator<Item = &Action> {
+    state
+        .transitions
+        .iter()
+        .flat_map(|t| t.actions.iter())
+        .chain(state.on_entry_blocks.iter().flatten())
+        .chain(state.on_exit_blocks.iter().flatten())
+        .chain(state.initial_transition_actions.iter())
+        .chain(state.initial_history_default_actions.iter())
 }
 
 /// Find the first native `<sce:action>` at or below `action` (covering the
-/// nested `<if>`/`<foreach>` executable-content trees). Used to reject
-/// native actions in positions v1 does not support.
+/// nested `<if>`/`<foreach>` executable-content trees).
 fn first_native(action: &Action) -> Option<&Action> {
     if is_native(action) {
         return Some(action);
@@ -397,6 +421,11 @@ fn collect_signatures(
     // the document's scope, not only a payload field (SCE Accepted Subset
     // §2.15), so the arguments are judged against that scope.
     let static_scope = crate::forge::type_ctx::StaticScope::of(scxml);
+    let records = scxml.entry_records();
+    let static_host = static_scope.as_ref().map(|scope| StaticHostScope {
+        scope,
+        records: &records,
+    });
     let received = scxml.received_events();
 
     for state in scxml.states.values() {
@@ -415,7 +444,7 @@ fn collect_signatures(
             check_placement(
                 action,
                 &PayloadScope::Eventless,
-                static_scope.as_ref(),
+                static_host.as_ref(),
                 &mut signatures,
                 diag_label,
             )?;
@@ -435,7 +464,7 @@ fn collect_signatures(
                 check_placement(
                     action,
                     &scope,
-                    static_scope.as_ref(),
+                    static_host.as_ref(),
                     &mut signatures,
                     diag_label,
                 )?;
@@ -483,6 +512,8 @@ pub struct HostDutyRecord {
 
 /// Every duty `model` states, in the order of its sorted states and, within a
 /// state, `entry`, `exit`, `initial`, `history-default`, then its transitions.
+/// A duty inside an `<if>` or a `<foreach>` is a duty per call
+/// (docs/adr/0167, D4), stated where the block that holds it sits.
 pub fn host_duty_records(model: &SCXMLModel) -> Vec<HostDutyRecord> {
     let mut records = Vec::new();
     for (state_id, state) in &model.states {
@@ -500,17 +531,19 @@ pub fn host_duty_records(model: &SCXMLModel) -> Vec<HostDutyRecord> {
             .into_iter()
             .flat_map(|(on, actions)| actions.into_iter().map(move |a| (on, a)))
             .chain(transitions.map(|a| ("transition", a)));
-        for (on, action) in positioned {
-            if is_native(action) && action.native_action_effect == "duty" {
-                records.push(HostDutyRecord {
-                    machine: model.name.clone(),
-                    action: action.native_action_name.clone(),
-                    state: state_id.clone(),
-                    on,
-                    released_by: (!action.native_action_released_by.is_empty())
-                        .then(|| action.native_action_released_by.clone()),
-                });
-            }
+        for (on, written) in positioned {
+            written.walk(&mut |action| {
+                if is_native(action) && action.native_action_effect == "duty" {
+                    records.push(HostDutyRecord {
+                        machine: model.name.clone(),
+                        action: action.native_action_name.clone(),
+                        state: state_id.clone(),
+                        on,
+                        released_by: (!action.native_action_released_by.is_empty())
+                            .then(|| action.native_action_released_by.clone()),
+                    });
+                }
+            });
         }
     }
     records
@@ -527,18 +560,18 @@ pub fn document_has_duties(model: &SCXMLModel) -> bool {
         .any(|a| a.native_action_effect == "duty")
 }
 
-/// Every direct `<sce:action>` of `state`, wherever it sits.
+/// Every `<sce:action>` of `state`, wherever it sits, inside an `<if>` or a
+/// `<foreach>` included (docs/adr/0167, D3).
 fn state_natives(state: &crate::model::State) -> Vec<&Action> {
-    state
-        .transitions
-        .iter()
-        .flat_map(|t| t.actions.iter())
-        .chain(state.on_entry_blocks.iter().flatten())
-        .chain(state.on_exit_blocks.iter().flatten())
-        .chain(state.initial_transition_actions.iter())
-        .chain(state.initial_history_default_actions.iter())
-        .filter(|a| is_native(a))
-        .collect()
+    let mut natives = Vec::new();
+    for written in state_actions(state) {
+        written.walk(&mut |action| {
+            if is_native(action) {
+                natives.push(action);
+            }
+        });
+    }
+    natives
 }
 
 /// A refusal of a `released-by`, on the action that states it, where the
@@ -559,8 +592,10 @@ fn release_err(action: &Action, diag_label: &str, detail: String) -> Located<For
 /// gives it back, and that action runs on the `<onexit>` of the same state, so
 /// every way out of the state releases what the entry took.
 ///
-/// A `released-by` is judged on four counts: it sits on an action of an
-/// `<onentry>` (nowhere else is there an entry to pair an exit with), that
+/// A `released-by` is judged on four counts: it sits on an action that is a
+/// direct child of an `<onentry>` (nowhere else is there an entry to pair an
+/// exit with, and a release performed once on the exit could not name which
+/// of a loop's or a branch's calls it gives back, docs/adr/0167, D4), that
 /// action is a duty (a notice takes nothing), the release it names is an action
 /// the document declares, and the release is a duty on this state's `<onexit>`
 /// (a release the host may drop leaves the entry's duty held).
@@ -595,8 +630,9 @@ fn check_releases(scxml: &SCXMLModel, diag_label: &str) -> Result<(), Located<Fo
                 return Err(release_err(
                     action,
                     diag_label,
-                    "released-by is stated only on an action of an <onentry>: it names the \
-                     action of the same state's <onexit> that gives back what the entry took"
+                    "released-by is stated only on an action that is a direct child of an \
+                     <onentry>: it names the action of the same state's <onexit> that gives \
+                     back what the entry took"
                         .to_string(),
                 ));
             }
@@ -711,34 +747,143 @@ fn check_host_operations(
     Ok(())
 }
 
+/// What a host action's arguments are typed in under `datamodel="sce-static"`:
+/// the document's scope, and its records by alias, which a loop over records
+/// binds its item as ([`crate::forge::static_datamodel::foreach_variables`]).
+struct StaticHostScope<'s> {
+    scope: &'s crate::forge::type_ctx::StaticScope,
+    records: &'s BTreeMap<String, EntrySchema>,
+}
+
 /// Validate one executable-content `action` against the payload scope of its
-/// host position, registering any direct `<sce:action>`'s signature in the
-/// document-wide table. A native action nested inside `<if>`/`<foreach>` is
-/// rejected: its call site is conditional or iterated, which v1 does not lower
-/// (the same limitation applies on a transition and in entry/exit alike).
+/// host position, registering the signature of each `<sce:action>` it is or
+/// holds in the document-wide table.
+///
+/// Under `datamodel="sce-static"` a host action stands wherever executable
+/// content stands (docs/adr/0167, D3), and each is typed in the scope where it
+/// stands ([`check_static_placement`]). Under any other data model one nested
+/// inside `<if>`/`<foreach>` is rejected: its argument names a field of the
+/// triggering event's payload, and a loop of a script data model is its
+/// engine's.
 fn check_placement(
     action: &Action,
     scope: &PayloadScope,
-    static_scope: Option<&crate::forge::type_ctx::StaticScope>,
+    static_host: Option<&StaticHostScope<'_>>,
     signatures: &mut SignatureTable,
     diag_label: &str,
 ) -> Result<(), Located<ForgeError>> {
-    if is_native(action) {
-        let sig = match static_scope {
-            Some(static_scope) => static_signature(action, scope, static_scope, diag_label)?,
-            None => signature_of(action, scope, diag_label)?,
+    if let Some(host) = static_host {
+        // Nothing is typed where no host action stands.
+        if first_native(action).is_none() {
+            return Ok(());
+        }
+        let (payload, proven) = match scope {
+            PayloadScope::Transition { schema, proven, .. } => (*schema, proven.clone()),
+            PayloadScope::Eventless => (None, crate::forge::narrowing::Facts::none()),
         };
+        let paths = host.scope.paths(payload.map(|schema| schema.name.as_str()));
+        let ctx = host.scope.ctx(&paths, &[]).proving(proven);
+        return check_static_placement(action, &ctx, host, signatures, diag_label);
+    }
+    if is_native(action) {
+        let sig = signature_of(action, scope, diag_label)?;
         register_signature(action, sig, signatures, diag_label)
     } else if let Some(na) = first_native(action) {
         Err(placement_err(
             na,
             diag_label,
             "supported only as a direct child of <transition>/<onentry>/<onexit>/\
-             initial executable content (found nested inside <if>/<foreach>)",
+             initial executable content under a data model other than sce-static \
+             (found nested inside <if>/<foreach>)",
         ))
     } else {
         Ok(())
     }
+}
+
+/// `action` under `datamodel="sce-static"`, read in `ctx`, the scope where it
+/// stands: a `<sce:action>` registers its signature, each argument typed in
+/// `ctx` ([`static_signature`]), as a direct one does; the body of a
+/// `<foreach>` is read with the loop's variables bound and the blocks of an
+/// `<if>` under the facts each runs under, as the judge of the document's
+/// expressions reads them ([`crate::forge::static_datamodel`]), so a call is
+/// typed over the names it reads at any depth (docs/adr/0167, D3).
+fn check_static_placement(
+    action: &Action,
+    ctx: &crate::forge::types::TypeCtx<'_>,
+    host: &StaticHostScope<'_>,
+    signatures: &mut SignatureTable,
+    diag_label: &str,
+) -> Result<(), Located<ForgeError>> {
+    if is_native(action) {
+        let sig = static_signature(action, host.scope, ctx, diag_label)?;
+        return register_signature(action, sig, signatures, diag_label);
+    }
+    if first_native(action).is_none() {
+        return Ok(());
+    }
+    if action.action_type == "foreach" {
+        let walk = crate::forge::static_datamodel::loop_walk(host.scope, ctx, &action.array);
+        // A loop whose list this data model does not walk, or that names no
+        // item, binds nothing its body could be typed over: the judge of the
+        // document's expressions, which runs after this check, refuses it
+        // (`crate::forge::static_datamodel::check`).
+        let Some(element) = walk
+            .element
+            .as_ref()
+            .filter(|_| !action.item.trim().is_empty())
+        else {
+            return Ok(());
+        };
+        let variables = crate::forge::static_datamodel::foreach_variables(
+            host.scope,
+            host.records,
+            action,
+            element,
+            walk.key.as_ref(),
+        );
+        let mut inner = variables.bind(ctx);
+        // A fact proven before the loop holds in its body only if nothing in
+        // the body ends it (docs/adr/0055, section 3).
+        inner.proven = crate::forge::narrowing::loop_entry(&ctx.proven, &action.actions);
+        return check_static_block(&action.actions, &inner, host, signatures, diag_label);
+    }
+    for (block, _, facts) in
+        crate::forge::static_datamodel::nested_blocks_proving(&ctx.proven, action)
+    {
+        check_static_block(
+            block.actions,
+            &crate::forge::static_datamodel::proving(ctx, &facts),
+            host,
+            signatures,
+            diag_label,
+        )?;
+    }
+    Ok(())
+}
+
+/// Each action of `actions`, a block read in `ctx`, by
+/// [`check_static_placement`]: each under the facts `ctx` holds where the
+/// block is entered, less each one an action before it may write.
+fn check_static_block(
+    actions: &[Action],
+    ctx: &crate::forge::types::TypeCtx<'_>,
+    host: &StaticHostScope<'_>,
+    signatures: &mut SignatureTable,
+    diag_label: &str,
+) -> Result<(), Located<ForgeError>> {
+    let mut proven = ctx.proven.clone();
+    for action in actions {
+        check_static_placement(
+            action,
+            &crate::forge::static_datamodel::proving(ctx, &proven),
+            host,
+            signatures,
+            diag_label,
+        )?;
+        proven = proven.after(&crate::forge::narrowing::Writes::of(action));
+    }
+    Ok(())
 }
 
 /// Resolve a direct `<sce:action>`'s signature against its payload scope.
@@ -768,27 +913,21 @@ fn signature_of(
     }
 }
 
-/// A direct `<sce:action>`'s signature under `datamodel="sce-static"`: each
-/// argument judged against the document's typed scope — its variables, and
-/// the triggering event's typed payload when the action sits on a transition
-/// whose event carries a schema — and typed as the value it is
-/// ([`static_argument_type`]).
+/// A `<sce:action>`'s signature under `datamodel="sce-static"`: each argument
+/// judged against `ctx`, the typed scope where the action stands — the
+/// document's variables, the triggering event's typed payload when the action
+/// is on a transition whose event carries a schema, and the variables of each
+/// loop it is inside — and typed as the value it is ([`static_argument_type`]).
 ///
 /// An argument may read the datamodel in an eventless position: a variable
 /// has a type with no event in sight. Reading `_event.data` there is refused,
 /// because no payload is in scope to type it.
 fn static_signature(
     action: &Action,
-    scope: &PayloadScope,
     static_scope: &crate::forge::type_ctx::StaticScope,
+    ctx: &crate::forge::types::TypeCtx<'_>,
     diag_label: &str,
 ) -> Result<Vec<String>, Located<ForgeError>> {
-    let (payload, proven) = match scope {
-        PayloadScope::Transition { schema, proven, .. } => (*schema, proven.clone()),
-        PayloadScope::Eventless => (None, crate::forge::narrowing::Facts::none()),
-    };
-    let paths = static_scope.paths(payload.map(|schema| schema.name.as_str()));
-    let ctx = static_scope.ctx(&paths, &[]).proving(proven);
     let mut sig = Vec::with_capacity(action.params.len());
     for arg in &action.params {
         // A list is not a value a host method takes; refused as it is in
@@ -856,7 +995,26 @@ fn static_signature(
                 ),
             ));
         }
-        let ty = static_argument_type(&ctx, arg).map_err(|refusal| match refusal {
+        // ... nor is a record, a variable's or a loop's item: a host method
+        // takes the values of its fields (docs/adr/0167, D3).
+        if let Some(held) = crate::forge::expr::written_place(&arg.expr)
+            .and_then(|path| ctx.value_of(&path))
+            .filter(|place| matches!(place.ty, crate::forge::value_type::ValueType::Record { .. }))
+        {
+            return Err(one_argument_err(
+                action,
+                arg,
+                diag_label,
+                format!(
+                    "argument '{}' holds `{}`, and a host method takes no record: pass each \
+                     field it needs, `{}.<field>`",
+                    arg.expr,
+                    held.ty,
+                    arg.expr.trim()
+                ),
+            ));
+        }
+        let ty = static_argument_type(ctx, arg).map_err(|refusal| match refusal {
             ArgumentRefusal::Expression(refusal) => crate::forge::error::Located::in_file(
                 crate::forge::expression_site::ExpressionSite::new(
                     &arg.expr,
@@ -3126,9 +3284,9 @@ mod tests {
 
     #[test]
     fn native_action_nested_in_if_rejected() {
-        // A native action inside <if>/<foreach> has a conditional/iterated call
-        // site, which v1 does not lower — rejected on a transition just as it
-        // is in entry/exit.
+        // Under a data model other than sce-static a native action inside
+        // <if>/<foreach> is rejected (docs/adr/0167, D3): on a transition just
+        // as it is in entry/exit.
         let model = parse(
             r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" version="1.0" initial="idle">
                 <state id="idle"><transition event="e" target="idle">
