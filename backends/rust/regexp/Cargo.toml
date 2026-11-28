@@ -11,7 +11,7 @@ rust-version = "1.87"
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
-description = "Regular expressions as I-Regexp (RFC 9485) writes them: read by its grammar, built into Thompson's automaton over code points, and matched in time linear in the text, with no heap"
+description = "Regular expressions as I-Regexp (RFC 9485) writes them: read by its grammar, built into Thompson's automaton over code points, and matched in time linear in the text, with no heap; tokens read by the longest match, and the operations on automata a grammar is checked with"
 publish = false
 
 # One reader of the grammar and one construction for a regular expression written in a document
@@ -23,6 +23,14 @@ publish = false
 name = "sce_rust_regexp"
 path = "src/lib.rs"
 
+[features]
+# The operations on automata the build decides a grammar's checks with (docs/adr/0163, D2):
+# union, intersection, difference, concatenation, the closure of prefixes, a witness text, the test
+# of a read past a token's end, CFL-reachability and the image of a language under a finite
+# transducer. They bring a heap, and only the build turns them on; the reader, the construction,
+# the simulation and the walks a scanner reads tokens with stay `no_std` with no heap.
+build = []
+
 [dependencies]
 # The General_Category of a code point, from ICU4X's compiled data at the version
 # `unicode/pin.toml` names (docs/adr/0158, D6).
@@ -32,6 +40,9 @@ icu_properties.workspace = true
 # The oracle the language is held to (docs/adr/0149, D7): a matcher that is linear itself, given
 # RFC 9485's mapping of each expression. A test's only; never linked into a machine.
 regex = "1"
+# The tests of the build's operations hold them to their definitions, so they see the crate with
+# the feature that compiles them.
+sce-rust-regexp = { path = ".", features = ["build"] }
 
 [lints]
 workspace = true

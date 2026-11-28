@@ -4186,6 +4186,7 @@ version = "0.1.0"
 dependencies = [
  "icu_properties",
  "regex",
+ "sce-rust-regexp",
 ]
 
 [[package]]

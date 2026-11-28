@@ -36,18 +36,45 @@
 //! assert!(!slug.matches(b"An id"));
 //! assert!(slug.search(b"An id"));
 //! ```
+//!
+//! # Tokens, and the operations a grammar is checked with
+//!
+//! A text codec's scanner reads tokens with a deterministic automaton over bytes in its printed
+//! form ([`Table`]), by the longest match, and with Reps's tabulation ([`Tabulation`]) where a
+//! token can be read far past its end; both walks are in this core, with no heap (docs/adr/0163,
+//! D2). The operations the build decides a grammar's checks with (union, intersection,
+//! difference, concatenation, the closure of prefixes, a witness text, the test of a read past a
+//! token's end, CFL-reachability, and the image of a language under a finite transducer) bring a
+//! heap, and are compiled only with the feature `build`, which only the build turns on.
 
 #![no_std]
 #![forbid(unsafe_code)]
 
+#[cfg(feature = "build")]
+extern crate alloc;
+
+#[cfg(feature = "build")]
+mod automaton;
 mod nfa;
+#[cfg(feature = "build")]
+mod reach;
 mod simulate;
+#[cfg(feature = "build")]
+mod subset;
 mod syntax;
 mod utf8;
+mod walk;
 
+#[cfg(feature = "build")]
+pub use automaton::{Dfa, Lookahead, PastBound, Printed};
 pub use nfa::{Class, Range, State};
+#[cfg(feature = "build")]
+pub use reach::{Grammar, Relation, Summaries, Symbol};
 pub use simulate::{Meter, Regexp, Steps};
+#[cfg(feature = "build")]
+pub use subset::{Edge, Out, Transducer};
 pub use syntax::Frame;
+pub use walk::{failure_bits, Malformed, Munch, StateId, Table, Tabulation};
 
 use nfa::Builder;
 
@@ -113,6 +140,9 @@ pub enum Shortage {
     Ranges,
     /// Five words for each state of the automaton.
     Scratch,
+    /// The bits of Reps's table: one for each byte of the text and state of the automaton
+    /// ([`failure_bits`]).
+    Failures,
 }
 
 /// What a text that is an I-Regexp asks of the storage that builds it.
