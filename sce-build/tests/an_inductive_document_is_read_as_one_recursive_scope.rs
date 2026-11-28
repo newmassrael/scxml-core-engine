@@ -251,7 +251,7 @@ fn a_use_of_a_member_states_its_node_bound_and_may_state_its_depth_bound() {
         Ok(TypeOf::Inductive {
             sort: MemberSort::Record,
             alias: "Node".to_string(),
-            nodes: Bound::of(8),
+            nodes: Box::new(Bound::of(8)),
             depth: None,
         })
     );
@@ -262,8 +262,8 @@ fn a_use_of_a_member_states_its_node_bound_and_may_state_its_depth_bound() {
         TypeOf::Inductive {
             sort: MemberSort::Union,
             alias: "Config".to_string(),
-            nodes: Bound::named("config_nodes", 512),
-            depth: Some(Bound::named("config_depth", 16)),
+            nodes: Box::new(Bound::named("config_nodes", 512)),
+            depth: Some(Box::new(Bound::named("config_depth", 16))),
         }
     );
     assert_eq!(read.to_string(), named);

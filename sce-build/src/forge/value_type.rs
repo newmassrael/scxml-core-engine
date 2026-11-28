@@ -403,11 +403,15 @@ pub enum TypeOf<B> {
     /// `alias` names a member of that sort, and whether the bounds leave the
     /// type a value, is judged where the document's imports are read
     /// ([`crate::forge::inductive`]).
+    ///
+    /// The two bounds are boxed: a use of a member is rare beside the other
+    /// constructors, and held inline its two bounds would make every type of
+    /// the grammar nearly twice its size.
     Inductive {
         sort: MemberSort,
         alias: String,
-        nodes: Bound,
-        depth: Option<Bound>,
+        nodes: Box<Bound>,
+        depth: Option<Box<Bound>>,
     },
 }
 
@@ -766,7 +770,7 @@ impl<B: BoundSlot> fmt::Display for TypeOf<B> {
                 f,
                 "{}:{alias}{}",
                 sort.word(),
-                member_bracket(nodes, depth.as_ref())
+                member_bracket(nodes, depth.as_deref())
             ),
         }
     }
@@ -939,7 +943,7 @@ impl<B> TypeOf<B> {
                     sort: *sort,
                     alias,
                     nodes,
-                    depth: depth.as_ref(),
+                    depth: depth.as_deref(),
                 });
             }
         });
@@ -1692,8 +1696,8 @@ impl WrittenType {
             } => Self::Inductive {
                 sort,
                 alias,
-                nodes: bound(Some(nodes)).expect("a stated bound stays stated"),
-                depth: bound(depth),
+                nodes: Box::new(bound(Some(*nodes)).expect("a stated bound stays stated")),
+                depth: bound(depth.map(|depth| *depth)).map(Box::new),
             },
             Self::Text { max } => Self::Text { max: bound(max) },
             Self::Bytes { max } => Self::Bytes { max: bound(max) },
@@ -2043,8 +2047,8 @@ fn read_type(cursor: &mut Cursor<'_>) -> Result<WrittenType, TypeRefusal> {
                 return Ok(WrittenType::Inductive {
                     sort,
                     alias: alias.to_string(),
-                    nodes,
-                    depth,
+                    nodes: Box::new(nodes),
+                    depth: depth.map(Box::new),
                 });
             }
             match sort {
@@ -8582,7 +8586,7 @@ mod tests {
             Ok(TypeOf::Inductive {
                 sort: MemberSort::Union,
                 alias: "Shape".into(),
-                nodes: Bound::of(3),
+                nodes: Box::new(Bound::of(3)),
                 depth: None,
             })
         );

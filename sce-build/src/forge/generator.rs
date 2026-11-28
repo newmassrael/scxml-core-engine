@@ -1329,8 +1329,9 @@ pub enum CalleeSlot {
     /// ([`crate::forge::codegen_matrix::ALGORITHM_LIST_CALL_BACKENDS`]): the
     /// caller lends a parameter a list it holds, of any bound and an element
     /// that fits the slot's, and takes a returned list whole into a list local
-    /// whose type it fits.
-    List(crate::forge::types::ListParam),
+    /// whose type it fits. Boxed: a list's slot carries its element's type and
+    /// the scope that names it, many times the size of every other slot.
+    List(Box<crate::forge::types::ListParam>),
 }
 
 impl CalleeSlot {
@@ -1351,7 +1352,7 @@ impl CalleeSlot {
     /// The list this slot takes or returns, when it is a list.
     pub fn list(&self) -> Option<&crate::forge::types::ListParam> {
         match self {
-            Self::List(param) => Some(param),
+            Self::List(param) => Some(&**param),
             Self::Scalar(_)
             | Self::Record { .. }
             | Self::Optional(_)

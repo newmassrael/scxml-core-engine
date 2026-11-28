@@ -10212,7 +10212,9 @@ fn algorithm_record_slots(
             // A list is lent to a parameter and taken whole from a return on a
             // backend that hands one across; on every other backend only a
             // host fills it.
-            AlgorithmValueType::List { .. } => list(ty, param).map(CalleeSlot::List),
+            AlgorithmValueType::List { .. } => {
+                list(ty, param).map(|slot| CalleeSlot::List(Box::new(slot)))
+            }
             // No algorithm's slot holds a map yet (docs/adr/0108, D10): the
             // callee's own document is refused where its slot is read.
             AlgorithmValueType::Union { .. }
