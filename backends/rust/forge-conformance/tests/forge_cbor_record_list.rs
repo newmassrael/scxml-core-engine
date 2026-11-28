@@ -25,7 +25,9 @@ mod codec_cbor_record_list {
     include!(concat!(env!("OUT_DIR"), "/codec_cbor_record_list.rs"));
 }
 
-use cbor_causal_entry::CborCausalEntryPayload as Entry;
+// The record holds a text, so it is generic over the storage of what it holds,
+// and the codec holds it `Inline` (docs/adr/0086, section 16.3).
+type Entry = cbor_causal_entry::CborCausalEntryPayload<sce_forge_runtime::portable::Inline>;
 use codec_cbor_record_list::{CodecCborRecordList, CodecCborRecordListOwned};
 use sce_forge_runtime::codec::{Bounded, BoundedList, CodecError, Heap, SceCursor, SceString};
 
@@ -149,8 +151,13 @@ fn a_list_past_its_bound_is_refused_before_a_record_is_read() {
 #[test]
 fn a_list_past_its_bound_cannot_be_made() {
     let three = [entry(A, 1), entry(A, 2), entry(A, 3)];
-    assert!(BoundedList::<Entry, 2>::from_slice(&three).is_err());
-    assert!(BoundedList::<Entry, 2>::from_slice(&three[..2]).is_ok());
+    assert!(
+        BoundedList::<Entry, 2, sce_forge_runtime::portable::Inline>::from_slice(&three).is_err()
+    );
+    assert!(
+        BoundedList::<Entry, 2, sce_forge_runtime::portable::Inline>::from_slice(&three[..2])
+            .is_ok()
+    );
 }
 
 #[test]
