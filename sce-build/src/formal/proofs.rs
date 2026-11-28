@@ -14,12 +14,18 @@
 //! - What is proved is what runs: the file is compiled by the module the
 //!   manifest names, and nothing in it is taken on trust (an assumption, an
 //!   admitted proof, a body Verus does not read).
+//! - A file proved against a specification of its own directory names the
+//!   files it INCLUDES (docs/adr/0165, D8): each is a file the proved file
+//!   names by `#[path]`, read by Verus with it, laid out as the work tree
+//!   holds them, and held to the same rule, nothing in it taken on trust. The
+//!   proved file is the crate root Verus reads, as it is of a file that
+//!   includes nothing.
 //!
 //! The manifest is complete over its repository: every file that carries a
 //! contract is declared. Its paths are read from the root of the Git work tree
 //! that holds the manifest.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::LazyLock;
@@ -36,6 +42,8 @@ use super::{FormalError, WorkDir};
 pub const PROOFS_SCHEMA_STATUS: &str = "pre-release";
 
 const PROOF_KEYS: &[&str] = &["file", "compiled_by", "decision", "verified", "mutants"];
+/// What an entry may name besides: the specification files its file includes.
+const OPTIONAL_PROOF_KEYS: &[&str] = &["includes"];
 const MUTANT_KEYS: &[&str] = &["breaks", "from", "to"];
 
 /// A proofs manifest, as `schemas/sce-formal-proofs.v1.schema.json` describes it.
@@ -55,6 +63,9 @@ pub struct Proof {
     pub file: String,
     pub verified: u64,
     pub mutants: Vec<Mutant>,
+    /// The specification files the proved file includes by `#[path]`, from the
+    /// work tree's root.
+    pub includes: Vec<String>,
 }
 
 /// One change of a proved file that Verus must refuse.
@@ -77,6 +88,9 @@ static RESULTS: LazyLock<Regex> = LazyLock::new(|| {
 });
 static WARNING: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?m)^(warning|WARNING)").expect("a valid expression"));
+/// A `#[path = "..."]` attribute, and the path it names.
+static PATH_ATTRIBUTE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"#\[path\s*=\s*"([^"]+)"\s*\]"#).expect("a valid expression"));
 static JOBSERVER: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"--jobserver-(?:auth|fds)=(\d+),(\d+)").expect("a valid expression")
 });
@@ -90,6 +104,55 @@ pub fn parse(text: &str) -> Result<Manifest, String> {
 
 fn text_of(entry: &BTreeMap<String, Value>, key: &str) -> Option<String> {
     entry.get(key).and_then(Value::as_str).map(str::to_string)
+}
+
+/// The specification files an entry includes, as it lists them.
+fn includes_of(entry: &BTreeMap<String, Value>) -> Vec<String> {
+    entry
+        .get("includes")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_string)
+        .collect()
+}
+
+/// The lines of `text` that make Verus take something on trust, each named as
+/// a line of `name`.
+fn taken_on_trust(name: &str, text: &str) -> Vec<String> {
+    text.lines()
+        .enumerate()
+        .filter(|(_, line)| TRUSTED.is_match(line.split("//").next().unwrap_or("")))
+        .map(|(at, line)| format!("{name}:{}: taken on trust: {}", at + 1, line.trim()))
+        .collect()
+}
+
+/// `path` with each `.` and `..` taken out, as a path from the work tree's root.
+fn lexically_normal(path: &Path) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::ParentDir => {
+                parts.pop();
+            }
+            std::path::Component::Normal(part) => parts.push(part.to_string_lossy().into_owned()),
+            _ => {}
+        }
+    }
+    parts.join("/")
+}
+
+/// The files `file` names by `#[path]` in its code, `text`, each from the work
+/// tree's root: Rust reads such a path from the directory of the file that
+/// names it.
+pub fn named_by_path(file: &str, text: &str) -> BTreeSet<String> {
+    let directory = Path::new(file).parent().unwrap_or(Path::new(""));
+    text.lines()
+        .map(|line| line.split("//").next().unwrap_or(""))
+        .flat_map(|code| PATH_ATTRIBUTE.captures_iter(code))
+        .map(|found| lexically_normal(&directory.join(&found[1])))
+        .collect()
 }
 
 /// What is wrong with a run of a proof that must hold, or None.
@@ -147,9 +210,16 @@ pub fn declared(manifest: &Manifest, root: &Path, contracted: &[String]) -> Vec<
             }
         }
         for key in entry.keys() {
-            if !PROOF_KEYS.contains(&key.as_str()) {
+            if !PROOF_KEYS.contains(&key.as_str()) && !OPTIONAL_PROOF_KEYS.contains(&key.as_str()) {
                 problems.push(format!("{name}: unknown key {key}"));
             }
+        }
+        if entry.get("includes").is_some_and(|listed| {
+            !listed
+                .as_array()
+                .is_some_and(|paths| !paths.is_empty() && paths.iter().all(Value::is_string))
+        }) {
+            problems.push(format!("{name}: includes is a list of paths"));
         }
         if entry.get("verified").is_some_and(|v| v.as_u64().is_none()) {
             problems.push(format!("{name}: verified is a count"));
@@ -159,15 +229,27 @@ pub fn declared(manifest: &Manifest, root: &Path, contracted: &[String]) -> Vec<
             problems.push(format!("{name}: no such file"));
             continue;
         };
-        for (at, line) in text.lines().enumerate() {
-            let code = line.split("//").next().unwrap_or("");
-            if TRUSTED.is_match(code) {
+        problems.extend(taken_on_trust(&name, &text));
+        let named = named_by_path(&name, &text);
+        let includes = includes_of(entry);
+        for include in &includes {
+            let Ok(included) = std::fs::read_to_string(root.join(include)) else {
                 problems.push(format!(
-                    "{name}:{}: taken on trust: {}",
-                    at + 1,
-                    line.trim()
+                    "{name}: includes {include}, and there is no such file"
+                ));
+                continue;
+            };
+            problems.extend(taken_on_trust(include, &included));
+            if !named.contains(include) {
+                problems.push(format!(
+                    "{name}: includes {include}, and does not name it by #[path], so Verus does not read it"
                 ));
             }
+        }
+        for path in named.iter().filter(|path| !includes.contains(*path)) {
+            problems.push(format!(
+                "{name}: names {path} by #[path], and does not include it, so the proof is read without it"
+            ));
         }
         let compiled_by = text_of(entry, "compiled_by").unwrap_or_default();
         let stem = path
@@ -351,6 +433,25 @@ fn run_verus(tool: &Path, file: &Path) -> Result<(i32, String), FormalError> {
     ))
 }
 
+/// Lay out in `dir` what Verus reads of `proof`: the proved file, holding
+/// `text`, and each file it includes, copied from the work tree at `root`, each
+/// at the path it has in the work tree, so that every `#[path]` of the proved
+/// file reaches the file it names. Answers where the proved file is.
+pub fn staged(dir: &Path, root: &Path, proof: &Proof, text: &str) -> std::io::Result<PathBuf> {
+    let put = |path: &str, text: &str| -> std::io::Result<PathBuf> {
+        let target = dir.join(path);
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(&target, text)?;
+        Ok(target)
+    };
+    for include in &proof.includes {
+        put(include, &std::fs::read_to_string(root.join(include))?)?;
+    }
+    put(&proof.file, text)
+}
+
 fn proofs_of(manifest: &Manifest) -> Vec<Proof> {
     manifest
         .proofs
@@ -369,6 +470,7 @@ fn proofs_of(manifest: &Manifest) -> Vec<Proof> {
                     to: m["to"].as_str().unwrap_or("").to_string(),
                 })
                 .collect(),
+            includes: includes_of(entry),
         })
         .collect()
 }
@@ -414,7 +516,6 @@ pub fn check(
             problems: vec![format!("{}: cannot be read: {e}", proof.file)],
         })?;
         let scratch = WorkDir::new("verus-proof")?;
-        let copy = scratch.path().join(&name);
         let mut attempts: Vec<(Option<String>, String)> = vec![(None, body.clone())];
         attempts.extend(
             proof
@@ -424,9 +525,15 @@ pub fn check(
         );
         for (breaks, text) in attempts {
             runs += 1;
-            std::fs::write(&copy, &text).map_err(|e| FormalError::ToolUnavailable {
-                tool: "a working directory".to_string(),
-                detail: format!("cannot write {}: {e}", copy.display()),
+            let copy = staged(scratch.path(), &root, &proof, &text).map_err(|e| {
+                FormalError::ToolUnavailable {
+                    tool: "a working directory".to_string(),
+                    detail: format!(
+                        "cannot lay {} and what it includes out in {}: {e}",
+                        proof.file,
+                        scratch.path().display()
+                    ),
+                }
             })?;
             let (status, output) = run_verus(&tool, &copy)?;
             let (what, wrong) = match &breaks {
@@ -602,6 +709,87 @@ mod tests {
         manifest["proofs"][0]["owner"] = json!("x");
         assert!(f.finds(&manifest, "missing key decision"));
         assert!(f.finds(&manifest, "unknown key owner"));
+    }
+
+    /// The fixture's file, proved against a specification it includes.
+    fn including(f: &Fixture) -> Value {
+        std::fs::create_dir_all(f.root().join("spec")).expect("spec");
+        f.put("spec/order.rs", "pub fn order() {}\n");
+        f.put(
+            "src/core.rs",
+            &format!("#[cfg(verus_only)]\n#[path = \"../spec/order.rs\"]\npub mod spec;\n{BODY}"),
+        );
+        let mut manifest = f.manifest();
+        manifest["proofs"][0]["includes"] = json!(["spec/order.rs"]);
+        manifest
+    }
+
+    #[test]
+    fn a_proof_that_includes_what_it_names_by_path_is_clean() {
+        let f = Fixture::new();
+        let manifest = including(&f);
+        assert_eq!(
+            f.declared(&manifest, &["src/core.rs"]),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn an_include_the_file_does_not_name_is_found() {
+        let f = Fixture::new();
+        let mut manifest = including(&f);
+        f.put("spec/other.rs", "pub fn other() {}\n");
+        manifest["proofs"][0]["includes"] = json!(["spec/order.rs", "spec/other.rs"]);
+        assert!(f.finds(&manifest, "includes spec/other.rs, and does not name it"));
+    }
+
+    #[test]
+    fn a_file_named_by_path_and_not_included_is_found() {
+        let f = Fixture::new();
+        let mut manifest = including(&f);
+        manifest["proofs"][0]
+            .as_object_mut()
+            .expect("an entry")
+            .remove("includes");
+        assert!(f.finds(
+            &manifest,
+            "names spec/order.rs by #[path], and does not include it"
+        ));
+    }
+
+    #[test]
+    fn an_include_that_is_not_there_or_takes_something_on_trust_is_found() {
+        let f = Fixture::new();
+        let manifest = including(&f);
+        f.put("spec/order.rs", "pub fn order() {}\n    admit();\n");
+        assert!(f.finds(&manifest, "spec/order.rs:2: taken on trust"));
+        std::fs::remove_file(f.root().join("spec/order.rs")).expect("removed");
+        assert!(f.finds(
+            &manifest,
+            "includes spec/order.rs, and there is no such file"
+        ));
+    }
+
+    #[test]
+    fn includes_that_are_no_list_of_paths_are_found() {
+        let f = Fixture::new();
+        let mut manifest = including(&f);
+        manifest["proofs"][0]["includes"] = json!("spec/order.rs");
+        assert!(f.finds(&manifest, "includes is a list of paths"));
+        manifest["proofs"][0]["includes"] = json!([]);
+        assert!(f.finds(&manifest, "includes is a list of paths"));
+    }
+
+    #[test]
+    fn a_path_is_read_from_the_directory_of_the_file_that_names_it() {
+        let named = named_by_path(
+            "backends/rust/portable-bytes/src/compare/scalar.rs",
+            "#[path = \"../../../formal-spec/compare.rs\"]\n// #[path = \"gone.rs\"]\n",
+        );
+        assert_eq!(
+            named.into_iter().collect::<Vec<_>>(),
+            vec!["backends/rust/formal-spec/compare.rs".to_string()]
+        );
     }
 
     #[test]

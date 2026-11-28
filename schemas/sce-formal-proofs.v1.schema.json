@@ -3,7 +3,7 @@
   "$id": "https://github.com/newmassrael/scxml-core-engine/blob/main/schemas/sce-formal-proofs.v1.schema.json",
   "x-sce-schema-status": "pre-release",
   "title": "SCE formal proofs manifest (wire schema v1)",
-  "description": "What a repository declares of its Verus proofs, judged by `sce-codegen formal proofs --manifest <file>` (docs/adr/0146, D1; docs/adr/0115, D10 and D13). Written by the repository; never emitted by SCE. Paths are read from the root of the Git work tree that holds this file, and every Rust file of that tree carrying a contract (`cfg_attr(verus_only`) is declared. Each proof is verified whole with the number of functions it records and nothing taken on trust, and each mutant, a change of the code that breaks what a user relies on, must be refused. No tool is named here: the judge pins its tools (docs/adr/0146, D3). Authoritative reader is sce-build/src/formal/proofs.rs, which refuses a key it does not know as `formal/declaration`. The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md.",
+  "description": "What a repository declares of its Verus proofs, judged by `sce-codegen formal proofs --manifest <file>` (docs/adr/0146, D1; docs/adr/0115, D10 and D13). Written by the repository; never emitted by SCE. Paths are read from the root of the Git work tree that holds this file, and every Rust file of that tree carrying a contract (`cfg_attr(verus_only`) is declared. Each proof is verified whole with the number of functions it records and nothing taken on trust, read with the specification files it includes (docs/adr/0165, D8), and each mutant, a change of the code that breaks what a user relies on, must be refused. No tool is named here: the judge pins its tools (docs/adr/0146, D3). Authoritative reader is sce-build/src/formal/proofs.rs, which refuses a key it does not know as `formal/declaration`. The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md.",
   "type": "object",
   "required": [
     "v",
@@ -46,6 +46,16 @@
         },
         "decision": {
           "type": "string"
+        },
+        "includes": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "\\.rs$"
+          },
+          "description": "The specification files the proved file names by #[path], from the work tree's root: read by Verus with it, each laid out at its path, and held by the isolation of docs/adr/0115 D11 whole."
         },
         "verified": {
           "type": "integer",

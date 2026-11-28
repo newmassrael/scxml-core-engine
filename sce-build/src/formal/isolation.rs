@@ -15,7 +15,9 @@
 //! - in the models manifest, a model, a run, a part, a promise, a progress, what
 //!   must stay possible, and what a run must answer; in the proofs manifest, a
 //!   proof, a change it must refuse, and fewer functions verified;
-//! - in a file that is proved, the contracts and the checked callers.
+//! - in a file that is proved, the contracts and the checked callers;
+//! - a specification file a proof includes (docs/adr/0165, D8), whole, as a
+//!   promise is.
 //!
 //! What is ADDED is no change of a check: a new module, property, run, part, or a
 //! file that had no contract. A comment is none either.
@@ -578,6 +580,15 @@ fn proofs_changed(before: &Value, after: &Value, name_of: &str) -> Vec<String> {
         if number(new.get("verified")) < number(proof.get("verified")) {
             spec.push(format!("{name_of}: {name}: fewer functions verified"));
         }
+        let still: Vec<&Value> = listed(new, "includes").iter().collect();
+        for include in listed(proof, "includes") {
+            if !still.contains(&include) {
+                spec.push(format!(
+                    "{name_of}: {name}: no longer includes {}",
+                    shown(Some(include))
+                ));
+            }
+        }
         let kept: Vec<Option<&Value>> = listed(new, "mutants")
             .iter()
             .map(|m| m.get("breaks"))
@@ -669,6 +680,11 @@ fn judged_commit(
         .iter()
         .filter_map(|proof| proof.get("file").and_then(Value::as_str))
         .collect();
+    let included: BTreeSet<&str> = listed(&proofs, "proofs")
+        .iter()
+        .flat_map(|proof| listed(proof, "includes"))
+        .filter_map(Value::as_str)
+        .collect();
     let no_checks = BTreeSet::new();
 
     let mut spec: Vec<String> = Vec::new();
@@ -746,6 +762,11 @@ fn judged_commit(
             }
             if bounds != now {
                 beside.push(format!("{path}: what it explores"));
+            }
+        } else if included.contains(path.as_str()) {
+            let code = |text: &str| layout_free(&LINE_COMMENT.replace_all(text, ""));
+            if new.is_none() || code(&old) != code(new_text) {
+                spec.push(format!("{path}: a specification a proof includes"));
             }
         } else if proved.contains(path.as_str()) {
             let ((contract, code), (new_contract, new_code)) =
@@ -1205,6 +1226,54 @@ mod tests {
         f.swap(DEFAULT_PROOFS, r#""from": "a""#, r#""from": "a + 0""#);
         f.swap("rules.rs", "{ a }", "{ a + 0 }");
         assert_eq!(f.judged(PLAIN), "");
+    }
+
+    /// The fixture, its proof including a specification, committed.
+    fn including() -> Fixture {
+        let f = Fixture::new();
+        f.put("spec/order.rs", "pub fn order() -> u8 { 1 }\n");
+        f.swap(
+            DEFAULT_PROOFS,
+            r#""verified": 2"#,
+            r#""verified": 2, "includes": ["spec/order.rs"]"#,
+        );
+        f.commit("feat: Include a specification");
+        f
+    }
+
+    #[test]
+    fn an_included_specification_changed_with_code_is_refused() {
+        let f = including();
+        f.swap("spec/order.rs", "{ 1 }", "{ 2 }");
+        f.swap("rules.rs", "{ a }", "{ a + 0 }");
+        let found = f.judged(REASONED);
+        assert!(
+            found.contains("spec/order.rs: a specification a proof includes"),
+            "{found}"
+        );
+        assert!(found.contains("rules.rs: its code"), "{found}");
+    }
+
+    #[test]
+    fn an_included_specification_changed_by_itself_for_a_reason_is_clean() {
+        let f = including();
+        f.swap("spec/order.rs", "{ 1 }", "{ 2 }");
+        assert_eq!(f.judged(REASONED), "");
+    }
+
+    #[test]
+    fn a_comment_of_an_included_specification_is_no_change() {
+        let f = including();
+        f.swap("spec/order.rs", "pub fn", "// the order\npub fn");
+        f.put("code.rs", "fn f() {}");
+        assert_eq!(f.judged(PLAIN), "");
+    }
+
+    #[test]
+    fn an_include_taken_out_of_a_proof_is_seen() {
+        let f = including();
+        f.swap(DEFAULT_PROOFS, r#", "includes": ["spec/order.rs"]"#, "");
+        assert!(f.judged(PLAIN).contains("no longer includes spec/order.rs"));
     }
 
     #[test]

@@ -237,6 +237,9 @@ A configuration of its own is not enough: `models.json` must declare it, and the
 
 The proofs are `proofs.json`'s, judged by `sce-codegen formal proofs --manifest docs/formal/proofs.json` (the gate is
 `formal-proofs`): each file verified whole, nothing taken on trust, and each change that breaks what it promises refused.
+A file proved against a specification of its own (ADR 0165, D8) names the files it includes by `#[path]`, and its
+entry lists them (`includes`): Verus reads them with it, laid out as the work tree holds them, nothing in them is taken
+on trust either, and a commit that changes one is judged as a commit that changes a contract is.
 
 What a check says (a promise, a property, a contract, what a run must answer) is changed by a commit of its own with its
 reason; `sce-codegen formal isolation <base>..<head>` refuses another (ADR 0115 D11), in the gate `formal-isolation`,

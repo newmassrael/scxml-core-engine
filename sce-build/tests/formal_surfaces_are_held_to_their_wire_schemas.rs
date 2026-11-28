@@ -165,6 +165,12 @@ fn the_proofs_schema_rejects_what_the_judge_refuses() {
             .expect("an object")
             .remove("compiled_by");
     });
+    refused("includes that are no list of paths", &|v| {
+        v["proofs"][0]["includes"] = serde_json::json!("spec.rs")
+    });
+    refused("an include that is no Rust file", &|v| {
+        v["proofs"][0]["includes"] = serde_json::json!(["spec.tla"])
+    });
 }
 
 const TRACES_SCHEMA: &str = "schemas/sce-formal-traces.v1.schema.json";
