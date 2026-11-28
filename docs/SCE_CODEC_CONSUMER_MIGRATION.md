@@ -4494,11 +4494,13 @@ generated again; the Rust machines of `rust-static-datamodel` are generated twic
   `codec::Heap` profiles); `GrowStr` and `GrowBytes` are the text and byte string of the bound `usize::MAX` on the
   heap.
 - **A generated Rust machine declares its storage once.** Every machine file declares
-  `pub type SceStorage = ::sce_rust_runtime::portable::Inline;`, or `Heap`, and names it in every collection
-  type it holds, its payload structs and records among them. It is `Heap` for a machine a deployment places on a
-  platform of `class: ap`, and `Inline` for one of `class: mcu` and for one generated with no deployment.
-  `sce-codegen generate --platform-class ap|mcu` states the class where no `--deploy` is given; the two are not
-  given together. A host builds a value the machine takes in `machine::SceStorage`.
+  `pub type <Machine>Storage = ::sce_rust_runtime::portable::Inline;`, or `Heap`, and a private
+  `type SceStorage = <Machine>Storage;` that every collection type it holds names, its payload structs and records
+  among them; the public name is the machine's, so the machines of one package, which its index re-exports whole,
+  do not clash. It is `Heap` for a machine a deployment places on a platform of `class: ap`, and `Inline` for one
+  of `class: mcu` and for one generated with no deployment. `sce-codegen generate --platform-class ap|mcu` states
+  the class where no `--deploy` is given; the two are not given together. A host builds a value the machine takes
+  in `machine::<Machine>Storage`.
 - **A schema unit's record that holds a text, a byte string or a list is generic over the storage of what it
   holds**: `pub struct <Schema>Payload<SceStorage: ListStorage>`, and so is a union whose case holds one. A record
   of numbers, truth values and enums alone is unchanged. Another unit names a generic one with the turbofish,
@@ -4512,7 +4514,8 @@ generated again; the Rust machines of `rust-static-datamodel` are generated twic
   storage. A caller's argument chooses it, as a map's storage was chosen. An algorithm that names a collection only
   in its body holds it `Inline`. A CBOR codec holds its owned texts, byte strings and lists `Inline`.
 - **What stops compiling, and how to write it now.**
-  - A type written without its storage: name it, `SceString<16, Inline>`, or the machine's `machine::SceStorage`.
+  - A type written without its storage: name it, `SceString<16, Inline>`, or the machine's
+    `machine::<Machine>Storage`.
   - A turbofish that named the bound alone: `SceString::<16>::from_text(..)` is
     `SceString::<16, Inline>::from_text(..)`; a value built where its place's type is written infers the storage
     as before.

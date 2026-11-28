@@ -1116,19 +1116,19 @@ mod tests {
         let list = "::sce_rust_runtime::portable::BoundedList";
         assert_eq!(
             spelled("list<list<uint8>[2]>[3]"),
-            format!("{list}<{list}<u8, 2>, 3>")
+            format!("{list}<{list}<u8, 2, SceStorage>, 3, SceStorage>")
         );
         assert_eq!(
             spelled("list<enum:Level>[2]"),
-            format!("{list}<MLevelEnum, 2>")
+            format!("{list}<MLevelEnum, 2, SceStorage>")
         );
         assert_eq!(
             spelled("list<record:Item>[3]"),
-            format!("{list}<MItemRecord, 3>")
+            format!("{list}<MItemRecord, 3, SceStorage>")
         );
         assert_eq!(
             spelled("optional<list<uint8>[2]>"),
-            format!("Option<{list}<u8, 2>>")
+            format!("Option<{list}<u8, 2, SceStorage>>")
         );
         assert!(machine_type(&ty("enum:Other"), None, &held, &enums, &RUST).is_err());
     }
@@ -1202,7 +1202,7 @@ mod tests {
                 &kinds,
                 &RUST
             ),
-            Ok(format!("{list}<Option<MShapeUnion>, 3>"))
+            Ok(format!("{list}<Option<MShapeUnion>, 3, SceStorage>"))
         );
         let mut reached = Reached::default();
         held_records(&ty("list<union:Shape>[2]"), None, &shapes, &mut reached).expect("reached");
