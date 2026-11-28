@@ -20,10 +20,17 @@
 // the name of its source (a statechart's `_sm` suffix is left off). A generated file
 // opens with inner attributes and doc comments, which `include!` cannot take, so each
 // is declared as a module by `#[path]`.
+//
+// The world runs on an application processor, as a server and the devices of
+// people do, so every machine is built for the class `ap` (docs/adr/0086,
+// section 16.3): each text, byte string, list and map it holds grows on the heap
+// up to its bound, and neither a machine nor an event it carries, the change of a
+// shared list among them, is as large as its bounds.
 
 use std::path::Path;
 
 use sce_build::generator::Language;
+use sce_build::mesh::deploy::PlatformClass;
 use sce_build::{compile_forge_with_imports, DocumentLabel, ForgeCompileOptions};
 
 /// The shared to-do list, which the builds with other bounds are of.
@@ -139,7 +146,7 @@ fn main() {
     let out_dir = std::env::var("OUT_DIR").expect("OUT_DIR");
 
     generate_forge(FORGE, Path::new(&out_dir));
-    sce_build::compile_scxml(STATECHARTS);
+    sce_build::compile_scxml_for_class(STATECHARTS, PlatformClass::Ap);
 
     // The to-do list again, built with its bounds moved (`sce:limit`), each build in a
     // directory of its own and mounted as a module of its own: a machine and the
@@ -159,10 +166,10 @@ fn main() {
             .filter(|document| is_part_of_the_todo_list(document))
             .collect();
         generate_forge(&documents, &tier_dir);
-        // `compile_scxml` writes where `OUT_DIR` says; this script is the only thing that
+        // `compile_scxml_for_class` writes where `OUT_DIR` says; this script is the only thing that
         // reads it from here on.
         std::env::set_var("OUT_DIR", &tier_dir);
-        sce_build::compile_scxml(&[TODO_PEER]);
+        sce_build::compile_scxml_for_class(&[TODO_PEER], PlatformClass::Ap);
         std::env::set_var("OUT_DIR", &out_dir);
     }
 

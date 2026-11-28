@@ -18,14 +18,21 @@ use sce_build::action::build_script::{
 };
 
 /// The directory of the tree, under the checkout's root, whose modules
-/// src/integration.rs mounts: `static_datamodel`, and
+/// src/integration.rs mounts: `static_datamodel`; `static_datamodel_ap`, the
+/// same machines generated for a machine of `platform.class: ap`, which hold
+/// their collections on the heap (docs/adr/0086, section 16.3) and which a
+/// host on an application processor runs, the world simulation among them; and
 /// `static_datamodel_large`, the signing and sealing machine built with its
 /// records' bounds moved (docs/adr/0109, D17).
 const MOUNTED: &str = "backends/rust/tests/src/integration";
 
 /// The modules the replay names, each a directory the tree places in
 /// [`MOUNTED`].
-const MODULES: [&str; 2] = ["static_datamodel", "static_datamodel_large"];
+const MODULES: [&str; 3] = [
+    "static_datamodel",
+    "static_datamodel_ap",
+    "static_datamodel_large",
+];
 
 fn main() {
     // First: a run of this process as the generator of an action is that
