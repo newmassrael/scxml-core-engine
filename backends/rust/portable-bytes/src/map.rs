@@ -3465,6 +3465,11 @@ mod tests {
     #[cfg(feature = "alloc")]
     static HELD_SET: BoundedSet<u8, 4, Heap> = BoundedSet::with_seed(MapSeed::from_halves(0, 0));
 
+    /// An empty inline map built in a const context under the zero seed, in
+    /// every configuration of the crate's features.
+    const ZEROED_INLINE: BoundedMap<u32, u32, 4, Inline> =
+        BoundedMap::with_seed(MapSeed::from_halves(0, 0));
+
     /// A `static` holding an inline map built in a const context, which is
     /// inline whatever features the build turns on.
     static HELD_INLINE: BoundedMap<u32, u32, 4, Inline> =
@@ -3659,7 +3664,7 @@ mod tests {
     /// the same. A set likewise.
     #[test]
     fn an_empty_map_reseeded_is_the_map_built_under_that_seed() {
-        let mut reseeded = ZEROED;
+        let mut reseeded = ZEROED_INLINE;
         reseeded.reseed(SEED);
         let mut built = BoundedMap::<u32, u32, 4, Inline>::with_seed(SEED);
         for key in [5u32, 9, 2] {
@@ -3679,7 +3684,7 @@ mod tests {
             assert_eq!(reseeded.get(&key), built.get(&key), "key {key}");
         }
 
-        let mut tags = HELD_SET.clone();
+        let mut tags = HELD_INLINE_SET.clone();
         tags.reseed(SEED);
         assert_eq!(tags.put(4), PutOutcome::Inserted);
         assert!(tags.contains_key(&4u8));
