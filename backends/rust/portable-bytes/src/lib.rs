@@ -19,7 +19,9 @@
 //!   [`BoundedSet`] (docs/adr/0108), are the [`map`] module's; where a map
 //!   keeps its entries is a parameter of its type, [`Inline`], [`Heap`] or
 //!   [`Linear`], or a run of memory its host lends, [`Lent`] or
-//!   [`LentIndexed`] (docs/adr/0154), not a feature of the build.
+//!   [`LentIndexed`] (docs/adr/0154), not a feature of the build. Every
+//!   value of these types is ordered by one total comparison, the [`compare`]
+//!   module's (docs/adr/0151, D2).
 //! * **A codec's storage profiles** ([`HeapList`] / [`InlineList`],
 //!   [`HeapStr`] / [`InlineStr`]): the containers a decoded frame of a protocol
 //!   SCE does not own is held in, whose heap form's `N` is advisory, as the
@@ -57,6 +59,7 @@
 #[cfg(feature = "alloc")]
 extern crate alloc;
 
+pub mod compare;
 pub mod map;
 
 /// A map's storage on the heap ([`map::Heap`]), beside [`Inline`] in one

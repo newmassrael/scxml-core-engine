@@ -434,6 +434,47 @@
           "to": "let given = None;"
         }
       ]
+    },
+    {
+      "file": "backends/rust/portable-bytes/src/compare/scalar.rs",
+      "compiled_by": "backends/rust/portable-bytes/src/compare.rs",
+      "decision": "docs/adr/0165",
+      "verified": 18,
+      "includes": [
+        "backends/rust/formal-spec/compare.rs"
+      ],
+      "mutants": [
+        {
+          "breaks": "a negative integer is compared by its bits, so it is after every positive one",
+          "from": "    if a < b {\n",
+          "to": "    if (a as u128) < (b as u128) {\n"
+        },
+        {
+          "breaks": "true is before false",
+          "from": "    } else if b {\n",
+          "to": "    } else if a {\n"
+        },
+        {
+          "breaks": "a byte above 127 is read as a negative number, so it is before every byte below 128",
+          "from": "    integer(a as i128, b as i128)\n",
+          "to": "    integer(a as i8 as i128, b as i8 as i128)\n"
+        },
+        {
+          "breaks": "a prefix is equal to what extends it, so two texts that are not one compare equal",
+          "from": "    truth(shorter < a, shorter < b)\n",
+          "to": "    Ordering::Equal\n"
+        },
+        {
+          "breaks": "the combinator compares its last component first, so a record is decided by its last field",
+          "from": "    match first {\n        Ordering::Equal => second,\n        decided => decided,\n    }\n",
+          "to": "    match second {\n        Ordering::Equal => first,\n        decided => decided,\n    }\n"
+        },
+        {
+          "breaks": "the combinator never reads its second component, so two records whose first fields are equal compare equal",
+          "from": "        Ordering::Equal => second,\n",
+          "to": "        Ordering::Equal => Ordering::Equal,\n"
+        }
+      ]
     }
   ]
 }
