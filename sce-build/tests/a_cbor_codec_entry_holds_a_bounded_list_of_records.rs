@@ -152,7 +152,7 @@ fn a_list_of_anything_but_a_record_is_read_and_refused_by_name_where_it_is_gener
                     "{lang:?} generated a list of integers it does not lower"
                 );
                 let held = match lang {
-                    Language::Rust => "pub n: ::sce_forge_runtime::codec::BoundedList<u8, 4>,",
+                    Language::Rust => "pub n: ::sce_forge_runtime::codec::BoundedList<u8, 4, ::sce_forge_runtime::portable::Inline>,",
                     Language::Cpp => "::SCE::Forge::OwnedList<uint8_t, 4> n_{};",
                     Language::Kotlin
                     | Language::Go
@@ -263,8 +263,8 @@ fn the_rust_map_holds_each_list_in_the_bounded_list_of_the_schemas_payload() {
         // as an enum's unit is; the codec declares no type of its own for it.
         "use super::cbor_causal_entry;",
         // The map holds each list at its bound, the optional one in an Option.
-        "pub seen: ::sce_forge_runtime::codec::BoundedList<cbor_causal_entry::CborCausalEntryPayload, 2>,",
-        "pub context: Option<::sce_forge_runtime::codec::BoundedList<cbor_causal_entry::CborCausalEntryPayload, 3>>,",
+        "pub seen: ::sce_forge_runtime::codec::BoundedList<cbor_causal_entry::CborCausalEntryPayload::<::sce_forge_runtime::portable::Inline>, 2, ::sce_forge_runtime::portable::Inline>,",
+        "pub context: Option<::sce_forge_runtime::codec::BoundedList<cbor_causal_entry::CborCausalEntryPayload::<::sce_forge_runtime::portable::Inline>, 3, ::sce_forge_runtime::portable::Inline>>,",
         // A read past the bound is refused before any record is read.
         "let len = cbor::read_array_len(&mut c)?;",
         "if len > 2 {",
@@ -272,9 +272,9 @@ fn the_rust_map_holds_each_list_in_the_bounded_list_of_the_schemas_payload() {
         "list.push(decode_record_cbor_causal_entry(&mut c)?)?;",
         // The record is read and written by functions private to the module,
         // named for the schema's document (docs/adr/0101, section 5.1).
-        "fn decode_record_cbor_causal_entry(c: &mut SceCursor<'_>) -> Result<cbor_causal_entry::CborCausalEntryPayload, CodecError> {",
+        "fn decode_record_cbor_causal_entry(c: &mut SceCursor<'_>) -> Result<cbor_causal_entry::CborCausalEntryPayload::<::sce_forge_runtime::portable::Inline>, CodecError> {",
         "Ok(cbor_causal_entry::CborCausalEntryPayload {",
-        "::sce_forge_runtime::codec::SceString::<16>::from_text(cbor::read_text(c, Some(16))?)?",
+        "::sce_forge_runtime::codec::SceString::<16, ::sce_forge_runtime::portable::Inline>::from_text(cbor::read_text(c, Some(16))?)?",
         // The write is the array head and each record's map.
         "cbor::write_array_head(w, ::sce_forge_runtime::codec::widen_usize(v.as_slice().len()))?;",
         "for item in v.as_slice() {",
@@ -792,10 +792,10 @@ fn a_record_byte_string_is_held_to_its_bound_by_the_encode() {
     for expected in [
         // The check of the record, which each record of the list is held to
         // before the map is written.
-        "fn check_record_cbor_digest_entry(record: &cbor_digest_entry::CborDigestEntryPayload) -> Result<(), CodecError> {",
+        "fn check_record_cbor_digest_entry(record: &cbor_digest_entry::CborDigestEntryPayload::<::sce_forge_runtime::portable::Inline>) -> Result<(), CodecError> {",
         "if record.digest.len() > 4 {",
         "check_record_cbor_digest_entry(item)?;",
-        "::sce_forge_runtime::codec::SceBytes::<4>::from_slice(cbor::read_bytes(c, Some(4))?)?",
+        "::sce_forge_runtime::codec::SceBytes::<4, ::sce_forge_runtime::portable::Inline>::from_slice(cbor::read_bytes(c, Some(4))?)?",
         "cbor::write_bytes(w, record.digest.as_slice())?;",
     ] {
         assert!(rust.contains(expected), "missing `{expected}`:\n{rust}");

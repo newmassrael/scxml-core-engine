@@ -4813,6 +4813,16 @@ pub struct SCXMLModel {
     #[serde(skip)]
     pub principal_proved: bool,
 
+    /// docs/adr/0086, section 16.3: the `platform.class` of the machine this
+    /// model is generated for, which chooses where it keeps every collection it
+    /// holds: `Inline` on an `mcu` machine and on one generated with no
+    /// deployment, `Heap` on an `ap` machine. Set by
+    /// `crate::apply_deploy_model_mutations`, never by parsing, and `None`
+    /// with no deployment. Not serialized, as [`Self::principal_proved`] is not.
+    #[serde(skip)]
+    #[cfg_attr(test, schemars(skip))]
+    pub platform_class: Option<crate::mesh::deploy::PlatformClass>,
+
     /// `<scxml sce:transition-table="emit">`: the generated machine carries
     /// its own transitions as constant data (`docs/SCE_TRANSITION_TABLE.md`,
     /// [`EmittedTransitionTable`]). A fact of the document and not of the
