@@ -369,7 +369,9 @@ fn read_value<'v>(ty: &ValueType, at: &Place<'v>, scope: &TypeScope) -> Result<(
         TypeOf::Record { alias } => read_record(alias, at, scope),
         TypeOf::Union { alias } => read_union(alias, at, scope),
         // A map has no form in the test log (docs/adr/0108, D7).
-        TypeOf::Map { .. } | TypeOf::Set { .. } => Err(Unread::NoForm(formless(ty))),
+        TypeOf::Map { .. } | TypeOf::Set { .. } | TypeOf::Decimal(_) => {
+            Err(Unread::NoForm(formless(ty)))
+        }
     }
 }
 
@@ -449,7 +451,15 @@ fn read_list<'v>(
                     read_value(held, &element, scope)?;
                 }
             }
-            other => read_value(other, &element, scope)?,
+            other @ (TypeOf::Scalar(_)
+            | TypeOf::Text { .. }
+            | TypeOf::Bytes { .. }
+            | TypeOf::Record { .. }
+            | TypeOf::Union { .. }
+            | TypeOf::List { .. }
+            | TypeOf::Map { .. }
+            | TypeOf::Set { .. }
+            | TypeOf::Decimal(_)) => read_value(other, &element, scope)?,
         }
     }
     Ok(())
@@ -475,7 +485,15 @@ fn read_record<'v>(alias: &str, at: &Place<'v>, scope: &TypeScope) -> Result<(),
                     read_value(elem, &at.inner(value, id, what), &record.scope)?;
                 }
             }
-            held => {
+            held @ (TypeOf::Scalar(_)
+            | TypeOf::Text { .. }
+            | TypeOf::Bytes { .. }
+            | TypeOf::Record { .. }
+            | TypeOf::Union { .. }
+            | TypeOf::List { .. }
+            | TypeOf::Map { .. }
+            | TypeOf::Set { .. }
+            | TypeOf::Decimal(_)) => {
                 let value = from_canonical::field(object, id, &what)
                     .map_err(|refusal| at.refused(refusal))?;
                 read_value(held, &at.inner(value, id, what), &record.scope)?;

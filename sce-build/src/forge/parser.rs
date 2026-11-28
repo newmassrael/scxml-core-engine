@@ -3075,7 +3075,13 @@ fn parse_test_suite(
             crate::forge::value_type::TypeOf::Scalar(scalar) => !scalar.is_float(),
             crate::forge::value_type::TypeOf::Text { .. }
             | crate::forge::value_type::TypeOf::Bytes { .. } => true,
-            _ => false,
+            crate::forge::value_type::TypeOf::Optional { .. }
+            | crate::forge::value_type::TypeOf::Record { .. }
+            | crate::forge::value_type::TypeOf::Union { .. }
+            | crate::forge::value_type::TypeOf::List { .. }
+            | crate::forge::value_type::TypeOf::Map { .. }
+            | crate::forge::value_type::TypeOf::Set { .. }
+            | crate::forge::value_type::TypeOf::Decimal(_) => false,
         };
         if !literal_type {
             return Err(located(
@@ -5410,7 +5416,16 @@ fn read_cbor_entry_type(
                     ),
                 }));
             }
-            _ => {
+            WrittenType::Scalar(_)
+            | WrittenType::Text { .. }
+            | WrittenType::Bytes { .. }
+            | WrittenType::Optional { .. }
+            | WrittenType::Record { .. }
+            | WrittenType::Union { .. }
+            | WrittenType::List { .. }
+            | WrittenType::Map { .. }
+            | WrittenType::Set { .. }
+            | WrittenType::Decimal(_) => {
                 return Err(refuse(ValidationError::AttributeRuleViolated {
                     element: element.to_string(),
                     attr: "sce:length".into(),
@@ -15715,7 +15730,14 @@ fn read_sensitivity(
     let holds_text = match &field.sce_type {
         ValueType::Text { .. } => true,
         ValueType::Optional { elem } => matches!(**elem, ValueType::Text { .. }),
-        _ => false,
+        ValueType::Scalar(_)
+        | ValueType::Bytes { .. }
+        | ValueType::Record { .. }
+        | ValueType::Union { .. }
+        | ValueType::List { .. }
+        | ValueType::Map { .. }
+        | ValueType::Set { .. }
+        | ValueType::Decimal(_) => false,
     };
     if mark == Sensitivity::Personal && !holds_text {
         return Err(located(
@@ -16021,7 +16043,8 @@ fn read_field_revision(
         | ValueType::Union { .. }
         | ValueType::List { .. }
         | ValueType::Map { .. }
-        | ValueType::Set { .. } => None,
+        | ValueType::Set { .. }
+        | ValueType::Decimal(_) => None,
     };
     field.since = since;
     field.optional_since = optional_since;
@@ -17564,8 +17587,16 @@ fn parse_schema_field(
     let (id, type_str) = field_id_and_type(data, doc_name)?;
     let (sce_type, max_size, limit) =
         read_schema_value_type(data, doc_name, &format!("field '{id}'"), &type_str)?;
+    // docs/adr/0162, D1: a decimal is one value, whose quantity is read with
+    // its own rules ([`read_decimal_quantity`]).
+    let decimal_quantity = if matches!(sce_type, ValueType::Decimal(_)) {
+        Some(read_decimal_quantity(data, doc_name, &id, &type_str)?)
+    } else {
+        None
+    };
     let present = match sce_type.entry() {
         Ok((entry, _)) => Some(entry.present_type().clone()),
+        Err(_) if decimal_quantity.is_some() => None,
         Err(_) => {
             let one_value = ["quantity", "scale", "offset", "retain", "initial"];
             if let Some((attr, value)) = one_value
@@ -17604,7 +17635,7 @@ fn parse_schema_field(
             },
         ));
     }
-    parse_field_body(
+    let mut field = parse_field_body(
         data,
         doc_name,
         id,
@@ -17612,7 +17643,83 @@ fn parse_schema_field(
         present.as_ref(),
         max_size,
         limit,
-    )
+    )?;
+    if let Some(quantity) = decimal_quantity {
+        field.quantity = quantity;
+    }
+    Ok(field)
+}
+
+/// The physical quantity of a field of a decimal type, `type_str` as written
+/// (docs/adr/0162, D1): its unit alone, from `sce:quantity`, so the unit checks
+/// hold of it as of any number. `sce:scale` and `sce:offset` are refused: a
+/// decimal holds its scale in its type, and the physical value they declare is
+/// computed in binary64, which would round what the type holds exactly. A
+/// retained initial value (`sce:retain`, `sce:initial`) is refused until a
+/// decimal's literal is read, with its expressions (that record's order of
+/// work).
+fn read_decimal_quantity(
+    data: &roxmltree::Node,
+    doc_name: &str,
+    id: &str,
+    type_str: &str,
+) -> Result<Option<crate::forge::quantity::Quantity>, Located<ForgeError>> {
+    use crate::forge::quantity::{Quantity, Rational, UnitTag};
+
+    let refused = |attr: &str, value: String, rule: String| {
+        Err(located(
+            data,
+            doc_name,
+            ValidationError::AttributeRuleViolated {
+                element: format!("field '{id}'"),
+                attr: format!("sce:{attr}"),
+                value,
+                rule,
+            },
+        ))
+    };
+    for attr in ["scale", "offset"] {
+        if let Some(value) = sce_attr(data, attr) {
+            return refused(
+                attr,
+                value,
+                format!(
+                    "no conversion factor on `{type_str}`: a decimal holds its scale in its \
+                     type, and `sce:scale` and `sce:offset` declare a physical value computed in \
+                     binary64, which would round what the type holds exactly; a decimal takes \
+                     `sce:quantity` alone (docs/adr/0162, D1)"
+                ),
+            );
+        }
+    }
+    for attr in ["retain", "initial"] {
+        if let Some(value) = sce_attr(data, attr) {
+            return refused(
+                attr,
+                value,
+                format!(
+                    "no retained initial value on `{type_str}` yet: a decimal's initial value is \
+                     read from its literal, which lands with its expressions ({})",
+                    crate::forge::value_type::DECIMAL_LANDING
+                ),
+            );
+        }
+    }
+    let Some(unit) = sce_attr(data, "quantity") else {
+        return Ok(None);
+    };
+    if unit.trim().is_empty() {
+        return refused(
+            "quantity",
+            unit,
+            "non-empty unit name (e.g. `celsius`, `s`, `m/s^2`)".to_string(),
+        );
+    }
+    Ok(Some(Quantity {
+        scale: Rational::one(),
+        offset: Rational::zero(),
+        unit: UnitTag::intern(unit.trim()),
+    }))
 }
 
 /// A field's `id` and its `sce:type` as written, each refused by name when

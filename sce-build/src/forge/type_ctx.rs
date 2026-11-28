@@ -1480,6 +1480,8 @@ fn same_type(a: &AlgorithmValueType, b: &AlgorithmValueType) -> bool {
             AlgorithmValueType::Set { key: a, max },
             AlgorithmValueType::Set { key: b, max: other },
         ) => same_type(a, b) && bound(max) == bound(other),
+        // docs/adr/0162, D1: one type, of one precision and one scale.
+        (AlgorithmValueType::Decimal(a), AlgorithmValueType::Decimal(b)) => a == b,
         _ => false,
     }
 }
@@ -2064,7 +2066,15 @@ impl StaticScope {
                 WrittenStep::Index(key) => {
                     let value = match &place.ty {
                         ValueType::Map { .. } => place.map_value(),
-                        _ => None,
+                        ValueType::Scalar(_)
+                        | ValueType::Text { .. }
+                        | ValueType::Bytes { .. }
+                        | ValueType::Optional { .. }
+                        | ValueType::Record { .. }
+                        | ValueType::Union { .. }
+                        | ValueType::List { .. }
+                        | ValueType::Set { .. }
+                        | ValueType::Decimal(_) => None,
                     };
                     let Some(value) = value else {
                         let why = match &place.ty {
@@ -2077,7 +2087,14 @@ impl StaticScope {
                                 "`{reached}` is a set, whose keys carry no value to write \
                                  through"
                             ),
-                            other => format!(
+                            other @ (ValueType::Scalar(_)
+                            | ValueType::Text { .. }
+                            | ValueType::Bytes { .. }
+                            | ValueType::Optional { .. }
+                            | ValueType::Record { .. }
+                            | ValueType::Union { .. }
+                            | ValueType::Map { .. }
+                            | ValueType::Decimal(_)) => format!(
                                 "`{reached}` is a value of `{other}`, which holds no entry at a \
                                  key"
                             ),

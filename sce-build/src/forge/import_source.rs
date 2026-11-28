@@ -289,9 +289,26 @@ pub fn scoped_lineage(
         ValueType::Scalar(SceType::Enum(reference)) => Some(reference.alias.clone()),
         ValueType::Optional { elem } => match &**elem {
             ValueType::Scalar(SceType::Enum(reference)) => Some(reference.alias.clone()),
-            _ => None,
+            ValueType::Scalar(_)
+            | ValueType::Text { .. }
+            | ValueType::Bytes { .. }
+            | ValueType::Optional { .. }
+            | ValueType::Record { .. }
+            | ValueType::Union { .. }
+            | ValueType::List { .. }
+            | ValueType::Map { .. }
+            | ValueType::Set { .. }
+            | ValueType::Decimal(_) => None,
         },
-        _ => None,
+        ValueType::Scalar(_)
+        | ValueType::Text { .. }
+        | ValueType::Bytes { .. }
+        | ValueType::Record { .. }
+        | ValueType::Union { .. }
+        | ValueType::List { .. }
+        | ValueType::Map { .. }
+        | ValueType::Set { .. }
+        | ValueType::Decimal(_) => None,
     };
     crate::forge::value_type::ScopedLineage {
         event: schema.event_name.clone(),

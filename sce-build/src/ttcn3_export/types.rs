@@ -231,7 +231,8 @@ impl Site {
 
 /// The TTCN-3 type of `ty`, read in `scope`, which is not itself optional.
 ///
-/// Refused by name: a float, which the profile leaves out (§8.1); a list of
+/// Refused by name: a float, which the profile leaves out (§8.1); a decimal,
+/// which the export does not serve (docs/adr/0162, D12); a list of
 /// values that may be absent, since the elements of a `record of` are never
 /// omitted; and a value that may be absent anywhere but at the top of a
 /// field, which TTCN-3 writes as `optional` there alone.
@@ -300,6 +301,12 @@ pub(super) fn type_expr(
         TypeOf::Map { .. } | TypeOf::Set { .. } => Err(site.refuse(format!(
             "{ty} is a map or a set, which has no wire form and no type in the test profile \
              (docs/adr/0108, D7)"
+        ))),
+        // docs/adr/0162, D12: the export serves no decimal, which is refused
+        // by name with the lanes that serve one.
+        TypeOf::Decimal(_) => Err(site.refuse(crate::forge::value_type::decimal_unserved(
+            &ty.to_string(),
+            "the TTCN-3 export",
         ))),
     }
 }
@@ -410,7 +417,15 @@ fn record(
         };
         let (ty, optional) = match &field.sce_type {
             TypeOf::Optional { elem } => (type_expr(elem, &document.scope, &site)?, true),
-            other => (type_expr(other, &document.scope, &site)?, false),
+            other @ (TypeOf::Scalar(_)
+            | TypeOf::Text { .. }
+            | TypeOf::Bytes { .. }
+            | TypeOf::Record { .. }
+            | TypeOf::Union { .. }
+            | TypeOf::List { .. }
+            | TypeOf::Map { .. }
+            | TypeOf::Set { .. }
+            | TypeOf::Decimal(_)) => (type_expr(other, &document.scope, &site)?, false),
         };
         fields.push(Field {
             name: field.id.clone(),

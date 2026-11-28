@@ -205,7 +205,15 @@ fn conform(value: &Yaml, ty: &ValueType, env: &dyn TypeEnv, at: &str) -> Result<
             Yaml::Null => Ok("null".to_string()),
             present => conform(present, elem, env, at),
         },
-        _ if value.is_null() => Err(fault(format!(
+        ValueType::Scalar(_)
+        | ValueType::Text { .. }
+        | ValueType::Bytes { .. }
+        | ValueType::Record { .. }
+        | ValueType::Union { .. }
+        | ValueType::List { .. }
+        | ValueType::Map { .. }
+        | ValueType::Set { .. }
+        | ValueType::Decimal(_) => Err(fault(format!(
             "is null, and a value of `{ty}` is never absent"
         ))),
         ValueType::Scalar(scalar) => scalar_json(value, scalar, env).map_err(fault),

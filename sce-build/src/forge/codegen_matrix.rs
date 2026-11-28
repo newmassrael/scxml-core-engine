@@ -438,6 +438,22 @@ pub const UNION_BACKENDS: &[Language] = &[
     Language::Swift,
 ];
 
+/// The backends that serve a decimal, `decimal(P, S)` (docs/adr/0162, D12): the
+/// lanes whose runtime holds its value and its arithmetic, and whose generator
+/// prints it wherever the type stands. A backend joins this list in the change
+/// that gives it the runtime and every printer of the type, and in no other
+/// change. A backend not listed refuses every document that holds a decimal by
+/// name (`generate/unsupported-feature`,
+/// [`crate::forge::value_type::decimal_unserved`]), naming the place, the type
+/// and the lanes listed here; so do the Interpreter and the TTCN-3 export, which
+/// are no [`Language`]. The conformance kit runs a decimal fixture exactly where
+/// this list says it generates ([`crate::conformance`]).
+///
+/// A lane listed here lowers a decimal place by place, as that record's order
+/// of work lands each; a place it does not lower yet refuses a decimal by name,
+/// naming the order of work ([`crate::forge::value_type::DECIMAL_LANDING`]).
+pub const DECIMAL_BACKENDS: &[Language] = &[Language::Rust];
+
 /// The backends of [`UNION_BACKENDS`] whose test profile (docs/SCE_TEST_PROFILE.md
 /// §11.9, §12.3) matches a union: a test template whose type reaches one,
 /// with its canonical form, and a test component that receives through such

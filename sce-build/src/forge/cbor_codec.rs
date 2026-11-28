@@ -109,7 +109,8 @@ pub fn unlowered_part(e: &CborEntry) -> Option<&ValueType> {
         | ValueType::Record { .. }
         | ValueType::Union { .. }
         | ValueType::Map { .. }
-        | ValueType::Set { .. } => false,
+        | ValueType::Set { .. }
+        | ValueType::Decimal(_) => false,
     };
     (!printed).then_some(present)
 }
@@ -432,7 +433,8 @@ pub(crate) fn record_field(ty: &ValueType) -> Option<(&'static str, Option<u32>)
         | ValueType::Union { .. }
         | ValueType::List { .. }
         | ValueType::Map { .. }
-        | ValueType::Set { .. } => None,
+        | ValueType::Set { .. }
+        | ValueType::Decimal(_) => None,
     }
 }
 
@@ -861,7 +863,8 @@ fn scalar_record_field_type(l: &LangCtx, ty: &ValueType) -> String {
         | ValueType::Union { .. }
         | ValueType::List { .. }
         | ValueType::Map { .. }
-        | ValueType::Set { .. } => String::new(),
+        | ValueType::Set { .. }
+        | ValueType::Decimal(_) => String::new(),
     }
 }
 
@@ -1015,7 +1018,14 @@ fn render_c(
     insert_cbor_records(&l, plan, imports, &mut ctx, &|ty| match ty {
         ValueType::Text { max } => crate::forge::static_lowering::c_string_storage_type(max.max),
         ValueType::Bytes { max } => crate::forge::static_lowering::c_bytes_storage_type(max.max),
-        other => scalar_record_field_type(&l, other),
+        other @ (ValueType::Scalar(_)
+        | ValueType::Optional { .. }
+        | ValueType::Record { .. }
+        | ValueType::Union { .. }
+        | ValueType::List { .. }
+        | ValueType::Map { .. }
+        | ValueType::Set { .. }
+        | ValueType::Decimal(_)) => scalar_record_field_type(&l, other),
     })?;
     crate::forge::generator::insert_c_codec_symbols(&mut ctx, &m.name);
     // A required text or byte string is a fixed array of its capacity beside
@@ -1532,7 +1542,15 @@ fn record_contexts(
             record_field(&f.ty).expect("record_list_unlowered refused a field no codec writes");
         let largest = match &f.ty {
             ValueType::Scalar(t) => int_max(t),
-            _ => None,
+            ValueType::Text { .. }
+            | ValueType::Bytes { .. }
+            | ValueType::Optional { .. }
+            | ValueType::Record { .. }
+            | ValueType::Union { .. }
+            | ValueType::List { .. }
+            | ValueType::Map { .. }
+            | ValueType::Set { .. }
+            | ValueType::Decimal(_) => None,
         };
         serde_json::json!({
             "name": crate::forge::generator::event_schema_field_ident(&f.id, lang),

@@ -246,7 +246,15 @@ fn bytes_bound(model: &SCXMLModel, alias: &str, field: &str) -> Option<(u32, Opt
         .find(|f| f.id == field)
         .and_then(|f| match &f.sce_type {
             TypeOf::Bytes { max } => Some((max.max, max.limit.clone().or_else(|| f.limit.clone()))),
-            _ => None,
+            TypeOf::Scalar(_)
+            | TypeOf::Text { .. }
+            | TypeOf::Optional { .. }
+            | TypeOf::Record { .. }
+            | TypeOf::Union { .. }
+            | TypeOf::List { .. }
+            | TypeOf::Map { .. }
+            | TypeOf::Set { .. }
+            | TypeOf::Decimal(_) => None,
         })
 }
 
@@ -323,6 +331,9 @@ fn describe_value(
             }
             records.pop();
             json!({ "union": { "tag": union.tag, "cases": cases } })
+        }
+        TypeOf::Decimal(_) => {
+            return Err(crate::forge::value_type::decimal_unlowered(&ty.to_string()))
         }
         TypeOf::Map { .. } | TypeOf::Set { .. } => {
             return Err(format!(
@@ -672,6 +683,7 @@ pub(crate) fn zero_of(ty: &ValueType) -> serde_json::Value {
         TypeOf::Scalar(SceType::Bool) => json!(false),
         TypeOf::Scalar(SceType::Int64 | SceType::Uint64) => json!("0"),
         TypeOf::Scalar(_) => json!(0),
+        TypeOf::Decimal(decimal) => json!(decimal.zero_text()),
         TypeOf::Text { .. } | TypeOf::Bytes { .. } => json!(""),
         TypeOf::List { .. } => json!([]),
         TypeOf::Optional { .. }

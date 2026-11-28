@@ -492,7 +492,10 @@ pub(crate) fn c11_path_len(
     records: &dyn RecordEnv,
 ) -> Result<u64, String> {
     Ok(match ty {
-        ValueType::Scalar(_) | ValueType::Text { .. } | ValueType::Bytes { .. } => 0,
+        ValueType::Scalar(_)
+        | ValueType::Text { .. }
+        | ValueType::Bytes { .. }
+        | ValueType::Decimal(_) => 0,
         ValueType::Optional { elem } => c11_path_len(elem, within, records)?,
         ValueType::List { elem, max } => {
             let last = max.max.saturating_sub(1);
@@ -1091,13 +1094,25 @@ impl ComposedSpelling for C11Composed<'_> {
                 let elem = match &**elem {
                     ValueType::Scalar(scalar) => self.scalar_type(scalar),
                     ValueType::Text { max } => self.text_type(max.max),
-                    _ => return None,
+                    ValueType::Bytes { .. }
+                    | ValueType::Optional { .. }
+                    | ValueType::Record { .. }
+                    | ValueType::Union { .. }
+                    | ValueType::List { .. }
+                    | ValueType::Map { .. }
+                    | ValueType::Set { .. }
+                    | ValueType::Decimal(_) => return None,
                 };
                 let list = self.list_type(&elem, max.max);
                 let value = value_of(held);
                 Some(format!("{}_of({value}.items, {value}.len)", stem(&list)))
             }
-            _ => None,
+            ValueType::Optional { .. }
+            | ValueType::Record { .. }
+            | ValueType::Union { .. }
+            | ValueType::Map { .. }
+            | ValueType::Set { .. }
+            | ValueType::Decimal(_) => None,
         }
     }
     // A unit holds a list or a value that may be absent inside a composition
@@ -1119,7 +1134,14 @@ impl ComposedSpelling for C11Composed<'_> {
             ValueType::Optional { elem } => {
                 !(unit.entry && matches!(**elem, ValueType::Scalar(_) | ValueType::Text { .. }))
             }
-            _ => false,
+            ValueType::Scalar(_)
+            | ValueType::Text { .. }
+            | ValueType::Bytes { .. }
+            | ValueType::Record { .. }
+            | ValueType::Union { .. }
+            | ValueType::Map { .. }
+            | ValueType::Set { .. }
+            | ValueType::Decimal(_) => false,
         }
     }
     // A C11 machine holds an enum in the type its document's own header
@@ -1785,6 +1807,12 @@ fn c11_saved_writer(
                 )?
             )
         }
+        ValueType::Decimal(_) => {
+            return Err(crate::forge::value_type::decimal_unserved_on(
+                &ty.to_string(),
+                crate::generator::Language::C11,
+            ))
+        }
         // docs/adr/0108, D10: no C11 machine holds a map yet.
         ValueType::Map { .. } | ValueType::Set { .. } => {
             return Err(crate::forge::value_type::map_unlowered(&ty.to_string()))
@@ -1874,6 +1902,12 @@ fn c11_saved_reader(
                     depth + 2
                 )?
             )
+        }
+        ValueType::Decimal(_) => {
+            return Err(crate::forge::value_type::decimal_unserved_on(
+                &ty.to_string(),
+                crate::generator::Language::C11,
+            ))
         }
         // docs/adr/0108, D10: no C11 machine holds a map yet.
         ValueType::Map { .. } | ValueType::Set { .. } => {

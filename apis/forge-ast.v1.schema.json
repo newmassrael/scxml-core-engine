@@ -9571,6 +9571,33 @@
             "set"
           ],
           "type": "object"
+        },
+        {
+          "properties": {
+            "decimal": {
+              "properties": {
+                "precision": {
+                  "maximum": 38.0,
+                  "minimum": 1.0,
+                  "type": "integer"
+                },
+                "scale": {
+                  "maximum": 38.0,
+                  "minimum": 0.0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "precision",
+                "scale"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "decimal"
+          ],
+          "type": "object"
         }
       ],
       "description": "A type of the one type grammar (docs/adr/0086, section 1): a scalar's bare name, or an object keyed by its constructor, its bound beside it."
@@ -10596,6 +10623,33 @@
           },
           "required": [
             "set"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "decimal": {
+              "properties": {
+                "precision": {
+                  "maximum": 38.0,
+                  "minimum": 1.0,
+                  "type": "integer"
+                },
+                "scale": {
+                  "maximum": 38.0,
+                  "minimum": 0.0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "precision",
+                "scale"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "decimal"
           ],
           "type": "object"
         }

@@ -243,7 +243,15 @@ fn record_at<'s>(at: &Position<'s>) -> Option<&'s ScopedRecord> {
     let scope: &'s TypeScope = at.scope;
     match present(&at.ty) {
         TypeOf::Record { alias } => scope.records.get(alias),
-        _ => None,
+        TypeOf::Scalar(_)
+        | TypeOf::Text { .. }
+        | TypeOf::Bytes { .. }
+        | TypeOf::Optional { .. }
+        | TypeOf::Union { .. }
+        | TypeOf::List { .. }
+        | TypeOf::Map { .. }
+        | TypeOf::Set { .. }
+        | TypeOf::Decimal(_) => None,
     }
 }
 
@@ -280,7 +288,13 @@ fn matcher(
             TypeOf::Bytes { .. } => Body::Octetstring {
                 hex: text.trim().to_ascii_uppercase(),
             },
-            _ => return Err(unread()),
+            TypeOf::Optional { .. }
+            | TypeOf::Record { .. }
+            | TypeOf::Union { .. }
+            | TypeOf::List { .. }
+            | TypeOf::Map { .. }
+            | TypeOf::Set { .. }
+            | TypeOf::Decimal(_) => return Err(unread()),
         },
         TestMatcherForm::RecordMatch { fields } => {
             let record = record_at(at).ok_or_else(unread)?;

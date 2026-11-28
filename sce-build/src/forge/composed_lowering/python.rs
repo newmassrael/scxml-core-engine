@@ -180,6 +180,12 @@ fn python_saved_writer(
                 python_saved_writer(elem, within, names, spelling, depth + 1)?
             )
         }
+        ValueType::Decimal(_) => {
+            return Err(crate::forge::value_type::decimal_unserved_on(
+                &ty.to_string(),
+                crate::generator::Language::Python,
+            ))
+        }
         // docs/adr/0108, D10: no Python machine holds a map yet.
         ValueType::Map { .. } | ValueType::Set { .. } => {
             return Err(crate::forge::value_type::map_unlowered(&ty.to_string()))
@@ -226,6 +232,12 @@ fn python_saved_reader(
             max.max,
             python_saved_reader(elem, within, names, spelling, depth + 1)?
         ),
+        ValueType::Decimal(_) => {
+            return Err(crate::forge::value_type::decimal_unserved_on(
+                &ty.to_string(),
+                crate::generator::Language::Python,
+            ))
+        }
         // docs/adr/0108, D10: no Python machine holds a map yet.
         ValueType::Map { .. } | ValueType::Set { .. } => {
             return Err(crate::forge::value_type::map_unlowered(&ty.to_string()))
@@ -337,7 +349,7 @@ fn python_check_type(ty: &ValueType) -> Option<String> {
         // field that holds one is refused where the schema is read
         // (`validation/map-in-wire-position`, docs/adr/0108, D7), so no check
         // is written for one.
-        ValueType::Map { .. } | ValueType::Set { .. } => None,
+        ValueType::Map { .. } | ValueType::Set { .. } | ValueType::Decimal(_) => None,
     }
 }
 
@@ -649,8 +661,13 @@ impl ComposedSpelling for PythonComposed<'_> {
         Some(match ty {
             ValueType::List { .. } => format!("list({})", held.text),
             // No unit holds a map, which has no wire form (docs/adr/0108, D7).
-            ValueType::Map { .. } | ValueType::Set { .. } => return None,
-            _ => held.text.clone(),
+            ValueType::Map { .. } | ValueType::Set { .. } | ValueType::Decimal(_) => return None,
+            ValueType::Scalar(_)
+            | ValueType::Text { .. }
+            | ValueType::Bytes { .. }
+            | ValueType::Optional { .. }
+            | ValueType::Record { .. }
+            | ValueType::Union { .. } => held.text.clone(),
         })
     }
     // A `bytes` whatever its bound, which cannot be written into.

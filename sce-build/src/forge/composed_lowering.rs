@@ -90,8 +90,9 @@ pub(crate) use python::{
     python_unit_union_read, PYTHON_CASE_VALUE, PYTHON_PAYLOAD, PYTHON_UNION_KIND,
 };
 pub(crate) use rust::{
-    rust_bounded_list, rust_bytes_type, rust_case_ident, rust_case_view, rust_text_type,
-    rust_union_member, rust_union_tag_method, rust_unit_union_read, RUST_EMPTY_LIST, RUST_PORTABLE,
+    rust_bounded_list, rust_bytes_type, rust_case_ident, rust_case_view, rust_decimal_type,
+    rust_text_type, rust_union_member, rust_union_tag_method, rust_unit_union_read,
+    RUST_EMPTY_LIST, RUST_PORTABLE,
 };
 pub(crate) use swift::{
     swift_case_ident, swift_case_read, swift_raise_checks, swift_union_member,
@@ -1138,7 +1139,8 @@ fn plain(ty: &ValueType) -> bool {
         | ValueType::Union { .. }
         | ValueType::List { .. }
         | ValueType::Map { .. }
-        | ValueType::Set { .. } => false,
+        | ValueType::Set { .. }
+        | ValueType::Decimal(_) => false,
     }
 }
 
@@ -1167,12 +1169,27 @@ pub fn copier(
         // union and a record are.
         let present = match from {
             ValueType::Optional { elem } => &**elem,
-            other => other,
+            other @ (ValueType::Scalar(_)
+            | ValueType::Text { .. }
+            | ValueType::Bytes { .. }
+            | ValueType::Record { .. }
+            | ValueType::Union { .. }
+            | ValueType::List { .. }
+            | ValueType::Map { .. }
+            | ValueType::Set { .. }
+            | ValueType::Decimal(_)) => other,
         };
         return Ok(match present {
             ValueType::Union { .. } => spelling.copy_union(held),
             ValueType::Record { .. } => spelling.copy_record(held),
-            _ => spelling.copy_whole(held, plain(from)),
+            ValueType::Scalar(_)
+            | ValueType::Text { .. }
+            | ValueType::Bytes { .. }
+            | ValueType::Optional { .. }
+            | ValueType::List { .. }
+            | ValueType::Map { .. }
+            | ValueType::Set { .. }
+            | ValueType::Decimal(_) => spelling.copy_whole(held, plain(from)),
         });
     }
     let element = Held::reference(spelling.copy_binding());
@@ -1258,6 +1275,9 @@ pub fn machine_type(
         ValueType::Map { .. } | ValueType::Set { .. } => {
             return Err(crate::forge::value_type::map_unlowered(&ty.to_string()))
         }
+        ValueType::Decimal(_) => {
+            return Err(crate::forge::value_type::decimal_unlowered(&ty.to_string()))
+        }
     })
 }
 
@@ -1286,7 +1306,10 @@ pub fn held_records(
         ValueType::Scalar(SceType::Enum(reference)) => {
             reached.enums.insert(reference.alias.clone());
         }
-        ValueType::Scalar(_) | ValueType::Text { .. } | ValueType::Bytes { .. } => {}
+        ValueType::Scalar(_)
+        | ValueType::Text { .. }
+        | ValueType::Bytes { .. }
+        | ValueType::Decimal(_) => {}
         ValueType::Optional { elem } | ValueType::List { elem, .. } => {
             held_records(elem, within, records, reached)?;
         }
@@ -1358,7 +1381,10 @@ pub fn union_reached(
     ) -> Option<ValueType> {
         match ty {
             ValueType::Union { .. } => Some(ty.clone()),
-            ValueType::Scalar(_) | ValueType::Text { .. } | ValueType::Bytes { .. } => None,
+            ValueType::Scalar(_)
+            | ValueType::Text { .. }
+            | ValueType::Bytes { .. }
+            | ValueType::Decimal(_) => None,
             ValueType::Optional { elem } | ValueType::List { elem, .. } => {
                 walk(elem, within, records, seen)
             }
@@ -1592,6 +1618,9 @@ pub fn reader(
             &reader(elem, within, records, enums, spelling, bound)?,
             &typed(elem)?,
         ),
+        ValueType::Decimal(_) => {
+            return Err(crate::forge::value_type::decimal_unlowered(&ty.to_string()))
+        }
         // docs/adr/0108, D7: a map has no wire form, so no payload holds one.
         ValueType::Map { .. } | ValueType::Set { .. } => {
             return Err(crate::forge::value_type::map_unlowered(&ty.to_string()))
@@ -1713,6 +1742,9 @@ pub fn writer(
         ValueType::List { elem, .. } => {
             spelling.write_list(held, &writer(elem, within, records, spelling, &bound)?)
         }
+        ValueType::Decimal(_) => {
+            return Err(crate::forge::value_type::decimal_unlowered(&ty.to_string()))
+        }
         // docs/adr/0108, D7: a map has no wire form, so no payload holds one.
         ValueType::Map { .. } | ValueType::Set { .. } => {
             return Err(crate::forge::value_type::map_unlowered(&ty.to_string()))
@@ -1791,7 +1823,10 @@ fn names_a_declared_type(ty: &ValueType) -> bool {
             names_a_declared_type(key) || names_a_declared_type(value)
         }
         ValueType::Set { key, .. } => names_a_declared_type(key),
-        ValueType::Scalar(_) | ValueType::Text { .. } | ValueType::Bytes { .. } => false,
+        ValueType::Scalar(_)
+        | ValueType::Text { .. }
+        | ValueType::Bytes { .. }
+        | ValueType::Decimal(_) => false,
     }
 }
 
@@ -1935,6 +1970,7 @@ fn part_from_unit(
                 .unit_union(held, &union.union.name, &arms)
                 .ok_or_else(|| unmade(&format!("`union:{alias}`")))
         }
+        ValueType::Decimal(_) => Err(crate::forge::value_type::decimal_unlowered(&ty.to_string())),
         // docs/adr/0108, D7: no unit holds a map, which has no wire form.
         ValueType::Map { .. } | ValueType::Set { .. } => {
             Err(crate::forge::value_type::map_unlowered(&ty.to_string()))
@@ -2024,9 +2060,24 @@ fn field_from_unit(
                     &machine_type(elem, within, records, enums, spelling)?,
                 )
                 .ok_or_else(|| unmade(&format!("`{ty}`"))),
-            _ => part_from_unit(&field, enums, spelling, held),
+            ValueType::Scalar(_)
+            | ValueType::Text { .. }
+            | ValueType::Optional { .. }
+            | ValueType::Record { .. }
+            | ValueType::Union { .. }
+            | ValueType::List { .. }
+            | ValueType::Map { .. }
+            | ValueType::Set { .. }
+            | ValueType::Decimal(_) => part_from_unit(&field, enums, spelling, held),
         },
-        _ => part_from_unit(&field, enums, spelling, held),
+        ValueType::Scalar(_)
+        | ValueType::Text { .. }
+        | ValueType::Record { .. }
+        | ValueType::Union { .. }
+        | ValueType::List { .. }
+        | ValueType::Map { .. }
+        | ValueType::Set { .. }
+        | ValueType::Decimal(_) => part_from_unit(&field, enums, spelling, held),
     }
 }
 

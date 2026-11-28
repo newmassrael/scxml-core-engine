@@ -71,7 +71,15 @@ pub fn path_bound(alias: &str, scope: &TypeScope) -> Option<u32> {
         .find(|(id, _)| id == REFUSAL_PATH_FIELD)
         .and_then(|(_, ty)| match ty {
             ValueType::Text { max } => Some(max.max),
-            _ => None,
+            ValueType::Scalar(_)
+            | ValueType::Bytes { .. }
+            | ValueType::Optional { .. }
+            | ValueType::Record { .. }
+            | ValueType::Union { .. }
+            | ValueType::List { .. }
+            | ValueType::Map { .. }
+            | ValueType::Set { .. }
+            | ValueType::Decimal(_) => None,
         })
 }
 

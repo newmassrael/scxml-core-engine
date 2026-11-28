@@ -4891,7 +4891,8 @@ fn render_event_schema(
                 ValueType::Scalar(_)
                 | ValueType::Optional { .. }
                 | ValueType::Record { .. }
-                | ValueType::Union { .. } => return None,
+                | ValueType::Union { .. }
+                | ValueType::Decimal(_) => return None,
             };
             Some(serde_json::json!({
                 "id": id,
@@ -36145,7 +36146,13 @@ fn swift_algorithm_unlowered(m: &AlgorithmModel, imports: &[SwiftImport]) -> Opt
         ty.list_elem().is_some_and(|elem| match elem {
             AlgorithmValueType::Scalar(ty) => !matches!(ty, SceType::Bytes | SceType::Enum(_)),
             AlgorithmValueType::Record { .. } | AlgorithmValueType::Union { .. } => true,
-            _ => false,
+            AlgorithmValueType::Text { .. }
+            | AlgorithmValueType::Bytes { .. }
+            | AlgorithmValueType::Optional { .. }
+            | AlgorithmValueType::List { .. }
+            | AlgorithmValueType::Map { .. }
+            | AlgorithmValueType::Set { .. }
+            | AlgorithmValueType::Decimal(_) => false,
         })
     }
     // A byte string is a read-only parameter, the `[UInt8]` its length and bytes are
@@ -42168,7 +42175,17 @@ fn sce_type_of_list_elem(elem: crate::forge::types::ListElem) -> SceType {
         // A record element is typed by its schema and a union element by its
         // unit, which a caller resolves before asking for a scalar (the foreach
         // lowering does), and no list holds another element.
-        other => unreachable!("a list element of {other} has no scalar type"),
+        other @ (crate::forge::value_type::ValueType::Text { .. }
+        | crate::forge::value_type::ValueType::Bytes { .. }
+        | crate::forge::value_type::ValueType::Optional { .. }
+        | crate::forge::value_type::ValueType::Record { .. }
+        | crate::forge::value_type::ValueType::Union { .. }
+        | crate::forge::value_type::ValueType::List { .. }
+        | crate::forge::value_type::ValueType::Map { .. }
+        | crate::forge::value_type::ValueType::Set { .. }
+        | crate::forge::value_type::ValueType::Decimal(_)) => {
+            unreachable!("a list element of {other} has no scalar type")
+        }
     }
 }
 
@@ -42462,7 +42479,8 @@ fn c11_algorithm_optional(
         | AlgorithmValueType::Map { .. }
         | AlgorithmValueType::Set { .. }
         | AlgorithmValueType::Union { .. }
-        | AlgorithmValueType::Optional { .. } => Err(refused("")),
+        | AlgorithmValueType::Optional { .. }
+        | AlgorithmValueType::Decimal(_) => Err(refused("")),
         AlgorithmValueType::Scalar(SceType::Enum(reference)) => {
             // Named by the document, as the machine that holds one of the enum
             // names it, so that one declaration serves both
@@ -43324,7 +43342,15 @@ fn c11_algorithm_map_held(
     let key = ty.map_key().ok_or_else(unbounded)?;
     let value = match ty {
         AlgorithmValueType::Map { value, .. } => Some(&**value),
-        _ => None,
+        AlgorithmValueType::Scalar(_)
+        | AlgorithmValueType::Text { .. }
+        | AlgorithmValueType::Bytes { .. }
+        | AlgorithmValueType::Optional { .. }
+        | AlgorithmValueType::Record { .. }
+        | AlgorithmValueType::Union { .. }
+        | AlgorithmValueType::List { .. }
+        | AlgorithmValueType::Set { .. }
+        | AlgorithmValueType::Decimal(_) => None,
     };
     let key_held = part_of(key)?;
     let value_held = value.map(part_of).transpose()?;
@@ -43389,7 +43415,8 @@ fn c11_map_part_type(
         | ValueType::Union { .. }
         | ValueType::List { .. }
         | ValueType::Map { .. }
-        | ValueType::Set { .. } => Err(GenerateError::unsupported(format!(
+        | ValueType::Set { .. }
+        | ValueType::Decimal(_) => Err(GenerateError::unsupported(format!(
             "the map `{map}` an algorithm is lent holds a key or a value of type `{part}`, \
              which a c11 algorithm reads in no type of a map's entry ({})",
             crate::forge::value_type::MAP_LANDING
@@ -44620,7 +44647,13 @@ impl<'a> ListSpelling<'a> {
             AlgorithmValueType::Union { alias } => algorithm_union_type(l, imports, alias)?,
             // A list of anything else is a composition no algorithm's list
             // lowers yet, refused by name (docs/adr/0086, section 7.3).
-            other => {
+            other @ (AlgorithmValueType::Text { .. }
+            | AlgorithmValueType::Bytes { .. }
+            | AlgorithmValueType::Optional { .. }
+            | AlgorithmValueType::List { .. }
+            | AlgorithmValueType::Map { .. }
+            | AlgorithmValueType::Set { .. }
+            | AlgorithmValueType::Decimal(_)) => {
                 return Err(crate::forge::static_lowering::composition_not_lowered(
                     &format!("list<{other}>"),
                     other,
@@ -45609,7 +45642,8 @@ fn c11_algorithm_map_part_value(
         | ValueType::Union { .. }
         | ValueType::List { .. }
         | ValueType::Map { .. }
-        | ValueType::Set { .. } => Err(GenerateError::unsupported(format!(
+        | ValueType::Set { .. }
+        | ValueType::Decimal(_) => Err(GenerateError::unsupported(format!(
             "`{name}` as a key or a value of type `{ty}` of a map ({})",
             crate::forge::value_type::MAP_LANDING
         ))
@@ -45881,7 +45915,8 @@ fn lower_c11_map_walk(
                     | ValueType::Union { .. }
                     | ValueType::List { .. }
                     | ValueType::Map { .. }
-                    | ValueType::Set { .. },
+                    | ValueType::Set { .. }
+                    | ValueType::Decimal(_),
                 )
                 | None => format!("const {held} {local} = *(const {held} *){read_at};"),
             };
@@ -46098,7 +46133,8 @@ fn lower_rust_map_stmt(
             | AlgorithmValueType::List { .. }
             | AlgorithmValueType::Map { .. }
             | AlgorithmValueType::Set { .. }
-            | AlgorithmValueType::Optional { .. } => Err(pipeline(format!(
+            | AlgorithmValueType::Optional { .. }
+            | AlgorithmValueType::Decimal(_) => Err(pipeline(format!(
                 "`{name}` as a part of a map of {ty}, which the map's declaration refused"
             ))),
         }
@@ -47326,7 +47362,13 @@ fn lower_algorithm_stmt(
                         }
                         expr::handed_union(l.expr_target(), name)
                     }
-                    other => {
+                    other @ (AlgorithmValueType::Text { .. }
+                    | AlgorithmValueType::Bytes { .. }
+                    | AlgorithmValueType::Optional { .. }
+                    | AlgorithmValueType::List { .. }
+                    | AlgorithmValueType::Map { .. }
+                    | AlgorithmValueType::Set { .. }
+                    | AlgorithmValueType::Decimal(_)) => {
                         return Err(crate::forge::static_lowering::composition_not_lowered(
                             "<sce:append>",
                             other,
@@ -50913,7 +50955,16 @@ impl<'a> AlgorithmTypes<'a> {
                 (ValueType::Scalar(SceType::Enum(reference)), false) => reference,
                 (ValueType::Optional { elem }, true) => match &**elem {
                     ValueType::Scalar(SceType::Enum(reference)) => reference,
-                    _ => return None,
+                    ValueType::Scalar(_)
+                    | ValueType::Text { .. }
+                    | ValueType::Bytes { .. }
+                    | ValueType::Optional { .. }
+                    | ValueType::Record { .. }
+                    | ValueType::Union { .. }
+                    | ValueType::List { .. }
+                    | ValueType::Map { .. }
+                    | ValueType::Set { .. }
+                    | ValueType::Decimal(_) => return None,
                 },
                 _ => return None,
             };
@@ -51633,7 +51684,8 @@ fn render_algorithm(
                 | AlgorithmValueType::List { .. }
                 | AlgorithmValueType::Map { .. }
                 | AlgorithmValueType::Set { .. }
-                | AlgorithmValueType::Optional { .. } => None,
+                | AlgorithmValueType::Optional { .. }
+                | AlgorithmValueType::Decimal(_) => None,
             })
         };
         let local = |name: &str| l.local_id(name);

@@ -389,7 +389,8 @@ fn parameter_reader(ty: &ValueType) -> Option<String> {
         | TypeOf::Union { .. }
         | TypeOf::List { .. }
         | TypeOf::Map { .. }
-        | TypeOf::Set { .. } => None,
+        | TypeOf::Set { .. }
+        | TypeOf::Decimal(_) => None,
     }
 }
 
@@ -432,7 +433,8 @@ fn saved_default(ty: &ValueType, value: &str) -> Option<String> {
         | TypeOf::Union { .. }
         | TypeOf::List { .. }
         | TypeOf::Map { .. }
-        | TypeOf::Set { .. } => return None,
+        | TypeOf::Set { .. }
+        | TypeOf::Decimal(_) => return None,
     };
     Some(format!("{SWIFT_RUNTIME_MODULE}.SavedValues.of({written})"))
 }

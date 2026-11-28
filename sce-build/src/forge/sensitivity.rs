@@ -230,7 +230,14 @@ fn field_mark(
                 .map(|record| marks.field(&record.identity, name))
                 .fold(None, stronger)
         }
-        _ => None,
+        ValueType::Scalar(_)
+        | ValueType::Text { .. }
+        | ValueType::Bytes { .. }
+        | ValueType::Optional { .. }
+        | ValueType::List { .. }
+        | ValueType::Map { .. }
+        | ValueType::Set { .. }
+        | ValueType::Decimal(_) => None,
     }
 }
 
@@ -267,7 +274,10 @@ fn marked_fields(
         out: &mut Vec<(String, Sensitivity)>,
     ) {
         match ty {
-            ValueType::Scalar(_) | ValueType::Text { .. } | ValueType::Bytes { .. } => {}
+            ValueType::Scalar(_)
+            | ValueType::Text { .. }
+            | ValueType::Bytes { .. }
+            | ValueType::Decimal(_) => {}
             ValueType::Optional { elem } => walk(base, elem, chain, marks, prefix, seen, out),
             ValueType::List { elem, .. } | ValueType::Set { key: elem, .. } => {
                 walk(base, elem, chain, marks, &format!("{prefix}/*"), seen, out);

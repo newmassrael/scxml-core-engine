@@ -375,7 +375,14 @@ fn literal(ty: &ValueType, text: &str) -> Option<String> {
         }
         TypeOf::Text { .. } => Some(crate::filters::ttcn3_charstring(text.to_string())),
         TypeOf::Bytes { .. } => Some(format!("'{}'O", text.trim().to_ascii_uppercase())),
-        _ => None,
+        TypeOf::Scalar(_)
+        | TypeOf::Optional { .. }
+        | TypeOf::Record { .. }
+        | TypeOf::Union { .. }
+        | TypeOf::List { .. }
+        | TypeOf::Map { .. }
+        | TypeOf::Set { .. }
+        | TypeOf::Decimal(_) => None,
     }
 }
 
@@ -623,7 +630,13 @@ impl<'r> Writer<'r> {
             let scalar = match &ty {
                 TypeOf::Scalar(scalar) => !scalar.is_float(),
                 TypeOf::Text { .. } | TypeOf::Bytes { .. } => true,
-                _ => false,
+                TypeOf::Optional { .. }
+                | TypeOf::Record { .. }
+                | TypeOf::Union { .. }
+                | TypeOf::List { .. }
+                | TypeOf::Map { .. }
+                | TypeOf::Set { .. }
+                | TypeOf::Decimal(_) => false,
             };
             if !scalar {
                 return Err(site.refuse(format!(
@@ -900,7 +913,14 @@ impl<'r> Writer<'r> {
                 }
                 Ok(value)
             }
-            _ => Ok(value),
+            TypeOf::Text { .. }
+            | TypeOf::Optional { .. }
+            | TypeOf::Record { .. }
+            | TypeOf::Union { .. }
+            | TypeOf::List { .. }
+            | TypeOf::Map { .. }
+            | TypeOf::Set { .. }
+            | TypeOf::Decimal(_) => Ok(value),
         }
     }
 

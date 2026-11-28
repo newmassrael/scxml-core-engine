@@ -688,7 +688,8 @@ pub(crate) fn key_descriptor(
         | ValueType::Union { .. }
         | ValueType::List { .. }
         | ValueType::Map { .. }
-        | ValueType::Set { .. } => None,
+        | ValueType::Set { .. }
+        | ValueType::Decimal(_) => None,
     }
 }
 

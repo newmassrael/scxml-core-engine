@@ -143,7 +143,7 @@ pub fn union_reached(ty: &ValueType, scope: &TypeScope) -> Option<String> {
             union_reached(key, scope).or_else(|| union_reached(value, scope))
         }
         TypeOf::Set { key, .. } => union_reached(key, scope),
-        TypeOf::Scalar(_) | TypeOf::Text { .. } | TypeOf::Bytes { .. } => None,
+        TypeOf::Scalar(_) | TypeOf::Text { .. } | TypeOf::Bytes { .. } | TypeOf::Decimal(_) => None,
     }
 }
 
@@ -188,7 +188,7 @@ pub fn fieldless_record_reached(ty: &ValueType, scope: &TypeScope) -> Option<Str
             fieldless_record_reached(key, scope).or_else(|| fieldless_record_reached(value, scope))
         }
         TypeOf::Set { key, .. } => fieldless_record_reached(key, scope),
-        TypeOf::Scalar(_) | TypeOf::Text { .. } | TypeOf::Bytes { .. } => None,
+        TypeOf::Scalar(_) | TypeOf::Text { .. } | TypeOf::Bytes { .. } | TypeOf::Decimal(_) => None,
     }
 }
 
@@ -204,7 +204,8 @@ pub fn holds_float(ty: &ValueType) -> bool {
         TypeOf::Text { .. }
         | TypeOf::Bytes { .. }
         | TypeOf::Record { .. }
-        | TypeOf::Union { .. } => false,
+        | TypeOf::Union { .. }
+        | TypeOf::Decimal(_) => false,
     }
 }
 
@@ -254,6 +255,7 @@ pub fn literal_of(ty: &ValueType, text: &str) -> Result<(), String> {
              (docs/adr/0108, D7)",
             ty.constructor()
         )),
+        TypeOf::Decimal(_) => Err(crate::forge::value_type::decimal_unlowered(&ty.to_string())),
     }
 }
 
@@ -309,7 +311,15 @@ pub fn decimal_integer(text: &str) -> Option<i128> {
 pub fn present(ty: &ValueType) -> &ValueType {
     match ty {
         TypeOf::Optional { elem } => elem.as_ref(),
-        other => other,
+        other @ (TypeOf::Scalar(_)
+        | TypeOf::Text { .. }
+        | TypeOf::Bytes { .. }
+        | TypeOf::Record { .. }
+        | TypeOf::Union { .. }
+        | TypeOf::List { .. }
+        | TypeOf::Map { .. }
+        | TypeOf::Set { .. }
+        | TypeOf::Decimal(_)) => other,
     }
 }
 
@@ -330,7 +340,8 @@ pub fn matcher_admitted(form: &TestMatcherForm, ty: &ValueType) -> Result<(), St
             | TypeOf::List { .. }
             | TypeOf::Map { .. }
             | TypeOf::Set { .. }
-            | TypeOf::Optional { .. } => false,
+            | TypeOf::Optional { .. }
+            | TypeOf::Decimal(_) => false,
         },
         TestMatcherForm::RecordMatch { .. } => matches!(value, TypeOf::Record { .. }),
         TestMatcherForm::ListMatch { .. } => matches!(value, TypeOf::List { .. }),
@@ -402,7 +413,15 @@ pub fn attributes_admitted(
 pub fn list_element(ty: &ValueType) -> Option<&ValueType> {
     match present(ty) {
         TypeOf::List { elem, .. } => Some(elem.as_ref()),
-        _ => None,
+        TypeOf::Scalar(_)
+        | TypeOf::Text { .. }
+        | TypeOf::Bytes { .. }
+        | TypeOf::Optional { .. }
+        | TypeOf::Record { .. }
+        | TypeOf::Union { .. }
+        | TypeOf::Map { .. }
+        | TypeOf::Set { .. }
+        | TypeOf::Decimal(_) => None,
     }
 }
 

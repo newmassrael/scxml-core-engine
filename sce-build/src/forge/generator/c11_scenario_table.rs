@@ -783,6 +783,13 @@ impl Table<'_> {
                     },
                 )
             }
+            TypeOf::Decimal(decimal) => Err(format!(
+                "{place}: {}",
+                crate::forge::value_type::decimal_unserved_on(
+                    &decimal.to_string(),
+                    crate::generator::Language::C11
+                )
+            )),
         }
     }
 

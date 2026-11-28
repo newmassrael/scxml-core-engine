@@ -122,7 +122,8 @@ impl BoundedPart {
             | AlgorithmValueType::List { .. }
             | AlgorithmValueType::Map { .. }
             | AlgorithmValueType::Set { .. }
-            | AlgorithmValueType::Optional { .. } => None,
+            | AlgorithmValueType::Optional { .. }
+            | AlgorithmValueType::Decimal(_) => None,
         }
     }
 
@@ -413,7 +414,8 @@ impl RustAlgorithmMaps {
             | AlgorithmValueType::Record { .. }
             | AlgorithmValueType::Union { .. }
             | AlgorithmValueType::List { .. }
-            | AlgorithmValueType::Optional { .. } => return,
+            | AlgorithmValueType::Optional { .. }
+            | AlgorithmValueType::Decimal(_) => return,
         };
         self.held.insert(
             name.to_string(),
@@ -596,7 +598,8 @@ impl MapSpelling {
                 | AlgorithmValueType::List { .. }
                 | AlgorithmValueType::Map { .. }
                 | AlgorithmValueType::Set { .. }
-                | AlgorithmValueType::Optional { .. } => None,
+                | AlgorithmValueType::Optional { .. }
+                | AlgorithmValueType::Decimal(_) => None,
             };
             let bound = match (stated, param) {
                 (Some(stated), _) => stated,
@@ -635,7 +638,8 @@ impl MapSpelling {
             | AlgorithmValueType::Record { .. }
             | AlgorithmValueType::Union { .. }
             | AlgorithmValueType::List { .. }
-            | AlgorithmValueType::Optional { .. } => None,
+            | AlgorithmValueType::Optional { .. }
+            | AlgorithmValueType::Decimal(_) => None,
         })
     }
 }

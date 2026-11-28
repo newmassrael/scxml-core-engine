@@ -140,7 +140,13 @@ fn record(plan: &CborPlan<'_>, imports: &[ImportContext], item: &CborItem<'_>) -
                      (`cbor_codec::record_list_unlowered`)"
                 ),
             },
-            _ => unreachable!(
+            ValueType::Optional { .. }
+            | ValueType::Record { .. }
+            | ValueType::Union { .. }
+            | ValueType::List { .. }
+            | ValueType::Map { .. }
+            | ValueType::Set { .. }
+            | ValueType::Decimal(_) => unreachable!(
                 "a record a CBOR list holds is a map of unsigned integers, booleans, texts and \
                  byte strings (`cbor_codec::record_list_unlowered`)"
             ),

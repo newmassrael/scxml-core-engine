@@ -1042,6 +1042,8 @@ fn same_type(a: &ValueType, a_scope: &ImportScope, b: &ValueType, b_scope: &Impo
                 max: y_bound,
             },
         ) => x_bound.max == y_bound.max && same_type(x_key, a_scope, y_key, b_scope),
+        // docs/adr/0162, D1: one type, of one precision and one scale.
+        (TypeOf::Decimal(x), TypeOf::Decimal(y)) => x == y,
         _ => false,
     }
 }
@@ -1376,7 +1378,15 @@ fn port_direction(
     };
     let record = match &template.model.template_type {
         TypeOf::Record { alias } => template.scope().document(alias),
-        _ => None,
+        TypeOf::Scalar(_)
+        | TypeOf::Text { .. }
+        | TypeOf::Bytes { .. }
+        | TypeOf::Optional { .. }
+        | TypeOf::Union { .. }
+        | TypeOf::List { .. }
+        | TypeOf::Map { .. }
+        | TypeOf::Set { .. }
+        | TypeOf::Decimal(_) => None,
     };
     let ports_scope = port_type.scope();
     let on_the_list = record.as_deref().is_some_and(|record| {

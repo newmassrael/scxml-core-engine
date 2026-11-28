@@ -125,6 +125,9 @@ pub(crate) fn unit_type(
             ValueType::Optional { elem } => format!("Option<{}>", inner(elem, c11)?),
             ValueType::Record { alias } => record(alias)?,
             ValueType::Union { alias } => union_type(alias)?,
+            ValueType::Decimal(decimal) => {
+                crate::forge::composed_lowering::rust_decimal_type(*decimal)
+            }
             ValueType::Map { .. } | ValueType::Set { .. } => return Err(keyed(ty)),
             ValueType::List { elem, max } => format!(
                 "::sce_portable_bytes::BoundedList<{}, {}>",
@@ -139,6 +142,12 @@ pub(crate) fn unit_type(
             ValueType::Optional { elem } => format!("{}?", inner(elem, c11)?),
             ValueType::Record { alias } => record(alias)?,
             ValueType::Union { alias } => union_type(alias)?,
+            ValueType::Decimal(_) => {
+                return Err(crate::forge::value_type::decimal_unserved_on(
+                    &ty.to_string(),
+                    lang,
+                ))
+            }
             ValueType::Map { .. } | ValueType::Set { .. } => return Err(keyed(ty)),
             ValueType::List { elem, .. } => format!("List<{}>", inner(elem, c11)?),
         },
@@ -149,6 +158,12 @@ pub(crate) fn unit_type(
             ValueType::Optional { elem } => format!("std::optional<{}>", inner(elem, c11)?),
             ValueType::Record { alias } => record(alias)?,
             ValueType::Union { alias } => union_type(alias)?,
+            ValueType::Decimal(_) => {
+                return Err(crate::forge::value_type::decimal_unserved_on(
+                    &ty.to_string(),
+                    lang,
+                ))
+            }
             ValueType::Map { .. } | ValueType::Set { .. } => return Err(keyed(ty)),
             ValueType::List { elem, max } => {
                 crate::forge::composed_lowering::cpp_bounded_list(&inner(elem, c11)?, max.max)
@@ -161,6 +176,12 @@ pub(crate) fn unit_type(
             ValueType::Optional { elem } => format!("optional.Of[{}]", inner(elem, c11)?),
             ValueType::Record { alias } => record(alias)?,
             ValueType::Union { alias } => union_type(alias)?,
+            ValueType::Decimal(_) => {
+                return Err(crate::forge::value_type::decimal_unserved_on(
+                    &ty.to_string(),
+                    lang,
+                ))
+            }
             ValueType::Map { .. } | ValueType::Set { .. } => return Err(keyed(ty)),
             ValueType::List { elem, .. } => format!("[]{}", inner(elem, c11)?),
         },
@@ -171,6 +192,12 @@ pub(crate) fn unit_type(
             ValueType::Optional { elem } => format!("Optional[{}]", inner(elem, c11)?),
             ValueType::Record { alias } => record(alias)?,
             ValueType::Union { alias } => union_type(alias)?,
+            ValueType::Decimal(_) => {
+                return Err(crate::forge::value_type::decimal_unserved_on(
+                    &ty.to_string(),
+                    lang,
+                ))
+            }
             ValueType::Map { .. } | ValueType::Set { .. } => return Err(keyed(ty)),
             ValueType::List { elem, .. } => format!("list[{}]", inner(elem, c11)?),
         },
@@ -181,6 +208,12 @@ pub(crate) fn unit_type(
             ValueType::Optional { elem } => format!("{}?", inner(elem, c11)?),
             ValueType::Record { alias } => record(alias)?,
             ValueType::Union { alias } => union_type(alias)?,
+            ValueType::Decimal(_) => {
+                return Err(crate::forge::value_type::decimal_unserved_on(
+                    &ty.to_string(),
+                    lang,
+                ))
+            }
             ValueType::Map { .. } | ValueType::Set { .. } => return Err(keyed(ty)),
             ValueType::List { elem, .. } => format!("[{}]", inner(elem, c11)?),
         },
@@ -203,6 +236,12 @@ pub(crate) fn unit_type(
             }
             ValueType::Record { alias } => record(alias)?,
             ValueType::Union { alias } => union_type(alias)?,
+            ValueType::Decimal(_) => {
+                return Err(crate::forge::value_type::decimal_unserved_on(
+                    &ty.to_string(),
+                    lang,
+                ))
+            }
             ValueType::Map { .. } | ValueType::Set { .. } => return Err(keyed(ty)),
             ValueType::List { elem, max } => {
                 let item = inner(elem, c11)?;
@@ -255,6 +294,9 @@ fn c11_mangle(ty: &ValueType, names: &dyn UnitNames) -> String {
             c11_mangle(value, names)
         ),
         ValueType::Set { key, max } => format!("set_{}_{}", max.max, c11_mangle(key, names)),
+        ValueType::Decimal(decimal) => {
+            format!("decimal_{}_{}", decimal.precision(), decimal.scale())
+        }
     }
 }
 

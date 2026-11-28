@@ -120,6 +120,12 @@ fn swift_saved_write(ty: &ValueType, value: &str, depth: usize) -> Result<String
             )
         }
         ValueType::Record { .. } | ValueType::Union { .. } => format!("{value}.toSaved()"),
+        ValueType::Decimal(_) => {
+            return Err(crate::forge::value_type::decimal_unserved_on(
+                &ty.to_string(),
+                crate::generator::Language::Swift,
+            ))
+        }
         // docs/adr/0108, D10: no Swift machine holds a map yet.
         ValueType::Map { .. } | ValueType::Set { .. } => {
             return Err(crate::forge::value_type::map_unlowered(&ty.to_string()))
@@ -211,6 +217,12 @@ impl SavedReader<'_, '_> {
                     "try {}.fromSaved({saved}, {what})",
                     self.spelling.union_type(&held.union.name)
                 )
+            }
+            ValueType::Decimal(_) => {
+                return Err(crate::forge::value_type::decimal_unserved_on(
+                    &ty.to_string(),
+                    crate::generator::Language::Swift,
+                ))
             }
             // docs/adr/0108, D10: no Swift machine holds a map yet.
             ValueType::Map { .. } | ValueType::Set { .. } => {
@@ -420,7 +432,7 @@ fn swift_bound_check(
             }
             (!checks.is_empty()).then(|| checks.join("; "))
         }
-        ValueType::Scalar(_) => None,
+        ValueType::Scalar(_) | ValueType::Decimal(_) => None,
         // The case the value is in, whose record is checked field by field at the
         // path of the union's own (docs/adr/0092, section 7): the tag is part of
         // no path, and a case that holds nothing, or nothing to check, is left.

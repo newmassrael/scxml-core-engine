@@ -71,7 +71,10 @@ impl Place {
                     | ValueType::Record { .. }
                     | ValueType::Union { .. }
             ),
-            ValueType::Scalar(_) | ValueType::Text { .. } | ValueType::Bytes { .. } => false,
+            ValueType::Scalar(_)
+            | ValueType::Text { .. }
+            | ValueType::Bytes { .. }
+            | ValueType::Decimal(_) => false,
         }
     }
 
@@ -80,7 +83,15 @@ impl Place {
     pub fn list_bound(&self) -> Option<u32> {
         match &self.ty {
             ValueType::List { max, .. } => Some(max.max),
-            _ => None,
+            ValueType::Scalar(_)
+            | ValueType::Text { .. }
+            | ValueType::Bytes { .. }
+            | ValueType::Optional { .. }
+            | ValueType::Record { .. }
+            | ValueType::Union { .. }
+            | ValueType::Map { .. }
+            | ValueType::Set { .. }
+            | ValueType::Decimal(_) => None,
         }
     }
 
@@ -92,7 +103,15 @@ impl Place {
                 ty: (**elem).clone(),
                 scope: self.scope.clone(),
             }),
-            _ => None,
+            ValueType::Scalar(_)
+            | ValueType::Text { .. }
+            | ValueType::Bytes { .. }
+            | ValueType::Optional { .. }
+            | ValueType::Record { .. }
+            | ValueType::Union { .. }
+            | ValueType::Map { .. }
+            | ValueType::Set { .. }
+            | ValueType::Decimal(_) => None,
         }
     }
 
@@ -116,7 +135,14 @@ impl Place {
                 ty: (**key).clone(),
                 scope: self.scope.clone(),
             }),
-            _ => None,
+            ValueType::Scalar(_)
+            | ValueType::Text { .. }
+            | ValueType::Bytes { .. }
+            | ValueType::Optional { .. }
+            | ValueType::Record { .. }
+            | ValueType::Union { .. }
+            | ValueType::List { .. }
+            | ValueType::Decimal(_) => None,
         }
     }
 
@@ -129,7 +155,15 @@ impl Place {
                 ty: (**value).clone(),
                 scope: self.scope.clone(),
             }),
-            _ => None,
+            ValueType::Scalar(_)
+            | ValueType::Text { .. }
+            | ValueType::Bytes { .. }
+            | ValueType::Optional { .. }
+            | ValueType::Record { .. }
+            | ValueType::Union { .. }
+            | ValueType::List { .. }
+            | ValueType::Set { .. }
+            | ValueType::Decimal(_) => None,
         }
     }
 }
@@ -534,13 +568,24 @@ pub fn holds_composition(base: Option<&TypeScope>, at: &Place) -> bool {
             | ValueType::Record { .. }
             | ValueType::Union { .. } => true,
             ValueType::Optional { elem } => composed(elem),
-            ValueType::Scalar(_) | ValueType::Text { .. } | ValueType::Bytes { .. } => false,
+            ValueType::Scalar(_)
+            | ValueType::Text { .. }
+            | ValueType::Bytes { .. }
+            | ValueType::Decimal(_) => false,
         }
     }
     match &at.ty {
         ValueType::Record { alias } => record_at(base, at, alias)
             .is_some_and(|record| record.fields.iter().any(|(_, ty)| composed(ty))),
-        other => composed(other),
+        other @ (ValueType::Scalar(_)
+        | ValueType::Text { .. }
+        | ValueType::Bytes { .. }
+        | ValueType::Optional { .. }
+        | ValueType::Union { .. }
+        | ValueType::List { .. }
+        | ValueType::Map { .. }
+        | ValueType::Set { .. }
+        | ValueType::Decimal(_)) => composed(other),
     }
 }
 

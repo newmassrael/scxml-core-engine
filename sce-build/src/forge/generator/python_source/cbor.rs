@@ -244,7 +244,15 @@ fn record(plan: &CborPlan<'_>, imports: &[ImportContext], item: &CborItem<'_>) -
             .expect("`cbor_codec::record_list_unlowered` refused a field no codec writes");
         let bound = match ty {
             ValueType::Scalar(t) => t.int_bit_width(),
-            _ => bound,
+            ValueType::Text { .. }
+            | ValueType::Bytes { .. }
+            | ValueType::Optional { .. }
+            | ValueType::Record { .. }
+            | ValueType::Union { .. }
+            | ValueType::List { .. }
+            | ValueType::Map { .. }
+            | ValueType::Set { .. }
+            | ValueType::Decimal(_) => bound,
         };
         RecordField {
             key: serde_json::to_string(id).expect("an id is a string"),

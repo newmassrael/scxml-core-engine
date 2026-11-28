@@ -594,7 +594,8 @@ impl LentNames<'_> {
             }
             AlgorithmValueType::Scalar(_)
             | AlgorithmValueType::Text { .. }
-            | AlgorithmValueType::Bytes { .. } => ty.clone(),
+            | AlgorithmValueType::Bytes { .. }
+            | AlgorithmValueType::Decimal(_) => ty.clone(),
             AlgorithmValueType::Record { alias } => AlgorithmValueType::Record {
                 alias: record_identity(self.imports, self.base, alias)
                     .and_then(|id| self.own.get(&id).cloned())
@@ -805,8 +806,16 @@ fn value_signature(
                     Ok(StaticSlot::ScalarList(t.clone()))
                 }
                 AlgorithmValueType::Record { alias } => Ok(StaticSlot::RecordList(record(alias)?)),
-                other => Err(composed(other)),
+                other @ (AlgorithmValueType::Text { .. }
+                | AlgorithmValueType::Bytes { .. }
+                | AlgorithmValueType::Optional { .. }
+                | AlgorithmValueType::Union { .. }
+                | AlgorithmValueType::List { .. }
+                | AlgorithmValueType::Map { .. }
+                | AlgorithmValueType::Set { .. }
+                | AlgorithmValueType::Decimal(_)) => Err(composed(other)),
             },
+            AlgorithmValueType::Decimal(_) => Err(composed(ty)),
             AlgorithmValueType::Map { .. } | AlgorithmValueType::Set { .. } => Err(composed(ty)),
             AlgorithmValueType::Optional { elem } => match &**elem {
                 // A value that may be absent, of a number, a `bool` or a text: the
@@ -833,7 +842,12 @@ fn value_signature(
                 AlgorithmValueType::Record { alias } => {
                     Ok(StaticSlot::OptionalRecord(record(alias)?))
                 }
-                other => Err(composed(other)),
+                other @ (AlgorithmValueType::Optional { .. }
+                | AlgorithmValueType::Union { .. }
+                | AlgorithmValueType::List { .. }
+                | AlgorithmValueType::Map { .. }
+                | AlgorithmValueType::Set { .. }
+                | AlgorithmValueType::Decimal(_)) => Err(composed(other)),
             },
         }
     };
@@ -870,7 +884,14 @@ fn value_signature(
                 AlgorithmValueType::Map { .. } | AlgorithmValueType::Set { .. } => {
                     map_slot(&name, &p.sce_type, p.written_in_place())
                 }
-                ty => slot(&name, ty),
+                ty @ (AlgorithmValueType::Scalar(_)
+                | AlgorithmValueType::Text { .. }
+                | AlgorithmValueType::Bytes { .. }
+                | AlgorithmValueType::Optional { .. }
+                | AlgorithmValueType::Record { .. }
+                | AlgorithmValueType::Union { .. }
+                | AlgorithmValueType::List { .. }
+                | AlgorithmValueType::Decimal(_)) => slot(&name, ty),
             }
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -881,7 +902,14 @@ fn value_signature(
             AlgorithmValueType::Map { .. } | AlgorithmValueType::Set { .. } => {
                 map_slot("return", t, false)
             }
-            t => slot("return", t),
+            t @ (AlgorithmValueType::Scalar(_)
+            | AlgorithmValueType::Text { .. }
+            | AlgorithmValueType::Bytes { .. }
+            | AlgorithmValueType::Optional { .. }
+            | AlgorithmValueType::Record { .. }
+            | AlgorithmValueType::Union { .. }
+            | AlgorithmValueType::List { .. }
+            | AlgorithmValueType::Decimal(_)) => slot("return", t),
         })
         .transpose()?;
     let max_size = match &ret {
@@ -916,7 +944,15 @@ fn value_signature(
 fn returned_length(signature: &AlgorithmSignature) -> Option<u32> {
     let present = match signature.return_type.as_ref()? {
         AlgorithmValueType::Optional { elem } => elem.as_ref(),
-        returned => returned,
+        returned @ (AlgorithmValueType::Scalar(_)
+        | AlgorithmValueType::Text { .. }
+        | AlgorithmValueType::Bytes { .. }
+        | AlgorithmValueType::Record { .. }
+        | AlgorithmValueType::Union { .. }
+        | AlgorithmValueType::List { .. }
+        | AlgorithmValueType::Map { .. }
+        | AlgorithmValueType::Set { .. }
+        | AlgorithmValueType::Decimal(_)) => returned,
     };
     if !matches!(
         present,

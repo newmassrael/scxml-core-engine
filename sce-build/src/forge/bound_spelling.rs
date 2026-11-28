@@ -70,7 +70,15 @@ impl Site {
         match self {
             Self::SchemaField => match ty.outermost_bounded()? {
                 WrittenType::List { .. } => Some((Some(SCE_NAMESPACE), "max-count")),
-                _ => Some((Some(SCE_NAMESPACE), "max-size")),
+                WrittenType::Scalar(_)
+                | WrittenType::Text { .. }
+                | WrittenType::Bytes { .. }
+                | WrittenType::Optional { .. }
+                | WrittenType::Record { .. }
+                | WrittenType::Union { .. }
+                | WrittenType::Map { .. }
+                | WrittenType::Set { .. }
+                | WrittenType::Decimal(_) => Some((Some(SCE_NAMESPACE), "max-size")),
             },
             Self::Variable => Some((Some(SCE_NAMESPACE), "capacity")),
             Self::Local => Some((None, "capacity")),
@@ -81,7 +89,14 @@ impl Site {
                 WrittenType::Text { .. } | WrittenType::Bytes { .. } => {
                     Some((Some(SCE_NAMESPACE), "max-size"))
                 }
-                _ => None,
+                WrittenType::Scalar(_)
+                | WrittenType::Optional { .. }
+                | WrittenType::Record { .. }
+                | WrittenType::Union { .. }
+                | WrittenType::List { .. }
+                | WrittenType::Map { .. }
+                | WrittenType::Set { .. }
+                | WrittenType::Decimal(_) => None,
             },
         }
     }
