@@ -426,6 +426,27 @@ fn type_scope_at(imports: &[ForgeImport], base_dir: &Path, walk: &mut ScopeWalk)
                     scope.unions.insert(import.alias.clone(), union);
                 }
             }
+            // docs/adr/0164, D1: the member an import of an inductive document
+            // names, with what a use of it is judged by (D3) and a fold meets.
+            ForgeKind::Inductive => {
+                let Some(member) = &import.member else {
+                    continue;
+                };
+                let Ok(source) = ImportSource::read(base_dir, import) else {
+                    continue;
+                };
+                let Ok(Some(parsed)) = source.parse() else {
+                    continue;
+                };
+                let ForgeDocument::Inductive(model) = &parsed.document else {
+                    continue;
+                };
+                if let Some(scoped) =
+                    crate::forge::inductive::scoped_member(&source.path, model, member)
+                {
+                    scope.members.insert(import.alias.clone(), scoped);
+                }
+            }
             _ => {}
         }
     }

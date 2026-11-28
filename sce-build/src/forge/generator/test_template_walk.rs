@@ -1626,6 +1626,9 @@ pub(crate) fn canonical_form<S: CanonicalForm>(
         // (docs/adr/0108, D7); a test's type that holds one is refused where
         // it is read.
         TypeOf::Map { .. } | TypeOf::Set { .. } => return Err(formless(ty)),
+        // No test's type holds a value of a member of an inductive document
+        // yet (docs/adr/0164, D13), refused where it is read.
+        TypeOf::Inductive { .. } => return Err(formless(ty)),
     })
 }
 

@@ -5272,7 +5272,8 @@ fn key_bytes(sce_type: &crate::forge::value_type::ValueType) -> Option<u32> {
         | TypeOf::Union { .. }
         | TypeOf::List { .. }
         | TypeOf::Map { .. }
-        | TypeOf::Set { .. } => None,
+        | TypeOf::Set { .. }
+        | TypeOf::Inductive { .. } => None,
     }
 }
 

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A field that holds a pair of the tree beside this file at a node bound of
+     two, below the pair's least value of three nodes (docs/adr/0164, D3). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="pair_field" sce:event-name="inductive.pair">
+  <sce:import kind="inductive" src="pair_tree.scxml" member="Pair" as="Pair"/>
+  <datamodel>
+    <data id="pair" sce:type="record:Pair[2]" sce:direction="in"/>
+  </datamodel>
+</scxml>

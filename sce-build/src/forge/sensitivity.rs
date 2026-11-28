@@ -312,6 +312,9 @@ fn marked_fields(
                     walk(base, &case, &inner, marks, prefix, seen, out);
                 }
             }
+            // A member of an inductive document is held by no lowering yet
+            // (docs/adr/0164, D13), and no log of one is written.
+            ValueType::Inductive { .. } => {}
         }
     }
     walk(base, ty, chain, marks, prefix, &mut Vec::new(), out);

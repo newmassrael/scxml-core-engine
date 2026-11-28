@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0164, D1: a configuration value, a union member whose cases hold
+     a number, a list of values or a list of named values, three record members
+     recursing through the union. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="inductive" name="tree_value">
+  <sce:import kind="enum" src="value_kind.scxml" as="ValueKind"/>
+  <sce:import kind="event-schema" src="number.scxml" as="Number"/>
+  <sce:union name="Value">
+    <datamodel>
+      <data id="kind" sce:type="enum:ValueKind">
+        <sce:case variant="none"/>
+        <sce:case variant="number" record="Number"/>
+        <sce:case variant="array" record="Array"/>
+        <sce:case variant="object" record="Object"/>
+      </data>
+    </datamodel>
+  </sce:union>
+  <sce:record name="Array">
+    <datamodel>
+      <data id="items" sce:type="list&lt;union:Value&gt;[fanout=8]" sce:direction="in"/>
+    </datamodel>
+  </sce:record>
+  <sce:record name="Object">
+    <datamodel>
+      <data id="members" sce:type="list&lt;record:Member&gt;[fanout=8]" sce:direction="in"/>
+    </datamodel>
+  </sce:record>
+  <sce:record name="Member">
+    <datamodel>
+      <data id="key" sce:type="string[key=16]" sce:direction="in"/>
+      <data id="value" sce:type="union:Value" sce:direction="in"/>
+    </datamodel>
+  </sce:record>
+</scxml>

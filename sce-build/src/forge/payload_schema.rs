@@ -1274,12 +1274,17 @@ mod tests {
                 case_value(union, case, members)
             }
             ValueType::Map { .. } | ValueType::Set { .. } => unreachable!("{NO_MAP_PAYLOAD}"),
+            ValueType::Inductive { .. } => unreachable!("{NO_MEMBER_PAYLOAD}"),
         }
     }
 
     /// Why the walks of a value below meet no map: a map has no wire form, so
     /// no event schema's field holds one (docs/adr/0108, D7).
     const NO_MAP_PAYLOAD: &str = "no fixture schema holds a map, which has no wire form";
+
+    /// Why the walks of a value below meet no member of an inductive document:
+    /// no fixture schema holds one (docs/adr/0164, D2).
+    const NO_MEMBER_PAYLOAD: &str = "no fixture schema holds a member of an inductive document";
 
     /// The value of `ty` that holds least: a list as many of its element's
     /// smallest as its lower count needs (docs/adr/0086, section 15).
@@ -1318,6 +1323,7 @@ mod tests {
                 case_value(union, case, members)
             }
             ValueType::Map { .. } | ValueType::Set { .. } => unreachable!("{NO_MAP_PAYLOAD}"),
+            ValueType::Inductive { .. } => unreachable!("{NO_MEMBER_PAYLOAD}"),
         }
     }
 
@@ -1394,6 +1400,7 @@ mod tests {
                 out
             }
             ValueType::Map { .. } | ValueType::Set { .. } => unreachable!("{NO_MAP_PAYLOAD}"),
+            ValueType::Inductive { .. } => unreachable!("{NO_MEMBER_PAYLOAD}"),
         }
     }
 

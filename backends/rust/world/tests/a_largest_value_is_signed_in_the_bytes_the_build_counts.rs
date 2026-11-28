@@ -272,6 +272,9 @@ fn shape(ty: &BuildType, scope: &TypeScope) -> Shape {
         BuildType::Map { .. } | BuildType::Set { .. } => {
             panic!("a map has no wire form, and the encoder holds none")
         }
+        // No type of this test holds a tree of a member of an inductive
+        // document, whose sizes are the build's (docs/adr/0164, D4).
+        BuildType::Inductive { .. } => panic!("the encoder holds no tree yet"),
     }
 }
 

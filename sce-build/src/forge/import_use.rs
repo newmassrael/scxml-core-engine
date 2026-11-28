@@ -158,13 +158,15 @@ impl Names<'_> {
         }
     }
 
-    /// Each enum, record and union a value type holds, at every depth.
+    /// Each enum, record, union and member of an inductive document a value
+    /// type holds, at every depth.
     fn value_type_aliases(&mut self, ty: &crate::forge::value_type::ValueType) {
         for alias in ty
             .enum_aliases()
             .into_iter()
             .chain(ty.record_aliases())
             .chain(ty.union_aliases())
+            .chain(ty.member_uses().into_iter().map(|used| used.alias))
         {
             self.name(alias);
         }
@@ -186,6 +188,9 @@ impl Names<'_> {
             AlgorithmValueType::Record { alias } => self.name(alias),
             // A union names its union import (docs/adr/0092, section 1.1).
             AlgorithmValueType::Union { alias } => self.name(alias),
+            // A member of an inductive document names its inductive import
+            // (docs/adr/0164, D1).
+            AlgorithmValueType::Inductive { alias, .. } => self.name(alias),
             // A list and an optional value name what their element names
             // (docs/adr/0055), at every depth.
             AlgorithmValueType::List { elem, .. } | AlgorithmValueType::Optional { elem } => {
@@ -567,17 +572,30 @@ impl Names<'_> {
             // depth (docs/adr/0086): a record's import is otherwise used nowhere
             // a value is read.
             ForgeDocument::EventSchema(m) => m.fields.iter().try_for_each(|f| {
-                for alias in f
-                    .sce_type
-                    .enum_aliases()
-                    .into_iter()
-                    .chain(f.sce_type.record_aliases())
-                    .chain(f.sce_type.union_aliases())
-                {
-                    self.name(alias);
-                }
+                self.value_type_aliases(&f.sce_type);
                 self.opt_expr(f.expr.as_deref(), f.expr_spelling.as_ref())
             }),
+            // An inductive document's members name what their fields' types
+            // name, and a union member its tag's enum and its cases' records
+            // (docs/adr/0164, D1); a member's own name is no import's.
+            ForgeDocument::Inductive(m) => {
+                for member in &m.members {
+                    match &member.body {
+                        crate::forge::model::MemberBody::Record { fields } => {
+                            for field in fields {
+                                self.value_type_aliases(&field.sce_type);
+                            }
+                        }
+                        crate::forge::model::MemberBody::Union(union) => {
+                            self.name(&union.tag_enum);
+                            for case in &union.cases {
+                                self.opt_name(case.record.as_deref());
+                            }
+                        }
+                    }
+                }
+                Ok(())
+            }
             // The documents of the test profile name each other by alias
             // (docs/SCE_TEST_PROFILE.md §11): a template the record, union or
             // enums its type and its parameters' types hold and every template

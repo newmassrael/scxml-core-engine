@@ -62,7 +62,8 @@ impl Place {
             | ValueType::Map { .. }
             | ValueType::Set { .. }
             | ValueType::Record { .. }
-            | ValueType::Union { .. } => true,
+            | ValueType::Union { .. }
+            | ValueType::Inductive { .. } => true,
             ValueType::Optional { elem } => matches!(
                 **elem,
                 ValueType::List { .. }
@@ -532,7 +533,8 @@ pub fn holds_composition(base: Option<&TypeScope>, at: &Place) -> bool {
             | ValueType::Map { .. }
             | ValueType::Set { .. }
             | ValueType::Record { .. }
-            | ValueType::Union { .. } => true,
+            | ValueType::Union { .. }
+            | ValueType::Inductive { .. } => true,
             ValueType::Optional { elem } => composed(elem),
             ValueType::Scalar(_) | ValueType::Text { .. } | ValueType::Bytes { .. } => false,
         }

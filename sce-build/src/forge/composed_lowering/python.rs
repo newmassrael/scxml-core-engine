@@ -184,6 +184,13 @@ fn python_saved_writer(
         ValueType::Map { .. } | ValueType::Set { .. } => {
             return Err(crate::forge::value_type::map_unlowered(&ty.to_string()))
         }
+        // docs/adr/0164, D13: no lowering holds a value of a member of an
+        // inductive document yet.
+        ValueType::Inductive { .. } => {
+            return Err(crate::forge::value_type::inductive_unlowered(
+                &ty.to_string(),
+            ))
+        }
     })
 }
 
@@ -229,6 +236,13 @@ fn python_saved_reader(
         // docs/adr/0108, D10: no Python machine holds a map yet.
         ValueType::Map { .. } | ValueType::Set { .. } => {
             return Err(crate::forge::value_type::map_unlowered(&ty.to_string()))
+        }
+        // docs/adr/0164, D13: no lowering holds a value of a member of an
+        // inductive document yet.
+        ValueType::Inductive { .. } => {
+            return Err(crate::forge::value_type::inductive_unlowered(
+                &ty.to_string(),
+            ))
         }
     })
 }
@@ -338,6 +352,9 @@ fn python_check_type(ty: &ValueType) -> Option<String> {
         // (`validation/map-in-wire-position`, docs/adr/0108, D7), so no check
         // is written for one.
         ValueType::Map { .. } | ValueType::Set { .. } => None,
+        // Nor a tree of a member of an inductive document, refused by name
+        // where the payload is lowered (docs/adr/0164, D13).
+        ValueType::Inductive { .. } => None,
     }
 }
 

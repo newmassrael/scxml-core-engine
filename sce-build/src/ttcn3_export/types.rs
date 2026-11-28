@@ -301,6 +301,12 @@ pub(super) fn type_expr(
             "{ty} is a map or a set, which has no wire form and no type in the test profile \
              (docs/adr/0108, D7)"
         ))),
+        // docs/adr/0164, D13: the export writes no recursive type, and refuses
+        // a value of a member of an inductive document by name.
+        TypeOf::Inductive { .. } => Err(site.refuse(format!(
+            "{ty} is a value of a member of an inductive document, which the TTCN-3 export \
+             does not write (docs/adr/0164, D13)"
+        ))),
     }
 }
 

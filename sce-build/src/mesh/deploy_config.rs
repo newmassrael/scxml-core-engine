@@ -354,6 +354,9 @@ fn conform(value: &Yaml, ty: &ValueType, env: &dyn TypeEnv, at: &str) -> Result<
         ValueType::Map { .. } | ValueType::Set { .. } => Err(fault(format!(
             "`{ty}` has no wire form yet, so no deployment supplies one (docs/adr/0108, D7)"
         ))),
+        ValueType::Inductive { .. } => Err(fault(crate::forge::value_type::inductive_unlowered(
+            &ty.to_string(),
+        ))),
     }
 }
 

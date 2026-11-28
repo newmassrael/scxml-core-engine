@@ -329,6 +329,11 @@ fn describe_value(
                 "`{ty}` is a map or a set, which has no CBOR form (docs/adr/0108, D7)"
             ))
         }
+        TypeOf::Inductive { .. } => {
+            return Err(crate::forge::value_type::inductive_unlowered(
+                &ty.to_string(),
+            ))
+        }
     })
 }
 
@@ -678,7 +683,8 @@ pub(crate) fn zero_of(ty: &ValueType) -> serde_json::Value {
         | TypeOf::Record { .. }
         | TypeOf::Union { .. }
         | TypeOf::Map { .. }
-        | TypeOf::Set { .. } => serde_json::Value::Null,
+        | TypeOf::Set { .. }
+        | TypeOf::Inductive { .. } => serde_json::Value::Null,
     }
 }
 

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A use that writes the union member Tree as a record (docs/adr/0164, D3). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="pair_wrong_sort" sce:event-name="inductive.sort">
+  <sce:import kind="inductive" src="pair_tree.scxml" member="Tree" as="Tree"/>
+  <datamodel>
+    <data id="tree" sce:type="record:Tree[8]" sce:direction="in"/>
+  </datamodel>
+</scxml>

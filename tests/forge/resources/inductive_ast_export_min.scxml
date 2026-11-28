@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0164, D1: the smallest inductive document whose members recurse
+     through each other, a union member and a record member, with a case of
+     each kind among the union's: one holding an imported event schema's
+     record, one holding the record member. Over the two-variant enum and the
+     one-field event schema of the sibling export fixtures. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="inductive" name="inductive_ast_export_min">
+  <sce:import kind="enum" src="enum_ast_export_min.scxml" as="Letter"/>
+  <sce:import kind="event-schema" src="event_schema_ast_export_min.scxml" as="Byte"/>
+  <sce:union name="Tree">
+    <datamodel>
+      <data id="kind" sce:type="enum:Letter">
+        <sce:case variant="a" record="Byte"/>
+        <sce:case variant="b" record="Branch"/>
+      </data>
+    </datamodel>
+  </sce:union>
+  <sce:record name="Branch">
+    <datamodel>
+      <data id="children" sce:type="list&lt;union:Tree&gt;[4]" sce:direction="in"/>
+    </datamodel>
+  </sce:record>
+</scxml>

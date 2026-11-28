@@ -370,6 +370,9 @@ fn read_value<'v>(ty: &ValueType, at: &Place<'v>, scope: &TypeScope) -> Result<(
         TypeOf::Union { alias } => read_union(alias, at, scope),
         // A map has no form in the test log (docs/adr/0108, D7).
         TypeOf::Map { .. } | TypeOf::Set { .. } => Err(Unread::NoForm(formless(ty))),
+        // Nor has a value of a member of an inductive document, which the
+        // export does not write (docs/adr/0164, D13).
+        TypeOf::Inductive { .. } => Err(Unread::NoForm(formless(ty))),
     }
 }
 

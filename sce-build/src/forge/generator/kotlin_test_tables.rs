@@ -347,7 +347,8 @@ fn parameter_reader(ty: &ValueType) -> Option<String> {
         | TypeOf::Union { .. }
         | TypeOf::List { .. }
         | TypeOf::Map { .. }
-        | TypeOf::Set { .. } => None,
+        | TypeOf::Set { .. }
+        | TypeOf::Inductive { .. } => None,
     }
 }
 
@@ -376,7 +377,8 @@ fn saved_default(ty: &ValueType, value: &str) -> Option<String> {
         | TypeOf::Union { .. }
         | TypeOf::List { .. }
         | TypeOf::Map { .. }
-        | TypeOf::Set { .. } => return None,
+        | TypeOf::Set { .. }
+        | TypeOf::Inductive { .. } => return None,
     };
     Some(format!("com.sce.runtime.SavedValues.of({written})"))
 }

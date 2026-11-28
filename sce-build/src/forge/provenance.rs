@@ -384,6 +384,11 @@ fn forge_doc_provenance(doc: &ForgeDocument) -> (&'static str, &str, &Option<Sou
             &m.source_location,
         ),
         ForgeDocument::View(m) => ("<scxml sce:kind=\"view\">", &m.name, &m.source_location),
+        ForgeDocument::Inductive(m) => (
+            "<scxml sce:kind=\"inductive\">",
+            &m.name,
+            &m.source_location,
+        ),
     }
 }
 

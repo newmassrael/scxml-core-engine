@@ -5468,7 +5468,8 @@ fn rust_lent_map_type(
             | AlgorithmValueType::Union { .. }
             | AlgorithmValueType::List { .. }
             | AlgorithmValueType::Map { .. }
-            | AlgorithmValueType::Set { .. } => return None,
+            | AlgorithmValueType::Set { .. }
+            | AlgorithmValueType::Inductive { .. } => return None,
         })
     };
     match ty {
@@ -5484,7 +5485,8 @@ fn rust_lent_map_type(
         | AlgorithmValueType::Record { .. }
         | AlgorithmValueType::Union { .. }
         | AlgorithmValueType::List { .. }
-        | AlgorithmValueType::Optional { .. } => None,
+        | AlgorithmValueType::Optional { .. }
+        | AlgorithmValueType::Inductive { .. } => None,
     }
 }
 
@@ -8590,6 +8592,10 @@ fn map_part(
                 crate::forge::value_type::map_unlowered(&ty.to_string())
             )))
         }
+        ValueType::Inductive { .. } => Err(GenerateError::unsupported(format!(
+            "`{written}`: {}",
+            crate::forge::value_type::inductive_unlowered(&ty.to_string())
+        ))),
     }
 }
 
@@ -11972,7 +11978,8 @@ impl<'t> TypeDeclarations<'t> {
             | AlgorithmValueType::Union { .. }
             | AlgorithmValueType::List { .. }
             | AlgorithmValueType::Map { .. }
-            | AlgorithmValueType::Set { .. } => {
+            | AlgorithmValueType::Set { .. }
+            | AlgorithmValueType::Inductive { .. } => {
                 return Err(unheld(crate::forge::value_type::map_unlowered(
                     &part.to_string(),
                 )))
@@ -13153,7 +13160,12 @@ fn records_held<'a, B>(
                 steps.pop();
             }
         }
-        TypeOf::Scalar(_) | TypeOf::Text { .. } | TypeOf::Bytes { .. } => {}
+        // No statechart holds a tree of a member of an inductive document yet
+        // (docs/adr/0164, D13), and no saved state does.
+        TypeOf::Scalar(_)
+        | TypeOf::Text { .. }
+        | TypeOf::Bytes { .. }
+        | TypeOf::Inductive { .. } => {}
     }
 }
 

@@ -1106,6 +1106,7 @@ fn parse_forge_from_node(
         ForgeKind::Properties => parse_properties(root, label).map(ForgeDocument::Properties),
         ForgeKind::Exploration => parse_exploration(root, label).map(ForgeDocument::Exploration),
         ForgeKind::View => parse_view(root, label).map(ForgeDocument::View),
+        ForgeKind::Inductive => parse_inductive(root, label).map(ForgeDocument::Inductive),
         // A `test-component` is a statechart (docs/SCE_TEST_PROFILE.md
         // §11.5), read by the statechart parser.
         kind @ (ForgeKind::Statechart | ForgeKind::TestComponent) => Err(located(
@@ -1507,6 +1508,7 @@ fn parse_text_template(
             label.diagnostic_label,
             &format!("hole '{id}'"),
             &type_str,
+            FieldPlace::Wire,
         )?;
         let trust = match sce_attr(&data, "trust").as_deref() {
             None => None,
@@ -1771,7 +1773,30 @@ fn parse_union(
     root: &roxmltree::Node,
     label: DocumentLabel<'_>,
 ) -> Result<UnionModel, Located<ForgeError>> {
-    let document = label.identifier.to_string();
+    read_union_body(
+        root,
+        label,
+        ForgeKind::Union,
+        label.identifier,
+        &import_aliases_of(root, ForgeKind::EventSchema),
+    )
+}
+
+/// The tag and the cases a `<datamodel>` of `holder` declares, read as
+/// [`parse_union`] reads a union document's: the document's root, or a
+/// `<sce:union>` member of an inductive document (docs/adr/0164, D1), whose
+/// `name` is the member's and whose case may hold one of its document's record
+/// members. `records` are the names a case's `record` may give: the imported
+/// event schemas, and a member's document's record members. `kind` is the
+/// document's, which a missing `<datamodel>` names.
+fn read_union_body(
+    holder: &roxmltree::Node,
+    label: DocumentLabel<'_>,
+    kind: ForgeKind,
+    name: &str,
+    records: &[String],
+) -> Result<UnionModel, Located<ForgeError>> {
+    let document = name.to_string();
     let cases_error = |node: &roxmltree::Node, variant: &str, detail: &str| {
         located(
             node,
@@ -1783,12 +1808,12 @@ fn parse_union(
             },
         )
     };
-    let datamodel = find_child(root, "datamodel").ok_or_else(|| {
+    let datamodel = find_child(holder, "datamodel").ok_or_else(|| {
         located(
-            root,
+            holder,
             label.diagnostic_label,
             ValidationError::MissingElement {
-                kind: ForgeKind::Union,
+                kind,
                 element: "datamodel".into(),
             },
         )
@@ -1824,8 +1849,13 @@ fn parse_union(
     }
     let (tag, type_str) = field_id_and_type(tag_node, label.diagnostic_label)?;
     let element = format!("the tag <data id=\"{tag}\">");
-    let (tag_type, _, _) =
-        read_schema_value_type(tag_node, label.diagnostic_label, &element, &type_str)?;
+    let (tag_type, _, _) = read_schema_value_type(
+        tag_node,
+        label.diagnostic_label,
+        &element,
+        &type_str,
+        FieldPlace::Wire,
+    )?;
     let ValueType::Scalar(SceType::Enum(reference)) = tag_type else {
         return Err(located(
             tag_node,
@@ -1842,8 +1872,7 @@ fn parse_union(
     };
 
     // The cases: one `<sce:case>` per variant, each naming an imported event
-    // schema's record or none.
-    let records = import_aliases_of(root, ForgeKind::EventSchema);
+    // schema's record, a record member of its document, or none.
     let mut cases: Vec<UnionCase> = Vec::new();
     for node in sce_children(tag_node, "case") {
         let variant = node
@@ -1881,7 +1910,7 @@ fn parse_union(
                         element: "<sce:case>".into(),
                         attr: "record".into(),
                         value: alias.to_string(),
-                        allowed: records.clone(),
+                        allowed: records.to_vec(),
                     },
                 ));
             }
@@ -1919,13 +1948,186 @@ fn parse_union(
     }
 
     Ok(UnionModel {
-        name: label.identifier.to_string(),
+        name: name.to_string(),
         tag,
         tag_enum: reference.alias,
         cases,
         tag_line: Some(row_of(tag_node)),
-        source_location: forge_source_location_of(root, label.diagnostic_label),
+        source_location: forge_source_location_of(holder, label.diagnostic_label),
     })
+}
+
+// ── Inductive kind (docs/adr/0164) ──────────────────────────────
+
+/// The names the `<sce:record>` (`local` `record`) or `<sce:union>` (`union`)
+/// members of an inductive document declare, where the document `node` belongs
+/// to is one (docs/adr/0164, D1), in document order; none in a document of any
+/// other kind. Inside its document a member is named with no import, so a type
+/// there may name it as a record or a union. Read off the root without the
+/// read ledger, as an import's alias is ([`import_aliases_of`]).
+fn member_names(node: &roxmltree::Node, local: &str) -> Vec<String> {
+    let root = node.document().root_element();
+    if root.attribute((SCE_NAMESPACE, "kind")) != Some(ForgeKind::Inductive.as_attr()) {
+        return Vec::new();
+    }
+    root.children()
+        .filter(|c| {
+            c.is_element()
+                && c.tag_name().namespace() == Some(SCE_NAMESPACE)
+                && c.tag_name().name() == local
+        })
+        .filter_map(|c| c.attribute("name").map(|name| name.trim().to_string()))
+        .collect()
+}
+
+/// Read a `sce:kind="inductive"` document into an [`InductiveModel`]
+/// (docs/adr/0164, D1): one `<sce:record name>` per record member, its
+/// `<datamodel>` of fields read as an event schema's are, and one
+/// `<sce:union name>` per union member, its `<datamodel>` read as a union
+/// document's is, a case's `record` an imported event schema or a record
+/// member of the document; the members in document order. A type inside the
+/// document names a member with no import and no bracket
+/// ([`read_written_type`]). A later revision adds no field that holds a member
+/// of its own document, since an older reader skips a key it does not declare
+/// by a skip bounded in depth, which a sub-tree passes (D1). What the document
+/// alone decides of its members as a whole, their names, their cycles and
+/// their finite values, is asked last ([`crate::forge::inductive::check_document`]).
+fn parse_inductive(
+    root: &roxmltree::Node,
+    label: DocumentLabel<'_>,
+) -> Result<InductiveModel, Located<ForgeError>> {
+    let doc_name = label.diagnostic_label;
+    let revision = read_revision(root, "Inductive <scxml>", "document", doc_name)?;
+    let record_members = member_names(root, "record");
+    let union_members = member_names(root, "union");
+    let mut case_records = import_aliases_of(root, ForgeKind::EventSchema);
+    case_records.extend(record_members.iter().cloned());
+    let mut members: Vec<InductiveMember> = Vec::new();
+    for node in sce_children_among(root, &["record", "union"]) {
+        let local = node.tag_name().name();
+        let element = format!("<sce:{local}>");
+        let name = node
+            .attribute("name")
+            .ok_or_else(|| {
+                located(
+                    &node,
+                    doc_name,
+                    ValidationError::MissingAttribute {
+                        element: element.clone(),
+                        attr: "name".into(),
+                    },
+                )
+            })?
+            .trim()
+            .to_string();
+        if name.is_empty() {
+            return Err(located(
+                &node,
+                doc_name,
+                ValidationError::EmptyValue {
+                    element,
+                    attr: "name".into(),
+                },
+            ));
+        }
+        let body = if local == "record" {
+            let datamodel = find_child(&node, "datamodel").ok_or_else(|| {
+                located(
+                    &node,
+                    doc_name,
+                    ValidationError::MissingElement {
+                        kind: ForgeKind::Inductive,
+                        element: "datamodel".into(),
+                    },
+                )
+            })?;
+            let owner = format!("record member '{name}'");
+            let fields = read_schema_fields(
+                &datamodel,
+                doc_name,
+                ForgeKind::Inductive,
+                &owner,
+                revision,
+                FieldPlace::Member,
+            )?;
+            for (data, field) in data_children(&datamodel).zip(&fields) {
+                let Some(since) = field.since else {
+                    continue;
+                };
+                let holds_member = field
+                    .sce_type
+                    .record_aliases()
+                    .into_iter()
+                    .chain(field.sce_type.union_aliases())
+                    .any(|alias| {
+                        record_members
+                            .iter()
+                            .chain(&union_members)
+                            .any(|m| m == alias)
+                    });
+                if holds_member {
+                    return Err(located(
+                        &data,
+                        doc_name,
+                        ValidationError::AttributeRuleViolated {
+                            element: format!("{owner} field '{}'", field.id),
+                            attr: "sce:since".into(),
+                            value: since.to_string(),
+                            rule: "omitted: a later revision adds no field that holds a member \
+                                   of its own document, since an older reader steps over a key \
+                                   it does not declare by a skip bounded in depth and a sub-tree \
+                                   passes it; a recursion that grows is a new document \
+                                   (docs/adr/0164, D1)"
+                                .into(),
+                        },
+                    ));
+                }
+            }
+            MemberBody::Record { fields }
+        } else {
+            MemberBody::Union(read_union_body(
+                &node,
+                label,
+                ForgeKind::Inductive,
+                &name,
+                &case_records,
+            )?)
+        };
+        members.push(InductiveMember {
+            name,
+            body,
+            source_line: Some(row_of(&node)),
+        });
+    }
+    if members.is_empty() {
+        return Err(located(
+            root,
+            doc_name,
+            ValidationError::EmptyCollection {
+                kind: ForgeKind::Inductive,
+                what: "<sce:record name> or <sce:union name> member (an inductive document \
+                       declares the types it recurses through)"
+                    .into(),
+            },
+        ));
+    }
+    let model = InductiveModel {
+        name: label.identifier.to_string(),
+        revision,
+        members,
+        source_location: forge_source_location_of(root, doc_name),
+    };
+    let aliases: Vec<String> = root
+        .children()
+        .filter(|c| {
+            c.is_element()
+                && c.tag_name().namespace() == Some(SCE_NAMESPACE)
+                && c.tag_name().name() == "import"
+        })
+        .filter_map(|c| c.attribute("as").map(str::to_string))
+        .collect();
+    crate::forge::inductive::check_document(&model, &aliases, doc_name)?;
+    Ok(model)
 }
 
 // ── Test profile kinds (docs/adr/0091, docs/SCE_TEST_PROFILE.md §11) ──
@@ -11599,6 +11801,22 @@ fn parse_algorithm(
     root: &roxmltree::Node,
     label: DocumentLabel<'_>,
 ) -> Result<AlgorithmModel, Located<ForgeError>> {
+    // docs/adr/0164, D8: a local function and the measure of a recursion are
+    // the grammar of a structural recursion over an inductive value, which no
+    // lowering holds yet; each is refused by name where it is written, never
+    // read past.
+    if let Some(function) = sce_children(root, "function").next() {
+        return Err(recursion_unlowered(
+            &function,
+            label.diagnostic_label,
+            &format!(
+                "<sce:function name=\"{}\">",
+                function.attribute("name").unwrap_or_default()
+            ),
+            "a local function of an algorithm, which recurses on disjoint parts of a value of \
+             an inductive type (docs/adr/0164, D8)",
+        ));
+    }
     let signature_node = find_sce_child(root, "signature").ok_or_else(|| {
         located(
             root,
@@ -11609,6 +11827,18 @@ fn parse_algorithm(
             },
         )
     })?;
+    if let Some(measure) = sce_children(&signature_node, "measure").next() {
+        return Err(recursion_unlowered(
+            &measure,
+            label.diagnostic_label,
+            &format!(
+                "<sce:measure param=\"{}\">",
+                measure.attribute("param").unwrap_or_default()
+            ),
+            "the measure of a recursion, the parameter of an inductive type each recursive \
+             call takes a strict part of (docs/adr/0164, D8)",
+        ));
+    }
     let signature = parse_algorithm_signature(&signature_node, label.diagnostic_label)?;
 
     let mut consts = Vec::new();
@@ -12851,6 +13081,15 @@ fn parse_algorithm_stmt(
         "assign" => {
             let target = require_attr(node, "target", "<sce:assign>", doc_name)?;
             let expr = require_attr(node, "expr", "<sce:assign>", doc_name)?;
+            if let Some(outcome) = node.attribute("outcome") {
+                return Err(recursion_unlowered(
+                    node,
+                    doc_name,
+                    &format!("<sce:assign target=\"{target}\" outcome=\"{outcome}\">"),
+                    "the outcome of a write that adds nodes to an inout value of an inductive \
+                     type, which an algorithm that cannot fail names (docs/adr/0164, D7)",
+                ));
+            }
             Ok(AlgorithmStmt::Assign {
                 target,
                 target_spelling: AttributeSpelling::of(node, None, "target"),
@@ -15520,70 +15759,14 @@ fn parse_event_schema(
         label.diagnostic_label,
     )?;
 
-    let mut fields: Vec<SchemaField> = Vec::new();
-    let mut seen_ids: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-
-    for data in data_children(&datamodel) {
-        let mut field = parse_schema_field(&data, label.diagnostic_label)?;
-        if field.direction != Direction::In {
-            // Reproduce the offending direction value verbatim so the
-            // diagnostic mirrors the authored token. `Direction::In`
-            // is excluded by the predicate so the third arm is
-            // structurally unreachable.
-            let value = match field.direction {
-                Direction::Out => "out".to_string(),
-                Direction::Internal => "internal".to_string(),
-                Direction::In => {
-                    unreachable!("guarded by the `field.direction != Direction::In` check above")
-                }
-            };
-            return Err(located(
-                &data,
-                label.diagnostic_label,
-                // An event schema's fields are the receive-side payload
-                // view; `out` and `internal` mean nothing on it.
-                ValidationError::InvalidAttribute {
-                    element: format!("EventSchema field '{}'", field.id),
-                    attr: "sce:direction".into(),
-                    value,
-                    allowed: vec!["in".into()],
-                },
-            ));
-        }
-        if !seen_ids.insert(field.id.clone()) {
-            return Err(located(
-                &data,
-                label.diagnostic_label,
-                ValidationError::DuplicateId {
-                    kind: ForgeKind::EventSchema,
-                    what: "field".into(),
-                    id: field.id.clone(),
-                },
-            ));
-        }
-        read_field_revision(&data, &mut field, revision, label.diagnostic_label)?;
-        read_sensitivity(&data, &mut field, label.diagnostic_label)?;
-        read_valid_time(&data, &mut field, label.diagnostic_label)?;
-        if field.valid_time {
-            if let Some(first) = fields.iter().find(|f| f.valid_time) {
-                return Err(located(
-                    &data,
-                    label.diagnostic_label,
-                    ValidationError::AttributeRuleViolated {
-                        element: format!("EventSchema field '{}'", field.id),
-                        attr: "sce:valid-time".into(),
-                        value: "from".into(),
-                        rule: format!(
-                            "a schema marks one field its valid time (docs/adr/0114, D5), and \
-                             the field '{}' is marked already",
-                            first.id
-                        ),
-                    },
-                ));
-            }
-        }
-        fields.push(field);
-    }
+    let fields = read_schema_fields(
+        &datamodel,
+        label.diagnostic_label,
+        ForgeKind::EventSchema,
+        "EventSchema",
+        revision,
+        FieldPlace::Wire,
+    )?;
 
     // A schema with no field has to say why it has none. Silence is refused:
     // an empty `<datamodel>` reads the same as a field the author forgot,
@@ -15677,6 +15860,88 @@ fn parse_event_schema(
         revision,
         source_location: forge_source_location_of(root, label.diagnostic_label),
     })
+}
+
+/// The fields of a record, each a `<data>` of `datamodel` read as an event
+/// schema's field is ([`parse_schema_field`]): an event schema's, and a record
+/// member's of an inductive document, whose fields are an event schema's
+/// fields (docs/adr/0164, D1). Each field is `sce:direction="in"`, its `id`
+/// once, its revision within `revision` ([`read_field_revision`]), and at most
+/// one field the valid time. `kind` and `owner` name the document and the
+/// record a refusal is about (`EventSchema`, `record member 'Node'`).
+fn read_schema_fields(
+    datamodel: &roxmltree::Node,
+    doc_name: &str,
+    kind: ForgeKind,
+    owner: &str,
+    revision: Option<u32>,
+    place: FieldPlace,
+) -> Result<Vec<SchemaField>, Located<ForgeError>> {
+    let mut fields: Vec<SchemaField> = Vec::new();
+    let mut seen_ids: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+
+    for data in data_children(datamodel) {
+        let mut field = parse_schema_field(&data, doc_name, place)?;
+        if field.direction != Direction::In {
+            // Reproduce the offending direction value verbatim so the
+            // diagnostic mirrors the authored token. `Direction::In`
+            // is excluded by the predicate so the third arm is
+            // structurally unreachable.
+            let value = match field.direction {
+                Direction::Out => "out".to_string(),
+                Direction::Internal => "internal".to_string(),
+                Direction::In => {
+                    unreachable!("guarded by the `field.direction != Direction::In` check above")
+                }
+            };
+            return Err(located(
+                &data,
+                doc_name,
+                // A record's fields are the receive-side payload view; `out`
+                // and `internal` mean nothing on it.
+                ValidationError::InvalidAttribute {
+                    element: format!("{owner} field '{}'", field.id),
+                    attr: "sce:direction".into(),
+                    value,
+                    allowed: vec!["in".into()],
+                },
+            ));
+        }
+        if !seen_ids.insert(field.id.clone()) {
+            return Err(located(
+                &data,
+                doc_name,
+                ValidationError::DuplicateId {
+                    kind,
+                    what: "field".into(),
+                    id: field.id.clone(),
+                },
+            ));
+        }
+        read_field_revision(&data, &mut field, revision, doc_name)?;
+        read_sensitivity(&data, &mut field, doc_name)?;
+        read_valid_time(&data, &mut field, doc_name)?;
+        if field.valid_time {
+            if let Some(first) = fields.iter().find(|f| f.valid_time) {
+                return Err(located(
+                    &data,
+                    doc_name,
+                    ValidationError::AttributeRuleViolated {
+                        element: format!("{owner} field '{}'", field.id),
+                        attr: "sce:valid-time".into(),
+                        value: "from".into(),
+                        rule: format!(
+                            "a schema marks one field its valid time (docs/adr/0114, D5), and \
+                             the field '{}' is marked already",
+                            first.id
+                        ),
+                    },
+                ));
+            }
+        }
+        fields.push(field);
+    }
+    Ok(fields)
 }
 
 /// `sce:sensitivity` on one field of an event schema (docs/adr/0109, D14):
@@ -16021,7 +16286,8 @@ fn read_field_revision(
         | ValueType::Union { .. }
         | ValueType::List { .. }
         | ValueType::Map { .. }
-        | ValueType::Set { .. } => None,
+        | ValueType::Set { .. }
+        | ValueType::Inductive { .. } => None,
     };
     field.since = since;
     field.optional_since = optional_since;
@@ -16330,10 +16596,55 @@ pub fn parse_imports(
         // models are in scope.
         let flag_binds = parse_flag_binds(&child, doc_name)?;
 
+        // docs/adr/0164, D1: an import of an inductive document names the one
+        // member its alias stands for, and no other import names one.
+        let member = match (kind, child.attribute("member")) {
+            (ForgeKind::Inductive, Some(member)) if !member.trim().is_empty() => {
+                Some(member.trim().to_string())
+            }
+            (ForgeKind::Inductive, Some(_)) => {
+                return Err(located(
+                    &child,
+                    doc_name,
+                    ValidationError::EmptyValue {
+                        element: "<sce:import kind=\"inductive\">".into(),
+                        attr: "member".into(),
+                    },
+                ));
+            }
+            (ForgeKind::Inductive, None) => {
+                return Err(located(
+                    &child,
+                    doc_name,
+                    ValidationError::MissingAttribute {
+                        element: "<sce:import kind=\"inductive\">".into(),
+                        attr: "member".into(),
+                    },
+                ));
+            }
+            (_, Some(member)) => {
+                return Err(located(
+                    &child,
+                    doc_name,
+                    ValidationError::AttributeRuleViolated {
+                        element: format!("<sce:import kind=\"{kind}\">"),
+                        attr: "member".into(),
+                        value: member.to_string(),
+                        rule: "omitted: an import names a member of the document it imports \
+                               only where that document is of the kind inductive, a group of \
+                               types imported one member at a time (docs/adr/0164, D1)"
+                            .into(),
+                    },
+                ));
+            }
+            (_, None) => None,
+        };
+
         imports.push(ForgeImport {
             src,
             kind,
             alias,
+            member,
             line,
             embed_dispatch,
             flag_binds,
@@ -16695,6 +17006,27 @@ fn unknown_type_refusal(
     )
 }
 
+/// The refusal of `written`, a construct of an algorithm over a value of an
+/// inductive type that `what` describes, by name: the grammar declares it, and
+/// no lowering holds it yet (`generate/unsupported-feature`, docs/adr/0164,
+/// D13), as a composition no lowering holds is refused where it is read.
+fn recursion_unlowered(
+    node: &roxmltree::Node,
+    doc_name: &str,
+    written: &str,
+    what: &str,
+) -> Located<ForgeError> {
+    located(
+        node,
+        doc_name,
+        crate::forge::error::GenerateError::unsupported(format!(
+            "{written}: {what} is a construct of the language, and no lowering holds it yet \
+             ({})",
+            crate::forge::value_type::INDUCTIVE_LANDING
+        )),
+    )
+}
+
 /// The refusal of a type the position's lowerings do not hold yet, by name
 /// (docs/adr/0086, section 7.3): the grammar takes it, and no backend lowers
 /// it in this position.
@@ -16739,8 +17071,12 @@ fn read_written_type(
         TypeRefusal::Unknown { .. } => unknown_type_refusal(node, doc_name, element, attr, text),
         other => type_rule_refusal(node, doc_name, element, attr, text, &other),
     })?;
+    judge_member_uses(node, doc_name, element, attr, text, &written)?;
     let enums = enum_import_aliases(node);
-    let records = import_aliases_of(node, ForgeKind::EventSchema);
+    // docs/adr/0164, D1: inside an inductive document a record member or a
+    // union member is named with no import.
+    let mut records = import_aliases_of(node, ForgeKind::EventSchema);
+    records.extend(member_names(node, "record"));
     let unknown_enum = written
         .enum_aliases()
         .into_iter()
@@ -16751,7 +17087,8 @@ fn read_written_type(
         .any(|alias| !records.iter().any(|r| r.as_str() == alias));
     // A union is named through `<sce:import kind="union">` (docs/adr/0092,
     // section 1.1, item 2).
-    let unions = import_aliases_of(node, ForgeKind::Union);
+    let mut unions = import_aliases_of(node, ForgeKind::Union);
+    unions.extend(member_names(node, "union"));
     let unknown_union = written
         .union_aliases()
         .into_iter()
@@ -16800,6 +17137,112 @@ fn read_written_type(
         return Err(unknown_type_refusal(node, doc_name, element, attr, text));
     }
     Ok(written)
+}
+
+/// Refuse the bracket of a record or a union that is no use of a member of an
+/// inductive document `node`'s document imports, and a use of such a member
+/// with no bracket (docs/adr/0164, D3): a use of a member outside its document
+/// states its node bound, and a member named inside its document is a part of
+/// the value it stands in, which takes none. A bracket after an imported event
+/// schema or union is a bound on a type that takes none, as it always was; one
+/// after an alias nothing imports offers the document's inductive imports.
+/// Whether the member a bracket's alias names is of the sort its use writes,
+/// and whether the bounds leave the type a value, is judged where the imports
+/// are read ([`crate::forge::inductive::check_uses`]).
+fn judge_member_uses(
+    node: &roxmltree::Node,
+    doc_name: &str,
+    element: &str,
+    attr: &str,
+    text: &str,
+    written: &WrittenType,
+) -> Result<(), Located<ForgeError>> {
+    let inductive = import_aliases_of(node, ForgeKind::Inductive);
+    let rule = |rule: String| {
+        located(
+            node,
+            doc_name,
+            ValidationError::AttributeRuleViolated {
+                element: element.to_string(),
+                attr: attr.into(),
+                value: type_as_written(node, attr, text),
+                rule,
+            },
+        )
+    };
+    let inside: Vec<String> = member_names(node, "record")
+        .into_iter()
+        .chain(member_names(node, "union"))
+        .collect();
+    // The first use whose alias is no inductive import's.
+    if let Some(used) = written
+        .member_uses()
+        .into_iter()
+        .find(|used| !inductive.iter().any(|alias| alias == used.alias))
+    {
+        let word = used.sort.word();
+        let alias = used.alias;
+        if inside.iter().any(|member| member == alias) {
+            return Err(rule(format!(
+                "`{word}:{alias}` names a member of this inductive document, a part of the \
+                 value it stands in and counted against that value's bound: inside its document \
+                 a member is written with no bracket, `{word}:{alias}` (docs/adr/0164, D3)"
+            )));
+        }
+        let imported_kind = match used.sort {
+            crate::forge::value_type::MemberSort::Record => ForgeKind::EventSchema,
+            crate::forge::value_type::MemberSort::Union => ForgeKind::Union,
+        };
+        if import_aliases_of(node, imported_kind)
+            .iter()
+            .any(|imported| imported == alias)
+        {
+            return Err(type_rule_refusal(
+                node,
+                doc_name,
+                element,
+                attr,
+                text,
+                &TypeRefusal::BoundOnUnboundable {
+                    place: format!("{word}:{alias}"),
+                },
+            ));
+        }
+        return Err(located(
+            node,
+            doc_name,
+            ValidationError::InvalidAttribute {
+                element: element.to_string(),
+                attr: attr.into(),
+                value: text.to_string(),
+                allowed: inductive
+                    .iter()
+                    .map(|alias| format!("{word}:{alias}[N]"))
+                    .collect(),
+            },
+        ));
+    }
+    let bare = written
+        .record_aliases()
+        .into_iter()
+        .map(|alias| ("record", alias))
+        .chain(
+            written
+                .union_aliases()
+                .into_iter()
+                .map(|alias| ("union", alias)),
+        );
+    for (word, alias) in bare {
+        if inductive.iter().any(|imported| imported == alias) {
+            return Err(rule(format!(
+                "`{word}:{alias}` names a member of an inductive document, and a use of a member \
+                 outside its document states its node bound, the most nodes a value holds: \
+                 `{word}:{alias}[N]`, with a depth bound after a comma where one is stated, \
+                 `{word}:{alias}[N, depth D]` (docs/adr/0164, D3)"
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// `written` with the bound `legacy` states folded in as the bracket on its
@@ -16877,6 +17320,19 @@ fn legacy_number(
 /// template's hole, a codec's entry and a test message's type. No wire form
 /// holds a map yet, so it is refused where it is declared, naming the
 /// outermost one, before anything sizes or lowers the type.
+/// Where a field read as an event schema's field is ([`read_schema_value_type`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FieldPlace {
+    /// A position a wire form holds: an event schema's field, a template's
+    /// hole, a union's tag. No map stands in one (docs/adr/0108, D7).
+    Wire,
+    /// A field of a record member of an inductive document (docs/adr/0164,
+    /// D1), a part of a tree whose map of children is the tree's: a member that
+    /// holds a map stands in no wire position, which is judged where the
+    /// member is used (D9), not where it is declared.
+    Member,
+}
+
 fn refuse_map_on_the_wire(
     node: &roxmltree::Node,
     doc_name: &str,
@@ -16919,6 +17375,7 @@ fn read_schema_value_type(
     doc_name: &str,
     element: &str,
     text: &str,
+    place: FieldPlace,
 ) -> Result<(ValueType, Option<u32>, Option<String>), Located<ForgeError>> {
     let written = read_written_type(
         data,
@@ -16928,7 +17385,9 @@ fn read_schema_value_type(
         text,
         OptionalElems::Scalar,
     )?;
-    refuse_map_on_the_wire(data, doc_name, element, "sce:type", text, &written)?;
+    if place == FieldPlace::Wire {
+        refuse_map_on_the_wire(data, doc_name, element, "sce:type", text, &written)?;
+    }
     let bound_attr = match written.outermost_bounded() {
         Some(WrittenType::List { .. }) => "max-count",
         _ => "max-size",
@@ -17560,10 +18019,11 @@ fn parse_forge_field(
 fn parse_schema_field(
     data: &roxmltree::Node,
     doc_name: &str,
+    place: FieldPlace,
 ) -> Result<SchemaField, Located<ForgeError>> {
     let (id, type_str) = field_id_and_type(data, doc_name)?;
     let (sce_type, max_size, limit) =
-        read_schema_value_type(data, doc_name, &format!("field '{id}'"), &type_str)?;
+        read_schema_value_type(data, doc_name, &format!("field '{id}'"), &type_str, place)?;
     let present = match sce_type.entry() {
         Ok((entry, _)) => Some(entry.present_type().clone()),
         Err(_) => {

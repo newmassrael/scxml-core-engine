@@ -434,6 +434,10 @@ impl OptionalElem {
             // statechart holds one inside an optional value (docs/adr/0108,
             // D10), so each is refused by name before an expression is typed.
             ValueType::Map { .. } | ValueType::Set { .. } => Self::Record,
+            // A tree of a member of an inductive document, like a record, has
+            // no operand type; no statechart holds one yet (docs/adr/0164,
+            // D13), so it is refused by name before an expression is typed.
+            ValueType::Inductive { .. } => Self::Record,
             ValueType::List { elem, .. } => Self::List(ListElem::of_value(elem)),
             ValueType::Optional { elem } => Self::of_element(elem),
         }
@@ -896,6 +900,9 @@ impl InferredType {
             // A map and a set are no operand (docs/adr/0108, D2): each is read
             // through `len`, `has` and the value at a key (D3).
             ValueType::Map { .. } | ValueType::Set { .. } => Self::Unknown,
+            // A tree is read through its places, never as an operand
+            // (docs/adr/0164, D6).
+            ValueType::Inductive { .. } => Self::Unknown,
             ValueType::List { elem, .. } => Self::List(ListElem::of_value(elem)),
         }
     }

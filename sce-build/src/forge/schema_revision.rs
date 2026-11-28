@@ -182,7 +182,8 @@ pub fn composed_defaults_wire(
                     | ValueType::Record { .. }
                     | ValueType::Union { .. }
                     | ValueType::Map { .. }
-                    | ValueType::Set { .. } => return None,
+                    | ValueType::Set { .. }
+                    | ValueType::Inductive { .. } => return None,
                 },
             };
             Some(format!("{}:{default}", json_text(&f.id)))

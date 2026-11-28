@@ -751,7 +751,8 @@ impl Body<'_> {
             | ValueType::Union { .. }
             | ValueType::List { .. }
             | ValueType::Map { .. }
-            | ValueType::Set { .. } => Err(refusal(
+            | ValueType::Set { .. }
+            | ValueType::Inductive { .. } => Err(refusal(
                 self.algorithm,
                 format!("{element} of `{written}`, a key or a value of type `{ty}`"),
             )),
@@ -1305,6 +1306,9 @@ fn holds(ty: &AlgorithmValueType) -> bool {
         // this lowering does not spell is refused by name where a statement
         // writes one.
         AlgorithmValueType::Map { .. } | AlgorithmValueType::Set { .. } => true,
+        // A value of a member of an inductive document is no slot's yet
+        // (docs/adr/0164, D13), refused by the view above.
+        AlgorithmValueType::Inductive { .. } => false,
         // A value that may be absent is `null` or its present value
         // (docs/adr/0055): a number, a `bool`, a text, a value of an enum (its
         // declared name) or a record (a plain object). A byte string is the array
@@ -1325,6 +1329,7 @@ fn holds_optional(elem: &AlgorithmValueType) -> bool {
         AlgorithmValueType::List { .. }
         | AlgorithmValueType::Map { .. }
         | AlgorithmValueType::Set { .. }
+        | AlgorithmValueType::Inductive { .. }
         | AlgorithmValueType::Optional { .. }
         | AlgorithmValueType::Union { .. } => false,
     }
@@ -1494,7 +1499,8 @@ pub(crate) fn lower(m: &AlgorithmModel, imports: &Imports) -> Result<String, For
             AlgorithmValueType::List { .. }
             | AlgorithmValueType::Union { .. }
             | AlgorithmValueType::Map { .. }
-            | AlgorithmValueType::Set { .. },
+            | AlgorithmValueType::Set { .. }
+            | AlgorithmValueType::Inductive { .. },
         ) => InferredType::Unknown,
         // An optional return takes `null`, a value of its element or an optional
         // value (docs/adr/0055).

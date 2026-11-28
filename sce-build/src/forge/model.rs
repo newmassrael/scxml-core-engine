@@ -260,6 +260,15 @@ pub enum ForgeKind {
     /// every other backend, generation refuses it by name
     /// (`view/backend-unsupported`).
     View,
+    /// A recursive group of types — docs/adr/0164, D1: records and unions,
+    /// each a member, that may name each other and the types the document
+    /// imports. Its meaning is the least fixed point of the equations its
+    /// members state, so a value of a member is a finite tree; a use of a
+    /// member outside its document states its node bound
+    /// (`record:<alias>[B]`, `union:<alias>[B, depth D]`). Read and checked
+    /// on every backend; no backend lowers it yet, so generation refuses it by
+    /// name (`generate/unsupported-feature`).
+    Inductive,
 }
 
 impl ForgeKind {
@@ -337,6 +346,7 @@ impl ForgeKind {
         "properties",
         "exploration",
         "view",
+        "inductive",
     ];
 
     /// This kind's `sce:kind` attribute value — the inverse of
@@ -384,6 +394,7 @@ impl ForgeKind {
             Self::Properties => "properties",
             Self::Exploration => "exploration",
             Self::View => "view",
+            Self::Inductive => "inductive",
         }
     }
 
@@ -422,6 +433,7 @@ impl ForgeKind {
             "properties" => Some(Self::Properties),
             "exploration" => Some(Self::Exploration),
             "view" => Some(Self::View),
+            "inductive" => Some(Self::Inductive),
             _ => None,
         }
     }
@@ -522,6 +534,10 @@ impl ForgeKind {
             // docs/adr/0151, D9: a view's value is held by the machine whose
             // variable it is, and its document is never held as an instance.
             Self::View => false,
+            // docs/adr/0164, D5: a value of a member is held in an arena by
+            // whoever holds the value; the document declares types and has no
+            // instance.
+            Self::Inductive => false,
         }
     }
 
@@ -630,6 +646,9 @@ impl ForgeKind {
             // runtime's `view` module, and a view's code is the circuit that
             // connects them.
             Self::View => RuntimeDep::ForgeRuntime,
+            // docs/adr/0164, D13: no backend lowers an inductive document yet,
+            // so it emits nothing and depends on nothing.
+            Self::Inductive => RuntimeDep::None,
         }
     }
 
@@ -669,6 +688,7 @@ impl ForgeKind {
                 | Self::Properties
                 | Self::Exploration
                 | Self::View
+                | Self::Inductive
         )
     }
 }
@@ -708,6 +728,7 @@ impl std::fmt::Display for ForgeKind {
             Self::Properties => write!(f, "properties"),
             Self::Exploration => write!(f, "exploration"),
             Self::View => write!(f, "view"),
+            Self::Inductive => write!(f, "inductive"),
         }
     }
 }
@@ -1483,6 +1504,11 @@ impl SchemaField {
             // refused where the schema is read, and has no start here.
             ValueType::Map { .. } | ValueType::Set { .. } => {
                 FieldStart::Unstarted("a map or a set".to_string())
+            }
+            // A tree of a member of an inductive document is built where it is
+            // declared only by a lowering that holds one (docs/adr/0164, D6).
+            ValueType::Inductive { .. } => {
+                FieldStart::Unstarted("a tree of a member of an inductive document".to_string())
             }
             // A scalar, a text and a byte string are one entry, taken above.
             ValueType::Scalar(_) | ValueType::Text { .. } | ValueType::Bytes { .. } => {
@@ -3790,7 +3816,8 @@ impl CborEntry {
             | ValueType::Union { .. }
             | ValueType::List { .. }
             | ValueType::Map { .. }
-            | ValueType::Set { .. } => None,
+            | ValueType::Set { .. }
+            | ValueType::Inductive { .. } => None,
         }
     }
 
@@ -5073,6 +5100,11 @@ pub struct ForgeImport {
     pub kind: ForgeKind,
     /// Alias used in expressions to reference the imported kind.
     pub alias: String,
+    /// `member=` on an import of an inductive document (docs/adr/0164, D1):
+    /// the one member of the document the alias names. Present exactly on an
+    /// import of `kind="inductive"`, which the parser holds every import to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub member: Option<String>,
     /// 1-based source line of the `<sce:import>` element in the
     /// importing document. Populated by `parse_imports` so later
     /// passes (e.g. `validate_and_enrich_imports`) can anchor their
@@ -7598,6 +7630,10 @@ pub enum ForgeDocument {
     /// A read model, or a document of relations. See [`ViewModel`].
     #[serde(rename = "view")]
     View(ViewModel),
+    /// A recursive group of types, records and unions that name each other.
+    /// See [`InductiveModel`].
+    #[serde(rename = "inductive")]
+    Inductive(InductiveModel),
 }
 
 impl ForgeDocument {
@@ -7634,6 +7670,7 @@ impl ForgeDocument {
             Self::Properties(m) => &m.name,
             Self::Exploration(m) => &m.name,
             Self::View(m) => &m.name,
+            Self::Inductive(m) => &m.name,
         }
     }
 
@@ -7672,6 +7709,7 @@ impl ForgeDocument {
             Self::Properties(_) => ForgeKind::Properties,
             Self::Exploration(_) => ForgeKind::Exploration,
             Self::View(_) => ForgeKind::View,
+            Self::Inductive(_) => ForgeKind::Inductive,
         }
     }
 
@@ -7769,6 +7807,9 @@ impl ForgeDocument {
             // A view's value is read where a machine holds it (docs/adr/0151,
             // D9), never through the alias of its document as a record.
             Self::View(_) => return None,
+            // An inductive document declares types, each imported one member at
+            // a time (docs/adr/0164, D1); its alias is never read as a record.
+            Self::Inductive(_) => return None,
         })
     }
 
@@ -7881,6 +7922,8 @@ impl ForgeDocument {
             // A declaration emits nothing, so it depends on nothing.
             Self::Properties(_) | Self::Exploration(_) => RuntimeDep::None,
             Self::View(_) => self.kind().max_runtime_dep(),
+            // No backend lowers an inductive document yet (docs/adr/0164, D13).
+            Self::Inductive(_) => RuntimeDep::None,
         }
     }
 }
@@ -8502,6 +8545,94 @@ impl UnionModel {
     /// The case for `variant`, if the document gives it one.
     pub fn case(&self, variant: &str) -> Option<&UnionCase> {
         self.cases.iter().find(|case| case.variant == variant)
+    }
+}
+
+// ── Inductive kind ─────────────────────────────────────────────
+
+/// Inductive document — docs/adr/0164, D1: a recursive group of types, one
+/// recursive scope, whose meaning is the least fixed point of the equations its
+/// members state (D2).
+///
+/// Schema (per `<scxml sce:kind="inductive">` body): one `<sce:record name>`
+/// per record member, holding a `<datamodel>` of fields written as an event
+/// schema's are, and one `<sce:union name>` per union member, holding a
+/// `<datamodel>` of one tag written as a union document's is. Inside the
+/// document a member is named `record:<name>` or `union:<name>`, with no
+/// import and no bracket; anything else is imported. The parser holds the
+/// document to every rule it states alone (each member on a cycle of the
+/// document, each with a finite value, no two of one name and none named as
+/// an import's alias: [`crate::forge::inductive`]); what needs the imported
+/// documents, a union member's cases against its tag's enum, is asked where the
+/// imports are read.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct InductiveModel {
+    pub name: String,
+    /// `sce:revision` on the root: which revision of the document this is, a
+    /// positive integer, the first when absent. A record member's field added
+    /// after the first says which revision added it (`ForgeField::since`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<u32>,
+    /// The members in document order.
+    pub members: Vec<InductiveMember>,
+    /// Post-preprocessor source position of the `<scxml sce:kind="inductive">`
+    /// root element, where a refusal of the whole document anchors.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_location: Option<SourceLocation>,
+}
+
+/// One member of an [`InductiveModel`]: a `<sce:record>` or a `<sce:union>`.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct InductiveMember {
+    /// The member's name, unique in its document: what a use names it by,
+    /// `record:<name>` or `union:<name>` inside the document and through an
+    /// import's `member` outside it.
+    pub name: String,
+    pub body: MemberBody,
+    /// Source line of the `<sce:record>` or `<sce:union>` element, where a
+    /// refusal of the member anchors.
+    #[serde(skip, default)]
+    pub source_line: Option<u32>,
+}
+
+/// What a member of an inductive document declares (docs/adr/0164, D1): a
+/// record's fields, or a union's tag and cases. Nothing in a member is written
+/// in a way a record or a union is not.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(tag = "sort", rename_all = "lowercase")]
+pub enum MemberBody {
+    /// A record member: its fields, read as an event schema's are, each of a
+    /// type that may name a member of its own document.
+    Record { fields: Vec<SchemaField> },
+    /// A union member: its tag and its cases, read as a union document's are,
+    /// a case's `record` a record member of its document or an imported event
+    /// schema. Its `name` is the member's.
+    Union(UnionModel),
+}
+
+impl InductiveMember {
+    /// Which constructor the member is.
+    pub fn sort(&self) -> crate::forge::value_type::MemberSort {
+        match self.body {
+            MemberBody::Record { .. } => crate::forge::value_type::MemberSort::Record,
+            MemberBody::Union(_) => crate::forge::value_type::MemberSort::Union,
+        }
+    }
+}
+
+impl InductiveModel {
+    /// The member named `name`, if the document declares one.
+    pub fn member(&self, name: &str) -> Option<&InductiveMember> {
+        self.members.iter().find(|member| member.name == name)
+    }
+
+    /// The revision of the document this is: what `sce:revision` declares,
+    /// and the first when it declares none.
+    pub fn revision(&self) -> u32 {
+        self.revision.unwrap_or(1)
     }
 }
 
@@ -9182,7 +9313,7 @@ mod tests {
     fn forge_kind_attr_names_round_trip() {
         assert_eq!(
             ForgeKind::ALL_ATTR_NAMES.len(),
-            32,
+            33,
             "the kind vocabulary changed size — every arm below counts it"
         );
         let mut seen: BTreeSet<&'static str> = BTreeSet::new();
@@ -9268,6 +9399,7 @@ mod tests {
             src: "a.scxml".into(),
             kind: ForgeKind::Codec,
             alias: "a".into(),
+            member: None,
             line: Some(42),
             embed_dispatch: None,
             flag_binds: Vec::new(),

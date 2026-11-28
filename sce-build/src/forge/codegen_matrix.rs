@@ -159,6 +159,11 @@ pub const fn kind_class(kind: ForgeKind) -> KindClass {
         // other backend refuses it by name ([`awaits_runtime`]), not as a
         // missing template.
         ForgeKind::View => KindClass::Generic,
+        // docs/adr/0164, D13: an inductive document is read and checked on
+        // every backend and lowered by the lanes of [`INDUCTIVE_BACKENDS`];
+        // every other backend refuses it by name ([`awaits_runtime`]), not as
+        // a missing template.
+        ForgeKind::Inductive => KindClass::Generic,
     }
 }
 
@@ -402,8 +407,22 @@ pub const fn template_ships(kind: ForgeKind, lang: Language) -> bool {
         // [`VIEW_BACKENDS`], the one list both this answer and
         // [`awaits_runtime`] read.
         ForgeKind::View => lists(VIEW_BACKENDS, lang),
+        // docs/adr/0164, D5 and D13: the node type and the arena of an
+        // inductive document ship on the backends of [`INDUCTIVE_BACKENDS`],
+        // the one list both this answer and [`awaits_runtime`] read.
+        ForgeKind::Inductive => lists(INDUCTIVE_BACKENDS, lang),
     }
 }
+
+/// The backends that lower an inductive document (docs/adr/0164, D13): the
+/// node type the generator writes for the document and the arena its values
+/// are held in. Rust, native, `no_std` and on `wasm32-unknown-unknown`, and
+/// C11 are its lanes, and each joins this list in the change that gives it the
+/// arena of its runtime, the template of the node type and the dispatch arm
+/// that renders it, and in no other change. No other backend joins it: each,
+/// and the Interpreter, refuses an inductive document by name
+/// (`generate/unsupported-feature`, [`crate::forge::inductive::document_unlowered`]).
+pub const INDUCTIVE_BACKENDS: &[Language] = &[];
 
 /// The backends that lower a view (docs/adr/0151, D11): Rust, native and on
 /// `wasm32-unknown-unknown`, is the lane, and joins this list in the change
@@ -717,6 +736,10 @@ pub const fn awaits_runtime(kind: ForgeKind, lang: Language) -> bool {
         // plan on every backend, and a backend that does not lower one refuses
         // it by name in its dispatch (`view/backend-unsupported`).
         ForgeKind::View => !lists(VIEW_BACKENDS, lang),
+        // docs/adr/0164, D13: an inductive document is read and checked on
+        // every backend, and a backend that does not lower one refuses it by
+        // name in its dispatch (`generate/unsupported-feature`).
+        ForgeKind::Inductive => !lists(INDUCTIVE_BACKENDS, lang),
         _ => false,
     }
 }
@@ -1349,7 +1372,10 @@ mod tests {
                     assert!(
                         matches!(
                             kind,
-                            ForgeKind::BroadcastLog | ForgeKind::Union | ForgeKind::View
+                            ForgeKind::BroadcastLog
+                                | ForgeKind::Union
+                                | ForgeKind::View
+                                | ForgeKind::Inductive
                         ) || kind.is_test_profile(),
                         "{kind:?} on {lang:?}"
                     );
@@ -1515,6 +1541,36 @@ mod tests {
         assert!(
             VIEW_BACKENDS.iter().all(|lang| *lang == Language::Rust),
             "a view is lowered by the Rust lane alone (docs/adr/0151, D11)"
+        );
+    }
+
+    /// docs/adr/0164, D13: an inductive document is read and checked on every
+    /// backend and lowered by none until its lanes land, so every backend lets
+    /// it through the matrix to the dispatch that refuses it by name, and none
+    /// emits it; the lanes that join are Rust and C11 alone.
+    #[test]
+    fn an_inductive_document_is_refused_by_name_on_every_backend_until_its_lanes_land() {
+        assert_eq!(kind_class(ForgeKind::Inductive), KindClass::Generic);
+        for &lang in Language::ALL {
+            let landed = INDUCTIVE_BACKENDS.contains(&lang);
+            assert_eq!(
+                lookup(ForgeKind::Inductive, lang),
+                if landed {
+                    EmitOutcome::Emit
+                } else {
+                    EmitOutcome::RuntimeMissing
+                },
+                "{lang:?}"
+            );
+            assert!(check(ForgeKind::Inductive, lang).is_ok(), "{lang:?}");
+            assert!(!ships_in_part(ForgeKind::Inductive, lang), "{lang:?}");
+        }
+        assert!(
+            INDUCTIVE_BACKENDS
+                .iter()
+                .all(|lang| matches!(lang, Language::Rust | Language::C11)),
+            "an inductive document is lowered by the Rust and C11 lanes alone \
+             (docs/adr/0164, D13)"
         );
     }
 

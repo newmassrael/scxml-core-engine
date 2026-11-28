@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- An import of an inductive document whose member names none of its
+     members (docs/adr/0164, D1). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="pair_no_member" sce:event-name="inductive.none">
+  <sce:import kind="inductive" src="pair_tree.scxml" member="Triple" as="Triple"/>
+  <datamodel>
+    <data id="triple" sce:type="record:Triple[8]" sce:direction="in"/>
+  </datamodel>
+</scxml>

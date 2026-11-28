@@ -214,6 +214,10 @@ pub enum Word {
     /// A union's head (docs/adr/0092, section 1.1). Its cases are nested
     /// under it, so the line names the word a shape closes the block with.
     Union,
+    /// An inductive document's head (docs/adr/0164, D1). Its members are
+    /// nested under it, so the line names the word a shape closes the block
+    /// with.
+    Inductive,
     /// The heads of the declaration kinds of the test profile
     /// (docs/SCE_TEST_PROFILE.md §11). What each declares is nested under
     /// it, so the line names the word a shape closes the block with.
@@ -413,6 +417,7 @@ impl Word {
         Word::BoundedCollection,
         Word::TextTemplate,
         Word::Union,
+        Word::Inductive,
         Word::TestTemplate,
         Word::TestPortType,
         Word::TestConfiguration,
@@ -603,6 +608,7 @@ fn en_word(w: Word) -> &'static str {
         Word::BoundedCollection => "bounded-collection",
         Word::TextTemplate => "text-template",
         Word::Union => "union",
+        Word::Inductive => "inductive",
         Word::TestTemplate => "test-template",
         Word::TestPortType => "test-port-type",
         Word::TestConfiguration => "test-configuration",
@@ -1143,6 +1149,7 @@ fn ko_word(w: Word) -> &'static str {
         Word::BoundedCollection => "유한컬렉션",
         Word::TextTemplate => "텍스트템플릿",
         Word::Union => "합타입",
+        Word::Inductive => "귀납형",
         Word::TestTemplate => "시험템플릿",
         Word::TestPortType => "시험포트형",
         Word::TestConfiguration => "시험구성",

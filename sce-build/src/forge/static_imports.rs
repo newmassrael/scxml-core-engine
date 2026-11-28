@@ -637,6 +637,15 @@ impl LentNames<'_> {
                 key: inner(key)?,
                 max: max.clone(),
             },
+            // docs/adr/0164, D13: no call crosses a tree of a member of an
+            // inductive document yet.
+            AlgorithmValueType::Inductive { .. } => {
+                return Err(format!(
+                    "its {} holds {}",
+                    self.what,
+                    crate::forge::value_type::inductive_unlowered(&ty.to_string())
+                ))
+            }
         })
     }
 }
@@ -807,7 +816,9 @@ fn value_signature(
                 AlgorithmValueType::Record { alias } => Ok(StaticSlot::RecordList(record(alias)?)),
                 other => Err(composed(other)),
             },
-            AlgorithmValueType::Map { .. } | AlgorithmValueType::Set { .. } => Err(composed(ty)),
+            AlgorithmValueType::Map { .. }
+            | AlgorithmValueType::Set { .. }
+            | AlgorithmValueType::Inductive { .. } => Err(composed(ty)),
             AlgorithmValueType::Optional { elem } => match &**elem {
                 // A value that may be absent, of a number, a `bool` or a text: the
                 // same type on both sides, handed over and taken back as it is

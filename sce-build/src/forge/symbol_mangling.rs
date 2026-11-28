@@ -467,6 +467,7 @@ fn forge_doc_name(doc: &ForgeDocument) -> &str {
         ForgeDocument::Properties(m) => &m.name,
         ForgeDocument::Exploration(m) => &m.name,
         ForgeDocument::View(m) => &m.name,
+        ForgeDocument::Inductive(m) => &m.name,
     }
 }
 

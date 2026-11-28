@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0164, D7: an algorithm that names the outcome of a write into an
+     inout value. No lowering holds one yet, so the write is refused by name. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="algorithm" name="assign_with_outcome">
+  <sce:signature>
+    <sce:param name="x" type="uint8"/>
+    <sce:return type="uint8"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="y" type="uint8" init="x"/>
+    <sce:assign target="y" expr="x" outcome="written"/>
+    <sce:return expr="y"/>
+  </sce:body>
+</scxml>

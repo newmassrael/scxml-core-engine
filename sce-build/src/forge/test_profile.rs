@@ -143,7 +143,12 @@ pub fn union_reached(ty: &ValueType, scope: &TypeScope) -> Option<String> {
             union_reached(key, scope).or_else(|| union_reached(value, scope))
         }
         TypeOf::Set { key, .. } => union_reached(key, scope),
-        TypeOf::Scalar(_) | TypeOf::Text { .. } | TypeOf::Bytes { .. } => None,
+        // A test's type holds no tree of a member of an inductive document,
+        // refused where the type is read (docs/adr/0164, D13).
+        TypeOf::Scalar(_)
+        | TypeOf::Text { .. }
+        | TypeOf::Bytes { .. }
+        | TypeOf::Inductive { .. } => None,
     }
 }
 
@@ -188,7 +193,10 @@ pub fn fieldless_record_reached(ty: &ValueType, scope: &TypeScope) -> Option<Str
             fieldless_record_reached(key, scope).or_else(|| fieldless_record_reached(value, scope))
         }
         TypeOf::Set { key, .. } => fieldless_record_reached(key, scope),
-        TypeOf::Scalar(_) | TypeOf::Text { .. } | TypeOf::Bytes { .. } => None,
+        TypeOf::Scalar(_)
+        | TypeOf::Text { .. }
+        | TypeOf::Bytes { .. }
+        | TypeOf::Inductive { .. } => None,
     }
 }
 
@@ -204,7 +212,8 @@ pub fn holds_float(ty: &ValueType) -> bool {
         TypeOf::Text { .. }
         | TypeOf::Bytes { .. }
         | TypeOf::Record { .. }
-        | TypeOf::Union { .. } => false,
+        | TypeOf::Union { .. }
+        | TypeOf::Inductive { .. } => false,
     }
 }
 
@@ -253,6 +262,10 @@ pub fn literal_of(ty: &ValueType, text: &str) -> Result<(), String> {
             "a type a literal is written for: a {} has no wire form and no literal \
              (docs/adr/0108, D7)",
             ty.constructor()
+        )),
+        // Nor a tree of a member of an inductive document (docs/adr/0164, D13).
+        TypeOf::Inductive { .. } => Err(crate::forge::value_type::inductive_unlowered(
+            &ty.to_string(),
         )),
     }
 }
@@ -330,6 +343,7 @@ pub fn matcher_admitted(form: &TestMatcherForm, ty: &ValueType) -> Result<(), St
             | TypeOf::List { .. }
             | TypeOf::Map { .. }
             | TypeOf::Set { .. }
+            | TypeOf::Inductive { .. }
             | TypeOf::Optional { .. } => false,
         },
         TestMatcherForm::RecordMatch { .. } => matches!(value, TypeOf::Record { .. }),

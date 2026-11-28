@@ -124,6 +124,13 @@ fn swift_saved_write(ty: &ValueType, value: &str, depth: usize) -> Result<String
         ValueType::Map { .. } | ValueType::Set { .. } => {
             return Err(crate::forge::value_type::map_unlowered(&ty.to_string()))
         }
+        // docs/adr/0164, D13: no lowering holds a value of a member of an
+        // inductive document yet.
+        ValueType::Inductive { .. } => {
+            return Err(crate::forge::value_type::inductive_unlowered(
+                &ty.to_string(),
+            ))
+        }
     })
 }
 
@@ -215,6 +222,11 @@ impl SavedReader<'_, '_> {
             // docs/adr/0108, D10: no Swift machine holds a map yet.
             ValueType::Map { .. } | ValueType::Set { .. } => {
                 return Err(crate::forge::value_type::map_unlowered(&ty.to_string()))
+            }
+            // docs/adr/0164, D13: no lowering holds a value of a member of an
+            // inductive document yet.
+            ValueType::Inductive { .. } => {
+                return Err(crate::forge::value_type::inductive_unlowered(&ty.to_string()))
             }
         })
     }
@@ -457,6 +469,13 @@ fn swift_bound_check(
         // docs/adr/0108, D7: no payload holds a map, which has no wire form.
         ValueType::Map { .. } | ValueType::Set { .. } => {
             return Err(crate::forge::value_type::map_unlowered(&ty.to_string()))
+        }
+        // docs/adr/0164, D13: no lowering holds a value of a member of an
+        // inductive document yet.
+        ValueType::Inductive { .. } => {
+            return Err(crate::forge::value_type::inductive_unlowered(
+                &ty.to_string(),
+            ))
         }
     })
 }

@@ -118,6 +118,9 @@
       <!-- docs/adr/0151, D1: a read model, a relational query over bounded
            keyed tables, or a document of relations (D5). -->
       <xs:enumeration value="view"/>
+      <!-- docs/adr/0164, D1: a recursive group of types, records and unions
+           that name each other, each a member imported one at a time. -->
+      <xs:enumeration value="inductive"/>
     </xs:restriction>
   </xs:simpleType>
 
@@ -933,6 +936,10 @@
            present (refused on the feature-model import itself, by the
            parser). -->
       <xs:attribute name="requires" type="xs:string"/>
+      <!-- docs/adr/0164, D1: the one member of an inductive document the
+           alias names, required on an import of kind="inductive" and refused
+           on every other (the parser's rule). -->
+      <xs:attribute name="member" type="xs:NCName"/>
     </xs:complexType>
   </xs:element>
 
@@ -1194,6 +1201,34 @@
     <xs:complexType>
       <xs:attribute name="variant" type="xs:string" use="required"/>
       <xs:attribute name="record" type="xs:NCName"/>
+    </xs:complexType>
+  </xs:element>
+
+  <!-- docs/adr/0164, D1 — the members of a `sce:kind="inductive"`
+       document, each holding a <datamodel>: a record member's fields, written
+       as an event schema's are, or a union member's one tag and its cases,
+       written as a union document's are. Inside the document a member is
+       named `record:<name>` or `union:<name>`, with no import. That each
+       member lies on a cycle of the document, has a finite value and has a
+       name of its own are the parser's rules (`inductive/member-not-recursive`,
+       `inductive/uninhabited`, `inductive/member-name-taken`). -->
+  <xs:element name="record">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:any namespace="##any" processContents="lax"
+                minOccurs="0" maxOccurs="unbounded"/>
+      </xs:sequence>
+      <xs:attribute name="name" type="xs:NCName" use="required"/>
+    </xs:complexType>
+  </xs:element>
+
+  <xs:element name="union">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:any namespace="##any" processContents="lax"
+                minOccurs="0" maxOccurs="unbounded"/>
+      </xs:sequence>
+      <xs:attribute name="name" type="xs:NCName" use="required"/>
     </xs:complexType>
   </xs:element>
 
@@ -2371,6 +2406,35 @@
     <xs:complexType>
       <xs:attribute name="target" type="xs:string" use="required"/>
       <xs:attribute name="expr" type="xs:string" use="required"/>
+      <!-- docs/adr/0164, D7: the outcome a write that adds nodes to an inout
+           value of an inductive type names, of
+           sce:std/collection/put_outcome.scxml, on an algorithm that cannot
+           fail. No lowering holds one yet, and the parser refuses it by name
+           (generate/unsupported-feature). -->
+      <xs:attribute name="outcome" type="xs:NCName"/>
+    </xs:complexType>
+  </xs:element>
+
+  <!-- docs/adr/0164, D8 — a local function of an algorithm document, with a
+       <sce:signature> and a <sce:body> as the entry has, callable from the
+       entry and from the document's other functions; and the measure of a
+       function on a cycle of calls, a parameter of a member type each
+       recursive call takes a strict part of, an element apart from a loop's
+       <sce:decreases>. No lowering holds either yet, and the parser refuses
+       each by name (generate/unsupported-feature). -->
+  <xs:element name="function">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:any namespace="##any" processContents="lax"
+                minOccurs="0" maxOccurs="unbounded"/>
+      </xs:sequence>
+      <xs:attribute name="name" type="xs:NCName" use="required"/>
+    </xs:complexType>
+  </xs:element>
+
+  <xs:element name="measure">
+    <xs:complexType>
+      <xs:attribute name="param" type="xs:NCName" use="required"/>
     </xs:complexType>
   </xs:element>
 

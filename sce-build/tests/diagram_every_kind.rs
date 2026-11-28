@@ -48,6 +48,10 @@ const PICTURES: &[(&str, &[&str])] = &[
     // reading is the pseudocode page.
     ("feature-model", &[]),
     ("filter", &["dataflow.svg"]),
+    // An inductive document is its members, each a record or a union; its
+    // reading is the pseudocode page, where each member is a line with its
+    // fields or its cases nested under it (docs/adr/0164, D1).
+    ("inductive", &[]),
     ("interpolation", &["curve.svg"]),
     ("link", &["structure.svg"]),
     ("lookup", &["mapping.svg"]),

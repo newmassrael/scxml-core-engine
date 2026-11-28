@@ -502,7 +502,7 @@ producer side really holds is that it says when it did not validate.
 
 The `sce:kind` attribute on the root `<scxml>` element selects the
 forge kind the document compiles to. The closed value set is the
-thirty-two variants of `ForgeKind`, written in the `sce:kind` attribute
+thirty-three variants of `ForgeKind`, written in the `sce:kind` attribute
 as the kebab-case tokens below (source of truth:
 `sce-build/src/forge/model.rs` `ForgeKind::from_attr`; see
 `forge_kinds_catalog.md` for the stateful/stateless/inline-eligible
@@ -518,7 +518,36 @@ text-template                         union
 test-template          test-port-type test-component
 test-configuration     test-case      test-suite
 properties             exploration  view
+inductive
 ```
+
+`inductive` (docs/adr/0164, D1) is a recursive group of types: one `<sce:record name>` per
+record member, holding a `<datamodel>` of fields written as an event schema's are
+(`sce:direction="in"`), and one `<sce:union name>` per union member, holding a
+`<datamodel>` of one tag written as a union document's is, a case's `record` an
+imported event schema or a record member of the document. Inside the document a member
+is named `record:<name>` or `union:<name>`, with no import and no bracket
+(`validation/attribute-rule-violated` on a bracket there). Every member lies on a cycle
+of the document (`inductive/member-not-recursive`), has a finite value, the least fixed
+point of the equations its members state (`inductive/uninhabited`, naming the field that
+cannot be filled), and has a name no other member and no import's alias has
+(`inductive/member-name-taken`); a later revision adds no field that holds a member of
+its own document (`validation/attribute-rule-violated` on `sce:since`); and a union
+member's cases are judged against its tag's enum as a union document's are. Another
+document imports one member, `<sce:import kind="inductive" src member as>`, `member`
+required on that import and refused on every other, and states its node bound where it
+uses it, `record:<alias>[N]` or `union:<alias>[N]`, with a depth bound after a comma
+where it states one, `union:<alias>[N, depth D]`, each bound a number or `name=N` moved
+by `--limit`. A use with no bracket, a depth bound past the node bound and a bracket on a
+record or a union that is no member are `validation/attribute-rule-violated`; a node bound
+below its member's least value, or a depth bound below its least depth, as written or
+after a build moved it, is `inductive/bound-below-least-value`; a `member` that names no
+member of the document is `validation/invalid-attribute`. A `sce-static` variable of a
+member is built whole from its `<sce:set>`s, as a record variable is. No backend lowers a
+value of a member yet: generating an inductive document, and every position that holds
+such a value, is refused by name (`generate/unsupported-feature`); so are an
+algorithm's `<sce:function>`, `<sce:measure>` and an `<sce:assign outcome>`, whose
+recursion D8 decides. `sce-codegen model` refuses each variable of a member by name.
 
 `properties` and `exploration` are the documents of a formal judgement of one machine
 (docs/adr/0115, D15), declarations that emit nothing on any backend and are read by
@@ -11788,7 +11817,7 @@ assertions is held to.
 
 ---
 
-## Appendix — `DiagnosticCode` index (595 codes)
+## Appendix — `DiagnosticCode` index (599 codes)
 
 This appendix is the **drift-guarded coverage target** for the
 `acceptance_doc_covers_every_code` test. Every slash-path string in
@@ -12102,6 +12131,10 @@ Codes that the author can avoid by writing a better SCXML /
 | `view/expression-may-fail` | Validation |
 | `view/aggregate-may-overflow` | Validation |
 | `view/backend-unsupported` | Generate |
+| `inductive/member-not-recursive` | Validation |
+| `inductive/uninhabited` | Validation |
+| `inductive/member-name-taken` | Validation |
+| `inductive/bound-below-least-value` | Validation |
 | `timer/period-below-tick-rate` | Validation |
 | `timer/slot-overflow` | Mesh Deploy |
 | `extern/symbol-not-in-whitelist` | Validation |

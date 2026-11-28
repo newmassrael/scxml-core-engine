@@ -122,6 +122,7 @@ impl BoundedPart {
             | AlgorithmValueType::List { .. }
             | AlgorithmValueType::Map { .. }
             | AlgorithmValueType::Set { .. }
+            | AlgorithmValueType::Inductive { .. }
             | AlgorithmValueType::Optional { .. } => None,
         }
     }
@@ -413,7 +414,8 @@ impl RustAlgorithmMaps {
             | AlgorithmValueType::Record { .. }
             | AlgorithmValueType::Union { .. }
             | AlgorithmValueType::List { .. }
-            | AlgorithmValueType::Optional { .. } => return,
+            | AlgorithmValueType::Optional { .. }
+            | AlgorithmValueType::Inductive { .. } => return,
         };
         self.held.insert(
             name.to_string(),
@@ -596,6 +598,7 @@ impl MapSpelling {
                 | AlgorithmValueType::List { .. }
                 | AlgorithmValueType::Map { .. }
                 | AlgorithmValueType::Set { .. }
+                | AlgorithmValueType::Inductive { .. }
                 | AlgorithmValueType::Optional { .. } => None,
             };
             let bound = match (stated, param) {
@@ -635,7 +638,8 @@ impl MapSpelling {
             | AlgorithmValueType::Record { .. }
             | AlgorithmValueType::Union { .. }
             | AlgorithmValueType::List { .. }
-            | AlgorithmValueType::Optional { .. } => None,
+            | AlgorithmValueType::Optional { .. }
+            | AlgorithmValueType::Inductive { .. } => None,
         })
     }
 }

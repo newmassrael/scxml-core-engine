@@ -248,6 +248,10 @@ fn declarations(parsed: &ParsedForge) -> Vec<(&str, Declared)> {
         // and held unique by the view parser; its expressions read them in the
         // scope its plan builds (docs/adr/0151, D1).
         | ForgeDocument::View(_)
+        // A member is named by a type, `record:<name>` or `union:<name>`,
+        // never by an expression, and the uniqueness of a member's name is
+        // the inductive parser's (docs/adr/0164, D2).
+        | ForgeDocument::Inductive(_)
         | ForgeDocument::Statechart(_) => {}
     }
     out

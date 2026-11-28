@@ -187,6 +187,10 @@ pub enum Construct {
     /// A `<send>` of an observer, which is read by nothing but the properties
     /// and sends nothing (docs/adr/0115, D15).
     ObserverSend,
+    /// A variable that holds a value of a member of an inductive document, by
+    /// its id (docs/adr/0164, D11): the model holds such a value in its
+    /// canonical preorder form, which no translation writes yet.
+    Inductive(String),
 }
 
 impl fmt::Display for Construct {
@@ -241,6 +245,12 @@ impl fmt::Display for Construct {
             ),
             Construct::ObserverSend => f.write_str(
                 "a <send>, and an observer sends nothing: it is read by the properties alone",
+            ),
+            Construct::Inductive(id) => write!(
+                f,
+                "`{id}` holds a value of a member of an inductive document, a tree the model \
+                 holds in its canonical preorder form, which no translation writes yet \
+                 (docs/adr/0164, D11)"
             ),
         }
     }
@@ -863,6 +873,16 @@ impl<'m> Writer<'m> {
             let place = format!("the <data> `{}`", variable.id);
             if !is_tla_identifier(&variable.id) {
                 self.refuse(place.clone(), Construct::Name(variable.id.clone()));
+            }
+            // docs/adr/0164, D11: a tree has no translation into the integers
+            // and the booleans, and is refused by name, whatever it starts as.
+            if variable
+                .value_type
+                .as_ref()
+                .is_some_and(|ty| !ty.member_uses().is_empty())
+            {
+                self.refuse(place, Construct::Inductive(variable.id.clone()));
+                continue;
             }
             if !variable.src.is_empty() || !variable.content.trim().is_empty() {
                 self.refuse(

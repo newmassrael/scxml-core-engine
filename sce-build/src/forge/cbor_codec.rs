@@ -109,7 +109,8 @@ pub fn unlowered_part(e: &CborEntry) -> Option<&ValueType> {
         | ValueType::Record { .. }
         | ValueType::Union { .. }
         | ValueType::Map { .. }
-        | ValueType::Set { .. } => false,
+        | ValueType::Set { .. }
+        | ValueType::Inductive { .. } => false,
     };
     (!printed).then_some(present)
 }
@@ -432,7 +433,8 @@ pub(crate) fn record_field(ty: &ValueType) -> Option<(&'static str, Option<u32>)
         | ValueType::Union { .. }
         | ValueType::List { .. }
         | ValueType::Map { .. }
-        | ValueType::Set { .. } => None,
+        | ValueType::Set { .. }
+        | ValueType::Inductive { .. } => None,
     }
 }
 
@@ -861,7 +863,8 @@ fn scalar_record_field_type(l: &LangCtx, ty: &ValueType) -> String {
         | ValueType::Union { .. }
         | ValueType::List { .. }
         | ValueType::Map { .. }
-        | ValueType::Set { .. } => String::new(),
+        | ValueType::Set { .. }
+        | ValueType::Inductive { .. } => String::new(),
     }
 }
 
