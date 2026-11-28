@@ -5005,6 +5005,53 @@
             "tables"
           ],
           "type": "object"
+        },
+        {
+          "description": "A recursive group of types, records and unions that name each other. See [`InductiveModel`].",
+          "properties": {
+            "kind": {
+              "enum": [
+                "inductive"
+              ],
+              "type": "string"
+            },
+            "members": {
+              "description": "The members in document order.",
+              "items": {
+                "$ref": "#/definitions/InductiveMember"
+              },
+              "type": "array"
+            },
+            "name": {
+              "type": "string"
+            },
+            "revision": {
+              "description": "`sce:revision` on the root: which revision of the document this is, a positive integer, the first when absent. A record member's field added after the first says which revision added it (`ForgeField::since`).",
+              "format": "uint32",
+              "minimum": 0.0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "source_location": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/SourceLocation"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Post-preprocessor source position of the `<scxml sce:kind=\"inductive\">` root element, where a refusal of the whole document anchors."
+            }
+          },
+          "required": [
+            "kind",
+            "members",
+            "name"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -5234,6 +5281,13 @@
             }
           ],
           "description": "Kind of the imported document (for validation and API generation)."
+        },
+        "member": {
+          "description": "`member=` on an import of an inductive document (docs/adr/0164, D1): the one member of the document the alias names. Present exactly on an import of `kind=\"inductive\"`, which the parser holds every import to.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "presence": {
           "description": "The condition under which this import is present, in a statechart written against a feature model (ADR 0057 §7); see [`crate::model::State::presence`]. `None` in a forge document, which is written against none.",
@@ -5499,6 +5553,13 @@
             "view"
           ],
           "type": "string"
+        },
+        {
+          "description": "A recursive group of types — docs/adr/0164, D1: records and unions, each a member, that may name each other and the types the document imports. Its meaning is the least fixed point of the equations its members state, so a value of a member is a finite tree; a use of a member outside its document states its node bound (`record:<alias>[B]`, `union:<alias>[B, depth D]`). Read and checked on every backend; no backend lowers it yet, so generation refuses it by name (`generate/unsupported-feature`).",
+          "enum": [
+            "inductive"
+          ],
+          "type": "string"
         }
       ]
     },
@@ -5649,6 +5710,23 @@
       },
       "required": [
         "queue_ref"
+      ],
+      "type": "object"
+    },
+    "InductiveMember": {
+      "description": "One member of an [`InductiveModel`]: a `<sce:record>` or a `<sce:union>`.",
+      "properties": {
+        "body": {
+          "$ref": "#/definitions/MemberBody"
+        },
+        "name": {
+          "description": "The member's name, unique in its document: what a use names it by, `record:<name>` or `union:<name>` inside the document and through an import's `member` outside it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "body",
+        "name"
       ],
       "type": "object"
     },
@@ -6479,6 +6557,81 @@
             "assumed"
           ],
           "type": "string"
+        }
+      ]
+    },
+    "MemberBody": {
+      "description": "What a member of an inductive document declares (docs/adr/0164, D1): a record's fields, or a union's tag and cases. Nothing in a member is written in a way a record or a union is not.",
+      "oneOf": [
+        {
+          "description": "A record member: its fields, read as an event schema's are, each of a type that may name a member of its own document.",
+          "properties": {
+            "fields": {
+              "items": {
+                "$ref": "#/definitions/ForgeField_for_ValueType"
+              },
+              "type": "array"
+            },
+            "sort": {
+              "enum": [
+                "record"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "fields",
+            "sort"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A union member: its tag and its cases, read as a union document's are, a case's `record` a record member of its document or an imported event schema. Its `name` is the member's.",
+          "properties": {
+            "cases": {
+              "description": "The cases in document order.",
+              "items": {
+                "$ref": "#/definitions/UnionCase"
+              },
+              "type": "array"
+            },
+            "name": {
+              "type": "string"
+            },
+            "sort": {
+              "enum": [
+                "union"
+              ],
+              "type": "string"
+            },
+            "source_location": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/SourceLocation"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Post-preprocessor source position of the `<scxml sce:kind=\"union\">` root element, where a refusal of the whole document anchors."
+            },
+            "tag": {
+              "description": "The tag's key: the `id` of the one `<data>`, the key a value's tag is written under beside the case's fields.",
+              "type": "string"
+            },
+            "tag_enum": {
+              "description": "The alias of the imported enum the tag is a value of.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "cases",
+            "name",
+            "sort",
+            "tag",
+            "tag_enum"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -9931,6 +10084,82 @@
             "param"
           ],
           "type": "object"
+        },
+        {
+          "properties": {
+            "depth": {
+              "anyOf": [
+                {
+                  "format": "uint32",
+                  "minimum": 1.0,
+                  "type": "integer"
+                },
+                {
+                  "pattern": "^\\$[A-Za-z_][A-Za-z0-9_]*$",
+                  "type": "string"
+                }
+              ]
+            },
+            "nodes": {
+              "anyOf": [
+                {
+                  "format": "uint32",
+                  "minimum": 1.0,
+                  "type": "integer"
+                },
+                {
+                  "pattern": "^\\$[A-Za-z_][A-Za-z0-9_]*$",
+                  "type": "string"
+                }
+              ]
+            },
+            "record": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "nodes",
+            "record"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "depth": {
+              "anyOf": [
+                {
+                  "format": "uint32",
+                  "minimum": 1.0,
+                  "type": "integer"
+                },
+                {
+                  "pattern": "^\\$[A-Za-z_][A-Za-z0-9_]*$",
+                  "type": "string"
+                }
+              ]
+            },
+            "nodes": {
+              "anyOf": [
+                {
+                  "format": "uint32",
+                  "minimum": 1.0,
+                  "type": "integer"
+                },
+                {
+                  "pattern": "^\\$[A-Za-z_][A-Za-z0-9_]*$",
+                  "type": "string"
+                }
+              ]
+            },
+            "union": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "nodes",
+            "union"
+          ],
+          "type": "object"
         }
       ],
       "description": "A type of the one type grammar (docs/adr/0086, section 1): a scalar's bare name, or an object keyed by its constructor, its bound beside it."
@@ -11050,6 +11279,82 @@
           },
           "required": [
             "param"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "depth": {
+              "anyOf": [
+                {
+                  "format": "uint32",
+                  "minimum": 1.0,
+                  "type": "integer"
+                },
+                {
+                  "pattern": "^\\$[A-Za-z_][A-Za-z0-9_]*$",
+                  "type": "string"
+                }
+              ]
+            },
+            "nodes": {
+              "anyOf": [
+                {
+                  "format": "uint32",
+                  "minimum": 1.0,
+                  "type": "integer"
+                },
+                {
+                  "pattern": "^\\$[A-Za-z_][A-Za-z0-9_]*$",
+                  "type": "string"
+                }
+              ]
+            },
+            "record": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "nodes",
+            "record"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "depth": {
+              "anyOf": [
+                {
+                  "format": "uint32",
+                  "minimum": 1.0,
+                  "type": "integer"
+                },
+                {
+                  "pattern": "^\\$[A-Za-z_][A-Za-z0-9_]*$",
+                  "type": "string"
+                }
+              ]
+            },
+            "nodes": {
+              "anyOf": [
+                {
+                  "format": "uint32",
+                  "minimum": 1.0,
+                  "type": "integer"
+                },
+                {
+                  "pattern": "^\\$[A-Za-z_][A-Za-z0-9_]*$",
+                  "type": "string"
+                }
+              ]
+            },
+            "union": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "nodes",
+            "union"
           ],
           "type": "object"
         }
