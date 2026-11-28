@@ -213,9 +213,13 @@ fn conform(value: &Yaml, ty: &ValueType, env: &dyn TypeEnv, at: &str) -> Result<
         | ValueType::List { .. }
         | ValueType::Map { .. }
         | ValueType::Set { .. }
-        | ValueType::Decimal(_) => Err(fault(format!(
-            "is null, and a value of `{ty}` is never absent"
-        ))),
+        | ValueType::Decimal(_)
+            if value.is_null() =>
+        {
+            Err(fault(format!(
+                "is null, and a value of `{ty}` is never absent"
+            )))
+        }
         ValueType::Scalar(scalar) => scalar_json(value, scalar, env).map_err(fault),
         ValueType::Text { max } => {
             let Yaml::String(text) = value else {
