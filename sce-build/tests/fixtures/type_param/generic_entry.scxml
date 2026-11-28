@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A generic event schema (docs/adr/0166, D1): the type of its element is the
+     type parameter E, a key and an entry, and its label is a text bounded by
+     the bound parameter N, of at least two bytes. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="generic_entry" sce:event-name="type_param.entry">
+  <sce:type-param name="E" of="key entry"/>
+  <sce:bound-param name="N" min="2"/>
+  <datamodel>
+    <data id="element" sce:type="$E" sce:direction="in"/>
+    <data id="label" sce:type="string[$N]" sce:direction="in"/>
+    <data id="counter" sce:type="uint32" sce:direction="in"/>
+  </datamodel>
+</scxml>

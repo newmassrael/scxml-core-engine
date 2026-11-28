@@ -510,3 +510,63 @@ fn the_command_line_binds_the_root_document_alone() {
     assert!(!ok, "{said}");
     assert!(said.contains("type-param/argument-flag-in-a-set"), "{said}");
 }
+
+/// The documents of `sce-build/tests/fixtures/type_param/`: a generic of each
+/// parametric sort the grammar declares, and an importer of each that passes
+/// every sort of argument. They are the documents of the checkout that write
+/// each declaration and each argument, so a reader that stopped taking one is
+/// seen here as well as by the grammar's own sweep.
+#[test]
+fn the_fixtures_declare_every_parameter_and_pass_every_argument() {
+    let dir = repo_root().join("sce-build/tests/fixtures/type_param");
+    let read = |name: &str| {
+        std::fs::read_to_string(dir.join(name)).unwrap_or_else(|e| panic!("read {name}: {e}"))
+    };
+    let entry = parse(&read("generic_entry.scxml"));
+    assert_eq!(entry.parameters.types[0].name, "E");
+    assert_eq!(
+        entry.parameters.types[0].classes,
+        [TypeClass::Key, TypeClass::Entry]
+    );
+    assert_eq!(entry.parameters.bounds[0].name, "N");
+    assert_eq!(entry.parameters.bounds[0].min, 2);
+    let first_of = parse(&read("first_of.scxml"));
+    assert_eq!(first_of.parameters.types[0].name, "T");
+    assert_eq!(first_of.parameters.algorithms[0].name, "before");
+
+    let holder = parse(&read("entry_holder.scxml"));
+    let arguments = &holder.imports[0].arguments;
+    assert_eq!(arguments.types[0].name, "E");
+    assert_eq!(arguments.types[0].ty.to_string(), "string[tag_text=32]");
+    assert_eq!(arguments.bounds[0].name, "N");
+    assert_eq!(arguments.bounds[0].bound.max, 256);
+    let ordered = parse(&read("ordered_first.scxml"));
+    let generic = ordered
+        .imports
+        .iter()
+        .find(|import| import.alias == "first_of")
+        .expect("the import of the generic");
+    assert_eq!(generic.arguments.types[0].name, "T");
+    assert_eq!(generic.arguments.algorithms[0].name, "before");
+    assert_eq!(generic.arguments.algorithms[0].alias, "less_than");
+
+    // Every argument given, each import of a generic is refused by name where
+    // it would be read as an instance, which this build makes none of (D5).
+    for (importer, alias) in [(&holder, "Entry"), (&ordered, "first_of")] {
+        let import = importer
+            .imports
+            .iter()
+            .find(|import| import.alias == alias)
+            .expect("the import of the generic");
+        let refused = ImportSource::read(&dir, import)
+            .expect("the generic reads")
+            .parse()
+            .expect_err("no instance is made");
+        let got = code_of(&refused).0;
+        assert!(
+            matches!(got, DiagnosticCode::GenerateUnsupportedFeature),
+            "{alias}: {}",
+            got.as_str()
+        );
+    }
+}

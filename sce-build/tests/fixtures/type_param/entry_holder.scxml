@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- An event schema that holds the generic entry beside this file, passing its
+     type parameter a text and its bound parameter a named limit (docs/adr/0166,
+     D3). Every argument is given, and the import is refused by name where it
+     would be read as an instance, since this build makes none (D5). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="entry_holder" sce:event-name="type_param.holder">
+  <sce:import kind="event-schema" src="generic_entry.scxml" as="Entry">
+    <sce:type-arg name="E" type="string[tag_text=32]"/>
+    <sce:bound-arg name="N" bound="tags_max=256"/>
+  </sce:import>
+  <datamodel>
+    <data id="inner" sce:type="record:Entry" sce:direction="in"/>
+  </datamodel>
+</scxml>

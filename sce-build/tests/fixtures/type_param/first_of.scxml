@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A generic algorithm (docs/adr/0166, D1 and D2): whether a comes before b,
+     of the type parameter T, by the algorithm parameter before, which its
+     body calls by name. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="algorithm" name="first_of">
+  <sce:type-param name="T" of="key"/>
+  <sce:algorithm-param name="before">
+    <sce:signature>
+      <sce:param name="x" type="$T"/>
+      <sce:param name="y" type="$T"/>
+      <sce:return type="bool"/>
+    </sce:signature>
+  </sce:algorithm-param>
+  <sce:signature>
+    <sce:param name="a" type="$T"/>
+    <sce:param name="b" type="$T"/>
+    <sce:return type="bool"/>
+  </sce:signature>
+  <sce:body>
+    <sce:return expr="before(a, b)"/>
+  </sce:body>
+</scxml>

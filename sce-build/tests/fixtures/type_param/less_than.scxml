@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The order an importer of first_of passes it as its algorithm argument:
+     whether x is below y. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="algorithm" name="less_than">
+  <sce:signature>
+    <sce:param name="x" type="uint32"/>
+    <sce:param name="y" type="uint32"/>
+    <sce:return type="bool"/>
+  </sce:signature>
+  <sce:body>
+    <sce:return expr="x &lt; y"/>
+  </sce:body>
+</scxml>
