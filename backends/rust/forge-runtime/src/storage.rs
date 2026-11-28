@@ -68,12 +68,13 @@ use crate::codec::CodecError;
 
 #[cfg(feature = "alloc")]
 pub use crate::capped::{CappedBytes, CappedStr, CappedVec};
-#[cfg(feature = "alloc")]
-pub use sce_portable_bytes::HeapBytes;
-pub use sce_portable_bytes::{InlineBytes, SceBytes};
-// The language's list, hard-bounded on every profile: what a CBOR map holds a
-// list of records in (docs/adr/0086, section 7.4), and no codec container.
-pub use sce_portable_bytes::BoundedList;
+// The language's byte string and list, hard-bounded on every storage: what a
+// profile holds a byte string in, and what a CBOR map holds a list of records in
+// (docs/adr/0086, sections 7.4 and 16.3). Where each keeps its elements is the
+// last parameter of its type, `crate::portable::Inline` or
+// `crate::portable::Heap`, apart from this module's profiles of the same
+// names, which say how a codec's owned form holds each field.
+pub use sce_portable_bytes::{BoundedList, SceBytes};
 
 /// A bounded or growable sequence of `T`, as a codec's owned list field.
 ///
@@ -479,13 +480,13 @@ pub struct Inline;
 impl Copying for Heap {}
 impl Copying for Inline {}
 
-/// The bytes [`Heap`] holds: growable, for a field of any bound.
+/// The bytes [`Heap`] holds: grown on the heap, for a field of any bound.
 #[cfg(feature = "alloc")]
-pub type GrowBytes = HeapBytes<{ usize::MAX }>;
+pub type GrowBytes = SceBytes<{ usize::MAX }, sce_portable_bytes::Heap>;
 
-/// The text [`Heap`] holds: growable, for a field of any bound.
+/// The text [`Heap`] holds: grown on the heap, for a field of any bound.
 #[cfg(feature = "alloc")]
-pub type GrowStr = HeapStr<{ usize::MAX }>;
+pub type GrowStr = SceString<{ usize::MAX }, sce_portable_bytes::Heap>;
 
 /// The list [`Heap`] holds: growable, for a field of any bound. A deployment's
 /// file on a heap node names it for a field it gives no capacity, so the file
@@ -564,61 +565,42 @@ impl<T> HeldList for alloc::vec::Vec<T> {
 
 // ── text containers ──────────────────────────────────────────────
 
-// The containers are `sce-portable-bytes`'; only the codec's reading of them as
-// a [`SceStr`] is this crate's. `SceString` beside them is the language's text
-// type (an algorithm's record field), hard-bounded on every profile and no
-// codec container (docs/adr/0086, section 7.4).
-#[cfg(feature = "alloc")]
-pub use sce_portable_bytes::HeapStr;
-pub use sce_portable_bytes::{InlineStr, SceString};
+// The container is the language's text, `sce-portable-bytes`', hard-bounded on
+// every storage (docs/adr/0086, sections 7.4 and 16.3); only the codec's
+// reading of it as a [`SceStr`] is this crate's.
+pub use sce_portable_bytes::SceString;
 
-/// The codec's reading of a text container: the copy-in is the container's own
-/// fallible `from_text`, its capacity error relabelled as the codec's.
-macro_rules! sce_str_impl {
-    ($storage:ident) => {
-        impl<const N: usize> SceStr for $storage<N> {
-            fn from_view(s: &str) -> Result<Self, CodecError> {
-                Self::from_text(s).map_err(CodecError::from)
-            }
+/// The codec's reading of a text: the copy-in is the text's own fallible
+/// `from_text`, its capacity error relabelled as the codec's.
+impl<const N: usize, S: sce_portable_bytes::ListStorage> SceStr for SceString<N, S> {
+    fn from_view(s: &str) -> Result<Self, CodecError> {
+        Self::from_text(s).map_err(CodecError::from)
+    }
 
-            fn as_str(&self) -> &str {
-                Self::as_str(self)
-            }
+    fn as_str(&self) -> &str {
+        Self::as_str(self)
+    }
 
-            fn try_push_str(&mut self, s: &str) -> Result<(), CodecError> {
-                Self::try_push_str(self, s).map_err(CodecError::from)
-            }
-        }
-    };
+    fn try_push_str(&mut self, s: &str) -> Result<(), CodecError> {
+        Self::try_push_str(self, s).map_err(CodecError::from)
+    }
 }
-
-#[cfg(feature = "alloc")]
-sce_str_impl!(HeapStr);
-sce_str_impl!(InlineStr);
 
 // ── byte containers ──────────────────────────────────────────────
 
-/// `SceByteBuf` over the two `sce-portable-bytes` profiles. The construction
-/// logic lives in that crate (shared with the statechart-emit runtime); this
-/// only re-labels its capacity error as the codec error a generated
-/// `try_into_owned` already threads.
-macro_rules! byte_buf_impl {
-    ($storage:ident) => {
-        impl<const N: usize> SceByteBuf for $storage<N> {
-            fn from_slice(b: &[u8]) -> Result<Self, CodecError> {
-                Self::from_slice(b).map_err(CodecError::from)
-            }
+/// `SceByteBuf` over the language's byte string, in either storage. The
+/// construction logic lives in `sce-portable-bytes` (shared with the
+/// statechart-emit runtime); this only re-labels its capacity error as the
+/// codec error a generated `try_into_owned` already threads.
+impl<const N: usize, S: sce_portable_bytes::ListStorage> SceByteBuf for SceBytes<N, S> {
+    fn from_slice(b: &[u8]) -> Result<Self, CodecError> {
+        Self::from_slice(b).map_err(CodecError::from)
+    }
 
-            fn as_slice(&self) -> &[u8] {
-                Self::as_slice(self)
-            }
-        }
-    };
+    fn as_slice(&self) -> &[u8] {
+        Self::as_slice(self)
+    }
 }
-
-#[cfg(feature = "alloc")]
-byte_buf_impl!(HeapBytes);
-byte_buf_impl!(InlineBytes);
 
 /// Bytes of at most `CAP`, held by value in an array of `CAP` and a length:
 /// a byte string a value holds as its own, as an identifier or a key is, which
@@ -793,17 +775,23 @@ mod tests {
 
     #[test]
     fn inline_str_is_bounded_even_where_heap_exists() {
-        assert!(InlineStr::<4>::from_view("abcd").is_ok());
-        assert_eq!(
-            InlineStr::<4>::from_view("abcde"),
-            Err(CodecError::CapacityExceeded)
-        );
+        type Text = SceString<4, sce_portable_bytes::Inline>;
+        assert!(Text::from_view("abcd").is_ok());
+        assert_eq!(Text::from_view("abcde"), Err(CodecError::CapacityExceeded));
     }
 
+    // A text on the heap holds its bound as one in the value does
+    // (docs/adr/0086, section 16.3): the growing profile's text is the one of
+    // the largest bound.
     #[cfg(feature = "alloc")]
     #[test]
-    fn heap_str_is_unbounded() {
-        let s = HeapStr::<4>::from_view("far past four").unwrap();
+    fn a_heap_text_holds_its_bound_and_the_growing_profile_grows() {
+        type Text = SceString<4, sce_portable_bytes::Heap>;
+        assert_eq!(
+            Text::from_view("far past four"),
+            Err(CodecError::CapacityExceeded)
+        );
+        let s = GrowStr::from_view("far past four").unwrap();
         assert_eq!(s.as_str(), "far past four");
         assert_eq!(s, "far past four");
     }
@@ -815,7 +803,7 @@ mod tests {
     fn both_profiles_resolve_in_one_binary() {
         struct Note;
         impl HoldsStr<Note> for Inline {
-            type Str = InlineStr<8>;
+            type Str = SceString<8, sce_portable_bytes::Inline>;
         }
         fn text<'f, S: StoresStr<'f, Note>>(src: &'f str) -> Result<S::Str, CodecError> {
             S::store_str(src)
@@ -956,14 +944,18 @@ mod tests {
     #[test]
     fn a_copying_container_copies_whatever_the_origin() {
         let origin = [9u8, 8, 7];
-        let bytes: InlineBytes<4> = copy_from_origin(&origin, &origin[..2]).unwrap();
+        let bytes: SceBytes<4, sce_portable_bytes::Inline> =
+            copy_from_origin(&origin, &origin[..2]).unwrap();
         assert_eq!(bytes.as_slice(), &[9, 8]);
         assert_eq!(subrange_of(&origin, bytes.as_slice()), None);
-        let over: Result<InlineBytes<1>, _> = copy_from_origin(&origin, &origin[..2]);
+        let over: Result<SceBytes<1, sce_portable_bytes::Inline>, _> =
+            copy_from_origin(&origin, &origin[..2]);
         assert_eq!(over.err(), Some(CodecError::CapacityExceeded));
-        let text: InlineStr<4> = copy_str_from_origin(&origin, "abc").unwrap();
+        let text: SceString<4, sce_portable_bytes::Inline> =
+            copy_str_from_origin(&origin, "abc").unwrap();
         assert_eq!(text.as_str(), "abc");
-        let over: Result<InlineStr<2>, _> = copy_str_from_origin(&origin, "abc");
+        let over: Result<SceString<2, sce_portable_bytes::Inline>, _> =
+            copy_str_from_origin(&origin, "abc");
         assert_eq!(over.err(), Some(CodecError::CapacityExceeded));
     }
 }

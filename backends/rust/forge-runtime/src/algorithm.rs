@@ -449,7 +449,7 @@ mod tests {
     #[test]
     fn a_text_past_its_bound_in_bytes_fails_as_capacity() {
         fn held<const N: usize>(text: &str) -> Result<(), AlgorithmError> {
-            sce_portable_bytes::SceString::<N>::from_text(text)?;
+            sce_portable_bytes::SceString::<N, sce_portable_bytes::Inline>::from_text(text)?;
             Ok(())
         }
         assert_eq!(held::<4>("\u{e9}\u{e9}"), Ok(()));

@@ -28,9 +28,8 @@ default = []
 # ProcedureRunResult, run_procedure). Requires a heap allocator because
 # procedures carry owned strings, byte payloads, and a BTreeMap of donedata.
 # Consumers running on std or no_std+alloc targets opt in explicitly. Also
-# selects the unbounded `Vec<u8>` form of the shared `SceBytes` (the codec
-# `{Codec}Owned` byte fields); without it `SceBytes` is the fixed
-# `heapless::Vec<u8, N>`.
+# adds the Heap storage of the shared collections (`sce_portable_bytes::Heap`)
+# beside the Inline one; a type that names Inline is inline in every build.
 alloc = ["sce-portable-bytes/alloc"]
 
 [dependencies]
@@ -42,9 +41,10 @@ alloc = ["sce-portable-bytes/alloc"]
 # output references `sce_forge_runtime::heapless::Vec` and consumers keep
 # a single dependency edge with one pinned heapless version.
 heapless.workspace = true
-# Single definition of the portable owned `bytes` storage (`SceBytes<N>`),
-# shared with the statechart-emit runtime so the construction logic never
-# drifts. Re-exported as `sce_forge_runtime::codec::SceBytes`.
+# Single definition of the language's bounded collections (`SceBytes<N, S>`,
+# `SceString<N, S>`, `BoundedList<T, N, S>`), shared with the statechart-emit
+# runtime so the construction logic never drifts. Re-exported whole as
+# `sce_forge_runtime::portable`.
 sce-portable-bytes = { path = "../portable-bytes", default-features = false }
 
 # The `queue` module's memory-model checker (SCE Protocol-Synthesis RFC

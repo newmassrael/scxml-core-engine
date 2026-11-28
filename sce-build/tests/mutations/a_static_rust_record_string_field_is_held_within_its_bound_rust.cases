@@ -38,6 +38,6 @@ PY
 
 mutation_case "a saved string past the bound is read back" <<'PY'
 edit("backends/rust/runtime/src/saved_state.rs",
-     "    sce_portable_bytes::SceString::<N>::from_text(text).map_err(|_| {",
-     "    sce_portable_bytes::SceString::<N>::from_text(text).or_else(|_| Ok(sce_portable_bytes::SceString::<N>::new())).map_err(|_: sce_portable_bytes::CapacityExceeded| {")
+     "    sce_portable_bytes::SceString::<N, S>::from_text(text).map_err(|_| {",
+     "    sce_portable_bytes::SceString::<N, S>::from_text(text).or_else(|_| Ok(sce_portable_bytes::SceString::<N, S>::new())).map_err(|_: sce_portable_bytes::CapacityExceeded| {")
 PY

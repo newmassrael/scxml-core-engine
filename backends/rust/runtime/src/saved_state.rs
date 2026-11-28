@@ -2188,7 +2188,7 @@ impl<T: SavedValue> SavedValue for Option<T> {
 /// A saved value that may be absent, read back: absent from `null`, and
 /// otherwise the value `present` reads — what a value held to a bound, which
 /// [`SavedValue`] cannot carry, is read with when it is optional
-/// (`optional(value, |v| bounded_bytes::<16>(v, what))`).
+/// (`optional(value, |v| bounded_bytes::<16, S>(v, what))`).
 pub fn optional<T>(
     value: &Value,
     present: impl FnOnce(&Value) -> Result<T, StateRefusal>,
@@ -2223,11 +2223,11 @@ pub fn record_field<T: SavedValue>(
 /// Latin-1 text of no more than the `N` bytes its type bounds it by
 /// ([`bounded_bytes`]) — a record never holds more, and a restored one must not be
 /// the first to.
-pub fn record_bounded_bytes<const N: usize>(
+pub fn record_bounded_bytes<const N: usize, S: crate::ListStorage>(
     value: &Value,
     record: &str,
     name: &str,
-) -> Result<crate::SceBytes<N>, StateRefusal> {
+) -> Result<crate::SceBytes<N, S>, StateRefusal> {
     bounded_bytes(
         record_member(value, record, name)?,
         &format!("{record}.{name}"),
@@ -2281,10 +2281,10 @@ pub fn union_tag<'v>(value: &'v Value, what: &str, tag: &str) -> Result<&'v str,
 /// elements its type bounds it by (docs/adr/0086, section 7.4) — a machine
 /// never holds more, and a restored one must not be the first to. The count is
 /// judged before any element is read.
-pub fn bounded<T: SavedValue, const N: usize>(
+pub fn bounded<T: SavedValue, const N: usize, S: crate::ListStorage>(
     value: &Value,
     what: &str,
-) -> Result<crate::BoundedList<T, N>, StateRefusal> {
+) -> Result<crate::BoundedList<T, N, S>, StateRefusal> {
     bounded_within(value, what, 0, T::from_saved)
 }
 
@@ -2294,15 +2294,15 @@ pub fn bounded<T: SavedValue, const N: usize>(
 /// the name of its index — a machine never holds fewer or more, and a restored
 /// one must not be the first to. Both counts are judged before any element is
 /// read, the lower one in the words a delivery's reader and a send's check use
-/// ([`crate::event_payload::check_count`]), since `BoundedList<T, N>` holds the
+/// ([`crate::event_payload::check_count`]), since `BoundedList<T, N, S>` holds the
 /// bound alone (section 15.6). `least` is 0 for a list that states none
 /// ([`bounded`]).
-pub fn bounded_within<T, const N: usize>(
+pub fn bounded_within<T, const N: usize, S: crate::ListStorage>(
     value: &Value,
     what: &str,
     least: usize,
     mut element: impl FnMut(&Value, &str) -> Result<T, StateRefusal>,
-) -> Result<crate::BoundedList<T, N>, StateRefusal> {
+) -> Result<crate::BoundedList<T, N, S>, StateRefusal> {
     let Value::Array(items) = value else {
         return Err(not_a(value, what, "an array"));
     };
@@ -2325,7 +2325,9 @@ pub fn bounded_within<T, const N: usize>(
 
 /// A list a machine holds (docs/adr/0086, section 7.4), written as the array
 /// of its elements and read back held to its bound ([`bounded`]).
-impl<T: SavedValue, const N: usize> SavedValue for crate::BoundedList<T, N> {
+impl<T: SavedValue, const N: usize, S: crate::ListStorage> SavedValue
+    for crate::BoundedList<T, N, S>
+{
     fn to_saved(&self) -> Value {
         Value::Array(self.iter().map(SavedValue::to_saved).collect())
     }
@@ -2494,14 +2496,14 @@ impl<K: SavedValue + crate::MapKey, const N: usize, S: crate::MapStorage<Owned =
 /// A saved string `value`, read back only if it holds no more than the `N`
 /// UTF-8 bytes its type bounds it by (docs/adr/0086, section 7.4) — a machine
 /// never holds more, and a restored one must not be the first to.
-pub fn bounded_string<const N: usize>(
+pub fn bounded_string<const N: usize, S: crate::ListStorage>(
     value: &Value,
     what: &str,
-) -> Result<sce_portable_bytes::SceString<N>, StateRefusal> {
+) -> Result<sce_portable_bytes::SceString<N, S>, StateRefusal> {
     let Value::Text(text) = value else {
         return Err(not_a(value, what, "a text"));
     };
-    sce_portable_bytes::SceString::<N>::from_text(text).map_err(|_| {
+    sce_portable_bytes::SceString::<N, S>::from_text(text).map_err(|_| {
         StateRefusal::new(format!(
             "'{what}' holds {} UTF-8 bytes, past the {N} it is bounded by",
             text.len()
@@ -2511,7 +2513,7 @@ pub fn bounded_string<const N: usize>(
 
 /// A text a machine holds (docs/adr/0086, section 7.4), written as the text
 /// and read back held to its bound ([`bounded_string`]).
-impl<const N: usize> SavedValue for sce_portable_bytes::SceString<N> {
+impl<const N: usize, S: crate::ListStorage> SavedValue for sce_portable_bytes::SceString<N, S> {
     fn to_saved(&self) -> Value {
         Value::Text(self.as_str().to_string())
     }
@@ -2533,10 +2535,10 @@ pub fn bytes_to_saved(bytes: &[u8]) -> Value {
 /// section 7.4) — a machine never holds more, and a restored one must not be
 /// the first to. A character past U+00FF is no byte, and is refused rather than
 /// truncated.
-pub fn bounded_bytes<const N: usize>(
+pub fn bounded_bytes<const N: usize, S: crate::ListStorage>(
     value: &Value,
     what: &str,
-) -> Result<crate::SceBytes<N>, StateRefusal> {
+) -> Result<crate::SceBytes<N, S>, StateRefusal> {
     let text = String::from_saved(value, what)?;
     let bytes = text
         .chars()
@@ -2549,7 +2551,7 @@ pub fn bounded_bytes<const N: usize>(
             })
         })
         .collect::<Result<Vec<u8>, StateRefusal>>()?;
-    crate::SceBytes::<N>::from_slice(&bytes).map_err(|_| {
+    crate::SceBytes::<N, S>::from_slice(&bytes).map_err(|_| {
         StateRefusal::new(format!(
             "'{what}' holds {} bytes, past the {N} it is bounded by",
             bytes.len()
@@ -4257,7 +4259,9 @@ mod tests {
     /// inside a list is held to its own lower count, named by its index.
     #[test]
     fn a_saved_list_is_held_to_its_lower_count_and_its_bound() {
-        let read = |value: &Value| bounded_within::<u8, 2>(value, "items", 1, u8::from_saved);
+        let read = |value: &Value| {
+            bounded_within::<u8, 2, crate::portable::Heap>(value, "items", 1, u8::from_saved)
+        };
         assert_eq!(
             read(&numbers(&[1, 2])).map(|list| list.as_slice().to_vec()),
             Ok(vec![1, 2])
@@ -4276,7 +4280,7 @@ mod tests {
         );
         // The count is judged before the element that is no number is read.
         assert_eq!(
-            bounded_within::<u8, 3>(
+            bounded_within::<u8, 3, crate::portable::Heap>(
                 &Value::Array(vec![Value::Text("x".to_string())]),
                 "items",
                 2,
@@ -4289,8 +4293,12 @@ mod tests {
         );
         let grid = Value::Array(vec![numbers(&[1]), numbers(&[])]);
         assert_eq!(
-            bounded_within::<crate::BoundedList<u8, 2>, 3>(&grid, "grid", 0, |item, what| {
-                bounded_within::<u8, 2>(item, what, 1, u8::from_saved)
+            bounded_within::<
+                crate::BoundedList<u8, 2, crate::portable::Heap>,
+                3,
+                crate::portable::Heap,
+            >(&grid, "grid", 0, |item, what| {
+                bounded_within::<u8, 2, crate::portable::Heap>(item, what, 1, u8::from_saved)
             })
             .err(),
             Some(StateRefusal::new(
@@ -4299,7 +4307,8 @@ mod tests {
         );
         // A list that states no lower count reads the empty list, as it did.
         assert_eq!(
-            bounded::<u8, 2>(&numbers(&[]), "items").map(|list| list.as_slice().len()),
+            bounded::<u8, 2, crate::portable::Heap>(&numbers(&[]), "items")
+                .map(|list| list.as_slice().len()),
             Ok(0)
         );
     }
@@ -5854,7 +5863,11 @@ mod tests {
         assert!(Option::<u8>::from_saved(&Value::Number("256".to_string()), "level").is_err());
         assert!(Option::<i64>::from_saved(&Value::Number("5".to_string()), "due").is_err());
         // A value read by a function of its own: a text held to its bound.
-        let read = |value: &Value| optional(value, |v| bounded_string::<4>(v, "title"));
+        let read = |value: &Value| {
+            optional(value, |v| {
+                bounded_string::<4, crate::portable::Heap>(v, "title")
+            })
+        };
         assert_eq!(read(&Value::Null).expect("absent"), None);
         assert_eq!(
             read(&Value::Text("abcd".to_string()))
@@ -5887,8 +5900,10 @@ mod tests {
             f64::from_saved(&Value::Null, "ratio").expect_err("float64"),
             bool::from_saved(&Value::Null, "late").expect_err("bool"),
             String::from_saved(&Value::Null, "title").expect_err("string"),
-            bounded_string::<8>(&Value::Null, "label").expect_err("a bounded string"),
-            bounded_bytes::<8>(&Value::Null, "frame").expect_err("a byte string"),
+            bounded_string::<8, crate::portable::Heap>(&Value::Null, "label")
+                .expect_err("a bounded string"),
+            bounded_bytes::<8, crate::portable::Heap>(&Value::Null, "frame")
+                .expect_err("a byte string"),
             Vec::<u8>::from_saved(&Value::Null, "levels").expect_err("a list"),
             record_field::<i64>(
                 &json::parse(r#"{"due":null}"#).expect("JSON"),
@@ -5926,7 +5941,7 @@ mod tests {
     #[derive(Debug, Clone, PartialEq)]
     struct Item {
         id: u32,
-        title: sce_portable_bytes::SceString<8>,
+        title: sce_portable_bytes::SceString<8, crate::portable::Heap>,
     }
 
     impl SavedValue for Item {
@@ -5951,7 +5966,8 @@ mod tests {
     fn an_optional_record_is_saved_as_null_or_as_the_record_it_holds() {
         let item = Item {
             id: 2,
-            title: sce_portable_bytes::SceString::<8>::from_text("beta").expect("fits"),
+            title: sce_portable_bytes::SceString::<8, crate::portable::Heap>::from_text("beta")
+                .expect("fits"),
         };
         assert_eq!(None::<Item>.to_saved(), Value::Null);
         assert_eq!(Some(item.clone()).to_saved(), item.to_saved());
@@ -5973,14 +5989,16 @@ mod tests {
     /// order under a seed of its own; a set as the array of its keys.
     #[test]
     fn a_map_is_saved_as_its_entries_in_order_and_read_back_in_it() {
-        let mut amounts = crate::BoundedMap::<u32, i32, 3>::with_seed(crate::map_seed());
+        let mut amounts =
+            crate::BoundedMap::<u32, i32, 3, crate::portable::Heap>::with_seed(crate::map_seed());
         assert_eq!(amounts.put(9, -2), crate::PutOutcome::Inserted);
         assert_eq!(amounts.put(7, 5), crate::PutOutcome::Inserted);
         assert_eq!(amounts.put(9, 3), crate::PutOutcome::Replaced);
         let saved = amounts.to_saved();
         assert_eq!(saved, json_of("[[9,3],[7,5]]"));
         let restored =
-            crate::BoundedMap::<u32, i32, 3>::from_saved(&saved, "amounts").expect("restores");
+            crate::BoundedMap::<u32, i32, 3, crate::portable::Heap>::from_saved(&saved, "amounts")
+                .expect("restores");
         assert_eq!(restored, amounts);
         assert_eq!(restored.get(&7), Some(&5));
         // A map a host keeps inline is saved and read back alike, into the
@@ -5990,20 +6008,24 @@ mod tests {
         assert_eq!(inline, amounts);
         assert_eq!(inline.to_saved(), saved);
 
-        let mut items = crate::BoundedMap::<u32, Item, 2>::with_seed(crate::map_seed());
+        let mut items =
+            crate::BoundedMap::<u32, Item, 2, crate::portable::Heap>::with_seed(crate::map_seed());
         let item = Item {
             id: 4,
-            title: sce_portable_bytes::SceString::<8>::from_text("gate").expect("fits"),
+            title: sce_portable_bytes::SceString::<8, crate::portable::Heap>::from_text("gate")
+                .expect("fits"),
         };
         assert_eq!(items.put(4, item.clone()), crate::PutOutcome::Inserted);
         let saved = items.to_saved();
         assert_eq!(saved, json_of(r#"[[4,{"id":4,"title":"gate"}]]"#));
         let restored =
-            crate::BoundedMap::<u32, Item, 2>::from_saved(&saved, "items").expect("restores");
+            crate::BoundedMap::<u32, Item, 2, crate::portable::Heap>::from_saved(&saved, "items")
+                .expect("restores");
         assert_eq!(restored.get(&4), Some(&item));
 
-        type Tag = sce_portable_bytes::SceString<8>;
-        let mut tags = crate::BoundedSet::<Tag, 3>::with_seed(crate::map_seed());
+        type Tag = sce_portable_bytes::SceString<8, crate::portable::Heap>;
+        let mut tags =
+            crate::BoundedSet::<Tag, 3, crate::portable::Heap>::with_seed(crate::map_seed());
         assert_eq!(
             tags.put(Tag::from_text("blue").expect("fits")),
             crate::PutOutcome::Inserted
@@ -6014,7 +6036,9 @@ mod tests {
         );
         let saved = tags.to_saved();
         assert_eq!(saved, json_of(r#"["blue","red"]"#));
-        let restored = crate::BoundedSet::<Tag, 3>::from_saved(&saved, "tags").expect("restores");
+        let restored =
+            crate::BoundedSet::<Tag, 3, crate::portable::Heap>::from_saved(&saved, "tags")
+                .expect("restores");
         assert_eq!(restored, tags);
     }
 
@@ -6024,11 +6048,12 @@ mod tests {
     /// set of byte strings likewise, and a key past its bound is refused.
     #[test]
     fn a_byte_string_in_a_map_is_saved_as_its_latin1_text() {
-        type Key = crate::SceBytes<16>;
-        type Blob = crate::SceBytes<4>;
+        type Key = crate::SceBytes<16, crate::portable::Heap>;
+        type Blob = crate::SceBytes<4, crate::portable::Heap>;
         let key = Key::from_slice(&[0x00, 0x41, 0xff]).expect("fits");
         let blob = Blob::from_slice(&[0x80, 0x00]).expect("fits");
-        let mut blobs = crate::BoundedMap::<Key, Blob, 2>::with_seed(crate::map_seed());
+        let mut blobs =
+            crate::BoundedMap::<Key, Blob, 2, crate::portable::Heap>::with_seed(crate::map_seed());
         assert_eq!(
             blobs.put(key.clone(), blob.clone()),
             crate::PutOutcome::Inserted
@@ -6041,19 +6066,20 @@ mod tests {
                 Value::Text("\u{80}\u{0}".to_string()),
             ])])
         );
-        let restored: crate::BoundedMap<Key, Blob, 2> =
+        let restored: crate::BoundedMap<Key, Blob, 2, crate::portable::Heap> =
             map_from_saved(&saved, "blobs", bounded_bytes, bounded_bytes).expect("restores");
         assert_eq!(restored, blobs);
         assert_eq!(restored.get(&[0x00u8, 0x41, 0xff][..]), Some(&blob));
 
-        let mut ids = crate::BoundedSet::<Key, 2>::with_seed(crate::map_seed());
+        let mut ids =
+            crate::BoundedSet::<Key, 2, crate::portable::Heap>::with_seed(crate::map_seed());
         assert_eq!(ids.put(key), crate::PutOutcome::Inserted);
         let saved = set_to_saved(&ids, |k| bytes_to_saved(k));
         assert_eq!(
             saved,
             Value::Array(vec![Value::Text("\u{0}A\u{ff}".to_string())])
         );
-        let restored: crate::BoundedSet<Key, 2> =
+        let restored: crate::BoundedSet<Key, 2, crate::portable::Heap> =
             set_from_saved(&saved, "ids", bounded_bytes).expect("restores");
         assert_eq!(restored, ids);
         let long = Value::Array(vec![Value::Text("x".repeat(17))]);
@@ -6065,7 +6091,7 @@ mod tests {
     /// is an entry that is no `[key, value]`; a saved set likewise.
     #[test]
     fn a_saved_map_past_its_bound_or_with_a_key_twice_is_refused() {
-        type Slots = crate::BoundedMap<u8, u8, 2>;
+        type Slots = crate::BoundedMap<u8, u8, 2, crate::portable::Heap>;
         let past = Slots::from_saved(&json_of("[[1,1],[2,2],[3,3]]"), "slots")
             .expect_err("past its bound");
         assert!(
@@ -6085,7 +6111,11 @@ mod tests {
         assert!(Slots::from_saved(&json_of("[[1,300]]"), "slots").is_err());
         assert!(Slots::from_saved(&json_of("{}"), "slots").is_err());
 
-        type Tags = crate::BoundedSet<sce_portable_bytes::SceString<8>, 2>;
+        type Tags = crate::BoundedSet<
+            sce_portable_bytes::SceString<8, crate::portable::Heap>,
+            2,
+            crate::portable::Heap,
+        >;
         assert!(Tags::from_saved(&json_of(r#"["red","red"]"#), "tags").is_err());
         assert!(Tags::from_saved(&json_of(r#"["red","blue","green"]"#), "tags").is_err());
         assert!(Tags::from_saved(&json_of(r#"["red","blue"]"#), "tags").is_ok());
@@ -6101,8 +6131,8 @@ mod tests {
     /// bound.
     #[test]
     fn a_map_of_maps_is_saved_nested_and_an_inner_key_twice_is_refused() {
-        type Faces = crate::BoundedMap<u32, u8, 2>;
-        type Regions = crate::BoundedMap<u32, Faces, 2>;
+        type Faces = crate::BoundedMap<u32, u8, 2, crate::portable::Heap>;
+        type Regions = crate::BoundedMap<u32, Faces, 2, crate::portable::Heap>;
         let mut regions = Regions::with_seed(crate::map_seed());
         let inner_seed = regions.derived_seed(1);
         let mut north = Faces::with_seed(inner_seed);
@@ -6205,7 +6235,12 @@ mod tests {
             .expect("one inner key under two outer keys");
         assert_eq!(apart.len(), 2);
 
-        type Rings = crate::BoundedMap<u32, crate::BoundedList<u16, 3>, 2>;
+        type Rings = crate::BoundedMap<
+            u32,
+            crate::BoundedList<u16, 3, crate::portable::Heap>,
+            2,
+            crate::portable::Heap,
+        >;
         let saved = json_of("[[1,[4,5]],[2,[]]]");
         let rings = Rings::from_saved(&saved, "rings").expect("restores");
         assert_eq!(
