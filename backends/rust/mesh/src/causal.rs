@@ -37,7 +37,7 @@ use alloc::vec::Vec;
 
 use sce_forge_runtime::algorithm::AlgorithmError;
 use sce_forge_runtime::codec::BoundedList;
-use sce_portable_bytes::SceOwnedList;
+use sce_portable_bytes::Heap;
 
 use crate::generated::causal_admission::CausalAdmission;
 use crate::generated::causal_admit::causal_admit;
@@ -471,7 +471,7 @@ impl<M: Clone> CausalLayer<M> {
             }));
         }
         let members = u32::try_from(self.group.view.len()).unwrap_or(u32::MAX);
-        let mut cut: SceOwnedList<Entry, VECTOR_BOUND> = SceOwnedList::new();
+        let mut cut: BoundedList<Entry, VECTOR_BOUND, Heap> = BoundedList::new();
         causal_cut(members, &known, &mut cut)
             .map_err(|_| Rejected::Rule(AlgorithmError::CapacityExceeded))?;
         Ok(cut.as_slice().to_vec())
@@ -601,7 +601,7 @@ fn replica_of_id(id: EnvelopeIdPayload) -> Replica {
 
 /// `vector` raised by `other` (`causal_raise`).
 fn raise(vector: &[Entry], other: &[Entry]) -> Result<Vec<Entry>, AlgorithmError> {
-    let mut out: SceOwnedList<Entry, VECTOR_BOUND> = SceOwnedList::new();
+    let mut out: BoundedList<Entry, VECTOR_BOUND, Heap> = BoundedList::new();
     causal_raise(vector, other, &mut out).map_err(|_| AlgorithmError::CapacityExceeded)?;
     Ok(out.as_slice().to_vec())
 }

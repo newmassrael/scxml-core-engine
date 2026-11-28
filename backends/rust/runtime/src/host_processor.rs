@@ -1180,13 +1180,13 @@ pub fn request_field<T: core::str::FromStr>(request: &HostInvokeRequest, name: &
 /// # Panics
 ///
 /// As [`request_field`], for the same reason.
-pub fn request_bytes_field<const CAP: usize>(
+pub fn request_bytes_field<const CAP: usize, S: crate::ListStorage>(
     request: &HostInvokeRequest,
     name: &str,
-) -> crate::SceBytes<CAP> {
+) -> crate::SceBytes<CAP, S> {
     let text = request_field_text(request, name);
     let bytes: Vec<u8> = text.chars().map(|c| c as u32 as u8).collect();
-    crate::SceBytes::<CAP>::from_slice(&bytes).unwrap_or_else(|_| {
+    crate::SceBytes::<CAP, S>::from_slice(&bytes).unwrap_or_else(|_| {
         panic!(
             "typed request '{}' carries '{name}' past its {CAP} bytes, though the start \
              site checked it",

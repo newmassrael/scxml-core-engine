@@ -61,7 +61,7 @@
 
 use core::fmt;
 
-use sce_portable_bytes::BoundedList;
+use sce_portable_bytes::{BoundedList, ListStorage};
 
 /// The class of a refusal: the enum `sce:std/lift/refusal_code.scxml`
 /// declares, each variant at the number that document gives it
@@ -675,11 +675,11 @@ impl PayloadFields {
 
     /// A byte-string field at the capacity its schema declares
     /// ([`PayloadValue::bytes`]).
-    pub fn bytes<const CAP: usize>(
+    pub fn bytes<const CAP: usize, S: ListStorage>(
         &self,
         name: &str,
-    ) -> Result<crate::SceBytes<CAP>, PayloadRefusal> {
-        self.field(name)?.bytes::<CAP>()
+    ) -> Result<crate::SceBytes<CAP, S>, PayloadRefusal> {
+        self.field(name)?.bytes::<CAP, S>()
     }
 }
 
@@ -988,9 +988,11 @@ impl<'a> PayloadValue<'a> {
 
     /// A text of at most `N` UTF-8 bytes (docs/adr/0086, section 4.4): one past
     /// the bound is refused, at whatever depth it stands, and never cut.
-    pub fn text<const N: usize>(&self) -> Result<sce_portable_bytes::SceString<N>, PayloadRefusal> {
+    pub fn text<const N: usize, S: ListStorage>(
+        &self,
+    ) -> Result<sce_portable_bytes::SceString<N, S>, PayloadRefusal> {
         let text = self.text_within(N)?;
-        sce_portable_bytes::SceString::<N>::from_text(text)
+        sce_portable_bytes::SceString::<N, S>::from_text(text)
             .map_err(|_| self.past_bytes(text.len(), N))
     }
 
@@ -1012,8 +1014,10 @@ impl<'a> PayloadValue<'a> {
     /// of the 256 values is one character and back. Printable ASCII — what a
     /// bytes guard compares — is the same bytes under either reading. The bound
     /// is held before the copy, so a refusal names the length the delivery
-    /// carried, and [`crate::SceBytes`] holds it again on every profile.
-    pub fn bytes<const N: usize>(&self) -> Result<crate::SceBytes<N>, PayloadRefusal> {
+    /// carried, and [`crate::SceBytes`] holds it again on every storage.
+    pub fn bytes<const N: usize, S: ListStorage>(
+        &self,
+    ) -> Result<crate::SceBytes<N, S>, PayloadRefusal> {
         let text = match self.value {
             Value::Text(s) => s,
             _ => return Err(self.wrong_kind("is not a byte string")),
@@ -1031,7 +1035,7 @@ impl<'a> PayloadValue<'a> {
         if out.len() > N {
             return Err(self.past_bytes(out.len(), N));
         }
-        crate::SceBytes::<N>::from_slice(&out).map_err(|_| self.past_bytes(out.len(), N))
+        crate::SceBytes::<N, S>::from_slice(&out).map_err(|_| self.past_bytes(out.len(), N))
     }
 
     fn past_bytes(&self, held: usize, bound: usize) -> PayloadRefusal {
@@ -1073,11 +1077,11 @@ impl<'a> PayloadValue<'a> {
     ///
     /// The bound is held before any element is read: an array longer than `N`
     /// is refused whole, and no element of it is decoded (ADR 0077, section 2).
-    pub fn list<T, const N: usize>(
+    pub fn list<T, const N: usize, S: ListStorage>(
         &self,
         read: impl FnMut(&PayloadValue<'a>) -> Result<T, PayloadRefusal>,
-    ) -> Result<BoundedList<T, N>, PayloadRefusal> {
-        self.list_within::<T, N>(0, read)
+    ) -> Result<BoundedList<T, N, S>, PayloadRefusal> {
+        self.list_within::<T, N, S>(0, read)
     }
 
     /// A value of `list<T>[least..N]`: an array of at least `least` and at
@@ -1088,11 +1092,11 @@ impl<'a> PayloadValue<'a> {
     /// `N` is refused as [`RefusalCode::TooMany`], one shorter than `least` as
     /// [`RefusalCode::TooFew`] naming `least`, and no element of either is
     /// decoded.
-    pub fn list_within<T, const N: usize>(
+    pub fn list_within<T, const N: usize, S: ListStorage>(
         &self,
         least: usize,
         mut read: impl FnMut(&PayloadValue<'a>) -> Result<T, PayloadRefusal>,
-    ) -> Result<BoundedList<T, N>, PayloadRefusal> {
+    ) -> Result<BoundedList<T, N, S>, PayloadRefusal> {
         let Value::Array(items) = self.value else {
             return Err(self.wrong_kind("is not a list"));
         };
@@ -1102,7 +1106,7 @@ impl<'a> PayloadValue<'a> {
         if items.len() < least {
             return Err(self.short_count(items.len(), least));
         }
-        let mut list = BoundedList::<T, N>::new();
+        let mut list = BoundedList::<T, N, S>::new();
         for (index, value) in items.iter().enumerate() {
             let token = index.to_string();
             let element = PayloadValue {
@@ -1256,7 +1260,7 @@ fn count_short(held: usize, least: usize) -> String {
 /// Hold a list a machine or a host built, `held` elements long, to the lower
 /// count `least` of the place it is written into (docs/adr/0086, section
 /// 15.6), before the event that carries it is encoded: the one bound a
-/// `BoundedList<T, N>` does not hold by its type, since a list is built from
+/// `BoundedList<T, N, S>` does not hold by its type, since a list is built from
 /// empty an element at a time. `Err` is the refusal's sentence, naming `path`,
 /// in the words the reader uses; the event is refused whole.
 pub fn check_count(path: &str, held: usize, least: usize) -> Result<(), String> {
@@ -1447,17 +1451,17 @@ mod tests {
                 }
                 if ty.member("string").is_some() {
                     return match bound("string").as_str() {
-                        "2" => v.text::<2>().map(|_| ()),
-                        "3" => v.text::<3>().map(|_| ()),
-                        "8" => v.text::<8>().map(|_| ()),
+                        "2" => v.text::<2, sce_portable_bytes::Inline>().map(|_| ()),
+                        "3" => v.text::<3, sce_portable_bytes::Inline>().map(|_| ()),
+                        "8" => v.text::<8, sce_portable_bytes::Inline>().map(|_| ()),
                         other => panic!("the table's bounds are 2, 3 and 8, not {other}"),
                     };
                 }
                 if ty.member("bytes").is_some() {
                     return match bound("bytes").as_str() {
-                        "2" => v.bytes::<2>().map(|_| ()),
-                        "3" => v.bytes::<3>().map(|_| ()),
-                        "8" => v.bytes::<8>().map(|_| ()),
+                        "2" => v.bytes::<2, sce_portable_bytes::Inline>().map(|_| ()),
+                        "3" => v.bytes::<3, sce_portable_bytes::Inline>().map(|_| ()),
+                        "8" => v.bytes::<8, sce_portable_bytes::Inline>().map(|_| ()),
                         other => panic!("the table's bounds are 2, 3 and 8, not {other}"),
                     };
                 }
@@ -1470,9 +1474,15 @@ mod tests {
                         _ => 0,
                     };
                     return match bound("max").as_str() {
-                        "2" => v.list_within::<(), 2>(least, each).map(|_| ()),
-                        "3" => v.list_within::<(), 3>(least, each).map(|_| ()),
-                        "8" => v.list_within::<(), 8>(least, each).map(|_| ()),
+                        "2" => v
+                            .list_within::<(), 2, sce_portable_bytes::Inline>(least, each)
+                            .map(|_| ()),
+                        "3" => v
+                            .list_within::<(), 3, sce_portable_bytes::Inline>(least, each)
+                            .map(|_| ()),
+                        "8" => v
+                            .list_within::<(), 8, sce_portable_bytes::Inline>(least, each)
+                            .map(|_| ()),
                         other => panic!("the table's bounds are 2, 3 and 8, not {other}"),
                     };
                 }
@@ -1863,21 +1873,25 @@ mod tests {
             PayloadRefusal::new(RefusalCode::TooLong, at, what).with_bound(4)
         };
         assert_eq!(
-            fields.field("note").and_then(|v| v.text::<4>()),
+            fields
+                .field("note")
+                .and_then(|v| v.text::<4, sce_portable_bytes::Inline>()),
             Err(past(
                 "/note",
                 "'note' is 5 bytes, past the 4 its type declares"
             ))
         );
         assert_eq!(
-            fields.field("blob").and_then(|v| v.bytes::<4>()),
+            fields
+                .field("blob")
+                .and_then(|v| v.bytes::<4, sce_portable_bytes::Inline>()),
             Err(past(
                 "/blob",
                 "'blob' is 5 bytes, past the 4 its type declares"
             ))
         );
         assert_eq!(
-            fields.bytes::<4>("blob"),
+            fields.bytes::<4, sce_portable_bytes::Inline>("blob"),
             Err(past(
                 "/blob",
                 "'blob' is 5 bytes, past the 4 its type declares"
@@ -1885,13 +1899,19 @@ mod tests {
         );
         let ok = fields
             .field("ok")
-            .and_then(|v| v.text::<4>())
+            .and_then(|v| v.text::<4, sce_portable_bytes::Inline>())
             .expect("fits");
         assert_eq!(ok, "abcd");
         // A text's bound counts UTF-8 bytes: two characters, four bytes.
         let wide = PayloadFields::decode(r#"{"t": "éé"}"#).expect("reads");
-        assert!(wide.field("t").and_then(|v| v.text::<3>()).is_err());
-        assert!(wide.field("t").and_then(|v| v.text::<4>()).is_ok());
+        assert!(wide
+            .field("t")
+            .and_then(|v| v.text::<3, sce_portable_bytes::Inline>())
+            .is_err());
+        assert!(wide
+            .field("t")
+            .and_then(|v| v.text::<4, sce_portable_bytes::Inline>())
+            .is_ok());
     }
 
     /// A payload's own text field, which a lift reads into the engine's text, is
@@ -1937,7 +1957,7 @@ mod tests {
         let refusal = fields
             .field("v")
             .and_then(|v| {
-                v.list::<u8, 2>(|e| {
+                v.list::<u8, 2, sce_portable_bytes::Inline>(|e| {
                     asked += 1;
                     e.unsigned()
                 })
@@ -1960,7 +1980,7 @@ mod tests {
         let refusal = fields
             .field("v")
             .and_then(|v| {
-                v.list_within::<u8, 3>(2, |e| {
+                v.list_within::<u8, 3, sce_portable_bytes::Inline>(2, |e| {
                     asked += 1;
                     e.unsigned()
                 })
@@ -1977,13 +1997,15 @@ mod tests {
         assert_eq!(asked, 0, "no element was read before the count was held");
         let held = fields
             .field("w")
-            .and_then(|w| w.list_within::<u8, 3>(2, |e| e.unsigned()))
+            .and_then(|w| w.list_within::<u8, 3, sce_portable_bytes::Inline>(2, |e| e.unsigned()))
             .expect("two elements, at least two");
         assert_eq!(held.as_slice(), &[1u8, 2]);
         assert_eq!(
             fields
                 .field("e")
-                .and_then(|e| e.list_within::<u8, 3>(1, |e| e.unsigned()))
+                .and_then(
+                    |e| e.list_within::<u8, 3, sce_portable_bytes::Inline>(1, |e| e.unsigned())
+                )
                 .map(|_| ())
                 .map_err(|refusal| (refusal.code(), refusal.bound())),
             Err((RefusalCode::TooFew, Some(1)))
@@ -1991,7 +2013,7 @@ mod tests {
         // A list that states no lower count reads the empty list.
         assert!(fields
             .field("e")
-            .and_then(|e| e.list::<u8, 3>(|e| e.unsigned()))
+            .and_then(|e| e.list::<u8, 3, sce_portable_bytes::Inline>(|e| e.unsigned()))
             .is_ok());
     }
 
@@ -2343,27 +2365,36 @@ mod tests_cross {
                 }
                 Held::S(name.to_string())
             }
-            Ty::Text => Held::S(v.text::<T>()?.as_str().to_string()),
-            Ty::Bytes => Held::Bytes(v.bytes::<T>()?.to_vec()),
+            Ty::Text => Held::S(
+                v.text::<T, sce_portable_bytes::Inline>()?
+                    .as_str()
+                    .to_string(),
+            ),
+            Ty::Bytes => Held::Bytes(v.bytes::<T, sce_portable_bytes::Inline>()?.to_vec()),
             Ty::Opt => v
                 .optional(|p| p.unsigned::<u8>())?
                 .map_or(Held::Absent, |n| Held::U(n.into())),
             Ty::Rec => read_rec(v)?,
             Ty::RecList => v.record(None, |rec| {
-                let tags = rec.field("tags")?.list::<Held, B>(|e| read(&Ty::Text, e))?;
+                let tags = rec
+                    .field("tags")?
+                    .list::<Held, B, sce_portable_bytes::Heap>(|e| read(&Ty::Text, e))?;
                 Ok(Held::Rec(vec![(
                     "tags".into(),
                     Held::List(tags.into_vec()),
                 )]))
             })?,
-            Ty::List(inner) => Held::List(v.list::<Held, B>(|e| read(inner, e))?.into_vec()),
+            Ty::List(inner) => Held::List(
+                v.list::<Held, B, sce_portable_bytes::Heap>(|e| read(inner, e))?
+                    .into_vec(),
+            ),
         })
     }
 
     fn read_rec(v: &PayloadValue<'_>) -> Result<Held, PayloadRefusal> {
         v.record(Some(r#"{"c":9}"#), |rec| {
             let a = rec.field("a")?.unsigned::<u8>()?;
-            let b = rec.field("b")?.text::<T>()?;
+            let b = rec.field("b")?.text::<T, sce_portable_bytes::Inline>()?;
             let c = rec.field("c")?.unsigned::<u8>()?;
             Ok(Held::Rec(vec![
                 ("a".into(), Held::U(a.into())),
