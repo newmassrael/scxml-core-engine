@@ -287,31 +287,30 @@ pub type SendIdString<const N: usize> = ::heapless::String<N>;
 /// infers the cap from the field — `SceBytes::from_slice(&v)?` — instead of
 /// hardcoding it.
 ///
-/// It is `sce_portable_bytes::BoundedList<u8, N>`, whose bound is hard on
-/// every profile (docs/adr/0086, section 7.4): `from_slice`, `push` and
-/// `extend_from_slice` refuse past `N`.
-///
-/// - std / `alloc`: the bytes live in a `Vec<u8>`.
-/// - `no_std` build (`--no-default-features`, whose missing `std` feature
-///   leaves `sce-portable-bytes/alloc` off): they live in a
-///   `heapless::Vec<u8, N>`, inline.
+/// It is `sce_portable_bytes::BoundedList<u8, N, S>`, whose bound is hard on
+/// every storage (docs/adr/0086, section 7.4): `from_slice`, `push` and
+/// `extend_from_slice` refuse past `N`. Its storage `S` is a parameter of
+/// the type (section 16.3), `Inline` (`heapless::Vec<u8, N>`, in the value)
+/// or `Heap` (`Vec<u8>`, which exists under the leaf crate's `alloc`
+/// feature), which a generated machine names from its deployment.
 ///
 /// Derefs to `[u8]`, so `&payload.<field>` coerces to the `&[u8]` a generated
-/// `Actions` trait method takes regardless of profile.
+/// `Actions` trait method takes whatever its storage.
 pub use sce_portable_bytes::SceBytes;
 
 /// The value of a `list<T>[N]` (docs/adr/0086, sections 5.4 and 7.4): every
-/// constructor refuses past `N` on every profile, so a value that exists is one
+/// constructor refuses past `N` on every storage, so a value that exists is one
 /// of its type. A generated machine holds every list in one, a variable's, a
 /// record's and a payload's, and a payload is read into one
 /// (`event_payload::PayloadValue::list`, where the build has a wire). A
-/// `string[N]` is `sce_portable_bytes::SceString<N>`, named by its crate here
-/// because this crate's own `SceString` is the engine's event text.
+/// `string[N]` is `sce_portable_bytes::SceString<N, S>`, named by its crate
+/// here because this crate's own `SceString` is the engine's event text.
 pub use sce_portable_bytes::BoundedList;
 
 /// The bounded value types whole (docs/adr/0086, section 7.4), as the path a
-/// generated machine names them by: `portable::SceString<N>`,
-/// `portable::SceBytes<N>`, `portable::BoundedList<T, N>` and the
+/// generated machine names them by: `portable::SceString<N, S>`,
+/// `portable::SceBytes<N, S>`, `portable::BoundedList<T, N, S>`, their
+/// storages `portable::Inline` and `portable::Heap`, and the
 /// `portable::sce_text!` and `portable::sce_bytes!` literals. A crate that
 /// holds a generated machine depends on this runtime alone, and the types are
 /// the very ones a schema unit names through `sce_portable_bytes`, so a value
@@ -324,16 +323,17 @@ pub use sce_portable_bytes as portable;
 /// answer and the canonical bytes a key hashes and compares by. The reads an
 /// expression lowers to, and the place a nested write changes
 /// (`portable::map::value_mut`), are `portable::map`'s functions. A
-/// machine's map is kept in the default storage (`DefaultMapStorage`); a host
-/// names `MapStorage`'s `Inline` for a map of its own that must never
-/// allocate (`portable::Heap` under the leaf crate's `alloc` feature),
+/// machine's map is kept in the storage its deployment chose, which its type
+/// names (docs/adr/0086, section 16.3); a host names `MapStorage`'s `Inline`
+/// for a map of its own that must never allocate (`portable::Heap` under the
+/// leaf crate's `alloc` feature, for one that grows),
 /// `Linear` for a small map that must never allocate and keeps no hash index,
 /// and `Lent` or `LentIndexed` for a map whose slots are a run of memory the
 /// host lends it, sized at run time (docs/adr/0154), each entry's slot read as
 /// a `MapSlot`.
 pub use sce_portable_bytes::{
-    BoundedMap, BoundedSet, DefaultMapStorage, FieldAtoms, FromSeed, Inline, KeyAtom, LendRefused,
-    Lent, LentCell, LentIndexed, LentIndexedSlot, LentSlot, Linear, MapCursor, MapFound, MapKey,
+    BoundedMap, BoundedSet, FieldAtoms, FromSeed, Inline, KeyAtom, LendRefused, Lent, LentCell,
+    LentIndexed, LentIndexedSlot, LentSlot, Linear, ListStorage, MapCursor, MapFound, MapKey,
     MapSeed, MapSeeds, MapSlot, MapStorage, PutOutcome, RecordAtoms, RemoveOutcome,
 };
 

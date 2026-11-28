@@ -10,10 +10,10 @@
 //! `Inline`'s refuse past theirs, so a storing decode reads the frame on past
 //! the limit and answers the capacity last on either kind of node.
 //!
-//! They are apart from `HeapStr<N>` and `HeapBytes<N>`, a codec's growable
-//! profile, whose `N` is advisory, and from the language's `SceString<N>` and
-//! `SceBytes<N>`, whose `N` is hard and which hold no codec's frame
-//! (docs/adr/0086, section 7.4).
+//! Each wraps the growing profile's container, the language's text or byte
+//! string of the largest bound on the heap ([`GrowStr`], [`GrowBytes`];
+//! docs/adr/0086, section 16.3), and holds it to the policy limit `N` a
+//! deployment states, which is no bound of the type.
 
 use crate::bounded::{Entries, Fewest};
 use crate::codec::CodecError;

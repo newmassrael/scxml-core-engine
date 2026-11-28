@@ -43,11 +43,11 @@
 //! on for every crate of a build that depends on this one once any of them asks
 //! for it, so a storage chosen by the feature would move every map of the build
 //! to the heap; chosen by type, a map that must never allocate stays inline
-//! beside one that grows, in one program, as a list does in [`crate::InlineList`]
-//! beside [`crate::HeapList`]. [`DefaultMapStorage`] is the storage of a map
-//! whose type names none, as [`crate::SceOwnedList`] is a list's: [`Heap`]
-//! under `alloc` and [`Inline`] without it. The map's algorithm is written once,
-//! over what any storage gives it.
+//! beside one that grows, in one program, as a list does in
+//! [`crate::BoundedList`]. No map's type leaves its storage unnamed
+//! (docs/adr/0086, section 16.3): a generated machine names the storage its
+//! deployment chose, as it does for its lists and texts. The map's algorithm is
+//! written once, over what any storage gives it.
 //!
 //! An entry stays in the slot a put took for it until a remove takes it out.
 //! In [`Lent`] and [`LentIndexed`] storage each slot keeps a generation,
@@ -355,8 +355,10 @@ bytes_key! {
     // A byte-string literal (`b"ab"`), as the slice of its bytes.
     (const L: usize) [u8; L] => |key| key.as_slice();
     () str => |key| key.as_bytes();
-    (const N: usize) SceString<N> => |key| key.as_str().as_bytes();
-    (const N: usize) BoundedList<u8, N> => |key| key.as_slice();
+    // A text and a byte string of the language, in either storage: a key is its
+    // bytes whatever storage holds them (docs/adr/0086, section 16.3).
+    (const N: usize, S: crate::ListStorage) SceString<N, S> => |key| key.as_str().as_bytes();
+    (const N: usize, S: crate::ListStorage) BoundedList<u8, N, S> => |key| key.as_slice();
     (const N: usize) heapless::String<N> => |key| key.as_str().as_bytes();
 }
 
@@ -878,16 +880,6 @@ impl core::fmt::Display for LendRefused {
         }
     }
 }
-
-/// The storage a map takes where its type names none: [`Heap`] where the
-/// crate's `alloc` feature is on, as a generated machine's map variable grows
-/// on a lane with a heap (docs/adr/0108, D4).
-#[cfg(feature = "alloc")]
-pub type DefaultMapStorage = Heap;
-/// Without `alloc`, the storage a map takes where its type names none is
-/// [`Inline`], the one hashed storage there is.
-#[cfg(not(feature = "alloc"))]
-pub type DefaultMapStorage = Inline;
 
 /// What [`MapStorage`] is built from, out of reach outside this module: the
 /// slot a map holds an entry in, the operations on the slots, and how a map
@@ -1787,10 +1779,10 @@ impl<G: Copy, H> MapFound<G, H> {
 /// A map of at most `N` entries, each a key of `K` and a value of `V`, no two
 /// keys alike, in the order each key was first put (docs/adr/0108): the value
 /// of a `map<K, V>[N]`, its slots and its index kept in the storage `S`
-/// ([`Inline`], [`Heap`], [`Linear`], [`Lent`] or [`LentIndexed`],
-/// [`DefaultMapStorage`] where the type names none). See the [module](self)
-/// for how it holds them.
-pub struct BoundedMap<K, V, const N: usize, S: MapStorage = DefaultMapStorage> {
+/// ([`Inline`], [`Heap`], [`Linear`], [`Lent`] or [`LentIndexed`]), which
+/// the type always names (docs/adr/0086, section 16.3). See the
+/// [module](self) for how it holds them.
+pub struct BoundedMap<K, V, const N: usize, S: MapStorage> {
     seed: MapSeed,
     slots: S::Slots<K, V, N>,
     /// How the map finds the slot of a key: an index of twice the bound at
@@ -2392,7 +2384,7 @@ impl<K, V, const N: usize, S: MapStorage> FromSeed for BoundedMap<K, V, N, S> {
 /// a map whose value is a list puts at a key that names no value
 /// (docs/adr/0108, D12 item 4), as it puts the empty map or set of a map of
 /// those.
-impl<T, const N: usize> FromSeed for BoundedList<T, N> {
+impl<T, const N: usize, S: crate::ListStorage> FromSeed for BoundedList<T, N, S> {
     fn from_seed(_seed: MapSeed) -> Self {
         Self::new()
     }
@@ -2455,7 +2447,7 @@ impl<K: PartialEq, V: PartialEq, const N: usize, S: MapStorage, S2: MapStorage>
 impl<K: Eq, V: Eq, const N: usize, S: MapStorage> Eq for BoundedMap<K, V, N, S> {}
 
 /// The entries of a map in its order, each its key and its value.
-pub struct Iter<'m, K, V, const N: usize, S: MapStorage = DefaultMapStorage> {
+pub struct Iter<'m, K, V, const N: usize, S: MapStorage> {
     map: &'m BoundedMap<K, V, N, S>,
     at: u32,
     left: usize,
@@ -2497,9 +2489,7 @@ impl<'m, K, V, const N: usize, S: MapStorage> IntoIterator for &'m BoundedMap<K,
 /// A set of at most `N` keys of `K`, no two alike, in the order each was first
 /// put (docs/adr/0108, D1): the value of a `set<K>[N]`, the map whose entries
 /// carry no value, kept in the storage `S` as a map is.
-pub struct BoundedSet<K, const N: usize, S: MapStorage = DefaultMapStorage>(
-    BoundedMap<K, (), N, S>,
-);
+pub struct BoundedSet<K, const N: usize, S: MapStorage>(BoundedMap<K, (), N, S>);
 
 impl<K, const N: usize, S: MapStorage> BoundedSet<K, N, S> {
     /// The bound the type declares.
@@ -2723,7 +2713,7 @@ impl<K: core::fmt::Debug, const N: usize, S: MapStorage> core::fmt::Debug for Bo
 }
 
 /// The keys of a set in its order.
-pub struct SetIter<'s, K, const N: usize, S: MapStorage = DefaultMapStorage>(Iter<'s, K, (), N, S>);
+pub struct SetIter<'s, K, const N: usize, S: MapStorage>(Iter<'s, K, (), N, S>);
 
 impl<'s, K, const N: usize, S: MapStorage> Iterator for SetIter<'s, K, N, S> {
     type Item = &'s K;
@@ -2963,12 +2953,12 @@ mod tests {
         assert!(same_key(&7u64, &7u16));
         assert!(!same_key(&7u32, &8u32));
         assert!(!same_key(&-1i32, &u32::MAX));
-        let held = SceString::<8>::from_text("red").expect("fits");
+        let held = SceString::<8, Inline>::from_text("red").expect("fits");
         assert!(same_key(&held, "red"));
         assert!(!same_key(&held, "re"));
         assert!(!same_key(&held, "redd"));
         // A byte string, held or written as a literal, is the key of its bytes.
-        let bytes = BoundedList::<u8, 4>::from_slice(&[0x00, 0xff]).expect("fits");
+        let bytes = BoundedList::<u8, 4, Inline>::from_slice(&[0x00, 0xff]).expect("fits");
         assert!(same_key(&bytes, b"\x00\xff"));
         assert!(same_key(&bytes, &[0x00u8, 0xff][..]));
         assert!(!same_key(&bytes, b"\x00\xff\x00"));
@@ -3095,7 +3085,7 @@ mod tests {
     /// A record key is its fields in order: the halves swapped are another key.
     #[test]
     fn a_record_key_is_its_fields_in_order() {
-        let mut seen = BoundedMap::<Pair, u32, 4>::with_seed(SEED);
+        let mut seen = BoundedMap::<Pair, u32, 4, Inline>::with_seed(SEED);
         let one = Pair { low: 1, high: 0 };
         let swapped = Pair { low: 0, high: 1 };
         assert_eq!(seen.put(one, 1), PutOutcome::Inserted);
@@ -3114,12 +3104,12 @@ mod tests {
     /// full it is.
     #[test]
     fn a_map_keeps_the_order_its_keys_were_first_put() {
-        let mut map = BoundedMap::<u8, u8, 3>::with_seed(SEED);
+        let mut map = BoundedMap::<u8, u8, 3, Inline>::with_seed(SEED);
         assert_eq!(map.put(1, 10), PutOutcome::Inserted);
         assert_eq!(map.put(2, 20), PutOutcome::Inserted);
         assert_eq!(map.put(3, 30), PutOutcome::Inserted);
         assert_eq!(map.put(1, 11), PutOutcome::Replaced);
-        let entries = |map: &BoundedMap<u8, u8, 3>| -> heapless::Vec<(u8, u8), 3> {
+        let entries = |map: &BoundedMap<u8, u8, 3, Inline>| -> heapless::Vec<(u8, u8), 3> {
             map.iter().map(|(k, v)| (*k, *v)).collect()
         };
         assert_eq!(entries(&map).as_slice(), &[(1, 11), (2, 20), (3, 30)]);
@@ -3142,11 +3132,11 @@ mod tests {
     /// the slot it was put in, and a walk by positions meets them in order.
     #[test]
     fn a_remove_moves_no_entry() {
-        let mut map = BoundedMap::<u16, u16, 8>::with_seed(SEED);
+        let mut map = BoundedMap::<u16, u16, 8, Inline>::with_seed(SEED);
         for key in 0..8u16 {
             assert_eq!(map.put(key, key * 10), PutOutcome::Inserted);
         }
-        let slot_of = |map: &BoundedMap<u16, u16, 8>, key: u16| {
+        let slot_of = |map: &BoundedMap<u16, u16, 8, Inline>, key: u16| {
             let mut at = map.first();
             while let Some(cursor) = at {
                 if *map.key_at(cursor) == key {
@@ -3193,9 +3183,6 @@ mod tests {
     /// tombstones are rebuilt away often.
     #[test]
     fn order_survives_any_sequence_of_puts_removes_and_clears() {
-        any_sequence_keeps_the_order(
-            BoundedMap::<u16, u32, ORDER_BOUND, DefaultMapStorage>::with_seed(SEED),
-        );
         any_sequence_keeps_the_order(BoundedMap::<u16, u32, ORDER_BOUND, Inline>::with_seed(SEED));
         #[cfg(feature = "alloc")]
         any_sequence_keeps_the_order(BoundedMap::<u16, u32, ORDER_BOUND, Heap>::with_seed(SEED));
@@ -3313,7 +3300,7 @@ mod tests {
             key += 1;
         }
         // Under the seed they were chosen for, one chain, and every key found.
-        let mut flooded = BoundedMap::<u32, u32, BOUND>::with_seed(SEED);
+        let mut flooded = BoundedMap::<u32, u32, BOUND, Inline>::with_seed(SEED);
         for (i, key) in colliding.iter().enumerate() {
             assert_eq!(flooded.put(*key, i as u32), PutOutcome::Inserted);
         }
@@ -3337,7 +3324,7 @@ mod tests {
     #[test]
     fn a_rebuild_of_the_tombstones_keeps_every_lookup_right() {
         const BOUND: usize = 6;
-        let mut map = BoundedMap::<u32, u32, BOUND>::with_seed(OTHER_SEED);
+        let mut map = BoundedMap::<u32, u32, BOUND, Inline>::with_seed(OTHER_SEED);
         for round in 0..50u32 {
             for key in 0..BOUND as u32 {
                 assert_eq!(map.put(round * 100 + key, key), PutOutcome::Inserted);
@@ -3360,9 +3347,9 @@ mod tests {
     /// text set is probed by a text slice.
     #[test]
     fn a_set_holds_keys_in_the_order_they_were_first_put() {
-        type Tag = SceString<8>;
+        type Tag = SceString<8, Inline>;
         let tag = |text: &str| Tag::from_text(text).expect("fits");
-        let mut tags = BoundedSet::<Tag, 3>::with_seed(SEED);
+        let mut tags = BoundedSet::<Tag, 3, Inline>::with_seed(SEED);
         assert_eq!(tags.put(tag("red")), PutOutcome::Inserted);
         assert_eq!(tags.put(tag("blue")), PutOutcome::Inserted);
         assert_eq!(tags.put(tag("red")), PutOutcome::Replaced);
@@ -3386,7 +3373,7 @@ mod tests {
     /// The reads an expression lowers to: `len`, `has`, `m[k]` and `m[k].f`.
     #[test]
     fn the_reads_of_an_expression_answer_what_the_map_holds() {
-        let mut amounts = BoundedMap::<u32, i32, 3>::with_seed(SEED);
+        let mut amounts = BoundedMap::<u32, i32, 3, Inline>::with_seed(SEED);
         assert_eq!(count(&amounts), 0);
         assert!(!holds(&amounts, &7));
         assert_eq!(value_cloned(&amounts, &7), None);
@@ -3403,13 +3390,13 @@ mod tests {
     /// likewise. A text lent where a map holds it compares with one held.
     #[test]
     fn a_map_copied_into_a_larger_bound_keeps_its_entries_in_order() {
-        let word = |text: &str| SceString::<4>::from_text(text).expect("fits");
-        let mut small = BoundedMap::<SceString<4>, u8, 2>::with_seed(SEED);
+        let word = |text: &str| SceString::<4, Inline>::from_text(text).expect("fits");
+        let mut small = BoundedMap::<SceString<4, Inline>, u8, 2, Inline>::with_seed(SEED);
         assert_eq!(small.put(word("b"), 2), PutOutcome::Inserted);
         assert_eq!(small.put(word("a"), 1), PutOutcome::Inserted);
-        let wide = BoundedMap::<SceString<8>, u8, 4>::widened_map(
+        let wide = BoundedMap::<SceString<8, Inline>, u8, 4, Inline>::widened_map(
             &small,
-            SceString::<8>::widened,
+            SceString::<8, Inline>::widened,
             Clone::clone,
         );
         assert!(wide
@@ -3417,15 +3404,15 @@ mod tests {
             .map(|(k, v)| (k.as_str(), *v))
             .eq([("b", 2), ("a", 1)]));
         assert_eq!(wide.get("a"), Some(&1));
-        let mut tags = BoundedSet::<u8, 2>::with_seed(SEED);
+        let mut tags = BoundedSet::<u8, 2, Inline>::with_seed(SEED);
         assert_eq!(tags.put(9), PutOutcome::Inserted);
         assert_eq!(tags.put(3), PutOutcome::Inserted);
-        let wider = BoundedSet::<u8, 5>::widened_map(&tags, Clone::clone);
+        let wider = BoundedSet::<u8, 5, Inline>::widened_map(&tags, Clone::clone);
         assert!(wider.iter().copied().eq([9, 3]));
         let lent = small.key_at(small.first().expect("an entry"));
         assert!(lent == word("b"));
         assert!(word("b") == lent);
-        assert!(lent != SceString::<8>::from_text("a").expect("fits"));
+        assert!(lent != SceString::<8, Inline>::from_text("a").expect("fits"));
     }
 
     /// The seeds of one machine's maps are drawn apart from one another and
@@ -3449,13 +3436,13 @@ mod tests {
     /// from its seed.
     #[test]
     fn a_proven_read_reads_its_key_and_a_derived_seed_is_drawn_apart() {
-        let mut map = BoundedMap::<u32, u64, 4>::with_seed(SEED);
+        let mut map = BoundedMap::<u32, u64, 4, Inline>::with_seed(SEED);
         assert_eq!(map.put(7, 70), PutOutcome::Inserted);
         assert_eq!(*held(&map, &7u32), 70);
         assert_eq!(held_cloned(&map, &7u32), 70);
         assert_eq!(map.derived_seed(0), SEED.derive(0));
         assert_ne!(map.derived_seed(0), map.derived_seed(1));
-        let set = BoundedSet::<u8, 2>::with_seed(OTHER_SEED);
+        let set = BoundedSet::<u8, 2, Inline>::with_seed(OTHER_SEED);
         assert_eq!(set.derived_seed(3), OTHER_SEED.derive(3));
     }
 
@@ -3466,8 +3453,12 @@ mod tests {
     /// whatever the seed.
     #[test]
     fn an_empty_value_put_at_a_key_is_keyed_by_the_inner_seed() {
-        let mut regions =
-            BoundedMap::<u32, BoundedMap<u8, BoundedSet<u8, 2>, 2>, 3>::with_seed(SEED);
+        let mut regions = BoundedMap::<
+            u32,
+            BoundedMap<u8, BoundedSet<u8, 2, Inline>, 2, Inline>,
+            3,
+            Inline,
+        >::with_seed(SEED);
         assert_eq!(regions.inner_seed(), SEED.derive(INNER_SEED_ORDINAL));
         assert_eq!(regions.inner_seed(), SEED.derive(u32::MAX));
         assert_ne!(regions.inner_seed(), SEED.derive(0));
@@ -3488,7 +3479,8 @@ mod tests {
             value(faces, &1u8).map(|kinds| kinds.derived_seed(0)),
             Some(deeper.derive(0))
         );
-        let mut samples = BoundedMap::<u32, BoundedList<u16, 3>, 2>::with_seed(SEED);
+        let mut samples =
+            BoundedMap::<u32, BoundedList<u16, 3, Inline>, 2, Inline>::with_seed(SEED);
         assert_eq!(
             samples.put(1, FromSeed::from_seed(samples.inner_seed())),
             PutOutcome::Inserted
@@ -3501,19 +3493,21 @@ mod tests {
     #[test]
     #[should_panic(expected = "a key the build proved held is absent from the map")]
     fn a_proven_read_of_an_absent_key_panics() {
-        let map = BoundedMap::<u32, u64, 4>::with_seed(SEED);
+        let map = BoundedMap::<u32, u64, 4, Inline>::with_seed(SEED);
         let _ = held(&map, &7u32);
     }
 
-    /// An empty map built in a const context under the zero seed, as a
-    /// firmware `static` is built.
-    const ZEROED: BoundedMap<u32, u32, 4> = BoundedMap::with_seed(MapSeed::from_halves(0, 0));
+    /// An empty heap map built in a const context under the zero seed.
+    #[cfg(feature = "alloc")]
+    const ZEROED: BoundedMap<u32, u32, 4, Heap> = BoundedMap::with_seed(MapSeed::from_halves(0, 0));
 
-    /// A `static` holding the map built in a const context.
-    static HELD: BoundedMap<u32, u32, 4> = ZEROED;
+    /// A `static` holding the heap map built in a const context.
+    #[cfg(feature = "alloc")]
+    static HELD: BoundedMap<u32, u32, 4, Heap> = ZEROED;
 
-    /// A `static` holding a set built in a const context.
-    static HELD_SET: BoundedSet<u8, 4> = BoundedSet::with_seed(MapSeed::from_halves(0, 0));
+    /// A `static` holding a heap set built in a const context.
+    #[cfg(feature = "alloc")]
+    static HELD_SET: BoundedSet<u8, 4, Heap> = BoundedSet::with_seed(MapSeed::from_halves(0, 0));
 
     /// A `static` holding an inline map built in a const context, which is
     /// inline whatever features the build turns on.
@@ -3529,26 +3523,23 @@ mod tests {
     /// and every cell of its index empty, the link to no slot and the empty
     /// cell both being 0. In inline storage, under every configuration of the
     /// crate's features, its index is held whole and zero, so a `static`
-    /// holding the map is all zero bytes, its inline slots uninitialised; the
-    /// map of the default storage is checked as it is.
+    /// holding the map is all zero bytes, its inline slots uninitialised; a
+    /// heap map built so is checked as it is.
     #[test]
     fn an_empty_map_built_in_a_const_context_is_zero() {
-        let map = &HELD;
-        assert_eq!((map.head, map.tail, map.free), (0, 0, 0));
-        assert_eq!((map.live, map.index.tombstones), (0, 0));
-        assert_eq!(map.seed, MapSeed::from_halves(0, 0));
-        assert!(map.slots.is_empty());
-        assert!((0..map.index.cells.cell_count()).all(|cell| map.index.cells.cell(cell) == 0));
-        #[cfg(not(feature = "alloc"))]
+        #[cfg(feature = "alloc")]
         {
-            assert_eq!(map.index.cells.cell_count(), 8);
-            assert_eq!(map.index.cells, [[0u32; 4]; 2]);
-            assert_eq!(HELD_SET.0.index.cells, [[0u32; 4]; 2]);
+            let map = &HELD;
+            assert_eq!((map.head, map.tail, map.free), (0, 0, 0));
+            assert_eq!((map.live, map.index.tombstones), (0, 0));
+            assert_eq!(map.seed, MapSeed::from_halves(0, 0));
+            assert!(map.slots.is_empty());
+            assert!((0..map.index.cells.cell_count()).all(|cell| map.index.cells.cell(cell) == 0));
+            let set = &HELD_SET.0;
+            assert_eq!((set.head, set.tail, set.free), (0, 0, 0));
+            assert_eq!((set.live, set.index.tombstones), (0, 0));
+            assert!(map.first().is_none() && map.iter().next().is_none());
         }
-        let set = &HELD_SET.0;
-        assert_eq!((set.head, set.tail, set.free), (0, 0, 0));
-        assert_eq!((set.live, set.index.tombstones), (0, 0));
-        assert!(map.first().is_none() && map.iter().next().is_none());
 
         let inline = &HELD_INLINE;
         assert_eq!((inline.head, inline.tail, inline.free), (0, 0, 0));
@@ -3612,16 +3603,18 @@ mod tests {
         assert_eq!(inline.put(9, 1), PutOutcome::Inserted);
         assert_eq!(inline.put(3, 2), PutOutcome::Inserted);
         assert_eq!(inline.put(9, 3), PutOutcome::Replaced);
-        let default = BoundedMap::<u32, u8, 4>::widened_map(&inline, Clone::clone, Clone::clone);
+        let default =
+            BoundedMap::<u32, u8, 4, Inline>::widened_map(&inline, Clone::clone, Clone::clone);
         assert!(default.iter().map(|(k, v)| (*k, *v)).eq([(9, 3), (3, 2)]));
         assert!(default == inline && inline == default);
         assert_eq!(default.derived_seed(0), SEED.derive(0));
         let back =
             BoundedMap::<u32, u8, 4, Inline>::widened_map(&default, Clone::clone, Clone::clone);
         assert!(back == inline);
-        let wide = BoundedMap::<u32, u8, 6>::widened_map(&inline, Clone::clone, Clone::clone);
+        let wide =
+            BoundedMap::<u32, u8, 6, Inline>::widened_map(&inline, Clone::clone, Clone::clone);
         assert!(wide.iter().map(|(k, v)| (*k, *v)).eq([(9, 3), (3, 2)]));
-        let mut other = BoundedMap::<u32, u8, 4>::with_seed(OTHER_SEED);
+        let mut other = BoundedMap::<u32, u8, 4, Inline>::with_seed(OTHER_SEED);
         assert_eq!(other.put(3, 2), PutOutcome::Inserted);
         assert_eq!(other.put(9, 3), PutOutcome::Inserted);
         assert!(other != inline, "the same entries in another order");
@@ -3632,9 +3625,9 @@ mod tests {
         let mut tags = BoundedSet::<u8, 3, Inline>::with_seed(SEED);
         assert_eq!(tags.put(5), PutOutcome::Inserted);
         assert_eq!(tags.put(1), PutOutcome::Inserted);
-        let wider = BoundedSet::<u8, 4>::widened_map(&tags, Clone::clone);
+        let wider = BoundedSet::<u8, 4, Inline>::widened_map(&tags, Clone::clone);
         assert!(wider.iter().copied().eq([5, 1]));
-        let same = BoundedSet::<u8, 3>::widened_map(&tags, Clone::clone);
+        let same = BoundedSet::<u8, 3, Inline>::widened_map(&tags, Clone::clone);
         assert!(same == tags && tags == same);
         let copied = tags.clone();
         assert!(copied.iter().copied().eq([5, 1]));
@@ -3648,7 +3641,7 @@ mod tests {
     /// more key and still replaces one it holds; and a set.
     #[test]
     fn a_reseeded_map_holds_what_it_held_in_its_order() {
-        let mut map = BoundedMap::<u32, u32, 8>::with_seed(SEED);
+        let mut map = BoundedMap::<u32, u32, 8, Inline>::with_seed(SEED);
         for key in 0..6u32 {
             assert_eq!(map.put(key * 7, key), PutOutcome::Inserted);
         }
@@ -3679,7 +3672,7 @@ mod tests {
             .map(|(k, v)| (*k, *v))
             .eq([(7, 1), (21, 3), (28, 4), (35, 5), (14, 9)]));
 
-        let mut full = BoundedMap::<u32, u32, 4>::with_seed(SEED);
+        let mut full = BoundedMap::<u32, u32, 4, Inline>::with_seed(SEED);
         for key in 0..4u32 {
             assert_eq!(full.put(key, key), PutOutcome::Inserted);
         }
@@ -3694,7 +3687,7 @@ mod tests {
             .map(|(k, v)| (*k, *v))
             .eq([(0, 0), (1, 1), (2, 20), (3, 3)]));
 
-        let mut tags = BoundedSet::<u8, 4>::with_seed(SEED);
+        let mut tags = BoundedSet::<u8, 4, Inline>::with_seed(SEED);
         assert_eq!(tags.put(3), PutOutcome::Inserted);
         assert_eq!(tags.put(1), PutOutcome::Inserted);
         tags.reseed(OTHER_SEED);
@@ -3712,7 +3705,7 @@ mod tests {
     fn an_empty_map_reseeded_is_the_map_built_under_that_seed() {
         let mut reseeded = ZEROED;
         reseeded.reseed(SEED);
-        let mut built = BoundedMap::<u32, u32, 4>::with_seed(SEED);
+        let mut built = BoundedMap::<u32, u32, 4, Inline>::with_seed(SEED);
         for key in [5u32, 9, 2] {
             assert_eq!(reseeded.put(key, key + 1), built.put(key, key + 1));
         }
@@ -3745,9 +3738,6 @@ mod tests {
     /// still the one the next put takes. In every storage.
     #[test]
     fn a_value_changed_in_place_keeps_its_slot_and_its_place() {
-        a_value_changed_in_place_keeps_its_slot(
-            BoundedMap::<u16, u32, 6, DefaultMapStorage>::with_seed(SEED),
-        );
         a_value_changed_in_place_keeps_its_slot(BoundedMap::<u16, u32, 6, Inline>::with_seed(SEED));
         #[cfg(feature = "alloc")]
         a_value_changed_in_place_keeps_its_slot(BoundedMap::<u16, u32, 6, Heap>::with_seed(SEED));
@@ -3826,7 +3816,7 @@ mod tests {
     /// is what `value` reads next.
     #[test]
     fn a_place_at_an_absent_key_is_none_as_its_value_is() {
-        let mut amounts = BoundedMap::<u32, i32, 3>::with_seed(SEED);
+        let mut amounts = BoundedMap::<u32, i32, 3, Inline>::with_seed(SEED);
         assert_eq!(value(&amounts, &7u32), None);
         assert_eq!(value_mut(&mut amounts, &7u32), None);
         assert!(amounts.is_empty());
@@ -3853,7 +3843,6 @@ mod tests {
     /// every storage.
     #[test]
     fn a_map_of_maps_is_copied_whole_and_written_in_place() {
-        a_map_of_maps_in::<DefaultMapStorage>();
         a_map_of_maps_in::<Inline>();
         #[cfg(feature = "alloc")]
         a_map_of_maps_in::<Heap>();
@@ -4015,7 +4004,7 @@ mod tests {
         let mut linear = BoundedMap::<u16, u32, BOUND, Linear>::new();
         let inline = answers_as_inline(&mut linear);
         let crossed =
-            BoundedMap::<u16, u32, BOUND>::widened_map(&linear, Clone::clone, Clone::clone);
+            BoundedMap::<u16, u32, BOUND, Inline>::widened_map(&linear, Clone::clone, Clone::clone);
         assert!(crossed == inline);
         let back = BoundedMap::<u16, u32, BOUND, Linear>::widened_map(
             &crossed,
@@ -4567,7 +4556,7 @@ mod tests {
         same::<u8, (), u64>();
         same::<u16, u32, ()>();
         same::<u64, u64, ()>();
-        same::<SceString<8>, u32, u64>();
+        same::<SceString<8, Inline>, u32, u64>();
         assert_eq!(core::mem::size_of::<Slot<u64, u64, u64, ()>>(), 40);
         assert_eq!(core::mem::size_of::<Slot<u32, u32, (), ()>>(), 20);
         assert_eq!(
