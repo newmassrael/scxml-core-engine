@@ -36,11 +36,14 @@ pub const JSON_SCHEMA: &str = "{{ json_schema }}";
 // No JSON_SCHEMA: {{ payload_grammar_absent }}.
 {% endif %}
 
+{# docs/adr/0086, section 16.3: a union a case of which holds a text, a byte
+   string or a list names the storage of what it holds, `SceStorage`, a
+   parameter its holder chooses. #}
 /// A value of `{{ union_name }}`: exactly one case, told apart by its tag `{{ tag }}`, a
 /// value of `{{ kind_type }}`. Two values are equal when they are in one case and
 /// their records are equal.
 {{ union_derives_attr }}
-pub enum {{ union_type }} {
+pub enum {{ union_type }}{% if rust_generic %}<SceStorage: ::sce_portable_bytes::ListStorage>{% endif %} {
 {% for c in cases %}
 {% if c.record %}
     /// The case `{{ c.variant }}`, holding its record.
@@ -54,7 +57,7 @@ pub enum {{ union_type }} {
 
 {# The accessors are the type's API, read or not (see the enum's template). #}
 #[allow(dead_code)]
-impl {{ union_type }} {
+impl{% if rust_generic %}<SceStorage: ::sce_portable_bytes::ListStorage>{% endif %} {{ union_type }}{% if rust_generic %}<SceStorage>{% endif %} {
     /// The case this value is in: the tag its text writes under `{{ tag }}`.
     pub fn {{ tag_method }}(&self) -> {{ kind_type }} {
         match self {
@@ -84,4 +87,23 @@ impl {{ union_type }} {
         }
     }
 {% endfor %}
+{% if rust_generic %}
+
+    /// The same value in the storage `R`, at the same bounds: the record of its
+    /// case moved into `R`, which cannot fail (docs/adr/0086, section 16.3,
+    /// item 3).
+    pub fn into_storage<R: ::sce_portable_bytes::ListStorage>(self) -> {{ union_type }}<R> {
+        match self {
+{% for c in cases %}
+{% if c.record and c.generic %}
+            Self::{{ c.ident }}(record) => {{ union_type }}::{{ c.ident }}(record.into_storage()),
+{% elif c.record %}
+            Self::{{ c.ident }}(record) => {{ union_type }}::{{ c.ident }}(record),
+{% else %}
+            Self::{{ c.ident }} => {{ union_type }}::{{ c.ident }},
+{% endif %}
+{% endfor %}
+        }
+    }
+{% endif %}
 }

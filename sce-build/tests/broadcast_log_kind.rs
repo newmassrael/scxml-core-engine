@@ -1661,22 +1661,22 @@ fn a_cbor_element_with_text_or_bytes_is_stored_as_its_owned_form() {
         (
             r#"<data id="note" sce:type="string" sce:key="1" sce:max-size="16" sce:direction="out"/>"#,
             "    pub note: ::sce_forge_runtime::codec::Bounded<<S as ::sce_forge_runtime::codec::HoldsStr<EventRecordNoteField>>::Str, 16>,",
-            "type Str = ::sce_forge_runtime::codec::InlineStr<16>;",
+            "type Str = ::sce_forge_runtime::codec::SceString<16, ::sce_forge_runtime::portable::Inline>;",
         ),
         (
             r#"<data id="note" sce:type="bytes" sce:key="1" sce:max-size="32" sce:direction="out"/>"#,
             "    pub note: ::sce_forge_runtime::codec::Bounded<<S as ::sce_forge_runtime::codec::HoldsBytes<EventRecordNoteField>>::Bytes, 32>,",
-            "type Bytes = ::sce_forge_runtime::codec::InlineBytes<32>;",
+            "type Bytes = ::sce_forge_runtime::codec::SceBytes<32, ::sce_forge_runtime::portable::Inline>;",
         ),
         (
             r#"<data id="note" sce:type="bytes" sce:key="1" sce:length="8" sce:direction="out"/>"#,
             "    pub note: ::sce_forge_runtime::codec::Bounded<<S as ::sce_forge_runtime::codec::HoldsBytes<EventRecordNoteField>>::Bytes, 8, 8>,",
-            "type Bytes = ::sce_forge_runtime::codec::InlineBytes<8>;",
+            "type Bytes = ::sce_forge_runtime::codec::SceBytes<8, ::sce_forge_runtime::portable::Inline>;",
         ),
         (
             r#"<data id="note" sce:type="optional&lt;string&gt;" sce:key="1" sce:max-size="16" sce:direction="out"/>"#,
             "    pub note: Option<::sce_forge_runtime::codec::Bounded<<S as ::sce_forge_runtime::codec::HoldsStr<EventRecordNoteField>>::Str, 16>>,",
-            "type Str = ::sce_forge_runtime::codec::InlineStr<16>;",
+            "type Str = ::sce_forge_runtime::codec::SceString<16, ::sce_forge_runtime::portable::Inline>;",
         ),
     ];
     for (entry, field, held) in cases {

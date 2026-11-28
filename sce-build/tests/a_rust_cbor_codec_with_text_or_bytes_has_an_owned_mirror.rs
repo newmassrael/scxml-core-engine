@@ -195,9 +195,9 @@ fn the_owned_form_holds_each_entry_in_a_container_of_its_bound() {
             "    /// Map key 4.\n    pub label: Option<::sce_forge_runtime::codec::Bounded<<S as ::sce_forge_runtime::codec::HoldsStr<ProbeCborLabelField>>::Str, 5>>,",
             "    /// Map key 5.\n    pub extra: Option<::sce_forge_runtime::codec::Bounded<<S as ::sce_forge_runtime::codec::HoldsBytes<ProbeCborExtraField>>::Bytes, 6>>,",
             // What the inline profile holds each at: its bound, or an exact length.
-            "impl ::sce_forge_runtime::codec::HoldsStr<ProbeCborNoteField> for ::sce_forge_runtime::codec::Inline {\n    type Str = ::sce_forge_runtime::codec::InlineStr<8>;\n}",
-            "impl ::sce_forge_runtime::codec::HoldsBytes<ProbeCborBlobField> for ::sce_forge_runtime::codec::Inline {\n    type Bytes = ::sce_forge_runtime::codec::InlineBytes<12>;\n}",
-            "impl ::sce_forge_runtime::codec::HoldsBytes<ProbeCborTagField> for ::sce_forge_runtime::codec::Inline {\n    type Bytes = ::sce_forge_runtime::codec::InlineBytes<4>;\n}",
+            "impl ::sce_forge_runtime::codec::HoldsStr<ProbeCborNoteField> for ::sce_forge_runtime::codec::Inline {\n    type Str = ::sce_forge_runtime::codec::SceString<8, ::sce_forge_runtime::portable::Inline>;\n}",
+            "impl ::sce_forge_runtime::codec::HoldsBytes<ProbeCborBlobField> for ::sce_forge_runtime::codec::Inline {\n    type Bytes = ::sce_forge_runtime::codec::SceBytes<12, ::sce_forge_runtime::portable::Inline>;\n}",
+            "impl ::sce_forge_runtime::codec::HoldsBytes<ProbeCborTagField> for ::sce_forge_runtime::codec::Inline {\n    type Bytes = ::sce_forge_runtime::codec::SceBytes<4, ::sce_forge_runtime::portable::Inline>;\n}",
             "    pub level: u8,",
             "    pub urgent: Option<bool>,",
         ],

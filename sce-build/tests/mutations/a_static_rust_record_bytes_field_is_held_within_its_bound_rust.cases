@@ -32,8 +32,8 @@ mutation_oracles backends/rust/tests/tests/static_scenarios.rs backends/rust/tes
 
 mutation_case "a byte string past a record field's bound is not refused" <<'PY'
 edit("sce-build/src/forge/static_lowering.rs",
-     "            \"{}::SceBytes::<{capacity}>::from_slice(&{value})?\",",
-     "            \"{}::SceBytes::<{capacity}>::from_slice(&{value}).unwrap_or_default()\",")
+     "            \"{}::SceBytes::<{capacity}, {}>::from_slice(&{value})?\",",
+     "            \"{}::SceBytes::<{capacity}, {}>::from_slice(&{value}).unwrap_or_default()\",")
 PY
 
 mutation_case "a saved record's bytes are read back unbounded" <<'PY'

@@ -232,9 +232,80 @@ fn module_of(name: &str) -> String {
 /// module.
 fn union_type(union: &CborUnion) -> String {
     format!(
+        "{}{}",
+        union_path(union),
+        storage_arguments(union_holds_storage(union))
+    )
+}
+
+/// The path of the type of [`union_type`], with no type arguments: what a
+/// pattern and a constructor of one of its cases name it by, its storage
+/// inferred.
+fn union_path(union: &CborUnion) -> String {
+    format!(
         "{}::{}",
         module_of(&union.name),
         filters::to_pascal_case(union.name.clone())
+    )
+}
+
+/// Where a codec keeps each text, byte string and list it owns, and each record
+/// and union that holds one: in the value, as every unit generated with no
+/// deployment does (docs/adr/0086, section 16.3).
+const RUST_CBOR_STORAGE: &str = "::sce_forge_runtime::portable::Inline";
+
+/// The type arguments a record or a union generic over its storage is named
+/// with in a codec: the codec's storage ([`RUST_CBOR_STORAGE`]), or none for
+/// one that holds no collection, spelled with the turbofish a type and an
+/// expression both read.
+fn storage_arguments(holds: bool) -> String {
+    if holds {
+        format!("::<{RUST_CBOR_STORAGE}>")
+    } else {
+        String::new()
+    }
+}
+
+/// Whether a value of `shape` holds a text, a byte string or a list at any
+/// depth, as [`crate::forge::schema_unit_type::rust_holds_storage`] asks of its
+/// type: a record or a union that does is generic over its storage.
+fn holds_storage(shape: &CborShape) -> bool {
+    match shape {
+        CborShape::Text { .. } | CborShape::Bytes { .. } | CborShape::List { .. } => true,
+        CborShape::Nullable(elem) => holds_storage(elem),
+        CborShape::Record(record) => record_holds_storage(record),
+        CborShape::Union(union) => union_holds_storage(union),
+        CborShape::Int { .. }
+        | CborShape::Float { .. }
+        | CborShape::Bool
+        | CborShape::Enum(_)
+        | CborShape::Unresolved { .. } => false,
+    }
+}
+
+/// Whether the record `record` holds a collection ([`holds_storage`]).
+fn record_holds_storage(record: &CborRecord) -> bool {
+    record
+        .fields
+        .iter()
+        .any(|field| holds_storage(&field.shape))
+}
+
+/// Whether a case of the union `union` holds a record that holds a collection.
+fn union_holds_storage(union: &CborUnion) -> bool {
+    union
+        .cases
+        .iter()
+        .any(|case| case.record.as_ref().is_some_and(record_holds_storage))
+}
+
+/// The payload type the record's own unit declares, in the codec's storage
+/// where it is generic over it.
+fn record_type(record: &CborRecord) -> String {
+    format!(
+        "{}{}",
+        event_schema_payload_type(&record.name, crate::generator::Language::Rust),
+        storage_arguments(record_holds_storage(record))
     )
 }
 
@@ -308,18 +379,17 @@ fn rust_type(shape: &CborShape) -> String {
         CborShape::Int { bits, signed } => format!("{}{bits}", if *signed { "i" } else { "u" }),
         CborShape::Float { bits } => format!("f{bits}"),
         CborShape::Bool => "bool".to_string(),
-        CborShape::Text { max } => format!("{runtime}::SceString<{max}>"),
-        CborShape::Bytes { max, .. } => format!("{runtime}::SceBytes<{max}>"),
+        CborShape::Text { max } => format!("{runtime}::SceString<{max}, {RUST_CBOR_STORAGE}>"),
+        CborShape::Bytes { max, .. } => format!("{runtime}::SceBytes<{max}, {RUST_CBOR_STORAGE}>"),
         CborShape::Enum(enumeration) => {
             enum_qualified_type(&enumeration.name, crate::generator::Language::Rust)
         }
-        CborShape::Record(record) => {
-            event_schema_payload_type(&record.name, crate::generator::Language::Rust)
-        }
+        CborShape::Record(record) => record_type(record),
         CborShape::Union(union) => union_type(union),
-        CborShape::List { elem, max, .. } => {
-            format!("{runtime}::BoundedList<{}, {max}>", rust_type(elem))
-        }
+        CborShape::List { elem, max, .. } => format!(
+            "{runtime}::BoundedList<{}, {max}, {RUST_CBOR_STORAGE}>",
+            rust_type(elem)
+        ),
         CborShape::Nullable(elem) => format!("Option<{}>", rust_type(elem)),
         CborShape::Unresolved { what } => unresolved(what),
     }
@@ -350,10 +420,10 @@ fn decode_expr(shape: &CborShape, cursor: &str, depth: usize) -> String {
         CborShape::Float { .. } => format!("cbor::read_float({cursor})?"),
         CborShape::Bool => format!("cbor::read_bool({cursor})?"),
         CborShape::Text { max } => format!(
-            "{runtime}::SceString::<{max}>::from_text(cbor::read_text({cursor}, Some({max}))?)?"
+            "{runtime}::SceString::<{max}, {RUST_CBOR_STORAGE}>::from_text(cbor::read_text({cursor}, Some({max}))?)?"
         ),
         CborShape::Bytes { max, .. } => format!(
-            "{runtime}::SceBytes::<{max}>::from_slice(cbor::read_bytes({cursor}, Some({max}))?)?"
+            "{runtime}::SceBytes::<{max}, {RUST_CBOR_STORAGE}>::from_slice(cbor::read_bytes({cursor}, Some({max}))?)?"
         ),
         CborShape::Enum(enumeration) => enum_decode(enumeration, cursor),
         CborShape::Record(record) => {
@@ -686,7 +756,10 @@ fn field_names(field: &crate::forge::encode_plan::CborField) -> FieldNames {
 /// The read, the write and the check of the record `record`.
 fn record_fns(record: &CborRecord) -> String {
     let [decode, encode, check] = composite_fns("record", &record.name);
-    let payload = event_schema_payload_type(&record.name, crate::generator::Language::Rust);
+    let payload = record_type(record);
+    // The struct a literal builds, named with no type arguments: its storage is
+    // inferred from the fields it is given.
+    let payload_path = event_schema_payload_type(&record.name, crate::generator::Language::Rust);
     let schema = &record.name;
 
     // The read: each field held until the map has been read to its end, so a
@@ -731,7 +804,7 @@ fn record_fns(record: &CborRecord) -> String {
         ));
     }
     read.push_str(&format!(
-        "            _ => cbor::skip(c)?,\n        }}\n    }}\n    Ok({payload} {{\n"
+        "            _ => cbor::skip(c)?,\n        }}\n    }}\n    Ok({payload_path} {{\n"
     ));
     for field in &record.fields {
         let member = field_names(field).member;
@@ -861,6 +934,7 @@ fn record_fns(record: &CborRecord) -> String {
 fn union_fns(union: &CborUnion) -> String {
     let [decode, encode, check] = composite_fns("union", &union.name);
     let ty = union_type(union);
+    let path = union_path(union);
     let name = &union.name;
     use crate::forge::composed_lowering::rust_case_ident as case_ident;
     let names: Vec<String> = union
@@ -883,12 +957,12 @@ fn union_fns(union: &CborUnion) -> String {
             Some(record) => {
                 let [decode_record, _, _] = composite_fns("record", &record.name);
                 read.push_str(&format!(
-                    "        {at} => Ok({ty}::{ident}({decode_record}(c)?)),\n"
+                    "        {at} => Ok({path}::{ident}({decode_record}(c)?)),\n"
                 ));
             }
             None => read.push_str(&format!(
                 "        {at} => {{\n            cbor::read_empty_case(c)?;\n            \
-                 Ok({ty}::{ident})\n        }}\n"
+                 Ok({path}::{ident})\n        }}\n"
             )),
         }
     }
@@ -909,13 +983,13 @@ fn union_fns(union: &CborUnion) -> String {
             Some(record) => {
                 let [_, encode_record, _] = composite_fns("record", &record.name);
                 write.push_str(&format!(
-                    "        {ty}::{ident}(record) => {{\n            \
+                    "        {path}::{ident}(record) => {{\n            \
                      cbor::write_variant(w, {variant})?;\n            \
                      {encode_record}(w, record)\n        }}\n"
                 ));
             }
             None => write.push_str(&format!(
-                "        {ty}::{ident} => {{\n            \
+                "        {path}::{ident} => {{\n            \
                  cbor::write_variant(w, {variant})?;\n            \
                  cbor::write_map_head(w, 0)\n        }}\n"
             )),
@@ -931,11 +1005,11 @@ fn union_fns(union: &CborUnion) -> String {
                 Some(record) if record_can_refuse(record) => {
                     let [_, _, check_record] = composite_fns("record", &record.name);
                     arms.push_str(&format!(
-                        "        {ty}::{ident}(record) => {check_record}(record),\n"
+                        "        {path}::{ident}(record) => {check_record}(record),\n"
                     ));
                 }
-                Some(_) => arms.push_str(&format!("        {ty}::{ident}(_) => Ok(()),\n")),
-                None => arms.push_str(&format!("        {ty}::{ident} => Ok(()),\n")),
+                Some(_) => arms.push_str(&format!("        {path}::{ident}(_) => Ok(()),\n")),
+                None => arms.push_str(&format!("        {path}::{ident} => Ok(()),\n")),
             }
         }
         format!(
@@ -1240,7 +1314,10 @@ mod tests {
             max: 4,
             exact: false,
         };
-        assert_eq!(rust_type(&bytes), "::sce_forge_runtime::codec::SceBytes<4>");
+        assert_eq!(
+            rust_type(&bytes),
+            "::sce_forge_runtime::codec::SceBytes<4, ::sce_forge_runtime::portable::Inline>"
+        );
         // Either is written as the slice it lends.
         assert_eq!(
             write_stmts(&bytes, &Access::Place("record.blob".to_string()), 0),
@@ -1248,16 +1325,17 @@ mod tests {
         );
         assert_eq!(
             composed_type(&list(bytes, 2, 0)),
-            "::sce_forge_runtime::codec::BoundedList<::sce_forge_runtime::codec::SceBytes<4>, 2>"
+            "::sce_forge_runtime::codec::BoundedList<::sce_forge_runtime::codec::SceBytes<4, \
+             ::sce_forge_runtime::portable::Inline>, 2, ::sce_forge_runtime::portable::Inline>"
         );
         assert_eq!(
             composed_type(&list(CborShape::Nullable(Box::new(int(8, true))), 3, 0)),
-            "::sce_forge_runtime::codec::BoundedList<Option<i8>, 3>"
+            "::sce_forge_runtime::codec::BoundedList<Option<i8>, 3, ::sce_forge_runtime::portable::Inline>"
         );
         assert_eq!(composed_type(&color()), "paint_color::PaintColor");
         assert_eq!(
             composed_type(&CborShape::Union(payment())),
-            "order_payment::OrderPayment"
+            "order_payment::OrderPayment::<::sce_forge_runtime::portable::Inline>"
         );
         assert_eq!(
             composed_type(&CborShape::Record(record("order_customer", Vec::new()))),
@@ -1310,7 +1388,8 @@ mod tests {
         for expected in [
             "let len = cbor::read_array_len(c)?;",
             "if !(1..=3).contains(&len) {",
-            "let mut list: ::sce_forge_runtime::codec::BoundedList<Option<u16>, 3> =",
+            "let mut list: ::sce_forge_runtime::codec::BoundedList<Option<u16>, 3, \
+             ::sce_forge_runtime::portable::Inline> =",
             "list.push(if cbor::take_null(c)? {",
             "Some(cbor::read_uint_upto(c, u64::from(u16::MAX))? as u16)",
         ] {
@@ -1377,11 +1456,12 @@ mod tests {
         );
         let code = record_fns(&line);
         for expected in [
-            "fn decode_record_order_line(c: &mut SceCursor<'_>) -> Result<order_line::OrderLinePayload, CodecError> {",
-            "let mut held_note: Option<::sce_forge_runtime::codec::SceString<8>> = None;",
+            "fn decode_record_order_line(c: &mut SceCursor<'_>) -> Result<order_line::OrderLinePayload::<::sce_forge_runtime::portable::Inline>, CodecError> {",
+            "let mut held_note: Option<::sce_forge_runtime::codec::SceString<8, \
+             ::sce_forge_runtime::portable::Inline>> = None;",
             "        note: held_note,\n",
             "        quantity: held_quantity.ok_or(CodecError::CborRequiredKeyMissing)?,\n",
-            "fn encode_record_order_line<S: SceSink + ?Sized>(w: &mut S, record: &order_line::OrderLinePayload) -> Result<(), S::Error> {",
+            "fn encode_record_order_line<S: SceSink + ?Sized>(w: &mut S, record: &order_line::OrderLinePayload::<::sce_forge_runtime::portable::Inline>) -> Result<(), S::Error> {",
             // An absent field is left out of the map and its count.
             "    let mut count: u64 = 3;\n    if record.note.is_some() {\n        count += 1;\n    }\n",
             "    if let Some(value) = &record.note {\n        cbor::write_text(w, \"note\")?;\n        \
@@ -1450,7 +1530,7 @@ mod tests {
     fn a_union_is_one_entry_named_by_its_case_and_an_empty_case_is_the_empty_map() {
         let code = union_fns(&payment());
         for expected in [
-            "fn decode_union_order_payment(c: &mut SceCursor<'_>) -> Result<order_payment::OrderPayment, CodecError> {",
+            "fn decode_union_order_payment(c: &mut SceCursor<'_>) -> Result<order_payment::OrderPayment::<::sce_forge_runtime::portable::Inline>, CodecError> {",
             "match cbor::read_variant(c, &[\"card\", \"cash\", \"voucher\"])? {",
             "0 => Ok(order_payment::OrderPayment::Card(decode_record_card_payment(c)?)),",
             "1 => {\n            cbor::read_empty_case(c)?;\n            Ok(order_payment::OrderPayment::Cash)\n        }",

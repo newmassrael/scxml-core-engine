@@ -119,7 +119,7 @@ fn an_algorithm_returns_a_union_it_was_given_or_built() {
 /// union's enum: an element a union local copies is read by reference through
 /// the checked read and cloned out of the list, a loop borrows each element,
 /// whose reads take `&self`, and the list the body builds is the caller's
-/// `SceOwnedList` of the enum, each item cloned in.
+/// `BoundedList` of the enum, in its storage, each item cloned in.
 #[test]
 fn an_algorithm_reads_walks_and_builds_a_list_of_unions() {
     let (_, at) = unit("algorithm_shape_at.scxml");
@@ -146,7 +146,10 @@ fn an_algorithm_reads_walks_and_builds_a_list_of_unions() {
         "sce_forge_runtime::union_case::proven(shape.as_rect()).width",
     );
     let (_, kept) = unit("algorithm_shapes_kept.scxml");
-    holds(&kept, &format!("kept: &mut SceOwnedList<{SHAPE}, 8>"));
+    holds(
+        &kept,
+        &format!("kept: &mut BoundedList<{SHAPE}, 8, SceStorage>"),
+    );
     holds(&kept, "kept.push(shape.clone())?;");
 }
 

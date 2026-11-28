@@ -963,7 +963,7 @@ fn rust_spells_the_optional_record_scenario_machine() {
         // The write of a field in place, a text held to its bound.
         "sce_forge_runtime::optional::proven_mut(&mut self.pick).count = ",
         "sce_forge_runtime::optional::proven_mut(&mut self.pick).title = \
-         ::sce_rust_runtime::portable::SceString::<16>::within::<6>(&\"bumped\");",
+         ::sce_rust_runtime::portable::SceString::<16, SceStorage>::within::<6>(&\"bumped\");",
         // The call of the algorithm that answers an optional record.
         "self.found = call_FirstAtLeast__v(&self.items, 5);",
         "fn call_FirstAtLeast__v(p0: &[StaticOptionalRecordItemRecord], p1: i32) -> \
@@ -1130,7 +1130,7 @@ fn rust_holds_a_record_whose_text_and_enum_fields_may_be_absent() {
     assert!(ok, "Rust generates the schema's unit:\n{out}");
     for needle in [
         "pub due: Option<i64>,",
-        "pub title: Option<::sce_portable_bytes::SceString<16>>,",
+        "pub title: Option<::sce_portable_bytes::SceString<16, SceStorage>>,",
         "pub status: Option<",
     ] {
         assert!(
@@ -1202,7 +1202,7 @@ fn rust_crosses_an_adapter_with_an_optional_text_and_an_optional_enum_field() {
         // so the algorithm takes a copy of it as it is (docs/adr/0086, 7.4).
         "title: r.title.clone()",
         "status: match r.status { Some(sce_present) => Some(match sce_present {",
-        "Some(::sce_rust_runtime::portable::SceString::<16>::from_text(&sce_present)?)",
+        "Some(::sce_rust_runtime::portable::SceString::<16, SceStorage>::from_text(&sce_present)?)",
     ] {
         assert!(
             written.contains(needle),
