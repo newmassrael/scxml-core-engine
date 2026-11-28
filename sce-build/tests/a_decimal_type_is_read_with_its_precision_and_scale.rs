@@ -281,14 +281,17 @@ fn the_interpreter_refuses_a_decimal_by_name() {
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        version="1.0" initial="idle" datamodel="sce-static" name="ledger">
   <datamodel>
-    <data id="amount" sce:type="decimal(9, 2)"/>
+    <data id="amount" sce:type="decimal(9, 2)" expr="0"/>
   </datamodel>
   <state id="idle"/>
 </scxml>
 "#;
     let (ok, out) = run(&["check"], &[("ledger.scxml", statechart)], "ledger.scxml");
     assert!(!ok, "the Interpreter took a decimal:\n{out}");
-    assert!(out.contains("decimal(9, 2)"), "{out}");
+    assert!(
+        out.contains("decimal(9, 2)") && out.contains("docs/adr/0162"),
+        "{out}"
+    );
 }
 
 #[test]
