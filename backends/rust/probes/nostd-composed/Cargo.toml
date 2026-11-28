@@ -3,9 +3,10 @@
 #
 # no_std MCU-target compile gate for a generated machine that holds a composed
 # payload (docs/adr/0086, section 7.4): every list, text and byte string such a
-# machine holds is `sce_portable_bytes::BoundedList<T, N>`, `SceString<N>` or
-# `SceBytes<N>`, which are inline (`heapless`) where there is no allocator, so
-# the machine builds for `thumbv7em-none-eabihf` with no `#[global_allocator]`.
+# machine holds is `sce_portable_bytes::BoundedList<T, N, S>`, `SceString<N, S>` or
+# `SceBytes<N, S>` in the storage the machine declares, `Inline` (`heapless`) for
+# one generated with no deployment (docs/adr/0086, section 16.3), so the machine
+# builds for `thumbv7em-none-eabihf` with no `#[global_allocator]`.
 # A lowering that spelled a `Vec` or a `String` into such a machine fails here.
 #
 # This crate's `[lib] path` points at the machine the gate generates with
