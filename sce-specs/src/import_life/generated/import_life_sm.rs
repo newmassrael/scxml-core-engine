@@ -406,6 +406,14 @@ impl ImportLifeEvent {
     ];
 }
 
+/// Where this machine keeps every text, byte string, list and map it holds
+/// (docs/adr/0086, section 16.3): the storage its deployment chose, `Inline`
+/// for a machine of `platform.class: mcu` and for one generated with no
+/// deployment, `Heap` for one of `ap`. Every collection type of the machine
+/// names it, and a host names it to build a value the machine takes.
+#[allow(dead_code)]
+pub type SceStorage = ::sce_rust_runtime::portable::Inline;
+
 // ── NL→IR Item C1 Path A: EventSchema typed `_event.data` payload ──
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ImportLifeAcceptPayload {

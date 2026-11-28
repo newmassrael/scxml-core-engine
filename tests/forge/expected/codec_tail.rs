@@ -27,7 +27,7 @@ use sce_forge_runtime::codec::VecSink;
 pub struct CodecTailPayloadField;
 
 impl ::sce_forge_runtime::codec::HoldsBytes<CodecTailPayloadField> for ::sce_forge_runtime::codec::Inline {
-    type Bytes = ::sce_forge_runtime::codec::InlineBytes<32>;
+    type Bytes = ::sce_forge_runtime::codec::SceBytes<32, ::sce_forge_runtime::portable::Inline>;
 }
 
 /// What `CodecTailIn` and the codecs it holds ask of a storage profile.

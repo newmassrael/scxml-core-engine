@@ -14,16 +14,16 @@
 
 use super::envelope_id;
 
-use sce_portable_bytes::SceOwnedList;
+use sce_portable_bytes::BoundedList;
 
 #[allow(clippy::all)]
 #[allow(unused_assignments)]
 #[inline]
-pub fn dedup_admit(
+pub fn dedup_admit<SceStorage: ::sce_portable_bytes::ListStorage>(
     window: &[envelope_id::EnvelopeIdPayload],
     id: envelope_id::EnvelopeIdPayload,
     capacity: u32,
-    out: &mut SceOwnedList<envelope_id::EnvelopeIdPayload, 256>,
+    out: &mut BoundedList<envelope_id::EnvelopeIdPayload, 256, SceStorage>,
 ) -> Result<(), sce_forge_runtime::algorithm::AlgorithmError> {
     if !(capacity > 0 && window.len() as u32 <= capacity) {
         return Err(sce_forge_runtime::algorithm::AlgorithmError::Precondition);

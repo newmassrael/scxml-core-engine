@@ -28,7 +28,7 @@ use sce_forge_runtime::codec::VecSink;
 pub struct CodecZenohExtZbufValueField;
 
 impl ::sce_forge_runtime::codec::HoldsBytes<CodecZenohExtZbufValueField> for ::sce_forge_runtime::codec::Inline {
-    type Bytes = ::sce_forge_runtime::codec::InlineBytes<4294967295>;
+    type Bytes = ::sce_forge_runtime::codec::SceBytes<4294967295, ::sce_forge_runtime::portable::Inline>;
 }
 
 /// What `CodecZenohExtZbufIn` and the codecs it holds ask of a storage profile.

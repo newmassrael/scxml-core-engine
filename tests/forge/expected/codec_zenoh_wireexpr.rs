@@ -28,7 +28,7 @@ use sce_forge_runtime::codec::VecSink;
 pub struct CodecZenohWireexprSuffixField;
 
 impl ::sce_forge_runtime::codec::HoldsStr<CodecZenohWireexprSuffixField> for ::sce_forge_runtime::codec::Inline {
-    type Str = ::sce_forge_runtime::codec::InlineStr<65535>;
+    type Str = ::sce_forge_runtime::codec::SceString<65535, ::sce_forge_runtime::portable::Inline>;
 }
 
 /// What `CodecZenohWireexprIn` and the codecs it holds ask of a storage profile.

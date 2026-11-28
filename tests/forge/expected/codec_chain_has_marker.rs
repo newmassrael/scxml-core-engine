@@ -38,7 +38,7 @@ impl ::sce_forge_runtime::codec::HoldsList<CodecChainHasMarkerExtensionsField> f
 pub struct CodecChainHasMarkerPayloadField;
 
 impl ::sce_forge_runtime::codec::HoldsBytes<CodecChainHasMarkerPayloadField> for ::sce_forge_runtime::codec::Inline {
-    type Bytes = ::sce_forge_runtime::codec::InlineBytes<256>;
+    type Bytes = ::sce_forge_runtime::codec::SceBytes<256, ::sce_forge_runtime::portable::Inline>;
 }
 
 /// The field `slices` of `CodecChainHasMarker`, which a storage profile

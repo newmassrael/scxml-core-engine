@@ -27,7 +27,7 @@ use sce_forge_runtime::codec::VecSink;
 pub struct CodecLengthRefDottedBasicPayloadField;
 
 impl ::sce_forge_runtime::codec::HoldsBytes<CodecLengthRefDottedBasicPayloadField> for ::sce_forge_runtime::codec::Inline {
-    type Bytes = ::sce_forge_runtime::codec::InlineBytes<15>;
+    type Bytes = ::sce_forge_runtime::codec::SceBytes<15, ::sce_forge_runtime::portable::Inline>;
 }
 
 /// What `CodecLengthRefDottedBasicIn` and the codecs it holds ask of a storage profile.
