@@ -266,7 +266,7 @@ fn a_use_names_a_declared_parameter_of_its_sort() {
     let text = schema(
         r#"  <sce:type-param name="E"/>"#,
         r#"    <data id="element" sce:type="$E" sce:direction="in"/>
-    <data id="other" sce:type="list<$F>[4]" sce:direction="in"/>"#,
+    <data id="other" sce:type="list&lt;$F&gt;[4]" sce:direction="in"/>"#,
     );
     let got = refused(&text);
     assert!(
