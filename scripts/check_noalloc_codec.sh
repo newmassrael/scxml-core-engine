@@ -23,9 +23,10 @@
 #
 # The same build also compiles the generated algorithms over a record that holds
 # bounded text (`sce:std/text/*`, SCE_FORGE.md §4.12): the record's string field is
-# the fixed-capacity `SceString<N>` of `sce-portable-bytes` and the list the
-# algorithm builds is a `SceOwnedList`, so none of them reaches the heap when the
-# `alloc` feature is off. The algorithms are read from the tree the machine
+# the `SceString<N, S>` of `sce-portable-bytes` and the list the algorithm builds
+# is a `BoundedList<T, N, S>` in the storage of its caller's destination, which a
+# caller with no allocator holds `Inline`, so none of them reaches the heap when
+# the `alloc` feature is off (docs/adr/0086, section 16.3). The algorithms are read from the tree the machine
 # scenarios compile, `rust-static-datamodel`, materialized here as its actions
 # write it (docs/adr/0097), so a change to how the generator spells that text is
 # judged here too.

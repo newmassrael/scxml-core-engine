@@ -4,10 +4,11 @@ A compile gate proving that a **generated** SCE machine that reads a composed pa
 (docs/adr/0086, sections 6 and 7.4) is allocator-free under `--no-std`.
 
 Every list, text and byte string such a machine holds, in its variables, its records and
-the payload struct of the event it reads, is `sce_portable_bytes::BoundedList<T, N>`,
-`SceString<N>` or `SceBytes<N>`. Those hold their elements inline (`heapless`) where no
-allocator is, so the machine builds for `thumbv7em-none-eabihf`, which has no `std`, with
-no `#[global_allocator]`. A lowering that spelled a `Vec` or a `String` into the machine is
+the payload struct of the event it reads, is `sce_portable_bytes::BoundedList<T, N, S>`,
+`SceString<N, S>` or `SceBytes<N, S>`, in the storage the machine declares, `SceStorage`:
+`Inline` for a machine generated with no deployment (docs/adr/0086, section 16.3). Those hold
+their elements inline (`heapless`), so the machine builds for `thumbv7em-none-eabihf`, which
+has no `std`, with no `#[global_allocator]`. A lowering that spelled a `Vec` or a `String` into the machine is
 a hard compile error here, which the host-target tests, where an allocator is, cannot show.
 
 The probe `[lib]` compiles the machine generated from
