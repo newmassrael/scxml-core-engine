@@ -3076,7 +3076,7 @@ mod tests {
             r#"<sce:action name="stop_x" effect="duty" released-by="stop_x"/>"#,
         ));
         assert!(
-            detail.contains("only on an action of an <onentry>"),
+            detail.contains("only on an action that is a direct child of an <onentry>"),
             "{detail}"
         );
     }
