@@ -84,7 +84,7 @@ use codecs::codec_repeat_unconditional_count::{
     CodecRepeatUnconditionalCountView,
 };
 use sce_forge_runtime::codec::{
-    CodecError, Copying, HoldsBytes, HoldsList, HoldsStr, InlineBytes, InlineStr, SceCursor,
+    CodecError, Copying, HoldsBytes, HoldsList, HoldsStr, SceBytes, SceCursor, SceString,
 };
 
 /// A profile that holds two entries of every list and two bytes of every byte
@@ -99,10 +99,10 @@ impl<Tag> HoldsList<Tag> for Tight {
         T: Default + core::fmt::Debug + Clone + PartialEq;
 }
 impl<Tag> HoldsStr<Tag> for Tight {
-    type Str = InlineStr<2>;
+    type Str = SceString<2, sce_forge_runtime::portable::Inline>;
 }
 impl<Tag> HoldsBytes<Tag> for Tight {
-    type Bytes = InlineBytes<2>;
+    type Bytes = SceBytes<2, sce_forge_runtime::portable::Inline>;
 }
 impl Copying for Tight {}
 
