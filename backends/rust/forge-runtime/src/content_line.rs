@@ -1369,7 +1369,7 @@ mod tests {
     /// line that is malformed after the container is full is refused for that.
     #[test]
     fn a_text_read_into_a_profile_holds_its_bound_and_its_capacity_apart() {
-        use crate::codec::InlineStr;
+        type InlineStr<const N: usize> = crate::codec::SceString<N, crate::portable::Inline>;
         fn on<T>(line: &[u8], read: impl FnOnce(&mut Property<'_>) -> T) -> T {
             let mut input = Vec::from(&b"BEGIN:VEVENT\r\n"[..]);
             input.extend_from_slice(line);
