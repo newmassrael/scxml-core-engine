@@ -144,6 +144,9 @@ pub fn union_reached(ty: &ValueType, scope: &TypeScope) -> Option<String> {
         }
         TypeOf::Set { key, .. } => union_reached(key, scope),
         TypeOf::Scalar(_) | TypeOf::Text { .. } | TypeOf::Bytes { .. } => None,
+        TypeOf::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     }
 }
 
@@ -189,6 +192,9 @@ pub fn fieldless_record_reached(ty: &ValueType, scope: &TypeScope) -> Option<Str
         }
         TypeOf::Set { key, .. } => fieldless_record_reached(key, scope),
         TypeOf::Scalar(_) | TypeOf::Text { .. } | TypeOf::Bytes { .. } => None,
+        TypeOf::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     }
 }
 
@@ -205,6 +211,9 @@ pub fn holds_float(ty: &ValueType) -> bool {
         | TypeOf::Bytes { .. }
         | TypeOf::Record { .. }
         | TypeOf::Union { .. } => false,
+        TypeOf::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     }
 }
 
@@ -254,6 +263,9 @@ pub fn literal_of(ty: &ValueType, text: &str) -> Result<(), String> {
              (docs/adr/0108, D7)",
             ty.constructor()
         )),
+        TypeOf::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     }
 }
 
@@ -331,6 +343,9 @@ pub fn matcher_admitted(form: &TestMatcherForm, ty: &ValueType) -> Result<(), St
             | TypeOf::Map { .. }
             | TypeOf::Set { .. }
             | TypeOf::Optional { .. } => false,
+            TypeOf::Param { .. } => {
+                unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+            }
         },
         TestMatcherForm::RecordMatch { .. } => matches!(value, TypeOf::Record { .. }),
         TestMatcherForm::ListMatch { .. } => matches!(value, TypeOf::List { .. }),

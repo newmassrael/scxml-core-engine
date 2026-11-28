@@ -267,7 +267,10 @@ fn marked_fields(
         out: &mut Vec<(String, Sensitivity)>,
     ) {
         match ty {
-            ValueType::Scalar(_) | ValueType::Text { .. } | ValueType::Bytes { .. } => {}
+            ValueType::Scalar(_)
+            | ValueType::Text { .. }
+            | ValueType::Bytes { .. }
+            | ValueType::Param { .. } => {}
             ValueType::Optional { elem } => walk(base, elem, chain, marks, prefix, seen, out),
             ValueType::List { elem, .. } | ValueType::Set { key: elem, .. } => {
                 walk(base, elem, chain, marks, &format!("{prefix}/*"), seen, out);

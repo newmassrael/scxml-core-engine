@@ -16021,7 +16021,8 @@ fn read_field_revision(
         | ValueType::Union { .. }
         | ValueType::List { .. }
         | ValueType::Map { .. }
-        | ValueType::Set { .. } => None,
+        | ValueType::Set { .. }
+        | ValueType::Param { .. } => None,
     };
     field.since = since;
     field.optional_since = optional_since;
@@ -16828,6 +16829,7 @@ fn fold_legacy_bound(
         max: legacy.max,
         limit: legacy.limit.clone(),
         min: 0,
+        param: None,
     };
     match written.clone().with_outer_bound(bound) {
         Ok(folded) => Ok((resolve(folded), None)),

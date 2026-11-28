@@ -1907,9 +1907,11 @@ fn shape_of(ty: &ValueType, env: &dyn TypeEnv, records: &mut Vec<String>) -> Cbo
             .map_or_else(|what| CborShape::Unresolved { what }, CborShape::Record),
         ValueType::Union { alias } => union_shape(alias, env, records)
             .map_or_else(|what| CborShape::Unresolved { what }, CborShape::Union),
-        ValueType::Map { .. } | ValueType::Set { .. } => CborShape::Unresolved {
-            what: ty.to_string(),
-        },
+        ValueType::Map { .. } | ValueType::Set { .. } | ValueType::Param { .. } => {
+            CborShape::Unresolved {
+                what: ty.to_string(),
+            }
+        }
     }
 }
 
@@ -2072,7 +2074,8 @@ fn default_cbor(ty: &ValueType, text: &str, env: &dyn TypeEnv) -> Option<Vec<u8>
         | ValueType::Union { .. }
         | ValueType::List { .. }
         | ValueType::Map { .. }
-        | ValueType::Set { .. } => None,
+        | ValueType::Set { .. }
+        | ValueType::Param { .. } => None,
     }
 }
 

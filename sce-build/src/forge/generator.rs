@@ -4892,6 +4892,9 @@ fn render_event_schema(
                 | ValueType::Optional { .. }
                 | ValueType::Record { .. }
                 | ValueType::Union { .. } => return None,
+                ValueType::Param { .. } => {
+                    unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+                }
             };
             Some(serde_json::json!({
                 "id": id,
@@ -42483,6 +42486,9 @@ fn c11_algorithm_optional(
                 .map(|name| c11_optional_record_declaration(&name, &present));
             held(&present, declaration)
         }
+        AlgorithmValueType::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     }
 }
 
@@ -43408,6 +43414,9 @@ fn c11_map_part_type(
                     .qualified_type
                     .clone(),
             )
+        }
+        ValueType::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
         }
     }
 }
@@ -45614,6 +45623,9 @@ fn c11_algorithm_map_part_value(
             crate::forge::value_type::MAP_LANDING
         ))
         .into()),
+        ValueType::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     }
 }
 
@@ -45884,6 +45896,9 @@ fn lower_c11_map_walk(
                     | ValueType::Set { .. },
                 )
                 | None => format!("const {held} {local} = *(const {held} *){read_at};"),
+                Some(ValueType::Param { .. }) => {
+                    unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+                }
             };
             format!("{pad}    {bound}\n{pad}    (void){local};\n")
         };
@@ -46101,6 +46116,9 @@ fn lower_rust_map_stmt(
             | AlgorithmValueType::Optional { .. } => Err(pipeline(format!(
                 "`{name}` as a part of a map of {ty}, which the map's declaration refused"
             ))),
+            AlgorithmValueType::Param { .. } => {
+                unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+            }
         }
     };
     // The local `outcome` names and the standard enum's spelling of each
@@ -50301,11 +50319,7 @@ fn algorithm_map_place(ty: &AlgorithmValueType) -> Option<crate::forge::value_ty
         ty.clone()
     } else {
         ty.clone()
-            .with_outer_bound(crate::forge::value_type::Bound {
-                max: u32::MAX,
-                limit: None,
-                min: 0,
-            })
+            .with_outer_bound(crate::forge::value_type::Bound::of(u32::MAX))
             .ok()?
     };
     held.bounded().ok()
@@ -51634,6 +51648,9 @@ fn render_algorithm(
                 | AlgorithmValueType::Map { .. }
                 | AlgorithmValueType::Set { .. }
                 | AlgorithmValueType::Optional { .. } => None,
+                AlgorithmValueType::Param { .. } => {
+                    unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+                }
             })
         };
         let local = |name: &str| l.local_id(name);

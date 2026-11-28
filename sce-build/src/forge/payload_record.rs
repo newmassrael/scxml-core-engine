@@ -329,6 +329,9 @@ fn describe_value(
                 "`{ty}` is a map or a set, which has no CBOR form (docs/adr/0108, D7)"
             ))
         }
+        TypeOf::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     })
 }
 
@@ -679,6 +682,9 @@ pub(crate) fn zero_of(ty: &ValueType) -> serde_json::Value {
         | TypeOf::Union { .. }
         | TypeOf::Map { .. }
         | TypeOf::Set { .. } => serde_json::Value::Null,
+        TypeOf::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     }
 }
 

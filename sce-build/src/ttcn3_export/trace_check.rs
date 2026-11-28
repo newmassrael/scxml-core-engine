@@ -370,6 +370,9 @@ fn read_value<'v>(ty: &ValueType, at: &Place<'v>, scope: &TypeScope) -> Result<(
         TypeOf::Union { alias } => read_union(alias, at, scope),
         // A map has no form in the test log (docs/adr/0108, D7).
         TypeOf::Map { .. } | TypeOf::Set { .. } => Err(Unread::NoForm(formless(ty))),
+        TypeOf::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     }
 }
 

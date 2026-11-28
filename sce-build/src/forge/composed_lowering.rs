@@ -1139,6 +1139,9 @@ fn plain(ty: &ValueType) -> bool {
         | ValueType::List { .. }
         | ValueType::Map { .. }
         | ValueType::Set { .. } => false,
+        ValueType::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     }
 }
 
@@ -1258,6 +1261,9 @@ pub fn machine_type(
         ValueType::Map { .. } | ValueType::Set { .. } => {
             return Err(crate::forge::value_type::map_unlowered(&ty.to_string()))
         }
+        ValueType::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     })
 }
 
@@ -1335,6 +1341,9 @@ pub fn held_records(
         ValueType::Map { .. } | ValueType::Set { .. } => {
             return Err(crate::forge::value_type::map_unlowered(&ty.to_string()))
         }
+        ValueType::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     }
     Ok(())
 }
@@ -1378,6 +1387,9 @@ pub fn union_reached(
                     .fields
                     .iter()
                     .find_map(|field| walk(&field.sce_type, Some(held.alias), records, seen))
+            }
+            ValueType::Param { .. } => {
+                unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
             }
         }
     }
@@ -1656,6 +1668,9 @@ pub fn reader(
                 },
             )
         }
+        ValueType::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     })
 }
 
@@ -1746,6 +1761,9 @@ pub fn writer(
             }
             spelling.write_union(held, &ty, &union.union.tag, &arms)
         }
+        ValueType::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     })
 }
 
@@ -1792,6 +1810,9 @@ fn names_a_declared_type(ty: &ValueType) -> bool {
         }
         ValueType::Set { key, .. } => names_a_declared_type(key),
         ValueType::Scalar(_) | ValueType::Text { .. } | ValueType::Bytes { .. } => false,
+        ValueType::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     }
 }
 
@@ -1949,6 +1970,9 @@ fn part_from_unit(
         | ValueType::List { .. } => spelling
             .unit_whole(held, ty)
             .ok_or_else(|| unmade(&format!("`{ty}`"))),
+        ValueType::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     }
 }
 

@@ -1274,6 +1274,9 @@ mod tests {
                 case_value(union, case, members)
             }
             ValueType::Map { .. } | ValueType::Set { .. } => unreachable!("{NO_MAP_PAYLOAD}"),
+            ValueType::Param { .. } => {
+                unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+            }
         }
     }
 
@@ -1318,6 +1321,9 @@ mod tests {
                 case_value(union, case, members)
             }
             ValueType::Map { .. } | ValueType::Set { .. } => unreachable!("{NO_MAP_PAYLOAD}"),
+            ValueType::Param { .. } => {
+                unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+            }
         }
     }
 
@@ -1394,6 +1400,9 @@ mod tests {
                 out
             }
             ValueType::Map { .. } | ValueType::Set { .. } => unreachable!("{NO_MAP_PAYLOAD}"),
+            ValueType::Param { .. } => {
+                unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+            }
         }
     }
 

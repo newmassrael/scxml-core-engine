@@ -123,6 +123,9 @@ impl BoundedPart {
             | AlgorithmValueType::Map { .. }
             | AlgorithmValueType::Set { .. }
             | AlgorithmValueType::Optional { .. } => None,
+            AlgorithmValueType::Param { .. } => {
+                unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+            }
         }
     }
 
@@ -414,6 +417,9 @@ impl RustAlgorithmMaps {
             | AlgorithmValueType::Union { .. }
             | AlgorithmValueType::List { .. }
             | AlgorithmValueType::Optional { .. } => return,
+            AlgorithmValueType::Param { .. } => {
+                unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+            }
         };
         self.held.insert(
             name.to_string(),
@@ -597,6 +603,9 @@ impl MapSpelling {
                 | AlgorithmValueType::Map { .. }
                 | AlgorithmValueType::Set { .. }
                 | AlgorithmValueType::Optional { .. } => None,
+                AlgorithmValueType::Param { .. } => {
+                    unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+                }
             };
             let bound = match (stated, param) {
                 (Some(stated), _) => stated,
@@ -636,6 +645,9 @@ impl MapSpelling {
             | AlgorithmValueType::Union { .. }
             | AlgorithmValueType::List { .. }
             | AlgorithmValueType::Optional { .. } => None,
+            AlgorithmValueType::Param { .. } => {
+                unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+            }
         })
     }
 }

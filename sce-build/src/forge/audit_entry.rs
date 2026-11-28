@@ -180,6 +180,9 @@ fn holds_composite(ty: &ValueType) -> bool {
         TypeOf::Record { .. } | TypeOf::Union { .. } | TypeOf::Map { .. } | TypeOf::Set { .. } => {
             true
         }
+        TypeOf::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     }
 }
 
@@ -225,6 +228,9 @@ fn value_json_max(ty: &ValueType, record: &ScopedRecord) -> u64 {
         // Refused before a size is asked for ([`holds_composite`]).
         TypeOf::Record { .. } | TypeOf::Union { .. } | TypeOf::Map { .. } | TypeOf::Set { .. } => {
             u64::MAX / 2
+        }
+        TypeOf::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
         }
     }
 }

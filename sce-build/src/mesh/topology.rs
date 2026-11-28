@@ -5273,6 +5273,9 @@ fn key_bytes(sce_type: &crate::forge::value_type::ValueType) -> Option<u32> {
         | TypeOf::List { .. }
         | TypeOf::Map { .. }
         | TypeOf::Set { .. } => None,
+        TypeOf::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     }
 }
 

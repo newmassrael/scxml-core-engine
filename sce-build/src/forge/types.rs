@@ -436,6 +436,9 @@ impl OptionalElem {
             ValueType::Map { .. } | ValueType::Set { .. } => Self::Record,
             ValueType::List { elem, .. } => Self::List(ListElem::of_value(elem)),
             ValueType::Optional { elem } => Self::of_element(elem),
+            ValueType::Param { .. } => {
+                unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+            }
         }
     }
 
@@ -897,6 +900,9 @@ impl InferredType {
             // through `len`, `has` and the value at a key (D3).
             ValueType::Map { .. } | ValueType::Set { .. } => Self::Unknown,
             ValueType::List { elem, .. } => Self::List(ListElem::of_value(elem)),
+            ValueType::Param { .. } => {
+                unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+            }
         }
     }
 }

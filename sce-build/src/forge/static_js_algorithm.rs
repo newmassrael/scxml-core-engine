@@ -755,6 +755,9 @@ impl Body<'_> {
                 self.algorithm,
                 format!("{element} of `{written}`, a key or a value of type `{ty}`"),
             )),
+            ValueType::Param { .. } => {
+                unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+            }
         }
     }
 
@@ -1311,6 +1314,9 @@ fn holds(ty: &AlgorithmValueType) -> bool {
         // of numbers an algorithm holds it as, which a variable of a statechart
         // is not, and has no form here.
         AlgorithmValueType::Optional { elem } => holds_optional(elem),
+        AlgorithmValueType::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     }
 }
 
@@ -1327,6 +1333,9 @@ fn holds_optional(elem: &AlgorithmValueType) -> bool {
         | AlgorithmValueType::Set { .. }
         | AlgorithmValueType::Optional { .. }
         | AlgorithmValueType::Union { .. } => false,
+        AlgorithmValueType::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     }
 }
 
@@ -1509,6 +1518,9 @@ pub(crate) fn lower(m: &AlgorithmModel, imports: &Imports) -> Result<String, For
                 ));
             };
             InferredType::Record(record.id)
+        }
+        Some(AlgorithmValueType::Param { .. }) => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
         }
     };
     let records: HashMap<&str, &str> = types

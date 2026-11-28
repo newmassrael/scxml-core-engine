@@ -301,6 +301,9 @@ pub(super) fn type_expr(
             "{ty} is a map or a set, which has no wire form and no type in the test profile \
              (docs/adr/0108, D7)"
         ))),
+        TypeOf::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     }
 }
 

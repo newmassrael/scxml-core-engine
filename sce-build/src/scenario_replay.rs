@@ -875,6 +875,9 @@ impl Holds {
             // admits `null` nowhere in its entries, an optional field of a record
             // value among them, which no scenario of a map states yet.
             ValueType::Map { .. } | ValueType::Set { .. } => Self::Present,
+            ValueType::Param { .. } => {
+                unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+            }
         })
     }
 
@@ -954,6 +957,9 @@ impl Holds {
                         None => Self::Present,
                     },
                 }))
+            }
+            Some(AlgorithmValueType::Param { .. }) => {
+                unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
             }
         })
     }

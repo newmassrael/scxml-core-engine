@@ -5469,6 +5469,9 @@ fn rust_lent_map_type(
             | AlgorithmValueType::List { .. }
             | AlgorithmValueType::Map { .. }
             | AlgorithmValueType::Set { .. } => return None,
+            AlgorithmValueType::Param { .. } => {
+                unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+            }
         })
     };
     match ty {
@@ -5485,6 +5488,9 @@ fn rust_lent_map_type(
         | AlgorithmValueType::Union { .. }
         | AlgorithmValueType::List { .. }
         | AlgorithmValueType::Optional { .. } => None,
+        AlgorithmValueType::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     }
 }
 
@@ -8589,6 +8595,9 @@ fn map_part(
                 "`{written}`: {}",
                 crate::forge::value_type::map_unlowered(&ty.to_string())
             )))
+        }
+        ValueType::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
         }
     }
 }
@@ -11977,6 +11986,9 @@ impl<'t> TypeDeclarations<'t> {
                     &part.to_string(),
                 )))
             }
+            AlgorithmValueType::Param { .. } => {
+                unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+            }
         })
     }
 }
@@ -13154,6 +13166,9 @@ fn records_held<'a, B>(
             }
         }
         TypeOf::Scalar(_) | TypeOf::Text { .. } | TypeOf::Bytes { .. } => {}
+        TypeOf::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     }
 }
 

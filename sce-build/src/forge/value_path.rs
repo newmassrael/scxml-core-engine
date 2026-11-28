@@ -71,7 +71,11 @@ impl Place {
                     | ValueType::Record { .. }
                     | ValueType::Union { .. }
             ),
-            ValueType::Scalar(_) | ValueType::Text { .. } | ValueType::Bytes { .. } => false,
+            // docs/adr/0166, D5: a parameter's shape is its instance's.
+            ValueType::Scalar(_)
+            | ValueType::Text { .. }
+            | ValueType::Bytes { .. }
+            | ValueType::Param { .. } => false,
         }
     }
 
@@ -534,7 +538,11 @@ pub fn holds_composition(base: Option<&TypeScope>, at: &Place) -> bool {
             | ValueType::Record { .. }
             | ValueType::Union { .. } => true,
             ValueType::Optional { elem } => composed(elem),
-            ValueType::Scalar(_) | ValueType::Text { .. } | ValueType::Bytes { .. } => false,
+            // docs/adr/0166, D5: a parameter's shape is its instance's.
+            ValueType::Scalar(_)
+            | ValueType::Text { .. }
+            | ValueType::Bytes { .. }
+            | ValueType::Param { .. } => false,
         }
     }
     match &at.ty {

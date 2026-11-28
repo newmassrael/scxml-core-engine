@@ -1626,6 +1626,9 @@ pub(crate) fn canonical_form<S: CanonicalForm>(
         // (docs/adr/0108, D7); a test's type that holds one is refused where
         // it is read.
         TypeOf::Map { .. } | TypeOf::Set { .. } => return Err(formless(ty)),
+        TypeOf::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     })
 }
 

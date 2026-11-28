@@ -10178,6 +10178,9 @@ fn algorithm_record_slots(
             AlgorithmValueType::Union { .. }
             | AlgorithmValueType::Map { .. }
             | AlgorithmValueType::Set { .. } => None,
+            // docs/adr/0166, D5: a generic is called as its instances, whose
+            // slots are of concrete types; a parameter holds no slot here.
+            AlgorithmValueType::Param { .. } => None,
             AlgorithmValueType::Record { alias } => {
                 schema(alias).map(|(id, qualified_type)| CalleeSlot::Record { id, qualified_type })
             }

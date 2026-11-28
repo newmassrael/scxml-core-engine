@@ -624,6 +624,9 @@ fn passed_by_value(ty: &ValueType) -> bool {
         | TypeOf::Set { .. }
         | TypeOf::Record { .. }
         | TypeOf::Union { .. } => false,
+        TypeOf::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     }
 }
 

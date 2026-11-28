@@ -689,6 +689,9 @@ pub(crate) fn key_descriptor(
         | ValueType::List { .. }
         | ValueType::Map { .. }
         | ValueType::Set { .. } => None,
+        ValueType::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     }
 }
 

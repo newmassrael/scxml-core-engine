@@ -637,6 +637,9 @@ impl LentNames<'_> {
                 key: inner(key)?,
                 max: max.clone(),
             },
+            AlgorithmValueType::Param { .. } => {
+                unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+            }
         })
     }
 }
@@ -835,6 +838,9 @@ fn value_signature(
                 }
                 other => Err(composed(other)),
             },
+            AlgorithmValueType::Param { .. } => {
+                unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+            }
         }
     };
     // A map or a set parameter is lent whole, the map itself where the

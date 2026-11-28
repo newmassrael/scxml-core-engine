@@ -102,6 +102,9 @@ pub fn unlowered_part(e: &CborEntry) -> Option<&ValueType> {
         ValueType::Scalar(t) => t.is_unsigned() || matches!(t, SceType::Bool | SceType::Enum(_)),
         ValueType::Text { .. } | ValueType::Bytes { .. } => true,
         ValueType::List { elem, .. } => matches!(**elem, ValueType::Record { .. }),
+        // docs/adr/0166, D5: a parameter's part is its instance's, judged
+        // where the instance is generated.
+        ValueType::Param { .. } => true,
         // A map has no wire form, and a codec's entry holds none (docs/adr/0108,
         // D7): refused where the entry is read, and named here as every other
         // form the printers do not lower.
@@ -432,7 +435,8 @@ pub(crate) fn record_field(ty: &ValueType) -> Option<(&'static str, Option<u32>)
         | ValueType::Union { .. }
         | ValueType::List { .. }
         | ValueType::Map { .. }
-        | ValueType::Set { .. } => None,
+        | ValueType::Set { .. }
+        | ValueType::Param { .. } => None,
     }
 }
 
@@ -861,7 +865,8 @@ fn scalar_record_field_type(l: &LangCtx, ty: &ValueType) -> String {
         | ValueType::Union { .. }
         | ValueType::List { .. }
         | ValueType::Map { .. }
-        | ValueType::Set { .. } => String::new(),
+        | ValueType::Set { .. }
+        | ValueType::Param { .. } => String::new(),
     }
 }
 

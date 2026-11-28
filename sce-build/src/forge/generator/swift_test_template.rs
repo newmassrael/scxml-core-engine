@@ -839,6 +839,9 @@ pub(super) fn unwritten(ty: &ValueType, scope: &TypeScope) -> Option<String> {
         TypeOf::Map { .. } | TypeOf::Set { .. } => Some(format!(
             "`{ty}`: a map or a set has no wire form, and no Swift lowering (docs/adr/0108, D7)"
         )),
+        TypeOf::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     }
 }
 

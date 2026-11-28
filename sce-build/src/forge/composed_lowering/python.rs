@@ -184,6 +184,9 @@ fn python_saved_writer(
         ValueType::Map { .. } | ValueType::Set { .. } => {
             return Err(crate::forge::value_type::map_unlowered(&ty.to_string()))
         }
+        ValueType::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     })
 }
 
@@ -229,6 +232,9 @@ fn python_saved_reader(
         // docs/adr/0108, D10: no Python machine holds a map yet.
         ValueType::Map { .. } | ValueType::Set { .. } => {
             return Err(crate::forge::value_type::map_unlowered(&ty.to_string()))
+        }
+        ValueType::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
         }
     })
 }
@@ -338,6 +344,9 @@ fn python_check_type(ty: &ValueType) -> Option<String> {
         // (`validation/map-in-wire-position`, docs/adr/0108, D7), so no check
         // is written for one.
         ValueType::Map { .. } | ValueType::Set { .. } => None,
+        ValueType::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     }
 }
 

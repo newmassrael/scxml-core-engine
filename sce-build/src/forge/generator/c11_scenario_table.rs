@@ -783,6 +783,9 @@ impl Table<'_> {
                     },
                 )
             }
+            TypeOf::Param { .. } => {
+                unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+            }
         }
     }
 
