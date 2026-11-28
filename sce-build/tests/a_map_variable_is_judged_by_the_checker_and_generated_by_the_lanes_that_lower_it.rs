@@ -347,7 +347,7 @@ fn rust_holds_a_maps_record_entries_in_their_units_types() {
         faces[..2],
         [
             "map_peer_key :: MapPeerKeyPayload".to_string(),
-            "map_face :: MapFacePayload".to_string()
+            "map_face :: MapFacePayload :: < SceStorage >".to_string()
         ],
         "`faces` holds its key and its value in their units' types:\n{machine}"
     );
@@ -355,7 +355,10 @@ fn rust_holds_a_maps_record_entries_in_their_units_types() {
         .unwrap_or_else(|| panic!("`byId` is no BoundedMap:\n{machine}"));
     assert_eq!(
         by_id[..2],
-        ["u32".to_string(), "map_face :: MapFacePayload".to_string()],
+        [
+            "u32".to_string(),
+            "map_face :: MapFacePayload :: < SceStorage >".to_string()
+        ],
         "`byId` holds its number key as it is and its value in its unit's type:\n{machine}"
     );
     // The record variable `last` is of the machine's own type, which a put of
@@ -365,8 +368,14 @@ fn rust_holds_a_maps_record_entries_in_their_units_types() {
         .to_token_stream()
         .to_string();
     for (from, to) in [
-        (record.as_str(), "map_face :: MapFacePayload"),
-        ("map_face :: MapFacePayload", record.as_str()),
+        (
+            record.as_str(),
+            "map_face :: MapFacePayload :: < SceStorage >",
+        ),
+        (
+            "map_face :: MapFacePayload :: < SceStorage >",
+            record.as_str(),
+        ),
     ] {
         let name = declared.function(from, to, &machine);
         assert!(
@@ -709,7 +718,7 @@ fn a_rust_record_or_enum_unit_is_a_key_of_the_runtimes_map() {
     assert_eq!(
         map_key_impls(&rust_unit(&fixtures().join("map_face.scxml"))),
         [(
-            "MapFacePayload".to_string(),
+            "MapFacePayload < SceStorage >".to_string(),
             vec!["id".to_string(), "active".to_string(), "label".to_string()]
         )],
         "a record of a number, a truth value and a bounded text is a key by each"
@@ -992,7 +1001,7 @@ fn rust_holds_a_maps_record_with_a_bounded_byte_string_in_its_units_type() {
         frames[..2],
         [
             "u32".to_string(),
-            "map_frame :: MapFramePayload".to_string()
+            "map_frame :: MapFramePayload :: < SceStorage >".to_string()
         ],
         "`frames` holds its value in its unit's type:\n{machine}"
     );
@@ -1010,8 +1019,16 @@ fn rust_holds_a_maps_record_with_a_bounded_byte_string_in_its_units_type() {
         "::sce_rust_runtime::portable::SceBytes<16, SceStorage>",
         "the machine's record holds the body in the SceBytes of its bound:\n{machine}"
     );
-    let into = declared.function(&record, "map_frame :: MapFramePayload", &machine);
-    let back = declared.function("map_frame :: MapFramePayload", &record, &machine);
+    let into = declared.function(
+        &record,
+        "map_frame :: MapFramePayload :: < SceStorage >",
+        &machine,
+    );
+    let back = declared.function(
+        "map_frame :: MapFramePayload :: < SceStorage >",
+        &record,
+        &machine,
+    );
     let functions = functions_of(&files);
     for name in [&into, &back] {
         assert!(
@@ -1123,7 +1140,7 @@ fn a_map_is_keyed_by_a_record_with_a_bounded_byte_string() {
     assert_eq!(
         map_key_impls(&unit),
         [(
-            "MapFramePayload".to_string(),
+            "MapFramePayload < SceStorage >".to_string(),
             vec!["id".to_string(), "body".to_string()]
         )],
         "the unit is a key by its number and its bytes:\n{unit}"
@@ -1139,7 +1156,7 @@ fn a_map_is_keyed_by_a_record_with_a_bounded_byte_string() {
     assert_eq!(
         by_frame[..2],
         [
-            "map_frame :: MapFramePayload".to_string(),
+            "map_frame :: MapFramePayload :: < SceStorage >".to_string(),
             "u32".to_string()
         ],
         "`byFrame` holds its key in its unit's type:\n{machine}"
@@ -3260,7 +3277,6 @@ fn rust_copies_no_map_it_reads_and_only_the_map_a_walk_writes() {
             "S0 : :: sce_portable_bytes :: MapStorage",
             "const N1 : usize",
             "S1 : :: sce_portable_bytes :: MapStorage",
-            "SceStorage : :: sce_portable_bytes :: ListStorage",
         ]
     );
     assert_eq!(
