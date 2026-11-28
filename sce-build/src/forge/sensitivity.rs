@@ -237,7 +237,8 @@ fn field_mark(
         | ValueType::List { .. }
         | ValueType::Map { .. }
         | ValueType::Set { .. }
-        | ValueType::Decimal(_) => None,
+        | ValueType::Decimal(_)
+        | ValueType::Param { .. } => None,
     }
 }
 
@@ -277,7 +278,8 @@ fn marked_fields(
             ValueType::Scalar(_)
             | ValueType::Text { .. }
             | ValueType::Bytes { .. }
-            | ValueType::Decimal(_) => {}
+            | ValueType::Decimal(_)
+            | ValueType::Param { .. } => {}
             ValueType::Optional { elem } => walk(base, elem, chain, marks, prefix, seen, out),
             ValueType::List { elem, .. } | ValueType::Set { key: elem, .. } => {
                 walk(base, elem, chain, marks, &format!("{prefix}/*"), seen, out);

@@ -790,6 +790,9 @@ impl Table<'_> {
                     crate::generator::Language::C11
                 )
             )),
+            TypeOf::Param { .. } => {
+                unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+            }
         }
     }
 

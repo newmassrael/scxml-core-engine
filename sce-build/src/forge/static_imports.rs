@@ -638,6 +638,9 @@ impl LentNames<'_> {
                 key: inner(key)?,
                 max: max.clone(),
             },
+            AlgorithmValueType::Param { .. } => {
+                unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+            }
         })
     }
 }
@@ -813,7 +816,8 @@ fn value_signature(
                 | AlgorithmValueType::List { .. }
                 | AlgorithmValueType::Map { .. }
                 | AlgorithmValueType::Set { .. }
-                | AlgorithmValueType::Decimal(_)) => Err(composed(other)),
+                | AlgorithmValueType::Decimal(_)
+                | AlgorithmValueType::Param { .. }) => Err(composed(other)),
             },
             AlgorithmValueType::Decimal(_) => Err(composed(ty)),
             AlgorithmValueType::Map { .. } | AlgorithmValueType::Set { .. } => Err(composed(ty)),
@@ -847,8 +851,12 @@ fn value_signature(
                 | AlgorithmValueType::List { .. }
                 | AlgorithmValueType::Map { .. }
                 | AlgorithmValueType::Set { .. }
-                | AlgorithmValueType::Decimal(_)) => Err(composed(other)),
+                | AlgorithmValueType::Decimal(_)
+                | AlgorithmValueType::Param { .. }) => Err(composed(other)),
             },
+            AlgorithmValueType::Param { .. } => {
+                unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+            }
         }
     };
     // A map or a set parameter is lent whole, the map itself where the
@@ -891,7 +899,8 @@ fn value_signature(
                 | AlgorithmValueType::Record { .. }
                 | AlgorithmValueType::Union { .. }
                 | AlgorithmValueType::List { .. }
-                | AlgorithmValueType::Decimal(_)) => slot(&name, ty),
+                | AlgorithmValueType::Decimal(_)
+                | AlgorithmValueType::Param { .. }) => slot(&name, ty),
             }
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -909,7 +918,8 @@ fn value_signature(
             | AlgorithmValueType::Record { .. }
             | AlgorithmValueType::Union { .. }
             | AlgorithmValueType::List { .. }
-            | AlgorithmValueType::Decimal(_)) => slot("return", t),
+            | AlgorithmValueType::Decimal(_)
+            | AlgorithmValueType::Param { .. }) => slot("return", t),
         })
         .transpose()?;
     let max_size = match &ret {
@@ -952,7 +962,8 @@ fn returned_length(signature: &AlgorithmSignature) -> Option<u32> {
         | AlgorithmValueType::List { .. }
         | AlgorithmValueType::Map { .. }
         | AlgorithmValueType::Set { .. }
-        | AlgorithmValueType::Decimal(_)) => returned,
+        | AlgorithmValueType::Decimal(_)
+        | AlgorithmValueType::Param { .. }) => returned,
     };
     if !matches!(
         present,

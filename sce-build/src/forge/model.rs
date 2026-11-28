@@ -1487,6 +1487,9 @@ impl SchemaField {
             // docs/adr/0162, D6: a decimal a later revision adds starts at the
             // default its revision states, which is read with its text.
             ValueType::Decimal(_) => FieldStart::Unstarted("a decimal".to_string()),
+            // docs/adr/0166, D3: a value of a type parameter has no literal of
+            // every type, so it starts as its instance's argument does.
+            ValueType::Param { .. } => FieldStart::Unstarted("a type parameter".to_string()),
             // A scalar, a text and a byte string are one entry, taken above.
             ValueType::Scalar(_) | ValueType::Text { .. } | ValueType::Bytes { .. } => {
                 unreachable!("a field of a scalar, a text or a byte string is one entry")
@@ -3794,7 +3797,8 @@ impl CborEntry {
             | ValueType::List { .. }
             | ValueType::Map { .. }
             | ValueType::Set { .. }
-            | ValueType::Decimal(_) => None,
+            | ValueType::Decimal(_)
+            | ValueType::Param { .. } => None,
         }
     }
 

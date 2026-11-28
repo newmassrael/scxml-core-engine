@@ -1278,6 +1278,9 @@ mod tests {
                 "a decimal's grammar lands with its reader ({})",
                 crate::forge::value_type::DECIMAL_LANDING
             ),
+            ValueType::Param { .. } => {
+                unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+            }
         }
     }
 
@@ -1326,6 +1329,9 @@ mod tests {
                 "a decimal's grammar lands with its reader ({})",
                 crate::forge::value_type::DECIMAL_LANDING
             ),
+            ValueType::Param { .. } => {
+                unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+            }
         }
     }
 
@@ -1406,6 +1412,9 @@ mod tests {
                 "a decimal's grammar lands with its reader ({})",
                 crate::forge::value_type::DECIMAL_LANDING
             ),
+            ValueType::Param { .. } => {
+                unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+            }
         }
     }
 

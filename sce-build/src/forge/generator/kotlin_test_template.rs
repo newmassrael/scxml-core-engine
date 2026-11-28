@@ -752,7 +752,8 @@ impl JoinSpelling for KotlinSpelling {
             | TypeOf::List { .. }
             | TypeOf::Map { .. }
             | TypeOf::Set { .. }
-            | TypeOf::Decimal(_) => false,
+            | TypeOf::Decimal(_)
+            | TypeOf::Param { .. } => false,
         };
         match (&at.ty, op) {
             (TypeOf::Scalar(SceType::Bool), Op::Eq) if rhs == "true" || rhs == "false" => {
@@ -778,7 +779,8 @@ impl JoinSpelling for KotlinSpelling {
             | TypeOf::List { .. }
             | TypeOf::Map { .. }
             | TypeOf::Set { .. }
-            | TypeOf::Decimal(_) => format!("{place}.size {operator} {n}"),
+            | TypeOf::Decimal(_)
+            | TypeOf::Param { .. } => format!("{place}.size {operator} {n}"),
         }
     }
 
@@ -961,7 +963,8 @@ impl TemplateSpelling for KotlinSpelling {
             | TypeOf::List { .. }
             | TypeOf::Map { .. }
             | TypeOf::Set { .. }
-            | TypeOf::Decimal(_) => Err(refused()),
+            | TypeOf::Decimal(_)
+            | TypeOf::Param { .. } => Err(refused()),
         }
     }
 

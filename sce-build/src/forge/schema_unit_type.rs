@@ -134,6 +134,9 @@ pub(crate) fn unit_type(
                 inner(elem, c11)?,
                 max.max
             ),
+            ValueType::Param { .. } => {
+                unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+            }
         },
         Language::Kotlin => match ty {
             ValueType::Scalar(t) => names.scalar(t),
@@ -150,6 +153,9 @@ pub(crate) fn unit_type(
             }
             ValueType::Map { .. } | ValueType::Set { .. } => return Err(keyed(ty)),
             ValueType::List { elem, .. } => format!("List<{}>", inner(elem, c11)?),
+            ValueType::Param { .. } => {
+                unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+            }
         },
         Language::Cpp => match ty {
             ValueType::Scalar(t) => names.scalar(t),
@@ -168,6 +174,9 @@ pub(crate) fn unit_type(
             ValueType::List { elem, max } => {
                 crate::forge::composed_lowering::cpp_bounded_list(&inner(elem, c11)?, max.max)
             }
+            ValueType::Param { .. } => {
+                unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+            }
         },
         Language::Go => match ty {
             ValueType::Scalar(t) => names.scalar(t),
@@ -184,6 +193,9 @@ pub(crate) fn unit_type(
             }
             ValueType::Map { .. } | ValueType::Set { .. } => return Err(keyed(ty)),
             ValueType::List { elem, .. } => format!("[]{}", inner(elem, c11)?),
+            ValueType::Param { .. } => {
+                unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+            }
         },
         Language::Python => match ty {
             ValueType::Scalar(t) => names.scalar(t),
@@ -200,6 +212,9 @@ pub(crate) fn unit_type(
             }
             ValueType::Map { .. } | ValueType::Set { .. } => return Err(keyed(ty)),
             ValueType::List { elem, .. } => format!("list[{}]", inner(elem, c11)?),
+            ValueType::Param { .. } => {
+                unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+            }
         },
         Language::Swift => match ty {
             ValueType::Scalar(t) => names.scalar(t),
@@ -216,6 +231,9 @@ pub(crate) fn unit_type(
             }
             ValueType::Map { .. } | ValueType::Set { .. } => return Err(keyed(ty)),
             ValueType::List { elem, .. } => format!("[{}]", inner(elem, c11)?),
+            ValueType::Param { .. } => {
+                unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+            }
         },
         Language::C11 => match ty {
             ValueType::Scalar(t) => names.scalar(t),
@@ -249,6 +267,9 @@ pub(crate) fn unit_type(
                     &c11_mangle(ty, names),
                     format!("    uint32_t len;\n    {item} items[{}];\n", max.max),
                 )
+            }
+            ValueType::Param { .. } => {
+                unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
             }
         },
     })
@@ -296,6 +317,9 @@ fn c11_mangle(ty: &ValueType, names: &dyn UnitNames) -> String {
         ValueType::Set { key, max } => format!("set_{}_{}", max.max, c11_mangle(key, names)),
         ValueType::Decimal(decimal) => {
             format!("decimal_{}_{}", decimal.precision(), decimal.scale())
+        }
+        ValueType::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
         }
     }
 }

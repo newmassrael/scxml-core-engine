@@ -308,6 +308,9 @@ pub(super) fn type_expr(
             &ty.to_string(),
             "the TTCN-3 export",
         ))),
+        TypeOf::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     }
 }
 
@@ -425,7 +428,8 @@ fn record(
             | TypeOf::List { .. }
             | TypeOf::Map { .. }
             | TypeOf::Set { .. }
-            | TypeOf::Decimal(_)) => (type_expr(other, &document.scope, &site)?, false),
+            | TypeOf::Decimal(_)
+            | TypeOf::Param { .. }) => (type_expr(other, &document.scope, &site)?, false),
         };
         fields.push(Field {
             name: field.id.clone(),

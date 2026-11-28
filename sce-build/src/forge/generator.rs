@@ -4893,6 +4893,9 @@ fn render_event_schema(
                 | ValueType::Record { .. }
                 | ValueType::Union { .. }
                 | ValueType::Decimal(_) => return None,
+                ValueType::Param { .. } => {
+                    unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+                }
             };
             Some(serde_json::json!({
                 "id": id,
@@ -36152,7 +36155,8 @@ fn swift_algorithm_unlowered(m: &AlgorithmModel, imports: &[SwiftImport]) -> Opt
             | AlgorithmValueType::List { .. }
             | AlgorithmValueType::Map { .. }
             | AlgorithmValueType::Set { .. }
-            | AlgorithmValueType::Decimal(_) => false,
+            | AlgorithmValueType::Decimal(_)
+            | AlgorithmValueType::Param { .. } => false,
         })
     }
     // A byte string is a read-only parameter, the `[UInt8]` its length and bytes are
@@ -42183,7 +42187,8 @@ fn sce_type_of_list_elem(elem: crate::forge::types::ListElem) -> SceType {
         | crate::forge::value_type::ValueType::List { .. }
         | crate::forge::value_type::ValueType::Map { .. }
         | crate::forge::value_type::ValueType::Set { .. }
-        | crate::forge::value_type::ValueType::Decimal(_)) => {
+        | crate::forge::value_type::ValueType::Decimal(_))
+        | crate::forge::value_type::ValueType::Param { .. } => {
             unreachable!("a list element of {other} has no scalar type")
         }
     }
@@ -42500,6 +42505,9 @@ fn c11_algorithm_optional(
             let declaration = c11_optional_elem(&present)
                 .map(|name| c11_optional_record_declaration(&name, &present));
             held(&present, declaration)
+        }
+        AlgorithmValueType::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
         }
     }
 }
@@ -43350,7 +43358,8 @@ fn c11_algorithm_map_held(
         | AlgorithmValueType::Union { .. }
         | AlgorithmValueType::List { .. }
         | AlgorithmValueType::Set { .. }
-        | AlgorithmValueType::Decimal(_) => None,
+        | AlgorithmValueType::Decimal(_)
+        | AlgorithmValueType::Param { .. } => None,
     };
     let key_held = part_of(key)?;
     let value_held = value.map(part_of).transpose()?;
@@ -43435,6 +43444,9 @@ fn c11_map_part_type(
                     .qualified_type
                     .clone(),
             )
+        }
+        ValueType::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
         }
     }
 }
@@ -44653,7 +44665,8 @@ impl<'a> ListSpelling<'a> {
             | AlgorithmValueType::List { .. }
             | AlgorithmValueType::Map { .. }
             | AlgorithmValueType::Set { .. }
-            | AlgorithmValueType::Decimal(_)) => {
+            | AlgorithmValueType::Decimal(_))
+            | AlgorithmValueType::Param { .. } => {
                 return Err(crate::forge::static_lowering::composition_not_lowered(
                     &format!("list<{other}>"),
                     other,
@@ -45648,6 +45661,9 @@ fn c11_algorithm_map_part_value(
             crate::forge::value_type::MAP_LANDING
         ))
         .into()),
+        ValueType::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     }
 }
 
@@ -45919,6 +45935,9 @@ fn lower_c11_map_walk(
                     | ValueType::Decimal(_),
                 )
                 | None => format!("const {held} {local} = *(const {held} *){read_at};"),
+                Some(ValueType::Param { .. }) => {
+                    unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+                }
             };
             format!("{pad}    {bound}\n{pad}    (void){local};\n")
         };
@@ -46137,6 +46156,9 @@ fn lower_rust_map_stmt(
             | AlgorithmValueType::Decimal(_) => Err(pipeline(format!(
                 "`{name}` as a part of a map of {ty}, which the map's declaration refused"
             ))),
+            AlgorithmValueType::Param { .. } => {
+                unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+            }
         }
     };
     // The local `outcome` names and the standard enum's spelling of each
@@ -47368,7 +47390,8 @@ fn lower_algorithm_stmt(
                     | AlgorithmValueType::List { .. }
                     | AlgorithmValueType::Map { .. }
                     | AlgorithmValueType::Set { .. }
-                    | AlgorithmValueType::Decimal(_)) => {
+                    | AlgorithmValueType::Decimal(_)
+                    | AlgorithmValueType::Param { .. }) => {
                         return Err(crate::forge::static_lowering::composition_not_lowered(
                             "<sce:append>",
                             other,
@@ -50343,11 +50366,7 @@ fn algorithm_map_place(ty: &AlgorithmValueType) -> Option<crate::forge::value_ty
         ty.clone()
     } else {
         ty.clone()
-            .with_outer_bound(crate::forge::value_type::Bound {
-                max: u32::MAX,
-                limit: None,
-                min: 0,
-            })
+            .with_outer_bound(crate::forge::value_type::Bound::of(u32::MAX))
             .ok()?
     };
     held.bounded().ok()
@@ -50964,7 +50983,8 @@ impl<'a> AlgorithmTypes<'a> {
                     | ValueType::List { .. }
                     | ValueType::Map { .. }
                     | ValueType::Set { .. }
-                    | ValueType::Decimal(_) => return None,
+                    | ValueType::Decimal(_)
+                    | ValueType::Param { .. } => return None,
                 },
                 _ => return None,
             };
@@ -51686,6 +51706,9 @@ fn render_algorithm(
                 | AlgorithmValueType::Set { .. }
                 | AlgorithmValueType::Optional { .. }
                 | AlgorithmValueType::Decimal(_) => None,
+                AlgorithmValueType::Param { .. } => {
+                    unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+                }
             })
         };
         let local = |name: &str| l.local_id(name);

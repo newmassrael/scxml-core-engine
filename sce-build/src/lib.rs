@@ -10196,6 +10196,9 @@ fn algorithm_record_slots(
             | AlgorithmValueType::Map { .. }
             | AlgorithmValueType::Set { .. }
             | AlgorithmValueType::Decimal(_) => None,
+            // docs/adr/0166, D5: a generic is called as its instances, whose
+            // slots are of concrete types; a parameter holds no slot here.
+            AlgorithmValueType::Param { .. } => None,
             AlgorithmValueType::Record { alias } => {
                 schema(alias).map(|(id, qualified_type)| CalleeSlot::Record { id, qualified_type })
             }
@@ -10512,7 +10515,8 @@ pub(crate) fn discover_stateless_signature(
                             | forge::model::AlgorithmValueType::List { .. }
                             | forge::model::AlgorithmValueType::Map { .. }
                             | forge::model::AlgorithmValueType::Set { .. }
-                            | forge::model::AlgorithmValueType::Decimal(_) => return None,
+                            | forge::model::AlgorithmValueType::Decimal(_)
+                            | forge::model::AlgorithmValueType::Param { .. } => return None,
                         };
                         Some(ListReturn {
                             params,

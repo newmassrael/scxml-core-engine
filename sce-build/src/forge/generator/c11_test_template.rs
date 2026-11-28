@@ -377,7 +377,8 @@ fn equal_present(left: &str, right: &str, ty: &ValueType) -> String {
         | TypeOf::List { .. }
         | TypeOf::Map { .. }
         | TypeOf::Set { .. }
-        | TypeOf::Decimal(_) => format!("{left} == {right}"),
+        | TypeOf::Decimal(_)
+        | TypeOf::Param { .. } => format!("{left} == {right}"),
     }
 }
 
@@ -444,7 +445,8 @@ impl JoinSpelling for CSpelling {
             | TypeOf::List { .. }
             | TypeOf::Map { .. }
             | TypeOf::Set { .. }
-            | TypeOf::Decimal(_) => format!("{place}.len {operator} {n}u"),
+            | TypeOf::Decimal(_)
+            | TypeOf::Param { .. } => format!("{place}.len {operator} {n}u"),
         }
     }
 
@@ -687,7 +689,8 @@ impl TemplateSpelling for CSpelling {
             | TypeOf::List { .. }
             | TypeOf::Map { .. }
             | TypeOf::Set { .. }
-            | TypeOf::Decimal(_) => Err(refused()),
+            | TypeOf::Decimal(_)
+            | TypeOf::Param { .. } => Err(refused()),
         }
     }
 

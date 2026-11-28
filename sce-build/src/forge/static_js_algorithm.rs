@@ -442,7 +442,8 @@ fn collect_buffers<'a>(stmts: &'a [AlgorithmStmt], out: &mut HashMap<&'a str, Bu
                         | AlgorithmValueType::List { .. }
                         | AlgorithmValueType::Map { .. }
                         | AlgorithmValueType::Set { .. }
-                        | AlgorithmValueType::Decimal(_) => None,
+                        | AlgorithmValueType::Decimal(_)
+                        | AlgorithmValueType::Param { .. } => None,
                     },
                     AlgorithmValueType::Scalar(_)
                     | AlgorithmValueType::Text { .. }
@@ -451,7 +452,8 @@ fn collect_buffers<'a>(stmts: &'a [AlgorithmStmt], out: &mut HashMap<&'a str, Bu
                     | AlgorithmValueType::Union { .. }
                     | AlgorithmValueType::Map { .. }
                     | AlgorithmValueType::Set { .. }
-                    | AlgorithmValueType::Decimal(_) => None,
+                    | AlgorithmValueType::Decimal(_)
+                    | AlgorithmValueType::Param { .. } => None,
                 };
                 if let Some(element) = element {
                     out.insert(name, Buffer { capacity, element });
@@ -769,6 +771,9 @@ impl Body<'_> {
                 self.algorithm,
                 format!("{element} of `{written}`, a key or a value of type `{ty}`"),
             )),
+            ValueType::Param { .. } => {
+                unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+            }
         }
     }
 
@@ -1313,7 +1318,8 @@ fn holds(ty: &AlgorithmValueType) -> bool {
             | AlgorithmValueType::List { .. }
             | AlgorithmValueType::Map { .. }
             | AlgorithmValueType::Set { .. }
-            | AlgorithmValueType::Decimal(_) => false,
+            | AlgorithmValueType::Decimal(_)
+            | AlgorithmValueType::Param { .. } => false,
         },
         AlgorithmValueType::Record { .. } => true,
         // A union is the plain object of its wire form (docs/adr/0092, section
@@ -1333,6 +1339,9 @@ fn holds(ty: &AlgorithmValueType) -> bool {
         // of numbers an algorithm holds it as, which a variable of a statechart
         // is not, and has no form here.
         AlgorithmValueType::Optional { elem } => holds_optional(elem),
+        AlgorithmValueType::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     }
 }
 
@@ -1350,6 +1359,9 @@ fn holds_optional(elem: &AlgorithmValueType) -> bool {
         | AlgorithmValueType::Optional { .. }
         | AlgorithmValueType::Union { .. }
         | AlgorithmValueType::Decimal(_) => false,
+        AlgorithmValueType::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     }
 }
 
@@ -1534,6 +1546,9 @@ pub(crate) fn lower(m: &AlgorithmModel, imports: &Imports) -> Result<String, For
                 ));
             };
             InferredType::Record(record.id)
+        }
+        Some(AlgorithmValueType::Param { .. }) => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
         }
     };
     let records: HashMap<&str, &str> = types

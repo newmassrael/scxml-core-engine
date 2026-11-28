@@ -534,6 +534,9 @@ pub(crate) fn c11_path_len(
         ValueType::Map { .. } | ValueType::Set { .. } => {
             return Err(crate::forge::value_type::map_unlowered(&ty.to_string()))
         }
+        ValueType::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     })
 }
 
@@ -1101,7 +1104,8 @@ impl ComposedSpelling for C11Composed<'_> {
                     | ValueType::List { .. }
                     | ValueType::Map { .. }
                     | ValueType::Set { .. }
-                    | ValueType::Decimal(_) => return None,
+                    | ValueType::Decimal(_)
+                    | ValueType::Param { .. } => return None,
                 };
                 let list = self.list_type(&elem, max.max);
                 let value = value_of(held);
@@ -1112,7 +1116,8 @@ impl ComposedSpelling for C11Composed<'_> {
             | ValueType::Union { .. }
             | ValueType::Map { .. }
             | ValueType::Set { .. }
-            | ValueType::Decimal(_) => None,
+            | ValueType::Decimal(_)
+            | ValueType::Param { .. } => None,
         }
     }
     // A unit holds a list or a value that may be absent inside a composition
@@ -1141,7 +1146,8 @@ impl ComposedSpelling for C11Composed<'_> {
             | ValueType::Union { .. }
             | ValueType::Map { .. }
             | ValueType::Set { .. }
-            | ValueType::Decimal(_) => false,
+            | ValueType::Decimal(_)
+            | ValueType::Param { .. } => false,
         }
     }
     // A C11 machine holds an enum in the type its document's own header
@@ -1817,6 +1823,7 @@ fn c11_saved_writer(
         ValueType::Map { .. } | ValueType::Set { .. } => {
             return Err(crate::forge::value_type::map_unlowered(&ty.to_string()))
         }
+        ValueType::Param { .. } => unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING),
     })
 }
 
@@ -1912,6 +1919,9 @@ fn c11_saved_reader(
         // docs/adr/0108, D10: no C11 machine holds a map yet.
         ValueType::Map { .. } | ValueType::Set { .. } => {
             return Err(crate::forge::value_type::map_unlowered(&ty.to_string()))
+        }
+        ValueType::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
         }
     })
 }

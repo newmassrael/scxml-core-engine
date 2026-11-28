@@ -2074,7 +2074,8 @@ impl StaticScope {
                         | ValueType::Union { .. }
                         | ValueType::List { .. }
                         | ValueType::Set { .. }
-                        | ValueType::Decimal(_) => None,
+                        | ValueType::Decimal(_)
+                        | ValueType::Param { .. } => None,
                     };
                     let Some(value) = value else {
                         let why = match &place.ty {
@@ -2094,7 +2095,8 @@ impl StaticScope {
                             | ValueType::Record { .. }
                             | ValueType::Union { .. }
                             | ValueType::Map { .. }
-                            | ValueType::Decimal(_)) => format!(
+                            | ValueType::Decimal(_)
+                            | ValueType::Param { .. }) => format!(
                                 "`{reached}` is a value of `{other}`, which holds no entry at a \
                                  key"
                             ),

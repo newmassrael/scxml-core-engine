@@ -79,7 +79,8 @@ pub fn path_bound(alias: &str, scope: &TypeScope) -> Option<u32> {
             | ValueType::List { .. }
             | ValueType::Map { .. }
             | ValueType::Set { .. }
-            | ValueType::Decimal(_) => None,
+            | ValueType::Decimal(_)
+            | ValueType::Param { .. } => None,
         })
 }
 

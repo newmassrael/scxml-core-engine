@@ -175,7 +175,8 @@ fn answer_schema_bound(model: &SCXMLModel, info: &UnsupportedInvokeInfo) -> Opti
             | TypeOf::List { .. }
             | TypeOf::Map { .. }
             | TypeOf::Set { .. }
-            | TypeOf::Decimal(_) => None,
+            | TypeOf::Decimal(_)
+            | TypeOf::Param { .. } => None,
         })
 }
 

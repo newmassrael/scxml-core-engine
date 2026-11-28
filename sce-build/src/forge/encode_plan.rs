@@ -1907,11 +1907,12 @@ fn shape_of(ty: &ValueType, env: &dyn TypeEnv, records: &mut Vec<String>) -> Cbo
             .map_or_else(|what| CborShape::Unresolved { what }, CborShape::Record),
         ValueType::Union { alias } => union_shape(alias, env, records)
             .map_or_else(|what| CborShape::Unresolved { what }, CborShape::Union),
-        ValueType::Map { .. } | ValueType::Set { .. } | ValueType::Decimal(_) => {
-            CborShape::Unresolved {
-                what: ty.to_string(),
-            }
-        }
+        ValueType::Map { .. }
+        | ValueType::Set { .. }
+        | ValueType::Decimal(_)
+        | ValueType::Param { .. } => CborShape::Unresolved {
+            what: ty.to_string(),
+        },
     }
 }
 
@@ -2026,7 +2027,8 @@ pub fn lacked_value(
         | ValueType::Union { .. }
         | ValueType::Map { .. }
         | ValueType::Set { .. }
-        | ValueType::Decimal(_) => default_cbor(ty, added.default.as_deref()?, env),
+        | ValueType::Decimal(_)
+        | ValueType::Param { .. } => default_cbor(ty, added.default.as_deref()?, env),
     }
 }
 
@@ -2082,7 +2084,8 @@ fn default_cbor(ty: &ValueType, text: &str, env: &dyn TypeEnv) -> Option<Vec<u8>
         | ValueType::List { .. }
         | ValueType::Map { .. }
         | ValueType::Set { .. }
-        | ValueType::Decimal(_) => None,
+        | ValueType::Decimal(_)
+        | ValueType::Param { .. } => None,
     }
 }
 

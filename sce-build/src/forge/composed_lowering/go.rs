@@ -275,6 +275,9 @@ fn go_saved_writer(
         ValueType::Map { .. } | ValueType::Set { .. } => {
             return Err(crate::forge::value_type::map_unlowered(&ty.to_string()))
         }
+        ValueType::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     })
 }
 
@@ -334,6 +337,9 @@ fn go_saved_reader(
         // docs/adr/0108, D10: no Go machine holds a map yet.
         ValueType::Map { .. } | ValueType::Set { .. } => {
             return Err(crate::forge::value_type::map_unlowered(&ty.to_string()))
+        }
+        ValueType::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
         }
     })
 }
@@ -486,6 +492,9 @@ fn go_bound_check(
         // docs/adr/0108, D7: no payload holds a map, which has no wire form.
         ValueType::Map { .. } | ValueType::Set { .. } => {
             return Err(crate::forge::value_type::map_unlowered(&ty.to_string()))
+        }
+        ValueType::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
         }
     })
 }
@@ -899,7 +908,8 @@ impl ComposedSpelling for GoComposed<'_> {
             | ValueType::Bytes { .. }
             | ValueType::Optional { .. }
             | ValueType::Record { .. }
-            | ValueType::Union { .. } => held.text.clone(),
+            | ValueType::Union { .. }
+            | ValueType::Param { .. } => held.text.clone(),
         })
     }
     // An enum's value is read by `DeclaredName()` and a union's by `Kind()` and

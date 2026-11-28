@@ -837,7 +837,8 @@ impl CppSpelling {
             | TypeOf::List { .. }
             | TypeOf::Map { .. }
             | TypeOf::Set { .. }
-            | TypeOf::Decimal(_) => format!("{}.size()", at.at.expr),
+            | TypeOf::Decimal(_)
+            | TypeOf::Param { .. } => format!("{}.size()", at.at.expr),
         }
     }
 }
@@ -972,7 +973,8 @@ impl TemplateSpelling for CppSpelling {
             | TypeOf::List { .. }
             | TypeOf::Map { .. }
             | TypeOf::Set { .. }
-            | TypeOf::Decimal(_) => Err(refused()),
+            | TypeOf::Decimal(_)
+            | TypeOf::Param { .. } => Err(refused()),
         }
     }
 

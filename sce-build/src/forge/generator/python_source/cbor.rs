@@ -252,7 +252,8 @@ fn record(plan: &CborPlan<'_>, imports: &[ImportContext], item: &CborItem<'_>) -
             | ValueType::List { .. }
             | ValueType::Map { .. }
             | ValueType::Set { .. }
-            | ValueType::Decimal(_) => bound,
+            | ValueType::Decimal(_)
+            | ValueType::Param { .. } => bound,
         };
         RecordField {
             key: serde_json::to_string(id).expect("an id is a string"),

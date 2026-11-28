@@ -1386,7 +1386,8 @@ fn port_direction(
         | TypeOf::List { .. }
         | TypeOf::Map { .. }
         | TypeOf::Set { .. }
-        | TypeOf::Decimal(_) => None,
+        | TypeOf::Decimal(_)
+        | TypeOf::Param { .. } => None,
     };
     let ports_scope = port_type.scope();
     let on_the_list = record.as_deref().is_some_and(|record| {

@@ -317,7 +317,8 @@ impl ListElem {
             | ValueType::List { .. }
             | ValueType::Map { .. }
             | ValueType::Set { .. }
-            | ValueType::Decimal(_) => None,
+            | ValueType::Decimal(_)
+            | ValueType::Param { .. } => None,
         }
     }
 
@@ -335,7 +336,8 @@ impl ListElem {
             | ValueType::List { .. }
             | ValueType::Map { .. }
             | ValueType::Set { .. }
-            | ValueType::Decimal(_) => None,
+            | ValueType::Decimal(_)
+            | ValueType::Param { .. } => None,
         }
     }
 
@@ -457,6 +459,9 @@ impl OptionalElem {
             ValueType::Decimal(_) => Self::Record,
             ValueType::List { elem, .. } => Self::List(ListElem::of_value(elem)),
             ValueType::Optional { elem } => Self::of_element(elem),
+            ValueType::Param { .. } => {
+                unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+            }
         }
     }
 
@@ -918,6 +923,9 @@ impl InferredType {
             // through `len`, `has` and the value at a key (D3).
             ValueType::Map { .. } | ValueType::Set { .. } | ValueType::Decimal(_) => Self::Unknown,
             ValueType::List { elem, .. } => Self::List(ListElem::of_value(elem)),
+            ValueType::Param { .. } => {
+                unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+            }
         }
     }
 }
@@ -1857,7 +1865,8 @@ impl MapUnits {
             | ValueType::List { .. }
             | ValueType::Map { .. }
             | ValueType::Set { .. }
-            | ValueType::Decimal(_) => None,
+            | ValueType::Decimal(_)
+            | ValueType::Param { .. } => None,
         }
     }
 
@@ -1877,7 +1886,8 @@ impl MapUnits {
             | AlgorithmValueType::List { .. }
             | AlgorithmValueType::Map { .. }
             | AlgorithmValueType::Set { .. }
-            | AlgorithmValueType::Decimal(_) => None,
+            | AlgorithmValueType::Decimal(_)
+            | AlgorithmValueType::Param { .. } => None,
         }
     }
 }
@@ -1980,7 +1990,8 @@ impl<'a> TypeCtx<'a> {
             | ValueType::List { .. }
             | ValueType::Map { .. }
             | ValueType::Set { .. }
-            | ValueType::Decimal(_) => None,
+            | ValueType::Decimal(_)
+            | ValueType::Param { .. } => None,
         }
     }
 

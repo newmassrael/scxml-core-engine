@@ -71,10 +71,12 @@ impl Place {
                     | ValueType::Record { .. }
                     | ValueType::Union { .. }
             ),
+            // docs/adr/0166, D5: a parameter's shape is its instance's.
             ValueType::Scalar(_)
             | ValueType::Text { .. }
             | ValueType::Bytes { .. }
-            | ValueType::Decimal(_) => false,
+            | ValueType::Decimal(_)
+            | ValueType::Param { .. } => false,
         }
     }
 
@@ -91,7 +93,8 @@ impl Place {
             | ValueType::Union { .. }
             | ValueType::Map { .. }
             | ValueType::Set { .. }
-            | ValueType::Decimal(_) => None,
+            | ValueType::Decimal(_)
+            | ValueType::Param { .. } => None,
         }
     }
 
@@ -111,7 +114,8 @@ impl Place {
             | ValueType::Union { .. }
             | ValueType::Map { .. }
             | ValueType::Set { .. }
-            | ValueType::Decimal(_) => None,
+            | ValueType::Decimal(_)
+            | ValueType::Param { .. } => None,
         }
     }
 
@@ -142,7 +146,8 @@ impl Place {
             | ValueType::Record { .. }
             | ValueType::Union { .. }
             | ValueType::List { .. }
-            | ValueType::Decimal(_) => None,
+            | ValueType::Decimal(_)
+            | ValueType::Param { .. } => None,
         }
     }
 
@@ -163,7 +168,8 @@ impl Place {
             | ValueType::Union { .. }
             | ValueType::List { .. }
             | ValueType::Set { .. }
-            | ValueType::Decimal(_) => None,
+            | ValueType::Decimal(_)
+            | ValueType::Param { .. } => None,
         }
     }
 }
@@ -568,10 +574,12 @@ pub fn holds_composition(base: Option<&TypeScope>, at: &Place) -> bool {
             | ValueType::Record { .. }
             | ValueType::Union { .. } => true,
             ValueType::Optional { elem } => composed(elem),
+            // docs/adr/0166, D5: a parameter's shape is its instance's.
             ValueType::Scalar(_)
             | ValueType::Text { .. }
             | ValueType::Bytes { .. }
-            | ValueType::Decimal(_) => false,
+            | ValueType::Decimal(_)
+            | ValueType::Param { .. } => false,
         }
     }
     match &at.ty {
@@ -585,7 +593,8 @@ pub fn holds_composition(base: Option<&TypeScope>, at: &Place) -> bool {
         | ValueType::List { .. }
         | ValueType::Map { .. }
         | ValueType::Set { .. }
-        | ValueType::Decimal(_)) => composed(other),
+        | ValueType::Decimal(_)
+        | ValueType::Param { .. }) => composed(other),
     }
 }
 

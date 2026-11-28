@@ -183,7 +183,8 @@ pub fn composed_defaults_wire(
                     | ValueType::Union { .. }
                     | ValueType::Map { .. }
                     | ValueType::Set { .. }
-                    | ValueType::Decimal(_) => return None,
+                    | ValueType::Decimal(_)
+                    | ValueType::Param { .. } => return None,
                 },
             };
             Some(format!("{}:{default}", json_text(&f.id)))
@@ -229,7 +230,8 @@ impl PresentEnum for ValueType {
                 | ValueType::List { .. }
                 | ValueType::Map { .. }
                 | ValueType::Set { .. }
-                | ValueType::Decimal(_) => None,
+                | ValueType::Decimal(_)
+                | ValueType::Param { .. } => None,
             },
             ValueType::Scalar(_)
             | ValueType::Text { .. }
@@ -239,7 +241,8 @@ impl PresentEnum for ValueType {
             | ValueType::List { .. }
             | ValueType::Map { .. }
             | ValueType::Set { .. }
-            | ValueType::Decimal(_) => None,
+            | ValueType::Decimal(_)
+            | ValueType::Param { .. } => None,
         }
     }
 }

@@ -703,7 +703,8 @@ impl<B: TemplateSpelling> TemplateWalk<'_, B> {
             | TypeOf::List { .. }
             | TypeOf::Map { .. }
             | TypeOf::Set { .. }
-            | TypeOf::Decimal(_) => at.clone(),
+            | TypeOf::Decimal(_)
+            | TypeOf::Param { .. } => at.clone(),
         }
     }
 
@@ -804,7 +805,8 @@ impl<B: TemplateSpelling> TemplateWalk<'_, B> {
             | TypeOf::Union { .. }
             | TypeOf::Map { .. }
             | TypeOf::Set { .. }
-            | TypeOf::Decimal(_)) => Err(self.refused(format!(
+            | TypeOf::Decimal(_)
+            | TypeOf::Param { .. }) => Err(self.refused(format!(
                 "a <sce:list-match> stands where a value of {other} is matched"
             ))),
         }
@@ -1002,7 +1004,8 @@ impl<B: TemplateSpelling> TemplateWalk<'_, B> {
                     | TypeOf::List { .. }
                     | TypeOf::Map { .. }
                     | TypeOf::Set { .. }
-                    | TypeOf::Decimal(_) => None,
+                    | TypeOf::Decimal(_)
+                    | TypeOf::Param { .. } => None,
                 };
                 let (least, most) =
                     range.ok_or_else(|| self.refused(format!("a value range over {}", at.ty)))?;
@@ -1078,7 +1081,8 @@ impl<B: TemplateSpelling> TemplateWalk<'_, B> {
             | TypeOf::Union { .. }
             | TypeOf::Map { .. }
             | TypeOf::Set { .. }
-            | TypeOf::Decimal(_)) => {
+            | TypeOf::Decimal(_)
+            | TypeOf::Param { .. }) => {
                 return Err(self.refused(format!("a length restriction on {other}")))
             }
         }
@@ -1599,7 +1603,8 @@ pub(crate) fn canonical_form<S: CanonicalForm>(
                 | TypeOf::List { .. }
                 | TypeOf::Map { .. }
                 | TypeOf::Set { .. }
-                | TypeOf::Decimal(_)) => canonical_form(spelling, other, &element, scope)?,
+                | TypeOf::Decimal(_)
+                | TypeOf::Param { .. }) => canonical_form(spelling, other, &element, scope)?,
             };
             spelling.list(at, max, &binding, written)
         }
@@ -1628,7 +1633,8 @@ pub(crate) fn canonical_form<S: CanonicalForm>(
                         | TypeOf::List { .. }
                         | TypeOf::Map { .. }
                         | TypeOf::Set { .. }
-                        | TypeOf::Decimal(_)) => spelling.held_field(canonical_form(
+                        | TypeOf::Decimal(_)
+                        | TypeOf::Param { .. }) => spelling.held_field(canonical_form(
                             spelling,
                             other,
                             &field,
@@ -1674,6 +1680,9 @@ pub(crate) fn canonical_form<S: CanonicalForm>(
         // (docs/adr/0108, D7); a test's type that holds one is refused where
         // it is read.
         TypeOf::Map { .. } | TypeOf::Set { .. } | TypeOf::Decimal(_) => return Err(formless(ty)),
+        TypeOf::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     })
 }
 

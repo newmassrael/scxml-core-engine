@@ -337,6 +337,9 @@ fn parameter_reader(ty: &ValueType) -> Option<String> {
         | TypeOf::Map { .. }
         | TypeOf::Set { .. }
         | TypeOf::Decimal(_) => None,
+        TypeOf::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     }
 }
 
@@ -387,5 +390,8 @@ fn saved_default(ty: &ValueType, value: &str) -> Option<String> {
         | TypeOf::Map { .. }
         | TypeOf::Set { .. }
         | TypeOf::Decimal(_) => None,
+        TypeOf::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     }
 }

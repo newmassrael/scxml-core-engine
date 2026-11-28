@@ -566,7 +566,8 @@ pub(crate) fn record_field_place(
         | ValueType::List { .. }
         | ValueType::Map { .. }
         | ValueType::Set { .. }
-        | ValueType::Decimal(_) => false,
+        | ValueType::Decimal(_)
+        | ValueType::Param { .. } => false,
     };
     holds_a_record.then_some((path, place))
 }
@@ -919,7 +920,8 @@ pub(crate) fn holds_whole_union(ty: &crate::forge::value_type::ValueType) -> boo
         | ValueType::List { .. }
         | ValueType::Map { .. }
         | ValueType::Set { .. }
-        | ValueType::Decimal(_) => false,
+        | ValueType::Decimal(_)
+        | ValueType::Param { .. } => false,
     }
 }
 
@@ -1132,7 +1134,8 @@ fn enum_field_aliases(
             | crate::forge::value_type::ValueType::List { .. }
             | crate::forge::value_type::ValueType::Map { .. }
             | crate::forge::value_type::ValueType::Set { .. }
-            | crate::forge::value_type::ValueType::Decimal(_) => None,
+            | crate::forge::value_type::ValueType::Decimal(_)
+            | crate::forge::value_type::ValueType::Param { .. } => None,
         }
     }
     schema
@@ -1153,7 +1156,8 @@ fn enum_field_aliases(
             | ValueType::List { .. }
             | ValueType::Map { .. }
             | ValueType::Set { .. }
-            | ValueType::Decimal(_)) => enum_alias(ty).map(|alias| (field.id.clone(), alias)),
+            | ValueType::Decimal(_)
+            | ValueType::Param { .. }) => enum_alias(ty).map(|alias| (field.id.clone(), alias)),
         })
 }
 
@@ -2597,7 +2601,8 @@ impl<'a> Judge<'a> {
             | ValueType::List { .. }
             | ValueType::Map { .. }
             | ValueType::Set { .. }
-            | ValueType::Decimal(_)) => {
+            | ValueType::Decimal(_)
+            | ValueType::Param { .. }) => {
                 let slot = other
                     .scalar()
                     .map_or(InferredType::Unknown, InferredType::from_sce_type);
@@ -3016,7 +3021,8 @@ impl<'a> Judge<'a> {
                     | ValueType::List { .. }
                     | ValueType::Map { .. }
                     | ValueType::Set { .. }
-                    | ValueType::Decimal(_)) => {
+                    | ValueType::Decimal(_)
+                    | ValueType::Param { .. }) => {
                         let slot = other
                             .scalar()
                             .map_or(InferredType::Unknown, InferredType::from_sce_type);
@@ -3220,7 +3226,8 @@ impl<'a> Judge<'a> {
             | ValueType::List { .. }
             | ValueType::Map { .. }
             | ValueType::Set { .. }
-            | ValueType::Decimal(_)) => {
+            | ValueType::Decimal(_)
+            | ValueType::Param { .. }) => {
                 let slot = other
                     .scalar()
                     .map_or(InferredType::Unknown, InferredType::from_sce_type);
@@ -3360,7 +3367,8 @@ impl<'a> Judge<'a> {
                 | crate::forge::model::AlgorithmValueType::List { .. }
                 | crate::forge::model::AlgorithmValueType::Map { .. }
                 | crate::forge::model::AlgorithmValueType::Set { .. }
-                | crate::forge::model::AlgorithmValueType::Decimal(_) => None,
+                | crate::forge::model::AlgorithmValueType::Decimal(_)
+                | crate::forge::model::AlgorithmValueType::Param { .. } => None,
             }
         };
         let location_fits = variable(location).is_some_and(|var| {
@@ -3849,7 +3857,8 @@ impl<'a> Judge<'a> {
             | crate::forge::model::AlgorithmValueType::Record { .. }
             | crate::forge::model::AlgorithmValueType::Union { .. }
             | crate::forge::model::AlgorithmValueType::List { .. }
-            | crate::forge::model::AlgorithmValueType::Decimal(_) => {
+            | crate::forge::model::AlgorithmValueType::Decimal(_)
+            | crate::forge::model::AlgorithmValueType::Param { .. } => {
                 return Err(unread(crate::forge::value_type::map_unlowered(
                     &keyed.to_string(),
                 )))
@@ -4222,7 +4231,8 @@ impl<'a> Judge<'a> {
                 | crate::forge::model::AlgorithmValueType::List { .. }
                 | crate::forge::model::AlgorithmValueType::Map { .. }
                 | crate::forge::model::AlgorithmValueType::Set { .. }
-                | crate::forge::model::AlgorithmValueType::Decimal(_) => return None,
+                | crate::forge::model::AlgorithmValueType::Decimal(_)
+                | crate::forge::model::AlgorithmValueType::Param { .. } => return None,
             },
             crate::forge::model::AlgorithmValueType::Scalar(_)
             | crate::forge::model::AlgorithmValueType::Text { .. }
@@ -4231,7 +4241,8 @@ impl<'a> Judge<'a> {
             | crate::forge::model::AlgorithmValueType::List { .. }
             | crate::forge::model::AlgorithmValueType::Map { .. }
             | crate::forge::model::AlgorithmValueType::Set { .. }
-            | crate::forge::model::AlgorithmValueType::Decimal(_) => return None,
+            | crate::forge::model::AlgorithmValueType::Decimal(_)
+            | crate::forge::model::AlgorithmValueType::Param { .. } => return None,
         };
         let at_expr = action.spellings.get("expr");
         let written = action.expr.trim();
@@ -4283,7 +4294,8 @@ impl<'a> Judge<'a> {
                     | ValueType::List { .. }
                     | ValueType::Map { .. }
                     | ValueType::Set { .. }
-                    | ValueType::Decimal(_) => return false,
+                    | ValueType::Decimal(_)
+                    | ValueType::Param { .. } => return false,
                 },
                 _ => return false,
             };
@@ -4475,7 +4487,8 @@ impl<'a> Judge<'a> {
             | ValueType::List { .. }
             | ValueType::Map { .. }
             | ValueType::Set { .. }
-            | ValueType::Decimal(_)) => (present, false),
+            | ValueType::Decimal(_)
+            | ValueType::Param { .. }) => (present, false),
         };
         let record = crate::forge::value_path::Place {
             ty,
@@ -7025,7 +7038,8 @@ impl<'a> Judge<'a> {
             | crate::forge::model::AlgorithmValueType::Union { .. }
             | crate::forge::model::AlgorithmValueType::List { .. }
             | crate::forge::model::AlgorithmValueType::Set { .. }
-            | crate::forge::model::AlgorithmValueType::Decimal(_) => None,
+            | crate::forge::model::AlgorithmValueType::Decimal(_)
+            | crate::forge::model::AlgorithmValueType::Param { .. } => None,
         });
         let (held, part, at) = match map_value {
             Some(value) => (Some(value), format!("a value of the map `{list}`"), "key"),

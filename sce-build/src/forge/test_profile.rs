@@ -144,6 +144,9 @@ pub fn union_reached(ty: &ValueType, scope: &TypeScope) -> Option<String> {
         }
         TypeOf::Set { key, .. } => union_reached(key, scope),
         TypeOf::Scalar(_) | TypeOf::Text { .. } | TypeOf::Bytes { .. } | TypeOf::Decimal(_) => None,
+        TypeOf::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     }
 }
 
@@ -189,6 +192,9 @@ pub fn fieldless_record_reached(ty: &ValueType, scope: &TypeScope) -> Option<Str
         }
         TypeOf::Set { key, .. } => fieldless_record_reached(key, scope),
         TypeOf::Scalar(_) | TypeOf::Text { .. } | TypeOf::Bytes { .. } | TypeOf::Decimal(_) => None,
+        TypeOf::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     }
 }
 
@@ -206,6 +212,9 @@ pub fn holds_float(ty: &ValueType) -> bool {
         | TypeOf::Record { .. }
         | TypeOf::Union { .. }
         | TypeOf::Decimal(_) => false,
+        TypeOf::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     }
 }
 
@@ -256,6 +265,9 @@ pub fn literal_of(ty: &ValueType, text: &str) -> Result<(), String> {
             ty.constructor()
         )),
         TypeOf::Decimal(_) => Err(crate::forge::value_type::decimal_unlowered(&ty.to_string())),
+        TypeOf::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     }
 }
 
@@ -319,7 +331,8 @@ pub fn present(ty: &ValueType) -> &ValueType {
         | TypeOf::List { .. }
         | TypeOf::Map { .. }
         | TypeOf::Set { .. }
-        | TypeOf::Decimal(_)) => other,
+        | TypeOf::Decimal(_)
+        | TypeOf::Param { .. }) => other,
     }
 }
 
@@ -342,6 +355,9 @@ pub fn matcher_admitted(form: &TestMatcherForm, ty: &ValueType) -> Result<(), St
             | TypeOf::Set { .. }
             | TypeOf::Optional { .. }
             | TypeOf::Decimal(_) => false,
+            TypeOf::Param { .. } => {
+                unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+            }
         },
         TestMatcherForm::RecordMatch { .. } => matches!(value, TypeOf::Record { .. }),
         TestMatcherForm::ListMatch { .. } => matches!(value, TypeOf::List { .. }),
@@ -421,7 +437,8 @@ pub fn list_element(ty: &ValueType) -> Option<&ValueType> {
         | TypeOf::Union { .. }
         | TypeOf::Map { .. }
         | TypeOf::Set { .. }
-        | TypeOf::Decimal(_) => None,
+        | TypeOf::Decimal(_)
+        | TypeOf::Param { .. } => None,
     }
 }
 

@@ -87,11 +87,16 @@ fn with_page_bound(
     };
     let shape = ty.as_attr();
     // A slot's bound states no lower count (docs/adr/0086, section 15.7).
-    ty.with_outer_bound(crate::forge::value_type::Bound { max, limit, min: 0 })
-        .map_err(|_| ParseError {
-            line,
-            why: format!("`{shape}` has no length for a bound of {max} to bound"),
-        })
+    ty.with_outer_bound(crate::forge::value_type::Bound {
+        max,
+        limit,
+        min: 0,
+        param: None,
+    })
+    .map_err(|_| ParseError {
+        line,
+        why: format!("`{shape}` has no length for a bound of {max} to bound"),
+    })
 }
 
 impl std::fmt::Display for ParseError {

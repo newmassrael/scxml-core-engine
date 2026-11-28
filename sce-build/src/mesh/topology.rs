@@ -5231,7 +5231,8 @@ fn position_in_requests(
             | TypeOf::List { .. }
             | TypeOf::Map { .. }
             | TypeOf::Set { .. }
-            | TypeOf::Decimal(_) => false,
+            | TypeOf::Decimal(_)
+            | TypeOf::Param { .. } => false,
         };
         if !holds_a_position {
             return Err(refuse(format!(
@@ -5282,6 +5283,9 @@ fn key_bytes(sce_type: &crate::forge::value_type::ValueType) -> Option<u32> {
         | TypeOf::Map { .. }
         | TypeOf::Set { .. }
         | TypeOf::Decimal(_) => None,
+        TypeOf::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     }
 }
 

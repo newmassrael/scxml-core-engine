@@ -420,7 +420,8 @@ pub(crate) fn rust_saved_read(
         | ValueType::Bytes { .. }
         | ValueType::Record { .. }
         | ValueType::Union { .. }
-        | ValueType::Decimal(_) => None,
+        | ValueType::Decimal(_)
+        | ValueType::Param { .. } => None,
     }
 }
 

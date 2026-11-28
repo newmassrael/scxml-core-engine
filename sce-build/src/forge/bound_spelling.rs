@@ -78,7 +78,8 @@ impl Site {
                 | WrittenType::Union { .. }
                 | WrittenType::Map { .. }
                 | WrittenType::Set { .. }
-                | WrittenType::Decimal(_) => Some((Some(SCE_NAMESPACE), "max-size")),
+                | WrittenType::Decimal(_)
+                | WrittenType::Param { .. } => Some((Some(SCE_NAMESPACE), "max-size")),
             },
             Self::Variable => Some((Some(SCE_NAMESPACE), "capacity")),
             Self::Local => Some((None, "capacity")),
@@ -96,7 +97,8 @@ impl Site {
                 | WrittenType::List { .. }
                 | WrittenType::Map { .. }
                 | WrittenType::Set { .. }
-                | WrittenType::Decimal(_) => None,
+                | WrittenType::Decimal(_)
+                | WrittenType::Param { .. } => None,
             },
         }
     }

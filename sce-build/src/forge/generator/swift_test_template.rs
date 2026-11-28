@@ -843,6 +843,9 @@ pub(super) fn unwritten(ty: &ValueType, scope: &TypeScope) -> Option<String> {
             &ty.to_string(),
             crate::generator::Language::Swift,
         )),
+        TypeOf::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     }
 }
 
@@ -935,7 +938,8 @@ impl JoinSpelling for SwiftSpelling {
             | TypeOf::List { .. }
             | TypeOf::Map { .. }
             | TypeOf::Set { .. }
-            | TypeOf::Decimal(_) => format!("{place}.count {operator} {n}"),
+            | TypeOf::Decimal(_)
+            | TypeOf::Param { .. } => format!("{place}.count {operator} {n}"),
         }
     }
 
@@ -1124,7 +1128,8 @@ impl TemplateSpelling for SwiftSpelling {
             | TypeOf::List { .. }
             | TypeOf::Map { .. }
             | TypeOf::Set { .. }
-            | TypeOf::Decimal(_) => Err(refused()),
+            | TypeOf::Decimal(_)
+            | TypeOf::Param { .. } => Err(refused()),
         }
     }
 

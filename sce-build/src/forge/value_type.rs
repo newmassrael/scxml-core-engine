@@ -15,11 +15,13 @@
 //!     | union:<alias>
 //!     | list<T>[B]
 //!     | map<K, T>[B] | set<K>[B]
+//!     | $<name>                    -- a type parameter of the document (docs/adr/0166, D1)
 //! K ::= uint8 | uint16 | uint32 | uint64 | int8 | int16 | int32 | int64 | bool
 //!     | decimal(P, S)
 //!     | enum:<alias> | string[B] | bytes[B]
 //!     | record:<alias>            -- every field of the record is itself a K
 //! B ::= <positive integer> | <limit name>=<positive integer>
+//!     | $<name>                    -- a bound parameter of the document (docs/adr/0166, D1)
 //! P ::= an integer from 1 to 38
 //! S ::= an integer from 0 to P
 //! ```
@@ -83,11 +85,18 @@ use crate::forge::model::{EntryType, SceType};
 /// `min` is the fewest elements of a list, its lower count (`[M..N]`,
 /// docs/adr/0086 section 15): 0 where none is written, and on every text and
 /// byte string, whose bracket takes none. A name moves `max` alone.
+///
+/// `param` names the bound parameter of a generic document the bound is
+/// (`[$N]`, `[J..$N]`, docs/adr/0166, D2). Its number is its instance's, so
+/// `max` holds the greatest a bound parameter ranges over, 2^32 - 1: what a
+/// value of the type may hold at most in every instance. A place of such a
+/// type is admitted a value only of the same parameter ([`fits`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Bound {
     pub max: u32,
     pub limit: Option<String>,
     pub min: u32,
+    pub param: Option<String>,
 }
 
 impl Bound {
@@ -97,6 +106,18 @@ impl Bound {
             max,
             limit: None,
             min: 0,
+            param: None,
+        }
+    }
+
+    /// The bound parameter `name` of a generic document (`[$N]`,
+    /// docs/adr/0166, D2).
+    pub fn parameter(name: &str) -> Self {
+        Self {
+            max: u32::MAX,
+            limit: None,
+            min: 0,
+            param: Some(name.to_string()),
         }
     }
 
@@ -106,6 +127,7 @@ impl Bound {
             max,
             limit: Some(limit.to_string()),
             min: 0,
+            param: None,
         }
     }
 
@@ -125,6 +147,9 @@ impl fmt::Display for Bound {
         if self.min > 0 {
             write!(f, "{}..", self.min)?;
         }
+        if let Some(param) = &self.param {
+            return write!(f, "${param}]");
+        }
         match &self.limit {
             Some(name) => write!(f, "{name}={}]", self.max),
             None => write!(f, "{}]", self.max),
@@ -135,10 +160,15 @@ impl fmt::Display for Bound {
 /// A bound crosses the forge-AST as the number the build holds: the name a
 /// build may move it by is the document's, not the IR's, as a field's
 /// `sce:limit` is (docs/adr/0050), so a bound is one shape whichever spelling
-/// the document wrote it in (docs/adr/0086, section 13).
+/// the document wrote it in (docs/adr/0086, section 13). A bound parameter has
+/// no number before its instance, and crosses as its spelling, `"$N"`
+/// (docs/adr/0166, D6).
 impl Serialize for Bound {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_u32(self.max)
+        match &self.param {
+            Some(param) => serializer.serialize_str(&format!("${param}")),
+            None => serializer.serialize_u32(self.max),
+        }
     }
 }
 
@@ -152,8 +182,14 @@ impl schemars::JsonSchema for Bound {
         false
     }
 
-    fn json_schema(generator: &mut schemars::gen::SchemaGenerator) -> schemars::schema::Schema {
-        <u32 as schemars::JsonSchema>::json_schema(generator)
+    fn json_schema(_: &mut schemars::gen::SchemaGenerator) -> schemars::schema::Schema {
+        // The shape `Serialize` writes: the number the build holds, or a
+        // bound parameter's spelling (docs/adr/0166, D6).
+        serde_json::from_value(serde_json::json!({"anyOf": [
+            {"type": "integer", "format": "uint32", "minimum": 0},
+            {"type": "string", "pattern": "^\\$[A-Za-z_][A-Za-z0-9_]*$"}
+        ]}))
+        .expect("the schema of a bound is a JSON schema")
     }
 }
 
@@ -324,6 +360,11 @@ pub enum TypeOf<B> {
     /// (docs/adr/0162, D1). Like a number it states no bound: its sizes are terms
     /// of its parameters.
     Decimal(DecimalType),
+    /// `$<name>`: a type parameter of a generic document (docs/adr/0166, D1),
+    /// a type the document does not fix. It is equal only to itself, and each
+    /// instance writes its argument in its place (D5); like a record it states
+    /// no bound of its own.
+    Param { name: String },
 }
 
 impl<B: BoundSlot> Serialize for TypeOf<B> {
@@ -409,6 +450,13 @@ impl<B: BoundSlot> Serialize for TypeOf<B> {
                 map.serialize_entry("decimal", decimal)?;
                 map.end()
             }
+            // docs/adr/0166, D6: a generic crosses the forge-AST with its
+            // parameters, each use keyed by its constructor as a record is.
+            Self::Param { name } => {
+                let mut map = serializer.serialize_map(Some(1))?;
+                map.serialize_entry("param", name)?;
+                map.end()
+            }
         }
     }
 }
@@ -428,6 +476,12 @@ impl<B: BoundSlot> schemars::JsonSchema for TypeOf<B> {
         // A bound, and a list's lower count: one of zero is not written, so one
         // that is written is at least 1 too.
         let bound = serde_json::json!({"type": "integer", "format": "uint32", "minimum": 1});
+        // An upper bound may be a bound parameter of a generic document,
+        // spelled `$N` (docs/adr/0166, D2); a lower count is a number.
+        let upper = serde_json::json!({"anyOf": [
+            bound.clone(),
+            {"type": "string", "pattern": "^\\$[A-Za-z_][A-Za-z0-9_]*$"}
+        ]});
         let list_required = if B::REQUIRED {
             serde_json::json!(["list", "max"])
         } else {
@@ -450,25 +504,25 @@ impl<B: BoundSlot> schemars::JsonSchema for TypeOf<B> {
                             bound beside it.",
             "anyOf": [
                 scalar,
-                {"type": "object", "required": ["string"], "properties": {"string": bound}},
-                {"type": "object", "required": ["bytes"], "properties": {"bytes": bound}},
+                {"type": "object", "required": ["string"], "properties": {"string": upper}},
+                {"type": "object", "required": ["bytes"], "properties": {"bytes": upper}},
                 {"type": "object", "required": ["optional"], "properties": {"optional": this}},
                 {"type": "object", "required": ["record"], "properties": {"record": {"type": "string"}}},
                 {"type": "object", "required": ["union"], "properties": {"union": {"type": "string"}}},
                 {
                     "type": "object",
                     "required": list_required,
-                    "properties": {"list": this, "max": bound, "min": bound}
+                    "properties": {"list": this, "max": upper, "min": bound}
                 },
                 {
                     "type": "object",
                     "required": map_required,
-                    "properties": {"map": this, "value": this, "max": bound}
+                    "properties": {"map": this, "value": this, "max": upper}
                 },
                 {
                     "type": "object",
                     "required": set_required,
-                    "properties": {"set": this, "max": bound}
+                    "properties": {"set": this, "max": upper}
                 },
                 {
                     "type": "object",
@@ -489,7 +543,8 @@ impl<B: BoundSlot> schemars::JsonSchema for TypeOf<B> {
                             }
                         }
                     }}
-                }
+                },
+                {"type": "object", "required": ["param"], "properties": {"param": {"type": "string"}}}
             ]
         }))
         .expect("the schema of a type is a JSON schema")
@@ -501,6 +556,13 @@ pub type ValueType = TypeOf<Bound>;
 
 /// A type as its author wrote it: a bound may be left to an attribute.
 pub type WrittenType = TypeOf<Option<Bound>>;
+
+/// Why no generator meets a type parameter: a generic document generates
+/// nothing, and what reaches a generator is an instance, a written document of
+/// concrete types (docs/adr/0166, D5 and D6).
+pub const GENERIC_GENERATES_NOTHING: &str =
+    "a type parameter reaches no generator: a generic document generates nothing, and each \
+     instance is a written document of concrete types (docs/adr/0166, D5 and D6)";
 
 /// What stands where a bound is written: a stated bound, or one that may be
 /// absent. The one reading the printer needs of either.
@@ -573,6 +635,7 @@ impl<B: BoundSlot> fmt::Display for TypeOf<B> {
                 bracket(f, max)
             }
             Self::Decimal(decimal) => write!(f, "{decimal}"),
+            Self::Param { name } => write!(f, "${name}"),
         }
     }
 }
@@ -593,6 +656,7 @@ impl<B> TypeOf<B> {
             Self::Map { .. } => "map".to_string(),
             Self::Set { .. } => "set".to_string(),
             Self::Decimal(_) => "decimal".to_string(),
+            Self::Param { name } => format!("${name}"),
         }
     }
 
@@ -620,7 +684,8 @@ impl<B> TypeOf<B> {
             | Self::Record { .. }
             | Self::Union { .. }
             | Self::List { .. }
-            | Self::Decimal(_) => None,
+            | Self::Decimal(_)
+            | Self::Param { .. } => None,
         }
     }
 
@@ -637,7 +702,8 @@ impl<B> TypeOf<B> {
             | Self::Union { .. }
             | Self::List { .. }
             | Self::Set { .. }
-            | Self::Decimal(_) => None,
+            | Self::Decimal(_)
+            | Self::Param { .. } => None,
         }
     }
 
@@ -664,13 +730,17 @@ impl<B> TypeOf<B> {
                 | Self::List { .. }
                 | Self::Map { .. }
                 | Self::Set { .. }
-                | Self::Decimal(_) => false,
+                | Self::Decimal(_)
+                | Self::Param { .. } => false,
             },
             Self::Map { value, .. } => value.held_at_a_key(),
             Self::Optional { .. } | Self::Union { .. } => false,
             // A decimal is held at a key where a lowering holds one (docs/adr/0162,
             // Order of work), and no lowering of a statechart's map does yet.
             Self::Decimal(_) => false,
+            // docs/adr/0166, D4: a parameter is held where its classes entail
+            // it, which the check once decides; read alone, it is not.
+            Self::Param { .. } => false,
         }
     }
 
@@ -751,7 +821,8 @@ impl<B> TypeOf<B> {
             | Self::Bytes { .. }
             | Self::Record { .. }
             | Self::Union { .. }
-            | Self::Decimal(_) => {}
+            | Self::Decimal(_)
+            | Self::Param { .. } => {}
         }
     }
 
@@ -768,7 +839,8 @@ impl<B> TypeOf<B> {
             | Self::Bytes { .. }
             | Self::Record { .. }
             | Self::Union { .. }
-            | Self::Decimal(_) => 1,
+            | Self::Decimal(_)
+            | Self::Param { .. } => 1,
         }
     }
 
@@ -788,7 +860,8 @@ impl<B> TypeOf<B> {
             | Self::Record { .. }
             | Self::Union { .. }
             | Self::Optional { .. }
-            | Self::Decimal(_) => None,
+            | Self::Decimal(_)
+            | Self::Param { .. } => None,
         }
     }
 
@@ -805,8 +878,48 @@ impl<B> TypeOf<B> {
             | Self::Set { .. }
             | Self::Record { .. }
             | Self::Union { .. }
-            | Self::Decimal(_) => None,
+            | Self::Decimal(_)
+            | Self::Param { .. } => None,
         }
+    }
+
+    /// The type parameters the type names, in the order they are written,
+    /// at every depth (docs/adr/0166, D1).
+    pub fn type_params(&self) -> Vec<&str> {
+        let mut out = Vec::new();
+        self.walk(&mut |ty| {
+            if let Self::Param { name } = ty {
+                out.push(name.as_str());
+            }
+        });
+        out
+    }
+}
+
+impl<B: BoundSlot> TypeOf<B> {
+    /// The bound parameters the type names, in the order they are written,
+    /// at every depth (docs/adr/0166, D1).
+    pub fn bound_params(&self) -> Vec<&str> {
+        let mut out = Vec::new();
+        self.walk(&mut |ty| {
+            let max = match ty {
+                Self::Text { max }
+                | Self::Bytes { max }
+                | Self::List { max, .. }
+                | Self::Map { max, .. }
+                | Self::Set { max, .. } => max.stated(),
+                Self::Scalar(_)
+                | Self::Optional { .. }
+                | Self::Record { .. }
+                | Self::Union { .. }
+                | Self::Decimal(_)
+                | Self::Param { .. } => None,
+            };
+            if let Some(param) = max.and_then(|bound| bound.param.as_deref()) {
+                out.push(param);
+            }
+        });
+        out
     }
 }
 
@@ -827,6 +940,9 @@ fn not_a_key_by_constructor<B>(key: &TypeOf<B>) -> Option<NotAKeyWhy> {
         TypeOf::List { .. } | TypeOf::Map { .. } | TypeOf::Set { .. } => {
             Some(NotAKeyWhy::Collection)
         }
+        // docs/adr/0166, D2 and D4: a parameter is a key where it holds the
+        // class `key`, which the check once decides of its declaration.
+        TypeOf::Param { .. } => None,
     }
 }
 
@@ -1124,7 +1240,11 @@ impl WrittenType {
             | Self::Map { max, .. }
             | Self::Set { max, .. } => Some(max),
             Self::Optional { elem } => elem.outer_bound(),
-            Self::Scalar(_) | Self::Record { .. } | Self::Union { .. } | Self::Decimal(_) => None,
+            Self::Scalar(_)
+            | Self::Record { .. }
+            | Self::Union { .. }
+            | Self::Decimal(_)
+            | Self::Param { .. } => None,
         }
     }
 
@@ -1140,7 +1260,11 @@ impl WrittenType {
             | Self::Map { .. }
             | Self::Set { .. } => Some(self),
             Self::Optional { elem } => elem.outermost_bounded(),
-            Self::Scalar(_) | Self::Record { .. } | Self::Union { .. } | Self::Decimal(_) => None,
+            Self::Scalar(_)
+            | Self::Record { .. }
+            | Self::Union { .. }
+            | Self::Decimal(_)
+            | Self::Param { .. } => None,
         }
     }
 
@@ -1186,11 +1310,13 @@ impl WrittenType {
             Self::Optional { elem } => Ok(Self::Optional {
                 elem: Box::new(elem.set_outer(bound, place)?),
             }),
-            Self::Scalar(_) | Self::Record { .. } | Self::Union { .. } | Self::Decimal(_) => {
-                Err(TypeRefusal::NothingToBound {
-                    place: place.to_string(),
-                })
-            }
+            Self::Scalar(_)
+            | Self::Record { .. }
+            | Self::Union { .. }
+            | Self::Decimal(_)
+            | Self::Param { .. } => Err(TypeRefusal::NothingToBound {
+                place: place.to_string(),
+            }),
         }
     }
 
@@ -1216,6 +1342,7 @@ impl WrittenType {
             },
             Self::Record { alias } => ValueType::Record { alias },
             Self::Union { alias } => ValueType::Union { alias },
+            Self::Param { name } => ValueType::Param { name },
             Self::Optional { elem } => ValueType::Optional {
                 elem: Box::new(elem.bounded()?),
             },
@@ -1286,7 +1413,8 @@ impl WrittenType {
             | Self::Bytes { .. }
             | Self::Record { .. }
             | Self::Union { .. }
-            | Self::Decimal(_) => None,
+            | Self::Decimal(_)
+            | Self::Param { .. } => None,
             Self::Optional { elem } => elem.unbounded_inside(),
             Self::List { elem, .. } => (**elem).clone().bounded().err(),
             Self::Map { key, value, .. } => (**key)
@@ -1318,6 +1446,7 @@ impl WrittenType {
             Self::Decimal(decimal) => Self::Decimal(decimal),
             Self::Record { alias } => Self::Record { alias },
             Self::Union { alias } => Self::Union { alias },
+            Self::Param { name } => Self::Param { name },
             Self::Text { max } => Self::Text { max: bound(max) },
             Self::Bytes { max } => Self::Bytes { max: bound(max) },
             Self::Optional { elem } => Self::Optional {
@@ -1359,6 +1488,7 @@ fn value_leaf(ty: &ValueType) -> Option<(SceType, Option<&Bound>)> {
         ValueType::Optional { .. }
         | ValueType::Record { .. }
         | ValueType::Union { .. }
+        | ValueType::Param { .. }
         | ValueType::List { .. }
         | ValueType::Map { .. }
         | ValueType::Set { .. }
@@ -1388,7 +1518,8 @@ impl ValueType {
             | Self::List { .. }
             | Self::Map { .. }
             | Self::Set { .. }
-            | Self::Decimal(_) => Err(Composition::of(self)),
+            | Self::Decimal(_)
+            | Self::Param { .. } => Err(Composition::of(self)),
         }
     }
 
@@ -1420,7 +1551,8 @@ impl ValueType {
             | Self::Union { .. }
             | Self::Map { .. }
             | Self::Set { .. }
-            | Self::Decimal(_) => None,
+            | Self::Decimal(_)
+            | Self::Param { .. } => None,
         }
     }
 
@@ -1436,7 +1568,8 @@ impl ValueType {
             | Self::Union { .. }
             | Self::Map { .. }
             | Self::Set { .. }
-            | Self::Decimal(_) => None,
+            | Self::Decimal(_)
+            | Self::Param { .. } => None,
         }
     }
 
@@ -1452,7 +1585,11 @@ impl ValueType {
             | Self::Map { max, .. }
             | Self::Set { max, .. } => Some((max, self)),
             Self::Optional { elem } => elem.outermost_bound(),
-            Self::Scalar(_) | Self::Record { .. } | Self::Union { .. } | Self::Decimal(_) => None,
+            Self::Scalar(_)
+            | Self::Record { .. }
+            | Self::Union { .. }
+            | Self::Decimal(_)
+            | Self::Param { .. } => None,
         }
     }
 
@@ -1490,6 +1627,7 @@ impl ValueType {
                 key: Box::new(key.written()),
                 max: Some(max.clone()),
             },
+            Self::Param { name } => WrittenType::Param { name: name.clone() },
         }
     }
 }
@@ -1498,6 +1636,26 @@ impl ValueType {
 fn read_type(cursor: &mut Cursor<'_>) -> Result<WrittenType, TypeRefusal> {
     cursor.skip_ws();
     let start = cursor.pos;
+    // docs/adr/0166, D1: `$E`, a type parameter of the document, named as an
+    // alias is; which parameters the document declares is its reader's.
+    if cursor.peek() == Some('$') {
+        cursor.pos += 1;
+        let name = cursor.take_while(is_word);
+        if !is_alias(name) {
+            return Err(TypeRefusal::Unknown {
+                written: cursor.since(start),
+            });
+        }
+        let ty = WrittenType::Param {
+            name: name.to_string(),
+        };
+        cursor.skip_ws();
+        if cursor.peek() == Some('[') {
+            let place = cursor.since(start);
+            return Err(TypeRefusal::BoundOnUnboundable { place });
+        }
+        return Ok(ty);
+    }
     let word = cursor.take_while(is_word);
     let ty = match word {
         "optional" => {
@@ -1776,8 +1934,16 @@ fn read_bracket(
         Some((lower, upper)) if digits(lower) => (Some(whole(lower).ok_or_else(refused)?), upper),
         _ => (None, inside),
     };
-    let bound = match upper.split_once('=') {
-        Some((name, value)) => {
+    // docs/adr/0166, D2: `[$N]` and `[J..$N]`, a bound parameter of the
+    // document, named as an alias is.
+    let bound = match (upper.trim().strip_prefix('$'), upper.split_once('=')) {
+        (Some(name), _) => {
+            if !is_alias(name) {
+                return Err(refused());
+            }
+            Bound::parameter(name)
+        }
+        (None, Some((name, value))) => {
             let name = name.trim();
             let starts_well = name
                 .chars()
@@ -1789,7 +1955,7 @@ fn read_bracket(
             let max = number(value).ok_or_else(refused)?;
             Bound::named(name, max)
         }
-        None => Bound::of(number(upper).ok_or_else(refused)?),
+        (None, None) => Bound::of(number(upper).ok_or_else(refused)?),
     };
     let Some(least) = least else {
         return Ok(Some(bound));
@@ -2067,7 +2233,8 @@ impl WrittenType {
             | Self::Map { .. }
             | Self::Set { .. }
             | Self::Optional { .. }
-            | Self::Decimal(_) => None,
+            | Self::Decimal(_)
+            | Self::Param { .. } => None,
         }
     }
 
@@ -2093,7 +2260,8 @@ impl WrittenType {
             | Self::Map { .. }
             | Self::Set { .. }
             | Self::Optional { .. }
-            | Self::Decimal(_) => None,
+            | Self::Decimal(_)
+            | Self::Param { .. } => None,
         }
     }
 
@@ -2110,7 +2278,8 @@ impl WrittenType {
             | Self::Map { .. }
             | Self::Set { .. }
             | Self::Optional { .. }
-            | Self::Decimal(_) => None,
+            | Self::Decimal(_)
+            | Self::Param { .. } => None,
         }
     }
 
@@ -2157,15 +2326,20 @@ impl WrittenType {
     /// ([`Composition::landing`]).
     pub fn slot_view(&self) -> Result<&Self, Composition> {
         match self {
-            Self::Scalar(_) | Self::Text { .. } | Self::Bytes { .. } | Self::Record { .. } => {
-                Ok(self)
-            }
+            // docs/adr/0166, D4 and D5: a parameter stands where its classes
+            // entail the position's rule, which the check once decides, and
+            // each instance is held here again at its argument.
+            Self::Scalar(_)
+            | Self::Text { .. }
+            | Self::Bytes { .. }
+            | Self::Record { .. }
+            | Self::Param { .. } => Ok(self),
             Self::Union { .. } | Self::Map { .. } | Self::Set { .. } | Self::Decimal(_) => {
                 Err(Composition::of(self))
             }
             Self::List { elem, .. } => match &**elem {
                 Self::Scalar(t) if Self::list_elem_admitted(t) => Ok(self),
-                Self::Record { .. } => Ok(self),
+                Self::Record { .. } | Self::Param { .. } => Ok(self),
                 other @ (Self::Scalar(_)
                 | Self::Text { .. }
                 | Self::Bytes { .. }
@@ -2177,9 +2351,11 @@ impl WrittenType {
                 | Self::Decimal(_)) => Err(Composition::of(other)),
             },
             Self::Optional { elem } => match &**elem {
-                Self::Scalar(_) | Self::Text { .. } | Self::Bytes { .. } | Self::Record { .. } => {
-                    Ok(self)
-                }
+                Self::Scalar(_)
+                | Self::Text { .. }
+                | Self::Bytes { .. }
+                | Self::Record { .. }
+                | Self::Param { .. } => Ok(self),
                 other @ (Self::Optional { .. }
                 | Self::Union { .. }
                 | Self::List { .. }
@@ -2215,7 +2391,8 @@ impl WrittenType {
             | Self::List { .. }
             | Self::Map { .. }
             | Self::Set { .. }
-            | Self::Decimal(_) => self.slot_view(),
+            | Self::Decimal(_)
+            | Self::Param { .. } => self.slot_view(),
         }
     }
 
@@ -2276,7 +2453,8 @@ impl WrittenType {
             | Self::Optional { .. }
             | Self::Record { .. }
             | Self::List { .. }
-            | Self::Decimal(_) => self.slot_view(),
+            | Self::Decimal(_)
+            | Self::Param { .. } => self.slot_view(),
         }
     }
 
@@ -2325,7 +2503,8 @@ impl WrittenType {
             other @ (Self::Scalar(_)
             | Self::Record { .. }
             | Self::Union { .. }
-            | Self::Decimal(_)) => (other, None),
+            | Self::Decimal(_)
+            | Self::Param { .. }) => (other, None),
         }
     }
 }
@@ -2569,6 +2748,9 @@ pub enum SizeError {
     /// A map or a set, spelled `place`, which has no wire form yet
     /// (docs/adr/0108, D7): no number the build makes up stands for its size.
     NoWireForm { place: String },
+    /// A type parameter of a generic document, spelled `place`: its size is
+    /// each instance's, at its argument (docs/adr/0166, D5).
+    Parameter { place: String },
 }
 
 /// Why a map or a set has no size and no grammar: its wire form is a decision
@@ -2595,6 +2777,11 @@ impl fmt::Display for SizeError {
                 cycle.join(" -> ")
             ),
             Self::Overflow => write!(f, "it is past 2^64 - 1 bytes"),
+            Self::Parameter { place } => write!(
+                f,
+                "`{place}` is a type parameter, whose size is each instance's at its argument \
+                 (docs/adr/0166, D5)"
+            ),
         }
     }
 }
@@ -2817,6 +3004,9 @@ fn size(
             Ok(largest)
         }
         ValueType::Map { .. } | ValueType::Set { .. } => Err(SizeError::NoWireForm {
+            place: ty.to_string(),
+        }),
+        ValueType::Param { .. } => Err(SizeError::Parameter {
             place: ty.to_string(),
         }),
     }
@@ -3217,6 +3407,9 @@ fn depth_at(
         ValueType::Map { .. } | ValueType::Set { .. } => Err(SizeError::NoWireForm {
             place: ty.to_string(),
         }),
+        ValueType::Param { .. } => Err(SizeError::Parameter {
+            place: ty.to_string(),
+        }),
     }
 }
 
@@ -3293,6 +3486,9 @@ fn pointer_at(
         ValueType::Map { .. } | ValueType::Set { .. } => Err(SizeError::NoWireForm {
             place: ty.to_string(),
         }),
+        ValueType::Param { .. } => Err(SizeError::Parameter {
+            place: ty.to_string(),
+        }),
     }
 }
 
@@ -3351,6 +3547,9 @@ pub enum GrammarError {
     /// (docs/adr/0162, D9), whose grammar lands with its reader and writer, a
     /// step of that record's order of work, and is refused by name until then.
     DecimalText { place: String },
+    /// A type parameter of a generic document, spelled `place`: its grammar
+    /// is each instance's, at its argument (docs/adr/0166, D5).
+    Parameter { place: String },
 }
 
 impl fmt::Display for GrammarError {
@@ -3390,6 +3589,13 @@ impl fmt::Display for GrammarError {
                 "`{place}` is a decimal, whose JSON spelling is its canonical text \
                  (docs/adr/0162, D9), and whose grammar is written with the reader of that text, \
                  which no lane has yet ({DECIMAL_LANDING})"
+            ),
+            // A size states it the same way.
+            Self::Parameter { place } => fmt::Display::fmt(
+                &SizeError::Parameter {
+                    place: place.clone(),
+                },
+                f,
             ),
         }
     }
@@ -4153,6 +4359,11 @@ fn json_schema(
                 place: ty.to_string(),
             })
         }
+        ValueType::Param { .. } => {
+            return Err(GrammarError::Parameter {
+                place: ty.to_string(),
+            })
+        }
     })
 }
 
@@ -4644,6 +4855,11 @@ fn gbnf(
                 place: ty.to_string(),
             })
         }
+        ValueType::Param { .. } => {
+            return Err(GrammarError::Parameter {
+                place: ty.to_string(),
+            })
+        }
     })
 }
 
@@ -4860,7 +5076,8 @@ pub fn count_left_to_send(from: &ValueType, to: &ValueType) -> Option<u32> {
         | ValueType::List { .. }
         | ValueType::Map { .. }
         | ValueType::Set { .. }
-        | ValueType::Decimal(_)) => other,
+        | ValueType::Decimal(_)
+        | ValueType::Param { .. }) => other,
     };
     match (from, to) {
         (ValueType::List { max: held, .. }, ValueType::List { max: asked, .. })
@@ -4901,7 +5118,7 @@ fn fits_at(
         }
         (ValueType::Text { max: a }, ValueType::Text { max: b })
         | (ValueType::Bytes { max: a }, ValueType::Bytes { max: b }) => {
-            if a.max <= b.max {
+            if at_most(a, b) {
                 Ok(())
             } else {
                 Err(misfit(MisfitReason::Bound))
@@ -4909,7 +5126,7 @@ fn fits_at(
         }
         (ValueType::List { elem: s, max: a }, ValueType::List { elem: t, max: b }) => {
             fits_at(s, t, identity, &format!("{path}/*"))?;
-            if a.max > b.max {
+            if !at_most(a, b) {
                 Err(misfit(MisfitReason::Bound))
             } else if a.min < b.min {
                 Err(misfit(MisfitReason::LowerCount))
@@ -4927,6 +5144,14 @@ fn fits_at(
                 Ok(())
             } else {
                 Err(misfit(MisfitReason::Identity))
+            }
+        }
+        // docs/adr/0166, D1: a type parameter is equal only to itself.
+        (ValueType::Param { name: p }, ValueType::Param { name: q }) => {
+            if p == q {
+                Ok(())
+            } else {
+                Err(misfit(MisfitReason::Constructor))
             }
         }
         (ValueType::Union { alias: u }, ValueType::Union { alias: v }) => {
@@ -4953,7 +5178,7 @@ fn fits_at(
         ) => {
             fits_at(k, l, identity, &format!("{path}/*/key"))?;
             fits_at(s, t, identity, &format!("{path}/*/value"))?;
-            if a.max > b.max {
+            if !at_most(a, b) {
                 Err(misfit(MisfitReason::Bound))
             } else {
                 Ok(())
@@ -4961,7 +5186,7 @@ fn fits_at(
         }
         (ValueType::Set { key: k, max: a }, ValueType::Set { key: l, max: b }) => {
             fits_at(k, l, identity, &format!("{path}/*"))?;
-            if a.max > b.max {
+            if !at_most(a, b) {
                 Err(misfit(MisfitReason::Bound))
             } else {
                 Ok(())
@@ -4989,9 +5214,22 @@ fn fits_at(
             | ValueType::Set { .. }
             | ValueType::Record { .. }
             | ValueType::Union { .. }
-            | ValueType::Decimal(_),
+            | ValueType::Decimal(_)
+            | ValueType::Param { .. },
             _,
         ) => Err(misfit(MisfitReason::Constructor)),
+    }
+}
+
+/// Whether a value of at most `a` fits a place of at most `b`. A bound
+/// parameter's number is its instance's (docs/adr/0166, D2), so a value
+/// bounded by one fits a place bounded by the same parameter alone, and a
+/// place bounded by one admits no other value: the worst its instances hold.
+fn at_most(a: &Bound, b: &Bound) -> bool {
+    match (&a.param, &b.param) {
+        (_, Some(q)) => a.param.as_ref() == Some(q),
+        (Some(_), None) => false,
+        (None, None) => a.max <= b.max,
     }
 }
 
@@ -6153,6 +6391,7 @@ mod tests {
                 unreachable!("{NO_MAP_WIRE_FORM}")
             }
             ValueType::Decimal(decimal) => maximal_decimal_text(*decimal),
+            ValueType::Param { .. } => unreachable!("{NO_PARAMETER_VALUE}"),
         }
     }
 
@@ -6161,6 +6400,11 @@ mod tests {
     /// (`a_map_has_no_wire_form_and_no_grammar`).
     const NO_MAP_WIRE_FORM: &str =
         "no type the sizes are held to holds a map, which has no wire form";
+
+    /// Why the writers below meet no type parameter: its values are its
+    /// instance's (docs/adr/0166, D5), and its size is refused by name.
+    const NO_PARAMETER_VALUE: &str =
+        "no type the sizes are held to holds a type parameter, whose values are its instance's";
 
     /// A negative double between -1e-5 and -1e-6 as ECMAScript's
     /// Number::toString spells it: `-0.00000` and then its shortest digits.
@@ -6388,6 +6632,7 @@ mod tests {
                 unreachable!("{NO_MAP_WIRE_FORM}")
             }
             ValueType::Decimal(decimal) => maximal_decimal_cbor(*decimal),
+            ValueType::Param { .. } => unreachable!("{NO_PARAMETER_VALUE}"),
         }
     }
 
@@ -6659,6 +6904,7 @@ mod tests {
                 keyed_values("map", &values_of(key), Some(values.as_slice()), max.max)
             }
             ValueType::Set { key, max } => keyed_values("set", &values_of(key), None, max.max),
+            ValueType::Param { .. } => unreachable!("{NO_PARAMETER_VALUE}"),
         }
     }
 
@@ -8936,6 +9182,81 @@ mod tests {
                 &Documents
             ),
             Ok(())
+        );
+    }
+
+    /// docs/adr/0166, D1 and D2: `$E` is a type parameter wherever a type is
+    /// written, and `[$N]` a bound parameter wherever a bound is; each reads
+    /// back as written, crosses the forge-AST by its spelling, and fits only
+    /// itself.
+    #[test]
+    fn a_parameter_is_read_where_a_type_or_a_bound_is_written() {
+        let read = |text: &str| WrittenType::read(text).unwrap();
+        assert_eq!(
+            read("$E"),
+            WrittenType::Param {
+                name: "E".to_string()
+            }
+        );
+        let list = read("list<$E>[$N]");
+        assert_eq!(list.type_params(), vec!["E"]);
+        assert_eq!(list.bound_params(), vec!["N"]);
+        assert_eq!(list.to_string(), "list<$E>[$N]");
+        let counted = read("list<uint8>[2..$N]");
+        assert_eq!(counted.to_string(), "list<uint8>[2..$N]");
+        assert_eq!(counted.bound_params(), vec!["N"]);
+        assert_eq!(read("map<$K, string[$N]>[8]").type_params(), vec!["K"]);
+        assert_eq!(read("map<$K, string[$N]>[8]").bound_params(), vec!["N"]);
+        assert_eq!(read("optional<$T>").type_params(), vec!["T"]);
+        // A parameter is named as an alias is, and takes no bracket.
+        assert!(matches!(
+            WrittenType::read("$1"),
+            Err(TypeRefusal::Unknown { .. })
+        ));
+        assert!(matches!(
+            WrittenType::read("$E[4]"),
+            Err(TypeRefusal::BoundOnUnboundable { .. })
+        ));
+        assert!(matches!(
+            WrittenType::read("string[$9]"),
+            Err(TypeRefusal::BadBound { .. })
+        ));
+        // A limit name keeps its reading: `$` is no character of one.
+        assert_eq!(read("string[name=8]").bound_params(), Vec::<&str>::new());
+        assert_eq!(
+            serde_json::to_value(read("list<$E>[$N]").bounded().unwrap()).unwrap(),
+            serde_json::json!({"list": {"param": "E"}, "max": "$N"})
+        );
+        let value = |text: &str| WrittenType::read(text).unwrap().bounded().unwrap();
+        assert_eq!(fits(&value("$E"), &value("$E"), &Documents), Ok(()));
+        assert_eq!(
+            fits(&value("$E"), &value("$F"), &Documents).map_err(|at| at.why),
+            Err(MisfitReason::Constructor)
+        );
+        assert_eq!(
+            fits(&value("string[$N]"), &value("string[$N]"), &Documents),
+            Ok(())
+        );
+        // The worst a bound parameter's instances hold: a number fits no
+        // place of it, and it fits no place of a number.
+        assert_eq!(
+            fits(&value("string[8]"), &value("string[$N]"), &Documents).map_err(|at| at.why),
+            Err(MisfitReason::Bound)
+        );
+        assert_eq!(
+            fits(&value("string[$N]"), &value("string[4096]"), &Documents).map_err(|at| at.why),
+            Err(MisfitReason::Bound)
+        );
+        assert_eq!(
+            fits(&value("string[$N]"), &value("string[$M]"), &Documents).map_err(|at| at.why),
+            Err(MisfitReason::Bound)
+        );
+        // Its size and its grammar are its instance's.
+        assert_eq!(
+            json_max_len(&value("$E"), &TypeScope::default()),
+            Err(SizeError::Parameter {
+                place: "$E".to_string()
+            })
         );
     }
 }

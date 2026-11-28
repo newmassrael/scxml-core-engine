@@ -76,7 +76,8 @@ pub fn hole_kind(ty: &ValueType, trust: Option<HoleTrust>) -> Result<HoleKind, S
         | ValueType::List { .. }
         | ValueType::Map { .. }
         | ValueType::Set { .. }
-        | ValueType::Decimal(_)) => Err(format!(
+        | ValueType::Decimal(_)
+        | ValueType::Param { .. }) => Err(format!(
             "is of {other}, whose text is not the same on every backend: a hole is a string[B], \
              a fixed-width integer or a value of a closed enum"
         )),

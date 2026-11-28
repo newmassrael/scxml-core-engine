@@ -1141,6 +1141,9 @@ fn plain(ty: &ValueType) -> bool {
         | ValueType::Map { .. }
         | ValueType::Set { .. }
         | ValueType::Decimal(_) => false,
+        ValueType::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     }
 }
 
@@ -1177,7 +1180,8 @@ pub fn copier(
             | ValueType::List { .. }
             | ValueType::Map { .. }
             | ValueType::Set { .. }
-            | ValueType::Decimal(_)) => other,
+            | ValueType::Decimal(_)
+            | ValueType::Param { .. }) => other,
         };
         return Ok(match present {
             ValueType::Union { .. } => spelling.copy_union(held),
@@ -1189,7 +1193,8 @@ pub fn copier(
             | ValueType::List { .. }
             | ValueType::Map { .. }
             | ValueType::Set { .. }
-            | ValueType::Decimal(_) => spelling.copy_whole(held, plain(from)),
+            | ValueType::Decimal(_)
+            | ValueType::Param { .. } => spelling.copy_whole(held, plain(from)),
         });
     }
     let element = Held::reference(spelling.copy_binding());
@@ -1278,6 +1283,9 @@ pub fn machine_type(
         ValueType::Decimal(_) => {
             return Err(crate::forge::value_type::decimal_unlowered(&ty.to_string()))
         }
+        ValueType::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     })
 }
 
@@ -1358,6 +1366,9 @@ pub fn held_records(
         ValueType::Map { .. } | ValueType::Set { .. } => {
             return Err(crate::forge::value_type::map_unlowered(&ty.to_string()))
         }
+        ValueType::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     }
     Ok(())
 }
@@ -1404,6 +1415,9 @@ pub fn union_reached(
                     .fields
                     .iter()
                     .find_map(|field| walk(&field.sce_type, Some(held.alias), records, seen))
+            }
+            ValueType::Param { .. } => {
+                unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
             }
         }
     }
@@ -1685,6 +1699,9 @@ pub fn reader(
                 },
             )
         }
+        ValueType::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     })
 }
 
@@ -1778,6 +1795,9 @@ pub fn writer(
             }
             spelling.write_union(held, &ty, &union.union.tag, &arms)
         }
+        ValueType::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     })
 }
 
@@ -1827,6 +1847,9 @@ fn names_a_declared_type(ty: &ValueType) -> bool {
         | ValueType::Text { .. }
         | ValueType::Bytes { .. }
         | ValueType::Decimal(_) => false,
+        ValueType::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     }
 }
 
@@ -1985,6 +2008,9 @@ fn part_from_unit(
         | ValueType::List { .. } => spelling
             .unit_whole(held, ty)
             .ok_or_else(|| unmade(&format!("`{ty}`"))),
+        ValueType::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     }
 }
 
@@ -2068,7 +2094,8 @@ fn field_from_unit(
             | ValueType::List { .. }
             | ValueType::Map { .. }
             | ValueType::Set { .. }
-            | ValueType::Decimal(_) => part_from_unit(&field, enums, spelling, held),
+            | ValueType::Decimal(_)
+            | ValueType::Param { .. } => part_from_unit(&field, enums, spelling, held),
         },
         ValueType::Scalar(_)
         | ValueType::Text { .. }
@@ -2077,7 +2104,8 @@ fn field_from_unit(
         | ValueType::List { .. }
         | ValueType::Map { .. }
         | ValueType::Set { .. }
-        | ValueType::Decimal(_) => part_from_unit(&field, enums, spelling, held),
+        | ValueType::Decimal(_)
+        | ValueType::Param { .. } => part_from_unit(&field, enums, spelling, held),
     }
 }
 

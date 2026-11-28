@@ -372,6 +372,9 @@ fn read_value<'v>(ty: &ValueType, at: &Place<'v>, scope: &TypeScope) -> Result<(
         TypeOf::Map { .. } | TypeOf::Set { .. } | TypeOf::Decimal(_) => {
             Err(Unread::NoForm(formless(ty)))
         }
+        TypeOf::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     }
 }
 
@@ -459,7 +462,8 @@ fn read_list<'v>(
             | TypeOf::List { .. }
             | TypeOf::Map { .. }
             | TypeOf::Set { .. }
-            | TypeOf::Decimal(_)) => read_value(other, &element, scope)?,
+            | TypeOf::Decimal(_)
+            | TypeOf::Param { .. }) => read_value(other, &element, scope)?,
         }
     }
     Ok(())
@@ -493,7 +497,8 @@ fn read_record<'v>(alias: &str, at: &Place<'v>, scope: &TypeScope) -> Result<(),
             | TypeOf::List { .. }
             | TypeOf::Map { .. }
             | TypeOf::Set { .. }
-            | TypeOf::Decimal(_)) => {
+            | TypeOf::Decimal(_)
+            | TypeOf::Param { .. }) => {
                 let value = from_canonical::field(object, id, &what)
                     .map_err(|refusal| at.refused(refusal))?;
                 read_value(held, &at.inner(value, id, what), &record.scope)?;

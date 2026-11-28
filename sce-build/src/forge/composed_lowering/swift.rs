@@ -130,6 +130,9 @@ fn swift_saved_write(ty: &ValueType, value: &str, depth: usize) -> Result<String
         ValueType::Map { .. } | ValueType::Set { .. } => {
             return Err(crate::forge::value_type::map_unlowered(&ty.to_string()))
         }
+        ValueType::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     })
 }
 
@@ -228,6 +231,7 @@ impl SavedReader<'_, '_> {
             ValueType::Map { .. } | ValueType::Set { .. } => {
                 return Err(crate::forge::value_type::map_unlowered(&ty.to_string()))
             }
+            ValueType::Param { .. } => unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING),
         })
     }
 }
@@ -469,6 +473,9 @@ fn swift_bound_check(
         // docs/adr/0108, D7: no payload holds a map, which has no wire form.
         ValueType::Map { .. } | ValueType::Set { .. } => {
             return Err(crate::forge::value_type::map_unlowered(&ty.to_string()))
+        }
+        ValueType::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
         }
     })
 }

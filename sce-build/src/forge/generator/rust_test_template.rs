@@ -626,6 +626,9 @@ fn passed_by_value(ty: &ValueType) -> bool {
         | TypeOf::Set { .. }
         | TypeOf::Record { .. }
         | TypeOf::Union { .. } => false,
+        TypeOf::Param { .. } => {
+            unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
+        }
     }
 }
 
@@ -752,7 +755,8 @@ impl JoinSpelling for RustSpelling {
             | TypeOf::List { .. }
             | TypeOf::Map { .. }
             | TypeOf::Set { .. }
-            | TypeOf::Decimal(_) => format!("{} {operator} {rhs}", at.at.place),
+            | TypeOf::Decimal(_)
+            | TypeOf::Param { .. } => format!("{} {operator} {rhs}", at.at.place),
         }
     }
 
@@ -776,7 +780,8 @@ impl JoinSpelling for RustSpelling {
             | TypeOf::List { .. }
             | TypeOf::Map { .. }
             | TypeOf::Set { .. }
-            | TypeOf::Decimal(_) => format!("{base}.len()"),
+            | TypeOf::Decimal(_)
+            | TypeOf::Param { .. } => format!("{base}.len()"),
         };
         format!("{counted} {operator} {n}")
     }
@@ -964,7 +969,8 @@ impl TemplateSpelling for RustSpelling {
             | TypeOf::List { .. }
             | TypeOf::Map { .. }
             | TypeOf::Set { .. }
-            | TypeOf::Decimal(_) => Err(refused()),
+            | TypeOf::Decimal(_)
+            | TypeOf::Param { .. } => Err(refused()),
         }
     }
 

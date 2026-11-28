@@ -102,6 +102,9 @@ pub fn unlowered_part(e: &CborEntry) -> Option<&ValueType> {
         ValueType::Scalar(t) => t.is_unsigned() || matches!(t, SceType::Bool | SceType::Enum(_)),
         ValueType::Text { .. } | ValueType::Bytes { .. } => true,
         ValueType::List { elem, .. } => matches!(**elem, ValueType::Record { .. }),
+        // docs/adr/0166, D5: a parameter's part is its instance's, judged
+        // where the instance is generated.
+        ValueType::Param { .. } => true,
         // A map has no wire form, and a codec's entry holds none (docs/adr/0108,
         // D7): refused where the entry is read, and named here as every other
         // form the printers do not lower.
@@ -434,7 +437,8 @@ pub(crate) fn record_field(ty: &ValueType) -> Option<(&'static str, Option<u32>)
         | ValueType::List { .. }
         | ValueType::Map { .. }
         | ValueType::Set { .. }
-        | ValueType::Decimal(_) => None,
+        | ValueType::Decimal(_)
+        | ValueType::Param { .. } => None,
     }
 }
 
@@ -864,7 +868,8 @@ fn scalar_record_field_type(l: &LangCtx, ty: &ValueType) -> String {
         | ValueType::List { .. }
         | ValueType::Map { .. }
         | ValueType::Set { .. }
-        | ValueType::Decimal(_) => String::new(),
+        | ValueType::Decimal(_)
+        | ValueType::Param { .. } => String::new(),
     }
 }
 
@@ -1025,7 +1030,8 @@ fn render_c(
         | ValueType::List { .. }
         | ValueType::Map { .. }
         | ValueType::Set { .. }
-        | ValueType::Decimal(_)) => scalar_record_field_type(&l, other),
+        | ValueType::Decimal(_)
+        | ValueType::Param { .. }) => scalar_record_field_type(&l, other),
     })?;
     crate::forge::generator::insert_c_codec_symbols(&mut ctx, &m.name);
     // A required text or byte string is a fixed array of its capacity beside
@@ -1550,7 +1556,8 @@ fn record_contexts(
             | ValueType::List { .. }
             | ValueType::Map { .. }
             | ValueType::Set { .. }
-            | ValueType::Decimal(_) => None,
+            | ValueType::Decimal(_)
+            | ValueType::Param { .. } => None,
         };
         serde_json::json!({
             "name": crate::forge::generator::event_schema_field_ident(&f.id, lang),

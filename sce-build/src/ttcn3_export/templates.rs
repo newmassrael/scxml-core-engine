@@ -251,7 +251,8 @@ fn record_at<'s>(at: &Position<'s>) -> Option<&'s ScopedRecord> {
         | TypeOf::List { .. }
         | TypeOf::Map { .. }
         | TypeOf::Set { .. }
-        | TypeOf::Decimal(_) => None,
+        | TypeOf::Decimal(_)
+        | TypeOf::Param { .. } => None,
     }
 }
 
@@ -294,7 +295,8 @@ fn matcher(
             | TypeOf::List { .. }
             | TypeOf::Map { .. }
             | TypeOf::Set { .. }
-            | TypeOf::Decimal(_) => return Err(unread()),
+            | TypeOf::Decimal(_)
+            | TypeOf::Param { .. } => return Err(unread()),
         },
         TestMatcherForm::RecordMatch { fields } => {
             let record = record_at(at).ok_or_else(unread)?;

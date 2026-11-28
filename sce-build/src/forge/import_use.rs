@@ -182,9 +182,11 @@ impl Names<'_> {
     fn value_ty(&mut self, ty: &AlgorithmValueType) {
         match ty {
             AlgorithmValueType::Scalar(t) => self.ty(t),
+            // A type parameter names no import (docs/adr/0166, D1).
             AlgorithmValueType::Text { .. }
             | AlgorithmValueType::Bytes { .. }
-            | AlgorithmValueType::Decimal(_) => {}
+            | AlgorithmValueType::Decimal(_)
+            | AlgorithmValueType::Param { .. } => {}
             AlgorithmValueType::Record { alias } => self.name(alias),
             // A union names its union import (docs/adr/0092, section 1.1).
             AlgorithmValueType::Union { alias } => self.name(alias),

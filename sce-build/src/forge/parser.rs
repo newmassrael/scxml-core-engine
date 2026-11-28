@@ -3081,7 +3081,8 @@ fn parse_test_suite(
             | crate::forge::value_type::TypeOf::List { .. }
             | crate::forge::value_type::TypeOf::Map { .. }
             | crate::forge::value_type::TypeOf::Set { .. }
-            | crate::forge::value_type::TypeOf::Decimal(_) => false,
+            | crate::forge::value_type::TypeOf::Decimal(_)
+            | crate::forge::value_type::TypeOf::Param { .. } => false,
         };
         if !literal_type {
             return Err(located(
@@ -5424,7 +5425,8 @@ fn read_cbor_entry_type(
             | WrittenType::List { .. }
             | WrittenType::Map { .. }
             | WrittenType::Set { .. }
-            | WrittenType::Decimal(_) => {
+            | WrittenType::Decimal(_)
+            | WrittenType::Param { .. } => {
                 return Err(refuse(ValidationError::AttributeRuleViolated {
                     element: element.to_string(),
                     attr: "sce:length".into(),
@@ -15736,7 +15738,8 @@ fn read_sensitivity(
         | ValueType::List { .. }
         | ValueType::Map { .. }
         | ValueType::Set { .. }
-        | ValueType::Decimal(_) => false,
+        | ValueType::Decimal(_)
+        | ValueType::Param { .. } => false,
     };
     if mark == Sensitivity::Personal && !holds_text {
         return Err(located(
@@ -16043,7 +16046,8 @@ fn read_field_revision(
         | ValueType::List { .. }
         | ValueType::Map { .. }
         | ValueType::Set { .. }
-        | ValueType::Decimal(_) => None,
+        | ValueType::Decimal(_)
+        | ValueType::Param { .. } => None,
     };
     field.since = since;
     field.optional_since = optional_since;
@@ -16850,6 +16854,7 @@ fn fold_legacy_bound(
         max: legacy.max,
         limit: legacy.limit.clone(),
         min: 0,
+        param: None,
     };
     match written.clone().with_outer_bound(bound) {
         Ok(folded) => Ok((resolve(folded), None)),

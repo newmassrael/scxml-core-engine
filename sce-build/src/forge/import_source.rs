@@ -298,7 +298,8 @@ pub fn scoped_lineage(
             | ValueType::List { .. }
             | ValueType::Map { .. }
             | ValueType::Set { .. }
-            | ValueType::Decimal(_) => None,
+            | ValueType::Decimal(_)
+            | ValueType::Param { .. } => None,
         },
         ValueType::Scalar(_)
         | ValueType::Text { .. }
@@ -308,7 +309,8 @@ pub fn scoped_lineage(
         | ValueType::List { .. }
         | ValueType::Map { .. }
         | ValueType::Set { .. }
-        | ValueType::Decimal(_) => None,
+        | ValueType::Decimal(_)
+        | ValueType::Param { .. } => None,
     };
     crate::forge::value_type::ScopedLineage {
         event: schema.event_name.clone(),
