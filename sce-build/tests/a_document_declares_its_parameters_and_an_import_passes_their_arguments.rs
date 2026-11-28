@@ -367,7 +367,7 @@ fn import_with(dir: &Path, arguments: &str) -> Result<Option<ParsedForge>, Locat
 fn an_import_passes_each_parameter_exactly_one_argument() {
     let dir = tempdir().expect("tempdir");
     // The arguments are read on the import, in the importer's names.
-    let holder = parse(&format!(
+    let holder = parse(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        version="1.0" sce:kind="event-schema" name="holder" sce:event-name="probe.holder">
@@ -379,8 +379,8 @@ fn an_import_passes_each_parameter_exactly_one_argument() {
     <data id="inner" sce:type="record:Entry" sce:direction="in"/>
   </datamodel>
 </scxml>
-"#
-    ));
+"#,
+    );
     let arguments = &holder.imports[0].arguments;
     assert_eq!(arguments.types[0].name, "E");
     assert_eq!(arguments.types[0].ty.to_string(), "string[tag_text=32]");
@@ -431,7 +431,7 @@ fn an_import_passes_each_parameter_exactly_one_argument() {
         ),
     )
     .expect("write the plain schema");
-    let plain = parse(&format!(
+    let plain = parse(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        version="1.0" sce:kind="event-schema" name="holder" sce:event-name="probe.holder">
@@ -442,8 +442,8 @@ fn an_import_passes_each_parameter_exactly_one_argument() {
     <data id="inner" sce:type="record:Plain" sce:direction="in"/>
   </datamodel>
 </scxml>
-"#
-    ));
+"#,
+    );
     let refused = ImportSource::read(dir.path(), &plain.imports[0])
         .expect("the schema reads")
         .parse()
