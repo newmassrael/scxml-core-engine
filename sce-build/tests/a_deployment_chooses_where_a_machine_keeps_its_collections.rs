@@ -8,13 +8,15 @@
 //! or with no deployment, and `Heap` for one of `ap`: the machine declares the
 //! storage once, `StorageProbeStorage` (the machine's name and `Storage`), and
 //! every collection type it holds names it through `SceStorage`. The
-//! class is read from a deployment that places the machine, or from
-//! `--platform-class` where no deployment is given.
+//! class is read from a deployment that places the machine, from
+//! `--platform-class` where no deployment is given, and from the class a build
+//! script names (`compile_scxml_for_class`).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use sce_build::generator::Language;
+use sce_build::mesh::deploy::PlatformClass;
 
 /// A machine that holds one collection of each kind.
 const DOCUMENT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -169,6 +171,52 @@ fn a_machine_of_an_application_processor_grows_its_collections() {
         &generated_with_deployment("ap"),
         "Heap",
         "a deployment of class ap",
+    );
+}
+
+/// The Rust files a build script writes into its `OUT_DIR` for the machine,
+/// through `compile_scxml_for_class` where `class` is given and through
+/// `compile_scxml` where none is. The include shims are left out.
+fn generated_by_build_script(class: Option<PlatformClass>) -> String {
+    let (dir, path) = written();
+    let out_dir = dir.path().join("out");
+    std::fs::create_dir_all(&out_dir).expect("an output directory");
+    // The one test of this file that sets `OUT_DIR`, which a build script reads.
+    std::env::set_var("OUT_DIR", &out_dir);
+    let files = [path.to_str().expect("a UTF-8 path")];
+    match class {
+        Some(class) => sce_build::compile_scxml_for_class(&files, class),
+        None => sce_build::compile_scxml(&files),
+    }
+    let mut code = String::new();
+    for entry in std::fs::read_dir(&out_dir).expect("the output directory") {
+        let path = entry.expect("an entry").path();
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if name.ends_with(".rs") && !name.ends_with(".include.rs") {
+            code.push_str(&std::fs::read_to_string(&path).expect("a generated file"));
+        }
+    }
+    code
+}
+
+/// A build script, which no deployment speaks for, names the class of the host
+/// it builds for, and with none keeps the collections inline.
+#[test]
+fn a_build_script_names_the_class_of_its_host() {
+    holds_each_collection_in(
+        &generated_by_build_script(Some(PlatformClass::Ap)),
+        "Heap",
+        "a build script for ap",
+    );
+    holds_each_collection_in(
+        &generated_by_build_script(Some(PlatformClass::Mcu)),
+        "Inline",
+        "a build script for mcu",
+    );
+    holds_each_collection_in(
+        &generated_by_build_script(None),
+        "Inline",
+        "a build script that names no class",
     );
 }
 

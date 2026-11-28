@@ -1600,6 +1600,18 @@ pub fn compile_scxml(scxml_files: &[&str]) {
     compile_scxml_with_derives(scxml_files, &[], &[]);
 }
 
+/// [`compile_scxml`] for a host of a known platform class, which no
+/// deployment states for a build script (docs/adr/0086, section 16.3): a Rust
+/// machine generated for `PlatformClass::Ap` keeps every text, byte string,
+/// list and map it holds on the heap (`Heap`), grown and never past its bound,
+/// and one for `PlatformClass::Mcu` keeps them in itself (`Inline`), as
+/// [`compile_scxml`] does. A host on an application processor whose machine
+/// holds large bounds builds it for `Ap`, so neither the machine nor an event
+/// it carries is as large as its bounds on the host's stack.
+pub fn compile_scxml_for_class(scxml_files: &[&str], class: mesh::deploy::PlatformClass) {
+    compile_scxml_configured(scxml_files, &[], &[], &[], &[], Some(class))
+}
+
 /// [`compile_scxml`] with caller-injected extra derives on every
 /// generated `{machine}State` / `{machine}Event` enum. Intended for
 /// downstream `build.rs` consumers that need those enums to carry
@@ -1641,6 +1653,7 @@ pub fn compile_scxml_with_host_processors(
         &[],
         host_processor_types,
         host_invoker_types,
+        None,
     )
 }
 
@@ -1655,12 +1668,13 @@ pub fn compile_scxml_with_derives(
         event_extra_derives,
         &[],
         &[],
+        None,
     )
 }
 
 /// The one body behind [`compile_scxml`],
-/// [`compile_scxml_with_derives`] and
-/// [`compile_scxml_with_host_processors`].
+/// [`compile_scxml_with_derives`], [`compile_scxml_with_host_processors`]
+/// and [`compile_scxml_for_class`].
 ///
 /// Each facade is a named default over the same options, so a knob added
 /// to one is available to the others without a fourth copy of the
@@ -1671,6 +1685,7 @@ fn compile_scxml_configured(
     event_extra_derives: &[String],
     host_processor_types: &[String],
     host_invoker_types: &[String],
+    platform_class: Option<mesh::deploy::PlatformClass>,
 ) {
     let out_dir = std::env::var("OUT_DIR").expect("OUT_DIR not set (must be called from build.rs)");
     let template_dir = find_template_dir();
@@ -1681,9 +1696,10 @@ fn compile_scxml_configured(
         event_extra_derives: event_extra_derives.to_vec(),
         host_processor_types: host_processor_types.to_vec(),
         host_invoker_types: host_invoker_types.to_vec(),
-        // No deployment places a machine a build script generates, so it keeps its
-        // collections in Inline storage (docs/adr/0086, section 16.3).
-        platform_class: None,
+        // No deployment places a machine a build script generates: its class is
+        // the one the script names, and with none it keeps its collections in
+        // Inline storage (docs/adr/0086, section 16.3).
+        platform_class,
     };
 
     for scxml_path in scxml_files {
