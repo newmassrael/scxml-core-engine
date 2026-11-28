@@ -9,16 +9,16 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
-description = "Profile-portable owned bytes and scalar-list storage (SceBytes<N>, SceOwnedList<T, N>) shared by the codec, statechart-emit and algorithm runtimes: unbounded Vec<T> under the `alloc` feature, fixed heapless::Vec<T, N> without it. One definition so the construction logic never drifts between the consumers."
+description = "The bounded collections of the language (SceString<N, S>, SceBytes<N, S>, BoundedList<T, N, S>, BoundedMap, BoundedSet), each with its storage as a parameter of its type: Inline, the bound reserved in the value, or Heap, grown and never past the bound. One definition shared by the codec, statechart-emit and algorithm runtimes."
 
 [lib]
 name = "sce_portable_bytes"
 path = "src/lib.rs"
 
 [features]
-# Baseline is pure `no_std` + no allocator (the MCU tier): SceBytes is the
-# fixed-capacity `heapless::Vec<u8, N>`. Consumers on std / no_std+alloc opt
-# into `alloc` to get the unbounded `Vec<u8>` form.
+# Baseline is pure `no_std` + no allocator (the MCU tier): every collection is
+# held Inline. `alloc` adds the Heap storage beside it; it never changes the
+# storage of a type that names Inline (docs/adr/0086, section 16.3).
 default = []
 alloc = []
 
@@ -26,6 +26,12 @@ alloc = []
 # Fixed-capacity inline storage for the no-alloc form. Workspace-pinned so
 # every SCE crate links one heapless version.
 heapless.workspace = true
+
+[[test]]
+# A counting global allocator in a binary of its own: an Inline collection
+# allocates nothing in a build whose `alloc` feature is on.
+name = "an_inline_collection_never_allocates"
+required-features = ["alloc"]
 
 [lints]
 workspace = true

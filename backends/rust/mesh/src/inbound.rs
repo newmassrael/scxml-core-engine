@@ -39,7 +39,7 @@ use alloc::vec::Vec;
 
 use sce_forge_runtime::algorithm::AlgorithmError;
 use sce_forge_runtime::codec::{CodecError, SceCursor};
-use sce_portable_bytes::SceOwnedList;
+use sce_portable_bytes::{BoundedList, Heap};
 
 use crate::checkpoint::{
     CheckpointError, Clocks, HeldState, RecordState, RecordsState, ReplyState, SenderState,
@@ -289,9 +289,9 @@ pub enum ConfigError {
 
 /// One sender's receive state.
 struct Sender {
-    window: SceOwnedList<EnvelopeIdPayload, 256>,
+    window: BoundedList<EnvelopeIdPayload, 256, Heap>,
     /// Where a rule writes the window it gives back ([`rewrite`]).
-    window_next: SceOwnedList<EnvelopeIdPayload, 256>,
+    window_next: BoundedList<EnvelopeIdPayload, 256, Heap>,
     /// The sequence this sender is expected to send next; `None` until its
     /// first ordered envelope arrives, which expects [`FIRST_SEQUENCE`]
     /// whatever that envelope's own number is (SCE_MESH.md section 10.6.4), or, on a
@@ -302,9 +302,9 @@ struct Sender {
     /// numbers below its first arrival lost once that gap has waited out its
     /// timeout. No number is dropped without being released or told.
     next: Option<u64>,
-    pending: SceOwnedList<OrderingSlotPayload, 256>,
+    pending: BoundedList<OrderingSlotPayload, 256, Heap>,
     /// Where a rule writes the held slots it gives back ([`rewrite`]).
-    pending_next: SceOwnedList<OrderingSlotPayload, 256>,
+    pending_next: BoundedList<OrderingSlotPayload, 256, Heap>,
     held: BTreeMap<u64, Received>,
     /// The reply cache: each request of this sender's window that carries a
     /// wire `invoke_id`, by the request's envelope id (§mesh-10.5).
@@ -324,9 +324,9 @@ struct Sender {
 /// writes into `next`, and only a list it wrote takes `list`'s place. This crate
 /// holds heap lists (it requires `alloc`), so the swap moves three words.
 fn rewrite<T, const N: usize, E>(
-    list: &mut SceOwnedList<T, N>,
-    next: &mut SceOwnedList<T, N>,
-    rule: impl FnOnce(&[T], &mut SceOwnedList<T, N>) -> Result<(), E>,
+    list: &mut BoundedList<T, N, Heap>,
+    next: &mut BoundedList<T, N, Heap>,
+    rule: impl FnOnce(&[T], &mut BoundedList<T, N, Heap>) -> Result<(), E>,
 ) -> Result<(), E>
 where
     T: Clone,
@@ -339,11 +339,11 @@ where
 impl Sender {
     fn new() -> Self {
         Self {
-            window: SceOwnedList::new(),
-            window_next: SceOwnedList::new(),
+            window: BoundedList::new(),
+            window_next: BoundedList::new(),
             next: None,
-            pending: SceOwnedList::new(),
-            pending_next: SceOwnedList::new(),
+            pending: BoundedList::new(),
+            pending_next: BoundedList::new(),
             held: BTreeMap::new(),
             replies: BTreeMap::new(),
             durable: false,

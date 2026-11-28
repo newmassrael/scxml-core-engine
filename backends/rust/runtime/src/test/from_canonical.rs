@@ -34,7 +34,7 @@
 
 use std::fmt::Display;
 
-use sce_portable_bytes::{BoundedList, SceString};
+use sce_portable_bytes::{BoundedList, ListStorage, SceString};
 
 use super::trace::TraceRefusal;
 use crate::json::Value;
@@ -110,7 +110,7 @@ impl FromCanonicalText for String {
     }
 }
 
-impl<const N: usize> FromCanonicalText for SceString<N> {
+impl<const N: usize, S: ListStorage> FromCanonicalText for SceString<N, S> {
     fn from_canonical_text(text: &str) -> Option<Self> {
         SceString::from_text(text).ok()
     }
@@ -154,9 +154,9 @@ impl FromCanonicalOctets for Vec<u8> {
     }
 }
 
-impl<const N: usize> FromCanonicalOctets for BoundedList<u8, N> {
+impl<const N: usize, S: ListStorage> FromCanonicalOctets for BoundedList<u8, N, S> {
     fn from_canonical_octets(octets: Vec<u8>) -> Option<Self> {
-        BoundedList::try_from_vec(octets).ok()
+        BoundedList::try_from_iter(octets).ok()
     }
 }
 
@@ -333,12 +333,12 @@ pub fn elements<'v>(
 
 /// The elements `items`, read, as the bounded list of the type they are read
 /// into, whose bound [`elements`] has held them to.
-pub fn list<T, const N: usize>(
+pub fn list<T, const N: usize, S: ListStorage>(
     items: Vec<T>,
     what: &str,
-) -> Result<BoundedList<T, N>, TraceRefusal> {
+) -> Result<BoundedList<T, N, S>, TraceRefusal> {
     let count = items.len();
-    BoundedList::try_from_vec(items).map_err(|_| {
+    BoundedList::try_from_iter(items).map_err(|_| {
         refused(
             what,
             format!("a list of {count} elements is past the {N} its type holds"),
@@ -457,13 +457,16 @@ mod tests {
             text::<String>(&canonical::text("abc"), 3, "t"),
             Ok("abc".to_string())
         );
-        let bounded: SceString<3> = text(&canonical::text("abc"), 3, "t").expect("it fits");
+        let bounded: SceString<3, sce_portable_bytes::Heap> =
+            text(&canonical::text("abc"), 3, "t").expect("it fits");
         assert_eq!(bounded.as_str(), "abc");
         assert!(reason(text::<String>(&canonical::text("abcd"), 3, "t")).contains("past the 3"));
-        assert!(
-            reason(text::<SceString<2>>(&canonical::text("abc"), 3, "t"))
-                .contains("past what its type holds")
-        );
+        assert!(reason(text::<SceString<2, sce_portable_bytes::Heap>>(
+            &canonical::text("abc"),
+            3,
+            "t"
+        ))
+        .contains("past what its type holds"));
     }
 
     /// A byte string is read from upper-case hex alone, the writer's spelling,
@@ -473,7 +476,8 @@ mod tests {
         let written = canonical::bytes(&[0x00, 0xab, 0x0f, 0xff]);
         let read: Vec<u8> = bytes(&written, 4, "b").expect("the writer's spelling");
         assert_eq!(read, [0x00, 0xab, 0x0f, 0xff]);
-        let bounded: BoundedList<u8, 4> = bytes(&written, 4, "b").expect("it fits");
+        let bounded: BoundedList<u8, 4, sce_portable_bytes::Heap> =
+            bytes(&written, 4, "b").expect("it fits");
         assert_eq!(canonical::bytes(bounded.as_slice()), written);
         for spelling in ["00ab", "0", "0G"] {
             assert!(
@@ -546,10 +550,13 @@ mod tests {
             .map(|item| nullable(item).map(|held| integer::<u8>(held, "l[]").expect("an integer")))
             .collect();
         assert_eq!(read, [Some(1), None]);
-        let bounded: BoundedList<Option<u8>, 2> = list(read, "l").expect("it fits");
+        let bounded: BoundedList<Option<u8>, 2, sce_portable_bytes::Heap> =
+            list(read, "l").expect("it fits");
         assert_eq!(bounded.as_slice(), [Some(1), None]);
         assert!(reason(elements(&value, 3, 4, "l")).contains("outside its bounds, 3 to 4"));
-        assert!(reason(list::<u8, 1>(vec![1, 2], "l")).contains("past the 1"));
+        assert!(
+            reason(list::<u8, 1, sce_portable_bytes::Heap>(vec![1, 2], "l")).contains("past the 1")
+        );
     }
 
     /// A union is one member named by its case; a case that holds no record is

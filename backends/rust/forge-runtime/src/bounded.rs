@@ -294,35 +294,29 @@ impl Fewest for &str {
     }
 }
 
-/// A byte buffer a profile owns holds `MIN` zeros by default, as [`Bytes`] does.
-macro_rules! bytes_default_to_zeros {
-    ($buffer:ident) => {
-        impl<const N: usize> Fewest for crate::storage::$buffer<N> {
-            fn fewest<const MIN: usize>() -> Self {
-                match Self::from_slice(&[0u8; MIN]) {
-                    Ok(buffer) => buffer,
-                    Err(_) => unreachable!("a field's capacity holds its fewest bytes"),
-                }
-            }
+/// A byte buffer a profile owns holds `MIN` zeros by default, as [`Bytes`] does,
+/// in either storage.
+impl<const N: usize, S: sce_portable_bytes::ListStorage> Fewest for crate::storage::SceBytes<N, S> {
+    fn fewest<const MIN: usize>() -> Self {
+        match Self::from_slice(&[0u8; MIN]) {
+            Ok(buffer) => buffer,
+            Err(_) => unreachable!("a field's capacity holds its fewest bytes"),
         }
-    };
+    }
 }
 
-/// A text buffer a profile owns holds `MIN` NULs by default, as [`Text`] does.
-macro_rules! text_defaults_to_nuls {
-    ($buffer:ident) => {
-        impl<const N: usize> Fewest for crate::storage::$buffer<N> {
-            fn fewest<const MIN: usize>() -> Self {
-                match Self::from_text(<&str as Fewest>::fewest::<MIN>()) {
-                    Ok(text) => text,
-                    Err(_) => unreachable!("a field's capacity holds its fewest bytes"),
-                }
-            }
+/// A text buffer a profile owns holds `MIN` NULs by default, as [`Text`] does,
+/// in either storage.
+impl<const N: usize, S: sce_portable_bytes::ListStorage> Fewest
+    for crate::storage::SceString<N, S>
+{
+    fn fewest<const MIN: usize>() -> Self {
+        match Self::from_text(<&str as Fewest>::fewest::<MIN>()) {
+            Ok(text) => text,
+            Err(_) => unreachable!("a field's capacity holds its fewest bytes"),
         }
-    };
+    }
 }
-
-bytes_default_to_zeros!(InlineBytes);
 
 impl<const CAP: usize> Fewest for crate::storage::ArrayBytes<CAP> {
     /// `MIN` zeros, which the build admits only where `MIN` is at most `CAP`.
@@ -330,11 +324,6 @@ impl<const CAP: usize> Fewest for crate::storage::ArrayBytes<CAP> {
         Self::from_array([0u8; MIN])
     }
 }
-text_defaults_to_nuls!(InlineStr);
-#[cfg(feature = "alloc")]
-bytes_default_to_zeros!(HeapBytes);
-#[cfg(feature = "alloc")]
-text_defaults_to_nuls!(HeapStr);
 
 /// A list that can be made of the entries of an array: what [`Bounded::proven`]
 /// and [`Bounded::one`] build a list of a known count in, so that the count is
@@ -1451,7 +1440,9 @@ mod tests {
 
     #[test]
     fn an_owned_buffer_is_held_once_checked_and_reads_back_without_a_check() {
-        use crate::storage::{InlineBytes, InlineStr, SceStr};
+        use crate::storage::{SceBytes, SceStr, SceString};
+        type InlineBytes<const N: usize> = SceBytes<N, sce_portable_bytes::Inline>;
+        type InlineStr<const N: usize> = SceString<N, sce_portable_bytes::Inline>;
         let buf = InlineBytes::<8>::from_slice(&[1, 2, 3]).unwrap();
         assert!(Bounded::<_, 2>::from_buf(buf.clone()).is_none());
         let held = Bounded::<_, 3, 1>::from_buf(buf).unwrap();
