@@ -272,6 +272,9 @@ fn shape(ty: &BuildType, scope: &TypeScope) -> Shape {
         BuildType::Map { .. } | BuildType::Set { .. } => {
             panic!("a map has no wire form, and the encoder holds none")
         }
+        // A type parameter is no type of a value: only an instance's concrete types reach an
+        // encoder (docs/adr/0166, D5 and D6).
+        BuildType::Param { .. } => panic!("a type parameter reaches no encoder"),
     }
 }
 
