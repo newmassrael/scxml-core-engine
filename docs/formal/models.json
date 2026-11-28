@@ -1912,6 +1912,60 @@
           "promise": "broken"
         }
       ]
+    },
+    {
+      "module": "Compare",
+      "decision": "docs/adr/0165",
+      "parts": {
+        "Signed": "TRUE",
+        "FirstComponentFirst": "TRUE",
+        "LengthDecides": "TRUE",
+        "PresenceDecides": "TRUE"
+      },
+      "no_progress": "it states the laws of a comparison of values, which takes no step: every state is one choice of three values",
+      "runs": [
+        {
+          "config": "Compare.cfg",
+          "expect": "holds",
+          "states": 820
+        },
+        {
+          "config": "Compare_without_sign.cfg",
+          "expect": "violates",
+          "invariant": "SignedAcrossZero",
+          "without": "Signed"
+        },
+        {
+          "config": "Compare_without_length.cfg",
+          "expect": "violates",
+          "invariant": "EqualIsOne",
+          "without": "LengthDecides"
+        },
+        {
+          "config": "Compare_prefix_without_length.cfg",
+          "expect": "violates",
+          "invariant": "PrefixBeforeExtension",
+          "without": "LengthDecides"
+        },
+        {
+          "config": "Compare_without_first_component.cfg",
+          "expect": "violates",
+          "invariant": "FirstDifferingFieldDecides",
+          "without": "FirstComponentFirst"
+        },
+        {
+          "config": "Compare_without_presence.cfg",
+          "expect": "violates",
+          "invariant": "TotalOrder",
+          "without": "PresenceDecides"
+        },
+        {
+          "config": "Compare_absent_without_presence.cfg",
+          "expect": "violates",
+          "invariant": "AbsentFirst",
+          "without": "PresenceDecides"
+        }
+      ]
     }
   ]
 }
