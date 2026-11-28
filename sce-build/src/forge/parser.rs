@@ -5418,7 +5418,6 @@ fn read_cbor_entry_type(
             }
             WrittenType::Scalar(_)
             | WrittenType::Text { .. }
-            | WrittenType::Bytes { .. }
             | WrittenType::Optional { .. }
             | WrittenType::Record { .. }
             | WrittenType::Union { .. }
