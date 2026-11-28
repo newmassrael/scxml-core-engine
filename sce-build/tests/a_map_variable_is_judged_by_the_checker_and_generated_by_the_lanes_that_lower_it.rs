@@ -1016,7 +1016,7 @@ fn rust_holds_a_maps_record_with_a_bounded_byte_string_in_its_units_type() {
                 .to_token_stream()
                 .to_string()
         ),
-        "::sce_rust_runtime::portable::SceBytes<16, SceStorage>",
+        "::sce_rust_runtime::portable::SceBytes<16,SceStorage>",
         "the machine's record holds the body in the SceBytes of its bound:\n{machine}"
     );
     let into = declared.function(
