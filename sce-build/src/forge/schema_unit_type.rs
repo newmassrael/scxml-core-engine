@@ -12,7 +12,7 @@
 //!
 //! | Backend | `list<T>[N]` | `string[N]` / `bytes[N]` | `optional<T>` | record |
 //! |---|---|---|---|---|
-//! | Rust | `BoundedList<T, N>` | `SceString<N>` / `SceBytes<N>` | `Option<T>` | its payload struct |
+//! | Rust | `BoundedList<T, N, SceStorage>` | `SceString<N, SceStorage>` / `SceBytes<N, SceStorage>` | `Option<T>` | its payload struct |
 //! | Kotlin | `List<T>` | `String` / `ByteArray` | `T?` | its data class |
 //! | C++ | `OwnedList<T, N>` | `OwnedText<N>` / `OwnedBytes<N>` | `std::optional<T>` | its struct |
 //! | Go | `[]T` | `string` / `[]byte` | `optional.Of[T]` | its struct |
@@ -44,8 +44,9 @@
 
 use std::collections::BTreeSet;
 
+use crate::forge::composed_lowering::RUST_STORAGE;
 use crate::forge::model::SceType;
-use crate::forge::value_type::ValueType;
+use crate::forge::value_type::{ScopedRecord, ScopedUnion, TypeScope, ValueType};
 use crate::generator::Language;
 
 /// What a unit's type names from outside it, as the unit's language spells it.
@@ -123,8 +124,18 @@ pub(crate) fn unit_type(
     Ok(match lang {
         Language::Rust => match ty {
             ValueType::Scalar(t) => names.scalar(t),
-            ValueType::Text { max } => format!("::sce_portable_bytes::SceString<{}>", max.max),
-            ValueType::Bytes { max } => format!("::sce_portable_bytes::SceBytes<{}>", max.max),
+            ValueType::Text { max } => {
+                format!(
+                    "::sce_portable_bytes::SceString<{}, {RUST_STORAGE}>",
+                    max.max
+                )
+            }
+            ValueType::Bytes { max } => {
+                format!(
+                    "::sce_portable_bytes::SceBytes<{}, {RUST_STORAGE}>",
+                    max.max
+                )
+            }
             ValueType::Optional { elem } => format!("Option<{}>", inner(elem, c11)?),
             ValueType::Record { alias } => record(alias)?,
             ValueType::Union { alias } => union_type(alias)?,
@@ -134,7 +145,7 @@ pub(crate) fn unit_type(
             ValueType::Map { .. } | ValueType::Set { .. } => return Err(keyed(ty)),
             ValueType::Inductive { .. } => return Err(tree(ty)),
             ValueType::List { elem, max } => format!(
-                "::sce_portable_bytes::BoundedList<{}, {}>",
+                "::sce_portable_bytes::BoundedList<{}, {}, {RUST_STORAGE}>",
                 inner(elem, c11)?,
                 max.max
             ),
@@ -339,6 +350,109 @@ fn c11_mangle(ty: &ValueType, names: &dyn UnitNames) -> String {
     }
 }
 
+/// Whether a Rust value of `ty`, its aliases read in `scope`, holds a text, a
+/// byte string or a list at any depth (docs/adr/0086, section 16.3): each of
+/// those names the storage its holder chose, so a record or a union that holds
+/// one is generic over that storage, `<SceStorage: ListStorage>`, and every
+/// type that names it names the storage too. A map or a set is held by no
+/// unit (docs/adr/0108, D7).
+pub(crate) fn rust_holds_storage(ty: &ValueType, scope: &TypeScope) -> bool {
+    match ty {
+        ValueType::Text { .. } | ValueType::Bytes { .. } | ValueType::List { .. } => true,
+        ValueType::Map { .. } | ValueType::Set { .. } => true,
+        ValueType::Optional { elem } => rust_holds_storage(elem, scope),
+        ValueType::Record { alias } => scope
+            .records
+            .get(alias)
+            .is_some_and(rust_record_holds_storage),
+        ValueType::Union { alias } => scope
+            .unions
+            .get(alias)
+            .is_some_and(rust_union_holds_storage),
+        ValueType::Scalar(_) => false,
+    }
+}
+
+/// Whether the payload struct of the record `record` is generic over the
+/// storage of what it holds ([`rust_holds_storage`]).
+pub(crate) fn rust_record_holds_storage(record: &ScopedRecord) -> bool {
+    record
+        .fields
+        .iter()
+        .any(|(_, ty)| rust_holds_storage(ty, &record.scope))
+}
+
+/// Whether the enum of the union `union` is generic over the storage of what
+/// it holds: a case's record that is ([`rust_record_holds_storage`]).
+pub(crate) fn rust_union_holds_storage(union: &ScopedUnion) -> bool {
+    union.cases.iter().any(|case| {
+        case.record.as_ref().is_some_and(|alias| {
+            union
+                .scope
+                .records
+                .get(alias)
+                .is_some_and(rust_record_holds_storage)
+        })
+    })
+}
+
+/// Whether the payload struct of a schema whose every field is one entry holds
+/// a text or a byte string its schema bounds, which it holds in the bounded
+/// type of the storage its holder chose: a text present or optional, a byte
+/// string present.
+pub(crate) fn rust_entries_hold_storage<'f>(
+    fields: impl IntoIterator<Item = &'f crate::forge::model::EntryField>,
+) -> bool {
+    fields.into_iter().any(|f| {
+        f.max_size.is_some()
+            && match f.sce_type.present_type() {
+                SceType::String => true,
+                SceType::Bytes => f.sce_type.optional_elem().is_none(),
+                _ => false,
+            }
+    })
+}
+
+/// The type arguments a Rust unit's record or union is named with where a
+/// type holds it: `::<SceStorage>` for one generic over its storage, none for
+/// one that holds no collection. Spelled with the turbofish, which a type, an
+/// expression and a pattern all read, so one name of the record serves its
+/// type, its struct literal and a match of its cases alike.
+pub(crate) fn rust_storage_arguments(holds: bool) -> String {
+    if holds {
+        format!("::<{RUST_STORAGE}>")
+    } else {
+        String::new()
+    }
+}
+
+/// The expression that holds `value`, of the Rust type of `ty` in its holder's
+/// storage, in the storage `R` of a `into_storage::<R>()` around it, at the same
+/// bounds: what a record or a union generic over its storage converts each
+/// field by (docs/adr/0086, section 16.3, item 3). A field that holds no
+/// collection is taken as it is.
+pub(crate) fn rust_storage_conversion(ty: &ValueType, scope: &TypeScope, value: &str) -> String {
+    if !rust_holds_storage(ty, scope) {
+        return value.to_string();
+    }
+    match ty {
+        ValueType::Text { .. } | ValueType::Bytes { .. } => format!("{value}.into_storage()"),
+        ValueType::List { elem, .. } if !rust_holds_storage(elem, scope) => {
+            format!("{value}.into_storage()")
+        }
+        ValueType::List { elem, .. } => format!(
+            "{value}.map_each(|sce_each| {})",
+            rust_storage_conversion(elem, scope, "sce_each")
+        ),
+        ValueType::Optional { elem } => format!(
+            "{value}.map(|sce_present| {})",
+            rust_storage_conversion(elem, scope, "sce_present")
+        ),
+        ValueType::Record { .. } | ValueType::Union { .. } => format!("{value}.into_storage()"),
+        ValueType::Map { .. } | ValueType::Set { .. } | ValueType::Scalar(_) => value.to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -382,7 +496,7 @@ mod tests {
             (
                 Language::Rust,
                 "::sce_portable_bytes::BoundedList<Option<::sce_portable_bytes::BoundedList<\
-                 ::sce_portable_bytes::SceString<8>, 4>>, 3>",
+                 ::sce_portable_bytes::SceString<8, SceStorage>, 4, SceStorage>>, 3, SceStorage>",
             ),
             (Language::Kotlin, "List<List<String>?>"),
             (
@@ -438,7 +552,7 @@ mod tests {
         assert_eq!(spelled(Language::Rust, "union:Shape"), "UnionShape");
         assert_eq!(
             spelled(Language::Rust, "list<optional<union:Shape>>[3]"),
-            "::sce_portable_bytes::BoundedList<Option<UnionShape>, 3>"
+            "::sce_portable_bytes::BoundedList<Option<UnionShape>, 3, SceStorage>"
         );
         // Go names its value struct inside its slice and the runtime's
         // optional (docs/adr/0092, section 7 item 4).

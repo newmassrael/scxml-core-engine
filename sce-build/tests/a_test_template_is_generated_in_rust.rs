@@ -114,7 +114,7 @@ fn every_matcher_is_spelled_over_the_schemas_record() {
     holds_each(
         &text,
         &[
-            "pub type Value = super::job_status::JobStatusPayload;",
+            "pub type Value = super::job_status::JobStatusPayload::<SceStorage>;",
             "pub fn matches(value: &Value, param_limit: u32) -> bool {",
             // value-list of a specific value and an inclusive range.
             "(value.elapsed_ms == 1 || (value.elapsed_ms >= 10 && value.elapsed_ms <= param_limit))",
@@ -155,8 +155,8 @@ fn a_specific_templates_value_is_its_record() {
         &report,
         &[
             "pub fn value() -> Value {",
-            "super::job_status::JobStatusPayload { elapsed_ms: 0, \
-             note: Some(::sce_portable_bytes::sce_text!(32, \"started on time\")), \
+            "super::job_status::JobStatusPayload::<SceStorage> { elapsed_ms: 0, \
+             note: Some(::sce_portable_bytes::sce_text!(32, SceStorage, \"started on time\")), \
              codes: ::sce_portable_bytes::BoundedList::proven(&[7]), \
              tag: None, retry: None, count: 1 }",
             "(match &value.note { Some(present_0) => *present_0 == \"started on time\", \
@@ -171,7 +171,7 @@ fn a_specific_templates_value_is_its_record() {
         &[
             // A number is passed by value, a text lent.
             "pub fn value(param_elapsed: u32, \
-             param_note: &::sce_portable_bytes::SceString<32>, param_code: u8) -> Value {",
+             param_note: &::sce_portable_bytes::SceString<32, SceStorage>, param_code: u8) -> Value {",
             "value.elapsed_ms == param_elapsed",
             "(match &value.note { Some(present_0) => *present_0 == *param_note, None => false })",
             "value.codes[0] == param_code",
@@ -200,7 +200,7 @@ fn an_enum_a_reference_and_bytes_are_spelled_by_their_units() {
             "value.sku == \"A-1\"",
             "super::quantity_two::matches(&value.quantity)",
             "value.color == super::paint_color::PaintColor::Red",
-            "sku: ::sce_portable_bytes::sce_text!(16, \"A-1\")",
+            "sku: ::sce_portable_bytes::sce_text!(16, SceStorage, \"A-1\")",
             "quantity: super::quantity_two::value()",
             "color: super::paint_color::PaintColor::Red",
         ],
@@ -210,7 +210,7 @@ fn an_enum_a_reference_and_bytes_are_spelled_by_their_units() {
         &voucher,
         &[
             r#"value.voucher_code[..] == b"\x00\xff\x10\xa0"[..]"#,
-            r#"voucher_code: ::sce_portable_bytes::sce_bytes!(4, b"\x00\xff\x10\xa0")"#,
+            r#"voucher_code: ::sce_portable_bytes::sce_bytes!(4, SceStorage, b"\x00\xff\x10\xa0")"#,
         ],
     );
 }
@@ -259,9 +259,9 @@ fn a_union_is_matched_by_the_variant_of_its_case() {
         &placed,
         &[
             "pub fn matches(value: &Value, param_limit: u16) -> bool {",
-            "(matches!(&value.payment, super::order_payment::OrderPayment::Card(case_0) \
+            "(matches!(&value.payment, super::order_payment::OrderPayment::<SceStorage>::Card(case_0) \
              if case_0.last4.chars().count() >= 4 && case_0.amount >= 1) \
-             || matches!(&value.payment, super::order_payment::OrderPayment::Cash))",
+             || matches!(&value.payment, super::order_payment::OrderPayment::<SceStorage>::Cash))",
             // A list of records, each element's fields read in place.
             "value.lines.len() == 2 && value.lines[0].sku == \"A-1\" \
              && super::quantity_at_most::matches(&value.lines[0].quantity, param_limit) \
@@ -350,7 +350,7 @@ fn a_template_over_a_record_writes_its_values_canonical_form() {
 fn a_records_canonical_form_reaches_every_type_it_holds() {
     let placed = unit_of(&imports_dir(), "order_placed_match");
     let c = CANONICAL;
-    let payment = "super::order_payment::OrderPayment";
+    let payment = "super::order_payment::OrderPayment::<SceStorage>";
     let lines = format!(
         "(\"lines\", Some({c}::list(value.lines.as_slice().iter().map(|item_0| \
          {c}::record([(\"sku\", Some({c}::text(item_0.sku.as_str()))), \

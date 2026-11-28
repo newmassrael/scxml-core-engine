@@ -493,7 +493,7 @@ fn rust_holds_a_map_and_copies_one_only_for_a_loop_that_writes_it() {
     assert!(ok, "Rust generates a map:\n{printed}");
     for held in [
         "::sce_rust_runtime::BoundedMap<",
-        "::sce_rust_runtime::BoundedSet<u32, 4>",
+        "::sce_rust_runtime::BoundedSet<u32, 4, SceStorage>",
         "::sce_rust_runtime::MapSeeds::new(::sce_rust_runtime::map_seed())",
         "::sce_rust_runtime::FromSeed::from_seed(sce_map_seeds.draw())",
         "::sce_rust_runtime::portable::map::holds(",
@@ -572,8 +572,8 @@ fn rust_saves_a_byte_string_of_a_map_as_its_latin1_text() {
     let own_writer = "::sce_rust_runtime::saved_state::SavedValue::to_saved";
     let own_reader = "::sce_rust_runtime::saved_state::SavedValue::from_saved";
     for held in [
-        "::sce_rust_runtime::BoundedMap<::sce_rust_runtime::portable::SceBytes<16>, \
-         ::sce_rust_runtime::portable::SceBytes<4>, 2>"
+        "::sce_rust_runtime::BoundedMap<::sce_rust_runtime::portable::SceBytes<16, SceStorage>, \
+         ::sce_rust_runtime::portable::SceBytes<4, SceStorage>, 2, SceStorage>"
             .to_string(),
         format!(
             "::sce_rust_runtime::saved_state::map_to_saved(&policy.blobs, {bytes_writer}, \
@@ -1007,7 +1007,7 @@ fn rust_holds_a_maps_record_with_a_bounded_byte_string_in_its_units_type() {
                 .to_token_stream()
                 .to_string()
         ),
-        "::sce_rust_runtime::portable::SceBytes<16>",
+        "::sce_rust_runtime::portable::SceBytes<16, SceStorage>",
         "the machine's record holds the body in the SceBytes of its bound:\n{machine}"
     );
     let into = declared.function(&record, "map_frame :: MapFramePayload", &machine);
@@ -1117,7 +1117,7 @@ fn a_map_is_keyed_by_a_record_with_a_bounded_byte_string() {
         .collect();
     let unit = rust_unit(&fixtures().join("map_frame.scxml"));
     assert!(
-        unit.contains("pub body: ::sce_portable_bytes::SceBytes<16>,"),
+        unit.contains("pub body: ::sce_portable_bytes::SceBytes<16, SceStorage>,"),
         "the unit holds the body in the SceBytes of its bound:\n{unit}"
     );
     assert_eq!(
@@ -2028,12 +2028,12 @@ fn rust_writes_a_nested_map_in_place() {
         (
             "static_map_nested",
             "slots",
-            ":: sce_rust_runtime :: BoundedMap < u32 , i32 , 2 >",
+            ":: sce_rust_runtime :: BoundedMap < u32 , i32 , 2 , SceStorage >",
         ),
         (
             "static_map_list",
             "samples",
-            ":: sce_rust_runtime :: portable :: BoundedList < u16 , 3 >",
+            ":: sce_rust_runtime :: portable :: BoundedList < u16 , 3 , SceStorage >",
         ),
         ("static_map_record_list", "rows", ""),
     ] {
@@ -2189,7 +2189,7 @@ fn the_linkstate_interest_table_is_judged_lowered_and_generated() {
             .to_token_stream()
             .to_string(),
         ":: sce_rust_runtime :: portable :: BoundedList < :: sce_rust_runtime :: portable :: \
-         SceString < 64 > , 4 >",
+         SceString < 64 , SceStorage > , 4 , SceStorage >",
         "Rust holds the list of texts in the portable list of its bounded text"
     );
 }
@@ -3170,7 +3170,7 @@ fn a_rust_machine_lends_its_table_to_be_written_in_place() {
         inputs.first().map(String::as_str),
         Some(
             "& mut :: sce_rust_runtime :: BoundedMap < schema_map_peer :: \
-             SchemaMapPeerPayload , u64 , N0 >"
+             SchemaMapPeerPayload , u64 , N0 , SceStorage >"
         ),
         "{inputs:?}"
     );
@@ -3260,6 +3260,7 @@ fn rust_copies_no_map_it_reads_and_only_the_map_a_walk_writes() {
             "S0 : :: sce_portable_bytes :: MapStorage",
             "const N1 : usize",
             "S1 : :: sce_portable_bytes :: MapStorage",
+            "SceStorage : :: sce_portable_bytes :: ListStorage",
         ]
     );
     assert_eq!(
@@ -3287,8 +3288,8 @@ fn rust_copies_no_map_it_reads_and_only_the_map_a_walk_writes() {
     assert_eq!(
         inputs,
         [
-            "& mut :: sce_rust_runtime :: BoundedMap < u32 , u64 , N0 >",
-            "& :: sce_rust_runtime :: BoundedMap < u32 , u64 , N1 >",
+            "& mut :: sce_rust_runtime :: BoundedMap < u32 , u64 , N0 , SceStorage >",
+            "& :: sce_rust_runtime :: BoundedMap < u32 , u64 , N1 , SceStorage >",
         ]
     );
     let (tree, machine) = machine_tree(&files);
@@ -3493,15 +3494,16 @@ fn a_map_keyed_by_a_text_is_lent_to_a_rust_algorithm() {
             "S0 : :: sce_portable_bytes :: MapStorage",
             "const N1 : usize",
             "S1 : :: sce_portable_bytes :: MapStorage",
+            "SceStorage : :: sce_portable_bytes :: ListStorage",
         ]
     );
     assert_eq!(
         inputs,
         [
-            "& mut :: sce_portable_bytes :: BoundedMap < :: sce_portable_bytes :: SceString < 8 \
-             > , u32 , N0 , S0 >",
-            "& :: sce_portable_bytes :: BoundedMap < :: sce_portable_bytes :: SceString < 8 > , \
-             u32 , N1 , S1 >",
+            "& mut :: sce_portable_bytes :: BoundedMap < :: sce_portable_bytes :: SceString < 8 , \
+             SceStorage > , u32 , N0 , S0 >",
+            "& :: sce_portable_bytes :: BoundedMap < :: sce_portable_bytes :: SceString < 8 , \
+             SceStorage > , u32 , N1 , S1 >",
         ]
     );
     let (_, text) = files
@@ -3509,8 +3511,8 @@ fn a_map_keyed_by_a_text_is_lent_to_a_rust_algorithm() {
         .find(|(_, text)| text.contains("pub fn keep"))
         .expect("the algorithm's file");
     for part in [
-        "::sce_portable_bytes::SceString::<8>::widened(&name)",
-        "::sce_portable_bytes::SceString::<8>::proven::<{ \"zz\".len() }>(\"zz\")",
+        "::sce_portable_bytes::SceString::<8, SceStorage>::widened(&name)",
+        "::sce_portable_bytes::SceString::<8, SceStorage>::proven::<{ \"zz\".len() }>(\"zz\")",
     ] {
         assert!(text.contains(part), "no `{part}` in:\n{text}");
     }
@@ -3530,9 +3532,9 @@ fn a_map_keyed_by_a_text_is_lent_to_a_rust_algorithm() {
         inputs,
         [
             "& mut :: sce_rust_runtime :: BoundedMap < :: sce_rust_runtime :: portable :: \
-             SceString < 8 > , u32 , N0 >",
+             SceString < 8 , SceStorage > , u32 , N0 , SceStorage >",
             "& :: sce_rust_runtime :: BoundedMap < :: sce_rust_runtime :: portable :: SceString \
-             < 8 > , u32 , N1 >",
+             < 8 , SceStorage > , u32 , N1 , SceStorage >",
         ]
     );
     let (tree, _) = machine_tree(&files);
@@ -3618,8 +3620,10 @@ fn a_rust_machine_hands_its_seed_to_an_algorithm_that_builds_a_map() {
         .find(|(_, text)| text.contains("pub fn distinct_count"))
         .expect("the algorithm's file");
     assert!(
-        text.contains("seen: ::sce_portable_bytes::BoundedSet<u32, 4> ="),
-        "the set local is kept in the default storage:\n{text}"
+        text.contains(
+            "seen: ::sce_portable_bytes::BoundedSet<u32, 4, ::sce_portable_bytes::Inline> ="
+        ),
+        "the set local of an algorithm lent no map is held in the value:\n{text}"
     );
     let mut methods = MethodCalls::default();
     syn::visit::Visit::visit_item_fn(&mut methods, distinct);

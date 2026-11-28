@@ -32,8 +32,8 @@ mutation_oracles backends/rust/tests/tests/static_scenarios.rs backends/rust/tes
 
 mutation_case "a text past a record field's bound is not refused" <<'PY'
 edit("sce-build/src/forge/static_lowering.rs",
-     "            \"{}::SceString::<{capacity}>::from_text(&{value})?\",",
-     "            \"{}::SceString::<{capacity}>::from_text(&{value}).unwrap_or_default()\",")
+     "            \"{}::SceString::<{capacity}, {}>::from_text(&{value})?\",",
+     "            \"{}::SceString::<{capacity}, {}>::from_text(&{value}).unwrap_or_default()\",")
 PY
 
 mutation_case "a saved string past the bound is read back" <<'PY'

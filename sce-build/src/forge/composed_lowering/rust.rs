@@ -7,7 +7,7 @@
 //!
 //! | `list<T>[N]` | `string[N]` / `bytes[N]` | `optional<T>` | record |
 //! |---|---|---|---|
-//! | `BoundedList<T, N>` | `SceString<N>` / `SceBytes<N>` | `Option<T>` | the machine's record |
+//! | `BoundedList<T, N, SceStorage>` | `SceString<N, SceStorage>` / `SceBytes<N, SceStorage>` | `Option<T>` | the machine's record |
 //!
 //! A list, a text and a byte string carry their bound in their type (section
 //! 7.4), so a value is copied into a place of a larger bound by widening it at
@@ -326,23 +326,45 @@ fn rust_copied(held: &Held) -> String {
 /// unit depends on directly; the two paths are one type.
 pub(crate) const RUST_PORTABLE: &str = "::sce_rust_runtime::portable";
 
+/// The storage every collection a generated Rust unit holds is named in
+/// (docs/adr/0086, section 16.3): one identifier per module, which a machine
+/// declares as the storage its deployment chose (`Inline` or `Heap`), and a
+/// schema unit's record, an algorithm and a union that hold a collection take
+/// as their type parameter, so a value crosses between them in the storage its
+/// holder chose.
+pub(crate) const RUST_STORAGE: &str = "SceStorage";
+
+/// The storage a Rust machine of the platform class `class` declares
+/// [`RUST_STORAGE`] as (docs/adr/0086, section 16.3, item 2): `Heap`, grown as
+/// each collection fills and never past its bound, on an application processor
+/// (`ap`); `Inline`, each bound reserved in the machine, on a microcontroller
+/// (`mcu`) and for a machine generated with no deployment, which every target
+/// holds.
+pub(crate) fn rust_machine_storage(class: Option<crate::mesh::deploy::PlatformClass>) -> String {
+    let marker = match class {
+        Some(crate::mesh::deploy::PlatformClass::Ap) => "Heap",
+        Some(crate::mesh::deploy::PlatformClass::Mcu) | None => "Inline",
+    };
+    format!("{RUST_PORTABLE}::{marker}")
+}
+
 /// The type a Rust machine holds a list of at most `max` values held in `elem`
 /// in, every place alike (docs/adr/0086, section 7.4): a variable, a record's
 /// field and a payload's, so two places of one list type are one Rust type.
 pub(crate) fn rust_bounded_list(elem: &str, max: u32) -> String {
-    format!("{RUST_PORTABLE}::BoundedList<{elem}, {max}>")
+    format!("{RUST_PORTABLE}::BoundedList<{elem}, {max}, {RUST_STORAGE}>")
 }
 
 /// The type a Rust machine holds a text of at most `max` bytes in, every place
 /// alike (docs/adr/0086, section 7.4).
 pub(crate) fn rust_text_type(max: u32) -> String {
-    format!("{RUST_PORTABLE}::SceString<{max}>")
+    format!("{RUST_PORTABLE}::SceString<{max}, {RUST_STORAGE}>")
 }
 
 /// The type a Rust machine holds a byte string of at most `max` bytes in,
 /// every place alike (docs/adr/0086, section 7.4).
 pub(crate) fn rust_bytes_type(max: u32) -> String {
-    format!("{RUST_PORTABLE}::SceBytes<{max}>")
+    format!("{RUST_PORTABLE}::SceBytes<{max}, {RUST_STORAGE}>")
 }
 
 /// The type a Rust unit holds a decimal in (docs/adr/0162, D12): the value of
@@ -405,7 +427,7 @@ pub(crate) fn rust_saved_read(
                 |read| format!("|{item}, {item_what}| {read}"),
             );
             Some(format!(
-                "{RUST_SAVED}::bounded_within::<_, {}>({value}, {what}, {}, {each})",
+                "{RUST_SAVED}::bounded_within::<_, {}, {RUST_STORAGE}>({value}, {what}, {}, {each})",
                 max.max, max.min
             ))
         }
@@ -531,11 +553,11 @@ impl ComposedSpelling for RustComposed<'_> {
     // The runtime's reader answers the portable `SceString<N>` itself, the one
     // text type (docs/adr/0086, section 7.4).
     fn read_text(&self, max: u32, value: &str) -> String {
-        format!("{value}.text::<{max}>()")
+        format!("{value}.text::<{max}, {RUST_STORAGE}>()")
     }
     // The runtime's reader answers the portable `SceBytes<N>` itself.
     fn read_bytes(&self, max: u32, value: &str) -> String {
-        format!("{value}.bytes::<{max}>()")
+        format!("{value}.bytes::<{max}, {RUST_STORAGE}>()")
     }
     // A Rust closure's types are inferred, so the element's type is not
     // spelled.
@@ -547,9 +569,9 @@ impl ComposedSpelling for RustComposed<'_> {
     // (docs/adr/0086, section 15.6).
     fn read_list(&self, value: &str, least: u32, max: u32, elem: &str, _elem_ty: &str) -> String {
         if least == 0 {
-            format!("{value}.list::<_, {max}>(|v| {elem})")
+            format!("{value}.list::<_, {max}, {RUST_STORAGE}>(|v| {elem})")
         } else {
-            format!("{value}.list_within::<_, {max}>({least}, |v| {elem})")
+            format!("{value}.list_within::<_, {max}, {RUST_STORAGE}>({least}, |v| {elem})")
         }
     }
     fn read_record(
@@ -706,13 +728,13 @@ impl ComposedSpelling for RustComposed<'_> {
     // parameters, so a copy the build did not prove does not compile.
     fn copy_text(&self, max: u32, held: &Held) -> String {
         format!(
-            "{RUST_PORTABLE}::SceString::<{max}>::widened({})",
+            "{RUST_PORTABLE}::SceString::<{max}, {RUST_STORAGE}>::widened({})",
             held.borrowed()
         )
     }
     fn copy_bytes(&self, max: u32, held: &Held) -> String {
         format!(
-            "{RUST_PORTABLE}::SceBytes::<{max}>::widened({})",
+            "{RUST_PORTABLE}::SceBytes::<{max}, {RUST_STORAGE}>::widened({})",
             held.borrowed()
         )
     }
@@ -1084,11 +1106,11 @@ mod tests {
         assert_eq!(spelled("uint16"), "u16");
         assert_eq!(
             spelled("string[8]"),
-            "::sce_rust_runtime::portable::SceString<8>"
+            "::sce_rust_runtime::portable::SceString<8, SceStorage>"
         );
         assert_eq!(
             spelled("bytes[4]"),
-            "::sce_rust_runtime::portable::SceBytes<4>"
+            "::sce_rust_runtime::portable::SceBytes<4, SceStorage>"
         );
         assert_eq!(spelled("optional<int64>"), "Option<i64>");
         let list = "::sce_rust_runtime::portable::BoundedList";
@@ -1337,11 +1359,11 @@ mod tests {
                 ("due".to_string(), "Option<i64>".to_string()),
                 (
                     "blob".to_string(),
-                    "::sce_rust_runtime::portable::SceBytes<4>".to_string()
+                    "::sce_rust_runtime::portable::SceBytes<4, SceStorage>".to_string()
                 ),
                 (
                     "tags".to_string(),
-                    "::sce_rust_runtime::portable::BoundedList<::sce_rust_runtime::portable::SceString<8>, 4>"
+                    "::sce_rust_runtime::portable::BoundedList<::sce_rust_runtime::portable::SceString<8, SceStorage>, 4, SceStorage>"
                         .to_string()
                 ),
             ]
@@ -1357,8 +1379,8 @@ mod tests {
         );
         assert!(
             def.contains(
-                "    pub tags: ::sce_rust_runtime::portable::BoundedList<::sce_rust_runtime::portable::SceString<8>, \
-                 4>,\n}"
+                "    pub tags: ::sce_rust_runtime::portable::BoundedList<::sce_rust_runtime::portable::SceString<8, SceStorage>, \
+                 4, SceStorage>,\n}"
             ),
             "{def}"
         );
@@ -1386,18 +1408,18 @@ mod tests {
         assert_eq!(read("int64"), "v.signed64()");
         assert_eq!(read("float32"), "v.float32()");
         assert_eq!(read("bool"), "v.truth()");
-        assert_eq!(read("string[8]"), "v.text::<8>()");
-        assert_eq!(read("bytes[4]"), "v.bytes::<4>()");
+        assert_eq!(read("string[8]"), "v.text::<8, SceStorage>()");
+        assert_eq!(read("bytes[4]"), "v.bytes::<4, SceStorage>()");
         assert_eq!(read("optional<int64>"), "v.optional(|v| v.signed64())");
         assert_eq!(
             read("list<list<uint8>[2]>[3]"),
-            "v.list::<_, 3>(|v| v.list::<_, 2>(|v| v.unsigned::<u8>()))"
+            "v.list::<_, 3, SceStorage>(|v| v.list::<_, 2, SceStorage>(|v| v.unsigned::<u8>()))"
         );
         // A lower count is handed to the reader, at any depth (docs/adr/0086,
         // section 15.5); the machine's type is the one its bound gives.
         assert_eq!(
             read("list<list<uint8>[1..2]>[2..3]"),
-            "v.list_within::<_, 3>(2, |v| v.list_within::<_, 2>(1, |v| v.unsigned::<u8>()))"
+            "v.list_within::<_, 3, SceStorage>(2, |v| v.list_within::<_, 2, SceStorage>(1, |v| v.unsigned::<u8>()))"
         );
         assert_eq!(
             machine_type(&ty("list<uint8>[2..3]"), None, &held, &enums, &RUST),
@@ -1421,7 +1443,7 @@ mod tests {
         );
         assert!(
             item.ends_with(
-                "tags: r.field(\"tags\").and_then(|v| v.list::<_, 4>(|v| v.text::<8>()))? }))"
+                "tags: r.field(\"tags\").and_then(|v| v.list::<_, 4, SceStorage>(|v| v.text::<8, SceStorage>()))? }))"
             ),
             "{item}"
         );
@@ -1465,24 +1487,27 @@ mod tests {
         // A text of a smaller bound, at depth 1 and 2.
         assert_eq!(
             copy("string[4]", "string[8]", Held::place("x")),
-            Ok("::sce_rust_runtime::portable::SceString::<8>::widened(&x)".to_string())
+            Ok("::sce_rust_runtime::portable::SceString::<8, SceStorage>::widened(&x)".to_string())
         );
         assert_eq!(
             copy("list<string[4]>[2]", "list<string[8]>[3]", Held::place("x")),
             Ok(
                 "::sce_rust_runtime::portable::BoundedList::widened_map(&x, |v| \
-                 ::sce_rust_runtime::portable::SceString::<8>::widened(v))"
+                 ::sce_rust_runtime::portable::SceString::<8, SceStorage>::widened(v))"
                     .to_string()
             )
         );
         assert_eq!(
             copy("string[4]", "optional<string[8]>", Held::place("x")),
-            Ok("Some(::sce_rust_runtime::portable::SceString::<8>::widened(&x))".to_string())
+            Ok(
+                "Some(::sce_rust_runtime::portable::SceString::<8, SceStorage>::widened(&x))"
+                    .to_string()
+            )
         );
         // A byte string of a smaller bound is widened by type too.
         assert_eq!(
             copy("bytes[2]", "bytes[4]", Held::place("x")),
-            Ok("::sce_rust_runtime::portable::SceBytes::<4>::widened(&x)".to_string())
+            Ok("::sce_rust_runtime::portable::SceBytes::<4, SceStorage>::widened(&x)".to_string())
         );
         // A pair of types the walk has no copy of is refused.
         assert!(copy("record:Item", "list<record:Item>[3]", Held::place("x")).is_err());
@@ -1554,14 +1579,14 @@ mod tests {
         assert_eq!(
             read("list<record:Item>[1..3]"),
             Some(format!(
-                "{s}::bounded_within::<_, 3>(v, w, 1, {s}::SavedValue::from_saved)"
+                "{s}::bounded_within::<_, 3, SceStorage>(v, w, 1, {s}::SavedValue::from_saved)"
             ))
         );
         assert_eq!(
             read("optional<list<list<uint8>[1..2]>[3]>"),
             Some(format!(
-                "{s}::optional(v, |sce_present0| {s}::bounded_within::<_, 3>(sce_present0, w, 0, \
-                 |sce_item1, sce_what1| {s}::bounded_within::<_, 2>(sce_item1, sce_what1, 1, \
+                "{s}::optional(v, |sce_present0| {s}::bounded_within::<_, 3, SceStorage>(sce_present0, w, 0, \
+                 |sce_item1, sce_what1| {s}::bounded_within::<_, 2, SceStorage>(sce_item1, sce_what1, 1, \
                  {s}::SavedValue::from_saved)))"
             ))
         );
@@ -1571,7 +1596,7 @@ mod tests {
         assert_eq!(
             RUST.saved_field_read(&ty("list<record:Item>[1..3]"), "items"),
             Some(format!(
-                "{s}::bounded_within::<_, 3>({s}::record_member(value, what, \"items\")?, \
+                "{s}::bounded_within::<_, 3, SceStorage>({s}::record_member(value, what, \"items\")?, \
                  &format!(\"{{what}}.items\"), 1, {s}::SavedValue::from_saved)"
             ))
         );
