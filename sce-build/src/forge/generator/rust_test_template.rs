@@ -1208,7 +1208,7 @@ mod tests {
         for needle in [
             format!(
                 "{{ let record_0 = {}(value, &[\"note\", \"key\", \"rush\", \"tags\", \"color\", \
-                 \"code\", \"payment\"], \"order\")?; super::order::OrderPayload {{ ",
+                 \"code\", \"payment\"], \"order\")?; super::order::OrderPayload::<SceStorage> {{ ",
                 read("record")
             ),
             format!(

@@ -435,10 +435,17 @@ impl {{ machine_name }}Event {
 /// Where this machine keeps every text, byte string, list and map it holds
 /// (docs/adr/0086, section 16.3): the storage its deployment chose, `Inline`
 /// for a machine of `platform.class: mcu` and for one generated with no
-/// deployment, `Heap` for one of `ap`. Every collection type of the machine
-/// names it, and a host names it to build a value the machine takes.
+/// deployment, `Heap` for one of `ap`. A host names it to build a value the
+/// machine takes. Named for the machine, so the machines of one package, which
+/// its index re-exports whole, each keep their own.
 #[allow(dead_code)]
-pub type SceStorage = {{ rust_storage }};
+pub type {{ machine_name }}Storage = {{ rust_storage }};
+
+{# The one identifier every collection type of the machine names its storage
+   by (`composed_lowering::RUST_STORAGE`), private to the machine's module so
+   no index re-exports it beside another machine's. #}
+#[allow(dead_code)]
+type SceStorage = {{ machine_name }}Storage;
 
 {% if event_payload_defs %}
 // ── NL→IR Item C1 Path A: EventSchema typed `_event.data` payload ──
