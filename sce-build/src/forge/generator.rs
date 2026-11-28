@@ -42187,8 +42187,8 @@ fn sce_type_of_list_elem(elem: crate::forge::types::ListElem) -> SceType {
         | crate::forge::value_type::ValueType::List { .. }
         | crate::forge::value_type::ValueType::Map { .. }
         | crate::forge::value_type::ValueType::Set { .. }
-        | crate::forge::value_type::ValueType::Decimal(_))
-        | crate::forge::value_type::ValueType::Param { .. } => {
+        | crate::forge::value_type::ValueType::Decimal(_)
+        | crate::forge::value_type::ValueType::Param { .. }) => {
             unreachable!("a list element of {other} has no scalar type")
         }
     }
@@ -44665,8 +44665,8 @@ impl<'a> ListSpelling<'a> {
             | AlgorithmValueType::List { .. }
             | AlgorithmValueType::Map { .. }
             | AlgorithmValueType::Set { .. }
-            | AlgorithmValueType::Decimal(_))
-            | AlgorithmValueType::Param { .. } => {
+            | AlgorithmValueType::Decimal(_)
+            | AlgorithmValueType::Param { .. }) => {
                 return Err(crate::forge::static_lowering::composition_not_lowered(
                     &format!("list<{other}>"),
                     other,
