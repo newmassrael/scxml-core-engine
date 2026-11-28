@@ -1678,11 +1678,15 @@ crc/vle/keyexpr MVP (write three near-identical files; clean up once
 generics land). Worth pre-planning the XSD and IR shape so §5.A's body
 does not need rework.
 
-**Amended 2026-11-28: not deferred.** Type parameters are decided by
-ADR 0166 and land in its own order of work, which no phase of §7 and
-no target gates (§7, "Amended 2026-11-28"). A downstream consumer
-needs a document generic over its application's types, which three
-near-identical files do not give it. Q10 (§8) is ADR 0166's to answer.
+**Decided by ADR 0166** (`docs/adr/0166-a-document-may-take-types-and-bounds-as-parameters-checked-once-under-their-classes-and-each-import-generates-the-document-its-arguments-make.md`, accepted
+2026-11-29; `SCE_FORGE.md` §3.7). A document of the `algorithm`,
+`event-schema` or `union` kind, or a CBOR codec, declares type, bound
+and algorithm parameters (`<sce:type-param name of>`,
+`<sce:bound-param>`, `<sce:algorithm-param>`), each type parameter
+bounded by closed classes (`unsigned` among them, for the VLE case);
+an import passes one argument per parameter (`<sce:type-arg name
+type>`); the generic is checked once and each instance generated as
+the document its arguments make.
 
 ### 5.H Recursive and tree data kinds (Phase 2)
 
@@ -4485,10 +4489,13 @@ Diagnostic additions (already listed in §5.I):
 **Q9.** `deploy.yaml` `memory.sram_regions` format — bytes (64K) or
 explicit integer (65536)? Which is less error-prone?
 
-**Q10.** Parametric kinds (§5.G) XSD shape — `sce:type-param` as a
+**Q10.** ~~Parametric kinds (§5.G) XSD shape — `sce:type-param` as a
 new element, or a convention on existing attributes with a magic
-prefix `$W`? XSD validation cleanliness favors the element form.
-(Amended 2026-11-28: ADR 0166's to answer.)
+prefix `$W`? XSD validation cleanliness favors the element form.~~
+**Answered by ADR 0166 (2026-11-29).** Both, each in its place: a
+parameter is declared by an element (`<sce:type-param>`), which the
+XSD validates, and used with the sigil `$W`, which no scalar keyword,
+alias or limit name can be.
 
 **Q11.** `bounded-collection` capacity source (§5.L) — always
 deploy-sourced, or should `<sce:capacity const="N"/>` also be
