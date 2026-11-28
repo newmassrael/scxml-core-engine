@@ -179,7 +179,10 @@ def _read_enrolled(repo_root: Path, configs: str):
 #   * every file a compiled module names by path, found by walking the module
 #     tree as rustc does (`rust_module_closure`): a `#[path]` module and the
 #     directory it owns, and each `include_str!` / `include_bytes!` /
-#     `include!` target. A module behind `#[cfg(test)]` is not walked;
+#     `include!` target. A module behind `#[cfg(test)]` is not walked, nor
+#     one behind `#[cfg(verus_only)]`, which only Verus sets (the workspace
+#     lints declare it), so a specification a proof includes by path is read
+#     by the proofs gate and by no build;
 #   * what `sce-build`'s build script reads: the generator witness (its
 #     WITNESS_FILES, WITNESS_TREES and RUN_TIME_TREE, in
 #     sce-build/src/generator_witness.rs, which the script digests and embeds);
@@ -226,7 +229,8 @@ _RUST_INCLUDE = re.compile(r'include(?:_str|_bytes)?!\(\s*"([^"]+)"\s*\)')
 _RUST_PATH_ATTR = re.compile(r'^\s*#\[path\s*=\s*"([^"]+)"\s*\]')
 _RUST_MOD_DECL = re.compile(
     r'^(\s*)(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;')
-_RUST_TEST_ONLY = re.compile(r'^\s*#\[cfg\(test\)\]\s*$')
+# A module no build compiles: a test's, and one only Verus reads.
+_RUST_NOT_BUILT = re.compile(r'^\s*#\[cfg\((?:test|verus_only)\)\]\s*$')
 _RUST_ATTRIBUTE = re.compile(r'^\s*(?:#\[|///|//!)')
 _CARGO_TABLE = re.compile(r'^\[\[?\s*([A-Za-z0-9_.-]+)\s*\]\]?\s*$')
 _CARGO_STRING_VALUE = re.compile(r'^\s*(path|build)\s*=\s*"([^"]+)"')
@@ -333,7 +337,8 @@ def rust_module_closure(repo_root: Path, roots) -> tuple[list[str], list[str]]:
     `x/mod.rs` beside it, in any other file `f.rs` it is under `f/`, and a
     `#[path]` names the file relative to the directory of the file that
     declares it. A module whose attributes say `#[cfg(test)]` is not walked:
-    a build that is not a test compiles none of it. Every file walked is read
+    a build that is not a test compiles none of it; nor one under
+    `#[cfg(verus_only)]`, which only Verus sets. Every file walked is read
     for the literal paths of `include_str!`, `include_bytes!` and `include!`,
     which resolve against that file's directory. A declaration that is
     indented sits in an inline module, whose files this does not place, so
@@ -380,13 +385,13 @@ def rust_module_closure(repo_root: Path, roots) -> tuple[list[str], list[str]]:
             if not decl:
                 continue
             indent, name = decl.groups()
-            above, test_only, path_attr = i - 1, False, None
+            above, not_built, path_attr = i - 1, False, None
             while above >= 0 and _RUST_ATTRIBUTE.match(lines[above]):
-                test_only |= bool(_RUST_TEST_ONLY.match(lines[above]))
+                not_built |= bool(_RUST_NOT_BUILT.match(lines[above]))
                 if (attr := _RUST_PATH_ATTR.match(lines[above])):
                     path_attr = attr.group(1)
                 above -= 1
-            if test_only:
+            if not_built:
                 continue
             if indent:
                 for folder in owns:

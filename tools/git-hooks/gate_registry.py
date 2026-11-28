@@ -4151,14 +4151,17 @@ def self_test(repo_root: Path) -> int:
     # proved, so each of those selects the judge of what changes a check. Read
     # from the manifest, so a file proved tomorrow outside the gate's globs
     # turns this red rather than leaving its contracts unjudged.
+    # A specification a proof includes (docs/adr/0165, D8) is held as its
+    # contracts are, so it selects the judge too.
     proofs_manifest = repo_root / "docs" / "formal" / "proofs.json"
-    proved = [proof.get("file") for proof
-              in json.loads(proofs_manifest.read_text(encoding="utf-8")).get("proofs", [])]
+    declared_proofs = json.loads(proofs_manifest.read_text(encoding="utf-8")).get("proofs", [])
+    proved = [proof.get("file") for proof in declared_proofs]
+    included = [path for proof in declared_proofs for path in proof.get("includes", [])]
     if not proved:
         cases += 1
         failures.append("formal-isolation: docs/formal/proofs.json declares no proved "
                         "file, so the case below read nothing")
-    for path in proved:
+    for path in proved + included:
         check(f"formal-isolation-sees-{path}", [path], want_has=["formal-isolation"])
     check("formal-isolation-sees-a-model", ["docs/formal/EngineInbox.tla"],
           want_has=["formal-isolation"])
@@ -6030,6 +6033,17 @@ def self_test(repo_root: Path) -> int:
                 f"builds: `main-tree` holds {unread!r}, which only a test "
                 f"build compiles, so editing it selects every gate that builds "
                 f"the tree")
+    # A specification a proof includes by a `#[path]` under `cfg(verus_only)`
+    # is read by Verus alone: no build compiles it, so an edit of it selects
+    # the proofs gate (its `extra`) and no gate that builds the runtime.
+    for name in BUILT_INPUTS:
+        held = [g for g in built_inputs(repo_root, name)
+                if glob_to_regex(g).match("backends/rust/formal-spec/compare.rs")]
+        if held:
+            failures.append(
+                f"builds: `{name}` holds {held}, which only Verus reads "
+                f"(a module under #[cfg(verus_only)]); the module walk "
+                f"compiles what no build compiles")
     # The one build script whose reads are derived is `sce-build`'s (the
     # generator witness). Another crate the shared builds compile growing one
     # would read files nothing here names.

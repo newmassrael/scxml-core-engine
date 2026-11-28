@@ -24,7 +24,10 @@
               "backends/rust/mesh/src/outbound/**", "backends/rust/runtime/src/inbox.rs",
               "backends/rust/runtime/src/inbox/**", "backends/rust/session-store/src/rules.rs",
               "backends/rust/session-store/src/rules/**", "backends/rust/mesh/src/pool.rs",
-              "backends/rust/mesh/src/pool/**"],
+              "backends/rust/mesh/src/pool/**",
+              "backends/rust/portable-bytes/src/compare.rs",
+              "backends/rust/portable-bytes/src/compare/**",
+              "backends/rust/formal-spec/**"],
     "ci_only": "22s measured 2026-11-23 on a host that has Verus, and the push set runs "
                "on a developer's machine, which need not carry it or the Rust release it "
                "runs on. formal-proofs.yml runs it on every change to a proved file or its "
