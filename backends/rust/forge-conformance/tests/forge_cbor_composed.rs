@@ -77,15 +77,20 @@ mod codec_cbor_composed {
     include!(concat!(env!("OUT_DIR"), "/codec_cbor_composed.rs"));
 }
 
-use cbor_composed_batch::CborComposedBatchPayload as Batch;
-use cbor_composed_card::CborComposedCardPayload as Card;
-use cbor_composed_choice::CborComposedChoice as Choice;
+// A record or a union that holds a text, a byte string or a list is generic over
+// the storage of what it holds, and the codec holds it `Inline` (docs/adr/0086,
+// section 16.3).
+type Batch = cbor_composed_batch::CborComposedBatchPayload<sce_forge_runtime::portable::Inline>;
+type Card = cbor_composed_card::CborComposedCardPayload<sce_forge_runtime::portable::Inline>;
+type Choice = cbor_composed_choice::CborComposedChoice<sce_forge_runtime::portable::Inline>;
 use cbor_composed_code::CborComposedCode as Code;
 use cbor_composed_color::CborComposedColor as Color;
 use cbor_composed_level::CborComposedLevel as Level;
 use cbor_composed_point::CborComposedPointPayload as Point;
-use cbor_composed_reading::CborComposedReadingPayload as Reading;
-use cbor_composed_revised::CborComposedRevisedPayload as Revised;
+type Reading =
+    cbor_composed_reading::CborComposedReadingPayload<sce_forge_runtime::portable::Inline>;
+type Revised =
+    cbor_composed_revised::CborComposedRevisedPayload<sce_forge_runtime::portable::Inline>;
 use codec_cbor_composed::{CodecCborComposed, CodecCborComposedOwned};
 use sce_forge_runtime::codec::{
     Bounded, BoundedList, CodecError, Heap, SceCursor, SceString, VecSink,
@@ -147,7 +152,10 @@ fn present(v: &Value) -> Option<&Value> {
 }
 
 /// A list of at most `N` elements, each read by `each`.
-fn list<T, const N: usize>(v: &Value, each: impl Fn(&Value) -> T) -> BoundedList<T, N> {
+fn list<T, const N: usize>(
+    v: &Value,
+    each: impl Fn(&Value) -> T,
+) -> BoundedList<T, N, sce_forge_runtime::portable::Inline> {
     BoundedList::try_from_iter(v.as_array().expect("a list is an array").iter().map(each))
         .expect("the case is within the list's bound")
 }
@@ -395,7 +403,9 @@ fn a_value_its_types_hold_and_no_encoding_carries_is_refused_before_a_byte() {
     let mut v = value(smallest);
     v.choice = card_of(4);
     assert!(v.encode_to_vec().is_ok());
-    assert!(BoundedList::<u8, 4>::try_from_iter(1..=5).is_err());
+    assert!(
+        BoundedList::<u8, 4, sce_forge_runtime::portable::Inline>::try_from_iter(1..=5).is_err()
+    );
 }
 
 #[test]
