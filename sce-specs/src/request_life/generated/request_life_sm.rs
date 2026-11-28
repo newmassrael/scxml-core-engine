@@ -613,6 +613,14 @@ impl RequestLifeEvent {
     ];
 }
 
+/// Where this machine keeps every text, byte string, list and map it holds
+/// (docs/adr/0086, section 16.3): the storage its deployment chose, `Inline`
+/// for a machine of `platform.class: mcu` and for one generated with no
+/// deployment, `Heap` for one of `ap`. Every collection type of the machine
+/// names it, and a host names it to build a value the machine takes.
+#[allow(dead_code)]
+pub type SceStorage = ::sce_rust_runtime::portable::Inline;
+
 // ── NL→IR Item C1 Path A: EventSchema typed `_event.data` payload ──
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RequestLifeClaimPayload {
@@ -1071,10 +1079,10 @@ impl ::core::str::FromStr for RequestLifeVerdictEnum {
 #[derive(Debug, Clone, PartialEq)]
 #[allow(non_snake_case)]
 pub struct RequestLifeData {
-    pub holder: ::sce_rust_runtime::portable::SceString<64>,
+    pub holder: ::sce_rust_runtime::portable::SceString<64, SceStorage>,
     pub attempt: u32,
     pub expires_at: u64,
-    pub outcome: ::sce_rust_runtime::portable::SceString<64>,
+    pub outcome: ::sce_rust_runtime::portable::SceString<64, SceStorage>,
     pub verdict: RequestLifeVerdictEnum,
 }
 
@@ -1341,7 +1349,7 @@ impl RequestLifePersist for Engine<RequestLifePolicy> {
             saved,
             Self::HISTORIES,
         )?;
-        let _: ::sce_rust_runtime::portable::SceString<64> =
+        let _: ::sce_rust_runtime::portable::SceString<64, SceStorage> =
             ::sce_rust_runtime::saved_state::SavedValue::from_saved(
                 saved.variable("holder")?,
                 "holder",
@@ -1354,7 +1362,7 @@ impl RequestLifePersist for Engine<RequestLifePolicy> {
             saved.variable("expiresAt")?,
             "expiresAt",
         )?;
-        let _: ::sce_rust_runtime::portable::SceString<64> =
+        let _: ::sce_rust_runtime::portable::SceString<64, SceStorage> =
             ::sce_rust_runtime::saved_state::SavedValue::from_saved(
                 saved.variable("outcome")?,
                 "outcome",
@@ -1442,10 +1450,10 @@ impl ::sce_rust_runtime::saved_state::PersistentPolicy for RequestLifePolicy {
 /// value its `<data>` gave it.
 #[derive(Default)]
 pub struct RequestLifeInvokeParams {
-    pub holder: Option<::sce_rust_runtime::portable::SceString<64>>,
+    pub holder: Option<::sce_rust_runtime::portable::SceString<64, SceStorage>>,
     pub attempt: Option<u32>,
     pub expires_at: Option<u64>,
-    pub outcome: Option<::sce_rust_runtime::portable::SceString<64>>,
+    pub outcome: Option<::sce_rust_runtime::portable::SceString<64, SceStorage>>,
 }
 
 // ======================================================================
@@ -1454,13 +1462,13 @@ pub struct RequestLifeInvokeParams {
 
 pub struct RequestLifePolicy {
     /// W3C SCXML 5.2: the `holder` datamodel variable, published (`sce:direction="out"`).
-    holder: ::sce_rust_runtime::portable::SceString<64>,
+    holder: ::sce_rust_runtime::portable::SceString<64, SceStorage>,
     /// W3C SCXML 5.2: the `attempt` datamodel variable, published (`sce:direction="out"`).
     attempt: u32,
     /// W3C SCXML 5.2: the `expiresAt` datamodel variable, published (`sce:direction="out"`).
     expires_at: u64,
     /// W3C SCXML 5.2: the `outcome` datamodel variable, published (`sce:direction="out"`).
-    outcome: ::sce_rust_runtime::portable::SceString<64>,
+    outcome: ::sce_rust_runtime::portable::SceString<64, SceStorage>,
     /// W3C SCXML 5.2: the `verdict` datamodel variable, published (`sce:direction="out"`).
     verdict: RequestLifeVerdictEnum,
     // W3C SCXML 5.10: the session's id (script engine, invoke tracking, the
@@ -1488,12 +1496,12 @@ pub struct RequestLifePolicy {
 
 impl RequestLifePolicy {
     fn build(session_id: String) -> Self {
-        let holder: ::sce_rust_runtime::portable::SceString<64> =
-            ::sce_rust_runtime::portable::sce_text!(64, "");
+        let holder: ::sce_rust_runtime::portable::SceString<64, SceStorage> =
+            ::sce_rust_runtime::portable::sce_text!(64, SceStorage, "");
         let attempt: u32 = 0;
         let expires_at: u64 = 0;
-        let outcome: ::sce_rust_runtime::portable::SceString<64> =
-            ::sce_rust_runtime::portable::sce_text!(64, "");
+        let outcome: ::sce_rust_runtime::portable::SceString<64, SceStorage> =
+            ::sce_rust_runtime::portable::sce_text!(64, SceStorage, "");
         let verdict: RequestLifeVerdictEnum = RequestLifeVerdictEnum::Unanswered;
 
         Self {
@@ -1566,9 +1574,9 @@ impl RequestLifePolicy {
     /// that a variable declared after it whose initial value reads it reads the
     /// handed value (docs/adr/0098). Called before it initializes.
     pub fn accept_params(&mut self, handed: RequestLifeInvokeParams) {
-        let holder: ::sce_rust_runtime::portable::SceString<64> = match handed.holder {
+        let holder: ::sce_rust_runtime::portable::SceString<64, SceStorage> = match handed.holder {
             Some(value) => value,
-            None => ::sce_rust_runtime::portable::sce_text!(64, ""),
+            None => ::sce_rust_runtime::portable::sce_text!(64, SceStorage, ""),
         };
         let attempt: u32 = match handed.attempt {
             Some(value) => value,
@@ -1578,9 +1586,10 @@ impl RequestLifePolicy {
             Some(value) => value,
             None => 0,
         };
-        let outcome: ::sce_rust_runtime::portable::SceString<64> = match handed.outcome {
+        let outcome: ::sce_rust_runtime::portable::SceString<64, SceStorage> = match handed.outcome
+        {
             Some(value) => value,
-            None => ::sce_rust_runtime::portable::sce_text!(64, ""),
+            None => ::sce_rust_runtime::portable::sce_text!(64, SceStorage, ""),
         };
         let verdict: RequestLifeVerdictEnum = RequestLifeVerdictEnum::Unanswered;
 
@@ -2284,9 +2293,10 @@ impl StatePolicy for RequestLifePolicy {
                 // W3C SCXML 4.9: a transition's content is one block; an error ends it.
                 'action_block: {
                     // W3C SCXML 5.3: <assign location="outcome">
-                    self.outcome = ::sce_rust_runtime::portable::SceString::<64>::within::<64>(
-                        &&ev.bundle[..],
-                    );
+                    self.outcome =
+                        ::sce_rust_runtime::portable::SceString::<64, SceStorage>::within::<64>(
+                            &&ev.bundle[..],
+                        );
 
                     // W3C SCXML 5.3: <assign location="verdict">
                     self.verdict = RequestLifeVerdictEnum::Ok;
@@ -2403,9 +2413,9 @@ impl StatePolicy for RequestLifePolicy {
                 // W3C SCXML 4.9: a transition's content is one block; an error ends it.
                 'action_block: {
                     // W3C SCXML 5.3: <assign location="holder">
-                    self.holder = ::sce_rust_runtime::portable::SceString::<64>::within::<64>(
-                        &&ev.holder[..],
-                    );
+                    self.holder = ::sce_rust_runtime::portable::SceString::<64, SceStorage>::within::<
+                        64,
+                    >(&&ev.holder[..]);
 
                     // W3C SCXML 5.3: <assign location="attempt">
                     let sce_failed =
@@ -2450,9 +2460,9 @@ impl StatePolicy for RequestLifePolicy {
                 // W3C SCXML 4.9: a transition's content is one block; an error ends it.
                 'action_block: {
                     // W3C SCXML 5.3: <assign location="holder">
-                    self.holder = ::sce_rust_runtime::portable::SceString::<64>::within::<64>(
-                        &&ev.holder[..],
-                    );
+                    self.holder = ::sce_rust_runtime::portable::SceString::<64, SceStorage>::within::<
+                        64,
+                    >(&&ev.holder[..]);
 
                     // W3C SCXML 5.3: <assign location="attempt">
                     let sce_failed =
@@ -2507,9 +2517,9 @@ impl StatePolicy for RequestLifePolicy {
                 // W3C SCXML 4.9: a transition's content is one block; an error ends it.
                 'action_block: {
                     // W3C SCXML 5.3: <assign location="holder">
-                    self.holder = ::sce_rust_runtime::portable::SceString::<64>::within::<64>(
-                        &&ev.holder[..],
-                    );
+                    self.holder = ::sce_rust_runtime::portable::SceString::<64, SceStorage>::within::<
+                        64,
+                    >(&&ev.holder[..]);
 
                     // W3C SCXML 5.3: <assign location="attempt">
                     let sce_failed =
@@ -2622,9 +2632,10 @@ impl StatePolicy for RequestLifePolicy {
                 // W3C SCXML 4.9: a transition's content is one block; an error ends it.
                 'action_block: {
                     // W3C SCXML 5.3: <assign location="outcome">
-                    self.outcome = ::sce_rust_runtime::portable::SceString::<64>::within::<64>(
-                        &&ev.bundle[..],
-                    );
+                    self.outcome =
+                        ::sce_rust_runtime::portable::SceString::<64, SceStorage>::within::<64>(
+                            &&ev.bundle[..],
+                        );
 
                     // W3C SCXML 5.3: <assign location="verdict">
                     self.verdict = RequestLifeVerdictEnum::Ok;

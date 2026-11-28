@@ -27,7 +27,7 @@ use sce_forge_runtime::codec::VecSink;
 pub struct CodecFixedAfterLengthrefPayloadField;
 
 impl ::sce_forge_runtime::codec::HoldsBytes<CodecFixedAfterLengthrefPayloadField> for ::sce_forge_runtime::codec::Inline {
-    type Bytes = ::sce_forge_runtime::codec::InlineBytes<1500>;
+    type Bytes = ::sce_forge_runtime::codec::SceBytes<1500, ::sce_forge_runtime::portable::Inline>;
 }
 
 /// What `CodecFixedAfterLengthrefIn` and the codecs it holds ask of a storage profile.

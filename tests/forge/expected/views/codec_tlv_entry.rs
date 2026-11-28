@@ -28,7 +28,7 @@ use sce_forge_runtime::codec::VecSink;
 pub struct CodecTlvEntryEntryBodyField;
 
 impl ::sce_forge_runtime::codec::HoldsBytes<CodecTlvEntryEntryBodyField> for ::sce_forge_runtime::codec::Inline {
-    type Bytes = ::sce_forge_runtime::codec::InlineBytes<32>;
+    type Bytes = ::sce_forge_runtime::codec::SceBytes<32, ::sce_forge_runtime::portable::Inline>;
 }
 
 /// What `CodecTlvEntryIn` and the codecs it holds ask of a storage profile.

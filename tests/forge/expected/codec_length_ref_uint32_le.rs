@@ -27,7 +27,7 @@ use sce_forge_runtime::codec::VecSink;
 pub struct CodecLengthRefUint32LePayloadField;
 
 impl ::sce_forge_runtime::codec::HoldsBytes<CodecLengthRefUint32LePayloadField> for ::sce_forge_runtime::codec::Inline {
-    type Bytes = ::sce_forge_runtime::codec::InlineBytes<1024>;
+    type Bytes = ::sce_forge_runtime::codec::SceBytes<1024, ::sce_forge_runtime::portable::Inline>;
 }
 
 /// What `CodecLengthRefUint32LeIn` and the codecs it holds ask of a storage profile.

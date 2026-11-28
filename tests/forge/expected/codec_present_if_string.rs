@@ -27,7 +27,7 @@ use sce_forge_runtime::codec::VecSink;
 pub struct CodecPresentIfStringTextField;
 
 impl ::sce_forge_runtime::codec::HoldsStr<CodecPresentIfStringTextField> for ::sce_forge_runtime::codec::Inline {
-    type Str = ::sce_forge_runtime::codec::InlineStr<32>;
+    type Str = ::sce_forge_runtime::codec::SceString<32, ::sce_forge_runtime::portable::Inline>;
 }
 
 /// What `CodecPresentIfStringIn` and the codecs it holds ask of a storage profile.

@@ -14,15 +14,15 @@
 
 use super::causal_entry;
 
-use sce_portable_bytes::{CapacityExceeded, SceOwnedList};
+use sce_portable_bytes::{BoundedList, CapacityExceeded};
 
 #[allow(clippy::all)]
 #[allow(unused_assignments)]
 #[inline]
-pub fn causal_raise(
+pub fn causal_raise<SceStorage: ::sce_portable_bytes::ListStorage>(
     vector: &[causal_entry::CausalEntryPayload],
     other: &[causal_entry::CausalEntryPayload],
-    out: &mut SceOwnedList<causal_entry::CausalEntryPayload, 64>,
+    out: &mut BoundedList<causal_entry::CausalEntryPayload, 64, SceStorage>,
 ) -> Result<(), CapacityExceeded> {
     out.clear();
     out.reserve(64);

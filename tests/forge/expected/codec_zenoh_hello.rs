@@ -31,7 +31,7 @@ use super::codec_zenoh_locator::CodecZenohLocatorOwned;
 pub struct CodecZenohHelloZidField;
 
 impl ::sce_forge_runtime::codec::HoldsBytes<CodecZenohHelloZidField> for ::sce_forge_runtime::codec::Inline {
-    type Bytes = ::sce_forge_runtime::codec::InlineBytes<16>;
+    type Bytes = ::sce_forge_runtime::codec::SceBytes<16, ::sce_forge_runtime::portable::Inline>;
 }
 
 /// The field `locators` of `CodecZenohHello`, which a storage profile

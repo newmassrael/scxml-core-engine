@@ -41,7 +41,7 @@ pub struct CodecZenohErrExtensionsField;
 pub struct CodecZenohErrPayloadField;
 
 impl ::sce_forge_runtime::codec::HoldsBytes<CodecZenohErrPayloadField> for ::sce_forge_runtime::codec::Inline {
-    type Bytes = ::sce_forge_runtime::codec::InlineBytes<4294967295>;
+    type Bytes = ::sce_forge_runtime::codec::SceBytes<4294967295, ::sce_forge_runtime::portable::Inline>;
 }
 
 /// What `CodecZenohErrIn` and the codecs it holds ask of a storage profile.

@@ -43,7 +43,7 @@ const _: () = assert!(
 pub struct CodecDmaAlignedBasicAlignedPayloadField;
 
 impl ::sce_forge_runtime::codec::HoldsBytes<CodecDmaAlignedBasicAlignedPayloadField> for ::sce_forge_runtime::codec::Inline {
-    type Bytes = ::sce_forge_runtime::codec::InlineBytes<64>;
+    type Bytes = ::sce_forge_runtime::codec::SceBytes<64, ::sce_forge_runtime::portable::Inline>;
 }
 
 /// What `CodecDmaAlignedBasicIn` and the codecs it holds ask of a storage profile.
