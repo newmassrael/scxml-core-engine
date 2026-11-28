@@ -4,6 +4,12 @@
   ignored), by the main session the owner delegated the decision to, after an independent review; amended on
   acceptance as listed in "Amended on acceptance".
 - Date: 2026-11-27
+- Amended by: ADR 0163 (2026-11-29, accepted), D2: `sce-rust-regexp` gains the operations on deterministic automata
+  over bytes a grammar's checks and a scanner need. Its `no_std` core, with no heap, gains the walk of a printed table
+  by the longest match and Reps's tabulation over storage the caller lends; behind the feature `build`, which brings a
+  heap and which only `sce-build` turns on, it gains union, intersection, difference, concatenation, the closure of
+  prefixes, a witness text, the test of a read past a token's end, CFL-reachability and the image of a language under
+  a finite transducer, with the subset construction over bytes that concatenation and the image need.
 - Amends, once accepted (each amended document gains an "Amended by: ADR 0149" line in the landing that moves it):
   `SCE_FORGE.md` §3.4 (the row of regular expression literals keeps its refusal and changes its reason; the vocabulary
   gains `matches`, `search`, `regexp`, `nfc` and `is_nfc`); `docs/SCE_ACCEPTED_SUBSET.md` (the type `regexp[N]`, the
