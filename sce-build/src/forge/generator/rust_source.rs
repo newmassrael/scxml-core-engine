@@ -21,11 +21,13 @@
 //! refuses a value refuses it with the sink untouched.
 
 use super::*;
+use crate::forge::codec_constraints::{DispatchBits, UseSite};
 use crate::forge::codec_roles::{
     BindSite, CodecRoles, ElementId, GateGroup, GateVar, GroupArm, InputCheck, InputSource,
     InputValue,
 };
 use crate::forge::codec_totality::{self, child_alias, RefusalKind};
+use crate::forge::encode_plan::ArmDispatch;
 use crate::forge::encode_plan::{
     self, Absent, Against, ArmInput, Automaton, CheckSite, Clause, Derive, Element, EncodePlan,
     EntryId, Guard, HandedFrom, Law, ListWrite, Measured, Narrow, Number, NumberInto, Offset,
@@ -6051,7 +6053,20 @@ impl<'a> Plan<'a> {
                 format!("match {body_of}({read}) {{ {arms} }}")
             });
         }
-        let kind = if unsaid {
+        // A dispatch at an arm or at the default arm whose flag lies outside the
+        // tag (docs/adr/0100 §1.2) fills the flag from the arm its body holds
+        // where the value holds that arm, and nothing where it holds another,
+        // so with one the flag is a number only some values say.
+        let arm_term = self.arm_dispatch_term(field, flag, &ty);
+        let optional = unsaid || arm_term.is_some();
+        if optional && !unsaid {
+            terms = terms
+                .into_iter()
+                .map(|term| format!("Some({term})"))
+                .collect();
+        }
+        terms.extend(arm_term);
+        let kind = if optional {
             // The bodies there, joined bit by bit; none where none is there.
             let joined = match terms.split_first() {
                 Some((first, [])) => first.clone(),
@@ -6132,6 +6147,75 @@ impl<'a> Plan<'a> {
             }
             ElementId::Variant => unreachable!("a tag is not the variant"),
         }
+    }
+
+    /// The bits of the flag `flag` of `field` that a dispatch at an arm or at
+    /// the default arm fills from the arm its body holds, where the flag lies
+    /// outside the variant's tag (`DispatchBits::Derived`, docs/adr/0100 §1.2):
+    /// an expression of `Option<ty>`, the tag of the body's arm masked to the
+    /// flag's width where the value holds such an arm and `None` where it holds
+    /// another; `None` where no arm dispatches the flag. Read from the plan's
+    /// `arm_dispatches` alone.
+    fn arm_dispatch_term(&self, field: &str, flag: &str, ty: &str) -> Option<String> {
+        let sites: Vec<&ArmDispatch<'_>> = self
+            .encode
+            .arm_dispatches
+            .iter()
+            .filter(|d| d.carrier.id == field && d.flag.name == flag)
+            .filter(|d| d.bits == DispatchBits::Derived)
+            .collect();
+        if sites.is_empty() {
+            return None;
+        }
+        let width = sites[0].flag.width;
+        let held = |arm: &Arm| {
+            sites.iter().any(|d| match d.site {
+                UseSite::Arm { tag } => arm.value == Some(tag),
+                UseSite::Default => arm.value.is_none(),
+                UseSite::Embed { .. } => false,
+            })
+        };
+        // The tag of the body's arm, a byte, masked to the flag's bits and
+        // widened to the carrier's type.
+        let bits = |arm: &Arm, body: &str| {
+            let tag = format!("{}::tag_of({body})", arm.child.type_name);
+            let masked = if width >= 8 {
+                tag
+            } else {
+                format!("{tag} & 0x{:X}", (1u64 << width) - 1)
+            };
+            if ty == "u8" {
+                format!("Some({masked})")
+            } else {
+                format!("Some({ty}::from({masked}))")
+            }
+        };
+        // In the entry of an arm (docs/adr/0171) the arm is the entry's, and
+        // its body the entry's own.
+        if let Some((_, arm)) = self.fixed() {
+            return Some(if held(&arm) {
+                bits(&arm, "body")
+            } else {
+                "None".to_string()
+            });
+        }
+        let arms = self.arms();
+        let mut cases: Vec<String> = arms
+            .iter()
+            .filter(|arm| held(arm))
+            .map(|arm| {
+                format!(
+                    "{}{} => {}",
+                    arm.cfg_prefix(),
+                    self.arm_pattern(arm),
+                    bits(arm, "_b")
+                )
+            })
+            .collect();
+        if cases.len() < arms.len() {
+            cases.push("_ => None".to_string());
+        }
+        Some(format!("match src.body() {{ {} }}", cases.join(", ")))
     }
 
     /// The tag the active arm names: read off the source, or, in the entry of
