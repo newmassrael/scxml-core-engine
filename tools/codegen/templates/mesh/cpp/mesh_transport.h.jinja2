@@ -1001,9 +1001,11 @@ static constexpr vsomeip::method_t SOMEIP_CAUSAL_VECTOR_METHOD_{{ target.target_
 {% for m in target.pool_plan.causal_members %}
 //   {{ m.member }} -> instance {{ m.instance }}
 {% endfor %}
-static constexpr std::array<std::pair<const char*, vsomeip::instance_t>, {{ target.pool_plan.causal_members | length }}> CAUSAL_POOL_MEMBERS_{{ target.target_snake | upper }} = {{ '{{' }}
-{% for m in target.pool_plan.causal_members %}    {"{{ m.machine }}", {{ m.instance }}}{% if not loop.last %},{% endif %}
-{% endfor %}{{ '}}' }};
+static constexpr std::array<std::pair<const char*, vsomeip::instance_t>, {{ target.pool_plan.causal_members | length }}> CAUSAL_POOL_MEMBERS_{{ target.target_snake | upper }} = {
+{% for m in target.pool_plan.causal_members %}
+    std::make_pair("{{ m.machine }}", static_cast<vsomeip::instance_t>({{ m.instance }})),
+{% endfor %}
+};
 {% endif %}
 {# Machine-lifetime subscriptions (SCE_MESH.md §13): same constant shape as
    the event_group arm above, resolved from the same vsomeip.json. The list
