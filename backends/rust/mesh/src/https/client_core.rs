@@ -376,11 +376,6 @@ impl ClientCore {
         }
     }
 
-    /// The server machine's name: the peer every [`LinkEvent`] the client tells is of.
-    pub(super) fn server(&self) -> &str {
-        &self.settings.server
-    }
-
     /// Whether the client stopped: it takes no envelope from the core of the machine any more.
     pub(super) fn stopped(&self) -> bool {
         self.stopped

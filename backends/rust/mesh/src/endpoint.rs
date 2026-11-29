@@ -1702,6 +1702,8 @@ mod tests {
     /// for this machine.
     #[test]
     fn an_endpoint_takes_a_frame_for_itself_and_drops_one_for_another_member() {
+        use crate::link::{deliver, LinkEvent};
+
         let mut ecu = endpoint("ecu", "hmi", None);
         let mut hmi = endpoint("hmi", "ecu", None);
         ecu.send(&send("go", "s-7"));
