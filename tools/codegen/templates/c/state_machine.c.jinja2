@@ -168,10 +168,12 @@
                    from the machine's own fields when the `<send>` runs, and the
                    pairs are written, with no script engine, as the JSON object
                    of the event's data or, for a request that carries them as
-                   text only, as that text. §scxml-5.7.1: a pair whose value
-                   failed to compute — or whose location is empty — raises
-                   error.execution and is left out, the message still goes with
-                   the others, and the error ends the block once it has (4.9). */
+                   text only, as that text. A pair whose value failed to compute
+                   refuses the event whole (docs/adr/0167, D1): error.execution,
+                   nothing delivered, and the `return` ends the block (4.9). A
+                   pair whose location is empty raises error.execution and is
+                   left out, the message still goes with the others, and the
+                   error ends the block once it has (§scxml-5.7.1). */
                 {
 {% if json %}
                     sce_forge_wire_t sce_wire_;
@@ -277,10 +279,12 @@
 {% endif %}
 {% endif %}
                         } else {
+                            /* docs/adr/0167, D1: a value that cannot be computed
+                               refuses the event whole. */
                             {{ csym_prefix }}{{ machine }}_raise_platform_error(
                                 sm, {{ csym_prefix | upper }}{{ machine | upper }}_EVENT_ERROR_EXECUTION, ERROR_REASON_EXPRESSION_FAILED,
                                 {{ reason("param_failed", "<send>", param.name) }});
-                            _param_failed = true;
+                            return;
                         }
                     }
 {% else %}
@@ -2796,7 +2800,10 @@ SCE_SM_FN static SCE_C_UNUSED void {{ csym_prefix }}{{ model.name }}_perform_hos
    lowered ahead of the template by `forge::native_action::render` and stored
    on `action.native_action_rendered`, so this branch only emits it. No Lua
    state is touched — this is the one action that runs on a machine with no
-   `lua_State` at all, which is the point of the construct on an MCU. #}
+   `lua_State` at all, which is the point of the construct on an MCU. A call
+   refused — an argument that failed, a payload the delivery did not carry —
+   raises error.execution and `return`s, which ends the block (W3C SCXML 4.9,
+   docs/adr/0167, D4): the exit is written in the call site itself. #}
         /* W3C SCXML G.7: <sce:action name="{{ action.native_action_name }}"> */
         {{ action.native_action_rendered | to_in_predicate_c11(csym_prefix ~ model.name, model.history_states | list) }}
 {% endif %}

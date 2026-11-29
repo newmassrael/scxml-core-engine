@@ -4,8 +4,21 @@
 {# W3C SCXML G.7: <sce:action> native host dispatch. The call site is lowered ahead of
    the template by `forge::native_action::render` and stored on
    `action.native_action_rendered`, so this template only emits it: the same division
-   of labour every backend uses, and the reason one lowering serves them all. An
-   argument that cannot be evaluated costs the call and raises error.execution, and
-   the block goes on, as on every backend (§scxml-5.7.1). No script engine is involved. #}
+   of labour every backend uses, and the reason one lowering serves them all. No script
+   engine is involved.
+
+   A call whose argument can fail (`native_action_fails`) arrives as an expression that
+   is `true` when the argument failed, the call not made and error.execution already
+   raised, and the error ends the block (W3C SCXML 4.9, docs/adr/0167, D4), which
+   `break sceBlock` leaves, as on every backend. It is parenthesised so the closure at
+   its head is not read as the block the `if` opens. #}
                 // W3C SCXML G.7: <sce:action name="{{ action.native_action_name }}">
+{% if action.native_action_fails and in_action_block is defined and in_action_block %}
+                if ({{ action.native_action_rendered }}) {
+                    break sceBlock  // W3C SCXML 4.9: the error ends the block
+                }
+{% elif action.native_action_fails %}
+                _ = {{ action.native_action_rendered }}
+{% else %}
                 {{ action.native_action_rendered }}
+{% endif %}

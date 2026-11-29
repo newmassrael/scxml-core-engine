@@ -207,20 +207,18 @@
    told apart because the engine's setup below is emitted only for the second
    kind, and a machine with none has no engine to set up. #}
 {% set has_engine_params = action.params | rejectattr("is_static_literal") | rejectattr("native_value") | list | length > 0 %}
-{# A param whose failure is its list short of a lower count refuses the event
-   whole where it fails (`Param::native_send_least`), so it never sets the flag
-   the check after the dispatch reads. #}
-{% set has_failing_native_params = action.params | selectattr("native_fails") | rejectattr("native_send_least") | list | length > 0 %}
 {% else %}
 {% set has_dynamic_params = false %}
 {% set has_engine_params = false %}
-{% set has_failing_native_params = false %}
 {% endif %}
 {# W3C SCXML 5.6.2: a <content expr> is read at send time, and one that fails
-   costs what a failing <param> does — reported, the message sent with '' as
-   its value, the block ended — so it rides the same flag. #}
+   costs what a failing <param> a script engine reads does — reported, the
+   message sent with '' as its value, the block ended — so it rides the same
+   flag. A param lowered to native code refuses the event whole where it fails
+   (docs/adr/0167, D1), so it never sets the flag the check after the dispatch
+   reads. #}
 {% set content_expr = action.contentexpr and model.needs_script_engine and not has_params and not has_namelist and not action.content %}
-{% set payload_can_fail = has_engine_params or has_failing_native_params or content_expr or action.native_content_value_fails %}
+{% set payload_can_fail = has_engine_params or content_expr or action.native_content_value_fails %}
 {# The event name every event-carrying arm uses: the prologue's evaluation
    when there is an `eventexpr`, nothing to resolve otherwise. #}
 {% set dyn_event = (action.eventexpr and model.needs_script_engine and not action.event) or action.native_event %}
@@ -237,8 +235,11 @@
    arms below only read the locals this prologue leaves. The first failure is
    one error.execution carrying the send id, the message goes nowhere, and —
    the error having been raised while the element was processed — the block
-   ends (W3C SCXML 4.9). A <param> is not one of these: §5.7.1 leaves its pair
-   out and the message still goes, which the payload below keeps. #}
+   ends (W3C SCXML 4.9). Under `datamodel="sce-static"` a <param> whose value
+   cannot be computed is one of these too: the message is whole or not sent
+   (docs/adr/0167, D1), which the payload below refuses where the value fails.
+   One a script engine reads is not: §5.7.1 leaves its pair out and the message
+   still goes, which the payload below keeps. #}
 {# Under `datamodel="sce-static"` an `eventexpr` and a `targetexpr` are lowered to
    the strings they compute (`Action::native_event`, `Action::native_target`), and a
    `delayexpr` to the milliseconds it computes (`Action::native_delay_ms`,
@@ -663,8 +664,12 @@
 {% if param.is_static_literal %}
         wire_params.entry("{{ param.name | escape_rust }}".to_string()).or_default().push(::sce_rust_runtime::ScriptValue::String("{{ param.static_value | escape_rust }}".to_string()));
 {% elif param.native_value and param.native_fails %}
-        // W3C SCXML 5.7.1: the value is computed from the machine's fields; a
-        // checked operation that overflows leaves the pair out and says so.
+        // docs/adr/0167, D1: the value is computed from the machine's fields, and
+        // one that cannot be computed refuses the event whole: one error carrying
+        // the send id, nothing delivered, and the error ends the block (W3C SCXML
+        // 6.2, 4.9). Every action list of a Rust machine is a labelled block
+        // (`in_action_block`), so the break ends it, as the arguments' own
+        // refusals above do.
         match (|| -> Result<::sce_rust_runtime::ScriptValue, sce_forge_runtime::algorithm::AlgorithmError> {
             Ok({{ param.native_value | rust_in_predicate }})
         })() {
@@ -674,31 +679,23 @@
             Err(_) => {
 {% if param.native_send_least %}
 {# docs/adr/0086, section 15.6 (`Param::native_send_least`): the failure is the
-   list falling short of the lower count of the field it is sent as. That is not
-   a value that could not be read, whose pair §scxml-5.7.1 leaves out while the
-   message still goes: sent without the pair, the event would be refused again
-   where it is read, a second error.execution for the one short list. The event
-   is refused here, whole, before any arm below delivers it. Every action list
-   of a Rust machine is a labelled block (`in_action_block`), so the break ends
-   it, as the arguments' own refusals above do. #}
+   list falling short of the lower count of the field it is sent as, which is
+   named as such: a value the event cannot carry. #}
                 ::sce_rust_runtime::sce_log_error!("send param '{{ param.name | escape_rust }}' is short of its field's lower count");
-                // docs/adr/0086, section 15.6: the list is short of its field's
-                // lower count, so the event is refused whole: one error, nothing
-                // delivered, and the error ends the block (W3C SCXML 6.2.3, 4.9).
 {% if 'error.execution' in model.events %}
                 let mut err_meta = sce_rust_runtime::EventWithMetadata::platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::ParamUnfit, "<send> <param name='{{ param.name | escape_rust }}'> holds fewer elements than the {{ param.native_send_least }} its field's type declares, so the event is not sent");
                 err_meta.carry_send_id(send_id);
                 engine.raise(err_meta);
 {% endif %}
-                break 'action_block;
 {% else %}
-                ::sce_rust_runtime::sce_log_error!("send param '{{ param.name | escape_rust }}' overflowed or failed");
+                ::sce_rust_runtime::sce_log_error!("send param '{{ param.name | escape_rust }}' overflowed or failed, so the event is not sent");
 {% if 'error.execution' in model.events %}
-                engine.raise(sce_rust_runtime::EventWithMetadata::platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::LocationInvalid, "<send> <param name='{{ param.name | escape_rust }}'> could not be read"));
+                let mut err_meta = sce_rust_runtime::EventWithMetadata::platform_error({{ machine_name }}Event::{{ 'error.execution' | to_event_variant }}, ::sce_rust_runtime::ErrorReason::ExpressionFailed, "<send> <param name='{{ param.name | escape_rust }}'> could not be computed, so the event is not sent");
+                err_meta.carry_send_id(send_id);
+                engine.raise(err_meta);
 {% endif %}
-                // W3C SCXML 5.7.1: the pair is left out; 4.9: the block stops after the send.
-                _param_failed = true;
 {% endif %}
+                break 'action_block;
             }
         }
 {% elif param.native_value %}

@@ -6,6 +6,20 @@
    lowered ahead of the template by `forge::native_action::render` and stored
    on `action.native_action_rendered`, so this template only emits it — the
    same division of labour every backend's sibling uses, and the reason one
-   lowering serves six. No script engine is involved. #}
+   lowering serves six. No script engine is involved.
+
+   A call that can refuse — an argument that failed, a payload the delivery did
+   not carry (`native_action_fails`) — arrives as an expression that is `true`
+   when it refused, `error.execution` already raised, and the refusal ends the
+   block (W3C SCXML 4.9, docs/adr/0167, D4), which `block_exit` leaves, as it
+   does for every other element that raised. #}
                 // W3C SCXML G.7: <sce:action name="{{ action.native_action_name }}">
+{% if action.native_action_fails %}
+                if (SCE_EXPECT_FALSE({{ action.native_action_rendered }})) {
+{% if block_exit is defined and block_exit %}
+                    {{ block_exit }}
+{% endif %}
+                }
+{% else %}
                 {{ action.native_action_rendered }}
+{% endif %}

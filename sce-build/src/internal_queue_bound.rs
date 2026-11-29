@@ -58,12 +58,14 @@
 //!   `no_std` a delayed one raises at once); a computed `targetexpr` handed to
 //!   `Engine::send_to_target` (std), its event when the target is `#_internal`;
 //!   `error.execution` for an argument that cannot be evaluated or a type,
-//!   target or delay refused, and once more for each `<param>` that cannot be
-//!   read, the message still going before the block ends; `error.communication`
-//!   for a target nothing answers at (`#_parent` under `no_std`). Counted as its
-//!   delivery (its event, or the error of a refusal or of a delivery nothing
-//!   answers) with one for each fallible `<param>` and content before it, or
-//!   one for an argument that stops it. A delayed send to anything
+//!   target or delay refused, and for a `<param>` whose value cannot be
+//!   computed under `sce-static`, which discards the message and ends the block
+//!   (docs/adr/0167, D1); once more for a `<param>` a script engine cannot read
+//!   or a `<content expr>` that fails, the message still going before the block
+//!   ends; `error.communication` for a target nothing answers at (`#_parent`
+//!   under `no_std`). Counted as its delivery (its event, or the error of a
+//!   refusal or of a delivery nothing answers) with one for each such `<param>`
+//!   and content before it, or one for an argument that stops it. A delayed send to anything
 //!   but this session's external queue is not proven: it is delivered after
 //!   the macrostep that made it. An internal send whose event name is computed
 //!   is not proven: it can raise any event the document names.
@@ -89,10 +91,11 @@
 //!   after the passes before it.
 //! - `actions/native_action.rs.jinja2` (the call `forge::native_action`
 //!   renders): `error.execution` when an argument fails or the payload it reads
-//!   was not delivered, and only when the model declares that event; the block
-//!   goes on. One for each `<sce:action>` with an argument; one with none is a
-//!   bare host call (`forge::native_action`, `CallRendering::lower`) and
-//!   raises nothing.
+//!   was not delivered, and only when the model declares that event; the call
+//!   is refused and the block ends (docs/adr/0167, D4). Counted as a statement
+//!   that fails, one per block at most, so a loop of them raises one however
+//!   many passes it makes; one with no argument is a bare host call
+//!   (`forge::native_action`, `CallRendering::lower`) and raises nothing.
 //! - `entry_exit_actions.rs.jinja2`: `done.state.<parent>` on entering a
 //!   `<final>` whose parent is a state, and `done.state.<grandparent>` when the
 //!   `<parallel>` above it completes; `error.execution` for each `<donedata>`
@@ -478,9 +481,10 @@ impl<'m> Analysis<'m> {
             "sce_setverdict" | "sce_start_timer" | "sce_stop_timer" => Ok(Cost::NONE),
             // A native action with no argument is a bare host call, which
             // cannot fail; one with arguments raises when one fails or the
-            // payload it reads was not delivered.
+            // payload it reads was not delivered, and the call refused ends
+            // the block (docs/adr/0167, D4).
             "native_action" if action.params.is_empty() => Ok(Cost::NONE),
-            "native_action" => Ok(Cost::completing(self.execution_error())),
+            "native_action" => Ok(Cost::ending(self.execution_error())),
             "if" => self.conditional(action),
             "foreach" => self.foreach(action),
             "script" if action.content.is_empty() => Ok(Cost::NONE),
@@ -597,15 +601,18 @@ impl<'m> Analysis<'m> {
             || action.target_unsupported
             || (action.delay_invalid && action.delayexpr.is_empty());
 
-        let failing_params = action
+        // A `<param>` a script engine reads raises its own error and the message
+        // still goes; one lowered to native code that can fail refuses the
+        // message whole, one error and nothing delivered (docs/adr/0167, D1),
+        // which the argument error below counts.
+        let read_params = action
             .params
             .iter()
-            .filter(|param| {
-                !param.is_static_literal && (param.native_value.is_empty() || param.native_fails)
-            })
+            .filter(|param| !param.is_static_literal && param.native_value.is_empty())
             .count();
+        let refusing_param = action.params.iter().any(|param| param.native_fails);
         let failing_values = if self.raises_execution {
-            failing_params + usize::from(action.native_content_value_fails)
+            read_params + usize::from(action.native_content_value_fails)
         } else {
             0
         };
@@ -617,6 +624,7 @@ impl<'m> Analysis<'m> {
         let can_fail = refused
             || journal
             || failing_values > 0
+            || refusing_param
             || !(to_internal || to_own_external)
             || computed_event
             || computed_target
@@ -667,9 +675,10 @@ impl<'m> Analysis<'m> {
         } else {
             0
         };
-        // An argument that cannot be evaluated raises one error and sends
-        // nothing; otherwise each failed value raises its own, the message
-        // goes, and the block ends.
+        // An argument that cannot be evaluated, or a value lowered to native
+        // code that cannot be computed, raises one error and sends nothing;
+        // otherwise each value a script engine could not read raises its own,
+        // the message goes, and the block ends.
         let ends = if can_fail {
             error.max(failing_values.saturating_add(delivered.max(after_payload)))
         } else {
@@ -1553,19 +1562,40 @@ mod tests {
         assert_eq!(doc.bound(), chain(1, 0));
     }
 
-    /// A native action's error does not end its block, so each one counts.
+    /// A native action's error ends its block (docs/adr/0167, D4), so two in
+    /// one block raise one between them.
     #[test]
-    fn each_native_action_counts_its_error() {
+    fn a_native_actions_error_ends_its_block() {
         let doc = Doc::new()
             .names("error.execution")
             .state("a", None)
             .entry("a", vec![native_action("open"), native_action("close")]);
-        assert_eq!(doc.bound(), chain(2, 0));
+        assert_eq!(doc.bound(), chain(1, 0));
 
         let without_the_event = Doc::new()
             .state("a", None)
             .entry("a", vec![native_action("open"), native_action("close")]);
         assert_eq!(without_the_event.bound().depth(), Some(0));
+    }
+
+    /// A loop whose body calls the host once per pass raises one error however
+    /// many items it walks: the first refused call ends the loop and its block
+    /// (docs/adr/0167, D4), where a call that let its block go on counted one
+    /// for every pass.
+    #[test]
+    fn a_loop_of_native_actions_raises_one_error() {
+        let doc = Doc::new()
+            .names("error.execution")
+            .list("items", 8)
+            .state("a", None)
+            .entry(
+                "a",
+                vec![foreach_over(
+                    "items",
+                    vec![native_action("each"), native_action("also")],
+                )],
+            );
+        assert_eq!(doc.bound(), chain(1, 0));
     }
 
     /// A native action with no argument cannot fail, so a document of them
@@ -1604,10 +1634,12 @@ mod tests {
         assert_eq!(doc.bound(), chain(3, 0));
     }
 
-    /// A `<send>` goes with the pairs it could read, each failed `<param>`
-    /// having raised its error, and then the block ends.
+    /// A `<send>` whose `<param>` value cannot be computed is not sent: one
+    /// error, however many of its values can fail, and the block ends
+    /// (docs/adr/0167, D1), where a message that went without the pairs counted
+    /// one error for each.
     #[test]
-    fn each_failing_param_of_a_send_counts() {
+    fn a_send_whose_value_fails_counts_one_error() {
         let failing_param = Param {
             name: "n".to_string(),
             native_value: "self.n.checked_add(1)".to_string(),
@@ -1624,9 +1656,10 @@ mod tests {
             .names("error.execution")
             .state("a", None)
             .entry("a", vec![send]);
-        // Two param errors: it goes to this session's external queue, which
-        // nothing refuses, so its delivery adds nothing here.
-        assert_eq!(doc.bound(), chain(2, 0));
+        // One refusal: the first value that fails refuses the message, which
+        // would have gone to this session's external queue and added nothing
+        // here.
+        assert_eq!(doc.bound(), chain(1, 0));
     }
 
     /// Entering a `<final>` computes its `<donedata>`, and each `<param>` that

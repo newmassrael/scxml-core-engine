@@ -248,19 +248,20 @@ class StaticHostParamsTest {
         }
     }
 
-    // W3C SCXML 5.7.1: a `<param>` whose value cannot be computed — here a
-    // multiplication a 32-bit field cannot hold — is reported with
-    // `error.execution` and its pair left out, while the message still goes and
-    // the invocation still starts. `errors` counts the reports the document
-    // took, one for the send's pair, one for the content that could not be
-    // computed and one for the invoke, so a pair dropped in silence is told from
-    // one reported.
+    // A `<param>` whose value cannot be computed — here a multiplication a
+    // 32-bit field cannot hold — is reported with `error.execution`: a send's
+    // refuses its message whole (docs/adr/0167, D1), so the request that carries
+    // `boom` is never made and the other four go, and an invoke's is left out
+    // while the invocation still starts (W3C SCXML 5.7.1). `errors` counts the
+    // reports the document took, one for the send, one for the content that
+    // could not be computed and one for the invoke, so a value dropped in
+    // silence is told from one reported.
     @Test
     fun aParamWhoseValueCannotBeComputedIsReportedAndLeftOut() {
         started { sm, host ->
             drive(sm, StatechartStaticHostParamsEvent.Bump, StatechartStaticHostParamsEvent.Go)
 
-            assertEquals(4, host.sends.size, "every send still went, the one whose value failed among them")
+            assertEquals(4, host.sends.size, "the four sends that held went, and the one whose value failed did not")
             assertEquals(1, host.starts.size, "the invoke still started")
             assertEquals(
                 3u,

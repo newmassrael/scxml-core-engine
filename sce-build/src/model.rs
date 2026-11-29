@@ -595,6 +595,22 @@ pub struct Action {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     #[cfg_attr(test, schemars(skip))]
     pub native_action_rendered: String,
+    /// Codegen-internal: whether [`Self::native_action_rendered`] can refuse its
+    /// call — an argument whose computation failed, or a typed payload the
+    /// call reads that the delivery did not carry. Either raises
+    /// `error.execution` and ends the block the call stands in (§scxml-4.9,
+    /// docs/adr/0167, D4), wherever it stands.
+    ///
+    /// When set, `native_action_rendered` is not a statement but an expression
+    /// that makes the call, or refuses it and raises, and is `true` when it
+    /// refused; the dispatcher emits the exit of the block it renders the
+    /// action in after a `true`, as it does for [`Self::native_fails`].
+    /// `false` for a call that cannot refuse, which is a statement, and on a
+    /// backend whose refusal is a statement with the exit written in it (C,
+    /// Python: `forge::native_action::refusal_is_expression`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(test, schemars(skip))]
+    pub native_action_fails: bool,
     /// Codegen-internal: the whole statement this action lowered to in the
     /// rendering backend's own code — an `<assign>`, a `<log>`, an
     /// `<sce:append>` or `<sce:clear>` of a `sce-static` document, written by
@@ -1560,18 +1576,19 @@ pub struct Param {
     /// Codegen-internal: whether [`Self::native_value`] or
     /// [`Self::native_seed`] can fail — a checked integer operation. Then it
     /// is not an expression but one that must run where its failure is
-    /// received, and a failure leaves the pair out and raises
-    /// `error.execution` (§scxml-5.7.1), as one a script engine could not
-    /// evaluate does.
+    /// received. A failure raises `error.execution`: a `<send>`'s refuses its
+    /// message whole, nothing delivered and the block ended (§scxml-6.2,
+    /// §scxml-4.9; docs/adr/0167, D1), and an `<invoke>`'s leaves the pair out
+    /// (§scxml-5.7.1), as one a script engine could not evaluate does.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(test, schemars(skip))]
     pub native_fails: bool,
     /// Codegen-internal: the lower count of the field a `<send>` writes this
     /// param's list into that the list's own type does not prove, which the
     /// send holds it to when it runs (docs/adr/0086, section 15.6); `None` for
-    /// every other param. A list short of it is not a value that could not be
-    /// read, whose pair §scxml-5.7.1 leaves out while the message still goes,
-    /// but a value the event cannot carry: the event is refused whole, one
+    /// every other param. A list short of it is a value the event cannot
+    /// carry, named as such: the event is refused whole, as a value that cannot
+    /// be computed refuses it (docs/adr/0167, D1), one
     /// `error.execution` and nothing delivered, and the error ends the block
     /// (§scxml-4.9). Sent without the pair instead, the event is refused again
     /// where it is read, a second error for the one short list. A template

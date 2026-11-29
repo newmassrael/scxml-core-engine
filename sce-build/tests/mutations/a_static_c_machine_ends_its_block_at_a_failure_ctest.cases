@@ -82,8 +82,8 @@ PY
 
 mutation_case "a host action is called with the argument that failed" <<'PY'
 edit("sce-build/src/forge/static_lowering.rs",
-     "if (sce_failure_.failed) {{ {failed} }} else {{ {callee}(sm->actions.user_data{names}); }} }}\"",
-     "if (sce_failure_.failed) {{ {failed} }} {{ {callee}(sm->actions.user_data{names}); }} }}\"")
+     "if (sce_failure_.failed) {{ {failed} return; }} {callee}(sm->actions.user_data{names}); }}\"",
+     "if (sce_failure_.failed) {{ {failed} }} {callee}(sm->actions.user_data{names}); }}\"")
 PY
 
 # ── Content that reads a payload runs for a payload ────────────────
@@ -247,9 +247,9 @@ edit("tools/codegen/templates/c/state_machine.c.jinja2",
 PY
 
 # `static_send_params`: `bad` sends `partial` with `total` and a `part` that is
-# `small + small` over a uint8 holding 250. The pair that failed is left out and the
-# message goes; the receiver finds `part` missing and refuses it, which is the
-# second `error.execution` of the step — a pair written anyway is no refusal there.
+# `small + small` over a uint8 holding 250. The value that failed refuses the
+# message whole (docs/adr/0167, D1): one `error.execution`, nothing sent — a pair
+# written anyway sends the message, which the receiver takes with no refusal.
 
 mutation_case "a send param whose value failed is written anyway" <<'PY'
 edit("tools/codegen/templates/c/state_machine.c.jinja2",

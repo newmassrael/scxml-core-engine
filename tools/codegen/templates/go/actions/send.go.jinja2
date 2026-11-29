@@ -173,8 +173,11 @@
    arms below only read the locals this prologue leaves. The first failure is
    one error.execution, the message goes nowhere, and — the error having been
    raised while the element was processed — the block ends (W3C SCXML 4.9).
-   A <param> is not one of these: §5.7.1 leaves its pair out and the message
-   still goes, which the payload below keeps.
+   Under `datamodel="sce-static"` a <param> whose value cannot be computed is
+   one of these too: the message is whole or not sent (docs/adr/0167, D1),
+   which the payload below refuses where the value fails. One a script engine
+   reads is not: §5.7.1 leaves its pair out and the message still goes, which
+   the payload below keeps.
 
    The whole element is one Go block, so two sends in one action block do not
    declare the same locals twice. #}
@@ -475,9 +478,9 @@
 	// W3C SCXML 6.2: Evaluate <param> expressions at send time
 	{
 {% if has_dynamic_params %}
-		// W3C SCXML 5.7.1 + 4.9: a <param> that cannot be read is reported
-		// and its pair left out, and the message still goes; the error ends
-		// the block once it has. Read at the end of this element.
+		// W3C SCXML 5.7.1 + 4.9: a <param> a script engine cannot read is
+		// reported and its pair left out, and the message still goes; the
+		// error ends the block once it has. Read at the end of this element.
 		paramFailed := false
 {# `datamodel="sce-static"`: a param's value is native code
    (`Param::native_value`), read from the machine's own fields, so no script
@@ -510,43 +513,33 @@
 		parts = append(parts, sce.EventDataParam{Name: "{{ param.name | escape_go }}", Value: "{{ param.static_value | escape_go }}"})
 {% elif param.native_value %}
 {# The value is what `ScriptValueToJSON` writes as the pair's JSON value. A
-   checked operation that overflows records its failure and answers a zero: the
-   evaluation that failed, reported, and the pair left out (§scxml-5.7.1) while
-   the message still goes. #}
+   checked operation that overflows records its failure and answers a zero: a
+   value that cannot be computed, which refuses the event whole (docs/adr/0167,
+   D1): one error carrying the send id, nothing delivered, and the error ends
+   the block (W3C SCXML 6.2, 4.9). Every action list of a Go machine is a
+   function of its own (`in_action_block`), so the return ends the block, as the
+   arguments' own refusals above do. #}
 		{
 {% if param.native_fails %}
 			var sceFailure scealgorithm.Failure
 {% endif %}
 			sceValue := {{ param.native_value }}
 {% if param.native_fails %}
-			if !sceFailure.Failed() {
-				parts = append(parts, sce.EventDataParam{Name: "{{ param.name | escape_go }}", Value: sceValue})
-			} else {
-{% if param.native_send_least %}
-{# docs/adr/0086, section 15.6 (`Param::native_send_least`): the failure is the
-   list falling short of the lower count of the field it is sent as. That is not
-   a value that could not be read, whose pair §scxml-5.7.1 leaves out while the
-   message still goes: sent without the pair, the event would be refused again
-   where it is read, a second error.execution for the one short list. The event
-   is refused here, whole, before any arm below delivers it. Every action list
-   of a Go machine is a function of its own (`in_action_block`), so the return
-   ends the block, as the arguments' own refusals above do. #}
-				// docs/adr/0086, section 15.6: the list is short of its field's
-				// lower count, so the event is refused whole: one error, nothing
-				// delivered, and the error ends the block (W3C SCXML 6.2.3, 4.9).
+			if sceFailure.Failed() {
 {% if 'error.execution' in model.events %}
+{% if param.native_send_least %}
+				// docs/adr/0086, section 15.6: the list is short of its field's
+				// lower count, a value the event cannot carry.
 				errEvt := sce.NewPlatformError({{ machine_name }}Event{{ 'error.execution' | to_event_variant }}, sceerrorreason.ErrorReasonParamUnfit, "<send> <param name='{{ param.name | escape_go }}'> holds fewer elements than the {{ param.native_send_least }} its field's type declares, so the event is not sent")
+{% else %}
+				errEvt := sce.NewPlatformError({{ machine_name }}Event{{ 'error.execution' | to_event_variant }}, sceerrorreason.ErrorReasonExpressionFailed, "<send> <param name='{{ param.name | escape_go }}'> could not be computed, so the event is not sent")
+{% endif %}
 				errEvt.Metadata.SendID = {{ send_id_go }}
 				engine.Raise(errEvt)
 {% endif %}
-				return
-{% else %}
-{% if 'error.execution' in model.events %}
-				engine.Raise(sce.NewPlatformError({{ machine_name }}Event{{ 'error.execution' | to_event_variant }}, sceerrorreason.ErrorReasonExpressionFailed, "<send> <param name='{{ param.name | escape_go }}'> failed to evaluate"))
-{% endif %}
-				paramFailed = true
-{% endif %}
+				return  // W3C SCXML 6.2 + 4.9: nothing delivered, and the error ends the block
 			}
+			parts = append(parts, sce.EventDataParam{Name: "{{ param.name | escape_go }}", Value: sceValue})
 {% else %}
 			parts = append(parts, sce.EventDataParam{Name: "{{ param.name | escape_go }}", Value: sceValue})
 {% endif %}

@@ -3751,17 +3751,24 @@ pub trait StaticTarget {
     }
     /// `statement`, a call whose arguments can fail, run where its failure is
     /// received: a failure stops it before it happens, and `failed` runs
-    /// instead. A statement, not an expression: the call sits inside the text
-    /// a host action renders, which does not yet end its block on a failure.
+    /// instead. An expression that is `true` when it failed, as
+    /// [`Self::receiving_statement`]'s is: the error ends the block the call
+    /// stands in (§scxml-4.9, docs/adr/0167, D4), and which block that is, and
+    /// what leaves it, the dispatcher knows from where it renders the action
+    /// (`Action::native_action_fails`).
     fn receiving_call(&self, statement: &str, failed: &str) -> String;
     /// [`Self::receiving_call`] for the host call `callee(args…)`, given as the
     /// finished `statement` and as the parts it was made of.
     ///
-    /// The default is the statement, which is right where a failing argument
-    /// leaves before the call is made. A target whose failed argument is still
-    /// a value computes every argument first and calls only when none failed;
-    /// one that has to name the type it holds each in meanwhile — C has no
-    /// `auto` — reads `arg_types`, the declared type of each argument.
+    /// The default is the call as [`Self::receiving_call`] receives it, which is
+    /// right where a failing argument leaves before the call is made. A target
+    /// whose failed argument is still a value computes every argument first and
+    /// calls only when none failed; one that has to name the type it holds each
+    /// in meanwhile — C has no `auto` — reads `arg_types`, the declared type of
+    /// each argument. A target whose block is left by a statement the call can
+    /// hold — C's `return`, Python's `_ActionAbort` — answers that statement
+    /// with the exit written in its failure arm instead
+    /// (`forge::native_action::refusal_is_expression`).
     fn receiving_host_call(
         &self,
         statement: &str,
@@ -5066,10 +5073,9 @@ impl StaticTarget for KotlinTarget {
             Self::then_true(failed)
         )
     }
+    // The call answers `false`, and a failure `true` once it has raised.
     fn receiving_call(&self, statement: &str, failed: &str) -> String {
-        format!(
-            "try {{ {statement} }} catch (_: com.sce.forge.runtime.AlgorithmFailure) {{ {failed} }}"
-        )
+        self.receiving_statement(statement, failed)
     }
     fn receiving_condition(&self, value: &str, failed: &str, flag: &str) -> String {
         let after: Vec<&str> = [failed, flag]
@@ -7655,16 +7661,9 @@ impl StaticTarget for RustTarget {
             "}".to_string(),
         ])
     }
+    // The `match` the statement runs in, which answers whether it failed.
     fn receiving_call(&self, statement: &str, failed: &str) -> String {
-        let run = format!(
-            "(|| -> Result<(), sce_forge_runtime::algorithm::AlgorithmError> {{ {statement} Ok(()) }})()"
-        );
-        // With nothing to raise, the statement is skipped and that is all.
-        if failed.is_empty() {
-            format!("let _ = {run};")
-        } else {
-            format!("if {run}.is_err() {{ {failed} }}")
-        }
+        self.receiving_statement(statement, failed)
     }
     fn receiving_condition(&self, value: &str, failed: &str, flag: &str) -> String {
         // A guard with nothing to raise and no flag to set (a transition's `cond`) is false when
@@ -16009,8 +16008,9 @@ impl StaticTarget for CppTarget {
     }
     // A failed checked operation is a value, so the call could not be stopped
     // after its arguments were evaluated: each is computed into a local first,
-    // and the host is called only when none of them failed. A block of its own,
-    // so two calls in one scope do not declare the same locals.
+    // and the host is called only when none of them failed. A lambda of its
+    // own, so two calls in one scope do not declare the same locals, which
+    // answers whether the call was refused.
     fn receiving_host_call(
         &self,
         _statement: &str,
@@ -16026,8 +16026,8 @@ impl StaticTarget for CppTarget {
             .collect();
         let names: Vec<String> = (0..args.len()).map(|i| format!("sce_arg{i}")).collect();
         format!(
-            "{{ SCE::Forge::AlgorithmFailure sce_failure_; {locals}\
-             if (sce_failure_.failed()) {{ {failed} }} else {{ {callee}({}); }} }}",
+            "([&]() -> bool {{ SCE::Forge::AlgorithmFailure sce_failure_; {locals}\
+             if (sce_failure_.failed()) {{ {failed} return true; }} {callee}({}); return false; }})()",
             names.join(", ")
         )
     }
@@ -17772,8 +17772,9 @@ impl StaticTarget for GoTarget<'_> {
     }
     // A failed checked operation is a value, so the call could not be stopped
     // after its arguments were evaluated: each is computed into a local first,
-    // and the host is called only when none of them failed. A block of its own,
-    // so two calls in one scope do not declare the same locals.
+    // and the host is called only when none of them failed. A function literal
+    // of its own, so two calls in one scope do not declare the same locals,
+    // which answers whether the call was refused.
     fn receiving_host_call(
         &self,
         _statement: &str,
@@ -17789,9 +17790,9 @@ impl StaticTarget for GoTarget<'_> {
             .collect();
         let names: Vec<String> = (0..args.len()).map(|i| format!("sceArg{i}")).collect();
         format!(
-            "{{ var sceFailure scealgorithm.Failure; {locals}\
-             if sceFailure.Failed() {{ {} }} else {{ {callee}({}) }} }}",
-            Self::then(&[failed]),
+            "func() bool {{ var sceFailure scealgorithm.Failure; {locals}\
+             if sceFailure.Failed() {{ {} }}; {callee}({}); return false }}()",
+            Self::then(&[failed, "return true"]),
             names.join(", ")
         )
     }
@@ -19168,9 +19169,9 @@ impl StaticTarget for PythonTarget {
         Self::guarded(statement, failed)
     }
     // A host call whose argument failed is not made — the exception leaves the
-    // statement before the call — and `error.execution` is raised in its place.
-    // The block does not end, as on Kotlin, Rust, Go and C++: a host action's
-    // failed argument costs the call and not the statements after it.
+    // statement before the call — `error.execution` is raised in its place, and
+    // the block ends (§scxml-4.9, docs/adr/0167, D4) by the `_ActionAbort` every
+    // block catches, raised here where the failure is received.
     fn receiving_host_call(
         &self,
         statement: &str,
@@ -19179,8 +19180,14 @@ impl StaticTarget for PythonTarget {
         _arg_types: &[EntryType],
         failed: &str,
     ) -> String {
-        let on_failure = if failed.is_empty() { "pass" } else { failed };
-        format!("try:\n    {statement}\nexcept sce_algorithm.AlgorithmFailure:\n    {on_failure}")
+        let raised = if failed.is_empty() {
+            String::new()
+        } else {
+            format!("\n    {failed}")
+        };
+        format!(
+            "try:\n    {statement}\nexcept sce_algorithm.AlgorithmFailure:{raised}\n    raise _ActionAbort"
+        )
     }
     // The condition is computed where a helper can catch the exception: a
     // `lambda` is the only expression Python has that defers one. The helper
@@ -23262,9 +23269,10 @@ impl StaticTarget for CTarget {
     // after its arguments were evaluated: each is computed into a local of its
     // declared type first, and the host is called only when none of them
     // failed. A block of its own, so two calls in one scope do not declare the
-    // same locals. The block does not end: a host action's failed argument
-    // costs the call and not the statements after it, as on every backend.
-    // `callee` is the vtable member, which is handed the host's own state first.
+    // same locals. A failed argument ends the block (§scxml-4.9, docs/adr/0167,
+    // D4), which the `return` of the function every block is leaves, as
+    // [`Self::receiving_statement`]'s does. `callee` is the vtable member,
+    // which is handed the host's own state first.
     fn receiving_host_call(
         &self,
         _statement: &str,
@@ -23295,7 +23303,7 @@ impl StaticTarget for CTarget {
         let names: String = (0..args.len()).map(|i| format!(", sce_arg{i}")).collect();
         format!(
             "{{ sce_forge_algorithm_failure_t sce_failure_ = {{0}}; {locals}\
-             if (sce_failure_.failed) {{ {failed} }} else {{ {callee}(sm->actions.user_data{names}); }} }}"
+             if (sce_failure_.failed) {{ {failed} return; }} {callee}(sm->actions.user_data{names}); }}"
         )
     }
     // The head of the `if`: the verdict is `false` when the condition failed,
@@ -25533,8 +25541,9 @@ impl StaticTarget for SwiftTarget {
     }
     // Each argument is computed into a local first and the host is called after them
     // in the same `do`, so an argument that throws calls nothing; the `catch` raises
-    // in the call's place and the block goes on. A block of its own, so two calls in
-    // one scope do not declare the same locals.
+    // in the call's place, and the closure answers that the call was refused, which
+    // ends the block (§scxml-4.9, docs/adr/0167, D4). A closure of its own, so two
+    // calls in one scope do not declare the same locals.
     fn receiving_host_call(
         &self,
         _statement: &str,
@@ -25558,9 +25567,9 @@ impl StaticTarget for SwiftTarget {
             .collect();
         let names: Vec<String> = (0..args.len()).map(|i| format!("sceArg{i}")).collect();
         format!(
-            "do {{ {locals}{callee}({}) }} catch {{ {} }}",
+            "{{ () -> Bool in do {{ {locals}{callee}({}); return false }} catch {{ {} }} }}()",
             names.join(", "),
-            Self::then(&[failed]),
+            Self::then(&[failed, "return true"]),
         )
     }
     fn receiving_condition(&self, value: &str, failed: &str, flag: &str) -> String {
@@ -25948,9 +25957,12 @@ pub(crate) fn lower_static_argument(
 
 /// `statement` — a host call whose arguments can fail — run where the failure
 /// is received, with `error.execution` naming `construct` in its place when
-/// the document declares that event (E12 D5). `args` is each argument's lowered
-/// text with the type it is held in. `None` for a backend that does not lower
-/// the model.
+/// the document declares that event (E12 D5), and the call refused: an
+/// expression that is `true` when it was, or, where
+/// [`crate::forge::native_action::refusal_is_expression`] says so, the
+/// statement with the block's exit written in it (docs/adr/0167, D4). `args`
+/// is each argument's lowered text with the type it is held in. `None` for a
+/// backend that does not lower the model.
 pub(crate) fn receive_static_statement(
     lang: Language,
     statement: &str,

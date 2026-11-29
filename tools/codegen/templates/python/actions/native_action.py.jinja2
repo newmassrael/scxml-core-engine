@@ -8,11 +8,12 @@
    `action.native_action_rendered`, so this macro only places it at the
    caller's indent. This backend's dispatcher hands each action the literal
    whitespace prefix its context needs, which a multi-line body would carry only
-   on its first line, so the arg-bearing form outside `sce-static` is ONE line:
-   it binds the typed payload with `:=` inside the `if` that checks it is there
-   — the same tag check the other five spell as a block. A `sce-static` call
-   whose argument can fail is the lines of the `try` block that receives it, and
-   each of them takes the indent here. #}
+   on its first line, so each line of the call site takes the indent here: the
+   `if` that binds the typed payload with `:=` and checks it is there, and the
+   `try` block that receives a `sce-static` call whose argument can fail. A
+   call refused — an argument that failed, a payload the delivery did not carry
+   — raises error.execution and `_ActionAbort`, which ends the block (W3C SCXML
+   4.9, docs/adr/0167, D4). #}
 {%- macro emit(action, indent, machine_name, model) -%}
 {{ indent }}# W3C SCXML G.7: <sce:action name="{{ action.native_action_name }}">
 {% if '\n' in action.native_action_rendered -%}

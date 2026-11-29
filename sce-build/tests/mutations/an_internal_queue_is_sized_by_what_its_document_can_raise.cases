@@ -58,7 +58,7 @@ PY
 # A native action's error, which does not end its block, is not counted.
 mutation_case "a native action's error is not counted" <<'PY'
 edit("sce-build/src/internal_queue_bound.rs",
-     r'''            "native_action" => Ok(Cost::completing(self.execution_error())),''',
+     r'''            "native_action" => Ok(Cost::ending(self.execution_error())),''',
      r'''            "native_action" => Ok(Cost::NONE),''')
 PY
 
@@ -80,8 +80,8 @@ PY
 # A `<param>` of a `<send>` that cannot be read raises nothing.
 mutation_case "a failing send param is not counted" <<'PY'
 edit("sce-build/src/internal_queue_bound.rs",
-     r'''            failing_params + usize::from(action.native_content_value_fails)''',
-     r'''            usize::from(action.native_content_value_fails)''')
+     r'''        let refusing_param = action.params.iter().any(|param| param.native_fails);''',
+     r'''        let refusing_param = false;''')
 PY
 
 # A `<send>` to `#_internal` puts nothing on the internal queue.

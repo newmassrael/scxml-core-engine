@@ -13,9 +13,9 @@
 //   * `static_host_call`: each argument is read when the call is made — one call
 //     per entry of `idle`, with the datamodel as it stood.
 //   * `static_host_call_arguments`: an argument that overflows is a failure, not
-//     a wrapped value (SCE_FORGE.md §3.4.1), so the host is NOT called with it
-//     and `error.execution` is raised in the call's place (SCE Accepted Subset
-//     §2.15, E12 D5).
+//     a wrapped value (SCE_FORGE.md §3.4.1), so the host is NOT called with it,
+//     `error.execution` is raised in the call's place (SCE Accepted Subset
+//     §2.15, E12 D5), and the block the call stands in ends (docs/adr/0167, D4).
 //
 // Linked WITHOUT `sce_c_scripting` and `lua54`: the machines have no script
 // engine, so the link is the proof.
@@ -149,7 +149,8 @@ static int a_host_action_takes_an_argument_that_may_be_absent(void) {
 }
 
 // An argument that cannot be computed is a failure, not a wrapped value: the
-// host is not called, and `error.execution` is raised in the call's place.
+// host is not called, `error.execution` is raised in the call's place, and the
+// block the call stands in ends, so the element after it does not run.
 static int an_argument_that_overflows_stops_the_call_and_raises_an_error(void) {
     recorder_t r;
     memset(&r, 0, sizeof(r));
@@ -176,6 +177,10 @@ static int an_argument_that_overflows_stops_the_call_and_raises_an_error(void) {
         (void)fprintf(stderr, "static_host_call: FAIL - an argument that fit raised an error\n");
         bad = 1;
     }
+    if (static_host_call_arguments_get_followed(&sm) != 1) {
+        (void)fprintf(stderr, "static_host_call: FAIL - the element after a call that was made did not run\n");
+        bad = 1;
+    }
 
     memset(&meta, 0, sizeof(meta));
     meta.event = STATIC_HOST_CALL_ARGUMENTS_EVENT_OVERFLOW;
@@ -185,6 +190,11 @@ static int an_argument_that_overflows_stops_the_call_and_raises_an_error(void) {
     if (static_host_call_arguments_get_errors(&sm) != 1) {
         (void)fprintf(stderr, "static_host_call: FAIL - error.execution was not raised and seen: errors is %u\n",
                       (unsigned)static_host_call_arguments_get_errors(&sm));
+        bad = 1;
+    }
+    if (static_host_call_arguments_get_followed(&sm) != 1) {
+        (void)fprintf(stderr, "static_host_call: FAIL - the block went on past the refused call: followed is %u\n",
+                      (unsigned)static_host_call_arguments_get_followed(&sm));
         bad = 1;
     }
     return bad;

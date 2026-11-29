@@ -11,13 +11,15 @@
    delivery. Every delivery arm reads the parts; none evaluates anything
    itself, so an argument cannot be read one way for one target and another
    way for the next. #}
-{# W3C SCXML 5.7.1: one `<param>` arm. The param names its value through
-   `expr` or, failing that, `location`. One that cannot be read — an empty
-   `location=""` included, which names nothing — raises error.execution and
-   its pair is left out; the message still goes, because §6.2's "discard the
-   message" governs `<send>`'s own arguments, not its `<param>` children (W3C
-   test343 reads the clause the same way under `<donedata>`). `paramFailed`
-   records it for the block exit below. #}
+{# W3C SCXML 5.7.1: one `<param>` arm a script engine reads. The param names
+   its value through `expr` or, failing that, `location`. One that cannot be
+   read — an empty `location=""` included, which names nothing — raises
+   error.execution and its pair is left out; the message still goes, because
+   §6.2's "discard the message" governs `<send>`'s own arguments, not its
+   `<param>` children (W3C test343 reads the clause the same way under
+   `<donedata>`). `paramFailed` records it for the block exit below. Under
+   `datamodel="sce-static"` a value that cannot be computed refuses the
+   message instead (`native_param_arm`, docs/adr/0167, D1). #}
 {% macro param_expr_arm(param, map, eng, sid, machine_name, indent) %}
 {% if param.expr or param.location %}
 {{ indent }}try {
@@ -34,18 +36,15 @@
 {# `datamodel="sce-static"`: a `<param>` whose value `Param::native_value` holds
    as native code, read from the machine's own fields and widened to what
    `putParam` and `valueToWireString` take. No script engine reads it. One that
-   can fail — a checked operation — is the evaluation that failed: reported, its
-   pair left out, the message still sent (W3C SCXML 5.7.1), as `param_expr_arm`
-   does for one an engine could not read. `raises` is whether the document
-   declares `error.execution`, which a macro body cannot ask of the context.
+   can fail — a checked operation — is a value that cannot be computed, which
+   refuses the event whole (docs/adr/0167, D1): one error carrying `send_id_kt`,
+   nothing delivered, and the lambda answers that the block ends, as the
+   arguments' own refusals do. `raises` is whether the document declares
+   `error.execution`, which a macro body cannot ask of the context.
 
    A list short of the lower count of the field it is sent as
-   (`Param::native_send_least`, docs/adr/0086, section 15.6) is not such a
-   value: sent without the pair, the event would be refused again where it is
-   read, a second error.execution for the one short list. The event is refused
-   whole there instead, one error carrying `send_id_kt` and nothing delivered,
-   and the lambda answers that the block ends, as the arguments' own refusals
-   do. #}
+   (`Param::native_send_least`, docs/adr/0086, section 15.6) is refused the
+   same way, named as a value the event cannot carry. #}
 {% macro native_param_arm(param, map, machine_name, indent, raises, send_id_kt) %}
 {% if param.native_fails and param.native_send_least %}
 {{ indent }}try {
@@ -63,10 +62,13 @@
 {{ indent }}try {
 {{ indent }}    putParam({{ map }}, "{{ param.name | escape_kotlin }}", {{ param.native_value }})
 {{ indent }}} catch (_: com.sce.forge.runtime.AlgorithmFailure) {
+{{ indent }}    // docs/adr/0167, D1: a value that cannot be computed refuses the event
+{{ indent }}    // whole: one error, nothing delivered, and the error ends the block
+{{ indent }}    // (W3C SCXML 6.2, 4.9).
 {% if raises %}
-{{ indent }}    raisePlatformError({{ machine_name }}Event.Error.Execution, ErrorReason.LOCATION_INVALID, "<send> <param name='{{ param.name | escape_kotlin }}'> could not be read")
+{{ indent }}    raisePlatformError({{ machine_name }}Event.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> <param name='{{ param.name | escape_kotlin }}'> could not be computed, so the event is not sent", {{ send_id_kt }})
 {% endif %}
-{{ indent }}    paramFailed = true
+{{ indent }}    return@send true
 {{ indent }}}
 {% else %}
 {{ indent }}putParam({{ map }}, "{{ param.name | escape_kotlin }}", {{ param.native_value }})
@@ -159,20 +161,18 @@
 {% set generates_id = action.idlocation and not action.id and not action.native_idlocation %}
 {% set send_id_kt = 'sendIdGenerated' if (action.native_idlocation or generates_id) else '"' ~ (action.auto_send_id | escape_kotlin) ~ '"' %}
 {% set has_namelist = action.namelist and action.namelist | trim %}
-{# A <content expr> that fails costs what a failing <param> does (§scxml-5.6.2):
-   the message still goes and the block ends after it. #}
+{# A <content expr> that fails costs what a failing <param> a script engine
+   reads does (§scxml-5.6.2): the message still goes and the block ends after
+   it. #}
 {# `engine` is whether some param is read by a script engine, which the payload
    binds below only then. A param lowered to native code (`native_value`) needs
-   none, and can fail only when it is a checked operation. #}
+   none, and one that fails refuses the event where it fails
+   (`native_param_arm`), so it never sets `paramFailed`. #}
 {% set param_ns = namespace(can_fail=(action.contentexpr and model.needs_script_engine and not (action.params or has_namelist or action.content)) or action.native_content_value_fails, engine=false) %}
 {% for param in action.params %}
 {% if not param.is_static_literal and not param.native_value %}
 {% set param_ns.can_fail = true %}
 {% set param_ns.engine = true %}
-{% elif param.native_fails and not param.native_send_least %}
-{# A list short of its count ends the send where it fails (`native_param_arm`),
-   so it never sets `paramFailed`. #}
-{% set param_ns.can_fail = true %}
 {% endif %}
 {% endfor %}
 {% set dyn_event = (action.eventexpr and model.needs_script_engine and not action.event) or action.native_event %}

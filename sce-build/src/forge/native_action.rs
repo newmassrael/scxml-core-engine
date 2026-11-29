@@ -1905,9 +1905,10 @@ impl CallRendering<'_> {
                 .collect();
             self.sigs.entry(name.clone()).or_insert(params);
             let stmt = call(lang, &name, &call_args);
-            // E12 D5: an argument that can fail stops the call before it is
-            // made, and `error.execution` names it.
-            let stmt = if can_fail {
+            // docs/adr/0167, D4: an argument that can fail stops the call before
+            // it is made, `error.execution` names it, and the block the call
+            // stands in ends (E12 D5).
+            let received = can_fail.then(|| {
                 crate::forge::static_lowering::receive_static_statement(
                     lang,
                     &stmt,
@@ -1918,24 +1919,30 @@ impl CallRendering<'_> {
                     &format!("<sce:action name='{name}'>"),
                 )
                 .expect("the backend lowers sce-static: it lowered the arguments")
-            } else {
-                stmt
-            };
-            action.native_action_rendered = match (reads_payload, binding) {
+            });
+            match (reads_payload, binding) {
                 (true, Some(binding)) => {
+                    let guarded = match &received {
+                        Some(refusable) => Guarded::Refusable(refusable),
+                        None => Guarded::Call(&stmt),
+                    };
                     self.payload_events.insert(binding.event.to_string());
-                    guard_payload(
+                    action.native_action_rendered = guard_payload(
                         lang,
                         self.machine_name,
                         self.symbol_prefix,
                         binding.event,
                         &name,
-                        &stmt,
+                        guarded,
                         self.raises_error,
-                    )
+                    );
+                    action.native_action_fails = refusal_is_expression(lang);
                 }
-                _ => stmt,
-            };
+                _ => {
+                    action.native_action_fails = received.is_some() && refusal_is_expression(lang);
+                    action.native_action_rendered = received.unwrap_or(stmt);
+                }
+            }
             return;
         }
 
@@ -1978,9 +1985,10 @@ impl CallRendering<'_> {
             self.symbol_prefix,
             binding.event,
             &name,
-            &stmt,
+            Guarded::Call(&stmt),
             self.raises_error,
         );
+        action.native_action_fails = refusal_is_expression(lang);
     }
 }
 
@@ -2009,7 +2017,32 @@ fn payload_accessor(lang: Language, event: &str) -> String {
     }
 }
 
-/// Wrap `stmt` in the check that proves the bound typed payload is the one
+/// What [`guard_payload`] holds: the call as a statement that cannot refuse
+/// it, or one [`crate::forge::static_lowering::receive_static_statement`]
+/// received, which refuses the call when an argument fails, in the form
+/// [`refusal_is_expression`] names for the backend.
+#[derive(Clone, Copy)]
+enum Guarded<'a> {
+    Call(&'a str),
+    Refusable(&'a str),
+}
+
+/// Whether a call site that can refuse its call is rendered as an expression
+/// that is `true` when it refused, which the backend's dispatcher follows with
+/// the exit of the block it stands in (`Action::native_action_fails`). C and
+/// Python render a statement with the exit written in it instead: a C block is
+/// a function its `return` leaves, and a Python block is left by the
+/// `_ActionAbort` every block catches. Each backend's
+/// [`crate::forge::static_lowering::StaticTarget::receiving_host_call`] spells
+/// the same form.
+pub(crate) fn refusal_is_expression(lang: Language) -> bool {
+    match lang {
+        Language::Rust | Language::Cpp | Language::Kotlin | Language::Go | Language::Swift => true,
+        Language::C11 | Language::Python => false,
+    }
+}
+
+/// Wrap the call in the check that proves the bound typed payload is the one
 /// this action reads from, and say so when it is not there.
 ///
 /// An event that arrives without its typed payload cannot supply the
@@ -2029,18 +2062,24 @@ fn payload_accessor(lang: Language, event: &str) -> String {
 /// compiled away, so the same legal document either killed a development build
 /// or did nothing at all depending on the profile.
 ///
+/// An argument the delivery cannot supply is an argument that failed, so the
+/// block the call stands in ends there, as it ends for an argument whose
+/// computation failed (docs/adr/0167, D4): the guarded call is rendered as
+/// [`refusal_is_expression`] says, `true` when the payload was absent or
+/// `inner` refused, or, for C and Python, with the exit written in its arm.
+///
 /// `raises_error` is `false` for a document that declares no `error.execution`
 /// event; there is then no enum variant to name and nothing could match the
-/// event anyway, so the arm stays empty. That is the same
-/// `'error.execution' in model.events` condition every other raise site in
-/// this generator is written under.
+/// event anyway, so the arm raises nothing and only ends the block. That is
+/// the same `'error.execution' in model.events` condition every other raise
+/// site in this generator is written under.
 fn guard_payload(
     lang: Language,
     machine_name: &str,
     symbol_prefix: &str,
     event: &str,
     action_name: &str,
-    stmt: &str,
+    inner: Guarded<'_>,
     raises_error: bool,
 ) -> String {
     let variant = filters::to_event_variant(event.to_string());
@@ -2071,102 +2110,108 @@ fn guard_payload(
                 format!(
                     "engine.raise(sce_rust_runtime::EventWithMetadata::platform_error(\
                      {machine_name}Event::ErrorExecution, \
-                     ::sce_rust_runtime::ErrorReason::PayloadRefused, {msg:?}));"
+                     ::sce_rust_runtime::ErrorReason::PayloadRefused, {msg:?})); "
                 )
             } else {
                 String::new()
             };
+            let taken = match inner {
+                Guarded::Call(stmt) => format!("{stmt} false"),
+                Guarded::Refusable(refused) => refused.to_string(),
+            };
             format!(
                 "match sce_event_data {{\n            \
-                 {enum_name}::{variant}(ev) => {{ {stmt} }}\n            \
-                 _ => {{ {otherwise} }}\n        }}"
+                 {enum_name}::{variant}(ev) => {{ {taken} }}\n            \
+                 _ => {{ {otherwise}true }}\n        }}"
             )
         }
         Language::Go => {
             let otherwise = if raises_error {
                 format!(
-                    " else {{\n\t\tengine.Raise(sce.NewPlatformError(\
+                    "\t\tengine.Raise(sce.NewPlatformError(\
                      {machine_name}EventErrorExecution, \
-                     sceerrorreason.ErrorReasonPayloadRefused, \"{msg}\"))\n\t}}"
+                     sceerrorreason.ErrorReasonPayloadRefused, \"{msg}\"))\n"
                 )
             } else {
                 String::new()
             };
+            let taken = match inner {
+                Guarded::Call(stmt) => format!("{stmt}\n\t\t\treturn false"),
+                Guarded::Refusable(refused) => format!("return {refused}"),
+            };
             format!(
-                "if p.pendingPayloadTag == {machine_name}PayloadTag{variant} \
-                 {{\n\t\t{stmt}\n\t}}{otherwise}"
+                "func() bool {{\n\t\tif p.pendingPayloadTag == {machine_name}PayloadTag{variant} \
+                 {{\n\t\t\t{taken}\n\t\t}}\n{otherwise}\t\treturn true\n\t}}()"
             )
         }
         Language::Cpp => {
             let otherwise = if raises_error {
                 format!(
-                    " else {{\n    engine.raise(Engine::EventWithMetadata::platformError(\
+                    "engine.raise(Engine::EventWithMetadata::platformError(\
                      Event::Error_execution, ::SCE::Common::ErrorReason::PayloadRefused, \
-                     \"{msg}\"));\n}}"
+                     \"{msg}\")); "
                 )
             } else {
                 String::new()
             };
+            let taken = match inner {
+                Guarded::Call(stmt) => format!("{stmt} return false;"),
+                Guarded::Refusable(refused) => format!("return {refused};"),
+            };
             format!(
-                "if (pendingPayloadTag_ == {machine_name}PayloadTag::{variant}) \
-                 {{\n    {stmt}\n}}{otherwise}"
+                "([&]() -> bool {{\n    if (pendingPayloadTag_ == {machine_name}PayloadTag::{variant}) \
+                 {{ {taken} }}\n    {otherwise}return true;\n}})()"
             )
         }
         Language::Kotlin => {
             let otherwise = if raises_error {
                 format!(
-                    " ?: run {{ raisePlatformError({machine_name}Event.Error.Execution, \
-                     ErrorReason.PAYLOAD_REFUSED, \"{msg}\") }}"
+                    "raisePlatformError({machine_name}Event.Error.Execution, \
+                     ErrorReason.PAYLOAD_REFUSED, \"{msg}\"); "
                 )
             } else {
                 String::new()
             };
-            format!("pending{variant}Payload?.let {{ {stmt} }}{otherwise}")
+            let taken = match inner {
+                Guarded::Call(stmt) => format!("{stmt}; false"),
+                Guarded::Refusable(refused) => refused.to_string(),
+            };
+            format!("(pending{variant}Payload?.let {{ {taken} }} ?: run {{ {otherwise}true }})")
         }
         Language::Python => {
             let snake = filters::to_snake_case(event.to_string());
-            // A statement of more than one line — the `try` block that receives
-            // a failing argument of a `sce-static` machine's call — cannot sit
-            // in the one-line forms below, so it is a block of its own. Its
-            // arguments read the payload through the attribute the machine's
-            // lowering named, not through the walrus binding, so none is made.
-            if stmt.contains('\n') {
-                let body = stmt
-                    .lines()
-                    .map(|line| format!("    {line}"))
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                let otherwise = if raises_error {
-                    format!(
-                        "\nelse:\n    self._raise_error_execution(\
-                         engine, _ErrorReason.PAYLOAD_REFUSED, \"{msg}\")"
-                    )
-                } else {
-                    String::new()
-                };
-                return format!("if self._pending_{snake}_payload is not None:\n{body}{otherwise}");
-            }
-            // ONE line, because this backend's dispatcher hands the call site a
-            // literal indent prefix that only reaches the first one. The
-            // conditional EXPRESSION keeps both arms on it, and evaluates its
-            // condition first, so the walrus still binds before `stmt` runs.
-            if raises_error {
-                // `_raise_error_execution` is this backend's single raise site
-                // (emitted unconditionally); calling it is what keeps
-                // `_event.type` and `_event.data` filled the same way here as
-                // everywhere else Python signals a platform error.
+            // A block of its own, whose lines the dispatcher indents one by one
+            // (`actions/native_action.py.jinja2`): the call, or the `try` block
+            // that receives a failing argument of a `sce-static` machine's call,
+            // under the check that binds the payload, and the arm that raises
+            // and ends the block when it was not delivered.
+            let (Guarded::Call(body) | Guarded::Refusable(body)) = inner;
+            let body = body
+                .lines()
+                .map(|line| format!("    {line}"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            // `_raise_error_execution` is this backend's single raise site
+            // (emitted unconditionally); calling it is what keeps
+            // `_event.type` and `_event.data` filled the same way here as
+            // everywhere else Python signals a platform error.
+            let otherwise = if raises_error {
                 format!(
-                    "{stmt} if (_p := self._pending_{snake}_payload) is not None \
-                     else self._raise_error_execution(engine, \
-                     _ErrorReason.PAYLOAD_REFUSED, \"{msg}\")"
+                    "\n    self._raise_error_execution(\
+                     engine, _ErrorReason.PAYLOAD_REFUSED, \"{msg}\")"
                 )
             } else {
-                format!("if (_p := self._pending_{snake}_payload) is not None: {stmt}")
-            }
+                String::new()
+            };
+            format!(
+                "if (_p := self._pending_{snake}_payload) is not None:\n{body}\n\
+                 else:{otherwise}\n    raise _ActionAbort"
+            )
         }
         Language::C11 => {
             let upper = machine_name.to_uppercase();
             let token = event.replace(['.', '-'], "_").to_uppercase();
+            let (Guarded::Call(body) | Guarded::Refusable(body)) = inner;
             // `_raise_platform_error` is emitted unconditionally by this
             // backend's header and its own comment calls itself "the single way
             // generated code raises a platform error" — hand-rolling the
@@ -2181,16 +2226,16 @@ fn guard_payload(
                     .literal(&holes)
                     .expect("an action emits its reason before the machine's slot is computed");
                 format!(
-                    " else {{\n    {symbol_prefix}{machine_name}_raise_platform_error(\
+                    "\n    {symbol_prefix}{machine_name}_raise_platform_error(\
                      sm, {symbol_upper}{upper}_EVENT_ERROR_EXECUTION, \
-                     ERROR_REASON_PAYLOAD_REFUSED, {literal});\n}}"
+                     ERROR_REASON_PAYLOAD_REFUSED, {literal});"
                 )
             } else {
                 String::new()
             };
             format!(
                 "if (sm->pending_payload.tag == {upper}_PAYLOAD_{token}) \
-                 {{\n    {stmt}\n}}{otherwise}"
+                 {{\n    {body}\n}} else {{{otherwise}\n    return;\n}}"
             )
         }
         Language::Swift => no_swift_emitter("guard_payload"),

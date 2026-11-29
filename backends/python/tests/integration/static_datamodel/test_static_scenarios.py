@@ -1164,8 +1164,9 @@ def test_a_send_carries_the_variables_its_namelist_names() -> None:
 
 
 # A `<send>` hands its event the pairs of its `<param>`s, each read from the
-# machine's fields when the send runs; a pair whose value failed is left out, the
-# message still goes, and the receiver finds the field missing.
+# machine's fields when the send runs; a value that cannot be computed refuses
+# the message whole, one error and nothing sent, and the block ends
+# (docs/adr/0167, D1).
 def test_a_send_hands_its_event_the_pairs_of_its_params() -> None:
     replay("static_send_params")
 

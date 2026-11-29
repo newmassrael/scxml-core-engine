@@ -6,13 +6,16 @@
    event, and the delivery. Every delivery arm reads the parts; none evaluates
    anything itself, so an argument cannot be read one way for one target and
    another way for the next. #}
-{# W3C SCXML 5.7.1: what a `<param>` that cannot be read does.
+{# W3C SCXML 5.7.1: what a `<param>` a script engine cannot read does.
 
    The clause has two halves: `error.execution` goes on the internal queue,
    and the name and value are ignored — the message itself still goes, with
    the pair absent. §6.2's "discard the message" governs `<send>`'s own
    arguments (a namelist entry, an idlocation), not its `<param>` children;
-   W3C test343 reads the same clause the same way under `<donedata>`.
+   W3C test343 reads the same clause the same way under `<donedata>`. Under
+   `datamodel="sce-static"` a value that cannot be computed is not this: the
+   message is whole or not sent (docs/adr/0167, D1), and `send_arg_error`
+   refuses it.
 
    The error was still raised while this element was processed, so the block
    stops after it (§scxml-4.9): `paramFailed` is what the check after the
@@ -99,8 +102,10 @@ typedParams["{{ param.name | escape_cpp }}"].push_back(ScriptValue(std::string({
 {% elif param.native_value %}
 {# `datamodel="sce-static"`: the value is native code (`Param::native_value`)
    reading the machine's own fields, so no script engine is asked for it. A
-   checked operation that fails is reported and its pair left out, and the
-   message still goes (§scxml-5.7.1): `paramFailed` ends the block after it. Both
+   checked operation that fails is a value that cannot be computed, which
+   refuses the event whole (docs/adr/0167, D1): one error carrying the send id,
+   nothing delivered, the block ended, as one of the element's own arguments
+   is. Both
    maps are filled, as a literal's are: the typed one is the JSON every delivery
    carries, and the text one is what a host-served processor's request holds as
    its `params` — a host that read only the JSON would get a pair the other
@@ -116,16 +121,15 @@ typedParams["{{ param.name | escape_cpp }}"].push_back(ScriptValue(std::string({
     if (SCE_EXPECT_FALSE(sce_failure_.failed())) {
 {% if param.native_send_least %}
 {# docs/adr/0086, section 15.6 (`Param::native_send_least`): the failure is the
-   list falling short of the lower count of the field it is sent as. That is not
-   a value that could not be read: sent without the pair, the event would be
-   refused again where it is read, a second error.execution for the one short
-   list. The event is refused whole, as one of the element's own arguments is:
-   one error carrying the send id, nothing delivered, the block ended. #}
+   list falling short of the lower count of the field it is sent as, which is
+   named as such: a value the event cannot carry. #}
         // docs/adr/0086, section 15.6: the list is short of its field's lower
         // count, so the event is refused whole (W3C SCXML 6.2.3, 4.9).
 {{ send_arg_error('ParamUnfit', "<send> <param name='" ~ param.name ~ "'> holds fewer elements than the " ~ param.native_send_least ~ " its field's type declares, so the event is not sent", block_end, '        ') }}
 {% else %}
-{{ param_eval_failed(param, '        ') }}
+        // docs/adr/0167, D1: a value that cannot be computed refuses the event
+        // whole (W3C SCXML 6.2, 4.9).
+{{ send_arg_error('ExpressionFailed', "<send> <param name='" ~ param.name ~ "'> could not be computed, so the event is not sent", block_end, '        ') }}
 {% endif %}
     } else {
         params["{{ param.name | escape_cpp }}"].push_back(

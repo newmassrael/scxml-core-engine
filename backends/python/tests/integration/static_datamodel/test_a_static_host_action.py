@@ -13,7 +13,8 @@ sees one call per entry of ``idle`` with the datamodel as it stood.
 ``level + 10`` (260, which does not). A checked operation that overflows is a
 failure and not a wrapped value (SCE_FORGE.md §3.4.1), so the host is NOT called
 with 4 and ``error.execution`` is raised in the call's place, which the machine
-counts.
+counts, and the block the call stands in ends (docs/adr/0167, D4), so the
+``<assign>`` after it does not run.
 
 The Rust, Kotlin, Go and C++ halves are ``StaticDatamodelTest.kt``,
 ``static_datamodel.rs``, ``static_scenarios_test.go`` and
@@ -94,9 +95,13 @@ def test_an_argument_that_overflows_stops_the_call_and_raises_an_error() -> None
     _raise_external(engine, "fine")
     assert host.calls == ["251"], f"250 + 1 fits a uint8: the host heard {host.calls}"
     assert engine.policy.errors() == 0
+    assert engine.policy.followed() == 1, "the element after a call that was made runs"
 
     _raise_external(engine, "overflow")
     assert host.calls == ["251"], (
         f"250 + 10 does not fit, so the host is not called with 4: it heard {host.calls}"
     )
     assert engine.policy.errors() == 1, "error.execution was raised and the machine saw it"
+    assert engine.policy.followed() == 1, (
+        "the refused call ends its block, so the element after it does not run"
+    )

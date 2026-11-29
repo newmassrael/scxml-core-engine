@@ -18,8 +18,9 @@
 // The run `bump`, `go` changes every variable before the send and the invoke read
 // it, so a copy taken at start-up (3, false, "idle") is told from what the fields
 // hold now (4, true, "busy"). `boom` is a multiplication a 32-bit field cannot
-// hold: its pair is left out and reported (W3C SCXML 5.7.1), while the message
-// still goes and the invocation still starts.
+// hold: the send that carries it is refused whole (docs/adr/0167, D1), and the
+// invoke's pair is left out and reported (W3C SCXML 5.7.1) while the invocation
+// still starts.
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -358,11 +359,13 @@ static int a_param_read_before_any_bump_carries_the_declared_values(void) {
     return bad;
 }
 
-// W3C SCXML 5.7.1: a `<param>` whose value cannot be computed is reported with
-// `error.execution` and its pair left out, while the message still goes and the
-// invocation still starts. `errors` counts the reports the document took, one for
-// the send's pair, one for the content that could not be computed and one for the
-// invoke, so a pair dropped in silence is told from one reported.
+// A `<param>` whose value cannot be computed is reported with `error.execution`:
+// a send's refuses its message whole (docs/adr/0167, D1), so the request that
+// carries `boom` is never made and the other four go, and an invoke's is left out
+// while the invocation still starts (W3C SCXML 5.7.1). `errors` counts the reports
+// the document took, one for the send, one for the content that could not be
+// computed and one for the invoke, so a value dropped in silence is told from one
+// reported.
 static int a_param_whose_value_cannot_be_computed_is_reported_and_left_out(void) {
     static sm_t sm;
     host_t host;
@@ -370,7 +373,7 @@ static int a_param_whose_value_cannot_be_computed_is_reported_and_left_out(void)
     boot(&sm, &host);
     int bad = drive(&sm, "bump") && drive(&sm, "go") ? 0 : 1;
     if (host.send_count != 4 || host.invoke.calls != 1) {
-        (void)fprintf(stderr, "FAIL: every send still went and the invoke still started: saw %d and %d\n",
+        (void)fprintf(stderr, "FAIL: the four sends that held went and the invoke still started: saw %d and %d\n",
                       host.send_count, host.invoke.calls);
         bad = 1;
     }

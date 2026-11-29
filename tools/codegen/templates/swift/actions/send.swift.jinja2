@@ -377,9 +377,9 @@
    a receiver reading `_event.data.value === 42` finds the string "42" unequal. #}
 {% set sends_params = (action.params and action.params | length > 0) or ecma_namelist %}
 {% if sends_params %}
-                    // W3C SCXML 5.7.1 + 4.9: a <param> that cannot be read is reported and its
-                    // pair left out, and the message still goes; the error ends the block once
-                    // it has. Read at the end of this element.
+                    // W3C SCXML 5.7.1 + 4.9: a <param> a script engine cannot read is reported
+                    // and its pair left out, and the message still goes; the error ends the block
+                    // once it has. Read at the end of this element.
                     var paramFailed = false
 {% if is_http or host_form %}
                     // W3C SCXML C.2 + 6.2.3: the form is a rendering of this one evaluation, the
@@ -400,8 +400,11 @@
 {% endif %}
 {% elif param.native_value %}
 {# The value is the `WireValue` the pair's JSON is written from. A checked operation that
-   overflows throws its failure and answers nothing (docs/adr/0099): the evaluation that
-   failed, reported, and the pair left out (§scxml-5.7.1) while the message still goes. #}
+   overflows throws its failure and answers nothing (docs/adr/0099): a value that cannot be
+   computed, which refuses the event whole (docs/adr/0167, D1), one error carrying the send
+   id and nothing delivered. Every action list of a Swift machine is the labelled
+   `sceBlock` (`in_action_block`), so the break ends it, as the arguments' own refusals
+   above do. #}
                     do {
                         let sceValue: WireValue = {{ param.native_value }}
 {% if is_http or host_form %}
@@ -414,26 +417,21 @@
                     } catch {
 {% if param.native_send_least %}
 {# docs/adr/0086, section 15.6 (`Param::native_send_least`): the failure is the
-   list falling short of the lower count of the field it is sent as. That is not
-   a value that could not be read, whose pair §scxml-5.7.1 leaves out while the
-   message still goes: sent without the pair, the event would be refused again
-   where it is read, a second error.execution for the one short list. The event
-   is refused whole here, one error carrying the send id and nothing delivered.
-   Every action list of a Swift machine is the labelled `sceBlock`
-   (`in_action_block`), so the break ends it, as the arguments' own refusals
-   above do. #}
+   list falling short of the lower count of the field it is sent as, which is
+   named as such: a value the event cannot carry. #}
                             // docs/adr/0086, section 15.6: the list is short of its field's
                             // lower count, so the event is refused whole: one error, nothing
                             // delivered, and the error ends the block (W3C SCXML 6.2.3, 4.9).
 {% set short_list_message = '"<send> <param name=' ~ (param.name | escape_swift) ~ "> holds fewer elements than the " ~ param.native_send_least ~ " its field's type declares, so the event is not sent" ~ '"' %}
 {{ send_error('error.execution', '.paramUnfit', short_list_message, send_id_swift) -}}
-                            break sceBlock
 {% else %}
-{% if 'error.execution' in model.events %}
-                            engine.raise(EventWithMetadata.platformError({{ machine_name }}Event.{{ 'error.execution' | to_event_variant }}, reason: .expressionFailed, message: "<send> <param name={{ param.name | escape_swift }}> failed to evaluate"))
+                            // docs/adr/0167, D1: a value that cannot be computed refuses the
+                            // event whole: one error, nothing delivered, and the error ends the
+                            // block (W3C SCXML 6.2, 4.9).
+{% set failed_message = '"<send> <param name=' ~ (param.name | escape_swift) ~ "> could not be computed, so the event is not sent" ~ '"' %}
+{{ send_error('error.execution', '.expressionFailed', failed_message, send_id_swift) -}}
 {% endif %}
-                            paramFailed = true
-{% endif %}
+                            break sceBlock
 {% endif %}
                     }
 {% elif ecmascript_datamodel and (param.expr or param.location) %}

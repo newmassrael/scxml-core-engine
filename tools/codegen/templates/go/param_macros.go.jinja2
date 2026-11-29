@@ -38,7 +38,9 @@
    code (`Param::native_value`) over the machine's own fields, read now, with no
    script engine to ask. A checked operation that overflows records its failure
    and answers a zero: the evaluation that failed, so the pair is left out and
-   reported (§scxml-5.7.1) while the element goes on, as it is for a `<send>`. #}
+   reported (§scxml-5.7.1) while the element goes on. A `<send>` does not come
+   here: its payload refuses the event whole where a value fails
+   (`actions/send.go.jinja2`, docs/adr/0167, D1). #}
 			{
 {% if param.native_fails %}
 				var sceFailure scealgorithm.Failure

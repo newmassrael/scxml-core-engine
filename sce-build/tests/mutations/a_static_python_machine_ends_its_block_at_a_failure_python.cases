@@ -107,14 +107,14 @@ PY
 
 mutation_case "a host call is not received where its argument failed" <<'PY'
 edit("sce-build/src/forge/static_lowering.rs",
-     "        format!(\"try:\\n    {statement}\\nexcept sce_algorithm.AlgorithmFailure:\\n    {on_failure}\")\n",
-     "        let _ = on_failure;\n        statement.to_string()\n")
+     "        format!(\n            \"try:\\n    {statement}\\nexcept sce_algorithm.AlgorithmFailure:{raised}\\n    raise _ActionAbort\"\n        )\n",
+     "        let _ = raised;\n        statement.to_string()\n")
 PY
 
 mutation_case "a host call whose argument failed raises nothing" <<'PY'
 edit("sce-build/src/forge/static_lowering.rs",
-     "        let on_failure = if failed.is_empty() { \"pass\" } else { failed };\n",
-     "        let on_failure = {\n            let _ = failed;\n            \"pass\"\n        };\n")
+     "            format!(\"\\n    {failed}\")\n        };\n        format!(\n            \"try:",
+     "            String::new()\n        };\n        format!(\n            \"try:")
 PY
 
 mutation_case "a multi-line host call is placed on one line" <<'PY'
@@ -241,12 +241,12 @@ edit("tools/codegen/templates/python/actions/cancel.py.jinja2",
      "{{ indent }}except sce_algorithm.AlgorithmFailure:\n{{ indent }}    _cancel_id = \"\"\n")
 PY
 
-# ── A send param that failed is left out and the message goes ─────
+# ── A send param that failed refuses its message ──────────────────
 
 mutation_case "a send param that failed is carried as a zero" <<'PY'
 edit("tools/codegen/templates/python/actions/send.py.jinja2",
-     "{{ indent }}    _param_failures.append({{ param.name | py_string_literal }})\n{% else %}\n{# A string literal is folded at build time",
-     "{{ indent }}    _param_failures.append({{ param.name | py_string_literal }})\n{{ indent }}    _data[{{ param.name | py_string_literal }}] = 0\n{% else %}\n{# A string literal is folded at build time")
+     "{{ indent }}    # whole (W3C SCXML 6.2, 4.9).\n{{ indent }}    self._send_argument_error(engine, _sid, _ErrorReason.EXPRESSION_FAILED, ",
+     "{{ indent }}    # whole (W3C SCXML 6.2, 4.9).\n{{ indent }}    _data[{{ param.name | py_string_literal }}] = 0\n{{ indent }}    (lambda *_: None)(engine, _sid, _ErrorReason.EXPRESSION_FAILED, ")
 PY
 
 # ── A called algorithm is a module the machine imports ─────────────

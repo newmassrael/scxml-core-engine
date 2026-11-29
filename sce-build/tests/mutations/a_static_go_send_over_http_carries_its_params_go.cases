@@ -33,8 +33,8 @@ PY
 
 mutation_case "a pair that can fail carries no value" <<'PY'
 edit("tools/codegen/templates/go/actions/send.go.jinja2",
-     "\t\t\tif !sceFailure.Failed() {\n\t\t\t\tparts = append(parts, sce.EventDataParam{Name: \"{{ param.name | escape_go }}\", Value: sceValue})",
-     "\t\t\tif !sceFailure.Failed() {\n\t\t\t\t_ = sceValue\n\t\t\t\tparts = append(parts, sce.EventDataParam{Name: \"{{ param.name | escape_go }}\", Value: \"\"})")
+     "\t\t\t}\n\t\t\tparts = append(parts, sce.EventDataParam{Name: \"{{ param.name | escape_go }}\", Value: sceValue})\n{% else %}",
+     "\t\t\t}\n\t\t\t_ = sceValue\n\t\t\tparts = append(parts, sce.EventDataParam{Name: \"{{ param.name | escape_go }}\", Value: \"\"})\n{% else %}")
 PY
 
 mutation_case "a BasicHTTP request is handed no pairs" <<'PY'

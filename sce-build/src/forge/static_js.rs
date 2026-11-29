@@ -1999,26 +1999,33 @@ fn map_loop_edits(text: &str, loops: &[AttributeSpelling]) -> Result<Vec<Edit>, 
     Ok(edits)
 }
 
-/// The edit that makes each `<send>` of `lowered` that sends a list held to the
-/// lower count of the field it is sent as (`Param::native_send_least`,
-/// docs/adr/0086, section 15.6) name its event through `eventexpr`, the
-/// library's `sentWhole` over the event and each such list.
+/// The edit that makes each `<send>` of `lowered` whose message a `<param>` can
+/// refuse name its event through `eventexpr`, one of the send's own arguments:
+/// a list held to the lower count of the field it is sent as
+/// (`Param::native_send_least`, docs/adr/0086, section 15.6), through the
+/// library's `sentWhole` over the event and each such list, and a value that
+/// can fail (`Param::native_fails`), through its `sentComputed` over the name
+/// and each such value.
 ///
-/// A list short of its count refuses the event whole on every generated
-/// backend, one `error.execution` carrying the send id and nothing delivered.
-/// The Interpreter reads a `<param>` that cannot be read as the standard has
-/// it, the pair left out and the rest of the message sent, which the event's
-/// door then refuses a second time. The event's name is one of the send's own
+/// A list short of its count, and under `sce-static` a value that cannot be
+/// computed (docs/adr/0167, D1), refuse the event whole on every generated
+/// backend: one `error.execution`, nothing delivered, and the block ends. The
+/// Interpreter reads a `<param>` that cannot be read as the standard has it,
+/// the pair left out and the rest of the message sent, which the event's door
+/// would then refuse a second time. The event's name is one of the send's own
 /// arguments, which the Interpreter evaluates before any `<param>`: a name that
 /// evaluates to nothing raises `error.execution` with the send id and discards
-/// the message (`ActionExecutorImpl::executeSendAction`, the empty `eventexpr`),
-/// so the count is held there and the refusal is the one the other backends
-/// make. The `<param>` keeps its own check, which a list that held its count
-/// passes.
+/// the message (`ActionExecutorImpl::executeSendAction`, the empty
+/// `eventexpr`), and one whose evaluation throws raises `error.execution` and
+/// discards it too, so the count and the values are held there and the
+/// refusal is the one the other backends make. Each value is computed again
+/// as its `<param>` once the name was read, which reads the same data the
+/// name did: a lowered expression writes nothing. The `<param>` keeps its own
+/// check, which a value that held passes.
 ///
 /// `text` is the document the walk lowered; the attribute `event` the author
 /// wrote is replaced, name and value, by the `eventexpr`.
-fn counted_send_edits(text: &str, lowered: &SCXMLModel) -> Result<Vec<Edit>, GenerateError> {
+fn whole_send_edits(text: &str, lowered: &SCXMLModel) -> Result<Vec<Edit>, GenerateError> {
     let mut sends: Vec<(Option<Range<usize>>, String)> = Vec::new();
     crate::host_processor_analyzer::walk_model_actions(lowered, &mut |_, action: &Action| {
         if action.action_type != "send" {
@@ -2033,7 +2040,17 @@ fn counted_send_edits(text: &str, lowered: &SCXMLModel) -> Result<Vec<Edit>, Gen
                 Some(format!("[{held}, {least}]"))
             })
             .collect();
-        if counted.is_empty() {
+        let computed: Vec<&str> = action
+            .params
+            .iter()
+            .filter(|param| {
+                param.native_fails
+                    && param.native_send_least.is_none()
+                    && !param.native_value.is_empty()
+            })
+            .map(|param| param.native_value.as_str())
+            .collect();
+        if counted.is_empty() && computed.is_empty() {
             return;
         }
         let place = action
@@ -2045,14 +2062,24 @@ fn counted_send_edits(text: &str, lowered: &SCXMLModel) -> Result<Vec<Edit>, Gen
         if place.is_some() && sends.iter().any(|(held, _)| *held == place) {
             return;
         }
-        sends.push((
-            place,
+        let event = crate::filters::ecmascript_string_literal(&action.event);
+        let name = if counted.is_empty() {
+            event
+        } else {
             format!(
-                "{RUNTIME_GLOBAL}.sentWhole({}, [{}])",
-                crate::filters::ecmascript_string_literal(&action.event),
+                "{RUNTIME_GLOBAL}.sentWhole({event}, [{}])",
                 counted.join(", ")
-            ),
-        ));
+            )
+        };
+        let expression = if computed.is_empty() {
+            name
+        } else {
+            format!(
+                "{RUNTIME_GLOBAL}.sentComputed({name}, [{}])",
+                computed.join(", ")
+            )
+        };
+        sends.push((place, expression));
     });
     if sends.is_empty() {
         return Ok(Vec::new());
@@ -2078,9 +2105,10 @@ fn counted_send_edits(text: &str, lowered: &SCXMLModel) -> Result<Vec<Edit>, Gen
         });
         let Some(attribute) = attribute else {
             return Err(GenerateError::unsupported(
-                "a <send> that holds a list to its field's lower count names its event where \
-                 the document does not spell it, so its `event` cannot be rewritten as the \
-                 `eventexpr` that holds the count"
+                "a <send> whose <param> can refuse its message (a list held to its field's \
+                 lower count, a value that can fail) names its event where the document does \
+                 not spell it, so its `event` cannot be rewritten as the `eventexpr` that \
+                 holds the refusal"
                     .to_string(),
             ));
         };
@@ -2375,7 +2403,7 @@ fn lower_parsed(
     let mut edits = site_edits(&lowering.sites).map_err(refuse)?;
     edits.extend(element_edits(text, &lowering.elements).map_err(refuse)?);
     edits.extend(map_loop_edits(text, &lowering.keyed_loops).map_err(refuse)?);
-    let counted_sends = counted_send_edits(text, &lowered).map_err(refuse)?;
+    let whole_sends = whole_send_edits(text, &lowered).map_err(refuse)?;
     // The door of every event whose payload the machine reads: a schema of
     // entries' and a composed one's alike (docs/adr/0086, section 4.2).
     let mut read = lowering.payload_events.clone();
@@ -2388,9 +2416,9 @@ fn lower_parsed(
             .iter()
             .map(|site| site.text.as_str())
             .chain(lowering.elements.iter().map(|e| e.text.as_str()))
-            .chain(counted_sends.iter().map(|e| e.text.as_str()))
+            .chain(whole_sends.iter().map(|e| e.text.as_str()))
             .any(|text| text.contains(&library_call));
-    edits.extend(counted_sends);
+    edits.extend(whole_sends);
     edits.extend(document_edits(text, needs_library, &installed, &doors).map_err(refuse)?);
     edits.extend(child_edits(model, label, base_dir)?);
     edits.extend(src_edits(model).map_err(refuse)?);
@@ -4148,7 +4176,7 @@ mod tests {
 
     /// A `<send>` that sends a list held to the lower count of its field
     /// (docs/adr/0086, section 15.6) names its event through the library's
-    /// `sentWhole` ([`counted_send_edits`]), an argument the Interpreter
+    /// `sentWhole` ([`whole_send_edits`]), an argument the Interpreter
     /// evaluates before any `<param>` and whose empty answer discards the
     /// message with one error carrying the send id; a send whose lists prove
     /// their counts keeps the `event` the author wrote. `static_composed_send`
@@ -4194,6 +4222,41 @@ mod tests {
         );
         assert!(
             out.contains("sentWhole: function (name, counted)"),
+            "the library that answers the name is installed: {out}"
+        );
+    }
+
+    /// A `<send>` whose `<param>` value can fail names its event through the
+    /// library's `sentComputed` over the name and each such value
+    /// ([`whole_send_edits`]): an argument the Interpreter evaluates before any
+    /// `<param>`, whose failure discards the message with one error, as every
+    /// generated backend refuses it (docs/adr/0167, D1). `static_send_params`
+    /// sends `partial` with `part` = `small + small` over a `uint8`, which
+    /// can overflow. Red when the Interpreter sends the message without the pair.
+    #[test]
+    fn a_send_whose_param_can_fail_names_its_event_through_sent_computed() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/static_datamodel/static_send_params.scxml"
+        );
+        let out = lower_file(path, Vec::new()).unwrap_or_else(|e| panic!("does not lower: {e:?}"));
+        let document = roxmltree::Document::parse(&out).expect("well-formed");
+        let partial: Vec<roxmltree::Node<'_, '_>> = document
+            .descendants()
+            .filter(|n| is_scxml_element(n, "send"))
+            .filter(|n| {
+                n.attribute("eventexpr")
+                    .is_some_and(|expr| expr.starts_with("SceStatic.sentComputed('partial', ["))
+            })
+            .collect();
+        assert_eq!(partial.len(), 1, "{out}");
+        assert_eq!(
+            partial[0].attribute("event"),
+            None,
+            "the `event` is replaced, not kept beside it: {out}"
+        );
+        assert!(
+            out.contains("sentComputed: function (name, computed)"),
             "the library that answers the name is installed: {out}"
         );
     }

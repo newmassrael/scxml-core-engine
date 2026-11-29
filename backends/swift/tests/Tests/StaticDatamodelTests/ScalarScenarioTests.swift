@@ -1002,6 +1002,7 @@ private func sendParams() -> Machine {
             "tag": { .text(policy.tag) },
             "partialTotal": { integer(policy.partialTotal) },
             "refusals": { integer(policy.refusals) },
+            "followed": { integer(policy.followed) },
         ]
     )
 }
@@ -1578,9 +1579,9 @@ private func recordBytes() -> Machine {
 
 // MARK: - What a send carries
 
-// A `<param>` is the typed value of the data model crossed to the event's JSON: the pair
-// a failed evaluation would have written is left out, the message still goes, and the
-// block ends.
+// A `<param>` is the typed value of the data model crossed to the event's JSON: a value that
+// cannot be computed refuses the message whole, one error and nothing sent, and the block
+// ends (docs/adr/0167, D1).
 @Test func aSendCarriesItsParamsAsTypedValues() {
     replay("static_send_params", sendParams())
 }

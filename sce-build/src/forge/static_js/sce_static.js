@@ -1278,6 +1278,20 @@
        same send. A short list read as a <param> instead would leave its pair
        out and send the rest, as a <param> that cannot be read does, which the
        event's door refuses a second time. */
+    /* The name of the event a <send> delivers, read as the send's `eventexpr`
+       after the value of each <param> that can fail (docs/adr/0167, D1):
+       `computed` holds them, each evaluated as an element of this call's
+       argument, so a value that cannot be computed throws here, in one of the
+       send's own arguments, and the processor raises error.execution and
+       discards the message before any <param> is read, the one refusal every
+       generated backend makes of the same send. A value that held is computed
+       again as its <param>, which reads the same data. */
+    sentComputed: function (name, computed) {
+      if (!Array.isArray(computed)) {
+        fail('expected the computed values, read ' + String(computed));
+      }
+      return name;
+    },
     sentWhole: function (name, counted) {
       for (var i = 0; i < counted.length; i++) {
         var list = counted[i][0];

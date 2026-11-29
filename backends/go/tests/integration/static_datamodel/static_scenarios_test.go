@@ -2491,8 +2491,8 @@ func TestASendCarriesTheVariablesItsNamelistNames(t *testing.T) {
 }
 
 // A <send> hands its event the pairs of its <param>s, read from the machine's
-// fields when it runs; a pair whose value does not fit its type is left out, the
-// message still goes, and the receiver refuses it for the field it finds missing.
+// fields when it runs; a value that does not fit its type refuses the message
+// whole, one error and nothing sent, and the block ends (docs/adr/0167, D1).
 func TestASendCarriesItsParamsAsTheTypedValuesOfTheMachine(t *testing.T) {
 	policy := static_send_params.NewStaticSendParamsPolicy()
 	policy.SessionID = sce.GenerateSessionID()
@@ -2502,6 +2502,7 @@ func TestASendCarriesItsParamsAsTheTypedValuesOfTheMachine(t *testing.T) {
 		"tag":          func() any { return policy.Tag() },
 		"partialTotal": func() any { return policy.PartialTotal() },
 		"refusals":     func() any { return policy.Refusals() },
+		"followed":     func() any { return policy.Followed() },
 	}))
 }
 
@@ -3033,7 +3034,8 @@ func TestAHostActionTakesAnArgumentThatMayBeAbsent(t *testing.T) {
 }
 
 // An argument that cannot be computed is a failure, not a wrapped value: the
-// host is not called, and `error.execution` is raised in the call's place.
+// host is not called, `error.execution` is raised in the call's place, and the
+// block the call stands in ends (docs/adr/0167, D4).
 func TestAnArgumentThatOverflowsStopsTheCallAndRaisesAnError(t *testing.T) {
 	host := &recordingHost{}
 	policy := static_host_call_arguments.NewStaticHostCallArgumentsPolicy(host)
@@ -3051,6 +3053,9 @@ func TestAnArgumentThatOverflowsStopsTheCallAndRaisesAnError(t *testing.T) {
 	if got := policy.Errors(); got != 0 {
 		t.Errorf("errors = %d, want 0", got)
 	}
+	if got := policy.Followed(); got != 1 {
+		t.Errorf("the element after a call that was made runs: followed = %d, want 1", got)
+	}
 
 	engine.RaiseExternalByName("overflow", "")
 	engine.Step()
@@ -3059,5 +3064,8 @@ func TestAnArgumentThatOverflowsStopsTheCallAndRaisesAnError(t *testing.T) {
 	}
 	if got := policy.Errors(); got != 1 {
 		t.Errorf("error.execution was raised and the machine saw it: errors = %d, want 1", got)
+	}
+	if got := policy.Followed(); got != 1 {
+		t.Errorf("the refused call ends its block, so the element after it does not run: followed = %d, want 1", got)
 	}
 }

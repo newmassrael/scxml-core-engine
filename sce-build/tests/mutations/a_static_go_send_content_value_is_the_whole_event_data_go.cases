@@ -48,8 +48,8 @@ PY
 
 mutation_case "a content value that failed is replaced by the empty string without a word" <<'PY'
 edit("tools/codegen/templates/go/actions/send.go.jinja2",
-     "\t\tif sceFailure.Failed() {\n{% if 'error.execution' in model.events %}",
-     "\t\tif sceFailure.Failed() {\n{% if false %}")
+     "\t\tvar contentValue interface{} = {{ action.native_content_value }}\n\t\tif sceFailure.Failed() {\n{% if 'error.execution' in model.events %}",
+     "\t\tvar contentValue interface{} = {{ action.native_content_value }}\n\t\tif sceFailure.Failed() {\n{% if false %}")
 PY
 
 # ── ... and ends the block it is in ────────────────────────────────

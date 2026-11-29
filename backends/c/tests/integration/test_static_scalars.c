@@ -1062,13 +1062,15 @@ STATIC_SCENARIO_DONE(static_donedata_content, donedata_content_states, donedata_
 
 // static_send_params: a `<send>` hands its event the pairs of its `<param>`s, read
 // from the machine's own fields when the send runs; the machine sends itself the
-// event and reads the pairs back through the schemas it imports. A pair whose value
-// failed (`small + small` over a uint8) is left out, the message still goes, and
-// the receiver, finding a field missing, raises an `error.execution` of its own.
+// event and reads the pairs back through the schemas it imports. A value that
+// cannot be computed (`small + small` over a uint8) refuses the message whole
+// (docs/adr/0167, D1): one `error.execution`, nothing sent, and the block ends
+// before the `<assign>` that counts `followed`.
 VARIABLE_READER(static_send_params, total)
 VARIABLE_READER(static_send_params, ok)
 VARIABLE_READER(static_send_params, partialTotal)
 VARIABLE_READER(static_send_params, refusals)
+VARIABLE_READER(static_send_params, followed)
 
 static const char *static_send_params_text(void *sm, const char *name) {
     if (strcmp(name, "tag") == 0) {
@@ -1085,6 +1087,7 @@ static const variable_t send_params_variables[] = {
     {"ok", static_send_params_read_ok},
     {"partialTotal", static_send_params_read_partialTotal},
     {"refusals", static_send_params_read_refusals},
+    {"followed", static_send_params_read_followed},
 };
 STATIC_SCENARIO(static_send_params, send_params_states, send_params_variables, static_send_params_text, no_lists,
                 no_records)

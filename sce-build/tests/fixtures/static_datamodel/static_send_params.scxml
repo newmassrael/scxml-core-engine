@@ -7,18 +7,17 @@
   fields back through the schema, so what crossed is what the variables hold.
 
   A param whose value does not fit its type (`small + small` overflows a
-  uint8) is not carried: error.execution is raised, that pair is left out and
-  the message still goes with the others (§scxml-5.7.1, §scxml-6.2). The
-  receiver reads the missing field first, finds it missing, and that is an
-  error.execution of its own that ends its block: so `bad` ends with two
-  refusals and `partialTotal` still 0. A pair carried as a zero would have been
-  one refusal and `partialTotal` 6; a message not sent, one refusal and
-  `partialTotal` 0.
+  uint8) cannot be computed, and the message is whole or not sent
+  (docs/adr/0167, D1; §scxml-6.2): error.execution is raised, `partial` is not
+  sent, and the error ends the block the send stands in (§scxml-4.9), so the
+  `<assign>` after it does not run. `bad` therefore ends with one refusal,
+  `partialTotal` still 0 and `followed` still 0. A message sent without the
+  pair would have been two refusals, the receiver's own as it read the missing
+  field; a pair carried as a zero, one refusal and `partialTotal` 6; a block
+  that went on, `followed` 1.
 
-  The receiver reads `part` itself because a delivery that lacks a field its
-  content never reads is not one every engine answers alike: a generated
-  machine lifts the whole payload when the event is dequeued and refuses it,
-  where the Interpreter fails only an expression that reads the field.
+  The receiver reads `part` itself, so a message that went without it is told
+  from one that was not sent by the second refusal its read would raise.
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        version="1.0" initial="idle" datamodel="sce-static" name="static_send_params">
@@ -34,6 +33,7 @@
     <data id="partialTotal" sce:type="uint32" expr="0" sce:direction="out"/>
     <data id="partialPart" sce:type="uint8" expr="0"/>
     <data id="refusals" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="followed" sce:type="uint32" expr="0" sce:direction="out"/>
   </datamodel>
   <state id="idle">
     <transition event="go" type="internal">
@@ -48,6 +48,7 @@
         <param name="total" expr="count * 2"/>
         <param name="part" expr="small + small"/>
       </send>
+      <assign location="followed" expr="followed + 1"/>
     </transition>
     <transition event="echo" type="internal">
       <assign location="total" expr="_event.data.total"/>

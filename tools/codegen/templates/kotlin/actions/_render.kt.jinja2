@@ -57,9 +57,19 @@
    the typed `_event.data` null check when the action reads a payload field) is
    lowered ahead of the template by `forge::native_action::render` and stored
    on `action.native_action_rendered`, so this branch only emits it. No script
-   engine is involved. #}
+   engine is involved. A call that can refuse — an argument that failed, a
+   payload the delivery did not carry (`native_action_fails`) — arrives as an
+   expression that is `true` when it refused, `error.execution` already raised,
+   and the block ends (W3C SCXML 4.9, docs/adr/0167, D4) as it does for any
+   element that raised. #}
             // W3C SCXML G.7: <sce:action name="{{ action.native_action_name }}">
+{% if action.native_action_fails %}
+            if ({{ action.native_action_rendered }}) {
+                {{ block_exit.stmt(_in_foreach_body is defined and _in_foreach_body, in_run_block is defined and in_run_block) }}
+            }
+{% else %}
             {{ action.native_action_rendered }}
+{% endif %}
 {% endif %}
 {# SCE Accepted Subset §2.15: `<sce:append>` / `<sce:clear>` exist only under
    sce-static, whose every statement — a list's bound check and error arm

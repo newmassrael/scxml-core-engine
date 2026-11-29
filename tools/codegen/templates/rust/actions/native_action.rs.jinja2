@@ -5,6 +5,21 @@
    (including any `_event.data` payload-variant binding) is lowered ahead of
    the template by `forge::native_action::render_rust` and stored on
    `action.native_action_rendered`, so this template only emits it. No script
-   engine is involved. #}
+   engine is involved.
+
+   A call that can refuse — an argument that failed, a payload the delivery did
+   not carry (`native_action_fails`) — arrives as an expression that is `true`
+   when it refused, `error.execution` already raised, and the refusal ends the
+   block (W3C SCXML 4.9, docs/adr/0167, D4): `break 'action_block` inside a
+   block that has that label, and nowhere to go outside one. #}
             // W3C SCXML G.7: <sce:action name="{{ action.native_action_name }}">
+{% if action.native_action_fails and in_action_block is defined and in_action_block %}
+            let sce_refused = {{ action.native_action_rendered | rust_in_predicate }};
+            if sce_refused {
+                break 'action_block;  // W3C SCXML 4.9: the error ends the block
+            }
+{% elif action.native_action_fails %}
+            let _ = {{ action.native_action_rendered | rust_in_predicate }};
+{% else %}
             {{ action.native_action_rendered | rust_in_predicate }}
+{% endif %}

@@ -105,6 +105,6 @@ PY
 
 mutation_case "the Interpreter's send keeps its event and reads the count in a param alone" <<'PY'
 edit("sce-build/src/forge/static_js.rs",
-     "    edits.extend(counted_sends);",
-     "    let _ = counted_sends;")
+     "    edits.extend(whole_sends);",
+     "    let _ = whole_sends;")
 PY

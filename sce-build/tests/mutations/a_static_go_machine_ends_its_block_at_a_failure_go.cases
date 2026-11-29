@@ -84,8 +84,8 @@ PY
 
 mutation_case "the host is called with the argument that failed" <<'PY'
 edit("sce-build/src/forge/static_lowering.rs",
-     "             if sceFailure.Failed() {{ {} }} else {{ {callee}({}) }} }}\",",
-     "             if false {{ {} }} else {{ {callee}({}) }} }}\",")
+     "             if sceFailure.Failed() {{ {} }}; {callee}({}); return false }}()\",",
+     "             if false {{ {} }}; {callee}({}); return false }}()\",")
 PY
 
 # ── Content that reads the payload runs only for a delivery that carried it ──
@@ -104,12 +104,12 @@ edit("tools/codegen/templates/go/entry_exit_actions.go.jinja2",
      "{% if param.native_fails %}\n\t\t\t\t\tif true || !sceFailure.Failed() {\n")
 PY
 
-# ── A send param that failed is left out ───────────────────────────
+# ── A send param that failed refuses its message ───────────────────
 
-mutation_case "a send param that failed is carried as the zero" <<'PY'
+mutation_case "a send param that failed is sent as the zero" <<'PY'
 edit("tools/codegen/templates/go/actions/send.go.jinja2",
-     "{% if param.native_fails %}\n\t\t\tif !sceFailure.Failed() {\n\t\t\t\tparts = append(",
-     "{% if param.native_fails %}\n\t\t\tif true || !sceFailure.Failed() {\n\t\t\t\tparts = append(")
+     "\t\t\tsceValue := {{ param.native_value }}\n{% if param.native_fails %}\n\t\t\tif sceFailure.Failed() {\n",
+     "\t\t\tsceValue := {{ param.native_value }}\n{% if param.native_fails %}\n\t\t\tif false {\n")
 PY
 
 # ── A child is handed the values its invoke names ──────────────────

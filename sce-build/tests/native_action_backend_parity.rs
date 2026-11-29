@@ -39,7 +39,8 @@
 //!    payload — `<raise>` is legal SCXML — so the arm is reachable without any
 //!    host mistake, and both "skip in silence" and "abort the process" are
 //!    answers a generator owes the author instead of §scxml-3.12.2's. Question 4
-//!    passed for months while the six disagreed about this one.
+//!    passed for months while the six disagreed about this one. The arm then
+//!    ends the block, as a failed argument does (docs/adr/0167, D4).
 //!
 //! Engine-freedom is asserted from the manifest rather than from the absence
 //! of a substring — see `native_action_alone_needs_no_script_engine_on_any_backend`.
@@ -181,7 +182,9 @@ fn expectations() -> Vec<Expectation> {
             host_seam: "def __init__(self, actions: StatechartNativeActionActions) -> None:",
             receiver: "self._actions.",
             payload_guard: "if (_p := self._pending_fragment_received_payload) is not None",
-            error_arm: "else self._raise_error_execution(engine,",
+            // The arm is a line of its own under the guard's `else:`, since it
+            // raises and then ends the block (docs/adr/0167, D4).
+            error_arm: "self._raise_error_execution(engine, _ErrorReason.PAYLOAD_REFUSED,",
             method: snake,
         },
         Expectation {

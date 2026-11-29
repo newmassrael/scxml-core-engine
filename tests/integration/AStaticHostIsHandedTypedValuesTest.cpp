@@ -82,7 +82,8 @@ TEST(AStaticHostIsHandedTypedValuesTest, AHostActionTakesAnArgumentThatMayBeAbse
 }
 
 // An argument that cannot be computed is a failure, not a wrapped value: the host is not
-// called, and `error.execution` is raised in the call's place.
+// called, `error.execution` is raised in the call's place, and the block the call stands in
+// ends (docs/adr/0167, D4), so the element after it does not run.
 TEST(AStaticHostIsHandedTypedValuesTest, AnArgumentThatOverflowsStopsTheCallAndRaisesAnError) {
     namespace Hc = G::static_host_call_arguments;
 
@@ -101,11 +102,13 @@ TEST(AStaticHostIsHandedTypedValuesTest, AnArgumentThatOverflowsStopsTheCallAndR
     machine.step();
     EXPECT_EQ(host.calls, (Calls{"251"})) << "250 + 1 fits a uint8";
     EXPECT_EQ(machine.errors(), 0);
+    EXPECT_EQ(machine.followed(), 1) << "the element after a call that was made runs";
 
     machine.raiseExternal("overflow");
     machine.step();
     EXPECT_EQ(host.calls, (Calls{"251"})) << "250 + 10 does not fit, so the host is not called with 4";
     EXPECT_EQ(machine.errors(), 1) << "error.execution was raised and the machine saw it";
+    EXPECT_EQ(machine.followed(), 1) << "the refused call ends its block, so the element after it does not run";
 }
 
 // A host is handed a byte string as a constant reference: the vector is the machine's own,
