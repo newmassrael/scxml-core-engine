@@ -2,8 +2,9 @@
 
 - Status: Accepted (2026-11-29) under the owner's standing rule, by the main session the owner delegated the decision
   to, after an independent review; amended on acceptance as listed in "Amended on acceptance".
-- Built: step 2 of "Order of work" (the type in the grammar, its sizes, the forge AST export, every match over
-  the type and every lane's refusal by name); steps 3 to 11 are not. No proof or model of it has been run.
+- Built: steps 2 and 3 of "Order of work" (the type in the grammar, its sizes, the forge AST export, every match
+  over the type and every lane's refusal by name; the crate `sce-decimal` with its Verus proof, the build's rule of
+  result types and its exhaustive test); steps 4 to 11 are not. No model of it has been run.
 - Amended by: ADR 0156 D17 (2026-11-29): D13's model depends on ADR 0156 D17 (its order steps 2a to 2c), which
   translates the `sce-static` data model; `Construct::Decimal` is the arm D17's refusal table names, and step 9 lifts
   it after step 2c. A decimal's coefficient is an integer of D17, so one past TLC's integers is TLC's cut
@@ -958,6 +959,49 @@ Each a reading of the record where the tree, not the text, decided the form; non
    `sce:default` is refused as a composition's is until then.
 5. **The type alphabet of `schemas/sce-forge-ext.xsd` gains `(` and `)`**, the parentheses of the parameters; the
    structure is the reader's to judge, as for every other constructor.
+
+## Decided while building step 3
+
+Each a reading of the record where it left the form open; none changes what a decimal is or what an operation returns.
+
+1. **The proved module works on coefficients and scales given as numbers**, `sce_decimal::exact` in
+   `backends/rust/decimal/src/exact.rs`, and the three types call it with their parameters: one module serves a unit's
+   values, the build's result types and, in step 4, its constant folding, and Verus reads it alone with the two
+   specifications it includes, `backends/rust/formal-spec/compare.rs` (the house's total order) and
+   `backends/rust/formal-spec/decimal.rs` (`pow10`, the five modes by their definitions over `int`, the order of the
+   numbers, and the lemmas T3 is). A result type of the wrong scale for its operation does not compile: the scale of
+   a sum, a difference, a product and a store is held to its operands' by a constant evaluated where the operation is
+   compiled.
+2. **A quotient is long division one decimal digit at a time**, the digit found by at most nine subtractions of the
+   divisor from a remainder of 256 bits, and the numerator's digits taken as the division goes, so it is never built
+   whole (D4). It is the schoolbook division Knuth's Algorithm D refines (vol. 2, section 4.3.1), with the same
+   quotient and remainder: Algorithm D's estimated digit and its correction rest on a theorem of their own (Knuth's
+   Theorem B there), where this form's correctness is one invariant per digit, which Verus proves as it stands. A
+   rounding sheds digits by short division of the four 64-bit limbs of a 256-bit integer by a power of ten of at most
+   19 digits, Algorithm D's case of a divisor of one limb. Each rounding reads of the remainder only where it lies
+   against half the divisor (zero, below, a tie, above), carried from step to step as IEEE 754's guard and sticky
+   digits are.
+3. **T3 is stated with the house's total order** (`compare.rs`'s `is_total_order`): within one scale the comparison is
+   a total order of the coefficients, and across scales it is the order of the fractions, multiplied across by the
+   other's power of ten, which reverses, is transitive, and is equal exactly when the numbers are one.
+4. **The build's rule is `forge::decimal_result`**, computed with `sce_decimal::exact` on the operands' extremes and
+   rounded toward positive, which is away from zero for the positive extreme. Its `roundingDiv` extreme is the
+   dividend's largest over the least divisor that is not zero, the coefficient 1 at the divisor's scale, which is a
+   `quantize` of the dividend's largest coefficient at the dividend's scale less the divisor's; it is that quotient,
+   computed without the digit-by-digit division, so the rule over all 779 types, every pair and every scale stays a
+   test of seconds.
+5. **The refusal of a capped result with fewer integer digits than each operand (D3) is the rule of every operation
+   of D3**, though only a product can meet it: the scale of a sum or a difference is one of its operands', so its
+   capped type keeps that operand's integer digits. It is not applied to `quantize`, `roundingMul` and
+   `roundingDiv`, whose scale the document writes: past 38 digits they are `decimal(38, t)` and checked.
+6. **A conditional of two types no type of 38 digits holds both of** (`decimal(38, 0)` and `decimal(38, 38)`) has no
+   result type, and is refused where the document is read (`DecimalRefusal::NoCommonType`, reported in step 4 as
+   `expression/decimal-rounding-undeclared` naming `quantize` of an arm); D3's table says such a conditional never
+   fails, which holds of every conditional that has a type.
+7. **The binary32 cases are rounded from the exact fraction** by `gen_binary_cases.py` itself, since
+   `float(Fraction(...))` is a binary64 and rounding it again to binary32 would round twice; each `toDecimal` case is
+   also asked of Python's `decimal` module, which must agree. The cases are
+   `backends/rust/decimal/tests/binary_cases.txt`, and `gen_binary_cases.py --check` holds the file to the generator.
 
 ## Sources
 
