@@ -572,7 +572,7 @@
         },
         {
           "breaks": "a tie is kept by the first arc met rather than the least tail and rank",
-          "from": "    tail < parent || (tail == parent && rank < via)\n",
+          "from": "    tail < parent || (tail == parent && rank < through)\n",
           "to": "    false\n"
         },
         {
