@@ -72,23 +72,25 @@ pub trait Transport: Send {
 
     /// Move envelope bytes to one member of the group the causal peer `peer`
     /// is: the machine `member` of its view, whose `causalVector` they answer
-    /// (docs/adr/0085, section 3.4). A transport that reaches each member over
-    /// a link of its own sends them over that link alone, which the member
-    /// reads by the group's name, as it reads what the group carries.
+    /// (docs/adr/0085, section 3.4). The member must read them as it reads
+    /// what `peer` carries, so that they reach its causal binding and no
+    /// other.
     ///
-    /// The default is for a transport whose group has no address for one
-    /// member, a topic every member reads: it sends them to the group. A
+    /// Every transport says how, and none inherits an answer. One whose
+    /// medium lets the sender choose the name the member reads them by (a
+    /// Zenoh inbox key, a simulated link that carries the group's name) sends
+    /// them to that member alone. One whose only way to the group is a node
+    /// that forwards what it is given to every member, over links that carry
+    /// bare envelopes and so no member's address (a relay over WebSocket or
+    /// HTTPS), sends them the way it sends what `peer` carries, and says so: a
     /// member they were not meant for takes a change it holds as delivered
-    /// already, so only the cost differs from one member's link, never what a
-    /// copy holds.
+    /// already, so only the cost differs, never what a copy holds.
     fn transmit_to(
         &mut self,
         peer: &str,
-        _member: &str,
+        member: &str,
         bytes: &[u8],
-    ) -> Result<(), TransportFailure> {
-        self.transmit(peer, bytes)
-    }
+    ) -> Result<(), TransportFailure>;
 }
 
 /// What the core leaves to the host: the time, and the randomness an
@@ -1929,6 +1931,46 @@ mod tests {
         ecu.tick();
         assert_eq!(ecu.transport.sent.len(), 1);
         assert!(raised(&mut ecu).is_empty());
+    }
+
+    /// docs/adr/0085, section 3.4: the answer to a vector is handed to the
+    /// transport for the one member it answers, and a lost one is neither
+    /// sent again nor raised, since that member's next vector asks again. Red
+    /// if the endpoint hands it to `transmit` (it is then sent the group's
+    /// way), or retries it under the binding's policy.
+    #[test]
+    fn an_answer_to_a_vector_goes_to_its_member_and_a_lost_one_is_not_sent_again() {
+        let policy = RetryPolicy {
+            max_retries: 2,
+            initial_backoff_ms: 100,
+            backoff_multiplier: 2.0,
+            max_backoff_ms: 1000,
+            jitter_pct: 0,
+        };
+        let mut ecu = endpoint("ecu", "hmi", Some(policy));
+        let answer = |byte: u8| Effect::TransmitTo {
+            peer: "hmi".to_string(),
+            member: "laptop".to_string(),
+            bytes: vec![byte],
+        };
+        ecu.transport.failures.push_back(failure(true));
+        ecu.apply(Ok(vec![answer(1)]));
+        ecu.apply(Ok(vec![answer(2)]));
+        assert_eq!(
+            ecu.transport.sent_to,
+            [("hmi".to_string(), "laptop".to_string(), vec![2])]
+        );
+        assert!(
+            ecu.transport.sent.is_empty(),
+            "nothing went the group's way"
+        );
+
+        ecu.environment.now = 1_000;
+        ecu.tick();
+        assert_eq!(ecu.transport.sent_to.len(), 1, "the lost answer went again");
+        assert!(ecu.transport.sent.is_empty());
+        assert!(raised(&mut ecu).is_empty());
+        assert!(ecu.take_host_errors().is_empty());
     }
 
     #[test]

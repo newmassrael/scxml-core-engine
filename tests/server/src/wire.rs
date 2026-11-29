@@ -163,6 +163,15 @@ impl Transport for Recording {
             .push((peer.to_string(), bytes.to_vec()));
         Ok(())
     }
+
+    fn transmit_to(
+        &mut self,
+        peer: &str,
+        member: &str,
+        _bytes: &[u8],
+    ) -> Result<(), TransportFailure> {
+        unreachable!("a pool served here binds no causal group, so none answers {member} of {peer}")
+    }
 }
 
 impl Recording {

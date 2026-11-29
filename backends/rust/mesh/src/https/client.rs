@@ -283,6 +283,19 @@ impl Transport for HttpsClientTransport {
             .step(&mut state, Input::Transmitted(bytes.to_vec()));
         Ok(())
     }
+
+    /// The binding's one way, to its server, which reaches every member when the server is the
+    /// node that realises a group (docs/adr/0085, section 3.4). The client has no other exchange,
+    /// and what an exchange carries is bare envelopes that name no member the server could forward
+    /// them to alone.
+    fn transmit_to(
+        &mut self,
+        peer: &str,
+        _member: &str,
+        bytes: &[u8],
+    ) -> Result<(), TransportFailure> {
+        self.transmit(peer, bytes)
+    }
 }
 
 /// A running client: its two threads, and the transport the core transmits through.
@@ -1052,6 +1065,43 @@ mod tests {
         client.stop();
         assert!(matches!(next(&rx), LinkEvent::Lost(peer, _) if peer == "cloud"));
         assert!(transport.transmit("cloud", &[0x01]).is_err(), "stopped");
+    }
+
+    /// docs/adr/0085, section 3.4: an answer to one member of a group is carried to the client's
+    /// one server, as anything the client sends is, and a binding to another server is refused it
+    /// as a transmission is. Red if the client refuses the answer, or takes the member for the
+    /// server it sends to.
+    #[test]
+    fn an_answer_to_one_member_is_carried_to_the_one_server() {
+        let port = Arc::new(Scripted::default());
+        let (tx, rx) = mpsc::channel();
+        let client = HttpsClient::start(settings(), port.clone(), move |event| {
+            let _ = tx.send(event);
+        })
+        .unwrap();
+        assert_eq!(next(&rx), LinkEvent::Ready("cloud".to_string()));
+
+        let mut transport = client.transport();
+        assert!(
+            transport.transmit_to("tablet", "tablet", &[0x0b]).is_err(),
+            "the client reaches no member but through its server"
+        );
+        transport.transmit_to("cloud", "tablet", &[0x0b]).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let carried = loop {
+            let carried = port
+                .asked
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|request| request.body == [0x0b]);
+            if carried || std::time::Instant::now() >= deadline {
+                break carried;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert!(carried, "an exchange to the server carried the answer");
+        client.stop();
     }
 
     /// docs/adr/0109, D10: under `receipt: durable` a client acknowledges only what its host

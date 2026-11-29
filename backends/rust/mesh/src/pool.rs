@@ -468,6 +468,19 @@ impl<T: Transport> Transport for SessionTransport<T> {
         }
         lock(&self.inner).transmit(peer, bytes)
     }
+
+    /// The pool's own transport's way to one member (docs/adr/0085, section 3.4). A pooled machine
+    /// binds no causal group (the deploy refuses one, since a pool would be as many replicas as it
+    /// holds sessions), so no session answers a vector; what one would hand here is original
+    /// changes, no request a reply must find its session by, and nothing a durable outbox keeps.
+    fn transmit_to(
+        &mut self,
+        peer: &str,
+        member: &str,
+        bytes: &[u8],
+    ) -> Result<(), TransportFailure> {
+        lock(&self.inner).transmit_to(peer, member, bytes)
+    }
 }
 
 /// What became of an envelope handed to the pool, as a host that acknowledges
@@ -3626,6 +3639,15 @@ mod tests {
         fn transmit(&mut self, peer: &str, bytes: &[u8]) -> Result<(), TransportFailure> {
             lock(&self.0).push((peer.to_string(), bytes.to_vec()));
             Ok(())
+        }
+
+        fn transmit_to(
+            &mut self,
+            peer: &str,
+            member: &str,
+            _bytes: &[u8],
+        ) -> Result<(), TransportFailure> {
+            unreachable!("no session of these tests binds a causal group, so none answers {member} of {peer}")
         }
     }
 

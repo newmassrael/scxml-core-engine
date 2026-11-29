@@ -313,34 +313,64 @@ impl<C> ZenohTransport<C> {
     }
 }
 
+/// Publish `bytes` through `client` on the inbox of `receiver` under the name `sender`, which
+/// `receiver` reads as the peer they came from. Each name the key is made of must be a key chunk as
+/// it stands.
+fn put_to<C: ZenohClient>(
+    client: &mut C,
+    session: &SharedSession,
+    receiver: &str,
+    sender: &str,
+    bytes: &[u8],
+) -> Result<(), TransportFailure> {
+    if let Some(name) = [receiver, sender]
+        .into_iter()
+        .find(|name| !is_path_segment(name))
+    {
+        return Err(TransportFailure {
+            retryable: false,
+            message: Some(format!("peer name {name:?} is not a key chunk")),
+            queue_full: None,
+        });
+    }
+    // A session that has ended carries nothing, and the client is not asked: the core keeps the
+    // envelope and sends it again, on this binding's successor if there is one.
+    let ended = locked(session).ended.is_some();
+    if ended {
+        return Err(TransportFailure {
+            retryable: true,
+            message: Some(SESSION_HAS_ENDED_WORDS.to_string()),
+            queue_full: None,
+        });
+    }
+    // One envelope per put, and Block rather than drop under congestion (SCE_MESH.md section
+    // 20.2): the client is required to do that, see [`ZenohClient::put`].
+    client
+        .put(&inbox_key(receiver, sender), bytes)
+        .map_err(|e| TransportFailure {
+            retryable: e.retryable,
+            message: Some(e.message),
+            queue_full: None,
+        })
+}
+
 impl<C: ZenohClient> Transport for ZenohTransport<C> {
     fn transmit(&mut self, peer: &str, bytes: &[u8]) -> Result<(), TransportFailure> {
-        if !is_path_segment(peer) {
-            return Err(TransportFailure {
-                retryable: false,
-                message: Some(format!("peer name {peer:?} is not a key chunk")),
-                queue_full: None,
-            });
-        }
-        // A session that has ended carries nothing, and the client is not asked: the core keeps
-        // the envelope and sends it again, on this binding's successor if there is one.
-        let ended = locked(&self.session).ended.is_some();
-        if ended {
-            return Err(TransportFailure {
-                retryable: true,
-                message: Some(SESSION_HAS_ENDED_WORDS.to_string()),
-                queue_full: None,
-            });
-        }
-        // One envelope per put, and Block rather than drop under congestion (SCE_MESH.md section
-        // 20.2): the client is required to do that, see [`ZenohClient::put`].
-        self.client
-            .put(&inbox_key(peer, &self.machine), bytes)
-            .map_err(|e| TransportFailure {
-                retryable: e.retryable,
-                message: Some(e.message),
-                queue_full: None,
-            })
+        put_to(&mut self.client, &self.session, peer, &self.machine, bytes)
+    }
+
+    /// One put on the inbox of the member alone, under the group's name: the member reads the
+    /// last chunk of the key as the peer the envelope came from, so it reads this as the group
+    /// carries it and hands it to its causal binding (docs/adr/0085, section 3.4). A causal binding
+    /// names no sender, since its changes are told apart by their tags, so the group's name in the
+    /// key claims nothing of who wrote them.
+    fn transmit_to(
+        &mut self,
+        peer: &str,
+        member: &str,
+        bytes: &[u8],
+    ) -> Result<(), TransportFailure> {
+        put_to(&mut self.client, &self.session, member, peer, bytes)
     }
 }
 
@@ -731,6 +761,32 @@ mod tests {
             record.lock().unwrap().puts,
             [("sce-mesh/1/to/alice/me".to_string(), b"envelope".to_vec())]
         );
+    }
+
+    /// docs/adr/0085, section 3.4: the answer to a vector is one put on the inbox of the member
+    /// that sent it, under the group's name, which the member reads as the group. Red if it is put
+    /// on the group's inbox (the node that realises the group then sends it to every member), or
+    /// under this machine's name (the member then reads it as this machine's, not the group's).
+    #[test]
+    fn an_answer_to_one_member_is_one_put_on_its_inbox_under_the_groups_name() {
+        let (client, record) = recorder();
+        let mut binding = open_with(client, "alice").expect("the binding opens");
+
+        binding
+            .transport
+            .transmit_to("people", "bob", b"answer")
+            .expect("the put is accepted");
+        assert_eq!(
+            record.lock().unwrap().puts,
+            [("sce-mesh/1/to/bob/people".to_string(), b"answer".to_vec())]
+        );
+
+        let failure = binding
+            .transport
+            .transmit_to("people", "a/b", b"answer")
+            .expect_err("a member that is not a key chunk is refused");
+        assert!(!failure.retryable);
+        assert_eq!(record.lock().unwrap().puts.len(), 1, "nothing more was put");
     }
 
     #[test]

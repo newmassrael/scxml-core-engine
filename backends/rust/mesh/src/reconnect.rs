@@ -213,17 +213,36 @@ pub struct ReconnectingTransport {
     _supervisor: SupervisorGuard,
 }
 
+/// What a send is answered while no session is open: the next one may carry it.
+fn reopening() -> TransportFailure {
+    TransportFailure {
+        retryable: true,
+        message: Some("the session to the router is being reopened".to_string()),
+        queue_full: None,
+    }
+}
+
 impl Transport for ReconnectingTransport {
     fn transmit(&mut self, peer: &str, bytes: &[u8]) -> Result<(), TransportFailure> {
         // The lock is held for the put and for nothing that waits on a reconnection: the
         // supervisor opens a session with the lock free and takes it only to swap one in or out.
         match locked(&self.slot).as_mut() {
             Some(transport) => transport.transmit(peer, bytes),
-            None => Err(TransportFailure {
-                retryable: true,
-                message: Some("the session to the router is being reopened".to_string()),
-                queue_full: None,
-            }),
+            None => Err(reopening()),
+        }
+    }
+
+    /// The current session's own way to one member (docs/adr/0085, section 3.4), under the same
+    /// lock as a transmission.
+    fn transmit_to(
+        &mut self,
+        peer: &str,
+        member: &str,
+        bytes: &[u8],
+    ) -> Result<(), TransportFailure> {
+        match locked(&self.slot).as_mut() {
+            Some(transport) => transport.transmit_to(peer, member, bytes),
+            None => Err(reopening()),
         }
     }
 }
@@ -651,6 +670,38 @@ mod tests {
                 queue_full: None,
             }
         );
+        assert_eq!(first.lock().unwrap().puts.len(), 1, "nothing was put");
+    }
+
+    /// docs/adr/0085, section 3.4: an answer to one member goes the current session's way, which
+    /// puts it on that member's inbox under the group's name, and is refused as retryable while no
+    /// session is open. Red if the reconnecting binding sends it as a transmission to the group.
+    #[test]
+    fn an_answer_to_one_member_goes_on_the_current_session_to_its_inbox() {
+        let (factory, world) = scripted(&[Step::Up], Step::Down);
+        let ReconnectingBinding {
+            mut transport,
+            events: _events,
+        } = open(factory, exact(60_000, 60_000, 1));
+        let first = world.client(0);
+
+        transport
+            .transmit_to("people", "bob", b"answer")
+            .expect("a session carries it");
+        assert_eq!(
+            first.lock().unwrap().puts,
+            [("sce-mesh/1/to/bob/people".to_string(), b"answer".to_vec())]
+        );
+
+        end(&first);
+        assert!(
+            wait_until(Duration::from_secs(10), || first.lock().unwrap().closed),
+            "the supervisor dropped the dead client"
+        );
+        let failure = transport
+            .transmit_to("people", "bob", b"again")
+            .expect_err("no session is open");
+        assert!(failure.retryable);
         assert_eq!(first.lock().unwrap().puts.len(), 1, "nothing was put");
     }
 
