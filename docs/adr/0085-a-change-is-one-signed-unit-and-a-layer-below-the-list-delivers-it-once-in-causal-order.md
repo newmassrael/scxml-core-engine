@@ -10,8 +10,11 @@
   know it, and landing 3 is split into a codec step and one step per Mesh core. Amended again on 2026-11-09, under
   the same rule: landing 4 is split into lettered steps by what depends on what, the core's delivery by the rule and
   its signing of a change move from landing 5 into landing 4, which cannot be green without them, and the
-  prerequisites landing 4 waits on in ADR 0086 are named ("Landing order", "Owner's answers").
-- Date: 2026-11-03; amended 2026-11-08 and 2026-11-09
+  prerequisites landing 4 waits on in ADR 0086 are named ("Landing order", "Owner's answers"). Amended again on
+  2026-11-29, under the same rule: a `causalVector` names one repair partner, which alone answers it, to its
+  sender alone (pull anti-entropy with a named partner), since section 3.2's rule, every receiver answering to the
+  group, costs a lacked change up to (n - 1)^2 copies per vector (section 3.4, new; envelope key 22).
+- Date: 2026-11-03; amended 2026-11-08, 2026-11-09 and 2026-11-29
 - Amends:
   - ADR 0046 sections 1 to 4, 6 and 7: a change of several operations is no longer parts held until whole; it is one
     message, and the list keeps no tombstones and no held parts;
@@ -271,7 +274,8 @@ its changes and, for a member that has not written since, from a mark the layer 
   epoch and its delivered vector, and it serves two ends: the **anti-entropy summary**, to which a receiver answers
   with every change of its log that the vector lacks, sent as the original envelopes with their tags intact; and the
   **mark** of a member that has not written since, which the receiver records as that member's latest known vector
-  for the stable cut.
+  for the stable cut. (Amended 2026-11-29: the vector names one repair partner, the only receiver that answers it,
+  and the answer goes to the vector's sender alone; section 3.4.)
 - **Repair, not skipping.** A causal route has no gap timeout: section 10.6's fast-forward drops a gap, which would
   lose an effector for good. Each member sends `causalVector` on a period and when a link is back. That is what
   `record_list.resync` and the digest walk did, done once in the layer for every document that needs it.
@@ -335,6 +339,98 @@ For a host with a core, ADR 0093 section 4.1 governs a device's incarnations: a 
 joins as a new node, and one that holds an older sealed state waits for its own chain. That wait is on the relay,
 which holds every link a chain published, since a link reaches every other device through it; on a Mesh route no
 one place holds every change, which is why the copy there does not wait (decided while writing, below).
+
+#### 3.4 Repair by one named partner
+
+(Amended 2026-11-29, at the owner's order, under the rule of the decision: the structure that is correct longest
+and is the textbook one, cost ignored. Sections 3 and 3.2 are kept as they were written; where they say that a
+receiver answers a `causalVector`, this section says which receiver answers it, and to whom.)
+
+**What section 3.2 costs.** Section 3.2 has every member that receives a `causalVector` answer it with every
+change of its log the vector lacks, and the router sends that answer on the route, which is the group. In a view of
+n members, a change that one vector lacks and every other member holds is answered by n - 1 members, each answer
+reaching n - 1 members: up to (n - 1)^2 copies of it for one vector, and n(n - 1)^2 in a period in which every
+member's vector lacks a change every other member holds. That is the implosion the reliable-multicast literature
+names (Floyd, Jacobson, Liu, McCanne and Zhang, "A Reliable Multicast Framework for Light-weight Sessions and
+Application Level Framing", IEEE/ACM Transactions on Networking 5(6), 1997). In a crowd of 64 it is 254,016 copies
+of one change in a period; a world of 64 copies of the to-do list carried about 2.3 million envelopes under it
+(`a_crowd_costs_what_its_repair_rule_lets_a_change_cost.rs` in `backends/rust/world`). The answers repair one
+copy, and every other copy they reach holds the change already.
+
+**The decision: pull anti-entropy with a named partner** (Demers, Greene, Hauser, Irish, Larson, Shenker, Sturgis,
+Swinehart and Terry, "Epidemic Algorithms for Replicated Database Maintenance", PODC 1987). A copy's vector is its
+request to one partner for what it lacks, and stays the mark section 3.2 makes it for every other member:
+
+- **The vector names its partner.** `causalVector` keeps its epoch and its delivered vector and is sent to the
+  group, as section 3.2 says, and gains one field: the repair partner, one member of the current view other than
+  the sender, named by its replica identity.
+- **The partner rotates.** A copy's vector names the member after the one its previous vector named, in
+  replica-identity order (the identities' 16 bytes compared as one unsigned number), and the first member again
+  after the last: one step for each vector, so one each period, and one more for each link that comes back. The
+  members it rotates over are the replicas of the view it has heard from: a replica identity is learned from the
+  first envelope or vector a member presents (section 3.3.3), so a copy cannot name a member it has not heard of,
+  and a vector sent before it has heard from any member names no partner and is a mark alone. The choice is the
+  standard Mesh algorithm `sce:std/mesh/causal_partner`, generated for every language as the rule is (section
+  3.2, "One rule on every core").
+- **Only the partner answers, and to the sender alone.** The member a vector names answers it with every released
+  change of its log the vector lacks, as the original envelopes with their tags intact (section 3.2), sent to the
+  vector's sender and to no other member. A member the vector does not name records the mark and sends nothing.
+- **A unicast within the group.** A causal route's binding is the group (section 3.2), and a send on it reaches
+  every member. The answer is the one send of the route that goes to one member: the router names the binding and
+  that member's machine, the vector's `source`, which a deploy holds unique (`mesh/deploy-duplicate-machine`),
+  and the transport reaches that member over its own link: Rust `Effect::TransmitTo` and
+  `Transport::transmit_to`, Kotlin `Effect.TransmitTo` and `Transport.transmitTo`, Swift `.transmitTo` and
+  `Transport.transmitTo`. A transport whose group has no address for one member (a topic every member reads)
+  carries the answer to the group, as its trait's default does; the members it was not meant for take a change they
+  hold as delivered already, so only the cost differs from a unicast, never what a copy holds. A lost answer is not
+  sent again: the copy's next vector asks again, so a host neither retries the answer nor raises its loss. The C++
+  router serves a causal binding per peer machine (SCE_MESH.md section 10.12), so its answer goes to the vector's
+  sender already; a SOME/IP pool binding sends it to the instance of every view member the pool reaches, as it
+  sends every repair, because the vector names no instance of the pool.
+- **The wire.** The partner is envelope key 22, `causal_partner`, an optional 16-byte byte string beside keys 19
+  and 20: the replica identity the vector names, carried by a `causalVector` that names one and by no other
+  envelope. The envelope carries an identity as its 16 bytes, as it carries `id`, `correlation_id`, `invoke_id`
+  and `routing_id`; an entry of the vector spells one as two halves because a record's fields are fixed-width
+  scalars (`sce:std/mesh/causal_entry`), and a core converts at the one place it reads the key. The envelope is
+  not a surface `SCE_WIRE_CONTRACTS.md` registers; its keys are SCE_MESH.md section 13's, which gains the row.
+
+**What it costs.** For a view of n members, in a period:
+
+- The vectors are n(n - 1) copies on a transport that carries a group send to each member, as under section 3.2:
+  each member's vector reaches every other, since it is every member's mark for the stable cut.
+- Each vector is answered once, by its partner, and the answer reaches its sender alone. A change that k members
+  lack costs at most k copies a period, one for each vector that lacks it, so at most n - 1, where section 3.2 let
+  it cost n(n - 1)^2. In the crowd test's schedule (a change made in the instant every member sends its vector, on
+  links that lose nothing), a change costs at most 2(n - 1) copies: n - 1 as it is sent, and at most one answer to
+  each of the n - 1 vectors that lack it.
+
+**Liveness.** Among any n - 1 consecutive vectors of a copy that has heard from every other member, each member is
+named once. A partner that lacks the change too, or whose link to the copy is broken, delays the repair by one
+vector; a member that holds the change and can reach the copy is named within n - 1 vectors, and a copy sends one
+each period, so a broken link to one partner delays a repair and never blocks it. Only a copy that no member holding
+the change can reach stays unrepaired, as under any rule. A copy hears every member that can reach it within one
+period, since every member sends its vector to the group each period.
+
+**Why not randomized suppression.** SRM (Floyd et al. 1997) bounds the implosion by having each member that holds a
+lost message wait a random time before it multicasts the repair, and cancel its own when it hears another's. Its
+bound holds in expectation over the timers; which member repairs, and when, is drawn at random; and each repair is
+multicast to the whole group. The rotation is a function of what a copy has heard, the same on every core, so a
+world run replays exactly from its seed, a test bounds what every schedule costs and not its expectation, and an
+answer reaches the one copy that asked. Demers et al. draw each partner at random; a rotation keeps their guarantee
+that every member is asked, and makes it a bound.
+
+**Tests**, beside section 9.2's, on each core that has the layer's tests:
+
+- **The partner.** A copy's vectors name the members it has heard from in replica-identity order, one step each,
+  never the copy itself, and none before it has heard from any. Red if the rotation does not move, or names the
+  sender.
+- **Only the partner answers.** A vector is answered by the member it names, and a member it does not name records
+  the mark and answers nothing. Red if a member the vector does not name answers, which is section 3.2's rule.
+- **To the sender alone.** The router sends the answer to the vector's sender, not to the group. Red if the answer
+  is sent on the route.
+- **The crowd.** In `backends/rust/world`, a change in a crowd of 16 costs at most 2(n - 1) copies in the schedule
+  above, and a change one member lost is repaired by one copy that reaches that member alone. Red under section
+  3.2's rule, whose answers there are (n - 2)(n - 1) copies.
 
 ### 4. Compaction at causal stability
 
