@@ -1596,6 +1596,20 @@ pub enum DiagnosticCode {
     // by the other four.
     #[serde(rename = "expression/literal-out-of-range")]
     ExpressionLiteralOutOfRange,
+    /// A regular expression a document writes, the second argument of
+    /// `matches` or `search`, that is not an I-Regexp (docs/adr/0149, D2,
+    /// item 1): placed where RFC 9485's grammar stops. `actual` carries the
+    /// expression's text. No `Fix`: the language meant is the document's.
+    #[serde(rename = "expression/invalid-regexp")]
+    ExpressionInvalidRegexp,
+    /// A regular expression a document writes whose Thompson's automaton has
+    /// more states than the named bound `regexp_nfa_states` (docs/adr/0149,
+    /// D2, item 2). `expected` carries the bound, `actual` the expression's
+    /// text, and the message the count. No `Fix`: `--limit` moves the bound,
+    /// and whether to move it or to write the expression otherwise is the
+    /// author's.
+    #[serde(rename = "expression/regexp-too-large")]
+    ExpressionRegexpTooLarge,
     #[serde(rename = "expression/go-ternary-unsupported")]
     ExpressionGoTernaryUnsupported,
 
@@ -4511,6 +4525,8 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         ExpressionTypeMismatch,
         ExpressionArgumentCountMismatch,
         ExpressionLiteralOutOfRange,
+        ExpressionInvalidRegexp,
+        ExpressionRegexpTooLarge,
         ExpressionGoTernaryUnsupported,
         // Import
         ImportFileNotFound,
@@ -5221,6 +5237,9 @@ impl DiagnosticCode {
             | ExpressionArgumentCountMismatch
             | ExpressionLiteralOutOfRange
             | ExpressionGoTernaryUnsupported => Some("SCE Forge §3.4"),
+            // The record that admits a regular expression states its grammar
+            // and its bound (docs/adr/0149).
+            ExpressionInvalidRegexp | ExpressionRegexpTooLarge => Some("ADR 0149 D2"),
 
             // ── Mesh deploy.yaml schema (SCE_MESH.md §14) ────────
             MeshDeployParse
@@ -6427,6 +6446,8 @@ impl DiagnosticCode {
             | ExpressionTypeMismatch
             | ExpressionArgumentCountMismatch
             | ExpressionLiteralOutOfRange
+            | ExpressionInvalidRegexp
+            | ExpressionRegexpTooLarge
             | ExpressionGoTernaryUnsupported
             | ImportFileNotFound
             | ImportKindMismatch
@@ -7054,6 +7075,8 @@ impl DiagnosticCode {
             ExpressionTypeMismatch => "expression/type-mismatch",
             ExpressionArgumentCountMismatch => "expression/argument-count-mismatch",
             ExpressionLiteralOutOfRange => "expression/literal-out-of-range",
+            ExpressionInvalidRegexp => "expression/invalid-regexp",
+            ExpressionRegexpTooLarge => "expression/regexp-too-large",
             ExpressionGoTernaryUnsupported => "expression/go-ternary-unsupported",
             ImportFileNotFound => "import/file-not-found",
             ImportKindMismatch => "import/kind-mismatch",
@@ -13153,6 +13176,31 @@ fn expression_fields(e: &ExprError) -> DiagnosticPayload {
             fix: None,
             key_fragments: vec![literal.clone(), ty.clone(), min.clone(), max.clone()],
         },
+        // The expression's text rides `actual`, which is what a consumer
+        // searches the document for; where the grammar stops is the record's
+        // place and the message's.
+        ExprError::InvalidRegexp { regexp, offset, .. } => DiagnosticPayload {
+            code: DiagnosticCode::ExpressionInvalidRegexp,
+            stage: Stage::Expression,
+            expected: None,
+            actual: Some(regexp.clone()),
+            fix: None,
+            key_fragments: vec![regexp.clone(), offset.to_string()],
+        },
+        // `expected` names the bound, metadata as a cardinality is: whether to
+        // move it or to write the expression otherwise is the author's.
+        ExprError::RegexpTooLarge {
+            regexp,
+            states,
+            bound,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::ExpressionRegexpTooLarge,
+            stage: Stage::Expression,
+            expected: Some(vec![bound.to_string()]),
+            actual: Some(regexp.clone()),
+            fix: None,
+            key_fragments: vec![regexp.clone(), states.to_string(), bound.to_string()],
+        },
         ExprError::GoTernary => DiagnosticPayload {
             code: DiagnosticCode::ExpressionGoTernaryUnsupported,
             stage: Stage::Expression,
@@ -18106,6 +18154,30 @@ mod tests {
                 r#"{"v":1,"id":"fnv1a:c081db042818f4b3","code":"expression/literal-out-of-range","stage":"expression","spec":"SCE Forge §3.4","message":"300 does not fit in uint8, which holds 0 to 255","expected":["uint8"],"actual":"300"}"#,
             ),
             (
+                // A range quantifier whose least count is past its most: the
+                // grammar stops at its `{`, the second byte of the text.
+                "forge/expression-invalid-regexp",
+                ExprError::InvalidRegexp {
+                    regexp: "a{2,1}".into(),
+                    offset: 1,
+                    reason: "a range quantifier whose least count is more than its most",
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:c3edfd0584a06456","code":"expression/invalid-regexp","stage":"expression","spec":"ADR 0149 D2","message":"the regular expression `a{2,1}` is not an I-Regexp: RFC 9485's grammar stops at byte 1 of it, at a range quantifier whose least count is more than its most","actual":"a{2,1}"}"#,
+            ),
+            (
+                // A short text with a million states: refused when it is
+                // read, never built.
+                "forge/expression-regexp-too-large",
+                ExprError::RegexpTooLarge {
+                    regexp: "(a{1000}){1000}".into(),
+                    states: 1_000_001,
+                    bound: 1024,
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:1882af337cf5aed0","code":"expression/regexp-too-large","stage":"expression","spec":"ADR 0149 D2","message":"the regular expression `(a{1000}){1000}` is built into an automaton of 1000001 states, past the bound `regexp_nfa_states` of 1024; `sce-codegen --limit regexp_nfa_states=N` moves it","expected":["1024"],"actual":"(a{1000}){1000}"}"#,
+            ),
+            (
                 "forge/import-file-not-found",
                 ImportError::FileNotFound {
                     src: "peer.scxml".into(),
@@ -22919,6 +22991,9 @@ mod tests {
             | ExpressionTypeMismatch
             | ExpressionArgumentCountMismatch
             | ExpressionLiteralOutOfRange
+            // `expression/regexp-too-large`: the bound the automaton passed,
+            // which `--limit` moves; no fix.
+            | ExpressionRegexpTooLarge
             | AlgorithmAppendTypeMismatch
             // `queue/progress-unreachable`: `expected` is the strongest
             // progress the selected algorithm gives; `queue/storage-runtime-
@@ -23291,6 +23366,9 @@ mod tests {
             // The escape as written rides `actual`; the character meant is
             // not known from it, so there is no fix and no `expected`.
             | ExpressionUnsupportedStringEscape
+            // The regular expression as written rides `actual`; the language
+            // meant is not known from it.
+            | ExpressionInvalidRegexp
             | ExpressionUnsupportedConstruct
             // The callee was typed by having been written, and nothing
             // that could stand in its place follows from that — so no
@@ -24275,6 +24353,7 @@ mod tests {
                 | ExpressionInvalidLvalue | ExpressionTypeCoercion
                 | ExpressionTypeMismatch | ExpressionArgumentCountMismatch
                 | ExpressionLiteralOutOfRange
+                | ExpressionInvalidRegexp | ExpressionRegexpTooLarge
                 | ExpressionGoTernaryUnsupported | ImportFileNotFound
                 | ImportKindMismatch | ImportNotForge | ImportReadError
                 | ManifestCircularDependency | ManifestIo
@@ -24657,9 +24736,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            612,
+            614,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 612 distinct variants to match the DiagnosticCode \
+             expected 614 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -25427,6 +25506,11 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | ExpressionTypeMismatch
             | ExpressionArgumentCountMismatch
             | ExpressionLiteralOutOfRange
+            // Raised where a call of `matches` or `search` is judged
+            // (docs/adr/0149, D2): a `sce-static` statechart's expression and
+            // an algorithm's body. No anchored statechart tests a text yet.
+            | ExpressionInvalidRegexp
+            | ExpressionRegexpTooLarge
             // Raised where an optional value is judged (docs/adr/0055): a
             // `sce-static` statechart's expression and an algorithm's body. No
             // anchored statechart has been run against it yet.

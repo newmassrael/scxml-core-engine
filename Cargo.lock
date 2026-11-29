@@ -3932,6 +3932,7 @@ dependencies = [
  "roxmltree",
  "sce-decimal",
  "sce-rust-lua",
+ "sce-rust-regexp",
  "sce-rust-runtime",
  "sce-ttcn3-validator",
  "schemars 0.8.22",

@@ -260,8 +260,9 @@ fn declarations(parsed: &ParsedForge) -> Vec<(&str, Declared)> {
 /// Refuse the first name the document declares twice, and a callable it
 /// declares under a name of the expression vocabulary.
 ///
-/// The vocabulary (`len`, `eq`, `round`, `floor` and the eight wrapping and
-/// saturating operations, docs/adr/0063) is declared before any document: a
+/// The vocabulary (`len`, `eq`, `round`, `floor`, the tests `matches` and
+/// `search` of docs/adr/0149, and the eight wrapping and saturating
+/// operations, docs/adr/0063) is declared before any document: a
 /// call of one of its names is the vocabulary's whatever the document says,
 /// so an import alias or a helper of that name would be shadowed without a
 /// word, and is one name declared twice. A value of that name is not: no

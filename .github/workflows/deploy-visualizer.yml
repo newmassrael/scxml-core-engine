@@ -42,6 +42,7 @@ on:
       - '.cargo/**'
       - 'backends/rust/portable-bytes/**'
       - 'backends/rust/decimal/**'
+      - 'backends/rust/regexp/**'
       - 'backends/rust/runtime/**'
       - 'backends/rust/tests/src/harness.rs'
       - 'backends/go/tests/go.sum'

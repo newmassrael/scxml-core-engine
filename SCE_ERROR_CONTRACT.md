@@ -647,7 +647,12 @@ Concretely:
   `expression/literal-out-of-range` populates `expected` with the type the
   literal takes (e.g. `["uint8"]`) and `actual` with the literal as
   written, a leading minus included; no `fix` — which value is meant is
-  the document's.
+  the document's. `expression/regexp-too-large` populates `expected` with
+  the bound `regexp_nfa_states` the build was held to (e.g. `["1024"]`)
+  and `actual` with the regular expression as written, the count of its
+  automaton's states in the message; no `fix` — whether to move the bound
+  (`sce-codegen --limit`) or to write the expression otherwise is the
+  author's (docs/adr/0149, D2).
 - `validation/attribute-rule-violated` populates `expected` with the
   rule a legal value satisfies (e.g. `["positive integer"]`) and leaves
   `fix` absent. It is `invalid-attribute`'s other half: a value outside a
@@ -841,6 +846,7 @@ references against a real document and drift silently.
 | `expression/go-ternary-unsupported` | `expression` | no | SCE Forge §3.4 |
 | `expression/inline-kind-not-a-value` | `expression` | no | SCE Forge §3.4 |
 | `expression/invalid-lvalue` | `expression` | no | SCE Forge §3.4 |
+| `expression/invalid-regexp` | `expression` | no | ADR 0149 D2 |
 | `expression/lex` | `expression` | no | SCE Forge §3.4 |
 | `expression/literal-not-callable` | `expression` | no | W3C SCXML §B.2 |
 | `expression/literal-out-of-range` | `expression` | no | SCE Forge §3.4 |
@@ -850,6 +856,7 @@ references against a real document and drift silently.
 | `expression/optional-read-unproven` | `expression` | no | SCE Accepted Subset §2.15 |
 | `expression/parse-mismatch` | `expression` | no | SCE Forge §3.4 |
 | `expression/property-not-callable` | `expression` | `replace_with` / no | W3C SCXML §B.2 |
+| `expression/regexp-too-large` | `expression` | no | ADR 0149 D2 |
 | `expression/strict-equality` | `expression` | `replace_with` | SCE Forge §3.4 |
 | `expression/type-coercion` | `expression` | no | SCE Forge §3.4 |
 | `expression/type-mismatch` | `expression` | no | SCE Forge §3.4 |
