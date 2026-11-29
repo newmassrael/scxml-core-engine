@@ -33,8 +33,8 @@ mutation_oracles sce-build/tests/a_parent_writes_the_tag_its_catch_all_holds.rs
 
 mutation_case "the derivation forgets the embedded variant's catch-all" <<'PY'
 edit("sce-build/src/forge/generator.rs",
-     r'''                catch_all: imp.codec_variant_has_catch_all,''',
-     r'''                catch_all: false,''')
+     r'''            catch_all: imp.codec_variant_has_catch_all,''',
+     r'''            catch_all: false,''')
 PY
 
 # ── The C++ parent, printed from its plan (docs/adr/0081 step 4) ──
