@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 4fc317b4522e580f8825a5d34a4f1315da7d1588177dece7741ca5a9c810603a
+// source-hash: 9ac84bc14fcfd123efd6af302904489aaf0ed012ce0a3742b10a83ff2821497d
 // source: envelope.scxml
 #![doc = "SCE-MAP: envelope.scxml:22 :: _forge_body"]
 // SCE-MAP: envelope.scxml:22 :: _forge_body
@@ -137,6 +137,8 @@ pub struct Envelope<'a> {
         Option<::sce_forge_runtime::codec::BoundedList<causal_entry::CausalEntryPayload, 64>>,
     /// Map key 21.
     pub instance: Option<::sce_forge_runtime::codec::Text<'a, 64>>,
+    /// Map key 22.
+    pub causal_partner: Option<::sce_forge_runtime::codec::Bytes<'a, 16, 16>>,
 }
 
 /// What the codec's wire is written through, as every codec has: a map's value
@@ -181,6 +183,7 @@ impl<'a> Envelope<'a> {
             ::sce_forge_runtime::codec::BoundedList<causal_entry::CausalEntryPayload, 64>,
         > = None;
         let mut instance: Option<::sce_forge_runtime::codec::Text<'a, 64>> = None;
+        let mut causal_partner: Option<::sce_forge_runtime::codec::Bytes<'a, 16, 16>> = None;
         for _ in 0..count {
             match cbor::read_uint(&mut c)? {
                 0 => {
@@ -445,6 +448,18 @@ impl<'a> Envelope<'a> {
                         .ok_or(CodecError::CborOutOfRange)?,
                     );
                 }
+                22 => {
+                    // A key given twice is not one map entry.
+                    if causal_partner.is_some() {
+                        return Err(CodecError::CborDuplicateKey);
+                    }
+                    causal_partner = Some(
+                        ::sce_forge_runtime::codec::Bounded::new(cbor::read_bytes_exact(
+                            &mut c, 16,
+                        )?)
+                        .ok_or(CodecError::CborWrongLength)?,
+                    );
+                }
                 _ => cbor::skip(&mut c)?,
             }
         }
@@ -470,6 +485,7 @@ impl<'a> Envelope<'a> {
             causal_epoch,
             causal_vector,
             instance,
+            causal_partner,
         };
         // Only a map that decoded whole moves the cursor.
         *cursor = c;
@@ -680,6 +696,17 @@ impl ::sce_forge_runtime::codec::HoldsStr<EnvelopeInstanceField>
     type Str = ::sce_forge_runtime::codec::InlineStr<64>;
 }
 
+/// The field `causal_partner` of `Envelope`, which a storage profile
+/// answers for by this type.
+#[allow(dead_code)]
+pub struct EnvelopeCausalPartnerField;
+
+impl ::sce_forge_runtime::codec::HoldsBytes<EnvelopeCausalPartnerField>
+    for ::sce_forge_runtime::codec::Inline
+{
+    type Bytes = ::sce_forge_runtime::codec::InlineBytes<16>;
+}
+
 /// What `EnvelopeIn` and the codecs it holds ask of a storage profile.
 #[allow(dead_code)]
 pub trait EnvelopeStorage:
@@ -700,6 +727,7 @@ pub trait EnvelopeStorage:
     + ::sce_forge_runtime::codec::HoldsStr<EnvelopeRegionIdField>
     + ::sce_forge_runtime::codec::HoldsStr<EnvelopeChildSessionIdField>
     + ::sce_forge_runtime::codec::HoldsStr<EnvelopeInstanceField>
+    + ::sce_forge_runtime::codec::HoldsBytes<EnvelopeCausalPartnerField>
 {
 }
 
@@ -720,7 +748,8 @@ impl<
             + ::sce_forge_runtime::codec::HoldsStr<EnvelopeParallelIdField>
             + ::sce_forge_runtime::codec::HoldsStr<EnvelopeRegionIdField>
             + ::sce_forge_runtime::codec::HoldsStr<EnvelopeChildSessionIdField>
-            + ::sce_forge_runtime::codec::HoldsStr<EnvelopeInstanceField>,
+            + ::sce_forge_runtime::codec::HoldsStr<EnvelopeInstanceField>
+            + ::sce_forge_runtime::codec::HoldsBytes<EnvelopeCausalPartnerField>,
     > EnvelopeStorage for S
 {
 }
@@ -752,6 +781,7 @@ pub trait EnvelopeFrom<'f>:
     + ::sce_forge_runtime::codec::StoresStr<'f, EnvelopeRegionIdField>
     + ::sce_forge_runtime::codec::StoresStr<'f, EnvelopeChildSessionIdField>
     + ::sce_forge_runtime::codec::StoresStr<'f, EnvelopeInstanceField>
+    + ::sce_forge_runtime::codec::StoresBytes<'f, EnvelopeCausalPartnerField>
 {
 }
 
@@ -771,7 +801,8 @@ impl<
             + ::sce_forge_runtime::codec::StoresStr<'f, EnvelopeParallelIdField>
             + ::sce_forge_runtime::codec::StoresStr<'f, EnvelopeRegionIdField>
             + ::sce_forge_runtime::codec::StoresStr<'f, EnvelopeChildSessionIdField>
-            + ::sce_forge_runtime::codec::StoresStr<'f, EnvelopeInstanceField>,
+            + ::sce_forge_runtime::codec::StoresStr<'f, EnvelopeInstanceField>
+            + ::sce_forge_runtime::codec::StoresBytes<'f, EnvelopeCausalPartnerField>,
     > EnvelopeFrom<'f> for S
 {
 }
@@ -891,6 +922,14 @@ pub struct EnvelopeOwned<S: EnvelopeStorage = ::sce_forge_runtime::codec::Defaul
             64,
         >,
     >,
+    /// Map key 22.
+    pub causal_partner: Option<
+        ::sce_forge_runtime::codec::Bounded<
+            <S as ::sce_forge_runtime::codec::HoldsBytes<EnvelopeCausalPartnerField>>::Bytes,
+            16,
+            16,
+        >,
+    >,
 }
 
 #[allow(dead_code)]
@@ -957,6 +996,10 @@ impl<'a> Envelope<'a> {
                 .instance
                 .map(|held| held.store::<S, EnvelopeInstanceField>())
                 .transpose()?,
+            causal_partner: self
+                .causal_partner
+                .map(|held| held.store::<S, EnvelopeCausalPartnerField>())
+                .transpose()?,
         })
     }
 
@@ -998,6 +1041,7 @@ impl<S: EnvelopeStorage> EnvelopeOwned<S> {
             // the view takes a copy of it.
             causal_vector: self.causal_vector.clone(),
             instance: <Self as EnvelopeSource>::instance(self),
+            causal_partner: <Self as EnvelopeSource>::causal_partner(self),
         }
     }
 
@@ -1084,6 +1128,8 @@ pub trait EnvelopeSource {
     ) -> Option<&::sce_forge_runtime::codec::BoundedList<causal_entry::CausalEntryPayload, 64>>;
     /// The entry with key 21.
     fn instance(&self) -> Option<::sce_forge_runtime::codec::Text<'_, 64>>;
+    /// The entry with key 22.
+    fn causal_partner(&self) -> Option<::sce_forge_runtime::codec::Bytes<'_, 16, 16>>;
 }
 
 impl<T: EnvelopeSource + ?Sized> EnvelopeSource for &T {
@@ -1153,6 +1199,9 @@ impl<T: EnvelopeSource + ?Sized> EnvelopeSource for &T {
     fn instance(&self) -> Option<::sce_forge_runtime::codec::Text<'_, 64>> {
         (**self).instance()
     }
+    fn causal_partner(&self) -> Option<::sce_forge_runtime::codec::Bytes<'_, 16, 16>> {
+        (**self).causal_partner()
+    }
 }
 
 impl<'a> EnvelopeSource for Envelope<'a> {
@@ -1221,6 +1270,9 @@ impl<'a> EnvelopeSource for Envelope<'a> {
     }
     fn instance(&self) -> Option<::sce_forge_runtime::codec::Text<'_, 64>> {
         self.instance
+    }
+    fn causal_partner(&self) -> Option<::sce_forge_runtime::codec::Bytes<'_, 16, 16>> {
+        self.causal_partner
     }
 }
 
@@ -1311,6 +1363,11 @@ impl<S: EnvelopeStorage> EnvelopeSource for EnvelopeOwned<S> {
             .as_ref()
             .map(::sce_forge_runtime::codec::Bounded::as_text)
     }
+    fn causal_partner(&self) -> Option<::sce_forge_runtime::codec::Bytes<'_, 16, 16>> {
+        self.causal_partner
+            .as_ref()
+            .map(::sce_forge_runtime::codec::Bounded::as_bytes)
+    }
 }
 
 #[allow(dead_code)]
@@ -1376,6 +1433,9 @@ impl<'a> Envelope<'a> {
             count += 1;
         }
         if src.instance().is_some() {
+            count += 1;
+        }
+        if src.causal_partner().is_some() {
             count += 1;
         }
         cbor::write_map_head(w, count)?;
@@ -1462,6 +1522,10 @@ impl<'a> Envelope<'a> {
         if let Some(v) = src.instance() {
             cbor::write_uint(w, 21)?;
             cbor::write_text(w, v.into_inner())?;
+        }
+        if let Some(v) = src.causal_partner() {
+            cbor::write_uint(w, 22)?;
+            cbor::write_bytes(w, v.into_inner())?;
         }
         Ok(())
     }

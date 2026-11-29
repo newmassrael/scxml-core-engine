@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 4fc317b4522e580f8825a5d34a4f1315da7d1588177dece7741ca5a9c810603a
+// source-hash: 9ac84bc14fcfd123efd6af302904489aaf0ed012ce0a3742b10a83ff2821497d
 // source: envelope.scxml
 // SCE-MAP: envelope.scxml:22 :: _forge_body
 
@@ -77,9 +77,12 @@ public struct Envelope: Equatable, Sendable {
     /// Map key 21.
     public var instance: String? = nil
 
+    /// Map key 22.
+    public var causal_partner: [UInt8]? = nil
+
     public init() {}
 
-    public init(id: [UInt8], source: String, event_type: String, pattern: PatternKind, datacontenttype: PayloadCodec, data: [UInt8], subject: String?, correlation_id: [UInt8]?, reply_to: String?, invoke_id: [UInt8]?, rpc_status: RpcStatus?, rpc_error_message: String?, deadline_unix_ms: UInt64?, sequence_no: UInt64?, routing_id: [UInt8]?, parallel_id: String?, region_id: String?, child_session_id: String?, causal_epoch: UInt64?, causal_vector: [CausalEntryPayload]?, instance: String?) {
+    public init(id: [UInt8], source: String, event_type: String, pattern: PatternKind, datacontenttype: PayloadCodec, data: [UInt8], subject: String?, correlation_id: [UInt8]?, reply_to: String?, invoke_id: [UInt8]?, rpc_status: RpcStatus?, rpc_error_message: String?, deadline_unix_ms: UInt64?, sequence_no: UInt64?, routing_id: [UInt8]?, parallel_id: String?, region_id: String?, child_session_id: String?, causal_epoch: UInt64?, causal_vector: [CausalEntryPayload]?, instance: String?, causal_partner: [UInt8]?) {
         self.id = id
         self.source = source
         self.event_type = event_type
@@ -101,6 +104,7 @@ public struct Envelope: Equatable, Sendable {
         self.causal_epoch = causal_epoch
         self.causal_vector = causal_vector
         self.instance = instance
+        self.causal_partner = causal_partner
     }
 
     /// Decodes one map at the cursor and moves the cursor past it. The map is read through a copy of
@@ -132,6 +136,7 @@ public struct Envelope: Equatable, Sendable {
         var causal_epoch_held: UInt64? = nil
         var causal_vector_held: [CausalEntryPayload]? = nil
         var instance_held: String? = nil
+        var causal_partner_held: [UInt8]? = nil
         var index: UInt64 = 0
         while index < count {
             index += 1
@@ -242,6 +247,10 @@ public struct Envelope: Equatable, Sendable {
                 // A key given twice is not one map entry.
                 if instance_held != nil { throw CodecError.cborDuplicateKey }
                 instance_held = try Cbor.readText(&reader, maxSize: 64)
+            case 22:
+                // A key given twice is not one map entry.
+                if causal_partner_held != nil { throw CodecError.cborDuplicateKey }
+                causal_partner_held = try Cbor.readBytesExact(&reader, length: 16)
             default:
                 try Cbor.skip(&reader)
             }
@@ -274,6 +283,7 @@ public struct Envelope: Equatable, Sendable {
         frame.causal_epoch = causal_epoch_held
         frame.causal_vector = causal_vector_held
         frame.instance = instance_held
+        frame.causal_partner = causal_partner_held
         cursor = reader
         return frame
     }
@@ -299,6 +309,7 @@ public struct Envelope: Equatable, Sendable {
         if self.causal_epoch != nil { count += 1 }
         if self.causal_vector != nil { count += 1 }
         if self.instance != nil { count += 1 }
+        if self.causal_partner != nil { count += 1 }
         Cbor.writeMapHead(count, to: &frame)
         do {
             let value = self.id
@@ -407,6 +418,11 @@ public struct Envelope: Equatable, Sendable {
             Cbor.writeUint(21, to: &frame)
             if value.utf8.count > 64 { throw CodecError.cborOutOfRange }
             Cbor.writeText(value, to: &frame)
+        }
+        if let value = self.causal_partner {
+            Cbor.writeUint(22, to: &frame)
+            if value.count != 16 { throw CodecError.cborWrongLength }
+            Cbor.writeBytes(value, to: &frame)
         }
         try sink.writeBytes(frame)
     }

@@ -1,0 +1,69 @@
+// SCE-GENERATED — DO NOT EDIT
+// source-hash: 430ef1ae7a6901deb6396ebd6d62ee0f3e1cc331c6625bf0fff360c7ae7a04d9
+// source: causal_partner.scxml
+#![doc = "SCE-MAP: causal_partner.scxml:31 :: _forge_body"]
+// SCE-MAP: causal_partner.scxml:31 :: _forge_body
+
+// SCE Forge: Auto-generated from Extended SCXML (sce:kind="algorithm")
+// Runtime: none
+// Do not edit — regenerate from the source SCXML file.
+//
+// RFC §synth-5-A: pure synchronous function with bounded loops. Free
+// function, no instance state. `#![no_std]`-clean when no `bytes`
+// parameter (this fixture: no_std_clean = true).
+
+use super::envelope_id;
+
+use sce_portable_bytes::{CapacityExceeded, SceOwnedList};
+
+#[allow(clippy::all)]
+#[allow(unused_assignments)]
+#[inline]
+pub fn causal_partner(
+    members: &[envelope_id::EnvelopeIdPayload],
+    own: envelope_id::EnvelopeIdPayload,
+    last: envelope_id::EnvelopeIdPayload,
+    out: &mut SceOwnedList<envelope_id::EnvelopeIdPayload, 1>,
+) -> Result<(), CapacityExceeded> {
+    let mut has_after: bool = false;
+    let mut after_hi: u64 = 0;
+    let mut after_lo: u64 = 0;
+    let mut has_least: bool = false;
+    let mut least_hi: u64 = 0;
+    let mut least_lo: u64 = 0;
+    for &member in members.iter() {
+        if member.hi != own.hi || member.lo != own.lo {
+            if !has_least || member.hi < least_hi || member.hi == least_hi && member.lo < least_lo {
+                least_hi = member.hi;
+                least_lo = member.lo;
+                has_least = true;
+            }
+            if (member.hi > last.hi || member.hi == last.hi && member.lo > last.lo)
+                && (!has_after
+                    || member.hi < after_hi
+                    || member.hi == after_hi && member.lo < after_lo)
+            {
+                after_hi = member.hi;
+                after_lo = member.lo;
+                has_after = true;
+            }
+        }
+    }
+    out.clear();
+    out.reserve(1);
+    if has_after {
+        let next = envelope_id::EnvelopeIdPayload {
+            hi: after_hi,
+            lo: after_lo,
+        };
+        out.push(next)?;
+    }
+    if !has_after && has_least {
+        let first = envelope_id::EnvelopeIdPayload {
+            hi: least_hi,
+            lo: least_lo,
+        };
+        out.push(first)?;
+    }
+    return Ok(());
+}

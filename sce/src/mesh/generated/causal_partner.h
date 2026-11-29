@@ -1,0 +1,65 @@
+// SCE-GENERATED — DO NOT EDIT
+// source-hash: 430ef1ae7a6901deb6396ebd6d62ee0f3e1cc331c6625bf0fff360c7ae7a04d9
+// source: causal_partner.scxml
+// SCE-MAP: causal_partner.scxml:31 :: _forge_body
+
+// SCE Forge: Auto-generated from Extended SCXML (sce:kind="algorithm")
+// Runtime: none
+// Do not edit — regenerate from the source SCXML file.
+//
+// RFC §synth-5-A: free function in `namespace SCE::Generated::<Name>`. No
+// STL containers, no exceptions. `bytes` lowers to `SCE::Forge::Span<const
+// std::uint8_t>` (RFC §synth-5-J-5 emitter table, docs/adr/0059).
+
+#pragma once
+#ifndef SCE_FORGE_CAUSAL_PARTNER_H
+#define SCE_FORGE_CAUSAL_PARTNER_H
+
+#include "envelope_id.h"
+#include <cstddef>
+#include <cstdint>
+#include <sce/forge/span.h>
+#include <vector>
+
+namespace SCE::Generated::CausalPartner {
+
+inline std::vector<SCE::Generated::EnvelopeId::EnvelopeIdPayload>
+causal_partner(SCE::Forge::Span<const SCE::Generated::EnvelopeId::EnvelopeIdPayload> members,
+               SCE::Generated::EnvelopeId::EnvelopeIdPayload own, SCE::Generated::EnvelopeId::EnvelopeIdPayload last) {
+    bool hasAfter = false;
+    uint64_t afterHi = 0;
+    uint64_t afterLo = 0;
+    bool hasLeast = false;
+    uint64_t leastHi = 0;
+    uint64_t leastLo = 0;
+    for (SCE::Generated::EnvelopeId::EnvelopeIdPayload member : members) {
+        if (member.hi != own.hi || member.lo != own.lo) {
+            if (!hasLeast || member.hi < leastHi || (member.hi == leastHi && member.lo < leastLo)) {
+                leastHi = member.hi;
+                leastLo = member.lo;
+                hasLeast = true;
+            }
+            if ((member.hi > last.hi || (member.hi == last.hi && member.lo > last.lo)) &&
+                (!hasAfter || member.hi < afterHi || (member.hi == afterHi && member.lo < afterLo))) {
+                afterHi = member.hi;
+                afterLo = member.lo;
+                hasAfter = true;
+            }
+        }
+    }
+    std::vector<SCE::Generated::EnvelopeId::EnvelopeIdPayload> out;
+    out.reserve(1);
+    if (hasAfter) {
+        SCE::Generated::EnvelopeId::EnvelopeIdPayload next{/*hi=*/afterHi, /*lo=*/afterLo};
+        out.push_back(next);
+    }
+    if (!hasAfter && hasLeast) {
+        SCE::Generated::EnvelopeId::EnvelopeIdPayload first{/*hi=*/leastHi, /*lo=*/leastLo};
+        out.push_back(first);
+    }
+    return out;
+}
+
+}  // namespace SCE::Generated::CausalPartner
+
+#endif  // SCE_FORGE_CAUSAL_PARTNER_H

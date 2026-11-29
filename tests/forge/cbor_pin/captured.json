@@ -193,6 +193,10 @@
    "encoded": "a7005000000000000000000000000000000000016002600301040005401560",
    "equals_input": true
   },
+  "envelope/causal_partner-present": {
+   "encoded": "a700500000000000000000000000000000000001600260030104000540165000000000000000000000000000000000",
+   "equals_input": true
+  },
   "envelope/largest-of-an-instance": {
    "encoded": {
     "length": 18877033,
@@ -200,8 +204,19 @@
    },
    "equals_input": true
   },
+  "envelope/largest-of-a-partner": {
+   "encoded": {
+    "length": 18876984,
+    "sha256": "4fe29839451212a9cd0a72b69335f434b7198f4cf9d3898e5c79f5f3fa1865b5"
+   },
+   "equals_input": true
+  },
   "envelope/causal-route": {
    "encoded": "a80050000000000000000000000000000000000160026003170400054013071482a362686901626c6f026373657103a362686919012c626c6f1a00010000637365711b0000000100000000",
+   "equals_input": true
+  },
+  "envelope/causal-route-partner": {
+   "encoded": "a90050000000000000000000000000000000000160026003170400054013001481a362686901626c6f0263736571031650000102030405060708090a0b0c0d0e0f",
    "equals_input": true
   }
  },
