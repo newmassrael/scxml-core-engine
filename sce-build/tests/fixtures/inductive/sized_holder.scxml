@@ -17,16 +17,16 @@
   <sce:import kind="inductive" src="expr_tree.scxml" member="Expr" as="Expr"/>
   <sce:import kind="inductive" src="expr_tree.scxml" member="Branch" as="Branch"/>
   <datamodel>
-    <data id="labelled" sce:type="record:Labelled[7]" sce:direction="in"/>
-    <data id="chain" sce:type="record:Chain[300]" sce:direction="in"/>
-    <data id="star" sce:type="record:Star[257, depth 2]" sce:direction="in"/>
-    <data id="value" sce:type="union:Value[7]" sce:direction="in"/>
-    <data id="array" sce:type="record:Array[7]" sce:direction="in"/>
-    <data id="object" sce:type="record:Object[7]" sce:direction="in"/>
-    <data id="member" sce:type="record:Member[7]" sce:direction="in"/>
-    <data id="tree" sce:type="union:Tree[7]" sce:direction="in"/>
-    <data id="pair" sce:type="record:Pair[7]" sce:direction="in"/>
-    <data id="expr" sce:type="union:Expr[7]" sce:direction="in"/>
-    <data id="branch" sce:type="record:Branch[7]" sce:direction="in"/>
+    <data id="labelled_tree" sce:type="record:Labelled[7]" sce:direction="in"/>
+    <data id="chain_links" sce:type="record:Chain[300]" sce:direction="in"/>
+    <data id="star_tree" sce:type="record:Star[257, depth 2]" sce:direction="in"/>
+    <data id="config_value" sce:type="union:Value[7]" sce:direction="in"/>
+    <data id="config_array" sce:type="record:Array[7]" sce:direction="in"/>
+    <data id="config_object" sce:type="record:Object[7]" sce:direction="in"/>
+    <data id="config_member" sce:type="record:Member[7]" sce:direction="in"/>
+    <data id="pair_union" sce:type="union:Tree[7]" sce:direction="in"/>
+    <data id="pair_record" sce:type="record:Pair[7]" sce:direction="in"/>
+    <data id="expr_union" sce:type="union:Expr[7]" sce:direction="in"/>
+    <data id="expr_branch" sce:type="record:Branch[7]" sce:direction="in"/>
   </datamodel>
 </scxml>
