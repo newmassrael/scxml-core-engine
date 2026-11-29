@@ -7,7 +7,7 @@
 
 #![allow(dead_code)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use sce_forge_runtime::codec::SceCursor;
 use sce_rust_mesh::causal::{CausalGroup, Replica, Start};
@@ -16,7 +16,7 @@ use sce_rust_mesh::generated::pattern_kind::PatternKind;
 use sce_rust_mesh::inbound::Delivery;
 use sce_rust_mesh::outbound::{OutboundBuffer, RetryPolicy};
 use sce_rust_mesh::router::{PeerConfig, Responders, Router};
-use sce_rust_world::{Fate, Outcome, Rng, World};
+use sce_rust_world::{Event, Fate, Monitor, Outcome, Rng, World};
 use serde_json::Value;
 
 include!(concat!(env!("OUT_DIR"), "/machines.rs"));
@@ -127,6 +127,8 @@ fn saved_todos(engine: &sce_rust_runtime::Engine<TodoPeer>) -> String {
 
 fn sheet_with(seed: u64, latency_ms: i64, ordered: bool, recorded: bool) -> World {
     let mut world = World::new(seed);
+    // The sheet's oracles read what each person sent the hub off the record.
+    world.keep_record();
     for (who, router) in [
         ("alice", person("alice", ordered)),
         ("bob", person("bob", ordered)),
@@ -930,7 +932,9 @@ pub fn start_layer(world: &mut World, who: &str, incarnation: u8) {
 }
 
 /// A world of `copies`, each added by `add` with its router bound to `group`, every two linked
-/// `latency_ms` apart, each layer started as its first incarnation, and the group declared.
+/// `latency_ms` apart, each layer started as its first incarnation, and the group declared. The
+/// world keeps the record of its network, which the tests of a few copies read back, and shows
+/// it to a [`ChangesSent`], which the list's oracle reads.
 pub fn group_world_of(
     seed: u64,
     latency_ms: i64,
@@ -938,7 +942,34 @@ pub fn group_world_of(
     group: CausalGroup,
     add: impl Fn(&mut World, &str, Router),
 ) -> World {
+    group_world_with(seed, latency_ms, copies, group, add, true)
+}
+
+/// [`group_world_of`] with no record kept: the world of a crowd, whose network carries far more
+/// than its properties need, which only its monitors read.
+pub fn unrecorded_group_world_of(
+    seed: u64,
+    latency_ms: i64,
+    copies: &[&str],
+    group: CausalGroup,
+    add: impl Fn(&mut World, &str, Router),
+) -> World {
+    group_world_with(seed, latency_ms, copies, group, add, false)
+}
+
+fn group_world_with(
+    seed: u64,
+    latency_ms: i64,
+    copies: &[&str],
+    group: CausalGroup,
+    add: impl Fn(&mut World, &str, Router),
+    recorded: bool,
+) -> World {
     let mut world = World::new(seed);
+    if recorded {
+        world.keep_record();
+    }
+    world.watch(ChangesSent::default());
     for &who in copies {
         add(&mut world, who, member(who, group));
     }
@@ -995,24 +1026,37 @@ pub fn publish_plainly(world: &mut World, copies: &[&str]) {
     }
 }
 
-/// Every change of a shared list a copy sent on the network, once each, in the order it was
-/// first sent: the data of each `record_list.change`, read off the envelopes the network
-/// recorded rather than off any copy. A change the layer sent again in a repair, or a link
-/// delivered twice, is the change it was, and is read once.
-pub fn changes_sent(world: &World) -> Vec<Value> {
-    let mut seen: Vec<(i128, i128, i128)> = Vec::new();
-    let mut changes = Vec::new();
-    for line in world.trace() {
-        if !matches!(line.fate, Fate::Sent { .. }) {
-            continue;
+/// The monitor the list's oracle reads: every change of a shared list a copy sent on the
+/// network, once each, in the order it was first sent, as the data of its
+/// `record_list.change`, read off the envelopes the network carried rather than off any copy.
+/// A change the layer sent again in a repair, or a link delivered twice, is the change it was,
+/// and is kept once: what the monitor holds grows with the changes made, not with the traffic
+/// that carried them.
+#[derive(Debug, Default)]
+pub struct ChangesSent {
+    seen: BTreeSet<(i128, i128, i128)>,
+    changes: Vec<Value>,
+}
+
+impl ChangesSent {
+    /// The changes, in the order each was first sent.
+    pub fn changes(&self) -> &[Value] {
+        &self.changes
+    }
+}
+
+impl Monitor for ChangesSent {
+    fn observe(&mut self, event: &Event<'_>) {
+        if !matches!(event.fate, Fate::Sent { .. }) {
+            return;
         }
-        let Ok(envelope) = Envelope::decode(&mut SceCursor::new(&line.bytes)) else {
-            continue;
+        let Ok(envelope) = Envelope::decode(&mut SceCursor::new(event.bytes)) else {
+            return;
         };
         if envelope.pattern == PatternKind::CausalVector
             || envelope.event_type != "record_list.change"
         {
-            continue;
+            return;
         }
         let change: Value =
             serde_json::from_slice(envelope.data.into_inner()).expect("a change's data is JSON");
@@ -1021,12 +1065,24 @@ pub fn changes_sent(world: &World) -> Vec<Value> {
             whole(&change["wallTime"]),
             whole(&change["counter"]),
         );
-        if !seen.contains(&dot) {
-            seen.push(dot);
-            changes.push(change);
+        if self.seen.insert(dot) {
+            self.changes.push(change);
         }
     }
-    changes
+}
+
+/// Every change of a shared list a copy sent on the network, once each, in the order it was
+/// first sent ([`ChangesSent`]): what the world's monitor kept, or, for a world that set none,
+/// what one kept when shown the world's record.
+pub fn changes_sent(world: &World) -> Vec<Value> {
+    if let Some(monitor) = world.watched::<ChangesSent>() {
+        return monitor.lock().changes().to_vec();
+    }
+    let mut monitor = ChangesSent::default();
+    for line in world.trace() {
+        monitor.observe(&line.event());
+    }
+    monitor.changes
 }
 
 // ── The shared to-do list (the fixture `todo_peer.scxml`) ───────────────────
@@ -1456,6 +1512,7 @@ pub fn record_copy(name: &str) -> Router {
 /// give: a host that gives its core each offered change is a later landing.
 pub fn record_world(seed: u64) -> World {
     let mut world = World::new(seed);
+    world.keep_record();
     for who in COPIES {
         world.add(who, RecordList::new(), record_copy(who));
         world.raise(

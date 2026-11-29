@@ -83,6 +83,8 @@ pub fn presence_world<S: AsRef<str>>(
 ) -> World {
     let Lease { ttl_ms, slack_ms } = lease;
     let mut world = World::new(seed);
+    // The hub's oracles read the heartbeats that reached it off the record.
+    world.keep_record();
     let clients: Vec<&str> = names.iter().map(AsRef::as_ref).collect();
     let add = |world: &mut World, who: &str, router: Router| {
         if recorded {

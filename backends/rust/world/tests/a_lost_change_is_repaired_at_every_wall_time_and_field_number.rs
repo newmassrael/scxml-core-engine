@@ -357,6 +357,7 @@ fn a_copys_vector_names_what_it_took_in_at_every_wall_time() {
 #[test]
 fn a_change_lost_on_a_plain_route_is_never_found() {
     let mut world = World::new(9);
+    world.keep_record();
     for who in COPIES {
         let mut router = Router::new(who, 256, 5_000).expect("a window the core can hold");
         router.add_peer(PEOPLE, peer(&[PEOPLE], false));

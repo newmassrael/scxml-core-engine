@@ -13,7 +13,7 @@
 use sce_rust_mesh::inbound::Delivery;
 use sce_rust_mesh::outbound::RetryPolicy;
 use sce_rust_mesh::router::{PeerConfig, Responders, Router};
-use sce_rust_world::{Fate, Outcome, World};
+use sce_rust_world::{Event, Fate, Monitor, Outcome, Traced, World};
 
 include!(concat!(env!("OUT_DIR"), "/machines.rs"));
 
@@ -55,6 +55,7 @@ fn router(machine: &str, other: &'static [&'static str]) -> Router {
 /// The pair, joined by a link of `latency_ms`.
 fn world(seed: u64, latency_ms: i64) -> World {
     let mut world = World::new(seed);
+    world.keep_record();
     world.add("client", Client::new(), router("client", &["server"]));
     world.add("server", Server::new(), router("server", &["client"]));
     world.link("client", "server", latency_ms);
@@ -139,11 +140,54 @@ fn an_envelope_the_link_delivers_twice_reaches_the_machine_once() {
     assert_eq!(counts(&mut world), (1, 1, 1));
 }
 
+/// A monitor is shown each thing that happens on the network once, in the order the record
+/// keeps it, whatever happened: sent, delivered twice, cut in flight, sent again and delivered.
+/// A world keeps no record unless it is asked to. Red if a path that writes a fate shows it to
+/// the record and not to every monitor, or if a world keeps its record unasked.
+#[test]
+fn a_monitor_is_shown_each_line_the_record_keeps_in_the_same_order() {
+    #[derive(Default)]
+    struct Lines(Vec<Traced>);
+
+    impl Monitor for Lines {
+        fn observe(&mut self, event: &Event<'_>) {
+            self.0.push(event.to_traced());
+        }
+    }
+
+    assert!(!World::new(3).keeps_record());
+    let mut world = world(3, 100);
+    let lines = world.watch(Lines::default());
+    world.degrade("client", "server", 0, 100);
+    world.raise("client", "ask", "");
+    assert_eq!(world.run_until_quiet(10), Outcome::Limit);
+    world.partition("client", "server");
+    world.heal("client", "server");
+    assert_eq!(world.run_until_quiet(10_000), Outcome::Quiet);
+
+    let record = world.trace();
+    let any = |wanted: fn(&Fate) -> bool| record.iter().any(|line| wanted(&line.fate));
+    assert!(
+        any(|fate| matches!(fate, Fate::Sent { .. })),
+        "nothing was sent"
+    );
+    assert!(
+        any(|fate| matches!(fate, Fate::Duplicated { .. })),
+        "nothing was delivered twice"
+    );
+    assert!(any(|fate| *fate == Fate::Cut), "nothing was cut");
+    assert!(
+        any(|fate| *fate == Fate::Delivered),
+        "nothing was delivered"
+    );
+    assert_eq!(lines.lock().0, record);
+}
+
 /// A run is a function of its seed: two worlds built alike, driven alike, leave
 /// the same record on the network down to the bytes.
 #[test]
 fn the_same_seed_makes_the_same_run_and_another_seed_makes_another() {
-    fn run(seed: u64) -> Vec<sce_rust_world::Traced> {
+    fn run(seed: u64) -> Vec<Traced> {
         let mut world = world(seed, 10);
         world.jitter("client", "server", 30);
         world.degrade("client", "server", 0, 50);

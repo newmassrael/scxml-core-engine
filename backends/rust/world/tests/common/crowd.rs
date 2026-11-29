@@ -30,8 +30,8 @@ use sce_rust_runtime::StatePolicy;
 use sce_rust_world::World;
 
 use super::{
-    at_rest, contents_of, group_world_of, peer, person, sheet_of, shown_of, todos_of, Content,
-    Field, Held, Shown, GAP_TIMEOUT_MS, PEOPLE,
+    at_rest, contents_of, peer, person, sheet_of, shown_of, todos_of, unrecorded_group_world_of,
+    Content, Field, Held, Shown, GAP_TIMEOUT_MS, PEOPLE,
 };
 
 /// The most members the view of a causal group holds: the bound of the vector an envelope
@@ -60,6 +60,11 @@ pub fn crowd_group(names: &[String]) -> CausalGroup {
 /// A world of the people `names`, every two `latency_ms` apart, each the member of one causal
 /// group, of the machines `new` makes, which are told to start by the event `join` with the
 /// data `data` gives for a node. The world is at rest when it is handed back.
+///
+/// It keeps no record of its network ([`World::keep_record`]): each change reaches every other
+/// member, every vector does, and a repair answers a vector from every member that holds what
+/// it lacks, so what the network carries grows with the square of the crowd and more, while
+/// what the list's oracle needs grows with the changes made. The oracle reads its monitor.
 pub fn crowd_group_world<P: StatePolicy + 'static>(
     seed: u64,
     names: &[String],
@@ -69,7 +74,7 @@ pub fn crowd_group_world<P: StatePolicy + 'static>(
     data: impl Fn(u64) -> String,
 ) -> World {
     let copies: Vec<&str> = names.iter().map(String::as_str).collect();
-    let mut world = group_world_of(
+    let mut world = unrecorded_group_world_of(
         seed,
         latency_ms,
         &copies,
@@ -114,6 +119,9 @@ pub fn crowd_world<P: StatePolicy + 'static>(
     data: impl Fn(u64, bool) -> String,
 ) -> World {
     let mut world = World::new(seed);
+    // The sheet's oracles read what each person sent the hub off the record: one envelope a
+    // write, and the hub's copies of it to the others.
+    world.keep_record();
     for who in names {
         world.add(who, new(), person(who, false));
     }

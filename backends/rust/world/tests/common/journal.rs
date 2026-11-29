@@ -314,6 +314,7 @@ impl Hosted {
             }
             Route::Plain => {
                 let mut world = World::new(seed);
+                world.keep_record();
                 for who in COPIES {
                     let router = reading_each_other(record_copy(who), who, &COPIES);
                     world.add(who, RecordList::new(), router);

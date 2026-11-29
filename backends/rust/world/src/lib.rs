@@ -52,6 +52,16 @@
 //! languages then exchange real traffic through the one simulated network, and the
 //! oracles that read that network judge them together.
 //!
+//! What the network does is shown to the monitors a test sets ([`World::watch`]), as a
+//! runtime-verification monitor is shown the events of the system it observes: each
+//! envelope handed to a link, lost, cut, delivered or delivered again is one [`Event`], and
+//! each monitor keeps the state its property needs and no more (the changes a list was
+//! sent, once each; how many envelopes of a kind the network carried). The whole record, every
+//! line with its bytes, is one such monitor, a [`Recorder`], which a world keeps only when a
+//! test asks for it ([`World::keep_record`]): a run of many machines carries traffic that
+//! grows faster than what its properties need, and a world that kept every envelope for the
+//! life of its run would hold all of it.
+//!
 //! ⚠ The Mesh core takes the first sequence number it sees from a sender as the
 //! start of that sender's stream. An envelope cut in flight before any other has
 //! arrived, and sent again later, is below that start by then and is dropped for
@@ -176,6 +186,94 @@ pub struct Traced {
     pub bytes: Vec<u8>,
 }
 
+impl Traced {
+    /// This line as a monitor is shown it, so that a property a monitor checks as a run goes
+    /// can be checked again over a record kept of it.
+    pub fn event(&self) -> Event<'_> {
+        Event {
+            at_ms: self.at_ms,
+            from: &self.from,
+            to: &self.to,
+            fate: &self.fate,
+            bytes: &self.bytes,
+        }
+    }
+}
+
+/// One thing that happened to an envelope on the network, as a [`Monitor`] is shown it: a
+/// line of the run's record, borrowed for the moment it is shown.
+#[derive(Debug, Clone, Copy)]
+pub struct Event<'a> {
+    pub at_ms: i64,
+    pub from: &'a str,
+    pub to: &'a str,
+    pub fate: &'a Fate,
+    pub bytes: &'a [u8],
+}
+
+impl Event<'_> {
+    /// This event as a line of the record, owning what it borrows.
+    pub fn to_traced(self) -> Traced {
+        Traced {
+            at_ms: self.at_ms,
+            from: self.from.to_string(),
+            to: self.to.to_string(),
+            fate: self.fate.clone(),
+            bytes: self.bytes.to_vec(),
+        }
+    }
+}
+
+/// A monitor of a world's network: it is shown every [`Event`] from the moment it is set
+/// ([`World::watch`]), in the order they happen, and keeps what the property it checks needs.
+/// What it keeps is read between runs, through the handle the world gave back.
+pub trait Monitor: Send {
+    fn observe(&mut self, event: &Event<'_>);
+}
+
+/// A monitor a world shows its network to, as the test that set it holds it.
+pub struct Watched<M>(Arc<Mutex<M>>);
+
+impl<M> Clone for Watched<M> {
+    fn clone(&self) -> Self {
+        Self(Arc::clone(&self.0))
+    }
+}
+
+impl<M> Watched<M> {
+    /// The monitor, to read what it kept. Held while the world runs, it would keep the world
+    /// from showing the monitor what happens; read it between runs.
+    pub fn lock(&self) -> std::sync::MutexGuard<'_, M> {
+        self.0.lock().expect("a monitor is never left mid-update")
+    }
+}
+
+/// The monitor that keeps every line, bytes and all: the run's record, which a test reads back
+/// whole, replays envelopes from, or compares with another run's ([`World::keep_record`]).
+#[derive(Debug, Default)]
+pub struct Recorder {
+    lines: Vec<Traced>,
+}
+
+impl Recorder {
+    /// Every line kept, in the order it happened.
+    pub fn lines(&self) -> &[Traced] {
+        &self.lines
+    }
+}
+
+impl Monitor for Recorder {
+    fn observe(&mut self, event: &Event<'_>) {
+        self.lines.push(event.to_traced());
+    }
+}
+
+/// A monitor as the network shows it each event, and as the world finds it again by its type.
+struct Watch {
+    monitor: Arc<Mutex<dyn Monitor>>,
+    handle: Box<dyn Any + Send>,
+}
+
 /// An envelope on its way.
 struct Flight {
     from: String,
@@ -235,7 +333,8 @@ struct NetState {
     groups: BTreeMap<String, Vec<String>>,
     rng: Rng,
     next_seq: u64,
-    trace: Vec<Traced>,
+    /// The monitors, in the order they were set.
+    monitors: Vec<Watch>,
 }
 
 /// The network every transport of a world sends into.
@@ -252,7 +351,7 @@ impl Network {
             groups: BTreeMap::new(),
             rng: Rng::new(seed),
             next_seq: 0,
-            trace: Vec::new(),
+            monitors: Vec::new(),
         })))
     }
 
@@ -270,29 +369,38 @@ pub struct SimTransport {
 }
 
 impl NetState {
+    /// Show every monitor what happened to the envelope `bytes` from `from` to `to`.
+    fn emit(&self, at_ms: i64, from: &str, to: &str, fate: &Fate, bytes: &[u8]) {
+        let event = Event {
+            at_ms,
+            from,
+            to,
+            fate,
+            bytes,
+        };
+        for watch in &self.monitors {
+            watch
+                .monitor
+                .lock()
+                .expect("a monitor is never left mid-update")
+                .observe(&event);
+        }
+    }
+
     /// Put one envelope on the link from `from` to `to`, as the link treats it: lost,
     /// delivered once, or delivered twice, each after its latency and a jitter drawn
     /// from the seed. `via` is the binding the receiver knows it by, and `topic` is
     /// whether it is a copy of what was published to a topic or a group.
     fn carry(&mut self, now: i64, from: &str, to: &str, via: &str, bytes: &[u8], topic: bool) {
         let direction = (from.to_string(), to.to_string());
-        let lost = |net: &mut Self| {
-            net.trace.push(Traced {
-                at_ms: now,
-                from: from.to_string(),
-                to: to.to_string(),
-                fate: Fate::Lost,
-                bytes: bytes.to_vec(),
-            });
-        };
         // Only a topic gets here with a link that is missing or down: a transmission to
         // a peer is refused before it, so the link is there and up.
         let Some(link) = self.links.get(&direction).copied().filter(|link| link.up) else {
-            lost(self);
+            self.emit(now, from, to, &Fate::Lost, bytes);
             return;
         };
         if self.rng.below(100) < link.loss_pct {
-            lost(self);
+            self.emit(now, from, to, &Fate::Lost, bytes);
             return;
         }
         let deliveries = if self.rng.below(100) < link.duplicate_pct {
@@ -322,17 +430,12 @@ impl NetState {
                 bytes: bytes.to_vec(),
                 topic,
             });
-            self.trace.push(Traced {
-                at_ms: now,
-                from: from.to_string(),
-                to: to.to_string(),
-                fate: if copy == 0 {
-                    Fate::Sent { due_ms }
-                } else {
-                    Fate::Duplicated { due_ms }
-                },
-                bytes: bytes.to_vec(),
-            });
+            let fate = if copy == 0 {
+                Fate::Sent { due_ms }
+            } else {
+                Fate::Duplicated { due_ms }
+            };
+            self.emit(now, from, to, &fate, bytes);
         }
     }
 }
@@ -1311,13 +1414,7 @@ impl World {
                 });
             net.flights = kept;
             for flight in &cut {
-                net.trace.push(Traced {
-                    at_ms: now,
-                    from: flight.from.clone(),
-                    to: flight.to.clone(),
-                    fate: Fate::Cut,
-                    bytes: flight.bytes.clone(),
-                });
+                net.emit(now, &flight.from, &flight.to, &Fate::Cut, &flight.bytes);
             }
             cut
         };
@@ -1356,21 +1453,9 @@ impl World {
     pub fn deliver_again(&mut self, from: &str, to: &str, via: &str, bytes: Vec<u8>) {
         let now = self.clock.now_ms();
         {
-            let mut net = self.net.lock();
-            net.trace.push(Traced {
-                at_ms: now,
-                from: from.to_string(),
-                to: to.to_string(),
-                fate: Fate::Duplicated { due_ms: now },
-                bytes: bytes.clone(),
-            });
-            net.trace.push(Traced {
-                at_ms: now,
-                from: from.to_string(),
-                to: to.to_string(),
-                fate: Fate::Delivered,
-                bytes: bytes.clone(),
-            });
+            let net = self.net.lock();
+            net.emit(now, from, to, &Fate::Duplicated { due_ms: now }, &bytes);
+            net.emit(now, from, to, &Fate::Delivered, &bytes);
         }
         self.with_actor(to, |actor| actor.receive(via, bytes));
     }
@@ -1433,9 +1518,56 @@ impl World {
         errors
     }
 
-    /// Everything that happened on the network, in the order it did.
+    /// Show `monitor` everything that happens on the network from now on, in the order it
+    /// does; the handle reads what it kept. A world shows its monitors each envelope once for
+    /// each thing that happens to it, and keeps nothing of it itself.
+    pub fn watch<M: Monitor + 'static>(&mut self, monitor: M) -> Watched<M> {
+        let shared = Arc::new(Mutex::new(monitor));
+        let watched = Watched(Arc::clone(&shared));
+        let monitor: Arc<Mutex<dyn Monitor>> = shared;
+        self.net.lock().monitors.push(Watch {
+            monitor,
+            handle: Box::new(watched.clone()),
+        });
+        watched
+    }
+
+    /// The first monitor of the type `M` this world was set to show its network to, if any.
+    pub fn watched<M: Monitor + 'static>(&self) -> Option<Watched<M>> {
+        self.net
+            .lock()
+            .monitors
+            .iter()
+            .find_map(|watch| watch.handle.downcast_ref::<Watched<M>>().cloned())
+    }
+
+    /// Keep the record of the network from now on: every line, with the bytes of its envelope,
+    /// for the life of the world ([`trace`](Self::trace)). A world keeps none unless asked: a
+    /// test that reads the record back, replays what the network carried or compares two runs
+    /// asks for it, and a test of many machines sets the monitors its properties need instead.
+    pub fn keep_record(&mut self) {
+        if !self.keeps_record() {
+            self.watch(Recorder::default());
+        }
+    }
+
+    /// Whether this world keeps the record of its network ([`keep_record`](Self::keep_record)).
+    pub fn keeps_record(&self) -> bool {
+        self.watched::<Recorder>().is_some()
+    }
+
+    /// Everything that happened on the network since the world began to keep its record, in
+    /// the order it did.
+    ///
+    /// # Panics
+    ///
+    /// When the world keeps no record: a test that reads it asks for it first.
     pub fn trace(&self) -> Vec<Traced> {
-        self.net.lock().trace.clone()
+        self.watched::<Recorder>()
+            .expect("the world keeps no record of its network: ask for it with keep_record")
+            .lock()
+            .lines()
+            .to_vec()
     }
 
     fn with_actor(&mut self, name: &str, body: impl FnOnce(&mut dyn Participant)) {
@@ -1459,13 +1591,13 @@ impl World {
             let mut due = due;
             due.sort_by_key(|flight| (flight.due_ms, flight.seq));
             for flight in &due {
-                net.trace.push(Traced {
-                    at_ms: now,
-                    from: flight.from.clone(),
-                    to: flight.to.clone(),
-                    fate: Fate::Delivered,
-                    bytes: flight.bytes.clone(),
-                });
+                net.emit(
+                    now,
+                    &flight.from,
+                    &flight.to,
+                    &Fate::Delivered,
+                    &flight.bytes,
+                );
             }
             due
         };
