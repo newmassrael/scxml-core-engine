@@ -782,7 +782,7 @@ mod tests {
         const DEPTH: Option<u32> = None;
     }
 
-    impl<'b> ChainScanRule<Lent<'b>> for LentRule {
+    impl ChainScanRule<Lent<'_>> for LentRule {
         const SITE: ChainSite = LENT_SITE;
     }
 
