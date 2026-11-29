@@ -827,6 +827,15 @@ name = "a_declared_tree_reproduces_its_committed_tree"
 path = "tests/a_declared_tree_reproduces_its_committed_tree.rs"
 required-features = ["cli"]
 
+# ADR 0097, amendment of 2026-11-29: a checkout that holds none of the
+# generator's sources (a package that pins SCE by a commit) is materialized by
+# the generator it links, from the templates and schemas compiled into it.
+# Drives `sce-codegen materialize` on a checkout made in a temporary directory.
+[[test]]
+name = "a_checkout_without_the_generators_sources_is_served_by_the_linked_generator"
+path = "tests/a_checkout_without_the_generators_sources_is_served_by_the_linked_generator.rs"
+required-features = ["cli"]
+
 # `generate --children`: one run writes a document's machine and its
 # children's, which makes them one action of the cache (ADR 0097).
 [[test]]
