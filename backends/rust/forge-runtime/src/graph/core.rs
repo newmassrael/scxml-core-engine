@@ -4590,9 +4590,11 @@ pub proof fn lemma_bfs_scans(
     let h = head_of(heads, s0);
     assert(g.head[at] == h);
     assert(g.rank[at] == ranks[at] as int);
-    let count = (h0[u] + 1) as u32;
-    assert(spec::extend(l0[u], g, false, at) == (0int, count as int));
     lemma_settled_label(g, r, false, m0, l0, p0, v0, f0, u, at, u);
+    assert((h0[u] as int) < n);
+    let count = (h0[u] + 1) as u32;
+    assert(count as int == h0[u] + 1);
+    assert(spec::extend(l0[u], g, false, at) == (0int, count as int));
     if h < n && m0[h] == UNSEEN {
         lemma_tally_holds(m0, n, UNSEEN, h);
         lemma_scan_finds(g, r, false, m0, l0, p0, v0, f0, u, at);
@@ -4656,9 +4658,16 @@ pub proof fn lemma_bfs_queue_grows(
     let n = m0.len() as int;
     assert forall|k: int| 0 <= k < s0.held implies (#[trigger] q0[k]) as int != h by {}
     assert(bfs_base(h1, q1, s1) == bfs_base(h0, q0, s0));
+    let top = (h0[q0[s0.settled - 1] as int] + 1) as u32;
+    assert(top as int == bfs_base(h0, q0, s0) + 1);
+    assert(q1[s0.held as int] as int == h);
+    assert(h1[h] == top);
     assert forall|k: int| 0 <= k < s1.held implies (h1[(#[trigger] q1[k]) as int] as int) <= bfs_base(h1, q1, s1) + 1 by {
         if k < s0.held {
             assert(q1[k] == q0[k]);
+            assert(q0[k] as int != h);
+            assert(h1[q0[k] as int] == h0[q0[k] as int]);
+            assert((h0[q0[k] as int] as int) <= bfs_base(h0, q0, s0) + 1);
         }
     }
     assert forall|v: int| 0 <= v < n && (#[trigger] m1[v]) == FOUND implies exists|k: int|
@@ -4674,8 +4683,13 @@ pub proof fn lemma_bfs_queue_grows(
         as int] <= h1[q1[b] as int] by {
         if b == s0.held && a < b {
             assert(q1[a] == q0[a]);
+            assert(q0[a] as int != h);
+            assert(h1[q0[a] as int] == h0[q0[a] as int]);
+            assert((h0[q0[a] as int] as int) <= bfs_base(h0, q0, s0) + 1);
         } else if b < s0.held {
             assert(q1[a] == q0[a] && q1[b] == q0[b]);
+            assert(q0[a] as int != h && q0[b] as int != h);
+            assert(h0[q0[a] as int] <= h0[q0[b] as int]);
         }
     }
     assert forall|a: int, b: int| #![trigger q1[a], q1[b]] 0 <= a < b < s1.held implies q1[a]
@@ -4801,6 +4815,7 @@ pub proof fn lemma_bfs_settles(
     lemma_marks_are_valid(g, r, false, m0, l0, p0, v0, f0, cursor_of(s0), cursor_at(s0));
     reveal(bfs_queue);
     let u = q0[s0.settled as int] as int;
+    assert(rises_at(start, u));
     assert forall|v: int| 0 <= v < n && (#[trigger] m0[v]) == FOUND implies !spec::below(l0[v], l0[u]) by {
         let k = choose|k: int| s0.settled <= k < s0.held && (#[trigger] q0[k]) as int == v;
         assert(h0[q0[s0.settled as int] as int] <= h0[q0[k] as int]);
@@ -5271,6 +5286,7 @@ fn breadth_first_is_the_specification(
     loop
         invariant
             bfs_inv(start@, tails@, heads@, ranks@, roots@, mark@, hops@, parent@, through@, first@, queue@, search),
+            mark@.len() == n,
         decreases measure(search, tails@.len() as int, n),
     {
         let ghost (m0, h0, p0, v0, f0, q0, s0) = (mark@, hops@, parent@, through@, first@, queue@, search);
@@ -5570,6 +5586,8 @@ pub proof fn lemma_dijkstra_ready(
             0 <= v < mark.len() && mark[v] == FOUND && hops[v] != 0 ==> ((#[trigger] parent[v]) as int)
                 < mark.len(),
         s.work.scanned as int <= tails.len(),
+        s.settled as int <= mark.len(),
+        mark.len() == start.len() - 1,
         (s.work.moves as int) <= (2 * mark.len() + tails.len()) * height(mark.len() as int),
 {
     reveal(dijkstra_inv);
@@ -5814,6 +5832,7 @@ pub proof fn lemma_dijkstra_settles(
     let u = e0[0] as int;
     assert(o0[u] as int == 0);
     assert(m0[u] == FOUND);
+    assert(rises_at(start, u));
     assert forall|v: int| 0 <= v < n && (#[trigger] m0[v]) == FOUND implies !spec::below(l0[v], l0[u]) by {
         assert(o0[v] != NONE);
         assert(after_place(e0, true, d0, h0, o0[v] as int, 0));
@@ -6294,6 +6313,7 @@ fn shortest_paths_are_the_specification(
                 start@, tails@, heads@, weights@, ranks@, roots@, mark@, dist@, hops@, parent@, through@, first@,
                 heap@, pos@, search,
             ),
+            mark@.len() == n,
         decreases measure(search, tails@.len() as int, n),
     {
         let ghost (m0, d0, h0, p0, v0, f0, e0, o0, s0) = (
@@ -6963,6 +6983,7 @@ pub proof fn lemma_kahn_takes(
     lemma_budget(budget, budget + 1, hh);
     let u = e0[0] as int;
     let k = s0.settled as int;
+    assert(rises_at(start, u));
     lemma_taken_and_held_fit(k0, r0, e0, o0, scope, d0, k, s0.held as int);
     assert(o0[u] as int == 0);
     assert(scope[u] && r0[u] == NONE && d0[u] == 0);
@@ -7390,6 +7411,7 @@ fn topological_order_is_the_specification(
     loop
         invariant
             kahn_inv(start@, tails@, heads@, scope@, indeg@, heap@, pos@, order@, rank@, search),
+            indeg@.len() == n,
         decreases measure(search, 2 * m, n),
     {
         let ghost (d0, e0, o0, k0, r0, s0) = (indeg@, heap@, pos@, order@, rank@, search);
