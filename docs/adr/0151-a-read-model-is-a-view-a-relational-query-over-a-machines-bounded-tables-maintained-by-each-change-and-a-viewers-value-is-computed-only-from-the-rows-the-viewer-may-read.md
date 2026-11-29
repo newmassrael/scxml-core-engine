@@ -11,7 +11,8 @@
   canonical atom (ADR 0047; ADR 0108 D1 as amended 2026-11-28), and not by the place it is declared in. The two
   agree wherever a document numbers its values in the order it declares them, and the number orders an open enum's
   values that no variant declares too, so keys, views and graphs share one order.
-- Landed: nothing. No step of "Order of work" is built, and no model or test of it has been run.
+- Landed: steps 1 and 2 of "Order of work". Step 3 (the reference evaluator, T1 in Verus, `view eval` and the
+  generated cases) is built and judged where it lands; "Decided while building" records what it decided.
 - Amended 2026-11-29 (ADR 0156 D17, accepted with its review's amendments): D7's model per document, the
   `<sce:noninterference>` statements judged on its self-composition, and step 4 of "Order of work" rest on the
   translation of the `sce-static` data model, which ADR 0156 D17 decides and its order steps 2a to 2c schedule; no step
@@ -573,6 +574,60 @@ Each is a `DiagnosticCode` with its appendix row in `docs/SCE_ACCEPTED_SUBSET.md
 `view/table-without-visibility`, `view/viewer-mismatch`, `view/expression-may-fail`,
 `view/aggregate-may-overflow`, `view/binding-mismatch`, `view/visibility-without-position`, `view/assigned`,
 `view/filtered-table-flows-out` and `view/backend-unsupported`.
+
+
+## Decided while building
+
+Step 3 (2026-11-29), each fork the record left open decided by the textbook:
+
+1. **The evaluator's plan is the build's, lowered.** `sce-view-reference` (`backends/rust/view-reference`) depends
+   on no build tool, so it defines the plan it evaluates (`plan.rs`), and `sce-build` lowers its own plan into it one
+   operator for one (`forge/view/reference.rs`). Each expression of the build's plan carries, beside its text, the
+   tree the build typed (`PlanExpr::tree`), so the evaluator reads no text and types nothing: a literal is a value of
+   its type, an enum's variant its declared number, a shift and a ring operation carry their width, and a value stored
+   in a floating place is read as a number of its format. A construct the evaluator does not evaluate (a call, an
+   index read) is refused where the document is read, as `view/expression-may-fail`. Moving the plan's types into
+   the evaluator was rejected: they name the parser's model (`ViewJoinKind`, `RelationRewrite`), which is the
+   build's.
+2. **T1 is stated over a plan of four shapes.** `backends/rust/formal-spec/view.rs` reads a plan as a list of
+   operators, each a scan, a filter, a join, or an operator that maps one viewer's rows of its input (a where, a
+   select, a group, an order, a cut, each keyed by the viewer first); a lifted relation as one partition of rows per
+   kept viewer; and `Vis` as each table's rows the viewer may read. T1 (`lemma_t1`) is proved by induction on the
+   operator's position for every plan the rule admits (`built`: a filter reads the scan of its own table, nothing
+   else reads a scan, and a join of a lifted plan is on equal viewers). What the evaluator's code is proved to compute
+   is the rule (`lifted::refusal_at`, and its walk by a checked caller) and the partitions a join meets
+   (`lifted::partners`). Taken as given, and held by tests: that each mapping operator is a function of one
+   partition (the evaluator maps each partition alone), that the filter keeps the rows of D5's perfect model and D9's
+   position, and that one value has one form of bytes. `docs/formal/README.md` names T1 and what it takes as given.
+3. **The build's check of a plan is the evaluator's rule.** `ViewPlan::verify` holds a plan to `admits`, the
+   evaluator's walk of `refusal_at`, and adds what T1 does not rest on (every scan read, by one filter; the keys of a
+   lifted plan; the cut of a total order), so the rule is written once and the plans the build makes are the plans T1
+   is of.
+4. **Every comparison of a view's expressions is D2's.** D2 makes equality in a join, a group and a key equality
+   under its comparison, and a join's condition is an expression, so `===` is that equality and `<` and the others
+   order by the same comparison: one comparison in a view, a floating number by totalOrder. An integer met by a
+   floating number is read as a number of its format.
+5. **A filter keeps a row that holds no row of its table.** The absent right side of a left join holds nothing of
+   its table to keep from the viewer. No plan the build makes has a filter after a join; the rule is stated so that
+   the mutation casefile's plan, which moves one there, has a meaning, and it is the meaning under which that plan
+   leaks (a task whose project the viewer may not read comes and goes with the project).
+6. **The value form of a table** is JSON read by the type of the place it fills: an integer and an enum's number a
+   number, a floating number a number or `nan`, `inf`, `-inf`, `-0`, bytes in hexadecimal, an absent value
+   `null` or a field left out, a map's row an object of `key` and `row`, a set's of `key`. A table holds one row
+   per key, and a second is refused. A tuple's type and relation held as a value of an enum are read by the names of
+   its variants, which the plan of the relations carries (`TuplesTable::names`). `sce-codegen view eval` prints, for
+   each viewer, its identity, its value and the value's deterministic CBOR bytes (docs/adr/0101: a record a map of its
+   present fields keyed by name, a floating number in its shortest exact width, the one NaN `f9 7e 00`).
+7. **The generated cases are a model's.** `tests/forge/conformance/gen_cases.py` builds and runs nothing, so the
+   expected values of `view_cases.json` are an independent model's (`view_model.py`, of `top_tasks` and
+   `floating_hours`: order, cut and `total`; the exact sum by `fractions.Fraction`; totalOrder), from recorded
+   seeds, and `a_view_is_answered_by_its_plan` holds the reference evaluator to them after every change. Two
+   readings of the record that agree are the reference a lane is held to; one that disagrees names a reading to
+   correct. A view whose cases the kit needs (step 5) gains its model there.
+8. **The mutation casefile's first case moves the filter in the build and in the rule together.** On an inner join
+   the move changes no value (a selection commutes with a join), so its killer is the left join of
+   `sce-build/tests/fixtures/view/task_projects.scxml`. Each case's edit of `lifted.rs` is a mutant of the proof's
+   entry in `docs/formal/proofs.json`, so Verus refuses it as the test turns red.
 
 ## Not in scope
 
