@@ -3,10 +3,11 @@
 //
 // The WebSocket binding's client (SCE_MESH.md §mesh-18) over OkHttp: the
 // socket plumbing between one server link and the router core, and nothing
-// else. It dials `<base>/sce-mesh/1/<own>`, reports what happens on the link
-// as [LinkEvent]s, and is the [Transport] the core's sends reach the socket
-// through. It is the Kotlin row of the implementations table (§mesh-18.4),
-// which lists a client and no server.
+// else. It dials `<base>/sce-mesh/2/<own>`, writes each envelope in a link
+// frame (§mesh-18.2), reports what happens on the link as [LinkEvent]s, and is
+// the [Transport] the core's sends reach the socket through. It is the Kotlin
+// row of the implementations table (§mesh-18.4), which lists a client and no
+// server.
 //
 // OkHttp calls back on its own threads, so [events] runs there; the host
 // posts each event to the thread that steps its engine and calls [deliver]
@@ -56,13 +57,21 @@ class WssClient(
     private var open = false
 
     /**
+     * A message handed to OkHttp: its size on the wire, and the envelope a
+     * closing link tells back unsent, `null` for an answer to one member of a
+     * causal group, which is never sent again nor raised (docs/adr/0085,
+     * section 3.4).
+     */
+    private class Handed(val size: Int, val unsent: ByteArray?)
+
+    /**
      * What this link handed OkHttp and OkHttp may not have written yet, oldest
      * first. OkHttp keeps its own outgoing queue and never hands a message
      * back, but it reports the bytes still in it ([WebSocket.queueSize]), and
      * those are the newest messages — so the tail of this list whose sizes
      * add up to that count is what a closing link leaves unwritten.
      */
-    private val handed = ArrayDeque<ByteArray>()
+    private val handed = ArrayDeque<Handed>()
     private var handedBytes = 0L
 
     /** Dial the server. A client reconnects by calling this again, on its own backoff (§mesh-18.3). */
@@ -79,30 +88,42 @@ class WssClient(
         synchronized(lock) { current }?.close(1001, "the client is going away")
     }
 
-    override fun transmit(peer: String, bytes: ByteArray): TransportFailure? {
+    /**
+     * An envelope for the server, or for every other member of the group it
+     * realises: a frame that names no member.
+     */
+    override fun transmit(peer: String, bytes: ByteArray): TransportFailure? = send(peer, null, bytes)
+
+    /**
+     * The answer to a causal vector, to the one member [member] of the group
+     * the server realises (docs/adr/0085, section 3.4): on the link to the
+     * server, the group's relay, which every member dialled by the group's
+     * name, in a link frame that names the member (§mesh-18.2). The relay
+     * forwards it over that member's link alone, and the member reads it under
+     * the group's name.
+     */
+    override fun transmitTo(peer: String, member: String, bytes: ByteArray): TransportFailure? =
+        send(peer, member, bytes)
+
+    /** Write [envelope] on the link in a frame for [member] alone, or for the group when it is `null`. */
+    private fun send(peer: String, member: String?, envelope: ByteArray): TransportFailure? {
+        val message = LinkFrames.frame(envelope, member)
+            ?: return TransportFailure(
+                retryable = false,
+                message = "the envelope to $peer is larger than a link frame holds",
+            )
         synchronized(lock) {
             val socket = current?.takeIf { open }
                 ?: return TransportFailure(retryable = true, message = "no link to $peer")
-            if (!socket.send(bytes.toByteString())) {
+            if (!socket.send(message.toByteString())) {
                 return TransportFailure(retryable = true, message = "the link to $peer closed")
             }
             prune(socket)
-            handed.addLast(bytes)
-            handedBytes += bytes.size
+            handed.addLast(Handed(message.size, envelope.takeIf { member == null }))
+            handedBytes += message.size
             return null
         }
     }
-
-    /**
-     * The link to the server, the client's one way, which reaches every member
-     * when the server is the node that realises the group (docs/adr/0085,
-     * section 3.4). A member reads a link under the name the end that opened
-     * it gave it (§mesh-18.1), so only the link every member dialled by the
-     * group's name is read as the group; and a message on it is a bare
-     * envelope (§mesh-18.2) that names no member it could be forwarded to
-     * alone.
-     */
-    override fun transmitTo(peer: String, member: String, bytes: ByteArray): TransportFailure? = transmit(peer, bytes)
 
     /** Forget the messages OkHttp has written: everything but the unwritten tail. */
     private fun prune(open: WebSocket) {
@@ -124,7 +145,7 @@ class WssClient(
             prune(webSocket)
             // What `prune` kept is at least the unwritten tail; a message
             // partly written counts as unsent, since the peer cannot read it.
-            handed.toList().also {
+            handed.mapNotNull { it.unsent }.also {
                 handed.clear()
                 handedBytes = 0
             }
@@ -144,9 +165,20 @@ class WssClient(
             events(LinkEvent.Ready(server))
         }
 
+        /**
+         * §mesh-18.2: the envelope of a frame that names no member, or names
+         * this machine; a client forwards nothing, so one for another member is
+         * not its to take. Bytes that are no frame reach the core as they are,
+         * which reports them as an envelope that does not decode.
+         */
         override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-            if (synchronized(lock) { current === webSocket && open }) {
-                events(LinkEvent.Received(server, bytes.toByteArray()))
+            if (!synchronized(lock) { current === webSocket && open }) return
+            val message = bytes.toByteArray()
+            val unframed = LinkFrames.unframe(message)
+            when {
+                unframed == null -> events(LinkEvent.Received(server, message))
+                unframed.member == null || unframed.member == own ->
+                    events(LinkEvent.Received(server, unframed.envelope))
             }
         }
 

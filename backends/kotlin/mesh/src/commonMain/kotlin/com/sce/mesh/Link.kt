@@ -39,10 +39,12 @@ fun deliver(endpoint: Endpoint, event: LinkEvent) {
 
 /**
  * The path a client opens, before its own machine name (SCE_MESH.md
- * §mesh-18.1), and whether a name is a path segment as it stands: RFC 3986's
- * unreserved characters, so no encoding can make two names one.
+ * §mesh-18.1): version `framed` of the binding (`sce:std/mesh/link_version`),
+ * each message a link frame (SCE_MESH.md section 18.2). And whether a name is a path segment
+ * as it stands: RFC 3986's unreserved characters, so no encoding can make two
+ * names one.
  */
-const val WSS_PATH_PREFIX = "/sce-mesh/1/"
+const val WSS_PATH_PREFIX = "/sce-mesh/2/"
 
 fun isPathSegment(name: String): Boolean =
     name.isNotEmpty() && name.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it in "-._~" }
