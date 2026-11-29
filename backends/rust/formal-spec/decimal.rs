@@ -309,8 +309,17 @@ pub proof fn lemma_powers()
         pow2(191) == 3138550867693340381917894711603833208051177722232017256448,
         pow2(192) == 6277101735386680763835789423207666416102355444464034512896,
 {
-    reveal_with_fuel(pow10, 77);
-    reveal_with_fuel(pow2, 193);
+    // Each power is evaluated by itself, by Verus's interpreter of the
+    // definitions, so no query unfolds a definition 77 or 193 times.
+    assert(pow10(19) == 10000000000000000000) by (compute_only);
+    assert(pow10(37) == 10000000000000000000000000000000000000) by (compute_only);
+    assert(pow10(38) == 100000000000000000000000000000000000000) by (compute_only);
+    assert(pow10(76) == 10000000000000000000000000000000000000000000000000000000000000000000000000000) by (compute_only);
+    assert(pow2(64) == 18446744073709551616) by (compute_only);
+    assert(pow2(127) == 170141183460469231731687303715884105728) by (compute_only);
+    assert(pow2(128) == 340282366920938463463374607431768211456) by (compute_only);
+    assert(pow2(191) == 3138550867693340381917894711603833208051177722232017256448) by (compute_only);
+    assert(pow2(192) == 6277101735386680763835789423207666416102355444464034512896) by (compute_only);
 }
 
 /// Each mode rounds `n / d` to its floor or to the integer after it.

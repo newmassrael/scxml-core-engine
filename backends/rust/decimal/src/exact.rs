@@ -1761,6 +1761,7 @@ proof fn lemma_past_most(m: int, p: int)
     ensures
         m * p > spec::pow10(38) - 1,
 {
+    spec::lemma_pow10_positive(38);
     assert(m * p >= m) by (nonlinear_arith)
         requires
             m >= 0,
