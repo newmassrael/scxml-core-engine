@@ -100,15 +100,49 @@ impl WorkDir {
     }
 }
 
+/// What is wrong with the modules of the semantics in `sources`
+/// ([`document_model::SEMANTICS_MODULES`]), each as one line: a file there of
+/// the name of one whose text is not the judge's. The judge supplies its own
+/// copy of each to every run, so a directory needs none; one it holds must be
+/// the judge's, since a run reads the judge's and a reader of the directory
+/// would read the other.
+pub(crate) fn semantics_problems(sources: &std::path::Path) -> Vec<String> {
+    document_model::SEMANTICS_MODULES
+        .iter()
+        .filter_map(|(module, text)| {
+            let name = format!("{module}.tla");
+            match std::fs::read_to_string(sources.join(&name)) {
+                Ok(found) if found == *text => None,
+                Ok(_) => Some(format!(
+                    "{name} is not the semantics this judge carries; remove it, the judge \
+                     supplies it"
+                )),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(e) => Some(format!("{name} cannot be read: {e}")),
+            }
+        })
+        .collect()
+}
+
 /// Copy every module of `sources` (each `.tla` there) into `into`, where a
-/// tool reads them, and write `extra` (name, text) beside them. Both runners
-/// stage a run so: each reads the modules of one directory and the files the
-/// judge writes for that run.
+/// tool reads them, then the judge's own copy of each module of the semantics
+/// ([`document_model::SEMANTICS_MODULES`]), and write `extra` (name, text)
+/// beside them. Both runners stage a run so: each reads the modules of one
+/// directory, the semantics the judge carries and the files the judge writes
+/// for that run. A module of the semantics in `sources` that is not the
+/// judge's is refused ([`semantics_problems`]), never staged over.
 pub(crate) fn stage_modules(
     sources: &std::path::Path,
     into: &std::path::Path,
     extra: &[(String, String)],
 ) -> Result<(), FormalError> {
+    let problems = semantics_problems(sources);
+    if !problems.is_empty() {
+        return Err(FormalError::Declaration {
+            manifest: sources.display().to_string(),
+            problems,
+        });
+    }
     let copy_failed = |e: std::io::Error| FormalError::ToolUnavailable {
         tool: "a working directory".to_string(),
         detail: format!(
@@ -125,6 +159,9 @@ pub(crate) fn stage_modules(
             }
         }
     }
+    for (module, text) in document_model::SEMANTICS_MODULES {
+        std::fs::write(into.join(format!("{module}.tla")), text).map_err(copy_failed)?;
+    }
     for (name, text) in extra {
         std::fs::write(into.join(name), text).map_err(copy_failed)?;
     }
@@ -134,5 +171,58 @@ pub(crate) fn stage_modules(
 impl Drop for WorkDir {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Turns red if a run whose sources hold no module of the semantics is
+    /// staged without the judge's own copy of each, or loses the modules of
+    /// its sources or the files written for it.
+    #[test]
+    fn a_run_is_staged_with_the_semantics_the_judge_carries() {
+        let sources = WorkDir::new("test-stage-sources").expect("a working directory");
+        let into = WorkDir::new("test-stage-into").expect("a working directory");
+        std::fs::write(sources.path().join("M.tla"), "---- MODULE M ----\n====\n")
+            .expect("written");
+        let extra = [("M.cfg".to_string(), "INIT Init\n".to_string())];
+        stage_modules(sources.path(), into.path(), &extra).expect("staged");
+        for (module, text) in document_model::SEMANTICS_MODULES {
+            let staged = std::fs::read_to_string(into.path().join(format!("{module}.tla")))
+                .expect("the semantics is staged");
+            assert_eq!(staged, text, "{module}");
+        }
+        assert!(into.path().join("M.tla").is_file());
+        assert!(into.path().join("M.cfg").is_file());
+    }
+
+    /// A directory may hold the semantics (this repository's `docs/formal`
+    /// does) only as the judge carries it. Turns red if a copy that differs is
+    /// staged over or let through, or an identical one is refused.
+    #[test]
+    fn a_copy_of_the_semantics_is_accepted_only_as_the_judges() {
+        let sources = WorkDir::new("test-stage-copy").expect("a working directory");
+        let into = WorkDir::new("test-stage-copy-into").expect("a working directory");
+        for (module, text) in document_model::SEMANTICS_MODULES {
+            std::fs::write(sources.path().join(format!("{module}.tla")), text).expect("written");
+        }
+        assert_eq!(semantics_problems(sources.path()), Vec::<String>::new());
+        stage_modules(sources.path(), into.path(), &[]).expect("an identical copy is accepted");
+        let (module, text) = document_model::SEMANTICS_MODULES[0];
+        std::fs::write(
+            sources.path().join(format!("{module}.tla")),
+            format!("{text}\\* an edit\n"),
+        )
+        .expect("written");
+        let expected = format!(
+            "{module}.tla is not the semantics this judge carries; remove it, the judge supplies it"
+        );
+        assert_eq!(semantics_problems(sources.path()), [expected.clone()]);
+        match stage_modules(sources.path(), into.path(), &[]) {
+            Err(FormalError::Declaration { problems, .. }) => assert_eq!(problems, [expected]),
+            other => panic!("a copy that differs is refused, got {other:?}"),
+        }
     }
 }

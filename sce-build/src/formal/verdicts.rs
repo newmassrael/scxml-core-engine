@@ -633,17 +633,17 @@ fn judge_coverage(
     Ok(Coverage { alterations })
 }
 
-/// Write the semantics, the machine's model and the properties module into
-/// `dir`, where every run reads them.
+/// Write the machine's model and the properties module into `dir`, where
+/// every run reads them beside the semantics each run is staged with
+/// (`super::stage_modules`).
 fn stage_modules(dir: &Path, written: &PropertiesModule) -> Result<(), FormalError> {
-    let own = [
+    for (module, text) in [
         (
             written.machine.module.as_str(),
             written.machine.text.as_str(),
         ),
         (written.module.as_str(), written.text.as_str()),
-    ];
-    for (module, text) in SEMANTICS_MODULES.into_iter().chain(own) {
+    ] {
         let path = dir.join(format!("{module}.tla"));
         std::fs::write(&path, text).map_err(|e| FormalError::ToolUnavailable {
             tool: "a working directory".to_string(),

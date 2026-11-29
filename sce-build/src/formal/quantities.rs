@@ -169,6 +169,7 @@ pub fn declared(manifest: &Manifest, dir: &Path) -> Vec<String> {
     if manifest.models.is_empty() {
         problems.push("the manifest declares no model, which judges nothing".to_string());
     }
+    problems.extend(super::semantics_problems(dir));
     let mut declared_models: BTreeSet<PathBuf> = BTreeSet::new();
     for decl in &manifest.models {
         let name = &decl.jani;

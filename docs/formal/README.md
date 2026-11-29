@@ -225,9 +225,17 @@ one command of the code generator (docs/adr/0146), which another repository runs
 pins, as this one does; `sce-build/tests/fixtures/formal_consumer` is a manifest shaped like a consumer's, judged by the
 same gate. The judge's own checks are the unit tests of `sce-build/src/formal`.
 
+The semantics is the judge's: every judge that runs TLC or Apalache (models, traces, quantities, properties) stages its
+own copy of each module of it (`AppendixD.tla`, `HostCall.tla`, compiled in as `document_model::SEMANTICS_MODULES`)
+into every run, so a manifest's directory needs no copy, and a module of a manifest may refine `AppendixD` with none
+beside it. A copy that is there must be the judge's byte for byte, as this directory's are: one that differs is refused
+by name (`formal/declaration`), since a run would read the judge's and a reader of the directory the other.
+
 A configuration of its own is not enough: `models.json` must declare it, and the judge refuses
 
-- a configuration or a module that is not declared, and a part of a model that no run takes out;
+- a configuration or a module that is not declared (a module of the semantics need not be), and a part of a model that
+  no run takes out;
+- a module of the semantics beside the manifest that is not the copy the judge carries;
 - a property a holding run checks and no run shows to fail: one nothing can break says nothing, however true it is;
 - a run that holds with another number of states than is recorded (a model that shrank still reports "no error");
 - a run that takes a part out and fails for another reason than it names;
