@@ -15,12 +15,15 @@
 // lose. A change that arrives is delivered once, and only after every change
 // in its context; one that is not yet deliverable is held, and a gap is
 // repaired by exchanging vectors, never skipped: there is no gap timeout.
-// Every change sent or delivered is kept until the stable cut passes it.
+// Every change sent or delivered is kept until the stable cut passes it. Each
+// vector names one repair partner, the only member that answers it, and the
+// answer goes to the vector's sender alone (docs/adr/0085, section 3.4).
 //
 // Every decision is a call into the generated standard rules
 // (CausalRules.h): whether a change is dropped, delivered or held
 // (causal_admit), the merge of two vectors (causal_raise), whether a vector
-// lacks a change (causal_lacks) and the stable cut (causal_cut). What this
+// lacks a change (causal_lacks), the stable cut (causal_cut) and the repair
+// partner a vector names (causal_partner). What this
 // class adds is the state those rules are applied to and the messages
 // themselves while they are held or logged. It is generic over the message
 // (`M`), which CausalRoute instantiates with a stamped MeshEnvelope, and
@@ -519,11 +522,35 @@ public:
         return tagOf(replica_.entry(ownSeq()), delivered_);
     }
 
-    /// A member's `causalVector`: recorded as that member's latest known
-    /// vector (its mark, which moves the stable cut), and answered with
-    /// every released change of the log the vector lacks, in the order the
-    /// log holds them (a causal order), as they were sent.
-    CausalTaken<M> receiveSummary(const CausalTag &tag) {
+    /// The repair partner this copy's next `causalVector` names
+    /// (docs/adr/0085, section 3.4): the member heard from after the one its
+    /// last vector named, in replica-identity order, and the first again
+    /// after the last (causal_partner); none while it has heard from no other
+    /// member, when the vector is a mark alone. Each call is one step of the
+    /// rotation, so the owner takes one for each vector it sends.
+    std::optional<CausalReplica> nextPartner() {
+        std::vector<CausalEntry> members;
+        members.reserve(known_.size());
+        for (const auto &member : known_) {
+            members.push_back(member.first.entry(0));
+        }
+        const CausalEntry last = partner_ ? partner_->entry(0) : CausalEntry{};
+        const std::optional<CausalEntry> chosen = causalPartner(members, replica_.entry(0), last);
+        if (!chosen) {
+            return std::nullopt;
+        }
+        partner_ = CausalReplica::of(*chosen);
+        return partner_;
+    }
+
+    /// A member's `causalVector`, naming `partner` as its repair partner:
+    /// recorded as that member's latest known vector (its mark, which moves
+    /// the stable cut), and, when it names this copy, answered with every
+    /// released change of the log the vector lacks, in the order the log
+    /// holds them (a causal order), as they were sent. A copy the vector does
+    /// not name answers nothing: one member answers each vector
+    /// (docs/adr/0085, section 3.4).
+    CausalTaken<M> receiveSummary(const CausalTag &tag, const std::optional<CausalReplica> &partner) {
         CausalEntry sender;
         if (auto rejected = senderOf(tag, sender)) {
             return *rejected;
@@ -539,9 +566,13 @@ public:
             return *rejected;
         }
         std::vector<M> answer;
-        for (const auto &logged : log_) {
-            if (logged.released && causalLacks(tag.vector, logged.dot)) {
-                answer.push_back(logged.message);
+        // docs/adr/0085, section 3.4: only the partner the vector names answers
+        // it.
+        if (partner == replica_) {
+            for (const auto &logged : log_) {
+                if (logged.released && causalLacks(tag.vector, logged.dot)) {
+                    answer.push_back(logged.message);
+                }
             }
         }
         if (auto rejected = prune()) {
@@ -724,6 +755,9 @@ private:
     std::vector<CausalEntry> delivered_;
     /// The latest delivered vector known of each other member, by replica.
     std::map<CausalReplica, std::vector<CausalEntry>> known_;
+    /// The repair partner this copy's last vector named, none before it
+    /// named any (docs/adr/0085, section 3.4).
+    std::optional<CausalReplica> partner_;
     std::vector<Held> held_;
     std::vector<Logged> log_;
     /// The most changes the log may hold not yet stable.
@@ -746,6 +780,26 @@ using CausalEnvelopeTag = std::variant<std::optional<CausalTag>, CausalRejected>
         return std::optional<CausalTag>(std::move(tag));
     }
     return CausalRejected::malformed();
+}
+
+/// The repair partner a `causalVector` names in key 22 (`causal_partner`),
+/// none when it names none (docs/adr/0085, section 3.4).
+[[nodiscard]] inline std::optional<CausalReplica> envelopeCausalPartner(const MeshEnvelope &env) {
+    if (!env.causal_partner) {
+        return std::nullopt;
+    }
+    CausalReplica partner;
+    partner.id = *env.causal_partner;
+    return partner;
+}
+
+/// `env` naming `partner` in key 22, or no partner when it is none.
+inline void stampCausalPartner(MeshEnvelope &env, const std::optional<CausalReplica> &partner) {
+    if (partner) {
+        env.causal_partner = partner->id;
+    } else {
+        env.causal_partner.reset();
+    }
 }
 
 /// `env` with `tag` in keys 19 and 20; false, and `env` untouched, when the

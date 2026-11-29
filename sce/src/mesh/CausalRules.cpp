@@ -18,6 +18,7 @@
 #include "generated/causal_admit.h"
 #include "generated/causal_cut.h"
 #include "generated/causal_lacks.h"
+#include "generated/causal_partner.h"
 #include "generated/causal_raise.h"
 
 #include <utility>
@@ -29,6 +30,7 @@ namespace {
 namespace gen = ::SCE::Generated;
 using GenEntry = gen::CausalEntry::CausalEntryPayload;
 using GenKnown = gen::CausalKnown::CausalKnownPayload;
+using GenId = gen::EnvelopeId::EnvelopeIdPayload;
 using ::SCE::Forge::AlgorithmError;
 using ::SCE::Forge::AlgorithmResult;
 using ::SCE::Forge::Span;
@@ -63,6 +65,14 @@ std::vector<GenKnown> toGenerated(Span<const CausalKnown> known) {
         out.push_back(g);
     }
     return out;
+}
+
+/// The identity of the replica `entry` names, as the rules hold one.
+GenId idOf(const CausalEntry &entry) {
+    GenId g;
+    g.hi = entry.hi;
+    g.lo = entry.lo;
+    return g;
 }
 
 /// A generated vector as the runtime holds it, refused past the bound of a
@@ -108,6 +118,23 @@ bool causalLacks(Span<const CausalEntry> vector, const CausalEntry &dot) {
 
 AlgorithmResult<std::vector<CausalEntry>> causalCut(std::uint32_t members, Span<const CausalKnown> known) {
     return bounded(gen::CausalCut::causal_cut(members, toGenerated(known)));
+}
+
+std::optional<CausalEntry> causalPartner(Span<const CausalEntry> members, const CausalEntry &own,
+                                         const CausalEntry &last) {
+    std::vector<GenId> ids;
+    ids.reserve(members.size());
+    for (const auto &member : members) {
+        ids.push_back(idOf(member));
+    }
+    const auto chosen = gen::CausalPartner::causal_partner(ids, idOf(own), idOf(last));
+    if (chosen.empty()) {
+        return std::nullopt;
+    }
+    CausalEntry partner;
+    partner.hi = chosen.front().hi;
+    partner.lo = chosen.front().lo;
+    return partner;
 }
 
 }  // namespace SCE::Mesh

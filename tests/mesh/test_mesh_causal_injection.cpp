@@ -230,9 +230,14 @@ int run_test() {
     MESH_TEST_REQUIRE(received(sender).size() == 2, "a change delivered already is dropped");
 
     // ── 3. A vector reaches the route, never the engine ─────────────
+    // It names the brake as its repair partner, the one other member of the
+    // pair, as a motor that has heard from the brake does; only the partner
+    // a vector names answers it (docs/adr/0085, section 3.4).
     const auto vector = motor.announce(SCE::uuid::v7(), 0);
     MESH_TEST_REQUIRE(vector.has_value(), "the motor's route writes its vector");
-    MESH_TEST_REQUIRE(deliver(*vector), "the vector reaches the router");
+    SCE::Mesh::MeshEnvelope asking = *vector;
+    asking.causal_partner = replica(1).id;
+    MESH_TEST_REQUIRE(deliver(asking), "the vector reaches the router");
     MESH_TEST_REQUIRE(received(sender).size() == 2, "a vector never reaches the engine");
 
     // ── 4. Another epoch is raised, not delivered ───────────────────

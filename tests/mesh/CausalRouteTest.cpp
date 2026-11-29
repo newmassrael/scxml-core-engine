@@ -145,12 +145,16 @@ TEST(CausalRouteTest, ACausalRouteIsUsedOnlyOnceStarted) {
     EXPECT_TRUE(receipt.deliver.empty());
 }
 
-// Repair, when a link comes back. Red if the vector a peer sends then is not
-// answered with what it lacks (causal_lacks answers false): the lost change
-// is then never sent again.
+// Repair, when a link comes back. The laptop has heard the phone's vector, so
+// its own names the phone, which answers it. Red if the vector a peer sends
+// then is not answered with what it lacks (causal_lacks answers false): the
+// lost change is then never sent again.
 TEST(CausalRouteTest, AVectorSentWhenALinkComesBackRepairsWhatWasLost) {
     auto phone = copy(1);
     auto laptop = copy(2);
+    const auto mark = phone.announce(id(4), 0);
+    ASSERT_TRUE(mark.has_value());
+    EXPECT_TRUE(laptop.receive(overTheWire(*mark)).send.empty());
     const auto dot = accepted(phone.offer(edit("", 9)));
     ASSERT_TRUE(dot.has_value());
     (void)phone.committed(*dot);  // lost on the way
@@ -161,6 +165,40 @@ TEST(CausalRouteTest, AVectorSentWhenALinkComesBackRepairsWhatWasLost) {
     EXPECT_TRUE(answer.deliver.empty()) << "a vector never reaches an engine";
     ASSERT_EQ(answer.send.size(), 1u);
     EXPECT_EQ(types(laptop.receive(overTheWire(answer.send[0])).deliver), std::vector<std::string>{"edit"});
+}
+
+// Repair by one named partner (docs/adr/0085, section 3.4). The laptop lost
+// the phone's change, which the tablet holds too. The laptop's vector names the
+// phone, the first member it heard from by identity, in key 22: the tablet
+// records the mark and answers nothing, and the phone answers it with the
+// change. The laptop's next vector names the tablet. Red if a member the
+// vector does not name answers (the tablet then sends the change too), or if
+// the vector names no partner or the same one again.
+TEST(CausalRouteTest, AVectorIsAnsweredByThePartnerItNamesAlone) {
+    auto phone = copy(1);
+    auto laptop = copy(2);
+    auto tablet = copy(3);
+    for (CausalRoute *from : {&phone, &tablet}) {
+        const auto mark = from->announce(id(4), 0);
+        ASSERT_TRUE(mark.has_value());
+        EXPECT_TRUE(laptop.receive(overTheWire(*mark)).send.empty());
+    }
+    const auto dot = accepted(phone.offer(edit("", 9)));
+    ASSERT_TRUE(dot.has_value());
+    const auto released = phone.committed(*dot);
+    ASSERT_EQ(released.size(), 1u);
+    EXPECT_EQ(types(tablet.receive(overTheWire(released[0])).deliver), std::vector<std::string>{"edit"});
+    const auto vector = laptop.announce(id(5), 10);
+    ASSERT_TRUE(vector.has_value());
+    const MeshEnvelope asked = overTheWire(*vector);
+    EXPECT_EQ(asked.causal_partner, std::optional<std::array<std::uint8_t, 16>>(replica(1).id));
+    EXPECT_TRUE(tablet.receive(asked).send.empty());
+    const CausalReceipt answer = phone.receive(asked);
+    ASSERT_EQ(answer.send.size(), 1u);
+    EXPECT_EQ(types(laptop.receive(overTheWire(answer.send[0])).deliver), std::vector<std::string>{"edit"});
+    const auto next = laptop.announce(id(6), 20);
+    ASSERT_TRUE(next.has_value());
+    EXPECT_EQ(overTheWire(*next).causal_partner, std::optional<std::array<std::uint8_t, 16>>(replica(3).id));
 }
 
 // The period. Red if a route is never owed a vector again once it announced:
@@ -226,11 +264,19 @@ struct Rng {
     }
 };
 
+/// An envelope in flight: the copy that sent it, the copy it goes to, and its
+/// bytes.
+struct Flight {
+    std::size_t from = 0;
+    std::size_t to = 0;
+    std::vector<std::uint8_t> bytes;
+};
+
 /// Three copies of the list, the bytes in flight to each, and what each has
 /// taken in: per author, how many of its changes.
 struct World {
     std::vector<CausalRoute> copies;
-    std::vector<std::pair<std::size_t, std::vector<std::uint8_t>>> wire;
+    std::vector<Flight> wire;
     std::array<std::array<std::uint32_t, 3>, 3> seen{};
     Rng rng;
     std::int64_t now = 0;
@@ -253,10 +299,22 @@ struct World {
                 continue;
             }
             if (lossy && rng.chance(10)) {
-                wire.emplace_back(to, bytes);
+                wire.push_back(Flight{at, to, bytes});
             }
-            wire.emplace_back(to, bytes);
+            wire.push_back(Flight{at, to, bytes});
         }
+    }
+
+    /// Put the answer copy `at` owes the copy `to` whose vector asked for it
+    /// on the wire to that copy alone (docs/adr/0085, section 3.4), losing
+    /// some of it.
+    void transmitTo(std::size_t at, std::size_t to, const MeshEnvelope &env) {
+        const auto bytes = SCE::Mesh::encodeEnvelope(env);
+        ASSERT_FALSE(bytes.empty());
+        if (lossy && rng.chance(30)) {
+            return;
+        }
+        wire.push_back(Flight{at, to, bytes});
     }
 
     /// Copy `at` takes in the change whose data is `<author> <n> <seen of
@@ -311,15 +369,16 @@ struct World {
 
     void deliverOne() {
         const std::size_t index = rng.below(wire.size());
-        auto [to, bytes] = std::move(wire[index]);
+        const Flight flight = std::move(wire[index]);
         wire.erase(wire.begin() + static_cast<std::ptrdiff_t>(index));
+        const std::size_t to = flight.to;
         MeshEnvelope env;
-        ASSERT_TRUE(SCE::Mesh::decodeEnvelope(bytes.data(), bytes.size(), env));
+        ASSERT_TRUE(SCE::Mesh::decodeEnvelope(flight.bytes.data(), flight.bytes.size(), env));
         const CausalReceipt receipt = copies[to].receive(env);
         EXPECT_FALSE(receipt.raise.has_value());
         EXPECT_FALSE(receipt.fault.has_value());
         for (const auto &answer : receipt.send) {
-            transmit(to, answer);
+            transmitTo(to, flight.from, answer);
         }
         for (const auto &change : receipt.deliver) {
             take(to, change);

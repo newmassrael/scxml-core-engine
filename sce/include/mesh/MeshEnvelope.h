@@ -104,6 +104,12 @@ struct MeshEnvelope {
     std::optional<std::uint64_t> causal_epoch;
     std::optional<std::vector<CausalEntry>> causal_vector;
 
+    /// The repair partner a `CausalVector` names (docs/adr/0085, section
+    /// 3.4; CBOR key 22): the replica identity, a 16-byte UUID v7, of the one
+    /// member that answers it, and answers it to its sender alone. On a
+    /// `CausalVector` that names one, and on no other envelope.
+    std::optional<std::array<uint8_t, 16>> causal_partner;
+
     bool operator==(const MeshEnvelope &other) const noexcept {
         return id == other.id && source == other.source && type == other.type && pattern == other.pattern &&
                datacontenttype == other.datacontenttype && data == other.data && subject == other.subject &&
@@ -112,7 +118,7 @@ struct MeshEnvelope {
                deadline_unix_ms == other.deadline_unix_ms && qos == other.qos && sequence_no == other.sequence_no &&
                routing_id == other.routing_id && parallel_id == other.parallel_id && region_id == other.region_id &&
                child_session_id == other.child_session_id && causal_epoch == other.causal_epoch &&
-               causal_vector == other.causal_vector;
+               causal_vector == other.causal_vector && causal_partner == other.causal_partner;
     }
 };
 

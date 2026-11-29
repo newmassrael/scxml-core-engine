@@ -5,6 +5,7 @@
 //
 
 #include "mesh/MeshEnvelopeCodec.h"
+#include "mesh/CausalLayer.h"
 #include "mesh/MeshEnvelope.h"
 
 #include <gtest/gtest.h>
@@ -660,6 +661,37 @@ TEST(MeshEnvelopeCodecTest, CausalTagIsWrittenAsKeys19And20AndReadBack) {
     ASSERT_TRUE(decoded.causal_vector.has_value());
     EXPECT_EQ(*decoded.causal_vector, *env.causal_vector);
     EXPECT_EQ(env, decoded);
+}
+
+TEST(MeshEnvelopeCodecTest, CausalPartnerIsWrittenAsKey22AndReadBack) {
+    // The wire of the repair partner a vector names (docs/adr/0085, section
+    // 3.4): key 22, a byte string of the replica's 16 bytes, after the tag and
+    // so last in the map. The same bytes as the Rust core's golden
+    // (backends/rust/mesh/src/causal.rs,
+    // `a_partner_is_written_as_key_22_and_read_back`). Red if this core numbers
+    // the key otherwise, writes the identity in another form, or drops it on
+    // either half of the codec.
+    MeshEnvelope env = causalVectorEnvelope();
+    std::array<uint8_t, 16> partner{};
+    partner.fill(0xAB);
+    env.causal_partner = partner;
+    const auto bytes = SCE::Mesh::encodeEnvelope(env);
+    ASSERT_FALSE(bytes.empty());
+    // Six required entries, the two of the tag and the partner.
+    EXPECT_EQ(bytes[0], 0xA9);
+    std::vector<uint8_t> tail(18, 0xAB);
+    tail[0] = 0x16;  // key 22
+    tail[1] = 0x50;  // a byte string of 16
+    ASSERT_GE(bytes.size(), tail.size());
+    EXPECT_TRUE(std::equal(tail.begin(), tail.end(), bytes.end() - static_cast<std::ptrdiff_t>(tail.size())));
+
+    MeshEnvelope decoded;
+    ASSERT_TRUE(SCE::Mesh::decodeEnvelope(bytes.data(), bytes.size(), decoded));
+    EXPECT_EQ(decoded.causal_partner, std::optional<std::array<uint8_t, 16>>(partner));
+    EXPECT_EQ(env, decoded);
+    const auto replica = SCE::Mesh::envelopeCausalPartner(decoded);
+    ASSERT_TRUE(replica.has_value());
+    EXPECT_EQ(replica->id, partner);
 }
 
 TEST(MeshEnvelopeCodecTest, CausalVectorPastItsBoundIsNotWritten) {
