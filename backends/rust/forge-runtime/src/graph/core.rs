@@ -4077,6 +4077,7 @@ pub proof fn lemma_bfs_moves(
 /// of `reach_step`; each one's count of arcs is its least, and its parent, via
 /// and first are the specification's (C1); and it scans each arc at most once
 /// (C8).
+#[verifier::loop_isolation(false)]
 #[allow(clippy::too_many_arguments)]
 fn breadth_first_is_the_specification(
     start: &[u32],
@@ -4741,6 +4742,7 @@ pub proof fn lemma_dijkstra_moves(
 /// count are its least label, and its parent, via and first are the
 /// specification's (C1); it scans each arc at most once, and its heap moves
 /// an element at most its height for each push, decrease and pop (C8).
+#[verifier::loop_isolation(false)]
 #[allow(clippy::too_many_arguments)]
 fn shortest_paths_are_the_specification(
     start: &[u32],
@@ -5532,6 +5534,7 @@ pub proof fn lemma_kahn_moves(
 /// `super::topological_order` runs it: the order it takes the vertices in is
 /// Kahn's order of D2, each vertex's rank its place in it (C1); and it reads
 /// each arc at most twice, once to count and once to count down (C8).
+#[verifier::loop_isolation(false)]
 #[allow(clippy::too_many_arguments)]
 fn topological_order_is_the_specification(
     start: &[u32],
@@ -5839,6 +5842,7 @@ pub proof fn lemma_the_witness_reads_the_walk(
 /// stretch of the walk back from the least vertex left, from its least vertex
 /// in the direction of its arcs, which is a cycle (C1); and it reads each arc
 /// once (C8). Where none is left, nothing.
+#[verifier::loop_isolation(false)]
 #[allow(clippy::too_many_arguments)]
 fn witness_is_the_specification(
     start: Ghost<Seq<u32>>,
@@ -6150,6 +6154,10 @@ fn witness_is_the_specification(
             c <= length,
             cycle@.len() == n,
             length as int == k - from,
+            from <= best,
+            best < k,
+            (k as int) <= path@.len(),
+            path@.len() == n,
             forall|d: int| 0 <= d < c ==> (#[trigger] cycle@[d]) as int == spec::witness(g, scope@, s)[d],
             forall|d: int| 0 <= d < length ==> #[trigger] spec::witness(g, scope@, s)[d] == path@[back_place(
                 from as int,
