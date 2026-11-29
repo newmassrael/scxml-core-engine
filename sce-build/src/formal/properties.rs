@@ -336,8 +336,18 @@ pub struct PropertiesModule {
     /// discharged by another machine here, so every verdict lists them.
     pub assumptions: Vec<String>,
     /// The most events that come from outside, a bound of the search; 0 when
-    /// none come.
+    /// none come, or when the environment waits and counts none.
     pub most: u32,
+    /// Whether the properties assume `<sce:arrival when="settled"/>`: the
+    /// environment gives an event from outside, and a delayed send comes due,
+    /// only to a settled machine (docs/adr/0115, D15). The model is then
+    /// judged with `ArriveSettled`, every verdict lists the assumption as not
+    /// discharged, and the machine is held to settling again.
+    pub arrives_settled: bool,
+    /// Under that assumption, the capacities that bound the search in place
+    /// of a count of arrivals: the delayed sends waiting and the external
+    /// queue. None otherwise.
+    pub capacities: Vec<Capacity>,
     /// Each row of the machine's transitions, numbered from 1 as the model
     /// numbers them, as a run trace names it: a written transition by its
     /// source and its place among that source's own (docs/adr/0089); `None`
@@ -353,6 +363,96 @@ pub const WITHIN_MOST: &str = "WithinMost";
 /// so there is always a next observation, or the session has ended.
 pub const MACROSTEPS_END: &str = "MacrostepsEnd";
 
+/// The name of the property every machine judged under
+/// `<sce:arrival when="settled"/>` is held to besides: it settles again, or
+/// the session has ended. Without it the machine could keep every event from
+/// outside away, and a guarantee about answering one would hold for nothing.
+pub const SETTLES_AGAIN: &str = "SettlesAgain";
+
+/// What the assumptions not discharged name `<sce:arrival when="settled"/>`
+/// by: the element as it is written, since it states no `sce:req`.
+pub const ARRIVAL_SETTLED: &str = "<sce:arrival when=\"settled\"/>";
+
+/// The most a queue holds in the search where the document declares no
+/// capacity for it: a bound of the search, named where it is reached
+/// (docs/adr/0115, D15).
+pub const SEARCHED_CAPACITY: u32 = 2;
+
+/// A queue the environment that waits bounds by its capacity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Queue {
+    /// The delayed sends not yet due, bounded by `sce:scheduler-capacity`
+    /// (docs/adr/0132).
+    Delayed,
+    /// The external queue, bounded by `sce:capacity`.
+    External,
+}
+
+impl Queue {
+    /// What it holds, as a verdict names it.
+    pub fn holds(self) -> &'static str {
+        match self {
+            Queue::Delayed => "the delayed sends waiting",
+            Queue::External => "the events on the external queue",
+        }
+    }
+
+    /// The invariant of the properties module that no step of the
+    /// interpreter passes its capacity.
+    pub fn invariant(self) -> &'static str {
+        match self {
+            Queue::Delayed => "DelayedKept",
+            Queue::External => "QueueKept",
+        }
+    }
+
+    /// The definition of the properties module that gives its capacity.
+    fn constant(self) -> &'static str {
+        match self {
+            Queue::Delayed => "PropDelayedCapacity",
+            Queue::External => "PropQueueCapacity",
+        }
+    }
+
+    /// The attribute of a document's `<scxml>` that declares its capacity.
+    fn declared_by(self) -> &'static str {
+        match self {
+            Queue::Delayed => "sce:scheduler-capacity",
+            Queue::External => "sce:capacity",
+        }
+    }
+}
+
+/// The capacity of one queue in the search.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Capacity {
+    /// The queue it bounds.
+    pub queue: Queue,
+    /// The most it holds.
+    pub most: u32,
+    /// Whether the document declares it: a step that would pass it is then a
+    /// violation, since the runtime refuses that step; else the capacity is a
+    /// bound of the search, which a verdict names where it is reached.
+    pub declared: bool,
+}
+
+impl Capacity {
+    /// The capacity of `queue`, as the document declares it or as the search
+    /// bounds it where it declares none.
+    fn of(queue: Queue, declared: Option<u32>) -> Self {
+        Self {
+            queue,
+            most: declared.unwrap_or(SEARCHED_CAPACITY),
+            declared: declared.is_some(),
+        }
+    }
+
+    /// The bound it is named by where a step would pass it.
+    pub fn bound(&self) -> String {
+        format!("{} ({})", self.queue.holds(), self.most)
+    }
+}
+
 impl PropertiesModule {
     /// The configuration of a run of `spec` checking `check`.
     pub fn config(&self, spec: Spec, check: Check<'_>) -> String {
@@ -363,7 +463,17 @@ impl PropertiesModule {
                 "    {constant} <- {DOCUMENT_PREFIX}{definition}\n"
             ));
         }
-        text.push_str("    Outside <- PropOutside\n    MaxOutside <- PropMaxOutside\n");
+        if self.arrives_settled {
+            // docs/adr/0115, D15: the environment waits for the machine to
+            // settle, and no count of arrivals is named.
+            text.push_str(
+                "    Outside <- PropOutside\n    MaxOutside = 0\n    ArriveSettled = TRUE\n",
+            );
+        } else {
+            text.push_str(
+                "    Outside <- PropOutside\n    MaxOutside <- PropMaxOutside\n    ArriveSettled = FALSE\n",
+            );
+        }
         for part in PARTS {
             text.push_str(&format!("    {part} = TRUE\n"));
         }
@@ -407,7 +517,25 @@ pub fn write(documents: &Documents) -> Result<PropertiesModule, FormalError> {
     };
 
     let exploration = &documents.exploration.model;
+    let properties = &documents.properties.model;
     let mut problems = Vec::new();
+    // docs/adr/0115, D15: where the environment waits for the machine to
+    // settle no count of arrivals is named, and everywhere else one is.
+    match (properties.arrives_settled, exploration.most) {
+        (true, Some(most)) => problems.push(format!(
+            "names the most events that come from outside ({most}), and {} assume \
+             {ARRIVAL_SETTLED}: the environment waits for the machine to settle, so an \
+             exploration of them names no count of arrivals",
+            documents.properties.path.display()
+        )),
+        (false, None) if !exploration.outside.is_empty() => problems.push(format!(
+            "names no most of the events that come from outside, and {} do not assume \
+             {ARRIVAL_SETTLED}: events then come at any moment, up to the most an exploration \
+             names",
+            documents.properties.path.display()
+        )),
+        _ => {}
+    }
     for event in &exploration.outside {
         let taken = documents.machine.model.states.values().any(|state| {
             state.transitions.iter().any(|transition| {
@@ -476,7 +604,6 @@ pub fn write(documents: &Documents) -> Result<PropertiesModule, FormalError> {
         observers: &observers,
     };
 
-    let properties = &documents.properties.model;
     let mut assumed = Vec::new();
     let mut recurring = Vec::new();
     for assumption in &properties.assumptions {
@@ -596,6 +723,18 @@ pub fn write(documents: &Documents) -> Result<PropertiesModule, FormalError> {
         });
     }
 
+    // docs/adr/0115, D15: the delayed sends waiting and the external queue,
+    // each bounded by the capacity the document declares, or by the search's
+    // where it declares none.
+    let capacities = if properties.arrives_settled {
+        let declared = &documents.machine.model;
+        vec![
+            Capacity::of(Queue::Delayed, declared.scheduler_capacity),
+            Capacity::of(Queue::External, declared.event_queue_capacity),
+        ]
+    } else {
+        Vec::new()
+    };
     let module = format!("{}Properties", machine.module);
     let properties_label = documents.properties.path.display().to_string();
     let text = module_text(&ModuleParts {
@@ -607,6 +746,8 @@ pub fn write(documents: &Documents) -> Result<PropertiesModule, FormalError> {
         count: observers.len(),
         outside: &exploration.outside,
         most: exploration.most.unwrap_or(0),
+        settled: properties.arrives_settled,
+        capacities: &capacities,
         assumed: &assumed,
         recurring: &recurring,
         statements: &statements,
@@ -616,12 +757,21 @@ pub fn write(documents: &Documents) -> Result<PropertiesModule, FormalError> {
         module,
         text,
         guarantees,
+        // The element states no `sce:req`, and is named as it is written.
         assumptions: properties
-            .assumptions
-            .iter()
-            .map(|assumption| assumption.req.clone())
+            .arrives_settled
+            .then(|| ARRIVAL_SETTLED.to_string())
+            .into_iter()
+            .chain(
+                properties
+                    .assumptions
+                    .iter()
+                    .map(|assumption| assumption.req.clone()),
+            )
             .collect(),
         most: exploration.most.unwrap_or(0),
+        arrives_settled: properties.arrives_settled,
+        capacities,
         rows: facts
             .rows
             .iter()
@@ -670,6 +820,7 @@ fn observer_machine(number: usize, prefix: &str) -> String {
     }
     substitutions.push("Outside <- {}".to_string());
     substitutions.push("MaxOutside <- 0".to_string());
+    substitutions.push("ArriveSettled <- FALSE".to_string());
     for part in PARTS {
         substitutions.push(format!("{part} <- TRUE"));
     }
@@ -710,6 +861,11 @@ struct ModuleParts<'a> {
     count: usize,
     outside: &'a [String],
     most: u32,
+    /// Whether the environment waits for the machine to settle
+    /// (`<sce:arrival when="settled"/>`).
+    settled: bool,
+    /// The capacities that bound the search where it does.
+    capacities: &'a [Capacity],
     assumed: &'a [String],
     recurring: &'a [String],
     statements: &'a str,
@@ -746,13 +902,23 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
         .map(|n| format!("Obs{n}Take(os[{n}], e)"))
         .collect();
     let outside: Vec<String> = parts.outside.iter().map(|name| event_name(name)).collect();
-    text.push_str(&format!(
-        "\\* The events that may come from outside, and the most that come.\n\
-         PropOutside == {{{}}}\n\
-         PropMaxOutside == {}\n\n",
-        outside.join(", "),
-        parts.most
-    ));
+    if parts.settled {
+        text.push_str(&format!(
+            "\\* The events that may come from outside. The environment waits for the\n\
+             \\* machine to settle ({ARRIVAL_SETTLED}), so no count of them is named.\n\
+             PropOutside == {{{}}}\n\n",
+            outside.join(", ")
+        ));
+        text.push_str(&capacities_text(parts.capacities));
+    } else {
+        text.push_str(&format!(
+            "\\* The events that may come from outside, and the most that come.\n\
+             PropOutside == {{{}}}\n\
+             PropMaxOutside == {}\n\n",
+            outside.join(", "),
+            parts.most
+        ));
+    }
     text.push_str(&format!(
         "VARIABLES taking, obs, before, observers\n\n\
          pvars == <<vars, taking, obs, before, observers>>\n\n\
@@ -762,16 +928,24 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
         starts.join(", "),
         takes.join(", ")
     ));
-    text.push_str(
-        "\\* The interpreter is settled: about to leave, or with no eventless transition\n\
-         \\* enabled and nothing on its internal queue. A step that settles it ends a\n\
-         \\* macrostep.\n\
-         Settled == phase = \"exit\" \\/ (phase = \"loop\" /\\ MacrostepDone(Machine))\n\n\
+    // docs/adr/0115, D15: where the environment waits, a step of the
+    // interpreter that would pass a capacity is not taken.
+    let kept = if parts.settled {
+        " /\\ InCapacity'"
+    } else {
+        ""
+    };
+    text.push_str(&format!(
+        "\\* The interpreter is at rest: about to leave, or with no eventless\n\
+         \\* transition enabled and nothing on its internal queue. A step that brings\n\
+         \\* it to rest ends a macrostep. (Appendix D's Settled asks besides that\n\
+         \\* nothing waits on its external queue.)\n\
+         AtRest == phase = \"exit\" \\/ (phase = \"loop\" /\\ MacrostepDone(Machine))\n\n\
          \\* The event the macrostep a step of the interpreter is in took: the one it\n\
          \\* takes from the external queue, none when the interpreter starts.\n\
          Taking == IF CanStart THEN NoEvent ELSE IF CanExternal THEN Head(externalQueue) ELSE taking\n\n\
          Observe ==\n    \
-         IF Settled'\n    \
+         IF AtRest'\n    \
          THEN /\\ before' = [observation |-> obs, observers |-> observers]\n         \
          /\\ obs' = [made |-> TRUE, event |-> taking', conf |-> configuration',\n                    \
          data |-> datamodel']\n         \
@@ -786,13 +960,13 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
          \\* Each kind of step of the interpreter, by a name of its own: TLC names each\n\
          \\* step of a behaviour it reports by the action it took, and a scenario is\n\
          \\* read from those names (sce-build/src/formal/behaviour.rs).\n\
-         PStart == Start /\\ taking' = Taking /\\ Observe\n\n\
-         PEventless == Eventless /\\ taking' = Taking /\\ Observe\n\n\
-         PInternal == Internal /\\ taking' = Taking /\\ Observe\n\n\
-         PExternal == External /\\ taking' = Taking /\\ Observe\n\n\
-         PStop == Stop /\\ taking' = Taking /\\ Observe\n\n\
+         PStart == Start /\\ taking' = Taking /\\ Observe{kept}\n\n\
+         PEventless == Eventless /\\ taking' = Taking /\\ Observe{kept}\n\n\
+         PInternal == Internal /\\ taking' = Taking /\\ Observe{kept}\n\n\
+         PExternal == External /\\ taking' = Taking /\\ Observe{kept}\n\n\
+         PStop == Stop /\\ taking' = Taking /\\ Observe{kept}\n\n\
          PStep == PStart \\/ PEventless \\/ PInternal \\/ PExternal \\/ PStop\n\n",
-    );
+    ));
     let assumed = if parts.assumed.is_empty() {
         "TRUE".to_string()
     } else {
@@ -844,17 +1018,76 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
     text.push_str(&format!(
         "\\* Every macrostep ends: there is always a next observation, or the session\n\
          \\* has ended.\n\
-         {MACROSTEPS_END} == []<>(Settled \\/ phase = \"end\")\n\n\
-         {WITHIN_MOST} == arrived < MaxOutside\n\n\
-         \\* The bound refuses a step: the most events have come while the\n\
-         \\* interpreter runs and an event the assumptions let come would come.\n\
-         BoundRefuses == arrived = MaxOutside /\\ phase = \"loop\" /\\ \\E e \\in Outside : Assumed(e)\n\n\
-         \\* The behaviour ends at the bound: from some step on, the bound refuses\n\
-         \\* every arrival (docs/adr/0115, D15).\n\
-         BoundReached == <>[]BoundRefuses\n\n"
+         {MACROSTEPS_END} == []<>(AtRest \\/ phase = \"end\")\n\n"
     ));
+    if parts.settled {
+        text.push_str(&format!(
+            "\\* The machine settles again: running, its macrostep done and nothing\n\
+             \\* waiting on its external queue, or the session has ended. A machine that\n\
+             \\* keeps its external queue from emptying keeps every event from outside\n\
+             \\* away (docs/adr/0115, D15).\n\
+             {SETTLES_AGAIN} == []<>(Settled \\/ phase = \"end\")\n\n"
+        ));
+    } else {
+        text.push_str(&format!(
+            "{WITHIN_MOST} == arrived < MaxOutside\n\n\
+             \\* The bound refuses a step: the most events have come while the\n\
+             \\* interpreter runs and an event the assumptions let come would come.\n\
+             BoundRefuses == arrived = MaxOutside /\\ phase = \"loop\" /\\ \\E e \\in Outside : Assumed(e)\n\n\
+             \\* The behaviour ends at the bound: from some step on, the bound refuses\n\
+             \\* every arrival (docs/adr/0115, D15).\n\
+             BoundReached == <>[]BoundRefuses\n\n"
+        ));
+    }
     text.push_str(parts.statements);
     text.push_str("====\n");
+    text
+}
+
+/// The capacities of the queues as the properties module states them, where
+/// the environment waits for the machine to settle (docs/adr/0115, D15): each
+/// queue's, a predicate that both are within them, which every step of the
+/// interpreter is held to, and for each the invariant that no step the
+/// machine could take would pass it.
+fn capacities_text(capacities: &[Capacity]) -> String {
+    let mut text = String::from(
+        "\\* The capacities of the queues, which bound the search in place of a count\n\
+         \\* of arrivals: each as the document declares it, or a bound of the search\n\
+         \\* where it declares none.\n",
+    );
+    for capacity in capacities {
+        let declared = if capacity.declared {
+            format!("declared by {}", capacity.queue.declared_by())
+        } else {
+            format!(
+                "no {} declared: a bound of the search",
+                capacity.queue.declared_by()
+            )
+        };
+        text.push_str(&format!(
+            "{} == {} \\* {declared}\n",
+            capacity.queue.constant(),
+            capacity.most
+        ));
+    }
+    text.push_str(
+        "\n\\* The queues are within their capacities.\n\
+         InCapacity == Len(delayed) <= PropDelayedCapacity /\\ Len(externalQueue) <= PropQueueCapacity\n\n\
+         \\* Whether the step of the interpreter r is the result of passes a capacity.\n\
+         DelayedPassed(r) == Len(r.m.delayed) > PropDelayedCapacity\n\n\
+         QueuePassed(r) == Len(r.m.extq) > PropQueueCapacity\n\n\
+         \\* A step of the interpreter the machine could take now would pass what\n\
+         \\* Passed says.\n\
+         StepPasses(Passed(_)) ==\n    \
+         \\/ CanStart /\\ Passed(StartResult)\n    \
+         \\/ CanEventless /\\ Passed(EventlessResult)\n    \
+         \\/ CanInternal /\\ Passed(InternalResult)\n    \
+         \\/ CanExternal /\\ Passed(ExternalResult)\n    \
+         \\/ CanStop /\\ Passed(StopResult)\n\n\
+         \\* No step passes the capacity of the delayed sends, of the external queue.\n\
+         DelayedKept == ~StepPasses(DelayedPassed)\n\n\
+         QueueKept == ~StepPasses(QueuePassed)\n\n",
+    );
     text
 }
 
@@ -1570,6 +1803,189 @@ mod tests {
             panic!("an exploration document");
         };
         assert_eq!(counted.most, Some(3));
+    }
+
+    /// A properties body that assumes the environment waits for the machine
+    /// to settle, with an event that keeps coming and a wait for it.
+    const WAITS: &str = r#"<sce:assume>
+            <sce:arrival when="settled"/>
+            <sce:recurs req="ENV-1" cond="_event.name == 'push'"/>
+        </sce:assume>
+        <sce:guarantee>
+            <sce:always req="TURN-1" cond="!(In('locked') &amp;&amp; In('unlocked'))"/>
+            <sce:leads-to req="TURN-2" from="In('unlocked')" to="In('locked')"/>
+        </sce:guarantee>"#;
+
+    /// docs/adr/0115, D15: an exploration of a document that assumes the
+    /// environment waits names no count of arrivals, and one of a document
+    /// that does not names one where events come. Turns red if either
+    /// exploration is taken, or refused without saying why.
+    #[test]
+    fn an_exploration_names_a_count_exactly_where_arrivals_are_counted() {
+        let open = EXPLORATION.replace(r#"<sce:outside most="3">"#, "<sce:outside>");
+        let (code, found) = refusals_of(write(&documents(WAITS, false, EXPLORATION)));
+        assert_eq!(code, "declaration", "{found:?}");
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(
+            found[0].starts_with(&format!(
+                "names the most events that come from outside (3), and turnstile_properties.scxml \
+                 assume {ARRIVAL_SETTLED}"
+            )),
+            "{found:?}"
+        );
+        let counted = WAITS.replace(r#"<sce:arrival when="settled"/>"#, "");
+        let (code, found) = refusals_of(write(&documents(&counted, false, &open)));
+        assert_eq!(code, "declaration", "{found:?}");
+        assert!(
+            found[0].starts_with(
+                "names no most of the events that come from outside, and \
+                 turnstile_properties.scxml do not assume"
+            ),
+            "{found:?}"
+        );
+        assert!(write(&documents(WAITS, false, &open)).is_ok());
+        assert!(write(&documents(&counted, false, EXPLORATION)).is_ok());
+    }
+
+    /// docs/adr/0115, D15: under the environment that waits the model is run
+    /// with ArriveSettled and no count, its queues are bounded by their
+    /// capacities, every step of the interpreter is held within them, the
+    /// machine is held to settling again, and the assumption is listed with
+    /// the others. Turns red if the configuration counts arrivals or leaves
+    /// ArriveSettled out, if a count, a bound of arrivals or its escape is
+    /// written, if a step may pass a capacity, if the settling is dropped, or
+    /// if the element goes unlisted.
+    #[test]
+    fn the_environment_that_waits_is_written_with_its_capacities() {
+        let open = EXPLORATION.replace(r#"<sce:outside most="3">"#, "<sce:outside>");
+        let written = write(&documents(WAITS, false, &open)).expect("a module");
+        let text = &written.text;
+        let config = written.config(Spec::Live, Check::Property(SETTLES_AGAIN));
+        assert!(
+            config.contains(
+                "    Outside <- PropOutside\n    MaxOutside = 0\n    ArriveSettled = TRUE\n"
+            ),
+            "{config}"
+        );
+        for expected in [
+            "PropOutside == {<<\"coin\">>, <<\"push\">>}\n",
+            "PropDelayedCapacity == 2 \\* no sce:scheduler-capacity declared: a bound of the search\n",
+            "PropQueueCapacity == 2 \\* no sce:capacity declared: a bound of the search\n",
+            "InCapacity == Len(delayed) <= PropDelayedCapacity /\\ Len(externalQueue) <= PropQueueCapacity\n",
+            "    \\/ CanExternal /\\ Passed(ExternalResult)\n",
+            "DelayedKept == ~StepPasses(DelayedPassed)\n",
+            "QueueKept == ~StepPasses(QueuePassed)\n",
+            "PStart == Start /\\ taking' = Taking /\\ Observe /\\ InCapacity'\n",
+            "PExternal == External /\\ taking' = Taking /\\ Observe /\\ InCapacity'\n",
+            "PStop == Stop /\\ taking' = Taking /\\ Observe /\\ InCapacity'\n",
+            "SettlesAgain == []<>(Settled \\/ phase = \"end\")\n",
+            "MacrostepsEnd == []<>(AtRest \\/ phase = \"end\")\n",
+            "Guarantee2 ==\n    (obs.made /\\ (\"unlocked\" \\in obs.conf)) ~> (obs.made /\\ (\"locked\" \\in obs.conf))\n",
+            "    /\\ SF_pvars(\\E e \\in Outside : Recurring1(e) /\\ PArrive(e))\n",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+        for absent in [
+            "PropMaxOutside",
+            "WithinMost ==",
+            "BoundRefuses",
+            "BoundReached",
+        ] {
+            assert!(!text.contains(absent), "{absent:?} written in\n{text}");
+        }
+        assert!(written.arrives_settled);
+        assert_eq!(written.most, 0);
+        assert_eq!(written.assumptions, [ARRIVAL_SETTLED, "ENV-1"]);
+        assert_eq!(
+            written.capacities,
+            [
+                Capacity {
+                    queue: Queue::Delayed,
+                    most: SEARCHED_CAPACITY,
+                    declared: false,
+                },
+                Capacity {
+                    queue: Queue::External,
+                    most: SEARCHED_CAPACITY,
+                    declared: false,
+                },
+            ]
+        );
+        assert_eq!(
+            written.capacities[0].bound(),
+            "the delayed sends waiting (2)"
+        );
+
+        let counted = WAITS.replace(r#"<sce:arrival when="settled"/>"#, "");
+        let written = write(&documents(&counted, false, EXPLORATION)).expect("a module");
+        let config = written.config(Spec::Live, Check::Property(MACROSTEPS_END));
+        assert!(
+            config.contains(
+                "    Outside <- PropOutside\n    MaxOutside <- PropMaxOutside\n    ArriveSettled = FALSE\n"
+            ),
+            "{config}"
+        );
+        assert!(!written.text.contains("SettlesAgain"), "{}", written.text);
+        assert!(!written.text.contains("InCapacity"), "{}", written.text);
+        assert!(written.capacities.is_empty());
+        assert_eq!(written.assumptions, ["ENV-1"]);
+    }
+
+    /// docs/adr/0115, D15: a capacity the document declares bounds its queue
+    /// in the search, and passing it is the machine's violation. Turns red if
+    /// a declared capacity is read as the search's bound, or not read.
+    #[test]
+    fn a_declared_capacity_bounds_its_queue() {
+        let open = EXPLORATION.replace(r#"<sce:outside most="3">"#, "<sce:outside>");
+        let mut read = documents(WAITS, false, &open);
+        read.machine = statechart(
+            &TURNSTILE.replace(
+                r#"name="turnstile""#,
+                r#"name="turnstile" xmlns:sce="http://sce.dev/ext" sce:scheduler-capacity="3" sce:capacity="5""#,
+            ),
+            "turnstile",
+        );
+        let written = write(&read).expect("a module");
+        assert_eq!(
+            written.capacities,
+            [
+                Capacity {
+                    queue: Queue::Delayed,
+                    most: 3,
+                    declared: true,
+                },
+                Capacity {
+                    queue: Queue::External,
+                    most: 5,
+                    declared: true,
+                },
+            ]
+        );
+        for expected in [
+            "PropDelayedCapacity == 3 \\* declared by sce:scheduler-capacity\n",
+            "PropQueueCapacity == 5 \\* declared by sce:capacity\n",
+        ] {
+            assert!(
+                written.text.contains(expected),
+                "missing {expected:?} in\n{}",
+                written.text
+            );
+        }
+    }
+
+    /// Turns red if an observer's semantics is instantiated with the
+    /// environment that waits, which no observer has: it takes each
+    /// observation as its event.
+    #[test]
+    fn an_observer_never_waits_for_arrivals() {
+        let written = write(&documents(EVERY_FORM, true, EXPLORATION)).expect("a module");
+        assert!(
+            written
+                .text
+                .contains("    MaxOutside <- 0,\n    ArriveSettled <- FALSE,\n"),
+            "{}",
+            written.text
+        );
     }
 
     /// Turns red if a form is written as another formula, a condition stops

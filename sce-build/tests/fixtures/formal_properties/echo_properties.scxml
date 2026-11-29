@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0115, D15: where the environment waits for the machine to
+     settle, the machine must settle again; this one keeps its external queue
+     from emptying, and is violated with the run to the cycle, though the
+     guarantee it states holds. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="echo_properties">
+  <sce:machine src="echo.scxml"/>
+  <sce:assume>
+    <sce:arrival when="settled"/>
+  </sce:assume>
+  <sce:guarantee>
+    <sce:always req="ECHO-1" cond="In('idle') || In('busy')"/>
+  </sce:guarantee>
+</scxml>

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0115, D15: the event that may come to the echoing machine, and
+     no count of it: its properties assume the environment waits for it to
+     settle. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="echo_exploration">
+  <sce:machine src="echo.scxml"/>
+  <sce:outside>
+    <sce:event name="go"/>
+  </sce:outside>
+</scxml>

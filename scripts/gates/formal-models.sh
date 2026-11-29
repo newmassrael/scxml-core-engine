@@ -82,9 +82,12 @@ judge() {
 # which must be found; a vacuous guarantee and an assumption about the machine
 # itself, which must be refused by name; a wait that only a behaviour ending
 # at the most events leaves unended, which holds within that bound, and the
-# same wait searched with more, which is violated; the scenario of each
-# violation and witness, held to the one committed beside the runs each lane
-# recorded of it;
+# same wait searched with more, which is violated; a wait for an event that
+# keeps coming, vacuous where arrivals are counted and holding of the whole
+# space where the environment waits for the machine to settle, and a machine
+# that never settles again under that assumption, which is violated; the
+# scenario of each violation and witness, held to the one committed beside
+# the runs each lane recorded of it;
 # and two guarantees judged over each alteration of the machine, one of which
 # no alteration breaks. `$1` the properties, `$2` the exploration, `$3` the
 # status the judge must end with, and each further argument a line its report
@@ -185,6 +188,20 @@ if [[ "$FIRST_PART" == 1 ]]; then
         "every property holds as judged"
     judge_properties bounded_wait_properties.scxml bounded_wait_open_exploration.scxml 1 \
         "WAIT-1 (<sce:leads-to>): violated"
+    judge_properties settled_wait_counted_properties.scxml settled_wait_counted_exploration.scxml 1 \
+        "every macrostep ends: holds within: the most events from outside (3) reached" \
+        "SW-1 (<sce:leads-to>): vacuous: it holds though \`In('waiting')\` is replaced by true, so it passes for nothing in that part"
+    judge_properties settled_wait_properties.scxml settled_wait_exploration.scxml 0 \
+        "every macrostep ends: holds of the whole space" \
+        "the machine settles again: holds of the whole space" \
+        "assumed and not discharged: <sce:arrival when=\"settled\"/>, SW-ENV-1" \
+        "SW-1 (<sce:leads-to>): holds of the whole space" \
+        "every property holds as judged"
+    judge_properties echo_properties.scxml echo_exploration.scxml 1 \
+        "every macrostep ends: holds of the whole space" \
+        "the machine settles again: violated" \
+        "assumed and not discharged: <sce:arrival when=\"settled\"/>" \
+        "ECHO-1 (<sce:always>): holds of the whole space"
     quantities docs/formal/quantities.json
     PROPERTIES_FLAGS=(--coverage)
     judge_properties turnstile_coverage_properties.scxml turnstile_exploration.scxml 1 \

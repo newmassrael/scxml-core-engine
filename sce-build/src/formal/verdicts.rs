@@ -23,6 +23,14 @@
 //! macrostep ends, so there is always a next observation. A machine whose
 //! macrostep does not end is violated under every properties document.
 //!
+//! Where the properties assume that the environment waits for the machine to
+//! settle (`<sce:arrival when="settled"/>`), no count of arrivals bounds the
+//! search: the capacities of the queues do, and a step that would pass one
+//! the document declares is a violation, since the runtime refuses it, while
+//! one it does not declare is a bound reached. The machine is then also held
+//! to settling again, with the run to the cycle where it does not, and the
+//! assumption is listed with every verdict as not discharged.
+//!
 //! A violation TLC finds is a run, and the judgement holds it as a scenario
 //! every lane replays (D8's converse; [`super::behaviour`]): the run is read
 //! from the behaviour TLC reports, and a violation whose behaviour cannot be
@@ -50,7 +58,7 @@ use sha2::{Digest, Sha256};
 use super::document_model::SEMANTICS_MODULES;
 use super::models::Report;
 use super::properties::{
-    Check, Documents, Judged, PropertiesModule, Spec, MACROSTEPS_END, WITHIN_MOST,
+    Check, Documents, Judged, PropertiesModule, Spec, MACROSTEPS_END, SETTLES_AGAIN, WITHIN_MOST,
 };
 use super::{behaviour, coverage, tlc, toolchain, FormalError, WorkDir};
 use crate::run_trace::{Fired, RunTrace};
@@ -229,6 +237,15 @@ pub struct Judgement {
     pub digests: Digests,
     /// Whether every macrostep ends.
     pub macrosteps: Verdict,
+    /// Under `<sce:arrival when="settled"/>`, whether the machine settles
+    /// again; absent where the environment does not wait.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settles: Option<Verdict>,
+    /// Under `<sce:arrival when="settled"/>`, whether no step passes a
+    /// capacity the document declares; absent where the environment does not
+    /// wait or the document declares none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capacities: Option<Verdict>,
     /// The assumptions, by the `sce:req` token each states, that no
     /// machine of SCE discharges in this judgement.
     pub not_discharged: Vec<String>,
@@ -300,7 +317,12 @@ impl Judgement {
     pub fn failure(&self, document: &str) -> Option<FormalError> {
         let mut failures = Vec::new();
         if !self.macrosteps.holds() {
-            failures.push(format!("every macrostep ends: {}", self.macrosteps));
+            failures.push(format!("{MACROSTEPS_LINE}: {}", self.macrosteps));
+        }
+        for (line, verdict) in self.machine_verdicts() {
+            if !verdict.holds() {
+                failures.push(format!("{line}: {verdict}"));
+            }
         }
         for verdict in &self.verdicts {
             if matches!(
@@ -313,7 +335,7 @@ impl Judgement {
         if !failures.is_empty() {
             return Some(FormalError::Verdict {
                 manifest: document.to_string(),
-                runs: self.verdicts.len() + 1,
+                runs: self.verdicts.len() + 1 + self.machine_verdicts().count(),
                 failures,
             });
         }
@@ -349,18 +371,38 @@ impl Judgement {
         })
     }
 
+    /// The verdicts of the machine the environment that waits brings, each
+    /// with the line it is reported on: whether it settles again, and whether
+    /// it keeps within the capacities declared.
+    fn machine_verdicts(&self) -> impl Iterator<Item = (&'static str, &Verdict)> {
+        [
+            (SETTLES_LINE, &self.settles),
+            (CAPACITIES_LINE, &self.capacities),
+        ]
+        .into_iter()
+        .filter_map(|(line, verdict)| verdict.as_ref().map(|verdict| (line, verdict)))
+    }
+
     /// Each scenario the judgement holds, by the name of the file a lane
     /// reads it from: `macrosteps.scenario.json` for a macrostep that does
-    /// not end, and `<req>.scenario.json` for a guarantee's violation or
+    /// not end, `settles.scenario.json` for a machine that does not settle
+    /// again, `capacities.scenario.json` for a step that passes a declared
+    /// capacity, and `<req>.scenario.json` for a guarantee's violation or
     /// witness.
     pub fn scenarios(&self) -> Vec<(String, &RunTrace)> {
         let mut found = Vec::new();
-        if let Verdict::Violated {
-            scenario: Some(run),
-            ..
-        } = &self.macrosteps
-        {
-            found.push(("macrosteps.scenario.json".to_string(), &**run));
+        for (name, verdict) in [
+            ("macrosteps", Some(&self.macrosteps)),
+            ("settles", self.settles.as_ref()),
+            ("capacities", self.capacities.as_ref()),
+        ] {
+            if let Some(Verdict::Violated {
+                scenario: Some(run),
+                ..
+            }) = verdict
+            {
+                found.push((format!("{name}.scenario.json"), &**run));
+            }
         }
         for verdict in &self.verdicts {
             let run = match (&verdict.verdict, &verdict.witness) {
@@ -420,10 +462,27 @@ pub fn read_record(text: &str, current: &Digests) -> Result<Judgement, Vec<Strin
     }
 }
 
+/// The line every macrostep ending is reported on.
+const MACROSTEPS_LINE: &str = "every macrostep ends";
+
+/// The line the machine settling again is reported on.
+const SETTLES_LINE: &str = "the machine settles again";
+
+/// The line the queues keeping within their declared capacities is reported
+/// on.
+const CAPACITIES_LINE: &str = "the queues stay within their declared capacities";
+
 /// Write what `judgement` says, one line for every macrostep ending, one for
-/// the assumptions not discharged, and one per guarantee.
+/// each verdict of the machine the environment that waits brings, one for the
+/// assumptions not discharged, and one per guarantee.
 pub fn report(judgement: &Judgement, report: &mut Report<'_>) {
-    (report.out)(&format!("every macrostep ends: {}", judgement.macrosteps));
+    (report.out)(&format!("{MACROSTEPS_LINE}: {}", judgement.macrosteps));
+    for (line, verdict) in judgement.machine_verdicts() {
+        (report.out)(&format!("{line}: {verdict}"));
+        if let Verdict::Violated { run, .. } = verdict {
+            (report.detail)(run);
+        }
+    }
     if !judgement.not_discharged.is_empty() {
         (report.out)(&format!(
             "assumed and not discharged: {}",
@@ -498,11 +557,27 @@ pub fn judge(
         resources,
     };
 
-    let holding = runner.holding()?;
+    let (holding, capacities) = runner.bounds()?;
 
     let ended = runner.run(Spec::Live, Check::Property(MACROSTEPS_END))?;
     let macrosteps = runner.read_scenario(classify(&ended, tlc::LIVENESS, &holding), &ended.output);
-    (report_to.out)(&format!("every macrostep ends: {macrosteps}"));
+    (report_to.out)(&format!("{MACROSTEPS_LINE}: {macrosteps}"));
+    // docs/adr/0115, D15: under the environment that waits, the machine
+    // settles again, judged with the interpreter's weak fairness.
+    let settles = if written.arrives_settled {
+        let again = runner.run(Spec::Live, Check::Property(SETTLES_AGAIN))?;
+        Some(runner.read_scenario(classify(&again, tlc::LIVENESS, &holding), &again.output))
+    } else {
+        None
+    };
+    for (line, verdict) in [(SETTLES_LINE, &settles), (CAPACITIES_LINE, &capacities)] {
+        if let Some(verdict) = verdict {
+            (report_to.out)(&format!("{line}: {verdict}"));
+            if let Verdict::Violated { run, .. } = verdict {
+                (report_to.detail)(run);
+            }
+        }
+    }
     if !written.assumptions.is_empty() {
         (report_to.out)(&format!(
             "assumed and not discharged: {}",
@@ -561,6 +636,8 @@ pub fn judge(
         generator: crate::GENERATOR_SOURCE_DIGEST.to_string(),
         digests: Digests::of(documents),
         macrosteps,
+        settles,
+        capacities,
         not_discharged: written.assumptions.clone(),
         verdicts,
         coverage,
@@ -617,7 +694,7 @@ fn judge_coverage(
             written: &altered,
             resources,
         };
-        let holding = runner.holding()?;
+        let (holding, _) = runner.bounds()?;
         let mut noticed_by = Vec::new();
         let mut not_judged = None;
         for guarantee in &held {
@@ -667,8 +744,67 @@ struct Runner<'a> {
 }
 
 impl Runner<'_> {
-    /// What a run that holds is said to show: the whole space, or within the
-    /// bounds the search reached, or nothing where that could not be read.
+    /// What a run that holds is said to show, and, where the environment
+    /// waits for the machine to settle, whether no step passes a capacity the
+    /// document declares (docs/adr/0115, D15). There no count of arrivals
+    /// bounds the search, and each queue's capacity does: one the document
+    /// declares is a violation where a step would pass it, since the runtime
+    /// refuses that step, and is a bound the search reached besides, since
+    /// the model does not take the step; one it does not declare is a bound
+    /// reached alone.
+    fn bounds(&self) -> Result<(Verdict, Option<Verdict>), FormalError> {
+        if !self.written.arrives_settled {
+            return Ok((self.holding()?, None));
+        }
+        let mut reached = Vec::new();
+        let mut unanswered = None;
+        let mut passed = None;
+        for capacity in &self.written.capacities {
+            let answer = self.run(Spec::Safe, Check::Invariant(capacity.queue.invariant()))?;
+            match answer.status {
+                tlc::HOLDS => {}
+                tlc::SAFETY => {
+                    reached.push(capacity.bound());
+                    if capacity.declared && passed.is_none() {
+                        passed = Some(self.read_scenario(
+                            Verdict::Violated {
+                                run: account(&answer.output),
+                                scenario: None,
+                            },
+                            &answer.output,
+                        ));
+                    }
+                }
+                status => {
+                    if unanswered.is_none() {
+                        unanswered = Some(Verdict::NotJudged {
+                            why: not_answered(
+                                &format!("whether a step passes {}", capacity.bound()),
+                                status,
+                                &answer.output,
+                            ),
+                        });
+                    }
+                }
+            }
+        }
+        let holding = match unanswered {
+            Some(not_judged) => not_judged,
+            None if reached.is_empty() => Verdict::HoldsOfTheWholeSpace,
+            None => Verdict::HoldsWithin { bounds: reached },
+        };
+        let declared = self
+            .written
+            .capacities
+            .iter()
+            .any(|capacity| capacity.declared);
+        let kept = declared.then(|| passed.unwrap_or_else(|| holding.clone()));
+        Ok((holding, kept))
+    }
+
+    /// What a run that holds is said to show where arrivals are counted: the
+    /// whole space, or within the bounds the search reached, or nothing where
+    /// that could not be read.
     fn holding(&self) -> Result<Verdict, FormalError> {
         if self.written.most == 0 {
             return Ok(Verdict::HoldsOfTheWholeSpace);
@@ -924,6 +1060,8 @@ mod tests {
             macrosteps: Verdict::HoldsWithin {
                 bounds: vec!["the most events from outside (4)".to_string()],
             },
+            settles: None,
+            capacities: None,
             not_discharged: vec!["ENV-1".to_string()],
             verdicts: verdicts
                 .into_iter()
@@ -1395,5 +1533,85 @@ mod tests {
         let text = whole.to_text();
         assert_eq!(read_record(&text, &digests()), Ok(whole.clone()));
         assert_eq!(schema_errors(&text), Vec::<String>::new());
+    }
+
+    /// docs/adr/0115, D15: under the environment that waits the judgement
+    /// holds whether the machine settles again and whether it keeps within
+    /// its declared capacities. Turns red if either is dropped from the
+    /// record or the schema, read back as another, let through when it fails,
+    /// reported on another line or out of order, or if its scenario is filed
+    /// under another name.
+    #[test]
+    fn the_verdicts_of_the_environment_that_waits_are_recorded_and_reported() {
+        use crate::formal::properties::ARRIVAL_SETTLED;
+
+        let mut waits = judgement(vec![("R1", "leads-to", Verdict::HoldsOfTheWholeSpace)]);
+        waits.not_discharged = vec![ARRIVAL_SETTLED.to_string(), "ENV-1".to_string()];
+        waits.settles = Some(Verdict::Violated {
+            run: "Error: Temporal properties were violated.".to_string(),
+            scenario: Some(scenario()),
+        });
+        waits.capacities = Some(Verdict::HoldsOfTheWholeSpace);
+        let text = waits.to_text();
+        assert!(text.contains("\"settles\""), "{text}");
+        assert_eq!(schema_errors(&text), Vec::<String>::new());
+        assert_eq!(read_record(&text, &digests()), Ok(waits.clone()));
+        match waits.failure("p.scxml") {
+            Some(FormalError::Verdict { runs, failures, .. }) => {
+                assert_eq!(runs, 4);
+                assert_eq!(failures, ["the machine settles again: violated"]);
+            }
+            other => panic!("expected formal/verdict, got {other:?}"),
+        }
+        let named: Vec<String> = waits
+            .scenarios()
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
+        assert_eq!(named, ["settles.scenario.json"]);
+        let mut lines: Vec<String> = Vec::new();
+        let mut out = |line: &str| lines.push(line.to_string());
+        let mut detail = |_: &str| {};
+        report(
+            &waits,
+            &mut Report {
+                out: &mut out,
+                detail: &mut detail,
+            },
+        );
+        assert_eq!(
+            lines,
+            [
+                "every macrostep ends: holds within: the most events from outside (4) reached",
+                "the machine settles again: violated",
+                "the queues stay within their declared capacities: holds of the whole space",
+                "assumed and not discharged: <sce:arrival when=\"settled\"/>, ENV-1",
+                "R1 (<sce:leads-to>): holds of the whole space",
+            ]
+        );
+        let passed = Judgement {
+            settles: Some(Verdict::HoldsOfTheWholeSpace),
+            capacities: Some(Verdict::Violated {
+                run: "Error: Invariant QueueKept is violated.".to_string(),
+                scenario: Some(scenario()),
+            }),
+            ..waits
+        };
+        assert!(matches!(
+            passed.failure("p.scxml"),
+            Some(FormalError::Verdict { failures, .. })
+                if failures == ["the queues stay within their declared capacities: violated"]
+        ));
+        let named: Vec<String> = passed
+            .scenarios()
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
+        assert_eq!(named, ["capacities.scenario.json"]);
+        let counted = judgement(vec![("R1", "leads-to", Verdict::HoldsOfTheWholeSpace)]);
+        assert!(
+            !counted.to_text().contains("\"settles\""),
+            "a judgement where arrivals are counted records neither"
+        );
     }
 }

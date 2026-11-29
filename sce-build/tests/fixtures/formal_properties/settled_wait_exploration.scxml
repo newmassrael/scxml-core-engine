@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0115, D15: the events that may come to the waiting machine,
+     and no count of them: its properties assume the environment waits for
+     it to settle. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="settled_wait_exploration">
+  <sce:machine src="settled_wait.scxml"/>
+  <sce:outside>
+    <sce:event name="go"/>
+    <sce:event name="finish"/>
+  </sce:outside>
+</scxml>
