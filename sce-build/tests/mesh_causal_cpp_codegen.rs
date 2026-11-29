@@ -128,6 +128,8 @@ fn assert_routes_through_the_causal_route(router: &str) {
         "return offerCausal(\"#motor\", causal_motor_,",
         "if (env.source == \"motor\") {",
         "if (takeCausal(env, session_idx)) {",
+        "if (member != \"motor\") {",
+        "(void)sendCausalTo(target, source, answer);",
     ] {
         assert!(router.contains(expected), "missing `{expected}`:\n{router}");
     }
@@ -261,12 +263,14 @@ const BRAKE_POOL_SCXML: &str = r##"<?xml version="1.0" encoding="UTF-8"?>
 
 #[test]
 fn a_causal_someip_pool_binding_sends_its_vector_to_each_members_instance() {
-    // docs/adr/0085, sections 3.2 and 3.3: a pool binding addresses a change
-    // to the instance its `<param>` names, and the route's vector and its
-    // repairs, which no document sends, to the instance of every view member
-    // the pool reaches, as the deploy places it. Red if the member's
+    // docs/adr/0085, sections 3.2, 3.3 and 3.4: a pool binding addresses a
+    // change to the instance its `<param>` names, the route's vector, which
+    // no document sends, to the instance of every view member the pool
+    // reaches, as the deploy places it, and the answer to a vector to the
+    // instance of the machine that sent it alone. Red if the member's
     // instance is dropped from the router, which leaves the vector to the
-    // `<param>` lookup it cannot satisfy.
+    // `<param>` lookup it cannot satisfy, or if the answer is sent to every
+    // member's instance (`sendCausalToPeers`) instead of the asker's.
     let fx = Fixture::new("someip_pool");
     let transports = "    transports:\n      someip:\n        config: vsomeip.json\n        \
                       application_name: brake_app\n";
@@ -289,10 +293,13 @@ fn a_causal_someip_pool_binding_sends_its_vector_to_each_members_instance() {
     assert_routes_through_the_causal_route(&router);
     for expected in [
         "std::size_t sendCausalToPeers(",
+        "std::size_t sendCausalTo(",
         "//   ecu1/motor -> instance 2",
-        "std::array<vsomeip::instance_t, 1> CAUSAL_POOL_INSTANCES_MOTOR = {\n    2",
-        "for (const vsomeip::instance_t instance : CAUSAL_POOL_INSTANCES_MOTOR) {",
-        "(void)sendCausalToPeers(target, answer);",
+        "std::array<std::pair<const char*, vsomeip::instance_t>, 1> CAUSAL_POOL_MEMBERS_MOTOR = {{\n    {\"motor\", 2}}};",
+        "for (const auto& placed : CAUSAL_POOL_MEMBERS_MOTOR) {",
+        "if (member == placed.first) {",
+        "settleCausal(\"#motor\", env.source, std::move(receipt), session_idx);",
+        "(void)sendCausalTo(target, source, answer);",
         "(void)sendCausalToPeers(\"#motor\", *vector);",
     ] {
         assert!(router.contains(expected), "missing `{expected}`:\n{router}");

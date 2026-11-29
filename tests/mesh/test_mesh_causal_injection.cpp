@@ -33,7 +33,10 @@
 //      delivered (red if `settleCausal` drops the raise);
 //   5. shm and local: the release and the period's vector leave on the
 //      transport (red if `pumpCausalShm` drains into the engine directly, or
-//      an unlinked causal local target is written into its engine).
+//      an unlinked causal local target is written into its engine);
+//   6. an answer to a vector goes to the machine that sent the vector and to
+//      no other, on a SOME/IP pool to that machine's instance alone (red if
+//      `sendCausalTo` sends it the binding's way whatever machine asked).
 
 // The brake's router. On a SOME/IP pool (SCE_CAUSAL_SOMEIP_POOL) the sender
 // is `brake_causal_pool`, whose send carries the `<param>` the pool reads.
@@ -170,7 +173,8 @@ int run_test() {
     // the instance its `<param>` names. A vector carries no such `<param>`:
     // sent the binding's one way, it would reach no instance at all. Red if
     // `sendCausalToPeers` sends it the binding's one way.
-    MESH_TEST_REQUIRE(CAUSAL_POOL_INSTANCES_MOTOR.size() == 1 && CAUSAL_POOL_INSTANCES_MOTOR[0] == 2,
+    MESH_TEST_REQUIRE(CAUSAL_POOL_MEMBERS_MOTOR.size() == 1 && CAUSAL_POOL_MEMBERS_MOTOR[0].second == 2 &&
+                          std::string(CAUSAL_POOL_MEMBERS_MOTOR[0].first) == "motor",
                       "the deploy places the view's motor on pool instance 2");
     {
         SCE::Mesh::CausalRoute probe("brake_causal_pool", "someip", pair());
@@ -179,8 +183,27 @@ int run_test() {
         MESH_TEST_REQUIRE(vector.has_value(), "a route writes its vector");
         MESH_TEST_REQUIRE(router.sendCausalToPeers("#motor", *vector) == 1,
                           "the vector is sent to the one member's instance");
+        // docs/adr/0085, section 3.4: an answer goes to the instance of the
+        // machine whose vector asked for it. Red if `sendCausalTo` sends it
+        // to every member's instance whatever machine asked.
+        MESH_TEST_REQUIRE(router.sendCausalTo("#motor", "motor", *vector) == 1,
+                          "the answer is sent to the asking motor's instance");
     }
 #endif
+    // docs/adr/0085, section 3.4: an answer is sent to the machine whose
+    // vector asked for it and to no other, on every transport: a machine the
+    // binding does not target is sent nothing. Red if `sendCausalTo` sends
+    // it the binding's way whatever machine asked.
+    {
+        SCE::Mesh::CausalRoute probe("brake_answer_probe", SCE_CAUSAL_TRANSPORT_KIND, pair());
+        probe.start(SCE::Mesh::CausalStart::newIncarnation(replica(4)), 64, 100);
+        const auto vector = probe.announce(SCE::uuid::v7(), 0);
+        MESH_TEST_REQUIRE(vector.has_value(), "a route writes its vector");
+        MESH_TEST_REQUIRE(router.sendCausalTo("#motor", "brake", *vector) == 0,
+                          "a machine the binding does not target is sent no answer");
+        MESH_TEST_REQUIRE(router.sendCausalTo("#nobody", "motor", *vector) == 0,
+                          "a target that is not a causal binding sends no answer");
+    }
 
     // ── 1. A send is offered, and leaves only once committed ─────────
     MESH_TEST_REQUIRE(static_cast<bool>(sender.mesh_send_cb_), "the router installs its send callback");
