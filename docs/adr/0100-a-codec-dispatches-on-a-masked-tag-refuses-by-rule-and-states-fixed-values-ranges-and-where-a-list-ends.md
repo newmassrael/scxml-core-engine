@@ -619,6 +619,16 @@ Each test fails when the rule it pins is removed; each landing checks it once ag
 Each step is one commit series. A construct the parser accepts and a backend does not print is refused by that
 backend by name until the backend's step; nothing is generated wrong in between.
 
+Amended 2026-11-30: §1.1 and §1.2 land first, as a series of their own, ahead of step 1. The consumer's query value
+shares its extension arm with two other extensions until an arm is chosen by the entry's identity (ADR 0171 decision
+6), and nothing else of this record is in its way. That series is steps 2 to 5 below restricted to `tag-except` and the
+dispatch at every use: their grammar and validators, the two codes of §9 they raise
+(`codec/variant-dispatch-arm-tag-unmatched`, and `codec/constraint-on-derived-element` for a chain that ends on a
+covered flag) with the retired one, the part of `codec_constraints.rs` that states a tag partition without refusals,
+the plan's covered and dispatched bits, the fixtures `codec_variant_tag_except.scxml` (§1.5 without its refusals) and
+`codec_variant_dispatch_at_arm.scxml` with their byte cases, and Rust. Every other backend refuses both by name. The
+steps below then land the rest as written, each of them extending what the series built and not building it again.
+
 1. **The predicate formula and wide flag inputs.** The model's predicate becomes a tree; the parser, the co-gating
    rule, `codec/predicate-operand-width`, the flag-input width and binding; the xsd, the AST (the predicate tree),
    SCE_FORGE.md §4.6.2 and §4.6.3; the appendix and catalog rows. Every printer spells the tree for the forms it
