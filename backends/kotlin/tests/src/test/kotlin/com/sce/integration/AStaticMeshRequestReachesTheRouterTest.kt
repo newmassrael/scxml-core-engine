@@ -38,6 +38,8 @@ import com.sce.mesh.Endpoint
 import com.sce.mesh.Environment
 import com.sce.mesh.PeerConfig
 import com.sce.mesh.Router
+import com.sce.mesh.Transport
+import com.sce.mesh.TransportFailure
 import com.sce.mesh.applyTo
 import com.sce.mesh.register
 import com.sce.runtime.MESH_RPC_INVOKE_TYPE
@@ -50,6 +52,21 @@ import org.junit.jupiter.api.Test
 
 @DisplayName("AStaticMeshRequestReachesTheRouter — SCE_MESH 9.5, 19 under sce-static")
 class AStaticMeshRequestReachesTheRouterTest {
+    /**
+     * A transport that keeps what it was handed. This test binds no causal
+     * group, so nothing answers one member of a group (docs/adr/0085,
+     * section 3.4).
+     */
+    private class Wire(private val sent: MutableList<Pair<String, ByteArray>>) : Transport {
+        override fun transmit(peer: String, bytes: ByteArray): TransportFailure? {
+            sent += peer to bytes
+            return null
+        }
+
+        override fun transmitTo(peer: String, member: String, bytes: ByteArray): TransportFailure? =
+            error("this test binds no causal group, so none answers $member of $peer")
+    }
+
 
     /** A machine with no script engine, initialised and standing at `idle`. */
     private fun started(): StatechartStaticMeshRequestStateMachine {
@@ -230,7 +247,7 @@ class AStaticMeshRequestReachesTheRouterTest {
                 causal = null,
             ),
         )
-        return Endpoint(router, { peer, bytes -> sent += peer to bytes; null }, Fixed())
+        return Endpoint(router, Wire(sent), Fixed())
     }
 
     /** The request reaches `motor` as an `RpcRequest`, and motor's `Ok` reply ends the invoke with `done.invoke.ask`. */

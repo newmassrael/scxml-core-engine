@@ -169,6 +169,25 @@ class WssClientTest {
         link.close()
     }
 
+    /**
+     * docs/adr/0085, section 3.4: an answer to one member of a group goes on the link to the
+     * server, the client's one way, as it came, and is refused while no link is open. Red if the
+     * client refuses it on an open link or writes it anywhere else.
+     */
+    @Test
+    fun anAnswerToOneMemberGoesOnTheLinkToTheServer() {
+        server.enqueue(MockResponse.Builder().webSocketUpgrade(serverListener).build())
+        val link = client()
+        val answer = byteArrayOf(1, 2, 3)
+        assertEquals(true, link.transmitTo("server", "tablet", answer)?.retryable, "no link is open")
+        link.connect()
+        assertEquals(LinkEvent.Ready("server"), clientEvents.next())
+
+        assertEquals(null, link.transmitTo("server", "tablet", answer))
+        assertTrue(serverReceived.next().contentEquals(answer))
+        link.close()
+    }
+
     @Test
     fun aRefusedUpgradeIsReportedAsALostLinkNotAReadyOne() {
         server.enqueue(MockResponse.Builder().code(404).build())
