@@ -88,6 +88,9 @@ judge() {
 # that never settles again under that assumption, which is violated; the
 # scenario of each violation and witness, held to the one committed beside
 # the runs each lane recorded of it;
+# a machine written against a feature model judged as the variant each
+# exploration names, the guarantee holding of one variant and violated by the
+# other;
 # and two guarantees judged over each alteration of the machine, one of which
 # no alteration breaks. `$1` the properties, `$2` the exploration, `$3` the
 # status the judge must end with, and each further argument a line its report
@@ -202,6 +205,11 @@ if [[ "$FIRST_PART" == 1 ]]; then
         "the machine settles again: violated" \
         "assumed and not discharged: <sce:arrival when=\"settled\"/>" \
         "ECHO-1 (<sce:always>): holds of the whole space"
+    judge_properties door_properties.scxml door_exploration.scxml 0 \
+        "DOOR-1 (<sce:always>): holds within: the most events from outside (2) reached" \
+        "every property holds as judged"
+    judge_properties door_properties.scxml door_alarm_exploration.scxml 1 \
+        "DOOR-1 (<sce:always>): violated"
     quantities docs/formal/quantities.json
     PROPERTIES_FLAGS=(--coverage)
     judge_properties turnstile_coverage_properties.scxml turnstile_exploration.scxml 1 \
