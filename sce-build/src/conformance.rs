@@ -3348,13 +3348,7 @@ fn read_record_fields(
     language: Language,
 ) -> Result<Vec<RecordFieldSpec>, String> {
     use crate::forge::model::SceType;
-    let path = manifest
-        .fixtures
-        .iter()
-        .find(|g| g.name == record && matches!(g.spec, FixtureSpec::EventSchema { .. }))
-        .ok_or_else(|| format!("record `{record}` names no event-schema fixture in this manifest"))?
-        .document_path(resource_dir);
-    let (m, enums) = read_event_schema(&path, record)?;
+    let (m, enums) = read_record_schema(manifest, resource_dir, record)?;
     m.fields
         .iter()
         .map(|f| {
@@ -3438,6 +3432,67 @@ fn read_record_fields(
             })
         })
         .collect()
+}
+
+/// The event schema the record `record` names, the document of its event-schema
+/// fixture in `manifest` (its own `<record>.scxml`, or the standard document its
+/// `document` names), with each enum it imports.
+fn read_record_schema(
+    manifest: &Manifest,
+    resource_dir: &Path,
+    record: &str,
+) -> Result<EventSchemaAndEnums, String> {
+    let path = manifest
+        .fixtures
+        .iter()
+        .find(|g| g.name == record && matches!(g.spec, FixtureSpec::EventSchema { .. }))
+        .ok_or_else(|| format!("record `{record}` names no event-schema fixture in this manifest"))?
+        .document_path(resource_dir);
+    read_event_schema(&path, record)
+}
+
+/// Put on every record a Rust fragment names, wherever the fixture `value` holds
+/// one (an argument, a list's element, a map's key or value, an answer, a
+/// union's case: each object whose `record` names an event-schema fixture), the
+/// type arguments its unit's payload is named with, `rust_storage`: `::<SceStorage>`
+/// for a payload generic over the storage of what it holds, nothing for any
+/// other (docs/adr/0086, section 16.3). The answer is the generator's own
+/// ([`crate::forge::schema_unit_type::rust_storage_arguments`] of
+/// [`crate::forge::schema_unit_type::rust_entries_hold_storage`]), so the harness
+/// names a payload as the unit declares it; `SceStorage` is the one storage the
+/// harness holds every value in (`forge/rust/conformance/harness.rs.jinja2`).
+fn fold_rust_record_storage(
+    value: &mut serde_json::Value,
+    manifest: &Manifest,
+    resource_dir: &Path,
+) -> Result<(), String> {
+    use crate::forge::schema_unit_type::{rust_entries_hold_storage, rust_storage_arguments};
+    match value {
+        serde_json::Value::Object(object) => {
+            if let Some(record) = object
+                .get("record")
+                .and_then(|r| r.as_str())
+                .map(str::to_owned)
+            {
+                let (schema, _) = read_record_schema(manifest, resource_dir, &record)?;
+                let arguments = rust_storage_arguments(rust_entries_hold_storage(&schema.fields));
+                object.insert("rust_storage".into(), serde_json::Value::from(arguments));
+            }
+            for held in object.values_mut() {
+                fold_rust_record_storage(held, manifest, resource_dir)?;
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                fold_rust_record_storage(item, manifest, resource_dir)?;
+            }
+        }
+        serde_json::Value::Null
+        | serde_json::Value::Bool(_)
+        | serde_json::Value::Number(_)
+        | serde_json::Value::String(_) => {}
+    }
+    Ok(())
 }
 
 /// Derive what a fragment builds a map argument from (docs/adr/0108, D6 item
@@ -5602,6 +5657,9 @@ pub fn render_harness(
             baked_from_reference |= sources || refused;
             fold_enum_identifiers(&mut v, f, language)?;
             fold_event_schema_enum_fields(&mut v, f, language, resource_dir)?;
+            if matches!(language, Language::Rust) {
+                fold_rust_record_storage(&mut v, manifest, resource_dir)?;
+            }
             // `oracle_eligible: false` fixtures don't have a field oracle —
             // they're compile-only. Skip the lookup + merge so the harness
             // fragment renders the minimal probe block without any `cases`
@@ -5888,6 +5946,33 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    /// docs/adr/0086, section 16.3: the Rust harness names a list argument's
+    /// record as the generator names the unit's payload, with the storage the
+    /// harness holds every value in where the payload is generic over it (a
+    /// record that holds a text) and bare where it is not.
+    #[test]
+    fn the_rust_harness_names_a_records_payload_with_the_storage_it_is_generic_over() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let manifest = Manifest::load(&root.join("tests/forge/conformance/fixtures.json"))
+            .expect("manifest must load and validate");
+        let source = render_harness(
+            &manifest,
+            Language::Rust,
+            &root.join("tools/codegen/templates"),
+            &root.join("tests/forge/resources"),
+        )
+        .expect("the Rust harness renders")
+        .source;
+        for held in [
+            "type SceStorage = ::sce_portable_bytes::Inline;",
+            "let arg0: Vec<fixtures::mv_value::MvValuePayload::<SceStorage>> =",
+            "let arg0: Vec<fixtures::text_slot::TextSlotPayload::<SceStorage>> =",
+            "let arg0: Vec<fixtures::orset_entry::OrsetEntryPayload> =",
+        ] {
+            assert!(source.contains(held), "no `{held}` in the Rust harness");
         }
     }
 

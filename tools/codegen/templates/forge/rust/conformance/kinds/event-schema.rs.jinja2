@@ -29,11 +29,12 @@
            time) was a compile error rather than a value. #}
 {% if f.fields | selectattr("sce_type", "equalto", "string") | list %}
         {# A payload that holds a text is generic over the storage of what it
-           holds (docs/adr/0086, section 16.3); the harness holds it `Inline`. #}
+           holds (docs/adr/0086, section 16.3); the harness holds it in its
+           `SceStorage`. #}
         fn held<const N: usize>(
             text: &str,
         ) -> Result<
-            ::sce_portable_bytes::SceString<N, ::sce_portable_bytes::Inline>,
+            ::sce_portable_bytes::SceString<N, SceStorage>,
             ::sce_portable_bytes::CapacityExceeded,
         > {
             ::sce_portable_bytes::SceString::from_text(text)
