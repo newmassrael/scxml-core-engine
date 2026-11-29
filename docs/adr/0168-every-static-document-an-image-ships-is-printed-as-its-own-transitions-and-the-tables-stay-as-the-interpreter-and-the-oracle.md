@@ -113,14 +113,63 @@ The compiled form reaches documents in three stages, each landed and measured on
    every build it ships. ADR 0159's prototype is this stage's code, extended by decision 2's one function per distinct
    exit chain and entry path.
 2. **Every static document with no `<parallel>` and no `<history>`**: eventless transitions, an internal queue,
-   content of the static data model, guards over it, `<donedata>` and invokes. The consumer's other shipped machines
-   (scouting, peer table, application link, clock standing, stream supervisor, replay publisher, multicast and
-   supervision) are its measure.
+   content of the static data model, guards over it, `<donedata>` and invokes. Its measure is the consumer's scouting
+   machine and its merged transport chart. (Amended 2026-11-30: the consumer's other shipped machines, named here
+   before, are of stage 1's class, read off its tree generated at stage 1's tip, and are compiled in stage 1.)
 3. **`<parallel>` and `<history>`**: the bit-set configuration, the fixed conflict relation and the history records.
 
 The table engine leaves the shipped images of a consumer when its last machine is compiled. The footprint probe
 gains a compiled image (one that links no symbol of `engine`, `helpers::microstep`, `helpers::event_queue` or
 `helpers::tables`), and the gate holds it.
+
+#### Stage 2, as designed before its code (2026-11-30)
+
+Recorded before any of stage 2's code, so its measurement judges a design fixed in advance. It amends this
+decision's last paragraph and decision 2's "one generic loop in the runtime's compiled module", for the reason given
+in "Why the shell is shared".
+
+- **The compiled form of a stage-2 document is the engine's own turn with the printed transition function in place
+  of the table walker.** `Turn` (the one loop body every machine's turn runs, ADR 0135) does two things that read
+  the document's tables: it selects the enabled transitions for an event (`select_transitions` over
+  `DocumentTables`), and it takes the microstep over them (`take_microstep`: the exit set, the content, the entry
+  set, read from the rows). Everything else the turn does is the interpreter's shell and does not depend on which
+  document runs: binding `_event` and its payload, the internal and external queues, completing the macrostep on
+  eventless transitions and internal events, the macrostep's budget, starting invokes, the delayed-send scheduler and
+  the clock, the done events, ADR 0172's sample, the observer and the trace port. A stage-2 document is printed as
+  its policy's `printed_step`, reached through `MainLoop`: for the machine's atomic state and the event (the null
+  event for eventless transitions), the candidates in the order the selection asks them, each guard by the policy's
+  guard hook, and for the transition taken its effect, which is the exit chain, the content and the entry path,
+  calling the same content hooks the table form calls with the same `EngineState`, and the state it leaves the
+  machine in.
+- **A policy constant chooses it, as `REACTIVE_TURN` chooses the reactive loop** (ADR 0148). `Turn::run` is
+  handed `P::COMPILED` beside `P::REACTIVE_TURN`. A program whose every machine hands `true` has the table walker
+  folded away by the compiler, with the walker's workspace, whose size the policy then declares empty.
+- **The host interface is the engine's, by construction.** The machine a host names is `Engine<P>` in both forms,
+  so `process_event`, `tick`, `next_ready_at`, `time_until_next_scheduled_ms`, `advance_time_ms`, `now_ms`,
+  the saved state, the snapshot and the counters are one implementation (ADR 0172, D5).
+- **The configuration** of a stage-2 document is its atomic state and that state's ancestors. The printed step keeps
+  it in the representation the engine keeps it in, so `In()`, the saved state and the snapshot read it unchanged.
+- **The reactive class.** Stage 1's `CompiledRun` is the turn partially evaluated for the reactive class, a second
+  host of the same interface. Stage 2 measures the reactive class's machines on `Engine<P>` with the printed step.
+  If no axis of "Acceptance" is worse than with `CompiledRun`, `CompiledRun` is removed and every compiled
+  machine has one host. Otherwise it stays as the reactive class's specialisation, and the measurement that keeps it
+  is recorded here.
+- **The probe.** The footprint probe's compiled image links no symbol of the table walker
+  (`helpers::tables`, and `helpers::microstep`'s selection and its exit and entry over rows). It links the shell it
+  uses, as a residual program links its runtime library.
+- **The class of stage 2** is every `sce-static` document with no `<parallel>` and no `<history>`. Its guards read
+  the event's payload, the data model, ADR 0172's inputs and `_x.now_ms`. Its content is the whole executable
+  content of the data model, `<raise>`, `<send>` (delayed or not) and `<cancel>` included. It also has eventless
+  transitions, `<donedata>` and invokes, whose children are compiled in their own right.
+
+##### Why the shell is shared
+
+Partial evaluation removes what depends on the program, and the residual program calls what does not. The table
+walker depends on the document, and the shell does not: a second macrostep loop in a compiled module would be a second
+implementation of Appendix D's outer loop, its queues and its scheduler. It would duplicate code, and two semantics
+could part where only one is tested against the other. The record's earlier text ("one generic loop in the runtime's
+compiled module", and an image linking no symbol of `engine` or `helpers::event_queue`) was written for the
+reactive class, whose loop is empty. It does not hold for a class that needs the loop.
 
 ### 4. Backends
 
