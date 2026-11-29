@@ -83,6 +83,7 @@ const RUN_KEYS: &[&str] = &[
     "states",
     "promise",
     "why",
+    "outside",
 ];
 
 /// A models manifest, as `schemas/sce-formal-models.v1.schema.json` describes it. A key
@@ -150,6 +151,11 @@ pub struct RunDecl {
     pub promise: Option<String>,
     #[serde(default)]
     pub why: Option<String>,
+    /// The events that may come from outside a generated document's model,
+    /// each as the document spells its name, which the judge gives the model
+    /// as `Outside` in place of the configuration (`super::outside`).
+    #[serde(default)]
+    pub outside: Option<Vec<String>>,
     #[serde(flatten)]
     pub other: BTreeMap<String, Value>,
 }
@@ -567,6 +573,7 @@ pub fn declared(manifest: &Manifest, formal: &Path) -> Vec<String> {
             problems.push(format!("{name}: no run says the whole protocol holds"));
         }
         problems.extend(inductive::declared(model, formal));
+        let module_text = std::fs::read_to_string(formal.join(format!("{name}.tla"))).ok();
         inductive_configs.extend(inductive::configs(model).map(str::to_string));
         if model.promise.is_some() != model.refines.is_some() {
             problems.push(format!(
@@ -600,6 +607,15 @@ pub fn declared(manifest: &Manifest, formal: &Path) -> Vec<String> {
                 continue;
             }
             let text = read(&path);
+            if let Some(outside) = &run.outside {
+                let found =
+                    super::outside::problems(outside, name, module_text.as_deref(), config, &text);
+                problems.extend(
+                    found
+                        .into_iter()
+                        .map(|problem| format!("{config}: {problem}")),
+                );
+            }
             let properties = properties_of(&text);
             // A behaviour cut off by a constraint ends in stuttering, where the
             // fairness it would have met is false, so a temporal property holds
@@ -990,11 +1006,12 @@ fn tail_lines(output: &str, count: usize) -> String {
     lines[lines.len().saturating_sub(count)..].join("\n")
 }
 
-/// Whether `AG EF predicate` holds of `module` in `config`.
+/// Whether `AG EF predicate` holds of `module` in `config`, the modules
+/// `beside` written beside the sources.
 fn run_possible(
     tools: tlc::Tools<'_>,
     formal: &Path,
-    module: &str,
+    (module, beside): (&str, &[(String, String)]),
     config_text: &str,
     predicate: &str,
     resources: tlc::Resources,
@@ -1007,6 +1024,7 @@ fn run_possible(
             carried.as_str(),
             possible_module(module, predicate).as_str(),
         ),
+        beside,
         &possible_config(config_text),
         resources,
     )
@@ -1014,16 +1032,18 @@ fn run_possible(
 
 /// Decide `AG EF` of the predicate the module `carried` (its name and text)
 /// carries, over the whole graph TLC writes of it under `config_text`, the
-/// modules of `sources` beside it: `Ok(Ok(holds))`, or `Ok(Err(why))` where
-/// TLC wrote no graph that can be read.
+/// modules of `sources` and `beside` with it: `Ok(Ok(holds))`, or
+/// `Ok(Err(why))` where TLC wrote no graph that can be read.
 pub(crate) fn possible_over(
     tools: tlc::Tools<'_>,
     sources: &Path,
     (carried, text): (&str, &str),
+    beside: &[(String, String)],
     config_text: &str,
     resources: tlc::Resources,
 ) -> Result<Result<bool, String>, FormalError> {
-    let extra = vec![(format!("{carried}.tla"), text.to_string())];
+    let mut extra = vec![(format!("{carried}.tla"), text.to_string())];
+    extra.extend_from_slice(beside);
     let answer = tlc::run(&tlc::Run {
         tools,
         sources,
@@ -1143,15 +1163,29 @@ pub fn check(
                 continue;
             }
             judged_runs += 1;
-            let config_text = read(&formal.join(&run.config));
+            let read_config = read(&formal.join(&run.config));
+            // The events from outside the run states are given the model by a
+            // module that extends it, which every run of this configuration
+            // then checks (`super::outside`).
+            let staged = run.outside.as_deref().map(|outside| {
+                super::outside::stage(&model.module, &run.config, &read_config, outside)
+            });
+            let (checked, beside, config_text) = match &staged {
+                Some(staged) => (
+                    staged.module.as_str(),
+                    std::slice::from_ref(&staged.file),
+                    staged.config.clone(),
+                ),
+                None => (model.module.as_str(), &[][..], read_config),
+            };
             let tlc_run = |config: &str| {
                 tlc::run(&tlc::Run {
                     tools,
                     sources: formal,
-                    module: &model.module,
+                    module: checked,
                     config_name: &run.config,
                     config_text: config,
-                    extra: &[],
+                    extra: beside,
                     resources: options.resources,
                     write_graph: false,
                 })
@@ -1173,7 +1207,7 @@ pub fn check(
                     wrong = match run_possible(
                         tools,
                         formal,
-                        &model.module,
+                        (checked, beside),
                         &config_text,
                         predicate,
                         options.resources,
@@ -1458,6 +1492,33 @@ mod tests {
             f.declared(&f.manifest()),
             ["Stray.tla: a module the manifest does not declare"]
         );
+    }
+
+    /// A run of a generated model may state its events from outside, each one
+    /// the model knows, in place of the configuration. Turns red if `outside`
+    /// is not read, a name the model does not know or a configuration that
+    /// gives Outside too passes, or a known name is refused.
+    #[test]
+    fn a_run_states_events_from_outside_the_model_knows() {
+        let f = Fixture::new();
+        f.put(
+            "M.tla",
+            "---- MODULE M ----\nDocTransitions == <<\n    Transition(\"a\", {<<\"go\">>}, NoCond, <<\"b\">>, NoContent)\n>>\n====\n",
+        );
+        let mut manifest = f.manifest();
+        manifest["models"][0]["runs"][0]["outside"] = json!(["go"]);
+        assert_eq!(f.declared(&manifest), Vec::<String>::new());
+        manifest["models"][0]["runs"][0]["outside"] = json!(["nope"]);
+        assert_eq!(
+            f.declared(&manifest),
+            [
+                "M.cfg: the event \"nope\" from outside is no event M knows: no transition of it \
+              is selected by it"
+            ]
+        );
+        manifest["models"][0]["runs"][0]["outside"] = json!(["go"]);
+        f.write("M.cfg", &[("Part", "TRUE"), ("Outside", "{}")]);
+        assert!(f.finds(&manifest, "M.cfg: M.cfg gives Outside"));
     }
 
     /// The judge supplies the semantics to every run, so a manifest may

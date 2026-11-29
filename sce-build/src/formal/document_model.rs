@@ -806,16 +806,17 @@ impl<'m> Writer<'m> {
         tla_string(text)
     }
 
-    /// An event's name as the sequence of its tokens.
+    /// An event's name as the sequence of its tokens ([`event_value`]), each
+    /// token refused where a TLA+ string cannot hold it, and the name where a
+    /// token of it is empty.
     fn event_name(&mut self, place: &str, name: &str) -> String {
         if name.split('.').any(str::is_empty) {
             self.refuse(place, Construct::EventName(name.to_string()));
         }
-        let tokens: Vec<String> = name
-            .split('.')
-            .map(|token| self.string(place, token))
-            .collect();
-        format!("<<{}>>", tokens.join(", "))
+        for token in name.split('.') {
+            self.string(place, token);
+        }
+        event_value(name)
     }
 
     /// The descriptors of a transition's `event` attribute, as Appendix D's
@@ -2005,8 +2006,106 @@ impl Scope for DataScope<'_> {
 }
 
 /// An event's name as the sequence of its tokens, as Appendix D holds it.
-fn event_tokens(name: &str) -> Vec<String> {
+pub(super) fn event_tokens(name: &str) -> Vec<String> {
     name.split('.').map(str::to_string).collect()
+}
+
+/// An event's name as a model writes the value of it: the sequence of its
+/// tokens, each a TLA+ string (`<<"session", "open">>` for `session.open`).
+/// The one printer of an event's value, which a module this generator writes
+/// and a module a judge writes beside it both use.
+pub(super) fn event_value(name: &str) -> String {
+    let tokens: Vec<String> = name.split('.').map(tla_string).collect();
+    format!("<<{}>>", tokens.join(", "))
+}
+
+/// The descriptors of the written transitions of a module this generator
+/// wrote, read back from its text: each descriptor of each row of
+/// `DocTransitions`, as the sequence of tokens Appendix D's `NameMatch` reads
+/// (`["*"]` for the wildcard). None where the text holds no such table.
+pub(super) fn written_descriptors(module_text: &str) -> Option<Vec<Vec<String>>> {
+    let head = format!("{DOCUMENT_PREFIX}Transitions == <<");
+    let mut lines = module_text.lines().skip_while(|line| *line != head);
+    lines.next()?;
+    let mut found = Vec::new();
+    for line in lines {
+        if line == ">>" {
+            return Some(found);
+        }
+        let row = line.trim_start();
+        let Some(rest) = row
+            .strip_prefix("Transition(")
+            .or_else(|| row.strip_prefix("InternalTransition("))
+        else {
+            continue;
+        };
+        let Some(set) = descriptor_set(rest) else {
+            continue;
+        };
+        if let Ok(super::tla_value::Value::Set(descriptors)) = super::tla_value::parse_value(set) {
+            for descriptor in descriptors {
+                if let super::tla_value::Value::Seq(tokens) = descriptor {
+                    found.push(
+                        tokens
+                            .iter()
+                            .filter_map(|token| match token {
+                                super::tla_value::Value::Str(text) => Some(text.clone()),
+                                _ => None,
+                            })
+                            .collect(),
+                    );
+                }
+            }
+        }
+    }
+    None
+}
+
+/// The set of descriptors of a written row, `rest` being the row after its
+/// constructor's `(`: past the source, a TLA+ string, up to the `}` that
+/// closes the set, a `}` inside a token's string skipped.
+fn descriptor_set(rest: &str) -> Option<&str> {
+    let mut chars = rest.char_indices();
+    if chars.next()?.1 != '"' {
+        return None;
+    }
+    let mut escaped = false;
+    let source_end = loop {
+        let (at, c) = chars.next()?;
+        match c {
+            _ if escaped => escaped = false,
+            '\\' => escaped = true,
+            '"' => break at,
+            _ => {}
+        }
+    };
+    let after = &rest[source_end + 1..];
+    let set = after.strip_prefix(", ")?;
+    if !set.starts_with('{') {
+        return None;
+    }
+    let mut quoted = false;
+    let mut escaped = false;
+    for (at, c) in set.char_indices() {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' if quoted => escaped = true,
+            '"' => quoted = !quoted,
+            '}' if !quoted => return Some(&set[..=at]),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Whether one of `descriptors` selects the event named by `tokens`, as
+/// Appendix D's `NameMatch` decides it: the wildcard, or a descriptor whose
+/// tokens begin the name's.
+pub(super) fn selects(descriptors: &[Vec<String>], tokens: &[String]) -> bool {
+    descriptors.iter().any(|descriptor| {
+        descriptor.as_slice() == ["*"]
+            || (descriptor.len() <= tokens.len() && tokens[..descriptor.len()] == descriptor[..])
+    })
 }
 
 /// The descriptors of a transition's `event` attribute as `NameMatch` reads

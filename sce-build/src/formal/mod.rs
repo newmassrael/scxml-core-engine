@@ -37,6 +37,8 @@
 //!   properties that notice each alteration (ADR 0115, D15).
 //! - [`traces`]: the judge of a traces manifest, every recorded run of the code
 //!   a behaviour of its model (ADR 0115, D4 and D8).
+//! - [`outside`]: the events a manifest states may come from outside a
+//!   document's generated model, read and given to TLC once for every judge.
 //! - [`error`]: the `formal/*` diagnostics a judge leaves through
 //!   (`SCE_ERROR_CONTRACT.md` §6).
 
@@ -49,6 +51,7 @@ pub mod error;
 pub mod inductive;
 pub mod isolation;
 pub mod models;
+pub mod outside;
 pub mod proofs;
 pub mod properties;
 pub mod quantities;

@@ -786,6 +786,7 @@ impl Runner<'_> {
                     self.tools,
                     self.sources,
                     (name.as_str(), text.as_str()),
+                    &[],
                     &self.written.config(Spec::Possible, Check::Nothing),
                     self.resources,
                 )?;
