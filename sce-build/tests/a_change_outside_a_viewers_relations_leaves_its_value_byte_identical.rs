@@ -100,12 +100,13 @@ struct World {
 }
 
 fn task(rng: &mut Rng) -> Json {
+    let title = ["plan", "build", "test", "ship"][rng.below(4) as usize];
     json!({
         "project": rng.between(1, 6),
         "assignee": rng.between(1, 5),
         "open": rng.below(3) != 0,
         "due": rng.between(0, 9),
-        "title": ["plan", "build", "test", "ship"][rng.below(4) as usize],
+        "title": title,
         "points": rng.between(0, 8),
         "hours": rng.between(0, 4) as f64 * 0.5,
         "relations_at": rng.between(0, 12),
@@ -113,14 +114,16 @@ fn task(rng: &mut Rng) -> Json {
 }
 
 fn project(rng: &mut Rng) -> Json {
+    let title = ["alpha", "beta", "gamma", "delta"][rng.below(4) as usize];
     json!({
-        "title": ["alpha", "beta", "gamma", "delta"][rng.below(4) as usize],
+        "title": title,
         "relations_at": rng.between(0, 12),
     })
 }
 
 fn person(rng: &mut Rng) -> Json {
-    json!({ "name": ["Ann", "Bo", "Cy", "Di"][rng.below(4) as usize] })
+    let name = ["Ann", "Bo", "Cy", "Di"][rng.below(4) as usize];
+    json!({ "name": name })
 }
 
 /// A tuple of the relations `access.scxml` derives: a person or a group a
