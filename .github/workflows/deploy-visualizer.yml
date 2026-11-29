@@ -16,6 +16,7 @@ on:
       - 'sce-build/kind-examples/**'
       - 'sce-build/tests/fixtures/**'
       - 'docs/formal/AppendixD.tla'
+      - 'docs/formal/HostCall.tla'
       - 'sce-build-wasm/**'
       - 'tests/w3c/InteractiveTestRunner.cpp'
       - 'examples/doom_wasm/**'

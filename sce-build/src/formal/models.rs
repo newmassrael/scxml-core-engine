@@ -49,6 +49,7 @@ use regex::Regex;
 use serde::Deserialize;
 use serde_json::Value;
 
+use super::document_model::SEMANTICS_MODULES;
 use super::inductive::{self, Inductive};
 use super::tlc;
 use super::toolchain;
@@ -783,8 +784,12 @@ pub fn declared(manifest: &Manifest, formal: &Path) -> Vec<String> {
         })
         .collect();
     let declared_modules: BTreeSet<&str> = modules.iter().copied().collect();
+    // A module of the semantics is the judge's, which it stages into every
+    // run: the manifest may declare it (as what a model refines), and need
+    // not (`document_model::SEMANTICS_MODULES`).
+    let semantics: BTreeSet<&str> = SEMANTICS_MODULES.iter().map(|(name, _)| *name).collect();
     for stem in &on_disk_stems {
-        if !declared_modules.contains(stem.as_str()) {
+        if !declared_modules.contains(stem.as_str()) && !semantics.contains(stem.as_str()) {
             problems.push(format!(
                 "{stem}.tla: a module the manifest does not declare"
             ));
@@ -1434,6 +1439,24 @@ mod tests {
 
     fn run(value: Value) -> RunDecl {
         serde_json::from_value(value).expect("a run")
+    }
+
+    /// A module of the semantics (`document_model::SEMANTICS_MODULES`) is the
+    /// judge's, staged into every run, so it needs no declaration beside the
+    /// manifest; any other module still does. Turns red if the semantics must
+    /// be declared, or the exemption reaches a module that is not of it.
+    #[test]
+    fn a_module_of_the_semantics_needs_no_declaration() {
+        let f = Fixture::new();
+        for (module, text) in SEMANTICS_MODULES {
+            f.put(&format!("{module}.tla"), text);
+        }
+        assert_eq!(f.declared(&f.manifest()), Vec::<String>::new());
+        f.put("Stray.tla", "");
+        assert_eq!(
+            f.declared(&f.manifest()),
+            ["Stray.tla: a module the manifest does not declare"]
+        );
     }
 
     /// The fixture's manifest with an inductive invariant of Safe, which holds

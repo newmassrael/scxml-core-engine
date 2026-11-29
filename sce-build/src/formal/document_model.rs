@@ -34,10 +34,18 @@ use super::FormalError;
 /// The module every document's model extends: Appendix D, once.
 pub const SEMANTICS: &str = "AppendixD";
 
-/// The text of [`SEMANTICS`], compiled in: the semantics the models this
-/// module writes extend is the generator's, so a judge that runs one stages
-/// the module it was written against, wherever it runs.
-pub const SEMANTICS_TEXT: &str = checkout_file!("docs/formal/AppendixD.tla");
+/// The module of a call of the host (docs/adr/0156, D2), which [`SEMANTICS`]
+/// extends: what an `<sce:action>` does in a model.
+pub const HOST_CALL: &str = "HostCall";
+
+/// The modules of the semantics, each by its name and its text, compiled in:
+/// the semantics the models this module writes extend is the generator's, so
+/// a judge that runs one stages the modules it was written against, wherever
+/// it runs. The one list of them.
+pub const SEMANTICS_MODULES: [(&str, &str); 2] = [
+    (SEMANTICS, checkout_file!("docs/formal/AppendixD.tla")),
+    (HOST_CALL, checkout_file!("docs/formal/HostCall.tla")),
+];
 
 /// The prefix of the definitions a document's own module gives the constants
 /// of [`SEMANTICS`] by (`DocStates` for `States`).
@@ -45,8 +53,9 @@ pub const DOCUMENT_PREFIX: &str = "Doc";
 
 /// The modules a document's model may not be named as: the semantics, and the
 /// standard modules TLC finds before any module beside it.
-const TAKEN_MODULE_NAMES: [&str; 6] = [
+const TAKEN_MODULE_NAMES: [&str; 7] = [
     SEMANTICS,
+    HOST_CALL,
     "Naturals",
     "Integers",
     "Sequences",
@@ -187,6 +196,9 @@ pub enum Construct {
     /// A `<send>` of an observer, which is read by nothing but the properties
     /// and sends nothing (docs/adr/0115, D15).
     ObserverSend,
+    /// An `<sce:action>` of an observer, which no host is constructed with: it
+    /// is read by nothing but the properties and calls nothing.
+    ObserverCall,
     /// A variable that holds a value of a member of an inductive document, by
     /// its id (docs/adr/0164, D11): the model holds such a value in its
     /// canonical preorder form, which no translation writes yet.
@@ -245,6 +257,10 @@ impl fmt::Display for Construct {
             ),
             Construct::ObserverSend => f.write_str(
                 "a <send>, and an observer sends nothing: it is read by the properties alone",
+            ),
+            Construct::ObserverCall => f.write_str(
+                "an <sce:action>, and an observer calls no host: it is read by the properties \
+                 alone",
             ),
             Construct::Inductive(id) => write!(
                 f,
@@ -664,9 +680,19 @@ pub struct Row {
     pub content: Option<String>,
 }
 
+/// One call of the host an `<sce:action>` makes, as `docs/formal/HostCall.tla`'s
+/// `Call` holds it: the operation by its name, and the value of each
+/// `<sce:arg>` in the document's order, each a term over the datamodel the
+/// block began with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Call {
+    pub name: String,
+    pub args: Vec<Term>,
+}
+
 /// What a block of executable content does, as Appendix D's `Effect` holds
-/// it: the datamodel after it and the events it makes, each event the
-/// sequence of its name's tokens.
+/// it: the datamodel after it, the events it makes, each event the sequence
+/// of its name's tokens, and the calls of the host it makes.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Effect {
     /// Each `<assign>` in order: the `<data>` it writes and its value, which
@@ -678,6 +704,10 @@ pub struct Effect {
     pub sent: Vec<Vec<String>>,
     /// What each `<send>` with a delay makes, due later.
     pub later: Vec<Vec<String>>,
+    /// Each `<sce:action>` in order: the call it makes. A call changes no
+    /// value and puts nothing on a queue, so the second encoding
+    /// (`super::document_jani`) writes nothing of it.
+    pub calls: Vec<Call>,
 }
 
 /// The tables and operators a document's module gives Appendix D's constants,
@@ -996,15 +1026,21 @@ impl<'m> Writer<'m> {
     }
 
     /// What `actions` do, in order, as an `Effect` of `data` and `event`:
-    /// each `<assign>` a datamodel after the one before, and the events each
-    /// `<raise>` and `<send>` makes, in the order made. The text of the
-    /// module's arm, and the same as a value.
+    /// each `<assign>` a datamodel after the one before, the events each
+    /// `<raise>` and `<send>` makes and the call of the host each
+    /// `<sce:action>` makes, in the order made. The text of the module's arm,
+    /// and the same as a value.
     fn effect(&mut self, place: &str, actions: &[&Action]) -> (String, Effect) {
         let mut steps: Vec<String> = Vec::new();
         let mut current = "data".to_string();
         let mut raised: Vec<String> = Vec::new();
         let mut sent: Vec<String> = Vec::new();
         let mut later: Vec<String> = Vec::new();
+        let mut calls: Vec<String> = Vec::new();
+        // Each <data> an <assign> of the block has written so far, by its
+        // value as a term over the datamodel the block began with: what an
+        // argument of a call made after it reads.
+        let mut written: BTreeMap<String, Term> = BTreeMap::new();
         let mut made = Effect::default();
         for action in actions {
             match action.action_type.as_str() {
@@ -1013,6 +1049,8 @@ impl<'m> Writer<'m> {
                         let name = format!("d{}", steps.len() + 1);
                         steps.push(format!("{name} == {step}"));
                         current = name;
+                        let began = assigned.1.substitute(&|data| written.get(data).cloned());
+                        written.insert(assigned.0.clone(), began);
                         made.assigns.push(assigned);
                     }
                 }
@@ -1034,37 +1072,92 @@ impl<'m> Writer<'m> {
                         }
                     }
                 }
+                "native_action" if self.role == Role::Observer => {
+                    self.refuse(place, Construct::ObserverCall);
+                }
+                "native_action" if !action.native_action_name.is_empty() => {
+                    if let Some((text, call)) = self.host_call(place, action, &written) {
+                        calls.push(text);
+                        made.calls.push(call);
+                    }
+                }
                 other => self.refuse(place, Construct::Action(other.to_string())),
             }
         }
         let sequence = |events: &[String]| format!("<<{}>>", events.join(", "));
         let text = match steps.as_slice() {
             [] => format!(
-                "Effect(data, {}, {}, {})",
+                "Effect(data, {}, {}, {}, {})",
                 sequence(&raised),
                 sequence(&sent),
-                sequence(&later)
+                sequence(&later),
+                sequence(&calls)
             ),
             [only] => {
                 let value = only
                     .split_once(" == ")
                     .map_or(only.as_str(), |(_, value)| value);
                 format!(
-                    "Effect({value}, {}, {}, {})",
+                    "Effect({value}, {}, {}, {}, {})",
                     sequence(&raised),
                     sequence(&sent),
-                    sequence(&later)
+                    sequence(&later),
+                    sequence(&calls)
                 )
             }
             _ => format!(
-                "(LET {}\n              IN Effect({current}, {}, {}, {}))",
+                "(LET {}\n              IN Effect({current}, {}, {}, {}, {}))",
                 steps.join("\n                  "),
                 sequence(&raised),
                 sequence(&sent),
-                sequence(&later)
+                sequence(&later),
+                sequence(&calls)
             ),
         };
         (text, made)
+    }
+
+    /// One `<sce:action>` as the call of the host it makes
+    /// (`docs/formal/HostCall.tla`): its operation's name, and each
+    /// `<sce:arg>` translated as an `<assign>`'s value is, as a term over
+    /// the datamodel the block began with, each `<data>` an `<assign>` before
+    /// it wrote read as `written` gives it. The call as the module writes it
+    /// and as a value, or none, every argument with no translation refused,
+    /// where one has none. A duty and a notice are one call: what the host
+    /// owes the machine is no value of the model.
+    fn host_call(
+        &mut self,
+        place: &str,
+        action: &Action,
+        written: &BTreeMap<String, Term>,
+    ) -> Option<(String, Call)> {
+        let name = self.string(place, &action.native_action_name);
+        let mut args = Vec::with_capacity(action.params.len());
+        let mut translated = true;
+        for param in &action.params {
+            let Some(expr) = self.parsed(place, &param.expr) else {
+                translated = false;
+                continue;
+            };
+            match self.expression(&expr, true) {
+                Ok(value) => args.push(value.term.substitute(&|data| written.get(data).cloned())),
+                Err(why) => {
+                    self.refuse(place, expression_refusal(&param.expr, why));
+                    translated = false;
+                }
+            }
+        }
+        if !translated {
+            return None;
+        }
+        let values: Vec<String> = args.iter().map(|arg| arg.tla("data").alone()).collect();
+        Some((
+            format!("Call({name}, <<{}>>)", values.join(", ")),
+            Call {
+                name: action.native_action_name.clone(),
+                args,
+            },
+        ))
     }
 
     /// One `<assign>` as the datamodel after it, `[data EXCEPT !.v = e]`,
@@ -1444,7 +1537,9 @@ impl<'m> Writer<'m> {
             line(&mut text, "\\* The document has no executable content.");
             line(
                 &mut text,
-                &format!("{prefix}Execute(block, data, event) == Effect(data, <<>>, <<>>, <<>>)"),
+                &format!(
+                    "{prefix}Execute(block, data, event) == Effect(data, <<>>, <<>>, <<>>, <<>>)"
+                ),
             );
         } else {
             line(
@@ -2177,9 +2272,9 @@ mod tests {
         for expected in [
             "DocData0 == [Var1 |-> 0]",
             "DocGuard(cond, data, event, conf) ==\n    CASE cond = \"Var1 == 1\" -> data.Var1 = 1\n",
-            "block = \"states.s0.transitions[0]\" -> Effect(data, <<>>, <<>>, <<<<\"timeout\">>>>)",
-            "block = \"onentry s0\" -> Effect([data EXCEPT !.Var1 = data.Var1 + 1], <<>>, <<>>, <<>>)",
-            "block = \"onentry s011\" -> Effect(data, <<<<\"entering\", \"s011\">>>>, <<>>, <<>>)",
+            "block = \"states.s0.transitions[0]\" -> Effect(data, <<>>, <<>>, <<<<\"timeout\">>>>, <<>>)",
+            "block = \"onentry s0\" -> Effect([data EXCEPT !.Var1 = data.Var1 + 1], <<>>, <<>>, <<>>, <<>>)",
+            "block = \"onentry s011\" -> Effect(data, <<<<\"entering\", \"s011\">>>>, <<>>, <<>>, <<>>)",
             "DocOnEntry == [s \\in DocStates |->\n    CASE s = \"s0\" -> \"onentry s0\"\n",
             "DocOnExit == [s \\in DocStates |-> NoContent]",
             "EXTENDS AppendixD\n",
@@ -2221,7 +2316,7 @@ mod tests {
             "CASE cond = \"ok || n == 0\" -> (data.ok \\/ (data.n = 0))",
             "(LET d1 == [data EXCEPT !.n = data.n - 1]\n",
             "d2 == [d1 EXCEPT !.ok = ((d1.n < 0) /\\ (~d1.ok))]\n",
-            "IN Effect(d2, <<>>, <<>>, <<>>))",
+            "IN Effect(d2, <<>>, <<>>, <<>>, <<>>))",
             "CASE s = \"p\" -> \"parallel\"",
         ] {
             assert!(text.contains(expected), "missing {expected:?} in\n{text}");
@@ -2299,7 +2394,7 @@ mod tests {
         for expected in [
             "DocData0 == [v \\in {} |-> 0]",
             "DocGuard(cond, data, event, conf) == FALSE",
-            "DocExecute(block, data, event) == Effect(data, <<>>, <<>>, <<>>)",
+            "DocExecute(block, data, event) == Effect(data, <<>>, <<>>, <<>>, <<>>)",
             "DocHistoryType == [h \\in {} |-> \"shallow\"]",
         ] {
             assert!(text.contains(expected), "missing {expected:?} in\n{text}");
@@ -2339,8 +2434,8 @@ mod tests {
             r#"    Transition("s1", {<<"request">>}, NoCond, <<"s2">>, NoContent),"#,
             r#"    Transition("s2", {<<"request">>}, NoCond, <<"fail">>, NoContent),"#,
             r#"    Transition("s2", {<<"*">>}, NoCond, <<"pass">>, NoContent),"#,
-            r#"block = "onentry s1" -> Effect(data, <<<<"request", "new">>>>, <<>>, <<>>)"#,
-            r#"block = "onentry s2" -> Effect(data, <<<<"other", "thing">>>>, <<>>, <<>>)"#,
+            r#"block = "onentry s1" -> Effect(data, <<<<"request", "new">>>>, <<>>, <<>>, <<>>)"#,
+            r#"block = "onentry s2" -> Effect(data, <<<<"other", "thing">>>>, <<>>, <<>>, <<>>)"#,
         ] {
             assert!(
                 text.contains(expected),
@@ -2444,7 +2539,7 @@ mod tests {
             "Obs1Kind == [s \\in Obs1States |->\n",
             "Obs1Transitions == <<\n",
             "Obs1Guard(cond, data, event, conf) == FALSE\n",
-            "Obs1Execute(block, data, event) == Effect(data, <<>>, <<>>, <<>>)\n",
+            "Obs1Execute(block, data, event) == Effect(data, <<>>, <<>>, <<>>, <<>>)\n",
         ] {
             assert!(
                 tables.text.contains(expected),
@@ -2553,5 +2648,145 @@ mod tests {
                 .then(|| Term::Arithmetic(Arithmetic::Subtract, n(), Box::new(Term::Int(1))))
         });
         assert_eq!(replaced.tla("d").alone(), "(((d.n - 1) < 0) /\\ (~d.ok))");
+    }
+
+    /// A call of the host in each place a block is written: an `<onentry>`,
+    /// an `<onexit>`, a transition (after an `<assign>`, so its arguments
+    /// read the datamodel the assignment left) and a final state's entry.
+    const HOST_CALLS: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"
+            xmlns:sce="http://sce.dev/ext" version="1.0" datamodel="ecmascript" initial="a">
+        <datamodel><data id="n" expr="0"/></datamodel>
+        <state id="a">
+            <onentry><sce:action name="open" effect="duty"/></onentry>
+            <onexit><sce:action name="close" effect="duty"/></onexit>
+            <transition event="go" target="b">
+                <sce:action name="note" effect="notice"/>
+                <assign location="n" expr="n + 1"/>
+                <sce:action name="seek" effect="notice">
+                    <sce:arg expr="n * 2"/>
+                    <sce:arg expr="n == 1"/>
+                </sce:action>
+            </transition>
+        </state>
+        <final id="b"><onentry><sce:action name="arrive" effect="notice"/></onentry></final>
+    </scxml>"#;
+
+    /// HostCall.tla's meaning (docs/adr/0156, D2): a call changes no value and
+    /// puts nothing on a queue, and is the fifth sequence of its block's
+    /// `Effect`, in the order the block makes it. AppendixD's `RunBlock`
+    /// appends each block's calls to the step's in the order the blocks run
+    /// (the onexit blocks, the transitions' content, the entry), and the
+    /// step tells them as `told.called`. Turns red if a call is refused,
+    /// dropped, put out of its block's order, or its argument read from the
+    /// datamodel before the assignment that precedes it; or if the semantics
+    /// stops threading the calls into what a step tells.
+    #[test]
+    fn a_call_of_the_host_is_an_output_of_the_block_that_makes_it() {
+        let written = write(&model_of(HOST_CALLS), "doc.scxml", Options::default())
+            .expect("a model of a document whose content is host calls");
+        for expected in [
+            r#"block = "onentry a" -> Effect(data, <<>>, <<>>, <<>>, <<Call("open", <<>>)>>)"#,
+            r#"block = "onexit a" -> Effect(data, <<>>, <<>>, <<>>, <<Call("close", <<>>)>>)"#,
+            r#"block = "onentry b" -> Effect(data, <<>>, <<>>, <<>>, <<Call("arrive", <<>>)>>)"#,
+            r#"block = "states.a.transitions[0]" -> Effect([data EXCEPT !.n = data.n + 1], <<>>, <<>>, <<>>, <<Call("note", <<>>), Call("seek", <<(data.n + 1) * 2, (data.n + 1) = 1>>)>>)"#,
+            "DocOnExit == [s \\in DocStates |->\n    CASE s = \"a\" -> \"onexit a\"\n",
+        ] {
+            assert!(
+                written.text.contains(expected),
+                "missing {expected:?} in\n{}",
+                written.text
+            );
+        }
+        let blocks = &written.tables.blocks;
+        let bare = |name: &str| Call {
+            name: name.to_string(),
+            args: Vec::new(),
+        };
+        assert_eq!(blocks["onentry a"].calls, vec![bare("open")]);
+        assert_eq!(blocks["onexit a"].calls, vec![bare("close")]);
+        let after = || {
+            Box::new(Term::Arithmetic(
+                Arithmetic::Add,
+                Box::new(Term::Var("n".to_string())),
+                Box::new(Term::Int(1)),
+            ))
+        };
+        assert_eq!(
+            blocks["states.a.transitions[0]"].calls,
+            vec![
+                bare("note"),
+                Call {
+                    name: "seek".to_string(),
+                    args: vec![
+                        Term::Arithmetic(Arithmetic::Multiply, after(), Box::new(Term::Int(2))),
+                        Term::Compare(Comparison::Equal, after(), Box::new(Term::Int(1))),
+                    ],
+                },
+            ]
+        );
+        assert!(blocks["onentry a"].raised.is_empty() && blocks["onentry a"].sent.is_empty());
+        let (_, semantics) = SEMANTICS_MODULES[0];
+        for threaded in [
+            "!.calls = @ \\o r.call",
+            "called |-> entered.m.calls",
+            "!.called = ran.calls",
+        ] {
+            assert!(semantics.contains(threaded), "AppendixD lost {threaded:?}");
+        }
+    }
+
+    /// An argument is an expression of the datamodel translated as an
+    /// `<assign>`'s value is, and one with no translation is refused by that
+    /// expression's own refusal, every one at once, never the action as an
+    /// element with no translation. Turns red if an argument the model does
+    /// not hold is dropped, or the call is refused as a whole.
+    #[test]
+    fn an_argument_with_no_translation_is_refused_by_its_expression() {
+        let found = refusals(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                    version="1.0" datamodel="ecmascript" initial="a">
+                <state id="a">
+                    <transition event="go" target="b">
+                        <sce:action name="seek" effect="notice">
+                            <sce:arg expr="_event.data.offset"/>
+                            <sce:arg expr="'far'"/>
+                        </sce:action>
+                    </transition>
+                </state>
+                <final id="b"/>
+            </scxml>"#,
+            Options::default(),
+        );
+        assert_eq!(
+            found,
+            [
+                "transition 0 of state `a`: `_event.data.offset`: a member of an object, _event \
+                 among them, which the model does not hold",
+                "transition 0 of state `a`: `'far'`: a string, which the model's data do not hold",
+            ]
+        );
+    }
+
+    /// What the host owes the machine (`effect`) is the host's, and no value
+    /// of the model: a duty and a notice are one call. An observer is
+    /// constructed with no host, so a call of it is refused. Turns red if the
+    /// effect changes the module, or an observer's call is let through.
+    #[test]
+    fn a_duty_and_a_notice_are_one_call_and_an_observer_makes_none() {
+        let duties = HOST_CALLS.replace("effect=\"notice\"", "effect=\"duty\"");
+        let notices = HOST_CALLS.replace("effect=\"duty\"", "effect=\"notice\"");
+        assert_ne!(duties, notices);
+        assert_eq!(
+            written(&duties, Options::default()),
+            written(&notices, Options::default())
+        );
+        let refused =
+            observer_tables(&model_of(HOST_CALLS), "Obs1").expect_err("an observer calls nothing");
+        assert!(
+            refused.iter().any(|r| r.to_string()
+                == "the <onentry> of state `a`: an <sce:action>, and an observer calls no host: \
+                    it is read by the properties alone"),
+            "{refused:?}"
+        );
     }
 }

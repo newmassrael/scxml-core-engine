@@ -121,7 +121,9 @@ impl Phase {
 
 /// AppendixD.tla's `told`: what the last step exited, which rows it took and
 /// what it entered, in order. States are numbered by their place in the
-/// document order, rows from 1.
+/// document order, rows from 1. The calls of the host the step made
+/// (`told.called`) are not held: a call changes no value and puts nothing on
+/// a queue, and `super::quantities` compares TLC's states without them.
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Told {
     pub exited: Vec<usize>,
@@ -1518,6 +1520,37 @@ mod tests {
             2,
             "with nothing from outside the session waits after its start"
         );
+    }
+
+    /// A call of the host changes no value and puts nothing on a queue
+    /// (`docs/formal/HostCall.tla`), so the second encoding writes nothing of
+    /// it: a document whose content calls the host has the model of the same
+    /// document without the calls. Turns red if a call is refused here, or
+    /// changes a control or an edge.
+    #[test]
+    fn a_call_of_the_host_is_no_part_of_the_second_encoding() {
+        let calling = ARRIVES
+            .replace(
+                r#"xmlns="http://www.w3.org/2005/07/scxml" version"#,
+                r#"xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" version"#,
+            )
+            .replace(
+                r#"<transition event="go" target="pass"/>"#,
+                r#"<onentry><sce:action name="open" effect="duty"/></onentry>
+                   <transition event="go" target="pass">
+                       <sce:action name="note" effect="notice"/>
+                   </transition>"#,
+            );
+        assert!(calling.contains("sce:action") && calling.contains("xmlns:sce"));
+        let environment = Environment {
+            outside: vec![vec!["go".to_string()]],
+            max_outside: 1,
+        };
+        let with_calls = written(&calling, &environment);
+        let without = written(ARRIVES, &environment);
+        assert_eq!(edges(&with_calls), edges(&without));
+        assert_eq!(with_calls.encoding, without.encoding);
+        assert_eq!(with_calls.text, without.text);
     }
 
     /// Turns red if a state of the model is read otherwise than as the TLA+

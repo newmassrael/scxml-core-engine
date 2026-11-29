@@ -42,7 +42,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::document_model::{SEMANTICS, SEMANTICS_TEXT};
+use super::document_model::SEMANTICS_MODULES;
 use super::models::Report;
 use super::properties::{
     Check, Documents, Judged, PropertiesModule, Spec, MACROSTEPS_END, WITHIN_MOST,
@@ -117,20 +117,24 @@ pub fn properties_digest(text: &str, observers: &[(&str, &str)]) -> String {
 }
 
 /// The digest of this judge: the pinned TLC and the Java runtime it runs on,
-/// the sources of this generator, which writes the models, and the semantics
-/// they extend.
+/// the sources of this generator, which writes the models, and the modules of
+/// the semantics they extend.
 pub fn tool_digest() -> String {
     let pins = toolchain::pinned();
-    digest(&[
+    let mut parts: Vec<&[u8]> = Vec::new();
+    parts.extend_from_slice(&[
         b"tlc",
         pins.tlc.sha256.as_bytes(),
         b"java",
         pins.java.sha256.as_bytes(),
         b"sce-codegen",
         crate::GENERATOR_SOURCE_DIGEST.as_bytes(),
-        SEMANTICS.as_bytes(),
-        SEMANTICS_TEXT.as_bytes(),
-    ])
+    ]);
+    for (module, text) in SEMANTICS_MODULES {
+        parts.push(module.as_bytes());
+        parts.push(text.as_bytes());
+    }
+    digest(&parts)
 }
 
 /// What was said of one property, or of every macrostep ending.
@@ -632,14 +636,14 @@ fn judge_coverage(
 /// Write the semantics, the machine's model and the properties module into
 /// `dir`, where every run reads them.
 fn stage_modules(dir: &Path, written: &PropertiesModule) -> Result<(), FormalError> {
-    for (module, text) in [
-        (SEMANTICS, SEMANTICS_TEXT),
+    let own = [
         (
             written.machine.module.as_str(),
             written.machine.text.as_str(),
         ),
         (written.module.as_str(), written.text.as_str()),
-    ] {
+    ];
+    for (module, text) in SEMANTICS_MODULES.into_iter().chain(own) {
         let path = dir.join(format!("{module}.tla"));
         std::fs::write(&path, text).map_err(|e| FormalError::ToolUnavailable {
             tool: "a working directory".to_string(),

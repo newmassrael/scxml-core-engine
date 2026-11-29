@@ -288,6 +288,10 @@ TraceRows(fs) == IF fs = <<>> THEN <<>> ELSE <<TraceRow(Head(fs))>> \o TraceRows
 
 TraceTold(s) == [exited |-> s.exited, fired |-> TraceRows(s.fired), entered |-> s.entered]
 
+\* What a step of the run says of told: the run trace format states no call
+\* of the host, so a run is not judged on the calls (told.called).
+TraceSaid(t) == [exited |-> t.exited, fired |-> t.fired, entered |-> t.entered]
+
 TraceInit == Init /\ traceCursor = 1
 
 TraceStep(s) ==
@@ -297,17 +301,17 @@ TraceStep(s) ==
        /\ configuration' = s.configuration
     \/ /\ s.kind = "eventless"
        /\ Eventless
-       /\ told' = TraceTold(s)
+       /\ TraceSaid(told') = TraceTold(s)
        /\ configuration' = s.configuration
     \/ /\ s.kind = "internal"
        /\ Internal
        /\ currentEvent' = s.event
-       /\ told' = TraceTold(s)
+       /\ TraceSaid(told') = TraceTold(s)
        /\ configuration' = s.configuration
     \/ /\ s.kind = "external"
        /\ External
        /\ currentEvent' = s.event
-       /\ told' = TraceTold(s)
+       /\ TraceSaid(told') = TraceTold(s)
        /\ configuration' = s.configuration
     \/ /\ s.kind = "stop"
        /\ Stop
@@ -927,6 +931,30 @@ mod tests {
             "{module}"
         );
         assert!(!module.contains("NameMatch"), "{module}");
+    }
+
+    /// The run trace format states no call of the host
+    /// (`docs/formal/HostCall.tla`), so each step is held to what `told` says
+    /// of its exits, rows and entries, and never to `told` whole, whose calls
+    /// a run that states none would contradict. Turns red if a step compares
+    /// `told` whole again.
+    #[test]
+    fn a_step_is_not_held_to_the_calls_a_run_does_not_state() {
+        let module = trace_module("M", &RunTrace::from_json(RUN).expect("a run"));
+        assert_eq!(
+            module
+                .matches("       /\\ TraceSaid(told') = TraceTold(s)\n")
+                .count(),
+            3,
+            "{module}"
+        );
+        assert!(!module.contains("/\\ told' = TraceTold(s)"), "{module}");
+        assert!(
+            module.contains(
+                "TraceSaid(t) == [exited |-> t.exited, fired |-> t.fired, entered |-> t.entered]"
+            ),
+            "{module}"
+        );
     }
 
     #[test]

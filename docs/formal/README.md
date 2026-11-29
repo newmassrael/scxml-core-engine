@@ -107,8 +107,9 @@ reads and an author edits. `sce-codegen formal properties --properties <document
 machine's model as `sce-codegen model` does, and beside it a module of the properties
 (`sce-build/src/formal/properties.rs`): an observation at the end of each macrostep (the event it took, the states the
 machine is in and the data it publishes), each observer a statechart of its own over Appendix D that takes every
-observation's event as its event, and each guarantee as the formula of its form. Appendix D is compiled into the
-generator (`document_model::SEMANTICS_TEXT`), so the judge stages the semantics the model was written against.
+observation's event as its event, and each guarantee as the formula of its form. The modules of the semantics,
+`AppendixD` and `HostCall`, are compiled into the generator (`document_model::SEMANTICS_MODULES`), so the judge
+stages the semantics the model was written against. An observer calls no host: an `<sce:action>` of one is refused.
 
 - `<sce:always>` and `<sce:step>` are invariants of the machine with its observations; `<sce:recurs>` and
   `<sce:leads-to>` temporal properties under the interpreter's fairness and time's (a delayed send that is due comes);
