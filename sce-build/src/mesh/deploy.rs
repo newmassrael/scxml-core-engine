@@ -6464,6 +6464,10 @@ fn validate_delivery(cfg: &DeployConfig) -> Result<(), DeployError> {
 pub struct CausalPoolMember {
     /// The member as the view names it, `<device>/<machine>`.
     pub member: String,
+    /// The member's machine: the `source` of every envelope it sends, its
+    /// vector among them, by which the route's answer to that vector finds
+    /// the member's instance (docs/adr/0085, section 3.4).
+    pub machine: String,
     /// The SOME/IP instance id the member serves.
     pub instance: u16,
 }
@@ -6511,6 +6515,7 @@ pub fn causal_pool_members(
         match served {
             Some([instance]) if pool.contains(instance) => members.push(CausalPoolMember {
                 member: member.clone(),
+                machine: machine_name.to_string(),
                 instance: *instance,
             }),
             Some([instance]) => {
@@ -12275,6 +12280,7 @@ topology:
             causal_pool_members(&cfg, "#motor", binding),
             Ok(vec![CausalPoolMember {
                 member: "ecu2/motor".to_string(),
+                machine: "motor".to_string(),
                 instance: 2,
             }])
         );
