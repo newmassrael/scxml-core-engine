@@ -177,9 +177,9 @@ holds the decoded view, which borrows the frame for `'f`.
 rule and hook, so in each instance the site a hook is shown is a constant, and a hook's comparison of it with another
 site's constant is a comparison of two constants, which the instance folds.
 
-### 6. An embedded body inside a length (R1): the grammar has it, `sce:length-from`
+### 6. An embedded body inside a length (R1): `sce:length-from`, under an arm chosen by the entry's identity
 
-R1 is met by a construct the grammar already holds, and this record adds none. `<sce:embed sce:length-from="<id>">`
+The length R1 asks for is a construct the grammar already holds, and this record adds none. `<sce:embed sce:length-from="<id>">`
 names a sibling integer field declared before the embed (a vle, typically). The sibling is derived
 (`codec_roles::Derivation::EncodedLengthOf`, ADR 0058 §1): the encode computes it as the length of the embedded body's
 frame, counted by the body's own writer, writes it, then writes the body; the decode reads the body from a sub-window of
@@ -193,6 +193,20 @@ A consumer describes a ZBuf extension whose body is a codec of its own as that p
 bounded by it, the body's codec its fields (a query value's encoding, then its payload as the rest of the window). A
 body that is a variant is written through the arm entry of decision 2 like any embedded body; the parent's length is the
 count of what the body's writer writes.
+
+Corrected 2026-11-30: the first form of this decision said R1 needs nothing new, and for the body R1 named that is
+false. The consumer's query carries its value in a ZBuf extension (id 3), and the entry codec of the query's chain
+dispatches on `header.enc` alone, so the value, the source info (id 1) and the attachment (id 5) reach one arm. A body
+that reads an encoding before its payload would read a source info or an attachment as an encoding. The value's entry
+must be told apart by its identity (`id | M | enc`, the header without Z), which is ADR 0100 §1.1, a tag that is a
+carrier with named flags cleared (`<sce:variant tag="header" tag-except="header.Z">`, one arm per identity), with
+§1.2, the identities no arm names read by their encoding through a caller-tag body dispatched on `header.enc` at the
+`<sce:default>`. ADR 0100 is accepted and none of its steps is built. Until its L1 elements land, R1 is not met for the
+query value, and the consumer writes the get with R2 (decision 7), the value as a run of slices.
+
+Refused: a binding by the chain of the entry's own id into the entry, as a flag input that picks the arm. The id is a
+range of the entry's own header; a chain that hands it back states the entry's dispatch a second time, outside the
+entry, and every chain that reads the entry must bind it.
 
 Refused: a second spelling, `sce:length-prefix="vle"` on the embed with no named field, as R1 suggested. It states the
 same wire with a field the document does not name, and two spellings of one shape are two paths through the parser,
@@ -265,8 +279,9 @@ not change the verdict of the criteria.
   both ways and compares the bytes (step 2's test).
 - `ChainHook` is a trait of the entry type: a consumer's hook is written once per entry type its reads reach. A hook of
   one entry type can no longer be handed to a read that reaches another, which is the compile error it should be.
-- R1 is the existing `sce:length-from` (decision 6); R2 and R6 are interfaces of the backends whose writers are
-  instantiated per source type: Rust in this record, C++ in a landing of its own that reads the same plan facts.
+- R1 is the existing `sce:length-from` under an arm chosen by the entry's identity, ADR 0100 §1.1 and §1.2
+  (decision 6); R2 and R6 are interfaces of the backends whose writers are instantiated per source type: Rust in this
+  record, C++ in a landing of its own that reads the same plan facts.
 
 ## Alternatives considered
 
@@ -295,6 +310,7 @@ not change the verdict of the criteria.
 3. R6: decisions 1 and 2 in the Rust printer; a conformance test that writes every arm of every codec with a variant
    through its entry and through `write_source` and compares the bytes and the counts; the goldens.
 4. R2: `ByteRun` and the bytes accessor; goldens and the conformance lane.
-5. R1: no change to the generator (decision 6); the consumer describes its ZBuf bodies with `sce:length-from`.
+5. R1: no change of this record's own (decision 6). The consumer describes a ZBuf body with `sce:length-from` once the
+   body's arm is chosen by the entry's identity, ADR 0100's L1 elements (§1.1, §1.2), which land in that record's order.
 6. Each step measured by the consumer on the criteria; the verdict recorded here.
 7. C++: decisions 1, 2 and 7 in the C++ printer, in a landing of its own.
