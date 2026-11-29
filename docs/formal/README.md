@@ -13,7 +13,7 @@ this file says what is here and how to read it.
 | Bounded exploration | every `.cfg`: one size, one part taken out or none | yes |
 | Progress and what stays possible (D9) | `progress` and `possible` of `models.json` | yes |
 | 3. Theorem for every size (D3) | `inductive` of `models.json`: an inductive invariant per theorem, judged by Apalache at a configuration's parameters | for every length, at fixed sizes, for three theorems; for every size, none (below) |
-| 4. A model generated from a document (D7, D8) | `AppendixD.tla`: Appendix D once, over a document's tables; `HostCall.tla`: a call of the host an `<sce:action>` makes, an output of its step (ADR 0156, D2); `W3CTest388.tla`, `W3CTest570.tla`, `W3CTest403c.tla`: three documents of the W3C corpus, written by `sce-codegen model` | the semantics, the generator for the constructs these three use, and their models |
+| 4. A model generated from a document (D7, D8) | `AppendixD.tla`: Appendix D once, over a document's tables; `W3CTest388.tla`, `W3CTest570.tla`, `W3CTest403c.tla`: three documents of the W3C corpus, written by `sce-codegen model` | the semantics, the generator for the constructs these three use, and their models |
 | 5. A run read against a model (D4, D8) | `traces.json`: a run of each of the three W3C documents by the Rust, C11, C++, Go, Kotlin, Python and Swift lanes (`traces/`), each a behaviour of its model, and an altered run per kind of step that must be refused where it was altered | the Rust, C11, C++, Go, Kotlin, Python and Swift lanes, for three documents |
 | 4q. Quantity (ADR 0119) | `quantities.json`: `W3CTest403c.jani`, the second encoding of `W3CTest403c.tla`, a JANI model Storm reads, written by `sce-codegen model --jani` from the same tables; its graph held to TLC's and the recorded runs of the module replayed over it (D4.1, D4.2) | the model and its two checks, for one document; no distribution and no property yet (D3) |
 | 6. A function's contract (D10, D13) | `proofs.json`: the numbers of the `https` client, the Rust engine's drain of its inbox refining `EngineInbox` (ADR 0147, D4), the session store's lease and write rules refining the store's actions of `EventJournal` and its journal's positions refining `EventJournal`'s numbering, horizon and follower, a target's outbound side, the edge's rate limits, what a pool decides of a session's slot under its locks (the admit and its bounds, an inbox's count and when it leaves the table, the key's lease), the comparison of every value against the specification it includes (ADR 0165, C0), the arithmetic of decimals against the specification of a decimal and that comparison (ADR 0162, D13: T1, T2, T3), and the viewer's rules of a view's reference evaluator with T1 (ADR 0151, D7; below), by Verus | yes, for eleven modules |
@@ -37,9 +37,7 @@ this file says what is here and how to read it.
 | `ValueService`, `Subscriptions` | ADR 0152, a client's subscription to a session's published values: a changelog of rows and removal markers written with the session's state, dropped by their time and their count, a floor past the markers kept, a generation per changelog started again, the cursors the client holds and every exchange names under its digest, a reset read in pages by a cursor (g, f, k) and caught up from its first page, a session's changes given as one unit, the client's rules for a unit and a page, what it holds and its cursors stored in one write, and the subscription ended with its incarnation |
 | `CheckpointService`, `CheckpointWrite` | ADR 0115 D12, the composition: `OpenInstances` and `EventJournal` over the one write in which a session's state, its outbox, its journal and a member's records are made durable together, and the time a lease is judged by |
 | `Compare` | ADR 0151 D2 and ADR 0165 D9, the one comparison of every value: an integer by its number, a text by its code points with a prefix first, and every value of parts by one combinator, the first part that differs deciding; its laws (a total order, equal exactly when one value) checked over small domains of six kinds. The same comparison is proved by Verus of every value (`proofs.json`, `backends/rust/portable-bytes/src/compare/scalar.rs`) |
-| `AppendixD`, `W3CTest388`, `W3CTest570`, `W3CTest403c` | ADR 0115 D7, the SCXML recommendation's Appendix D over a document's tables, and three documents of the W3C corpus over it: history recorded and restored, the done events of a parallel state's regions and of the state, the removal of conflicting transitions |
-| `HostCall` | ADR 0156 D2, the meaning of an `<sce:action>` (`docs/SCE_ACCEPTED_SUBSET.md` section 2.11): a call of the host changes no value of the datamodel and puts nothing on a queue; the operation's name and its arguments' values are appended, in the order the blocks ran, to what the step told (`told.called`). `AppendixD` extends it, and it is staged with `AppendixD` as the semantics; no run checks it alone |
-
+| `AppendixD`, `W3CTest388`, `W3CTest570`, `W3CTest403c` | ADR 0115 D7, the SCXML recommendation's Appendix D over a document's tables, and three documents of the W3C corpus over it: history recorded and restored, the done events of a parallel state's regions and of the state, the removal of conflicting transitions. A call of the host (an `<sce:action>`) is an output with no answer (ADR 0156 D17): the fifth sequence of a block's `Effect`, appended in the order the blocks ran to what the step told (`told.called`), which a run trace does not state yet |
 `AppendixD` is declared `abstract`: it is the semantics a document's model instantiates, and is run only by those. A
 document's module extends it with its tables and promises Appendix D with every part in (`Refines`). Its holding runs
 keep that promise by construction; what shows a part is the run that takes it out, which must break an invariant of the
@@ -107,9 +105,9 @@ reads and an author edits. `sce-codegen formal properties --properties <document
 machine's model as `sce-codegen model` does, and beside it a module of the properties
 (`sce-build/src/formal/properties.rs`): an observation at the end of each macrostep (the event it took, the states the
 machine is in and the data it publishes), each observer a statechart of its own over Appendix D that takes every
-observation's event as its event, and each guarantee as the formula of its form. The modules of the semantics,
-`AppendixD` and `HostCall`, are compiled into the generator (`document_model::SEMANTICS_MODULES`), so the judge
-stages the semantics the model was written against. An observer calls no host: an `<sce:action>` of one is refused.
+observation's event as its event, and each guarantee as the formula of its form. Appendix D is compiled into the
+generator (`document_model::SEMANTICS_MODULES`), so the judge stages the semantics the model was written against. An
+observer calls no host: an `<sce:action>` of one is refused.
 
 - `<sce:always>` and `<sce:step>` are invariants of the machine with its observations; `<sce:recurs>` and
   `<sce:leads-to>` temporal properties under the interpreter's fairness and time's (a delayed send that is due comes);
@@ -226,7 +224,7 @@ pins, as this one does; `sce-build/tests/fixtures/formal_consumer` is a manifest
 same gate. The judge's own checks are the unit tests of `sce-build/src/formal`.
 
 The semantics is the judge's: every judge that runs TLC or Apalache (models, traces, quantities, properties) stages its
-own copy of each module of it (`AppendixD.tla`, `HostCall.tla`, compiled in as `document_model::SEMANTICS_MODULES`)
+own copy of each module of it (`AppendixD.tla`, compiled in as `document_model::SEMANTICS_MODULES`)
 into every run, so a manifest's directory needs no copy, and a module of a manifest may refine `AppendixD` with none
 beside it. A copy that is there must be the judge's byte for byte, as this directory's are: one that differs is refused
 by name (`formal/declaration`), since a run would read the judge's and a reader of the directory the other.

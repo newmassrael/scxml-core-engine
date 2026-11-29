@@ -42,8 +42,8 @@
 (* the start or the exit of the interpreter, or a step of the environment. *)
 (* told is a history variable: what the last step exited, which rows it    *)
 (* took and what it entered, in order, as a trace of a run tells it, and   *)
-(* the calls of the host its blocks made, in the order they ran (called,   *)
-(* HostCall), which no step reads.                                         *)
+(* the calls of the host its blocks made, in the order they ran (called),  *)
+(* which no step reads.                                                    *)
 (*                                                                         *)
 (* Taken as given: a condition is a function of the datamodel, the current *)
 (* event and the configuration, and a block of executable content is a     *)
@@ -52,12 +52,14 @@
 (* that fails raises what the document says it raises; the datamodel is    *)
 (* bound early; a delayed send is due at any moment after it is made,      *)
 (* since time is D15's, and no send is cancelled; an event from outside is *)
-(* any of Outside, at most MaxOutside of them. Not modelled, and refused   *)
+(* any of Outside, at most MaxOutside of them; a call of the host, an      *)
+(* <sce:action>, is an output with no answer, which the host performs      *)
+(* (docs/adr/0156, D17). Not modelled, and refused                         *)
 (* by name where a document has one: invoke, finalize and autoforward, the *)
 (* cancel event of a parent session, late binding, a send to another       *)
 (* session, and In() inside executable content.                            *)
 (***************************************************************************)
-EXTENDS Naturals, Sequences, FiniteSets, HostCall
+EXTENDS Naturals, Sequences, FiniteSets
 
 CONSTANTS
     States,             \* the <state>, <parallel>, <final> and <history> ids
@@ -116,7 +118,12 @@ HistoryDefault(history, target, content) ==
 
 \* What a block of executable content does: the datamodel after it, the
 \* events it raises, sends to the external queue, and sends with a delay, and
-\* the calls of the host it makes (HostCall), each sequence in the order made.
+\* the calls of the host it makes, each sequence in the order made. A call of
+\* the host (an <sce:action>, docs/SCE_ACCEPTED_SUBSET.md section 2.11) is an
+\* output with no answer (docs/adr/0156, D17): it changes no value and puts
+\* nothing on a queue, and is the record [action |-> name, args |-> values],
+\* the values of its <sce:arg>s in the document's order. D17's order step 3
+\* writes it as Variant(action, args), with the events.
 Effect(data, raised, sent, later, calls) ==
     [data |-> data, raise |-> raised, send |-> sent, delay |-> later, call |-> calls]
 
@@ -184,14 +191,14 @@ DefaultOf == [h \in Histories |->
 \* The global variables of the algorithm as one value, which each procedure
 \* below takes and gives (§scxml-D-GlobalVariables); running is phase = "loop".
 \* calls is no variable: the calls of the host the step has made so far, in
-\* the order made, which each step starts without and tells (HostCall).
+\* the order made, which each step starts without and tells.
 Machine == [conf |-> configuration, hist |-> historyValue, data |-> datamodel,
             intq |-> internalQueue, extq |-> externalQueue, delayed |-> delayed,
-            event |-> currentEvent, phase |-> phase, calls |-> NoCalls]
-NoTold == [exited |-> <<>>, fired |-> <<>>, entered |-> <<>>, called |-> NoCalls]
+            event |-> currentEvent, phase |-> phase, calls |-> <<>>]
+NoTold == [exited |-> <<>>, fired |-> <<>>, entered |-> <<>>, called |-> <<>>]
 
 \* m as the variables keep it: the calls a step made are told, never kept.
-Kept(m) == [m EXCEPT !.calls = NoCalls]
+Kept(m) == [m EXCEPT !.calls = <<>>]
 
 \* executeContent of one block: the queues take what it raises and sends, and
 \* the step's calls the calls it makes, in the order it makes them.
