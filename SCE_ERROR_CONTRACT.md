@@ -1379,6 +1379,7 @@ references against a real document and drift silently.
 | `formal/isolation` | `formal` | no | ADR 0115 D11 |
 | `formal/no-translation` | `formal` | no | ADR 0115 D7 |
 | `formal/property-refused` | `formal` | no | ADR 0115 D15 |
+| `formal/tool-out-of-memory` | `formal` | no | ADR 0146 D1 |
 | `formal/tool-unavailable` | `formal` | no | ADR 0146 D1 |
 | `formal/verdict` | `formal` | no | ADR 0146 D1 |
 
@@ -1419,7 +1420,7 @@ would have to guess; `cli/query-no-match` is the case that exists.
 | `12` | `mesh/codegen-*` |
 | `13` | `mesh/io` |
 | `14` | `mesh/external-*` |
-| `15` | `formal/tool-*` — a formal judge could not run: a pinned tool or its runtime is missing, or is not the one pinned (docs/adr/0146, D1). No verdict about the manifest. |
+| `15` | `formal/tool-*` — a formal judge could not run: a pinned tool or its runtime is missing, or is not the one pinned (`formal/tool-unavailable`), or ran out of the memory the judge gave it (`formal/tool-out-of-memory`; the judge is given more with `--memory`) (docs/adr/0146, D1). No verdict about the manifest. |
 | `20` | `cli/*` (CLI-boundary errors), including `cli/usage` — the command line itself did not parse |
 
 ## 7. Determinism guarantees

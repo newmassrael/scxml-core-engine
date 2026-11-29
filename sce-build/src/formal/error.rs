@@ -44,6 +44,22 @@ pub enum FormalError {
     #[error("{tool} is not available: {detail}")]
     ToolUnavailable { tool: String, detail: String },
 
+    /// The tool ran out of the memory the judge gave it
+    /// (`formal/tool-out-of-memory`): `heap_mb` megabytes of heap and
+    /// `direct_mb` off the heap. The run ended before its search did, so
+    /// there is no verdict about the manifest; the judge is given more with
+    /// `--memory`.
+    #[error(
+        "{tool} ran out of the memory the judge gave it ({heap_mb} megabytes of heap, \
+         {direct_mb} off the heap), so the run judged nothing: give the judge more with \
+         --memory"
+    )]
+    OutOfMemory {
+        tool: String,
+        heap_mb: u64,
+        direct_mb: u64,
+    },
+
     /// A commit changes what a formal check says beside what the check judges,
     /// or without naming its reason (`formal/isolation`; docs/adr/0115, D11).
     /// `range` is the ranges judged, and `commits` names each refused commit
@@ -109,7 +125,9 @@ impl ToDiagnostics for FormalError {
             | FormalError::Verdict { .. }
             | FormalError::Isolation { .. }
             | FormalError::PropertyRefused { .. } => Self::EXIT_ANSWER_NO,
-            FormalError::ToolUnavailable { .. } => Self::EXIT_TOOL_UNAVAILABLE,
+            FormalError::ToolUnavailable { .. } | FormalError::OutOfMemory { .. } => {
+                Self::EXIT_TOOL_UNAVAILABLE
+            }
             FormalError::NoTranslation { .. } => Self::EXIT_NO_TRANSLATION,
         }
     }
@@ -143,6 +161,19 @@ impl SingleDiagnostic for FormalError {
                 DiagnosticCode::FormalToolUnavailable,
                 vec![tool.clone()],
                 Some(detail.clone()),
+            ),
+            // The arguments the virtual machine was given, as the judge gave
+            // them: the record names no document, so the invocation is it.
+            FormalError::OutOfMemory {
+                tool,
+                heap_mb,
+                direct_mb,
+            } => (
+                DiagnosticCode::FormalToolOutOfMemory,
+                vec![tool.clone()],
+                Some(format!(
+                    "-Xmx{heap_mb}m -XX:MaxDirectMemorySize={direct_mb}m"
+                )),
             ),
             FormalError::NoTranslation { document, refusals } => (
                 DiagnosticCode::FormalNoTranslation,

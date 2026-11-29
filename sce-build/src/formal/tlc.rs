@@ -301,8 +301,8 @@ pub struct Run<'a> {
 }
 
 /// Run TLC as `run` says, in a directory of its own. A run whose virtual
-/// machine ran out of memory judged nothing, and is a tool that could not
-/// judge (`answer`).
+/// machine ran out of memory judged nothing, and is no answer but
+/// `formal/tool-out-of-memory` (`answer`).
 pub fn run(run: &Run<'_>) -> Result<Answer, FormalError> {
     let work = WorkDir::new("tlc")?;
     let mut staged = run.extra.to_vec();
@@ -349,15 +349,10 @@ fn answer(
     memory: Memory,
 ) -> Result<Answer, FormalError> {
     if ran_out_of_memory(&output) {
-        return Err(FormalError::ToolUnavailable {
+        return Err(FormalError::OutOfMemory {
             tool: "TLC".to_string(),
-            detail: format!(
-                "its virtual machine ran out of the memory it was given ({} megabytes of \
-                 heap, {} off the heap), so the run judged nothing; give the judge more \
-                 with --memory",
-                memory.heap_mb(),
-                memory.direct_mb()
-            ),
+            heap_mb: memory.heap_mb(),
+            direct_mb: memory.direct_mb(),
         });
     }
     Ok(Answer {
@@ -537,25 +532,38 @@ mod tests {
     }
 
     /// Turns red if a run that ran out of memory is read as an answer, whose
-    /// status a judge would take for a verdict.
+    /// status a judge would take for a verdict, or is reported as a tool
+    /// that is missing, which a consumer may skip.
     #[test]
     fn a_run_that_ran_out_of_memory_is_no_answer() {
+        use crate::forge::diagnostic::ToDiagnostics;
+
         let memory = Memory::of_total(4096);
         let liveness = "Checking temporal properties for the current state space\n\
                         Error: Java ran out of memory during liveness checking.\n";
-        match answer(LIVENESS, liveness.to_string(), None, memory) {
-            Err(FormalError::ToolUnavailable { tool, detail }) => {
+        let refused = match answer(LIVENESS, liveness.to_string(), None, memory) {
+            Err(refused) => refused,
+            Ok(answered) => panic!("an answer of status {}", answered.status),
+        };
+        assert_eq!(refused.exit_code(), 15, "{refused:?}");
+        match &refused {
+            FormalError::OutOfMemory {
+                tool,
+                heap_mb,
+                direct_mb,
+            } => {
                 assert_eq!(tool, "TLC");
-                assert!(
-                    detail.contains("2458") && detail.contains("1229"),
-                    "{detail}"
-                );
-                assert!(detail.contains("--memory"), "{detail}");
+                assert_eq!((*heap_mb, *direct_mb), (2458, 1229));
             }
-            other => panic!("not a tool that could not judge: {other:?}"),
+            other => panic!("not formal/tool-out-of-memory: {other:?}"),
         }
+        let shown = refused.to_string();
+        assert!(shown.contains("--memory"), "{shown}");
         let thrown = "Exception in thread \"main\" java.lang.OutOfMemoryError: Java heap space";
-        assert!(answer(-1, thrown.to_string(), None, memory).is_err());
+        assert!(matches!(
+            answer(-1, thrown.to_string(), None, memory),
+            Err(FormalError::OutOfMemory { .. })
+        ));
         let held = answer(
             HOLDS,
             "Model checking completed. No error has been found.".to_string(),

@@ -113,7 +113,10 @@ const ROWS_NOT_PROBED_HERE: &[(&str, &str)] = &[
          argument cannot make so on a machine that holds it: the probe names \
          it absent through `TLA2TOOLS`, an environment this harness does not \
          set per probe. `formal_judge.rs` runs that invocation and asserts \
-         `Some(15)` and the record's code",
+         `Some(15)` and the record's code. `formal/tool-out-of-memory` needs \
+         a pinned TLC run that exhausts the memory it was given, which no \
+         argument makes so without the tool; the unit tests of \
+         `formal::tlc` hold its status",
     ),
 ];
 
