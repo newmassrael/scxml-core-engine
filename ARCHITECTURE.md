@@ -873,6 +873,8 @@ Do NOT duplicate JSON logic in backend-specific code. All six backends load the 
 
 ### JSON Text (Single Source of Truth)
 
+Amended by: ADR 0163 (D13; step 3 of its order of work): every Rust writer delegates to the one crate `sce-json-text`.
+
 A string written into JSON text is written one way on every engine, so the
 same value is the same bytes whichever engine — or which peer over Mesh —
 wrote it:
@@ -897,7 +899,7 @@ with its own engine's JSON parser:
 |--------|--------|---------------------|
 | C++ | `SCE::JsonText` (`sce/include/common/JsonText.h`) — `DoneDataHelper`, `HttpEventTarget`, `EventPayloadFields` | `tests/common/JsonTextTest.cpp` |
 | Lua (all engines) | `JSON.stringify` in `json_builtins.lua` | `tests/common/JsonTextTest.cpp`, through the engine this build selected |
-| Rust | `json::push_escaped` / `json::quote`; `escape_json_string` delegates | `backends/rust/runtime/src/json.rs` |
+| Rust | `sce_json_text::write_escaped` / `write_quoted` (the crate `sce-json-text`, `no_std` with no heap), which every Rust writer delegates to: `json::push_escaped` / `json::quote`, and `escape_json_string` through them | `backends/rust/json-text/tests/a_text_is_escaped_as_every_engine_escapes_it.rs`; `backends/rust/runtime/src/json.rs` |
 | Go | `EscapeJSONString`; `PayloadJSON` writes its strings with it | `backends/go/runtime/json_text_test.go` |
 | Python | `_json_string`; `json.dumps(..., separators=(",", ":"), ensure_ascii=False)` | `backends/python/tests/json_text/test_string_escape.py` |
 | C11 | `sce_payload_quote_span` | `backends/c/tests/unit/json_text_test.c` |
@@ -907,6 +909,8 @@ with its own engine's JSON parser:
 Do NOT write a new escaper; call the engine's writer above.
 
 ### JSON Number Text (Single Source of Truth)
+
+Amended by: ADR 0163 (D9 and D13; step 3 of its order of work): every Rust writer delegates to the one crate `sce-json-text`, which writes a `float32` from its own shortest digits (`write_f32`), as C11's `sce_number_text_float32` does; `tests/json_text/float32_text.json` holds the cases, and the payload writers move onto them in step 4.
 
 A finite 64-bit float written into JSON text, or into the text of an untyped
 `<param>`, is written the way ECMAScript's Number::toString writes it in radix
@@ -943,7 +947,7 @@ bits, so no engine's float parser is the one deciding), checked against Node's
 |--------|--------|---------------------|
 | C++ | `SCE::JsonText::numberText` (`sce/include/common/JsonText.h`) — `JsonUtils::toCompactString`, `ScriptResultUtils`, `EventPayloadFields::field` | `tests/common/JsonTextTest.cpp` |
 | Lua (all engines) | `JSON._number_text` in `json_builtins.lua`: the first `%e` precision that `tonumber` reads back, or the decimal one unit above it | `tests/common/JsonTextTest.cpp`, through the C++ build's Lua engine |
-| Rust | `json::number_text`; `script_value_to_json` and `script_value_to_wire_string` use it | `backends/rust/runtime/src/helpers/event_data.rs` |
+| Rust | `sce_json_text::write_f64` (the crate `sce-json-text`), which `json::number_text` delegates to; `script_value_to_json` and `script_value_to_wire_string` use it | `backends/rust/json-text/tests/a_float64_is_printed_as_ecmascript_prints_it.rs`; `backends/rust/runtime/src/helpers/event_data.rs` |
 | Go | `NumberText` (`number_text.go`); `ScriptValueToJSON`, `ToWireString`, `PayloadJSON` use it | `backends/go/runtime/json_text_test.go` |
 | Python | `sce_runtime.number_text.number_text`; `ScriptValue.to_json_literal` and its wire text use it, and a generated machine writes `_event.data` through them | `backends/python/tests/json_text/test_real_text.py` |
 | Kotlin | `Json.numberText` over `shortestDigits` (`expect`, `BigDecimal` on the JVM); `valueToJson`, `valueToWireString`, `EventPayload.literal` use it | `backends/kotlin/tests/.../runtime/RealTextTest.kt` |
