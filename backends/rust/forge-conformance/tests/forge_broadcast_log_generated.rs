@@ -738,7 +738,8 @@ use log_modules::broadcast_log_conformance_text as text;
 use log_modules::broadcast_log_conformance_text::BroadcastLogConformanceTextRead as TextRead;
 use log_modules::broadcast_log_conformance_text_event::BroadcastLogConformanceTextEvent as TextEvent;
 use log_modules::broadcast_log_conformance_text_event::BroadcastLogConformanceTextEventOwned as TextEventOwned;
-use sce_forge_runtime::codec::{Bounded, Heap, HeapStr, Inline, Text};
+use sce_forge_runtime::codec::{Bounded, Heap, Inline, Text};
+use sce_forge_runtime::portable::SceString;
 
 /// The element of these values, `None` when one lies past the bound of its entry: the
 /// map's own field types say which.
@@ -900,7 +901,7 @@ fn the_owned_form_keeps_its_bound_on_every_profile() {
     // growable profile's container is held to it as the inline one is.
     assert!(Text::<'_, 8>::new("123456789").is_none());
     assert_eq!(
-        Bounded::<HeapStr<8>, 8>::from_text("123456789"),
+        Bounded::<SceString<8, sce_forge_runtime::portable::Heap>, 8>::from_text("123456789"),
         Err(CodecError::LengthOutOfRange)
     );
 
