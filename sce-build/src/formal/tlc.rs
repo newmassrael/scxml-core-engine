@@ -39,6 +39,20 @@
 //! times. A scenario written of a violation is committed and replayed on
 //! every lane (docs/adr/0115, D15), so the run that gives it must be the
 //! same run wherever it is judged.
+//!
+//! A run writes nothing another run reads or writes, of this judge or of
+//! another process. The parser of the pinned TLC (`util.SimpleFilenameToStream`
+//! of 1.7.4) copies each standard module it reads from its jar into
+//! `java.io.tmpdir` under the module's own name (`FiniteSets.tla`), and has it
+//! deleted when its virtual machine exits. Left at the machine's temporary
+//! directory, which every run shares, one run's exit deleted the copy another
+//! run was about to read, and two runs wrote one file at once: SANY said
+//! "Cannot find source file for module FiniteSets" or "Module-Table lookup
+//! failure" of runs made at once, and a run made alone passed. So each run's
+//! `java.io.tmpdir` and TLC's `-metadir` are directories of the run's own
+//! (`super::WorkDir`), and the virtual machine writes no file of its performance
+//! data under the machine's `/tmp` (`-XX:-UsePerfData`), which it names by a
+//! process number two containers may both have.
 
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::Path;
@@ -53,6 +67,12 @@ pub const SAFETY: i32 = 12;
 /// TLC's exit status for a violated temporal property. Any status but these
 /// three is a run that did not judge.
 pub const LIVENESS: i32 = 13;
+
+/// The directory inside a run's own that is its virtual machine's
+/// `java.io.tmpdir`, where TLC's parser copies the standard modules it reads.
+pub const TEMPORARY_DIR: &str = "tmp";
+/// The directory inside a run's own where TLC writes its states (`-metadir`).
+pub const META_DIR: &str = "states";
 
 /// The index of the irreducible polynomial TLC takes its fingerprints by
 /// (`-fp`, one of TLC's 131), the same on every run.
@@ -309,6 +329,11 @@ pub fn run(run: &Run<'_>) -> Result<Answer, FormalError> {
     let mut staged = run.extra.to_vec();
     staged.push((run.config_name.to_string(), run.config_text.to_string()));
     stage_modules(run.sources, work.path(), &staged)?;
+    let temporary = work.path().join(TEMPORARY_DIR);
+    std::fs::create_dir(&temporary).map_err(|e| FormalError::ToolUnavailable {
+        tool: "a working directory".to_string(),
+        detail: format!("cannot create {}: {e}", temporary.display()),
+    })?;
     let ran =
         java_command(run, work.path())
             .output()
@@ -380,16 +405,23 @@ fn ran_out_of_memory(output: &str) -> bool {
 /// heap of the judge's [`Memory`], so the virtual machine never sizes either
 /// by the machine it runs on.
 /// The program is the pinned runtime's `java`, never one a search path finds.
+/// `java.io.tmpdir` is [`TEMPORARY_DIR`] and `-metadir` [`META_DIR`], both in
+/// `work`, and `-XX:-UsePerfData` keeps the virtual machine out of the
+/// machine's `/tmp`: a run writes only inside its own directory.
 fn java_command(run: &Run<'_>, work: &Path) -> Command {
     let workers = run.resources.workers.to_string();
     let memory = run.resources.memory;
+    let mut temporary = std::ffi::OsString::from("-Djava.io.tmpdir=");
+    temporary.push(work.join(TEMPORARY_DIR));
     let mut command = Command::new(run.tools.java);
     command
         .current_dir(work)
         .arg("-XX:+UseParallelGC")
+        .arg("-XX:-UsePerfData")
         .arg(format!("-XX:ActiveProcessorCount={workers}"))
         .arg(format!("-Xmx{}m", memory.heap_mb()))
-        .arg(format!("-XX:MaxDirectMemorySize={}m", memory.direct_mb()));
+        .arg(format!("-XX:MaxDirectMemorySize={}m", memory.direct_mb()))
+        .arg(temporary);
     if let Some(library) = run.tools.library {
         let mut property = std::ffi::OsString::from("-DTLA-Library=");
         property.push(library);
@@ -401,7 +433,9 @@ fn java_command(run: &Run<'_>, work: &Path) -> Command {
         .arg("tlc2.TLC")
         .args(["-workers", workers.as_str()])
         .args(["-fp", FINGERPRINT_POLYNOMIAL.to_string().as_str()])
-        .args(["-seed", SEED.to_string().as_str()]);
+        .args(["-seed", SEED.to_string().as_str()])
+        .arg("-metadir")
+        .arg(work.join(META_DIR));
     if run.write_graph {
         command.args(["-dump", "dot", "graph.dot"]);
     }
@@ -688,6 +722,59 @@ mod tests {
             Some("tla2tools.jar"),
             "{args:?}"
         );
+    }
+
+    /// Turns red if a run's virtual machine is left the machine's temporary
+    /// directory, where TLC's parser copies the standard modules every run
+    /// reads and deletes them as its run ends, or TLC writes its states
+    /// outside the run's own directory, or two runs are given one of either.
+    #[test]
+    fn a_run_writes_only_inside_its_own_directory() {
+        let run = Run {
+            tools: Tools {
+                java: Path::new("/opt/jre/bin/java"),
+                jar: Path::new("tla2tools.jar"),
+                library: None,
+            },
+            sources: Path::new("."),
+            module: "M",
+            config_name: "M.cfg",
+            config_text: "",
+            extra: &[],
+            resources: Resources {
+                workers: NonZeroUsize::MIN,
+                memory: Memory::of_total(MEMORY_FLOOR_MB),
+            },
+            write_graph: false,
+        };
+        let arguments = |work: &Path| -> Vec<String> {
+            let built = java_command(&run, work);
+            assert_eq!(built.get_current_dir(), Some(work));
+            built
+                .get_args()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect()
+        };
+        let first = arguments(Path::new("/work/first"));
+        let second = arguments(Path::new("/work/second"));
+        for (args, work) in [(&first, "/work/first"), (&second, "/work/second")] {
+            let temporary = format!("-Djava.io.tmpdir={work}/tmp");
+            let property = args.iter().position(|arg| *arg == temporary);
+            let class = args.iter().position(|arg| arg == "tlc2.TLC");
+            assert!(
+                property.is_some() && property < class,
+                "the virtual machine is given its own temporary directory: {args:?}"
+            );
+            let metadir = args.iter().position(|arg| arg == "-metadir");
+            assert!(metadir > class, "{args:?}");
+            assert_eq!(
+                metadir.and_then(|at| args.get(at + 1)).map(String::as_str),
+                Some(format!("{work}/states").as_str()),
+                "{args:?}"
+            );
+            assert!(args.iter().any(|arg| arg == "-XX:-UsePerfData"), "{args:?}");
+        }
+        assert_ne!(first, second, "two runs are given one directory");
     }
 
     #[test]

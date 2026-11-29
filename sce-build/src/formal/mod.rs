@@ -68,6 +68,12 @@ pub use error::FormalError;
 /// A fresh directory under the system's temporary directory, removed when the
 /// value is dropped: TLC writes its state files beside the module it reads, so
 /// each run is given a directory of its own.
+///
+/// It is created exclusively (`create_dir`, which fails where the name is
+/// taken), and a taken name is passed over for the next. Its name (the
+/// process number, the moment and a count) is unique among the runs of one
+/// host, but not between two containers whose processes may have one number
+/// and share a temporary directory; created so, no two runs ever share one.
 pub(crate) struct WorkDir {
     path: std::path::PathBuf,
 }
@@ -83,19 +89,33 @@ impl WorkDir {
     pub(crate) fn new_in(parent: &std::path::Path, purpose: &str) -> Result<Self, FormalError> {
         use std::sync::atomic::{AtomicU64, Ordering};
         static NEXT: AtomicU64 = AtomicU64::new(0);
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.as_nanos());
-        let path = parent.join(format!(
-            "sce-formal-{purpose}-{}-{nanos}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&path).map_err(|e| FormalError::ToolUnavailable {
+        /// The most names taken by another run passed over before giving up.
+        const ATTEMPTS: u32 = 64;
+        let failed = |path: &std::path::Path, e: std::io::Error| FormalError::ToolUnavailable {
             tool: "a working directory".to_string(),
             detail: format!("cannot create {}: {e}", path.display()),
-        })?;
-        Ok(Self { path })
+        };
+        std::fs::create_dir_all(parent).map_err(|e| failed(parent, e))?;
+        let mut passed_over = 0;
+        loop {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |elapsed| elapsed.as_nanos());
+            let path = parent.join(format!(
+                "sce-formal-{purpose}-{}-{nanos}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            match std::fs::create_dir(&path) {
+                Ok(()) => return Ok(Self { path }),
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::AlreadyExists && passed_over < ATTEMPTS =>
+                {
+                    passed_over += 1;
+                }
+                Err(e) => return Err(failed(&path, e)),
+            }
+        }
     }
 
     pub(crate) fn path(&self) -> &std::path::Path {
@@ -199,6 +219,52 @@ mod tests {
         }
         assert!(into.path().join("M.tla").is_file());
         assert!(into.path().join("M.cfg").is_file());
+    }
+
+    /// Turns red if two runs, made at once from many threads, are given one
+    /// directory, or a directory is handed out that was not created, or one
+    /// run's directory is removed with another's.
+    #[test]
+    fn runs_made_at_once_never_share_a_directory() {
+        let made: Vec<WorkDir> = std::thread::scope(|scope| {
+            let threads: Vec<_> = (0..8)
+                .map(|_| {
+                    scope.spawn(|| {
+                        (0..8)
+                            .map(|_| WorkDir::new("test-at-once").expect("a working directory"))
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            threads
+                .into_iter()
+                .flat_map(|thread| thread.join().expect("the thread ends"))
+                .collect()
+        });
+        let paths: std::collections::BTreeSet<std::path::PathBuf> =
+            made.iter().map(|dir| dir.path().to_path_buf()).collect();
+        assert_eq!(paths.len(), 64, "two runs were given one directory");
+        assert!(made.iter().all(|dir| dir.path().is_dir()));
+        let mut dropped = Vec::new();
+        let mut kept = Vec::new();
+        for (at, dir) in made.into_iter().enumerate() {
+            if at % 2 == 0 {
+                dropped.push(dir);
+            } else {
+                kept.push(dir);
+            }
+        }
+        let gone: Vec<std::path::PathBuf> =
+            dropped.iter().map(|dir| dir.path().to_path_buf()).collect();
+        drop(dropped);
+        assert!(
+            gone.iter().all(|path| !path.exists()),
+            "a dropped run left its directory"
+        );
+        assert!(
+            kept.iter().all(|dir| dir.path().is_dir()),
+            "a run's directory went with another's"
+        );
     }
 
     /// A directory may hold the semantics (this repository's `docs/formal`
