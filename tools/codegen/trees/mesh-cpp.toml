@@ -26,6 +26,7 @@ each = { list = [
     "causal_cut",
     "causal_known",
     "causal_lacks",
+    "causal_partner",
     "causal_raise",
     "envelope_id",
 ], as = "document" }

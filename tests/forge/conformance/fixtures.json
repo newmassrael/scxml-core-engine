@@ -1613,6 +1613,21 @@
       }
     },
     {
+      "name": "causal_partner",
+      "document": "sce:std/mesh/causal_partner.scxml",
+      "kind": "algorithm",
+      "ref_section": "pure_functions",
+      "function": "causal_partner",
+      "args": [
+        { "list_of": { "record": "envelope_id" } },
+        { "record": "envelope_id" },
+        { "record": "envelope_id" }
+      ],
+      "output": {
+        "list_of": { "record": "envelope_id" },
+        "compare": "equality"
+      }
+    },    {
       "name": "changes_apply",
       "document": "sce:std/sync/changes_apply.scxml",
       "kind": "algorithm",
