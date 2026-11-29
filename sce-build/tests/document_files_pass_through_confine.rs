@@ -58,6 +58,9 @@ enum Why {
     Installation,
     /// The checkout the operator works in: its conformance suite, its git metadata.
     Repository,
+    /// What the kernel says of the running process (its cgroup's memory limit, the machine's
+    /// memory): a description of where the generator runs, never a file a document names.
+    Host,
 }
 
 impl Why {
@@ -67,6 +70,7 @@ impl Why {
             Why::Output => "the generator's own output tree",
             Why::Installation => "the generator's own templates, schemas, toolchain and program",
             Why::Repository => "the checkout the operator works in",
+            Why::Host => "the kernel's description of the running process",
         }
     }
 }
@@ -128,7 +132,13 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
     (
         "src/action/store.rs",
         Why::Output,
-        &[("read", 1), ("find_missing", 1), ("write_blob", 1)],
+        // `tag_as_cache` looks for the cache's own `CACHEDIR.TAG` before it writes one.
+        &[
+            ("read", 1),
+            ("find_missing", 1),
+            ("write_blob", 1),
+            ("tag_as_cache", 1),
+        ],
     ),
     (
         "src/action/tree.rs",
@@ -245,10 +255,19 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
     (
         "src/formal/proofs.rs",
         Why::Operator,
-        &[("declared", 2), ("check", 2)],
+        // `declared` also looks for each specification file a proof includes, and `staged`
+        // copies each of them for Verus.
+        &[("declared", 3), ("check", 2), ("staged", 1)],
     ),
     // `run` reads back the graph TLC wrote in the run's scratch.
     ("src/formal/tlc.rs", Why::Operator, &[("run", 1)]),
+    // The memory the judge may give TLC: `/proc/self/cgroup`, each `memory.max` up to
+    // `/sys/fs/cgroup`, and `/proc/meminfo`.
+    (
+        "src/formal/tlc.rs",
+        Why::Host,
+        &[("read_allowed_megabytes", 3)],
+    ),
     // The one copy of the operator's modules into a run's scratch, for TLC and Apalache alike.
     ("src/formal/mod.rs", Why::Operator, &[("stage_modules", 1)]),
     // The properties and exploration documents the operator names on the command line,
