@@ -239,6 +239,26 @@ private func lostOnEnd(_ peer: String) -> LinkEvent {
     binding.close()
 }
 
+/// docs/adr/0085, section 3.4: the answer to a vector is one put on the inbox of the member that sent it,
+/// under the group's name, which the member reads as the group. Red if it is put on the group's inbox (the
+/// node that realises the group then sends it to every member), or under this machine's name (the member
+/// then reads it as this machine's, not the group's).
+@Test func anAnswerToOneMemberIsOnePutOnItsInboxUnderTheGroupsName() throws {
+    let client = Recorder()
+    let (binding, _) = try openBinding(client)
+
+    #expect(binding.transmitTo(peer: "people", member: "bob", bytes: Array("answer".utf8)) == nil)
+    let puts = client.puts
+    #expect(puts.count == 1)
+    #expect(puts.first?.key == "sce-mesh/1/to/bob/people")
+    #expect(puts.first?.payload == Array("answer".utf8))
+
+    let failure = binding.transmitTo(peer: "people", member: "a/b", bytes: Array("answer".utf8))
+    #expect(failure?.retryable == false, "a member that is not a key chunk is refused")
+    #expect(client.puts.count == 1, "nothing more was put")
+    binding.close()
+}
+
 @Test func aTransmitToANameThatIsNotAKeyChunkIsTerminalAndNeverPut() throws {
     let client = Recorder()
     let (binding, _) = try openBinding(client)

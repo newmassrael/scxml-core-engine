@@ -160,6 +160,25 @@ private func peer(_ router: InMemoryZenohRouter, _ name: String) throws(ZenohErr
     withExtendedLifetime((rig.binding, alice)) {}
 }
 
+/// docs/adr/0085, section 3.4: an answer to one member goes the current session's way, which puts it on that
+/// member's inbox under the group's name, and is refused as retryable while no session is open. Red if the
+/// reopening binding sends it the group's way, which reaches no inbox of the member.
+@Test func anAnswerToOneMemberGoesOnTheCurrentSessionToItsInbox() throws {
+    let rig = try makeRig()
+    let received = Told()
+    let bob = try ZenohInbox.open(client: rig.router.connect(), machine: "bob") { received.add($0) }
+    rig.router.settle()
+
+    #expect(rig.binding.transmitTo(peer: "people", member: "bob", bytes: [7]) == nil)
+    rig.router.settle()
+    #expect(received.all.contains(.received(peer: "people", bytes: [7])), "bob reads it as the group's")
+
+    rig.router.drop(rig.factory.latest!, words: "link reset")
+    rig.router.settle()
+    #expect(rig.binding.transmitTo(peer: "people", member: "bob", bytes: [8])?.retryable == true)
+    withExtendedLifetime((rig.binding, bob)) {}
+}
+
 @Test func aFailedAttemptWaitsLongerEachTimeAndTheSuccessStartsTheBackoffOver() throws {
     let rig = try makeRig()
     rig.router.drop(rig.factory.latest!, words: "link reset")

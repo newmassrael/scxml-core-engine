@@ -198,6 +198,26 @@ func sendRequest(_ event: String, target: String = "#server", sendID: String = "
         #expect(server.closeCodes.next() == 1003)
     }
 
+    /// docs/adr/0085, section 3.4: an answer to one member of a group goes on the link to the server, the
+    /// client's one way, as it came, and is refused while no link is open. Red if the client refuses it on
+    /// an open link or writes it anywhere else.
+    @Test func anAnswerToOneMemberGoesOnTheLinkToTheServer() throws {
+        let server = try TestServer()
+        defer { server.shutdown() }
+        let events = Inbox<LinkEvent>()
+        let link = try client(server, events: events)
+        #expect(
+            link.transmitTo(peer: "server", member: "tablet", bytes: [1, 2, 3])?.retryable == true,
+            "no link is open")
+        link.connect()
+        let ready = try #require(events.next())
+        #expect(ready == .ready(peer: "server"))
+
+        #expect(link.transmitTo(peer: "server", member: "tablet", bytes: [1, 2, 3]) == nil)
+        #expect(server.received.next() == [1, 2, 3])
+        link.close()
+    }
+
     @Test func aSendBeforeTheLinkIsOpenIsARetryableFailure() throws {
         let server = try TestServer()
         defer { server.shutdown() }

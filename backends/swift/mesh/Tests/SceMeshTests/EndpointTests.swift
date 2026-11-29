@@ -12,11 +12,22 @@ private final class Recorder: Transport {
     var sent: [(peer: String, bytes: [UInt8])] = []
     var failures: [TransportFailure] = []
 
+    /// What it sent one member of a group: the group, the member and the bytes.
+    var sentTo: [(peer: String, member: String, bytes: [UInt8])] = []
+
     func transmit(peer: String, bytes: [UInt8]) -> TransportFailure? {
         if !failures.isEmpty {
             return failures.removeFirst()
         }
         sent.append((peer, bytes))
+        return nil
+    }
+
+    func transmitTo(peer: String, member: String, bytes: [UInt8]) -> TransportFailure? {
+        if !failures.isEmpty {
+            return failures.removeFirst()
+        }
+        sentTo.append((peer, member, bytes))
         return nil
     }
 }
@@ -323,5 +334,61 @@ private final class Host {
         let vector = try decodeEnvelope(last.bytes)
         #expect(vector.pattern == .causalVector)
         #expect(endpoint.takeHostErrors().isEmpty)
+    }
+
+    /// docs/adr/0085, section 3.4: the answer to a vector is handed to the transport for the one member
+    /// that sent the vector. The laptop lost the phone's change and has heard the phone's vector, so its
+    /// own names the phone, which answers it. Red if the endpoint hands the answer to `transmit`, the
+    /// group's way.
+    @Test func anAnswerToAVectorGoesToTheMemberThatSentIt() throws {
+        func copy(_ machine: String, _ n: UInt8) throws -> (endpoint: Endpoint, wire: Recorder) {
+            let wire = Recorder()
+            let router = Router(machine: machine, dedupWindow: 8, gapTimeoutMs: 50)
+            router.addPeer(
+                "people",
+                config: PeerConfig(
+                    transport: "wss",
+                    buffer: nil,
+                    retry: nil,
+                    stampSequence: false,
+                    delivery: Delivery(dedup: false, ordered: false),
+                    responders: ["people"],
+                    deadlineMs: nil,
+                    replyEvents: [],
+                    causal: CausalGroup(name: "people", epoch: 0, view: ["phone/phone_list", "laptop/laptop_list"])
+                ))
+            let endpoint = Endpoint(router: router, transport: wire, environment: Fixed())
+            try endpoint.startCausal("people", start: .newIncarnation(causalReplica(n)), room: 64, announceEveryMs: 100)
+            return (endpoint, wire)
+        }
+        let phone = try copy("phone_list", 1)
+        let laptop = try copy("laptop_list", 2)
+
+        phone.endpoint.peerReady("people")
+        let mark = try #require(phone.wire.sent.last)
+        laptop.endpoint.receive(peer: "people", bytes: mark.bytes)
+        let dot = Dot(replica: causalReplica(1), seq: 1)
+        phone.endpoint.send(sendRequest("#people", "edit", #"{"n":1}"#))
+        #expect(phone.endpoint.takeVerdicts() == [CausalPeerVerdict(peer: "people", verdict: .accepted(dot))])
+        phone.endpoint.committed(peer: "people", dot: dot)
+        #expect(phone.wire.sent.count == 2, "the change left the group's way, after the vector")
+        phone.wire.sent.removeAll()
+
+        laptop.endpoint.peerReady("people")
+        let vector = try #require(laptop.wire.sent.last)
+        phone.endpoint.receive(peer: "people", bytes: vector.bytes)
+        #expect(phone.wire.sent.isEmpty, "nothing went the group's way")
+        #expect(phone.wire.sentTo.count == 1)
+        let answer = try #require(phone.wire.sentTo.first)
+        #expect(answer.peer == "people")
+        #expect(answer.member == "laptop_list")
+        laptop.endpoint.receive(peer: "people", bytes: answer.bytes)
+        let names = try laptop.endpoint.takeCalls().map { call in
+            guard case let .raise(event) = call else {
+                throw Unexpected(description: "expected only events, got \(call)")
+            }
+            return event.name
+        }
+        #expect(names == ["edit"])
     }
 }
