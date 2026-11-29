@@ -33,7 +33,7 @@
 //! line and column of the same text in the source, and a diagnostic raised against
 //! a variant points into the document the author wrote.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use crate::feature_model::{Configuration, FeatureModel};
@@ -289,6 +289,20 @@ impl ProductLine {
             }
         }
         blank(source, blanked)
+    }
+
+    /// The features the conditions of the document name, by name and in
+    /// order of their names: of each condition, the features that its least
+    /// configurations are the closures of, so a feature another named one
+    /// requires is not named again.
+    pub fn mentioned_features(&self) -> Vec<&str> {
+        let mut names: BTreeSet<&str> = BTreeSet::new();
+        for gate in &self.gates {
+            for least in gate.effective.least_configurations() {
+                names.extend(self.model.generators(least));
+            }
+        }
+        names.into_iter().collect()
     }
 
     /// The features some condition of the document mentions, with everything

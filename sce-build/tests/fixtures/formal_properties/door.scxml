@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0115, D15 and ADR 0057: a machine written against a feature
+     model, judged as the variant its exploration names. A door opened and
+     closed from outside; built with `alarm`, a tamper while it is closed
+     counts an alarm, and built without it the door takes no tamper. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="ecmascript" name="door" initial="closed">
+  <sce:import kind="feature-model" src="door_features.scxml" as="features"/>
+  <datamodel>
+    <data id="alarms" expr="0"/>
+  </datamodel>
+  <state id="closed">
+    <transition event="open" target="opened"/>
+    <transition event="tamper" sce:requires="alarm">
+      <assign location="alarms" expr="alarms + 1"/>
+    </transition>
+  </state>
+  <state id="opened">
+    <transition event="close" target="closed"/>
+  </state>
+</scxml>

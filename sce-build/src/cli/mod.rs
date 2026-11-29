@@ -4280,6 +4280,14 @@ enum Commands {
         /// configuration's `MaxOutside`; none when not given.
         #[arg(long, requires = "jani")]
         max_outside: Option<u32>,
+        /// Write the model of the variant these features denote, mirroring
+        /// `generate --features` (ADR 0057 §6): comma-separated, `--features`
+        /// alone for the variant with no feature on, the selection held to
+        /// the document's feature model. A model is of one variant: without
+        /// it a document that carries feature conditions is refused, naming
+        /// the features they name.
+        #[arg(long, value_delimiter = ',', num_args = 0.., value_name = "FEATURE")]
+        features: Option<Vec<String>>,
     },
 
     /// Judge recorded broadcast-log histories for linearizability (ADR 0062
@@ -5120,6 +5128,7 @@ pub fn main() {
             jani,
             outside,
             max_outside,
+            features,
         } => {
             let jani = jani.then(|| crate::formal::document_jani::Environment {
                 outside: outside
@@ -5130,6 +5139,7 @@ pub fn main() {
             });
             cmd_model(
                 &scxml,
+                selected_features(features).as_deref(),
                 module.as_deref(),
                 w3c_verdict,
                 jani.as_ref(),
@@ -17228,18 +17238,16 @@ fn cmd_formal(judge: FormalCommand) {
 /// environment `jani` gives. See `Commands::Model`.
 fn cmd_model(
     scxml: &str,
+    features: Option<&[String]>,
     module: Option<&str>,
     w3c_verdict: bool,
     jani: Option<&crate::formal::document_jani::Environment>,
     error_format: ErrorFormat,
 ) {
-    let mut parser = crate::parser::SCXMLParser::new();
-    let mut model = parser
-        .parse_file(scxml)
+    // The model the generator receives, of the variant `--features` selects
+    // where it is given, so the tables are the ones its code is printed from.
+    let model = crate::formal::document_model::read_document(scxml, features)
         .unwrap_or_else(|e| error_format.emit_and_exit(&e, "SCXML parse error: "));
-    // The model the generator receives, so the tables are the ones its code
-    // is printed from.
-    crate::analyzer::analyze(&mut model, scxml);
     let options = crate::formal::document_model::Options {
         module,
         w3c_verdict,

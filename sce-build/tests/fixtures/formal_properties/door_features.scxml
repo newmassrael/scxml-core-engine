@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0115, D15 and ADR 0057: the features the door is written
+     against. Only `alarm` gates anything; `chime` is declared and gates
+     nothing, so a refusal that names the features the conditions name
+     names `alarm` alone. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="feature-model" name="door_features">
+  <sce:feature name="alarm"/>
+  <sce:feature name="chime"/>
+</scxml>

@@ -26,8 +26,9 @@ use crate::document_tables::{DocumentTables, StateKind, TargetRef, TransitionOri
 use crate::ecmascript::parser::parse_expression;
 use crate::ecmascript::{BinOp, Expr, ExprKind, LogicalOp, UnaryOp};
 use crate::event_descriptor::EventDescriptor;
-use crate::forge::error::SourceLocation;
+use crate::forge::error::{ForgeError, Located, SourceLocation};
 use crate::model::{Action, Datamodel, SCXMLModel};
+use crate::parser::SCXMLParser;
 
 use super::FormalError;
 
@@ -147,8 +148,13 @@ pub enum Construct {
     Datamodel(&'static str),
     /// `binding="late"`: the model binds every `<data>` when it starts.
     LateBinding,
-    /// Feature conditions (ADR 0057): a model is of one variant.
-    FeatureConditions,
+    /// Feature conditions (ADR 0057) read with no selection of features: a
+    /// model is of one variant. `model` is the feature model's name and
+    /// `mentioned` the features the conditions name.
+    FeatureConditions {
+        model: String,
+        mentioned: Vec<String>,
+    },
     /// A test component (docs/SCE_TEST_PROFILE.md), whose profile the model
     /// does not run.
     TestComponent,
@@ -211,10 +217,21 @@ impl fmt::Display for Construct {
             Construct::LateBinding => {
                 f.write_str("late binding, where the model binds every <data> when it starts")
             }
-            Construct::FeatureConditions => f.write_str(
-                "feature conditions (ADR 0057): a model is of one variant, written as a plain \
-                 document by `sce-codegen project`",
-            ),
+            Construct::FeatureConditions { model, mentioned } => {
+                write!(
+                    f,
+                    "feature conditions over the feature model `{model}` (ADR 0057)"
+                )?;
+                if !mentioned.is_empty() {
+                    let named: Vec<String> =
+                        mentioned.iter().map(|name| format!("`{name}`")).collect();
+                    write!(f, ", naming {}", named.join(", "))?;
+                }
+                f.write_str(
+                    ": a model is of one variant, and no selection of features names it \
+                     (`--features`, or the `features` of an exploration or a manifest)",
+                )
+            }
             Construct::TestComponent => {
                 f.write_str("a test component, whose profile the model does not run")
             }
@@ -277,6 +294,27 @@ impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}: {}", self.place, self.construct)
     }
+}
+
+/// The statechart at `path`, analysed as the generator receives it, so its
+/// tables are the ones its code is printed from: where `features` is given,
+/// the variant of the document they select (ADR 0057 §6), read through the
+/// projection `generate --features` reads, which holds the selection to the
+/// document's feature model; where it is not, the document as written, whose
+/// feature conditions [`write`] refuses by name. Every judge that writes a
+/// document's model reads the document here, and `sce-codegen model` too.
+pub fn read_document(
+    path: &str,
+    features: Option<&[String]>,
+) -> Result<SCXMLModel, Located<ForgeError>> {
+    let parser = SCXMLParser::new();
+    let mut parser = match features {
+        Some(features) => parser.with_features(features.to_vec()),
+        None => parser,
+    };
+    let mut model = parser.parse_file(path)?;
+    crate::analyzer::analyze(&mut model, path);
+    Ok(model)
 }
 
 /// The model of `model`, read from `document` (the path the module names as
@@ -865,8 +903,18 @@ impl<'m> Writer<'m> {
         if model.binding == "late" {
             self.refuse("the document", Construct::LateBinding);
         }
-        if model.product_line.is_some() {
-            self.refuse("the document", Construct::FeatureConditions);
+        if let Some(line) = &model.product_line {
+            self.refuse(
+                "the document",
+                Construct::FeatureConditions {
+                    model: line.model_name().to_string(),
+                    mentioned: line
+                        .mentioned_features()
+                        .into_iter()
+                        .map(str::to_string)
+                        .collect(),
+                },
+            );
         }
         if model.test_component.is_some() {
             self.refuse("the document", Construct::TestComponent);
@@ -2243,7 +2291,6 @@ fn push_case(text: &mut String, arms: &[(String, String)]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::parser::SCXMLParser;
 
     /// `text` parsed and analysed, as `sce-codegen model` receives a document.
     fn model_of(text: &str) -> SCXMLModel {

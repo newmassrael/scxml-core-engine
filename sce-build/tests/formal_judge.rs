@@ -304,3 +304,57 @@ fn a_recorded_judgement_is_read_only_of_what_it_judged() {
         "{other_record}"
     );
 }
+
+/// Run `sce-codegen --error-format=json model ...`, and answer its status, the
+/// module it wrote and its one diagnostic record.
+fn model(args: &[&str]) -> (Option<i32>, String, Option<serde_json::Value>) {
+    let ran = Command::new(env!("CARGO_BIN_EXE_sce-codegen"))
+        .arg("--error-format=json")
+        .arg("model")
+        .args(args)
+        .output()
+        .expect("sce-codegen runs");
+    let stdout = String::from_utf8_lossy(&ran.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&ran.stderr);
+    let record = stderr
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .find(|value| value.get("code").is_some());
+    (ran.status.code(), stdout, record)
+}
+
+/// `sce-codegen model --features` writes the model of the variant the
+/// features select, as `generate --features` generates it (ADR 0057 §6), and
+/// a document with feature conditions has no model without them, refused
+/// naming the features they name. Turns red if the selection is not given the
+/// projection (the transition only `alarm` keeps would be in both models or
+/// in neither), or if the refusal loses what there is to choose.
+#[test]
+fn the_model_of_a_variant_is_written_with_the_features_that_select_it() {
+    let door = properties_fixture("door.scxml");
+    let tamper = r#"{<<"tamper">>}"#;
+    let (status, alarmed, record) = model(&[shown(&door), "--features=alarm"]);
+    assert_eq!(status, Some(0), "{record:?}");
+    assert!(alarmed.contains(tamper), "{alarmed}");
+    let (status, plain, record) = model(&[shown(&door), "--features="]);
+    assert_eq!(status, Some(0), "{record:?}");
+    assert!(plain.contains("---- MODULE"), "{plain}");
+    assert!(!plain.contains(tamper), "{plain}");
+    let (status, written, record) = model(&[shown(&door)]);
+    assert_eq!(status, Some(7), "{written}");
+    let record = record.expect("a diagnostic record");
+    assert_eq!(record["code"], "formal/no-translation", "{record}");
+    assert!(
+        record["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("`door_features` (ADR 0057), naming `alarm`:")),
+        "{record}"
+    );
+    let (status, _, record) = model(&[shown(&door), "--features=siren"]);
+    assert_eq!(status, Some(3), "{record:?}");
+    let record = record.expect("a diagnostic record");
+    assert_eq!(
+        record["code"], "validation/feature-selection-undeclared",
+        "{record}"
+    );
+}
