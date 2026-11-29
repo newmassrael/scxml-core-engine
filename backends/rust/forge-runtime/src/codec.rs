@@ -1363,7 +1363,13 @@ pub fn measure<C: SourceWrite<S>, S: ?Sized>(
 // ── Tags a default arm holds ────────────────────────────────────
 
 /// The tags a codec's default arm holds (docs/adr/0065 §6 R3): every value from 0
-/// to [`Self::max`], the largest its bits hold, except the tags its arms name.
+/// to [`Self::max`], the largest its bits hold, that sets no bit of
+/// [`Self::except`], except the tags its arms name.
+///
+/// A tag that leaves flags of its carrier out (`tag-except`, docs/adr/0100 §1.1)
+/// is read with their bits cleared, so no tag of it sets one: its space is the
+/// masked domain [`Self::masked`] states. Every other tag leaves nothing out,
+/// and [`Self::new`] states its space.
 ///
 /// The set is a function of the tag's bits and the arms' tags alone, so two
 /// codecs whose arms hold different bodies under the same tags have the same set,
@@ -1372,6 +1378,7 @@ pub fn measure<C: SourceWrite<S>, S: ?Sized>(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TagSpace {
     max: u64,
+    except: u64,
     known: &'static [(u64, u64)],
 }
 
@@ -1382,21 +1389,92 @@ impl TagSpace {
     ///
     /// Panics when `known` breaks that, which in a constant is a compile error.
     pub const fn new(max: u64, known: &'static [(u64, u64)]) -> Self {
+        Self::masked(max, 0, known)
+    }
+
+    /// The tags from 0 to `max` that set no bit of `except`, outside `known`:
+    /// the space of a tag that leaves the flags whose bits are `except` out
+    /// (docs/adr/0100 §1.1). `known` lists the arms' tags as runs `(first,
+    /// last)`, each of the domain's tags from `first` to `last`: ascending,
+    /// each at most `max`, its ends tags of the domain, and with a tag of the
+    /// domain between one run and the next. A run that touches the next within
+    /// the domain is one run.
+    ///
+    /// Panics when `known` breaks that, which in a constant is a compile error.
+    /// With `except` 0 it is [`Self::new`].
+    ///
+    /// The domain is part of the set: a header of 8 bits whose tag leaves bit 7
+    /// out admits no tag with it set, so its unknown tag converts into one of a
+    /// tag that leaves nothing out and names the same arm:
+    ///
+    /// ```
+    /// use sce_forge_runtime::codec::{Admitted, TagSpace, UnknownTag};
+    /// #[derive(Clone, Copy)]
+    /// struct Masked(u8);
+    /// impl UnknownTag for Masked {
+    ///     const SPACE: TagSpace = TagSpace::masked(0xFF, 0x80, &[(0x21, 0x21)]);
+    ///     fn widened(self) -> u64 { u64::from(self.0) }
+    ///     fn from_admitted(tag: u64, _: Admitted) -> Self { Self(tag as u8) }
+    /// }
+    /// #[derive(Clone, Copy)]
+    /// struct Whole(u8);
+    /// impl UnknownTag for Whole {
+    ///     const SPACE: TagSpace = TagSpace::new(0xFF, &[(0x21, 0x21)]);
+    ///     fn widened(self) -> u64 { u64::from(self.0) }
+    ///     fn from_admitted(tag: u64, _: Admitted) -> Self { Self(tag as u8) }
+    /// }
+    /// fn convert(masked: Masked) -> Whole { Whole::from_unknown(masked) }
+    /// # fn main() {
+    /// #     assert_eq!(convert(Masked(0x05)).0, 0x05);
+    /// #     assert!(Masked::SPACE.admits(0x7F) && !Masked::SPACE.admits(0x85));
+    /// # }
+    /// ```
+    ///
+    /// and the other way does not build, since the whole tag admits 0x80:
+    ///
+    /// ```compile_fail,E0080
+    /// use sce_forge_runtime::codec::{Admitted, TagSpace, UnknownTag};
+    /// #[derive(Clone, Copy)]
+    /// struct Masked(u8);
+    /// impl UnknownTag for Masked {
+    ///     const SPACE: TagSpace = TagSpace::masked(0xFF, 0x80, &[(0x21, 0x21)]);
+    ///     fn widened(self) -> u64 { u64::from(self.0) }
+    ///     fn from_admitted(tag: u64, _: Admitted) -> Self { Self(tag as u8) }
+    /// }
+    /// #[derive(Clone, Copy)]
+    /// struct Whole(u8);
+    /// impl UnknownTag for Whole {
+    ///     const SPACE: TagSpace = TagSpace::new(0xFF, &[(0x21, 0x21)]);
+    ///     fn widened(self) -> u64 { u64::from(self.0) }
+    ///     fn from_admitted(tag: u64, _: Admitted) -> Self { Self(tag as u8) }
+    /// }
+    /// fn convert(whole: Whole) -> Masked { Masked::from_unknown(whole) }
+    /// # fn main() { convert(Whole(0x80)); }
+    /// ```
+    pub const fn masked(max: u64, except: u64, known: &'static [(u64, u64)]) -> Self {
         let mut i = 0;
         while i < known.len() {
             let (first, last) = known[i];
             assert!(first <= last, "a known run ends before it starts");
             assert!(last <= max, "a known run is past the largest tag");
+            assert!(
+                first & except == 0 && last & except == 0,
+                "a known run starts or ends on a tag that sets an excepted bit"
+            );
             if i + 1 < known.len() {
                 let next = known[i + 1].0;
+                // The least tag of the domain past `last`, which lies before
+                // `next` exactly when a tag of the domain parts the two runs.
+                let between = last < next
+                    && matches!(Self::next_in(except, last + 1), Some(tag) if tag < next);
                 assert!(
-                    last < next && last + 1 < next,
+                    between,
                     "known runs are not ascending with a gap between them"
                 );
             }
             i += 1;
         }
-        Self { max, known }
+        Self { max, except, known }
     }
 
     /// The largest tag the bits hold.
@@ -1404,30 +1482,182 @@ impl TagSpace {
         self.max
     }
 
+    /// The bits no tag of the space sets: those of the flags the tag leaves
+    /// out, 0 for a tag that leaves nothing out.
+    pub const fn except(&self) -> u64 {
+        self.except
+    }
+
     /// Whether a default arm holds `tag`.
     pub const fn admits(&self, tag: u64) -> bool {
-        tag <= self.max && !Self::covered(self.known, tag, tag)
+        tag <= self.max && tag & self.except == 0 && !Self::covered(self.known, tag, tag)
     }
 
     /// Whether every tag `other` admits is one `self` admits.
     ///
-    /// The tags `self` refuses below `other.max` are its known runs and the tags
-    /// past its own `max`; `other` admits none of them exactly when each such run
-    /// lies inside one of `other`'s known runs. Its runs have gaps between them,
-    /// so a run their union covers lies inside one of them.
+    /// The tags `other` admits are those of its domain (no bit of
+    /// `other.except`, at most `other.max`) in the gaps its known runs leave:
+    /// from 0 to before its first run, between two runs, and after its last
+    /// run up to `other.max`. Each gap is an interval of integers, and the tags
+    /// of the domain in it are those from `lo`, the least of them, to `hi`, the
+    /// greatest. `self` admits each of them exactly when
+    ///
+    /// 1. `hi <= self.max`, since `hi` is the greatest of them;
+    /// 2. none sets a bit of `self.except`. Numbering the domain of `other` by
+    ///    the bits it keeps (the bits of each tag outside `other.except`, packed
+    ///    low) is increasing and one to one, so the tags from `lo` to `hi` are
+    ///    the numbers from `lo`'s to `hi`'s, every one of them, and a tag sets
+    ///    a bit of `self.except` exactly when its number sets the packed place
+    ///    of that bit. The least number from `lo`'s on that sets one is found
+    ///    directly, and none does exactly when it is past `hi`'s;
+    /// 3. none is in a known run of `self`: for each run, the least tag of the
+    ///    domain in both it and the gap is past the end of the two.
+    ///
+    /// Every tag `other` admits is in one gap, so these hold for every gap
+    /// exactly when `self` admits every tag `other` admits.
     pub const fn includes(&self, other: &TagSpace) -> bool {
+        let mut start: Option<u64> = Some(0);
         let mut i = 0;
-        while i < self.known.len() {
-            let (first, last) = self.known[i];
-            if first <= other.max {
-                let last = if last < other.max { last } else { other.max };
-                if !Self::covered(other.known, first, last) {
-                    return false;
+        while i <= other.known.len() {
+            let Some(from) = start else {
+                return true;
+            };
+            // The gap before run `i`, or after the last run up to `other.max`.
+            let gap = if i < other.known.len() {
+                let (first, last) = other.known[i];
+                start = last.checked_add(1);
+                if first == 0 {
+                    None
+                } else {
+                    Some((from, first - 1))
                 }
+            } else if from <= other.max {
+                Some((from, other.max))
+            } else {
+                None
+            };
+            if matches!(gap, Some((a, b)) if a <= b && !self.admits_every(other.except, a, b)) {
+                return false;
             }
             i += 1;
         }
-        other.max <= self.max || Self::covered(other.known, self.max + 1, other.max)
+        true
+    }
+
+    /// Whether `self` admits every tag from `a` to `b` that sets no bit of
+    /// `except`: the three conditions [`Self::includes`] proves.
+    const fn admits_every(&self, except: u64, a: u64, b: u64) -> bool {
+        let Some(lo) = Self::next_in(except, a) else {
+            return true;
+        };
+        let hi = Self::prev_in(except, b);
+        if lo > hi {
+            return true;
+        }
+        if hi > self.max {
+            return false;
+        }
+        let kept = !except;
+        let places = Self::pack(self.except & kept, kept);
+        if places != 0 {
+            let (from, to) = (Self::pack(lo, kept), Self::pack(hi, kept));
+            if Self::least_setting(from, places) <= to {
+                return false;
+            }
+        }
+        let mut i = 0;
+        while i < self.known.len() {
+            let (first, last) = self.known[i];
+            let from = if first > lo { first } else { lo };
+            let to = if last < hi { last } else { hi };
+            if from <= to && matches!(Self::next_in(except, from), Some(tag) if tag <= to) {
+                return false;
+            }
+            i += 1;
+        }
+        true
+    }
+
+    /// The least tag at least `tag` that sets no bit of `except`, or `None`
+    /// where every one past it does. Each step clears the highest excepted
+    /// bit `tag` sets, with every bit below it, and carries into the bit
+    /// above, so it moves up and ends within 64 steps.
+    const fn next_in(except: u64, tag: u64) -> Option<u64> {
+        let mut tag = tag;
+        loop {
+            let set = tag & except;
+            if set == 0 {
+                return Some(tag);
+            }
+            let high = 63 - set.leading_zeros();
+            let below = if high == 63 {
+                u64::MAX
+            } else {
+                (2u64 << high) - 1
+            };
+            match (tag | below).checked_add(1) {
+                Some(next) => tag = next,
+                None => return None,
+            }
+        }
+    }
+
+    /// The greatest tag at most `tag` that sets no bit of `except`: `tag`
+    /// with the highest excepted bit it sets cleared and every bit below it
+    /// that is not excepted set. No bit above it is excepted, so one step.
+    const fn prev_in(except: u64, tag: u64) -> u64 {
+        let set = tag & except;
+        if set == 0 {
+            return tag;
+        }
+        let high = 63 - set.leading_zeros();
+        let through = if high == 63 {
+            u64::MAX
+        } else {
+            (2u64 << high) - 1
+        };
+        let below = (1u64 << high) - 1;
+        (tag & !through) | (below & !except)
+    }
+
+    /// The bits of `value` at the places `kept` names, packed low in order.
+    const fn pack(value: u64, kept: u64) -> u64 {
+        let mut out = 0u64;
+        let mut place = 0u32;
+        let mut bit = 0u32;
+        while bit < 64 {
+            if (kept >> bit) & 1 == 1 {
+                out |= ((value >> bit) & 1) << place;
+                place += 1;
+            }
+            bit += 1;
+        }
+        out
+    }
+
+    /// The least number at least `from` that sets a bit of `places`, which is
+    /// not 0: `from` itself where it sets one, and otherwise, for each bit of
+    /// `places`, `from` with that bit set and every bit below it cleared,
+    /// the least of them. A number past `u64::MAX` is none, read as the
+    /// largest.
+    const fn least_setting(from: u64, places: u64) -> u64 {
+        if from & places != 0 {
+            return from;
+        }
+        let mut least = u64::MAX;
+        let mut bit = 0u32;
+        while bit < 64 {
+            if (places >> bit) & 1 == 1 {
+                // `from` does not set this bit, so setting it and clearing those
+                // below gives a larger number that keeps `from`'s higher bits.
+                let candidate = ((from >> bit) | 1) << bit;
+                if candidate < least {
+                    least = candidate;
+                }
+            }
+            bit += 1;
+        }
+        least
     }
 
     /// Whether one of `runs` holds every tag from `first` to `last`.
@@ -3248,5 +3478,85 @@ mod tests {
     #[should_panic(expected = "a known run is past the largest tag")]
     fn a_run_past_the_largest_tag_is_refused() {
         let _ = TagSpace::new(3, &[(0, 4)]);
+    }
+
+    #[test]
+    fn a_masked_tag_space_admits_the_tags_of_its_domain_no_arm_names() {
+        // An 8-bit header whose tag leaves bit 7 out, with three arms.
+        let space = TagSpace::masked(0xFF, 0x80, &[(0x21, 0x21), (0x33, 0x33), (0x42, 0x42)]);
+        assert_eq!(space.except(), 0x80);
+        for tag in 0..=0x1FF {
+            let expected = tag <= 0xFF && tag & 0x80 == 0 && !matches!(tag, 0x21 | 0x33 | 0x42);
+            assert_eq!(space.admits(tag), expected, "tag {tag:#x}");
+        }
+    }
+
+    #[test]
+    fn a_tag_space_with_no_bit_left_out_is_the_unmasked_one() {
+        assert_eq!(
+            TagSpace::masked(7, 0, &[(0, 2)]),
+            TagSpace::new(7, &[(0, 2)])
+        );
+    }
+
+    #[test]
+    fn masked_tag_spaces_include_one_another_exactly_when_every_tag_says_so() {
+        let spaces = [
+            TagSpace::new(15, &[(0, 2)]),
+            TagSpace::new(15, &[(0, 7)]),
+            TagSpace::masked(15, 0x8, &[(0, 2)]),
+            TagSpace::masked(15, 0x8, &[(0, 7)]),
+            TagSpace::masked(15, 0x8, &[]),
+            TagSpace::masked(15, 0x4, &[(0, 1)]),
+            TagSpace::masked(15, 0xC, &[(1, 1)]),
+            TagSpace::masked(15, 0x1, &[(2, 2), (6, 6)]),
+            TagSpace::masked(15, 0x6, &[(0, 0), (8, 9)]),
+            TagSpace::masked(7, 0x2, &[(0, 0)]),
+            TagSpace::masked(31, 0x10, &[(0, 7)]),
+            TagSpace::masked(31, 0x5, &[(2, 10)]),
+        ];
+        for wide in &spaces {
+            for narrow in &spaces {
+                assert_eq!(
+                    wide.includes(narrow),
+                    includes_by_every_tag(wide, narrow),
+                    "{wide:?} includes {narrow:?}"
+                );
+            }
+        }
+        // The domain decides: the whole tag admits 8, which the masked one
+        // leaves out, so only the whole one includes the other.
+        assert!(spaces[0].includes(&spaces[2]));
+        assert!(!spaces[2].includes(&spaces[0]));
+    }
+
+    #[test]
+    fn the_largest_masked_tag_space_is_decided_without_overflow() {
+        let top = 1u64 << 63;
+        let masked = TagSpace::masked(u64::MAX, top, &[(0, 2)]);
+        let whole = TagSpace::new(u64::MAX, &[(0, 2)]);
+        assert!(masked.admits(top - 1));
+        assert!(!masked.admits(u64::MAX));
+        assert!(whole.includes(&masked));
+        assert!(!masked.includes(&whole));
+        // Every even tag is an arm's, so this space admits none: every space
+        // includes it, and it includes none that admits a tag.
+        let none = TagSpace::masked(u64::MAX, 1, &[(0, u64::MAX - 1)]);
+        assert!(!(0..=64).any(|t| none.admits(t)) && !none.admits(u64::MAX));
+        assert!(masked.includes(&none));
+        assert!(!none.includes(&masked));
+    }
+
+    #[test]
+    #[should_panic(expected = "known runs are not ascending with a gap between them")]
+    fn runs_that_touch_within_the_domain_are_refused_as_one_run_written_twice() {
+        // 4 to 7 set bit 2, which the tag leaves out: 3 and 8 are neighbours.
+        let _ = TagSpace::masked(15, 0x4, &[(0, 3), (8, 8)]);
+    }
+
+    #[test]
+    #[should_panic(expected = "a known run starts or ends on a tag that sets an excepted bit")]
+    fn a_run_on_a_tag_outside_the_domain_is_refused() {
+        let _ = TagSpace::masked(15, 0x8, &[(8, 8)]);
     }
 }
