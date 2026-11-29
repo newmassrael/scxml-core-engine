@@ -1,0 +1,226 @@
+# ADR 0168 — Every static document an image ships is printed as its own transitions; the tables stay as the interpreter and the oracle
+
+- Status: Proposed (2026-11-29). Accepted per stage on the criteria of section "Acceptance", which are fixed here,
+  before any measurement of this record. The owner's ruling of 2026-11-29 (relayed by the consumer) makes a stage
+  that passes them accepted with no further acceptance step; a stage that fails one is followed first by the record
+  that repairs that axis.
+- Date: 2026-11-29
+- Supersedes: ADR 0159 (Rejected 2026-11-29). Its prototype (the effect plan, `CompiledRun`, the compiled template,
+  both differential tests) is taken by cherry-pick, so each change keeps its `Change-Id`.
+- Amends: ADR 0064 decision 6 (as ADR 0159 proposed it: a document's class, a fact of the document, decides which
+  form the name a host uses stands for; no feature, `cfg` or build option chooses), ADR 0125 decisions 1 and 2 (a
+  document's fixed facts are computed when it is built: here every fact the tables hold, for every static document,
+  not only the class whose exit and entry sets are fixed).
+- Related: ADR 0129 and ADR 0135 (a printed step lost to a measurement, and why), ADR 0148 (the reactive class),
+  ADR 0118 (Proposed: a document's cost from the plan its code is printed from), ADR 0089 (the transition observer),
+  ADR 0084 (the inbox), W3C SCXML Appendix D (the algorithm both forms implement).
+- Requested by: a downstream bare-metal consumer, 2026-11-28, and the owner's ruling of 2026-11-29.
+
+## Context
+
+ADR 0159 printed a document of the reactive class whose content is host calls as its own transition body, and the
+consumer measured it on its transport image: three machines took 1,123 B of text and no named rodata, the image linked
+no symbol of the engine, the open path fell from 53,400 to 46,083 Ir and receive stayed equal; the transport row fell by
+4,860 B where the record asked for 5,000. ADR 0159 was rejected by that rule and the rule was not moved after the data.
+
+The shortfall is explained (ADR 0159, "Measurement and verdict"): the estimate of about 6,700 B counted the three
+machines' tables (about 1,800 B), which are read-only data, and the row counts text only. On the code side the estimate
+and the measurement agree to 2 bytes. ADR 0159 measured a gain and threw it away because the gain missed a prediction;
+ADR 0129 had made the opposite error, accepting a printed step on an estimate that a measurement then refuted. This
+record keeps both apart: a prediction is written down to test the model, and only the measured dominance of section
+"Acceptance" accepts.
+
+And ADR 0159's scope could not reach what the consumer pays for. An image saves the runtime's engine only when no
+machine in it is in table form: the consumer's peer image still links 80 symbols of `sce_rust_runtime` (6,125 B)
+for its scouting, peer table, application link, clock standing, stream supervisor, replay publisher, multicast and
+supervision machines. A form that only one class of document takes leaves the engine in every image that holds one
+document outside the class.
+
+## Decision
+
+### 1. One source, one semantics, two forms
+
+The document and Appendix D are the only source of what a machine does. Every static document (one the generator
+prints for a backend, with its data model lowered at build time) is printed in its **compiled form**, which an image
+ships, and its **table form**, which stays for two uses only:
+
+- the interpreter of a document read at run time (the simulator, the analyser, a document injected into a running
+  system), and
+- the oracle of the differential proof of decision 6.
+
+No shipped image links the table engine. A host names one alias per machine (ADR 0159 decision 4 as proposed:
+`<Machine>Machine<A>` and `<MACHINE>_FORM`), and the alias of a static document is its compiled form. The table form
+is still printed beside it, and a form a host does not name is not linked.
+
+### 2. The compiled form is the interpreter specialised to the document
+
+What the compiled form computes is what Appendix D computes on the document's tables, with every fact that depends
+only on the document evaluated by the generator: in the textbook's terms, the interpreter partially evaluated on its
+static input (the first Futamura projection), printed as code rather than left to the optimiser. ADR 0129 is the
+evidence that it must be printed: its arms carried the general algorithm, copied, and fat LTO did not fold the
+tables away. Each fact below is computed by one producer in `sce-build` (the effect plan, `EffectPlan::of`,
+extended from ADR 0159), and each template prints the plan and derives nothing of it.
+
+- **The configuration.** A document with no `<parallel>` has one atomic state active, and its configuration is that
+  state and its ancestors, a constant of it: the configuration is one state number. A document with `<parallel>` has
+  a configuration that is a set of states, held as a bit set of the document's states in document order (the runtime's
+  `StateSet`). Both encodings are injective images of Appendix D's configuration. Which one a document takes is a
+  fact of the document, decided by the generator.
+- **Selection.** For each atomic state and each event the machine numbers, the candidates are the transitions of the
+  state and its ancestors in the order Appendix D asks them, up to the first with no guard (ADR 0135's candidate rows).
+  The compiled selection is a `match` on the state and the event whose arms ask the guards as `if`s in that order. In
+  a document with `<parallel>`, each region's arm is reached by a test of its states' bits, and the regions are asked in
+  document order.
+- **Conflicts.** Appendix D removes a transition whose exit set meets that of one selected before it. For two enabled
+  transitions both exit sets are taken from one configuration that holds both sources, and a targetless transition
+  exits nothing. So whether two transitions conflict is a fixed relation over the document's transitions: they conflict
+  when both have targets and their domains are the same state or one domain is a descendant of the other. The generator
+  computes the relation. Which of two conflicting transitions is kept is fixed as well (the one whose source is a
+  descendant of the other's, and otherwise the one selected first), and the compiled selection resolves conflicts by
+  both with no set operation at run time. A document with no `<parallel>` selects at most one transition, so it
+  has no conflict step.
+- **Exits.** What a transition exits is every active state below its domain, in exit order. In a document with no
+  `<parallel>` that is a fixed chain for each source state. In a document with `<parallel>`, the subtree under a state is
+  exited by one function of that state: a compound state's exits its one active child's subtree and then that child,
+  found by a `match` on the child's bits; a parallel state's exits each region in reverse document order. Before it exits
+  any state, an exit chain records, for each state it will exit that has a `<history>` child, the configuration's
+  bits under that state (its children for shallow history, its atomic descendants for deep), all read from the
+  configuration as it stood before the first exit, as Appendix D's `exitStates` records every history before it
+  exits a state. Which states of a chain carry a history child is fixed, so the records a chain makes are printed in it.
+- **Entries.** What a transition enters is fixed by its targets, their default completions and the domain, except
+  where a target is a `<history>` state with a record. The plan prints the fixed entry path of each such set once. A
+  history target enters the states its record holds, and its default transition's targets when it holds none.
+- **One function per distinct block.** Each state's onentry and onexit, each transition's content and guard, each
+  distinct exit chain and each distinct entry path is one function (the code twin of the entry rows' pool, which ADR
+  0159 named as the remedy for a document measured larger compiled). A transition's effect is the call of its exit
+  chain, its content and its entry path, and the store of the next configuration. No inline attribute is written.
+- **The macrostep.** A document of the reactive class (ADR 0148) has no macrostep: one call is one microstep, as ADR
+  0159 printed it. Any other document runs Appendix D's macrostep: eventless transitions until none is enabled, then the
+  internal queue, each a microstep of the compiled selection and effect. The loop is one generic function of the
+  runtime's compiled module, written once over the machine's selection and effect, and it shares no code with the table
+  engine's `Turn`.
+- **What a body calls that is not the engine.** The executable content the backend already lowers (assignments, sends,
+  raises, logs, host calls, the static data model's reads and writes), the scheduler of delayed sends, the invoke
+  service and the observer of ADR 0089 are services a compiled body calls, as the hooks call them now. None of them is
+  part of the table engine.
+
+### 3. The order of the stages
+
+The compiled form reaches documents in three stages, each landed and measured on its own:
+
+1. **The reactive class with host-call content**, ADR 0159's class: the consumer's transport machines (the session
+   machine, the link machine and the reassembly slot), with its open path through the session and link machines in
+   every build it ships. ADR 0159's prototype is this stage's code, extended by decision 2's one function per distinct
+   exit chain and entry path.
+2. **Every static document with no `<parallel>` and no `<history>`**: eventless transitions, an internal queue,
+   content of the static data model, guards over it, `<donedata>` and invokes. The consumer's other shipped machines
+   (scouting, peer table, application link, clock standing, stream supervisor, replay publisher, multicast and
+   supervision) are its measure.
+3. **`<parallel>` and `<history>`**: the bit-set configuration, the fixed conflict relation and the history records.
+
+The table engine leaves the shipped images of a consumer when its last machine is compiled. The footprint probe
+gains a compiled image (one that links no symbol of `engine`, `helpers::microstep`, `helpers::event_queue` or
+`helpers::tables`), and the gate holds it.
+
+### 4. Backends
+
+The Rust backend is first, where the consumer measures. The C11 backend, which already prints its selection as code,
+takes the same plan next, then C++ and the others, each in a landing of its own with its own differential test and its
+own measurement on the footprint probe. The plan is one producer for all of them (decision 2), so a backend prints and
+does not decide.
+
+### 5. What is not a form of its own
+
+The interpreter keeps its shell per machine as it is now. Making the table engine smaller is not on any axis of a
+shipped image once no shipped image links it (section "Alternatives considered").
+
+### 6. The proof
+
+- **At build time, exhaustively.** For every generatable document of the corpus in a stage's scope, every
+  configuration reachable from its initial one, every event it numbers (the null event among them) and every answer
+  its guards can give, the effect plan and the table interpreter (the journal machine of
+  `sce-build/tests/common/journal_machine.rs`) agree on the guards asked, the transitions selected, the exits with
+  their history records, the content, the entries in order, the configuration left and the end. Configurations,
+  events and answers are finite, so for each document this is a proof. ADR 0159's test of the reactive class is its
+  first case.
+- **At run time, both printed forms.** `backends/rust/tests/tests/a_compiled_machine_runs_as_its_engine_does.rs`
+  drives the table form and the compiled form side by side over every pair of a reachable configuration and an event
+  and over seeded sequences, and compares, after every call, the host calls, the configuration, the end, the counts and
+  their last events and every transition the observer was told. Each stage adds the documents of its scope.
+- **The class.** The generator decides a document's stage from its rows, and the compiled machine asserts the
+  runtime's answer where it is built (ADR 0159 decision 1), so the two cannot part in silence.
+
+## Acceptance
+
+### Criteria (fixed before any measurement of this record)
+
+A stage is accepted when its compiled form **dominates** the table form on the consumer's image, measured as ADR 0159
+was measured: the consumer's main and a temporary pin branch, one toolchain, one build, the same case.
+
+1. **Size.** In the stripped file a deployer receives, the bytes of every allocated section that holds contents
+   (`SHF_ALLOC` and not `SHT_NOBITS`: `.text`, `.rodata` and `.rodata.*`, `.data.rel.ro`, where a table that
+   holds pointers goes, `.data`, `.eh_frame` and the rest) are lower in total, and the static RAM (`.data` plus
+   `.bss`) is not higher. No section is left out by a judgement of what counts as read-only data, and the figure is
+   not the size ledger's rows, which count text symbols only.
+2. **Receive.** The callgrind of one received message is not higher.
+3. **Open.** The callgrind of the open (the handshake) is not higher.
+4. **Fragmented message.** The callgrind of one fragmented message is not higher.
+5. **MCU.** On the footprint probe (`thumbv7em-none-eabihf`, `opt-level = "s"`), each of its machine figures
+   (`MACHINE_BYTES`, each variant) is not higher in the compiled form than in the table form, and the compiled image
+   links no symbol of the table engine (decision 3).
+6. **Stack.** The image's stack bound is not higher.
+
+No axis may be worse, and the size of criterion 1 must fall. The differential proofs of decision 6 passing is a
+precondition of the measurement, not a criterion. The callgrind and size figures of a fat-LTO build are deterministic,
+so "not higher" has no tolerance.
+
+### Prediction (to test the model; it accepts nothing and rejects nothing)
+
+The model is the one ADR 0159's measurement confirmed on the code side: a stage removes the runtime the image linked
+only for the machines it compiles (read from the explain run's `sce_rust_runtime` owners), and those machines' tables
+(read-only data); it adds `CompiledRun` and the compiled module's macrostep once per image; and the compiled bodies
+replace the hooks at about no net cost (-11 B measured for three machines).
+
+| stage | text | read-only data |
+|---|---|---|
+| 1, on the client image | -4,300 to -4,900 B | minus the three machines' tables |
+| 2, on the peer image | -5,500 to -6,500 B (the 6,125 B of runtime left, less the macrostep) | minus its machines' tables |
+| 3 | measured on the documents it reaches; no consumer figure yet | |
+
+A stage whose measurement leaves this band is followed by a correction of the model, recorded beside this table. It
+does not change the verdict of the criteria.
+
+## Alternatives considered
+
+- **Accept on a predicted saving** (ADR 0159's criterion 3). A prediction tests the model and can only reject a gain
+  the model failed to foresee. ADR 0159 did that. Refused: the criteria are dominance, and the prediction is kept apart.
+- **Accept on an estimate** (ADR 0129). Refused: every criterion is a measurement.
+- **Compile only the reactive class** (ADR 0159's scope). The engine stays in every image that holds one document
+  outside the class, and the consumer's images all hold one. Refused.
+- **Flatten a document with `<parallel>` into its product automaton** (each configuration one state). The states
+  multiply with the regions, and so does the code. Refused: the bit-set configuration with one exit function per state
+  keeps the code linear in the document, which is how hierarchical machines are compiled without that explosion.
+- **Leave the specialisation to the optimiser** (the tables as constants and fat LTO to fold them). ADR 0129 and
+  ADR 0135 measured that it does not fold the general algorithm out of the arms. Refused: the generator evaluates the
+  document's facts and prints the result.
+- **Choose the form per document by a cost model** (ADR 0159's alternative, the consumer's calibrated inequality).
+  Refused for ADR 0159's reasons, and because a shipped image holding both forms keeps the engine.
+- **Make the table engine's shells one body over a constant description of the machine** (a draft of 2026-11-28:
+  `EngineShape`, the offsets, lengths and zero ranges each shell reads, with one shell body for every machine; about
+  590 B a machine on the probe). It makes the table form smaller and leaves it in the image. Under decision 1 no
+  shipped image links the table engine, so the saving reaches no axis a consumer ships. Refused for shipped images; the
+  interpreter may take it later on its own measurement.
+- **A cargo feature or `cfg` that selects the form.** Refused, as ADR 0064 decision 6 and ADR 0148 refuse a build
+  mode: the form is a fact of the document.
+
+## Order of the changes
+
+1. This record, Proposed; ADR 0159 marked Rejected with its measurement and the explanation of its shortfall.
+2. ADR 0159's prototype, by cherry-pick (stage 1's code).
+3. One function per distinct exit chain and entry path in the effect plan and the template.
+4. The footprint probe's compiled image and its figures (criterion 5's baseline, before the measurement).
+5. Stage 1 measured by the consumer on the criteria; the verdict recorded here.
+6. Stage 2: the macrostep, eventless transitions, the internal queue, the static data model's content and guards,
+   `<donedata>`, invokes; the proof over every reachable configuration; measured on the consumer's peer image.
+7. Stage 3: the bit-set configuration, the conflict relation and the history records; the proof; measured.
+8. C11, then C++ and the other backends, each with its own differential test and probe measurement.
