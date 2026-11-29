@@ -1398,7 +1398,7 @@ fn body_equal(
 /// codec has none yet.
 pub(super) fn render(input: &Input<'_>) -> Result<Rendered, Unsupported> {
     let plan = Plan::of(input)?;
-    let text = plan.text();
+    let text = plan.text()?;
     plan.encode.totality.assert_all_written(&input.m.name);
     let derived = plan
         .table_write
@@ -1424,6 +1424,35 @@ struct TableWrite {
     /// (`{Codec}Rows`) and its `TableSource`, as the codec template prints
     /// them: the arms of each method by the index of each row.
     source: serde_json::Value,
+}
+
+/// The functions of the inherent impls of `ty` in `text`, by name: each `fn`
+/// item of each block `impl {ty} {` as the printer writes one, its items four
+/// columns in and its brace closed at the start of a line. A trait's impl for
+/// `ty` is not among them: its functions are the trait's.
+fn inherent_functions(text: &str, ty: &str) -> Vec<String> {
+    let head = format!("impl {ty} {{");
+    let mut inside = false;
+    let mut functions = Vec::new();
+    for line in text.lines() {
+        if line == head {
+            inside = true;
+        } else if line == "}" {
+            inside = false;
+        } else if inside {
+            let Some(rest) = line
+                .strip_prefix("    pub fn ")
+                .or_else(|| line.strip_prefix("    fn "))
+            else {
+                continue;
+            };
+            let end = rest
+                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                .unwrap_or(rest.len());
+            functions.push(rest[..end].to_string());
+        }
+    }
+    functions
 }
 
 /// The type a codec named `name` is written through: `{name}Wire`, which holds
@@ -4714,7 +4743,7 @@ impl<'a> Plan<'a> {
         )
     }
 
-    fn text(&self) -> String {
+    fn text(&self) -> Result<String, Unsupported> {
         let mut out = String::new();
         out.push_str(&self.law_definitions());
         out.push_str(&self.group_definitions());
@@ -4726,8 +4755,8 @@ impl<'a> Plan<'a> {
         out.push_str(&self.parts_impl());
         out.push_str(&self.parts_of_definition());
         out.push_str(&self.impls());
-        out.push_str(&self.encode_impl());
-        out
+        out.push_str(&self.encode_impl()?);
+        Ok(out)
     }
 
     /// Whether the source presents `field` by an accessor of its own: it is
@@ -4981,7 +5010,7 @@ impl<'a> Plan<'a> {
 
     // ── the encode ───────────────────────────────────────────────────
 
-    fn encode_impl(&self) -> String {
+    fn encode_impl(&self) -> Result<String, Unsupported> {
         // A codec whose writes before its variant's body are read off its
         // fields alone prints them as a function of their own (docs/adr/0126).
         // A codec written by the runtime's one writer over its table holds the
@@ -4995,7 +5024,6 @@ impl<'a> Plan<'a> {
             }
             (None, None) => (self.write_body(), String::new(), None),
         };
-        let entries = self.arm_entries(head.as_deref());
         let write = self.write_functions(&body);
         // A list or an embedded body is written by the codec it holds, which
         // can refuse a value after this codec has written bytes. The same write
@@ -5030,7 +5058,12 @@ impl<'a> Plan<'a> {
             "\x20   /// `src` presents. Every value `src` can present has a frame, so the\n\
              \x20   /// only error is the sink's (docs/adr/0065).\n"
         };
-        format!(
+        let wire = wire_name(self.name());
+        let inputs = self.input_functions();
+        let tag_of = self.tag_of_function();
+        let result = self.write_result("K");
+        let assemble = |entries: &str| {
+            format!(
             "/// The codec `{name}` itself: what writes a value read through\n\
              /// [`{trait_name}`], holding no value and naming no storage profile. Every\n\
              /// form of the value, a parent and a view write through it, so a profile\n\
@@ -5054,13 +5087,15 @@ impl<'a> Plan<'a> {
              {entries}\
              }}\n\
              {measure}",
-            wire = wire_name(self.name()),
             name = self.name(),
             trait_name = self.trait_name,
-            result = self.write_result("K"),
-            inputs = self.input_functions(),
-            tag_of = self.tag_of_function(),
         )
+        };
+        // The entries of the arms join the functions the codec writes on its
+        // wire, whose names they must not take (docs/adr/0171).
+        let own = inherent_functions(&assemble(""), &wire);
+        let entries = self.arm_entries(head.as_deref(), own)?;
+        Ok(assemble(&entries))
     }
 
     // ── the write over a table (docs/adr/0155 section 3) ────────────────
@@ -5713,12 +5748,42 @@ impl<'a> Plan<'a> {
     /// so it reaches no other arm's codec. `head` is the call of
     /// `write_envelope` where the writes before the body are printed apart
     /// ([`Self::write_apart`]): the head every entry and `write_source` share.
-    fn arm_entries(&self, head: Option<&str>) -> String {
-        self.arms()
-            .iter()
-            .enumerate()
-            .map(|(index, arm)| self.arm_entry(index, arm, head))
-            .collect()
+    ///
+    /// `own` is every function the codec's wire has beside the entries, as the
+    /// printer wrote them. An entry whose name is one of those, or another
+    /// arm's entry, is refused, naming the arm whose import alias to rename:
+    /// one impl cannot hold two functions of one name.
+    fn arm_entries(&self, head: Option<&str>, own: Vec<String>) -> Result<String, Unsupported> {
+        let wire = wire_name(self.name());
+        // Each name the wire has, and what has it.
+        let mut named: BTreeMap<String, String> = own
+            .into_iter()
+            .map(|function| {
+                let what = format!("`{wire}::{function}`");
+                (function, what)
+            })
+            .collect();
+        let mut out = String::new();
+        for (index, arm) in self.arms().iter().enumerate() {
+            let entry = self.arm_entry(index, arm, head);
+            let whose = match arm.value {
+                Some(_) => format!("the arm imported as `{}`", arm.alias),
+                None => "the default arm".to_string(),
+            };
+            for function in inherent_functions(&format!("impl {wire} {{\n{entry}}}\n"), &wire) {
+                let what = format!("an entry of {whose}");
+                if let Some(other) = named.insert(function.clone(), what) {
+                    return no(format!(
+                        "codec '{}': the entry `{function}` of {whose} is named as {other} \
+                         (docs/adr/0171), and one impl holds one function of a name; rename \
+                         the import alias of the arm",
+                        self.m().name
+                    ));
+                }
+            }
+            out.push_str(&entry);
+        }
+        Ok(out)
     }
 
     /// The entry of the arm `arm`, at `index` among [`Self::arms`]

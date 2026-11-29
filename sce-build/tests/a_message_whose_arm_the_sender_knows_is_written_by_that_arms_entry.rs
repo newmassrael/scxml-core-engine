@@ -585,6 +585,59 @@ fn the_entries_of_an_arm_under_a_feature_are_under_it() {
     );
 }
 
+/// A variant whose first arm's codec is imported as `source`: its entries would
+/// be `encode_source`, `write_source` and `count_source`, which the codec's wire
+/// already has.
+const ARM_NAMED_SOURCE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_arm_named_source">
+  <sce:import src="codec_variant_session_open.scxml" kind="codec" as="source"/>
+  <sce:import src="codec_variant_session_close.scxml" kind="codec" as="codec_variant_session_close"/>
+  <datamodel>
+    <data id="msg_id" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:variant tag="msg_id">
+      <sce:arm value="0x01" type="source"/>
+      <sce:arm value="0x02" type="codec_variant_session_close"/>
+    </sce:variant>
+  </datamodel>
+</scxml>"#;
+
+/// An arm whose entry would take the name of a function the codec's wire
+/// already has is refused by the Rust printer, naming the codec, the arm's
+/// import alias and the function, so that its author renames the alias: one
+/// impl cannot hold two functions of one name.
+///
+/// Turns red where `arm_entries` of `rust_source.rs` stops holding each
+/// entry's name to the functions `inherent_functions` finds on the wire.
+#[test]
+fn an_arm_whose_entry_takes_a_name_the_wire_has_is_refused() {
+    let refused = match sce_build::compile_forge_with_imports(
+        ARM_NAMED_SOURCE,
+        DocumentLabel::symmetric("codec_arm_named_source"),
+        Language::Rust,
+        &resource_dir(),
+        &ForgeCompileOptions {
+            views: true,
+            ..ForgeCompileOptions::default()
+        },
+    ) {
+        Ok(_) => panic!("an arm imported as `source` is not refused"),
+        Err(e) => e.to_string(),
+    };
+    for said in [
+        "codec 'codec_arm_named_source'",
+        "the entry `encode_source` of the arm imported as `source`",
+        "`CodecArmNamedSourceWire::encode_source`",
+        "rename the import alias of the arm",
+    ] {
+        assert!(
+            refused.contains(said),
+            "the refusal does not say `{said}`:\n{refused}"
+        );
+    }
+}
+
 /// The request's `write_source_in` as it was before the entries were printed.
 const REQUEST_WRITE_SOURCE_IN: &str = r#"    pub fn write_source_in<S: CodecZenohRequestSource + ?Sized, K: SceSink>(src: &S, w: &mut K, over: &CodecZenohRequestOverrides) -> Result<(), K::Error> {
         Self::write_envelope(src.header(), src.rid(), src.keyexpr(), src.extensions(), w, over)?;
