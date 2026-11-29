@@ -167,7 +167,7 @@ pub open spec fn is_least(g: Graph, roots: Seq<int>, weighted: bool, v: int, l: 
 
 /// The label of a vertex reached: the least label of a walk to it.
 pub open spec fn label_of(g: Graph, roots: Seq<int>, weighted: bool, v: int) -> (int, int) {
-    choose|l: (int, int)| is_least(g, roots, weighted, v, l)
+    choose|l: (int, int)| #[trigger] is_least(g, roots, weighted, v, l)
 }
 
 /// An arc into `v` whose tail is reached and whose tail's label plus its own is
@@ -198,9 +198,14 @@ pub open spec fn is_parent(g: Graph, roots: Seq<int>, weighted: bool, v: int, u:
         tight(g, roots, weighted, i, v) ==> not_after((u, r), (g.tail[i], g.rank[i]))
 }
 
+/// `u` is the parent of `v`, by some via.
+pub open spec fn has_parent(g: Graph, roots: Seq<int>, weighted: bool, v: int, u: int) -> bool {
+    exists|r: int| #[trigger] is_parent(g, roots, weighted, v, u, r)
+}
+
 /// The parent of a vertex reached that is no root.
 pub open spec fn parent_of(g: Graph, roots: Seq<int>, weighted: bool, v: int) -> int {
-    choose|u: int| exists|r: int| is_parent(g, roots, weighted, v, u, r)
+    choose|u: int| #[trigger] has_parent(g, roots, weighted, v, u)
 }
 
 /// The walk of parents from `v`, followed at most `k` times, to the vertex after
@@ -313,7 +318,7 @@ pub open spec fn is_least_predecessor(g: Graph, scope: Seq<bool>, s: Seq<int>, v
 
 /// The least predecessor among the vertices left of a vertex left.
 pub open spec fn predecessor(g: Graph, scope: Seq<bool>, s: Seq<int>, v: int) -> int {
-    choose|u: int| is_least_predecessor(g, scope, s, v, u)
+    choose|u: int| #[trigger] is_least_predecessor(g, scope, s, v, u)
 }
 
 /// The vertex `k` steps from `x`, each step to the least predecessor left.
@@ -335,6 +340,7 @@ pub open spec fn repeats_at(g: Graph, scope: Seq<bool>, s: Seq<int>, x: int, j: 
 /// The first step of the walk back from `x` that repeats a vertex.
 pub open spec fn first_repeat(g: Graph, scope: Seq<bool>, s: Seq<int>, x: int) -> nat {
     choose|j: nat|
+        #![trigger repeats_at(g, scope, s, x, j)]
         repeats_at(g, scope, s, x, j) && forall|k: nat|
             #![trigger repeats_at(g, scope, s, x, k)]
             k < j ==> !repeats_at(g, scope, s, x, k)
@@ -343,6 +349,7 @@ pub open spec fn first_repeat(g: Graph, scope: Seq<bool>, s: Seq<int>, x: int) -
 /// The step the first repeated vertex was met at before.
 pub open spec fn repeated(g: Graph, scope: Seq<bool>, s: Seq<int>, x: int) -> nat {
     choose|i: nat|
+        #![trigger back(g, scope, s, x, i)]
         i < first_repeat(g, scope, s, x) && back(g, scope, s, x, i) == back(
             g,
             scope,
@@ -363,12 +370,19 @@ pub open spec fn stretch(g: Graph, scope: Seq<bool>, s: Seq<int>, x: int) -> Seq
 
 /// The least vertex left.
 pub open spec fn least_left(g: Graph, scope: Seq<bool>, s: Seq<int>) -> int {
-    choose|x: int| left(g, scope, s, x) && forall|y: int| #[trigger] left(g, scope, s, y) ==> x <= y
+    choose|x: int|
+        #![trigger left(g, scope, s, x)]
+        left(g, scope, s, x) && forall|y: int| #[trigger] left(g, scope, s, y) ==> x <= y
+}
+
+/// `t` is a place of the least of a sequence's elements.
+pub open spec fn is_least_place(c: Seq<int>, t: int) -> bool {
+    0 <= t < c.len() && forall|k: int| 0 <= k < c.len() ==> c[t] <= #[trigger] c[k]
 }
 
 /// The place of the least of a sequence's elements.
 pub open spec fn least_place(c: Seq<int>) -> int {
-    choose|t: int| 0 <= t < c.len() && forall|k: int| 0 <= k < c.len() ==> c[t] <= #[trigger] c[k]
+    choose|t: int| #[trigger] is_least_place(c, t)
 }
 
 /// The place `k` after `t` around a cycle of `length`.
@@ -774,13 +788,13 @@ pub proof fn lemma_reach_is_the_domain_of_the_labels(
     requires
         well_formed(g),
     ensures
-        reached(g, roots, v) <==> exists|l: (int, int)| is_least(g, roots, weighted, v, l),
+        reached(g, roots, v) <==> exists|l: (int, int)| #[trigger] is_least(g, roots, weighted, v, l),
 {
     if reached(g, roots, v) {
         lemma_a_reached_vertex_has_a_least_label(g, roots, weighted, v);
     }
-    if exists|l: (int, int)| is_least(g, roots, weighted, v, l) {
-        let l = choose|l: (int, int)| is_least(g, roots, weighted, v, l);
+    if exists|l: (int, int)| #[trigger] is_least(g, roots, weighted, v, l) {
+        let l = choose|l: (int, int)| #[trigger] is_least(g, roots, weighted, v, l);
         let p = choose|p: Seq<int>| #[trigger] walk_to(g, roots, p, v) && label(g, weighted, p) == l;
         assert(walk_to(g, roots, p, v));
     }
@@ -971,10 +985,12 @@ pub proof fn lemma_parent_of(g: Graph, roots: Seq<int>, weighted: bool, v: int)
         reached(g, roots, v),
         !is_root(g, roots, v),
     ensures
-        exists|r: int| is_parent(g, roots, weighted, v, parent_of(g, roots, weighted, v), r),
+        exists|r: int| #[trigger] is_parent(g, roots, weighted, v, parent_of(g, roots, weighted, v), r),
 {
     let found = lemma_a_vertex_reached_has_a_parent(g, roots, weighted, v);
-    assert(exists|r: int| is_parent(g, roots, weighted, v, found.0, r));
+    assert(is_parent(g, roots, weighted, v, found.0, found.1));
+    assert(has_parent(g, roots, weighted, v, found.0));
+    assert(has_parent(g, roots, weighted, v, parent_of(g, roots, weighted, v)));
 }
 
 /// The parents form a tree whose walks are least walks: every vertex reached
@@ -1067,7 +1083,7 @@ pub proof fn lemma_first_unfolds(g: Graph, roots: Seq<int>, weighted: bool, v: i
 {
     lemma_parent_of(g, roots, weighted, v);
     let u = parent_of(g, roots, weighted, v);
-    let r = choose|r: int| is_parent(g, roots, weighted, v, u, r);
+    let r = choose|r: int| #[trigger] is_parent(g, roots, weighted, v, u, r);
     let i = choose|i: int| #[trigger] tight(g, roots, weighted, i, v) && g.tail[i] == u && g.rank[i] == r;
     lemma_a_tight_arc_comes_from_below(g, roots, weighted, i, v);
     lemma_a_reached_vertex_has_a_least_label(g, roots, weighted, u);
@@ -1402,7 +1418,7 @@ pub proof fn lemma_kahn_order_is_topological(
     lemma_kahn_order_takes_each_once(g, scope, s);
     assert(free(g, scope, s.take(b), s[b]));
     assert(s.take(b).contains(g.tail[i]));
-    let j = choose|j: int| 0 <= j < s.take(b).len() && s.take(b)[j] == g.tail[i];
+    let j = choose|j: int| 0 <= j < s.take(b).len() && #[trigger] s.take(b)[j] == g.tail[i];
     assert(s.take(b)[j] == s[j]);
     if a < j {
         assert(s[a] != s[j]);
@@ -1719,6 +1735,7 @@ pub proof fn lemma_the_least_place(c: Seq<int>)
     assert forall|k: int| 0 <= k < c.len() implies c[t] <= #[trigger] c[k] by {
         assert(holds(c[k]));
     }
+    assert(is_least_place(c, t));
 }
 
 /// The witness cycle is a cycle of vertices left, whatever vertex is left
