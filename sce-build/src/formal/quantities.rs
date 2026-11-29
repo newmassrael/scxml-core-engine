@@ -16,7 +16,10 @@
 //!   writes of the TLA+ module under the configuration's constants, compared
 //!   state by state over the module's variables and step by step, with the
 //!   initial states, and not up to isomorphism. A model whose graph differs is
-//!   refused with the first state or step that differs.
+//!   refused with the first state or step that differs. The calls of the host
+//!   a step told (`told.called`, `docs/formal/HostCall.tla`) are left out of
+//!   TLC's states ([`without_calls`]): no step reads them, and the JANI model
+//!   writes nothing of them.
 //! - **The runs are accepted by both (D4.2).** Every recorded run a traces
 //!   manifest declares of the module (`super::traces`) is replayed over the
 //!   explicit state space Storm built, step by step, each step an edge of the
@@ -265,11 +268,30 @@ fn unescaped(label: &str) -> String {
     text
 }
 
+/// The field of AppendixD.tla's `told` that holds the calls of the host the
+/// step made (`docs/formal/HostCall.tla`).
+const CALLED: &str = "called";
+
+/// `state` without the calls of the host its step told: a call changes no
+/// value of the datamodel and puts nothing on a queue, so no step reads it,
+/// and the second encoding writes nothing of it (docs/adr/0119, D2). Two
+/// states of TLC that differ in it alone are one state of the JANI model, and
+/// a step between them is a step of that state to itself, as the JANI model
+/// takes it.
+fn without_calls(mut state: State) -> State {
+    if let Some(Value::Fun(told)) = state.get_mut("told") {
+        told.remove(&Value::string(CALLED));
+    }
+    state
+}
+
 /// The graph TLC wrote in the dot form (`-dump dot`): each state a line with
-/// its label, the initial ones filled, and each step a line of two states.
-pub fn tlc_graph(dot: &str) -> Result<Graph, String> {
+/// its label, the initial ones filled, and each step a line of two states;
+/// each state read [`without_calls`], and the count of the states TLC wrote.
+pub fn tlc_graph(dot: &str) -> Result<(Graph, u64), String> {
     let mut by_id: BTreeMap<String, State> = BTreeMap::new();
     let mut graph = Graph::default();
+    let mut written: BTreeSet<State> = BTreeSet::new();
     let mut steps = Vec::new();
     for line in dot.lines() {
         if let Some(step) = DOT_STEP.captures(line) {
@@ -277,15 +299,17 @@ pub fn tlc_graph(dot: &str) -> Result<Graph, String> {
             continue;
         }
         if let Some(found) = DOT_STATE.captures(line) {
-            let state = parse_state(&unescaped(&found[2])).map_err(|why| {
+            let whole = parse_state(&unescaped(&found[2])).map_err(|why| {
                 format!("TLC wrote a state the judge cannot read ({why}): {line}")
             })?;
+            if !written.insert(whole.clone()) {
+                return Err(format!("TLC wrote one state twice: {}", shown(&whole)));
+            }
+            let state = without_calls(whole);
             if line.contains("style = filled") {
                 graph.initial.insert(state.clone());
             }
-            if !graph.states.insert(state.clone()) {
-                return Err(format!("TLC wrote one state twice: {}", shown(&state)));
-            }
+            graph.states.insert(state.clone());
             by_id.insert(found[1].to_string(), state);
         }
     }
@@ -297,7 +321,8 @@ pub fn tlc_graph(dot: &str) -> Result<Graph, String> {
         };
         graph.steps.insert((from.clone(), to.clone()));
     }
-    Ok(graph)
+    let written = u64::try_from(written.len()).unwrap_or(u64::MAX);
+    Ok((graph, written))
 }
 
 /// The space Storm built of a JANI model, read as a graph over the TLA+
@@ -561,16 +586,15 @@ fn same_graph(
     let Some(dot) = &answer.graph else {
         return Ok(Err(format!("TLC wrote no graph of {}", decl.module)));
     };
-    let tlc_side = match tlc_graph(dot) {
-        Ok(graph) => graph,
+    let (tlc_side, written_states) = match tlc_graph(dot) {
+        Ok(read) => read,
         Err(why) => return Ok(Err(why)),
     };
     let found = answer.distinct_states();
-    if found != u64::try_from(tlc_side.states.len()).ok() {
+    if found != Some(written_states) {
         return Ok(Err(format!(
-            "TLC found {} states and wrote {}",
+            "TLC found {} states and wrote {written_states}",
             found.map_or("no".to_string(), |n| n.to_string()),
-            tlc_side.states.len()
         )));
     }
     let space = match storm::build(tools.storm, &written.text)? {
@@ -941,14 +965,15 @@ mod tests {
                     .expect("a state")
             })
             .collect();
-        let tlc_side =
+        let (tlc_side, written) =
             tlc_graph(&dot(&states, &[(0, 1), (1, 2), (2, 3), (3, 4)])).expect("TLC's graph");
+        assert_eq!(written, 5);
         assert_eq!(tlc_side.states.len(), 5);
         assert_eq!(tlc_side.steps.len(), 4);
         assert_eq!(tlc_side.initial.len(), 1);
         let jani_side = storm_graph(&space(5, &STEPS), &model.encoding).expect("Storm's graph");
         assert_eq!(first_difference(&tlc_side, &jani_side), None);
-        let fewer = tlc_graph(&dot(&states, &[(0, 1), (1, 2), (2, 3)])).expect("TLC's graph");
+        let (fewer, _) = tlc_graph(&dot(&states, &[(0, 1), (1, 2), (2, 3)])).expect("TLC's graph");
         let difference = first_difference(&fewer, &jani_side).expect("a difference");
         assert!(
             difference.starts_with("the JANI model reaches a state TLC does not"),
@@ -963,6 +988,63 @@ mod tests {
             difference.starts_with("the JANI model takes a step TLC does not"),
             "{difference}"
         );
+    }
+
+    /// A call of the host changes no value and the JANI model writes nothing
+    /// of it, so TLC's states are compared without the calls their step told
+    /// (`told.called`): two that differ in them alone are one state, and the
+    /// step between them a step of that state to itself. Turns red if the
+    /// calls are compared, which no state of the JANI model holds, or the
+    /// states TLC wrote are counted after they are made one.
+    #[test]
+    fn the_calls_a_step_told_are_left_out_of_the_comparison() {
+        let model = jani();
+        let states: Vec<State> = (0..5)
+            .map(|control| {
+                model
+                    .encoding
+                    .state(
+                        &[(document_jani::CONTROL.to_string(), json!(control))]
+                            .into_iter()
+                            .collect(),
+                    )
+                    .expect("a state")
+            })
+            .collect();
+        let telling = |state: &State, calls: Vec<Value>| {
+            let mut told = state.clone();
+            if let Some(Value::Fun(fields)) = told.get_mut("told") {
+                fields.insert(Value::string(CALLED), Value::Seq(calls));
+            }
+            told
+        };
+        let call = Value::record([
+            ("op", Value::string("open")),
+            ("args", Value::Seq(Vec::new())),
+        ]);
+        // As TLC writes them, each state with the calls its step told; the
+        // sixth is the second reached by a step that called the host.
+        let mut written: Vec<State> = states.iter().map(|s| telling(s, Vec::new())).collect();
+        written.push(telling(&states[1], vec![call]));
+        let (tlc_side, count) =
+            tlc_graph(&dot(&written, &[(0, 5), (5, 1), (1, 2), (2, 3), (3, 4)]))
+                .expect("TLC's graph");
+        assert_eq!(count, 6);
+        assert_eq!(tlc_side.states.len(), 5);
+        assert!(tlc_side
+            .states
+            .iter()
+            .all(|state| state["told"].field(CALLED).is_none()));
+        let mut jani_side = storm_graph(&space(5, &STEPS), &model.encoding).expect("Storm's graph");
+        let difference = first_difference(&tlc_side, &jani_side).expect("a difference");
+        assert!(
+            difference.starts_with("TLC takes a step the JANI model does not"),
+            "{difference}"
+        );
+        jani_side
+            .steps
+            .insert((states[1].clone(), states[1].clone()));
+        assert_eq!(first_difference(&tlc_side, &jani_side), None);
     }
 
     /// Turns red if a label's escapes are undone otherwise than TLC writes
