@@ -558,7 +558,7 @@
       "file": "backends/rust/forge-runtime/src/graph/core.rs",
       "compiled_by": "backends/rust/forge-runtime/src/graph.rs",
       "decision": "docs/adr/0165",
-      "verified": 163,
+      "verified": 225,
       "includes": [
         "backends/rust/formal-spec/fixpoint.rs",
         "backends/rust/formal-spec/graph.rs"
