@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/mesh/causal_partner.scxml — the repair partner a copy's
+  `causalVector` names (docs/adr/0085, section 3.4): the one member of the
+  view that answers the vector with the changes it lacks, and answers it to
+  the copy alone, so that one vector costs one answer however large the view.
+
+  The partner is the member of `members` after `last`, the partner the
+  copy's previous vector named, in identity order, and the first member when
+  none is after it: a rotation over `members`, one step for each vector.
+  `own`, the copy itself, is never named. `last` is the nil identity (all
+  zero, which no replica holds, since a UUID v7 carries its version) before a
+  copy's first vector, so the first vector names the first member. The answer
+  is empty when `members` names no member but `own`: a vector sent before
+  its copy has heard from any member is a mark alone.
+
+  The rotation is a function of its inputs, so a run replays on every core;
+  and each member is named once in any `len(members)` vectors made over the
+  same members, so a partner that lacks the change too, or whose link is
+  broken, delays a repair and never blocks it.
+
+  Two identities compare as their 16 bytes do: by `hi`, then by `lo`, each
+  the big-endian half it holds (envelope_id). `members` holds the copy's
+  view, at most 64 members; the body keeps no list but the one it returns.
+
+  members {a, b, c}, own a, last nil → {b} · last b → {c} · last c → {b} ·
+  members {a}, own a → {}.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm" name="causal_partner" version="1.0">
+  <sce:import kind="event-schema" src="envelope_id.scxml" as="Id"/>
+  <sce:signature>
+    <sce:param name="members" type="list&lt;record:Id&gt;"/>
+    <sce:param name="own" type="record:Id"/>
+    <sce:param name="last" type="record:Id"/>
+    <sce:return type="list&lt;record:Id&gt;[1]"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="hasAfter" type="bool" init="false"/>
+    <sce:var name="afterHi" type="uint64" init="0"/>
+    <sce:var name="afterLo" type="uint64" init="0"/>
+    <sce:var name="hasLeast" type="bool" init="false"/>
+    <sce:var name="leastHi" type="uint64" init="0"/>
+    <sce:var name="leastLo" type="uint64" init="0"/>
+    <sce:foreach item="member" in="members">
+      <sce:if cond="member.hi !== own.hi || member.lo !== own.lo">
+        <sce:if cond="!hasLeast || member.hi &lt; leastHi || (member.hi === leastHi &amp;&amp; member.lo &lt; leastLo)">
+          <sce:assign target="leastHi" expr="member.hi"/>
+          <sce:assign target="leastLo" expr="member.lo"/>
+          <sce:assign target="hasLeast" expr="true"/>
+        </sce:if>
+        <sce:if cond="(member.hi &gt; last.hi || (member.hi === last.hi &amp;&amp; member.lo &gt; last.lo)) &amp;&amp; (!hasAfter || member.hi &lt; afterHi || (member.hi === afterHi &amp;&amp; member.lo &lt; afterLo))">
+          <sce:assign target="afterHi" expr="member.hi"/>
+          <sce:assign target="afterLo" expr="member.lo"/>
+          <sce:assign target="hasAfter" expr="true"/>
+        </sce:if>
+      </sce:if>
+    </sce:foreach>
+    <sce:var name="out" type="list&lt;record:Id&gt;[1]"/>
+    <sce:if cond="hasAfter">
+      <sce:var name="next" type="record:Id">
+        <sce:set name="hi" expr="afterHi"/>
+        <sce:set name="lo" expr="afterLo"/>
+      </sce:var>
+      <sce:append target="out" expr="next"/>
+    </sce:if>
+    <sce:if cond="!hasAfter &amp;&amp; hasLeast">
+      <sce:var name="first" type="record:Id">
+        <sce:set name="hi" expr="leastHi"/>
+        <sce:set name="lo" expr="leastLo"/>
+      </sce:var>
+      <sce:append target="out" expr="first"/>
+    </sce:if>
+    <sce:return expr="out"/>
+  </sce:body>
+</scxml>

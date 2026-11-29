@@ -11783,6 +11783,26 @@
         { "args": [2, [{ "holderHi": 0, "holderLo": 1, "hi": 10, "lo": 1, "seq": 3 }, { "holderHi": 0, "holderLo": 2, "hi": 10, "lo": 1, "seq": 2 }, { "holderHi": 0, "holderLo": 2, "hi": 10, "lo": 2, "seq": 4 }]], "expected": [{ "hi": 10, "lo": 1, "seq": 2 }], "note": "an author the first member does not name is left out" }
       ]
     },
+    "causal_partner": {
+      "fixture": "causal_partner",
+      "signature": "(members: list<record:Id>, own: record:Id, last: record:Id) -> list<record:Id>",
+      "formula": "the member of members after last in identity order (hi, then lo), and the least member when none is after it, own never named; nothing when members names no member but own (docs/adr/0085, section 3.4: the repair partner a causalVector names, a rotation one step a vector; the standard document sce:std/mesh/causal_partner.scxml)",
+      "cases": [
+        { "args": [[{ "hi": 0, "lo": 1 }, { "hi": 0, "lo": 2 }, { "hi": 0, "lo": 3 }], { "hi": 0, "lo": 1 }, { "hi": 0, "lo": 0 }], "expected": [{ "hi": 0, "lo": 2 }], "note": "the document's example: a first vector names the first member but the copy" },
+        { "args": [[{ "hi": 0, "lo": 1 }, { "hi": 0, "lo": 2 }, { "hi": 0, "lo": 3 }], { "hi": 0, "lo": 1 }, { "hi": 0, "lo": 2 }], "expected": [{ "hi": 0, "lo": 3 }], "note": "the member after the last partner" },
+        { "args": [[{ "hi": 0, "lo": 1 }, { "hi": 0, "lo": 2 }, { "hi": 0, "lo": 3 }], { "hi": 0, "lo": 1 }, { "hi": 0, "lo": 3 }], "expected": [{ "hi": 0, "lo": 2 }], "note": "past the last member the rotation starts again, the copy passed over" },
+        { "args": [[{ "hi": 0, "lo": 1 }], { "hi": 0, "lo": 1 }, { "hi": 0, "lo": 0 }], "expected": [], "note": "a copy that has heard from no other member names none" },
+        { "args": [[], { "hi": 0, "lo": 1 }, { "hi": 0, "lo": 0 }], "expected": [], "note": "no member at all" },
+        { "args": [[{ "hi": 0, "lo": 3 }, { "hi": 0, "lo": 1 }, { "hi": 0, "lo": 2 }], { "hi": 0, "lo": 9 }, { "hi": 0, "lo": 1 }], "expected": [{ "hi": 0, "lo": 2 }], "note": "identity order, not the order of members" },
+        { "args": [[{ "hi": 1, "lo": 0 }, { "hi": 0, "lo": 5 }], { "hi": 0, "lo": 9 }, { "hi": 0, "lo": 5 }], "expected": [{ "hi": 1, "lo": 0 }], "note": "hi decides before lo" },
+        { "args": [[{ "hi": 0, "lo": 2 }, { "hi": 0, "lo": 4 }], { "hi": 0, "lo": 1 }, { "hi": 0, "lo": 3 }], "expected": [{ "hi": 0, "lo": 4 }], "note": "a last partner that is no member any more" },
+        { "args": [[{ "hi": 0, "lo": 1 }, { "hi": 0, "lo": 2 }, { "hi": 0, "lo": 3 }], { "hi": 0, "lo": 2 }, { "hi": 0, "lo": 1 }], "expected": [{ "hi": 0, "lo": 3 }], "note": "the copy itself is passed over in the middle" },
+        { "args": [[{ "hi": 0, "lo": 1 }, { "hi": 0, "lo": 2 }], { "hi": 0, "lo": 2 }, { "hi": 0, "lo": 1 }], "expected": [{ "hi": 0, "lo": 1 }], "note": "the copy is the last member: the rotation starts again" },
+        { "args": [[{ "hi": 0, "lo": 2 }, { "hi": 0, "lo": 2 }], { "hi": 0, "lo": 1 }, { "hi": 0, "lo": 0 }], "expected": [{ "hi": 0, "lo": 2 }], "note": "a member named twice is named once" },
+        { "args": [[{ "hi": 18446744073709551615, "lo": 18446744073709551615 }, { "hi": 18446744073709551615, "lo": 18446744073709551614 }], { "hi": 0, "lo": 1 }, { "hi": 18446744073709551615, "lo": 18446744073709551614 }], "expected": [{ "hi": 18446744073709551615, "lo": 18446744073709551615 }], "note": "identities at the top of uint64, through every backend's JSON reader" },
+        { "args": [[{ "hi": 18446744073709551615, "lo": 18446744073709551615 }, { "hi": 18446744073709551615, "lo": 18446744073709551614 }], { "hi": 0, "lo": 1 }, { "hi": 18446744073709551615, "lo": 18446744073709551615 }], "expected": [{ "hi": 18446744073709551615, "lo": 18446744073709551614 }], "note": "past the greatest identity the rotation starts again" }
+      ]
+    },
     "dedup_admit": {
       "fixture": "dedup_admit",
       "signature": "(window: list<record:Id>, id: record:Id, capacity: u32) -> list<record:Id> may-fail",

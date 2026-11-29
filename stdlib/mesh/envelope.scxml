@@ -62,5 +62,11 @@
          when the machine does not run as an open set of instances, so the
          envelope of every other machine is written as it was. -->
     <data id="instance" sce:type="optional&lt;string[64]&gt;" sce:key="21" sce:direction="out"/>
+    <!-- The repair partner a causal route's `causalVector` names
+         (docs/adr/0085, section 3.4): the replica identity, a 16-byte UUID v7,
+         of the one member that answers the vector, and answers it to its
+         sender alone. On a `causalVector` that names one, and on no other
+         envelope. -->
+    <data id="causal_partner" sce:type="optional&lt;bytes&gt;" sce:key="22" sce:length="16" sce:direction="out"/>
   </datamodel>
 </scxml>

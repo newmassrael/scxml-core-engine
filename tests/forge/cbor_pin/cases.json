@@ -173,7 +173,7 @@
         },
         {
           "name": "largest",
-          "note": "every entry but `instance` present at its longest: each text and byte string at its bound, each number at the 8-byte head, the causal vector full",
+          "note": "every entry but `instance` and `causal_partner` present at its longest: each text and byte string at its bound, each number at the 8-byte head, the causal vector full",
           "with": {
             "id": { "fill": "ff", "count": 16 },
             "source": { "fill": "a", "count": 262144 },
@@ -215,11 +215,18 @@
         { "name": "causal_epoch-present", "base": "smallest", "with": { "causal_epoch": 0 } },
         { "name": "causal_vector-present", "base": "smallest", "with": { "causal_vector": [] } },
         { "name": "instance-present", "base": "smallest", "with": { "instance": "" } },
+        { "name": "causal_partner-present", "base": "smallest", "with": { "causal_partner": { "fill": "00", "count": 16 } } },
         {
           "name": "largest-of-an-instance",
           "base": "largest",
           "with": { "instance": { "fill": "a", "count": 64 } },
           "note": "the largest envelope, of an open machine's instance at its bound (docs/adr/0113, D1)"
+        },
+        {
+          "name": "largest-of-a-partner",
+          "base": "largest",
+          "with": { "causal_partner": { "fill": "ff", "count": 16 } },
+          "note": "the largest causal vector, naming its repair partner (docs/adr/0085, section 3.4)"
         },
         {
           "name": "causal-route",
@@ -230,6 +237,17 @@
             "causal_vector": [{ "hi": 1, "lo": 2, "seq": 3 }, { "hi": 300, "lo": 65536, "seq": 4294967296 }]
           },
           "note": "a causal route's tag as the Mesh writes one, its numbers across the head boundaries"
+        },
+        {
+          "name": "causal-route-partner",
+          "base": "smallest",
+          "with": {
+            "pattern": "causalVector",
+            "causal_epoch": 0,
+            "causal_vector": [{ "hi": 1, "lo": 2, "seq": 3 }],
+            "causal_partner": "000102030405060708090a0b0c0d0e0f"
+          },
+          "note": "a vector naming its repair partner, key 22 after the tag (docs/adr/0085, section 3.4)"
         }
       ]
     }

@@ -10,9 +10,9 @@
 #   runtime's MeshEnvelope to and from this codec's value, so the envelope's
 #   CBOR is written and read by the same generated code every other backend
 #   runs (SCE_FORGE.md §4.6.1);
-# * the causal route's rule (docs/adr/0085, sections 3 and 3.2): causal_admit,
-#   causal_raise, causal_lacks and causal_cut, with the enum, the records and
-#   the identity they import. CausalRules.cpp calls them, so the C++ core
+# * the causal route's rule (docs/adr/0085, sections 3, 3.2 and 3.4):
+#   causal_admit, causal_raise, causal_lacks, causal_cut and causal_partner,
+#   with the enum, the records and the identity they import. CausalRules.cpp calls them, so the C++ core
 #   applies the one rule every core generates rather than a copy of it.
 #
 # The tree is committed rather than generated at build time so a C++
@@ -50,6 +50,7 @@ DOCUMENTS=(
     causal_cut
     causal_known
     causal_lacks
+    causal_partner
     causal_raise
     envelope_id
 )
