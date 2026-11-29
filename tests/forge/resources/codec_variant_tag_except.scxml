@@ -8,7 +8,9 @@
      chain ends on it. The default arm's body reads its arm by the encoding,
      two bits inside the tag (<sce:variant-dispatch flag="header.enc"/>): the
      decode hands it (header >> 5) & 3, and the encode holds the body's arm to
-     the one the tag's bits name. Wire: the header, then the arm's body. -->
+     the one the tag's bits name. The arm 0x04 uses the same import, and its
+     tag fixes the encoding at 0, so it holds the body's unit arm and nothing
+     else. Wire: the header, then the arm's body. -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
        sce:kind="codec" sce:default-endian="little" name="codec_variant_tag_except">
@@ -29,6 +31,7 @@
       <sce:arm value="0x21" type="codec_variant_tag_except_qos" default="true"/>
       <sce:arm value="0x42" type="codec_variant_tag_except_timestamp"/>
       <sce:arm value="0x33" type="codec_variant_tag_except_node_id"/>
+      <sce:arm value="0x04" type="codec_variant_tag_except_by_enc"/>
       <sce:default type="codec_variant_tag_except_by_enc"/>
     </sce:variant>
   </datamodel>
