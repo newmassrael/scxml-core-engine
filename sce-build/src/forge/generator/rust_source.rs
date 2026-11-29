@@ -151,6 +151,106 @@ fn counted(write: &str, may_fail: bool) -> (&'static str, String, &'static str) 
 /// admits no tag the encode could not write ([`codec_totality::UnknownTag`]).
 /// The codec's template defines it beside the variant, from the context
 /// `render_codec` gives it under the same name.
+/// The type of the default arm's value of the codec `struct_name` where it is
+/// the pair of its tag and its body ([`held_default`]).
+pub(super) fn default_arm_type(struct_name: &str) -> String {
+    format!("{struct_name}DefaultArm")
+}
+
+/// The dispatch at the default arm of `plan`'s codec whose flag lies inside the
+/// variant's tag (`DispatchBits::Held`, docs/adr/0100 §1.2): the default arm's
+/// value is then the pair of its tag and its body, built by one checked
+/// constructor ([`default_pair_item`]). `None` where the default arm holds its
+/// tag beside a body it is not checked against.
+pub(super) fn held_default<'p, 'm>(plan: &'p EncodePlan<'m>) -> Option<&'p ArmDispatch<'m>> {
+    plan.arm_dispatches
+        .iter()
+        .find(|d| d.site == UseSite::Default && d.bits == DispatchBits::Held)
+}
+
+/// The item that defines the default arm's pair of the codec `struct_name`
+/// ([`held_default`]), whose tag is of the type `tag_ty`: private fields, read
+/// by `tag` and `body`, built by `new`, which refuses a body whose arm is not
+/// the one the bits of the tag name. The forms of the codec build it from what
+/// a read or another form of the value already holds, inside this module.
+pub(super) fn default_pair_item(
+    plan: &EncodePlan<'_>,
+    imports: &[ImportContext],
+    struct_name: &str,
+    tag_ty: &str,
+) -> Option<String> {
+    let dispatch = held_default(plan)?;
+    let import = imports.iter().find(|i| i.alias == dispatch.codec)?;
+    let pair = default_arm_type(struct_name);
+    let unknown = unknown_tag_type(struct_name);
+    let body_source = format!("super::{}::{}Source", import.namespace, import.type_name);
+    let body_wire = format!(
+        "super::{}::{}",
+        import.namespace,
+        wire_name(&import.type_name)
+    );
+    let flag = dispatch.flag;
+    let mask = if flag.width >= 64 {
+        u64::MAX
+    } else {
+        (1u64 << flag.width) - 1
+    };
+    let named = if flag.bit == 0 {
+        format!("tag.get() & 0x{mask:X}")
+    } else {
+        format!("(tag.get() >> {}) & 0x{mask:X}", flag.bit)
+    };
+    let said = if tag_ty == "u8" {
+        format!("{body_wire}::tag_of(&body)")
+    } else {
+        format!("{tag_ty}::from({body_wire}::tag_of(&body))")
+    };
+    let derives = crate::rust_derive_policy::RustDeriveCategory::CodecVariantEnum.derives_attr();
+    Some(format!(
+        "/// The default arm of `{struct_name}`: a tag no arm names and the body it\n\
+         /// holds, whose arm is chosen by the bits of `{carrier}.{flag_name}` inside the\n\
+         /// tag (docs/adr/0100 §1.2). A pair is built by [`Self::new`], which\n\
+         /// refuses a body whose arm is not the one those bits name, so no value\n\
+         /// holds a tag and a body that disagree.\n\
+         #[allow(dead_code)]\n\
+         {derives}\n\
+         #[derive(Copy)]\n\
+         pub struct {pair}<B> {{\n\
+         \x20   tag: {unknown},\n\
+         \x20   body: B,\n\
+         }}\n\n\
+         #[allow(dead_code)]\n\
+         impl<B> {pair}<B> {{\n\
+         \x20   /// The tag the arm holds.\n\
+         \x20   pub const fn tag(&self) -> {unknown} {{\n\
+         \x20       self.tag\n\
+         \x20   }}\n\n\
+         \x20   /// The body the arm holds.\n\
+         \x20   pub const fn body(&self) -> &B {{\n\
+         \x20       &self.body\n\
+         \x20   }}\n\n\
+         \x20   /// The body, the pair given up.\n\
+         \x20   pub fn into_body(self) -> B {{\n\
+         \x20       self.body\n\
+         \x20   }}\n\
+         }}\n\n\
+         #[allow(dead_code)]\n\
+         impl<B: {body_source}> {pair}<B> {{\n\
+         \x20   /// `tag` and `body` as the default arm's value, or `None` where the arm\n\
+         \x20   /// `body` holds is not the one the bits of `tag` name.\n\
+         \x20   pub fn new(tag: {unknown}, body: B) -> Option<Self> {{\n\
+         \x20       if {said} == {named} {{\n\
+         \x20           Some(Self {{ tag, body }})\n\
+         \x20       }} else {{\n\
+         \x20           None\n\
+         \x20       }}\n\
+         \x20   }}\n\
+         }}\n",
+        carrier = dispatch.carrier.id,
+        flag_name = flag.name,
+    ))
+}
+
 pub(super) fn unknown_tag_type(struct_name: &str) -> String {
     format!("{struct_name}UnknownTag")
 }
@@ -676,6 +776,14 @@ fn variant_literal(
             "{enum_type}::{}(&{name})",
             variant_arm_name(Some(arm.codec))
         ),
+        Some(tag) if held_default(plan).is_some() => format!(
+            "{enum_type}::Default({module}::{pair}::new({module}::{unknown}::new({tag}).expect(\
+             \"the case's tag is no arm's\"), &{name}).expect(\"the case's body holds the arm \
+             its tag names\"))",
+            module = path.module,
+            pair = default_arm_type(&path.type_name),
+            unknown = unknown_tag_type(&path.type_name)
+        ),
         Some(tag) => format!(
             "{enum_type}::Default {{ tag: {}::{}::new({tag}).expect(\"the case's tag is no \
              arm's\"), body: &{name} }}",
@@ -717,6 +825,19 @@ fn variant_equal(
             Some(_) => {
                 let name = variant_arm_name(Some(arm.codec));
                 format!("({source}::{name}({x}), {source}::{name}({y})) => {same}")
+            }
+            // A pair's fields are its own module's: it is read through its
+            // accessors (docs/adr/0100 §1.2).
+            None if held_default(plan).is_some() => {
+                let same = if same == "true" {
+                    same
+                } else {
+                    format!("{{ let ({x}, {y}) = (*pa{fresh}.body(), *pb{fresh}.body()); {same} }}")
+                };
+                format!(
+                    "({source}::Default(pa{fresh}), {source}::Default(pb{fresh})) => \
+                     pa{fresh}.tag() == pb{fresh}.tag() && {same}"
+                )
             }
             None => format!(
                 "({source}::Default {{ tag: ta{fresh}, body: {x} }}, \
@@ -2805,7 +2926,23 @@ impl<'a> Plan<'a> {
         if arm.value.is_some() {
             format!("{enum_name}::{}(_b)", arm.variant_name)
         } else {
-            format!("{enum_name}::Default {{ body: _b, .. }}")
+            self.default_of(&enum_name, "body: _b, ..")
+        }
+    }
+
+    /// The type of the default arm's value where it is a checked pair
+    /// ([`held_default`]); `None` where it holds its tag beside its body.
+    fn default_pair(&self) -> Option<String> {
+        held_default(&self.encode).map(|_| default_arm_type(self.name()))
+    }
+
+    /// The default arm of the enum `enum_name` with the fields `fields`, a
+    /// pattern or an expression: `Default { tag, body }`, or the pair holding
+    /// them where the default arm's value is one, which this module may write.
+    fn default_of(&self, enum_name: &str, fields: &str) -> String {
+        match self.default_pair() {
+            Some(pair) => format!("{enum_name}::Default({pair} {{ {fields} }})"),
+            None => format!("{enum_name}::Default {{ {fields} }}"),
         }
     }
 
@@ -4391,6 +4528,8 @@ impl<'a> Plan<'a> {
             variants.push_str(&arm.cfg_line("    "));
             if arm.value.is_some() {
                 variants.push_str(&format!("    {}(&'s {}),\n", arm.variant_name, arm.generic));
+            } else if let Some(pair) = self.default_pair() {
+                variants.push_str(&format!("    Default({pair}<&'s {}>),\n", arm.generic));
             } else {
                 variants.push_str(&format!(
                     "    Default {{ tag: {tag}, body: &'s {} }},\n",
@@ -4416,7 +4555,10 @@ impl<'a> Plan<'a> {
                         "            Self::{}(_) => {value},\n",
                         arm.variant_name
                     )),
-                    None => tags.push_str("            Self::Default { tag, .. } => tag.get(),\n"),
+                    None => tags.push_str(&format!(
+                        "            {} => tag.get(),\n",
+                        self.default_of("Self", "tag, ..")
+                    )),
                 }
             }
             let params: Vec<String> = held
@@ -4593,6 +4735,11 @@ impl<'a> Plan<'a> {
                         "    {}(&'a {}),\n",
                         arm.variant_name, arm.child.parts_type
                     ));
+                } else if let Some(pair) = self.default_pair() {
+                    arms.push_str(&format!(
+                        "    /// The tag the grammar could not name, and the body it holds.\n    Default({pair}<&'a {}>),\n",
+                        arm.child.parts_type
+                    ));
                 } else {
                     arms.push_str(&format!(
                         "    /// The tag the grammar could not name, and the body it holds.\n    Default {{ tag: {tag}, body: &'a {} }},\n",
@@ -4701,7 +4848,9 @@ impl<'a> Plan<'a> {
                     ));
                 } else {
                     arms.push_str(&format!(
-                        "            {parts_body}::Default {{ tag, body }} => {enum_name}::Default {{ tag: *tag, body: *body }},\n",
+                        "            {} => {},\n",
+                        self.default_of(&parts_body, "tag, body"),
+                        self.default_of(&enum_name, "tag: *tag, body: *body"),
                     ));
                 }
             }
@@ -5000,7 +5149,9 @@ impl<'a> Plan<'a> {
                     ));
                 } else {
                     arms.push_str(&format!(
-                        "            {variant}::Default {{ tag, body }} => {enum_name}::Default {{ tag: *tag, body }},\n",
+                        "            {} => {},\n",
+                        self.default_of(&variant, "tag, body"),
+                        self.default_of(&enum_name, "tag: *tag, body"),
                     ));
                 }
             }
@@ -5522,7 +5673,7 @@ impl<'a> Plan<'a> {
                 arms.push_str(&arm.cfg_line("            "));
                 let pattern = match arm.value {
                     Some(_) => format!("{enum_name}::{}(_b)", arm.variant_name),
-                    None => format!("{enum_name}::Default {{ tag, body: _b }}"),
+                    None => self.default_of(&enum_name, "tag, body: _b"),
                 };
                 arms.push_str(&format!(
                     "            {pattern} => {},\n",
@@ -5578,7 +5729,7 @@ impl<'a> Plan<'a> {
         let held = format!("&{}::of({body})", arm.child.parts_path);
         let lowered = match arm.value {
             Some(_) => format!("{parts_body}::{}({held})", arm.variant_name),
-            None => format!("{parts_body}::Default {{ tag, body: {held} }}"),
+            None => self.default_of(&parts_body, &format!("tag, body: {held}")),
         };
         format!(
             "Self::write_parts_in(&{} {{ {fields}body: {lowered} }}, w, over)",
@@ -5855,8 +6006,22 @@ impl<'a> Plan<'a> {
         let cfg = arm.cfg_line("    ");
         let inline = write_attribute(self.input.inline_encode);
         let generics = format!("<S: {envelope} + ?Sized, B: {child} + ?Sized, K: SceSink>");
-        let taken = format!("src: &S{tag_param}, body: &B");
-        let passed = format!("src{tag_arg}, body");
+        // The default arm whose value is a checked pair (docs/adr/0100 §1.2) is
+        // handed the pair, so its entry cannot be handed a tag and a body that
+        // disagree; it reads the two off it.
+        let pair = arm.value.map_or_else(|| self.default_pair(), |_| None);
+        let (which, taken, passed) = match &pair {
+            Some(pair) => (
+                "the default arm, whose tag and body are the pair `default`,".to_string(),
+                format!("src: &S, default: {pair}<&B>"),
+                "src, default".to_string(),
+            ),
+            None => (
+                which,
+                format!("src: &S{tag_param}, body: &B"),
+                format!("src{tag_arg}, body"),
+            ),
+        };
         let overridden = !self.overridable().is_empty();
         // The codec's encode with the arm fixed: its parts lowered with the
         // arm's body, the head's call and the arm's body, or the whole program,
@@ -5882,6 +6047,9 @@ impl<'a> Plan<'a> {
         // A parameter the arm's write reads nothing of is still taken, as an
         // input the codec does not test is.
         let mut statements: Vec<String> = Vec::new();
+        if pair.is_some() {
+            statements.push("let (tag, body) = (default.tag(), *default.body());".to_string());
+        }
         if !super::field_table::mentions(&lines.join("\n"), "src") {
             statements.push("let _ = src;".to_string());
         }

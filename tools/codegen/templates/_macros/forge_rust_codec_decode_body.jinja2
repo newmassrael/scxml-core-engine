@@ -222,10 +222,10 @@
 {# docs/adr/0065 §6 R3: the arms above take every tag the document names, a
    build that leaves an arm out refusing its tag, and the tag was read from its
    bits, so what reaches here is a tag the default arm may hold. #}
-            other => {{ decode_variant_enum }}::{{ variant.default_arm.variant_name }} {
+            other => {{ decode_variant_enum }}::{{ variant.default_arm.variant_name }}{{ variant.dopen }}
                 tag: {{ variant.unknown_tag.type_name }}(other),
                 body: {{ variant.default_arm.view_body_type }}::read_with{{ site_suffix }}(cursor{{ variant.default_arm.body_decode_args_after_cursor }}, _hook),
-            },
+            {{ variant.dclose }},
 {% else %}
             // Build-time `codec/variant-arm-unreachable` proves the
             // arm set covers the tag domain without a default, so no tag
@@ -278,18 +278,18 @@
 {% if gated_ns.gated %}
                 #[allow(irrefutable_let_patterns)]
 {% endif %}
-                if let {{ decode_variant_enum }}::{{ variant.default_arm.variant_name }} { tag, .. } = &mut _out.body {
+                if let {{ decode_variant_enum }}::{{ variant.default_arm.variant_name }}{{ variant.dopen }} tag, .. {{ variant.dclose }} = &mut _out.body {
                     *tag = {{ variant.unknown_tag.type_name }}(other);
                 } else {
-                    _out.body = {{ decode_variant_enum }}::{{ variant.default_arm.variant_name }} {
+                    _out.body = {{ decode_variant_enum }}::{{ variant.default_arm.variant_name }}{{ variant.dopen }}
                         tag: {{ variant.unknown_tag.type_name }}(other),
                         body: {{ variant.default_arm.stored_body }}::default(),
-                    };
+                    {{ variant.dclose }};
                 }
 {% if gated_ns.gated %}
                 #[allow(irrefutable_let_patterns)]
 {% endif %}
-                if let {{ decode_variant_enum }}::{{ variant.default_arm.variant_name }} { body: _b, .. } = &mut _out.body {
+                if let {{ decode_variant_enum }}::{{ variant.default_arm.variant_name }}{{ variant.dopen }} body: _b, .. {{ variant.dclose }} = &mut _out.body {
                     {{ variant.default_arm.stored_body }}::read_into{{ site_suffix }}(cursor, _b{{ variant.default_arm.body_decode_args_after_cursor }});
                 }
             }

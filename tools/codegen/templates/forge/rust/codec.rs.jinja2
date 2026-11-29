@@ -160,6 +160,9 @@ impl ::sce_forge_runtime::codec::UnknownTag for {{ unknown.type_name }} {
 {% endif %}
 }
 
+{% if variant.default_pair_item %}
+{{ variant.default_pair_item }}
+{% endif %}
 {% endif %}
 {% if not emit_owned %}
 // RFC §synth-5-B variant primitive: discriminated-union body for the
@@ -179,10 +182,14 @@ pub enum {{ struct_name }}Variant{{ variant_lifetime }} {
     {{ arm.variant_name }}({{ arm.body_type }}{{ arm.body_lifetime }}),
 {% endfor %}
 {% if variant.default_arm %}
+{% if variant.default_pair %}
+    {{ variant.default_arm.variant_name }}({{ variant.default_pair }}<{{ variant.default_arm.body_type }}{{ variant.default_arm.body_lifetime }}>),
+{% else %}
     {{ variant.default_arm.variant_name }} {
         tag: {{ variant.unknown_tag.type_name }},
         body: {{ variant.default_arm.body_type }}{{ variant.default_arm.body_lifetime }},
     },
+{% endif %}
 {% endif %}
 }
 
@@ -204,12 +211,12 @@ impl{{ variant_lifetime }} Default for {{ struct_name }}Variant{{ variant_lifeti
         // by an explicit user assignment before any `encode()` call.
         Self::{{ variant.arms[0].variant_name }}({{ variant.arms[0].body_type }}::default())
 {% else %}
-        Self::{{ variant.default_arm.variant_name }} {
+        Self::{{ variant.default_arm.variant_name }}{{ variant.dopen }}
 {# A variant with no arm names no tag, so every tag of its bits is the default
    arm's, 0 among them. #}
             tag: {{ variant.unknown_tag.type_name }}(0),
             body: {{ variant.default_arm.body_type }}::default(),
-        }
+        {{ variant.dclose }}
 {% endif %}
     }
 }
@@ -303,10 +310,14 @@ pub enum {{ struct_name }}VariantIn{{ variant_owned_generics_impl }} {
     {{ arm.variant_name }}({{ arm.owned_body_type }}),
 {% endfor %}
 {% if variant.default_arm %}
+{% if variant.default_pair %}
+    {{ variant.default_arm.variant_name }}({{ variant.default_pair }}<{{ variant.default_arm.owned_body_type }}>),
+{% else %}
     {{ variant.default_arm.variant_name }} {
         tag: {{ variant.unknown_tag.type_name }},
         body: {{ variant.default_arm.owned_body_type }},
     },
+{% endif %}
 {% endif %}
 }
 
@@ -336,12 +347,12 @@ impl{{ variant_owned_generics_impl }} Default for {{ struct_name }}VariantIn{{ v
         // by an explicit user assignment before any `encode()` call.
         Self::{{ variant.arms[0].variant_name }}({{ variant.arms[0].stored_body }}::default())
 {% else %}
-        Self::{{ variant.default_arm.variant_name }} {
+        Self::{{ variant.default_arm.variant_name }}{{ variant.dopen }}
 {# A variant with no arm names no tag, so every tag of its bits is the default
    arm's, 0 among them. #}
             tag: {{ variant.unknown_tag.type_name }}(0),
             body: {{ variant.default_arm.stored_body }}::default(),
-        }
+        {{ variant.dclose }}
 {% endif %}
     }
 }
@@ -934,10 +945,14 @@ pub enum {{ struct_name }}ViewVariant{{ view_variant_lifetime }} {
     {{ arm.variant_name }}({{ arm.view_body_type }}{{ arm.view_body_lifetime }}),
 {% endfor %}
 {% if variant.default_arm %}
+{% if variant.default_pair %}
+    {{ variant.default_arm.variant_name }}({{ variant.default_pair }}<{{ variant.default_arm.view_body_type }}{{ variant.default_arm.view_body_lifetime }}>),
+{% else %}
     {{ variant.default_arm.variant_name }} {
         tag: {{ variant.unknown_tag.type_name }},
         body: {{ variant.default_arm.view_body_type }}{{ variant.default_arm.view_body_lifetime }},
     },
+{% endif %}
 {% endif %}
 }
 
@@ -950,12 +965,12 @@ impl{{ view_variant_lifetime }} Default for {{ struct_name }}ViewVariant{{ view_
 {% elif variant.arms %}
         Self::{{ variant.arms[0].variant_name }}({{ variant.arms[0].view_body_type }}::default())
 {% else %}
-        Self::{{ variant.default_arm.variant_name }} {
+        Self::{{ variant.default_arm.variant_name }}{{ variant.dopen }}
 {# A variant with no arm names no tag, so every tag of its bits is the default
    arm's, 0 among them. #}
             tag: {{ variant.unknown_tag.type_name }}(0),
             body: {{ variant.default_arm.view_body_type }}::default(),
-        }
+        {{ variant.dclose }}
 {% endif %}
     }
 }
@@ -1134,15 +1149,15 @@ impl{{ view_lifetime }} {{ struct_name }}View{{ view_lifetime }} {
             }
 {% endfor %}
 {% if variant.default_arm %}
-            {{ struct_name }}ViewVariant::{{ variant.default_arm.variant_name }} { tag, body } => {
-                _out.body = {{ variant_enum }}::{{ variant.default_arm.variant_name }} {
+            {{ struct_name }}ViewVariant::{{ variant.default_arm.variant_name }}{{ variant.dopen }} tag, body {{ variant.dclose }} => {
+                _out.body = {{ variant_enum }}::{{ variant.default_arm.variant_name }}{{ variant.dopen }}
                     tag: *tag,
                     body: Default::default(),
-                };
+                {{ variant.dclose }};
 {% if gated_ib.gated %}
                 #[allow(irrefutable_let_patterns)]
 {% endif %}
-                if let {{ variant_enum }}::{{ variant.default_arm.variant_name }} { body: _o, .. } = &mut _out.body {
+                if let {{ variant_enum }}::{{ variant.default_arm.variant_name }}{{ variant.dopen }} body: _o, .. {{ variant.dclose }} = &mut _out.body {
                     body.into_builder(_o)?;
                 }
             }
@@ -1384,7 +1399,7 @@ impl {{ struct_name }}Variant {
             Self::{{ arm.variant_name }}(_b) => {{ struct_name }}OwnedVariant::{{ arm.variant_name }}({{ arm.owned_body_into }}),
 {% endfor %}
 {% if variant.default_arm %}
-            Self::{{ variant.default_arm.variant_name }} { tag, body } => {{ struct_name }}OwnedVariant::{{ variant.default_arm.variant_name }} { tag, {{ variant.default_arm.owned_body_into }} },
+            Self::{{ variant.default_arm.variant_name }}{{ variant.dopen }} tag, body {{ variant.dclose }} => {{ struct_name }}OwnedVariant::{{ variant.default_arm.variant_name }}{{ variant.dopen }} tag, {{ variant.default_arm.owned_body_into }} {{ variant.dclose }},
 {% endif %}
         })
     }
@@ -1437,12 +1452,12 @@ impl{{ variant_owned_generics_impl }} {{ struct_name }}OwnedVariant{{ variant_ow
             }
 {% endfor %}
 {% if variant.default_arm %}
-            {{ struct_name }}OwnedVariant::{{ variant.default_arm.variant_name }} { tag, body } => {
-                *_out = {{ struct_name }}VariantIn::{{ variant.default_arm.variant_name }} { tag: *tag, body: Default::default() };
+            {{ struct_name }}OwnedVariant::{{ variant.default_arm.variant_name }}{{ variant.dopen }} tag, body {{ variant.dclose }} => {
+                *_out = {{ struct_name }}VariantIn::{{ variant.default_arm.variant_name }}{{ variant.dopen }} tag: *tag, body: Default::default() {{ variant.dclose }};
 {% if gated_ab.gated %}
                 #[allow(irrefutable_let_patterns)]
 {% endif %}
-                if let {{ struct_name }}VariantIn::{{ variant.default_arm.variant_name }} { body: _o, .. } = _out {
+                if let {{ struct_name }}VariantIn::{{ variant.default_arm.variant_name }}{{ variant.dopen }} body: _o, .. {{ variant.dclose }} = _out {
                     {{ variant.default_arm.as_borrowed_into_stmt }}
                 }
             }
@@ -1564,7 +1579,7 @@ impl<'a, D> {{ struct_name }}VariantIn<{{ runtime_codec }}::Lent<'a, D>> where D
             Self::{{ arm.variant_name }}(_b) => {{ struct_name }}OwnedVariant::{{ arm.variant_name }}({{ arm.owned_body_into_origin }}),
 {% endfor %}
 {% if variant.default_arm %}
-            Self::{{ variant.default_arm.variant_name }} { tag, body } => {{ struct_name }}OwnedVariant::{{ variant.default_arm.variant_name }} { tag, {{ variant.default_arm.owned_body_into_origin }} },
+            Self::{{ variant.default_arm.variant_name }}{{ variant.dopen }} tag, body {{ variant.dclose }} => {{ struct_name }}OwnedVariant::{{ variant.default_arm.variant_name }}{{ variant.dopen }} tag, {{ variant.default_arm.owned_body_into_origin }} {{ variant.dclose }},
 {% endif %}
         })
     }

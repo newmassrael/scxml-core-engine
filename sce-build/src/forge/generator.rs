@@ -17706,6 +17706,35 @@ fn render_codec(
             .transpose()?;
 
         let mut variant_obj = serde_json::Map::new();
+        // docs/adr/0100 §1.2: a default arm whose body is handed bits of the tag
+        // holds the two as one checked pair, which the Rust forms of the value
+        // build and match through `dopen` and `dclose` around its fields. Every
+        // other default arm writes `Default { tag, body }` as it always has.
+        if matches!(lang, crate::generator::Language::Rust) {
+            let pair = v.default_arm.as_ref().and_then(|_| {
+                let plan = crate::forge::encode_plan::EncodePlan::of(m, imports);
+                rust_source::default_pair_item(
+                    &plan,
+                    imports,
+                    &filters::to_pascal_case(m.name.clone()),
+                    &tag_native,
+                )
+            });
+            match pair {
+                Some(item) => {
+                    let pair_type =
+                        rust_source::default_arm_type(&filters::to_pascal_case(m.name.clone()));
+                    variant_obj.insert("dopen".into(), format!("({pair_type} {{").into());
+                    variant_obj.insert("dclose".into(), "})".into());
+                    variant_obj.insert("default_pair".into(), pair_type.into());
+                    variant_obj.insert("default_pair_item".into(), item.into());
+                }
+                None => {
+                    variant_obj.insert("dopen".into(), " {".into());
+                    variant_obj.insert("dclose".into(), "}".into());
+                }
+            }
+        }
         // Caller-tag shape: no own carrier — `tag_field` ctx key carries an empty
         // string sentinel (templates that read it gate via the
         // `caller_tag` flag below). Non-caller-tag paths emit the field id.
