@@ -3998,8 +3998,9 @@ impl<'a> Judge<'a> {
     /// names a value the deployment supplies or a place inside one, which the
     /// machine reads and never writes; and docs/adr/0172, D1: where it names an
     /// input or a place inside one, which the machine reads as the turn opened
-    /// it and never writes either. `None` for a location rooted at any other
-    /// name.
+    /// it and never writes either; and where it names a place under `_x`, the
+    /// platform's, which no statement writes. `None` for a location rooted at any
+    /// other name.
     fn deployment_value_written(
         &self,
         element: &str,
@@ -4010,6 +4011,20 @@ impl<'a> Judge<'a> {
     ) -> Option<Located<ForgeError>> {
         let location = location.trim();
         let root = location.split(['.', '[']).next().unwrap_or("").trim();
+        // `_x` holds the platform's variables, `_x.now_ms` among them (docs/adr/0172,
+        // D3), which an expression reads and no statement writes.
+        if root == crate::forge::principal::SYSTEM_VARIABLE {
+            return Some(self.rule_at(
+                format!("{element} {attr}=\"{location}\""),
+                "`_x` holds the platform's variables (`_x.now_ms`, `_x.limits`, \
+                 `_x.principal`), which an expression reads and no statement writes \
+                 (docs/adr/0172, D3)",
+                line,
+                col,
+                "",
+                location,
+            ));
+        }
         let value =
             self.scope.variables.iter().find(|v| {
                 (v.from_deployment || v.is_input()) && !root.is_empty() && v.id == root
@@ -6406,7 +6421,8 @@ impl<'a> Judge<'a> {
         state: &str,
     ) -> Result<(), Located<ForgeError>> {
         // docs/adr/0109, D12: a value the deployment supplies is read and
-        // never written, whatever statement would write it.
+        // never written, whatever statement would write it; so is an input and
+        // a place under `_x` (docs/adr/0172, D1 and D3).
         self.deployment_values_unwritten(action)?;
         let kind = action.action_type.as_str();
         match kind {

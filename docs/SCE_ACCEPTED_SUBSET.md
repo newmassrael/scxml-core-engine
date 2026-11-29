@@ -7453,8 +7453,8 @@ measured from and every deadline of the turn is judged against. A turn is a call
 host into the machine (the start, an event, a tick), and its clock is read once when it
 opens, so `_x.now_ms` is the same in every read of one turn and never lower in a later
 one. It is the platform's variable under `_x`, beside `_x.limits` and `_x.principal`,
-which no document declares and no statement writes (a write of it names no variable of
-the document and is refused as one). It is read in a guard, an expression of a statement,
+which no document declares and no statement writes: a statement that writes a place under
+`_x` is refused at the element (`scxml/static-datamodel-rule`). It is read in a guard, an expression of a statement,
 a `delayexpr` and an `<sce:arg>`, so `delayexpr="(t - _x.now_ms) + 'ms'"` arms an event
 that comes due at the instant `t` however late the turn ran. A variable's initial value
 does not read it: the machine is built before any turn opens, and such a read is refused

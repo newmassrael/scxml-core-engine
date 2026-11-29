@@ -227,8 +227,8 @@ fn no_statement_writes_the_turns_instant() {
         "1000",
         &format!("{REARM}\n      <assign location=\"_x.now_ms\" expr=\"1\"/>"),
     );
-    let (ok, out) = run(&["check"], &doc);
-    assert!(!ok, "the turn's instant is written by no statement:\n{out}");
+    let out = refused_at(&doc, "scxml/static-datamodel-rule", BODY_LINE + 1);
+    assert!(out.contains("docs/adr/0172, D3"), "{out}");
 }
 
 /// A turn asks the host for every input, so one nothing reads is refused.
