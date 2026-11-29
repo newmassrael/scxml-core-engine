@@ -448,6 +448,7 @@ pub fn declared(manifest: &Manifest, dir: &Path) -> Vec<String> {
     if manifest.traces.is_empty() {
         problems.push("the manifest declares no run, which judges nothing".to_string());
     }
+    problems.extend(super::semantics_problems(dir));
     let mut declared_runs: BTreeSet<PathBuf> = BTreeSet::new();
     let mut run_dirs: BTreeSet<PathBuf> = BTreeSet::new();
     for decl in &manifest.traces {
@@ -843,6 +844,23 @@ mod tests {
         let mut manifest = fixture.manifest();
         manifest["traces"][0]["altered"][1]["value"] = json!("a..b");
         one_problem(&fixture.declared(&manifest), "the altered run is no run");
+    }
+
+    /// The judge supplies the semantics, so a manifest's directory needs no
+    /// copy and a copy there must be the judge's. Turns red if a copy that
+    /// differs passes the declaration.
+    #[test]
+    fn a_copy_of_the_semantics_beside_the_manifest_is_the_judges() {
+        let fixture = Fixture::new();
+        for (module, text) in crate::formal::document_model::SEMANTICS_MODULES {
+            fixture.put(&format!("{module}.tla"), text);
+        }
+        assert_eq!(fixture.declared(&fixture.manifest()), Vec::<String>::new());
+        fixture.put("HostCall.tla", "---- MODULE HostCall ----\n====\n");
+        one_problem(
+            &fixture.declared(&fixture.manifest()),
+            "HostCall.tla is not the semantics this judge carries",
+        );
     }
 
     #[test]

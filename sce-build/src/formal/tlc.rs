@@ -285,7 +285,8 @@ pub struct Tools<'a> {
     pub library: Option<&'a Path>,
 }
 
-/// One run: the modules of `sources` (every `.tla` there), the configuration
+/// One run: the modules of `sources` (every `.tla` there) and the semantics
+/// the judge carries (`super::stage_modules`), the configuration
 /// `config_text` written as `config_name`, `extra` modules written beside them,
 /// and `module` checked under it, by `tools`, with the `resources` the judge
 /// was given.

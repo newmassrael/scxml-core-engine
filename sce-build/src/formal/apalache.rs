@@ -41,8 +41,8 @@ pub struct Answer {
     pub output: String,
 }
 
-/// One run: the modules of `sources` (every `.tla` there) and `extra` written
-/// beside them, `module` read with the CONSTANTS of `constants` (a TLC
+/// One run: the modules of `sources` (every `.tla` there), the semantics the
+/// judge carries (`super::stage_modules`) and `extra` written beside them, `module` read with the CONSTANTS of `constants` (a TLC
 /// configuration that holds nothing else), and `invariants` checked in every
 /// state of every execution of at most `length` steps of `Next` from a state
 /// that satisfies `init`.

@@ -525,6 +525,7 @@ pub fn declared(manifest: &Manifest, formal: &Path) -> Vec<String> {
         .iter()
         .map(|model| model.module.as_str())
         .collect();
+    problems.extend(super::semantics_problems(formal));
     let mut on_disk_modules: Vec<PathBuf> = files_with(formal, "tla");
     on_disk_modules.sort();
     for module in &on_disk_modules {
@@ -796,7 +797,7 @@ pub fn declared(manifest: &Manifest, formal: &Path) -> Vec<String> {
         }
     }
     for module in &declared_modules {
-        if !on_disk_stems.contains(*module) {
+        if !on_disk_stems.contains(*module) && !semantics.contains(module) {
             problems.push(format!("{module}: a declared module with no .tla"));
         }
     }
@@ -1456,6 +1457,33 @@ mod tests {
         assert_eq!(
             f.declared(&f.manifest()),
             ["Stray.tla: a module the manifest does not declare"]
+        );
+    }
+
+    /// The judge supplies the semantics to every run, so a manifest may
+    /// declare a module of it as what a model refines with no copy beside it,
+    /// and a copy there must be the judge's. Turns red if a consumer must
+    /// carry a copy, or one that differs passes.
+    #[test]
+    fn the_semantics_is_the_judges_and_a_copy_must_be_it() {
+        let f = Fixture::new();
+        let mut manifest = f.manifest();
+        manifest["models"][0]["promise"] = json!("Refines");
+        manifest["models"][0]["refines"] = json!("AppendixD");
+        manifest["models"][0]["runs"][1]["promise"] = json!("broken");
+        manifest["models"]
+            .as_array_mut()
+            .expect("models")
+            .push(json!({"module": "AppendixD", "abstract": true, "runs": []}));
+        f.append("M.cfg", "PROPERTIES\n    Refines\n");
+        assert_eq!(f.declared(&manifest), Vec::<String>::new());
+        f.put("AppendixD.tla", "---- MODULE AppendixD ----\n====\n");
+        assert_eq!(
+            f.declared(&manifest),
+            [
+                "AppendixD.tla is not the semantics this judge carries; remove it, the judge \
+              supplies it"
+            ]
         );
     }
 
