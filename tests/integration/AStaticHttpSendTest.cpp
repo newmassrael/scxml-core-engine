@@ -70,16 +70,15 @@ TEST(AStaticHttpSendTest, TheHttpPairsAreTheFieldsAsTheyStandAndNotACopyFromStar
                                              "carries those: it is read when the send runs";
 }
 
-TEST(AStaticHttpSendTest, AHttpParamThatCannotBeReadIsLeftOutAndTheRequestStillGoes) {
+// `big` is `count * 2000000000`, which a 32-bit field cannot hold: a value that cannot be
+// computed refuses the request whole (docs/adr/0167, D1).
+TEST(AStaticHttpSendTest, AHttpParamThatCannotBeComputedRefusesTheRequest) {
     HttpHarness h;
     h.raise("bump");
     h.raise("boom");
 
-    ASSERT_EQ(h.posted.size(), 1u) << "the request goes with the pair that could be read";
-    const HttpParams wanted = {{"count", {"4"}}};
-    EXPECT_EQ(h.posted[0].params, wanted) << "`big` is `count * 2000000000`, which a 32-bit field cannot hold: its "
-                                             "pair is left out, not carried as a zero";
-    EXPECT_EQ(h.sm.errors(), 1u) << "§scxml-5.7.1: the failed pair is reported as error.execution, once";
+    EXPECT_TRUE(h.posted.empty()) << "a value that cannot be computed refuses the request";
+    EXPECT_EQ(h.sm.errors(), 1u) << "the refused request is reported as error.execution, once";
 }
 
 }  // namespace

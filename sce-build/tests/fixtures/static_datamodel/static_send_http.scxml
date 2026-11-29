@@ -18,9 +18,10 @@
   only a bare name would still be wrong. `delta` (a signed 16-bit integer) and
   `ratio` (a real) are the other kinds of value a pair carries: a negative number
   and a fraction cross as the text they spell. `boom` is `count * 2000000000`,
-  which a 32-bit field cannot hold: the checked multiplication fails, so its
-  pair is left out and `error.execution` is raised (§scxml-5.7.1) while the
-  request still goes with the pair that could be read. `errors` counts those.
+  which a 32-bit field cannot hold: the checked multiplication fails, and a
+  value that cannot be computed refuses the request whole (docs/adr/0167, D1):
+  `error.execution` is raised and nothing is handed to the transport. `errors`
+  counts those.
 
   The target names no endpoint of the suite (`example.invalid` is reserved for
   this): the request is observed where the engine hands it to the transport, so

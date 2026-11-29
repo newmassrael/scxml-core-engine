@@ -17,24 +17,24 @@
       "event": "wide.in", "data": { "big": "18446744073709551615", "small": "-9223372036854775807" },
       "expect": { "variables": { "low": 615, "smallLow": -808, "large": true, "negative": true, "relays": 3, "refusals": 0 } } },
 
-    { "note": "the signed minimum does not fit once it is made one less: the pair is left out, the message goes and its receiver refuses it",
+    { "note": "the signed minimum does not fit once it is made one less: the value cannot be computed, so the message is not sent and one refusal is raised",
       "event": "wide.in", "data": { "big": "18446744073709551615", "small": "-9223372036854775808" },
-      "expect": { "variables": { "low": 615, "smallLow": -808, "large": true, "negative": true, "relays": 3, "refusals": 2 } } },
+      "expect": { "variables": { "low": 615, "smallLow": -808, "large": true, "negative": true, "relays": 3, "refusals": 1 } } },
 
     { "note": "a number past 2^53 - 1 is not exact everywhere, so it is refused where it is read",
       "event": "wide.relayed", "data": { "big": 9007199254740993, "small": "0" },
-      "expect": { "variables": { "low": 615, "large": true, "relays": 3, "refusals": 3 } } },
+      "expect": { "variables": { "low": 615, "large": true, "relays": 3, "refusals": 2 } } },
 
     { "note": "digits with a leading zero are no canonical spelling of a number",
       "event": "wide.relayed", "data": { "big": "007", "small": "0" },
-      "expect": { "variables": { "low": 615, "large": true, "relays": 3, "refusals": 4 } } },
+      "expect": { "variables": { "low": 615, "large": true, "relays": 3, "refusals": 3 } } },
 
     { "note": "an unsigned field has no minus sign",
       "event": "wide.relayed", "data": { "big": "-1", "small": "0" },
-      "expect": { "variables": { "low": 615, "large": true, "relays": 3, "refusals": 5 } } },
+      "expect": { "variables": { "low": 615, "large": true, "relays": 3, "refusals": 4 } } },
 
     { "note": "a good delivery after the refused ones is carried on as any other",
       "event": "wide.in", "data": { "big": "0", "small": "0" },
-      "expect": { "variables": { "low": 0, "smallLow": -1, "large": false, "negative": true, "relays": 4, "refusals": 5 } } }
+      "expect": { "variables": { "low": 0, "smallLow": -1, "large": false, "negative": true, "relays": 4, "refusals": 4 } } }
   ]
 }

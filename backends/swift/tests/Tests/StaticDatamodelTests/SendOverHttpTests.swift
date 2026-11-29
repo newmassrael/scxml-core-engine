@@ -77,15 +77,13 @@ private func raise(_ engine: Engine<StaticSendHttpPolicy>, _ name: String) {
     )
 }
 
-@Test func aParamThatCannotBeReadIsLeftOutAndTheRequestStillGoes() {
+@Test func aParamThatCannotBeComputedRefusesTheRequest() {
     let (policy, engine, transport) = httpMachine()
     raise(engine, "bump")
     raise(engine, "boom")
 
-    // The request goes with the pair that could be read: `big` is `count * 2000000000`, which
-    // a 32-bit field cannot hold, so its pair is left out and not carried as a zero.
-    #expect(transport.posted.count == 1)
-    #expect(transport.posted.first?.params == ["count": ["4"]])
-    // §scxml-5.7.1: the failed pair is reported as error.execution once.
+    // `big` is `count * 2000000000`, which a 32-bit field cannot hold: a value that cannot be
+    // computed refuses the request whole (docs/adr/0167, D1), reported as error.execution once.
+    #expect(transport.posted.isEmpty)
     #expect(policy.errors == 1)
 }

@@ -74,16 +74,14 @@ def test_the_pairs_are_the_fields_as_they_stand_and_not_a_copy_from_start_up() -
     )
 
 
-def test_a_param_that_cannot_be_read_is_left_out_and_the_request_still_goes() -> None:
+def test_a_param_that_cannot_be_computed_refuses_the_request() -> None:
+    # `big` is `count * 2000000000`, which a 32-bit field cannot hold: a value that
+    # cannot be computed refuses the request whole (docs/adr/0167, D1).
     engine, posted = _machine()
     _raise(engine, "bump")
     _raise(engine, "boom")
 
-    assert len(posted) == 1, "the request goes with the pair that could be read"
-    assert posted[0].params == _pairs(count="4"), (
-        "`big` is `count * 2000000000`, which a 32-bit field cannot hold: its pair is "
-        "left out, not carried as a zero"
-    )
+    assert len(posted) == 0, "a value that cannot be computed refuses the request"
     assert engine.policy.errors() == 1, (
-        "§scxml-5.7.1: the failed pair is reported as error.execution, once"
+        "the refused request is reported as error.execution, once"
     )

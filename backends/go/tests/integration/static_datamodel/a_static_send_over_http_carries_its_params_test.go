@@ -101,20 +101,17 @@ func TestThePairsAreTheFieldsAsTheyStandAndNotACopyFromStartUp(t *testing.T) {
 	}
 }
 
-func TestAParamThatCannotBeReadIsLeftOutAndTheRequestStillGoes(t *testing.T) {
+// `big` is `count * 2000000000`, which a 32-bit field cannot hold: a value that
+// cannot be computed refuses the request whole (docs/adr/0167, D1).
+func TestAParamThatCannotBeComputedRefusesTheRequest(t *testing.T) {
 	policy, raise, posted := httpMachine(t)
 	raise("bump")
 	raise("boom")
 
-	if len(*posted) != 1 {
-		t.Fatalf("%d requests were handed to the transport, want one: the request goes with the pair that could be read", len(*posted))
-	}
-	want := httpPairs([2]string{"count", "4"})
-	if got := (*posted)[0].Params; !reflect.DeepEqual(got, want) {
-		t.Errorf("params = %v, want %v: `big` is `count * 2000000000`, which a 32-bit field "+
-			"cannot hold, so its pair is left out and not carried as a zero", got, want)
+	if len(*posted) != 0 {
+		t.Errorf("%d requests were handed to the transport, want none: a value that cannot be computed refuses the request", len(*posted))
 	}
 	if got := policy.Errors(); got != 1 {
-		t.Errorf("errors = %d, want 1: §scxml-5.7.1, the failed pair is reported as error.execution once", got)
+		t.Errorf("errors = %d, want 1: the refused request is reported as error.execution once", got)
 	}
 }

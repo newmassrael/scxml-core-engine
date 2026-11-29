@@ -12,14 +12,14 @@
   integer only where a Number holds it exactly, so what the machine keeps of a value past
   2^53 is a remainder and a comparison and not the value itself.
 
-  A `small` of the signed minimum does not fit once it is made one less: that pair is
-  not carried, error.execution is raised and the message still goes (§scxml-5.7.1,
-  §scxml-6.2). The receiver reads the missing `small` and refuses the delivery: a second
-  refusal. The receiver reads `big` first, so what a refused delivery leaves in
-  the variables is the same for every engine (a generated machine lifts the whole
-  payload at the dequeue and writes nothing; the Interpreter fails the expression that
-  reads the field, and a block that fails writes nothing after it): `low` and `large`
-  are the ones the earlier delivery left.
+  A `small` of the signed minimum does not fit once it is made one less: the value
+  cannot be computed, so the message is not sent (docs/adr/0167, D1; §scxml-6.2):
+  error.execution is raised once, and nothing reaches the receiver, whose variables
+  keep what the earlier delivery left. A delivery the receiver refuses (below) reads
+  `big` first, so what it leaves in the variables is the same for every engine (a
+  generated machine lifts the whole payload at the dequeue and writes nothing; the
+  Interpreter fails the expression that reads the field, and a block that fails writes
+  nothing after it).
 
   A `big` written as a number past 2^53 - 1, or as digits that are not whole and
   canonical, is refused when the event is read, as a field of another type is. Such a

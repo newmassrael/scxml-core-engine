@@ -4783,8 +4783,8 @@ fn a_mesh_request_srcexpr_is_held_to_a_string_of_the_data_model() {
 fn a_python_host_action_argument_that_can_fail_is_received_where_the_call_stands() {
     // Python refused a `<sce:action>` by name. A failing argument is an
     // exception, so the call stands in a `try`: the exception leaves it before the
-    // host is called and `error.execution` is raised in its place, without ending
-    // the block (as on the other backends). A call that reads the event's payload
+    // host is called, `error.execution` is raised in its place, and `_ActionAbort`
+    // ends the block (docs/adr/0167, D4), as on the other backends. A call that reads the event's payload
     // is more than one line, and sits in a block that checks the delivery
     // carried one — the shape no scenario runs, so what is read here is the
     // machine, and Python itself reads it as source.
@@ -4830,11 +4830,17 @@ fn a_python_host_action_argument_that_can_fail_is_received_where_the_call_stands
         lines[call + 1]
     );
     assert!(
-        lines[..call]
+        lines[call + 2..]
             .iter()
-            .rev()
-            .take(3)
-            .any(|line| line.starts_with("if self._pending_day_picked_payload is not None:")),
+            .take(2)
+            .any(|line| *line == "raise _ActionAbort"),
+        "a failed argument ends the block (docs/adr/0167, D4): {:?}",
+        &lines[call + 1..(call + 4).min(lines.len())]
+    );
+    assert!(
+        lines[..call].iter().rev().take(3).any(|line| {
+            line.starts_with("if (_p := self._pending_day_picked_payload) is not None:")
+        }),
         "the call reads the payload only for a delivery that carried one"
     );
     let parsed = Command::new("python3")

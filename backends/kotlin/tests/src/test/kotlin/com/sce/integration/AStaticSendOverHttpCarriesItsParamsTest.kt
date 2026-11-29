@@ -90,17 +90,13 @@ class AStaticSendOverHttpCarriesItsParamsTest {
     }
 
     @Test
-    fun aParamThatCannotBeReadIsLeftOutAndTheRequestStillGoes() = withMachine { sm, posted ->
+    fun aParamThatCannotBeComputedRefusesTheRequest() = withMachine { sm, posted ->
         sm.raise("bump")
         sm.raise("boom")
 
-        assertEquals(1, posted.size, "the request goes with the pair that could be read")
-        assertEquals(
-            pairs("count" to "4"),
-            posted[0].params,
-            "`big` is `count * 2000000000`, which a 32-bit field cannot hold: its pair is " +
-                "left out, not carried as a zero"
-        )
-        assertEquals(1u, sm.errors, "§scxml-5.7.1: the failed pair is reported as error.execution, once")
+        // `big` is `count * 2000000000`, which a 32-bit field cannot hold: a value that
+        // cannot be computed refuses the request whole (docs/adr/0167, D1).
+        assertEquals(0, posted.size, "a value that cannot be computed refuses the request")
+        assertEquals(1u, sm.errors, "the refused request is reported as error.execution, once")
     }
 }

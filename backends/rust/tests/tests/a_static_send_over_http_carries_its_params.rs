@@ -107,29 +107,22 @@ fn the_pairs_are_the_fields_as_they_stand_and_not_a_copy_from_start_up() {
     );
 }
 
+/// `big` is `count * 2000000000`, which a 32-bit field cannot hold: a value that
+/// cannot be computed refuses the request whole (docs/adr/0167, D1).
 #[test]
-fn a_param_that_cannot_be_read_is_left_out_and_the_request_still_goes() {
+fn a_param_that_cannot_be_computed_refuses_the_request() {
     let (mut engine, posted) = machine();
     raise(&mut engine, "bump");
     raise(&mut engine, "boom");
 
-    {
-        let posted = posted.lock().unwrap();
-        assert_eq!(
-            posted.len(),
-            1,
-            "the request goes with the pair that could be read"
-        );
-        assert_eq!(
-            posted[0].params,
-            pairs(&[("count", "4")]),
-            "`big` is `count * 2000000000`, which a 32-bit field cannot hold: its pair \
-             is left out, not carried as a zero"
-        );
-    }
+    assert_eq!(
+        posted.lock().unwrap().len(),
+        0,
+        "a value that cannot be computed refuses the request"
+    );
     assert_eq!(
         errors(&engine),
         Value::from(1),
-        "§scxml-5.7.1: the failed pair is reported as error.execution, once"
+        "the refused request is reported as error.execution, once"
     );
 }

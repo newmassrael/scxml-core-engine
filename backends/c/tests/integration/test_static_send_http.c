@@ -206,19 +206,18 @@ static int the_pairs_are_the_fields_as_they_stand_and_not_a_copy_from_start_up(v
     return expect_pairs("before any bump", want, 7);
 }
 
-// `big` is `count * 2000000000`, which a 32-bit field cannot hold: its pair is left
-// out, not carried as a zero, the request still goes with the pair that could be
-// read, and the failure is counted as error.execution once (§scxml-5.7.1).
-static int a_param_that_cannot_be_read_is_left_out_and_the_request_still_goes(void) {
+// `big` is `count * 2000000000`, which a 32-bit field cannot hold: a value that
+// cannot be computed refuses the request whole (docs/adr/0167, D1), so nothing is
+// handed to the transport, and the failure is counted as error.execution once.
+static int a_param_that_cannot_be_computed_refuses_the_request(void) {
     g_posted_count = 0;
     static_send_http_t sm;
     REQUIRE_STARTED(static_send_http_init(&sm), STATIC_SEND_HTTP_START_OK);
     raise_event(&sm, STATIC_SEND_HTTP_EVENT_BUMP);
     raise_event(&sm, STATIC_SEND_HTTP_EVENT_BOOM);
-    const char *const want[] = {"_scxmleventname=note", "count=4"};
-    int bad = expect_pairs("a param that overflows", want, 2);
-    if (g_posted_count == 1 && strstr(g_posted[0].body, "big=") != NULL) {
-        bad |= fail("the pair whose value failed was carried");
+    int bad = 0;
+    if (g_posted_count != 0) {
+        bad |= fail("a request whose value failed was handed to the transport");
     }
     if (static_send_http_get_errors(&sm) != 1u) {
         (void)fprintf(stderr, "static_send_http: FAIL - errors is %u, want 1\n",
@@ -232,7 +231,7 @@ int main(void) {
     int bad = 0;
     bad |= a_send_over_http_carries_the_text_the_fields_hold_when_it_runs();
     bad |= the_pairs_are_the_fields_as_they_stand_and_not_a_copy_from_start_up();
-    bad |= a_param_that_cannot_be_read_is_left_out_and_the_request_still_goes();
+    bad |= a_param_that_cannot_be_computed_refuses_the_request();
     if (bad != 0) {
         return 1;
     }
