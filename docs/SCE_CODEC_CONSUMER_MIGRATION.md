@@ -4453,3 +4453,23 @@ Landing: the commits that add this section. No committed generated tree changes,
 - The kit of `principal_conformance` judges each proof once and compares a refusal as
   `Err(ProofError::Refused(..))`; a harness's `proof` is called once for each judgement, so one that hands out an
   authorization code hands out another at each call.
+
+## A transport sends to one member of a group, and a link to a relay carries a frame (ADR 0085 section 3.4)
+
+Landing: the commit that adds this section.
+
+- The transport port gains a method with no default: Rust `Transport::transmit_to(peer, member, bytes)`
+  (`sce_rust_mesh::endpoint`), Kotlin `Transport.transmitTo(peer, member, bytes)` and Swift
+  `Transport.transmitTo(peer:member:bytes:)`. A transport a consumer wrote implements it: it carries `bytes` to the one
+  `member` of the group `peer` names, which reads them under the group's binding name. No default sends to the
+  whole group, so a transport cannot inherit that cost without deciding it.
+- Kotlin's `Transport` is no longer a `fun interface`: a lambda passed where a transport is expected becomes a class
+  that implements both methods.
+- A causal vector carries the optional key 22, `causal_partner`, and only the partner it names answers it, to the
+  vector's sender alone (ADR 0085 section 3.4). A copy of an older build answers every vector it receives to the
+  group, as before; the two interoperate, and the older one costs what it cost.
+- A WebSocket or HTTPS client dials `<base>/sce-mesh/2/<client>` and writes each envelope inside a link frame
+  (`stdlib/mesh/link_frame.scxml`: key 0 the version, key 1 the envelope, key 2 the optional member). A server serves
+  `/sce-mesh/1/` bare as it was and `/sce-mesh/2/` framed, and answers `404` to any other version, so a relay older
+  than this refuses a new client when it connects rather than misrouting its frames. Move the relay first, then
+  the clients.
