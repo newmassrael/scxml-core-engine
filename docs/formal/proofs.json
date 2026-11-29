@@ -522,7 +522,7 @@
       "file": "backends/rust/view-reference/src/lifted.rs",
       "compiled_by": "backends/rust/view-reference/src/lib.rs",
       "decision": "docs/adr/0151",
-      "verified": 14,
+      "verified": 16,
       "includes": [
         "backends/rust/formal-spec/view.rs"
       ],
