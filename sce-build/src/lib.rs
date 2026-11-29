@@ -5592,9 +5592,13 @@ pub fn compile_forge_from_parsed(
     )?;
 
     // docs/adr/0100 §1.2: the codec each known arm holds where its body's tag
-    // is the arm's own, imported beside the document's own imports.
+    // is the arm's own, imported beside the document's own imports. The
+    // document names none of them, so each is kept where the imports it names
+    // are (`held_aliases`).
+    let mut held_aliases: Vec<String> = Vec::new();
     if let forge::model::ForgeDocument::Codec(model) = &parsed.document {
         let held = known_arm_imports(model, &parsed.imports, &import_ctx, base_dir, language);
+        held_aliases.extend(held.iter().map(|i| i.alias.clone()));
         if !held.is_empty() {
             let mut held_ctx = forge::generator::resolve_imports(&held, &language, options)
                 .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
@@ -5926,6 +5930,9 @@ pub fn compile_forge_from_parsed(
     if let forge::model::ForgeDocument::Algorithm(m) = document {
         named.extend(forge::algorithm_union::built_case_records(m, &import_ctx));
     }
+    // A codec a known arm holds in place of its body (docs/adr/0100 §1.2) is
+    // named by the arm, through the plan, and rendered as an import of its own.
+    named.extend(held_aliases);
     import_ctx.retain(|imp| named.contains(&imp.alias));
     // ... and names an enum it may name only as the tag of such a local, which
     // the renderer judges the tag's literal against and no generated line
