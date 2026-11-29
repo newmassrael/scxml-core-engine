@@ -1191,7 +1191,10 @@ pub fn classify_with(
         // A peek-byte variant has no tag of its own: the byte stays on the cursor
         // for the arm's body to read as its own header. A caller-tag variant has
         // none either; the caller supplies it.
-        if variant.peek_byte.is_none() {
+        // A tag that leaves flags out is not the whole field: the field is
+        // presented, the flags the tag covers are derived below and the ones it
+        // leaves out keep their roles (docs/adr/0100 §1.1).
+        if variant.peek_byte.is_none() && masked_tag.is_none() {
             if let Some(tag) = &variant.tag_field {
                 let id = match &variant.tag_flag {
                     Some(flag) => ElementId::Flag {
