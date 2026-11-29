@@ -33,25 +33,118 @@ use crate::Shortage;
 pub trait StateId: Copy + Eq + core::fmt::Debug {
     /// The state as an index of the table's rows.
     fn index(self) -> usize;
+
+    /// Whether the parts of a table whose states this type numbers agree, and the width of its
+    /// rows: the one check of [`Table::new`] and of the `printed` constructor of a table of each
+    /// width.
+    fn table_parts(
+        classes: &[u8; 256],
+        next: &[Self],
+        accepting: &[bool],
+        start: Self,
+        dead: Option<Self>,
+    ) -> Result<usize, Malformed>;
 }
 
-impl StateId for u8 {
-    fn index(self) -> usize {
-        usize::from(self)
-    }
+/// The check of a table's parts, and its `printed` constructor, for each type that numbers
+/// states. A `const fn` cannot call a trait's method, so the check is written once here and
+/// stamped for each type, and [`Table::new`] reaches it through [`StateId::table_parts`].
+macro_rules! state_id {
+    ($($id:ty),*) => {$(
+        impl StateId for $id {
+            fn index(self) -> usize {
+                self as usize
+            }
+
+            fn table_parts(
+                classes: &[u8; 256],
+                next: &[Self],
+                accepting: &[bool],
+                start: Self,
+                dead: Option<Self>,
+            ) -> Result<usize, Malformed> {
+                Table::<$id>::parts_agree(classes, next, accepting, start, dead)
+            }
+        }
+
+        impl<'t> Table<'t, $id> {
+            /// The width of the rows of a table of these parts, refused as [`Table::new`]
+            /// refuses them.
+            const fn parts_agree(
+                classes: &[u8; 256],
+                next: &[$id],
+                accepting: &[bool],
+                start: $id,
+                dead: Option<$id>,
+            ) -> Result<usize, Malformed> {
+                let states = accepting.len();
+                if states == 0 {
+                    return Err(Malformed::Shape);
+                }
+                let width = next.len() / states;
+                if width == 0 || width > 256 || width * states != next.len() {
+                    return Err(Malformed::Shape);
+                }
+                let mut byte = 0;
+                while byte < 256 {
+                    if classes[byte] as usize >= width {
+                        return Err(Malformed::Class { byte: byte as u8 });
+                    }
+                    byte += 1;
+                }
+                let mut at = 0;
+                while at < next.len() {
+                    if next[at] as usize >= states {
+                        return Err(Malformed::Target { state: at / width });
+                    }
+                    at += 1;
+                }
+                if start as usize >= states {
+                    return Err(Malformed::Start);
+                }
+                if let Some(dead) = dead {
+                    let row = dead as usize;
+                    if row >= states || accepting[row] {
+                        return Err(Malformed::Dead);
+                    }
+                    let mut class = 0;
+                    while class < width {
+                        if next[row * width + class] != dead {
+                            return Err(Malformed::Dead);
+                        }
+                        class += 1;
+                    }
+                }
+                Ok(width)
+            }
+
+            /// The table a build printed (docs/adr/0149, D2, item 4), as [`Table::new`] makes
+            /// one: a `const fn`, which a unit calls in a constant, so a table whose parts
+            /// disagree does not compile.
+            pub const fn printed(
+                classes: &'t [u8; 256],
+                next: &'t [$id],
+                accepting: &'t [bool],
+                start: $id,
+                dead: Option<$id>,
+            ) -> Result<Self, Malformed> {
+                match Self::parts_agree(classes, next, accepting, start, dead) {
+                    Ok(width) => Ok(Table {
+                        classes,
+                        next,
+                        accepting,
+                        width,
+                        start,
+                        dead,
+                    }),
+                    Err(malformed) => Err(malformed),
+                }
+            }
+        }
+    )*};
 }
 
-impl StateId for u16 {
-    fn index(self) -> usize {
-        usize::from(self)
-    }
-}
-
-impl StateId for u32 {
-    fn index(self) -> usize {
-        self as usize
-    }
-}
+state_id!(u8, u16, u32);
 
 /// Why the parts given for an automaton or a transducer make none.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -113,38 +206,7 @@ impl<'t, S: StateId> Table<'t, S> {
         start: S,
         dead: Option<S>,
     ) -> Result<Self, Malformed> {
-        let states = accepting.len();
-        if states == 0 {
-            return Err(Malformed::Shape);
-        }
-        let width = next.len() / states;
-        if width == 0 || width > 256 || width * states != next.len() {
-            return Err(Malformed::Shape);
-        }
-        for (byte, &class) in (0..=u8::MAX).zip(classes.iter()) {
-            if usize::from(class) >= width {
-                return Err(Malformed::Class { byte });
-            }
-        }
-        for (at, target) in next.iter().enumerate() {
-            if target.index() >= states {
-                return Err(Malformed::Target { state: at / width });
-            }
-        }
-        if start.index() >= states {
-            return Err(Malformed::Start);
-        }
-        if let Some(dead) = dead {
-            let row = dead.index();
-            if row >= states
-                || accepting[row]
-                || next[row * width..(row + 1) * width]
-                    .iter()
-                    .any(|&target| target != dead)
-            {
-                return Err(Malformed::Dead);
-            }
-        }
+        let width = S::table_parts(classes, next, accepting, start, dead)?;
         Ok(Table {
             classes,
             next,
@@ -198,6 +260,19 @@ impl<'t, S: StateId> Table<'t, S> {
     pub fn step(&self, state: S, byte: u8) -> S {
         let class = usize::from(self.classes[usize::from(byte)]);
         self.next[state.index() * self.width + class]
+    }
+
+    /// Whether the automaton accepts the whole of `text`: one read of the table for each byte and
+    /// one step on `meter` for each, whatever the text (docs/adr/0149, D2, item 4; D7). The table
+    /// of a search accepts a text some part of which is in the language (D1), so this one walk
+    /// answers both tests.
+    pub fn matches(&self, text: &[u8], meter: &mut impl Meter) -> bool {
+        let mut state = self.start;
+        for &byte in text {
+            state = self.step(state, byte);
+            meter.step();
+        }
+        self.accepts(state)
     }
 
     /// The longest prefix of `text[from..]` the automaton accepts, read by walking on until the

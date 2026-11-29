@@ -14,8 +14,14 @@
 
 use core::cmp::Ordering;
 
+#[cfg(feature = "build")]
+use alloc::vec::Vec;
+
 use icu_properties::props::{GeneralCategory, GeneralCategoryGroup};
 use icu_properties::CodePointMapData;
+
+#[cfg(feature = "build")]
+use crate::bytes::{complement, merged, scalar_values, Step};
 
 /// The most states a storage is read as holding: a slot of an exit list is a state's index times
 /// two plus one, and stays clear of `LINK`.
@@ -56,6 +62,62 @@ impl State {
         kind: Kind::Match,
         out: [NONE, NONE],
     };
+
+    /// The accepting state, as a build prints it (docs/adr/0149, D2, item 4).
+    pub const ACCEPT: State = State {
+        kind: Kind::Match,
+        out: [NONE, NONE],
+    };
+
+    /// A state that reads the code point `code_point` and goes on to the state `next`.
+    pub const fn code_point(code_point: u32, next: u32) -> State {
+        State {
+            kind: Kind::Char(code_point),
+            out: [next, NONE],
+        }
+    }
+
+    /// A state that reads any code point but line feed and carriage return and goes on to the
+    /// state `next`.
+    pub const fn dot(next: u32) -> State {
+        State {
+            kind: Kind::Dot,
+            out: [next, NONE],
+        }
+    }
+
+    /// A state that reads a code point of the class at index `class` and goes on to the state
+    /// `next`.
+    pub const fn class(class: u32, next: u32) -> State {
+        State {
+            kind: Kind::Class(class),
+            out: [next, NONE],
+        }
+    }
+
+    /// A state that reads nothing and goes on to both `first` and `second`.
+    pub const fn split(first: u32, second: u32) -> State {
+        State {
+            kind: Kind::Split,
+            out: [first, second],
+        }
+    }
+
+    /// What the state does, as a build prints it with the constructors above.
+    #[cfg(feature = "build")]
+    pub fn step(&self) -> Step {
+        let [next, second] = self.out;
+        match self.kind {
+            Kind::Char(code_point) => Step::CodePoint { code_point, next },
+            Kind::Dot => Step::Dot { next },
+            Kind::Class(class) => Step::Class { class, next },
+            Kind::Split => Step::Split {
+                first: next,
+                second,
+            },
+            Kind::Match => Step::Accept,
+        }
+    }
 }
 
 /// The code points from `first` to `last`, both included.
@@ -68,6 +130,11 @@ pub struct Range {
 impl Range {
     /// A range of storage that holds none yet.
     pub const VACANT: Range = Range { first: 0, last: 0 };
+
+    /// The code points from `first` to `last`, both included.
+    pub const fn new(first: u32, last: u32) -> Range {
+        Range { first, last }
+    }
 }
 
 /// A class: the ranges its text writes, sorted and merged, and the General Category values its
@@ -89,6 +156,70 @@ impl Class {
         categories: GeneralCategoryGroup::empty(),
         negated: false,
     };
+
+    /// The class of the ranges `first..first + len` of its automaton's ranges and nothing else,
+    /// as a build prints a class whose code points it expanded from the pinned Unicode data
+    /// (docs/adr/0149, D2, item 4): the ranges sorted, and none touching the next.
+    pub const fn ranges(first: u32, len: u32) -> Class {
+        Class {
+            first,
+            len,
+            categories: GeneralCategoryGroup::empty(),
+            negated: false,
+        }
+    }
+
+    /// Whether the class's ranges lie within `ranges`, each with its first code point at most its
+    /// last and past the last of the one before: what the binary search of [`Class::contains`]
+    /// reads.
+    pub(crate) const fn holds(&self, ranges: &[Range]) -> bool {
+        let first = self.first as usize;
+        let end = match first.checked_add(self.len as usize) {
+            Some(end) => end,
+            None => return false,
+        };
+        if end > ranges.len() {
+            return false;
+        }
+        let mut at = first;
+        while at < end {
+            let range = ranges[at];
+            if range.first > range.last || (at > first && ranges[at - 1].last >= range.first) {
+                return false;
+            }
+            at += 1;
+        }
+        true
+    }
+
+    /// The index of the class's first range and the number of its ranges.
+    #[cfg(feature = "build")]
+    pub(crate) fn span(&self) -> (u32, u32) {
+        (self.first, self.len)
+    }
+
+    /// The code points of the class, as sorted ranges none of which touches the next, surrogates
+    /// left out (docs/adr/0149, D2, item 3; D4): the ranges its text writes and the ranges the
+    /// pinned General_Category data gives the values it names, the complement of them for a
+    /// class that begins `[^`.
+    #[cfg(feature = "build")]
+    pub(crate) fn code_points(&self, ranges: &[Range]) -> Vec<(u32, u32)> {
+        let own = &ranges[self.first as usize..(self.first + self.len) as usize];
+        let mut held: Vec<(u32, u32)> = own.iter().map(|range| (range.first, range.last)).collect();
+        if self.categories != GeneralCategoryGroup::empty() {
+            held.extend(
+                CodePointMapData::<GeneralCategory>::new()
+                    .iter_ranges_for_group(self.categories)
+                    .map(|range| (*range.start(), *range.end())),
+            );
+        }
+        let held = merged(held);
+        scalar_values(&if self.negated {
+            complement(&held)
+        } else {
+            held
+        })
+    }
 
     /// Whether code point `c` is in the class: a binary search of its ranges, then the
     /// General_Category of `c` in the pinned Unicode data.

@@ -46,6 +46,18 @@
 //! difference, concatenation, the closure of prefixes, a witness text, the test of a read past a
 //! token's end, CFL-reachability, and the image of a language under a finite transducer) bring a
 //! heap, and are compiled only with the feature `build`, which only the build turns on.
+//!
+//! # A regular expression written in a document
+//!
+//! The build compiles one when the machine is built (docs/adr/0149, D2), with the feature
+//! `build`: `Compiled` reads it and builds its automaton, expands each class from the pinned data
+//! into the byte ranges of its UTF-8, determinises the result by the subset construction within a
+//! bound of states, and makes it minimal (`Dfa::minimal`); where the construction stops at the
+//! bound, Thompson's automaton itself is printed with its classes' ranges (`Expanded`). A machine
+//! reads the first with the walk of [`Table`], one read of the table for each byte, and the
+//! second with [`Thompson`], the simulation above. Both are checked when the unit that prints
+//! them is compiled (`Table::printed`, [`Thompson::printed`]), as is the Unicode version the
+//! classes were expanded from ([`is_unicode_version`]).
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -55,7 +67,10 @@ extern crate alloc;
 
 #[cfg(feature = "build")]
 mod automaton;
+#[cfg(feature = "build")]
+mod bytes;
 mod nfa;
+mod printed;
 #[cfg(feature = "build")]
 mod reach;
 mod simulate;
@@ -67,7 +82,10 @@ mod walk;
 
 #[cfg(feature = "build")]
 pub use automaton::{Dfa, Lookahead, PastBound, Printed};
+#[cfg(feature = "build")]
+pub use bytes::{Compiled, Expanded, Refused, Step, Test};
 pub use nfa::{Class, Range, State};
+pub use printed::{Scratch, Thompson};
 #[cfg(feature = "build")]
 pub use reach::{Grammar, Relation, Summaries, Symbol};
 pub use simulate::{Meter, Regexp, Steps};
@@ -77,6 +95,31 @@ pub use syntax::Frame;
 pub use walk::{failure_bits, Malformed, Munch, StateId, Table, Tabulation};
 
 use nfa::Builder;
+
+/// The Unicode version of the data the classes of this crate read: the version
+/// `unicode/pin.toml` names, which `icu_properties` is required at exactly (docs/adr/0158, D6).
+/// A unit that prints an automaton whose classes were expanded from that data declares the
+/// version it was built from and asserts, when it is compiled, that it is this one
+/// ([`is_unicode_version`]), so an automaton built from one pin never runs on a runtime built on
+/// another (docs/adr/0149, D4).
+pub const UNICODE_VERSION: &str = "17.0.0";
+
+/// Whether `version` is [`UNICODE_VERSION`]: the constant assertion of a unit that prints an
+/// automaton (docs/adr/0149, D4), evaluated when the unit is compiled.
+pub const fn is_unicode_version(version: &str) -> bool {
+    let (own, theirs) = (UNICODE_VERSION.as_bytes(), version.as_bytes());
+    if own.len() != theirs.len() {
+        return false;
+    }
+    let mut at = 0;
+    while at < own.len() {
+        if own[at] != theirs[at] {
+            return false;
+        }
+        at += 1;
+    }
+    true
+}
 
 /// Why a text is not read as a regular expression, or not built.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

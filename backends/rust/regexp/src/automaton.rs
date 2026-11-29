@@ -13,7 +13,7 @@
 //! pass the bound it is given, as the subset construction of docs/adr/0149, D2 stops at
 //! `regexp_states`, so its work is bounded and a count is there to report.
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -445,6 +445,174 @@ impl Dfa {
             bytes = bytes.max(depth[state as usize] + usize::from(to_dead(state)));
         }
         Lookahead::Bounded { bytes, order }
+    }
+
+    /// The minimal automaton of the same language (Hopcroft 1971): the states the start reaches,
+    /// every two from which the same texts are accepted made one. The partition of those states
+    /// into the accepting ones and the others is refined by splitters drawn from a worklist, each a
+    /// block and a class of the bytes every reached state goes alike on. A block a splitter cuts
+    /// in two keeps the larger part, and the smaller enters the worklist with every class, so a
+    /// state enters it O(log n) times for each class: time O(k n log n) for n states and k classes.
+    /// The partition is Valmari and Lehtinen's ("Efficient minimization of DFAs with partial
+    /// transition functions", 2008): every block's states lie together in one array, the ones a
+    /// splitter marks moved to the front of their block. The states are numbered by the block
+    /// they end in; [`Dfa::print`] numbers them again.
+    pub fn minimal(&self) -> Dfa {
+        // The states the start reaches, numbered in the order a breadth-first search reaches them.
+        let mut number = vec![u32::MAX; self.states()];
+        number[self.start as usize] = 0;
+        let mut order: Vec<u32> = vec![self.start];
+        let mut head = 0;
+        while let Some(&state) = order.get(head) {
+            head += 1;
+            for byte in 0..=u8::MAX {
+                let to = self.step(state, byte);
+                if number[to as usize] == u32::MAX {
+                    number[to as usize] = order.len() as u32;
+                    order.push(to);
+                }
+            }
+        }
+        let n = order.len();
+
+        // The classes of the bytes, each named by its least byte: `next[s * k + c]` is the state
+        // the reached state `s` goes to on a byte of class `c`.
+        let mut columns: BTreeSet<Vec<u32>> = BTreeSet::new();
+        let mut letters: Vec<u8> = Vec::new();
+        for byte in 0..=u8::MAX {
+            let column: Vec<u32> = order
+                .iter()
+                .map(|&state| number[self.step(state, byte) as usize])
+                .collect();
+            if columns.insert(column) {
+                letters.push(byte);
+            }
+        }
+        let k = letters.len();
+        let mut next = Vec::with_capacity(n * k);
+        for &state in &order {
+            for &byte in &letters {
+                next.push(number[self.step(state, byte) as usize]);
+            }
+        }
+
+        // The states that go into each state on each class, all in one array: those that go into
+        // `t` on `c` are `sources[begins[c * n + t]..begins[c * n + t + 1]]`.
+        let mut begins = vec![0usize; k * n + 1];
+        for row in next.chunks(k) {
+            for (class, &to) in row.iter().enumerate() {
+                begins[class * n + to as usize] += 1;
+            }
+        }
+        let mut total = 0;
+        for slot in begins.iter_mut() {
+            let count = *slot;
+            *slot = total;
+            total += count;
+        }
+        let mut fill = begins.clone();
+        let mut sources = vec![0u32; n * k];
+        for (from, row) in next.chunks(k).enumerate() {
+            for (class, &to) in row.iter().enumerate() {
+                let slot = &mut fill[class * n + to as usize];
+                sources[*slot] = from as u32;
+                *slot += 1;
+            }
+        }
+
+        // The partition: block `b` is `elements[first[b]..end[b]]`, its first `marked[b]`
+        // marked, and `place[s]` is where state `s` stands in `elements`.
+        let accepts = |state: u32| self.accepts(order[state as usize]);
+        let mut elements: Vec<u32> = (0..n as u32).filter(|&state| accepts(state)).collect();
+        let accepting = elements.len();
+        elements.extend((0..n as u32).filter(|&state| !accepts(state)));
+        let mut place = vec![0usize; n];
+        for (at, &state) in elements.iter().enumerate() {
+            place[state as usize] = at;
+        }
+        let mut first: Vec<usize> = Vec::new();
+        let mut end: Vec<usize> = Vec::new();
+        let mut block = vec![0usize; n];
+        for (from, to) in [(0, accepting), (accepting, n)] {
+            if from < to {
+                for &state in &elements[from..to] {
+                    block[state as usize] = first.len();
+                }
+                first.push(from);
+                end.push(to);
+            }
+        }
+        let mut marked = vec![0usize; first.len()];
+
+        // The worklist starts with the smaller of the two blocks and every class; one block, of
+        // all the states or of none that accepts, is split by nothing.
+        let mut work: Vec<(usize, usize)> = Vec::new();
+        if first.len() == 2 {
+            let smaller = usize::from(end[1] - first[1] < end[0] - first[0]);
+            work.extend((0..k).map(|class| (smaller, class)));
+        }
+        let mut touched: Vec<usize> = Vec::new();
+        let mut splitter: Vec<u32> = Vec::new();
+        while let Some((splitting, class)) = work.pop() {
+            splitter.clear();
+            splitter.extend_from_slice(&elements[first[splitting]..end[splitting]]);
+            for &target in &splitter {
+                let at = class * n + target as usize;
+                for &source in &sources[begins[at]..begins[at + 1]] {
+                    let owner = block[source as usize];
+                    let here = place[source as usize];
+                    let front = first[owner] + marked[owner];
+                    if here >= front {
+                        let other = elements[front];
+                        elements.swap(here, front);
+                        place[other as usize] = here;
+                        place[source as usize] = front;
+                        if marked[owner] == 0 {
+                            touched.push(owner);
+                        }
+                        marked[owner] += 1;
+                    }
+                }
+            }
+            for cut in touched.drain(..) {
+                let (low, high, count) = (first[cut], end[cut], marked[cut]);
+                marked[cut] = 0;
+                if count == high - low {
+                    continue;
+                }
+                let new = first.len();
+                if count <= high - low - count {
+                    first.push(low);
+                    end.push(low + count);
+                    first[cut] = low + count;
+                } else {
+                    first.push(low + count);
+                    end.push(high);
+                    end[cut] = low + count;
+                }
+                marked.push(0);
+                for &state in &elements[first[new]..end[new]] {
+                    block[state as usize] = new;
+                }
+                work.extend((0..k).map(|class| (new, class)));
+            }
+        }
+
+        // One state for each block, read off any state of it.
+        let mut minimal_next = Vec::with_capacity(first.len() * BYTES);
+        let mut minimal_accepting = Vec::with_capacity(first.len());
+        for &low in &first {
+            let state = order[elements[low] as usize];
+            minimal_accepting.push(self.accepts(state));
+            for byte in 0..=u8::MAX {
+                minimal_next.push(block[number[self.step(state, byte) as usize] as usize] as u32);
+            }
+        }
+        Dfa {
+            next: minimal_next,
+            accepting: minimal_accepting,
+            start: block[0] as u32,
+        }
     }
 
     /// The form a walk reads and the build prints: the states the start reaches from which an
