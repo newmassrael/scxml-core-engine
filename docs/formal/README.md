@@ -51,6 +51,14 @@ them; `regen-reproduces` holds them to their documents. A document carrying a co
 for (an `<invoke>`, a `<log>`, a string, `In()`, ...: `Construct` in `sce-build/src/formal/document_model.rs` is the
 list) is refused by name with `formal/no-translation` and has no model, never a model of part of it.
 
+A model is of one machine, and a document carrying feature conditions (ADR 0057) is a machine only once the features
+it is built with are named: `sce-codegen model <document> --features <list>` writes the model of the variant they
+select, read through the projection `generate --features` reads, which holds the selection to the document's feature
+model. Without a selection such a document is refused by name (`formal/no-translation`), with the features its
+conditions name. An exploration names the variant as the `features` of its `<sce:machine>`, and a model of
+`quantities.json` as its `features`; neither commits a projected copy of the document, so the model is still written
+from the source.
+
 `CheckpointWrite` instantiates `OpenInstances` and `EventJournal` and copies neither: every step of each but the
 run that takes an effect and the transaction, and in place of both the one write, which the store refuses whole by the
 lease's fence or by the incarnation the run was made under. Each protocol's properties are checked there where the other
@@ -120,6 +128,12 @@ observer calls no host: an `<sce:action>` of one is refused.
 - A verdict says no more than was judged: *holds of the whole space*, *holds within* the bounds the search reached (the
   most events from outside), *violated*, *vacuous* or *not judged*. A `<sce:possible>` that fails where a bound was
   reached is not judged, since the bound may be what cut the way. Every macrostep must end, under every document.
+- **A machine written against a feature model** (ADR 0057) is judged as one variant: the exploration names the
+  features the machine is built with as the `features` of its `<sce:machine>` (empty for the variant with no feature
+  on), and the judge reads the machine through the projection `generate --features` reads. An exploration that names
+  no variant of such a machine is refused (`formal/declaration`) with the features its conditions name, and a feature
+  its feature model does not declare is refused by the projection, as `generate` refuses it. The machine's digest is
+  of its document and the features it is built with, so a verdict is of one variant.
 - `--record` writes the judgement with the digests of the machine, the properties and their observers, the exploration
   and the judge (`schemas/sce-formal-verdicts.v1.schema.json`); `--recorded` reports a recorded one instead of judging,
   and refuses it when a digest moved: a verdict of another digest is none.
