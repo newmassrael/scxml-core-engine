@@ -3621,6 +3621,15 @@ pub struct CodecVariant {
     /// reads the field's whole value (whole-field form).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tag_flag: Option<String>,
+    /// `tag-except` (docs/adr/0100 §1.1): the flags of the tag's own field,
+    /// a `<sce:flags>` carrier, that the tag leaves out, by name, in the
+    /// order listed. The discriminant is the field with their bits cleared;
+    /// [`crate::forge::codec_constraints::TagPartition`] resolves the bits.
+    /// Empty for a variant that dispatches on its whole tag, and then left out
+    /// of the serialized model, so a document that does not use it keeps its
+    /// `--emit-ast` bytes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tag_except: Vec<String>,
     /// Enumerated arms in document order.
     pub arms: Vec<VariantArm>,
     /// Catch-all arm for tag values outside the enumerated set.

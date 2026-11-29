@@ -284,6 +284,7 @@
 //!       flag <name> bit <n> width <n> [value <v>]
 //!     variant [tag-field <f>] [tag-flag <f>] [peek-byte <id>]
 //!       peek-flag <name> bit <n> width <n> [value <v>]
+//!       tag-except <f>.<flag> (one per flag)
 //!       arm <n> [feature <name>] -> <alias> [default]
 //!       default-arm <n> -> <alias> [default]
 //!     test <hex> @line <n>
@@ -4521,6 +4522,12 @@ fn render_codec_variant(v: &CodecVariant, out: &mut Out<'_>) {
             for fl in &p.flags {
                 render_flag_def("peek-flag", fl, out);
             }
+        }
+        // One flag the tag leaves out per line, in the order the author
+        // listed them (docs/adr/0100 §1.1), as a chain's entry-id-except is.
+        let tag_field = v.tag_field.as_deref().unwrap_or_default();
+        for flag in &v.tag_except {
+            out.line(&format!("tag-except {}.{}", text(tag_field), text(flag)));
         }
         for a in &v.arms {
             // The author's spelling, not the number: a discriminator is

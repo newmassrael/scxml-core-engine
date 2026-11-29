@@ -7518,6 +7518,70 @@ fn parse_codec_variant(
         }
     };
 
+    // docs/adr/0100 §1.1: `tag-except` names flags of the tag's own field
+    // that the tag leaves out, in the grammar of a chain's `entry-id-except`
+    // and read by the same function. Its bits are resolved once the arms are
+    // read (`TagPartition::resolve`), which refuses a flag the field lacks.
+    let raw_tag_except: Option<String> = variant_node.attribute("tag-except").map(str::to_string);
+    let tag_except: Vec<String> = match raw_tag_except.as_deref() {
+        None => Vec::new(),
+        Some(raw) => {
+            let refuse = |rule: String| {
+                located(
+                    &variant_node,
+                    label.diagnostic_label,
+                    ValidationError::AttributeRuleViolated {
+                        element: "<sce:variant>".into(),
+                        attr: "tag-except".into(),
+                        value: raw.to_string(),
+                        rule,
+                    },
+                )
+            };
+            let whole_field = match (&tag_field, &tag_flag, &peek_byte) {
+                (Some(field), None, None) => fields.iter().find(|f| &f.id == field),
+                _ => None,
+            };
+            let Some(carrier) = whole_field else {
+                return Err(refuse(
+                    "tag-except leaves flags out of a tag that is a whole field of this \
+                     codec, a <sce:flags> carrier; this variant's tag is a flag, a peek \
+                     byte or its caller's"
+                        .into(),
+                ));
+            };
+            if !carrier.is_flags_carrier() {
+                return Err(refuse(format!(
+                    "the tag field '{}' is not a <sce:flags> carrier, so it has no flags to \
+                     leave out",
+                    carrier.id
+                )));
+            }
+            use crate::forge::codec_constraints::{read_except_list, ExceptListRefusal};
+            read_except_list(raw, &carrier.id).map_err(|refused| {
+                refuse(match refused {
+                    ExceptListRefusal::Malformed => format!(
+                        "a whitespace-separated list of '<field>.<flag>', each part an \
+                         identifier, naming flags of '{}', the field tag names",
+                        carrier.id
+                    ),
+                    ExceptListRefusal::OtherField { token } => format!(
+                        "'{token}' is not a flag of '{}', the field tag names; the tag can \
+                         only leave out flags of its own field",
+                        carrier.id
+                    ),
+                    ExceptListRefusal::Repeated { token } => {
+                        format!("'{token}' is listed more than once")
+                    }
+                    ExceptListRefusal::Empty => {
+                        "at least one '<field>.<flag>'; drop the attribute to leave nothing out"
+                            .into()
+                    }
+                })
+            })?
+        }
+    };
+
     let mut arms: Vec<VariantArm> = Vec::new();
     let mut default_arm: Option<VariantArm> = None;
     // RFC variant-default-uniformity: at most one
@@ -7730,6 +7794,99 @@ fn parse_codec_variant(
         ));
     }
 
+    // docs/adr/0100 §1.1: the partition of a tag that leaves flags out. The
+    // excepted bits are resolved by the function that resolves a chain's
+    // `entry-id-except`, and refused as it refuses them; an arm's tag, the
+    // `default="true"` arm's included, has none of them set; and a covered
+    // flag, whose bits the arm states, declares no `value=` of its own.
+    let partition = match (&raw_tag_except, &tag_field) {
+        (Some(raw), Some(field_name)) => {
+            let refuse = |attr: &str, value: String, rule: String| {
+                located(
+                    &variant_node,
+                    label.diagnostic_label,
+                    ValidationError::AttributeRuleViolated {
+                        element: "<sce:variant>".into(),
+                        attr: attr.into(),
+                        value,
+                        rule,
+                    },
+                )
+            };
+            let carrier = fields
+                .iter()
+                .find(|f| &f.id == field_name)
+                .expect("tag-except was read against the variant's own tag field");
+            use crate::forge::codec_constraints::{ExceptRefusal, TagPartition};
+            let resolved =
+                TagPartition::resolve(carrier, &tag_except, &arms, default_arm.is_some());
+            let partition = match resolved {
+                Ok(partition) => partition,
+                Err(ExceptRefusal::UnknownFlag { flag, declared }) => {
+                    return Err(refuse(
+                        "tag-except",
+                        raw.clone(),
+                        format!(
+                            "the field '{field_name}' declares no flag '{flag}' (flags: {})",
+                            declared.join(", ")
+                        ),
+                    ));
+                }
+                Err(ExceptRefusal::NothingLeft { width }) => {
+                    return Err(refuse(
+                        "tag-except",
+                        raw.clone(),
+                        format!(
+                            "the flags it lists cover every bit of '{field_name}' ({width} \
+                             bits), which leaves nothing to tell one arm from another"
+                        ),
+                    ));
+                }
+            };
+            for arm in &arms {
+                let set = partition.excepted_in(arm.value);
+                if !set.is_empty() {
+                    return Err(located(
+                        &variant_node,
+                        label.diagnostic_label,
+                        ValidationError::AttributeRuleViolated {
+                            element: format!("<sce:arm value=\"{}\">", arm.value_text),
+                            attr: "value".into(),
+                            value: arm.value_text.clone(),
+                            rule: format!(
+                                "the tag leaves out {} (tag-except), and the value sets it; \
+                                 the tag without those bits is {:#x}",
+                                set.join(", "),
+                                arm.value & partition.mask
+                            ),
+                        },
+                    ));
+                }
+            }
+            for flag in partition.covered(carrier) {
+                if flag.value.is_some() {
+                    return Err(located(
+                        &variant_node,
+                        label.diagnostic_label,
+                        ValidationError::AttributeRuleViolated {
+                            element: format!("<sce:flag name='{}'>", flag.name),
+                            attr: "value".into(),
+                            value: flag.value_text.clone(),
+                            rule: format!(
+                                "'{field_name}.{}' lies inside the tag of <sce:variant \
+                                 tag=\"{field_name}\" tag-except=\"{raw}\">, whose arm states \
+                                 its bits; the default=\"true\" arm's value is their default",
+                                flag.name
+                            ),
+                        },
+                    ));
+                }
+            }
+            Some(partition)
+        }
+        _ => None,
+    };
+
     // RFC §synth-5-B `codec/variant-arm-unreachable`: when no <sce:default>
     // arm is declared, the enumerated arms must cover the tag field's
     // entire value domain — otherwise some incoming tag value would
@@ -7748,9 +7905,16 @@ fn parse_codec_variant(
     // count and the parent's `<sce:variant-dispatch>` flag width.
     // Skip the local check for the caller-tag shape.
     if let (None, Some(tag_field_name)) = (&default_arm, tag_field.as_ref()) {
-        let domain_size: Option<u64> = match tag_flag_width {
-            Some(width) => Some(1u64 << width),
-            None => match tag_type {
+        // A tag that leaves flags out has the domain of the bits that remain,
+        // `2^(w - |E|)` values (docs/adr/0100 §1.1), enumerable where the
+        // carrier is.
+        let domain_size: Option<u64> = match (tag_flag_width, &partition) {
+            (Some(width), _) => Some(1u64 << width),
+            (None, Some(partition)) if partition.is_masked() => match tag_type {
+                SceType::Uint8 | SceType::Uint16 => partition.domain_size(),
+                _ => None,
+            },
+            (None, _) => match tag_type {
                 SceType::Uint8 => Some(256),
                 SceType::Uint16 => Some(65_536),
                 _ => None,
@@ -7789,6 +7953,7 @@ fn parse_codec_variant(
     Ok(Some(CodecVariant {
         tag_field,
         tag_flag,
+        tag_except,
         arms,
         default_arm,
         peek_byte,

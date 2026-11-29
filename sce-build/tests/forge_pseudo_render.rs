@@ -1044,6 +1044,7 @@ fn a_codec_renders_every_field_it_can_carry() {
         variant: Some(CodecVariant {
             tag_field: Some("hdr".to_string()),
             tag_flag: Some("mid".to_string()),
+            tag_except: Vec::new(),
             arms: vec![VariantArm {
                 value: 1,
                 // The author's spelling, and deliberately a hex one:
