@@ -18,8 +18,12 @@
 //     bytes `generate --deploy` writes for that machine;
 //   - each machine of a deployed set is generated with the deployment's
 //     mutations of its model;
-//   - a statechart the deployment places no machine on is refused by the set
-//     as `generate --deploy` refuses it, on that document.
+//   - a statechart the caller names that the deployment places no machine on
+//     is refused by the set as `generate --deploy` refuses it, on that
+//     document;
+//   - a statechart the set only reaches through `--with-imports` that the
+//     deployment places no machine on is generated as a member of the set,
+//     with no transport and no refusal.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -421,5 +425,116 @@ fn a_statechart_the_deployment_places_no_machine_on_is_refused_as_generate_refus
             .as_str()
             .is_some_and(|file| file.ends_with("stray.scxml")),
         "placed on the document the deployment does not place: {in_set}"
+    );
+}
+
+/// The documents of the test profile's runtime fixtures (docs/SCE_TEST_PROFILE.md).
+fn runtime_fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/test_profile/runtime")
+        .join(name)
+}
+
+/// A test configuration whose main test component is `idler`: the document
+/// through which a set reaches a statechart it does not name, since a test
+/// configuration imports the components it runs (docs/SCE_TEST_PROFILE.md
+/// section 11.6).
+const IDLING_CONFIGURATION: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="test-configuration" name="idling_configuration">
+  <sce:import kind="test-component" src="idler.scxml" as="Idler"/>
+  <sce:import kind="test-port-type" src="exchange_port.scxml" as="ExchangePort"/>
+  <sce:mtc type="Idler"/>
+  <sce:system-port id="sut" type="ExchangePort"/>
+  <sce:map component="mtc" port="peer" system-port="sut"/>
+</scxml>
+"#;
+
+/// A statechart a deployed set only reaches through `--with-imports` is a
+/// member of the set, not a machine its caller asserts the deployment places:
+/// the set generates it as written, with no transport and no refusal, while
+/// the machine the deployment places beside it is still placed. Named by the
+/// caller, the same statechart is refused. Red if a reached statechart is
+/// held to be a machine of the deployment, or a named one is not.
+///
+/// The statechart is a test component its test configuration imports: the
+/// one statechart an import reaches. A child a statechart of the set starts
+/// by its file is refused by `--with-imports` on a set whatever the
+/// deployment (`generate --with-imports` generates it into its parent's
+/// package).
+#[test]
+fn a_statechart_the_set_only_reaches_is_generated_with_no_transport() {
+    let tmp = tempfile::tempdir().expect("temp dir");
+    for name in [
+        "idler.scxml",
+        "exchange_port.scxml",
+        "job_request.scxml",
+        "job_reply.scxml",
+    ] {
+        fs::copy(runtime_fixture(name), tmp.path().join(name))
+            .unwrap_or_else(|e| panic!("copy {name}: {e}"));
+    }
+    let configuration = tmp.path().join("idling_configuration.scxml");
+    fs::write(&configuration, IDLING_CONFIGURATION).expect("write the configuration");
+    let placed = tmp.path().join("plain.scxml");
+    fs::write(&placed, plain("plain")).expect("write the placed document");
+    let deploy = tmp.path().join("deploy.yaml");
+    fs::write(&deploy, CAPACITY_DEPLOY).expect("write the deploy");
+
+    let set = tmp.path().join("set");
+    let run = sce_codegen(&[
+        "orchestrate",
+        "--document",
+        utf8(&placed),
+        "--document",
+        utf8(&configuration),
+        "--with-imports",
+        "--deploy",
+        utf8(&deploy),
+        "--language",
+        "rust",
+        "--output-dir",
+        utf8(&set),
+    ]);
+    succeeded(
+        &run,
+        "orchestrate --deploy --with-imports over a reached statechart",
+    );
+    let written = artifacts(&run, &set);
+    assert!(
+        written.iter().any(|file| file == "idler_sm.rs") && set.join("idler_sm.rs").is_file(),
+        "the reached statechart was not generated: {written:?}"
+    );
+    for transport in ["idler_mesh_peers.rs", "idler.config.json"] {
+        assert!(
+            !written.iter().any(|file| file == transport) && !set.join(transport).exists(),
+            "a member the deployment does not place was given a transport: {written:?}"
+        );
+    }
+    let machine = fs::read_to_string(set.join("plain_sm.rs")).expect("the placed machine");
+    assert!(
+        machine.contains(CAPACITY_64),
+        "the machine the deployment places beside it is still placed:\n{machine}"
+    );
+
+    // The control: named by the caller, the same statechart is a machine the
+    // deployment does not place, and the set is refused on it.
+    let idler = tmp.path().join("idler.scxml");
+    let run = orchestrate(
+        &[placed.as_path(), idler.as_path()],
+        Some(deploy.as_path()),
+        &tmp.path().join("named"),
+    );
+    assert!(
+        !run.status.success(),
+        "a named statechart the deployment does not place was generated"
+    );
+    assert!(
+        record(&run)["location"]["file"]
+            .as_str()
+            .is_some_and(|file| file.ends_with("idler.scxml")),
+        "refused on the named statechart: {}",
+        stderr(&run)
     );
 }

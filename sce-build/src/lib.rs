@@ -5948,6 +5948,30 @@ pub struct SetDeployment<'a> {
     pub config: &'a mesh::deploy::DeployConfig,
     /// The path the deployment was read from, as its reader was given it.
     pub file: &'a str,
+    /// The statecharts of the set its caller did not name, taken in because a
+    /// document of it reaches them (`--with-imports`), each by the path the
+    /// set holds it under. Such a statechart is a member of the set, not a
+    /// machine its caller asserts the deployment places: one the deployment
+    /// places no machine on is generated as written, with no transport and no
+    /// refusal. A statechart the caller named is a machine of the deployment,
+    /// as the one document `generate --deploy` is handed is.
+    pub reached: &'a [PathBuf],
+}
+
+impl SetDeployment<'_> {
+    /// Whether the statechart of the set held under `document`, whose machine
+    /// the parse named `machine`, is a machine of this deployment: one its
+    /// caller named, or one the deployment places.
+    fn places(&self, document: &Path, machine: &str) -> bool {
+        !self
+            .reached
+            .iter()
+            .any(|reached| reached.as_path() == document)
+            || self
+                .config
+                .device_for_machine(&self.config.machine_key_for(machine))
+                .is_some()
+    }
 }
 
 /// What the compile of a document set produced ([`compile_set`]).
@@ -5973,14 +5997,17 @@ pub struct CompiledSet {
 /// one is given: the one producer of a deployed set (`orchestrate --deploy`,
 /// and `check`'s document-set route, which predicts its verdict).
 ///
-/// Every statechart of the set is given what `generate --deploy` gives one
+/// Every machine of the set is given what `generate --deploy` gives one
 /// document: the deployment's mutations of its model before its machine is
 /// rendered, and after it, from the same model, its transport, written
-/// beside the machine. A statechart the deployment places no machine on is
-/// given them too, as `generate --deploy` gives them to any document it is
-/// handed, so the set is refused where `generate --deploy` refuses that
-/// document, on it. The set is generated for no one partition: a
-/// partition's machine is the generation of `generate --partition`.
+/// beside the machine. A statechart the caller named is a machine: one the
+/// deployment places no machine on is given them too, as `generate --deploy`
+/// gives them to the document it is handed, so the set is refused where
+/// `generate --deploy` refuses that document, on it. A statechart only
+/// reached ([`SetDeployment::reached`]) is a machine when the deployment
+/// places it, and otherwise a member generated as written, with no
+/// transport. The set is generated for no one partition: a partition's
+/// machine is the generation of `generate --partition`.
 ///
 /// Every transport file is the machine's own, named by the machine. A file
 /// two documents of the set would both write is refused, naming both, as
@@ -7124,7 +7151,8 @@ fn compile_document_set(
             // SCE_MESH.md section 7.2, step 3: the deployment's mutations of the
             // model, before its machine is rendered, by the function
             // `generate --deploy` applies them with and after the same steps.
-            |model| match placement {
+            |model| match placement.filter(|deployment| deployment.places(scxml_path, &model.name))
+            {
                 Some(deployment) => {
                     apply_deploy_model_mutations(model, Path::new(deployment.file), None)
                         .map(|_facts| ())
@@ -7140,7 +7168,9 @@ fn compile_document_set(
             // output, so a file of it another document of the set would write
             // too is refused by `outputs.add` below, naming both.
             |model, output| {
-                let Some(deployment) = placement else {
+                let Some(deployment) =
+                    placement.filter(|deployment| deployment.places(scxml_path, &model.name))
+                else {
                     return Ok(());
                 };
                 let transport = compile_mesh_transport(model, Path::new(deployment.file), language)
@@ -7160,12 +7190,14 @@ fn compile_document_set(
     // an event a machine of the set sends to another that takes it in no
     // transition (`validate_mesh_event_coverage`). A warning, as the check
     // is one: a receiver may take the event where this reading does not see.
-    // Read off the documents as their authors wrote them, by the name the
-    // deployment gives each machine, which is the name a `<send target>`
-    // names it by.
+    // Read off the documents of the machines as their authors wrote them, by
+    // the name the deployment gives each machine, which is the name a
+    // `<send target>` names it by; a member the set only reached is no
+    // machine.
     if let Some(deployment) = placement {
         let machines: Vec<(String, &SCXMLModel)> = scxml_models
             .iter()
+            .filter(|(path, model)| deployment.places(path, &model.name))
             .map(|(_, model)| (deployment.config.machine_key_for(&model.name), model))
             .collect();
         let named: Vec<(&str, &SCXMLModel)> = machines

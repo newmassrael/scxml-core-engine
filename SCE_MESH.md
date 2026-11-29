@@ -915,9 +915,13 @@ same transport `generate --deploy` writes for that machine. The run's manifest l
 transport, its depfile names what each transport read, and it prints each machine's notices, then
 every event a machine of the set sends that the machine it names takes in no transition (the event
 coverage of step 7, which needs every model at once). Every transport file is named by its machine;
-a file two documents of the set would both write is refused, naming both. `generate --deploy`
-refuses `--with-imports`, since a deployment is a set's question, and a set is generated for no one
-partition: a partition's machine is `generate --partition`'s.
+a file two documents of the set would both write is refused, naming both. A statechart the run names
+is a machine of the deployment, so one the deployment places no machine on is refused, as
+`generate --deploy` refuses it; a statechart the set only reached through `--with-imports` is a
+member, placed when the deployment places it and otherwise generated as written, with no transport
+and no refusal. `generate --deploy` refuses `--with-imports`, since a deployment is a set's
+question, and a set is generated for no one partition: a partition's machine is
+`generate --partition`'s.
 
 ### 7.4 Generated Transport Code
 

@@ -4608,6 +4608,12 @@ struct OrchestrateArgs {
     /// beside the deployment joins the depfile. A transport file another
     /// document of the set would write too is refused, naming both.
     ///
+    /// A statechart named (`--scxml`, `--document`) is a machine of the
+    /// deployment: one it places no machine on is refused, as `generate
+    /// --deploy` refuses it. A statechart only reached by `--with-imports` is
+    /// a member of the set: placed when the deployment places it, and
+    /// otherwise generated as written, with no transport and no refusal.
+    ///
     /// The set is judged against it as well, by the SCE Protocol-Synthesis RFC
     /// §synth-5-K + §synth-5-M cross-doc validators that otherwise
     /// silent-skip:
@@ -5580,13 +5586,14 @@ fn cmd_orchestrate(args: OrchestrateArgs, error_format: ErrorFormat) {
     // The one producer of a deployed set: every statechart of it placed by
     // the deployment as `generate --deploy` places one document, its machine
     // mutated and its transport written beside it.
+    let reached = reach.reached_statecharts();
     let compiled = match crate::compile_set(
         &scxml_refs,
         &forge_refs,
         &template_dir,
         lang,
         &options,
-        set_deployment(deploy_cfg.as_ref(), deploy_path),
+        set_deployment(deploy_cfg.as_ref(), deploy_path, &reached),
     ) {
         Ok(compiled) => compiled,
         Err(e) => {
@@ -6198,15 +6205,19 @@ fn requested_backends(language: &[String], error_format: ErrorFormat) -> (bool, 
 }
 
 /// The deployment a document set is generated for (`--deploy`): what it
-/// states, read by [`load_deploy_config`], and the path it was read from,
-/// which places the set's machines ([`crate::SetDeployment`]).
+/// states, read by [`load_deploy_config`], the path it was read from, which
+/// places the set's machines, and the statecharts the set only reached
+/// ([`crate::SetDeployment`]).
 fn set_deployment<'a>(
     config: Option<&'a crate::mesh::deploy::DeployConfig>,
     file: Option<&'a str>,
+    reached: &'a [PathBuf],
 ) -> Option<crate::SetDeployment<'a>> {
-    config
-        .zip(file)
-        .map(|(config, file)| crate::SetDeployment { config, file })
+    config.zip(file).map(|(config, file)| crate::SetDeployment {
+        config,
+        file,
+        reached,
+    })
 }
 
 /// Read and parse a `deploy.yaml`, or terminate.
@@ -6897,6 +6908,7 @@ fn cmd_check_document_set(args: CheckArgs, error_format: ErrorFormat) {
         ..Default::default()
     };
 
+    let reached = reach.reached_statecharts();
     let mut verdicts: Vec<LanguageVerdict> = Vec::new();
     for lang in &langs {
         let template_dir = template_dir_for(*lang);
@@ -6908,7 +6920,7 @@ fn cmd_check_document_set(args: CheckArgs, error_format: ErrorFormat) {
             &template_dir,
             *lang,
             &options,
-            set_deployment(deploy_cfg.as_ref(), deploy.as_deref()),
+            set_deployment(deploy_cfg.as_ref(), deploy.as_deref(), &reached),
         )
         .map(|_| ());
         // A refusal in a reached document carries the route to it, as the
@@ -7842,6 +7854,21 @@ impl SetReach {
         *scxml = reached_scxml;
         *forge = reached_forge;
         Self { units }
+    }
+
+    /// The statecharts the set took in only because a document of it reaches
+    /// them, each by the path the set holds it under: members of the set,
+    /// not machines its caller named ([`crate::SetDeployment::reached`]).
+    /// None for a set that takes only what it names.
+    fn reached_statecharts(&self) -> Vec<PathBuf> {
+        self.units
+            .iter()
+            .filter(|unit| {
+                unit.role != crate::import_closure::Role::Named
+                    && unit.kind == crate::import_closure::UnitKind::Statechart
+            })
+            .map(|unit| PathBuf::from(&unit.document))
+            .collect()
     }
 
     /// The references that brought into the set the document a refusal
