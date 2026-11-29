@@ -6089,19 +6089,31 @@ impl<'a> Plan<'a> {
     /// value the document gives a known arm, and the tag the default arm's
     /// entry is handed.
     fn derive_variant_tag(&self, id: &ElementId, lines: &mut Vec<String>, derived: &mut Derived) {
+        // A flag a tag that leaves flags out covers (docs/adr/0100 §1.1) is a
+        // piece of the tag, which no tag sets outside the bits it covers: the
+        // carrier takes the whole tag into those bits once, for every covered
+        // flag, and the bits it leaves out stay the source's or their role's.
+        let covered = match (id, self.encode.tag.as_ref()) {
+            (ElementId::Flag { field, .. }, Some(tag))
+                if tag.is_masked() && *field == tag.field =>
+            {
+                Some((field.clone(), tag.mask))
+            }
+            _ => None,
+        };
+        if let Some((carrier, mask)) = covered {
+            if !derived.tags.contains_key(&carrier) {
+                let local = self.local("_d_", &ElementId::Field(carrier.clone()));
+                let ty = self.l().type_name(&self.tag_type()).to_string();
+                lines.push(format!("let {local}: {ty} = {};", self.arm_tag()));
+                derived.flags.entry(carrier.clone()).or_default();
+                derived.tags.insert(carrier, (local, mask));
+            }
+            return;
+        }
         let ty = self.l().type_name(&self.tag_type()).to_string();
         let local = self.local("_d_", id);
-        let tag = match self.fixed() {
-            None => "src.body().tag()".to_string(),
-            Some((_, arm)) => match arm.value {
-                Some(value) => value.to_string(),
-                None => {
-                    self.fixed_tag_read.set(true);
-                    "tag.get()".to_string()
-                }
-            },
-        };
-        lines.push(format!("let {local}: {ty} = {tag};"));
+        lines.push(format!("let {local}: {ty} = {};", self.arm_tag()));
         match id {
             ElementId::Field(name) => {
                 derived.fields.insert(name.clone(), local);
@@ -6119,6 +6131,22 @@ impl<'a> Plan<'a> {
                     });
             }
             ElementId::Variant => unreachable!("a tag is not the variant"),
+        }
+    }
+
+    /// The tag the active arm names: read off the source, or, in the entry of
+    /// one arm (docs/adr/0171), the arm's own value, or the tag the default
+    /// arm's entry is handed.
+    fn arm_tag(&self) -> String {
+        match self.fixed() {
+            None => "src.body().tag()".to_string(),
+            Some((_, arm)) => match arm.value {
+                Some(value) => value.to_string(),
+                None => {
+                    self.fixed_tag_read.set(true);
+                    "tag.get()".to_string()
+                }
+            },
         }
     }
 
@@ -7021,6 +7049,10 @@ struct Derived {
     /// Flags of a carrier that are derived, by carrier id. The carrier's value
     /// is the one its source presents, with those bit-ranges replaced.
     flags: std::collections::BTreeMap<String, Vec<DerivedFlag>>,
+    /// The carrier a tag that leaves flags out is read from (docs/adr/0100
+    /// §1.1), by id: the local that holds the arm's tag and the bits the tag
+    /// covers, which the tag replaces before any flag is folded in.
+    tags: std::collections::BTreeMap<String, (String, u64)>,
 }
 
 struct DerivedFlag {
@@ -7068,6 +7100,12 @@ impl Derived {
             // to be the left operand of the next `&`.
             let mut value = plan.source_read(carrier);
             let mut compound = false;
+            // The tag sets no bit outside those it covers, so it is or-ed in
+            // whole where they are cleared.
+            if let Some((tag, mask)) = self.tags.get(carrier_id) {
+                value = format!("({value} & !0x{mask:X}) | {tag}");
+                compound = true;
+            }
             // Flags that are a number only while there is content to measure.
             let mut optional: Vec<(&DerivedFlag, &FlagDef)> = Vec::new();
             for derived in flags {
@@ -7196,6 +7234,40 @@ impl Derived {
     }
 }
 
+/// The runs `runs` of the tags the arms name, ascending, as runs of the domain
+/// of a tag that leaves the bits `except` out (docs/adr/0100 §1.1): two runs with
+/// no tag of the domain between them are one, the form the runtime's
+/// `TagSpace::masked` takes its runs in. With `except` 0 it is `runs`.
+pub(super) fn domain_runs(runs: &[(u64, u64)], except: u64) -> Vec<(u64, u64)> {
+    let mut out: Vec<(u64, u64)> = Vec::new();
+    for &(first, last) in runs {
+        match out.last_mut() {
+            Some(before) if next_in_domain(before.1, except).is_none_or(|tag| tag >= first) => {
+                before.1 = last;
+            }
+            _ => out.push((first, last)),
+        }
+    }
+    out
+}
+
+/// The least tag past `after` that sets no bit of `except`, or `None` where
+/// every one does: each step clears the highest excepted bit set, with the bits
+/// below it, and carries into the bit above.
+fn next_in_domain(after: u64, except: u64) -> Option<u64> {
+    let mut tag = after.checked_add(1)?;
+    while tag & except != 0 {
+        let high = 63 - (tag & except).leading_zeros();
+        let through = if high == 63 {
+            u64::MAX
+        } else {
+            (2u64 << high) - 1
+        };
+        tag = (tag | through).checked_add(1)?;
+    }
+    Some(tag)
+}
+
 /// `value` shifted right by `bit`, with no shift at bit 0 (a shift by nothing is
 /// an operation clippy refuses in generated code).
 fn shr(value: &str, bit: u32) -> String {
@@ -7212,5 +7284,26 @@ fn shl(value: &str, bit: u32) -> String {
         value.to_string()
     } else {
         format!("({value} << {bit})")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::domain_runs;
+
+    #[test]
+    fn runs_with_no_tag_of_the_domain_between_them_are_one_run() {
+        // Bit 7 left out: 0x7F and 0x100 are neighbours in the domain.
+        assert_eq!(
+            domain_runs(&[(0x7E, 0x7F), (0x100, 0x100), (0x102, 0x102)], 0x80),
+            vec![(0x7E, 0x100), (0x102, 0x102)]
+        );
+        // Nothing left out: the runs as the arms name them.
+        assert_eq!(domain_runs(&[(0, 2), (4, 4)], 0), vec![(0, 2), (4, 4)]);
+        // The last tag of the domain ends the runs.
+        assert_eq!(
+            domain_runs(&[(0x21, 0x21), (0x7F, 0x7F)], 0x80),
+            vec![(0x21, 0x21), (0x7F, 0x7F)]
+        );
     }
 }

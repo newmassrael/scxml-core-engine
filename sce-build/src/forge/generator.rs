@@ -17718,7 +17718,16 @@ fn render_codec(
                     rust_source::unknown_tag_type(&filters::to_pascal_case(m.name.clone())).into(),
                 );
                 obj.insert("bits".into(), unknown.bits.into());
-                let runs = unknown.known_runs();
+                // docs/adr/0100 §1.1: a tag that leaves flags out admits no tag
+                // that sets one of their bits, the partition's own, and its runs
+                // are those of that domain.
+                let except = crate::forge::codec_constraints::TagPartition::of(m)
+                    .filter(crate::forge::codec_constraints::TagPartition::is_masked)
+                    .map(|tag| tag.excepted_bits());
+                let runs = rust_source::domain_runs(&unknown.known_runs(), except.unwrap_or(0));
+                if let Some(except) = except {
+                    obj.insert("except".into(), format!("0x{except:X}").into());
+                }
                 obj.insert(
                     "known".into(),
                     serde_json::Value::Array(
@@ -17798,7 +17807,19 @@ fn render_codec(
         let (tag_match_expr, tag_store_expr) = match (&tag_flag_def, lang) {
             (_, crate::generator::Language::Swift) => no_swift_emitter("render_codec"),
             // ── Whole-field (back-compat) ──────────────────────
-            (None, crate::generator::Language::Rust) => (carrier_id.clone(), carrier_id.clone()),
+            // docs/adr/0100 §1.1: a tag that leaves flags out is read with their
+            // bits cleared, by the partition's mask.
+            (None, crate::generator::Language::Rust) => {
+                match crate::forge::codec_constraints::TagPartition::of(m)
+                    .filter(crate::forge::codec_constraints::TagPartition::is_masked)
+                {
+                    Some(tag) => {
+                        let masked = format!("{carrier_id} & 0x{:X}", tag.mask);
+                        (masked.clone(), masked)
+                    }
+                    None => (carrier_id.clone(), carrier_id.clone()),
+                }
+            }
             (None, crate::generator::Language::Cpp) => (carrier_id.clone(), carrier_id.clone()),
             (None, crate::generator::Language::Go) => (carrier_id.clone(), carrier_id.clone()),
             (None, crate::generator::Language::C11) => {
