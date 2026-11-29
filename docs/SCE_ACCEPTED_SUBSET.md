@@ -4806,8 +4806,14 @@ of the send's own arguments. A receiver therefore never takes a typed event
 that lacks a field. A value of an `<invoke>`'s `<param>` that cannot be
 computed is the evaluation that failed (W3C SCXML 5.7.1): `error.execution` is
 raised, the pair is left out and the invocation still starts, exactly as a pair
-a script engine could not evaluate. A literal string is folded at build time and
-crosses as written.
+a script engine could not evaluate. A `<param>` whose `location` is empty, or names no
+declared variable, names no value, which this data model knows at build time:
+the build refuses it (`expression/empty`, `expression/unknown-identifier`) on
+every backend and for the Interpreter, so the rule above that a value fails
+when the element runs covers an `expr` alone. Under `ecmascript` such a
+`<param>` keeps the recommendation's rule (§scxml-5.7): `error.execution`,
+the pair ignored, and the message still sent. A literal string is folded at
+build time and crosses as written.
 `sce-build/tests/fixtures/host_processor/statechart_static_host_params.scxml`
 holds Rust and Kotlin to it: a run that changes every variable before the send
 and the invoke read them is told from a copy taken at start-up, a send whose
@@ -8033,11 +8039,8 @@ widest of its signedness, or a 64-bit real, written as ECMAScript spells it
 finite, and `NaN` / `Infinity` / `-Infinity` where a request carries it as text.
 `test_static_host_params.c` drives `statechart_static_host_params` so. A pair whose
 value failed to compute refuses a `<send>`'s message whole: `error.execution`,
-nothing delivered, and the `return` ends the block (docs/adr/0167, D1). One
-whose location is empty raises `error.execution` and is left out, every other
-pair still crosses (5.7.1) — the message still goes, and the error ends its
-block (4.9) — and an object that does not fit the buffer is `{}` and raises it
-too. A string a typed payload carries is read from the buffer the machine lifts
+nothing delivered, and the `return` ends the block (docs/adr/0167, D1). An
+object that does not fit the buffer is `{}` and raises it too. A string a typed payload carries is read from the buffer the machine lifts
 it into, and is held to its variable's bound by the `<assign>` it lands in. A
 string is a struct of the buffer its bound
 declares, `sce_static_string_<capacity>_t { char data[<capacity> + 1]; }`,

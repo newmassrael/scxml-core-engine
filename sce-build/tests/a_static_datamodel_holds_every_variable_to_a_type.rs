@@ -1081,6 +1081,45 @@ fn machine_holding(data: &str, states: &str) -> String {
     )
 }
 
+/// A `<send>` on line 10 of [`machine`] whose one `<param>`, on line 11, is
+/// read from `location`.
+fn sending_from(location: &str) -> String {
+    machine(&format!(
+        r#"<state id="s">
+    <transition event="go">
+      <send event="ping">
+        <param name="n" location="{location}"/>
+      </send>
+    </transition>
+  </state>"#
+    ))
+}
+
+/// Every place of `sce-static` is declared and typed, so a `<param>` whose
+/// `location` is empty, or names no declared variable, is known at build time
+/// to name no value: the build refuses it on its own line, and nothing is left
+/// for a run to leave out (docs/adr/0167, "Decided while building"). Red when
+/// the build passes an empty `location` through to the generated machine.
+#[test]
+fn a_param_whose_location_names_no_variable_is_refused_by_the_build() {
+    let (ok, out) = run(&["check"], &sending_from(""));
+    assert!(!ok, "an empty location names no value:\n{out}");
+    assert_refused_at(&out, "expression/empty", 11);
+
+    let (ok, out) = run(&["check"], &sending_from("missing"));
+    assert!(
+        !ok,
+        "a location naming no declared variable names no value:\n{out}"
+    );
+    assert_refused_at(&out, "expression/unknown-identifier", 11);
+
+    let (ok, out) = run(&["check"], &sending_from("count"));
+    assert!(
+        ok,
+        "a location naming a declared variable is a value:\n{out}"
+    );
+}
+
 #[test]
 fn a_machine_whose_every_expression_is_typed_is_accepted() {
     let (ok, out) = run(

@@ -458,6 +458,12 @@ Each was accepted by the main session on 2026-11-29.
 3. Step 3: the refusal of a `<send>` whose value cannot be computed carries the send id and the reason
    `expressionFailed`, as the refusal of the send's own arguments does; a list short of its lower count keeps
    `paramUnfit`.
+4. Step 3: under `sce-static` every place is declared and typed, so a `<param>` whose `location` is empty, or names
+   no declared variable, is known at build time to name no value. The build refuses it, `expression/empty` for the
+   empty one and `expression/unknown-identifier` for the undeclared one, on every backend and for the Interpreter,
+   and no run-time rule is written for it; a `location` that resolves cannot fail when its element runs, so D1's
+   run-time rule covers an `expr` alone. Under `ecmascript` the recommendation's rule stands (§scxml-5.7):
+   `error.execution`, the pair ignored, and the message still sent.
 
 ## Sources
 

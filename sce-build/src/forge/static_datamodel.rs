@@ -5220,7 +5220,25 @@ impl<'a> Judge<'a> {
         }
         let (written, spelling) = (param.written, param.spelling);
         if written.trim().is_empty() {
-            return Ok(());
+            // Every place of this data model is declared and typed, so a
+            // `<param>` whose `location` (or `expr`) is empty is known here to
+            // name no value, and is refused by the build rather than left out
+            // when its element runs, as a `location` that names no declared
+            // variable is by the expression it is read as (docs/adr/0167,
+            // "Decided while building"). A `<content expr>` has no name and no
+            // `location`, and is not this.
+            if param.name.is_empty() {
+                return Ok(());
+            }
+            return Err(Located::in_file(
+                ExpressionSite::new(written, spelling).place(
+                    crate::forge::error::ExprError::Empty {
+                        what: "<param> location",
+                    }
+                    .at(None),
+                ),
+                self.diag_label,
+            ));
         }
         // A param is placed at its own element, a `namelist` name (which has
         // none) at the attribute it is written in.

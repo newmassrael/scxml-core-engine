@@ -171,9 +171,8 @@
                    text only, as that text. A pair whose value failed to compute
                    refuses the event whole (docs/adr/0167, D1): error.execution,
                    nothing delivered, and the `return` ends the block (4.9). A
-                   pair whose location is empty raises error.execution and is
-                   left out, the message still goes with the others, and the
-                   error ends the block once it has (§scxml-5.7.1). */
+                   pair whose location is empty or names no declared variable
+                   is refused by the build, so none reaches here. */
                 {
 {% if json %}
                     sce_forge_wire_t sce_wire_;
