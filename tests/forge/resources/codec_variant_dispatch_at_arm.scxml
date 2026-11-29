@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SCE Forge conformance (docs/adr/0100 §1.2): a dispatch outside the
+     variant's tag, at an arm and at the default arm. The tag is header.kind;
+     the import of codec_variant_tag_except_by_enc, a variant whose caller
+     hands its tag, names header.enc, which the tag does not cover. The arm
+     0x2 and the default arm both use that import, so where the value holds
+     either, enc is derived from the arm its body holds, as an embed's would
+     be, and the decode hands the body what it read there. Where the value
+     holds the arm 0x1, whose body takes no tag, enc is the value's own. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="little" name="codec_variant_dispatch_at_arm">
+  <sce:import src="codec_variant_tag_except_qos.scxml" kind="codec" as="codec_variant_tag_except_qos"/>
+  <sce:import src="codec_variant_tag_except_by_enc.scxml" kind="codec" as="codec_variant_tag_except_by_enc">
+    <sce:variant-dispatch flag="header.enc"/>
+  </sce:import>
+  <datamodel>
+    <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="kind" bit="0" width="3"/>
+      <sce:flag name="enc" bit="4" width="2"/>
+      <sce:flag name="more" bit="7"/>
+    </sce:flags>
+    <sce:variant tag="header.kind">
+      <sce:arm value="0x1" type="codec_variant_tag_except_qos" default="true"/>
+      <sce:arm value="0x2" type="codec_variant_tag_except_by_enc"/>
+      <sce:default type="codec_variant_tag_except_by_enc"/>
+    </sce:variant>
+  </datamodel>
+</scxml>
