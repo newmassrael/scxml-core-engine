@@ -1,0 +1,50 @@
+# Mutation cases for "a generic reads its parameter only through its classes"
+# (docs/adr/0166, D4, step 3 of its order of work).
+#
+# Run with
+# `scripts/mutate sce-build/tests/mutations/a_generic_reads_its_parameter_only_through_its_classes.cases`.
+#
+# The check once judges a generic with its parameters abstract: an operation on
+# a value of a parameter only where one of its classes grants it, a rule of the
+# language at a parameter only where its classes entail the rule's condition,
+# which one table states, and a parameter of a numeric class at each member of
+# its class. Each mutant takes one of the three away:
+#
+#   `===` is granted to a parameter of no class;
+#   a numeric class is judged at its widest member alone, where a literal
+#   every narrower member refuses fits;
+#   the rule of a list's element leaves the table, so a list an algorithm holds
+#   of a parameter that is a key and may be a text is admitted.
+#
+# Anchors are literal slices of the source as `rustfmt` keeps it; an edit that
+# moves one is reported INCONCLUSIVE with the anchor quoted, never as a pass.
+
+mutation_tests -p sce-build --test a_generic_document_is_checked_once_under_the_classes_of_its_parameters
+mutation_targets sce-build/src/forge/check_once.rs
+
+mutation_case "equality is granted to a parameter of no class" <<'PY'
+edit("sce-build/src/forge/check_once.rs",
+     "        Operation::Equality => held.contains(&TypeClass::Key) || numeric,\n",
+     "        Operation::Equality => true,\n")
+PY
+
+mutation_case "a numeric class is judged at its widest member alone" <<'PY'
+edit("sce-build/src/forge/check_once.rs",
+     "        .filter(|member| parameter.classes.iter().all(|class| member.holds(*class)))\n"
+     "        .collect();\n",
+     "        .filter(|member| parameter.classes.iter().all(|class| member.holds(*class)))\n"
+     "        .last()\n"
+     "        .into_iter()\n"
+     "        .collect();\n")
+PY
+
+mutation_case "the rule of a list's element leaves the table of rules" <<'PY'
+edit("sce-build/src/forge/check_once.rs",
+     "    Rule {\n"
+     "        site: Site::ListElement,\n"
+     "        position: \"the element of a list an algorithm holds\",\n"
+     "        needs: &[TypeClass::Scalar, TypeClass::Record],\n"
+     "        basis: \"SCE_FORGE.md section 4.12: a text is no element there\",\n"
+     "    },\n",
+     "")
+PY
