@@ -37,7 +37,7 @@ pub const SEMANTICS: &str = "AppendixD";
 /// The text of [`SEMANTICS`], compiled in: the semantics the models this
 /// module writes extend is the generator's, so a judge that runs one stages
 /// the module it was written against, wherever it runs.
-pub const SEMANTICS_TEXT: &str = include_str!("../../../docs/formal/AppendixD.tla");
+pub const SEMANTICS_TEXT: &str = checkout_file!("docs/formal/AppendixD.tla");
 
 /// The prefix of the definitions a document's own module gives the constants
 /// of [`SEMANTICS`] by (`DocStates` for `States`).

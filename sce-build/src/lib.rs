@@ -16,6 +16,21 @@
 //   // main.rs
 //   include!(concat!(env!("OUT_DIR"), "/traffic_light_sm.rs"));
 
+/// The contents of `$path`, a file of the checkout outside this package
+/// named by its path from the workspace root, compiled in from the copy the
+/// build script puts in `$OUT_DIR` (`generator_witness::OUT_DIR_TREE`).
+///
+/// Never `include_str!` of its place in the checkout: cargo records such a
+/// file by its absolute path, and a copy of the tree at another path then
+/// compiles this crate again (`generator_witness::WITNESS_FILES` says when
+/// that was measured). Only a member of `WITNESS_FILES` is copied, so a
+/// file the witness does not cover does not compile in.
+macro_rules! checkout_file {
+    ($path:literal) => {
+        include_str!(concat!(env!("OUT_DIR"), "/tree/", $path))
+    };
+}
+
 /// What a person accepted — a manifest revision, a variant and every file
 /// the design was read from — pinned so its authority can lapse.
 /// Requirement-closure RFC §8.3.

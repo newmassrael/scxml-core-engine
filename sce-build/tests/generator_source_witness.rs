@@ -254,6 +254,19 @@ fn a_tree_without_the_witness_set_is_unverifiable_not_stale() {
 // included, and every file a local build script watches. The test reads
 // that list and requires each local member of it to be a witness member.
 
+/// The checkout file a file of the build directory is the copy of, by its
+/// path from the workspace root: `<OUT_DIR>/<OUT_DIR_TREE>/<path>`, where the
+/// build script puts each file the library compiles in from outside its
+/// package. `None` for any other file the build wrote.
+fn copied_checkout_file(path: &Path) -> Option<PathBuf> {
+    let parts: Vec<_> = path.components().collect();
+    let at = parts.windows(2).position(|pair| {
+        pair[0].as_os_str() == "out"
+            && pair[1].as_os_str() == sce_build::generator_witness::OUT_DIR_TREE
+    })?;
+    Some(parts[at + 2..].iter().collect())
+}
+
 /// The paths a Make-format dep-info file declares as the prerequisites of
 /// its one target. Cargo escapes a space inside a path as `\ `.
 fn dep_info_prerequisites(text: &str) -> Vec<PathBuf> {
@@ -325,11 +338,17 @@ fn compiled_in_sources() -> Vec<PathBuf> {
                     path.display()
                 )
             });
-            // The build directory is the build's own output. A directory is
-            // a watch on its listing (a build script re-runs when a file is
-            // added to it), and the files it lists are what a witness covers.
-            if canonical.starts_with(&target) || canonical.is_dir() {
+            // A directory is a watch on its listing (a build script re-runs
+            // when a file is added to it), and the files it lists are what a
+            // witness covers.
+            if canonical.is_dir() {
                 return None;
+            }
+            // The build directory is the build's own output, but for the
+            // copies of checkout files the build script puts in OUT_DIR
+            // (`checkout_file!`), each read here as the file it copies.
+            if canonical.starts_with(&target) {
+                return copied_checkout_file(&canonical);
             }
             canonical.strip_prefix(&root).ok().map(Path::to_path_buf)
         })
@@ -445,9 +464,9 @@ fn a_dep_info_line_is_read_path_by_path() {
 /// in `OUT_DIR` as well (`instruct!` in `build.rs`), because the file cargo
 /// keeps them in is in cargo's own build directory, whose layout moved between
 /// releases. They are the whole of what the script can tell the compiler; the
-/// other files it writes into `OUT_DIR` only name files of the tree
-/// (`include_str!` of the templates and the standard library), which the
-/// dep-info test above holds to the witness.
+/// other files it writes into `OUT_DIR` are copies of files of the tree and
+/// the registries that compile the templates and the standard library in from
+/// those copies, which the dep-info test above holds to the witness.
 fn build_script_instructions() -> Vec<(String, String)> {
     let output = Path::new(env!("OUT_DIR")).join("build_instructions.txt");
     let text = std::fs::read_to_string(&output).unwrap_or_else(|e| {
@@ -534,9 +553,19 @@ fn the_build_script_hands_the_compiler_only_what_the_tree_determines() {
                 }
             }
             "rerun-if-changed" => {
-                let path = Path::new(value).canonicalize().unwrap_or_else(|e| {
-                    panic!("the build script watches {value}, which is not on disk: {e}")
-                });
+                // Relative to the package, which cargo reads it against, so
+                // the watch names the same file in a copy of the tree at
+                // another path (`watch` in build.rs).
+                if Path::new(value).is_absolute() {
+                    stray.push(format!("rerun-if-changed {value} (an absolute path)"));
+                    continue;
+                }
+                let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join(value)
+                    .canonicalize()
+                    .unwrap_or_else(|e| {
+                        panic!("the build script watches {value}, which is not on disk: {e}")
+                    });
                 if !is_an_input_of_the_tree(&root, &path) {
                     stray.push(format!("rerun-if-changed {}", path.display()));
                 }

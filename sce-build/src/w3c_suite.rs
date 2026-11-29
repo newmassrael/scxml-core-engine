@@ -60,14 +60,14 @@ pub const KOTLIN_DEFAULT_PACKAGE_ROOT: &str = "com.sce";
 /// (see [`SuiteIdentity::rewrite_rust_source`]), because the harness
 /// documents its usage from an integration test, which sits outside
 /// the crate and therefore has to spell it.
-pub const RUST_HARNESS_SOURCE: &str = include_str!("../../backends/rust/tests/src/harness.rs");
+pub const RUST_HARNESS_SOURCE: &str = checkout_file!("backends/rust/tests/src/harness.rs");
 
 /// The committed Go harness, compiled in for the same reason.
 ///
 /// Its own package clause is `package harness` and its imports name the
 /// SCE runtime modules, never the suite, so it travels verbatim — the
 /// suite's module path reaches it through `go.mod` alone.
-pub const GO_HARNESS_SOURCE: &str = include_str!("../../backends/go/tests/harness/harness.go");
+pub const GO_HARNESS_SOURCE: &str = checkout_file!("backends/go/tests/harness/harness.go");
 
 /// The committed Go checksum database.
 ///
@@ -77,7 +77,7 @@ pub const GO_HARNESS_SOURCE: &str = include_str!("../../backends/go/tests/harnes
 /// pulls in. Shipping the committed sums lets the emitted module build
 /// without a network round trip to rebuild a file this repository
 /// already has.
-pub const GO_SUM_SOURCE: &str = include_str!("../../backends/go/tests/go.sum");
+pub const GO_SUM_SOURCE: &str = checkout_file!("backends/go/tests/go.sum");
 
 /// The committed pytest fixtures, compiled in for the same reason.
 ///
@@ -86,7 +86,7 @@ pub const GO_SUM_SOURCE: &str = include_str!("../../backends/go/tests/go.sum");
 /// nothing in the emitted Python names the suite. What the emitted tree
 /// does need is this file: without it every BasicHTTP fixture errors on
 /// a missing `setup_http` argument.
-pub const PYTHON_CONFTEST_SOURCE: &str = include_str!("../../backends/python/tests/conftest.py");
+pub const PYTHON_CONFTEST_SOURCE: &str = checkout_file!("backends/python/tests/conftest.py");
 
 /// The one line in the committed conftest that assumes SCE's directory
 /// layout: it reaches the runtime by walking up from the conftest's own
@@ -148,29 +148,25 @@ pub const KOTLIN_SUITE_SOURCES: &[(&str, &str, &str)] = &[
     (
         "src/test/kotlin",
         "w3c/W3CTestBase.kt",
-        include_str!(
-            "../../backends/kotlin/test-harness/src/main/kotlin/com/sce/w3c/W3CTestBase.kt"
-        ),
+        checkout_file!("backends/kotlin/test-harness/src/main/kotlin/com/sce/w3c/W3CTestBase.kt"),
     ),
     (
         "src/test/kotlin",
         "w3c/VirtualDrive.kt",
-        include_str!(
-            "../../backends/kotlin/test-harness/src/main/kotlin/com/sce/w3c/VirtualDrive.kt"
-        ),
+        checkout_file!("backends/kotlin/test-harness/src/main/kotlin/com/sce/w3c/VirtualDrive.kt"),
     ),
     (
         "src/test/kotlin",
         "w3c/W3CHttpTestBase.kt",
-        include_str!(
-            "../../backends/kotlin/test-harness/src/main/kotlin/com/sce/w3c/W3CHttpTestBase.kt"
+        checkout_file!(
+            "backends/kotlin/test-harness/src/main/kotlin/com/sce/w3c/W3CHttpTestBase.kt"
         ),
     ),
     (
         "src/main/kotlin",
         "http/W3CHttpTestServer.kt",
-        include_str!(
-            "../../backends/kotlin/test-harness/src/main/kotlin/com/sce/http/W3CHttpTestServer.kt"
+        checkout_file!(
+            "backends/kotlin/test-harness/src/main/kotlin/com/sce/http/W3CHttpTestServer.kt"
         ),
     ),
 ];

@@ -22,15 +22,25 @@ use std::path::{Path, PathBuf};
 /// [`WITNESS_TREES`] by their sources): the features a manifest declares
 /// decide which of those sources are compiled.
 ///
-/// The rest are files outside [`WITNESS_TREES`] that the generator compiles
-/// in with `include_str!`, so an edit to one changes what it emits: the
-/// harnesses and base classes `w3c_suite.rs` writes beside the W3C machines,
-/// the runtimes' policy sources and the script helpers a backend embeds, and
-/// the default formatting style. They are named one by one because the
-/// directories that hold them hold much else the generator never reads;
+/// The rest are files outside this package that the generator compiles in,
+/// so an edit to one changes what it emits: the harnesses and base classes
+/// `w3c_suite.rs` writes beside the W3C machines, the runtimes' policy
+/// sources and the script helpers a backend embeds, and the default
+/// formatting style. They are named one by one because the directories that
+/// hold them hold much else the generator never reads;
 /// `every_file_of_this_tree_the_binary_compiles_in_is_witnessed` reads the
 /// compiler's own list of what the binary read and fails on a file missing
-/// here.
+/// here. The Rust runtime's policy source is named although its tree is a
+/// witness tree, because this list is also what the build script copies.
+///
+/// The build script copies every member into `$OUT_DIR/` [`OUT_DIR_TREE`],
+/// and the library compiles one in from there (`checkout_file!` in
+/// `lib.rs`), never by its place in the checkout. Cargo records a file
+/// outside the package by its absolute path, so a file compiled in from the
+/// checkout ties the build to where the checkout is: a copy of the same tree
+/// at another path, which is where a landing judges a unit (bx RFC 0026),
+/// compiled the whole crate again, 84s measured 2026-11-29. A file under
+/// the build directory is recorded relative to it.
 pub const WITNESS_FILES: &[&str] = &[
     "Cargo.lock",
     "sce-build/Cargo.toml",
@@ -46,7 +56,9 @@ pub const WITNESS_FILES: &[&str] = &[
     "backends/kotlin/test-harness/src/main/kotlin/com/sce/w3c/W3CTestBase.kt",
     "backends/python/runtime/sce_runtime/policy.py",
     "backends/python/tests/conftest.py",
+    "backends/rust/runtime/src/policy.rs",
     "backends/rust/tests/src/harness.rs",
+    "docs/formal/AppendixD.tla",
     "sce/include/scripting/ecma_semantics.lua",
     "sce/include/scripting/json_builtins.lua",
     "sce/include/static/StaticExecutionEngine.h",
@@ -129,6 +141,12 @@ pub fn holds_generator_sources(workspace_root: &Path) -> bool {
         .iter()
         .any(|marker| workspace_root.join(marker).is_file())
 }
+
+/// The directory of `$OUT_DIR` the build script copies the files of the
+/// checkout the library compiles in to, each at its path from the workspace
+/// root: the members of [`WITNESS_FILES`], the standard library, the
+/// template tree and the run-time schemas (`sce-build/build.rs`).
+pub const OUT_DIR_TREE: &str = "tree";
 
 /// Value [`crate::GENERATOR_SOURCE_DIGEST`] carries when the build could
 /// not read the witness set — a vendored crate or a release tarball with
