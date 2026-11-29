@@ -6,3 +6,9 @@ commit = "7ff89537f80482cf7305adead5152c3a95a2be5c"
 base = "a3f07008db2dfbd2bc74daab8c5b782b7f8a4efa"
 machine = "mf977c53d872e"
 at = 1795929091
+
+[return]
+reason = "unmeasured"
+detail = "formal-isolation failed and passed on its confirmation, on one key: its verdict is no function of its key, and its key is blocked"
+report = "m6a944ec3ba29:0000000518-da3f2f487c56/attempt-2.log"
+at = 1795938721
