@@ -258,6 +258,18 @@ fn the_covered_flags_are_the_arms_and_the_excepted_flag_keeps_its_role() {
         );
     }
     assert_eq!(derived("Z"), Vec::new(), "the excepted flag is presented");
+    // So the header is presented whole, not derived as a tag read whole is: the
+    // bits it covers are the arm's, and Z is the value's.
+    let header = model
+        .fields
+        .iter()
+        .find(|f| f.id == "header")
+        .expect("the entry declares its header");
+    assert!(
+        codec_totality::presented(&roles, header),
+        "{:?}",
+        roles.derived().collect::<Vec<_>>()
+    );
 
     // A gate on a covered flag is a check of the gate against the tag, not a
     // second derivation of the flag.
