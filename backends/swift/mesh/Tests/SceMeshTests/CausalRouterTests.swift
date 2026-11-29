@@ -9,8 +9,8 @@
 import SceMesh
 import Testing
 
-/// A causal group of three, every copy one machine `list` on its own device; the binding `#people` is
-/// the group's route. Unbuffered, so a release is transmitted at once.
+/// A causal group of three, every copy a machine of its own on its own device; the binding `#people`
+/// is the group's route. Unbuffered, so a release is transmitted at once.
 private let people = PeerConfig(
     transport: "wss",
     buffer: nil,
@@ -23,9 +23,15 @@ private let people = PeerConfig(
     causal: CausalGroup(name: "people", epoch: 0, view: ["phone/phone_list", "laptop/laptop_list", "tablet/tablet_list"])
 )
 
+/// The machine of copy `n`, from 1: the one its member of the view names.
+private func machineOf(_ n: UInt8) -> String {
+    let member = people.causal?.view[Int(n) - 1] ?? ""
+    return String(member.split(separator: "/").last ?? "")
+}
+
 /// The copy of the list whose replica is `causalReplica(n)`, started.
 private func copy(_ n: UInt8) throws -> Router {
-    let router = Router(machine: "list", dedupWindow: 8, gapTimeoutMs: 50)
+    let router = Router(machine: machineOf(n), dedupWindow: 8, gapTimeoutMs: 50)
     router.addPeer("people", config: people)
     try router.startCausal("people", start: .newIncarnation(causalReplica(n)), room: 64, announceEveryMs: 100)
     return router
@@ -48,6 +54,22 @@ private func sent(_ routed: Routed) throws -> [[UInt8]] {
         }
         return bytes
     }
+}
+
+/// What a vector was answered with: each repair and the member it goes to, the vector's sender
+/// (docs/adr/0085, section 3.4).
+private func answered(_ routed: Routed) throws -> [(member: String, bytes: [UInt8])] {
+    try done(routed).map { effect in
+        guard case let .transmitTo(peer, member, bytes) = effect, peer == "people" else {
+            throw Unexpected(description: "expected only repairs to one member, got \(effect)")
+        }
+        return (member: member, bytes: bytes)
+    }
+}
+
+/// The repair partner the vector `bytes` names, read off the wire.
+private func partnerOf(_ bytes: [UInt8]) throws -> Replica? {
+    causalPartner(of: try decodeEnvelope(bytes))
 }
 
 /// The events delivered, when that is all that was done.
@@ -123,6 +145,14 @@ private final class RouterWorld {
                 try act(at, copies[at].announce(peer, id: drawID(), nowMs: now))
             case let .deliver(_, data, _, _, _):
                 try take(at, data)
+            case let .transmitTo(_, member, bytes):
+                // A repair goes to the one copy whose vector asked for it.
+                guard let n = (1...3).first(where: { machineOf(UInt8($0)) == member }) else {
+                    throw Unexpected(description: "copy \(at): a repair to \(member), no member of the view")
+                }
+                if !(lossy && rng.chance(30)) {
+                    wire.append((to: n - 1, bytes: bytes))
+                }
             default:
                 throw Unexpected(description: "copy \(at): unexpected \(effect)")
             }
@@ -203,11 +233,15 @@ private final class RouterWorld {
         #expect(!started, "a causal peer has no layer until the host starts it")
     }
 
-    /// Repair, on a link that comes back. Red if `peerReady` asks for no vector on a causal peer: the
-    /// lost change then waits for the period.
+    /// Repair, on a link that comes back. The laptop has heard the phone's vector, so its own names the
+    /// phone, which answers it. Red if `peerReady` asks for no vector on a causal peer: the lost change
+    /// then waits for the period.
     @Test func aLinkThatComesBackSendsAVectorAndRepairsWhatWasLost() throws {
         let phone = try copy(1)
         let laptop = try copy(2)
+        for mark in try sent(phone.announce("people", id: envelopeID(4), nowMs: 0)) {
+            #expect(try done(laptop.receive(peer: "people", bytes: mark, nowMs: 0)).isEmpty)
+        }
         let dot = try accepted(phone.send(sendRequest("#people", "edit", ""), id: envelopeID(9), nowMs: 0))
         _ = try sent(phone.committed("people", dot: dot, nowMs: 0))
         let ready = try done(laptop.peerReady("people", nowMs: 10))
@@ -215,10 +249,42 @@ private final class RouterWorld {
         let vector = try sent(laptop.announce("people", id: envelopeID(3), nowMs: 10))
         #expect(vector.count == 1)
         let summary = try #require(vector.first)
-        let answer = try sent(phone.receive(peer: "people", bytes: summary, nowMs: 10))
+        let answer = try answered(phone.receive(peer: "people", bytes: summary, nowMs: 10))
         #expect(answer.count == 1)
         let repaired = try #require(answer.first)
-        #expect(try taken(laptop.receive(peer: "people", bytes: repaired, nowMs: 10)) == ["edit"])
+        #expect(repaired.member == machineOf(2))
+        #expect(try taken(laptop.receive(peer: "people", bytes: repaired.bytes, nowMs: 10)) == ["edit"])
+    }
+
+    /// Repair by one named partner (docs/adr/0085, section 3.4). The laptop lost the phone's change,
+    /// which the tablet holds too. The laptop's vector names the phone, the first member it heard from
+    /// by identity: the tablet records the mark and answers nothing, and the phone answers it with the
+    /// change, to the laptop alone. The laptop's next vector names the tablet. Red if a member the
+    /// vector does not name answers (the tablet then sends the change too), if the answer goes to the
+    /// route (a transmission to the group, which `answered` refuses), or if the vector names no partner
+    /// or the same one again.
+    @Test func aVectorIsAnsweredByItsPartnerAloneAndToItsSenderAlone() throws {
+        let phone = try copy(1)
+        let laptop = try copy(2)
+        let tablet = try copy(3)
+        for from in [phone, tablet] {
+            for mark in try sent(from.announce("people", id: envelopeID(4), nowMs: 0)) {
+                #expect(try done(laptop.receive(peer: "people", bytes: mark, nowMs: 0)).isEmpty)
+            }
+        }
+        let dot = try accepted(phone.send(sendRequest("#people", "edit", ""), id: envelopeID(9), nowMs: 0))
+        let change = try #require(try sent(phone.committed("people", dot: dot, nowMs: 0)).first)
+        #expect(try taken(tablet.receive(peer: "people", bytes: change, nowMs: 0)) == ["edit"])
+        let vector = try #require(try sent(laptop.announce("people", id: envelopeID(5), nowMs: 10)).first)
+        #expect(try partnerOf(vector) == causalReplica(1))
+        #expect(try done(tablet.receive(peer: "people", bytes: vector, nowMs: 10)).isEmpty)
+        let answer = try answered(phone.receive(peer: "people", bytes: vector, nowMs: 10))
+        #expect(answer.count == 1)
+        let repaired = try #require(answer.first)
+        #expect(repaired.member == machineOf(2))
+        #expect(try taken(laptop.receive(peer: "people", bytes: repaired.bytes, nowMs: 10)) == ["edit"])
+        let next = try #require(try sent(laptop.announce("people", id: envelopeID(6), nowMs: 20)).first)
+        #expect(try partnerOf(next) == causalReplica(3))
     }
 
     /// The period. Red if the tick never asks for a vector, or asks before its period has passed: a
