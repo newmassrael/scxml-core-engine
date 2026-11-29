@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0115, D15: the machine searched with at most three events from
+     outside: a behaviour may stop in the slow wait with a third still let
+     come, which nothing assumed excludes, so the wait is violated. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="bounded_wait_open_exploration">
+  <sce:machine src="bounded_wait.scxml"/>
+  <sce:outside most="3">
+    <sce:event name="go"/>
+    <sce:event name="fast"/>
+  </sce:outside>
+</scxml>

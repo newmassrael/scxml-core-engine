@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0115, D15: a wait ends, with nothing assumed of what comes from
+     outside. A behaviour that ends at the most events, where the bound
+     refuses the `go` that would end the slow wait, is no violation of it;
+     one that ends with events still let come is. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="bounded_wait_properties">
+  <sce:machine src="bounded_wait.scxml"/>
+  <sce:guarantee>
+    <sce:leads-to req="WAIT-1" from="In('waiting')" to="In('done')"/>
+  </sce:guarantee>
+</scxml>

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0115, D15: a machine whose wait the most events from outside can
+     cut. Two `go` lead it into a slow wait that only a third `go` ends; one
+     `fast` leads it into a timed wait that ends by itself. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
+       datamodel="ecmascript" name="bounded_wait" initial="idle">
+  <state id="idle">
+    <transition event="go" target="ready"/>
+    <transition event="fast" target="timed"/>
+  </state>
+  <state id="ready">
+    <transition event="go" target="slow"/>
+  </state>
+  <state id="waiting" initial="slow">
+    <transition event="go" target="done"/>
+    <state id="slow"/>
+    <state id="timed">
+      <onentry>
+        <send event="tick" delay="1s"/>
+      </onentry>
+      <transition event="tick" target="done"/>
+    </state>
+  </state>
+  <state id="done"/>
+</scxml>

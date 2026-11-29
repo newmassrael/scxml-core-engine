@@ -80,8 +80,11 @@ judge() {
 # properties that hold, judged and written with the digests of what was judged,
 # then read back from that record; a guarantee in each form broken on purpose,
 # which must be found; a vacuous guarantee and an assumption about the machine
-# itself, which must be refused by name; the scenario of each violation and
-# witness, held to the one committed beside the runs each lane recorded of it;
+# itself, which must be refused by name; a wait that only a behaviour ending
+# at the most events leaves unended, which holds within that bound, and the
+# same wait searched with more, which is violated; the scenario of each
+# violation and witness, held to the one committed beside the runs each lane
+# recorded of it;
 # and two guarantees judged over each alteration of the machine, one of which
 # no alteration breaks. `$1` the properties, `$2` the exploration, `$3` the
 # status the judge must end with, and each further argument a line its report
@@ -176,6 +179,12 @@ if [[ "$FIRST_PART" == 1 ]]; then
     judge_properties turnstile_vacuous_properties.scxml turnstile_exploration.scxml 1 \
         "VAC-1 (<sce:leads-to>): vacuous: it holds though \`In('unlocked')\` is replaced by true, so it passes for nothing in that part"
     judge_properties turnstile_assumes_itself_properties.scxml turnstile_exploration.scxml 1
+    judge_properties bounded_wait_properties.scxml bounded_wait_exploration.scxml 0 \
+        "every macrostep ends: holds within: the most events from outside (2) reached" \
+        "WAIT-1 (<sce:leads-to>): holds within: the most events from outside (2) reached" \
+        "every property holds as judged"
+    judge_properties bounded_wait_properties.scxml bounded_wait_open_exploration.scxml 1 \
+        "WAIT-1 (<sce:leads-to>): violated"
     quantities docs/formal/quantities.json
     PROPERTIES_FLAGS=(--coverage)
     judge_properties turnstile_coverage_properties.scxml turnstile_exploration.scxml 1 \

@@ -14,6 +14,11 @@
 //! | *vacuous* | it holds though a part of it is made stronger: it passes for nothing |
 //! | *not judged* | the search did not answer, or a bound cut what it would decide |
 //!
+//! A bound is not an assumption: a behaviour that ends where a bound refuses
+//! its next step is neither proof nor violation of a progress property, so
+//! each progress guarantee is written so that such a behaviour cannot break it
+//! ([`super::properties`]), and one that holds so holds within the bound.
+//!
 //! Every machine is also held to one property no document states: every
 //! macrostep ends, so there is always a next observation. A machine whose
 //! macrostep does not end is violated under every properties document.

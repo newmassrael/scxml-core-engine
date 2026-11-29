@@ -335,8 +335,6 @@ pub struct PropertiesModule {
     /// The assumptions, by the `sce:req` token each states. None is
     /// discharged by another machine here, so every verdict lists them.
     pub assumptions: Vec<String>,
-    /// Whether an assumption says an event keeps coming.
-    pub fair_arrivals: bool,
     /// The most events that come from outside, a bound of the search; 0 when
     /// none come.
     pub most: u32,
@@ -511,7 +509,6 @@ pub fn write(documents: &Documents) -> Result<PropertiesModule, FormalError> {
             )),
         }
     }
-    let fair_arrivals = !recurring.is_empty() && exploration.most > 0;
 
     let mut guarantees = Vec::new();
     let mut statements = String::new();
@@ -533,7 +530,14 @@ pub fn write(documents: &Documents) -> Result<PropertiesModule, FormalError> {
             PropertyForm::Recurs { .. } | PropertyForm::LeadsTo { .. } => Judged::Temporal,
             PropertyForm::Possible { .. } => Judged::Possible,
         };
-        let escape = fair_arrivals && judged == Judged::Temporal;
+        // docs/adr/0115, D15: a bound is not an assumption, and a behaviour
+        // that ends at a bound is neither proof nor violation of a progress
+        // property. A progress guarantee is written so that such a behaviour
+        // cannot break it (`BoundReached`), whatever the assumptions say, and
+        // one that holds so holds within the bound, which the run of
+        // `WithinMost` names; a lasso in which no bound refuses a step still
+        // breaks it. With no event from outside no bound cuts anything.
+        let escape = exploration.most > 0 && judged == Judged::Temporal;
         let texts: Vec<String> = slots.iter().map(|slot| slot.text.clone()).collect();
         statements.push_str(&format!(
             "\\* {}\n{operator} ==\n    {}\n\n",
@@ -617,7 +621,6 @@ pub fn write(documents: &Documents) -> Result<PropertiesModule, FormalError> {
             .iter()
             .map(|assumption| assumption.req.clone())
             .collect(),
-        fair_arrivals,
         most: exploration.most,
         rows: facts
             .rows
@@ -843,7 +846,12 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
          \\* has ended.\n\
          {MACROSTEPS_END} == []<>(Settled \\/ phase = \"end\")\n\n\
          {WITHIN_MOST} == arrived < MaxOutside\n\n\
-         BoundReached == <>(arrived = MaxOutside)\n\n"
+         \\* The bound refuses a step: the most events have come while the\n\
+         \\* interpreter runs and an event the assumptions let come would come.\n\
+         BoundRefuses == arrived = MaxOutside /\\ phase = \"loop\" /\\ \\E e \\in Outside : Assumed(e)\n\n\
+         \\* The behaviour ends at the bound: from some step on, the bound refuses\n\
+         \\* every arrival (docs/adr/0115, D15).\n\
+         BoundReached == <>[]BoundRefuses\n\n"
     ));
     text.push_str(parts.statements);
     text.push_str("====\n");
@@ -851,9 +859,10 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
 }
 
 /// The formula of a guarantee in `form`, over its conditions translated
-/// (`texts`, in the order [`Writer::slots`] gives them). `escape`: a run that
-/// reaches the most events from outside, where an event the assumptions say
-/// keeps coming stops coming, judges nothing of it.
+/// (`texts`, in the order [`Writer::slots`] gives them). `escape`: a
+/// behaviour that ends at the most events from outside, where the bound
+/// refuses every arrival from some step on, judges nothing of it
+/// (docs/adr/0115, D15).
 fn formula(form: &PropertyForm, texts: &[String], escape: bool) -> String {
     let observed = |condition: &str| format!("(obs.made /\\ ({condition}))");
     let stated = match form {
@@ -1471,7 +1480,7 @@ mod tests {
             "EXTENDS turnstile",
             "\\* TURN-1\nGuarantee1 ==\n    obs.made => (~((\"locked\" \\in obs.conf) /\\ (\"unlocked\" \\in obs.conf)))\n",
             "Guarantee2 ==\n    (obs.made /\\ before.observation.made) => (obs.data.coins >= before.observation.data.coins)\n",
-            "Guarantee3 ==\n    (obs.made /\\ (\"unlocked\" \\in obs.conf)) ~> (obs.made /\\ (\"locked\" \\in obs.conf))\n",
+            "Guarantee3 ==\n    BoundReached \\/ ((obs.made /\\ (\"unlocked\" \\in obs.conf)) ~> (obs.made /\\ (\"locked\" \\in obs.conf)))\n",
             "Guarantee4 ==\n    (obs.made /\\ (\"unlocked\" \\in obs.conf))\n",
             "Guarantee5 ==\n    obs.made => ((~(\"unlocked\" \\in obs.conf)) \\/ (\"paid\" \\in observers[1].conf))\n",
             "Assumed(e) == (e # <<\"kick\">>)\n",
@@ -1508,7 +1517,6 @@ mod tests {
             ]
         );
         assert_eq!(written.assumptions, ["ENV-1"]);
-        assert!(!written.fair_arrivals);
     }
 
     /// Turns red if a part is made stronger the wrong way: false where it
@@ -1521,8 +1529,8 @@ mod tests {
         for expected in [
             "Guarantee1Stronger1 ==\n    obs.made => (~(TRUE /\\ (\"unlocked\" \\in obs.conf)))\n",
             "Guarantee1Stronger2 ==\n    obs.made => (~((\"locked\" \\in obs.conf) /\\ TRUE))\n",
-            "Guarantee3Stronger1 ==\n    (obs.made /\\ (TRUE)) ~> (obs.made /\\ (\"locked\" \\in obs.conf))\n",
-            "Guarantee3Stronger2 ==\n    (obs.made /\\ (\"unlocked\" \\in obs.conf)) ~> (obs.made /\\ (FALSE))\n",
+            "Guarantee3Stronger1 ==\n    BoundReached \\/ ((obs.made /\\ (TRUE)) ~> (obs.made /\\ (\"locked\" \\in obs.conf)))\n",
+            "Guarantee3Stronger2 ==\n    BoundReached \\/ ((obs.made /\\ (\"unlocked\" \\in obs.conf)) ~> (obs.made /\\ (FALSE)))\n",
         ] {
             assert!(text.contains(expected), "missing {expected:?} in\n{text}");
         }
@@ -1708,29 +1716,56 @@ mod tests {
         );
     }
 
-    /// Turns red if a progress guarantee is judged over runs that end at the
-    /// bound where the assumptions say an event keeps coming, or a safety one
-    /// is excused at it.
+    /// docs/adr/0115, D15: a behaviour that ends at a bound is neither proof
+    /// nor violation of a progress property, whatever the assumptions say.
+    /// Turns red if a progress guarantee may be broken by a behaviour that
+    /// ends where the most events have come, with an assumption that an event
+    /// keeps coming or with none; if a safety guarantee is excused at the
+    /// bound; if the bound excuses a behaviour in which it refuses no arrival
+    /// (the session has ended, or the assumptions let nothing come); or if an
+    /// exploration with nothing from outside excuses anything.
     #[test]
-    fn progress_is_judged_beyond_the_bound_only_where_arrivals_recur() {
-        let body = r#"<sce:assume>
-                <sce:recurs req="ENV-1" cond="_event.name == 'push'"/>
-            </sce:assume>
-            <sce:guarantee>
+    fn a_progress_behaviour_that_ends_at_a_bound_breaks_nothing() {
+        let guarantees = r#"<sce:guarantee>
                 <sce:always req="TURN-1" cond="!(In('locked') &amp;&amp; In('unlocked'))"/>
                 <sce:leads-to req="TURN-2" from="In('unlocked')" to="In('locked')"/>
             </sce:guarantee>"#;
-        let written = write(&documents(body, false, EXPLORATION)).expect("a module");
-        assert!(written.fair_arrivals);
-        let text = &written.text;
-        for expected in [
-            "Recurring1(e) == e = <<\"push\">>\n",
-            "    /\\ SF_pvars(\\E e \\in Outside : Recurring1(e) /\\ PArrive(e))\n",
-            "Guarantee1 ==\n    obs.made => (",
-            "Guarantee2 ==\n    BoundReached \\/ ((obs.made /\\ (\"unlocked\" \\in obs.conf)) ~> ",
-        ] {
-            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        let recurring = format!(
+            r#"<sce:assume>
+                <sce:recurs req="ENV-1" cond="_event.name == 'push'"/>
+            </sce:assume>
+            {guarantees}"#
+        );
+        let escaped =
+            "Guarantee2 ==\n    BoundReached \\/ ((obs.made /\\ (\"unlocked\" \\in obs.conf)) ~> ";
+        for (body, assumed) in [(guarantees, false), (recurring.as_str(), true)] {
+            let written = write(&documents(body, false, EXPLORATION)).expect("a module");
+            let text = &written.text;
+            for expected in [
+                "BoundRefuses == arrived = MaxOutside /\\ phase = \"loop\" /\\ \\E e \\in Outside : Assumed(e)\n",
+                "BoundReached == <>[]BoundRefuses\n",
+                "Guarantee1 ==\n    obs.made => (",
+                escaped,
+            ] {
+                assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+            }
+            let fair = "    /\\ SF_pvars(\\E e \\in Outside : Recurring1(e) /\\ PArrive(e))\n";
+            assert_eq!(text.contains(fair), assumed, "{text}");
         }
+        let quiet = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"
+                xmlns:sce="http://sce.dev/ext" version="1.0" sce:kind="exploration"
+                name="turnstile_exploration">
+            <sce:machine src="turnstile.scxml"/>
+        </scxml>"#;
+        let written = write(&documents(guarantees, false, quiet)).expect("a module");
+        let text = &written.text;
+        assert!(text.contains("PropMaxOutside == 0\n"), "{text}");
+        assert!(
+            text.contains(
+                "Guarantee2 ==\n    (obs.made /\\ (\"unlocked\" \\in obs.conf)) ~> (obs.made /\\ (\"locked\" \\in obs.conf))\n"
+            ),
+            "nothing comes from outside, so no bound cuts and nothing is excused:\n{text}"
+        );
     }
 
     /// Turns red if a run is configured otherwise than over the machine's own
