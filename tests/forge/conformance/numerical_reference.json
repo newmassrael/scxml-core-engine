@@ -47808,6 +47808,106 @@
         {"source": {"head": 254, "head.H": {"arm": 0, "links": {"start": {"wide": 0}, "entries": [{"header": 7, "wide": {"arm": 1, "short_value": 127}}]}, "weights": [{"seq": 9}]}}, "encoded": [254, 1, 7, 127, 0, 9], "note": "the bits beside W and H are kept, H set by the arm"},
         {"source": {"head": 253, "head.H": {"arm": 1, "links": {"start": {"wide": 1}, "entries": [{"header": 8, "wide": {"arm": 0, "long_value": 65535}}]}}}, "encoded": [253, 1, 8, 255, 255], "note": "the bits beside W and H are kept, W by the start and H clear by the arm"}
       ]
+    },
+    "codec_variant_tag_except_unit": {
+      "fixture": "CodecVariantTagExceptUnit",
+      "description": "docs/adr/0081 \u00a75: each source states the value as the codec's interface presents it, and its frame is written by tests/forge/conformance/binary_model.py, an independent reading of the page, which holds each to itself before writing it. a body of no field: its value states nothing and its frame is empty.",
+      "sources": [
+        {"source": {}, "encoded": [], "note": "an extension of the unit encoding: nothing"}
+      ]
+    },
+    "codec_variant_tag_except_qos": {
+      "fixture": "CodecVariantTagExceptQos",
+      "description": "docs/adr/0081 \u00a75: each source states the value as the codec's interface presents it, and its frame is written by tests/forge/conformance/binary_model.py, an independent reading of the page, which holds each to itself before writing it. a body of the z64 encoding: one VLE.",
+      "sources": [
+        {"source": {"value": 0}, "encoded": [0], "note": "zero, one VLE byte"},
+        {"source": {"value": 128}, "encoded": [128, 1], "note": "two VLE bytes"}
+      ]
+    },
+    "codec_variant_tag_except_node_id": {
+      "fixture": "CodecVariantTagExceptNodeId",
+      "description": "docs/adr/0081 \u00a75: each source states the value as the codec's interface presents it, and its frame is written by tests/forge/conformance/binary_model.py, an independent reading of the page, which holds each to itself before writing it. a body of the z64 encoding: one VLE.",
+      "sources": [
+        {"source": {"value": 7}, "encoded": [7], "note": "one VLE byte"},
+        {"source": {"value": 16384}, "encoded": [128, 128, 1], "note": "three VLE bytes"}
+      ]
+    },
+    "codec_variant_tag_except_timestamp": {
+      "fixture": "CodecVariantTagExceptTimestamp",
+      "description": "docs/adr/0081 \u00a75: each source states the value as the codec's interface presents it, and its frame is written by tests/forge/conformance/binary_model.py, an independent reading of the page, which holds each to itself before writing it. a body of the zbuf encoding: bytes whose VLE length is derived from them.",
+      "sources": [
+        {"source": {"value": []}, "encoded": [0], "note": "no bytes: the length alone"},
+        {"source": {"value": [1, 2, 3]}, "encoded": [3, 1, 2, 3], "note": "three bytes after their VLE length"},
+        {"source": {"value": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]}, "encoded": [16, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], "note": "sixteen bytes, the bound"}
+      ]
+    },
+    "codec_variant_tag_except_by_enc": {
+      "fixture": "CodecVariantTagExceptByEnc",
+      "description": "docs/adr/0081 \u00a75: each source states the value as the codec's interface presents it, and its frame is written by tests/forge/conformance/binary_model.py, an independent reading of the page, which holds each to itself before writing it. a variant with no tag of its own, read by the encoding its caller hands it: an arm for each of unit, z64 and zbuf, and a default arm for every other tag.",
+      "sources": [
+        {"source": {"body": {"arm": "codec_variant_tag_except_unit", "body": {}}}, "tag": 0, "encoded": [], "note": "encoding 0, unit: no bytes"},
+        {"source": {"body": {"arm": "codec_variant_tag_except_qos", "body": {"value": 5}}}, "tag": 1, "encoded": [5], "note": "encoding 1, z64"},
+        {"source": {"body": {"arm": "codec_variant_tag_except_timestamp", "body": {"value": [9, 8]}}}, "tag": 2, "encoded": [2, 9, 8], "note": "encoding 2, zbuf"},
+        {"source": {"body": {"tag": 3, "body": {}}}, "tag": 3, "encoded": [], "note": "encoding 3, which no arm names: the default arm"},
+        {"source": {"body": {"tag": 255, "body": {}}}, "tag": 255, "encoded": [], "note": "the largest tag the caller can hand"}
+      ]
+    },
+    "codec_variant_tag_except_plain": {
+      "fixture": "CodecVariantTagExceptPlain",
+      "description": "docs/adr/0081 \u00a75: each source states the value as the codec's interface presents it, and its frame is written by tests/forge/conformance/binary_model.py, an independent reading of the page, which holds each to itself before writing it. a variant on the whole header with Z left out (tag-except=\"header.Z\", docs/adr/0100 \u00a71.1): the arm is chosen by header & 0x7F, its tag written into those bits, and Z is the value's own.",
+      "sources": [
+        {"source": {"header": 33, "body": {"arm": "codec_variant_tag_except_qos", "body": {"value": 5}}}, "encoded": [33, 5], "note": "the arm 0x21, Z clear"},
+        {"source": {"header": 161, "body": {"arm": "codec_variant_tag_except_qos", "body": {"value": 5}}}, "encoded": [161, 5], "note": "the arm 0x21 with Z set: Z is no bit of the tag, so the same arm"},
+        {"source": {"header": 66, "body": {"arm": "codec_variant_tag_except_timestamp", "body": {"value": [1, 2]}}}, "encoded": [66, 2, 1, 2], "note": "the arm 0x42, Z clear"},
+        {"source": {"header": 194, "body": {"arm": "codec_variant_tag_except_timestamp", "body": {"value": []}}}, "encoded": [194, 0], "note": "the arm 0x42 with Z set"},
+        {"source": {"header": 5, "body": {"tag": 5, "body": {}}}, "encoded": [5], "note": "a tag no arm names: the default arm writes it into the bits it covers"},
+        {"source": {"header": 133, "body": {"tag": 5, "body": {}}}, "encoded": [133], "note": "the same tag with Z set: still the default arm, holding 0x05"},
+        {"source": {"header": 51, "body": {"tag": 51, "body": {}}}, "encoded": [51], "note": "0x33, an arm of the full entry and none of this one: the default arm"},
+        {"source": {"header": 0, "body": {"tag": 0, "body": {}}}, "encoded": [0], "note": "the least tag of the domain"},
+        {"source": {"header": 255, "body": {"tag": 127, "body": {}}}, "encoded": [255], "note": "the largest tag of the domain, with Z set beside it"}
+      ]
+    },
+    "codec_variant_tag_except": {
+      "fixture": "CodecVariantTagExcept",
+      "description": "docs/adr/0081 \u00a75: each source states the value as the codec's interface presents it, and its frame is written by tests/forge/conformance/binary_model.py, an independent reading of the page, which holds each to itself before writing it. the entry of an extension chain (docs/adr/0100 \u00a71.5) without its refusals: a variant on the whole header with Z left out, whose default arm's body is read by the encoding, two bits inside the tag (\u00a71.2). The encode writes the tag into the bits it covers and holds the body's arm to the one they name; Z is the value's own.",
+      "sources": [
+        {"source": {"header": 33, "body": {"arm": "codec_variant_tag_except_qos", "body": {"value": 4}}}, "encoded": [33, 4], "note": "the arm 0x21, the one marked default=\"true\""},
+        {"source": {"header": 161, "body": {"arm": "codec_variant_tag_except_qos", "body": {"value": 4}}}, "encoded": [161, 4], "note": "the arm 0x21 with Z set"},
+        {"source": {"header": 66, "body": {"arm": "codec_variant_tag_except_timestamp", "body": {"value": [7, 7]}}}, "encoded": [66, 2, 7, 7], "note": "the arm 0x42"},
+        {"source": {"header": 194, "body": {"arm": "codec_variant_tag_except_timestamp", "body": {"value": [7, 7]}}}, "encoded": [194, 2, 7, 7], "note": "the arm 0x42 with Z set"},
+        {"source": {"header": 51, "body": {"arm": "codec_variant_tag_except_node_id", "body": {"value": 128}}}, "encoded": [51, 128, 1], "note": "the arm 0x33, M set by the tag"},
+        {"source": {"header": 179, "body": {"arm": "codec_variant_tag_except_node_id", "body": {"value": 128}}}, "encoded": [179, 128, 1], "note": "the arm 0x33 with Z set"},
+        {"source": {"header": 5, "body": {"tag": 5, "body": {"body": {"arm": "codec_variant_tag_except_unit", "body": {}}}}}, "encoded": [5], "note": "the default arm, encoding 0: its body holds the unit arm"},
+        {"source": {"header": 37, "body": {"tag": 37, "body": {"body": {"arm": "codec_variant_tag_except_qos", "body": {"value": 9}}}}}, "encoded": [37, 9], "note": "the default arm, encoding 1: its body holds the z64 arm"},
+        {"source": {"header": 197, "body": {"tag": 69, "body": {"body": {"arm": "codec_variant_tag_except_timestamp", "body": {"value": [1]}}}}}, "encoded": [197, 1, 1], "note": "the default arm, encoding 2, with Z set: its body holds the zbuf arm"},
+        {"source": {"header": 101, "body": {"tag": 101, "body": {"body": {"tag": 3, "body": {}}}}}, "encoded": [101], "note": "the default arm, encoding 3: its body's default arm holds 3"},
+        {"source": {"header": 177, "body": {"tag": 49, "body": {"body": {"arm": "codec_variant_tag_except_qos", "body": {"value": 1}}}}}, "encoded": [177, 1], "note": "0x31, M and encoding 1 with no arm's id: the default arm, with Z set"}
+      ]
+    },
+    "codec_variant_tag_except_chain": {
+      "fixture": "CodecVariantTagExceptChain",
+      "description": "docs/adr/0081 \u00a75: each source states the value as the codec's interface presents it, and its frame is written by tests/forge/conformance/binary_model.py, an independent reading of the page, which holds each to itself before writing it. a chain that ends on Z, the flag its entry's tag leaves out (docs/adr/0100 \u00a71.1): the chain sets Z where an entry stands, and the arm of an entry is chosen by its header without Z, wherever it stands.",
+      "sources": [
+        {"source": {"extensions": [{"header": 33, "body": {"arm": "codec_variant_tag_except_qos", "body": {"value": 1}}}]}, "encoded": [33, 1], "note": "one entry: Z clear, as the chain derives it"},
+        {"source": {"extensions": [{"header": 161, "body": {"arm": "codec_variant_tag_except_qos", "body": {"value": 1}}}, {"header": 194, "body": {"arm": "codec_variant_tag_except_timestamp", "body": {"value": [5]}}}, {"header": 5, "body": {"tag": 5, "body": {}}}]}, "encoded": [161, 1, 194, 1, 5, 5], "note": "three entries: Z set on all but the last, each read by its tag without Z"},
+        {"source": {"extensions": [{"header": 133, "body": {"tag": 5, "body": {}}}, {"header": 33, "body": {"arm": "codec_variant_tag_except_qos", "body": {"value": 2}}}]}, "encoded": [133, 33, 2], "note": "a default entry first, Z set by the chain: its tag is still 0x05"}
+      ]
+    },
+    "codec_variant_dispatch_at_arm": {
+      "fixture": "CodecVariantDispatchAtArm",
+      "description": "docs/adr/0081 \u00a75: each source states the value as the codec's interface presents it, and its frame is written by tests/forge/conformance/binary_model.py, an independent reading of the page, which holds each to itself before writing it. a dispatch outside the variant's tag at an arm and at the default arm (docs/adr/0100 \u00a71.2): where the value holds either, enc is derived from the arm its body holds, as an embed's is, and the decode hands the body what it read; where the value holds the arm 0x1, enc is the value's own.",
+      "sources": [
+        {"source": {"header": 1, "body": {"arm": "codec_variant_tag_except_qos", "body": {"value": 9}}}, "encoded": [1, 9], "note": "the arm 0x1, whose body takes no tag: enc is the value's own, 0"},
+        {"source": {"header": 177, "body": {"arm": "codec_variant_tag_except_qos", "body": {"value": 9}}}, "encoded": [177, 9], "note": "the arm 0x1 with enc 3 and more set, both the value's own"},
+        {"source": {"header": 2, "body": {"arm": "codec_variant_tag_except_by_enc", "body": {"body": {"arm": "codec_variant_tag_except_unit", "body": {}}}}}, "encoded": [2], "note": "the arm 0x2: enc derived from its body's unit arm, 0"},
+        {"source": {"header": 18, "body": {"arm": "codec_variant_tag_except_by_enc", "body": {"body": {"arm": "codec_variant_tag_except_qos", "body": {"value": 300}}}}}, "encoded": [18, 172, 2], "note": "the arm 0x2: enc derived from its body's z64 arm, 1"},
+        {"source": {"header": 162, "body": {"arm": "codec_variant_tag_except_by_enc", "body": {"body": {"arm": "codec_variant_tag_except_timestamp", "body": {"value": [1, 2, 3]}}}}}, "encoded": [162, 3, 1, 2, 3], "note": "the arm 0x2: enc 2 from its body's zbuf arm, more set beside it"},
+        {"source": {"header": 50, "body": {"arm": "codec_variant_tag_except_by_enc", "body": {"body": {"tag": 3, "body": {}}}}}, "encoded": [50], "note": "the arm 0x2: enc 3 from its body's default arm"},
+        {"source": {"header": 0, "body": {"tag": 0, "body": {"body": {"arm": "codec_variant_tag_except_unit", "body": {}}}}}, "encoded": [0], "note": "the default arm with kind 0: enc 0 from its body's unit arm"},
+        {"source": {"header": 19, "body": {"tag": 3, "body": {"body": {"arm": "codec_variant_tag_except_qos", "body": {"value": 1}}}}}, "encoded": [19, 1], "note": "the default arm with kind 3: enc 1 from its body's z64 arm"},
+        {"source": {"header": 167, "body": {"tag": 7, "body": {"body": {"arm": "codec_variant_tag_except_timestamp", "body": {"value": []}}}}}, "encoded": [167, 0], "note": "the default arm with kind 7, more set: enc 2 from its body's zbuf arm"},
+        {"source": {"header": 52, "body": {"tag": 4, "body": {"body": {"tag": 3, "body": {}}}}}, "encoded": [52], "note": "the default arm with kind 4: enc 3 from its body's default arm"}
+      ]
     }
   },
   "string_lookups": {
