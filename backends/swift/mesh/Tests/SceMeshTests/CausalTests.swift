@@ -44,7 +44,7 @@ private struct Msg: Equatable {
 /// What arrives in the layer world: a change, or the `causalVector` of the copy `from`.
 private enum Packet {
     case change(Msg)
-    case vector(from: Int, tag: CausalTag)
+    case vector(from: Int, tag: CausalTag, partner: Replica?)
 }
 
 private let threeView = CausalGroup(
@@ -73,10 +73,17 @@ private func give(_ at: CausalLayer<Msg>, _ message: Msg) throws -> [UInt32] {
     try at.receive(message.tag, message).map(\.name)
 }
 
-/// Give `to` the `causalVector` of `from`: what `to` answers with.
+/// Give `to` the `causalVector` of `from` naming `to` as its repair partner: what `to` answers with.
 @discardableResult
 private func exchange(_ from: CausalLayer<Msg>, _ to: CausalLayer<Msg>) throws -> [Msg] {
-    try to.receiveSummary(from.summary())
+    try to.receiveSummary(from.summary(), partner: to.replica)
+}
+
+/// Give `to` the `causalVector` of `from` naming no partner: a mark alone, which `to` answers with
+/// nothing.
+private func mark(_ from: CausalLayer<Msg>, _ to: CausalLayer<Msg>) throws {
+    let answer = try to.receiveSummary(from.summary(), partner: nil)
+    #expect(answer.isEmpty, "a vector that names no partner is a mark alone")
 }
 
 private func column(_ at: CausalLayer<Msg>, _ of: Replica) -> UInt64 {
@@ -123,8 +130,8 @@ private final class LayerWorld {
         case let .change(message):
             let out = try copies[to].receive(message.tag, message)
             delivered[to].append(contentsOf: out)
-        case let .vector(from, tag):
-            for message in try copies[to].receiveSummary(tag) {
+        case let .vector(from, tag, partner):
+            for message in try copies[to].receiveSummary(tag, partner: partner) {
                 send(from, .change(message), lossy: lossy)
             }
         }
@@ -132,8 +139,9 @@ private final class LayerWorld {
 
     func announce(_ from: Int, lossy: Bool) {
         let tag = copies[from].summary()
+        let partner = copies[from].nextPartner()
         for to in 0..<3 where to != from {
-            send(to, .vector(from: from, tag: tag), lossy: lossy)
+            send(to, .vector(from: from, tag: tag, partner: partner), lossy: lossy)
         }
     }
 }
@@ -215,6 +223,40 @@ private final class LayerWorld {
         let q = layer(threeView, 2, 16)
         _ = try make(p, 1)
         let answer = try exchange(q, p)
+        #expect(answer.count == 1)
+        let repaired = try #require(answer.first)
+        #expect(try give(q, repaired) == [1])
+    }
+
+    /// The partner (docs/adr/0085, section 3.4). A copy that has heard from no member names none; one
+    /// that has names the members it heard from in replica-identity order, one step for each vector, and
+    /// the first again after the last. Red if the rotation does not move (the second vector names
+    /// replica 2 again), or follows the order the members were heard in (the first names 3).
+    @Test func aVectorNamesEachMemberHeardFromInTurnByIdentity() throws {
+        let p = layer(threeView, 1, 16)
+        #expect(p.nextPartner() == nil)
+        try mark(layer(threeView, 3, 16), p)
+        try mark(layer(threeView, 2, 16), p)
+        #expect(p.nextPartner() == causalReplica(2))
+        #expect(p.nextPartner() == causalReplica(3))
+        #expect(p.nextPartner() == causalReplica(2))
+    }
+
+    /// Only the partner answers (docs/adr/0085, section 3.4). A vector that lacks a change two members
+    /// hold is answered by the one it names, and the other records the mark and answers nothing; a
+    /// vector that names no partner is answered by none. Red if a member the vector does not name
+    /// answers, which is the rule of section 3.2 before section 3.4: the author then sends the change
+    /// too.
+    @Test func onlyThePartnerAVectorNamesAnswersIt() throws {
+        let p = layer(threeView, 1, 16)
+        let q = layer(threeView, 2, 16)
+        let r = layer(threeView, 3, 16)
+        let c1 = try make(p, 1)
+        #expect(try give(r, c1) == [1])
+        let vector = q.summary()
+        #expect(try p.receiveSummary(vector, partner: causalReplica(3)).isEmpty)
+        #expect(try r.receiveSummary(vector, partner: nil).isEmpty)
+        let answer = try r.receiveSummary(vector, partner: causalReplica(3))
         #expect(answer.count == 1)
         let repaired = try #require(answer.first)
         #expect(try give(q, repaired) == [1])
@@ -350,7 +392,9 @@ private final class LayerWorld {
         let onChange = rejection { () throws(CausalRejected) -> [Msg] in try q.receive(change.tag, change) }
         #expect(onChange == CausalRejected.otherEpoch(epoch: 1))
         let vector = CausalTag(epoch: 1, vector: [causalReplica(1).entry(0)])
-        let onVector = rejection { () throws(CausalRejected) -> [Msg] in try q.receiveSummary(vector) }
+        let onVector = rejection { () throws(CausalRejected) -> [Msg] in
+            try q.receiveSummary(vector, partner: causalReplica(2))
+        }
         #expect(onVector == CausalRejected.otherEpoch(epoch: 1))
         #expect(column(q, causalReplica(1)) == 0)
     }
@@ -395,6 +439,22 @@ private final class LayerWorld {
         let halfTag = half
         let rejected = rejection { () throws(CausalRejected) -> CausalTag? in try causalTag(of: halfTag) }
         #expect(rejected == CausalRejected.malformed)
+    }
+
+    /// The wire of the partner (docs/adr/0085, section 3.4). A `causalVector`'s repair partner is
+    /// written as key 22, a byte string of the replica's 16 bytes, after the tag and so last in the map
+    /// of an envelope with no instance, the same bytes the Rust core's golden tail holds, and read back
+    /// as the replica it names. Red if a core numbers the key otherwise, or writes the identity in
+    /// another form.
+    @Test func aPartnerIsWrittenAsKey22AndReadBack() throws {
+        let tag = CausalTag(epoch: 0, vector: [causalReplica(1).entry(0)])
+        var envelope = try stamped(plainEnvelope(), with: tag)
+        envelope.causal_partner = [UInt8](repeating: 0xAB, count: 16)
+        let bytes = try encodeEnvelope(envelope)
+        let tail: [UInt8] = [0x16, 0x50] + [UInt8](repeating: 0xAB, count: 16)
+        #expect(Array(bytes.suffix(tail.count)) == tail, "\(bytes)")
+        #expect(try causalPartner(of: decodeEnvelope(bytes)) == Replica(bytes: [UInt8](repeating: 0xAB, count: 16)))
+        #expect(causalPartner(of: plainEnvelope()) == nil)
     }
 
     /// The world. Three copies on links that lose, duplicate and reorder deliver every change exactly

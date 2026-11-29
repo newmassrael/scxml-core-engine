@@ -40,6 +40,21 @@ public struct TransportFailure: Equatable, Sendable {
 public protocol Transport: AnyObject {
     /// Nil when the bytes were handed on; why not, otherwise.
     func transmit(peer: String, bytes: [UInt8]) -> TransportFailure?
+
+    /// Move envelope bytes to one member of the group the causal peer `peer` is: the machine `member`
+    /// of its view, whose `causalVector` they answer (docs/adr/0085, section 3.4). A transport that
+    /// reaches each member over a link of its own sends them over that link alone, which the member
+    /// reads by the group's name, as it reads what the group carries.
+    func transmitTo(peer: String, member: String, bytes: [UInt8]) -> TransportFailure?
+}
+
+extension Transport {
+    /// For a transport whose group has no address for one member, a topic every member reads: the
+    /// bytes go to the group. A member they were not meant for takes a change it holds as delivered
+    /// already, so only the cost differs from one member's link, never what a copy holds.
+    public func transmitTo(peer: String, member: String, bytes: [UInt8]) -> TransportFailure? {
+        transmit(peer: peer, bytes: bytes)
+    }
 }
 
 /// What the core leaves to the host: the time, and the randomness an envelope id and a retry's jitter
@@ -360,6 +375,10 @@ public final class Endpoint {
             case let .announceDue(peer):
                 let id = environment.envelopeID()
                 apply(router.announce(peer, id: id, nowMs: environment.nowMs()))
+            case let .transmitTo(peer, member, bytes):
+                // docs/adr/0085, section 3.4: a repair the next vector asks for again, so a failed send of
+                // one is neither retried nor raised.
+                _ = transport.transmitTo(peer: peer, member: member, bytes: bytes)
             }
         }
     }

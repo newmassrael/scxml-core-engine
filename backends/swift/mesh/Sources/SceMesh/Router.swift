@@ -116,6 +116,12 @@ public enum Effect: Equatable, Sendable {
     /// The causal peer `peer` is owed this copy's `causalVector`, its link having come back or its
     /// period having passed. The host draws an envelope id and calls `Router.announce`.
     case announceDue(peer: String)
+
+    /// Hand `bytes` to the transport bound to the causal peer `peer`, a group, for its one member
+    /// `member`: the machine whose `causalVector` they answer (docs/adr/0085, section 3.4), so that a
+    /// repair reaches the copy that asked for it and no other (`Transport.transmitTo`). A lost one is
+    /// asked for again by that copy's next vector, so the host neither retries it nor raises its loss.
+    case transmitTo(peer: String, member: String, bytes: [UInt8])
 }
 
 /// What became of a request `Router.invoke` was handed.
@@ -267,11 +273,13 @@ public final class Router {
     }
 
     /// Send this copy's `causalVector` to the causal peer `peer` (pattern 23: the epoch and its
-    /// delivered vector, keys 19 and 20). `id` is the envelope id the host drew.
+    /// delivered vector, keys 19 and 20, and the repair partner it names, key 22). `id` is the envelope
+    /// id the host drew. Each vector is one step of the partner's rotation (docs/adr/0085, section 3.4).
     public func announce(_ peer: String, id: [UInt8], nowMs: Int64) -> Routed {
         do throws(RouterError) {
             let (bound, causal) = try causalPeer(peer)
             let tag = causal.layer.summary()
+            let partner = causal.layer.nextPartner()
             causal.announcedMs = nowMs
             var envelope = Envelope()
             envelope.id = id
@@ -279,6 +287,7 @@ public final class Router {
             envelope.event_type = ""
             envelope.pattern = .causalVector
             envelope.datacontenttype = PayloadCodec.none
+            envelope.causal_partner = partner?.bytes
             guard let tagged = try? stamped(envelope, with: tag),
                 let bytes = encodeToBytes({ sink in try tagged.encode(into: &sink) })
             else {
@@ -585,7 +594,8 @@ public final class Router {
 
     /// Envelope `bytes` the causal peer `peer` delivered: a change goes through the causal layer, which
     /// delivers it with whatever it releases, holds it or drops it; a `causalVector` is recorded as its
-    /// sender's mark and answered with every change of the log it lacks. An envelope of another epoch,
+    /// sender's mark and, when it names this copy as its repair partner, answered with every change of
+    /// the log it lacks, sent to its sender alone (docs/adr/0085, section 3.4). An envelope of another epoch,
     /// or by a replica the view does not hold, is raised as §mesh-16.7 row 18, `causalViewMismatch`,
     /// and is not delivered (docs/adr/0085, section 3.2).
     private func receiveCausal(_ peer: String, _ bound: BoundPeer, _ bytes: [UInt8], nowMs: Int64) -> Routed {
@@ -608,7 +618,7 @@ public final class Router {
         var answer: [[UInt8]] = []
         do throws(CausalRejected) {
             if envelope.pattern == .causalVector {
-                answer = try causal.layer.receiveSummary(tag)
+                answer = try causal.layer.receiveSummary(tag, partner: causalPartner(of: envelope))
             } else {
                 delivered = try causal.layer.receive(tag, bytes)
             }
@@ -625,7 +635,9 @@ public final class Router {
                 return .refused(.rule(failure))
             }
         }
-        var effects = answer.flatMap { dispatch(peer, bound, $0, nowMs: nowMs) }
+        // A vector is answered with the changes it lacks, to the member that sent it alone (docs/adr/0085,
+        // section 3.4).
+        var effects: [Effect] = answer.map { .transmitTo(peer: peer, member: envelope.source, bytes: $0) }
         for change in delivered {
             // These bytes decoded on arrival, and decoding is a function of the bytes alone.
             var reader = SceCursor(change)
