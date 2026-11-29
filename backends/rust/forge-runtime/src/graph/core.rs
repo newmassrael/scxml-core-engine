@@ -108,6 +108,7 @@ pub struct Search {
 #[cfg_attr(verus_only, verus_verify)]
 #[cfg_attr(verus_only, verus_spec(made =>
     ensures
+        made == begun_spec(),
         made.vertex == NONE,
         made.at == 0,
         made.end == 0,
@@ -2362,6 +2363,19 @@ pub open spec fn bfs_resting(s: Search) -> bool {
 
 pub open spec fn head_of(heads: Seq<u32>, s: Search) -> int {
     heads[s.at as int] as int
+}
+
+/// A search that has not begun, as [`begun`] makes it.
+pub open spec fn begun_spec() -> Search {
+    Search {
+        vertex: NONE,
+        at: 0,
+        end: 0,
+        settled: 0,
+        held: 0,
+        found: 0,
+        work: GraphWork { scanned: 0, moves: 0 },
+    }
 }
 
 /// The search one arc further along its row.
@@ -4796,7 +4810,7 @@ pub proof fn lemma_bfs_seeding_begins(
         queue.len() == mark.len(),
         forall|v: int| 0 <= v < mark.len() ==> #[trigger] mark[v] == UNSEEN,
     ensures
-        bfs_seeding(start, tails, heads, ranks, roots, 0, mark, hops, queue, begun()),
+        bfs_seeding(start, tails, heads, ranks, roots, 0, mark, hops, queue, begun_spec()),
 {
     reveal(bfs_seeding);
     reveal(bfs_queue);
@@ -5801,7 +5815,7 @@ pub proof fn lemma_dijkstra_seeding_begins(
         forall|v: int| 0 <= v < mark.len() ==> #[trigger] mark[v] == UNSEEN,
         forall|v: int| 0 <= v < mark.len() ==> #[trigger] pos[v] == NONE,
     ensures
-        dijkstra_seeding(start, tails, heads, weights, ranks, roots, 0, mark, dist, hops, heap, pos, begun()),
+        dijkstra_seeding(start, tails, heads, weights, ranks, roots, 0, mark, dist, hops, heap, pos, begun_spec()),
 {
     reveal(dijkstra_seeding);
     let n = mark.len() as int;
