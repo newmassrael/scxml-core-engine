@@ -1,11 +1,11 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: b8719707379da48f007be8165ebcd5e183e54d57d249a1d0ccca9fd6c29e6c32
+// source-hash: 9a655cf479fcb244b1dbab6d12bf0d1a6d5bdf2bddc253982638ed863549ec54
 // source: static_send_http.scxml
 
 // GENERATED CODE — DO NOT EDIT
 // Source: sce-build/tests/fixtures/static_datamodel/static_send_http.scxml
 // Generator: SCE Kotlin Code Generator v1.0
-// SCE-MAP: static_send_http.scxml:34 :: _machine
+// SCE-MAP: static_send_http.scxml:35 :: _machine
 
 package com.sce.integration.static_datamodel.static_send_http
 
@@ -387,7 +387,7 @@ class StaticSendHttpStateMachine(
 
 
     // Entry Actions (W3C SCXML 3.8)
-    // SCE-MAP: static_send_http.scxml:34 :: _machine
+    // SCE-MAP: static_send_http.scxml:35 :: _machine
     override fun onEntry(state: StaticSendHttpState, isDefaultEntry: Boolean) {
         when (state) {
             is StaticSendHttpState.Idle -> onEntryOfIdle()
@@ -396,11 +396,11 @@ class StaticSendHttpStateMachine(
 
 
     private fun onEntryOfIdle() {
-                // SCE-MAP: static_send_http.scxml:44 :: idle :: _state_body
+                // SCE-MAP: static_send_http.scxml:45 :: idle :: _state_body
     }
 
     // Exit Actions (W3C SCXML 3.9)
-    // SCE-MAP: static_send_http.scxml:34 :: _machine
+    // SCE-MAP: static_send_http.scxml:35 :: _machine
     override fun onExit(state: StaticSendHttpState) {
         when (state) {
             is StaticSendHttpState.Idle -> onExitOfIdle()
@@ -409,13 +409,13 @@ class StaticSendHttpStateMachine(
 
 
     private fun onExitOfIdle() {
-                // SCE-MAP: static_send_http.scxml:44 :: idle :: _state_body
+                // SCE-MAP: static_send_http.scxml:45 :: idle :: _state_body
     }
 
 
 
     // Transition Content (W3C SCXML 3.13)
-    // SCE-MAP: static_send_http.scxml:34 :: _machine
+    // SCE-MAP: static_send_http.scxml:35 :: _machine
     override fun executeTransitionContent(source: StaticSendHttpState, transitionIndex: Int) {
         when (source) {
             is StaticSendHttpState.Idle -> transitionContentOfIdle(transitionIndex)
@@ -440,7 +440,7 @@ class StaticSendHttpStateMachine(
 
 
     private fun transitionContentOfIdleAt0() {
-                // SCE-MAP: static_send_http.scxml:45 :: idle :: _transition_0
+                // SCE-MAP: static_send_http.scxml:46 :: idle :: _transition_0
 
             vCount = 4.toUInt()
 
@@ -450,7 +450,7 @@ class StaticSendHttpStateMachine(
     }
 
     private fun transitionContentOfIdleAt1() {
-                // SCE-MAP: static_send_http.scxml:50 :: idle :: _transition_1
+                // SCE-MAP: static_send_http.scxml:51 :: idle :: _transition_1
 
 
             if (run send@{
@@ -493,7 +493,7 @@ class StaticSendHttpStateMachine(
     }
 
     private fun transitionContentOfIdleAt2() {
-                // SCE-MAP: static_send_http.scxml:60 :: idle :: _transition_2
+                // SCE-MAP: static_send_http.scxml:61 :: idle :: _transition_2
 
 
             if (run send@{
@@ -528,7 +528,7 @@ class StaticSendHttpStateMachine(
     }
 
     private fun transitionContentOfIdleAt3() {
-                // SCE-MAP: static_send_http.scxml:66 :: idle :: _transition_3
+                // SCE-MAP: static_send_http.scxml:67 :: idle :: _transition_3
 
             if (try { vErrors = com.sce.forge.runtime.SceChecked.add(vErrors, 1.toUInt()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(StaticSendHttpEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='errors'>: an integer operation overflowed or failed"); true }) {
                 return

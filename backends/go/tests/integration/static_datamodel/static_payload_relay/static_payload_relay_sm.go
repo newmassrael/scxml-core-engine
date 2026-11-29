@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 1e12f46ab877b7a17ecf13a99067872898a680f4a516b88fd01a3ca839045b35
+// source-hash: 1fb9e32fa8cab0b6ac45b8d9981d47653a1c255df15e13ec3efca052500d5a29
 // source: static_payload_relay.scxml
 
 
@@ -21,7 +21,7 @@
 // entry/exit actions, and event processing.
 
 
-// SCE-MAP: static_payload_relay.scxml:18 :: _machine
+// SCE-MAP: static_payload_relay.scxml:15 :: _machine
 
 package static_payload_relay
 
@@ -971,7 +971,7 @@ func (p *StaticPayloadRelayPolicy) ClearEventMetadata() {
 // ExecuteEntryActions enters one state (W3C SCXML 3.8): adds it to the
 // configuration, runs its <onentry>, and its <initial> transition's content when
 // its initial state is entered by default.
-//line static_payload_relay.scxml:18
+//line static_payload_relay.scxml:15
 func (p *StaticPayloadRelayPolicy) ExecuteEntryActions(state StaticPayloadRelayState, engine *sce.Engine[StaticPayloadRelayState, StaticPayloadRelayEvent], isDefaultEntry bool) {
 	switch state {
 	default:
@@ -984,7 +984,7 @@ func (p *StaticPayloadRelayPolicy) ExecuteEntryActions(state StaticPayloadRelayS
 // <initial> content) when the history was taken with nothing recorded. The
 // engine asks for it by the entry set's defaultHistoryContent answer; a history
 // that restored what it recorded runs nothing.
-//line static_payload_relay.scxml:18
+//line static_payload_relay.scxml:15
 func (p *StaticPayloadRelayPolicy) ExecuteHistoryDefaultContent(history sce.HistoryID, engine *sce.Engine[StaticPayloadRelayState, StaticPayloadRelayEvent]) {
 	// W3C SCXML 3.10.2: no <history> in this document has default content.
 }
@@ -992,7 +992,7 @@ func (p *StaticPayloadRelayPolicy) ExecuteHistoryDefaultContent(history sce.Hist
 // ExecuteExitActions exits one state (W3C SCXML 3.9): records its histories,
 // runs its <onexit>, cancels its invocations and removes it from the
 // configuration — §scxml-D-exitStates's order.
-//line static_payload_relay.scxml:18
+//line static_payload_relay.scxml:15
 func (p *StaticPayloadRelayPolicy) ExecuteExitActions(state StaticPayloadRelayState, engine *sce.Engine[StaticPayloadRelayState, StaticPayloadRelayEvent], configurationBeforeExit []StaticPayloadRelayState) {
 	// §scxml-D-exitStates orders one state's exit as onexit, then
 	// cancelInvoke, then configuration.delete(s), so `In(s)` inside s's own
@@ -1009,7 +1009,7 @@ func (p *StaticPayloadRelayPolicy) ExecuteExitActions(state StaticPayloadRelaySt
 // BindCurrentEvent binds the event whose transitions are about to be selected as
 // the _event their guards read (W3C SCXML 5.10) — before the first guard runs,
 // and not for an eventless selection, which has no event of its own.
-//line static_payload_relay.scxml:18
+//line static_payload_relay.scxml:15
 func (p *StaticPayloadRelayPolicy) BindCurrentEvent(event StaticPayloadRelayEvent, engine *sce.Engine[StaticPayloadRelayState, StaticPayloadRelayEvent]) {
 	// This document's guards never read _event, so there is nothing to bind.
 }
@@ -1019,7 +1019,7 @@ func (p *StaticPayloadRelayPolicy) BindCurrentEvent(event StaticPayloadRelayEven
 // that event enables and whose guard holds. The engine walks the atomic states
 // and their ancestors and keeps the ordered set; the null event asks for
 // eventless transitions.
-//line static_payload_relay.scxml:18
+//line static_payload_relay.scxml:15
 func (p *StaticPayloadRelayPolicy) FirstEnabledTransition(state StaticPayloadRelayState, event StaticPayloadRelayEvent, engine *sce.Engine[StaticPayloadRelayState, StaticPayloadRelayEvent]) (sce.EnabledTransition[StaticPayloadRelayState, sce.HistoryID], bool) {
 	switch state {
 	case StaticPayloadRelayStateRelaying:
@@ -1059,13 +1059,13 @@ func (p *StaticPayloadRelayPolicy) FirstEnabledTransition(state StaticPayloadRel
 
 // ExecuteTransitionContent runs one transition's executable content (W3C SCXML
 // 3.13), between the microstep's exits and its entries.
-//line static_payload_relay.scxml:18
+//line static_payload_relay.scxml:15
 func (p *StaticPayloadRelayPolicy) ExecuteTransitionContent(source StaticPayloadRelayState, transitionIndex int, engine *sce.Engine[StaticPayloadRelayState, StaticPayloadRelayEvent]) {
 	switch source {
 	case StaticPayloadRelayStateRelaying:
 		switch transitionIndex {
 		case 0:
-//line static_payload_relay.scxml:30
+//line static_payload_relay.scxml:27
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != StaticPayloadRelayPayloadTagViewShown {
@@ -1118,7 +1118,7 @@ func (p *StaticPayloadRelayPolicy) ExecuteTransitionContent(source StaticPayload
 	}
 			}()
 		case 1:
-//line static_payload_relay.scxml:36
+//line static_payload_relay.scxml:33
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != StaticPayloadRelayPayloadTagViewRelayed {
@@ -1140,7 +1140,7 @@ func (p *StaticPayloadRelayPolicy) ExecuteTransitionContent(source StaticPayload
 
 			}()
 		case 2:
-//line static_payload_relay.scxml:41
+//line static_payload_relay.scxml:38
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 

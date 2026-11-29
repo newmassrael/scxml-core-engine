@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: b8719707379da48f007be8165ebcd5e183e54d57d249a1d0ccca9fd6c29e6c32
+// source-hash: 9a655cf479fcb244b1dbab6d12bf0d1a6d5bdf2bddc253982638ed863549ec54
 // source: static_send_http.scxml
 
 
@@ -21,7 +21,7 @@
 // entry/exit actions, and event processing.
 
 
-// SCE-MAP: static_send_http.scxml:34 :: _machine
+// SCE-MAP: static_send_http.scxml:35 :: _machine
 
 package static_send_http
 
@@ -810,7 +810,7 @@ func (p *StaticSendHttpPolicy) ClearEventMetadata() {
 // ExecuteEntryActions enters one state (W3C SCXML 3.8): adds it to the
 // configuration, runs its <onentry>, and its <initial> transition's content when
 // its initial state is entered by default.
-//line static_send_http.scxml:34
+//line static_send_http.scxml:35
 func (p *StaticSendHttpPolicy) ExecuteEntryActions(state StaticSendHttpState, engine *sce.Engine[StaticSendHttpState, StaticSendHttpEvent], isDefaultEntry bool) {
 	switch state {
 	default:
@@ -823,7 +823,7 @@ func (p *StaticSendHttpPolicy) ExecuteEntryActions(state StaticSendHttpState, en
 // <initial> content) when the history was taken with nothing recorded. The
 // engine asks for it by the entry set's defaultHistoryContent answer; a history
 // that restored what it recorded runs nothing.
-//line static_send_http.scxml:34
+//line static_send_http.scxml:35
 func (p *StaticSendHttpPolicy) ExecuteHistoryDefaultContent(history sce.HistoryID, engine *sce.Engine[StaticSendHttpState, StaticSendHttpEvent]) {
 	// W3C SCXML 3.10.2: no <history> in this document has default content.
 }
@@ -831,7 +831,7 @@ func (p *StaticSendHttpPolicy) ExecuteHistoryDefaultContent(history sce.HistoryI
 // ExecuteExitActions exits one state (W3C SCXML 3.9): records its histories,
 // runs its <onexit>, cancels its invocations and removes it from the
 // configuration — §scxml-D-exitStates's order.
-//line static_send_http.scxml:34
+//line static_send_http.scxml:35
 func (p *StaticSendHttpPolicy) ExecuteExitActions(state StaticSendHttpState, engine *sce.Engine[StaticSendHttpState, StaticSendHttpEvent], configurationBeforeExit []StaticSendHttpState) {
 	// §scxml-D-exitStates orders one state's exit as onexit, then
 	// cancelInvoke, then configuration.delete(s), so `In(s)` inside s's own
@@ -848,7 +848,7 @@ func (p *StaticSendHttpPolicy) ExecuteExitActions(state StaticSendHttpState, eng
 // BindCurrentEvent binds the event whose transitions are about to be selected as
 // the _event their guards read (W3C SCXML 5.10) — before the first guard runs,
 // and not for an eventless selection, which has no event of its own.
-//line static_send_http.scxml:34
+//line static_send_http.scxml:35
 func (p *StaticSendHttpPolicy) BindCurrentEvent(event StaticSendHttpEvent, engine *sce.Engine[StaticSendHttpState, StaticSendHttpEvent]) {
 	// This document's guards never read _event, so there is nothing to bind.
 }
@@ -858,7 +858,7 @@ func (p *StaticSendHttpPolicy) BindCurrentEvent(event StaticSendHttpEvent, engin
 // that event enables and whose guard holds. The engine walks the atomic states
 // and their ancestors and keeps the ordered set; the null event asks for
 // eventless transitions.
-//line static_send_http.scxml:34
+//line static_send_http.scxml:35
 func (p *StaticSendHttpPolicy) FirstEnabledTransition(state StaticSendHttpState, event StaticSendHttpEvent, engine *sce.Engine[StaticSendHttpState, StaticSendHttpEvent]) (sce.EnabledTransition[StaticSendHttpState, sce.HistoryID], bool) {
 	switch state {
 	case StaticSendHttpStateIdle:
@@ -908,13 +908,13 @@ func (p *StaticSendHttpPolicy) FirstEnabledTransition(state StaticSendHttpState,
 
 // ExecuteTransitionContent runs one transition's executable content (W3C SCXML
 // 3.13), between the microstep's exits and its entries.
-//line static_send_http.scxml:34
+//line static_send_http.scxml:35
 func (p *StaticSendHttpPolicy) ExecuteTransitionContent(source StaticSendHttpState, transitionIndex int, engine *sce.Engine[StaticSendHttpState, StaticSendHttpEvent]) {
 	switch source {
 	case StaticSendHttpStateIdle:
 		switch transitionIndex {
 		case 0:
-//line static_send_http.scxml:45
+//line static_send_http.scxml:46
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
@@ -931,7 +931,7 @@ func (p *StaticSendHttpPolicy) ExecuteTransitionContent(source StaticSendHttpSta
 
 			}()
 		case 1:
-//line static_send_http.scxml:50
+//line static_send_http.scxml:51
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
@@ -1007,7 +1007,7 @@ func (p *StaticSendHttpPolicy) ExecuteTransitionContent(source StaticSendHttpSta
 	}
 			}()
 		case 2:
-//line static_send_http.scxml:60
+//line static_send_http.scxml:61
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
@@ -1067,7 +1067,7 @@ func (p *StaticSendHttpPolicy) ExecuteTransitionContent(source StaticSendHttpSta
 	}
 			}()
 		case 3:
-//line static_send_http.scxml:66
+//line static_send_http.scxml:67
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 

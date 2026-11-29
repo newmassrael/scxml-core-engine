@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 1e12f46ab877b7a17ecf13a99067872898a680f4a516b88fd01a3ca839045b35
+// source-hash: 1fb9e32fa8cab0b6ac45b8d9981d47653a1c255df15e13ec3efca052500d5a29
 // source: static_payload_relay.scxml
 
 
@@ -20,7 +20,7 @@
 // Implements StatePolicy with full transition logic, entry/exit actions, and
 // event processing.
 
-// SCE-MAP: static_payload_relay.scxml:18 :: _machine
+// SCE-MAP: static_payload_relay.scxml:15 :: _machine
 
 import SceRuntime
 import SceForgeRuntime

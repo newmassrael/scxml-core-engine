@@ -1,11 +1,11 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 1e12f46ab877b7a17ecf13a99067872898a680f4a516b88fd01a3ca839045b35
+// source-hash: 1fb9e32fa8cab0b6ac45b8d9981d47653a1c255df15e13ec3efca052500d5a29
 // source: static_payload_relay.scxml
 
 // GENERATED CODE — DO NOT EDIT
 // Source: sce-build/tests/fixtures/static_datamodel/static_payload_relay.scxml
 // Generator: SCE Kotlin Code Generator v1.0
-// SCE-MAP: static_payload_relay.scxml:18 :: _machine
+// SCE-MAP: static_payload_relay.scxml:15 :: _machine
 
 package com.sce.integration.static_datamodel.static_payload_relay
 
@@ -502,7 +502,7 @@ class StaticPayloadRelayStateMachine(
 
 
     // Entry Actions (W3C SCXML 3.8)
-    // SCE-MAP: static_payload_relay.scxml:18 :: _machine
+    // SCE-MAP: static_payload_relay.scxml:15 :: _machine
     override fun onEntry(state: StaticPayloadRelayState, isDefaultEntry: Boolean) {
         when (state) {
             is StaticPayloadRelayState.Relaying -> onEntryOfRelaying()
@@ -511,11 +511,11 @@ class StaticPayloadRelayStateMachine(
 
 
     private fun onEntryOfRelaying() {
-                // SCE-MAP: static_payload_relay.scxml:29 :: relaying :: _state_body
+                // SCE-MAP: static_payload_relay.scxml:26 :: relaying :: _state_body
     }
 
     // Exit Actions (W3C SCXML 3.9)
-    // SCE-MAP: static_payload_relay.scxml:18 :: _machine
+    // SCE-MAP: static_payload_relay.scxml:15 :: _machine
     override fun onExit(state: StaticPayloadRelayState) {
         when (state) {
             is StaticPayloadRelayState.Relaying -> onExitOfRelaying()
@@ -524,13 +524,13 @@ class StaticPayloadRelayStateMachine(
 
 
     private fun onExitOfRelaying() {
-                // SCE-MAP: static_payload_relay.scxml:29 :: relaying :: _state_body
+                // SCE-MAP: static_payload_relay.scxml:26 :: relaying :: _state_body
     }
 
 
 
     // Transition Content (W3C SCXML 3.13)
-    // SCE-MAP: static_payload_relay.scxml:18 :: _machine
+    // SCE-MAP: static_payload_relay.scxml:15 :: _machine
     override fun executeTransitionContent(source: StaticPayloadRelayState, transitionIndex: Int) {
         when (source) {
             is StaticPayloadRelayState.Relaying -> transitionContentOfRelaying(transitionIndex)
@@ -554,7 +554,7 @@ class StaticPayloadRelayStateMachine(
 
 
     private fun transitionContentOfRelayingAt0() {
-                // SCE-MAP: static_payload_relay.scxml:30 :: relaying :: _transition_0
+                // SCE-MAP: static_payload_relay.scxml:27 :: relaying :: _transition_0
                 if (pendingViewShownPayload == null) {
                     return
                 }
@@ -586,7 +586,7 @@ class StaticPayloadRelayStateMachine(
     }
 
     private fun transitionContentOfRelayingAt1() {
-                // SCE-MAP: static_payload_relay.scxml:36 :: relaying :: _transition_1
+                // SCE-MAP: static_payload_relay.scxml:33 :: relaying :: _transition_1
                 if (pendingViewRelayedPayload == null) {
                     return
                 }
@@ -601,7 +601,7 @@ class StaticPayloadRelayStateMachine(
     }
 
     private fun transitionContentOfRelayingAt2() {
-                // SCE-MAP: static_payload_relay.scxml:41 :: relaying :: _transition_2
+                // SCE-MAP: static_payload_relay.scxml:38 :: relaying :: _transition_2
 
             if (try { vRefusals = com.sce.forge.runtime.SceChecked.add(vRefusals, 1.toUInt()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(StaticPayloadRelayEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='refusals'>: an integer operation overflowed or failed"); true }) {
                 return
