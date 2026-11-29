@@ -135,6 +135,15 @@ fn holds_each_collection_in(code: &str, marker: &str, how: &str) {
             "{how}: the machine holds `{held}`:\n{code}"
         );
     }
+    // A machine that keeps its collections in itself holds each event's payload
+    // in place, so its payload enum is as large as its largest event by design,
+    // and it alone allows the lint that asks for a box.
+    assert_eq!(
+        code.contains("#![allow(clippy::large_enum_variant)]"),
+        marker == "Inline",
+        "{how}: a machine allows a payload enum as large as its largest event \
+         exactly where it keeps its collections inline:\n{code}"
+    );
     let other = if marker == "Inline" { "Heap" } else { "Inline" };
     assert!(
         !code.contains(&format!(

@@ -341,11 +341,25 @@ pub(crate) const RUST_STORAGE: &str = "SceStorage";
 /// (`mcu`) and for a machine generated with no deployment, which every target
 /// holds.
 pub(crate) fn rust_machine_storage(class: Option<crate::mesh::deploy::PlatformClass>) -> String {
-    let marker = match class {
-        Some(crate::mesh::deploy::PlatformClass::Ap) => "Heap",
-        Some(crate::mesh::deploy::PlatformClass::Mcu) | None => "Inline",
+    let marker = if rust_machine_keeps_inline(class) {
+        "Inline"
+    } else {
+        "Heap"
     };
     format!("{RUST_PORTABLE}::{marker}")
+}
+
+/// Whether a Rust machine of the platform class `class` keeps its collections in
+/// itself, [`rust_machine_storage`]'s `Inline`: on a microcontroller and with
+/// no class. Such a machine holds each event's payload in place, so its payload
+/// enum is as large as its largest event by design, the bound a build reserves
+/// without allocating (`rust/state_machine.rs.jinja2` allows
+/// `clippy::large_enum_variant` for it, and for no other machine).
+pub(crate) fn rust_machine_keeps_inline(class: Option<crate::mesh::deploy::PlatformClass>) -> bool {
+    match class {
+        Some(crate::mesh::deploy::PlatformClass::Ap) => false,
+        Some(crate::mesh::deploy::PlatformClass::Mcu) | None => true,
+    }
 }
 
 /// The type a Rust machine holds a list of at most `max` values held in `elem`
