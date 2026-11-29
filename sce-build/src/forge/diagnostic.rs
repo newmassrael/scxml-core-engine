@@ -23475,7 +23475,6 @@ mod tests {
             | TypeParamArgumentMissing
             | TypeParamArgumentUnknown
             | TypeParamArgumentFlagInASet
-            | TypeParamClassNotHeld
             | TypeParamArgumentOutsideClass
             | TypeParamAddedFieldWithoutDefault
             | TypeParamRevisionChangesParameters
