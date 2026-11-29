@@ -11,6 +11,9 @@
 resolver = "2"
 members = [
     "backends/rust/portable-bytes",
+    # The value of decimal(P, S) and its proved arithmetic (docs/adr/0162, D12), which
+    # sce-portable-bytes re-exports.
+    "backends/rust/decimal",
     # The regular expressions of docs/adr/0149: the reader of I-Regexp, the construction and the
     # simulation, shared by the build and the machines.
     "backends/rust/regexp",

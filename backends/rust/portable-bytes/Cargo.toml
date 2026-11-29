@@ -26,6 +26,10 @@ alloc = []
 # Fixed-capacity inline storage for the no-alloc form. Workspace-pinned so
 # every SCE crate links one heapless version.
 heapless.workspace = true
+# The value of `decimal(P, S)` and its arithmetic (docs/adr/0162, D12), re-exported
+# as `decimal`, the name a generated unit holds a decimal by. A crate of its own so
+# the module Verus proves is alone in the unit that compiles it.
+sce-decimal = { path = "../decimal" }
 
 [lints]
 workspace = true

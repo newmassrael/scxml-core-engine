@@ -77,6 +77,7 @@ on:
       - 'sce-build/tests/fixtures/**'
       - 'docs/formal/AppendixD.tla'
       - 'backends/rust/portable-bytes/**'
+      - 'backends/rust/decimal/**'
       - 'backends/rust/runtime/**'
       - 'backends/rust/tests/src/harness.rs'
       - 'backends/go/tests/go.sum'

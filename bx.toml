@@ -2313,6 +2313,7 @@ inputs = [
     "backends/rust/forge-runtime/**",
     "backends/rust/lua/**",
     "backends/rust/portable-bytes/**",
+    "backends/rust/decimal/**",
 ]
 outputs = ["tests/forge/expected/*"]
 
@@ -2570,6 +2571,7 @@ inputs = [
     "backends/rust/forge-conformance/**",
     "backends/rust/link-runtime/**",
     "backends/rust/portable-bytes/**",
+    "backends/rust/decimal/**",
     "backends/swift/forge-runtime/**",
 ]
 outputs = ["tests/forge/cbor_pin/captured.json"]

@@ -47,6 +47,7 @@ pub const WITNESS_FILES: &[&str] = &[
     "sce-build/build.rs",
     "backends/rust/runtime/Cargo.toml",
     "backends/rust/portable-bytes/Cargo.toml",
+    "backends/rust/decimal/Cargo.toml",
     "backends/go/tests/go.sum",
     "backends/go/tests/harness/harness.go",
     "backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt",
@@ -80,7 +81,9 @@ pub const WITNESS_FILES: &[&str] = &[
 /// (`ttcn3_export::trace_check`) and the macrostep core
 /// (`ttcn3_export::macrostep`) run the runtime's own code, so an edit to it
 /// changes what the generator answers. The runtime's `src` also holds the
-/// policy source `reader_names.rs` includes.
+/// policy source `reader_names.rs` includes. The decimal arithmetic is one of
+/// them: the type of a decimal operation's result is computed with it
+/// (`forge::decimal_result`).
 pub const WITNESS_TREES: &[&str] = &[
     "sce-build/src",
     "sce-build/kind-examples",
@@ -88,6 +91,7 @@ pub const WITNESS_TREES: &[&str] = &[
     "backends/rust/runtime/src",
     "backends/rust/runtime/generated",
     "backends/rust/portable-bytes/src",
+    "backends/rust/decimal/src",
 ];
 
 /// The directory of the run-time files the binary compiles in without the
@@ -401,10 +405,11 @@ mod tests {
     }
 
     /// One file in each tree of the local packages the generator links.
-    const LINKED_PACKAGE_SOURCES: [&str; 3] = [
+    const LINKED_PACKAGE_SOURCES: [&str; 4] = [
         "backends/rust/runtime/src/lib.rs",
         "backends/rust/runtime/generated/mod.rs",
         "backends/rust/portable-bytes/src/lib.rs",
+        "backends/rust/decimal/src/lib.rs",
     ];
 
     #[test]

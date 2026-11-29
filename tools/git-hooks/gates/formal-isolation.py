@@ -33,6 +33,7 @@
               "backends/rust/mesh/src/pool/**",
               "backends/rust/portable-bytes/src/compare.rs",
               "backends/rust/portable-bytes/src/compare/**",
+              "backends/rust/decimal/src/**",
               "backends/rust/formal-spec/**"],
     # Not timed yet: git reads each commit of the push and its parent's
     # manifests, a second or two for the pushes this repository makes; the

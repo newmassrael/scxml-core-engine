@@ -62,6 +62,13 @@ extern crate alloc;
 pub mod compare;
 pub mod map;
 
+/// A decimal of declared precision and scale and its arithmetic
+/// (docs/adr/0162, D12): `Decimal32<P, S>`, `Decimal64<P, S>` and
+/// `Decimal128<P, S>`, the operations on them, and the exact arithmetic over
+/// coefficients they call, proved by Verus. A generated unit names a decimal
+/// by this path.
+pub use sce_decimal as decimal;
+
 /// A map's storage on the heap ([`map::Heap`]), beside [`Inline`] in one
 /// build.
 #[cfg(feature = "alloc")]

@@ -26,6 +26,7 @@ on:
       # What cargo reads to build the Rust forge runtime the goldens compile
       # against (tools/git-hooks/gate_registry.py, "What a build reads").
       - 'backends/rust/portable-bytes/**'
+      - 'backends/rust/decimal/**'
       - 'Cargo.toml'
       - '.cargo/**'
       - 'tools/codegen/templates/forge/rust/codec.rs.jinja2'
@@ -48,6 +49,7 @@ on:
       # What cargo reads to build the Rust forge runtime the goldens compile
       # against (tools/git-hooks/gate_registry.py, "What a build reads").
       - 'backends/rust/portable-bytes/**'
+      - 'backends/rust/decimal/**'
       - 'Cargo.toml'
       - '.cargo/**'
       - 'tools/codegen/templates/forge/rust/codec.rs.jinja2'

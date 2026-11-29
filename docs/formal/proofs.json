@@ -475,6 +475,48 @@
           "to": "        Ordering::Equal => Ordering::Equal,\n"
         }
       ]
+    },
+    {
+      "file": "backends/rust/decimal/src/exact.rs",
+      "compiled_by": "backends/rust/decimal/src/lib.rs",
+      "decision": "docs/adr/0162",
+      "verified": 92,
+      "includes": [
+        "backends/rust/formal-spec/compare.rs",
+        "backends/rust/formal-spec/decimal.rs"
+      ],
+      "mutants": [
+        {
+          "breaks": "a tie under ties_to_even is rounded away from zero",
+          "from": "Rounding::TiesToEven => above || (tie && odd),",
+          "to": "Rounding::TiesToEven => above || tie,"
+        },
+        {
+          "breaks": "toward_zero is computed as a floor, so a negative quotient is rounded down",
+          "from": "Rounding::TowardZero => false,",
+          "to": "Rounding::TowardZero => negative && inexact,"
+        },
+        {
+          "breaks": "two operands are aligned to the smaller scale, which drops the digits of the other",
+          "from": "if sa >= sb {",
+          "to": "if sa <= sb {"
+        },
+        {
+          "breaks": "a comparison reads a coefficient not aligned, so 5 is below 1.0",
+          "from": "let left = align(magnitude(a), scale - sa);",
+          "to": "let left = widen(magnitude(a));"
+        },
+        {
+          "breaks": "an alignment is computed in 128 bits, which decimal(38, 0) aligned by one place passes",
+          "from": "times(m, ten_to(k))",
+          "to": "widen(m * ten_to(k))"
+        },
+        {
+          "breaks": "the precision of a quantize to fewer digits has no digit for the carry of its rounding, so 9.99 to 10.0 does not fit",
+          "from": "(p - s + t + 1) as nat",
+          "to": "(p - s + t) as nat"
+        }
+      ]
     }
   ]
 }

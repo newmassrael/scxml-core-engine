@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+[package]
+name = "sce-decimal"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "The value of decimal(P, S), held exactly as its coefficient, and its arithmetic, proved by Verus: the exact sum, difference, product and comparison, and quantize, roundingMul, roundingDiv and toDecimal rounded once by one of IEEE 754's five modes"
+publish = false
+
+# The value and its arithmetic of docs/adr/0162 (D12), alone in the unit that compiles
+# them, so the module Verus proves (src/exact.rs, docs/formal/proofs.json) is judged alone
+# and changed by nothing else. `no_std`, no heap and no dependency: a generated unit on
+# every profile holds it, through `sce-portable-bytes`, which re-exports it as
+# `sce_portable_bytes::decimal`, and the build computes a document's result types and
+# constants with the same arithmetic.
+
+[lib]
+name = "sce_decimal"
+path = "src/lib.rs"
+
+[lints]
+workspace = true

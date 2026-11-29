@@ -3961,6 +3961,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "sce-decimal"
+version = "0.1.0"
+
+[[package]]
 name = "sce-deploy-conformance"
 version = "0.1.0"
 dependencies = [
@@ -4017,6 +4021,7 @@ name = "sce-portable-bytes"
 version = "0.1.0"
 dependencies = [
  "heapless",
+ "sce-decimal",
 ]
 
 [[package]]
