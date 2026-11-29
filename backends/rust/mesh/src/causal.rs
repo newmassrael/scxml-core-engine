@@ -407,7 +407,7 @@ impl<M: Clone> CausalLayer<M> {
     pub fn next_partner(&mut self) -> Result<Option<Replica>, AlgorithmError> {
         let members: Vec<EnvelopeIdPayload> = self.known.keys().copied().map(id_of).collect();
         let last = self.partner.map_or(NIL, id_of);
-        let mut chosen: SceOwnedList<EnvelopeIdPayload, 1> = SceOwnedList::new();
+        let mut chosen: BoundedList<EnvelopeIdPayload, 1, Heap> = BoundedList::new();
         causal_partner(&members, id_of(self.replica), last, &mut chosen)
             .map_err(|_| AlgorithmError::CapacityExceeded)?;
         let partner = chosen.as_slice().first().copied().map(replica_of_id);

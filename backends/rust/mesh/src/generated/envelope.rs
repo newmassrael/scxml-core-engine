@@ -715,7 +715,7 @@ pub struct EnvelopeCausalPartnerField;
 impl ::sce_forge_runtime::codec::HoldsBytes<EnvelopeCausalPartnerField>
     for ::sce_forge_runtime::codec::Inline
 {
-    type Bytes = ::sce_forge_runtime::codec::InlineBytes<16>;
+    type Bytes = ::sce_forge_runtime::codec::SceBytes<16, ::sce_forge_runtime::portable::Inline>;
 }
 
 /// What `EnvelopeIn` and the codecs it holds ask of a storage profile.

@@ -14,16 +14,16 @@
 
 use super::envelope_id;
 
-use sce_portable_bytes::{CapacityExceeded, SceOwnedList};
+use sce_portable_bytes::{BoundedList, CapacityExceeded};
 
 #[allow(clippy::all)]
 #[allow(unused_assignments)]
 #[inline]
-pub fn causal_partner(
+pub fn causal_partner<SceStorage: ::sce_portable_bytes::ListStorage>(
     members: &[envelope_id::EnvelopeIdPayload],
     own: envelope_id::EnvelopeIdPayload,
     last: envelope_id::EnvelopeIdPayload,
-    out: &mut SceOwnedList<envelope_id::EnvelopeIdPayload, 1>,
+    out: &mut BoundedList<envelope_id::EnvelopeIdPayload, 1, SceStorage>,
 ) -> Result<(), CapacityExceeded> {
     let mut has_after: bool = false;
     let mut after_hi: u64 = 0;
