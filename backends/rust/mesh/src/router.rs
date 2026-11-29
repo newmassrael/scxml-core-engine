@@ -35,8 +35,8 @@ use sce_forge_runtime::codec::{Bounded, CodecError, Entries, SceCursor};
 use sce_rust_runtime::{HostInvokeRequest, HostSendRequest};
 
 use crate::causal::{
-    envelope_tag, stamp, CausalGroup, CausalLayer, Dot, OfferError, Refusal, Rejected, Replica,
-    Start, Verdict,
+    envelope_partner, envelope_tag, stamp, CausalGroup, CausalLayer, Dot, OfferError, Refusal,
+    Rejected, Replica, Start, Verdict,
 };
 use crate::checkpoint::{
     CheckpointError, Clocks, PeerState, QueuedState, ReceivedState, RetryState, RouterState,
@@ -195,6 +195,19 @@ pub enum Effect {
     /// having come back or its period having passed. The host draws an
     /// envelope id and calls [`Router::announce`].
     AnnounceDue { peer: String },
+    /// Hand `bytes` to the transport bound to the causal peer `peer`, a
+    /// group, for its one member `member`: the machine whose `causalVector`
+    /// they answer (docs/adr/0085, section 3.4), so that a repair reaches the
+    /// copy that asked for it and no other ([`Transport::transmit_to`]). A
+    /// lost one is asked for again by that copy's next vector, so the host
+    /// neither retries it nor raises its loss.
+    ///
+    /// [`Transport::transmit_to`]: crate::endpoint::Transport::transmit_to
+    TransmitTo {
+        peer: String,
+        member: String,
+        bytes: Vec<u8>,
+    },
     /// The peer `peer`, which sends to this machine with durable receipt, is
     /// owed this machine's acknowledgement (SCE_MESH.md section 10.11): a
     /// checkpoint that holds more of its stream became durable, or it sent
@@ -1231,8 +1244,10 @@ impl Router {
     }
 
     /// Send this copy's `causalVector` to the causal peer `peer` (pattern 23:
-    /// the epoch and its delivered vector, keys 19 and 20). `id` is the
-    /// envelope id the host drew.
+    /// the epoch and its delivered vector, keys 19 and 20, and the repair
+    /// partner it names, key 22). `id` is the envelope id the host drew. Each
+    /// vector is one step of the partner's rotation (docs/adr/0085, section
+    /// 3.4).
     pub fn announce(
         &mut self,
         peer: &str,
@@ -1246,6 +1261,11 @@ impl Router {
             .ok_or_else(|| RouterError::UnknownPeer(peer.to_string()))?;
         let causal = causal_of(peer, bound)?;
         let tag = causal.layer.summary();
+        let partner = causal
+            .layer
+            .next_partner()
+            .map_err(RouterError::Rule)?
+            .map(|replica| replica.0);
         causal.announced_ms = Some(now_ms);
         let envelope = Envelope {
             id: (&id).into(),
@@ -1253,6 +1273,7 @@ impl Router {
             event_type: within("")?,
             pattern: PatternKind::CausalVector,
             datacontenttype: PayloadCodec::None,
+            causal_partner: partner.as_ref().map(Into::into),
             ..Envelope::new()
         };
         let bytes = stamp(envelope, &tag)
@@ -2014,10 +2035,11 @@ impl Router {
     /// Envelope `bytes` the causal peer `peer` delivered: a change goes
     /// through the causal layer, which delivers it with whatever it releases,
     /// holds it or drops it; a `causalVector` is recorded as its sender's mark
-    /// and answered with every change of the log it lacks. An envelope of
-    /// another epoch, or by a replica the view does not hold, is raised as
-    /// `causalViewMismatch` and is not delivered (docs/adr/0085, section
-    /// 3.2).
+    /// and, when it names this copy as its repair partner, answered with every
+    /// change of the log it lacks, sent to its sender alone (docs/adr/0085,
+    /// section 3.4). An envelope of another epoch, or by a replica the view
+    /// does not hold, is raised as `causalViewMismatch` and is not delivered
+    /// (docs/adr/0085, section 3.2).
     fn receive_causal(
         &mut self,
         peer: &str,
@@ -2033,11 +2055,12 @@ impl Router {
                 signal,
             }])
         };
-        let (source, pattern, tag) = match Envelope::decode(&mut SceCursor::new(&bytes)) {
+        let (source, pattern, tag, partner) = match Envelope::decode(&mut SceCursor::new(&bytes)) {
             Ok(envelope) => (
                 envelope.source.to_string(),
                 envelope.pattern,
                 envelope_tag(&envelope),
+                envelope_partner(&envelope),
             ),
             Err(_) => {
                 return raise(Signal::EnvelopeCorrupt {
@@ -2064,7 +2087,7 @@ impl Router {
         let layer = &mut causal_of(peer, bound)?.layer;
         let taken = if pattern == PatternKind::CausalVector {
             layer
-                .receive_summary(&tag)
+                .receive_summary(&tag, partner)
                 .map(|answer| (Vec::new(), answer))
         } else {
             layer
@@ -2088,10 +2111,16 @@ impl Router {
             }
             Err(Rejected::Rule(error)) => return Err(RouterError::Rule(error)),
         };
-        let mut effects = Vec::new();
-        for bytes in answer {
-            effects.extend(dispatch(peer, bound, bytes, now_ms));
-        }
+        // §mesh-10.12, repair: the partner's answer goes to the member whose
+        // vector asked for it, and to no other member of the group.
+        let mut effects: Vec<Effect> = answer
+            .into_iter()
+            .map(|bytes| Effect::TransmitTo {
+                peer: peer.to_string(),
+                member: source.clone(),
+                bytes,
+            })
+            .collect();
         for bytes in delivered {
             // These bytes decoded on arrival, and decoding is a function of
             // the bytes alone.
@@ -5014,7 +5043,7 @@ mod tests {
 
     // ── The causal route (docs/adr/0085, sections 3.2 and 9.2) ─────────
 
-    /// A causal group of three, every copy one machine `list` on its own
+    /// A causal group of three, every copy a machine of its own on its own
     /// device; the binding `#people` is the group's route. Unbuffered, so a
     /// release is transmitted at once.
     const PEOPLE: PeerConfig = PeerConfig {
@@ -5040,9 +5069,18 @@ mod tests {
         }),
     };
 
+    /// The machine of copy `n`, from 1: the one its member of the view names.
+    fn machine_of(n: u8) -> &'static str {
+        let view = PEOPLE.causal.expect("a causal binding").view;
+        let member = view[usize::from(n) - 1];
+        member
+            .split_once('/')
+            .map_or(member, |(_, machine)| machine)
+    }
+
     /// The copy of the list whose replica is `[n; 16]`, started.
     fn copy(n: u8) -> Router {
-        let mut router = Router::new("list", 8, 50).unwrap();
+        let mut router = Router::new(machine_of(n), 8, 50).unwrap();
         router.add_peer("people", PEOPLE);
         router
             .start_causal("people", Start::NewIncarnation(Replica([n; 16])), 64, 100)
@@ -5065,6 +5103,23 @@ mod tests {
             .map(|effect| match effect {
                 Effect::Transmit { peer, bytes } if peer == "people" => bytes,
                 other => panic!("expected only transmissions, got {other:?}"),
+            })
+            .collect()
+    }
+
+    /// What a vector was answered with: each repair and the member it goes
+    /// to, the vector's sender (docs/adr/0085, section 3.4).
+    fn answered(effects: Result<Vec<Effect>, RouterError>) -> Vec<(String, Vec<u8>)> {
+        effects
+            .unwrap()
+            .into_iter()
+            .map(|effect| match effect {
+                Effect::TransmitTo {
+                    peer,
+                    member,
+                    bytes,
+                } if peer == "people" => (member, bytes),
+                other => panic!("expected only repairs to one member, got {other:?}"),
             })
             .collect()
     }
@@ -5197,12 +5252,19 @@ mod tests {
         assert!(router.holds_until_acknowledged("hmi"));
     }
 
-    /// Repair, on a link that comes back. Red if a peer that becomes ready
-    /// asks for no vector: the lost change then waits for the period.
+    /// Repair, on a link that comes back. The laptop has heard the phone's
+    /// vector, so its own names the phone, which answers it. Red if a peer
+    /// that becomes ready asks for no vector: the lost change then waits for
+    /// the period.
     #[test]
     fn a_link_that_comes_back_sends_a_vector_and_repairs_what_was_lost() {
         let mut phone = copy(1);
         let mut laptop = copy(2);
+        let mark = sent(phone.announce("people", [4; 16], 0));
+        assert!(laptop
+            .receive("people", mark[0].clone(), 0)
+            .unwrap()
+            .is_empty());
         let dot = accepted(phone.send(&request("#people", "edit", ""), [9; 16], 0));
         let _lost = sent(phone.committed("people", dot, 0));
         let effects = laptop.peer_ready("people", 10).unwrap();
@@ -5214,12 +5276,59 @@ mod tests {
         );
         let vector = sent(laptop.announce("people", [3; 16], 10));
         assert_eq!(vector.len(), 1);
-        let answer = sent(phone.receive("people", vector[0].clone(), 10));
+        let answer = answered(phone.receive("people", vector[0].clone(), 10));
         assert_eq!(answer.len(), 1);
+        assert_eq!(answer[0].0, machine_of(2));
         assert_eq!(
-            events(&laptop.receive("people", answer[0].clone(), 10).unwrap()),
+            events(&laptop.receive("people", answer[0].1.clone(), 10).unwrap()),
             ["edit"]
         );
+    }
+
+    /// Repair by one named partner (docs/adr/0085, section 3.4). The laptop
+    /// lost the phone's change, which the tablet holds too. The laptop's
+    /// vector names the phone, the first member it heard from by identity:
+    /// the tablet records the mark and answers nothing, and the phone answers
+    /// it with the change, to the laptop alone. The laptop's next vector names
+    /// the tablet. Red if a member the vector does not name answers (the
+    /// tablet then sends the change too), if the answer goes to the route (a
+    /// transmission to the group, which `answered` refuses), or if the vector
+    /// names no partner or the same one again.
+    #[test]
+    fn a_vector_is_answered_by_its_partner_alone_and_to_its_sender_alone() {
+        let mut phone = copy(1);
+        let mut laptop = copy(2);
+        let mut tablet = copy(3);
+        for from in [&mut phone, &mut tablet] {
+            let mark = sent(from.announce("people", [4; 16], 0));
+            assert!(laptop
+                .receive("people", mark[0].clone(), 0)
+                .unwrap()
+                .is_empty());
+        }
+        let dot = accepted(phone.send(&request("#people", "edit", ""), [9; 16], 0));
+        let change = sent(phone.committed("people", dot, 0));
+        assert_eq!(
+            events(&tablet.receive("people", change[0].clone(), 0).unwrap()),
+            ["edit"]
+        );
+        let vector = sent(laptop.announce("people", [5; 16], 10));
+        let decoded = Envelope::decode(&mut SceCursor::new(&vector[0])).unwrap();
+        assert_eq!(envelope_partner(&decoded), Some(Replica([1; 16])));
+        assert!(tablet
+            .receive("people", vector[0].clone(), 10)
+            .unwrap()
+            .is_empty());
+        let answer = answered(phone.receive("people", vector[0].clone(), 10));
+        assert_eq!(answer.len(), 1);
+        assert_eq!(answer[0].0, machine_of(2));
+        assert_eq!(
+            events(&laptop.receive("people", answer[0].1.clone(), 10).unwrap()),
+            ["edit"]
+        );
+        let next = sent(laptop.announce("people", [6; 16], 20));
+        let decoded = Envelope::decode(&mut SceCursor::new(&next[0])).unwrap();
+        assert_eq!(envelope_partner(&decoded), Some(Replica([3; 16])));
     }
 
     /// The period. Red if the tick never asks for a vector: a member that
@@ -5332,6 +5441,16 @@ mod tests {
                             }
                             self.wire.push((to, bytes.clone()));
                         }
+                    }
+                    // A repair goes to the one copy whose vector asked for it.
+                    Effect::TransmitTo { member, bytes, .. } => {
+                        let to = (1..=3u8)
+                            .position(|n| machine_of(n) == member)
+                            .expect("a repair goes to a member of the view");
+                        if self.lossy && self.rng.chance(30) {
+                            continue;
+                        }
+                        self.wire.push((to, bytes));
                     }
                     Effect::Accepted { peer, dot } => {
                         let released = self.copies[at].committed(&peer, dot, self.now);

@@ -69,6 +69,26 @@ pub struct TransportFailure {
 /// [`Endpoint::receive`]; how they arrive is the transport's.
 pub trait Transport: Send {
     fn transmit(&mut self, peer: &str, bytes: &[u8]) -> Result<(), TransportFailure>;
+
+    /// Move envelope bytes to one member of the group the causal peer `peer`
+    /// is: the machine `member` of its view, whose `causalVector` they answer
+    /// (docs/adr/0085, section 3.4). A transport that reaches each member over
+    /// a link of its own sends them over that link alone, which the member
+    /// reads by the group's name, as it reads what the group carries.
+    ///
+    /// The default is for a transport whose group has no address for one
+    /// member, a topic every member reads: it sends them to the group. A
+    /// member they were not meant for takes a change it holds as delivered
+    /// already, so only the cost differs from one member's link, never what a
+    /// copy holds.
+    fn transmit_to(
+        &mut self,
+        peer: &str,
+        _member: &str,
+        bytes: &[u8],
+    ) -> Result<(), TransportFailure> {
+        self.transmit(peer, bytes)
+    }
 }
 
 /// What the core leaves to the host: the time, and the randomness an
@@ -1037,6 +1057,16 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
                     let now = self.environment.now_ms();
                     let announced = self.router.announce(&peer, id, now);
                     self.apply(announced);
+                }
+                // docs/adr/0085, section 3.4: a repair the next vector asks
+                // for again, so a failed send of one is neither retried nor
+                // raised.
+                Effect::TransmitTo {
+                    peer,
+                    member,
+                    bytes,
+                } => {
+                    let _ = self.transport.transmit_to(&peer, &member, &bytes);
                 }
             }
         }

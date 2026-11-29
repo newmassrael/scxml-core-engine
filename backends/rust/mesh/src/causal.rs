@@ -13,12 +13,15 @@
 //! arrives is delivered once, and only after every change in its context;
 //! one that is not yet deliverable is held, and a gap is repaired by
 //! exchanging vectors, never skipped: there is no gap timeout. Every change
-//! sent or delivered is kept until the stable cut passes it.
+//! sent or delivered is kept until the stable cut passes it. Each vector names
+//! one repair partner, the only member that answers it, and the answer goes to
+//! the vector's sender alone (docs/adr/0085, section 3.4).
 //!
 //! Every decision is a call into the generated standard rules
 //! (`sce:std/mesh`): whether a change is dropped, delivered or held
 //! (`causal_admit`), the merge of two vectors (`causal_raise`), whether a
-//! vector lacks a change (`causal_lacks`) and the stable cut (`causal_cut`).
+//! vector lacks a change (`causal_lacks`), the stable cut (`causal_cut`) and
+//! the repair partner a vector names (`causal_partner`).
 //! What this module adds is the state those rules are applied to and the
 //! messages themselves while they are held or logged. It is generic over the
 //! message (`M`), which the router instantiates with an envelope's bytes, and
@@ -42,8 +45,10 @@ use crate::generated::causal_cut::causal_cut;
 use crate::generated::causal_entry::CausalEntryPayload;
 use crate::generated::causal_known::CausalKnownPayload;
 use crate::generated::causal_lacks::causal_lacks;
+use crate::generated::causal_partner::causal_partner;
 use crate::generated::causal_raise::causal_raise;
 use crate::generated::envelope::Envelope;
+use crate::generated::envelope_id::EnvelopeIdPayload;
 
 /// One entry of a version vector, and the dot of one change: a replica and
 /// a number among its changes (`sce:std/mesh/causal_entry`).
@@ -230,6 +235,9 @@ pub struct CausalLayer<M> {
     delivered: Vec<Entry>,
     /// The latest delivered vector known of each other member, by replica.
     known: BTreeMap<Replica, Vec<Entry>>,
+    /// The repair partner this copy's last vector named, `None` before it
+    /// named any (docs/adr/0085, section 3.4).
+    partner: Option<Replica>,
     held: Vec<Held<M>>,
     log: Vec<Logged<M>>,
     /// The most changes the log may hold not yet stable.
@@ -254,6 +262,7 @@ impl<M: Clone> CausalLayer<M> {
             replica,
             delivered,
             known: BTreeMap::new(),
+            partner: None,
             held: Vec::new(),
             log: Vec::new(),
             room,
@@ -389,11 +398,37 @@ impl<M: Clone> CausalLayer<M> {
         self.tag_of(own, &self.delivered)
     }
 
-    /// A member's `causalVector`: recorded as that member's latest known
-    /// vector (its mark, which moves the stable cut), and answered with
-    /// every released change of the log the vector lacks, in the order the
-    /// log holds them (a causal order), as they were sent.
-    pub fn receive_summary(&mut self, tag: &Tag) -> Result<Vec<M>, Rejected> {
+    /// The repair partner this copy's next `causalVector` names
+    /// (docs/adr/0085, section 3.4): the member heard from after the one its
+    /// last vector named, in replica-identity order, and the first again
+    /// after the last (`causal_partner`); `None` while it has heard from no
+    /// other member, when the vector is a mark alone. Each call is one step
+    /// of the rotation, so the host takes one for each vector it sends.
+    pub fn next_partner(&mut self) -> Result<Option<Replica>, AlgorithmError> {
+        let members: Vec<EnvelopeIdPayload> = self.known.keys().copied().map(id_of).collect();
+        let last = self.partner.map_or(NIL, id_of);
+        let mut chosen: SceOwnedList<EnvelopeIdPayload, 1> = SceOwnedList::new();
+        causal_partner(&members, id_of(self.replica), last, &mut chosen)
+            .map_err(|_| AlgorithmError::CapacityExceeded)?;
+        let partner = chosen.as_slice().first().copied().map(replica_of_id);
+        if partner.is_some() {
+            self.partner = partner;
+        }
+        Ok(partner)
+    }
+
+    /// A member's `causalVector`, naming `partner` as its repair partner:
+    /// recorded as that member's latest known vector (its mark, which moves
+    /// the stable cut), and, when it names this copy, answered with every
+    /// released change of the log the vector lacks, in the order the log
+    /// holds them (a causal order), as they were sent. A copy the vector does
+    /// not name answers nothing: one member answers each vector
+    /// (docs/adr/0085, section 3.4).
+    pub fn receive_summary(
+        &mut self,
+        tag: &Tag,
+        partner: Option<Replica>,
+    ) -> Result<Vec<M>, Rejected> {
         let sender = self.sender_of(tag)?;
         let replica = Replica::of(&sender);
         if replica == self.replica {
@@ -401,12 +436,16 @@ impl<M: Clone> CausalLayer<M> {
         }
         self.admit_member(replica)?;
         self.note_known(replica, &tag.vector)?;
-        let answer = self
-            .log
-            .iter()
-            .filter(|logged| logged.released && causal_lacks(&tag.vector, logged.dot))
-            .map(|logged| logged.message.clone())
-            .collect();
+        // §mesh-10.12, repair: only the partner the vector names answers it.
+        let answer = if partner == Some(self.replica) {
+            self.log
+                .iter()
+                .filter(|logged| logged.released && causal_lacks(&tag.vector, logged.dot))
+                .map(|logged| logged.message.clone())
+                .collect()
+        } else {
+            Vec::new()
+        };
         self.prune()?;
         Ok(answer)
     }
@@ -538,6 +577,28 @@ impl<M: Clone> CausalLayer<M> {
     }
 }
 
+/// The nil identity, which no replica holds: the last partner of a copy that
+/// has named none (`causal_partner`).
+const NIL: EnvelopeIdPayload = EnvelopeIdPayload { hi: 0, lo: 0 };
+
+/// The identity of `replica` as the rules hold it: its two big-endian halves.
+fn id_of(replica: Replica) -> EnvelopeIdPayload {
+    let entry = replica.entry(0);
+    EnvelopeIdPayload {
+        hi: entry.hi,
+        lo: entry.lo,
+    }
+}
+
+/// The replica an identity of the rules names.
+fn replica_of_id(id: EnvelopeIdPayload) -> Replica {
+    Replica::of(&Entry {
+        hi: id.hi,
+        lo: id.lo,
+        seq: 0,
+    })
+}
+
 /// `vector` raised by `other` (`causal_raise`).
 fn raise(vector: &[Entry], other: &[Entry]) -> Result<Vec<Entry>, AlgorithmError> {
     let mut out: SceOwnedList<Entry, VECTOR_BOUND> = SceOwnedList::new();
@@ -557,6 +618,12 @@ pub fn envelope_tag(envelope: &Envelope<'_>) -> Result<Option<Tag>, Rejected> {
         })),
         _ => Err(Rejected::Malformed),
     }
+}
+
+/// The repair partner a `causalVector` names in key 22 (`causal_partner`),
+/// `None` when it names none (docs/adr/0085, section 3.4).
+pub fn envelope_partner(envelope: &Envelope<'_>) -> Option<Replica> {
+    envelope.causal_partner.map(|id| Replica(id.into()))
 }
 
 /// `envelope` with `tag` in keys 19 and 20.
@@ -631,10 +698,24 @@ mod tests {
             .collect()
     }
 
-    /// Give `to` the `causalVector` of `from`: the names `to` answers with.
+    /// Give `to` the `causalVector` of `from` naming `to` as its repair
+    /// partner: what `to` answers with.
     fn exchange(from: &CausalLayer<Msg>, to: &mut CausalLayer<Msg>) -> Vec<Msg> {
-        to.receive_summary(&from.summary())
+        let partner = Some(to.replica());
+        to.receive_summary(&from.summary(), partner)
             .expect("a vector of the view is taken in")
+    }
+
+    /// Give `to` the `causalVector` of `from` naming no partner: a mark
+    /// alone, which `to` answers with nothing.
+    fn mark(from: &CausalLayer<Msg>, to: &mut CausalLayer<Msg>) {
+        let answer = to
+            .receive_summary(&from.summary(), None)
+            .expect("a vector of the view is taken in");
+        assert!(
+            answer.is_empty(),
+            "a vector that names no partner is a mark alone"
+        );
     }
 
     fn column(at: &CausalLayer<Msg>, of: Replica) -> u64 {
@@ -725,6 +806,47 @@ mod tests {
         let mut q = layer(VIEW, 2, 16);
         let _lost = make(&mut p, 1);
         let answer = exchange(&q, &mut p);
+        assert_eq!(answer.len(), 1);
+        assert_eq!(give(&mut q, &answer[0]), [1]);
+    }
+
+    /// The partner. A copy that has heard from no member names none; one that
+    /// has names the members it heard from in replica-identity order, one step
+    /// for each vector, and the first again after the last. Red if the
+    /// rotation does not move (the second vector names replica 2 again), or
+    /// follows the order the members were heard in (the first names 3).
+    #[test]
+    fn a_vector_names_each_member_heard_from_in_turn_by_identity() {
+        let mut p = layer(VIEW, 1, 16);
+        assert_eq!(p.next_partner(), Ok(None));
+        let r = layer(VIEW, 3, 16);
+        let q = layer(VIEW, 2, 16);
+        mark(&r, &mut p);
+        mark(&q, &mut p);
+        assert_eq!(p.next_partner(), Ok(Some(replica(2))));
+        assert_eq!(p.next_partner(), Ok(Some(replica(3))));
+        assert_eq!(p.next_partner(), Ok(Some(replica(2))));
+    }
+
+    /// Only the partner answers. A vector that lacks a change two members
+    /// hold is answered by the one it names, and the other records the mark
+    /// and answers nothing; a vector that names no partner is answered by
+    /// none. Red if a member the vector does not name answers, which is the
+    /// rule of docs/adr/0085 section 3.2 before section 3.4: the author then
+    /// sends the change too.
+    #[test]
+    fn only_the_partner_a_vector_names_answers_it() {
+        let mut p = layer(VIEW, 1, 16);
+        let mut q = layer(VIEW, 2, 16);
+        let mut r = layer(VIEW, 3, 16);
+        let c1 = make(&mut p, 1);
+        assert_eq!(give(&mut r, &c1), [1]);
+        let vector = q.summary();
+        assert_eq!(p.receive_summary(&vector, Some(replica(3))), Ok(Vec::new()));
+        assert_eq!(r.receive_summary(&vector, None), Ok(Vec::new()));
+        let answer = r
+            .receive_summary(&vector, Some(replica(3)))
+            .expect("a vector of the view is taken in");
         assert_eq!(answer.len(), 1);
         assert_eq!(give(&mut q, &answer[0]), [1]);
     }
@@ -975,10 +1097,13 @@ mod tests {
             Err(Rejected::OtherEpoch { epoch: 1 })
         );
         assert_eq!(
-            q.receive_summary(&Tag {
-                epoch: 1,
-                vector: alloc::vec![replica(1).entry(0)],
-            }),
+            q.receive_summary(
+                &Tag {
+                    epoch: 1,
+                    vector: alloc::vec![replica(1).entry(0)],
+                },
+                Some(replica(2))
+            ),
             Err(Rejected::OtherEpoch { epoch: 1 })
         );
         assert_eq!(column(&q, replica(1)), 0);
@@ -1035,6 +1160,35 @@ mod tests {
         assert_eq!(envelope_tag(&half), Err(Rejected::Malformed));
     }
 
+    /// The wire of the partner. A `causalVector`'s repair partner is written
+    /// as key 22, a byte string of the replica's 16 bytes, after the tag and
+    /// so last in the map of an envelope with no instance, and read back as
+    /// the replica it names. Red if a core numbers the key otherwise, or
+    /// writes the identity in another form.
+    #[test]
+    fn a_partner_is_written_as_key_22_and_read_back() {
+        let partner = Replica([0xAB; 16]);
+        let id = partner.0;
+        let tag = Tag {
+            epoch: 0,
+            vector: alloc::vec![replica(1).entry(0)],
+        };
+        let envelope = Envelope {
+            causal_partner: Some((&id).into()),
+            ..stamp(plain_envelope(), &tag).expect("a vector within its bound")
+        };
+        let bytes = envelope.encode_to_vec();
+        let mut tail = [0xABu8; 18];
+        tail[0] = 0x16; // key 22
+        tail[1] = 0x50; // a byte string of 16
+        assert!(bytes.ends_with(&tail), "{bytes:02x?}");
+        let decoded =
+            Envelope::decode(&mut sce_forge_runtime::codec::SceCursor::new(&bytes)).unwrap();
+        assert_eq!(envelope_partner(&decoded), Some(partner));
+        assert_eq!(envelope_tag(&decoded), Ok(Some(tag)));
+        assert_eq!(envelope_partner(&plain_envelope()), None);
+    }
+
     /// A small deterministic generator for the world below.
     struct Rng(u64);
 
@@ -1057,7 +1211,11 @@ mod tests {
 
     enum Packet {
         Change(Msg),
-        Vector { from: usize, tag: Tag },
+        Vector {
+            from: usize,
+            tag: Tag,
+            partner: Option<Replica>,
+        },
     }
 
     /// The world. Three copies on links that lose, duplicate and reorder
@@ -1106,8 +1264,8 @@ mod tests {
                             .expect("a change of the view");
                         delivered[to].extend(out);
                     }
-                    Packet::Vector { from, tag } => {
-                        let answer = copies[to].receive_summary(&tag).expect("a vector");
+                    Packet::Vector { from, tag, partner } => {
+                        let answer = copies[to].receive_summary(&tag, partner).expect("a vector");
                         for message in answer {
                             send(wire, rng, from, Packet::Change(message), lossy);
                         }
@@ -1140,10 +1298,12 @@ mod tests {
                     3 => {
                         let from = rng.below(3);
                         let tag = copies[from].summary();
+                        let partner = copies[from].next_partner().expect("a partner");
                         for to in (0..3).filter(|&to| to != from) {
                             let packet = Packet::Vector {
                                 from,
                                 tag: tag.clone(),
+                                partner,
                             };
                             send(&mut wire, &mut rng, to, packet, true);
                         }
@@ -1159,12 +1319,16 @@ mod tests {
             // The quiet part: links that lose nothing, a vector from each
             // copy per round, until every copy holds every change.
             for _ in 0..20 {
-                let tags: Vec<Tag> = copies.iter().map(CausalLayer::summary).collect();
-                for (from, tag) in tags.into_iter().enumerate() {
+                let vectors: Vec<(Tag, Option<Replica>)> = copies
+                    .iter_mut()
+                    .map(|copy| (copy.summary(), copy.next_partner().expect("a partner")))
+                    .collect();
+                for (from, (tag, partner)) in vectors.into_iter().enumerate() {
                     for to in (0..3).filter(|&to| to != from) {
                         let packet = Packet::Vector {
                             from,
                             tag: tag.clone(),
+                            partner,
                         };
                         send(&mut wire, &mut rng, to, packet, false);
                     }
