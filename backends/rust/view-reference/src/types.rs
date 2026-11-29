@@ -53,7 +53,7 @@ impl Type {
     /// `set<record:Tuple>[4000]`.
     pub fn parse(text: &str) -> Result<Self, String> {
         let text = text.trim();
-        let (base, rest) = match text.find(|c: char| c == '<' || c == '[') {
+        let (base, rest) = match text.find(['<', '[']) {
             Some(at) => (&text[..at], &text[at..]),
             None => (text, ""),
         };
