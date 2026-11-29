@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/mesh/link_version.scxml — the version of the WebSocket and HTTPS
+  bindings a link speaks (SCE_MESH.md sections 18.1, 18.2, 22.1 and 22.2):
+  the number the path a client opens names, `/sce-mesh/<version>/<client>`,
+  and the number a link frame carries (link_frame, key 0).
+
+  `bare` (1): each message is one envelope as it is. It names no member of
+  a group, so the node that realises a group forwards it to every member.
+  `framed` (2): each message is one link frame, which names the member the
+  node at the other end forwards its envelope to alone, or none
+  (docs/adr/0085, section 3.4).
+
+  A server answers a path of a version it does not speak with 404, so a
+  client that writes frames is refused by a node that would read them as
+  bare envelopes, never misread by it. The set is closed, so a frame of a
+  version no variant declares is refused on decode.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="enum" name="link_version" sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="bare" value="1"/>
+      <sce:variant name="framed" value="2"/>
+    </data>
+  </datamodel>
+</scxml>
