@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+[package]
+name = "sce-view-reference"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "The reference evaluator of a view (docs/adr/0151, D11): a view's plan evaluated from scratch over tables in the language-neutral value form, its value's one comparison and one deterministic CBOR form, and the viewer's rules of a lifted plan proved by Verus with T1"
+publish = false
+
+# The specification a runtime is held to: the build answers `sce-codegen view eval` by it and
+# the conformance kit holds every lane to it, so it depends on no build tool and no runtime but
+# the one comparison of every value (`sce-portable-bytes`, docs/adr/0165).
+
+[lib]
+name = "sce_view_reference"
+path = "src/lib.rs"
+
+[dependencies]
+sce-portable-bytes = { path = "../portable-bytes" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
+[lints]
+workspace = true

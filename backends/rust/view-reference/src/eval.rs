@@ -1,0 +1,658 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+//! The plan of a view evaluated from scratch and naively (docs/adr/0151, D11):
+//! every join a nested loop, every group a full pass, every order a sort.
+//!
+//! A relation of a plan lifted over its viewers is one partition of rows per
+//! kept viewer (D6); a plan with no viewer has one partition. A scan gives
+//! every row of its table to each partition, and its filter keeps, in each, the
+//! rows that partition's viewer may read; a join meets each viewer's rows of its
+//! left side with the partitions of its right side [`lifted::partners`] names;
+//! and every other operator maps each partition by itself, so a where, a
+//! select, a group, an order and a cut are each a function of one viewer's
+//! rows. No plan is evaluated that [`admits`] refuses: that rule and
+//! [`lifted::partners`] are what T1 is proved of (D7). The value for a viewer
+//! is the record of its first rows in the order, at most the bound, and the
+//! count of them all (`rows` and `total`, D2).
+
+use core::cmp::Ordering;
+use std::collections::BTreeMap;
+
+use crate::expr::{truth, Env, Expr, ExprError};
+use crate::float::ExactSum;
+use crate::lifted;
+use crate::plan::{Aggregate, Body, Input, Operator, OrderKey, Plan, Query, Source, Visibility};
+use crate::relations::{self, Derived};
+use crate::value::{compare, Value};
+
+/// The name a lifted plan's rows carry their viewer by (D6).
+pub const VIEWER: &str = "_viewer";
+
+/// Why a plan has no value over an input: the input is not one of the plan's
+/// tables, or the plan is not one the build makes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EvalError(pub String);
+
+impl std::fmt::Display for EvalError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for EvalError {}
+
+impl From<ExprError> for EvalError {
+    fn from(error: ExprError) -> Self {
+        Self(error.0)
+    }
+}
+
+/// A relation: one partition of rows per kept viewer.
+type Partitions = Vec<Vec<Env>>;
+
+/// Rows, each with the values of the keys of an order.
+type Keyed = Vec<(Vec<Value>, Env)>;
+
+/// The plan `steps`, lifted over its viewers where `lifted` says so, held to the
+/// rule T1 rests on (D6, D7): the first operator [`lifted::refusal_at`] refuses,
+/// in the order of the operators, or none. The build holds every plan it makes
+/// to it, and the evaluator evaluates no plan it refuses. Its walk is the checked
+/// caller of `lifted.rs`, proved to admit only the plans the specification's
+/// rule admits.
+pub fn admits(steps: &[lifted::Step], lifted: bool) -> Result<(), lifted::Refusal> {
+    for at in 0..steps.len() {
+        if let Some(refused) = lifted::refusal_at(steps, at, lifted) {
+            return Err(refused);
+        }
+    }
+    Ok(())
+}
+
+/// The value of the view `plan` over `input`: for each viewer `input` keeps,
+/// in its order, the viewer's value; one value where the view has no viewer.
+pub fn evaluate(plan: &Plan, input: &Input) -> Result<Vec<Value>, EvalError> {
+    Evaluator::new(plan, input, String::new())?.values()
+}
+
+/// What one viewer may read of the tables of a view: each table's rows the
+/// viewer may read, by the table's name, in the order the input holds them.
+pub type Readable = BTreeMap<String, Vec<Value>>;
+
+/// What each viewer `input` keeps may read of the tables the query `plan`
+/// reads (`Vis` of D7), in the order `input` keeps them: a filtered table's
+/// rows the viewer may read, and a public one whole. A table of another view's
+/// value is that view's, of which its own statement speaks.
+pub fn readable(plan: &Plan, input: &Input) -> Result<Vec<Readable>, EvalError> {
+    let evaluator = Evaluator::new(plan, input, String::new())?;
+    let Body::Query(query) = &plan.body else {
+        return Err(EvalError(format!(
+            "{} is a document of relations, which a viewer reads only through a view",
+            plan.view
+        )));
+    };
+    (0..evaluator.count(query))
+        .map(|k| -> Result<Readable, EvalError> {
+            let mut read = Readable::new();
+            for (at, table) in query.tables.iter().enumerate() {
+                if let Source::View { .. } = table.source {
+                    continue;
+                }
+                let alias = scan_alias(query, at)?;
+                let rows = input
+                    .tables
+                    .get(&table.name)
+                    .ok_or_else(|| EvalError(format!("the table {} is not given", table.name)))?;
+                let mut kept = Vec::new();
+                for row in rows {
+                    let env = Env::from([(alias.to_string(), row.clone())]);
+                    if evaluator.visible(query, at, alias, k, &env)? {
+                        kept.push(row.clone());
+                    }
+                }
+                read.insert(table.name.clone(), kept);
+            }
+            Ok(read)
+        })
+        .collect()
+}
+
+struct Evaluator<'a> {
+    plan: &'a Plan,
+    input: &'a Input,
+    /// What the names of this plan's tables are prefixed by in the input: the
+    /// aliases of the imports that read it, each with a dot.
+    prefix: String,
+    /// What each document of relations the plan reads derives, by its alias.
+    derived: BTreeMap<String, Derived>,
+}
+
+impl<'a> Evaluator<'a> {
+    fn new(plan: &'a Plan, input: &'a Input, prefix: String) -> Result<Self, EvalError> {
+        let mut derived = BTreeMap::new();
+        for (alias, read) in &plan.reads {
+            if let Body::Relations(relations) = &read.body {
+                let name = format!("{prefix}{alias}.{}", relations.tuples);
+                let rows = input
+                    .tables
+                    .get(&name)
+                    .ok_or_else(|| EvalError(format!("the table {name} is not given")))?;
+                derived.insert(alias.clone(), relations::derive(relations, rows)?);
+            }
+        }
+        Ok(Self {
+            plan,
+            input,
+            prefix,
+            derived,
+        })
+    }
+
+    fn values(&self) -> Result<Vec<Value>, EvalError> {
+        match &self.plan.body {
+            Body::Query(query) => self.query(query),
+            Body::Relations(_) => Err(EvalError(format!(
+                "{} is a document of relations, which a view reads through a filter and which \
+                 has no value of its own",
+                self.plan.view
+            ))),
+        }
+    }
+
+    /// The partitions a relation of `query` has.
+    fn count(&self, query: &Query) -> usize {
+        if query.lifted {
+            self.input.viewers.len()
+        } else {
+            1
+        }
+    }
+
+    fn query(&self, query: &Query) -> Result<Vec<Value>, EvalError> {
+        let steps: Vec<lifted::Step> = query.operators.iter().map(Operator::step).collect();
+        admits(&steps, query.lifted).map_err(|refusal| {
+            EvalError(format!(
+                "the plan of {} is not one the build makes: {refusal:?}",
+                self.plan.view
+            ))
+        })?;
+        let mut done: Vec<Partitions> = Vec::with_capacity(query.operators.len());
+        for operator in &query.operators {
+            let relation = self.operator(query, operator, &done)?;
+            done.push(relation);
+        }
+        let Some(Operator::Cut { input, bound }) = query.operators.get(query.output) else {
+            return Err(EvalError(format!(
+                "the output of {} is no cut of an order",
+                self.plan.view
+            )));
+        };
+        Ok(done[*input]
+            .iter()
+            .map(|rows| {
+                let kept = rows
+                    .iter()
+                    .take(*bound as usize)
+                    .map(|row| record(&query.result_fields, row))
+                    .collect();
+                Value::Record(vec![
+                    ("rows".into(), Value::List(kept)),
+                    ("total".into(), Value::Int(rows.len() as i128)),
+                ])
+            })
+            .collect())
+    }
+
+    fn operator(
+        &self,
+        query: &Query,
+        operator: &Operator,
+        done: &[Partitions],
+    ) -> Result<Partitions, EvalError> {
+        let count = self.count(query);
+        match operator {
+            Operator::Scan { table, alias } => self.scan(query, *table, alias, count),
+            Operator::Filter { input, table } => {
+                let alias = scan_alias(query, *table)?;
+                let mut parts = Vec::with_capacity(count);
+                for (k, rows) in done[*input].iter().enumerate() {
+                    let mut kept = Vec::new();
+                    for row in rows {
+                        if self.visible(query, *table, alias, k, row)? {
+                            let mut row = row.clone();
+                            if query.lifted {
+                                row.insert(VIEWER.into(), self.input.viewers[k].clone());
+                            }
+                            kept.push(row);
+                        }
+                    }
+                    parts.push(kept);
+                }
+                Ok(parts)
+            }
+            Operator::Join {
+                left,
+                right,
+                outer,
+                on,
+                on_viewers,
+            } => {
+                let carries = !lifted::is_scan(query.operators[*right].step());
+                let absent = aliases(query, *right);
+                let mut parts = Vec::with_capacity(count);
+                for (k, lefts) in done[*left].iter().enumerate() {
+                    let (first, end) = lifted::partners(count, k, *on_viewers, carries);
+                    let rights: Vec<&Env> = done[*right][first..end].iter().flatten().collect();
+                    let mut joined = Vec::new();
+                    for l in lefts {
+                        let mut met = false;
+                        for r in &rights {
+                            let row = merged(l, r);
+                            if truth(&on.eval(&row)?)? {
+                                joined.push(row);
+                                met = true;
+                            }
+                        }
+                        if !met && *outer {
+                            let mut row = l.clone();
+                            for alias in &absent {
+                                row.insert(alias.clone(), Value::Absent);
+                            }
+                            joined.push(row);
+                        }
+                    }
+                    parts.push(joined);
+                }
+                Ok(parts)
+            }
+            Operator::Where { input, cond } => done[*input]
+                .iter()
+                .map(|rows| -> Result<Vec<Env>, EvalError> {
+                    let mut kept = Vec::new();
+                    for row in rows {
+                        if truth(&cond.eval(row)?)? {
+                            kept.push(row.clone());
+                        }
+                    }
+                    Ok(kept)
+                })
+                .collect(),
+            Operator::Select { input, fields } => done[*input]
+                .iter()
+                .map(|rows| -> Result<Vec<Env>, EvalError> {
+                    rows.iter()
+                        .map(|row| -> Result<Env, EvalError> {
+                            let mut out = carried(row);
+                            for (name, expr) in fields {
+                                out.insert(name.clone(), expr.eval(row)?);
+                            }
+                            Ok(out)
+                        })
+                        .collect()
+                })
+                .collect(),
+            Operator::Group { input, by, outputs } => done[*input]
+                .iter()
+                .map(|rows| group(rows, by, outputs))
+                .collect(),
+            Operator::Order { input, by } => {
+                done[*input].iter().map(|rows| ordered(rows, by)).collect()
+            }
+            Operator::Cut { input, bound } => Ok(done[*input]
+                .iter()
+                .map(|rows| rows.iter().take(*bound as usize).cloned().collect())
+                .collect()),
+        }
+    }
+
+    /// Every row of the table at `table`, named by `alias`, in each partition.
+    fn scan(
+        &self,
+        query: &Query,
+        table: usize,
+        alias: &str,
+        count: usize,
+    ) -> Result<Partitions, EvalError> {
+        let table = &query.tables[table];
+        match &table.source {
+            Source::Map { .. } | Source::Set { .. } => {
+                let name = format!("{}{}", self.prefix, table.name);
+                let rows = self
+                    .input
+                    .tables
+                    .get(&name)
+                    .ok_or_else(|| EvalError(format!("the table {name} is not given")))?;
+                let envs: Vec<Env> = rows
+                    .iter()
+                    .map(|row| Env::from([(alias.to_string(), row.clone())]))
+                    .collect();
+                Ok(vec![envs; count])
+            }
+            Source::View { view } => {
+                let read = self
+                    .plan
+                    .reads
+                    .iter()
+                    .find(|(name, _)| name == view)
+                    .map(|(_, plan)| plan)
+                    .ok_or_else(|| EvalError(format!("the view {view} is not read")))?;
+                let values = Evaluator::new(read, self.input, format!("{}{view}.", self.prefix))?
+                    .values()?;
+                (0..count)
+                    .map(|k| -> Result<Vec<Env>, EvalError> {
+                        let value = values
+                            .get(if values.len() == 1 { 0 } else { k })
+                            .ok_or_else(|| EvalError(format!("the view {view} has no value")))?;
+                        let Value::List(rows) = value.field("rows") else {
+                            return Err(EvalError(format!("the value of {view} holds no rows")));
+                        };
+                        Ok(rows
+                            .into_iter()
+                            .map(|row| {
+                                Env::from([(
+                                    alias.to_string(),
+                                    Value::Record(vec![("row".into(), row)]),
+                                )])
+                            })
+                            .collect())
+                    })
+                    .collect()
+            }
+        }
+    }
+
+    /// Whether the viewer of the partition `k` may read `row` as a row of the
+    /// table at `table`, which it names by `alias` (D6, D9).
+    fn visible(
+        &self,
+        query: &Query,
+        table: usize,
+        alias: &str,
+        k: usize,
+        row: &Env,
+    ) -> Result<bool, EvalError> {
+        let Visibility::Relation {
+            relations,
+            relation,
+            object_type,
+            object,
+            at,
+        } = &query.tables[table].visibility
+        else {
+            return Ok(true);
+        };
+        // A row that holds no row of the table, the right side of a left join
+        // that met none, holds nothing of it to keep from the viewer.
+        let read = row.get(alias).cloned().unwrap_or(Value::Absent);
+        if !read.is_present() {
+            return Ok(true);
+        }
+        let own = Env::from([
+            ("key".to_string(), read.field("key")),
+            ("row".to_string(), read.field("row")),
+        ]);
+        let viewer_type = self.plan.viewer.as_deref().ok_or_else(|| {
+            EvalError(format!("{} names a relation and no viewer", self.plan.view))
+        })?;
+        let derived = self
+            .derived
+            .get(relations)
+            .ok_or_else(|| EvalError(format!("the relations {relations} are not read")))?;
+        let object = object.eval(&own)?;
+        let viewer = &self.input.viewers[k];
+        if !derived.stands(viewer_type, viewer, object_type, &object, relation) {
+            return Ok(false);
+        }
+        let Some(at) = at else {
+            return Ok(true);
+        };
+        let followed = self.input.followed.get(relations).ok_or_else(|| {
+            EvalError(format!(
+                "the position the relations {relations} were followed to is not given"
+            ))
+        })?;
+        match at.eval(&own)? {
+            Value::Int(written) => Ok(written <= i128::from(*followed)),
+            other => Err(EvalError(format!("the position {other:?} is no integer"))),
+        }
+    }
+}
+
+/// The alias the scan of the table at `table` names its rows by.
+fn scan_alias(query: &Query, table: usize) -> Result<&str, EvalError> {
+    query
+        .operators
+        .iter()
+        .find_map(|op| match op {
+            Operator::Scan {
+                table: scanned,
+                alias,
+            } if *scanned == table => Some(alias.as_str()),
+            _ => None,
+        })
+        .ok_or_else(|| EvalError(format!("no scan reads the table at {table}")))
+}
+
+/// The aliases the rows of the operator at `at` hold.
+fn aliases(query: &Query, at: usize) -> Vec<String> {
+    match &query.operators[at] {
+        Operator::Scan { alias, .. } => vec![alias.clone()],
+        Operator::Filter { input, .. }
+        | Operator::Where { input, .. }
+        | Operator::Order { input, .. }
+        | Operator::Cut { input, .. } => aliases(query, *input),
+        Operator::Join { left, right, .. } => {
+            let mut all = aliases(query, *left);
+            all.extend(aliases(query, *right));
+            all
+        }
+        Operator::Group { .. } | Operator::Select { .. } => Vec::new(),
+    }
+}
+
+/// A row of a join: the left row's names, and the right row's beside them.
+fn merged(left: &Env, right: &Env) -> Env {
+    let mut row = left.clone();
+    for (name, value) in right {
+        row.entry(name.clone()).or_insert_with(|| value.clone());
+    }
+    row
+}
+
+/// What a projection of `row` carries over: its viewer.
+fn carried(row: &Env) -> Env {
+    row.get(VIEWER)
+        .map(|viewer| Env::from([(VIEWER.to_string(), viewer.clone())]))
+        .unwrap_or_default()
+}
+
+/// The record of the fields `fields` of the row `row`.
+fn record(fields: &[String], row: &Env) -> Value {
+    Value::Record(
+        fields
+            .iter()
+            .map(|field| {
+                (
+                    field.clone(),
+                    row.get(field).cloned().unwrap_or(Value::Absent),
+                )
+            })
+            .collect(),
+    )
+}
+
+/// Two values of an order's key `key`: an absent one where `absent_first`
+/// puts it, and two present ones by D2's comparison, reversed under `desc`.
+fn by_key(key: &OrderKey, a: &Value, b: &Value) -> Ordering {
+    match (a.is_present(), b.is_present()) {
+        (false, false) => Ordering::Equal,
+        (false, true) => {
+            if key.absent_first {
+                Ordering::Less
+            } else {
+                Ordering::Greater
+            }
+        }
+        (true, false) => {
+            if key.absent_first {
+                Ordering::Greater
+            } else {
+                Ordering::Less
+            }
+        }
+        (true, true) => {
+            let order = compare(a, b);
+            if key.descending {
+                order.reverse()
+            } else {
+                order
+            }
+        }
+    }
+}
+
+/// `rows` in the total order of `by`.
+fn ordered(rows: &[Env], by: &[OrderKey]) -> Result<Vec<Env>, EvalError> {
+    let mut keyed = rows
+        .iter()
+        .map(|row| -> Result<(Vec<Value>, Env), EvalError> {
+            let keys = by
+                .iter()
+                .map(|key| key.expr.eval(row))
+                .collect::<Result<Vec<Value>, ExprError>>()?;
+            Ok((keys, row.clone()))
+        })
+        .collect::<Result<Keyed, EvalError>>()?;
+    keyed.sort_by(|(a, _), (b, _)| {
+        by.iter()
+            .zip(a.iter().zip(b.iter()))
+            .map(|(key, (a, b))| by_key(key, a, b))
+            .find(|order| *order != Ordering::Equal)
+            .unwrap_or(Ordering::Equal)
+    });
+    Ok(keyed.into_iter().map(|(_, row)| row).collect())
+}
+
+/// The values of `expr` over `rows` that are there.
+fn present(rows: &[Env], expr: &Expr) -> Result<Vec<Value>, EvalError> {
+    let mut values = Vec::new();
+    for row in rows {
+        let value = expr.eval(row)?;
+        if value.is_present() {
+            values.push(value);
+        }
+    }
+    Ok(values)
+}
+
+/// One row per value of `by` over `rows`, of the columns `outputs` give.
+fn group(rows: &[Env], by: &[Expr], outputs: &[Aggregate]) -> Result<Vec<Env>, EvalError> {
+    let mut groups: BTreeMap<Vec<Value>, Vec<Env>> = BTreeMap::new();
+    for row in rows {
+        let key = by
+            .iter()
+            .map(|expr| expr.eval(row))
+            .collect::<Result<Vec<Value>, ExprError>>()?;
+        groups.entry(key).or_default().push(row.clone());
+    }
+    let mut out = Vec::with_capacity(groups.len());
+    for rows in groups.values() {
+        let mut row = carried(&rows[0]);
+        for output in outputs {
+            let (name, value) = aggregate(rows, output)?;
+            row.insert(name, value);
+        }
+        out.push(row);
+    }
+    Ok(out)
+}
+
+/// The column `output` gives of the group `rows`, which holds a row at least.
+fn aggregate(rows: &[Env], output: &Aggregate) -> Result<(String, Value), EvalError> {
+    Ok(match output {
+        Aggregate::Field { name, expr } => (name.clone(), expr.eval(&rows[0])?),
+        Aggregate::Count { name } => (name.clone(), Value::Int(rows.len() as i128)),
+        Aggregate::Sum {
+            name,
+            expr,
+            floating,
+        } => {
+            let values = present(rows, expr)?;
+            let value = match floating {
+                Some(format) => {
+                    let mut exact = ExactSum::default();
+                    for value in &values {
+                        match value {
+                            Value::F32(bits) => exact.take(f64::from(f32::from_bits(*bits)), 1),
+                            Value::F64(bits) => exact.take(f64::from_bits(*bits), 1),
+                            Value::Int(n) => exact.take(*n as f64, 1),
+                            other => {
+                                return Err(EvalError(format!("a sum of {other:?}")));
+                            }
+                        }
+                    }
+                    let bits = exact.rounded(*format);
+                    match format {
+                        crate::float::Format::Binary32 => Value::F32(bits as u32),
+                        crate::float::Format::Binary64 => Value::F64(bits),
+                    }
+                }
+                None => {
+                    let mut total: i128 = 0;
+                    for value in &values {
+                        let Value::Int(n) = value else {
+                            return Err(EvalError(format!("an integer sum of {value:?}")));
+                        };
+                        total = total
+                            .checked_add(*n)
+                            .ok_or_else(|| EvalError("a sum past 128 bits".into()))?;
+                    }
+                    Value::Int(total)
+                }
+            };
+            (name.clone(), value)
+        }
+        Aggregate::Min { name, expr } => (
+            name.clone(),
+            present(rows, expr)?
+                .into_iter()
+                .min_by(compare)
+                .unwrap_or(Value::Absent),
+        ),
+        Aggregate::Max { name, expr } => (
+            name.clone(),
+            present(rows, expr)?
+                .into_iter()
+                .max_by(compare)
+                .unwrap_or(Value::Absent),
+        ),
+        Aggregate::Nest {
+            name,
+            fields,
+            order,
+            bound,
+        } => {
+            let sorted = ordered(rows, order)?;
+            let kept = sorted
+                .iter()
+                .take(*bound as usize)
+                .map(|row| {
+                    fields
+                        .iter()
+                        .map(|(field, expr)| -> Result<(String, Value), ExprError> {
+                            Ok((field.clone(), expr.eval(row)?))
+                        })
+                        .collect::<Result<Vec<(String, Value)>, ExprError>>()
+                        .map(Value::Record)
+                })
+                .collect::<Result<Vec<Value>, ExprError>>()?;
+            (
+                name.clone(),
+                Value::Record(vec![
+                    ("rows".into(), Value::List(kept)),
+                    ("total".into(), Value::Int(rows.len() as i128)),
+                ]),
+            )
+        }
+    })
+}

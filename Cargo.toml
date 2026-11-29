@@ -21,6 +21,8 @@ members = [
     "sce-build-wasm",
     "backends/rust/forge-runtime",
     "backends/rust/forge-conformance",
+    # The reference evaluator of a view (docs/adr/0151, D11), and the viewer's rules it proves T1 of.
+    "backends/rust/view-reference",
     "backends/rust/deploy-conformance",
     "backends/rust/feature-conformance",
     "backends/rust/link-runtime",
