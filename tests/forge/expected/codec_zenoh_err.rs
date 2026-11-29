@@ -342,7 +342,7 @@ pub trait CodecZenohErrSource {
     /// The `extensions` field.
     fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntrySource> + Clone, { usize::MAX }, 1>>;
     /// The `payload` field.
-    fn payload(&self) -> ::sce_forge_runtime::codec::Bytes<'_, 4294967295>;
+    fn payload(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 4294967295>;
 }
 
 impl<T: CodecZenohErrSource + ?Sized> CodecZenohErrSource for &T {
@@ -355,7 +355,7 @@ impl<T: CodecZenohErrSource + ?Sized> CodecZenohErrSource for &T {
     fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntrySource> + Clone, { usize::MAX }, 1>> {
         (**self).extensions()
     }
-    fn payload(&self) -> ::sce_forge_runtime::codec::Bytes<'_, 4294967295> {
+    fn payload(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 4294967295> {
         (**self).payload()
     }
 }
@@ -386,7 +386,7 @@ impl<'a> CodecZenohErrSource for CodecZenohErrParts<'a> {
     fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntrySource> + Clone, { usize::MAX }, 1>> {
         self.extensions.as_ref().map(|_l| _l.iter())
     }
-    fn payload(&self) -> ::sce_forge_runtime::codec::Bytes<'_, 4294967295> {
+    fn payload(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 4294967295> {
         self.payload
     }
 }
@@ -401,7 +401,7 @@ impl<S: CodecZenohErrStorage> CodecZenohErrSource for CodecZenohErrOwned<S> {
     fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntrySource> + Clone, { usize::MAX }, 1>> {
         self.extensions.as_ref().map(|_l| _l.list_iter())
     }
-    fn payload(&self) -> ::sce_forge_runtime::codec::Bytes<'_, 4294967295> {
+    fn payload(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 4294967295> {
         self.payload.as_bytes()
     }
 }
@@ -416,7 +416,7 @@ impl<'a> CodecZenohErrSource for CodecZenohErrView<'a> {
     fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntrySource> + Clone, { usize::MAX }, 1>> {
         self.extensions.as_ref().map(|_l| _l.iter())
     }
-    fn payload(&self) -> ::sce_forge_runtime::codec::Bytes<'_, 4294967295> {
+    fn payload(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 4294967295> {
         self.payload
     }
 }
@@ -468,7 +468,7 @@ impl CodecZenohErrWire {
             }
         }
         w.write_vle_u64(_d_payload_len)?;
-        w.write_bytes(src.payload().into_inner())?;
+        src.payload().write_to(w)?;
         Ok(())
     }
 

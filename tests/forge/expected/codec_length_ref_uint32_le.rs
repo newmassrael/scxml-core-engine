@@ -287,7 +287,7 @@ impl CodecLengthRefUint32LeWire {
         w.write_u8((_d_payload_len >> 8 & 0xFF) as u8)?;
         w.write_u8((_d_payload_len >> 16 & 0xFF) as u8)?;
         w.write_u8((_d_payload_len >> 24 & 0xFF) as u8)?;
-        w.write_bytes(src.payload().into_inner())?;
+        src.payload().write_to(w)?;
         Ok(())
     }
 

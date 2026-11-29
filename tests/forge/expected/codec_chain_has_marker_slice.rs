@@ -294,7 +294,7 @@ impl CodecChainHasMarkerSliceWire {
         let _d_size: u64 = ::sce_forge_runtime::codec::widen_usize(_n_d_size_0);
         w.write_vle_u16(src.kind())?;
         w.write_vle_u64(_d_size)?;
-        w.write_bytes(src.data().into_inner())?;
+        src.data().write_to(w)?;
         Ok(())
     }
 

@@ -284,7 +284,7 @@ impl CodecScoutZidBodyWire {
         let _n_d_zid_len_m1_0: usize = src.zid().len() - 1;
         let _d_zid_len_m1: u8 = _n_d_zid_len_m1_0 as u8;
         w.write_u8(_d_zid_len_m1)?;
-        w.write_bytes(src.zid().into_inner())?;
+        src.zid().write_to(w)?;
         Ok(())
     }
 

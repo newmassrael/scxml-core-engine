@@ -278,7 +278,7 @@ pub trait CodecZenohDeclExtKeyexprInnerSource {
     /// The `id` field.
     fn id(&self) -> u64;
     /// The `suffix` field.
-    fn suffix(&self) -> Option<::sce_forge_runtime::codec::Bytes<'_, 65535>>;
+    fn suffix(&self) -> Option<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 65535>>;
 }
 
 impl<T: CodecZenohDeclExtKeyexprInnerSource + ?Sized> CodecZenohDeclExtKeyexprInnerSource for &T {
@@ -288,7 +288,7 @@ impl<T: CodecZenohDeclExtKeyexprInnerSource + ?Sized> CodecZenohDeclExtKeyexprIn
     fn id(&self) -> u64 {
         (**self).id()
     }
-    fn suffix(&self) -> Option<::sce_forge_runtime::codec::Bytes<'_, 65535>> {
+    fn suffix(&self) -> Option<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 65535>> {
         (**self).suffix()
     }
 }
@@ -314,7 +314,7 @@ impl<'a> CodecZenohDeclExtKeyexprInnerSource for CodecZenohDeclExtKeyexprInnerPa
     fn id(&self) -> u64 {
         self.id
     }
-    fn suffix(&self) -> Option<::sce_forge_runtime::codec::Bytes<'_, 65535>> {
+    fn suffix(&self) -> Option<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 65535>> {
         self.suffix
     }
 }
@@ -326,7 +326,7 @@ impl<S: CodecZenohDeclExtKeyexprInnerStorage> CodecZenohDeclExtKeyexprInnerSourc
     fn id(&self) -> u64 {
         self.id
     }
-    fn suffix(&self) -> Option<::sce_forge_runtime::codec::Bytes<'_, 65535>> {
+    fn suffix(&self) -> Option<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 65535>> {
         self.suffix.as_ref().map(::sce_forge_runtime::codec::Bounded::as_bytes)
     }
 }
@@ -367,7 +367,7 @@ impl CodecZenohDeclExtKeyexprInnerWire {
         w.write_u8(_c_inner_header)?;
         w.write_vle_u64(src.id())?;
         if let Some(_v) = src.suffix() {
-            w.write_bytes(_v.into_inner())?;
+            _v.write_to(w)?;
         }
         Ok(())
     }

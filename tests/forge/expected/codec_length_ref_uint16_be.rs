@@ -285,7 +285,7 @@ impl CodecLengthRefUint16BeWire {
         let _d_payload_len: u16 = _n_d_payload_len_0 as u16;
         w.write_u8((_d_payload_len >> 8 & 0xFF) as u8)?;
         w.write_u8((_d_payload_len & 0xFF) as u8)?;
-        w.write_bytes(src.payload().into_inner())?;
+        src.payload().write_to(w)?;
         Ok(())
     }
 

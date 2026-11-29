@@ -264,14 +264,14 @@ pub trait CodecExtEncodingInfoSource {
     /// The `combined_id` field.
     fn combined_id(&self) -> u32;
     /// The fields `combined_id.has_schema` decides, held together (docs/adr/0065 §6 R4).
-    fn combined_id_has_schema(&self) -> CodecExtEncodingInfoCombinedIdHasSchema<::sce_forge_runtime::codec::Bytes<'_, 64>>;
+    fn combined_id_has_schema(&self) -> CodecExtEncodingInfoCombinedIdHasSchema<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 64>>;
 }
 
 impl<T: CodecExtEncodingInfoSource + ?Sized> CodecExtEncodingInfoSource for &T {
     fn combined_id(&self) -> u32 {
         (**self).combined_id()
     }
-    fn combined_id_has_schema(&self) -> CodecExtEncodingInfoCombinedIdHasSchema<::sce_forge_runtime::codec::Bytes<'_, 64>> {
+    fn combined_id_has_schema(&self) -> CodecExtEncodingInfoCombinedIdHasSchema<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 64>> {
         (**self).combined_id_has_schema()
     }
 }
@@ -293,7 +293,7 @@ pub struct CodecExtEncodingInfoParts<'a> {
 }
 
 impl<'a> CodecExtEncodingInfoSource for CodecExtEncodingInfoParts<'a> {
-    fn combined_id_has_schema(&self) -> CodecExtEncodingInfoCombinedIdHasSchema<::sce_forge_runtime::codec::Bytes<'_, 64>> {
+    fn combined_id_has_schema(&self) -> CodecExtEncodingInfoCombinedIdHasSchema<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 64>> {
         match &self.combined_id_has_schema {
             CodecExtEncodingInfoCombinedIdHasSchema::HasSchema { schema } => CodecExtEncodingInfoCombinedIdHasSchema::HasSchema { schema: *schema },
             CodecExtEncodingInfoCombinedIdHasSchema::NotHasSchema { schema_size } => CodecExtEncodingInfoCombinedIdHasSchema::NotHasSchema { schema_size: *schema_size },
@@ -305,7 +305,7 @@ impl<'a> CodecExtEncodingInfoSource for CodecExtEncodingInfoParts<'a> {
 }
 
 impl<S: CodecExtEncodingInfoStorage> CodecExtEncodingInfoSource for CodecExtEncodingInfoOwned<S> {
-    fn combined_id_has_schema(&self) -> CodecExtEncodingInfoCombinedIdHasSchema<::sce_forge_runtime::codec::Bytes<'_, 64>> {
+    fn combined_id_has_schema(&self) -> CodecExtEncodingInfoCombinedIdHasSchema<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 64>> {
         match &self.combined_id_has_schema {
             CodecExtEncodingInfoCombinedIdHasSchema::HasSchema { schema } => CodecExtEncodingInfoCombinedIdHasSchema::HasSchema { schema: schema.as_bytes() },
             CodecExtEncodingInfoCombinedIdHasSchema::NotHasSchema { schema_size } => CodecExtEncodingInfoCombinedIdHasSchema::NotHasSchema { schema_size: *schema_size },
@@ -355,7 +355,7 @@ impl CodecExtEncodingInfoWire {
         w.write_vle_u32(_c_combined_id)?;
         w.write_u8(_d_schema_size)?;
         if let Some(_v) = _m_schema {
-            w.write_bytes(_v.into_inner())?;
+            _v.write_to(w)?;
         }
         Ok(())
     }

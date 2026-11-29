@@ -340,7 +340,7 @@ impl CodecZenohSourceInfoWire {
         let _v_header_zidlen_m1: u8 = _n_d_header_zidlen_m1_0 as u8;
         let _c_header: u8 = (src.header() & !0xF0) | (_v_header_zidlen_m1 << 4);
         w.write_u8(_c_header)?;
-        w.write_bytes(src.zid().into_inner())?;
+        src.zid().write_to(w)?;
         w.write_vle_u32(src.eid())?;
         w.write_vle_u32(src.sn())?;
         Ok(())

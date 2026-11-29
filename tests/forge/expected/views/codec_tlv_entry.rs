@@ -313,7 +313,7 @@ impl CodecTlvEntryWire {
         let _d_entry_len: u8 = _n_d_entry_len_0 as u8;
         w.write_u8(src.entry_type())?;
         w.write_u8(_d_entry_len)?;
-        w.write_bytes(src.entry_body().into_inner())?;
+        src.entry_body().write_to(w)?;
         Ok(())
     }
 

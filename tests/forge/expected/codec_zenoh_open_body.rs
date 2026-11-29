@@ -224,7 +224,7 @@ pub trait CodecZenohOpenBodySource {
     /// The `initial_sn` field.
     fn initial_sn(&self) -> u64;
     /// The `cookie` field.
-    fn cookie(&self) -> Option<::sce_forge_runtime::codec::Bytes<'_, { usize::MAX }>>;
+    fn cookie(&self) -> Option<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, { usize::MAX }>>;
 }
 
 impl<T: CodecZenohOpenBodySource + ?Sized> CodecZenohOpenBodySource for &T {
@@ -234,7 +234,7 @@ impl<T: CodecZenohOpenBodySource + ?Sized> CodecZenohOpenBodySource for &T {
     fn initial_sn(&self) -> u64 {
         (**self).initial_sn()
     }
-    fn cookie(&self) -> Option<::sce_forge_runtime::codec::Bytes<'_, { usize::MAX }>> {
+    fn cookie(&self) -> Option<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, { usize::MAX }>> {
         (**self).cookie()
     }
 }
@@ -260,7 +260,7 @@ impl<'a> CodecZenohOpenBodySource for CodecZenohOpenBodyParts<'a> {
     fn initial_sn(&self) -> u64 {
         self.initial_sn
     }
-    fn cookie(&self) -> Option<::sce_forge_runtime::codec::Bytes<'_, { usize::MAX }>> {
+    fn cookie(&self) -> Option<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, { usize::MAX }>> {
         self.cookie
     }
 }
@@ -272,7 +272,7 @@ impl<S: CodecZenohOpenBodyStorage> CodecZenohOpenBodySource for CodecZenohOpenBo
     fn initial_sn(&self) -> u64 {
         self.initial_sn
     }
-    fn cookie(&self) -> Option<::sce_forge_runtime::codec::Bytes<'_, { usize::MAX }>> {
+    fn cookie(&self) -> Option<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, { usize::MAX }>> {
         self.cookie.as_ref().map(::sce_forge_runtime::codec::Bounded::as_bytes)
     }
 }
@@ -318,7 +318,7 @@ impl CodecZenohOpenBodyWire {
             w.write_vle_u64(_d_cookie_len)?;
         }
         if let Some(_v) = src.cookie() {
-            w.write_bytes(_v.into_inner())?;
+            _v.write_to(w)?;
         }
         Ok(())
     }

@@ -320,7 +320,7 @@ impl CodecDmaAlignedBasicWire {
         while w.position() < 32 {
             w.write_u8(0)?;
         }
-        w.write_bytes(src.aligned_payload().into_inner())?;
+        src.aligned_payload().write_to(w)?;
         Ok(())
     }
 

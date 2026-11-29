@@ -285,7 +285,7 @@ impl CodecOriginLeafWire {
         let _n_d_len_0: usize = src.data().len();
         let _d_len: u8 = _n_d_len_0 as u8;
         w.write_u8(_d_len)?;
-        w.write_bytes(src.data().into_inner())?;
+        src.data().write_to(w)?;
         Ok(())
     }
 

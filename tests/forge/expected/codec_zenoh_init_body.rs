@@ -307,9 +307,9 @@ pub trait CodecZenohInitBodySource {
     /// The `cbyte` field.
     fn cbyte(&self) -> u8;
     /// The `zid` field.
-    fn zid(&self) -> ::sce_forge_runtime::codec::Bytes<'_, 16, 1>;
+    fn zid(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 16, 1>;
     /// The `cookie` field.
-    fn cookie(&self) -> Option<::sce_forge_runtime::codec::Bytes<'_, 65535>>;
+    fn cookie(&self) -> Option<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 65535>>;
     /// The fields `S` decides, held together (docs/adr/0065 §6 R4).
     fn s(&self) -> Option<CodecZenohInitBodyS>;
 }
@@ -321,10 +321,10 @@ impl<T: CodecZenohInitBodySource + ?Sized> CodecZenohInitBodySource for &T {
     fn cbyte(&self) -> u8 {
         (**self).cbyte()
     }
-    fn zid(&self) -> ::sce_forge_runtime::codec::Bytes<'_, 16, 1> {
+    fn zid(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 16, 1> {
         (**self).zid()
     }
-    fn cookie(&self) -> Option<::sce_forge_runtime::codec::Bytes<'_, 65535>> {
+    fn cookie(&self) -> Option<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 65535>> {
         (**self).cookie()
     }
     fn s(&self) -> Option<CodecZenohInitBodyS> {
@@ -360,10 +360,10 @@ impl<'a> CodecZenohInitBodySource for CodecZenohInitBodyParts<'a> {
     fn cbyte(&self) -> u8 {
         self.cbyte
     }
-    fn zid(&self) -> ::sce_forge_runtime::codec::Bytes<'_, 16, 1> {
+    fn zid(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 16, 1> {
         self.zid
     }
-    fn cookie(&self) -> Option<::sce_forge_runtime::codec::Bytes<'_, 65535>> {
+    fn cookie(&self) -> Option<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 65535>> {
         self.cookie
     }
 }
@@ -378,10 +378,10 @@ impl<S: CodecZenohInitBodyStorage> CodecZenohInitBodySource for CodecZenohInitBo
     fn cbyte(&self) -> u8 {
         self.cbyte
     }
-    fn zid(&self) -> ::sce_forge_runtime::codec::Bytes<'_, 16, 1> {
+    fn zid(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 16, 1> {
         self.zid.as_bytes()
     }
-    fn cookie(&self) -> Option<::sce_forge_runtime::codec::Bytes<'_, 65535>> {
+    fn cookie(&self) -> Option<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 65535>> {
         self.cookie.as_ref().map(::sce_forge_runtime::codec::Bounded::as_bytes)
     }
 }
@@ -437,7 +437,7 @@ impl CodecZenohInitBodyWire {
         let _c_cbyte: u8 = (src.cbyte() & !0xF0) | (_v_cbyte_zid_len_m1 << 4);
         w.write_u8(src.version())?;
         w.write_u8(_c_cbyte)?;
-        w.write_bytes(src.zid().into_inner())?;
+        src.zid().write_to(w)?;
         if let Some(_v) = _m_sn_res {
             w.write_u8(_v)?;
         }
@@ -449,7 +449,7 @@ impl CodecZenohInitBodyWire {
             w.write_vle_u64(_d_cookie_len)?;
         }
         if let Some(_v) = src.cookie() {
-            w.write_bytes(_v.into_inner())?;
+            _v.write_to(w)?;
         }
         Ok(())
     }

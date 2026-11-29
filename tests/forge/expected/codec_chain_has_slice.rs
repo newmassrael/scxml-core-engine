@@ -294,7 +294,7 @@ impl CodecChainHasSliceWire {
         let _d_len: u64 = ::sce_forge_runtime::codec::widen_usize(_n_d_len_0);
         w.write_vle_u16(src.kind())?;
         w.write_vle_u64(_d_len)?;
-        w.write_bytes(src.bytes().into_inner())?;
+        src.bytes().write_to(w)?;
         Ok(())
     }
 

@@ -303,7 +303,7 @@ impl CodecLengthRefWire {
         let _d_len: u8 = _n_d_len_0 as u8;
         w.write_u8(src.msg_id())?;
         w.write_u8(_d_len)?;
-        w.write_bytes(src.payload().into_inner())?;
+        src.payload().write_to(w)?;
         Ok(())
     }
 

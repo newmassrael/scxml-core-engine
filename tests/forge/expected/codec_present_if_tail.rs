@@ -231,14 +231,14 @@ pub trait CodecPresentIfTailSource {
     /// The `flags` field.
     fn flags(&self) -> u8;
     /// The `payload` field.
-    fn payload(&self) -> Option<::sce_forge_runtime::codec::Bytes<'_, 64>>;
+    fn payload(&self) -> Option<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 64>>;
 }
 
 impl<T: CodecPresentIfTailSource + ?Sized> CodecPresentIfTailSource for &T {
     fn flags(&self) -> u8 {
         (**self).flags()
     }
-    fn payload(&self) -> Option<::sce_forge_runtime::codec::Bytes<'_, 64>> {
+    fn payload(&self) -> Option<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 64>> {
         (**self).payload()
     }
 }
@@ -259,7 +259,7 @@ impl<'a> CodecPresentIfTailSource for CodecPresentIfTailParts<'a> {
     fn flags(&self) -> u8 {
         self.flags
     }
-    fn payload(&self) -> Option<::sce_forge_runtime::codec::Bytes<'_, 64>> {
+    fn payload(&self) -> Option<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 64>> {
         self.payload
     }
 }
@@ -268,7 +268,7 @@ impl<S: CodecPresentIfTailStorage> CodecPresentIfTailSource for CodecPresentIfTa
     fn flags(&self) -> u8 {
         self.flags
     }
-    fn payload(&self) -> Option<::sce_forge_runtime::codec::Bytes<'_, 64>> {
+    fn payload(&self) -> Option<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 64>> {
         self.payload.as_ref().map(::sce_forge_runtime::codec::Bounded::as_bytes)
     }
 }
@@ -298,7 +298,7 @@ impl CodecPresentIfTailWire {
         let _c_flags: u8 = (src.flags() & !0x1) | u8::from(_p_flags_has_payload_0);
         w.write_u8(_c_flags)?;
         if let Some(_v) = src.payload() {
-            w.write_bytes(_v.into_inner())?;
+            _v.write_to(w)?;
         }
         Ok(())
     }

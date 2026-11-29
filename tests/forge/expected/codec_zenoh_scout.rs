@@ -254,7 +254,7 @@ pub trait CodecZenohScoutSource {
     /// The `cbyte` field.
     fn cbyte(&self) -> u8;
     /// The `zid` field.
-    fn zid(&self) -> Option<::sce_forge_runtime::codec::Bytes<'_, 16, 1>>;
+    fn zid(&self) -> Option<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 16, 1>>;
 }
 
 impl<T: CodecZenohScoutSource + ?Sized> CodecZenohScoutSource for &T {
@@ -264,7 +264,7 @@ impl<T: CodecZenohScoutSource + ?Sized> CodecZenohScoutSource for &T {
     fn cbyte(&self) -> u8 {
         (**self).cbyte()
     }
-    fn zid(&self) -> Option<::sce_forge_runtime::codec::Bytes<'_, 16, 1>> {
+    fn zid(&self) -> Option<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 16, 1>> {
         (**self).zid()
     }
 }
@@ -290,7 +290,7 @@ impl<'a> CodecZenohScoutSource for CodecZenohScoutParts<'a> {
     fn cbyte(&self) -> u8 {
         self.cbyte
     }
-    fn zid(&self) -> Option<::sce_forge_runtime::codec::Bytes<'_, 16, 1>> {
+    fn zid(&self) -> Option<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 16, 1>> {
         self.zid
     }
 }
@@ -302,7 +302,7 @@ impl<S: CodecZenohScoutStorage> CodecZenohScoutSource for CodecZenohScoutOwned<S
     fn cbyte(&self) -> u8 {
         self.cbyte
     }
-    fn zid(&self) -> Option<::sce_forge_runtime::codec::Bytes<'_, 16, 1>> {
+    fn zid(&self) -> Option<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 16, 1>> {
         self.zid.as_ref().map(::sce_forge_runtime::codec::Bounded::as_bytes)
     }
 }
@@ -341,7 +341,7 @@ impl CodecZenohScoutWire {
         w.write_u8(src.version())?;
         w.write_u8(_c_cbyte)?;
         if let Some(_v) = src.zid() {
-            w.write_bytes(_v.into_inner())?;
+            _v.write_to(w)?;
         }
         Ok(())
     }

@@ -321,7 +321,7 @@ pub trait CodecZenohQuerySource {
     /// The `consolidation` field.
     fn consolidation(&self) -> Option<u8>;
     /// The `parameters` field.
-    fn parameters(&self) -> Option<::sce_forge_runtime::codec::Bytes<'_, { usize::MAX }>>;
+    fn parameters(&self) -> Option<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, { usize::MAX }>>;
     /// The `extensions` field.
     fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntrySource> + Clone, { usize::MAX }>>;
 }
@@ -333,7 +333,7 @@ impl<T: CodecZenohQuerySource + ?Sized> CodecZenohQuerySource for &T {
     fn consolidation(&self) -> Option<u8> {
         (**self).consolidation()
     }
-    fn parameters(&self) -> Option<::sce_forge_runtime::codec::Bytes<'_, { usize::MAX }>> {
+    fn parameters(&self) -> Option<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, { usize::MAX }>> {
         (**self).parameters()
     }
     fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntrySource> + Clone, { usize::MAX }>> {
@@ -364,7 +364,7 @@ impl<'a> CodecZenohQuerySource for CodecZenohQueryParts<'a> {
     fn consolidation(&self) -> Option<u8> {
         self.consolidation
     }
-    fn parameters(&self) -> Option<::sce_forge_runtime::codec::Bytes<'_, { usize::MAX }>> {
+    fn parameters(&self) -> Option<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, { usize::MAX }>> {
         self.parameters
     }
     fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntrySource> + Clone, { usize::MAX }>> {
@@ -379,7 +379,7 @@ impl<S: CodecZenohQueryStorage> CodecZenohQuerySource for CodecZenohQueryOwned<S
     fn consolidation(&self) -> Option<u8> {
         self.consolidation
     }
-    fn parameters(&self) -> Option<::sce_forge_runtime::codec::Bytes<'_, { usize::MAX }>> {
+    fn parameters(&self) -> Option<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, { usize::MAX }>> {
         self.parameters.as_ref().map(::sce_forge_runtime::codec::Bounded::as_bytes)
     }
     fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntrySource> + Clone, { usize::MAX }>> {
@@ -394,7 +394,7 @@ impl<'a> CodecZenohQuerySource for CodecZenohQueryView<'a> {
     fn consolidation(&self) -> Option<u8> {
         self.consolidation
     }
-    fn parameters(&self) -> Option<::sce_forge_runtime::codec::Bytes<'_, { usize::MAX }>> {
+    fn parameters(&self) -> Option<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, { usize::MAX }>> {
         self.parameters
     }
     fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntrySource> + Clone, { usize::MAX }>> {
@@ -442,7 +442,7 @@ impl CodecZenohQueryWire {
             w.write_vle_u64(_d_parameters_len)?;
         }
         if let Some(_v) = src.parameters() {
-            w.write_bytes(_v.into_inner())?;
+            _v.write_to(w)?;
         }
         if let Some(_v) = src.extensions() {
             for _e in _v {

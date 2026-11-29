@@ -286,7 +286,7 @@ impl CodecZenohFragmentWire {
     #[doc(hidden)]
     pub fn write_source<S: CodecZenohFragmentSource + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
         w.write_vle_u64(src.sn())?;
-        w.write_bytes(src.payload().into_inner())?;
+        src.payload().write_to(w)?;
         Ok(())
     }
 

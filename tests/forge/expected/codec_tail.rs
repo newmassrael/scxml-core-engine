@@ -301,7 +301,7 @@ impl CodecTailWire {
     pub fn write_source<S: CodecTailSource + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
         w.write_u8(src.msg_id())?;
         w.write_u8(src.status())?;
-        w.write_bytes(src.payload().into_inner())?;
+        src.payload().write_to(w)?;
         Ok(())
     }
 

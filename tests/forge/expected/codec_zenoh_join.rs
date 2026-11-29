@@ -286,7 +286,7 @@ pub trait CodecZenohJoinSource {
     /// The `cbyte` field.
     fn cbyte(&self) -> u8;
     /// The `zid` field.
-    fn zid(&self) -> ::sce_forge_runtime::codec::Bytes<'_, 16, 1>;
+    fn zid(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 16, 1>;
     /// The `lease` field.
     fn lease(&self) -> u64;
     /// The `next_sn_reliable` field.
@@ -304,7 +304,7 @@ impl<T: CodecZenohJoinSource + ?Sized> CodecZenohJoinSource for &T {
     fn cbyte(&self) -> u8 {
         (**self).cbyte()
     }
-    fn zid(&self) -> ::sce_forge_runtime::codec::Bytes<'_, 16, 1> {
+    fn zid(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 16, 1> {
         (**self).zid()
     }
     fn lease(&self) -> u64 {
@@ -353,7 +353,7 @@ impl<'a> CodecZenohJoinSource for CodecZenohJoinParts<'a> {
     fn cbyte(&self) -> u8 {
         self.cbyte
     }
-    fn zid(&self) -> ::sce_forge_runtime::codec::Bytes<'_, 16, 1> {
+    fn zid(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 16, 1> {
         self.zid
     }
     fn lease(&self) -> u64 {
@@ -377,7 +377,7 @@ impl<S: CodecZenohJoinStorage> CodecZenohJoinSource for CodecZenohJoinOwned<S> {
     fn cbyte(&self) -> u8 {
         self.cbyte
     }
-    fn zid(&self) -> ::sce_forge_runtime::codec::Bytes<'_, 16, 1> {
+    fn zid(&self) -> ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 16, 1> {
         self.zid.as_bytes()
     }
     fn lease(&self) -> u64 {
@@ -428,7 +428,7 @@ impl CodecZenohJoinWire {
         let _c_cbyte: u8 = (src.cbyte() & !0xF0) | (_v_cbyte_zid_len_m1 << 4);
         w.write_u8(src.version())?;
         w.write_u8(_c_cbyte)?;
-        w.write_bytes(src.zid().into_inner())?;
+        src.zid().write_to(w)?;
         if let Some(_v) = _m_sn_res {
             w.write_u8(_v)?;
         }

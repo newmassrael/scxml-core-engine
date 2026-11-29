@@ -280,7 +280,7 @@ impl CodecZenohExtZbufWire {
         let _n_d_value_len_0: usize = src.value().len();
         let _d_value_len: u64 = ::sce_forge_runtime::codec::widen_usize(_n_d_value_len_0);
         w.write_vle_u64(_d_value_len)?;
-        w.write_bytes(src.value().into_inner())?;
+        src.value().write_to(w)?;
         Ok(())
     }
 

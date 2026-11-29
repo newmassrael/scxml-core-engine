@@ -416,14 +416,14 @@ pub trait CodecChainHasEnvelopeSource {
     /// The `header` field.
     fn header(&self) -> u8;
     /// The fields `extensions.has(0x2)` decides, held together (docs/adr/0065 §6 R4).
-    fn extensions_has_0x2(&self) -> CodecChainHasEnvelopeExtensionsHas0x2<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntrySource> + Clone, 4>, ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_chain_has_slice::CodecChainHasSliceSource> + Clone, 4>, ::sce_forge_runtime::codec::Bytes<'_, 256>>;
+    fn extensions_has_0x2(&self) -> CodecChainHasEnvelopeExtensionsHas0x2<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntrySource> + Clone, 4>, ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_chain_has_slice::CodecChainHasSliceSource> + Clone, 4>, ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 256>>;
 }
 
 impl<T: CodecChainHasEnvelopeSource + ?Sized> CodecChainHasEnvelopeSource for &T {
     fn header(&self) -> u8 {
         (**self).header()
     }
-    fn extensions_has_0x2(&self) -> CodecChainHasEnvelopeExtensionsHas0x2<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntrySource> + Clone, 4>, ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_chain_has_slice::CodecChainHasSliceSource> + Clone, 4>, ::sce_forge_runtime::codec::Bytes<'_, 256>> {
+    fn extensions_has_0x2(&self) -> CodecChainHasEnvelopeExtensionsHas0x2<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntrySource> + Clone, 4>, ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_chain_has_slice::CodecChainHasSliceSource> + Clone, 4>, ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 256>> {
         (**self).extensions_has_0x2()
     }
 }
@@ -445,7 +445,7 @@ pub struct CodecChainHasEnvelopeParts<'a> {
 }
 
 impl<'a> CodecChainHasEnvelopeSource for CodecChainHasEnvelopeParts<'a> {
-    fn extensions_has_0x2(&self) -> CodecChainHasEnvelopeExtensionsHas0x2<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntrySource> + Clone, 4>, ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_chain_has_slice::CodecChainHasSliceSource> + Clone, 4>, ::sce_forge_runtime::codec::Bytes<'_, 256>> {
+    fn extensions_has_0x2(&self) -> CodecChainHasEnvelopeExtensionsHas0x2<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntrySource> + Clone, 4>, ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_chain_has_slice::CodecChainHasSliceSource> + Clone, 4>, ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 256>> {
         match &self.extensions_has_0x2 {
             CodecChainHasEnvelopeExtensionsHas0x2::Has0x2 { extensions, slices } => CodecChainHasEnvelopeExtensionsHas0x2::Has0x2 { extensions: extensions.iter(), slices: slices.iter() },
             CodecChainHasEnvelopeExtensionsHas0x2::NotHas0x2 { extensions, payload } => CodecChainHasEnvelopeExtensionsHas0x2::NotHas0x2 { extensions: extensions.as_ref().map(|_e| _e.iter()), payload: *payload },
@@ -457,7 +457,7 @@ impl<'a> CodecChainHasEnvelopeSource for CodecChainHasEnvelopeParts<'a> {
 }
 
 impl<S: CodecChainHasEnvelopeStorage> CodecChainHasEnvelopeSource for CodecChainHasEnvelopeOwned<S> {
-    fn extensions_has_0x2(&self) -> CodecChainHasEnvelopeExtensionsHas0x2<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntrySource> + Clone, 4>, ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_chain_has_slice::CodecChainHasSliceSource> + Clone, 4>, ::sce_forge_runtime::codec::Bytes<'_, 256>> {
+    fn extensions_has_0x2(&self) -> CodecChainHasEnvelopeExtensionsHas0x2<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntrySource> + Clone, 4>, ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_chain_has_slice::CodecChainHasSliceSource> + Clone, 4>, ::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 256>> {
         match &self.extensions_has_0x2 {
             CodecChainHasEnvelopeExtensionsHas0x2::Has0x2 { extensions, slices } => CodecChainHasEnvelopeExtensionsHas0x2::Has0x2 { extensions: extensions.list_iter(), slices: slices.list_iter() },
             CodecChainHasEnvelopeExtensionsHas0x2::NotHas0x2 { extensions, payload } => CodecChainHasEnvelopeExtensionsHas0x2::NotHas0x2 { extensions: extensions.as_ref().map(|_e| _e.list_iter()), payload: payload.as_bytes() },
@@ -515,7 +515,7 @@ impl CodecChainHasEnvelopeWire {
             w.write_vle_u64(_d_payload_len)?;
         }
         if let Some(_v) = _m_payload {
-            w.write_bytes(_v.into_inner())?;
+            _v.write_to(w)?;
         }
         if matches!(src.extensions_has_0x2(), CodecChainHasEnvelopeExtensionsHas0x2::Has0x2 { .. }) {
             w.write_vle_u32(_d_slice_count)?;

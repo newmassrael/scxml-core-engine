@@ -304,7 +304,7 @@ impl CodecZenohTimestampWire {
         let _d_zid_len: u64 = ::sce_forge_runtime::codec::widen_usize(_n_d_zid_len_0);
         w.write_vle_u64(src.time())?;
         w.write_vle_u64(_d_zid_len)?;
-        w.write_bytes(src.zid().into_inner())?;
+        src.zid().write_to(w)?;
         Ok(())
     }
 

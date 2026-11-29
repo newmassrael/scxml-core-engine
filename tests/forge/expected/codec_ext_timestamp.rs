@@ -297,7 +297,7 @@ impl CodecExtTimestampWire {
         let _d_zid_size: u8 = _n_d_zid_size_0 as u8;
         w.write_vle_u64(src.time())?;
         w.write_u8(_d_zid_size)?;
-        w.write_bytes(src.zid().into_inner())?;
+        src.zid().write_to(w)?;
         Ok(())
     }
 

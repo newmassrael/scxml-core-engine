@@ -322,7 +322,7 @@ impl CodecFixedAfterLengthrefWire {
         w.write_u8(src.header())?;
         w.write_u8((_d_payload_len & 0xFF) as u8)?;
         w.write_u8((_d_payload_len >> 8 & 0xFF) as u8)?;
-        w.write_bytes(src.payload().into_inner())?;
+        src.payload().write_to(w)?;
         w.write_u8((src.crc32() & 0xFF) as u8)?;
         w.write_u8((src.crc32() >> 8 & 0xFF) as u8)?;
         w.write_u8((src.crc32() >> 16 & 0xFF) as u8)?;

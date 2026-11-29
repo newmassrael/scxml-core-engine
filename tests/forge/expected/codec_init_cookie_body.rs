@@ -227,14 +227,14 @@ pub trait CodecInitCookieBodySource {
     /// The `version` field.
     fn version(&self) -> u8;
     /// The `cookie` field.
-    fn cookie(&self) -> Option<::sce_forge_runtime::codec::Bytes<'_, 64>>;
+    fn cookie(&self) -> Option<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 64>>;
 }
 
 impl<T: CodecInitCookieBodySource + ?Sized> CodecInitCookieBodySource for &T {
     fn version(&self) -> u8 {
         (**self).version()
     }
-    fn cookie(&self) -> Option<::sce_forge_runtime::codec::Bytes<'_, 64>> {
+    fn cookie(&self) -> Option<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 64>> {
         (**self).cookie()
     }
 }
@@ -255,7 +255,7 @@ impl<'a> CodecInitCookieBodySource for CodecInitCookieBodyParts<'a> {
     fn version(&self) -> u8 {
         self.version
     }
-    fn cookie(&self) -> Option<::sce_forge_runtime::codec::Bytes<'_, 64>> {
+    fn cookie(&self) -> Option<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 64>> {
         self.cookie
     }
 }
@@ -264,7 +264,7 @@ impl<S: CodecInitCookieBodyStorage> CodecInitCookieBodySource for CodecInitCooki
     fn version(&self) -> u8 {
         self.version
     }
-    fn cookie(&self) -> Option<::sce_forge_runtime::codec::Bytes<'_, 64>> {
+    fn cookie(&self) -> Option<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 64>> {
         self.cookie.as_ref().map(::sce_forge_runtime::codec::Bounded::as_bytes)
     }
 }
@@ -309,7 +309,7 @@ impl CodecInitCookieBodyWire {
             w.write_vle_u16(_d_cookie_size)?;
         }
         if let Some(_v) = src.cookie() {
-            w.write_bytes(_v.into_inner())?;
+            _v.write_to(w)?;
         }
         Ok(())
     }

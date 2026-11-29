@@ -284,7 +284,7 @@ impl CodecExtAttachmentWire {
         let _n_d_length_0: usize = src.body().len();
         let _d_length: u8 = _n_d_length_0 as u8;
         w.write_u8(_d_length)?;
-        w.write_bytes(src.body().into_inner())?;
+        src.body().write_to(w)?;
         Ok(())
     }
 

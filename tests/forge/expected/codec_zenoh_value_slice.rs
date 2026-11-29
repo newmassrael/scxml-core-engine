@@ -302,7 +302,7 @@ impl CodecZenohValueSliceWire {
         let _d_len: u64 = ::sce_forge_runtime::codec::widen_usize(_n_d_len_0);
         w.write_u8(src.kind())?;
         w.write_vle_u64(_d_len)?;
-        w.write_bytes(src.data().into_inner())?;
+        src.data().write_to(w)?;
         Ok(())
     }
 

@@ -318,7 +318,7 @@ impl CodecLengthRefDottedBasicWire {
         let _v_carrier_payload_len: u8 = _n_d_carrier_payload_len_0 as u8;
         let _c_carrier: u8 = (src.carrier() & !0xF0) | (_v_carrier_payload_len << 4);
         w.write_u8(_c_carrier)?;
-        w.write_bytes(src.payload().into_inner())?;
+        src.payload().write_to(w)?;
         Ok(())
     }
 

@@ -267,14 +267,14 @@ pub trait CodecPresentIfLengthRefSource {
     /// The `flags` field.
     fn flags(&self) -> u8;
     /// The fields `flags.has_payload` decides, held together (docs/adr/0065 §6 R4).
-    fn flags_has_payload(&self) -> CodecPresentIfLengthRefFlagsHasPayload<::sce_forge_runtime::codec::Bytes<'_, 32>>;
+    fn flags_has_payload(&self) -> CodecPresentIfLengthRefFlagsHasPayload<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 32>>;
 }
 
 impl<T: CodecPresentIfLengthRefSource + ?Sized> CodecPresentIfLengthRefSource for &T {
     fn flags(&self) -> u8 {
         (**self).flags()
     }
-    fn flags_has_payload(&self) -> CodecPresentIfLengthRefFlagsHasPayload<::sce_forge_runtime::codec::Bytes<'_, 32>> {
+    fn flags_has_payload(&self) -> CodecPresentIfLengthRefFlagsHasPayload<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 32>> {
         (**self).flags_has_payload()
     }
 }
@@ -296,7 +296,7 @@ pub struct CodecPresentIfLengthRefParts<'a> {
 }
 
 impl<'a> CodecPresentIfLengthRefSource for CodecPresentIfLengthRefParts<'a> {
-    fn flags_has_payload(&self) -> CodecPresentIfLengthRefFlagsHasPayload<::sce_forge_runtime::codec::Bytes<'_, 32>> {
+    fn flags_has_payload(&self) -> CodecPresentIfLengthRefFlagsHasPayload<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 32>> {
         match &self.flags_has_payload {
             CodecPresentIfLengthRefFlagsHasPayload::HasPayload { payload } => CodecPresentIfLengthRefFlagsHasPayload::HasPayload { payload: *payload },
             CodecPresentIfLengthRefFlagsHasPayload::NotHasPayload { payload_size } => CodecPresentIfLengthRefFlagsHasPayload::NotHasPayload { payload_size: *payload_size },
@@ -308,7 +308,7 @@ impl<'a> CodecPresentIfLengthRefSource for CodecPresentIfLengthRefParts<'a> {
 }
 
 impl<S: CodecPresentIfLengthRefStorage> CodecPresentIfLengthRefSource for CodecPresentIfLengthRefOwned<S> {
-    fn flags_has_payload(&self) -> CodecPresentIfLengthRefFlagsHasPayload<::sce_forge_runtime::codec::Bytes<'_, 32>> {
+    fn flags_has_payload(&self) -> CodecPresentIfLengthRefFlagsHasPayload<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 32>> {
         match &self.flags_has_payload {
             CodecPresentIfLengthRefFlagsHasPayload::HasPayload { payload } => CodecPresentIfLengthRefFlagsHasPayload::HasPayload { payload: payload.as_bytes() },
             CodecPresentIfLengthRefFlagsHasPayload::NotHasPayload { payload_size } => CodecPresentIfLengthRefFlagsHasPayload::NotHasPayload { payload_size: *payload_size },
@@ -358,7 +358,7 @@ impl CodecPresentIfLengthRefWire {
         w.write_u8(_c_flags)?;
         w.write_u8(_d_payload_size)?;
         if let Some(_v) = _m_payload {
-            w.write_bytes(_v.into_inner())?;
+            _v.write_to(w)?;
         }
         Ok(())
     }
