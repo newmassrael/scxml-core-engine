@@ -489,6 +489,37 @@ impl Transport for SimTransport {
         net.carry(now, &self.from, peer, &self.from, bytes, false);
         Ok(())
     }
+
+    /// One member of a group, reached over the one link between the two and read by the
+    /// group's name, as the member reads what the group carries: the answer to a vector, which
+    /// goes to the member that sent it alone (docs/adr/0085, section 3.4). Like a copy of what
+    /// the group carries it is lost on a link that is down, and not failed back. A member that
+    /// is not another member of a group the sender is in is refused.
+    fn transmit_to(
+        &mut self,
+        peer: &str,
+        member: &str,
+        bytes: &[u8],
+    ) -> Result<(), TransportFailure> {
+        let now = self.clock.now_ms();
+        let mut net = self.net.lock();
+        let reaches = member != self.from
+            && net.groups.get(peer).is_some_and(|members| {
+                members.contains(&self.from) && members.iter().any(|other| other == member)
+            });
+        if !reaches {
+            return Err(TransportFailure {
+                retryable: false,
+                message: Some(format!(
+                    "{member} is no other member of a group {} sends to as {peer}",
+                    self.from
+                )),
+                queue_full: None,
+            });
+        }
+        net.carry(now, &self.from, member, peer, bytes, true);
+        Ok(())
+    }
 }
 
 /// An actor's time and randomness: the world's clock, and ids and jitter drawn
