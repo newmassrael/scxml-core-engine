@@ -59,14 +59,18 @@ pub mod spec;
 
 /// No vertex: a number that is no vertex's, and a parent, a via, a first or a
 /// rank that is not there.
+#[cfg_attr(verus_only, verus_verify)]
 pub const NONE: u32 = u32::MAX;
 
 /// A vertex a search has not found.
+#[cfg_attr(verus_only, verus_verify)]
 pub const UNSEEN: u8 = 0;
 /// A vertex a search found, whose label may still fall.
+#[cfg_attr(verus_only, verus_verify)]
 pub const FOUND: u8 = 1;
 /// A vertex a search settled: its label is its least, and its arcs are
 /// scanned once.
+#[cfg_attr(verus_only, verus_verify)]
 pub const SETTLED: u8 = 2;
 
 /// The counts of a call's work (docs/adr/0165, D5 and C8).
@@ -4133,7 +4137,7 @@ fn breadth_first_is_the_specification(
             mark@.len() == n,
         decreases mark@.len() - k,
     {
-        if !clear_step(&mut k, mark) {
+        if !clear_step(&mut k, &mut *mark) {
             break;
         }
     }
@@ -4175,7 +4179,7 @@ fn breadth_first_is_the_specification(
                 lemma_tally_holds(mark@, n, UNSEEN, v);
             }
         }
-        if !bfs_seed_step(&mut k, roots, mark, hops, parent, through, queue, &mut search) {
+        if !bfs_seed_step(&mut k, roots, &mut *mark, &mut *hops, &mut *parent, &mut *through, &mut *queue, &mut search) {
             proof {
                 assert forall|v: int| #[trigger] spec::is_root(g, r, v) implies mark@[v] != UNSEEN by {
                     let j = choose|j: int| 0 <= j < r.len() && r[j] == v;
@@ -4258,7 +4262,7 @@ fn breadth_first_is_the_specification(
         proof {
             lemma_bfs_ready(start@, tails@, heads@, ranks@, roots@, mark@, hops@, parent@, through@, first@, queue@, search);
         }
-        if !bfs_step(start, heads, ranks, mark, hops, parent, through, first, queue, &mut search) {
+        if !bfs_step(start, heads, ranks, &mut *mark, &mut *hops, &mut *parent, &mut *through, &mut *first, &mut *queue, &mut search) {
             break;
         }
         proof {
@@ -4805,7 +4809,7 @@ fn shortest_paths_are_the_specification(
             mark@.len() == n,
         decreases mark@.len() - k,
     {
-        if !clear_step(&mut k, mark) {
+        if !clear_step(&mut k, &mut *mark) {
             break;
         }
     }
@@ -4820,7 +4824,7 @@ fn shortest_paths_are_the_specification(
             pos@.len() == n,
         decreases pos@.len() - k,
     {
-        if !fill_step(&mut k, pos, NONE) {
+        if !fill_step(&mut k, &mut *pos, NONE) {
             break;
         }
     }
@@ -4871,7 +4875,7 @@ fn shortest_paths_are_the_specification(
                     height(n) <= 32,
             ;
         }
-        if !dijkstra_seed_step(&mut k, roots, mark, dist, hops, parent, through, heap, pos, &mut search) {
+        if !dijkstra_seed_step(&mut k, roots, &mut *mark, &mut *dist, &mut *hops, &mut *parent, &mut *through, &mut *heap, &mut *pos, &mut search) {
             proof {
                 assert forall|v: int| #[trigger] spec::is_root(g, r, v) implies mark@[v] != UNSEEN by {
                     let j = choose|j: int| 0 <= j < r.len() && r[j] == v;
@@ -4923,7 +4927,7 @@ fn shortest_paths_are_the_specification(
                 first@, heap@, pos@, search,
             );
         }
-        if !dijkstra_step(start, heads, weights, ranks, mark, dist, hops, parent, through, first, heap, pos, &mut search) {
+        if !dijkstra_step(start, heads, weights, ranks, &mut *mark, &mut *dist, &mut *hops, &mut *parent, &mut *through, &mut *first, &mut *heap, &mut *pos, &mut search) {
             break;
         }
         proof {
@@ -5579,7 +5583,7 @@ fn topological_order_is_the_specification(
             indeg@.len() == n,
         decreases indeg@.len() - k,
     {
-        if !fill_step(&mut k, indeg, 0) {
+        if !fill_step(&mut k, &mut *indeg, 0) {
             break;
         }
     }
@@ -5594,7 +5598,7 @@ fn topological_order_is_the_specification(
             pos@.len() == n,
         decreases pos@.len() - k,
     {
-        if !fill_step(&mut k, pos, NONE) {
+        if !fill_step(&mut k, &mut *pos, NONE) {
             break;
         }
     }
@@ -5609,7 +5613,7 @@ fn topological_order_is_the_specification(
             rank@.len() == n,
         decreases rank@.len() - k,
     {
-        if !fill_step(&mut k, rank, NONE) {
+        if !fill_step(&mut k, &mut *rank, NONE) {
             break;
         }
     }
@@ -5633,7 +5637,7 @@ fn topological_order_is_the_specification(
                 lemma_count_bounds(into(tails@, heads@, scope@, v), i as int);
             }
         }
-        if !kahn_count_step(&mut i, tails, heads, scope, indeg, &mut search.work) {
+        if !kahn_count_step(&mut i, tails, heads, scope, &mut *indeg, &mut search.work) {
             break;
         }
         proof {
@@ -5683,7 +5687,7 @@ fn topological_order_is_the_specification(
                     height(n) <= 32,
             ;
         }
-        if !kahn_seed_step(&mut v, scope, indeg, heap, pos, &mut search) {
+        if !kahn_seed_step(&mut v, scope, &*indeg, &mut *heap, &mut *pos, &mut search) {
             break;
         }
         proof {
@@ -5711,7 +5715,7 @@ fn topological_order_is_the_specification(
         proof {
             lemma_kahn_ready(start@, tails@, heads@, scope@, indeg@, heap@, pos@, order@, rank@, search);
         }
-        if !kahn_step(start, heads, scope, indeg, heap, pos, order, rank, &mut search) {
+        if !kahn_step(start, heads, scope, &mut *indeg, &mut *heap, &mut *pos, &mut *order, &mut *rank, &mut search) {
             break;
         }
         proof {
@@ -5903,7 +5907,7 @@ fn witness_is_the_specification(
             pred@.len() == n,
         decreases pred@.len() - k,
     {
-        if !fill_step(&mut k, pred, NONE) {
+        if !fill_step(&mut k, &mut *pred, NONE) {
             break;
         }
     }
@@ -5918,7 +5922,7 @@ fn witness_is_the_specification(
             seen@.len() == n,
         decreases seen@.len() - k,
     {
-        if !fill_step(&mut k, seen, NONE) {
+        if !fill_step(&mut k, &mut *seen, NONE) {
             break;
         }
     }
@@ -5938,7 +5942,7 @@ fn witness_is_the_specification(
         decreases m - i,
     {
         let ghost (p0, i0) = (pred@, i as int);
-        if !pred_step(&mut i, tails, heads, scope, rank, pred, &mut work) {
+        if !pred_step(&mut i, tails, heads, scope, rank, &mut *pred, &mut work) {
             break;
         }
         proof {
@@ -6048,7 +6052,7 @@ fn witness_is_the_specification(
             }
         }
         let ghost (k0, x1, seen0, path0) = (k as int, x as int, seen@, path@);
-        if !walk_back_step(&mut x, &mut k, pred, seen, path) {
+        if !walk_back_step(&mut x, &mut k, &*pred, &mut *seen, &mut *path) {
             break;
         }
         proof {
@@ -6132,7 +6136,7 @@ fn witness_is_the_specification(
             j == k,
         decreases k - j,
     {
-        if !least_place_step(&mut j, &mut best, k, path) {
+        if !least_place_step(&mut j, &mut best, k, &*path) {
             break;
         }
     }
@@ -6157,7 +6161,7 @@ fn witness_is_the_specification(
             c == length,
         decreases length - c,
     {
-        if !write_cycle_step(&mut c, from, best, length, path, cycle) {
+        if !write_cycle_step(&mut c, from, best, length, &*path, &mut *cycle) {
             break;
         }
     }
