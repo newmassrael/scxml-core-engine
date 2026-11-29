@@ -897,6 +897,93 @@ libraries (landing 7) follow the release pipeline. The publication of the Rust c
 Kotlin module to a registry, and of a prebuilt `sce-codegen` per platform (Consequences), waits on
 an owner's registry accounts and on publishing the Rust runtime chain the Mesh crate depends on.
 
+## Amendment (2026-11-29): a generator serving a checkout that is not its own
+
+**The defect.** Section 7 and answer 6 promise that a consumer that pins SCE by a commit builds the generated part of
+its Rust crate in its build script, with `sce-build` as a build-dependency. That route did not work. A crate outside
+this repository that took `sce-build` (feature `cli`) as a git build-dependency, declared its trees in its own
+`tools/codegen/trees/<tree>.toml` and called `sce_build::action::build_script::serve_generator_runs()` and then
+`materialize_trees(&["<tree>"])` stopped at `cannot read witness member <checkout>/sce-build/Cargo.toml`. The action
+layer took the checkout it generates for to be the generator's own source tree:
+
+- the generator was named by the digest of the checkout's witness (`GeneratorIdentity::of_checkout`), and compared
+  with the digest the binary carries, so a checkout without the witness could not name its generator at all;
+- every run was given `SCE_TEMPLATE_DIR=tools/codegen/templates` and `SCE_WORKSPACE_ROOT=.`, relative to a checkout
+  that holds no templates, and a run that reads outside its checkout is refused (`GenerationError::ReadOutside`);
+- the forge schema was found by searching for an SCE tree from where the run starts
+  (`xsd_validator::find_schema_path`), so a consumer's run either skipped validation or read a tree its key does not
+  name;
+- `sce-codegen materialize` and `fleet-compare` found their checkout by its template tree.
+
+**Decision.** A generator is named by the generator that runs, and its run-time files belong to the generator unless
+the checkout is the generator's own source tree. That is how a hermetic build names a tool: REAPI and Bazel name a
+tool by the digest of the tool and its runfiles, and Nix names a builder by its own hash, never by the tree it is
+asked about.
+
+1. **One constructor decides from the checkout.** `Generator::for_checkout` (through `GeneratorIdentity::of_checkout`)
+   is the one way the action layer makes the generator of a checkout: the build script's `materialize_trees`,
+   `sce-codegen materialize` and `fleet-compare` call it, and none of them decides on its own.
+   - **Self-hosted**: the checkout holds the generator's sources (`generator_witness::holds_generator_sources`: its
+     `sce-build/Cargo.toml` or `sce-build/build.rs` is there; one that holds them and whose witness cannot be read
+     is refused for the member it lacks). Nothing changes: the generator is named by the digest of the checkout's
+     witness, a binary built from other sources is refused (`StaleGenerator`), and its runs read the templates from
+     the checkout as inputs of each generation. The new platform property `sce.generator.run-time` says so with the
+     fixed value `input-root`.
+   - **Serving**: any other checkout. The generator is named by the source digest it carries
+     (`GENERATOR_SOURCE_DIGEST`), and one that carries none (`unavailable`: a build that could not read its source
+     closure) is refused (`IdentityError::Unwitnessed`), since every such build would share one key. Its run-time
+     files, the template tree and the schemas a run reads (`generator_witness::RUN_TIME_TREE`, `RUN_TIME_SCHEMAS`),
+     are the copies compiled into it, named by the digest `build.rs` takes of what it embeds
+     (`generator_witness::run_time_digest_hex`, carried as `GENERATOR_RUN_TIME_DIGEST`): the value of
+     `sce.generator.run-time`, and `generator.run_time` of `generated-provenance.json`. `build.rs` watches each
+     template and schema, so the value describes the copies the binary holds.
+2. **A serving run reads the copies compiled in, never the disk.** It is given `SCE_RUN_TIME_FILES=compiled-in` in
+   place of `SCE_TEMPLATE_DIR`, and `SCE_WORKSPACE_ROOT=.` as before, which a serving checkout satisfies: nothing a
+   generation runs asks that root for templates. `sce_build::run_time_files` holds the one decision, read once per
+   run, and every read of the template tree goes through it: `generator::template_scope` (what `load_templates`
+   registers and what a depfile names; a compiled-in template is no prerequisite, the program is), the forge
+   templates (`template_registry::scope_of`, the one compiled-in scope the WASM build, the forge loader and the
+   statechart loader share), the mesh templates, and the conformance fragments. The compiled-in tree is addressed by
+   the path it has in the generator's sources, so a template directory is spelled one way whichever copy a run
+   reads, and which copy it is read from is the run's, never the path's. A run told to read the copies and also
+   given `SCE_TEMPLATE_DIR` or `SCE_SCHEMAS_DIR` is refused rather than given either. The schemas are compiled in
+   too. libxml2 resolves an `xs:import` against the location of the importing schema, and a schema parsed from memory
+   has none, so the forge schema would look for its extension schema in the working directory, the consumer's
+   checkout. So the compiled-in schemas are placed, whole and once, in a directory of the system's temporary
+   directory named by the run-time digest that is taken only when it holds exactly those bytes, and libxml2 reads
+   them there (`run_time_files::compiled_in_schema_root`), the shape the formatter's default style already has.
+3. **Every read of the SCE tree a generation can make.** `document_files_pass_through_confine.rs` lists every place
+   the generator opens a file of its own installation (`Why::Installation`). A generation reaches the template base
+   (`locate_template_base`), the template loader, the mesh templates, the conformance fragments and the forge
+   schema, and each is routed through `run_time_files`. A consumer's generation cannot reach the others: the witness
+   walk is read by `verify-generator` and by a self-hosted identity; `find_project_root` serves `generate-w3c`, a
+   command over this repository's own W3C suite; `locate_workspace_root` serves `verify-generator`, `materialize`
+   and `fleet-compare`, which are no generations (and the last two now find their checkout by
+   `tools/codegen/trees`); the formatter and the toolchain are tools outside the SCE tree, which a key names by
+   their version; the standard library and the kind examples were compiled in and witnessed already.
+
+**Alternatives rejected.**
+
+- *A path to the generator's tree in the run's environment* (the SCE checkout Cargo fetched, named by
+  `SCE_TEMPLATE_DIR` or a search from the build script's package): it names a location. A key that names it splits
+  the cache by machine and by Cargo's checkout directory, and a key that does not is silent about bytes the run
+  read.
+- *Copying the templates and schemas into the consumer's checkout before the runs*: it writes into a tree the
+  generator does not own, leaves files there for the consumer's version control to see, and makes every action read
+  copies that look like the consumer's own inputs.
+
+**What a consumer does.** Nothing new: the route of section 7 and the migration guide is the route that now works.
+The build script calls `serve_generator_runs()` first and `materialize_trees(&["<tree>"])` over its own
+`tools/codegen/trees`, and `sce-codegen materialize <tree> --into <dir>` works from the same checkout. A
+`generated-provenance.json` written there names the generator by `generator.source` and its compiled-in files by
+`generator.run_time`.
+
+Still owed: a self-hosted run reads the forge schemas from the checkout without naming them as inputs, as it did
+before this amendment; an edit to a schema there reaches no key until the generator is rebuilt from it. Held by
+`a_checkout_without_the_generators_sources_is_served_by_the_linked_generator`, the unit tests of
+`action::identity`, `action::generation` and `run_time_files`, and
+`generator_witness::tests::the_run_time_digest_names_the_templates_and_schemas_a_run_reads`.
+
 ## References
 
 - `scripts/regen_all_committed_trees.sh`, `scripts/lib/sce_generated_tree.sh`, `bx.toml` `[actions.regen-*]` and

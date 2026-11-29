@@ -2926,6 +2926,9 @@ that landing rather than at it.
   `backends/rust/tests/build.rs` does today; the Kotlin, Swift and C++ libraries call the generator,
   `sce-codegen materialize <tree> --into <checkout>`, which the consumer then needs on its machine (`cargo build
   --bin sce-codegen --features cli -p sce-build`).
+  The consumer's checkout holds none of the generator's sources, and needs none: the generator it links names itself
+  by what it carries and its runs read the templates and schemas compiled into it (ADR 0097, amendment of
+  2026-11-29), so the build script's `materialize_trees` and `sce-codegen materialize` both work in that checkout.
 - **Checking a release.** Each tree in `generated-provenance.json` names the generator (`generator.source`, the
   digest of its source closure), every action by its REAPI key with the Merkle roots of what it read and wrote, the
   digest of every file it read, and `output_tree`, the Merkle root of the files as written (SHA-256, written
