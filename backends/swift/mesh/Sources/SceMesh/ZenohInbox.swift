@@ -388,8 +388,23 @@ public final class ZenohInbox: Transport, Sendable {
     }
 
     public func transmit(peer: String, bytes: [UInt8]) -> TransportFailure? {
-        if !isPathSegment(peer) {
-            return TransportFailure(retryable: false, message: "peer name \"\(peer)\" is not a key chunk")
+        put(to: peer, as: machine, bytes: bytes)
+    }
+
+    /// One put on the inbox of the member alone, under the group's name: the member reads the last chunk
+    /// of the key as the peer the envelope came from, so it reads this as the group carries it and hands
+    /// it to its causal binding (docs/adr/0085, section 3.4). A causal binding names no sender, since its
+    /// changes are told apart by their tags, so the group's name in the key claims nothing of who wrote
+    /// them.
+    public func transmitTo(peer: String, member: String, bytes: [UInt8]) -> TransportFailure? {
+        put(to: member, as: peer, bytes: bytes)
+    }
+
+    /// Publish `bytes` on the inbox of `receiver` under the name `sender`, which `receiver` reads as the
+    /// peer they came from. Each name the key is made of must be a key chunk as it stands.
+    private func put(to receiver: String, as sender: String, bytes: [UInt8]) -> TransportFailure? {
+        if let name = [receiver, sender].first(where: { !isPathSegment($0) }) {
+            return TransportFailure(retryable: false, message: "peer name \"\(name)\" is not a key chunk")
         }
         // A session that has ended carries nothing, and the client is not asked: the core keeps the envelope
         // and sends it again, on this binding's successor if there is one.
@@ -399,7 +414,7 @@ public final class ZenohInbox: Transport, Sendable {
         // One envelope per put, and block rather than drop under congestion (section 20.2): the client is
         // required to do that, see `ZenohClient.put`.
         do throws(ZenohPutError) {
-            try client.put(key: ZenohInboxKeys.inbox(receiver: peer, sender: machine), payload: bytes)
+            try client.put(key: ZenohInboxKeys.inbox(receiver: receiver, sender: sender), payload: bytes)
             return nil
         } catch {
             return TransportFailure(retryable: error.retryable, message: error.message)
