@@ -287,6 +287,7 @@ pub fn sift_down(
     proof! {
         lemma_swap_down(heap@, pos@, held as int, keyed, dist@, hops@, i as int, child as int);
         lemma_height_of_child(i as int, child as int, held as int);
+        lemma_height_at_least_one(child as int + 1);
     }
     heap[i] = b;
     heap[child] = a;
@@ -774,6 +775,10 @@ pub fn dijkstra_step(
     pos: &mut [u32],
     search: &mut Search,
 ) -> bool {
+    #[cfg(verus_only)]
+    proof! {
+        lemma_height_nonneg(mark@.len() as int);
+    }
     let n = mark.len();
     if search.vertex != NONE {
         if search.at < search.end {
@@ -984,6 +989,10 @@ pub fn kahn_seed_step(
     pos: &mut [u32],
     search: &mut Search,
 ) -> bool {
+    #[cfg(verus_only)]
+    proof! {
+        lemma_height_nonneg(indeg@.len() as int);
+    }
     if *v >= indeg.len() {
         return false;
     }
@@ -1061,6 +1070,10 @@ pub fn kahn_step(
     rank: &mut [u32],
     search: &mut Search,
 ) -> bool {
+    #[cfg(verus_only)]
+    proof! {
+        lemma_height_nonneg(indeg@.len() as int);
+    }
     let n = indeg.len();
     if search.vertex != NONE {
         if search.at < search.end {
@@ -1263,6 +1276,7 @@ pub fn least_place_step(j: &mut u32, best: &mut u32, end: u32, path: &[u32]) -> 
         from <= best,
         (best as int) < from + length,
         (from as int) + (length as int) <= path@.len(),
+        (from as int) + (length as int) <= u32::MAX,
         old(cycle)@.len() >= length,
     ensures
         more == (*old(c) < length),
@@ -1424,19 +1438,28 @@ pub open spec fn least_child(
 /// Two heaps hold the same vertices.
 pub open spec fn same_members(a: Seq<u32>, b: Seq<u32>) -> bool {
     &&& a.len() == b.len()
-    &&& forall|v: int| 0 <= v < a.len() ==> (#[trigger] a[v] == NONE) == (b[v] == NONE)
+    &&& forall|v: int|
+        #![trigger a[v]]
+        #![trigger b[v]]
+        0 <= v < a.len() ==> (a[v] == NONE) == (b[v] == NONE)
 }
 
 /// `b` holds what `a` holds and `v`.
 pub open spec fn joined(a: Seq<u32>, b: Seq<u32>, v: int) -> bool {
     &&& a.len() == b.len()
-    &&& forall|x: int| 0 <= x < a.len() ==> (#[trigger] b[x] == NONE) == (a[x] == NONE && x != v)
+    &&& forall|x: int|
+        #![trigger a[x]]
+        #![trigger b[x]]
+        0 <= x < a.len() ==> (b[x] == NONE) == (a[x] == NONE && x != v)
 }
 
 /// `b` holds what `a` holds but `v`.
 pub open spec fn left_out(a: Seq<u32>, b: Seq<u32>, v: int) -> bool {
     &&& a.len() == b.len()
-    &&& forall|x: int| 0 <= x < a.len() ==> (#[trigger] b[x] == NONE) == (a[x] == NONE || x == v)
+    &&& forall|x: int|
+        #![trigger a[x]]
+        #![trigger b[x]]
+        0 <= x < a.len() ==> (b[x] == NONE) == (a[x] == NONE || x == v)
 }
 
 /// No element of the heap goes before its first.
@@ -1484,6 +1507,17 @@ pub proof fn lemma_height_at_least_one(k: int)
 {
     if k > 1 {
         lemma_height_at_least_one(k / 2);
+    }
+}
+
+/// A heap has no fewer than no levels.
+pub proof fn lemma_height_nonneg(k: int)
+    ensures
+        height(k) >= 0,
+    decreases k,
+{
+    if k > 1 {
+        lemma_height_nonneg(k / 2);
     }
 }
 
@@ -1601,8 +1635,11 @@ pub proof fn lemma_height_of_a_heap_of_numbers(k: int)
     requires
         0 <= k <= u32::MAX,
     ensures
-        height(k) <= 32,
+        0 <= height(k) <= 32,
 {
+    if k >= 1 {
+        lemma_height_at_least_one(k);
+    }
     lemma_two_to_32();
     lemma_height_below_a_power(k, 32);
 }
@@ -2302,6 +2339,7 @@ pub open spec fn search_shaped(
 ) -> bool {
     &&& start.len() == mark.len() + 1
     &&& mark.len() < NONE
+    &&& forall|v: int| 0 <= v < mark.len() ==> #[trigger] mark[v] <= SETTLED
     &&& ranks.len() == heads.len()
     &&& forall|u: int| 0 <= u < start.len() ==> ((#[trigger] start[u]) as int) <= heads.len()
     &&& forall|u: int| 0 <= u < mark.len() ==> #[trigger] start[u] <= start[u + 1]
@@ -2446,11 +2484,86 @@ pub open spec fn keeps(
         )
 }
 
+/// The values a label-setting search holds of its vertices: every label found
+/// is a walk's; a settled label is the least; the roots are found at zero; a
+/// settled vertex holds its parent, via and first; and the vertex whose row is
+/// under way is settled.
+pub open spec fn search_values(
+    g: spec::Graph,
+    roots: Seq<int>,
+    w: bool,
+    mark: Seq<u8>,
+    lab: Seq<(int, int)>,
+    parent: Seq<u32>,
+    through: Seq<u32>,
+    first: Seq<u32>,
+    cur: int,
+) -> bool {
+    &&& mark.len() == g.n
+    &&& lab.len() == g.n
+    &&& parent.len() == g.n
+    &&& through.len() == g.n
+    &&& first.len() == g.n
+    &&& forall|v: int| 0 <= v < g.n ==> #[trigger] mark[v] <= SETTLED
+    &&& forall|v: int| 0 <= v < g.n && mark[v] != UNSEEN ==> #[trigger] witnessed(g, roots, w, v, lab[v])
+    &&& forall|v: int|
+        0 <= v < g.n && mark[v] == SETTLED ==> #[trigger] spec::is_least(g, roots, w, v, lab[v])
+    &&& forall|v: int|
+        #[trigger] spec::is_root(g, roots, v) ==> mark[v] != UNSEEN && lab[v] == (0int, 0int)
+    &&& forall|v: int|
+        0 <= v < g.n && mark[v] == SETTLED && !spec::is_root(g, roots, v) ==> #[trigger] spec::is_parent(
+            g,
+            roots,
+            w,
+            v,
+            parent[v] as int,
+            through[v] as int,
+        )
+    &&& forall|v: int|
+        0 <= v < g.n && mark[v] == SETTLED ==> number(first[v]) == #[trigger] spec::first(g, roots, w, v)
+    &&& cur == -1 || (0 <= cur < g.n && mark[cur] == SETTLED)
+}
+
+/// A scanned arc never offers a lower label than its head holds.
+pub open spec fn search_arcs(g: spec::Graph, w: bool, mark: Seq<u8>, lab: Seq<(int, int)>, cur: int, at: int) -> bool {
+    forall|i: int| #[trigger]
+        scanned_arc(g, mark, i, cur, at) ==> mark[g.head[i]] != UNSEEN && !spec::below(
+            spec::extend(lab[g.tail[i]], g, w, i),
+            lab[g.head[i]],
+        )
+}
+
+/// A vertex found that is no root keeps its least scanned tight arc.
+pub open spec fn search_kept(
+    g: spec::Graph,
+    roots: Seq<int>,
+    w: bool,
+    mark: Seq<u8>,
+    lab: Seq<(int, int)>,
+    parent: Seq<u32>,
+    through: Seq<u32>,
+    cur: int,
+    at: int,
+) -> bool {
+    forall|v: int|
+        0 <= v < g.n && mark[v] == FOUND && !spec::is_root(g, roots, v) ==> #[trigger] keeps(
+            g,
+            w,
+            mark,
+            lab,
+            parent,
+            through,
+            v,
+            cur,
+            at,
+        )
+}
+
 /// What a label-setting search keeps true between its steps (Dijkstra 1959;
-/// CLRS Theorem 24.6): every label found is a walk's; a settled label is the
-/// least; the roots are found at zero; a scanned arc never offers a lower
-/// label than its head holds; a vertex found keeps its least scanned tight
-/// arc; a settled vertex holds its parent, via and first.
+/// CLRS Theorem 24.6): its values, its scanned arcs and the arcs its vertices
+/// keep. Opaque, so that a proof that carries it unfolds it only where it reads
+/// it.
+#[verifier::opaque]
 pub open spec fn searching(
     g: spec::Graph,
     roots: Seq<int>,
@@ -2463,40 +2576,9 @@ pub open spec fn searching(
     cur: int,
     at: int,
 ) -> bool {
-    &&& mark.len() == g.n
-    &&& lab.len() == g.n
-    &&& parent.len() == g.n
-    &&& through.len() == g.n
-    &&& first.len() == g.n
-    &&& forall|v: int| 0 <= v < g.n ==> (#[trigger] mark[v]) <= SETTLED
-    &&& forall|v: int| 0 <= v < g.n && (#[trigger] mark[v]) != UNSEEN ==> witnessed(g, roots, w, v, lab[v])
-    &&& forall|v: int|
-        0 <= v < g.n && (#[trigger] mark[v]) == SETTLED ==> spec::is_least(g, roots, w, v, lab[v])
-    &&& forall|v: int|
-        #[trigger] spec::is_root(g, roots, v) ==> mark[v] != UNSEEN && lab[v] == (0int, 0int)
-    &&& forall|i: int| #[trigger]
-        scanned_arc(g, mark, i, cur, at) ==> mark[g.head[i]] != UNSEEN && !spec::below(
-            spec::extend(lab[g.tail[i]], g, w, i),
-            lab[g.head[i]],
-        )
-    &&& forall|v: int|
-        0 <= v < g.n && (#[trigger] mark[v]) == FOUND && !spec::is_root(g, roots, v) ==> keeps(
-            g,
-            w,
-            mark,
-            lab,
-            parent,
-            through,
-            v,
-            cur,
-            at,
-        )
-    &&& forall|v: int|
-        0 <= v < g.n && (#[trigger] mark[v]) == SETTLED && !spec::is_root(g, roots, v)
-            ==> spec::is_parent(g, roots, w, v, parent[v] as int, through[v] as int)
-    &&& forall|v: int|
-        0 <= v < g.n && (#[trigger] mark[v]) == SETTLED ==> number(first[v]) == spec::first(g, roots, w, v)
-    &&& cur == -1 || (0 <= cur < g.n && mark[cur] == SETTLED)
+    &&& search_values(g, roots, w, mark, lab, parent, through, first, cur)
+    &&& search_arcs(g, w, mark, lab, cur, at)
+    &&& search_kept(g, roots, w, mark, lab, parent, through, cur, at)
 }
 
 /// The rows hold a graph the specification reads whole.
@@ -2561,6 +2643,8 @@ pub proof fn lemma_a_count_of_zero_is_a_root(
         lab[v].0 >= 0,
         lab[v].1 >= 0,
 {
+    reveal(searching);
+    assert(witnessed(g, roots, w, v, lab[v]));
     let p = choose|p: Seq<int>| #[trigger] spec::walk_to(g, roots, p, v) && spec::label(g, w, p) == lab[v];
     spec::lemma_walk_in_range(g, roots, p, v);
     spec::lemma_label_counts(g, w, p);
@@ -2590,6 +2674,7 @@ pub proof fn lemma_settled_label(
         lab[v] == spec::label_of(g, roots, w, v),
         lab[v].1 < g.n,
 {
+    reveal(searching);
     assert(spec::is_least(g, roots, w, v, lab[v]));
     let p = choose|p: Seq<int>| #[trigger] spec::walk_to(g, roots, p, v) && spec::label(g, w, p) == lab[v];
     assert(spec::walk_to(g, roots, p, v));
@@ -2624,6 +2709,7 @@ pub proof fn lemma_frontier_below(
         !spec::below(spec::label(g, w, p), lab[y]),
     decreases p.len(),
 {
+    reveal(searching);
     if p.len() == 0 {
         assert(spec::is_root(g, roots, z));
         assert(mark[z] <= SETTLED);
@@ -2651,10 +2737,149 @@ pub proof fn lemma_frontier_below(
     }
 }
 
+/// The vertex found of least label, once no row is under way, holds its least
+/// label (CLRS Theorem 24.6).
+pub proof fn lemma_settle_least(
+    g: spec::Graph,
+    roots: Seq<int>,
+    w: bool,
+    mark: Seq<u8>,
+    lab: Seq<(int, int)>,
+    parent: Seq<u32>,
+    through: Seq<u32>,
+    first: Seq<u32>,
+    u: int,
+)
+    requires
+        spec::well_formed(g),
+        searching(g, roots, w, mark, lab, parent, through, first, -1, 0),
+        0 <= u < g.n,
+        mark[u] == FOUND,
+        forall|v: int| 0 <= v < g.n && (#[trigger] mark[v]) == FOUND ==> !spec::below(lab[v], lab[u]),
+    ensures
+        spec::is_least(g, roots, w, u, lab[u]),
+        spec::reached(g, roots, u),
+        lab[u] == spec::label_of(g, roots, w, u),
+        lab[u].1 < g.n,
+{
+    reveal(searching);
+    assert forall|p: Seq<int>| #[trigger] spec::walk_to(g, roots, p, u) implies !spec::below(
+        spec::label(g, w, p),
+        lab[u],
+    ) by {
+        let y = lemma_frontier_below(g, roots, w, mark, lab, parent, through, first, p, u);
+        assert(mark[y] == FOUND);
+    }
+    assert(witnessed(g, roots, w, u, lab[u]));
+    assert(spec::is_least(g, roots, w, u, lab[u]));
+    let pu = choose|p: Seq<int>| #[trigger] spec::walk_to(g, roots, p, u) && spec::label(g, w, p) == lab[u];
+    assert(spec::walk_to(g, roots, pu, u));
+    spec::lemma_a_reached_vertex_has_a_least_label(g, roots, w, u);
+    spec::lemma_least_is_one(g, roots, w, u, lab[u], spec::label_of(g, roots, w, u));
+    spec::lemma_a_least_walk_is_a_path(g, roots, w, u);
+}
+
+/// A vertex whose least label is below the least label found is settled.
+pub proof fn lemma_settle_lower(
+    g: spec::Graph,
+    roots: Seq<int>,
+    w: bool,
+    mark: Seq<u8>,
+    lab: Seq<(int, int)>,
+    parent: Seq<u32>,
+    through: Seq<u32>,
+    first: Seq<u32>,
+    u: int,
+    x: int,
+)
+    requires
+        spec::well_formed(g),
+        searching(g, roots, w, mark, lab, parent, through, first, -1, 0),
+        0 <= u < g.n,
+        mark[u] == FOUND,
+        forall|v: int| 0 <= v < g.n && (#[trigger] mark[v]) == FOUND ==> !spec::below(lab[v], lab[u]),
+        spec::reached(g, roots, x),
+        spec::below(spec::label_of(g, roots, w, x), lab[u]),
+    ensures
+        mark[x] == SETTLED,
+{
+    if mark[x] != SETTLED {
+        spec::lemma_a_reached_vertex_has_a_least_label(g, roots, w, x);
+        let p = choose|p: Seq<int>| #[trigger] spec::walk_to(g, roots, p, x) && spec::label(g, w, p)
+            == spec::label_of(g, roots, w, x);
+        let y = lemma_frontier_below(g, roots, w, mark, lab, parent, through, first, p, x);
+        assert(!spec::below(lab[y], lab[u]));
+    }
+}
+
+/// The arc the vertex found of least label keeps is its parent's (CLRS
+/// Corollary 24.7): its scanned tight arcs are its tight arcs.
+pub proof fn lemma_settle_parent(
+    g: spec::Graph,
+    roots: Seq<int>,
+    w: bool,
+    mark: Seq<u8>,
+    lab: Seq<(int, int)>,
+    parent: Seq<u32>,
+    through: Seq<u32>,
+    first: Seq<u32>,
+    u: int,
+)
+    requires
+        spec::well_formed(g),
+        searching(g, roots, w, mark, lab, parent, through, first, -1, 0),
+        0 <= u < g.n,
+        mark[u] == FOUND,
+        forall|v: int| 0 <= v < g.n && (#[trigger] mark[v]) == FOUND ==> !spec::below(lab[v], lab[u]),
+        lab[u] == spec::label_of(g, roots, w, u),
+        !spec::is_root(g, roots, u),
+    ensures
+        spec::is_parent(g, roots, w, u, parent[u] as int, through[u] as int),
+        0 <= parent[u] < g.n,
+        mark[parent[u] as int] == SETTLED,
+{
+    reveal(searching);
+    assert(keeps(g, w, mark, lab, parent, through, u, -1, 0));
+    assert forall|i: int| #[trigger] lab_tight(g, w, mark, lab, i, u, -1, 0) implies spec::tight(
+        g,
+        roots,
+        w,
+        i,
+        u,
+    ) by {
+        lemma_settled_label(g, roots, w, mark, lab, parent, through, first, -1, 0, g.tail[i]);
+    }
+    assert forall|i: int| #[trigger] spec::tight(g, roots, w, i, u) implies lab_tight(
+        g,
+        w,
+        mark,
+        lab,
+        i,
+        u,
+        -1,
+        0,
+    ) by {
+        let t = g.tail[i];
+        spec::lemma_a_tight_arc_comes_from_below(g, roots, w, i, u);
+        lemma_settle_lower(g, roots, w, mark, lab, parent, through, first, u, t);
+        lemma_settled_label(g, roots, w, mark, lab, parent, through, first, -1, 0, t);
+    }
+    let i0 = choose|i: int| #[trigger] lab_tight(g, w, mark, lab, i, u, -1, 0) && g.tail[i] == parent[u]
+        as int && g.rank[i] == through[u] as int;
+    assert(spec::tight(g, roots, w, i0, u));
+    assert(scanned_arc(g, mark, i0, -1, 0));
+    assert forall|i: int| #[trigger] spec::tight(g, roots, w, i, u) implies spec::not_after(
+        (parent[u] as int, through[u] as int),
+        (g.tail[i], g.rank[i]),
+    ) by {
+        assert(lab_tight(g, w, mark, lab, i, u, -1, 0));
+    }
+    assert(spec::is_parent(g, roots, w, u, parent[u] as int, through[u] as int));
+}
+
 /// The vertex found of least label, once no row is under way: its label is
-/// its least; every vertex whose least label is lower is settled; the arc it
-/// keeps is its parent's (CLRS Theorem 24.6 and Corollary 24.7); and the first
-/// it is given is the specification's.
+/// its least; the arc it keeps is its parent's (CLRS Theorem 24.6 and
+/// Corollary 24.7).
 pub proof fn lemma_settle(
     g: spec::Graph,
     roots: Seq<int>,
@@ -2680,63 +2905,9 @@ pub proof fn lemma_settle(
         !spec::is_root(g, roots, u) ==> spec::is_parent(g, roots, w, u, parent[u] as int, through[u] as int)
             && 0 <= parent[u] < g.n && mark[parent[u] as int] == SETTLED,
 {
-    assert forall|p: Seq<int>| #[trigger] spec::walk_to(g, roots, p, u) implies !spec::below(
-        spec::label(g, w, p),
-        lab[u],
-    ) by {
-        let y = lemma_frontier_below(g, roots, w, mark, lab, parent, through, first, p, u);
-        assert(mark[y] == FOUND);
-    }
-    assert(witnessed(g, roots, w, u, lab[u]));
-    assert(spec::is_least(g, roots, w, u, lab[u]));
-    let pu = choose|p: Seq<int>| #[trigger] spec::walk_to(g, roots, p, u) && spec::label(g, w, p) == lab[u];
-    assert(spec::walk_to(g, roots, pu, u));
-    spec::lemma_a_reached_vertex_has_a_least_label(g, roots, w, u);
-    spec::lemma_least_is_one(g, roots, w, u, lab[u], spec::label_of(g, roots, w, u));
-    spec::lemma_a_least_walk_is_a_path(g, roots, w, u);
+    lemma_settle_least(g, roots, w, mark, lab, parent, through, first, u);
     if !spec::is_root(g, roots, u) {
-        assert(keeps(g, w, mark, lab, parent, through, u, -1, 0));
-        assert forall|i: int| #[trigger] lab_tight(g, w, mark, lab, i, u, -1, 0) implies spec::tight(
-            g,
-            roots,
-            w,
-            i,
-            u,
-        ) by {
-            lemma_settled_label(g, roots, w, mark, lab, parent, through, first, -1, 0, g.tail[i]);
-        }
-        assert forall|i: int| #[trigger] spec::tight(g, roots, w, i, u) implies lab_tight(
-            g,
-            w,
-            mark,
-            lab,
-            i,
-            u,
-            -1,
-            0,
-        ) by {
-            let t = g.tail[i];
-            spec::lemma_a_tight_arc_comes_from_below(g, roots, w, i, u);
-            if mark[t] != SETTLED {
-                spec::lemma_a_reached_vertex_has_a_least_label(g, roots, w, t);
-                let p = choose|p: Seq<int>| #[trigger] spec::walk_to(g, roots, p, t) && spec::label(g, w, p)
-                    == spec::label_of(g, roots, w, t);
-                let y = lemma_frontier_below(g, roots, w, mark, lab, parent, through, first, p, t);
-                assert(!spec::below(lab[y], lab[u]));
-            }
-            lemma_settled_label(g, roots, w, mark, lab, parent, through, first, -1, 0, t);
-        }
-        let i0 = choose|i: int| #[trigger] lab_tight(g, w, mark, lab, i, u, -1, 0) && g.tail[i]
-            == parent[u] as int && g.rank[i] == through[u] as int;
-        assert(spec::tight(g, roots, w, i0, u));
-        assert(scanned_arc(g, mark, i0, -1, 0));
-        assert forall|i: int| #[trigger] spec::tight(g, roots, w, i, u) implies spec::not_after(
-            (parent[u] as int, through[u] as int),
-            (g.tail[i], g.rank[i]),
-        ) by {
-            assert(lab_tight(g, w, mark, lab, i, u, -1, 0));
-        }
-        assert(spec::is_parent(g, roots, w, u, parent[u] as int, through[u] as int));
+        lemma_settle_parent(g, roots, w, mark, lab, parent, through, first, u);
     }
 }
 
@@ -2767,6 +2938,7 @@ pub proof fn lemma_settled_first(
     ensures
         number(first_as_settled(hops, parent, first, u as u32)) == spec::first(g, roots, w, u),
 {
+    reveal(searching);
     lemma_a_count_of_zero_is_a_root(g, roots, w, mark, lab, parent, through, first, -1, 0, u);
     if !spec::is_root(g, roots, u) {
         let p = parent[u] as int;
@@ -2819,6 +2991,7 @@ pub proof fn lemma_settled_state(
         lab[u].1 < g.n,
         lab[u] == spec::label_of(g, roots, w, u),
 {
+    reveal(searching);
     lemma_settle(g, roots, w, mark, lab, parent, through, first, u);
     lemma_settled_first(g, roots, w, mark, lab, hops, parent, through, first, u);
     let m = mark.update(u, SETTLED);
@@ -2912,6 +3085,7 @@ pub proof fn lemma_row_ends(
     ensures
         searching(g, roots, w, mark, lab, parent, through, first, -1, 0),
 {
+    reveal(searching);
     assert forall|i: int| scanned_arc(g, mark, i, -1, 0) == scanned_arc(g, mark, i, u, at) by {
         if spec::is_arc(g, i) && g.tail[i] == u {
             assert(i < at);
@@ -2974,6 +3148,7 @@ pub proof fn lemma_scan_keeps(
     ensures
         searching(g, roots, w, mark, lab, parent, through, first, u, i + 1),
 {
+    reveal(searching);
     assert forall|j: int| #[trigger] scanned_arc(g, mark, j, u, i + 1) implies mark[g.head[j]] != UNSEEN
         && !spec::below(spec::extend(lab[g.tail[j]], g, w, j), lab[g.head[j]]) by {
         if j != i {
@@ -3006,6 +3181,196 @@ pub proof fn lemma_scan_keeps(
     }
 }
 
+/// An arc scanned whose head was not found: the values the search holds.
+pub proof fn lemma_scan_finds_values(
+    g: spec::Graph,
+    roots: Seq<int>,
+    w: bool,
+    mark: Seq<u8>,
+    lab: Seq<(int, int)>,
+    parent: Seq<u32>,
+    through: Seq<u32>,
+    first: Seq<u32>,
+    u: int,
+    i: int,
+)
+    requires
+        spec::well_formed(g),
+        searching(g, roots, w, mark, lab, parent, through, first, u, i),
+        0 <= u < g.n,
+        g.tail[i] == u,
+        spec::is_arc(g, i),
+        mark[g.head[i]] == UNSEEN,
+        0 <= g.rank[i] <= u32::MAX,
+    ensures
+        search_values(g, roots, w, mark.update(g.head[i], FOUND), lab.update(g.head[i], spec::extend(lab[u], g, w, i)), parent.update(g.head[i], u as u32), through.update(g.head[i], g.rank[i] as u32), first, u),
+{
+    reveal(searching);
+    let h = g.head[i];
+    let m = mark.update(h, FOUND);
+    let l = lab.update(h, spec::extend(lab[u], g, w, i));
+    let p = parent.update(h, u as u32);
+    let v2 = through.update(h, g.rank[i] as u32);
+    assert(h != u);
+    assert(witnessed(g, roots, w, u, lab[u]));
+    let pu = choose|q: Seq<int>| #[trigger] spec::walk_to(g, roots, q, u) && spec::label(g, w, q) == lab[u];
+    spec::lemma_walk_push(g, roots, pu, i);
+    spec::lemma_label_push(g, w, pu, i);
+    assert(spec::walk_to(g, roots, pu.push(i), h));
+    assert forall|v: int| 0 <= v < g.n && m[v] != UNSEEN implies #[trigger] witnessed(g, roots, w, v, l[v]) by {
+        if v != h {
+            assert(mark[v] != UNSEEN);
+            assert(witnessed(g, roots, w, v, lab[v]));
+        }
+    }
+    assert forall|v: int| 0 <= v < g.n && m[v] == SETTLED implies #[trigger] spec::is_least(g, roots, w, v, l[v]) by {
+        assert(mark[v] == SETTLED);
+        assert(spec::is_least(g, roots, w, v, lab[v]));
+    }
+    assert forall|v: int| #[trigger] spec::is_root(g, roots, v) implies m[v] != UNSEEN && l[v] == (0int, 0int) by {
+        assert(mark[v] != UNSEEN);
+    }
+    assert forall|v: int| 0 <= v < g.n && m[v] == SETTLED && !spec::is_root(g, roots, v) implies #[trigger] spec::is_parent(
+        g,
+        roots,
+        w,
+        v,
+        p[v] as int,
+        v2[v] as int,
+    ) by {
+        assert(mark[v] == SETTLED);
+        assert(spec::is_parent(g, roots, w, v, parent[v] as int, through[v] as int));
+    }
+    assert forall|v: int| 0 <= v < g.n && m[v] == SETTLED implies number(first[v]) == #[trigger] spec::first(
+        g,
+        roots,
+        w,
+        v,
+    ) by {
+        assert(mark[v] == SETTLED);
+    }
+    assert forall|v: int| 0 <= v < g.n implies #[trigger] m[v] <= SETTLED by {
+        assert(mark[v] <= SETTLED);
+    }
+}
+
+/// An arc scanned whose head was not found: the arcs scanned, the new one
+/// among them.
+pub proof fn lemma_scan_finds_arcs(
+    g: spec::Graph,
+    roots: Seq<int>,
+    w: bool,
+    mark: Seq<u8>,
+    lab: Seq<(int, int)>,
+    parent: Seq<u32>,
+    through: Seq<u32>,
+    first: Seq<u32>,
+    u: int,
+    i: int,
+)
+    requires
+        spec::well_formed(g),
+        searching(g, roots, w, mark, lab, parent, through, first, u, i),
+        0 <= u < g.n,
+        g.tail[i] == u,
+        spec::is_arc(g, i),
+        mark[g.head[i]] == UNSEEN,
+        0 <= g.rank[i] <= u32::MAX,
+    ensures
+        search_arcs(g, w, mark.update(g.head[i], FOUND), lab.update(g.head[i], spec::extend(lab[u], g, w, i)), u, i + 1),
+{
+    reveal(searching);
+    let h = g.head[i];
+    let m = mark.update(h, FOUND);
+    let l = lab.update(h, spec::extend(lab[u], g, w, i));
+    assert(h != u);
+    assert(mark[u] == SETTLED);
+    assert forall|j: int| #[trigger] scanned_arc(g, m, j, u, i + 1) implies m[g.head[j]] != UNSEEN
+        && !spec::below(spec::extend(l[g.tail[j]], g, w, j), l[g.head[j]]) by {
+        if j != i {
+            assert(scanned_arc(g, mark, j, u, i));
+            assert(mark[g.head[j]] != UNSEEN);
+            assert(g.head[j] != h);
+            assert(g.tail[j] != h);
+        }
+    }
+}
+
+/// An arc scanned whose head was not found: the arc is the one the head
+/// keeps, and every other vertex keeps its own.
+pub proof fn lemma_scan_finds_kept(
+    g: spec::Graph,
+    roots: Seq<int>,
+    w: bool,
+    mark: Seq<u8>,
+    lab: Seq<(int, int)>,
+    parent: Seq<u32>,
+    through: Seq<u32>,
+    first: Seq<u32>,
+    u: int,
+    i: int,
+)
+    requires
+        spec::well_formed(g),
+        searching(g, roots, w, mark, lab, parent, through, first, u, i),
+        0 <= u < g.n,
+        g.tail[i] == u,
+        spec::is_arc(g, i),
+        mark[g.head[i]] == UNSEEN,
+        0 <= g.rank[i] <= u32::MAX,
+    ensures
+        search_kept(g, roots, w, mark.update(g.head[i], FOUND), lab.update(g.head[i], spec::extend(lab[u], g, w, i)), parent.update(g.head[i], u as u32), through.update(g.head[i], g.rank[i] as u32), u, i + 1),
+{
+    reveal(searching);
+    let h = g.head[i];
+    let m = mark.update(h, FOUND);
+    let l = lab.update(h, spec::extend(lab[u], g, w, i));
+    let p = parent.update(h, u as u32);
+    let v2 = through.update(h, g.rank[i] as u32);
+    assert(h != u);
+    assert(mark[u] == SETTLED);
+    assert forall|v: int| 0 <= v < g.n && m[v] == FOUND && !spec::is_root(g, roots, v) implies #[trigger] keeps(
+        g,
+        w,
+        m,
+        l,
+        p,
+        v2,
+        v,
+        u,
+        i + 1,
+    ) by {
+        if v == h {
+            assert(lab_tight(g, w, m, l, i, h, u, i + 1));
+            assert forall|j: int| #[trigger] lab_tight(g, w, m, l, j, h, u, i + 1) implies spec::not_after(
+                (p[h] as int, v2[h] as int),
+                (g.tail[j], g.rank[j]),
+            ) by {
+                if j != i {
+                    assert(scanned_arc(g, mark, j, u, i));
+                    assert(mark[g.head[j]] != UNSEEN);
+                }
+            }
+        } else {
+            assert(mark[v] == FOUND);
+            assert(keeps(g, w, mark, lab, parent, through, v, u, i));
+            let i0 = choose|j: int| #[trigger] lab_tight(g, w, mark, lab, j, v, u, i) && g.tail[j]
+                == parent[v] as int && g.rank[j] == through[v] as int;
+            assert(g.tail[i0] != h);
+            assert(lab_tight(g, w, m, l, i0, v, u, i + 1));
+            assert forall|j: int| #[trigger] lab_tight(g, w, m, l, j, v, u, i + 1) implies spec::not_after(
+                (p[v] as int, v2[v] as int),
+                (g.tail[j], g.rank[j]),
+            ) by {
+                assert(j != i);
+                assert(scanned_arc(g, mark, j, u, i));
+                assert(g.tail[j] != h);
+                assert(lab_tight(g, w, mark, lab, j, v, u, i));
+            }
+        }
+    }
+}
+
 /// An arc scanned whose head was not found: the head is found, its label the
 /// tail's plus the arc's, and the arc is the one it keeps.
 pub proof fn lemma_scan_finds(
@@ -3029,118 +3394,17 @@ pub proof fn lemma_scan_finds(
         mark[g.head[i]] == UNSEEN,
         0 <= g.rank[i] <= u32::MAX,
     ensures
-        ({
-            let h = g.head[i];
-            searching(
-                g,
-                roots,
-                w,
-                mark.update(h, FOUND),
-                lab.update(h, spec::extend(lab[u], g, w, i)),
-                parent.update(h, u as u32),
-                through.update(h, g.rank[i] as u32),
-                first,
-                u,
-                i + 1,
-            )
-        }),
+        searching(g, roots, w, mark.update(g.head[i], FOUND), lab.update(g.head[i], spec::extend(lab[u], g, w, i)), parent.update(g.head[i], u as u32), through.update(g.head[i], g.rank[i] as u32), first, u, i + 1),
 {
-    let h = g.head[i];
-    let m = mark.update(h, FOUND);
-    let l = lab.update(h, spec::extend(lab[u], g, w, i));
-    let p = parent.update(h, u as u32);
-    let v2 = through.update(h, g.rank[i] as u32);
-    assert(h != u);
-    assert(!spec::is_root(g, roots, h));
-    let pu = choose|q: Seq<int>| #[trigger] spec::walk_to(g, roots, q, u) && spec::label(g, w, q) == lab[u];
-    spec::lemma_walk_push(g, roots, pu, i);
-    spec::lemma_label_push(g, w, pu, i);
-    assert(spec::walk_to(g, roots, pu.push(i), h));
-    assert forall|j: int| #[trigger] scanned_arc(g, mark, j, u, i) implies g.head[j] != h by {
-        assert(mark[g.head[j]] != UNSEEN);
-    }
-    assert forall|j: int| scanned_arc(g, m, j, u, i + 1) == (scanned_arc(g, mark, j, u, i) || j == i) by {
-        if spec::is_arc(g, j) {
-            assert(g.tail[j] != h || mark[g.tail[j]] != SETTLED || m[g.tail[j]] == mark[g.tail[j]]);
-        }
-    }
-    assert forall|v: int| 0 <= v < g.n && (#[trigger] m[v]) != UNSEEN implies witnessed(g, roots, w, v, l[v]) by {
-        if v != h {
-            assert(mark[v] != UNSEEN);
-        }
-    }
-    assert forall|v: int| 0 <= v < g.n && (#[trigger] m[v]) == SETTLED implies spec::is_least(g, roots, w, v, l[v]) by {
-        assert(mark[v] == SETTLED);
-    }
-    assert forall|v: int| #[trigger] spec::is_root(g, roots, v) implies m[v] != UNSEEN && l[v] == (0int, 0int) by {
-        assert(mark[v] != UNSEEN);
-    }
-    assert forall|j: int| #[trigger] scanned_arc(g, m, j, u, i + 1) implies m[g.head[j]] != UNSEEN
-        && !spec::below(spec::extend(l[g.tail[j]], g, w, j), l[g.head[j]]) by {
-        if j != i {
-            assert(scanned_arc(g, mark, j, u, i));
-            assert(g.tail[j] != h);
-        }
-    }
-    assert forall|v: int| 0 <= v < g.n && (#[trigger] m[v]) == FOUND && !spec::is_root(g, roots, v) implies keeps(
-        g,
-        w,
-        m,
-        l,
-        p,
-        v2,
-        v,
-        u,
-        i + 1,
-    ) by {
-        if v == h {
-            assert(lab_tight(g, w, m, l, i, h, u, i + 1));
-            assert forall|j: int| #[trigger] lab_tight(g, w, m, l, j, h, u, i + 1) implies spec::not_after(
-                (p[h] as int, v2[h] as int),
-                (g.tail[j], g.rank[j]),
-            ) by {
-                if j != i {
-                    assert(scanned_arc(g, mark, j, u, i));
-                }
-            }
-        } else {
-            assert(mark[v] == FOUND);
-            assert(keeps(g, w, mark, lab, parent, through, v, u, i));
-            let i0 = choose|j: int| #[trigger] lab_tight(g, w, mark, lab, j, v, u, i) && g.tail[j]
-                == parent[v] as int && g.rank[j] == through[v] as int;
-            assert(g.tail[i0] != h);
-            assert(lab_tight(g, w, m, l, i0, v, u, i + 1));
-            assert forall|j: int| #[trigger] lab_tight(g, w, m, l, j, v, u, i + 1) implies spec::not_after(
-                (p[v] as int, v2[v] as int),
-                (g.tail[j], g.rank[j]),
-            ) by {
-                assert(j != i);
-                assert(scanned_arc(g, mark, j, u, i));
-                assert(g.tail[j] != h);
-                assert(lab_tight(g, w, mark, lab, j, v, u, i));
-            }
-        }
-    }
-    assert forall|v: int| 0 <= v < g.n && (#[trigger] m[v]) == SETTLED && !spec::is_root(g, roots, v)
-        implies spec::is_parent(g, roots, w, v, p[v] as int, v2[v] as int) by {
-        assert(mark[v] == SETTLED);
-    }
-    assert forall|v: int| 0 <= v < g.n && (#[trigger] m[v]) == SETTLED implies number(first[v]) == spec::first(
-        g,
-        roots,
-        w,
-        v,
-    ) by {
-        assert(mark[v] == SETTLED);
-    }
-    assert forall|v: int| 0 <= v < g.n implies (#[trigger] m[v]) <= SETTLED by {
-        assert(mark[v] <= SETTLED);
-    }
+    reveal(searching);
+    lemma_scan_finds_values(g, roots, w, mark, lab, parent, through, first, u, i);
+    lemma_scan_finds_arcs(g, roots, w, mark, lab, parent, through, first, u, i);
+    lemma_scan_finds_kept(g, roots, w, mark, lab, parent, through, first, u, i);
 }
 
-/// An arc scanned that lowers its head's label, or gives it a tie it wins: the
-/// head takes the arc's label and keeps the arc.
-pub proof fn lemma_scan_lowers_or_wins(
+/// An arc scanned that lowers its head's label or gives it a tie it wins:
+/// the values the search holds.
+pub proof fn lemma_scan_lowers_values(
     g: spec::Graph,
     roots: Seq<int>,
     w: bool,
@@ -3166,46 +3430,83 @@ pub proof fn lemma_scan_lowers_or_wins(
             (u, g.rank[i]),
         )),
     ensures
-        ({
-            let h = g.head[i];
-            searching(
-                g,
-                roots,
-                w,
-                mark,
-                lab.update(h, spec::extend(lab[u], g, w, i)),
-                parent.update(h, u as u32),
-                through.update(h, g.rank[i] as u32),
-                first,
-                u,
-                i + 1,
-            )
-        }),
+        search_values(g, roots, w, mark, lab.update(g.head[i], spec::extend(lab[u], g, w, i)), parent.update(g.head[i], u as u32), through.update(g.head[i], g.rank[i] as u32), first, u),
 {
+    reveal(searching);
     let h = g.head[i];
-    let c = spec::extend(lab[u], g, w, i);
-    let l = lab.update(h, c);
+    let l = lab.update(h, spec::extend(lab[u], g, w, i));
     let p = parent.update(h, u as u32);
     let v2 = through.update(h, g.rank[i] as u32);
-    let lowers = spec::below(c, lab[h]);
     assert(h != u);
-    spec::lemma_an_arc_never_lowers_a_label(g, w, lab[u], lab[u], i);
-    if spec::is_root(g, roots, h) {
-        lemma_a_count_of_zero_is_a_root(g, roots, w, mark, lab, parent, through, first, u, i, u);
-        assert(lab[h] == (0int, 0int));
-    }
-    assert(!spec::is_root(g, roots, h));
+    assert(witnessed(g, roots, w, u, lab[u]));
     let pu = choose|q: Seq<int>| #[trigger] spec::walk_to(g, roots, q, u) && spec::label(g, w, q) == lab[u];
     spec::lemma_walk_push(g, roots, pu, i);
     spec::lemma_label_push(g, w, pu, i);
     assert(spec::walk_to(g, roots, pu.push(i), h));
-    assert forall|v: int| 0 <= v < g.n && (#[trigger] mark[v]) != UNSEEN implies witnessed(g, roots, w, v, l[v]) by {}
-    assert forall|v: int| 0 <= v < g.n && (#[trigger] mark[v]) == SETTLED implies spec::is_least(g, roots, w, v, l[v]) by {
-        assert(v != h);
+    assert forall|v: int| 0 <= v < g.n && mark[v] != UNSEEN implies #[trigger] witnessed(g, roots, w, v, l[v]) by {
+        if v != h {
+            assert(witnessed(g, roots, w, v, lab[v]));
+        }
     }
+    assert forall|v: int| 0 <= v < g.n && mark[v] == SETTLED implies #[trigger] spec::is_least(g, roots, w, v, l[v]) by {
+        assert(v != h);
+        assert(spec::is_least(g, roots, w, v, lab[v]));
+    }
+    spec::lemma_an_arc_never_lowers_a_label(g, w, lab[u], lab[u], i);
     assert forall|v: int| #[trigger] spec::is_root(g, roots, v) implies mark[v] != UNSEEN && l[v] == (0int, 0int) by {
-        assert(v != h);
+        if v == h {
+            lemma_a_count_of_zero_is_a_root(g, roots, w, mark, lab, parent, through, first, u, i, u);
+            assert(lab[h] == (0int, 0int));
+        }
     }
+    assert forall|v: int| 0 <= v < g.n && mark[v] == SETTLED && !spec::is_root(g, roots, v) implies #[trigger] spec::is_parent(
+        g,
+        roots,
+        w,
+        v,
+        p[v] as int,
+        v2[v] as int,
+    ) by {
+        assert(v != h);
+        assert(spec::is_parent(g, roots, w, v, parent[v] as int, through[v] as int));
+    }
+}
+
+/// An arc scanned that lowers its head's label or gives it a tie it wins:
+/// the arcs scanned, the new one among them.
+pub proof fn lemma_scan_lowers_arcs(
+    g: spec::Graph,
+    roots: Seq<int>,
+    w: bool,
+    mark: Seq<u8>,
+    lab: Seq<(int, int)>,
+    parent: Seq<u32>,
+    through: Seq<u32>,
+    first: Seq<u32>,
+    u: int,
+    i: int,
+)
+    requires
+        spec::well_formed(g),
+        searching(g, roots, w, mark, lab, parent, through, first, u, i),
+        0 <= u < g.n,
+        g.tail[i] == u,
+        spec::is_arc(g, i),
+        mark[g.head[i]] == FOUND,
+        0 <= g.rank[i] <= u32::MAX,
+        spec::below(spec::extend(lab[u], g, w, i), lab[g.head[i]]) || (spec::extend(lab[u], g, w, i)
+            == lab[g.head[i]] && !spec::not_after(
+            (parent[g.head[i]] as int, through[g.head[i]] as int),
+            (u, g.rank[i]),
+        )),
+    ensures
+        search_arcs(g, w, mark, lab.update(g.head[i], spec::extend(lab[u], g, w, i)), u, i + 1),
+{
+    reveal(searching);
+    let h = g.head[i];
+    let l = lab.update(h, spec::extend(lab[u], g, w, i));
+    assert(h != u);
+    assert(mark[u] == SETTLED);
     assert forall|j: int| #[trigger] scanned_arc(g, mark, j, u, i + 1) implies mark[g.head[j]] != UNSEEN
         && !spec::below(spec::extend(l[g.tail[j]], g, w, j), l[g.head[j]]) by {
         assert(g.tail[j] != h);
@@ -3213,7 +3514,48 @@ pub proof fn lemma_scan_lowers_or_wins(
             assert(scanned_arc(g, mark, j, u, i));
         }
     }
-    assert forall|v: int| 0 <= v < g.n && (#[trigger] mark[v]) == FOUND && !spec::is_root(g, roots, v) implies keeps(
+}
+
+/// An arc scanned that lowers its head's label or gives it a tie it wins:
+/// the head keeps the arc, and every other vertex keeps its own.
+pub proof fn lemma_scan_lowers_kept(
+    g: spec::Graph,
+    roots: Seq<int>,
+    w: bool,
+    mark: Seq<u8>,
+    lab: Seq<(int, int)>,
+    parent: Seq<u32>,
+    through: Seq<u32>,
+    first: Seq<u32>,
+    u: int,
+    i: int,
+)
+    requires
+        spec::well_formed(g),
+        searching(g, roots, w, mark, lab, parent, through, first, u, i),
+        0 <= u < g.n,
+        g.tail[i] == u,
+        spec::is_arc(g, i),
+        mark[g.head[i]] == FOUND,
+        0 <= g.rank[i] <= u32::MAX,
+        spec::below(spec::extend(lab[u], g, w, i), lab[g.head[i]]) || (spec::extend(lab[u], g, w, i)
+            == lab[g.head[i]] && !spec::not_after(
+            (parent[g.head[i]] as int, through[g.head[i]] as int),
+            (u, g.rank[i]),
+        )),
+    ensures
+        search_kept(g, roots, w, mark, lab.update(g.head[i], spec::extend(lab[u], g, w, i)), parent.update(g.head[i], u as u32), through.update(g.head[i], g.rank[i] as u32), u, i + 1),
+{
+    reveal(searching);
+    let h = g.head[i];
+    let c = spec::extend(lab[u], g, w, i);
+    let l = lab.update(h, c);
+    let p = parent.update(h, u as u32);
+    let v2 = through.update(h, g.rank[i] as u32);
+    let lowers = spec::below(c, lab[h]);
+    assert(h != u);
+    assert(mark[u] == SETTLED);
+    assert forall|v: int| 0 <= v < g.n && mark[v] == FOUND && !spec::is_root(g, roots, v) implies #[trigger] keeps(
         g,
         w,
         mark,
@@ -3258,16 +3600,139 @@ pub proof fn lemma_scan_lowers_or_wins(
             }
         }
     }
-    assert forall|v: int| 0 <= v < g.n && (#[trigger] mark[v]) == SETTLED && !spec::is_root(g, roots, v)
-        implies spec::is_parent(g, roots, w, v, p[v] as int, v2[v] as int) by {
-        assert(v != h);
+}
+
+/// An arc scanned that lowers its head's label, or gives it a tie it wins: the
+/// head takes the arc's label and keeps the arc.
+pub proof fn lemma_scan_lowers_or_wins(
+    g: spec::Graph,
+    roots: Seq<int>,
+    w: bool,
+    mark: Seq<u8>,
+    lab: Seq<(int, int)>,
+    parent: Seq<u32>,
+    through: Seq<u32>,
+    first: Seq<u32>,
+    u: int,
+    i: int,
+)
+    requires
+        spec::well_formed(g),
+        searching(g, roots, w, mark, lab, parent, through, first, u, i),
+        0 <= u < g.n,
+        g.tail[i] == u,
+        spec::is_arc(g, i),
+        mark[g.head[i]] == FOUND,
+        0 <= g.rank[i] <= u32::MAX,
+        spec::below(spec::extend(lab[u], g, w, i), lab[g.head[i]]) || (spec::extend(lab[u], g, w, i)
+            == lab[g.head[i]] && !spec::not_after(
+            (parent[g.head[i]] as int, through[g.head[i]] as int),
+            (u, g.rank[i]),
+        )),
+    ensures
+        searching(g, roots, w, mark, lab.update(g.head[i], spec::extend(lab[u], g, w, i)), parent.update(g.head[i], u as u32), through.update(g.head[i], g.rank[i] as u32), first, u, i + 1),
+{
+    reveal(searching);
+    lemma_scan_lowers_values(g, roots, w, mark, lab, parent, through, first, u, i);
+    lemma_scan_lowers_arcs(g, roots, w, mark, lab, parent, through, first, u, i);
+    lemma_scan_lowers_kept(g, roots, w, mark, lab, parent, through, first, u, i);
+}
+
+/// The values of a search a step's precondition reads: its marks are marks,
+/// and the vertex whose row is under way is a settled vertex.
+pub proof fn lemma_marks_are_valid(
+    g: spec::Graph,
+    roots: Seq<int>,
+    w: bool,
+    mark: Seq<u8>,
+    lab: Seq<(int, int)>,
+    parent: Seq<u32>,
+    through: Seq<u32>,
+    first: Seq<u32>,
+    cur: int,
+    at: int,
+)
+    requires
+        searching(g, roots, w, mark, lab, parent, through, first, cur, at),
+    ensures
+        mark.len() == g.n,
+        lab.len() == g.n,
+        forall|v: int| 0 <= v < g.n ==> #[trigger] mark[v] <= SETTLED,
+        cur == -1 || (0 <= cur < g.n && mark[cur] == SETTLED),
+{
+    reveal(searching);
+}
+
+/// A vertex found that is no root has a parent that is a vertex.
+pub proof fn lemma_parent_is_a_vertex(
+    g: spec::Graph,
+    roots: Seq<int>,
+    w: bool,
+    mark: Seq<u8>,
+    lab: Seq<(int, int)>,
+    parent: Seq<u32>,
+    through: Seq<u32>,
+    first: Seq<u32>,
+    cur: int,
+    at: int,
+    v: int,
+)
+    requires
+        spec::well_formed(g),
+        searching(g, roots, w, mark, lab, parent, through, first, cur, at),
+        0 <= v < g.n,
+        mark[v] != UNSEEN,
+        lab[v].1 != 0,
+    ensures
+        0 <= parent[v] < g.n,
+{
+    reveal(searching);
+    lemma_a_count_of_zero_is_a_root(g, roots, w, mark, lab, parent, through, first, cur, at, v);
+    if mark[v] == FOUND {
+        assert(keeps(g, w, mark, lab, parent, through, v, cur, at));
+        let i = choose|i: int| #[trigger] lab_tight(g, w, mark, lab, i, v, cur, at) && g.tail[i]
+            == parent[v] as int && g.rank[i] == through[v] as int;
+        assert(spec::is_arc(g, i));
+    } else {
+        assert(spec::is_parent(g, roots, w, v, parent[v] as int, through[v] as int));
+        let i = choose|i: int| #[trigger] spec::tight(g, roots, w, i, v) && g.tail[i] == parent[v] as int
+            && g.rank[i] == through[v] as int;
+        assert(spec::is_arc(g, i));
     }
-    assert forall|v: int| 0 <= v < g.n && (#[trigger] mark[v]) == SETTLED implies number(first[v]) == spec::first(
-        g,
-        roots,
-        w,
-        v,
-    ) by {}
+}
+
+/// An arc from a vertex found never offers a settled head a lower label: the
+/// head's label is its least.
+pub proof fn lemma_a_settled_head_takes_no_lower(
+    g: spec::Graph,
+    roots: Seq<int>,
+    w: bool,
+    mark: Seq<u8>,
+    lab: Seq<(int, int)>,
+    parent: Seq<u32>,
+    through: Seq<u32>,
+    first: Seq<u32>,
+    cur: int,
+    at: int,
+    i: int,
+)
+    requires
+        spec::well_formed(g),
+        searching(g, roots, w, mark, lab, parent, through, first, cur, at),
+        spec::is_arc(g, i),
+        mark[g.tail[i]] != UNSEEN,
+        mark[g.head[i]] == SETTLED,
+    ensures
+        !spec::below(spec::extend(lab[g.tail[i]], g, w, i), lab[g.head[i]]),
+{
+    reveal(searching);
+    let (u, h) = (g.tail[i], g.head[i]);
+    assert(witnessed(g, roots, w, u, lab[u]));
+    assert(spec::is_least(g, roots, w, h, lab[h]));
+    let pu = choose|q: Seq<int>| #[trigger] spec::walk_to(g, roots, q, u) && spec::label(g, w, q) == lab[u];
+    spec::lemma_walk_push(g, roots, pu, i);
+    spec::lemma_label_push(g, w, pu, i);
+    assert(spec::walk_to(g, roots, pu.push(i), h));
 }
 
 /// Every root read: the search stands with every root found at zero and
@@ -3295,6 +3760,7 @@ pub proof fn lemma_search_begins(
     ensures
         searching(g, roots, w, mark, lab, parent, through, first, -1, 0),
 {
+    reveal(searching);
     assert forall|v: int| 0 <= v < g.n && (#[trigger] mark[v]) != UNSEEN implies witnessed(g, roots, w, v, lab[v]) by {
         let e = Seq::<int>::empty();
         assert(spec::walk_to(g, roots, e, v));
@@ -3332,7 +3798,27 @@ pub proof fn lemma_search_ends(
         forall|v: int| 0 <= v < g.n ==> (#[trigger] mark[v] == SETTLED) == spec::reached(g, roots, v),
         forall|v: int|
             0 <= v < g.n && #[trigger] mark[v] == SETTLED ==> lab[v] == spec::label_of(g, roots, w, v),
+        forall|v: int|
+            0 <= v < g.n && #[trigger] mark[v] == SETTLED && !spec::is_root(g, roots, v) ==> spec::is_parent(
+                g,
+                roots,
+                w,
+                v,
+                parent[v] as int,
+                through[v] as int,
+            ),
+        forall|v: int|
+            0 <= v < g.n && #[trigger] mark[v] == SETTLED ==> number(first[v]) == spec::first(g, roots, w, v),
 {
+    reveal(searching);
+    assert forall|v: int| 0 <= v < g.n && #[trigger] mark[v] == SETTLED && !spec::is_root(g, roots, v)
+        implies spec::is_parent(g, roots, w, v, parent[v] as int, through[v] as int) by {}
+    assert forall|v: int| 0 <= v < g.n && #[trigger] mark[v] == SETTLED implies number(first[v]) == spec::first(
+        g,
+        roots,
+        w,
+        v,
+    ) by {}
     assert forall|v: int| 0 <= v < g.n implies (#[trigger] mark[v] == SETTLED) == spec::reached(g, roots, v) by {
         if mark[v] == SETTLED {
             lemma_settled_label(g, roots, w, mark, lab, parent, through, first, -1, 0, v);
@@ -3440,8 +3926,13 @@ pub proof fn lemma_tally_holds(mark: Seq<u8>, k: int, x: u8, v: int)
     ensures
         tally(mark, k, x) >= 1,
 {
-    lemma_tally_update(mark, k, x, v, (x + 1) as u8);
-    lemma_tally_bounds(mark.update(v, (x + 1) as u8), k, x);
+    let other: u8 = if x == 0 {
+        1
+    } else {
+        0
+    };
+    lemma_tally_update(mark, k, x, v, other);
+    lemma_tally_bounds(mark.update(v, other), k, x);
 }
 
 /// The arcs of the vertices of `0..k` not settled: the arcs no search has yet
@@ -3777,6 +4268,7 @@ pub open spec fn bfs_base(hops: Seq<u32>, queue: Seq<u32>, s: Search) -> int {
 /// The queue of breadth-first search (Moore 1959; CLRS Lemma 22.3): distinct
 /// vertices, settled up to `settled` and found after it, every vertex found in
 /// it, their counts of arcs in order and at most one past the last settled.
+#[verifier::opaque]
 pub open spec fn bfs_queue(mark: Seq<u8>, hops: Seq<u32>, queue: Seq<u32>, s: Search) -> bool {
     let n = mark.len() as int;
     &&& forall|k: int| 0 <= k < s.held ==> ((#[trigger] queue[k]) as int) < n
@@ -3797,7 +4289,9 @@ pub open spec fn bfs_queue(mark: Seq<u8>, hops: Seq<u32>, queue: Seq<u32>, s: Se
         0 <= k < s.held ==> (hops[(#[trigger] queue[k]) as int] as int) <= bfs_base(hops, queue, s) + 1
 }
 
-/// What breadth-first search keeps true between its steps.
+/// What breadth-first search keeps true between its steps. Opaque, as
+/// [`searching`] is.
+#[verifier::opaque]
 pub open spec fn bfs_inv(
     start: Seq<u32>,
     tails: Seq<u32>,
@@ -3869,7 +4363,14 @@ pub proof fn lemma_bfs_ready(
     ensures
         search_shaped(start, heads, ranks, mark, s),
         s.vertex != NONE ==> (hops[s.vertex as int] as int) < mark.len(),
+        s.found == s.held,
+        s.settled <= s.held,
         s.held as int <= mark.len(),
+        hops.len() == mark.len(),
+        parent.len() == mark.len(),
+        through.len() == mark.len(),
+        first.len() == mark.len(),
+        queue.len() == mark.len(),
         forall|k: int|
             0 <= k < s.held ==> ((#[trigger] queue[k]) as int) < mark.len() && mark[queue[k] as int] != UNSEEN,
         forall|v: int|
@@ -3878,35 +4379,27 @@ pub proof fn lemma_bfs_ready(
         forall|v: int| 0 <= v < mark.len() && #[trigger] mark[v] == UNSEEN ==> (s.held as int) < mark.len(),
         s.work.scanned as int <= tails.len(),
 {
+    reveal(bfs_inv);
+    reveal(bfs_queue);
     let n = mark.len() as int;
     let g = graph(start, tails, heads, zeros(tails.len()), numbers(ranks));
     let (r, lab) = (numbers(roots), level(hops));
     lemma_rows_make_a_graph(start, tails, heads, zeros(tails.len()), numbers(ranks));
+    lemma_marks_are_valid(g, r, false, mark, lab, parent, through, first, cursor_of(s), cursor_at(s));
     lemma_tally_bounds(mark, n, UNSEEN);
+    assert forall|u: int| 0 <= u < n implies #[trigger] start[u] <= start[u + 1] by {}
     lemma_unscanned_bounds(start, mark, n);
     assert forall|u: int| 0 <= u < start.len() implies ((#[trigger] start[u]) as int) <= heads.len() by {
         assert(start[u] <= start[start.len() - 1]);
     }
-    assert forall|u: int| 0 <= u < mark.len() implies #[trigger] start[u] <= start[u + 1] by {}
     if s.vertex != NONE {
         lemma_settled_label(g, r, false, mark, lab, parent, through, first, cursor_of(s), cursor_at(s), s.vertex as int);
         assert(start[s.vertex as int + 1] <= start[start.len() - 1]);
     }
     assert forall|v: int| 0 <= v < mark.len() && mark[v] != UNSEEN && hops[v] != 0 implies (
     (#[trigger] parent[v]) as int) < mark.len() by {
-        lemma_a_count_of_zero_is_a_root(g, r, false, mark, lab, parent, through, first, cursor_of(s), cursor_at(s), v);
         assert(lab[v].1 == hops[v] as int);
-        if mark[v] == FOUND {
-            assert(keeps(g, false, mark, lab, parent, through, v, cursor_of(s), cursor_at(s)));
-            let i = choose|i: int| #[trigger] lab_tight(g, false, mark, lab, i, v, cursor_of(s), cursor_at(s))
-                && g.tail[i] == parent[v] as int && g.rank[i] == through[v] as int;
-            assert(spec::is_arc(g, i));
-        } else {
-            assert(spec::is_parent(g, r, false, v, parent[v] as int, through[v] as int));
-            let i = choose|i: int| #[trigger] spec::tight(g, r, false, i, v) && g.tail[i] == parent[v] as int
-                && g.rank[i] == through[v] as int;
-            assert(spec::is_arc(g, i));
-        }
+        lemma_parent_is_a_vertex(g, r, false, mark, lab, parent, through, first, cursor_of(s), cursor_at(s), v);
     }
     assert forall|v: int| 0 <= v < mark.len() && #[trigger] mark[v] == UNSEEN implies (s.held as int)
         < mark.len() by {
@@ -3914,6 +4407,299 @@ pub proof fn lemma_bfs_ready(
     }
     assert forall|k: int| 0 <= k < s.held implies ((#[trigger] queue[k]) as int) < mark.len()
         && mark[queue[k] as int] != UNSEEN by {}
+}
+
+/// An arc scanned by breadth-first search keeps its invariant and lowers its
+/// measure.
+pub proof fn lemma_bfs_scans(
+    start: Seq<u32>,
+    tails: Seq<u32>,
+    heads: Seq<u32>,
+    ranks: Seq<u32>,
+    roots: Seq<u32>,
+    m0: Seq<u8>,
+    h0: Seq<u32>,
+    p0: Seq<u32>,
+    v0: Seq<u32>,
+    f0: Seq<u32>,
+    q0: Seq<u32>,
+    s0: Search,
+    m1: Seq<u8>,
+    h1: Seq<u32>,
+    p1: Seq<u32>,
+    v1: Seq<u32>,
+    f1: Seq<u32>,
+    q1: Seq<u32>,
+    s1: Search,
+)
+    requires
+        bfs_inv(start, tails, heads, ranks, roots, m0, h0, p0, v0, f0, q0, s0),
+        bfs_moved(start, heads, ranks, m0, h0, p0, v0, f0, q0, s0, m1, h1, p1, v1, f1, q1, s1),
+        scanning(s0),
+    ensures
+        bfs_inv(start, tails, heads, ranks, roots, m1, h1, p1, v1, f1, q1, s1),
+        measure(s1, tails.len() as int, m0.len() as int) < measure(s0, tails.len() as int, m0.len() as int),
+{
+    reveal(bfs_inv);
+    let n = m0.len() as int;
+    let g = graph(start, tails, heads, zeros(tails.len()), numbers(ranks));
+    let r = numbers(roots);
+    let l0 = level(h0);
+    lemma_rows_make_a_graph(start, tails, heads, zeros(tails.len()), numbers(ranks));
+    lemma_bfs_ready(start, tails, heads, ranks, roots, m0, h0, p0, v0, f0, q0, s0);
+    lemma_arcs_lie_in_their_rows(start, tails, heads, g);
+    lemma_marks_are_valid(g, r, false, m0, l0, p0, v0, f0, cursor_of(s0), cursor_at(s0));
+    let u = s0.vertex as int;
+    let at = s0.at as int;
+    assert(start[u + 1] <= start[start.len() - 1]);
+    lemma_row(start, tails, heads, u, at);
+    assert(g.tail[at] == u);
+    let h = head_of(heads, s0);
+    assert(g.head[at] == h);
+    assert(g.rank[at] == ranks[at] as int);
+    let count = (h0[u] + 1) as u32;
+    assert(spec::extend(l0[u], g, false, at) == (0int, count as int));
+    lemma_settled_label(g, r, false, m0, l0, p0, v0, f0, u, at, u);
+    if h < n && m0[h] == UNSEEN {
+        lemma_scan_finds(g, r, false, m0, l0, p0, v0, f0, u, at);
+        assert(level(h1) =~= l0.update(h, (0int, count as int)));
+        lemma_tally_update(m0, n, UNSEEN, h, FOUND);
+        lemma_unscanned_update(start, m0, n, h, FOUND);
+        lemma_bfs_queue_grows(m0, h0, q0, s0, m1, h1, q1, s1, h);
+    } else if h < n && m0[h] == FOUND && h0[h] == count && !spec::not_after(
+        (p0[h] as int, v0[h] as int),
+        (u, ranks[at] as int),
+    ) {
+        lemma_scan_lowers_or_wins(g, r, false, m0, l0, p0, v0, f0, u, at);
+        assert(l0.update(h, (0int, count as int)) =~= l0);
+        assert(level(h1) =~= l0);
+        lemma_bfs_queue_same(m0, h0, q0, s0, s1);
+    } else {
+        if h < n && m0[h] == SETTLED {
+            lemma_a_settled_head_takes_no_lower(g, r, false, m0, l0, p0, v0, f0, u, at, at);
+        }
+        if h < n && m0[h] == FOUND {
+            reveal(bfs_queue);
+            let k = choose|k: int| s0.settled <= k < s0.held && (#[trigger] q0[k]) as int == h;
+            assert((h0[q0[k] as int] as int) <= bfs_base(h0, q0, s0) + 1);
+        }
+        lemma_scan_keeps(g, r, false, m0, l0, p0, v0, f0, u, at);
+        lemma_bfs_queue_same(m0, h0, q0, s0, s1);
+    }
+}
+
+/// A queue that grows by a vertex newly found, one arc past the last settled.
+pub proof fn lemma_bfs_queue_grows(
+    m0: Seq<u8>,
+    h0: Seq<u32>,
+    q0: Seq<u32>,
+    s0: Search,
+    m1: Seq<u8>,
+    h1: Seq<u32>,
+    q1: Seq<u32>,
+    s1: Search,
+    h: int,
+)
+    requires
+        bfs_queue(m0, h0, q0, s0),
+        0 <= h < m0.len(),
+        m0[h] == UNSEEN,
+        s0.settled >= 1,
+        s0.settled <= s0.held,
+        (s0.held as int) < q0.len(),
+        q0[s0.settled - 1] as int != h,
+        m1 == m0.update(h, FOUND),
+        h1 == h0.update(h, (h0[q0[s0.settled - 1] as int] + 1) as u32),
+        (h0[q0[s0.settled - 1] as int] as int) < u32::MAX,
+        q1 == q0.update(s0.held as int, h as u32),
+        s1.held == s0.held + 1,
+        s1.settled == s0.settled,
+    ensures
+        bfs_queue(m1, h1, q1, s1),
+{
+    reveal(bfs_queue);
+    let n = m0.len() as int;
+    assert forall|k: int| 0 <= k < s0.held implies (#[trigger] q0[k]) as int != h by {}
+    assert(bfs_base(h1, q1, s1) == bfs_base(h0, q0, s0));
+    assert forall|k: int| 0 <= k < s1.held implies (h1[(#[trigger] q1[k]) as int] as int) <= bfs_base(h1, q1, s1) + 1 by {
+        if k < s0.held {
+            assert(q1[k] == q0[k]);
+        }
+    }
+    assert forall|v: int| 0 <= v < n && (#[trigger] m1[v]) == FOUND implies exists|k: int|
+        s1.settled <= k < s1.held && (#[trigger] q1[k]) as int == v by {
+        if v == h {
+            assert(q1[s0.held as int] as int == h);
+        } else {
+            let k = choose|k: int| s0.settled <= k < s0.held && (#[trigger] q0[k]) as int == v;
+            assert(q1[k] == q0[k]);
+        }
+    }
+    assert forall|a: int, b: int| #![trigger q1[a], q1[b]] 0 <= a <= b < s1.held implies h1[q1[a]
+        as int] <= h1[q1[b] as int] by {
+        if b == s0.held && a < b {
+            assert(q1[a] == q0[a]);
+        } else if b < s0.held {
+            assert(q1[a] == q0[a] && q1[b] == q0[b]);
+        }
+    }
+    assert forall|a: int, b: int| #![trigger q1[a], q1[b]] 0 <= a < b < s1.held implies q1[a]
+        != q1[b] by {
+        if b == s0.held {
+            assert(q1[a] == q0[a]);
+        } else {
+            assert(q1[a] == q0[a] && q1[b] == q0[b]);
+        }
+    }
+    assert forall|k: int| 0 <= k < s1.held implies ((#[trigger] q1[k]) as int) < n by {}
+    assert forall|k: int| 0 <= k < s1.held implies m1[(#[trigger] q1[k]) as int] == (if k < s1.settled {
+        SETTLED
+    } else {
+        FOUND
+    }) by {
+        if k < s0.held {
+            assert(q1[k] == q0[k]);
+        }
+    }
+}
+
+/// A queue whose marks, counts and bounds a step leaves as they are.
+pub proof fn lemma_bfs_queue_same(m0: Seq<u8>, h0: Seq<u32>, q0: Seq<u32>, s0: Search, s1: Search)
+    requires
+        bfs_queue(m0, h0, q0, s0),
+        s1.held == s0.held,
+        s1.settled == s0.settled,
+    ensures
+        bfs_queue(m0, h0, q0, s1),
+{
+    reveal(bfs_queue);
+    assert(bfs_base(h0, q0, s1) == bfs_base(h0, q0, s0));
+}
+
+/// The end of a row of breadth-first search keeps its invariant and lowers its
+/// measure.
+pub proof fn lemma_bfs_row_ends(
+    start: Seq<u32>,
+    tails: Seq<u32>,
+    heads: Seq<u32>,
+    ranks: Seq<u32>,
+    roots: Seq<u32>,
+    m0: Seq<u8>,
+    h0: Seq<u32>,
+    p0: Seq<u32>,
+    v0: Seq<u32>,
+    f0: Seq<u32>,
+    q0: Seq<u32>,
+    s0: Search,
+    m1: Seq<u8>,
+    h1: Seq<u32>,
+    p1: Seq<u32>,
+    v1: Seq<u32>,
+    f1: Seq<u32>,
+    q1: Seq<u32>,
+    s1: Search,
+)
+    requires
+        bfs_inv(start, tails, heads, ranks, roots, m0, h0, p0, v0, f0, q0, s0),
+        bfs_moved(start, heads, ranks, m0, h0, p0, v0, f0, q0, s0, m1, h1, p1, v1, f1, q1, s1),
+        ending(s0),
+    ensures
+        bfs_inv(start, tails, heads, ranks, roots, m1, h1, p1, v1, f1, q1, s1),
+        measure(s1, tails.len() as int, m0.len() as int) < measure(s0, tails.len() as int, m0.len() as int),
+{
+    reveal(bfs_inv);
+    let n = m0.len() as int;
+    let g = graph(start, tails, heads, zeros(tails.len()), numbers(ranks));
+    let r = numbers(roots);
+    let l0 = level(h0);
+    lemma_rows_make_a_graph(start, tails, heads, zeros(tails.len()), numbers(ranks));
+    lemma_bfs_ready(start, tails, heads, ranks, roots, m0, h0, p0, v0, f0, q0, s0);
+    lemma_arcs_lie_in_their_rows(start, tails, heads, g);
+    lemma_marks_are_valid(g, r, false, m0, l0, p0, v0, f0, cursor_of(s0), cursor_at(s0));
+    let u = s0.vertex as int;
+    assert forall|i: int| spec::is_arc(g, i) && #[trigger] g.tail[i] == u implies i < s0.at by {
+        assert(start[g.tail[i]] <= i < start[g.tail[i] + 1]);
+    }
+    lemma_row_ends(g, r, false, m0, l0, p0, v0, f0, u, s0.at as int);
+    lemma_bfs_queue_same(m0, h0, q0, s0, s1);
+}
+
+/// The next vertex of the queue settled keeps breadth-first search's invariant
+/// and lowers its measure.
+pub proof fn lemma_bfs_settles(
+    start: Seq<u32>,
+    tails: Seq<u32>,
+    heads: Seq<u32>,
+    ranks: Seq<u32>,
+    roots: Seq<u32>,
+    m0: Seq<u8>,
+    h0: Seq<u32>,
+    p0: Seq<u32>,
+    v0: Seq<u32>,
+    f0: Seq<u32>,
+    q0: Seq<u32>,
+    s0: Search,
+    m1: Seq<u8>,
+    h1: Seq<u32>,
+    p1: Seq<u32>,
+    v1: Seq<u32>,
+    f1: Seq<u32>,
+    q1: Seq<u32>,
+    s1: Search,
+)
+    requires
+        bfs_inv(start, tails, heads, ranks, roots, m0, h0, p0, v0, f0, q0, s0),
+        bfs_moved(start, heads, ranks, m0, h0, p0, v0, f0, q0, s0, m1, h1, p1, v1, f1, q1, s1),
+        s0.vertex == NONE,
+        s0.settled < s0.held,
+    ensures
+        bfs_inv(start, tails, heads, ranks, roots, m1, h1, p1, v1, f1, q1, s1),
+        measure(s1, tails.len() as int, m0.len() as int) < measure(s0, tails.len() as int, m0.len() as int),
+{
+    reveal(bfs_inv);
+    let n = m0.len() as int;
+    let g = graph(start, tails, heads, zeros(tails.len()), numbers(ranks));
+    let r = numbers(roots);
+    let l0 = level(h0);
+    lemma_rows_make_a_graph(start, tails, heads, zeros(tails.len()), numbers(ranks));
+    lemma_bfs_ready(start, tails, heads, ranks, roots, m0, h0, p0, v0, f0, q0, s0);
+    lemma_arcs_lie_in_their_rows(start, tails, heads, g);
+    lemma_marks_are_valid(g, r, false, m0, l0, p0, v0, f0, cursor_of(s0), cursor_at(s0));
+    reveal(bfs_queue);
+    let u = q0[s0.settled as int] as int;
+    assert forall|v: int| 0 <= v < n && (#[trigger] m0[v]) == FOUND implies !spec::below(l0[v], l0[u]) by {
+        let k = choose|k: int| s0.settled <= k < s0.held && (#[trigger] q0[k]) as int == v;
+        assert(h0[q0[s0.settled as int] as int] <= h0[q0[k] as int]);
+    }
+    assert forall|i: int| spec::is_arc(g, i) && #[trigger] g.tail[i] == u implies start[u] <= i by {}
+    lemma_settled_state(g, r, false, m0, l0, h0, p0, v0, f0, u, start[u] as int);
+    lemma_unscanned_update(start, m0, n, u, SETTLED);
+    lemma_tally_update(m0, n, UNSEEN, u, SETTLED);
+    assert forall|k: int| 0 <= k < s1.held implies m1[(#[trigger] q1[k]) as int] == (if k < s1.settled {
+        SETTLED
+    } else {
+        FOUND
+    }) by {
+        if k != s0.settled as int {
+            assert(q0[k] != q0[s0.settled as int]);
+        }
+    }
+    assert forall|v: int| 0 <= v < n && (#[trigger] m1[v]) == FOUND implies exists|k: int|
+        s1.settled <= k < s1.held && (#[trigger] q1[k]) as int == v by {
+        let k = choose|k: int| s0.settled <= k < s0.held && (#[trigger] q0[k]) as int == v;
+        assert(k != s0.settled as int);
+    }
+    assert forall|k: int| 0 <= k < s1.held implies (h1[(#[trigger] q1[k]) as int] as int) <= bfs_base(
+        h1,
+        q1,
+        s1,
+    ) + 1 by {
+        assert((h0[q0[k] as int] as int) <= bfs_base(h0, q0, s0) + 1);
+        if s0.settled > 0 {
+            assert(h0[q0[s0.settled - 1] as int] <= h0[q0[s0.settled as int] as int]);
+        }
+    }
+    assert(bfs_queue(m1, h1, q1, s1));
 }
 
 /// One step of breadth-first search keeps its invariant and lowers its
@@ -3941,135 +4727,316 @@ pub proof fn lemma_bfs_moves(
 )
     requires
         bfs_inv(start, tails, heads, ranks, roots, m0, h0, p0, v0, f0, q0, s0),
-        !bfs_resting(s0),
         bfs_moved(start, heads, ranks, m0, h0, p0, v0, f0, q0, s0, m1, h1, p1, v1, f1, q1, s1),
+        !bfs_resting(s0),
     ensures
         bfs_inv(start, tails, heads, ranks, roots, m1, h1, p1, v1, f1, q1, s1),
         measure(s1, tails.len() as int, m0.len() as int) < measure(s0, tails.len() as int, m0.len() as int),
 {
+    if scanning(s0) {
+        lemma_bfs_scans(start, tails, heads, ranks, roots, m0, h0, p0, v0, f0, q0, s0, m1, h1, p1, v1, f1, q1, s1);
+    } else if ending(s0) {
+        lemma_bfs_row_ends(start, tails, heads, ranks, roots, m0, h0, p0, v0, f0, q0, s0, m1, h1, p1, v1, f1, q1, s1);
+    } else {
+        lemma_bfs_settles(start, tails, heads, ranks, roots, m0, h0, p0, v0, f0, q0, s0, m1, h1, p1, v1, f1, q1, s1);
+    }
+}
+
+/// What breadth-first search's seeding keeps true between its steps: `k` roots
+/// read, each a vertex found with no arc, queued, and nothing else found.
+#[verifier::opaque]
+pub open spec fn bfs_seeding(
+    start: Seq<u32>,
+    tails: Seq<u32>,
+    heads: Seq<u32>,
+    ranks: Seq<u32>,
+    roots: Seq<u32>,
+    k: int,
+    mark: Seq<u8>,
+    hops: Seq<u32>,
+    queue: Seq<u32>,
+    s: Search,
+) -> bool {
+    let n = mark.len() as int;
+    let g = graph(start, tails, heads, zeros(tails.len()), numbers(ranks));
+    let r = numbers(roots);
+    &&& 0 <= k <= roots.len()
+    &&& n == start.len() - 1
+    &&& n < NONE
+    &&& hops.len() == n
+    &&& queue.len() == n
+    &&& s.vertex == NONE
+    &&& s.settled == 0
+    &&& s.found == s.held
+    &&& s.work.scanned == 0
+    &&& s.work.moves == 0
+    &&& s.held as int == n - tally(mark, n, UNSEEN)
+    &&& forall|v: int|
+        0 <= v < n ==> (#[trigger] mark[v] == UNSEEN || (mark[v] == FOUND && spec::is_root(g, r, v) && hops[v]
+            == 0))
+    &&& forall|j: int| 0 <= j < k && (roots[j] as int) < n ==> mark[(#[trigger] roots[j]) as int] != UNSEEN
+    &&& bfs_queue(mark, hops, queue, s)
+}
+
+/// Breadth-first search's seeding begins with every vertex unseen.
+pub proof fn lemma_bfs_seeding_begins(
+    start: Seq<u32>,
+    tails: Seq<u32>,
+    heads: Seq<u32>,
+    ranks: Seq<u32>,
+    roots: Seq<u32>,
+    mark: Seq<u8>,
+    hops: Seq<u32>,
+    queue: Seq<u32>,
+)
+    requires
+        rows(start, tails, heads),
+        mark.len() == start.len() - 1,
+        hops.len() == mark.len(),
+        queue.len() == mark.len(),
+        forall|v: int| 0 <= v < mark.len() ==> #[trigger] mark[v] == UNSEEN,
+    ensures
+        bfs_seeding(start, tails, heads, ranks, roots, 0, mark, hops, queue, begun()),
+{
+    reveal(bfs_seeding);
+    reveal(bfs_queue);
+    lemma_tally_all(mark, mark.len() as int, UNSEEN);
+}
+
+/// What breadth-first search's seeding gives the step it takes.
+pub proof fn lemma_bfs_seeding_ready(
+    start: Seq<u32>,
+    tails: Seq<u32>,
+    heads: Seq<u32>,
+    ranks: Seq<u32>,
+    roots: Seq<u32>,
+    k: int,
+    mark: Seq<u8>,
+    hops: Seq<u32>,
+    queue: Seq<u32>,
+    s: Search,
+)
+    requires
+        bfs_seeding(start, tails, heads, ranks, roots, k, mark, hops, queue, s),
+    ensures
+        0 <= k <= roots.len(),
+        mark.len() < NONE,
+        hops.len() == mark.len(),
+        queue.len() == mark.len(),
+        s.found == s.held,
+        forall|v: int| 0 <= v < mark.len() && mark[v] == UNSEEN ==> (s.held as int) < mark.len(),
+{
+    reveal(bfs_seeding);
+    let n = mark.len() as int;
+    lemma_tally_bounds(mark, n, UNSEEN);
+    assert forall|v: int| 0 <= v < mark.len() && mark[v] == UNSEEN implies (s.held as int) < mark.len() by {
+        lemma_tally_holds(mark, n, UNSEEN, v);
+    }
+}
+
+/// One root read keeps breadth-first search's seeding.
+pub proof fn lemma_bfs_seeding_moves(
+    start: Seq<u32>,
+    tails: Seq<u32>,
+    heads: Seq<u32>,
+    ranks: Seq<u32>,
+    roots: Seq<u32>,
+    k0: int,
+    m0: Seq<u8>,
+    h0: Seq<u32>,
+    q0: Seq<u32>,
+    s0: Search,
+    m1: Seq<u8>,
+    h1: Seq<u32>,
+    q1: Seq<u32>,
+    s1: Search,
+)
+    requires
+        bfs_seeding(start, tails, heads, ranks, roots, k0, m0, h0, q0, s0),
+        k0 < roots.len(),
+        ({
+            let x = roots[k0] as int;
+            if x < m0.len() && m0[x] == UNSEEN {
+                &&& m1 == m0.update(x, FOUND)
+                &&& h1 == h0.update(x, 0u32)
+                &&& q1 == q0.update(s0.held as int, x as u32)
+                &&& s1 == grown(s0)
+            } else {
+                &&& m1 == m0
+                &&& h1 == h0
+                &&& q1 == q0
+                &&& s1 == s0
+            }
+        }),
+    ensures
+        bfs_seeding(start, tails, heads, ranks, roots, k0 + 1, m1, h1, q1, s1),
+{
+    reveal(bfs_seeding);
     let n = m0.len() as int;
     let g = graph(start, tails, heads, zeros(tails.len()), numbers(ranks));
     let r = numbers(roots);
-    let l0 = level(h0);
-    lemma_rows_make_a_graph(start, tails, heads, zeros(tails.len()), numbers(ranks));
-    lemma_bfs_ready(start, tails, heads, ranks, roots, m0, h0, p0, v0, f0, q0, s0);
-    lemma_arcs_lie_in_their_rows(start, tails, heads, g);
-    if scanning(s0) {
-        let u = s0.vertex as int;
-        let at = s0.at as int;
-        assert(start[u + 1] <= start[start.len() - 1]);
-        lemma_row(start, tails, heads, u, at);
-        assert(g.tail[at] == u);
-        let h = head_of(heads, s0);
-        assert(g.head[at] == h);
-        assert(g.rank[at] == ranks[at] as int);
-        let count = (h0[u] + 1) as u32;
-        assert(spec::extend(l0[u], g, false, at) == (0int, count as int));
-        lemma_settled_label(g, r, false, m0, l0, p0, v0, f0, u, at, u);
-        if h < n && m0[h] == UNSEEN {
-            lemma_scan_finds(g, r, false, m0, l0, p0, v0, f0, u, at);
-            assert(level(h1) =~= l0.update(h, (0int, count as int)));
-            lemma_tally_update(m0, n, UNSEEN, h, FOUND);
-            lemma_unscanned_update(start, m0, n, h, FOUND);
-            assert(bfs_queue(m1, h1, q1, s1)) by {
-                assert forall|k: int| 0 <= k < s0.held implies (#[trigger] q0[k]) as int != h by {}
-                assert forall|k: int| 0 <= k < s1.held implies (h1[(#[trigger] q1[k]) as int] as int) <= bfs_base(h1, q1, s1) + 1 by {
-                    if k < s0.held {
-                        assert(q1[k] == q0[k]);
-                    }
-                }
-                assert(bfs_base(h1, q1, s1) == bfs_base(h0, q0, s0));
-                assert forall|v: int| 0 <= v < n && (#[trigger] m1[v]) == FOUND implies exists|k: int|
-                    s1.settled <= k < s1.held && (#[trigger] q1[k]) as int == v by {
-                    if v == h {
-                        assert(q1[s0.held as int] as int == h);
-                    } else {
-                        let k = choose|k: int| s0.settled <= k < s0.held && (#[trigger] q0[k]) as int == v;
-                        assert(q1[k] == q0[k]);
-                    }
-                }
-                assert forall|a: int, b: int| #![trigger q1[a], q1[b]] 0 <= a <= b < s1.held implies h1[q1[a]
-                    as int] <= h1[q1[b] as int] by {
-                    if b == s0.held && a < b {
-                        assert(q1[a] == q0[a]);
-                    } else if b < s0.held {
-                        assert(q1[a] == q0[a] && q1[b] == q0[b]);
-                    }
-                }
-                assert forall|a: int, b: int| #![trigger q1[a], q1[b]] 0 <= a < b < s1.held implies q1[a]
-                    != q1[b] by {
-                    if b == s0.held {
-                        assert(q1[a] == q0[a]);
-                    } else {
-                        assert(q1[a] == q0[a] && q1[b] == q0[b]);
-                    }
-                }
-            }
-        } else if h < n && m0[h] == FOUND && h0[h] == count && !spec::not_after(
-            (p0[h] as int, v0[h] as int),
-            (u, ranks[at] as int),
-        ) {
-            lemma_scan_lowers_or_wins(g, r, false, m0, l0, p0, v0, f0, u, at);
-            assert(l0.update(h, (0int, count as int)) =~= l0);
-            assert(level(h1) =~= l0);
-        } else {
-            if h < n && m0[h] == SETTLED {
-                assert(spec::is_least(g, r, false, h, l0[h]));
-                let pu = choose|q: Seq<int>| #[trigger] spec::walk_to(g, r, q, u) && spec::label(g, false, q)
-                    == l0[u];
-                spec::lemma_walk_push(g, r, pu, at);
-                spec::lemma_label_push(g, false, pu, at);
-                assert(spec::walk_to(g, r, pu.push(at), h));
-            }
-            if h < n && m0[h] == FOUND {
-                let k = choose|k: int| s0.settled <= k < s0.held && (#[trigger] q0[k]) as int == h;
-                assert((h0[q0[k] as int] as int) <= bfs_base(h0, q0, s0) + 1);
-            }
-            lemma_scan_keeps(g, r, false, m0, l0, p0, v0, f0, u, at);
+    let x = roots[k0] as int;
+    if x < n && m0[x] == UNSEEN {
+        reveal(bfs_queue);
+        lemma_tally_update(m0, n, UNSEEN, x, FOUND);
+        lemma_tally_bounds(m0, n, UNSEEN);
+        lemma_tally_holds(m0, n, UNSEEN, x);
+        assert(spec::is_root(g, r, x)) by {
+            assert(r[k0] == x);
         }
-    } else if ending(s0) {
-        let u = s0.vertex as int;
-        assert forall|i: int| spec::is_arc(g, i) && #[trigger] g.tail[i] == u implies i < s0.at by {
-            assert(start[g.tail[i]] <= i < start[g.tail[i] + 1]);
-        }
-        lemma_row_ends(g, r, false, m0, l0, p0, v0, f0, u, s0.at as int);
-    } else {
-        let u = q0[s0.settled as int] as int;
-        assert forall|v: int| 0 <= v < n && (#[trigger] m0[v]) == FOUND implies !spec::below(l0[v], l0[u]) by {
-            let k = choose|k: int| s0.settled <= k < s0.held && (#[trigger] q0[k]) as int == v;
-            assert(h0[q0[s0.settled as int] as int] <= h0[q0[k] as int]);
-        }
-        assert forall|i: int| spec::is_arc(g, i) && #[trigger] g.tail[i] == u implies start[u] <= i by {}
-        lemma_settled_state(g, r, false, m0, l0, h0, p0, v0, f0, u, start[u] as int);
-        lemma_unscanned_update(start, m0, n, u, SETTLED);
-        lemma_tally_update(m0, n, UNSEEN, u, SETTLED);
-        assert(bfs_queue(m1, h1, q1, s1)) by {
-            assert forall|k: int| 0 <= k < s1.held implies m1[(#[trigger] q1[k]) as int] == (if k < s1.settled {
-                SETTLED
+        assert forall|kk: int| 0 <= kk < s0.held implies (#[trigger] q0[kk]) as int != x by {}
+        assert forall|v: int| 0 <= v < n && (#[trigger] m1[v]) == FOUND implies exists|kk: int|
+            s1.settled <= kk < s1.held && (#[trigger] q1[kk]) as int == v by {
+            if v == x {
+                assert(q1[s0.held as int] as int == x);
             } else {
-                FOUND
-            }) by {
-                if k != s0.settled as int {
-                    assert(q0[k] != q0[s0.settled as int]);
-                }
-            }
-            assert forall|v: int| 0 <= v < n && (#[trigger] m1[v]) == FOUND implies exists|k: int|
-                s1.settled <= k < s1.held && (#[trigger] q1[k]) as int == v by {
-                let k = choose|k: int| s0.settled <= k < s0.held && (#[trigger] q0[k]) as int == v;
-                assert(k != s0.settled as int);
-            }
-            assert forall|k: int| 0 <= k < s1.held implies (h1[(#[trigger] q1[k]) as int] as int) <= bfs_base(
-                h1,
-                q1,
-                s1,
-            ) + 1 by {
-                assert((h0[q0[k] as int] as int) <= bfs_base(h0, q0, s0) + 1);
-                if s0.settled > 0 {
-                    assert(h0[q0[s0.settled - 1] as int] <= h0[q0[s0.settled as int] as int]);
-                }
+                let kk = choose|kk: int| s0.settled <= kk < s0.held && (#[trigger] q0[kk]) as int == v;
+                assert(q1[kk] == q0[kk]);
             }
         }
+        assert forall|a: int, b: int| #![trigger q1[a], q1[b]] 0 <= a < b < s1.held implies q1[a] != q1[b] by {
+            if b == s0.held {
+                assert(q1[a] == q0[a]);
+            } else {
+                assert(q1[a] == q0[a] && q1[b] == q0[b]);
+            }
+        }
+        assert forall|a: int, b: int| #![trigger q1[a], q1[b]] 0 <= a <= b < s1.held implies h1[q1[a] as int]
+            <= h1[q1[b] as int] by {
+            if a < s0.held {
+                assert(q1[a] == q0[a]);
+            }
+            if b < s0.held {
+                assert(q1[b] == q0[b]);
+            }
+        }
+        assert forall|kk: int| 0 <= kk < s1.held implies (h1[(#[trigger] q1[kk]) as int] as int) <= bfs_base(
+            h1,
+            q1,
+            s1,
+        ) + 1 by {
+            if kk < s0.held {
+                assert(q1[kk] == q0[kk]);
+            }
+        }
+        assert forall|kk: int| 0 <= kk < s1.held implies ((#[trigger] q1[kk]) as int) < n by {
+            if kk < s0.held {
+                assert(q1[kk] == q0[kk]);
+            }
+        }
+        assert forall|kk: int| 0 <= kk < s1.held implies m1[(#[trigger] q1[kk]) as int] == (if kk < s1.settled {
+            SETTLED
+        } else {
+            FOUND
+        }) by {
+            if kk < s0.held {
+                assert(q1[kk] == q0[kk]);
+            }
+        }
+        assert(bfs_queue(m1, h1, q1, s1));
     }
+}
+
+/// Every root read: breadth-first search stands with every root found at zero,
+/// nothing settled and every arc to scan.
+pub proof fn lemma_bfs_begins(
+    start: Seq<u32>,
+    tails: Seq<u32>,
+    heads: Seq<u32>,
+    ranks: Seq<u32>,
+    roots: Seq<u32>,
+    mark: Seq<u8>,
+    hops: Seq<u32>,
+    parent: Seq<u32>,
+    through: Seq<u32>,
+    first: Seq<u32>,
+    queue: Seq<u32>,
+    s: Search,
+)
+    requires
+        rows(start, tails, heads),
+        ranks.len() == tails.len(),
+        parent.len() == mark.len(),
+        through.len() == mark.len(),
+        first.len() == mark.len(),
+        bfs_seeding(start, tails, heads, ranks, roots, roots.len() as int, mark, hops, queue, s),
+    ensures
+        bfs_inv(start, tails, heads, ranks, roots, mark, hops, parent, through, first, queue, s),
+{
+    reveal(bfs_seeding);
+    reveal(bfs_inv);
+    let n = mark.len() as int;
+    let g = graph(start, tails, heads, zeros(tails.len()), numbers(ranks));
+    let r = numbers(roots);
+    assert forall|v: int| #[trigger] spec::is_root(g, r, v) implies mark[v] != UNSEEN by {
+        let j = choose|j: int| 0 <= j < r.len() && r[j] == v;
+        assert(roots[j] as int == v);
+    }
+    assert forall|v: int| 0 <= v < g.n implies (#[trigger] mark[v] == UNSEEN || (mark[v] == FOUND
+        && spec::is_root(g, r, v) && level(hops)[v] == (0int, 0int))) by {}
+    lemma_search_begins(g, r, false, mark, level(hops), parent, through, first);
+    assert forall|v: int| 0 <= v < n implies #[trigger] mark[v] != SETTLED by {}
+    lemma_unscanned_all(start, mark, n);
+}
+
+/// Breadth-first search over: what its checked caller ensures.
+pub proof fn lemma_bfs_ends(
+    start: Seq<u32>,
+    tails: Seq<u32>,
+    heads: Seq<u32>,
+    ranks: Seq<u32>,
+    roots: Seq<u32>,
+    mark: Seq<u8>,
+    hops: Seq<u32>,
+    parent: Seq<u32>,
+    through: Seq<u32>,
+    first: Seq<u32>,
+    queue: Seq<u32>,
+    s: Search,
+)
+    requires
+        bfs_inv(start, tails, heads, ranks, roots, mark, hops, parent, through, first, queue, s),
+        bfs_resting(s),
+    ensures
+        ({
+            let g = graph(start, tails, heads, zeros(tails.len()), numbers(ranks));
+            let r = numbers(roots);
+            &&& forall|v: int| 0 <= v < g.n ==> (#[trigger] mark[v] == SETTLED) == spec::reached(g, r, v)
+            &&& forall|v: int| 0 <= v < g.n ==> #[trigger] spec::reach(g, r)[v] == spec::reached(g, r, v)
+            &&& forall|v: int|
+                0 <= v < g.n && #[trigger] mark[v] == SETTLED ==> (0int, hops[v] as int) == spec::label_of(
+                    g,
+                    r,
+                    false,
+                    v,
+                )
+            &&& forall|v: int|
+                0 <= v < g.n && #[trigger] mark[v] == SETTLED && !spec::is_root(g, r, v) ==> spec::is_parent(
+                    g,
+                    r,
+                    false,
+                    v,
+                    parent[v] as int,
+                    through[v] as int,
+                )
+            &&& forall|v: int|
+                0 <= v < g.n && #[trigger] mark[v] == SETTLED ==> number(first[v]) == spec::first(g, r, false, v)
+        }),
+        s.work.scanned as int <= tails.len(),
+        s.work.moves == 0,
+{
+    reveal(bfs_inv);
+    reveal(bfs_queue);
+    let n = mark.len() as int;
+    let g = graph(start, tails, heads, zeros(tails.len()), numbers(ranks));
+    let r = numbers(roots);
+    let lab = level(hops);
+    lemma_rows_make_a_graph(start, tails, heads, zeros(tails.len()), numbers(ranks));
+    assert forall|v: int| 0 <= v < g.n implies #[trigger] mark[v] != FOUND by {}
+    lemma_search_ends(g, r, false, mark, lab, parent, through, first);
+    spec::lemma_reach_is_the_least_fixed_point(g, r);
+    assert forall|u: int| 0 <= u < n implies #[trigger] start[u] <= start[u + 1] by {}
+    lemma_unscanned_bounds(start, mark, n);
 }
 
 /// Breadth-first search from `roots`, as the driver `super::breadth_first`
@@ -4122,11 +5089,6 @@ fn breadth_first_is_the_specification(
         work.moves == 0,
 {
     let ghost n = mark@.len() as int;
-    let ghost g = graph(start@, tails@, heads@, zeros(tails@.len()), numbers(ranks@));
-    let ghost r = numbers(roots@);
-    proof {
-        lemma_rows_make_a_graph(start@, tails@, heads@, zeros(tails@.len()), numbers(ranks@));
-    }
     let mut k: usize = 0;
     loop
         invariant
@@ -4142,109 +5104,31 @@ fn breadth_first_is_the_specification(
     let mut search = begun();
     let mut k: usize = 0;
     proof {
-        lemma_tally_all(mark@, n, UNSEEN);
+        lemma_bfs_seeding_begins(start@, tails@, heads@, ranks@, roots@, mark@, hops@, queue@);
     }
     loop
         invariant
-            k <= roots@.len(),
-            mark@.len() == n,
-            hops@.len() == n,
             parent@.len() == n,
             through@.len() == n,
             first@.len() == n,
-            queue@.len() == n,
-            n < NONE,
-            search.vertex == NONE,
-            search.settled == 0,
-            search.found == search.held,
-            search.work.scanned == 0,
-            search.work.moves == 0,
-            search.held as int == n - tally(mark@, n, UNSEEN),
-            forall|v: int|
-                0 <= v < n ==> (#[trigger] mark@[v] == UNSEEN || (mark@[v] == FOUND && spec::is_root(g, r, v)
-                    && hops@[v] == 0)),
-            forall|j: int| 0 <= j < k && (roots@[j] as int) < n ==> mark@[(#[trigger] roots@[j]) as int] != UNSEEN,
-            bfs_queue(mark@, hops@, queue@, search),
+            bfs_seeding(start@, tails@, heads@, ranks@, roots@, k as int, mark@, hops@, queue@, search),
         decreases roots@.len() - k,
     {
-        let ghost (m0, h0, q0, s0, k0) = (mark@, hops@, queue@, search, k);
+        let ghost (m0, h0, q0, s0, k0) = (mark@, hops@, queue@, search, k as int);
         proof {
-            lemma_tally_bounds(mark@, n, UNSEEN);
-            assert forall|v: int| 0 <= v < mark@.len() && mark@[v] == UNSEEN implies (search.held as int)
-                < mark@.len() by {
-                lemma_tally_holds(mark@, n, UNSEEN, v);
-            }
+            lemma_bfs_seeding_ready(start@, tails@, heads@, ranks@, roots@, k as int, mark@, hops@, queue@, search);
         }
         if !bfs_seed_step(&mut k, roots, &mut *mark, &mut *hops, &mut *parent, &mut *through, &mut *queue, &mut search) {
-            proof {
-                assert forall|v: int| #[trigger] spec::is_root(g, r, v) implies mark@[v] != UNSEEN by {
-                    let j = choose|j: int| 0 <= j < r.len() && r[j] == v;
-                    assert(roots@[j] as int == v);
-                }
-            }
             break;
         }
         proof {
-            let x = roots@[k0 as int] as int;
-            if x < n && m0[x] == UNSEEN {
-                lemma_tally_update(m0, n, UNSEEN, x, FOUND);
-                assert(spec::is_root(g, r, x)) by {
-                    assert(r[k0 as int] == x);
-                }
-                assert(bfs_queue(mark@, hops@, queue@, search)) by {
-                    assert forall|kk: int| 0 <= kk < s0.held implies (#[trigger] q0[kk]) as int != x by {}
-                    assert forall|v: int| 0 <= v < n && (#[trigger] mark@[v]) == FOUND implies exists|kk: int|
-                        search.settled <= kk < search.held && (#[trigger] queue@[kk]) as int == v by {
-                        if v == x {
-                            assert(queue@[s0.held as int] as int == x);
-                        } else {
-                            let kk = choose|kk: int| s0.settled <= kk < s0.held && (#[trigger] q0[kk]) as int == v;
-                            assert(queue@[kk] == q0[kk]);
-                        }
-                    }
-                    assert forall|a: int, b: int| #![trigger queue@[a], queue@[b]] 0 <= a < b < search.held
-                        implies queue@[a] != queue@[b] by {
-                        if b == s0.held {
-                            assert(queue@[a] == q0[a]);
-                        } else {
-                            assert(queue@[a] == q0[a] && queue@[b] == q0[b]);
-                        }
-                    }
-                    assert forall|a: int, b: int| #![trigger queue@[a], queue@[b]] 0 <= a <= b < search.held
-                        implies hops@[queue@[a] as int] <= hops@[queue@[b] as int] by {
-                        if a < s0.held {
-                            assert(queue@[a] == q0[a]);
-                        }
-                        if b < s0.held {
-                            assert(queue@[b] == q0[b]);
-                        }
-                    }
-                    assert forall|kk: int| 0 <= kk < search.held implies (hops@[(#[trigger] queue@[kk]) as int]
-                        as int) <= bfs_base(hops@, queue@, search) + 1 by {
-                        if kk < s0.held {
-                            assert(queue@[kk] == q0[kk]);
-                        }
-                    }
-                    assert forall|kk: int| 0 <= kk < search.held implies mark@[(#[trigger] queue@[kk]) as int]
-                        == (if kk < search.settled {
-                        SETTLED
-                    } else {
-                        FOUND
-                    }) by {
-                        if kk < s0.held {
-                            assert(queue@[kk] == q0[kk]);
-                        }
-                    }
-                }
-            }
+            lemma_bfs_seeding_moves(
+                start@, tails@, heads@, ranks@, roots@, k0, m0, h0, q0, s0, mark@, hops@, queue@, search,
+            );
         }
     }
     proof {
-        assert forall|v: int| 0 <= v < g.n implies (#[trigger] mark@[v] == UNSEEN || (mark@[v] == FOUND
-            && spec::is_root(g, r, v) && level(hops@)[v] == (0int, 0int))) by {}
-        lemma_search_begins(g, r, false, mark@, level(hops@), parent@, through@, first@);
-        assert forall|v: int| 0 <= v < n implies #[trigger] mark@[v] != SETTLED by {}
-        lemma_unscanned_all(start@, mark@, n);
+        lemma_bfs_begins(start@, tails@, heads@, ranks@, roots@, mark@, hops@, parent@, through@, first@, queue@, search);
     }
     loop
         invariant
@@ -4266,16 +5150,7 @@ fn breadth_first_is_the_specification(
         }
     }
     proof {
-        let lab = level(hops@);
-        assert forall|v: int| 0 <= v < g.n implies #[trigger] mark@[v] != FOUND by {
-            if mark@[v] == FOUND {
-                let kk = choose|kk: int| search.settled <= kk < search.held && (#[trigger] queue@[kk]) as int == v;
-            }
-        }
-        lemma_search_ends(g, r, false, mark@, lab, parent@, through@, first@);
-        spec::lemma_reach_is_the_least_fixed_point(g, r);
-        lemma_unscanned_bounds(start@, mark@, n);
-        assert forall|u: int| 0 <= u < n implies #[trigger] start@[u] <= start@[u + 1] by {}
+        lemma_bfs_ends(start@, tails@, heads@, ranks@, roots@, mark@, hops@, parent@, through@, first@, queue@, search);
     }
     search.work
 }
@@ -4443,7 +5318,9 @@ pub proof fn lemma_unkeyed_first_is_any(heap: Seq<u32>, held: int)
     }
 }
 
-/// What Dijkstra's algorithm keeps true between its steps.
+/// What Dijkstra's algorithm keeps true between its steps. Opaque, as
+/// [`searching`] is.
+#[verifier::opaque]
 pub open spec fn dijkstra_inv(
     start: Seq<u32>,
     tails: Seq<u32>,
@@ -4537,6 +5414,15 @@ pub proof fn lemma_dijkstra_ready(
         dijkstra_inv(start, tails, heads, weights, ranks, roots, mark, dist, hops, parent, through, first, heap, pos, s),
     ensures
         search_shaped(start, heads, ranks, mark, s),
+        weights.len() == heads.len(),
+        heap_shaped(heap, pos, s.held as int, mark.len() as int),
+        ordered(heap, s.held as int, true, dist, hops),
+        dist.len() == mark.len(),
+        hops.len() == mark.len(),
+        parent.len() == mark.len(),
+        through.len() == mark.len(),
+        first.len() == mark.len(),
+        forall|v: int| 0 <= v < mark.len() ==> (#[trigger] pos[v] != NONE) == (mark[v] == FOUND),
         s.vertex != NONE ==> (hops[s.vertex as int] as int) < mark.len() && (dist[s.vertex as int] as int)
             <= (mark.len() - 1) * u64::MAX,
         s.found < NONE,
@@ -4548,10 +5434,12 @@ pub proof fn lemma_dijkstra_ready(
         s.work.scanned as int <= tails.len(),
         (s.work.moves as int) <= (2 * mark.len() + tails.len()) * height(mark.len() as int),
 {
+    reveal(dijkstra_inv);
     let n = mark.len() as int;
     let g = graph(start, tails, heads, widths(weights), numbers(ranks));
     let (r, lab) = (numbers(roots), labels(dist, hops));
     lemma_rows_make_a_graph(start, tails, heads, widths(weights), numbers(ranks));
+    lemma_marks_are_valid(g, r, true, mark, lab, parent, through, first, cursor_of(s), cursor_at(s));
     lemma_tally_bounds(mark, n, UNSEEN);
     lemma_tally_bounds(mark, n, SETTLED);
     assert forall|u: int| 0 <= u < n implies #[trigger] start[u] <= start[u + 1] by {}
@@ -4567,19 +5455,11 @@ pub proof fn lemma_dijkstra_ready(
     }
     assert forall|v: int| 0 <= v < mark.len() && mark[v] == FOUND && hops[v] != 0 implies (
     (#[trigger] parent[v]) as int) < mark.len() by {
-        lemma_a_count_of_zero_is_a_root(g, r, true, mark, lab, parent, through, first, cursor_of(s), cursor_at(s), v);
-        assert(keeps(g, true, mark, lab, parent, through, v, cursor_of(s), cursor_at(s)));
-        let i = choose|i: int| #[trigger] lab_tight(g, true, mark, lab, i, v, cursor_of(s), cursor_at(s))
-            && g.tail[i] == parent[v] as int && g.rank[i] == through[v] as int;
-        assert(spec::is_arc(g, i));
+        assert(lab[v].1 == hops[v] as int);
+        lemma_parent_is_a_vertex(g, r, true, mark, lab, parent, through, first, cursor_of(s), cursor_at(s), v);
     }
     lemma_height_of_a_heap_of_numbers(n);
     let h = height(n);
-    assert(0 <= h <= 32) by {
-        if n >= 1 {
-            lemma_height_at_least_one(n);
-        }
-    }
     lemma_budget(s.found as int + s.work.scanned as int + s.settled as int, 2 * n + tails.len(), h);
     assert((2 * n + tails.len()) * h + h < u64::MAX) by (nonlinear_arith)
         requires
@@ -4587,6 +5467,223 @@ pub proof fn lemma_dijkstra_ready(
             0 <= tails.len() <= u32::MAX,
             0 <= h <= 32,
     ;
+}
+
+/// An arc scanned by Dijkstra's algorithm keeps its invariant and lowers its
+/// measure.
+pub proof fn lemma_dijkstra_scans(
+    start: Seq<u32>,
+    tails: Seq<u32>,
+    heads: Seq<u32>,
+    weights: Seq<u64>,
+    ranks: Seq<u32>,
+    roots: Seq<u32>,
+    m0: Seq<u8>,
+    d0: Seq<u128>,
+    h0: Seq<u32>,
+    p0: Seq<u32>,
+    v0: Seq<u32>,
+    f0: Seq<u32>,
+    e0: Seq<u32>,
+    o0: Seq<u32>,
+    s0: Search,
+    m1: Seq<u8>,
+    d1: Seq<u128>,
+    h1: Seq<u32>,
+    p1: Seq<u32>,
+    v1: Seq<u32>,
+    f1: Seq<u32>,
+    e1: Seq<u32>,
+    o1: Seq<u32>,
+    s1: Search,
+)
+    requires
+        dijkstra_inv(start, tails, heads, weights, ranks, roots, m0, d0, h0, p0, v0, f0, e0, o0, s0),
+        dijkstra_moved(
+            start, heads, weights, ranks, m0, d0, h0, p0, v0, f0, e0, o0, s0, m1, d1, h1, p1, v1, f1, e1, o1,
+            s1,
+        ),
+        scanning(s0),
+    ensures
+        dijkstra_inv(start, tails, heads, weights, ranks, roots, m1, d1, h1, p1, v1, f1, e1, o1, s1),
+        measure(s1, tails.len() as int, m0.len() as int) < measure(s0, tails.len() as int, m0.len() as int),
+{
+    reveal(dijkstra_inv);
+    let n = m0.len() as int;
+    let g = graph(start, tails, heads, widths(weights), numbers(ranks));
+    let r = numbers(roots);
+    let l0 = labels(d0, h0);
+    let hh = height(n);
+    lemma_rows_make_a_graph(start, tails, heads, widths(weights), numbers(ranks));
+    lemma_dijkstra_ready(start, tails, heads, weights, ranks, roots, m0, d0, h0, p0, v0, f0, e0, o0, s0);
+    lemma_arcs_lie_in_their_rows(start, tails, heads, g);
+    lemma_marks_are_valid(g, r, true, m0, l0, p0, v0, f0, cursor_of(s0), cursor_at(s0));
+    lemma_height_of_a_heap_of_numbers(n);
+    let budget = s0.found as int + s0.work.scanned as int + s0.settled as int;
+    lemma_budget(budget, budget + 2, hh);
+    let u = s0.vertex as int;
+    let at = s0.at as int;
+    assert(start[u + 1] <= start[start.len() - 1]);
+    lemma_row(start, tails, heads, u, at);
+    assert(g.tail[at] == u);
+    let h = head_of(heads, s0);
+    assert(g.head[at] == h);
+    assert(g.rank[at] == ranks[at] as int);
+    assert(g.weight[at] == weights[at] as int);
+    lemma_settled_label(g, r, true, m0, l0, p0, v0, f0, u, at, u);
+    let sum = d0[u] + weights[at];
+    let count = h0[u] + 1;
+    lemma_a_sum_fits(d0[u] as int, weights[at] as int, n);
+    assert(spec::extend(l0[u], g, true, at) == (sum as int, count as int));
+    let here = h < n && m0[h] != SETTLED;
+    if here && m0[h] == UNSEEN {
+        lemma_scan_finds(g, r, true, m0, l0, p0, v0, f0, u, at);
+        assert(labels(d1, h1) =~= l0.update(h, (sum as int, count as int)));
+        lemma_tally_update(m0, n, UNSEEN, h, FOUND);
+        lemma_tally_update(m0, n, SETTLED, h, FOUND);
+        lemma_unscanned_update(start, m0, n, h, FOUND);
+    } else if here && (sum < d0[h] || (sum == d0[h] && count < h0[h])) {
+        lemma_scan_lowers_or_wins(g, r, true, m0, l0, p0, v0, f0, u, at);
+        assert(labels(d1, h1) =~= l0.update(h, (sum as int, count as int)));
+    } else if here && sum == d0[h] && count == h0[h] && !spec::not_after(
+        (p0[h] as int, v0[h] as int),
+        (u, ranks[at] as int),
+    ) {
+        lemma_scan_lowers_or_wins(g, r, true, m0, l0, p0, v0, f0, u, at);
+        assert(l0.update(h, (sum as int, count as int)) =~= l0);
+    } else {
+        if h < n && m0[h] == SETTLED {
+            lemma_a_settled_head_takes_no_lower(g, r, true, m0, l0, p0, v0, f0, u, at, at);
+        }
+        lemma_scan_keeps(g, r, true, m0, l0, p0, v0, f0, u, at);
+    }
+}
+
+/// The end of a row of Dijkstra's algorithm keeps its invariant and lowers
+/// its measure.
+pub proof fn lemma_dijkstra_row_ends(
+    start: Seq<u32>,
+    tails: Seq<u32>,
+    heads: Seq<u32>,
+    weights: Seq<u64>,
+    ranks: Seq<u32>,
+    roots: Seq<u32>,
+    m0: Seq<u8>,
+    d0: Seq<u128>,
+    h0: Seq<u32>,
+    p0: Seq<u32>,
+    v0: Seq<u32>,
+    f0: Seq<u32>,
+    e0: Seq<u32>,
+    o0: Seq<u32>,
+    s0: Search,
+    m1: Seq<u8>,
+    d1: Seq<u128>,
+    h1: Seq<u32>,
+    p1: Seq<u32>,
+    v1: Seq<u32>,
+    f1: Seq<u32>,
+    e1: Seq<u32>,
+    o1: Seq<u32>,
+    s1: Search,
+)
+    requires
+        dijkstra_inv(start, tails, heads, weights, ranks, roots, m0, d0, h0, p0, v0, f0, e0, o0, s0),
+        dijkstra_moved(
+            start, heads, weights, ranks, m0, d0, h0, p0, v0, f0, e0, o0, s0, m1, d1, h1, p1, v1, f1, e1, o1,
+            s1,
+        ),
+        ending(s0),
+    ensures
+        dijkstra_inv(start, tails, heads, weights, ranks, roots, m1, d1, h1, p1, v1, f1, e1, o1, s1),
+        measure(s1, tails.len() as int, m0.len() as int) < measure(s0, tails.len() as int, m0.len() as int),
+{
+    reveal(dijkstra_inv);
+    let n = m0.len() as int;
+    let g = graph(start, tails, heads, widths(weights), numbers(ranks));
+    let r = numbers(roots);
+    let l0 = labels(d0, h0);
+    let hh = height(n);
+    lemma_rows_make_a_graph(start, tails, heads, widths(weights), numbers(ranks));
+    lemma_dijkstra_ready(start, tails, heads, weights, ranks, roots, m0, d0, h0, p0, v0, f0, e0, o0, s0);
+    lemma_arcs_lie_in_their_rows(start, tails, heads, g);
+    lemma_marks_are_valid(g, r, true, m0, l0, p0, v0, f0, cursor_of(s0), cursor_at(s0));
+    lemma_height_of_a_heap_of_numbers(n);
+    let budget = s0.found as int + s0.work.scanned as int + s0.settled as int;
+    lemma_budget(budget, budget + 2, hh);
+    let u = s0.vertex as int;
+    assert forall|i: int| spec::is_arc(g, i) && #[trigger] g.tail[i] == u implies i < s0.at by {
+        assert(start[g.tail[i]] <= i < start[g.tail[i] + 1]);
+    }
+    lemma_row_ends(g, r, true, m0, l0, p0, v0, f0, u, s0.at as int);
+}
+
+/// The vertex the heap holds first, settled, keeps Dijkstra's invariant and
+/// lowers its measure.
+pub proof fn lemma_dijkstra_settles(
+    start: Seq<u32>,
+    tails: Seq<u32>,
+    heads: Seq<u32>,
+    weights: Seq<u64>,
+    ranks: Seq<u32>,
+    roots: Seq<u32>,
+    m0: Seq<u8>,
+    d0: Seq<u128>,
+    h0: Seq<u32>,
+    p0: Seq<u32>,
+    v0: Seq<u32>,
+    f0: Seq<u32>,
+    e0: Seq<u32>,
+    o0: Seq<u32>,
+    s0: Search,
+    m1: Seq<u8>,
+    d1: Seq<u128>,
+    h1: Seq<u32>,
+    p1: Seq<u32>,
+    v1: Seq<u32>,
+    f1: Seq<u32>,
+    e1: Seq<u32>,
+    o1: Seq<u32>,
+    s1: Search,
+)
+    requires
+        dijkstra_inv(start, tails, heads, weights, ranks, roots, m0, d0, h0, p0, v0, f0, e0, o0, s0),
+        dijkstra_moved(
+            start, heads, weights, ranks, m0, d0, h0, p0, v0, f0, e0, o0, s0, m1, d1, h1, p1, v1, f1, e1, o1,
+            s1,
+        ),
+        s0.vertex == NONE,
+        s0.held > 0,
+    ensures
+        dijkstra_inv(start, tails, heads, weights, ranks, roots, m1, d1, h1, p1, v1, f1, e1, o1, s1),
+        measure(s1, tails.len() as int, m0.len() as int) < measure(s0, tails.len() as int, m0.len() as int),
+{
+    reveal(dijkstra_inv);
+    let n = m0.len() as int;
+    let g = graph(start, tails, heads, widths(weights), numbers(ranks));
+    let r = numbers(roots);
+    let l0 = labels(d0, h0);
+    let hh = height(n);
+    lemma_rows_make_a_graph(start, tails, heads, widths(weights), numbers(ranks));
+    lemma_dijkstra_ready(start, tails, heads, weights, ranks, roots, m0, d0, h0, p0, v0, f0, e0, o0, s0);
+    lemma_arcs_lie_in_their_rows(start, tails, heads, g);
+    lemma_marks_are_valid(g, r, true, m0, l0, p0, v0, f0, cursor_of(s0), cursor_at(s0));
+    lemma_height_of_a_heap_of_numbers(n);
+    let budget = s0.found as int + s0.work.scanned as int + s0.settled as int;
+    lemma_budget(budget, budget + 2, hh);
+    let u = e0[0] as int;
+    assert(o0[u] as int == 0);
+    assert(m0[u] == FOUND);
+    assert forall|v: int| 0 <= v < n && (#[trigger] m0[v]) == FOUND implies !spec::below(l0[v], l0[u]) by {
+        assert(o0[v] != NONE);
+        assert(after_place(e0, true, d0, h0, o0[v] as int, 0));
+        assert(e0[o0[v] as int] as int == v);
+    }
+    assert forall|i: int| spec::is_arc(g, i) && #[trigger] g.tail[i] == u implies start[u] <= i by {}
+    lemma_settled_state(g, r, true, m0, l0, h0, p0, v0, f0, u, start[u] as int);
+    lemma_unscanned_update(start, m0, n, u, SETTLED);
+    lemma_tally_update(m0, n, UNSEEN, u, SETTLED);
+    lemma_tally_update(m0, n, SETTLED, u, SETTLED);
 }
 
 /// One step of Dijkstra's algorithm keeps its invariant and lowers its
@@ -4619,114 +5716,310 @@ pub proof fn lemma_dijkstra_moves(
 )
     requires
         dijkstra_inv(start, tails, heads, weights, ranks, roots, m0, d0, h0, p0, v0, f0, e0, o0, s0),
-        !(s0.vertex == NONE && s0.held == 0),
         dijkstra_moved(
-            start,
-            heads,
-            weights,
-            ranks,
-            m0,
-            d0,
-            h0,
-            p0,
-            v0,
-            f0,
-            e0,
-            o0,
-            s0,
-            m1,
-            d1,
-            h1,
-            p1,
-            v1,
-            f1,
-            e1,
-            o1,
+            start, heads, weights, ranks, m0, d0, h0, p0, v0, f0, e0, o0, s0, m1, d1, h1, p1, v1, f1, e1, o1,
             s1,
         ),
+        !(s0.vertex == NONE && s0.held == 0),
     ensures
         dijkstra_inv(start, tails, heads, weights, ranks, roots, m1, d1, h1, p1, v1, f1, e1, o1, s1),
         measure(s1, tails.len() as int, m0.len() as int) < measure(s0, tails.len() as int, m0.len() as int),
 {
+    if scanning(s0) {
+        lemma_dijkstra_scans(start, tails, heads, weights, ranks, roots, m0, d0, h0, p0, v0, f0, e0, o0, s0, m1, d1, h1, p1, v1, f1, e1, o1, s1);
+    } else if ending(s0) {
+        lemma_dijkstra_row_ends(start, tails, heads, weights, ranks, roots, m0, d0, h0, p0, v0, f0, e0, o0, s0, m1, d1, h1, p1, v1, f1, e1, o1, s1);
+    } else {
+        lemma_dijkstra_settles(start, tails, heads, weights, ranks, roots, m0, d0, h0, p0, v0, f0, e0, o0, s0, m1, d1, h1, p1, v1, f1, e1, o1, s1);
+    }
+}
+
+/// What Dijkstra's seeding keeps true between its steps: `k` roots read, each a
+/// vertex found at zero with no arc and put in the heap, and nothing else
+/// found.
+#[verifier::opaque]
+pub open spec fn dijkstra_seeding(
+    start: Seq<u32>,
+    tails: Seq<u32>,
+    heads: Seq<u32>,
+    weights: Seq<u64>,
+    ranks: Seq<u32>,
+    roots: Seq<u32>,
+    k: int,
+    mark: Seq<u8>,
+    dist: Seq<u128>,
+    hops: Seq<u32>,
+    heap: Seq<u32>,
+    pos: Seq<u32>,
+    s: Search,
+) -> bool {
+    let n = mark.len() as int;
+    let g = graph(start, tails, heads, widths(weights), numbers(ranks));
+    let r = numbers(roots);
+    &&& 0 <= k <= roots.len()
+    &&& n == start.len() - 1
+    &&& n < NONE
+    &&& dist.len() == n
+    &&& hops.len() == n
+    &&& s.vertex == NONE
+    &&& s.settled == 0
+    &&& s.found == s.held
+    &&& s.work.scanned == 0
+    &&& (s.work.moves as int) <= (s.found as int) * height(n)
+    &&& s.found as int == n - tally(mark, n, UNSEEN)
+    &&& tally(mark, n, SETTLED) == 0
+    &&& heap_shaped(heap, pos, s.held as int, n)
+    &&& ordered(heap, s.held as int, true, dist, hops)
+    &&& forall|v: int| 0 <= v < n ==> (#[trigger] pos[v] != NONE) == (mark[v] == FOUND)
+    &&& forall|v: int|
+        0 <= v < n ==> (#[trigger] mark[v] == UNSEEN || (mark[v] == FOUND && spec::is_root(g, r, v) && dist[v]
+            == 0 && hops[v] == 0))
+    &&& forall|j: int| 0 <= j < k && (roots[j] as int) < n ==> mark[(#[trigger] roots[j]) as int] != UNSEEN
+}
+
+/// Dijkstra's seeding begins with every vertex unseen and the heap empty.
+pub proof fn lemma_dijkstra_seeding_begins(
+    start: Seq<u32>,
+    tails: Seq<u32>,
+    heads: Seq<u32>,
+    weights: Seq<u64>,
+    ranks: Seq<u32>,
+    roots: Seq<u32>,
+    mark: Seq<u8>,
+    dist: Seq<u128>,
+    hops: Seq<u32>,
+    heap: Seq<u32>,
+    pos: Seq<u32>,
+)
+    requires
+        rows(start, tails, heads),
+        mark.len() == start.len() - 1,
+        dist.len() == mark.len(),
+        hops.len() == mark.len(),
+        heap.len() == mark.len(),
+        pos.len() == mark.len(),
+        forall|v: int| 0 <= v < mark.len() ==> #[trigger] mark[v] == UNSEEN,
+        forall|v: int| 0 <= v < mark.len() ==> #[trigger] pos[v] == NONE,
+    ensures
+        dijkstra_seeding(start, tails, heads, weights, ranks, roots, 0, mark, dist, hops, heap, pos, begun()),
+{
+    reveal(dijkstra_seeding);
+    let n = mark.len() as int;
+    lemma_tally_all(mark, n, UNSEEN);
+    lemma_tally_none(mark, n, SETTLED);
+    assert(heap_shaped(heap, pos, 0, n));
+}
+
+/// What Dijkstra's seeding gives the step it takes.
+pub proof fn lemma_dijkstra_seeding_ready(
+    start: Seq<u32>,
+    tails: Seq<u32>,
+    heads: Seq<u32>,
+    weights: Seq<u64>,
+    ranks: Seq<u32>,
+    roots: Seq<u32>,
+    k: int,
+    mark: Seq<u8>,
+    dist: Seq<u128>,
+    hops: Seq<u32>,
+    heap: Seq<u32>,
+    pos: Seq<u32>,
+    s: Search,
+)
+    requires
+        dijkstra_seeding(start, tails, heads, weights, ranks, roots, k, mark, dist, hops, heap, pos, s),
+    ensures
+        0 <= k <= roots.len(),
+        heap_shaped(heap, pos, s.held as int, mark.len() as int),
+        ordered(heap, s.held as int, true, dist, hops),
+        dist.len() == mark.len(),
+        hops.len() == mark.len(),
+        forall|v: int| 0 <= v < mark.len() ==> (#[trigger] pos[v] != NONE) == (mark[v] == FOUND),
+        s.found < NONE,
+        s.work.moves as int + height(mark.len() as int) < u64::MAX,
+{
+    reveal(dijkstra_seeding);
+    let n = mark.len() as int;
+    lemma_tally_bounds(mark, n, UNSEEN);
+    lemma_height_of_a_heap_of_numbers(n);
+    lemma_budget(s.found as int, n, height(n));
+    assert(n * height(n) + height(n) < u64::MAX) by (nonlinear_arith)
+        requires
+            0 <= n <= u32::MAX,
+            0 <= height(n) <= 32,
+    ;
+}
+
+/// One root read keeps Dijkstra's seeding.
+pub proof fn lemma_dijkstra_seeding_moves(
+    start: Seq<u32>,
+    tails: Seq<u32>,
+    heads: Seq<u32>,
+    weights: Seq<u64>,
+    ranks: Seq<u32>,
+    roots: Seq<u32>,
+    k0: int,
+    m0: Seq<u8>,
+    d0: Seq<u128>,
+    h0: Seq<u32>,
+    e0: Seq<u32>,
+    o0: Seq<u32>,
+    s0: Search,
+    m1: Seq<u8>,
+    d1: Seq<u128>,
+    h1: Seq<u32>,
+    e1: Seq<u32>,
+    o1: Seq<u32>,
+    s1: Search,
+)
+    requires
+        dijkstra_seeding(start, tails, heads, weights, ranks, roots, k0, m0, d0, h0, e0, o0, s0),
+        k0 < roots.len(),
+        heap_shaped(e1, o1, s1.held as int, m0.len() as int),
+        ordered(e1, s1.held as int, true, d1, h1),
+        forall|v: int| 0 <= v < m0.len() ==> (#[trigger] o1[v] != NONE) == (m1[v] == FOUND),
+        ({
+            let x = roots[k0] as int;
+            if x < m0.len() && m0[x] == UNSEEN {
+                &&& m1 == m0.update(x, FOUND)
+                &&& d1 == d0.update(x, 0u128)
+                &&& h1 == h0.update(x, 0u32)
+                &&& s1.held == s0.held + 1
+                &&& s1.found == s0.found + 1
+                &&& s1.settled == s0.settled
+                &&& s1.vertex == s0.vertex
+                &&& s1.work.scanned == s0.work.scanned
+                &&& s1.work.moves <= s0.work.moves + height(m0.len() as int)
+            } else {
+                &&& m1 == m0
+                &&& d1 == d0
+                &&& h1 == h0
+                &&& s1 == s0
+            }
+        }),
+    ensures
+        dijkstra_seeding(start, tails, heads, weights, ranks, roots, k0 + 1, m1, d1, h1, e1, o1, s1),
+{
+    reveal(dijkstra_seeding);
     let n = m0.len() as int;
     let g = graph(start, tails, heads, widths(weights), numbers(ranks));
     let r = numbers(roots);
-    let l0 = labels(d0, h0);
-    let hh = height(n);
-    lemma_rows_make_a_graph(start, tails, heads, widths(weights), numbers(ranks));
-    lemma_dijkstra_ready(start, tails, heads, weights, ranks, roots, m0, d0, h0, p0, v0, f0, e0, o0, s0);
-    lemma_arcs_lie_in_their_rows(start, tails, heads, g);
+    let x = roots[k0] as int;
     lemma_height_of_a_heap_of_numbers(n);
-    assert(hh >= 0) by {
-        if n >= 1 {
-            lemma_height_at_least_one(n);
+    if x < n && m0[x] == UNSEEN {
+        lemma_tally_update(m0, n, UNSEEN, x, FOUND);
+        lemma_tally_update(m0, n, SETTLED, x, FOUND);
+        assert(spec::is_root(g, r, x)) by {
+            assert(r[k0] == x);
+        }
+        lemma_budget(s0.found as int, s0.found as int + 1, height(n));
+    }
+}
+
+/// Every root read: Dijkstra's algorithm stands with every root found at
+/// zero, nothing settled and every arc to scan.
+pub proof fn lemma_dijkstra_begins(
+    start: Seq<u32>,
+    tails: Seq<u32>,
+    heads: Seq<u32>,
+    weights: Seq<u64>,
+    ranks: Seq<u32>,
+    roots: Seq<u32>,
+    mark: Seq<u8>,
+    dist: Seq<u128>,
+    hops: Seq<u32>,
+    parent: Seq<u32>,
+    through: Seq<u32>,
+    first: Seq<u32>,
+    heap: Seq<u32>,
+    pos: Seq<u32>,
+    s: Search,
+)
+    requires
+        rows(start, tails, heads),
+        ranks.len() == tails.len(),
+        weights.len() == tails.len(),
+        parent.len() == mark.len(),
+        through.len() == mark.len(),
+        first.len() == mark.len(),
+        dijkstra_seeding(start, tails, heads, weights, ranks, roots, roots.len() as int, mark, dist, hops, heap, pos, s),
+    ensures
+        dijkstra_inv(start, tails, heads, weights, ranks, roots, mark, dist, hops, parent, through, first, heap, pos, s),
+{
+    reveal(dijkstra_seeding);
+    reveal(dijkstra_inv);
+    let n = mark.len() as int;
+    let g = graph(start, tails, heads, widths(weights), numbers(ranks));
+    let r = numbers(roots);
+    let lab = labels(dist, hops);
+    assert forall|v: int| #[trigger] spec::is_root(g, r, v) implies mark[v] != UNSEEN by {
+        let j = choose|j: int| 0 <= j < r.len() && r[j] == v;
+        assert(roots[j] as int == v);
+    }
+    assert forall|v: int| 0 <= v < g.n implies (#[trigger] mark[v] == UNSEEN || (mark[v] == FOUND
+        && spec::is_root(g, r, v) && lab[v] == (0int, 0int))) by {}
+    lemma_search_begins(g, r, true, mark, lab, parent, through, first);
+    assert forall|v: int| 0 <= v < n implies #[trigger] mark[v] != SETTLED by {}
+    lemma_unscanned_all(start, mark, n);
+}
+
+/// Dijkstra's algorithm over: what its checked caller ensures.
+pub proof fn lemma_dijkstra_ends(
+    start: Seq<u32>,
+    tails: Seq<u32>,
+    heads: Seq<u32>,
+    weights: Seq<u64>,
+    ranks: Seq<u32>,
+    roots: Seq<u32>,
+    mark: Seq<u8>,
+    dist: Seq<u128>,
+    hops: Seq<u32>,
+    parent: Seq<u32>,
+    through: Seq<u32>,
+    first: Seq<u32>,
+    heap: Seq<u32>,
+    pos: Seq<u32>,
+    s: Search,
+)
+    requires
+        dijkstra_inv(start, tails, heads, weights, ranks, roots, mark, dist, hops, parent, through, first, heap, pos, s),
+        s.vertex == NONE,
+        s.held == 0,
+    ensures
+        ({
+            let g = graph(start, tails, heads, widths(weights), numbers(ranks));
+            let r = numbers(roots);
+            &&& forall|v: int| 0 <= v < g.n ==> (#[trigger] mark[v] == SETTLED) == spec::reached(g, r, v)
+            &&& forall|v: int|
+                0 <= v < g.n && #[trigger] mark[v] == SETTLED ==> (dist[v] as int, hops[v] as int)
+                    == spec::label_of(g, r, true, v)
+            &&& forall|v: int|
+                0 <= v < g.n && #[trigger] mark[v] == SETTLED && !spec::is_root(g, r, v) ==> spec::is_parent(
+                    g,
+                    r,
+                    true,
+                    v,
+                    parent[v] as int,
+                    through[v] as int,
+                )
+            &&& forall|v: int|
+                0 <= v < g.n && #[trigger] mark[v] == SETTLED ==> number(first[v]) == spec::first(g, r, true, v)
+        }),
+        s.work.scanned as int <= tails.len(),
+        (s.work.moves as int) <= (2 * (start.len() - 1) + tails.len()) * height(start.len() - 1),
+{
+    lemma_dijkstra_ready(start, tails, heads, weights, ranks, roots, mark, dist, hops, parent, through, first, heap, pos, s);
+    reveal(dijkstra_inv);
+    let g = graph(start, tails, heads, widths(weights), numbers(ranks));
+    let r = numbers(roots);
+    let lab = labels(dist, hops);
+    lemma_rows_make_a_graph(start, tails, heads, widths(weights), numbers(ranks));
+    assert forall|v: int| 0 <= v < g.n implies #[trigger] mark[v] != FOUND by {
+        if mark[v] == FOUND {
+            assert(pos[v] != NONE);
         }
     }
-    let budget = s0.found as int + s0.work.scanned as int + s0.settled as int;
-    lemma_budget(budget, budget + 2, hh);
-    if scanning(s0) {
-        let u = s0.vertex as int;
-        let at = s0.at as int;
-        assert(start[u + 1] <= start[start.len() - 1]);
-        lemma_row(start, tails, heads, u, at);
-        assert(g.tail[at] == u);
-        let h = head_of(heads, s0);
-        assert(g.head[at] == h);
-        assert(g.rank[at] == ranks[at] as int);
-        assert(g.weight[at] == weights[at] as int);
-        lemma_settled_label(g, r, true, m0, l0, p0, v0, f0, u, at, u);
-        let sum = d0[u] + weights[at];
-        let count = h0[u] + 1;
-        lemma_a_sum_fits(d0[u] as int, weights[at] as int, n);
-        assert(spec::extend(l0[u], g, true, at) == (sum as int, count as int));
-        let here = h < n && m0[h] != SETTLED;
-        if here && m0[h] == UNSEEN {
-            lemma_scan_finds(g, r, true, m0, l0, p0, v0, f0, u, at);
-            assert(labels(d1, h1) =~= l0.update(h, (sum as int, count as int)));
-            lemma_tally_update(m0, n, UNSEEN, h, FOUND);
-            lemma_tally_update(m0, n, SETTLED, h, FOUND);
-            lemma_unscanned_update(start, m0, n, h, FOUND);
-        } else if here && (sum < d0[h] || (sum == d0[h] && count < h0[h])) {
-            lemma_scan_lowers_or_wins(g, r, true, m0, l0, p0, v0, f0, u, at);
-            assert(labels(d1, h1) =~= l0.update(h, (sum as int, count as int)));
-        } else if here && sum == d0[h] && count == h0[h] && !spec::not_after(
-            (p0[h] as int, v0[h] as int),
-            (u, ranks[at] as int),
-        ) {
-            lemma_scan_lowers_or_wins(g, r, true, m0, l0, p0, v0, f0, u, at);
-            assert(l0.update(h, (sum as int, count as int)) =~= l0);
-        } else {
-            if h < n && m0[h] == SETTLED {
-                assert(spec::is_least(g, r, true, h, l0[h]));
-                let pu = choose|q: Seq<int>| #[trigger] spec::walk_to(g, r, q, u) && spec::label(g, true, q)
-                    == l0[u];
-                spec::lemma_walk_push(g, r, pu, at);
-                spec::lemma_label_push(g, true, pu, at);
-                assert(spec::walk_to(g, r, pu.push(at), h));
-            }
-            lemma_scan_keeps(g, r, true, m0, l0, p0, v0, f0, u, at);
-        }
-    } else if ending(s0) {
-        let u = s0.vertex as int;
-        assert forall|i: int| spec::is_arc(g, i) && #[trigger] g.tail[i] == u implies i < s0.at by {
-            assert(start[g.tail[i]] <= i < start[g.tail[i] + 1]);
-        }
-        lemma_row_ends(g, r, true, m0, l0, p0, v0, f0, u, s0.at as int);
-    } else {
-        let u = e0[0] as int;
-        assert(o0[u] as int == 0);
-        assert(m0[u] == FOUND);
-        assert forall|v: int| 0 <= v < n && (#[trigger] m0[v]) == FOUND implies !spec::below(l0[v], l0[u]) by {
-            assert(o0[v] != NONE);
-            assert(after_place(e0, true, d0, h0, o0[v] as int, 0));
-            assert(e0[o0[v] as int] as int == v);
-        }
-        assert forall|i: int| spec::is_arc(g, i) && #[trigger] g.tail[i] == u implies start[u] <= i by {}
-        lemma_settled_state(g, r, true, m0, l0, h0, p0, v0, f0, u, start[u] as int);
-        lemma_unscanned_update(start, m0, n, u, SETTLED);
-        lemma_tally_update(m0, n, UNSEEN, u, SETTLED);
-        lemma_tally_update(m0, n, SETTLED, u, SETTLED);
-    }
+    lemma_search_ends(g, r, true, mark, lab, parent, through, first);
 }
 
 /// Dijkstra's algorithm from `roots`, as the driver `super::shortest_paths`
@@ -4786,12 +6079,6 @@ fn shortest_paths_are_the_specification(
         (work.moves as int) <= (2 * (start@.len() - 1) + tails@.len()) * height(start@.len() - 1),
 {
     let ghost n = mark@.len() as int;
-    let ghost g = graph(start@, tails@, heads@, widths(weights@), numbers(ranks@));
-    let ghost r = numbers(roots@);
-    proof {
-        lemma_rows_make_a_graph(start@, tails@, heads@, widths(weights@), numbers(ranks@));
-        assert(n < NONE);
-    }
     let mut k: usize = 0;
     loop
         invariant
@@ -4819,76 +6106,43 @@ fn shortest_paths_are_the_specification(
     let mut search = begun();
     let mut k: usize = 0;
     proof {
-        lemma_tally_all(mark@, n, UNSEEN);
-        lemma_tally_bounds(mark@, n, SETTLED);
-        lemma_tally_none(mark@, n, SETTLED);
-        assert(heap_shaped(heap@, pos@, 0, n));
+        lemma_dijkstra_seeding_begins(
+            start@, tails@, heads@, weights@, ranks@, roots@, mark@, dist@, hops@, heap@, pos@,
+        );
     }
     loop
         invariant
-            k <= roots@.len(),
-            mark@.len() == n,
-            dist@.len() == n,
-            hops@.len() == n,
             parent@.len() == n,
             through@.len() == n,
             first@.len() == n,
-            n < NONE,
-            search.vertex == NONE,
-            search.settled == 0,
-            search.found == search.held,
-            search.work.scanned == 0,
-            (search.work.moves as int) <= (search.found as int) * height(n),
-            search.found as int == n - tally(mark@, n, UNSEEN),
-            tally(mark@, n, SETTLED) == 0,
-            heap_shaped(heap@, pos@, search.held as int, n),
-            ordered(heap@, search.held as int, true, dist@, hops@),
-            forall|v: int| 0 <= v < n ==> (#[trigger] pos@[v] != NONE) == (mark@[v] == FOUND),
-            forall|v: int|
-                0 <= v < n ==> (#[trigger] mark@[v] == UNSEEN || (mark@[v] == FOUND && spec::is_root(g, r, v)
-                    && dist@[v] == 0 && hops@[v] == 0)),
-            forall|j: int| 0 <= j < k && (roots@[j] as int) < n ==> mark@[(#[trigger] roots@[j]) as int] != UNSEEN,
+            dijkstra_seeding(
+                start@, tails@, heads@, weights@, ranks@, roots@, k as int, mark@, dist@, hops@, heap@, pos@,
+                search,
+            ),
         decreases roots@.len() - k,
     {
-        let ghost (m0, k0, s0) = (mark@, k, search);
+        let ghost (m0, d0, h0, e0, o0, s0, k0) = (mark@, dist@, hops@, heap@, pos@, search, k as int);
         proof {
-            lemma_tally_bounds(mark@, n, UNSEEN);
-            lemma_height_of_a_heap_of_numbers(n);
-            lemma_budget(search.found as int, n, height(n));
-            assert(n * height(n) + height(n) < u64::MAX) by (nonlinear_arith)
-                requires
-                    0 <= n <= u32::MAX,
-                    height(n) <= 32,
-            ;
+            lemma_dijkstra_seeding_ready(
+                start@, tails@, heads@, weights@, ranks@, roots@, k as int, mark@, dist@, hops@, heap@, pos@,
+                search,
+            );
         }
         if !dijkstra_seed_step(&mut k, roots, &mut *mark, &mut *dist, &mut *hops, &mut *parent, &mut *through, &mut *heap, &mut *pos, &mut search) {
-            proof {
-                assert forall|v: int| #[trigger] spec::is_root(g, r, v) implies mark@[v] != UNSEEN by {
-                    let j = choose|j: int| 0 <= j < r.len() && r[j] == v;
-                    assert(roots@[j] as int == v);
-                }
-            }
             break;
         }
         proof {
-            let x = roots@[k0 as int] as int;
-            if x < n && m0[x] == UNSEEN {
-                lemma_tally_update(m0, n, UNSEEN, x, FOUND);
-                lemma_tally_update(m0, n, SETTLED, x, FOUND);
-                assert(spec::is_root(g, r, x)) by {
-                    assert(r[k0 as int] == x);
-                }
-                lemma_budget(s0.found as int, s0.found as int + 1, height(n));
-            }
+            lemma_dijkstra_seeding_moves(
+                start@, tails@, heads@, weights@, ranks@, roots@, k0, m0, d0, h0, e0, o0, s0, mark@, dist@,
+                hops@, heap@, pos@, search,
+            );
         }
     }
     proof {
-        let lab = labels(dist@, hops@);
-        assert forall|v: int| 0 <= v < g.n implies (#[trigger] mark@[v] == UNSEEN || (mark@[v] == FOUND
-            && spec::is_root(g, r, v) && lab[v] == (0int, 0int))) by {}
-        lemma_search_begins(g, r, true, mark@, lab, parent@, through@, first@);
-        assert forall|v: int| 0 <= v < n implies #[trigger] mark@[v] != SETTLED by {}
-        lemma_unscanned_all(start@, mark@, n);
+        lemma_dijkstra_begins(
+            start@, tails@, heads@, weights@, ranks@, roots@, mark@, dist@, hops@, parent@, through@, first@,
+            heap@, pos@, search,
+        );
     }
     loop
         invariant
@@ -4918,17 +6172,10 @@ fn shortest_paths_are_the_specification(
         }
     }
     proof {
-        let lab = labels(dist@, hops@);
-        lemma_dijkstra_ready(
+        lemma_dijkstra_ends(
             start@, tails@, heads@, weights@, ranks@, roots@, mark@, dist@, hops@, parent@, through@, first@,
             heap@, pos@, search,
         );
-        assert forall|v: int| 0 <= v < g.n implies #[trigger] mark@[v] != FOUND by {
-            if mark@[v] == FOUND {
-                assert(pos@[v] != NONE);
-            }
-        }
-        lemma_search_ends(g, r, true, mark@, lab, parent@, through@, first@);
     }
     search.work
 }
@@ -5103,7 +6350,9 @@ pub open spec fn kahn_prefix(g: spec::Graph, scope: Seq<bool>, s: Seq<int>) -> b
         0 <= k < s.len() && u < s[k] ==> !spec::free(g, scope, s.take(k), u)
 }
 
-/// What Kahn's algorithm keeps true between its steps.
+/// What Kahn's algorithm keeps true between its steps. Opaque, as
+/// [`searching`] is.
+#[verifier::opaque]
 pub open spec fn kahn_inv(
     start: Seq<u32>,
     tails: Seq<u32>,
@@ -5143,8 +6392,9 @@ pub open spec fn kahn_inv(
     &&& forall|i: int|
         0 <= i < m && counted(tails, heads, scope, i) && #[trigger] rank[heads[i] as int] != NONE
             ==> rank[tails[i] as int] != NONE && rank[tails[i] as int] < rank[heads[i] as int]
-    &&& s.vertex != NONE ==> s.settled >= 1 && rank[s.vertex as int] as int == s.settled - 1 && scope[s.vertex
-        as int] && start[s.vertex as int] <= s.at <= s.end && s.end == start[s.vertex as int + 1]
+    &&& s.vertex != NONE ==> (s.vertex as int) < n && s.settled >= 1 && rank[s.vertex as int] as int
+        == s.settled - 1 && scope[s.vertex as int] && start[s.vertex as int] <= s.at <= s.end && s.end
+        == start[s.vertex as int + 1]
     &&& s.work.scanned as int + unscanned(start, taken_marks(rank), n) + rest_of_row(s) == 2 * m
     &&& (s.work.moves as int) <= (2 * s.settled as int + s.held as int) * height(n)
 }
@@ -5153,6 +6403,7 @@ pub open spec fn kahn_inv(
 pub proof fn lemma_taken_has_a_rank(order: Seq<u32>, rank: Seq<u32>, settled: int, n: int, v: int)
     requires
         0 <= settled <= order.len(),
+        settled < NONE,
         rank.len() == n,
         forall|k: int| 0 <= k < settled ==> ((#[trigger] order[k]) as int) < n && rank[order[k] as int] as int == k,
         forall|w: int|
@@ -5164,11 +6415,16 @@ pub proof fn lemma_taken_has_a_rank(order: Seq<u32>, rank: Seq<u32>, settled: in
 {
     let t = numbers(order).take(settled);
     if rank[v] != NONE {
-        assert(t[rank[v] as int] == v);
+        let r = rank[v] as int;
+        assert(t[r] == numbers(order)[r]);
+        assert(t[r] == v);
+        assert(t.contains(v));
     }
     if t.contains(v) {
         let k = choose|k: int| 0 <= k < t.len() && t[k] == v;
+        assert(t[k] == numbers(order)[k]);
         assert(order[k] as int == v);
+        assert(rank[order[k] as int] as int == k);
     }
 }
 
@@ -5188,6 +6444,12 @@ pub proof fn lemma_kahn_ready(
     requires
         kahn_inv(start, tails, heads, scope, indeg, heap, pos, order, rank, s),
     ensures
+        start.len() == indeg.len() + 1,
+        scope.len() == indeg.len(),
+        order.len() == indeg.len(),
+        rank.len() == indeg.len(),
+        heap_shaped(heap, pos, s.held as int, indeg.len() as int),
+        unkeyed(heap, s.held as int),
         forall|u: int| 0 <= u < start.len() ==> ((#[trigger] start[u]) as int) <= heads.len(),
         forall|u: int| 0 <= u < indeg.len() ==> #[trigger] start[u] <= start[u + 1],
         s.vertex != NONE ==> (s.vertex as int) < indeg.len() && s.at <= s.end && (s.end as int) <= heads.len(),
@@ -5198,9 +6460,10 @@ pub proof fn lemma_kahn_ready(
         scanning(s) && head_of(heads, s) < indeg.len() && scope[head_of(heads, s)] ==> indeg[head_of(heads, s)]
             >= 1 && (indeg[head_of(heads, s)] == 1 ==> pos[head_of(heads, s)] == NONE),
         s.vertex == NONE && s.held > 0 ==> (s.settled as int) < indeg.len(),
+        s.settled as int + s.held as int <= indeg.len(),
 {
+    reveal(kahn_inv);
     let n = indeg.len() as int;
-    let m = tails.len() as int;
     assert forall|u: int| 0 <= u < start.len() implies ((#[trigger] start[u]) as int) <= heads.len() by {
         assert(start[u] <= start[start.len() - 1]);
     }
@@ -5211,27 +6474,7 @@ pub proof fn lemma_kahn_ready(
     }
     let h = height(n);
     lemma_height_of_a_heap_of_numbers(n);
-    assert(h >= 0) by {
-        if n >= 1 {
-            lemma_height_at_least_one(n);
-        }
-    }
-    let settled_held = Seq::new((s.settled + s.held) as nat, |k: int| if k < s.settled { order[k] as int } else { heap[k - s.settled] as int });
-    assert forall|k: int| 0 <= k < settled_held.len() implies 0 <= #[trigger] settled_held[k] < n by {}
-    assert forall|a: int, b: int| #![trigger settled_held[a], settled_held[b]] 0 <= a < b < settled_held.len()
-        implies settled_held[a] != settled_held[b] by {
-        if b < s.settled {
-            assert(rank[order[a] as int] as int == a);
-            assert(rank[order[b] as int] as int == b);
-        } else if a < s.settled {
-            assert(rank[order[a] as int] != NONE);
-            assert(pos[heap[b - s.settled] as int] != NONE);
-        } else {
-            assert(pos[heap[a - s.settled] as int] as int == a - s.settled);
-            assert(pos[heap[b - s.settled] as int] as int == b - s.settled);
-        }
-    }
-    spec::lemma_distinct_within(settled_held, n as nat);
+    lemma_taken_and_held_fit(order, rank, heap, pos, scope, indeg, s.settled as int, s.held as int);
     lemma_budget(2 * s.settled as int + s.held as int, 2 * n, h);
     assert(2 * n * h + h < u64::MAX) by (nonlinear_arith)
         requires
@@ -5239,18 +6482,422 @@ pub proof fn lemma_kahn_ready(
             0 <= h <= 32,
     ;
     if scanning(s) {
-        let u = s.vertex as int;
-        let at = s.at as int;
-        lemma_row(start, tails, heads, u, at);
-        let hd = head_of(heads, s);
-        if hd < n && scope[hd] {
-            assert(counted(tails, heads, scope, at));
-            if rank[hd] != NONE {
-                assert(rank[tails[at] as int] < rank[hd]);
-                assert(order[rank[hd] as int] as int == hd);
-            }
-            lemma_count_holds(pending(tails, heads, scope, rank, cursor_of(s), cursor_at(s), hd), m, at);
+        lemma_kahn_head_waits(start, tails, heads, scope, indeg, heap, pos, order, rank, s);
+    }
+}
+
+/// The vertices taken and the vertices the heap holds are distinct vertices,
+/// so there are at most as many as there are vertices.
+pub proof fn lemma_taken_and_held_fit(
+    order: Seq<u32>,
+    rank: Seq<u32>,
+    heap: Seq<u32>,
+    pos: Seq<u32>,
+    scope: Seq<bool>,
+    indeg: Seq<u32>,
+    settled: int,
+    held: int,
+)
+    requires
+        0 <= settled <= indeg.len(),
+        indeg.len() < NONE,
+        rank.len() == indeg.len(),
+        heap_shaped(heap, pos, held, indeg.len() as int),
+        forall|k: int| 0 <= k < settled ==> ((#[trigger] order[k]) as int) < indeg.len() && rank[order[k] as int] as int == k,
+        forall|v: int|
+            0 <= v < indeg.len() ==> (#[trigger] pos[v] != NONE) == (scope[v] && rank[v] == NONE && indeg[v] == 0),
+    ensures
+        settled + held <= indeg.len(),
+{
+    let n = indeg.len() as int;
+    let both = Seq::new((settled + held) as nat, |k: int| if k < settled { order[k] as int } else { heap[k - settled] as int });
+    assert forall|k: int| 0 <= k < both.len() implies 0 <= #[trigger] both[k] < n by {}
+    assert forall|a: int, b: int| #![trigger both[a], both[b]] 0 <= a < b < both.len() implies both[a] != both[b] by {
+        if b < settled {
+            assert(rank[order[a] as int] as int == a);
+            assert(rank[order[b] as int] as int == b);
+        } else if a < settled {
+            assert(rank[order[a] as int] as int == a);
+            assert(pos[heap[b - settled] as int] != NONE);
+        } else {
+            assert(pos[heap[a - settled] as int] as int == a - settled);
+            assert(pos[heap[b - settled] as int] as int == b - settled);
         }
+    }
+    spec::lemma_distinct_within(both, n as nat);
+}
+
+/// The head of the arc being scanned, of the scope, is not taken and has the
+/// arc waiting among its counted arcs.
+pub proof fn lemma_kahn_head_waits(
+    start: Seq<u32>,
+    tails: Seq<u32>,
+    heads: Seq<u32>,
+    scope: Seq<bool>,
+    indeg: Seq<u32>,
+    heap: Seq<u32>,
+    pos: Seq<u32>,
+    order: Seq<u32>,
+    rank: Seq<u32>,
+    s: Search,
+)
+    requires
+        kahn_inv(start, tails, heads, scope, indeg, heap, pos, order, rank, s),
+        scanning(s),
+    ensures
+        head_of(heads, s) < indeg.len() && scope[head_of(heads, s)] ==> rank[head_of(heads, s)] == NONE
+            && indeg[head_of(heads, s)] >= 1 && (indeg[head_of(heads, s)] == 1 ==> pos[head_of(heads, s)]
+            == NONE),
+{
+    reveal(kahn_inv);
+    let n = indeg.len() as int;
+    let m = tails.len() as int;
+    let u = s.vertex as int;
+    let at = s.at as int;
+    assert(start[u + 1] <= start[start.len() - 1]);
+    lemma_row(start, tails, heads, u, at);
+    let hd = head_of(heads, s);
+    if hd < n && scope[hd] {
+        assert(counted(tails, heads, scope, at));
+        if rank[hd] != NONE {
+            assert(rank[tails[at] as int] < rank[hd]);
+            assert(order[rank[hd] as int] as int == hd);
+        }
+        lemma_count_holds(pending(tails, heads, scope, rank, cursor_of(s), cursor_at(s), hd), m, at);
+    }
+}
+
+/// With no row under way, a vertex of the scope not taken is free exactly
+/// when none of its counted arcs waits.
+pub proof fn lemma_free_when_none_waits(
+    start: Seq<u32>,
+    tails: Seq<u32>,
+    heads: Seq<u32>,
+    scope: Seq<bool>,
+    indeg: Seq<u32>,
+    heap: Seq<u32>,
+    pos: Seq<u32>,
+    order: Seq<u32>,
+    rank: Seq<u32>,
+    s: Search,
+    x: int,
+)
+    requires
+        kahn_inv(start, tails, heads, scope, indeg, heap, pos, order, rank, s),
+        s.vertex == NONE,
+        0 <= x < indeg.len(),
+        scope[x],
+        rank[x] == NONE,
+    ensures
+        spec::free(
+            graph(start, tails, heads, zeros(tails.len()), zeros(tails.len())),
+            scope,
+            numbers(order).take(s.settled as int),
+            x,
+        ) == (indeg[x] == 0),
+{
+    reveal(kahn_inv);
+    let n = indeg.len() as int;
+    let m = tails.len() as int;
+    let k = s.settled as int;
+    let g = graph(start, tails, heads, zeros(m as nat), zeros(m as nat));
+    let t0 = numbers(order).take(k);
+    let p = pending(tails, heads, scope, rank, -1, 0, x);
+    lemma_taken_has_a_rank(order, rank, k, n, x);
+    if indeg[x] == 0 {
+        assert forall|i: int| #[trigger] spec::inside(g, scope, i) && g.head[i] == x implies t0.contains(
+            g.tail[i],
+        ) by {
+            assert(counted(tails, heads, scope, i));
+            if rank[tails[i] as int] == NONE {
+                lemma_count_holds(p, m, i);
+            }
+            lemma_taken_has_a_rank(order, rank, k, n, tails[i] as int);
+        }
+    } else {
+        if spec::free(g, scope, t0, x) {
+            assert forall|i: int| #![trigger p(i)] 0 <= i < m implies !p(i) by {
+                if p(i) {
+                    assert(spec::inside(g, scope, i));
+                    lemma_taken_has_a_rank(order, rank, k, n, tails[i] as int);
+                }
+            }
+            lemma_count_none(p, m);
+        }
+    }
+}
+
+/// A prefix of Kahn's order grows by the least free vertex.
+pub proof fn lemma_kahn_prefix_grows(g: spec::Graph, scope: Seq<bool>, t0: Seq<int>, u: int)
+    requires
+        kahn_prefix(g, scope, t0),
+        spec::free(g, scope, t0, u),
+        forall|w: int| #![trigger spec::free(g, scope, t0, w)] w < u ==> !spec::free(g, scope, t0, w),
+    ensures
+        kahn_prefix(g, scope, t0.push(u)),
+{
+    let t1 = t0.push(u);
+    let k = t0.len() as int;
+    assert forall|j: int| 0 <= j < t1.len() implies #[trigger] spec::free(g, scope, t1.take(j), t1[j]) by {
+        if j < k {
+            assert(t1.take(j) =~= t0.take(j));
+            assert(t1[j] == t0[j]);
+        } else {
+            assert(t1.take(j) =~= t0);
+        }
+    }
+    assert forall|j: int, w: int| #![trigger spec::free(g, scope, t1.take(j), w)] 0 <= j < t1.len() && w < t1[j]
+        implies !spec::free(g, scope, t1.take(j), w) by {
+        if j < k {
+            assert(t1.take(j) =~= t0.take(j));
+            assert(t1[j] == t0[j]);
+        } else {
+            assert(t1.take(j) =~= t0);
+        }
+    }
+}
+
+/// An arc scanned by Kahn's algorithm keeps its invariant and lowers its
+/// measure.
+pub proof fn lemma_kahn_scans(
+    start: Seq<u32>,
+    tails: Seq<u32>,
+    heads: Seq<u32>,
+    scope: Seq<bool>,
+    d0: Seq<u32>,
+    e0: Seq<u32>,
+    o0: Seq<u32>,
+    k0: Seq<u32>,
+    r0: Seq<u32>,
+    s0: Search,
+    d1: Seq<u32>,
+    e1: Seq<u32>,
+    o1: Seq<u32>,
+    k1: Seq<u32>,
+    r1: Seq<u32>,
+    s1: Search,
+)
+    requires
+        kahn_inv(start, tails, heads, scope, d0, e0, o0, k0, r0, s0),
+        kahn_moved(start, heads, scope, d0, e0, o0, r0, k0, s0, d1, e1, o1, r1, k1, s1),
+        scanning(s0),
+    ensures
+        kahn_inv(start, tails, heads, scope, d1, e1, o1, k1, r1, s1),
+        measure(s1, 2 * tails.len() as int, d0.len() as int) < measure(s0, 2 * tails.len() as int, d0.len() as int),
+{
+    reveal(kahn_inv);
+    let n = d0.len() as int;
+    let m = tails.len() as int;
+    let g = graph(start, tails, heads, zeros(m as nat), zeros(m as nat));
+    let t0 = numbers(k0).take(s0.settled as int);
+    let hh = height(n);
+    lemma_kahn_ready(start, tails, heads, scope, d0, e0, o0, k0, r0, s0);
+    lemma_rows_make_a_graph(start, tails, heads, zeros(m as nat), zeros(m as nat));
+    lemma_arcs_lie_in_their_rows(start, tails, heads, g);
+    lemma_height_of_a_heap_of_numbers(n);
+    let budget = 2 * s0.settled as int + s0.held as int;
+    lemma_budget(budget, budget + 1, hh);
+    let u = s0.vertex as int;
+    let at = s0.at as int;
+    assert(start[u + 1] <= start[start.len() - 1]);
+    lemma_row(start, tails, heads, u, at);
+    lemma_kahn_head_waits(start, tails, heads, scope, d0, e0, o0, k0, r0, s0);
+    let h = head_of(heads, s0);
+    let counts = h < n && scope[h];
+    assert forall|v: int| 0 <= v < n && #[trigger] scope[v] && r1[v] == NONE implies d1[v] as int == count(
+        pending(tails, heads, scope, r1, cursor_of(s1), cursor_at(s1), v),
+        m,
+    ) by {
+        let p = pending(tails, heads, scope, r0, cursor_of(s0), cursor_at(s0), v);
+        let q = pending(tails, heads, scope, r1, cursor_of(s1), cursor_at(s1), v);
+        if counts && v == h {
+            assert(p(at) && !q(at));
+            assert forall|i: int| 0 <= i < m && i != at implies #[trigger] p(i) == q(i) by {}
+            lemma_count_drops(p, q, m, at);
+        } else {
+            assert forall|i: int| 0 <= i < m implies #[trigger] p(i) == q(i) by {
+                if i == at {
+                    assert(tails[at] as int == u);
+                }
+            }
+            lemma_count_same(p, q, m);
+        }
+    }
+}
+
+/// The end of a row of Kahn's algorithm keeps its invariant and lowers its
+/// measure.
+pub proof fn lemma_kahn_row_ends(
+    start: Seq<u32>,
+    tails: Seq<u32>,
+    heads: Seq<u32>,
+    scope: Seq<bool>,
+    d0: Seq<u32>,
+    e0: Seq<u32>,
+    o0: Seq<u32>,
+    k0: Seq<u32>,
+    r0: Seq<u32>,
+    s0: Search,
+    d1: Seq<u32>,
+    e1: Seq<u32>,
+    o1: Seq<u32>,
+    k1: Seq<u32>,
+    r1: Seq<u32>,
+    s1: Search,
+)
+    requires
+        kahn_inv(start, tails, heads, scope, d0, e0, o0, k0, r0, s0),
+        kahn_moved(start, heads, scope, d0, e0, o0, r0, k0, s0, d1, e1, o1, r1, k1, s1),
+        ending(s0),
+    ensures
+        kahn_inv(start, tails, heads, scope, d1, e1, o1, k1, r1, s1),
+        measure(s1, 2 * tails.len() as int, d0.len() as int) < measure(s0, 2 * tails.len() as int, d0.len() as int),
+{
+    reveal(kahn_inv);
+    let n = d0.len() as int;
+    let m = tails.len() as int;
+    let g = graph(start, tails, heads, zeros(m as nat), zeros(m as nat));
+    let t0 = numbers(k0).take(s0.settled as int);
+    let hh = height(n);
+    lemma_kahn_ready(start, tails, heads, scope, d0, e0, o0, k0, r0, s0);
+    lemma_rows_make_a_graph(start, tails, heads, zeros(m as nat), zeros(m as nat));
+    lemma_arcs_lie_in_their_rows(start, tails, heads, g);
+    lemma_height_of_a_heap_of_numbers(n);
+    let budget = 2 * s0.settled as int + s0.held as int;
+    lemma_budget(budget, budget + 1, hh);
+    let u = s0.vertex as int;
+    assert forall|v: int| 0 <= v < n && #[trigger] scope[v] && r1[v] == NONE implies d1[v] as int == count(
+        pending(tails, heads, scope, r1, cursor_of(s1), cursor_at(s1), v),
+        m,
+    ) by {
+        let p = pending(tails, heads, scope, r0, cursor_of(s0), cursor_at(s0), v);
+        let q = pending(tails, heads, scope, r1, cursor_of(s1), cursor_at(s1), v);
+        assert forall|i: int| 0 <= i < m implies #[trigger] p(i) == q(i) by {
+            if tails[i] as int == u {
+                assert(start[u] <= i < start[u + 1]);
+            }
+        }
+        lemma_count_same(p, q, m);
+    }
+}
+
+/// The least free vertex taken keeps Kahn's invariant and lowers its measure.
+pub proof fn lemma_kahn_takes(
+    start: Seq<u32>,
+    tails: Seq<u32>,
+    heads: Seq<u32>,
+    scope: Seq<bool>,
+    d0: Seq<u32>,
+    e0: Seq<u32>,
+    o0: Seq<u32>,
+    k0: Seq<u32>,
+    r0: Seq<u32>,
+    s0: Search,
+    d1: Seq<u32>,
+    e1: Seq<u32>,
+    o1: Seq<u32>,
+    k1: Seq<u32>,
+    r1: Seq<u32>,
+    s1: Search,
+)
+    requires
+        kahn_inv(start, tails, heads, scope, d0, e0, o0, k0, r0, s0),
+        kahn_moved(start, heads, scope, d0, e0, o0, r0, k0, s0, d1, e1, o1, r1, k1, s1),
+        s0.vertex == NONE,
+        s0.held > 0,
+    ensures
+        kahn_inv(start, tails, heads, scope, d1, e1, o1, k1, r1, s1),
+        measure(s1, 2 * tails.len() as int, d0.len() as int) < measure(s0, 2 * tails.len() as int, d0.len() as int),
+{
+    reveal(kahn_inv);
+    let n = d0.len() as int;
+    let m = tails.len() as int;
+    let g = graph(start, tails, heads, zeros(m as nat), zeros(m as nat));
+    let t0 = numbers(k0).take(s0.settled as int);
+    let hh = height(n);
+    lemma_kahn_ready(start, tails, heads, scope, d0, e0, o0, k0, r0, s0);
+    lemma_rows_make_a_graph(start, tails, heads, zeros(m as nat), zeros(m as nat));
+    lemma_arcs_lie_in_their_rows(start, tails, heads, g);
+    lemma_height_of_a_heap_of_numbers(n);
+    let budget = 2 * s0.settled as int + s0.held as int;
+    lemma_budget(budget, budget + 1, hh);
+    let u = e0[0] as int;
+    let k = s0.settled as int;
+    assert(o0[u] as int == 0);
+    assert(scope[u] && r0[u] == NONE && d0[u] == 0);
+    let t1 = numbers(k1).take(s1.settled as int);
+    assert(t1 =~= t0.push(u));
+    lemma_free_when_none_waits(start, tails, heads, scope, d0, e0, o0, k0, r0, s0, u);
+    assert forall|w: int| #![trigger spec::free(g, scope, t0, w)] w < u implies !spec::free(g, scope, t0, w) by {
+        if spec::free(g, scope, t0, w) {
+            lemma_taken_has_a_rank(k0, r0, k, n, w);
+            lemma_free_when_none_waits(start, tails, heads, scope, d0, e0, o0, k0, r0, s0, w);
+            assert(o0[w] != NONE);
+            assert(after_place(e0, false, Seq::<u128>::empty(), Seq::<u32>::empty(), o0[w] as int, 0));
+            assert(e0[o0[w] as int] as int == w);
+        }
+    }
+    lemma_kahn_prefix_grows(g, scope, t0, u);
+    assert forall|v: int| 0 <= v < n && #[trigger] scope[v] && r1[v] == NONE implies d1[v] as int == count(
+        pending(tails, heads, scope, r1, cursor_of(s1), cursor_at(s1), v),
+        m,
+    ) by {
+        let p = pending(tails, heads, scope, r0, cursor_of(s0), cursor_at(s0), v);
+        let q = pending(tails, heads, scope, r1, cursor_of(s1), cursor_at(s1), v);
+        assert forall|i: int| 0 <= i < m implies #[trigger] p(i) == q(i) by {
+            if tails[i] as int == u {
+                assert(start[u] <= i);
+            }
+        }
+        lemma_count_same(p, q, m);
+    }
+    assert forall|i: int| 0 <= i < m && counted(tails, heads, scope, i) && #[trigger] r1[heads[i] as int]
+        != NONE implies r1[tails[i] as int] != NONE && r1[tails[i] as int] < r1[heads[i] as int] by {
+        if heads[i] as int == u {
+            assert(spec::inside(g, scope, i));
+            assert(t0.contains(tails[i] as int));
+            lemma_taken_has_a_rank(k0, r0, k, n, tails[i] as int);
+        } else if r0[heads[i] as int] != NONE && tails[i] as int == u {
+            assert(r0[tails[i] as int] != NONE);
+        }
+    }
+    lemma_unscanned_update(start, taken_marks(r0), n, u, SETTLED);
+    assert(taken_marks(r1) =~= taken_marks(r0).update(u, SETTLED));
+}
+
+/// One step of Kahn's algorithm keeps its invariant and lowers its measure.
+pub proof fn lemma_kahn_moves(
+    start: Seq<u32>,
+    tails: Seq<u32>,
+    heads: Seq<u32>,
+    scope: Seq<bool>,
+    d0: Seq<u32>,
+    e0: Seq<u32>,
+    o0: Seq<u32>,
+    k0: Seq<u32>,
+    r0: Seq<u32>,
+    s0: Search,
+    d1: Seq<u32>,
+    e1: Seq<u32>,
+    o1: Seq<u32>,
+    k1: Seq<u32>,
+    r1: Seq<u32>,
+    s1: Search,
+)
+    requires
+        kahn_inv(start, tails, heads, scope, d0, e0, o0, k0, r0, s0),
+        kahn_moved(start, heads, scope, d0, e0, o0, r0, k0, s0, d1, e1, o1, r1, k1, s1),
+        !(s0.vertex == NONE && s0.held == 0),
+    ensures
+        kahn_inv(start, tails, heads, scope, d1, e1, o1, k1, r1, s1),
+        measure(s1, 2 * tails.len() as int, d0.len() as int) < measure(s0, 2 * tails.len() as int, d0.len() as int),
+{
+    if scanning(s0) {
+        lemma_kahn_scans(start, tails, heads, scope, d0, e0, o0, k0, r0, s0, d1, e1, o1, k1, r1, s1);
+    } else if ending(s0) {
+        lemma_kahn_row_ends(start, tails, heads, scope, d0, e0, o0, k0, r0, s0, d1, e1, o1, k1, r1, s1);
+    } else {
+        lemma_kahn_takes(start, tails, heads, scope, d0, e0, o0, k0, r0, s0, d1, e1, o1, k1, r1, s1);
     }
 }
 
@@ -5330,181 +6977,113 @@ pub open spec fn kahn_moved(
     }
 }
 
-/// One step of Kahn's algorithm keeps its invariant and lowers its measure.
-pub proof fn lemma_kahn_moves(
+
+/// Every vertex seeded: Kahn's algorithm stands with nothing taken, each
+/// vertex's arcs counted and the free vertices in the heap.
+pub proof fn lemma_kahn_begins(
     start: Seq<u32>,
     tails: Seq<u32>,
     heads: Seq<u32>,
     scope: Seq<bool>,
-    d0: Seq<u32>,
-    e0: Seq<u32>,
-    o0: Seq<u32>,
-    k0: Seq<u32>,
-    r0: Seq<u32>,
-    s0: Search,
-    d1: Seq<u32>,
-    e1: Seq<u32>,
-    o1: Seq<u32>,
-    k1: Seq<u32>,
-    r1: Seq<u32>,
-    s1: Search,
+    indeg: Seq<u32>,
+    heap: Seq<u32>,
+    pos: Seq<u32>,
+    order: Seq<u32>,
+    rank: Seq<u32>,
+    s: Search,
 )
     requires
-        kahn_inv(start, tails, heads, scope, d0, e0, o0, k0, r0, s0),
-        !(s0.vertex == NONE && s0.held == 0),
-        kahn_moved(start, heads, scope, d0, e0, o0, r0, k0, s0, d1, e1, o1, r1, k1, s1),
+        rows(start, tails, heads),
+        indeg.len() == start.len() - 1,
+        scope.len() == indeg.len(),
+        heap.len() == indeg.len(),
+        order.len() == indeg.len(),
+        rank.len() == indeg.len(),
+        heap_shaped(heap, pos, s.held as int, indeg.len() as int),
+        unkeyed(heap, s.held as int),
+        s.vertex == NONE,
+        s.settled == 0,
+        s.work.scanned as int == tails.len(),
+        (s.work.moves as int) <= (s.held as int) * height(indeg.len() as int),
+        forall|w: int|
+            0 <= w < indeg.len() ==> (#[trigger] pos[w] != NONE) == (scope[w] && indeg[w] == 0),
+        forall|w: int|
+            0 <= w < indeg.len() ==> (#[trigger] indeg[w]) as int == count(into(tails, heads, scope, w), tails.len() as int),
+        forall|w: int| 0 <= w < indeg.len() ==> #[trigger] rank[w] == NONE,
     ensures
-        kahn_inv(start, tails, heads, scope, d1, e1, o1, k1, r1, s1),
-        measure(s1, 2 * tails.len() as int, d0.len() as int) < measure(s0, 2 * tails.len() as int, d0.len() as int),
+        kahn_inv(start, tails, heads, scope, indeg, heap, pos, order, rank, s),
 {
-    let n = d0.len() as int;
+    reveal(kahn_inv);
+    let n = indeg.len() as int;
     let m = tails.len() as int;
     let g = graph(start, tails, heads, zeros(m as nat), zeros(m as nat));
-    let t0 = numbers(k0).take(s0.settled as int);
-    let hh = height(n);
-    lemma_kahn_ready(start, tails, heads, scope, d0, e0, o0, k0, r0, s0);
-    lemma_rows_make_a_graph(start, tails, heads, zeros(m as nat), zeros(m as nat));
-    lemma_arcs_lie_in_their_rows(start, tails, heads, g);
-    lemma_height_of_a_heap_of_numbers(n);
-    assert(hh >= 0) by {
-        if n >= 1 {
-            lemma_height_at_least_one(n);
+    let t0 = numbers(order).take(0);
+    assert(t0 =~= Seq::<int>::empty());
+    assert(kahn_prefix(g, scope, numbers(order).take(s.settled as int)));
+    assert forall|w: int| 0 <= w < n && #[trigger] scope[w] && rank[w] == NONE implies indeg[w] as int == count(
+        pending(tails, heads, scope, rank, cursor_of(s), cursor_at(s), w),
+        m,
+    ) by {
+        let p = into(tails, heads, scope, w);
+        let q = pending(tails, heads, scope, rank, -1, 0, w);
+        assert forall|i: int| 0 <= i < m implies #[trigger] p(i) == q(i) by {
+            assert((tails[i] as int) < n);
         }
+        lemma_count_same(p, q, m);
     }
-    let budget = 2 * s0.settled as int + s0.held as int;
-    lemma_budget(budget, budget + 1, hh);
-    if scanning(s0) {
-        let u = s0.vertex as int;
-        let at = s0.at as int;
-        assert(start[u + 1] <= start[start.len() - 1]);
-        lemma_row(start, tails, heads, u, at);
-        let h = head_of(heads, s0);
-        let counts = h < n && scope[h];
-        assert forall|v: int| 0 <= v < n && #[trigger] scope[v] && r1[v] == NONE implies d1[v] as int == count(
-            pending(tails, heads, scope, r1, cursor_of(s1), cursor_at(s1), v),
-            m,
-        ) by {
-            let p = pending(tails, heads, scope, r0, cursor_of(s0), cursor_at(s0), v);
-            let q = pending(tails, heads, scope, r1, cursor_of(s1), cursor_at(s1), v);
-            if counts && v == h {
-                assert(p(at) && !q(at));
-                assert forall|i: int| 0 <= i < m && i != at implies #[trigger] p(i) == q(i) by {}
-                lemma_count_drops(p, q, m, at);
-            } else {
-                assert forall|i: int| 0 <= i < m implies #[trigger] p(i) == q(i) by {
-                    if i == at {
-                        assert(tails[at] as int == u);
-                    }
-                }
-                lemma_count_same(p, q, m);
-            }
+    assert forall|v: int| 0 <= v < n implies (#[trigger] pos[v] != NONE) == (scope[v] && rank[v] == NONE && indeg[v]
+        == 0) by {}
+    assert forall|i: int| 0 <= i < m && counted(tails, heads, scope, i) && #[trigger] rank[heads[i] as int]
+        != NONE implies rank[tails[i] as int] != NONE && rank[tails[i] as int] < rank[heads[i] as int] by {}
+    assert forall|v: int| 0 <= v < n implies #[trigger] taken_marks(rank)[v] != SETTLED by {}
+    lemma_unscanned_all(start, taken_marks(rank), n);
+    assert(unscanned(start, taken_marks(rank), n) == m);
+}
+
+/// Kahn's algorithm over: what its checked caller ensures.
+pub proof fn lemma_kahn_ends(
+    start: Seq<u32>,
+    tails: Seq<u32>,
+    heads: Seq<u32>,
+    scope: Seq<bool>,
+    indeg: Seq<u32>,
+    heap: Seq<u32>,
+    pos: Seq<u32>,
+    order: Seq<u32>,
+    rank: Seq<u32>,
+    s: Search,
+)
+    requires
+        kahn_inv(start, tails, heads, scope, indeg, heap, pos, order, rank, s),
+        s.vertex == NONE,
+        s.held == 0,
+    ensures
+        ({
+            let g = graph(start, tails, heads, zeros(tails.len()), zeros(tails.len()));
+            let taken = numbers(order).take(s.settled as int);
+            &&& (s.settled as int) <= scope.len()
+            &&& spec::is_kahn_order(g, scope, taken)
+            &&& forall|k: int| 0 <= k < s.settled ==> rank[(#[trigger] order[k]) as int] as int == k
+            &&& forall|v: int| 0 <= v < scope.len() ==> (#[trigger] rank[v] != NONE) == taken.contains(v)
+        }),
+        s.work.scanned as int <= 2 * tails.len(),
+        (s.work.moves as int) <= 2 * scope.len() * height(scope.len() as int),
+{
+    lemma_kahn_ready(start, tails, heads, scope, indeg, heap, pos, order, rank, s);
+    reveal(kahn_inv);
+    let n = indeg.len() as int;
+    let m = tails.len() as int;
+    let g = graph(start, tails, heads, zeros(m as nat), zeros(m as nat));
+    let taken = numbers(order).take(s.settled as int);
+    assert forall|x: int| 0 <= x < n implies #[trigger] taken.contains(x) == (rank[x] != NONE) by {
+        lemma_taken_has_a_rank(order, rank, s.settled as int, n, x);
+    }
+    assert forall|x: int| #![trigger spec::free(g, scope, taken, x)] !spec::free(g, scope, taken, x) by {
+        if spec::free(g, scope, taken, x) {
+            lemma_taken_has_a_rank(order, rank, s.settled as int, n, x);
+            lemma_free_when_none_waits(start, tails, heads, scope, indeg, heap, pos, order, rank, s, x);
+            assert(pos[x] != NONE);
         }
-        if counts && d0[h] == 1 {
-            lemma_budget(budget, budget + 1, hh);
-        }
-    } else if ending(s0) {
-        let u = s0.vertex as int;
-        assert forall|v: int| 0 <= v < n && #[trigger] scope[v] && r1[v] == NONE implies d1[v] as int == count(
-            pending(tails, heads, scope, r1, cursor_of(s1), cursor_at(s1), v),
-            m,
-        ) by {
-            let p = pending(tails, heads, scope, r0, cursor_of(s0), cursor_at(s0), v);
-            let q = pending(tails, heads, scope, r1, cursor_of(s1), cursor_at(s1), v);
-            assert forall|i: int| 0 <= i < m implies #[trigger] p(i) == q(i) by {
-                if tails[i] as int == u {
-                    assert(start[u] <= i < start[u + 1]);
-                }
-            }
-            lemma_count_same(p, q, m);
-        }
-    } else {
-        let u = e0[0] as int;
-        let k = s0.settled as int;
-        assert(o0[u] as int == 0);
-        assert(scope[u] && r0[u] == NONE && d0[u] == 0);
-        let t1 = numbers(k1).take(s1.settled as int);
-        assert(t1 =~= t0.push(u));
-        assert forall|x: int| 0 <= x < n implies #[trigger] t0.contains(x) == (r0[x] != NONE) by {
-            lemma_taken_has_a_rank(k0, r0, k, n, x);
-        }
-        // A vertex of the scope not taken is free exactly when none of its arcs waits.
-        assert forall|x: int| 0 <= x < n && #[trigger] scope[x] && r0[x] == NONE implies spec::free(g, scope, t0, x)
-            == (d0[x] == 0) by {
-            let p = pending(tails, heads, scope, r0, -1, 0, x);
-            lemma_taken_has_a_rank(k0, r0, k, n, x);
-            if d0[x] == 0 {
-                assert forall|i: int| #[trigger] spec::inside(g, scope, i) && g.head[i] == x implies t0.contains(
-                    g.tail[i],
-                ) by {
-                    assert(counted(tails, heads, scope, i));
-                    if r0[tails[i] as int] == NONE {
-                        lemma_count_holds(p, m, i);
-                    }
-                    lemma_taken_has_a_rank(k0, r0, k, n, tails[i] as int);
-                }
-            } else {
-                if spec::free(g, scope, t0, x) {
-                    assert forall|i: int| #![trigger p(i)] 0 <= i < m implies !p(i) by {
-                        if p(i) {
-                            assert(spec::inside(g, scope, i));
-                            lemma_taken_has_a_rank(k0, r0, k, n, tails[i] as int);
-                        }
-                    }
-                    lemma_count_none(p, m);
-                }
-            }
-        }
-        assert(spec::free(g, scope, t0, u));
-        assert forall|w: int| w < u implies !spec::free(g, scope, t0, w) by {
-            if spec::free(g, scope, t0, w) {
-                assert(o0[w] != NONE);
-                assert(after_place(e0, false, Seq::<u128>::empty(), Seq::<u32>::empty(), o0[w] as int, 0));
-                assert(e0[o0[w] as int] as int == w);
-            }
-        }
-        assert(kahn_prefix(g, scope, t1)) by {
-            assert forall|j: int| 0 <= j < t1.len() implies #[trigger] spec::free(g, scope, t1.take(j), t1[j]) by {
-                if j < k {
-                    assert(t1.take(j) =~= t0.take(j));
-                } else {
-                    assert(t1.take(j) =~= t0);
-                }
-            }
-            assert forall|j: int, w: int| #![trigger spec::free(g, scope, t1.take(j), w)] 0 <= j < t1.len() && w
-                < t1[j] implies !spec::free(g, scope, t1.take(j), w) by {
-                if j < k {
-                    assert(t1.take(j) =~= t0.take(j));
-                } else {
-                    assert(t1.take(j) =~= t0);
-                }
-            }
-        }
-        assert forall|v: int| 0 <= v < n && #[trigger] scope[v] && r1[v] == NONE implies d1[v] as int == count(
-            pending(tails, heads, scope, r1, cursor_of(s1), cursor_at(s1), v),
-            m,
-        ) by {
-            let p = pending(tails, heads, scope, r0, cursor_of(s0), cursor_at(s0), v);
-            let q = pending(tails, heads, scope, r1, cursor_of(s1), cursor_at(s1), v);
-            assert forall|i: int| 0 <= i < m implies #[trigger] p(i) == q(i) by {
-                if tails[i] as int == u {
-                    assert(start[u] <= i);
-                }
-            }
-            lemma_count_same(p, q, m);
-        }
-        assert forall|i: int| 0 <= i < m && counted(tails, heads, scope, i) && #[trigger] r1[heads[i] as int]
-            != NONE implies r1[tails[i] as int] != NONE && r1[tails[i] as int] < r1[heads[i] as int] by {
-            if heads[i] as int == u {
-                assert(spec::inside(g, scope, i));
-                assert(t0.contains(tails[i] as int));
-                lemma_taken_has_a_rank(k0, r0, k, n, tails[i] as int);
-            } else if r0[heads[i] as int] != NONE && tails[i] as int == u {
-                assert(r0[tails[i] as int] != NONE);
-            }
-        }
-        lemma_unscanned_update(start, taken_marks(r0), n, u, SETTLED);
-        assert(taken_marks(r1) =~= taken_marks(r0).update(u, SETTLED));
-        lemma_budget(budget, budget + 1, hh);
     }
 }
 
@@ -5663,13 +7242,7 @@ fn topological_order_is_the_specification(
         }
     }
     proof {
-        let t0 = numbers(order@).take(0);
-        assert(t0 =~= Seq::<int>::empty());
-        assert forall|w: int| 0 <= w < n && #[trigger] scope@[w] && rank@[w] == NONE implies indeg@[w] as int
-            == count(pending(tails@, heads@, scope@, rank@, -1, 0, w), m) by {
-            lemma_count_same(into(tails@, heads@, scope@, w), pending(tails@, heads@, scope@, rank@, -1, 0, w), m);
-        }
-        lemma_unscanned_all(start@, taken_marks(rank@), n);
+        lemma_kahn_begins(start@, tails@, heads@, scope@, indeg@, heap@, pos@, order@, rank@, search);
     }
     loop
         invariant
@@ -5691,24 +7264,7 @@ fn topological_order_is_the_specification(
         }
     }
     proof {
-        let s = numbers(order@).take(search.settled as int);
-        lemma_kahn_ready(start@, tails@, heads@, scope@, indeg@, heap@, pos@, order@, rank@, search);
-        assert forall|x: int| 0 <= x < n implies #[trigger] s.contains(x) == (rank@[x] != NONE) by {
-            lemma_taken_has_a_rank(order@, rank@, search.settled as int, n, x);
-        }
-        assert forall|x: int| #![trigger spec::free(g, scope@, s, x)] !spec::free(g, scope@, s, x) by {
-            if spec::free(g, scope@, s, x) {
-                let p = pending(tails@, heads@, scope@, rank@, -1, 0, x);
-                assert forall|i: int| #![trigger p(i)] 0 <= i < m implies !p(i) by {
-                    if p(i) {
-                        assert(spec::inside(g, scope@, i));
-                        assert(s.contains(tails@[i] as int));
-                    }
-                }
-                lemma_count_none(p, m);
-                assert(pos@[x] != NONE);
-            }
-        }
+        lemma_kahn_ends(start@, tails@, heads@, scope@, indeg@, heap@, pos@, order@, rank@, search);
     }
     (search.settled, search.work)
 }
@@ -5728,6 +7284,95 @@ pub open spec fn least_offered(
         0 <= j < i ==> !spec::feeds_left(g, scope, s, j, v))
     ||| ((exists|j: int| 0 <= j < i && #[trigger] spec::feeds_left(g, scope, s, j, v) && g.tail[j] == pred[v] as int)
         && forall|j: int| 0 <= j < i && #[trigger] spec::feeds_left(g, scope, s, j, v) ==> pred[v] as int <= g.tail[j])
+}
+
+/// The first repeated stretch of the walk back from the least vertex left is
+/// the walk's places from `k - 1` back to `i`, a cycle of vertices left.
+pub proof fn lemma_the_stretch_reads_the_walk(
+    g: spec::Graph,
+    scope: Seq<bool>,
+    s: Seq<int>,
+    path: Seq<u32>,
+    i: int,
+    k: int,
+)
+    requires
+        spec::is_kahn_order(g, scope, s),
+        spec::left(g, scope, s, spec::least_left(g, scope, s)),
+        spec::first_repeat(g, scope, s, spec::least_left(g, scope, s)) == k,
+        spec::repeated(g, scope, s, spec::least_left(g, scope, s)) == i,
+        0 <= i < k <= path.len(),
+        forall|j: int| 0 <= j < k ==> (#[trigger] path[j]) as int == spec::back(
+            g,
+            scope,
+            s,
+            spec::least_left(g, scope, s),
+            j as nat,
+        ),
+    ensures
+        ({
+            let st = spec::stretch(g, scope, s, spec::least_left(g, scope, s));
+            &&& st.len() == k - i
+            &&& spec::is_cycle(g, scope, s, st)
+            &&& forall|q: int| 0 <= q < k - i ==> #[trigger] st[q] == path[k - 1 - q] as int
+        }),
+{
+    let x = spec::least_left(g, scope, s);
+    spec::lemma_the_stretch_is_a_cycle(g, scope, s, x);
+    let st = spec::stretch(g, scope, s, x);
+    assert forall|q: int| 0 <= q < k - i implies #[trigger] st[q] == path[k - 1 - q] as int by {
+        assert(st[q] == spec::back(g, scope, s, x, (k - 1 - q) as nat));
+    }
+}
+
+/// The least vertex of a cycle read off the walk is at the place of the walk's
+/// least between `i` and `k`.
+pub proof fn lemma_the_least_place_of_the_stretch(
+    g: spec::Graph,
+    scope: Seq<bool>,
+    s: Seq<int>,
+    st: Seq<int>,
+    path: Seq<u32>,
+    i: int,
+    k: int,
+    best: int,
+)
+    requires
+        spec::is_cycle(g, scope, s, st),
+        st.len() == k - i,
+        0 <= i <= best < k <= path.len(),
+        forall|q: int| 0 <= q < k - i ==> #[trigger] st[q] == path[k - 1 - q] as int,
+        forall|j: int| i <= j < k ==> path[best] <= #[trigger] path[j],
+    ensures
+        spec::least_place(st) == k - 1 - best,
+{
+    assert forall|q: int| 0 <= q < st.len() implies #[trigger] st[q] >= 0 by {
+        assert(spec::left(g, scope, s, st[q]));
+    }
+    spec::lemma_the_least_place(st);
+    let t = spec::least_place(st);
+    let tb = k - 1 - best;
+    assert(st[tb] == path[best] as int);
+    assert(st[t] <= st[tb]);
+    assert(st[t] == path[k - 1 - t] as int);
+    assert(path[best] <= path[k - 1 - t]);
+    if t < tb {
+        assert(st[t] != st[tb]);
+    } else if tb < t {
+        assert(st[tb] != st[t]);
+    }
+}
+
+/// The place `c` around a cycle from `t = k - 1 - best`, read back on the
+/// walk, is the place `back_place` names.
+pub proof fn lemma_around_is_back_place(i: int, k: int, best: int, c: int)
+    requires
+        0 <= i <= best < k,
+        0 <= c < k - i,
+    ensures
+        k - 1 - spec::around(k - 1 - best, c, k - i) == back_place(i, best, k - i, c),
+        0 <= spec::around(k - 1 - best, c, k - i) < k - i,
+{
 }
 
 /// The witness cycle read off the walk back from the least vertex left, as the
@@ -5763,39 +7408,14 @@ pub proof fn lemma_the_witness_reads_the_walk(
                 as int,
 {
     let x = spec::least_left(g, scope, s);
-    spec::lemma_the_stretch_is_a_cycle(g, scope, s, x);
     let st = spec::stretch(g, scope, s, x);
-    let length = k - i;
-    assert(st.len() == length);
-    assert forall|q: int| 0 <= q < length implies #[trigger] st[q] == path[k - 1 - q] as int by {
-        assert(st[q] == spec::back(g, scope, s, x, (k - 1 - q) as nat));
-    }
-    assert forall|q: int| 0 <= q < length implies #[trigger] st[q] >= 0 by {
-        assert(spec::left(g, scope, s, st[q]));
-    }
-    spec::lemma_the_least_place(st);
-    let t = spec::least_place(st);
-    let tb = k - 1 - best;
-    assert(st[tb] == path[best] as int);
-    assert(st[t] <= st[tb]);
-    assert(st[tb] <= st[t]) by {
-        assert(st[t] == path[k - 1 - t] as int);
-        assert(path[best] <= path[k - 1 - t]);
-    }
-    if t != tb {
-        if t < tb {
-            assert(st[t] != st[tb]);
-        } else {
-            assert(st[tb] != st[t]);
-        }
-    }
-    assert(t == tb);
+    lemma_the_stretch_reads_the_walk(g, scope, s, path, i, k);
+    lemma_the_least_place_of_the_stretch(g, scope, s, st, path, i, k, best);
     let w = spec::witness(g, scope, s);
-    assert forall|c: int| 0 <= c < length implies #[trigger] w[c] == path[back_place(i, best, length, c)] as int by {
-        let a = spec::around(t, c, length);
+    assert forall|c: int| 0 <= c < k - i implies #[trigger] w[c] == path[back_place(i, best, k - i, c)] as int by {
+        lemma_around_is_back_place(i, k, best, c);
+        let a = spec::around(k - 1 - best, c, k - i);
         assert(w[c] == st[a]);
-        assert(st[a] == path[k - 1 - a] as int);
-        assert(k - 1 - a == back_place(i, best, length, c));
     }
 }
 
@@ -5944,13 +7564,16 @@ fn witness_is_the_specification(
     }
     let ghost x0 = v as int;
     proof {
+        assert(scope@[x0] && rank@[x0] == NONE);
+        assert(spec::left(g, scope@, s, x0));
         spec::lemma_the_least_vertex_left(g, scope@, s, x0);
-        assert(spec::least_left(g, scope@, s) == x0) by {
-            let y = spec::least_left(g, scope@, s);
-            if y < x0 {
-                assert(!spec::left(g, scope@, s, y));
-            }
+        let y = spec::least_left(g, scope@, s);
+        assert(spec::left(g, scope@, s, y));
+        assert(y <= x0);
+        if y < x0 {
+            assert(!spec::left(g, scope@, s, y));
         }
+        assert(y == x0);
         assert forall|y: int| #[trigger] spec::left(g, scope@, s, y) implies pred@[y] as int == spec::predecessor(
             g,
             scope@,
