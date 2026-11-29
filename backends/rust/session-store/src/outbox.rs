@@ -27,6 +27,7 @@ use std::fmt;
 
 use crate::journal::Journal;
 use crate::membership::Under;
+use crate::values::ValueWrite;
 
 /// One envelope a write appends to a client's outbox.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -122,8 +123,8 @@ pub enum Change<'a> {
 }
 
 /// One write of a session store: what it does to the session, under which version and fence, and
-/// what it appends to outboxes and to the journal and takes of the session's notes, all in one
-/// transaction.
+/// what it appends to outboxes and to the journal, writes of the changelogs of its values and takes
+/// of the session's notes, all in one transaction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Write<'a> {
     pub change: Change<'a>,
@@ -154,6 +155,12 @@ pub struct Write<'a> {
     /// [`crate::membership`]): the write is refused whole, writing nothing, unless the store holds
     /// each at [`Self::now_ms`]. A run of no open machine's instance names none.
     pub under: &'a [Under<'a>],
+    /// What the write does to the changelogs of the values the session publishes (ADR 0152, D2;
+    /// module [`crate::values`]), in the order given, each row it changes stamped with the version
+    /// this write gives, so a changelog is durable exactly when the state that made it is. A store
+    /// that keeps no changelog refuses a write that gives any, as [`NoValues`](crate::NoValues);
+    /// a removal gives none, and drops every changelog of the session.
+    pub values: &'a [ValueWrite<'a>],
 }
 
 impl<'a> Write<'a> {
@@ -177,6 +184,7 @@ impl<'a> Write<'a> {
             now_ms: 0,
             sessions: &[],
             under: &[],
+            values: &[],
         }
     }
 
@@ -192,6 +200,7 @@ impl<'a> Write<'a> {
             now_ms: 0,
             sessions: &[],
             under: &[],
+            values: &[],
         }
     }
 }

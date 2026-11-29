@@ -2959,6 +2959,7 @@ where
                     now_ms: now,
                     sessions: &[],
                     under: &under,
+                    values: &[],
                 },
             )
         };

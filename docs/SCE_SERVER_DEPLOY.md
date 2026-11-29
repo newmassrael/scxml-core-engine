@@ -423,15 +423,16 @@ with `SqliteStore::open(path)`, which makes the file when it is not there.
   one sync of the log at the commit. A write refused for its version or its fence, or one the database refuses part
   of the way through, is rolled back to its savepoint and answered alone; the others commit. Section 3.1 says when a
   batch holds more than one write, and how to measure what it buys.
-- **Its layout.** The database's `user_version` names the layout, `14` today. A file of layout `1` to `13` is brought
-  to `14` when it is opened, in one transaction, its sessions, leases, keys, credentials, outboxes, values, audit log,
+- **Its layout.** The database's `user_version` names the layout, `15` today. A file of layout `1` to `14` is brought
+  to `15` when it is opened, in one transaction, its sessions, leases, keys, credentials, outboxes, values, audit log,
   journal and members kept; layout 12 keeps a session by its machine and its key (ADR 0114, D2), and the sessions of
   an earlier file are the one machine's the empty name stands for, which `SqliteStore::open` gives a handle of;
   layout 13 keeps who each fact of the journal was said for (ADR 0116, D7), and an entry of an earlier file was said
   for nobody; layout 14 keeps what each fact was decided having read (ADR 0116, D5), and an entry of an earlier file
-  read nothing. A file of a layout this build does not know, or one that holds tables the store did not make, is
-  refused. A later build that changes the layout makes a rollback to an earlier build refuse the file: a build before
-  layout 14 refuses a file this one opened.
+  read nothing; layout 15 keeps the changelogs of the values a session publishes to its subscribers (ADR 0152, D2),
+  and an earlier file publishes none. A file of a layout this build does not know, or one that holds tables the store
+  did not make, is refused. A later build that changes the layout makes a rollback to an earlier build refuse the
+  file: a build before layout 15 refuses a file this one opened.
 - **The outboxes** (ADR 0109, D10). Under `receipt: durable` what a session sends a client is appended to the
   client's outbox by the same transaction that writes the session's checkpoint (`SessionStore::write`), so either
   both are durable or neither; an acknowledgement deletes what it covers, and an expiry what is older than

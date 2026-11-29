@@ -2199,3 +2199,52 @@ fn a_reseal_pass_moves_every_envelope_and_audit_record_to_the_active_key() {
         "the stream verifies under the new key alone"
     );
 }
+
+/// ADR 0152, D2, under ADR 0109, D8: no record of the sealing store seals a changelog's row, so a
+/// write that gives values is refused whole, as a store that keeps no changelog refuses it: the
+/// wrapped store keeps neither the session's state nor a row. Red if the sealing store hands the
+/// wrapped store the rows in the clear.
+#[test]
+fn a_write_that_gives_values_is_refused_by_the_sealing_store() {
+    use sce_rust_session_store::{Edit, Published, Row, ValueStore, ValueWrite};
+
+    let inner = MemoryStore::new();
+    let sealed = Sealed::new(inner.clone(), first_keys());
+    let lease = sealed
+        .acquire("k", "p", 60_000, 0)
+        .expect("a lease on a free key");
+    let room = Published {
+        value: "room",
+        viewer: "",
+    };
+    let rows = [Row {
+        key: b"a",
+        bytes: b"a value in the clear",
+        blobs: &[],
+    }];
+    let values = [ValueWrite {
+        of: room,
+        edit: Edit::Start {
+            generation: &[7; 16],
+            rows: &rows,
+        },
+    }];
+    assert!(
+        matches!(
+            sealed.write(
+                "k",
+                &Write {
+                    values: &values,
+                    ..Write::put(b"state", None, 0, lease.fence)
+                }
+            ),
+            Err(WriteError::Failed(_))
+        ),
+        "a write that gives values through the sealing store"
+    );
+    assert_eq!(SessionStore::get(&sealed, "k").expect("a read"), None);
+    let entry = sealed.digest_of("k");
+    assert_eq!(SessionStore::get(&inner, &entry).expect("a read"), None);
+    assert_eq!(inner.changelog(&entry, room).expect("a read"), None);
+    assert_eq!(inner.changelog("k", room).expect("a read"), None);
+}

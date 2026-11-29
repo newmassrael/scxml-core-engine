@@ -27,6 +27,11 @@ use crate::outbox::{
     Append, Appended, Change, Expired, Expiry, Note, Outbox, OutboxEntry, Write, Written,
 };
 use crate::rules::{self, Holding};
+use crate::values::rules::{self as value_rules, Reading};
+use crate::values::{
+    Address, Changelog, Cursor, Edit, Generation, Owed, Published, Removed, Row, ValueRow,
+    ValueStore, ValueWrite,
+};
 use crate::{
     moment, AcquireError, Due, Failure, Lease, LeaseError, SessionStore, Stored, WriteError,
 };
@@ -68,6 +73,42 @@ struct Head {
     incarnation: String,
     next: u64,
     touched_ms: u64,
+}
+
+/// What names a changelog: its session, the value it publishes and its viewer (module
+/// [`crate::values`]).
+type ValuePlace = (Session, String, String);
+
+/// The changelog `of` of `session`.
+fn value_place(session: &Session, of: Published<'_>) -> ValuePlace {
+    (session.clone(), of.value.to_string(), of.viewer.to_string())
+}
+
+/// A changelog's head: the number its rows are kept under, and what [`Changelog`] answers of it
+/// but its count of markers.
+#[derive(Clone)]
+struct LogHead {
+    log: u64,
+    generation: Generation,
+    floor: u64,
+    changed: u64,
+    dropped_early: u64,
+}
+
+/// A key of a changelog: the version at which it last changed, and its row or its removal's marker.
+#[derive(Clone)]
+struct HeldRow {
+    version: u64,
+    kept: Kept,
+}
+
+/// What a key of a changelog holds.
+#[derive(Clone)]
+enum Kept {
+    /// A row: its bytes and the addresses of the blobs it names.
+    Row { bytes: Vec<u8>, blobs: Vec<Address> },
+    /// A removal's marker, written at `removed_ms`.
+    Removed { removed_ms: u64 },
 }
 
 /// A note an expiry wrote, with the session it is for.
@@ -118,6 +159,13 @@ struct Records {
     offers: BTreeMap<String, Offer>,
     /// How far each reader of the journal has taken it in, by its name.
     readers: BTreeMap<String, u64>,
+    /// The changelogs of published values (module [`crate::values`]): each one's head by what
+    /// names it, its keys by its number and the key, the same by its number, their version and the
+    /// key, and the last number a changelog took.
+    value_logs: BTreeMap<ValuePlace, LogHead>,
+    value_rows: BTreeMap<(u64, Vec<u8>), HeldRow>,
+    value_versions: BTreeSet<(u64, u64, Vec<u8>)>,
+    value_logs_last: u64,
 }
 
 impl Records {
@@ -210,6 +258,13 @@ impl Records {
                 write.now_ms,
             )?;
         }
+        let held: Vec<bool> = write
+            .values
+            .iter()
+            .map(|value| self.value_logs.contains_key(&value_place(&named, value.of)))
+            .collect();
+        value_rules::admit(matches!(write.change, Change::Remove), write.values, &held)
+            .map_err(Failure::new)?;
         // Before anything is changed, since a fact's bytes may fail to be made.
         let journaled = match &write.journal {
             Some(journal) => self.journaled(key, journal, write.now_ms)?,
@@ -230,11 +285,13 @@ impl Records {
                     },
                 );
                 self.take_notes(&named, Some(write.notes_through));
+                self.keep_values(&named, write.values, version, write.now_ms);
                 version
             }
             Change::Remove => {
                 self.sessions.remove(&named);
                 self.take_notes(&named, None);
+                self.drop_values_of(&named);
                 self.first_results
                     .retain(|(session, _, _), _| !write.sessions.contains(&session.as_str()));
                 self.audit_identities
@@ -418,6 +475,245 @@ impl Records {
             self.values.len() as u64,
             quota,
         )
+    }
+
+    /// Write `values`, admitted ([`value_rules::admit`]), to the changelogs of `session`, in
+    /// order, each row it changes stamped with `version`, at `now_ms`.
+    fn keep_values(
+        &mut self,
+        session: &Session,
+        values: &[ValueWrite<'_>],
+        version: u64,
+        now_ms: u64,
+    ) {
+        for value in values {
+            let place = value_place(session, value.of);
+            match value.edit {
+                Edit::Start { generation, rows } => {
+                    if let Some(held) = self.value_logs.remove(&place) {
+                        self.drop_log(held.log);
+                    }
+                    self.value_logs_last += 1;
+                    let log = self.value_logs_last;
+                    for row in rows {
+                        self.keep_row(log, row, version);
+                    }
+                    self.value_logs.insert(
+                        place,
+                        LogHead {
+                            log,
+                            generation: *generation,
+                            floor: version,
+                            changed: version,
+                            dropped_early: 0,
+                        },
+                    );
+                }
+                Edit::Change {
+                    rows,
+                    removed,
+                    markers,
+                } => {
+                    // Admitted: an edit before it started it, or the store held it.
+                    let Some(mut head) = self.value_logs.get(&place).cloned() else {
+                        continue;
+                    };
+                    let mut changed = false;
+                    for row in rows {
+                        changed |= self.keep_row(head.log, row, version);
+                    }
+                    for gone in removed {
+                        changed |= self.remove_row(head.log, gone, version, now_ms);
+                    }
+                    if changed {
+                        head.changed = version;
+                    }
+                    let lapse =
+                        value_rules::lapse(self.markers_of(head.log), head.floor, markers, now_ms);
+                    for dropped in lapse.dropped {
+                        if let Some(row) = self.value_rows.remove(&(head.log, dropped.clone())) {
+                            self.value_versions
+                                .remove(&(head.log, row.version, dropped));
+                        }
+                    }
+                    head.floor = lapse.floor;
+                    head.dropped_early += lapse.early;
+                    self.value_logs.insert(place, head);
+                }
+                Edit::Drop => {
+                    if let Some(held) = self.value_logs.remove(&place) {
+                        self.drop_log(held.log);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Keep `row` in the changelog `log` at `version`, unless it holds the same bytes; whether it
+    /// changed.
+    fn keep_row(&mut self, log: u64, row: &Row<'_>, version: u64) -> bool {
+        let place = (log, row.key.to_vec());
+        if let Some(held) = self.value_rows.get(&place) {
+            if matches!(&held.kept, Kept::Row { bytes, .. } if bytes.as_slice() == row.bytes) {
+                return false;
+            }
+            self.value_versions
+                .remove(&(log, held.version, row.key.to_vec()));
+        }
+        self.value_versions.insert((log, version, row.key.to_vec()));
+        self.value_rows.insert(
+            place,
+            HeldRow {
+                version,
+                kept: Kept::Row {
+                    bytes: row.bytes.to_vec(),
+                    blobs: row.blobs.to_vec(),
+                },
+            },
+        );
+        true
+    }
+
+    /// Remove `key` from the changelog `log` at `version`, at `now_ms`, leaving its marker, when
+    /// it holds a row of it; whether it did.
+    fn remove_row(&mut self, log: u64, key: &[u8], version: u64, now_ms: u64) -> bool {
+        let place = (log, key.to_vec());
+        let Some(held) = self
+            .value_rows
+            .get(&place)
+            .filter(|held| matches!(held.kept, Kept::Row { .. }))
+            .map(|held| held.version)
+        else {
+            return false;
+        };
+        self.value_versions.remove(&(log, held, key.to_vec()));
+        self.value_versions.insert((log, version, key.to_vec()));
+        self.value_rows.insert(
+            place,
+            HeldRow {
+                version,
+                kept: Kept::Removed {
+                    removed_ms: moment(now_ms),
+                },
+            },
+        );
+        true
+    }
+
+    /// The keys of the changelog `log` whose version is at least `from`, in the order of their
+    /// versions and of their keys within one, each with what it holds.
+    fn by_version(
+        &self,
+        log: u64,
+        from: u64,
+    ) -> impl Iterator<Item = (u64, &Vec<u8>, &HeldRow)> + '_ {
+        self.value_versions
+            .range((log, from, Vec::new())..)
+            .take_while(move |(held, _, _)| *held == log)
+            .filter_map(move |(_, version, key)| {
+                self.value_rows
+                    .get(&(log, key.clone()))
+                    .map(|row| (*version, key, row))
+            })
+    }
+
+    /// The markers of the changelog `log`, in the order of their versions.
+    fn markers_of(&self, log: u64) -> Vec<value_rules::Marker> {
+        self.by_version(log, 0)
+            .filter_map(|(version, key, row)| match row.kept {
+                Kept::Removed { removed_ms } => Some(value_rules::Marker {
+                    key: key.clone(),
+                    version,
+                    removed_ms,
+                }),
+                Kept::Row { .. } => None,
+            })
+            .collect()
+    }
+
+    /// Drop every key of the changelog `log`, its rows, its markers and its grants.
+    fn drop_log(&mut self, log: u64) {
+        self.value_rows.retain(|(held, _), _| *held != log);
+        self.value_versions.retain(|(held, _, _)| *held != log);
+    }
+
+    /// Drop every changelog of `session`.
+    fn drop_values_of(&mut self, session: &Session) {
+        let ended: Vec<ValuePlace> = self
+            .value_logs
+            .keys()
+            .filter(|(held, _, _)| held == session)
+            .cloned()
+            .collect();
+        for place in ended {
+            if let Some(held) = self.value_logs.remove(&place) {
+                self.drop_log(held.log);
+            }
+        }
+    }
+
+    /// The head of `held`, as [`ValueStore::changelog`] answers it.
+    fn changelog_of(&self, held: &LogHead) -> Changelog {
+        Changelog {
+            generation: held.generation,
+            floor: held.floor,
+            changed: held.changed,
+            markers: self.markers_of(held.log).len() as u64,
+            dropped_early: held.dropped_early,
+        }
+    }
+
+    /// What the changelog `log` changed above `from`: its rows and its markers, each in the order
+    /// of their versions.
+    fn changes_of(&self, log: u64, from: u64) -> (Vec<ValueRow>, Vec<Removed>) {
+        let mut rows = Vec::new();
+        let mut removed = Vec::new();
+        let Some(above) = from.checked_add(1) else {
+            return (rows, removed);
+        };
+        for (version, key, row) in self.by_version(log, above) {
+            match &row.kept {
+                Kept::Row { bytes, blobs } => rows.push(ValueRow {
+                    key: key.clone(),
+                    version,
+                    bytes: bytes.clone(),
+                    blobs: blobs.clone(),
+                }),
+                Kept::Removed { .. } => removed.push(Removed {
+                    key: key.clone(),
+                    version,
+                }),
+            }
+        }
+        (rows, removed)
+    }
+
+    /// A page of the rows of the changelog `log` after `after`, or from its first key, in key
+    /// order, of at most `limit` rows ([`value_rules::page_rows`]), and whether it is the last.
+    fn page_of(&self, log: u64, after: Option<&[u8]>, limit: usize) -> (Vec<ValueRow>, bool) {
+        let taken = value_rules::page_rows(limit);
+        let from = match after {
+            Some(after) => Bound::Excluded((log, after.to_vec())),
+            None => Bound::Included((log, Vec::new())),
+        };
+        let mut rows: Vec<ValueRow> = self
+            .value_rows
+            .range((from, Bound::Unbounded))
+            .take_while(|((held, _), _)| *held == log)
+            .filter_map(|((_, key), row)| match &row.kept {
+                Kept::Row { bytes, blobs } => Some(ValueRow {
+                    key: key.clone(),
+                    version: row.version,
+                    bytes: bytes.clone(),
+                    blobs: blobs.clone(),
+                }),
+                Kept::Removed { .. } => None,
+            })
+            .take(taken.saturating_add(1))
+            .collect();
+        let last = rows.len() <= taken;
+        rows.truncate(taken);
+        (rows, last)
     }
 }
 
@@ -1357,5 +1653,66 @@ impl JournalStore for MemoryStore {
         let kept = records.readers.entry(reader.to_string()).or_insert(0);
         *kept = (*kept).max(position);
         Ok(*kept)
+    }
+}
+
+/// The changelogs, kept beside the sessions so that a write keeps its state and its values under
+/// the one lock that is its transaction, and a read answers them at one version of the session.
+impl ValueStore for MemoryStore {
+    fn changelog(&self, key: &str, of: Published<'_>) -> Result<Option<Changelog>, Failure> {
+        let records = self.records();
+        Ok(records
+            .value_logs
+            .get(&value_place(&self.session(key), of))
+            .map(|held| records.changelog_of(held)))
+    }
+
+    fn owed(
+        &self,
+        key: &str,
+        of: Published<'_>,
+        cursor: Cursor<'_>,
+        limit: usize,
+    ) -> Result<Option<Owed>, Failure> {
+        let records = self.records();
+        let named = self.session(key);
+        let Some(held) = records.value_logs.get(&value_place(&named, of)) else {
+            return Ok(None);
+        };
+        let version = records.version_of(&named);
+        Ok(Some(
+            match value_rules::reading(&held.generation, held.floor, version, cursor) {
+                Reading::Changes { from } => {
+                    let (rows, removed) = records.changes_of(held.log, from);
+                    Owed::Changes {
+                        generation: held.generation,
+                        version,
+                        from,
+                        rows,
+                        removed,
+                    }
+                }
+                Reading::Page { first, after } => {
+                    let (rows, last) = records.page_of(held.log, after, limit);
+                    Owed::Page {
+                        generation: held.generation,
+                        version,
+                        first,
+                        after: after.map(<[u8]>::to_vec),
+                        rows,
+                        last,
+                    }
+                }
+            },
+        ))
+    }
+
+    fn held(&self, address: &Address) -> Result<u64, Failure> {
+        Ok(self
+            .records()
+            .value_rows
+            .values()
+            .filter(|row| matches!(&row.kept, Kept::Row { blobs, .. } if blobs.contains(address)))
+            .count() as u64)
     }
 }

@@ -87,6 +87,13 @@
 //! revocation ends with the incarnation (layout 10); and whether an offer waits for a proof of a
 //! person, which alone confirms it (layout 11).
 //!
+//! The changelogs of the values a session publishes to its subscribers (ADR 0152, D2; module
+//! [`values`]) are kept behind [`ValueStore`]: each value's rows by key with the version at which
+//! each last changed, the markers of the keys removed with their floor, its generation, and the
+//! blobs its rows name, written by the write that keeps the session's checkpoint
+//! ([`Write::values`]) and read as what a subscriber's cursor is owed. [`MemoryStore`] in memory,
+//! and `SqliteStore` in the same file (layout 15), held to [`value_conformance`].
+//!
 //! # Building the SQLite store
 //!
 //! The reference store links the system's SQLite (3.14 or later), found through `pkg-config`, or
@@ -131,6 +138,8 @@ pub mod outbox_conformance;
 mod rules;
 #[cfg(feature = "sqlite")]
 mod sqlite;
+pub mod value_conformance;
+pub mod values;
 
 pub use audit::{
     AuditAppend, AuditCheckpoint, AuditHead, AuditRow, AuditStore, Chain, NoCheckpointAt,
@@ -156,6 +165,10 @@ pub use outbox::{
 };
 #[cfg(feature = "sqlite")]
 pub use sqlite::SqliteStore;
+pub use values::{
+    Address, Changelog, Cursor, Edit, Generation, Markers, NoValues, Owed, Published, Removed, Row,
+    ValueRow, ValueStore, ValueWrite, ValuesRefused,
+};
 
 /// The latest moment a store holds, in milliseconds since the Unix epoch: the largest signed
 /// 64-bit number, since that is what SQLite's integers are, and what the saved state's own
@@ -220,6 +233,13 @@ pub trait SessionStore: Send + Sync {
     /// nothing, rather than lose them; every store of this crate keeps one ([`JournalStore`]), held
     /// to [`journal_conformance`]. The stream is the session's: [`Journal::machine`] names the
     /// machine of the handle the write is made through, which its host keeps it to.
+    ///
+    /// Each of [`Write::values`] changes a changelog of the session's values (module [`values`]),
+    /// its rows stamped with the version the write answers. Refused, writing nothing, when a change
+    /// names a changelog never started or a removal gives values ([`ValuesRefused`]); a removal
+    /// drops every changelog of the session. A store that keeps no changelog fails a write that
+    /// gives values with [`NoValues`], writing nothing; every store of this crate keeps them
+    /// ([`ValueStore`]), held to [`value_conformance`].
     fn write(&self, key: &str, write: &Write<'_>) -> Result<Written, WriteError>;
 
     /// Write `batch` in one transaction, durable as a whole when this returns, and decided item by

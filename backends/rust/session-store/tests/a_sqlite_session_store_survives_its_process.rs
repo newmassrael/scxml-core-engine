@@ -44,17 +44,28 @@ const LAYOUT_1_WITH_A_SESSION: &str = "
 ";
 
 /// The layout this build writes, which a file of an earlier one is brought to when it is opened.
-const LAYOUT: i64 = 14;
+const LAYOUT: i64 = 15;
 
-/// What layout 14 added (ADR 0116, D5), dropped from a file this build made so that it is left as a
-/// build of layout 13 left it: an entry of the journal with nothing it was decided having read.
-/// Every `WITHOUT_LAYOUT_` below begins with it, the later layout's first.
-const WITHOUT_LAYOUT_14: &str = "DROP TABLE journal_reads;";
+/// What layout 15 added (ADR 0152, D2), dropped from a file this build made so that it is left as a
+/// build of layout 14 left it: no changelog of a published value. Every `WITHOUT_LAYOUT_` below
+/// begins with it, the later layout's first.
+const WITHOUT_LAYOUT_15: &str =
+    "DROP TABLE value_blobs; DROP TABLE value_rows; DROP TABLE value_logs;";
+
+/// What layouts 15 and 14 added (ADR 0152, D2; ADR 0116, D5), dropped from a file this build made
+/// so that it is left as a build of layout 13 left it: no changelog, and an entry of the journal
+/// with nothing it was decided having read. Every `WITHOUT_LAYOUT_` below begins with it, the
+/// later layout's first.
+const WITHOUT_LAYOUT_14: &str =
+    "DROP TABLE value_blobs; DROP TABLE value_rows; DROP TABLE value_logs; \
+     DROP TABLE journal_reads;";
 
 /// What layouts 14 and 13 added (ADR 0116, D5 and D7), dropped from a file this build made so that
 /// it is left as a build of layout 12 left it: an entry of the journal with no one it was said for
 /// and nothing it was decided having read.
-const WITHOUT_LAYOUT_13: &str = "DROP TABLE journal_reads; \
+const WITHOUT_LAYOUT_13: &str =
+    "DROP TABLE value_blobs; DROP TABLE value_rows; DROP TABLE value_logs; \
+     DROP TABLE journal_reads; \
      ALTER TABLE journal_entries DROP COLUMN actor_instance; \
      ALTER TABLE journal_entries DROP COLUMN actor_issuer; \
      ALTER TABLE journal_entries DROP COLUMN actor_subject; \
@@ -65,7 +76,9 @@ const WITHOUT_LAYOUT_13: &str = "DROP TABLE journal_reads; \
 /// left as a build of layout 11 left it: a session, its lease and its notes by the key alone, an
 /// outbox entry with no machine, and no reader of the journal. Every `WITHOUT_LAYOUT_` below
 /// begins with it, the later layout's first.
-const WITHOUT_LAYOUT_12: &str = "DROP TABLE journal_reads; \
+const WITHOUT_LAYOUT_12: &str =
+    "DROP TABLE value_blobs; DROP TABLE value_rows; DROP TABLE value_logs; \
+     DROP TABLE journal_reads; \
      ALTER TABLE journal_entries DROP COLUMN actor_instance; \
      ALTER TABLE journal_entries DROP COLUMN actor_issuer; \
      ALTER TABLE journal_entries DROP COLUMN actor_subject; \
@@ -88,7 +101,9 @@ const WITHOUT_LAYOUT_12: &str = "DROP TABLE journal_reads; \
 
 /// The tables layout 9 added (ADR 0113), dropped from a file this build made so that it is left as
 /// a build of layout 8 left it.
-const WITHOUT_LAYOUT_9: &str = "DROP TABLE journal_reads; \
+const WITHOUT_LAYOUT_9: &str =
+    "DROP TABLE value_blobs; DROP TABLE value_rows; DROP TABLE value_logs; \
+     DROP TABLE journal_reads; \
      ALTER TABLE journal_entries DROP COLUMN actor_instance; \
      ALTER TABLE journal_entries DROP COLUMN actor_issuer; \
      ALTER TABLE journal_entries DROP COLUMN actor_subject; \
@@ -112,7 +127,9 @@ const WITHOUT_LAYOUT_9: &str = "DROP TABLE journal_reads; \
 
 /// The tables layouts 8 (ADR 0114) and 9 (ADR 0113) added, dropped from a file this build made so
 /// that it is left as a build of layout 7 left it: the later layout's first.
-const WITHOUT_LAYOUT_8: &str = "DROP TABLE journal_reads; \
+const WITHOUT_LAYOUT_8: &str =
+    "DROP TABLE value_blobs; DROP TABLE value_rows; DROP TABLE value_logs; \
+     DROP TABLE journal_reads; \
      ALTER TABLE journal_entries DROP COLUMN actor_instance; \
      ALTER TABLE journal_entries DROP COLUMN actor_issuer; \
      ALTER TABLE journal_entries DROP COLUMN actor_subject; \
@@ -137,7 +154,9 @@ const WITHOUT_LAYOUT_8: &str = "DROP TABLE journal_reads; \
 
 /// The tables layouts 7 (ADR 0109, D14) to 9 (ADR 0113) added, dropped from a file this build made
 /// so that it is left as a build of layout 6 left it: the later layouts' first.
-const WITHOUT_LAYOUT_7: &str = "DROP TABLE journal_reads; \
+const WITHOUT_LAYOUT_7: &str =
+    "DROP TABLE value_blobs; DROP TABLE value_rows; DROP TABLE value_logs; \
+     DROP TABLE journal_reads; \
      ALTER TABLE journal_entries DROP COLUMN actor_instance; \
      ALTER TABLE journal_entries DROP COLUMN actor_issuer; \
      ALTER TABLE journal_entries DROP COLUMN actor_subject; \
@@ -164,7 +183,9 @@ const WITHOUT_LAYOUT_7: &str = "DROP TABLE journal_reads; \
 
 /// The tables layouts 6 (ADR 0109, D13) to 9 (ADR 0113) added, dropped from a file this build made
 /// so that it is left as a build of layout 5 left it: the later layouts' first.
-const WITHOUT_LAYOUT_6: &str = "DROP TABLE journal_reads; \
+const WITHOUT_LAYOUT_6: &str =
+    "DROP TABLE value_blobs; DROP TABLE value_rows; DROP TABLE value_logs; \
+     DROP TABLE journal_reads; \
      ALTER TABLE journal_entries DROP COLUMN actor_instance; \
      ALTER TABLE journal_entries DROP COLUMN actor_issuer; \
      ALTER TABLE journal_entries DROP COLUMN actor_subject; \
@@ -192,7 +213,9 @@ const WITHOUT_LAYOUT_6: &str = "DROP TABLE journal_reads; \
 
 /// The tables layouts 5 (ADR 0109, D10) to 9 (ADR 0113) added, dropped from a file this build made
 /// so that it is left as a build of layout 4 or earlier left it: the later layouts' first.
-const WITHOUT_LAYOUT_5: &str = "DROP TABLE journal_reads; \
+const WITHOUT_LAYOUT_5: &str =
+    "DROP TABLE value_blobs; DROP TABLE value_rows; DROP TABLE value_logs; \
+     DROP TABLE journal_reads; \
      ALTER TABLE journal_entries DROP COLUMN actor_instance; \
      ALTER TABLE journal_entries DROP COLUMN actor_issuer; \
      ALTER TABLE journal_entries DROP COLUMN actor_subject; \
@@ -2071,5 +2094,110 @@ mod machines {
                 .is_empty(),
             "a machine lists another's dues"
         );
+    }
+}
+
+/// ADR 0152, D2: the changelogs of published values, from layout 15.
+mod values {
+    use rusqlite::Connection;
+    use sce_rust_session_store::{
+        Cursor, Edit, Owed, Published, Row, SessionStore, SqliteStore, ValueRow, ValueStore,
+        ValueWrite, Write,
+    };
+
+    use super::{LAYOUT, WITHOUT_LAYOUT_15};
+    use crate::common::Scratch;
+
+    /// A file of layout 14 is brought to this build's layout when it is opened, in place, its
+    /// sessions kept, and a changelog is then kept in it, its rows and the grants of the blobs they
+    /// name there when the file is opened again. Red if the upgrade adds no table for the
+    /// changelogs.
+    #[test]
+    fn a_file_of_layout_14_is_brought_to_this_layout_and_keeps_values() {
+        let scratch = Scratch::new("layout-14");
+        let (fence, version) = {
+            let store = SqliteStore::open(scratch.database()).expect("making the store");
+            let lease = store.acquire("k", "a", 60_000, 0).expect("a lease");
+            let version = store
+                .put("k", b"of layout 14", None, 0, lease.fence)
+                .expect("a put of layout 14");
+            (lease.fence, version)
+        };
+        {
+            let connection =
+                Connection::open(scratch.database()).expect("a connection of a build of layout 14");
+            connection
+                .execute_batch(WITHOUT_LAYOUT_15)
+                .expect("the file as layout 14 laid it out");
+            connection
+                .pragma_update(None, "user_version", 14)
+                .expect("the file as layout 14 left it");
+        }
+        let room = Published {
+            value: "room",
+            viewer: "",
+        };
+        let address = [9_u8; 32];
+        let blobs = [address];
+        let rows = [Row {
+            key: b"a",
+            bytes: b"one",
+            blobs: &blobs,
+        }];
+        let values = [ValueWrite {
+            of: room,
+            edit: Edit::Start {
+                generation: &[5; 16],
+                rows: &rows,
+            },
+        }];
+        let written = {
+            let store = SqliteStore::open(scratch.database()).expect("opening a file of layout 14");
+            let layout: i64 = Connection::open(scratch.database())
+                .expect("a second connection")
+                .pragma_query_value(None, "user_version", |row| row.get(0))
+                .expect("its layout");
+            assert_eq!(
+                layout, LAYOUT,
+                "the file was brought to this build's layout"
+            );
+            assert_eq!(
+                SessionStore::get(&store, "k")
+                    .expect("a read")
+                    .map(|stored| stored.state),
+                Some(b"of layout 14".to_vec())
+            );
+            store
+                .write(
+                    "k",
+                    &Write {
+                        values: &values,
+                        now_ms: 1_000,
+                        ..Write::put(b"with a value", None, version, fence)
+                    },
+                )
+                .expect("a write that starts a changelog")
+                .version
+        };
+        let reopened = SqliteStore::open(scratch.database()).expect("opening the file again");
+        assert_eq!(
+            reopened
+                .owed("k", room, Cursor::Nothing, 8)
+                .expect("a read"),
+            Some(Owed::Page {
+                generation: [5; 16],
+                version: written,
+                first: written,
+                after: None,
+                rows: vec![ValueRow {
+                    key: b"a".to_vec(),
+                    version: written,
+                    bytes: b"one".to_vec(),
+                    blobs: vec![address],
+                }],
+                last: true,
+            })
+        );
+        assert_eq!(reopened.held(&address).expect("a read"), 1);
     }
 }

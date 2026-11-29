@@ -40,8 +40,9 @@ use std::time::{Duration, Instant};
 
 use sce_rust_metrics::{Histogram, Metrics};
 use sce_rust_session_store::{
-    ActorName, Append, Batched, Change, Committed, Decided, Fact, FactData, Failure, Journal, Read,
-    SessionStore, Under, Write, WriteError, Written,
+    ActorName, Address, Append, Batched, Change, Committed, Decided, Edit, Fact, FactData, Failure,
+    Generation, Journal, Markers, Published, Read, Row, SessionStore, Under, ValueWrite, Write,
+    WriteError, Written,
 };
 
 /// The committer of one store. See the module documentation.
@@ -99,6 +100,83 @@ struct HeldWrite {
     sessions: Vec<String>,
     /// The incarnations the write was made under (docs/adr/0113, D5), each with its member's name.
     under: Vec<(String, u64)>,
+    /// What it does to the changelogs of the session's values (docs/adr/0152, D2).
+    values: Vec<HeldValue>,
+}
+
+/// A [`ValueWrite`] as the committer holds it.
+struct HeldValue {
+    value: String,
+    viewer: String,
+    edit: HeldEdit,
+}
+
+/// An [`Edit`] as the committer holds it.
+enum HeldEdit {
+    Start {
+        generation: Generation,
+        rows: Vec<HeldRow>,
+    },
+    Change {
+        rows: Vec<HeldRow>,
+        removed: Vec<Vec<u8>>,
+        markers: Markers,
+    },
+    Drop,
+}
+
+/// A [`Row`] as the committer holds it.
+struct HeldRow {
+    key: Vec<u8>,
+    bytes: Vec<u8>,
+    blobs: Vec<Address>,
+}
+
+impl HeldRow {
+    /// `rows`, held.
+    fn all(rows: &[Row<'_>]) -> Vec<Self> {
+        rows.iter()
+            .map(|row| HeldRow {
+                key: row.key.to_vec(),
+                bytes: row.bytes.to_vec(),
+                blobs: row.blobs.to_vec(),
+            })
+            .collect()
+    }
+
+    /// The row it is, as a [`ValueWrite`] names it.
+    fn row(&self) -> Row<'_> {
+        Row {
+            key: &self.key,
+            bytes: &self.bytes,
+            blobs: &self.blobs,
+        }
+    }
+}
+
+impl HeldValue {
+    fn of(value: &ValueWrite<'_>) -> Self {
+        HeldValue {
+            value: value.of.value.to_string(),
+            viewer: value.of.viewer.to_string(),
+            edit: match value.edit {
+                Edit::Start { generation, rows } => HeldEdit::Start {
+                    generation: *generation,
+                    rows: HeldRow::all(rows),
+                },
+                Edit::Change {
+                    rows,
+                    removed,
+                    markers,
+                } => HeldEdit::Change {
+                    rows: HeldRow::all(rows),
+                    removed: removed.iter().map(|key| key.to_vec()).collect(),
+                    markers,
+                },
+                Edit::Drop => HeldEdit::Drop,
+            },
+        }
+    }
 }
 
 /// A [`Journal`] as the committer holds it (docs/adr/0114).
@@ -187,6 +265,7 @@ impl HeldWrite {
                 .iter()
                 .map(|under| (under.member.to_string(), under.incarnation))
                 .collect(),
+            values: write.values.iter().map(HeldValue::of).collect(),
         })
     }
 
@@ -235,14 +314,71 @@ impl HeldWrite {
             .collect()
     }
 
-    /// The [`Write`] it is, with `appends`, `facts`, `ended` and `under` as [`Self::appends`],
-    /// [`Self::facts`], [`Self::ended`] and [`Self::unders`] gave them.
+    /// The rows each of its values keeps, as a [`ValueWrite`] names them, in the order of its values.
+    fn value_rows(&self) -> Vec<Vec<Row<'_>>> {
+        self.values
+            .iter()
+            .map(|value| match &value.edit {
+                HeldEdit::Start { rows, .. } | HeldEdit::Change { rows, .. } => {
+                    rows.iter().map(HeldRow::row).collect()
+                }
+                HeldEdit::Drop => Vec::new(),
+            })
+            .collect()
+    }
+
+    /// The keys each of its values removes, in the order of its values.
+    fn value_removals(&self) -> Vec<Vec<&[u8]>> {
+        self.values
+            .iter()
+            .map(|value| match &value.edit {
+                HeldEdit::Change { removed, .. } => removed.iter().map(Vec::as_slice).collect(),
+                HeldEdit::Start { .. } | HeldEdit::Drop => Vec::new(),
+            })
+            .collect()
+    }
+
+    /// Its values, as a [`Write`] names them, with `rows` and `removed` as
+    /// [`Self::value_rows`] and [`Self::value_removals`] gave them.
+    fn values<'a>(
+        &'a self,
+        rows: &'a [Vec<Row<'a>>],
+        removed: &'a [Vec<&'a [u8]>],
+    ) -> Vec<ValueWrite<'a>> {
+        self.values
+            .iter()
+            .zip(rows.iter().zip(removed))
+            .map(|(value, (rows, removed))| ValueWrite {
+                of: Published {
+                    value: &value.value,
+                    viewer: &value.viewer,
+                },
+                edit: match &value.edit {
+                    HeldEdit::Start { generation, .. } => Edit::Start {
+                        generation,
+                        rows: rows.as_slice(),
+                    },
+                    HeldEdit::Change { markers, .. } => Edit::Change {
+                        rows: rows.as_slice(),
+                        removed: removed.as_slice(),
+                        markers: *markers,
+                    },
+                    HeldEdit::Drop => Edit::Drop,
+                },
+            })
+            .collect()
+    }
+
+    /// The [`Write`] it is, with `appends`, `facts`, `ended`, `under` and `values` as
+    /// [`Self::appends`], [`Self::facts`], [`Self::ended`], [`Self::unders`] and [`Self::values`]
+    /// gave them.
     fn written<'a>(
         &'a self,
         appends: &'a [Append<'a>],
         facts: &'a [Fact<'a>],
         ended: &'a [&'a str],
         under: &'a [Under<'a>],
+        values: &'a [ValueWrite<'a>],
     ) -> Write<'a> {
         Write {
             change: match &self.keep {
@@ -263,6 +399,7 @@ impl HeldWrite {
             now_ms: self.now_ms,
             sessions: ended,
             under,
+            values,
         }
     }
 }
@@ -463,14 +600,43 @@ impl Committer {
                 Item::Acknowledge { .. } => Vec::new(),
             })
             .collect();
+        let value_rows: Vec<Vec<Vec<Row<'_>>>> = batch
+            .iter()
+            .map(|(_, item)| match item {
+                Item::Write { write, .. } => write.value_rows(),
+                Item::Acknowledge { .. } => Vec::new(),
+            })
+            .collect();
+        let value_removals: Vec<Vec<Vec<&[u8]>>> = batch
+            .iter()
+            .map(|(_, item)| match item {
+                Item::Write { write, .. } => write.value_removals(),
+                Item::Acknowledge { .. } => Vec::new(),
+            })
+            .collect();
+        let values: Vec<Vec<ValueWrite<'_>>> = batch
+            .iter()
+            .zip(value_rows.iter().zip(&value_removals))
+            .map(|((_, item), (rows, removed))| match item {
+                Item::Write { write, .. } => write.values(rows, removed),
+                Item::Acknowledge { .. } => Vec::new(),
+            })
+            .collect();
         let given: Vec<Batched<'_>> = batch
             .iter()
-            .zip(appends.iter().zip(&facts).zip(&ended).zip(&unders))
+            .zip(
+                appends
+                    .iter()
+                    .zip(&facts)
+                    .zip(&ended)
+                    .zip(&unders)
+                    .zip(&values),
+            )
             .map(
-                |((_, item), (((appends, facts), ended), under))| match item {
+                |((_, item), ((((appends, facts), ended), under), values))| match item {
                     Item::Write { key, write } => Batched::Write {
                         key: key.as_str(),
-                        write: write.written(appends, facts, ended, under),
+                        write: write.written(appends, facts, ended, under, values),
                     },
                     Item::Acknowledge {
                         client,
@@ -918,5 +1084,94 @@ mod tests {
             .expect("a commit after one that unwound")
             .expect("the write after it is kept");
         assert_eq!(gated.batches(), vec![1, 1]);
+    }
+
+    /// docs/adr/0152, D2: what a write does to the changelogs of the session's values reaches the
+    /// store through the committer, in the order given: a start with its rows and the blobs they
+    /// name, and a change of it after in the same write. Red if the committer's held write leaves
+    /// the values out: the store then holds no changelog.
+    #[test]
+    fn a_write_keeps_its_values_through_the_committer() {
+        use sce_rust_session_store::{Cursor, Owed, ValueRow, ValueStore};
+
+        let store = MemoryStore::new();
+        let gated = Arc::new(Gated::over(store.clone()));
+        gated.open();
+        let committer = committer(&gated, Duration::ZERO);
+        let k = lease(&store, "k");
+        let room = Published {
+            value: "room",
+            viewer: "",
+        };
+        let address = [7_u8; 32];
+        let blobs = [address];
+        let rows = [
+            Row {
+                key: b"a",
+                bytes: b"one",
+                blobs: &blobs,
+            },
+            Row {
+                key: b"b",
+                bytes: b"two",
+                blobs: &[],
+            },
+        ];
+        let removed: [&[u8]; 1] = [b"b"];
+        let values = [
+            ValueWrite {
+                of: room,
+                edit: Edit::Start {
+                    generation: &[3; 16],
+                    rows: &rows,
+                },
+            },
+            ValueWrite {
+                of: room,
+                edit: Edit::Change {
+                    rows: &[],
+                    removed: &removed,
+                    markers: Markers {
+                        tombstones: 4,
+                        retention_ms: 60_000,
+                    },
+                },
+            },
+        ];
+        let written = committer
+            .write(
+                "k",
+                &Write {
+                    values: &values,
+                    now_ms: 1_000,
+                    ..Write::put(b"k", None, 0, k.fence)
+                },
+            )
+            .expect("a write that keeps values");
+        let changelog = store
+            .changelog("k", room)
+            .expect("a read")
+            .expect("the changelog the write started");
+        assert_eq!(
+            (changelog.generation, changelog.floor, changelog.markers),
+            ([3; 16], written.version, 1)
+        );
+        assert_eq!(store.held(&address).expect("a read"), 1);
+        assert_eq!(
+            store.owed("k", room, Cursor::Nothing, 8).expect("a read"),
+            Some(Owed::Page {
+                generation: [3; 16],
+                version: written.version,
+                first: written.version,
+                after: None,
+                rows: vec![ValueRow {
+                    key: b"a".to_vec(),
+                    version: written.version,
+                    bytes: b"one".to_vec(),
+                    blobs: vec![address],
+                }],
+                last: true,
+            })
+        );
     }
 }

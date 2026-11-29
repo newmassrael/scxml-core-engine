@@ -33,6 +33,11 @@ use crate::outbox::{
     Append, Appended, Change, Expired, Expiry, Note, Outbox, OutboxEntry, Write, Written,
 };
 use crate::rules::{self, Holding};
+use crate::values::rules::{self as value_rules, Reading};
+use crate::values::{
+    Address, Changelog, Cursor, Edit, Generation, Owed, Published, Removed, Row, ValueRow,
+    ValueStore, ValueWrite, ValuesRefused,
+};
 use crate::{
     moment, AcquireError, Due, Failure, Lease, LeaseError, SessionStore, Stored, WriteError,
 };
@@ -40,7 +45,7 @@ use crate::{
 /// The layout this store writes, kept in the database's `user_version`; a database of a layout a
 /// later build wrote is refused rather than read as this one, and one of an earlier layout is
 /// brought to this one when it is opened, in one transaction.
-const LAYOUT_VERSION: i64 = 14;
+const LAYOUT_VERSION: i64 = 15;
 
 /// The tables of layout 1. A session's state, version and earliest due are one row, so
 /// that the index of dues, which SQLite keeps in the transaction that writes the row, cannot
@@ -362,6 +367,46 @@ const LAYOUT_14: &str = "
     ) WITHOUT ROWID;
 ";
 
+/// What layout 15 adds to layout 14: the changelogs of published values (ADR 0152, D2). A
+/// changelog's head is a row by its session (the machine and the key), its value and its viewer,
+/// numbered by its row id; a key of it is a row of `value_rows`, its bytes or, for a removal's
+/// marker, none and the moment of the removal, found by its key and by its version, so what a
+/// cursor is owed is read in the order of the versions above it. The blobs a row names are rows of
+/// `value_blobs`, numbered `n` in the order its write gave them and found by their address, which
+/// the grants a blob's collection counts are read by (ADR 0153, D4).
+const LAYOUT_15: &str = "
+    CREATE TABLE value_logs (
+        log INTEGER PRIMARY KEY NOT NULL,
+        machine TEXT NOT NULL,
+        session TEXT NOT NULL,
+        value TEXT NOT NULL,
+        viewer TEXT NOT NULL,
+        generation BLOB NOT NULL,
+        floor INTEGER NOT NULL,
+        changed INTEGER NOT NULL,
+        dropped_early INTEGER NOT NULL
+    );
+    CREATE UNIQUE INDEX value_logs_by_value ON value_logs (machine, session, value, viewer);
+    CREATE TABLE value_rows (
+        log INTEGER NOT NULL,
+        key BLOB NOT NULL,
+        version INTEGER NOT NULL,
+        bytes BLOB,
+        removed_ms INTEGER,
+        PRIMARY KEY (log, key),
+        CHECK ((bytes IS NULL) = (removed_ms IS NOT NULL))
+    ) WITHOUT ROWID;
+    CREATE INDEX value_rows_by_version ON value_rows (log, version, key);
+    CREATE TABLE value_blobs (
+        log INTEGER NOT NULL,
+        key BLOB NOT NULL,
+        n INTEGER NOT NULL,
+        address BLOB NOT NULL,
+        PRIMARY KEY (log, key, n)
+    ) WITHOUT ROWID;
+    CREATE INDEX value_blobs_by_address ON value_blobs (address, log, key);
+";
+
 /// A session store in one SQLite database file.
 ///
 /// The database is in WAL mode, so that reads go on while a write is made, with
@@ -464,9 +509,9 @@ impl SqliteStore {
 /// transaction, so a failed upgrade leaves it at the layout it had.
 fn lay_out(connection: &mut Connection) -> Result<(), Failure> {
     // Each layout's additions, in order: layout `n` is the first `n` of them.
-    const ADDITIONS: [&str; 14] = [
+    const ADDITIONS: [&str; 15] = [
         LAYOUT_1, LAYOUT_2, LAYOUT_3, LAYOUT_4, LAYOUT_5, LAYOUT_6, LAYOUT_7, LAYOUT_8, LAYOUT_9,
-        LAYOUT_10, LAYOUT_11, LAYOUT_12, LAYOUT_13, LAYOUT_14,
+        LAYOUT_10, LAYOUT_11, LAYOUT_12, LAYOUT_13, LAYOUT_14, LAYOUT_15,
     ];
     let transaction = begin(connection)?;
     let layout: i64 = transaction.pragma_query_value(None, "user_version", |row| row.get(0))?;
@@ -929,6 +974,13 @@ fn write_in(
             write.now_ms,
         )?;
     }
+    let held = write
+        .values
+        .iter()
+        .map(|value| value_log_of(connection, machine, key, value.of).map(|head| head.is_some()))
+        .collect::<Result<Vec<bool>, Failure>>()?;
+    value_rules::admit(matches!(write.change, Change::Remove), write.values, &held)
+        .map_err(Failure::new)?;
     let version = match write.change {
         Change::Keep {
             state,
@@ -947,6 +999,14 @@ fn write_in(
                     "DELETE FROM outbox_notes WHERE machine = ?1 AND session = ?2 AND id <= ?3",
                 )?
                 .execute((machine, key, write.notes_through))?;
+            values_in(
+                connection,
+                machine,
+                key,
+                write.values,
+                version,
+                write.now_ms,
+            )?;
             version
         }
         Change::Remove => {
@@ -956,6 +1016,7 @@ fn write_in(
             connection
                 .prepare_cached("DELETE FROM outbox_notes WHERE machine = ?1 AND session = ?2")?
                 .execute((machine, key))?;
+            drop_values_of(connection, machine, key)?;
             for &session in write.sessions {
                 connection
                     .prepare_cached("DELETE FROM kv_first_results WHERE session = ?1")?
@@ -2666,6 +2727,418 @@ impl JournalStore for SqliteStore {
             .execute((reader, kept))?;
         transaction.commit()?;
         Ok(kept)
+    }
+}
+
+/// A changelog's head as `value_logs` keeps it: its row id, and what [`Changelog`] answers of it
+/// but its count of markers.
+struct LogHead {
+    log: i64,
+    generation: Generation,
+    floor: u64,
+    changed: u64,
+    dropped_early: u64,
+}
+
+/// The columns of a changelog's head as SQLite gives them, before its generation is read.
+type LogColumns = (i64, Vec<u8>, u64, u64, u64);
+
+/// The columns of a key of a changelog as SQLite gives them: its key, its version, and its bytes,
+/// none for a removal's marker.
+type KeyedColumns = (Vec<u8>, u64, Option<Vec<u8>>);
+
+/// A generation as a column holds it, refused when it is not 16 bytes long: a row this build did
+/// not write.
+fn generation_of(column: Vec<u8>) -> Result<Generation, Failure> {
+    Generation::try_from(column.as_slice()).map_err(|_| {
+        Failure::new(format!(
+            "a changelog's generation is {} bytes, not 16",
+            column.len()
+        ))
+    })
+}
+
+/// A blob's address as a column holds it, refused when it is not 32 bytes long.
+fn address_of(column: Vec<u8>) -> Result<Address, Failure> {
+    Address::try_from(column.as_slice()).map_err(|_| {
+        Failure::new(format!(
+            "a blob's address is {} bytes, not 32",
+            column.len()
+        ))
+    })
+}
+
+/// The head of the changelog `of` of the session of `machine` that `key` names, if one is kept.
+fn value_log_of(
+    connection: &Connection,
+    machine: &str,
+    key: &str,
+    of: Published<'_>,
+) -> Result<Option<LogHead>, Failure> {
+    let held: Option<LogColumns> = connection
+        .prepare_cached(
+            "SELECT log, generation, floor, changed, dropped_early FROM value_logs \
+             WHERE machine = ?1 AND session = ?2 AND value = ?3 AND viewer = ?4",
+        )?
+        .query_row((machine, key, of.value, of.viewer), |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+            ))
+        })
+        .optional()?;
+    held.map(|(log, generation, floor, changed, dropped_early)| {
+        Ok::<_, Failure>(LogHead {
+            log,
+            generation: generation_of(generation)?,
+            floor,
+            changed,
+            dropped_early,
+        })
+    })
+    .transpose()
+}
+
+/// Write `values`, admitted ([`value_rules::admit`]), to the changelogs of the session of
+/// `machine` that `key` names, in order, each row it changes stamped with `version`, at `now_ms`,
+/// in the transaction (or the savepoint of one) `connection` holds.
+fn values_in(
+    connection: &Connection,
+    machine: &str,
+    key: &str,
+    values: &[ValueWrite<'_>],
+    version: u64,
+    now_ms: u64,
+) -> Result<(), Failure> {
+    for value in values {
+        let held = value_log_of(connection, machine, key, value.of)?;
+        match value.edit {
+            Edit::Start { generation, rows } => {
+                if let Some(held) = held {
+                    drop_value_log(connection, held.log)?;
+                }
+                connection
+                    .prepare_cached(
+                        "INSERT INTO value_logs \
+                         (machine, session, value, viewer, generation, floor, changed, \
+                          dropped_early) \
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, 0)",
+                    )?
+                    .execute((
+                        machine,
+                        key,
+                        value.of.value,
+                        value.of.viewer,
+                        generation.as_slice(),
+                        version,
+                    ))?;
+                let log = connection.last_insert_rowid();
+                for row in rows {
+                    keep_value_row(connection, log, row, version)?;
+                }
+            }
+            Edit::Change {
+                rows,
+                removed,
+                markers,
+            } => {
+                let Some(head) = held else {
+                    return Err(Failure::new(ValuesRefused::Unstarted {
+                        value: value.of.value.to_string(),
+                        viewer: value.of.viewer.to_string(),
+                    }));
+                };
+                let mut changed = false;
+                for row in rows {
+                    changed |= keep_value_row(connection, head.log, row, version)?;
+                }
+                for gone in removed {
+                    changed |= remove_value_row(connection, head.log, gone, version, now_ms)?;
+                }
+                let lapse = value_rules::lapse(
+                    value_markers_of(connection, head.log)?,
+                    head.floor,
+                    markers,
+                    now_ms,
+                );
+                for dropped in &lapse.dropped {
+                    connection
+                        .prepare_cached("DELETE FROM value_rows WHERE log = ?1 AND key = ?2")?
+                        .execute((head.log, dropped.as_slice()))?;
+                }
+                connection
+                    .prepare_cached(
+                        "UPDATE value_logs SET floor = ?2, changed = ?3, \
+                         dropped_early = dropped_early + ?4 WHERE log = ?1",
+                    )?
+                    .execute((
+                        head.log,
+                        lapse.floor,
+                        if changed { version } else { head.changed },
+                        lapse.early,
+                    ))?;
+            }
+            Edit::Drop => {
+                if let Some(held) = held {
+                    drop_value_log(connection, held.log)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Keep `row` in the changelog `log` at `version`, with a grant of each blob it names in place of
+/// the ones it held, unless it holds the same bytes; whether it changed.
+fn keep_value_row(
+    connection: &Connection,
+    log: i64,
+    row: &Row<'_>,
+    version: u64,
+) -> rusqlite::Result<bool> {
+    let held: Option<Option<Vec<u8>>> = connection
+        .prepare_cached("SELECT bytes FROM value_rows WHERE log = ?1 AND key = ?2")?
+        .query_row((log, row.key), |found| found.get(0))
+        .optional()?;
+    if held.flatten().as_deref() == Some(row.bytes) {
+        return Ok(false);
+    }
+    connection
+        .prepare_cached(
+            "INSERT OR REPLACE INTO value_rows (log, key, version, bytes, removed_ms) \
+             VALUES (?1, ?2, ?3, ?4, NULL)",
+        )?
+        .execute((log, row.key, version, row.bytes))?;
+    connection
+        .prepare_cached("DELETE FROM value_blobs WHERE log = ?1 AND key = ?2")?
+        .execute((log, row.key))?;
+    let mut granted = connection
+        .prepare_cached("INSERT INTO value_blobs (log, key, n, address) VALUES (?1, ?2, ?3, ?4)")?;
+    for (n, address) in (0_u64..).zip(row.blobs) {
+        granted.execute((log, row.key, n, address.as_slice()))?;
+    }
+    Ok(true)
+}
+
+/// Remove `key` from the changelog `log` at `version`, at `now_ms`, leaving its marker and ending
+/// the grants of its row, when it holds a row of it; whether it did.
+fn remove_value_row(
+    connection: &Connection,
+    log: i64,
+    key: &[u8],
+    version: u64,
+    now_ms: u64,
+) -> rusqlite::Result<bool> {
+    let removed = connection
+        .prepare_cached(
+            "UPDATE value_rows SET version = ?3, bytes = NULL, removed_ms = ?4 \
+             WHERE log = ?1 AND key = ?2 AND bytes IS NOT NULL",
+        )?
+        .execute((log, key, version, moment(now_ms)))?;
+    if removed == 0 {
+        return Ok(false);
+    }
+    connection
+        .prepare_cached("DELETE FROM value_blobs WHERE log = ?1 AND key = ?2")?
+        .execute((log, key))?;
+    Ok(true)
+}
+
+/// The markers of the changelog `log`, in the order of their versions.
+fn value_markers_of(
+    connection: &Connection,
+    log: i64,
+) -> rusqlite::Result<Vec<value_rules::Marker>> {
+    let mut statement = connection.prepare_cached(
+        "SELECT key, version, removed_ms FROM value_rows \
+         WHERE log = ?1 AND bytes IS NULL ORDER BY version, key",
+    )?;
+    let markers = statement
+        .query_map((log,), |row| {
+            Ok(value_rules::Marker {
+                key: row.get(0)?,
+                version: row.get(1)?,
+                removed_ms: row.get(2)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<value_rules::Marker>>>()?;
+    Ok(markers)
+}
+
+/// Drop the changelog `log`: its grants, its rows and markers, and its head.
+fn drop_value_log(connection: &Connection, log: i64) -> rusqlite::Result<()> {
+    connection
+        .prepare_cached("DELETE FROM value_blobs WHERE log = ?1")?
+        .execute((log,))?;
+    connection
+        .prepare_cached("DELETE FROM value_rows WHERE log = ?1")?
+        .execute((log,))?;
+    connection
+        .prepare_cached("DELETE FROM value_logs WHERE log = ?1")?
+        .execute((log,))?;
+    Ok(())
+}
+
+/// Drop every changelog of the session of `machine` that `key` names.
+fn drop_values_of(connection: &Connection, machine: &str, key: &str) -> rusqlite::Result<()> {
+    connection
+        .prepare_cached(
+            "DELETE FROM value_blobs WHERE log IN \
+             (SELECT log FROM value_logs WHERE machine = ?1 AND session = ?2)",
+        )?
+        .execute((machine, key))?;
+    connection
+        .prepare_cached(
+            "DELETE FROM value_rows WHERE log IN \
+             (SELECT log FROM value_logs WHERE machine = ?1 AND session = ?2)",
+        )?
+        .execute((machine, key))?;
+    connection
+        .prepare_cached("DELETE FROM value_logs WHERE machine = ?1 AND session = ?2")?
+        .execute((machine, key))?;
+    Ok(())
+}
+
+/// The addresses of the blobs the row `key` of the changelog `log` names, in the order its write
+/// gave them.
+fn value_blobs_of(connection: &Connection, log: i64, key: &[u8]) -> Result<Vec<Address>, Failure> {
+    let mut statement = connection
+        .prepare_cached("SELECT address FROM value_blobs WHERE log = ?1 AND key = ?2 ORDER BY n")?;
+    let columns = statement
+        .query_map((log, key), |row| row.get::<_, Vec<u8>>(0))?
+        .collect::<rusqlite::Result<Vec<Vec<u8>>>>()?;
+    columns.into_iter().map(address_of).collect()
+}
+
+/// The keys of the changelog `log` `statement` reads with `params`, each with its version and its
+/// bytes, none for a marker.
+fn keyed_of(
+    statement: &mut rusqlite::CachedStatement<'_>,
+    params: impl rusqlite::Params,
+) -> rusqlite::Result<Vec<KeyedColumns>> {
+    statement
+        .query_map(params, |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect()
+}
+
+impl ValueStore for SqliteStore {
+    fn changelog(&self, key: &str, of: Published<'_>) -> Result<Option<Changelog>, Failure> {
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        let Some(held) = value_log_of(&transaction, &self.machine, key, of)? else {
+            return Ok(None);
+        };
+        let markers: u64 = transaction
+            .prepare_cached("SELECT count(*) FROM value_rows WHERE log = ?1 AND bytes IS NULL")?
+            .query_row((held.log,), |row| row.get(0))?;
+        Ok(Some(Changelog {
+            generation: held.generation,
+            floor: held.floor,
+            changed: held.changed,
+            markers,
+            dropped_early: held.dropped_early,
+        }))
+    }
+
+    /// One read transaction, so the head, the session's version and the rows are of one commit.
+    fn owed(
+        &self,
+        key: &str,
+        of: Published<'_>,
+        cursor: Cursor<'_>,
+        limit: usize,
+    ) -> Result<Option<Owed>, Failure> {
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        let Some(held) = value_log_of(&transaction, &self.machine, key, of)? else {
+            return Ok(None);
+        };
+        let version = version_of(&transaction, &self.machine, key)?;
+        let owed = match value_rules::reading(&held.generation, held.floor, version, cursor) {
+            Reading::Changes { from } => {
+                let keyed = keyed_of(
+                    &mut transaction.prepare_cached(
+                        "SELECT key, version, bytes FROM value_rows \
+                         WHERE log = ?1 AND version > ?2 ORDER BY version, key",
+                    )?,
+                    (held.log, from),
+                )?;
+                let mut rows = Vec::new();
+                let mut removed = Vec::new();
+                for (key, version, bytes) in keyed {
+                    match bytes {
+                        Some(bytes) => rows.push(ValueRow {
+                            blobs: value_blobs_of(&transaction, held.log, &key)?,
+                            key,
+                            version,
+                            bytes,
+                        }),
+                        None => removed.push(Removed { key, version }),
+                    }
+                }
+                Owed::Changes {
+                    generation: held.generation,
+                    version,
+                    from,
+                    rows,
+                    removed,
+                }
+            }
+            Reading::Page { first, after } => {
+                let taken = value_rules::page_rows(limit);
+                let asked = i64::try_from(taken.saturating_add(1)).unwrap_or(i64::MAX);
+                let keyed = match after {
+                    Some(after) => keyed_of(
+                        &mut transaction.prepare_cached(
+                            "SELECT key, version, bytes FROM value_rows \
+                             WHERE log = ?1 AND key > ?2 AND bytes IS NOT NULL \
+                             ORDER BY key LIMIT ?3",
+                        )?,
+                        (held.log, after, asked),
+                    )?,
+                    None => keyed_of(
+                        &mut transaction.prepare_cached(
+                            "SELECT key, version, bytes FROM value_rows \
+                             WHERE log = ?1 AND bytes IS NOT NULL ORDER BY key LIMIT ?2",
+                        )?,
+                        (held.log, asked),
+                    )?,
+                };
+                let last = keyed.len() <= taken;
+                let mut rows = Vec::with_capacity(taken.min(keyed.len()));
+                for (key, version, bytes) in keyed.into_iter().take(taken) {
+                    rows.push(ValueRow {
+                        blobs: value_blobs_of(&transaction, held.log, &key)?,
+                        key,
+                        version,
+                        bytes: bytes.unwrap_or_default(),
+                    });
+                }
+                Owed::Page {
+                    generation: held.generation,
+                    version,
+                    first,
+                    after: after.map(<[u8]>::to_vec),
+                    rows,
+                    last,
+                }
+            }
+        };
+        Ok(Some(owed))
+    }
+
+    fn held(&self, address: &Address) -> Result<u64, Failure> {
+        let connection = self.connection();
+        let held = connection
+            .prepare_cached(
+                "SELECT count(*) FROM \
+                 (SELECT DISTINCT log, key FROM value_blobs WHERE address = ?1)",
+            )?
+            .query_row((address.as_slice(),), |row| row.get(0))?;
+        Ok(held)
     }
 }
 

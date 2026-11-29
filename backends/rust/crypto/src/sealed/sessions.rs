@@ -7,13 +7,15 @@
 //! compares and orders them. What its write appends to an outbox is sealed as module `outbox`
 //! says, and the facts it appends to the journal as module `journal` says, in the same write. The
 //! members a write names the incarnations of (ADR 0113, D5) are named by their entries, as module
-//! `membership` keeps them.
+//! `membership` keeps them. A write that gives the values of a session's changelogs (ADR 0152, D2)
+//! is refused, as a store that keeps none refuses it (`NoValues`): no record of this store seals a
+//! changelog's row, and the wrapped store is never handed one in the clear.
 
 use sce_forge_runtime::cbor::{read_bytes, read_text, write_array_head, write_bytes, write_text};
 use sce_rust_session_store::{
     AcquireError, Append, Appended, Batched, Change, Committed, Decided, Due, Expiry, Fact,
-    Failure, Journal, Lease, LeaseError, Note, Outbox, SessionStore, Stored, Under, Write,
-    WriteError, Written,
+    Failure, Journal, Lease, LeaseError, NoValues, Note, Outbox, SessionStore, Stored, Under,
+    Write, WriteError, Written,
 };
 use zeroize::Zeroizing;
 
@@ -161,6 +163,9 @@ impl<S: SessionStore> Sealed<S> {
         key: &'a str,
         write: &Write<'a>,
     ) -> Result<SealedWrite<'a, S>, Failure> {
+        if !write.values.is_empty() {
+            return Err(Failure::new(NoValues));
+        }
         let entry = self.digest_of(key);
         let record = match write.change {
             Change::Keep { state, .. } => Some(self.seal(
