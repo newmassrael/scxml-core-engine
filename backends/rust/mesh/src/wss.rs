@@ -124,6 +124,22 @@ impl Transport for WssTransport {
             queue_full: None,
         })
     }
+
+    /// The group's own link, which reaches every member and not one alone (docs/adr/0085, section
+    /// 3.4). A link is read under the name the end that opened it gave it: the server a client
+    /// dialled, or the client the path names (§mesh-18.1). So a member reads a link to this
+    /// machine as its binding to this machine, never as the group, and only the link to the node
+    /// that realises the group, which every member dialled by the group's name, is read as the
+    /// group. That node forwards what it is given to every other member, and a message on the
+    /// link is a bare envelope (§mesh-18.2) that names no member it could be forwarded to alone.
+    fn transmit_to(
+        &mut self,
+        peer: &str,
+        _member: &str,
+        bytes: &[u8],
+    ) -> Result<(), TransportFailure> {
+        self.transmit(peer, bytes)
+    }
 }
 
 /// Serve one connection the host accepted: read the client's name from the
@@ -490,6 +506,33 @@ mod tests {
             .await
             .expect("a link event within five seconds")
             .expect("the link task holds the channel open")
+    }
+
+    /// docs/adr/0085, section 3.4: an answer to one member of a group leaves on the group's link,
+    /// the one every member reads as the group, and never on a link to the member, which the
+    /// member reads as its binding to this machine. Red if it is written to the member's link.
+    #[test]
+    fn an_answer_to_one_member_leaves_on_the_groups_link_and_never_on_the_members() {
+        let mut transport = WssTransport::new();
+        let (_, mut member) = transport.open("bob");
+        let failure = transport
+            .transmit_to("people", "bob", b"answer")
+            .expect_err("no link to the group");
+        assert!(failure.retryable);
+        assert!(
+            member.try_recv().is_err(),
+            "nothing went to the member's link"
+        );
+
+        let (_, mut group) = transport.open("people");
+        transport
+            .transmit_to("people", "bob", b"answer")
+            .expect("the group's link takes it");
+        assert_eq!(group.try_recv().ok(), Some(b"answer".to_vec()));
+        assert!(
+            member.try_recv().is_err(),
+            "nothing went to the member's link"
+        );
     }
 
     #[tokio::test]

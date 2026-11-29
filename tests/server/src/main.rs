@@ -536,4 +536,15 @@ impl Transport for Lines {
         halt_at(self.halt, Stage::SendAfter, self.sends);
         Ok(())
     }
+
+    fn transmit_to(
+        &mut self,
+        peer: &str,
+        member: &str,
+        _bytes: &[u8],
+    ) -> Result<(), TransportFailure> {
+        unreachable!(
+            "the pool this server runs binds no causal group, so none answers {member} of {peer}"
+        )
+    }
 }

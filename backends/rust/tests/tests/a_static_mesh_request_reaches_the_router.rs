@@ -182,6 +182,15 @@ mod through_the_host_core {
                 .push((peer.to_string(), bytes.to_vec()));
             Ok(())
         }
+
+        fn transmit_to(
+            &mut self,
+            peer: &str,
+            member: &str,
+            _bytes: &[u8],
+        ) -> Result<(), TransportFailure> {
+            unreachable!("this test binds no causal group, so none answers {member} of {peer}")
+        }
     }
 
     /// A clock that stands still and ids that count.
