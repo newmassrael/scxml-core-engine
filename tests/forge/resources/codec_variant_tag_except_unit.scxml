@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SCE Forge conformance (docs/adr/0100 §1.5): the body of an extension
+     whose encoding is unit. It holds nothing, so its frame is empty. An arm of
+     codec_variant_tag_except_by_enc and the default arm of
+     codec_variant_tag_except_plain. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="little" name="codec_variant_tag_except_unit">
+  <datamodel/>
+</scxml>

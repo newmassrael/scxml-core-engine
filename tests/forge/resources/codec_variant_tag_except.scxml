@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SCE Forge conformance (docs/adr/0100 §1.1, §1.2, §1.5): the entry of an
+     extension chain, written whole, without the refusals of §2. The variant
+     dispatches on the whole header with Z left out (tag-except="header.Z"):
+     the discriminant is header & 0x7F, so ext_id, M and enc are the arm's,
+     each known arm writing its value there and the default arm the tag it
+     holds, and Z keeps its own role, the value's here and the chain's where a
+     chain ends on it. The default arm's body reads its arm by the encoding,
+     two bits inside the tag (<sce:variant-dispatch flag="header.enc"/>): the
+     decode hands it (header >> 5) & 3, and the encode holds the body's arm to
+     the one the tag's bits name. Wire: the header, then the arm's body. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="little" name="codec_variant_tag_except">
+  <sce:import src="codec_variant_tag_except_qos.scxml" kind="codec" as="codec_variant_tag_except_qos"/>
+  <sce:import src="codec_variant_tag_except_timestamp.scxml" kind="codec" as="codec_variant_tag_except_timestamp"/>
+  <sce:import src="codec_variant_tag_except_node_id.scxml" kind="codec" as="codec_variant_tag_except_node_id"/>
+  <sce:import src="codec_variant_tag_except_by_enc.scxml" kind="codec" as="codec_variant_tag_except_by_enc">
+    <sce:variant-dispatch flag="header.enc"/>
+  </sce:import>
+  <datamodel>
+    <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="ext_id" bit="0" width="4"/>
+      <sce:flag name="M" bit="4"/>
+      <sce:flag name="enc" bit="5" width="2"/>
+      <sce:flag name="Z" bit="7"/>
+    </sce:flags>
+    <sce:variant tag="header" tag-except="header.Z">
+      <sce:arm value="0x21" type="codec_variant_tag_except_qos" default="true"/>
+      <sce:arm value="0x42" type="codec_variant_tag_except_timestamp"/>
+      <sce:arm value="0x33" type="codec_variant_tag_except_node_id"/>
+      <sce:default type="codec_variant_tag_except_by_enc"/>
+    </sce:variant>
+  </datamodel>
+</scxml>

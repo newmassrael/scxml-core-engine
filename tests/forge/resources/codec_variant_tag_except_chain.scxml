@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SCE Forge conformance (docs/adr/0100 §1.1): a chain of the entries of
+     codec_variant_tag_except_plain that ends on Z, the flag the entry's tag
+     leaves out, and whose identifier is the header with Z left out as well.
+     Z keeps its role: the chain sets it on every entry but the last, and the
+     arm an entry holds is chosen by the header without it, wherever the
+     entry stands. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="little" name="codec_variant_tag_except_chain">
+  <sce:import src="codec_variant_tag_except_plain.scxml" kind="codec" as="codec_variant_tag_except_plain"/>
+  <datamodel>
+    <sce:tlv-chain id="extensions" type="codec_variant_tag_except_plain" sce:byte="0"
+                   max-depth="4" terminate-on="entry-flag" entry-flag-name="Z"
+                   entry-id="header" entry-id-except="header.Z"/>
+  </datamodel>
+</scxml>

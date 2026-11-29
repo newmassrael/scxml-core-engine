@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SCE Forge conformance (docs/adr/0100 §1.2, §1.5): the body of an
+     extension no arm names, read by its encoding. Its variant has no tag of
+     its own: the codec that uses it hands the decode the encoding, two bits of
+     its header (<sce:variant-dispatch flag="header.enc"/> on the import). An
+     arm for each of unit, z64 and zbuf, and a default arm for the reserved
+     encoding 3, which no refusal keeps from the default arm that hands it here. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="little" name="codec_variant_tag_except_by_enc">
+  <sce:import src="codec_variant_tag_except_unit.scxml" kind="codec" as="codec_variant_tag_except_unit"/>
+  <sce:import src="codec_variant_tag_except_qos.scxml" kind="codec" as="codec_variant_tag_except_qos"/>
+  <sce:import src="codec_variant_tag_except_timestamp.scxml" kind="codec" as="codec_variant_tag_except_timestamp"/>
+  <datamodel>
+    <sce:variant>
+      <sce:arm value="0x00" type="codec_variant_tag_except_unit" default="true"/>
+      <sce:arm value="0x01" type="codec_variant_tag_except_qos"/>
+      <sce:arm value="0x02" type="codec_variant_tag_except_timestamp"/>
+      <sce:default type="codec_variant_tag_except_unit"/>
+    </sce:variant>
+  </datamodel>
+</scxml>
