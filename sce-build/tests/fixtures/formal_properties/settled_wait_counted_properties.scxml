@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0115, D15: the same wait with arrivals counted, as an
+     exploration bounds them. Every behaviour either ends the wait or ends
+     at the most events, which judges nothing, so the wait still holds when
+     its start is replaced by true: it is vacuous, which is what the
+     environment that waits is for. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="settled_wait_counted_properties">
+  <sce:machine src="settled_wait.scxml"/>
+  <sce:assume>
+    <sce:recurs req="SW-ENV-1" cond="_event.name == 'finish'"/>
+  </sce:assume>
+  <sce:guarantee>
+    <sce:leads-to req="SW-1" from="In('waiting')" to="In('done')"/>
+  </sce:guarantee>
+</scxml>

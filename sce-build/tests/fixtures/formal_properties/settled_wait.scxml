@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0115, D15: a machine that waits for an event from outside. A
+     `go` leads it into the wait and a `finish` ends it; it sends nothing
+     and has no data, so where the environment waits for it to settle,
+     nothing bounds its search. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
+       datamodel="ecmascript" name="settled_wait" initial="idle">
+  <state id="idle">
+    <transition event="go" target="waiting"/>
+  </state>
+  <state id="waiting">
+    <transition event="finish" target="done"/>
+  </state>
+  <state id="done"/>
+</scxml>

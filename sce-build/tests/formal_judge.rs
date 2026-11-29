@@ -233,6 +233,8 @@ fn a_recorded_judgement_is_read_only_of_what_it_judged() {
         generator: sce_build::GENERATOR_SOURCE_DIGEST.to_string(),
         digests,
         macrosteps: within.clone(),
+        settles: None,
+        capacities: None,
         not_discharged: vec!["ENV-1".to_string()],
         verdicts: [
             ("TURN-1", "always"),

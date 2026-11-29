@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0115, D15: the wait ends, where the environment gives each
+     event to a settled machine and a `finish` keeps coming. No count of
+     arrivals cuts a behaviour, so the wait holds of the whole space, and
+     replacing its start by true is broken by a machine left idle while
+     `finish` keeps coming. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="settled_wait_properties">
+  <sce:machine src="settled_wait.scxml"/>
+  <sce:assume>
+    <sce:arrival when="settled"/>
+    <sce:recurs req="SW-ENV-1" cond="_event.name == 'finish'"/>
+  </sce:assume>
+  <sce:guarantee>
+    <sce:leads-to req="SW-1" from="In('waiting')" to="In('done')"/>
+  </sce:guarantee>
+</scxml>

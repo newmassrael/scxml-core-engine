@@ -3,7 +3,7 @@
   "$id": "https://github.com/newmassrael/scxml-core-engine/blob/main/schemas/sce-formal-verdicts.v1.schema.json",
   "x-sce-schema-status": "pre-release",
   "title": "SCE formal verdicts record (wire schema v1)",
-  "description": "The judgement of one machine's properties (docs/adr/0115, D15), as `sce-codegen formal properties --record` writes it and `--recorded` reads it back: whether every macrostep ends, the assumptions no machine of SCE discharges, and the verdict of each guarantee, by the sce:req token it states, with the scenario of each violation and each witness every lane replays, and, where it was asked for, what altering the machine showed of its guarantees. A judgement is of exactly one machine, one properties document with its observers, one exploration and one judge, named by their digests; a record whose digests are not those of the documents and the judge it is read for is no judgement of them, and is refused naming each digest that moved. Authoritative producer and reader is sce-build/src/formal/verdicts.rs. The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md.",
+  "description": "The judgement of one machine's properties (docs/adr/0115, D15), as `sce-codegen formal properties --record` writes it and `--recorded` reads it back: whether every macrostep ends, whether the machine settles again and keeps within its declared capacities where the environment waits for it, the assumptions no machine of SCE discharges, and the verdict of each guarantee, by the sce:req token it states, with the scenario of each violation and each witness every lane replays, and, where it was asked for, what altering the machine showed of its guarantees. A judgement is of exactly one machine, one properties document with its observers, one exploration and one judge, named by their digests; a record whose digests are not those of the documents and the judge it is read for is no judgement of them, and is refused naming each digest that moved. Authoritative producer and reader is sce-build/src/formal/verdicts.rs. The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md.",
   "type": "object",
   "required": ["record", "v", "generator", "digests", "macrosteps", "not_discharged", "verdicts"],
   "additionalProperties": false,
@@ -56,8 +56,16 @@
       "description": "Whether every macrostep of the machine ends, so there is always a next observation: a property every machine is held to.",
       "$ref": "#/definitions/verdict"
     },
+    "settles": {
+      "description": "Where the properties assume <sce:arrival when=\"settled\"/>, whether the machine settles again (running, its macrostep done and its external queue empty) or its session ends: a property every machine judged under that assumption is held to (docs/adr/0115, D15). Absent where the environment does not wait.",
+      "$ref": "#/definitions/verdict"
+    },
+    "capacities": {
+      "description": "Where the properties assume <sce:arrival when=\"settled\"/> and the document declares a capacity of its delayed sends (sce:scheduler-capacity) or of its external queue (sce:capacity), whether no step of the machine passes one: the runtime refuses such a step. Absent otherwise.",
+      "$ref": "#/definitions/verdict"
+    },
     "not_discharged": {
-      "description": "The assumptions, by the sce:req token each states, that no machine of SCE discharges in this judgement.",
+      "description": "The assumptions, by the sce:req token each states, that no machine of SCE discharges in this judgement; <sce:arrival when=\"settled\"/>, which states no token, as it is written.",
       "type": "array",
       "items": { "type": "string", "minLength": 1 }
     },

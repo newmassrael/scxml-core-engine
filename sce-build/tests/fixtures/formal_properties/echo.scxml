@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0115, D15: a machine that answers each event by sending itself
+     another. Once a `go` leads it into `busy`, its external queue never
+     empties: every macrostep ends, and the machine never settles again. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
+       datamodel="ecmascript" name="echo" initial="idle">
+  <state id="idle">
+    <transition event="go" target="busy"/>
+  </state>
+  <state id="busy">
+    <onentry>
+      <send event="again"/>
+    </onentry>
+    <transition event="again" target="busy"/>
+  </state>
+</scxml>

@@ -16750,7 +16750,11 @@ enum FormalCommand {
     /// A guarantee holds of the whole space, holds within the bounds the
     /// exploration names and the search reached, is violated by a run, is
     /// vacuous (it holds though a part of it is made stronger), or is not
-    /// judged; and every macrostep of the machine must end. A construct with
+    /// judged; and every macrostep of the machine must end. Where the
+    /// properties assume `<sce:arrival when="settled"/>`, the environment
+    /// waits for the machine to settle, the exploration names no count of
+    /// arrivals, the capacities of the queues bound the search, and the
+    /// machine must settle again. A construct with
     /// no translation is `formal/no-translation` (exit 7); an assumption about
     /// the machine itself, a guarantee that reads nothing of it and a vacuous
     /// one are `formal/property-refused` (exit 1); a violation, or a guarantee
