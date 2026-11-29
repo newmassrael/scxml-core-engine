@@ -87,22 +87,34 @@ const _: () = assert!(
 /// value inside the {{ unknown.bits }} bits the tag is read from and outside
 /// every arm's tag (docs/adr/0065 §6 R3). A default arm is written with the tag
 /// it holds and read back as the default arm, so no tag it holds is refused.
+{% if unknown.except %}
+/// The tag leaves the bits {{ unknown.except }} of its field out (`tag-except`,
+/// docs/adr/0100 §1.1), so no tag of it sets one of them.
+{% endif %}
 #[allow(dead_code)]
 {{ codec_unknown_tag_derives_attr }}
 pub struct {{ unknown.type_name }}({{ variant.tag_native_type }});
 
 #[allow(dead_code)]
 impl {{ unknown.type_name }} {
+{% if unknown.except %}
+    /// `tag` as a tag no arm names, or `None` when it is past the tag's bits,
+    /// sets a bit the tag leaves out or is an arm's.
+{% else %}
     /// `tag` as a tag no arm names, or `None` when it is past the tag's bits or
     /// is an arm's.
+{% endif %}
     pub const fn new(tag: {{ variant.tag_native_type }}) -> Option<Self> {
-{% if unknown.known or unknown.max %}
+{% if unknown.known or unknown.max or unknown.except %}
         match tag {
 {% if unknown.known %}
             {{ unknown.known | join(" | ") }} => None,
 {% endif %}
 {% if unknown.max %}
             _ if tag > {{ unknown.max }} => None,
+{% endif %}
+{% if unknown.except %}
+            _ if tag & {{ unknown.except }} != 0 => None,
 {% endif %}
             _ => Some(Self(tag)),
         }
@@ -122,7 +134,11 @@ impl {{ unknown.type_name }} {
    (`UnknownTag::from_unknown`). #}
 impl ::sce_forge_runtime::codec::UnknownTag for {{ unknown.type_name }} {
     const SPACE: ::sce_forge_runtime::codec::TagSpace =
+{% if unknown.except %}
+        ::sce_forge_runtime::codec::TagSpace::masked({{ unknown.space_max }}, {{ unknown.except }}, &[{{ unknown.space_runs }}]);
+{% else %}
         ::sce_forge_runtime::codec::TagSpace::new({{ unknown.space_max }}, &[{{ unknown.space_runs }}]);
+{% endif %}
 
 {% if variant.tag_native_type == "u64" %}
     fn widened(self) -> u64 {
