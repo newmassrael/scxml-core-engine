@@ -42,7 +42,6 @@
 //! manifest whole, and the parts are every run once.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -973,9 +972,10 @@ pub struct Report<'a> {
 pub struct Options<'a> {
     pub only: Option<&'a str>,
     pub shard: Option<(usize, usize)>,
-    /// The processors the judge was given: each run of TLC is given them all,
-    /// and runs one after another, so no more are ever busy at once.
-    pub workers: NonZeroUsize,
+    /// The processors and memory the judge was given: each run of TLC is
+    /// given them all, and runs one after another, so no more are ever busy
+    /// at once.
+    pub resources: tlc::Resources,
     pub record: bool,
 }
 
@@ -991,7 +991,7 @@ fn run_possible(
     module: &str,
     config_text: &str,
     predicate: &str,
-    workers: NonZeroUsize,
+    resources: tlc::Resources,
 ) -> Result<Result<bool, String>, FormalError> {
     let carried = format!("{module}Possible");
     possible_over(
@@ -1002,7 +1002,7 @@ fn run_possible(
             possible_module(module, predicate).as_str(),
         ),
         &possible_config(config_text),
-        workers,
+        resources,
     )
 }
 
@@ -1015,7 +1015,7 @@ pub(crate) fn possible_over(
     sources: &Path,
     (carried, text): (&str, &str),
     config_text: &str,
-    workers: NonZeroUsize,
+    resources: tlc::Resources,
 ) -> Result<Result<bool, String>, FormalError> {
     let extra = vec![(format!("{carried}.tla"), text.to_string())];
     let answer = tlc::run(&tlc::Run {
@@ -1025,7 +1025,7 @@ pub(crate) fn possible_over(
         config_name: &format!("{carried}.cfg"),
         config_text,
         extra: &extra,
-        workers,
+        resources,
         write_graph: true,
     })?;
     if answer.status != tlc::HOLDS {
@@ -1146,7 +1146,7 @@ pub fn check(
                     config_name: &run.config,
                     config_text: config,
                     extra: &[],
-                    workers: options.workers,
+                    resources: options.resources,
                     write_graph: false,
                 })
             };
@@ -1170,7 +1170,7 @@ pub fn check(
                         &model.module,
                         &config_text,
                         predicate,
-                        options.workers,
+                        options.resources,
                     )? {
                         Ok(possible) => possible_judged(run, possible),
                         Err(problem) => Some(problem),

@@ -29,7 +29,6 @@
 //! declares neither.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -495,11 +494,12 @@ fn tail_lines(output: &str, count: usize) -> String {
     lines[lines.len().saturating_sub(count)..].join("\n")
 }
 
-/// The tools a check runs: TLC on the pinned Java runtime, and Storm.
+/// The tools a check runs: TLC on the pinned Java runtime, given the
+/// `resources` the judge was, and Storm.
 struct Tools<'a> {
     tlc: tlc::Tools<'a>,
     storm: &'a Path,
-    workers: NonZeroUsize,
+    resources: tlc::Resources,
 }
 
 /// The JANI model of `decl`'s document as the generator writes it now, or why
@@ -548,7 +548,7 @@ fn same_graph(
         config_name: &format!("{}Graph.cfg", decl.module),
         config_text: &dump,
         extra: &[],
-        workers: tools.workers,
+        resources: tools.resources,
         write_graph: true,
     })?;
     if answer.status != tlc::HOLDS {
@@ -659,10 +659,10 @@ fn runs_replayed(
 
 /// Check every JANI model `manifest_path` declares, against the TLA+ models
 /// beside it, as it declares them. Each line goes to `report` as it is judged.
-/// Each run of TLC is given the `workers` the judge was, one after another.
+/// Each run of TLC is given the `resources` the judge was, one after another.
 pub fn check(
     manifest_path: &Path,
-    workers: NonZeroUsize,
+    resources: tlc::Resources,
     report: &mut Report<'_>,
 ) -> Result<(), FormalError> {
     let shown_manifest = manifest_path.display().to_string();
@@ -705,7 +705,7 @@ pub fn check(
             library: library.as_deref(),
         },
         storm: &storm_program,
-        workers,
+        resources,
     };
     let mut failures = Vec::new();
     for decl in &manifest.models {

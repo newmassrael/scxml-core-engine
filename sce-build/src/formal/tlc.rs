@@ -2,9 +2,10 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 //
 //! The one runner of TLC (docs/adr/0146, D4): a module, a configuration, the
-//! workers and, when asked, the state graph TLC writes. Every level that runs
-//! TLC runs it here, and its answer is read here: the exit status, the count of
-//! distinct states, the invariant it names violated, and the graph.
+//! workers and memory the judge was given and, when asked, the state graph TLC
+//! writes. Every level that runs TLC runs it here, and its answer is read
+//! here: the exit status, the count of distinct states, the invariant it names
+//! violated, and the graph.
 //!
 //! The workers are a count, never TLC's `auto`: a judge is given a share of a
 //! machine (a build machine's grant, a hosted runner's processors), and TLC's
@@ -13,6 +14,15 @@
 //! machine of many and did not end within the hour. The Java virtual machine
 //! TLC runs on is told the same count, so its own threads (the collector's
 //! among them) stay within it too.
+//!
+//! The memory is decided here too, never left to the virtual machine, whose
+//! own choice is a quarter of what its machine or container holds. Two
+//! liveness runs given that quarter ended with TLC's "Java ran out of memory
+//! during liveness checking", and the judge reported each as a failed
+//! property. A judge is given a total ([`Memory`]), split into TLC's
+//! heap and the store it keeps off the heap; a run that still runs out of it
+//! judged nothing, and is reported as a tool that could not judge, never as a
+//! verdict.
 //!
 //! That virtual machine is the pinned runtime's (docs/adr/0146, D3), run by its
 //! path: the `java` a search path finds first is the machine's, whatever its
@@ -30,7 +40,7 @@
 //! every lane (docs/adr/0115, D15), so the run that gives it must be the
 //! same run wherever it is judged.
 
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::Path;
 use std::process::Command;
 
@@ -116,6 +126,154 @@ pub fn available_workers() -> NonZeroUsize {
     std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN)
 }
 
+/// The fewest megabytes a judge may give TLC's virtual machine: below it the
+/// overhead the virtual machine needs leaves too little heap to judge in.
+pub const MEMORY_FLOOR_MB: u64 = 512;
+
+/// The total `auto` gives where this process cannot read the memory it may
+/// use (a platform without `/proc` or the cgroup file system).
+pub const UNREAD_MEMORY_MB: u64 = 4096;
+
+/// What TLC's virtual machine is given: its heap (`-Xmx`) and the memory off
+/// the heap (`-XX:MaxDirectMemorySize`), both in megabytes, split from one
+/// total by [`Memory::of_total`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Memory {
+    heap_mb: NonZeroU64,
+    direct_mb: NonZeroU64,
+}
+
+impl Memory {
+    /// Split a total of `total_mb` megabytes, the most the virtual machine
+    /// may use, at least [`MEMORY_FLOOR_MB`].
+    ///
+    /// An overhead of a tenth of the total, and never under 256 megabytes, is
+    /// kept back for what the virtual machine holds beside the heap and the
+    /// store off it: its classes' metadata, its compiled code, its threads'
+    /// stacks and the collector's own tables. Two thirds of the rest is the
+    /// heap, which checking a temporal property fills (its behaviour graph is
+    /// held there), and the last third the store off the heap, where TLC keeps
+    /// the fingerprints of the states it has seen.
+    pub fn of_total(total_mb: u64) -> Self {
+        let overhead = (total_mb / 10).max(256);
+        let rest = total_mb.saturating_sub(overhead);
+        let heap = rest * 2 / 3;
+        Self {
+            heap_mb: at_least_one(heap),
+            direct_mb: at_least_one(rest - heap),
+        }
+    }
+
+    /// The heap, in megabytes.
+    pub fn heap_mb(self) -> u64 {
+        self.heap_mb.get()
+    }
+
+    /// The memory off the heap, in megabytes.
+    pub fn direct_mb(self) -> u64 {
+        self.direct_mb.get()
+    }
+}
+
+/// `n`, or one where `n` is zero, which no total of at least
+/// [`MEMORY_FLOOR_MB`] splits into.
+fn at_least_one(n: u64) -> NonZeroU64 {
+    NonZeroU64::new(n).unwrap_or(NonZeroU64::MIN)
+}
+
+/// Read the memory a judge is given: a count of megabytes of at least
+/// [`MEMORY_FLOOR_MB`], the most TLC's virtual machine may use, or `auto`,
+/// what this process may use ([`available_memory`]).
+pub fn memory_spec(text: &str) -> Result<Memory, String> {
+    if text == "auto" {
+        return Ok(available_memory());
+    }
+    let total = text
+        .parse::<u64>()
+        .map_err(|_| format!("memory is a count of megabytes, or auto, got {text:?}"))?;
+    if total < MEMORY_FLOOR_MB {
+        return Err(format!(
+            "memory is at least {MEMORY_FLOOR_MB} megabytes, or auto, got {total}"
+        ));
+    }
+    Ok(Memory::of_total(total))
+}
+
+/// The memory this process may use, split: the smallest limit of the cgroup it
+/// runs in and every cgroup above it, or the memory the machine has available
+/// where that is less or no cgroup limits it (`allowed_megabytes`). Where
+/// neither can be read, [`UNREAD_MEMORY_MB`]. Never under
+/// [`MEMORY_FLOOR_MB`]: a judge given less would have no room to judge in,
+/// and a run that runs out of what it was given is reported as no verdict.
+pub fn available_memory() -> Memory {
+    let total = read_allowed_megabytes().unwrap_or(UNREAD_MEMORY_MB);
+    Memory::of_total(total.max(MEMORY_FLOOR_MB))
+}
+
+/// The megabytes this process may use, from what it reads of its cgroup
+/// (`/proc/self/cgroup` and each `memory.max` from its cgroup's directory up
+/// to `/sys/fs/cgroup`) and of `/proc/meminfo`; none where nothing is read.
+fn read_allowed_megabytes() -> Option<u64> {
+    let root = Path::new("/sys/fs/cgroup");
+    let mut limits = Vec::new();
+    let membership = std::fs::read_to_string("/proc/self/cgroup").ok();
+    if let Some(path) = membership.as_deref().and_then(unified_cgroup) {
+        let mut level = root.join(path.trim_start_matches('/'));
+        while level.starts_with(root) {
+            if let Ok(text) = std::fs::read_to_string(level.join("memory.max")) {
+                limits.push(text);
+            }
+            if !level.pop() {
+                break;
+            }
+        }
+    }
+    let limits: Vec<&str> = limits.iter().map(String::as_str).collect();
+    let meminfo = std::fs::read_to_string("/proc/meminfo").ok();
+    allowed_megabytes(&limits, meminfo.as_deref())
+}
+
+/// The path of this process's cgroup in the unified hierarchy (cgroup v2):
+/// the line `0::<path>` of `/proc/self/cgroup`.
+fn unified_cgroup(membership: &str) -> Option<&str> {
+    membership.lines().find_map(|line| line.strip_prefix("0::"))
+}
+
+/// The megabytes a process may use, from the texts of the `memory.max` of
+/// its cgroup and of each cgroup above it (`limits`) and the text of
+/// `/proc/meminfo`: the smallest limit and `MemAvailable`, whichever is
+/// less. A level whose `memory.max` is `max` sets no limit; none where no
+/// level sets one and `MemAvailable` is not read.
+fn allowed_megabytes(limits: &[&str], meminfo: Option<&str>) -> Option<u64> {
+    let limit = limits
+        .iter()
+        .filter_map(|text| text.trim().parse::<u64>().ok())
+        .min()
+        .map(|bytes| bytes / (1024 * 1024));
+    let available = meminfo.and_then(available_kibibytes).map(|kib| kib / 1024);
+    limit.into_iter().chain(available).min()
+}
+
+/// The `MemAvailable` of a `/proc/meminfo`, in kibibytes (its `kB`).
+fn available_kibibytes(meminfo: &str) -> Option<u64> {
+    meminfo.lines().find_map(|line| {
+        line.strip_prefix("MemAvailable:")?
+            .trim()
+            .strip_suffix("kB")?
+            .trim()
+            .parse()
+            .ok()
+    })
+}
+
+/// What a judge is given, and every run of TLC it makes: the processors and
+/// the memory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Resources {
+    pub workers: NonZeroUsize,
+    pub memory: Memory,
+}
+
 /// What every run of a judge is given: `java`, the program of the pinned Java
 /// runtime, `jar`, the pinned TLC, and `library`, when given, a directory of
 /// standard modules TLC reads beside its own (SANY's `TLA-Library`): the
@@ -129,7 +287,8 @@ pub struct Tools<'a> {
 
 /// One run: the modules of `sources` (every `.tla` there), the configuration
 /// `config_text` written as `config_name`, `extra` modules written beside them,
-/// and `module` checked under it, by `tools`.
+/// and `module` checked under it, by `tools`, with the `resources` the judge
+/// was given.
 pub struct Run<'a> {
     pub tools: Tools<'a>,
     pub sources: &'a Path,
@@ -137,11 +296,13 @@ pub struct Run<'a> {
     pub config_name: &'a str,
     pub config_text: &'a str,
     pub extra: &'a [(String, String)],
-    pub workers: NonZeroUsize,
+    pub resources: Resources,
     pub write_graph: bool,
 }
 
-/// Run TLC as `run` says, in a directory of its own.
+/// Run TLC as `run` says, in a directory of its own. A run whose virtual
+/// machine ran out of memory judged nothing, and is a tool that could not
+/// judge (`answer`).
 pub fn run(run: &Run<'_>) -> Result<Answer, FormalError> {
     let work = WorkDir::new("tlc")?;
     let mut staged = run.extra.to_vec();
@@ -162,17 +323,54 @@ pub fn run(run: &Run<'_>) -> Result<Answer, FormalError> {
     } else {
         None
     };
+    let output = format!(
+        "{}{}",
+        String::from_utf8_lossy(&ran.stdout),
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    // A run ended by a signal has no status; it judged nothing, as any
+    // status but TLC's three does.
+    answer(
+        ran.status.code().unwrap_or(-1),
+        output,
+        graph,
+        run.resources.memory,
+    )
+}
+
+/// What a run that ended with `status`, printed `output` and wrote `graph`
+/// answered, given `memory`: a run whose virtual machine ran out of memory is
+/// no answer, whatever its status: it ended before its search did, so a
+/// verdict read of its status would be read of a search that never finished.
+fn answer(
+    status: i32,
+    output: String,
+    graph: Option<String>,
+    memory: Memory,
+) -> Result<Answer, FormalError> {
+    if ran_out_of_memory(&output) {
+        return Err(FormalError::ToolUnavailable {
+            tool: "TLC".to_string(),
+            detail: format!(
+                "its virtual machine ran out of the memory it was given ({} megabytes of \
+                 heap, {} off the heap), so the run judged nothing; give the judge more \
+                 with --memory",
+                memory.heap_mb(),
+                memory.direct_mb()
+            ),
+        });
+    }
     Ok(Answer {
-        // A run ended by a signal has no status; it judged nothing, as any
-        // status but TLC's three does.
-        status: ran.status.code().unwrap_or(-1),
-        output: format!(
-            "{}{}",
-            String::from_utf8_lossy(&ran.stdout),
-            String::from_utf8_lossy(&ran.stderr)
-        ),
+        status,
+        output,
         graph,
     })
+}
+
+/// Whether TLC's output says its virtual machine ran out of memory: TLC's own
+/// report of it, or the virtual machine's error.
+fn ran_out_of_memory(output: &str) -> bool {
+    output.contains("Java ran out of memory") || output.contains("java.lang.OutOfMemoryError")
 }
 
 /// The command of `run`, in the directory `work` it was staged in.
@@ -182,14 +380,20 @@ pub fn run(run: &Run<'_>) -> Result<Answer, FormalError> {
 /// `-workers` is the count the judge was given, and
 /// `-XX:ActiveProcessorCount` makes it the processors the virtual machine
 /// sees, which sizes the collector's threads and any pool TLC sizes by them.
+/// `-Xmx` and `-XX:MaxDirectMemorySize` are the heap and the memory off the
+/// heap of the judge's [`Memory`], so the virtual machine never sizes either
+/// by the machine it runs on.
 /// The program is the pinned runtime's `java`, never one a search path finds.
 fn java_command(run: &Run<'_>, work: &Path) -> Command {
-    let workers = run.workers.to_string();
+    let workers = run.resources.workers.to_string();
+    let memory = run.resources.memory;
     let mut command = Command::new(run.tools.java);
     command
         .current_dir(work)
         .arg("-XX:+UseParallelGC")
-        .arg(format!("-XX:ActiveProcessorCount={workers}"));
+        .arg(format!("-XX:ActiveProcessorCount={workers}"))
+        .arg(format!("-Xmx{}m", memory.heap_mb()))
+        .arg(format!("-XX:MaxDirectMemorySize={}m", memory.direct_mb()));
     if let Some(library) = run.tools.library {
         let mut property = std::ffi::OsString::from("-DTLA-Library=");
         property.push(library);
@@ -227,6 +431,141 @@ mod tests {
         }
     }
 
+    /// Turns red if a count under the floor, or anything but a count and
+    /// `auto`, is taken as the memory a judge is given.
+    #[test]
+    fn the_memory_is_a_count_of_megabytes_from_the_floor_or_auto() {
+        assert_eq!(memory_spec("4096"), Ok(Memory::of_total(4096)));
+        assert_eq!(memory_spec("512"), Ok(Memory::of_total(512)));
+        let auto = memory_spec("auto").expect("auto never fails");
+        assert!(
+            auto.heap_mb() >= Memory::of_total(MEMORY_FLOOR_MB).heap_mb(),
+            "{auto:?}"
+        );
+        for refused in ["0", "100", "511", "-1", "x", "", "1.5"] {
+            assert!(memory_spec(refused).is_err(), "{refused:?}");
+        }
+        let under = memory_spec("100").expect_err("100 is under the floor");
+        assert!(under.contains("512"), "{under}");
+    }
+
+    /// Turns red if the split moves: the overhead, the heap's two thirds of
+    /// the rest, or a megabyte lost or given twice.
+    #[test]
+    fn a_total_is_split_into_the_heap_the_store_off_it_and_the_overhead() {
+        let memory = Memory::of_total(4096);
+        // The overhead is max(256, 4096 / 10) = 409, the rest 3687, its two
+        // thirds 2458 and the last third 1229.
+        assert_eq!((memory.heap_mb(), memory.direct_mb()), (2458, 1229));
+        assert_eq!(memory.heap_mb() + memory.direct_mb() + 409, 4096);
+        let floor = Memory::of_total(MEMORY_FLOOR_MB);
+        // The overhead is its least, 256; the rest 256 is 170 and 86.
+        assert_eq!((floor.heap_mb(), floor.direct_mb()), (170, 86));
+        assert_eq!(floor.heap_mb() + floor.direct_mb() + 256, MEMORY_FLOOR_MB);
+    }
+
+    const MEMINFO: &str = "MemTotal:       32768000 kB\n\
+                           MemFree:         1024000 kB\n\
+                           MemAvailable:   16384000 kB\n";
+
+    /// Turns red if `auto` reads past a cgroup's limit, takes a level that
+    /// sets none for a limit, or does not fall back to the memory available.
+    #[test]
+    fn auto_is_the_smallest_cgroup_limit_or_else_the_memory_available() {
+        // 16384000 kB available is 16000 megabytes.
+        assert_eq!(allowed_megabytes(&[], Some(MEMINFO)), Some(16000));
+        assert_eq!(
+            allowed_megabytes(&["max\n", "2147483648\n"], Some(MEMINFO)),
+            Some(2048)
+        );
+        assert_eq!(
+            allowed_megabytes(&["max\n", "max\n"], Some(MEMINFO)),
+            Some(16000)
+        );
+        assert_eq!(
+            allowed_megabytes(&["8589934592\n", "4294967296\n", "max\n"], Some(MEMINFO)),
+            Some(4096)
+        );
+        assert_eq!(
+            allowed_megabytes(&["68719476736\n"], Some(MEMINFO)),
+            Some(16000)
+        );
+        assert_eq!(allowed_megabytes(&["2147483648\n"], None), Some(2048));
+        assert_eq!(allowed_megabytes(&["max\n"], None), None);
+        assert_eq!(
+            unified_cgroup("0::/system.slice/judge.service\n"),
+            Some("/system.slice/judge.service")
+        );
+        assert_eq!(unified_cgroup("4:memory:/judge\n"), None);
+    }
+
+    /// Turns red if the virtual machine is left to size its heap or the
+    /// memory off it by the machine it runs on.
+    #[test]
+    fn tlcs_virtual_machine_is_given_the_memory_the_judge_was() {
+        let run = Run {
+            tools: Tools {
+                java: Path::new("/opt/jre/bin/java"),
+                jar: Path::new("tla2tools.jar"),
+                library: None,
+            },
+            sources: Path::new("."),
+            module: "M",
+            config_name: "M.cfg",
+            config_text: "",
+            extra: &[],
+            resources: Resources {
+                workers: NonZeroUsize::MIN,
+                memory: Memory::of_total(4096),
+            },
+            write_graph: false,
+        };
+        let built = java_command(&run, Path::new("."));
+        let args: Vec<String> = built
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert!(args.iter().any(|arg| arg == "-Xmx2458m"), "{args:?}");
+        assert!(
+            args.iter()
+                .any(|arg| arg == "-XX:MaxDirectMemorySize=1229m"),
+            "{args:?}"
+        );
+        let class_path = args.iter().position(|arg| arg == "-cp");
+        let heap = args.iter().position(|arg| arg.starts_with("-Xmx"));
+        assert!(heap < class_path, "{args:?}");
+    }
+
+    /// Turns red if a run that ran out of memory is read as an answer, whose
+    /// status a judge would take for a verdict.
+    #[test]
+    fn a_run_that_ran_out_of_memory_is_no_answer() {
+        let memory = Memory::of_total(4096);
+        let liveness = "Checking temporal properties for the current state space\n\
+                        Error: Java ran out of memory during liveness checking.\n";
+        match answer(LIVENESS, liveness.to_string(), None, memory) {
+            Err(FormalError::ToolUnavailable { tool, detail }) => {
+                assert_eq!(tool, "TLC");
+                assert!(
+                    detail.contains("2458") && detail.contains("1229"),
+                    "{detail}"
+                );
+                assert!(detail.contains("--memory"), "{detail}");
+            }
+            other => panic!("not a tool that could not judge: {other:?}"),
+        }
+        let thrown = "Exception in thread \"main\" java.lang.OutOfMemoryError: Java heap space";
+        assert!(answer(-1, thrown.to_string(), None, memory).is_err());
+        let held = answer(
+            HOLDS,
+            "Model checking completed. No error has been found.".to_string(),
+            None,
+            memory,
+        )
+        .expect("a run that ended is an answer");
+        assert_eq!(held.status, HOLDS);
+    }
+
     #[test]
     fn tlc_and_its_virtual_machine_are_given_the_workers_the_judge_was() {
         let run = Run {
@@ -240,7 +579,10 @@ mod tests {
             config_name: "M.cfg",
             config_text: "",
             extra: &[],
-            workers: NonZeroUsize::new(2).expect("2 is not 0"),
+            resources: Resources {
+                workers: NonZeroUsize::new(2).expect("2 is not 0"),
+                memory: Memory::of_total(4096),
+            },
             write_graph: false,
         };
         let built = java_command(&run, Path::new("."));
@@ -277,7 +619,10 @@ mod tests {
             config_name: "M.cfg",
             config_text: "",
             extra: &[],
-            workers: NonZeroUsize::MIN,
+            resources: Resources {
+                workers: NonZeroUsize::MIN,
+                memory: Memory::of_total(MEMORY_FLOOR_MB),
+            },
             write_graph: false,
         };
         let built = java_command(&run, Path::new("."));
@@ -308,7 +653,10 @@ mod tests {
             config_name: "M.cfg",
             config_text: "",
             extra: &[],
-            workers: NonZeroUsize::MIN,
+            resources: Resources {
+                workers: NonZeroUsize::MIN,
+                memory: Memory::of_total(MEMORY_FLOOR_MB),
+            },
             write_graph: false,
         };
         let built = java_command(&run, Path::new("."));
