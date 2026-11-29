@@ -172,7 +172,8 @@ pub struct LinkFrameEnvelopeField;
 impl ::sce_forge_runtime::codec::HoldsBytes<LinkFrameEnvelopeField>
     for ::sce_forge_runtime::codec::Inline
 {
-    type Bytes = ::sce_forge_runtime::codec::InlineBytes<33554432>;
+    type Bytes =
+        ::sce_forge_runtime::codec::SceBytes<33554432, ::sce_forge_runtime::portable::Inline>;
 }
 
 /// The field `member` of `LinkFrame`, which a storage profile
@@ -183,7 +184,7 @@ pub struct LinkFrameMemberField;
 impl ::sce_forge_runtime::codec::HoldsStr<LinkFrameMemberField>
     for ::sce_forge_runtime::codec::Inline
 {
-    type Str = ::sce_forge_runtime::codec::InlineStr<262144>;
+    type Str = ::sce_forge_runtime::codec::SceString<262144, ::sce_forge_runtime::portable::Inline>;
 }
 
 /// What `LinkFrameIn` and the codecs it holds ask of a storage profile.
