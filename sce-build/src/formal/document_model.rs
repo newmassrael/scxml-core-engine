@@ -34,18 +34,13 @@ use super::FormalError;
 /// The module every document's model extends: Appendix D, once.
 pub const SEMANTICS: &str = "AppendixD";
 
-/// The module of a call of the host (docs/adr/0156, D2), which [`SEMANTICS`]
-/// extends: what an `<sce:action>` does in a model.
-pub const HOST_CALL: &str = "HostCall";
-
 /// The modules of the semantics, each by its name and its text, compiled in:
 /// the semantics the models this module writes extend is the generator's, so
 /// a judge that runs one stages the modules it was written against, wherever
-/// it runs. The one list of them.
-pub const SEMANTICS_MODULES: [(&str, &str); 2] = [
-    (SEMANTICS, checkout_file!("docs/formal/AppendixD.tla")),
-    (HOST_CALL, checkout_file!("docs/formal/HostCall.tla")),
-];
+/// it runs. The one list of them, which the modules ADR 0156 D17 writes once
+/// beside Appendix D join as they land.
+pub const SEMANTICS_MODULES: [(&str, &str); 1] =
+    [(SEMANTICS, checkout_file!("docs/formal/AppendixD.tla"))];
 
 /// The prefix of the definitions a document's own module gives the constants
 /// of [`SEMANTICS`] by (`DocStates` for `States`).
@@ -53,9 +48,8 @@ pub const DOCUMENT_PREFIX: &str = "Doc";
 
 /// The modules a document's model may not be named as: the semantics, and the
 /// standard modules TLC finds before any module beside it.
-const TAKEN_MODULE_NAMES: [&str; 7] = [
+const TAKEN_MODULE_NAMES: [&str; 6] = [
     SEMANTICS,
-    HOST_CALL,
     "Naturals",
     "Integers",
     "Sequences",
@@ -680,10 +674,10 @@ pub struct Row {
     pub content: Option<String>,
 }
 
-/// One call of the host an `<sce:action>` makes, as `docs/formal/HostCall.tla`'s
-/// `Call` holds it: the operation by its name, and the value of each
-/// `<sce:arg>` in the document's order, each a term over the datamodel the
-/// block began with.
+/// One call of the host an `<sce:action>` makes, as Appendix D's `Effect`
+/// holds it (`[action |-> name, args |-> values]`, docs/adr/0156, D17): the
+/// operation by its name, and the value of each `<sce:arg>` in the
+/// document's order, each a term over the datamodel the block began with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Call {
     pub name: String,
@@ -1118,7 +1112,7 @@ impl<'m> Writer<'m> {
     }
 
     /// One `<sce:action>` as the call of the host it makes
-    /// (`docs/formal/HostCall.tla`): its operation's name, and each
+    /// (docs/adr/0156, D17): its operation's name, and each
     /// `<sce:arg>` translated as an `<assign>`'s value is, as a term over
     /// the datamodel the block began with, each `<data>` an `<assign>` before
     /// it wrote read as `written` gives it. The call as the module writes it
@@ -1152,7 +1146,7 @@ impl<'m> Writer<'m> {
         }
         let values: Vec<String> = args.iter().map(|arg| arg.tla("data").alone()).collect();
         Some((
-            format!("Call({name}, <<{}>>)", values.join(", ")),
+            format!("[action |-> {name}, args |-> <<{}>>]", values.join(", ")),
             Call {
                 name: action.native_action_name.clone(),
                 args,
@@ -2671,9 +2665,9 @@ mod tests {
         <final id="b"><onentry><sce:action name="arrive" effect="notice"/></onentry></final>
     </scxml>"#;
 
-    /// HostCall.tla's meaning (docs/adr/0156, D2): a call changes no value and
-    /// puts nothing on a queue, and is the fifth sequence of its block's
-    /// `Effect`, in the order the block makes it. AppendixD's `RunBlock`
+    /// A host call is an output with no answer (docs/adr/0156, D17): it
+    /// changes no value and puts nothing on a queue, and is the fifth
+    /// sequence of its block's `Effect`, in the order the block makes it. AppendixD's `RunBlock`
     /// appends each block's calls to the step's in the order the blocks run
     /// (the onexit blocks, the transitions' content, the entry), and the
     /// step tells them as `told.called`. Turns red if a call is refused,
@@ -2685,10 +2679,10 @@ mod tests {
         let written = write(&model_of(HOST_CALLS), "doc.scxml", Options::default())
             .expect("a model of a document whose content is host calls");
         for expected in [
-            r#"block = "onentry a" -> Effect(data, <<>>, <<>>, <<>>, <<Call("open", <<>>)>>)"#,
-            r#"block = "onexit a" -> Effect(data, <<>>, <<>>, <<>>, <<Call("close", <<>>)>>)"#,
-            r#"block = "onentry b" -> Effect(data, <<>>, <<>>, <<>>, <<Call("arrive", <<>>)>>)"#,
-            r#"block = "states.a.transitions[0]" -> Effect([data EXCEPT !.n = data.n + 1], <<>>, <<>>, <<>>, <<Call("note", <<>>), Call("seek", <<(data.n + 1) * 2, (data.n + 1) = 1>>)>>)"#,
+            r#"block = "onentry a" -> Effect(data, <<>>, <<>>, <<>>, <<[action |-> "open", args |-> <<>>]>>)"#,
+            r#"block = "onexit a" -> Effect(data, <<>>, <<>>, <<>>, <<[action |-> "close", args |-> <<>>]>>)"#,
+            r#"block = "onentry b" -> Effect(data, <<>>, <<>>, <<>>, <<[action |-> "arrive", args |-> <<>>]>>)"#,
+            r#"block = "states.a.transitions[0]" -> Effect([data EXCEPT !.n = data.n + 1], <<>>, <<>>, <<>>, <<[action |-> "note", args |-> <<>>], [action |-> "seek", args |-> <<(data.n + 1) * 2, (data.n + 1) = 1>>]>>)"#,
             "DocOnExit == [s \\in DocStates |->\n    CASE s = \"a\" -> \"onexit a\"\n",
         ] {
             assert!(
