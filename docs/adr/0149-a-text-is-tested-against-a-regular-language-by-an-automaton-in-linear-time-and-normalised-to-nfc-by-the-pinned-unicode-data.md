@@ -401,6 +401,66 @@ main session that accepted the record.
    `sce:pattern` names a communication pattern (review, cross-record conflicts; decided by the main session).
 9. The message and catalog record is cited as ADR 0158, its number after it was renumbered from 0148 (main session).
 
+## Decided while building step 5
+
+Each a reading of the record where it left the form open; none changes what a test accepts.
+
+1. **The build's half of D4 is the crate's, behind its feature `build`.** D4 puts the expansion into UTF-8 byte
+   ranges, the bounded subset construction and the minimisation in `sce-build`; ADR 0163 D2 then gave
+   `sce-rust-regexp` the feature `build` and the subset construction over bytes its concatenation and image need. One
+   subset construction serves both records: `Compiled::deterministic` builds the automaton over bytes and determinises
+   it on that construction, and `Dfa::minimal` is Hopcroft's algorithm over the classes of bytes every reached state
+   goes alike on, its partition Valmari and Lehtinen's refinable one ("Efficient minimization of DFAs with partial
+   transition functions", 2008). `sce-build` calls them (`forge::regexp_literal`); the core a machine links stays
+   `no_std` with no heap.
+2. **A search's automaton is the language with any well-formed text before and after it** (D1), built over bytes from
+   the UTF-8 of every scalar value, so a table answers a search as it answers a whole match: one walk,
+   `Table::matches`, reads the table once for each byte and stops for nothing, so its steps are the text's length
+   exactly (D7). The UTF-8 of a range of code points is split as Thompson's construction over UTF-8 is in RE2 and Go's
+   `regexp/syntax`: by the length of the encodings, then by a leading byte where the bytes after it do not each cover
+   their whole range.
+3. **The automaton is printed where it is read**, as the items of a Rust block whose value is the walk. An expression
+   is lowered by its emitter's tree (`forge::expr::rust_tree`, which gains an item statement) and has no template
+   environment, so the printer is that tree's: "the Rust template's table" of the order of work. The constants stand
+   beside the one call that reads them, so a unit holds the automata of the tests it makes and nothing else, whatever
+   kind of unit holds the expression, and the names they take are the block's alone.
+4. **`UNICODE_VERSION` and its assertion are items of the same block** (D4):
+   `const UNICODE_VERSION: &str = "17.0.0"` and `const _: () = assert!(sce_rust_regexp::is_unicode_version(..))`,
+   which the compiler evaluates when the unit is compiled. The generator prints the version of the crate it links,
+   the data it expanded the classes with; that crate's `UNICODE_VERSION` is held to `unicode/pin.toml` by a test. A
+   unit that tests no text declares none. The last sentence of D4, the source hash of such a unit covering the pin
+   file, is not built in this step: ADR 0094's closure is read from the files before a generation decides whether a
+   unit reads Unicode data, and the entry ADR 0158 D6 adds to it is that record's to build.
+5. **The printed parts are checked when the unit is compiled.** `Table::printed` (for each of `u8`, `u16` and `u32`,
+   the narrowest that numbers the states, ADR 0067) and `Thompson::printed` are `const fn`s, called in a constant of
+   the block: a table whose parts disagree, or an automaton whose states go to no state or whose classes' ranges are
+   out of order, is a compile error of the unit and never a fault of a running machine. `Table::new` and
+   `Table::printed` share one check, written once and stamped for each width, since a `const fn` cannot call a
+   trait's method.
+6. **The walk reads the text's UTF-8 through `AsRef<[u8]>`**, which a `&str`, a `String` and `SceString<N>` give
+   alike (`SceString` gains it), so one spelling serves every place a machine holds a text.
+7. **The runtime is `sce_rust_regexp` itself**, which the unit names: the crate that compiles a unit that tests a text
+   depends on it, and one that compiles none links no Unicode data (Consequences). `sce-portable-bytes` does not
+   re-export it as it re-exports the decimal: its floor, Rust 1.75, is below the crate's, 1.87, which
+   `icu_properties` sets.
+8. **The refusals.** `expression/invalid-regexp` is placed at the character where the grammar stops, or at the
+   closing quote where the text ends too soon, when the literal is spelled without escapes, and at the literal
+   otherwise; the message names the byte of the expression's text. `expression/regexp-too-large` is placed at the
+   literal, with the bound as `expected` and the count in the message. Both are judged where a call's arguments are
+   (`reject_call_argument_mismatches`), before any lane lowers the expression, so every lane refuses a document alike
+   (D2). A second argument that is no string literal is `expression/unsupported-construct` until step 6 admits a
+   value of `regexp[N]`.
+9. **Every lane but Rust refuses the tests by name** before its emitter is reached, the Interpreter's lowering among
+   them, as `expression/unsupported-construct` naming the test, the lane and the lanes that serve it (D6); step 8
+   moves the refusal to `codegen/text-facility-not-served` and holds it lane by lane.
+10. **The tests are the vocabulary's by name**, as `len` and `round` are: `matches` and `search` join the builtins,
+    so a callable a document declares under either name is refused where it is declared (`forge::namespace`), and a
+    value of that name, `<data id="matches">`, is not.
+11. **Where the tests are.** The build's tests of this step are functions of one binary of `sce-build`,
+    `a_regexp_literal_is_compiled_when_the_machine_is_built`, under the names the order of work gives them. D7's
+    second item, `the_printed_table_and_the_simulation_agree_on_every_short_byte_sequence`, and the walk's half of
+    `no_input_makes_matching_super_linear` are the crate's, since they hold its constructions, which the build calls.
+
 ## Sources
 
 - S. C. Kleene, "Representation of Events in Nerve Nets and Finite Automata", in Automata Studies, Annals of
