@@ -1539,9 +1539,9 @@ func (p *StaticComposedSendPolicy) ExecuteTransitionContent(source StaticCompose
 	{
 	// W3C SCXML 6.2: Evaluate <param> expressions at send time
 	{
-		// W3C SCXML 5.7.1 + 4.9: a <param> that cannot be read is reported
-		// and its pair left out, and the message still goes; the error ends
-		// the block once it has. Read at the end of this element.
+		// W3C SCXML 5.7.1 + 4.9: a <param> a script engine cannot read is
+		// reported and its pair left out, and the message still goes; the
+		// error ends the block once it has. Read at the end of this element.
 		paramFailed := false
 		// W3C SCXML 6.2 / test178: a name may repeat and every value must be
 		// delivered, so this is an ordered list rather than a map. The typed
@@ -1594,9 +1594,9 @@ func (p *StaticComposedSendPolicy) ExecuteTransitionContent(source StaticCompose
 	{
 	// W3C SCXML 6.2: Evaluate <param> expressions at send time
 	{
-		// W3C SCXML 5.7.1 + 4.9: a <param> that cannot be read is reported
-		// and its pair left out, and the message still goes; the error ends
-		// the block once it has. Read at the end of this element.
+		// W3C SCXML 5.7.1 + 4.9: a <param> a script engine cannot read is
+		// reported and its pair left out, and the message still goes; the
+		// error ends the block once it has. Read at the end of this element.
 		paramFailed := false
 		// W3C SCXML 6.2 / test178: a name may repeat and every value must be
 		// delivered, so this is an ordered list rather than a map. The typed
@@ -1606,17 +1606,15 @@ func (p *StaticComposedSendPolicy) ExecuteTransitionContent(source StaticCompose
 		{
 			var sceFailure scealgorithm.Failure
 			sceValue := func() any { if len(p.vHeld) < 1 { sceFailure.Fail(scealgorithm.Precondition) }; return func() []any { sceItems := make([]any, 0, len(p.vHeld)); for _, sceElement := range p.vHeld { sceItems = append(sceItems, int64(sceElement)) }; return sceItems }() }()
-			if !sceFailure.Failed() {
-				parts = append(parts, sce.EventDataParam{Name: "kept", Value: sceValue})
-			} else {
+			if sceFailure.Failed() {
 				// docs/adr/0086, section 15.6: the list is short of its field's
-				// lower count, so the event is refused whole: one error, nothing
-				// delivered, and the error ends the block (W3C SCXML 6.2.3, 4.9).
+				// lower count, a value the event cannot carry.
 				errEvt := sce.NewPlatformError(StaticComposedSendEventErrorExecution, sceerrorreason.ErrorReasonParamUnfit, "<send> <param name='kept'> holds fewer elements than the 1 its field's type declares, so the event is not sent")
 				errEvt.Metadata.SendID = "__send_1"
 				engine.Raise(errEvt)
-				return
+				return  // W3C SCXML 6.2 + 4.9: nothing delivered, and the error ends the block
 			}
+			parts = append(parts, sce.EventDataParam{Name: "kept", Value: sceValue})
 		}
 		{
 			sceValue := int64(uint8(3))
@@ -1730,9 +1728,9 @@ func (p *StaticComposedSendPolicy) ExecuteTransitionContent(source StaticCompose
 	{
 	// W3C SCXML 6.2: Evaluate <param> expressions at send time
 	{
-		// W3C SCXML 5.7.1 + 4.9: a <param> that cannot be read is reported
-		// and its pair left out, and the message still goes; the error ends
-		// the block once it has. Read at the end of this element.
+		// W3C SCXML 5.7.1 + 4.9: a <param> a script engine cannot read is
+		// reported and its pair left out, and the message still goes; the
+		// error ends the block once it has. Read at the end of this element.
 		paramFailed := false
 		// W3C SCXML 6.2 / test178: a name may repeat and every value must be
 		// delivered, so this is an ordered list rather than a map. The typed
@@ -1742,17 +1740,15 @@ func (p *StaticComposedSendPolicy) ExecuteTransitionContent(source StaticCompose
 		{
 			var sceFailure scealgorithm.Failure
 			sceValue := func() any { if len(p.vHeld) < 1 { sceFailure.Fail(scealgorithm.Precondition) }; return func() []any { sceItems := make([]any, 0, len(p.vHeld)); for _, sceElement := range p.vHeld { sceItems = append(sceItems, int64(sceElement)) }; return sceItems }() }()
-			if !sceFailure.Failed() {
-				parts = append(parts, sce.EventDataParam{Name: "kept", Value: sceValue})
-			} else {
+			if sceFailure.Failed() {
 				// docs/adr/0086, section 15.6: the list is short of its field's
-				// lower count, so the event is refused whole: one error, nothing
-				// delivered, and the error ends the block (W3C SCXML 6.2.3, 4.9).
+				// lower count, a value the event cannot carry.
 				errEvt := sce.NewPlatformError(StaticComposedSendEventErrorExecution, sceerrorreason.ErrorReasonParamUnfit, "<send> <param name='kept'> holds fewer elements than the 1 its field's type declares, so the event is not sent")
 				errEvt.Metadata.SendID = "__send_2"
 				engine.Raise(errEvt)
-				return
+				return  // W3C SCXML 6.2 + 4.9: nothing delivered, and the error ends the block
 			}
+			parts = append(parts, sce.EventDataParam{Name: "kept", Value: sceValue})
 		}
 		{
 			sceValue := int64(uint8(3))
@@ -1791,9 +1787,9 @@ func (p *StaticComposedSendPolicy) ExecuteTransitionContent(source StaticCompose
 	{
 	// W3C SCXML 6.2: Evaluate <param> expressions at send time
 	{
-		// W3C SCXML 5.7.1 + 4.9: a <param> that cannot be read is reported
-		// and its pair left out, and the message still goes; the error ends
-		// the block once it has. Read at the end of this element.
+		// W3C SCXML 5.7.1 + 4.9: a <param> a script engine cannot read is
+		// reported and its pair left out, and the message still goes; the
+		// error ends the block once it has. Read at the end of this element.
 		paramFailed := false
 		// W3C SCXML 6.2 / test178: a name may repeat and every value must be
 		// delivered, so this is an ordered list rather than a map. The typed

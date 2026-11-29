@@ -568,6 +568,7 @@ func (p *StatechartNativeActionPolicy) ExecuteEntryActions(state StatechartNativ
 
 		// W3C SCXML G.7: <sce:action name="on_idle_entry">
 		p.actions.OnIdleEntry()
+
 		}()
 	default:
 		// No entry actions
@@ -602,6 +603,7 @@ func (p *StatechartNativeActionPolicy) ExecuteExitActions(state StatechartNative
 
 		// W3C SCXML G.7: <sce:action name="on_assembling_exit">
 		p.actions.OnAssemblingExit()
+
 		}()
 	default:
 		// No exit actions
@@ -701,6 +703,7 @@ func (p *StatechartNativeActionPolicy) ExecuteTransitionContent(source Statechar
 
 		// W3C SCXML G.7: <sce:action name="reset_slot">
 		p.actions.ResetSlot()
+
 			}()
 		}
 	case StatechartNativeActionStateIdle:
@@ -711,11 +714,17 @@ func (p *StatechartNativeActionPolicy) ExecuteTransitionContent(source Statechar
 			func() {
 
 		// W3C SCXML G.7: <sce:action name="append_fragment_payload">
+		if func() bool {
 		if p.pendingPayloadTag == StatechartNativeActionPayloadTagFragmentReceived {
-		p.actions.AppendFragmentPayload(p.pendingFragmentReceivedPayload.payload, p.pendingFragmentReceivedPayload.offset)
-	} else {
+			p.actions.AppendFragmentPayload(p.pendingFragmentReceivedPayload.payload, p.pendingFragmentReceivedPayload.offset)
+			return false
+		}
 		engine.Raise(sce.NewPlatformError(StatechartNativeActionEventErrorExecution, sceerrorreason.ErrorReasonPayloadRefused, "<sce:action name='append_fragment_payload'> needs the typed payload of 'fragment.received', which this delivery did not carry"))
-	}
+		return true
+	}() {
+			return  // W3C SCXML 4.9: the error ends the block
+		}
+
 			}()
 		case 1:
 //line statechart_native_action.scxml:57

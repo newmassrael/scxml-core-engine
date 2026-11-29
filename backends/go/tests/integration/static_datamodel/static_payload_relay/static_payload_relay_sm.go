@@ -1076,9 +1076,9 @@ func (p *StaticPayloadRelayPolicy) ExecuteTransitionContent(source StaticPayload
 	{
 	// W3C SCXML 6.2: Evaluate <param> expressions at send time
 	{
-		// W3C SCXML 5.7.1 + 4.9: a <param> that cannot be read is reported
-		// and its pair left out, and the message still goes; the error ends
-		// the block once it has. Read at the end of this element.
+		// W3C SCXML 5.7.1 + 4.9: a <param> a script engine cannot read is
+		// reported and its pair left out, and the message still goes; the
+		// error ends the block once it has. Read at the end of this element.
 		paramFailed := false
 		// W3C SCXML 6.2 / test178: a name may repeat and every value must be
 		// delivered, so this is an ordered list rather than a map. The typed
@@ -1092,12 +1092,13 @@ func (p *StaticPayloadRelayPolicy) ExecuteTransitionContent(source StaticPayload
 		{
 			var sceFailure scealgorithm.Failure
 			sceValue := int64(scealgorithm.AddUint8(&sceFailure, p.pendingViewShownPayload.zoom, 1))
-			if !sceFailure.Failed() {
-				parts = append(parts, sce.EventDataParam{Name: "zoom", Value: sceValue})
-			} else {
-				engine.Raise(sce.NewPlatformError(StaticPayloadRelayEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<send> <param name='zoom'> failed to evaluate"))
-				paramFailed = true
+			if sceFailure.Failed() {
+				errEvt := sce.NewPlatformError(StaticPayloadRelayEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<send> <param name='zoom'> could not be computed, so the event is not sent")
+				errEvt.Metadata.SendID = "__send_0"
+				engine.Raise(errEvt)
+				return  // W3C SCXML 6.2 + 4.9: nothing delivered, and the error ends the block
 			}
+			parts = append(parts, sce.EventDataParam{Name: "zoom", Value: sceValue})
 		}
 		eventDataStr := sce.BuildJSONFromTypedParams(parts)
 		_ = eventDataStr

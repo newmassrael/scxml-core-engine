@@ -1,11 +1,11 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 64a8385358de6171caaeaaaf781f41e7e0790752557003da7a12b2bac2fd7bf5
+// source-hash: 0b43653e9d621d6e7ba1d6e1eb6c3dffc514c7ad35a7db8875d6394705164daa
 // source: static_send_params.scxml
 
 // GENERATED CODE — DO NOT EDIT
 // Source: sce-build/tests/fixtures/static_datamodel/static_send_params.scxml
 // Generator: SCE Kotlin Code Generator v1.0
-// SCE-MAP: static_send_params.scxml:23 :: _machine
+// SCE-MAP: static_send_params.scxml:22 :: _machine
 
 package com.sce.integration.static_datamodel.static_send_params
 
@@ -98,6 +98,11 @@ class StaticSendParamsStateMachine(
 
     /** What the published `refusals` holds. */
     val refusals: UInt get() = vRefusals
+    /** W3C SCXML 5.2: the `followed` datamodel variable, published (`sce:direction="out"`). */
+    private var vFollowed: UInt = 0.toUInt()
+
+    /** What the published `followed` holds. */
+    val followed: UInt get() = vFollowed
 
     /**
      * §scxml-6.4.1: the values a parent's `<param>` and `namelist` give this
@@ -114,6 +119,7 @@ class StaticSendParamsStateMachine(
         var partialTotal: UInt? = null
         var partialPart: UByte? = null
         var refusals: UInt? = null
+        var followed: UInt? = null
     }
 
     /**
@@ -137,6 +143,7 @@ class StaticSendParamsStateMachine(
         vPartialTotal = params.partialTotal ?: (0.toUInt())
         vPartialPart = params.partialPart ?: (0.toUByte())
         vRefusals = params.refusals ?: (0.toUInt())
+        vFollowed = params.followed ?: (0.toUInt())
     }
 
     /** The published variables as one immutable value, in declaration order. */
@@ -146,6 +153,7 @@ class StaticSendParamsStateMachine(
         val tag: String,
         val partialTotal: UInt,
         val refusals: UInt,
+        val followed: UInt,
     )
 
     /**
@@ -167,6 +175,7 @@ class StaticSendParamsStateMachine(
         tag = vTag,
         partialTotal = vPartialTotal,
         refusals = vRefusals,
+        followed = vFollowed,
     )
 
     private val _snapshot = kotlinx.coroutines.flow.MutableStateFlow(
@@ -196,10 +205,10 @@ class StaticSendParamsStateMachine(
      * later revision added at its default.
      */
     val savedShape: SavedShape = SavedShape(
-        first = "7e5e95cee8de997396fe13304f2b1d4514e4e762405c5db762384b1df906a243",
-        revised = "7e38631c4ad4fb4e0086252d3257a27fbbe316fe81cc222ff55b9a23a0a9825e",
-        format2First = "7e5e95cee8de997396fe13304f2b1d4514e4e762405c5db762384b1df906a243",
-        format2Revised = "7e38631c4ad4fb4e0086252d3257a27fbbe316fe81cc222ff55b9a23a0a9825e",
+        first = "7ff5edf61f0ee4df947c1286ae2bec73558b1b23bfd17d8e5957632bb597361c",
+        revised = "fa2845fe58593dc9046f07cae8c10baef71afdeb5b42650415144e9373635a30",
+        format2First = "7ff5edf61f0ee4df947c1286ae2bec73558b1b23bfd17d8e5957632bb597361c",
+        format2Revised = "fa2845fe58593dc9046f07cae8c10baef71afdeb5b42650415144e9373635a30",
         records = listOf(
         ),
         enums = listOf(
@@ -233,6 +242,7 @@ class StaticSendParamsStateMachine(
         variables += "partialTotal" to SavedValues.of(vPartialTotal)
         variables += "partialPart" to SavedValues.of(vPartialPart)
         variables += "refusals" to SavedValues.of(vRefusals)
+        variables += "followed" to SavedValues.of(vFollowed)
     }
 
     /** [save] at the host's wall clock now. */
@@ -282,6 +292,7 @@ class StaticSendParamsStateMachine(
         vPartialTotal = SavedValues.uint32(savedGrown.variable("partialTotal"), "partialTotal")
         vPartialPart = SavedValues.uint8(savedGrown.variable("partialPart"), "partialPart")
         vRefusals = SavedValues.uint32(savedGrown.variable("refusals"), "refusals")
+        vFollowed = SavedValues.uint32(savedGrown.variable("followed"), "followed")
     }
 
     /** [restore] at the host's wall clock now. */
@@ -307,6 +318,7 @@ class StaticSendParamsStateMachine(
         SavedValues.uint32(savedGrown.variable("partialTotal"), "partialTotal")
         SavedValues.uint8(savedGrown.variable("partialPart"), "partialPart")
         SavedValues.uint32(savedGrown.variable("refusals"), "refusals")
+        SavedValues.uint32(savedGrown.variable("followed"), "followed")
     }
 
     override fun restoreAsSession(saved: SavedState, wallNowMs: Long) = restore(saved, wallNowMs)
@@ -526,7 +538,7 @@ class StaticSendParamsStateMachine(
 
 
     // Entry Actions (W3C SCXML 3.8)
-    // SCE-MAP: static_send_params.scxml:23 :: _machine
+    // SCE-MAP: static_send_params.scxml:22 :: _machine
     override fun onEntry(state: StaticSendParamsState, isDefaultEntry: Boolean) {
         when (state) {
             is StaticSendParamsState.Idle -> onEntryOfIdle()
@@ -539,7 +551,7 @@ class StaticSendParamsStateMachine(
     }
 
     // Exit Actions (W3C SCXML 3.9)
-    // SCE-MAP: static_send_params.scxml:23 :: _machine
+    // SCE-MAP: static_send_params.scxml:22 :: _machine
     override fun onExit(state: StaticSendParamsState) {
         when (state) {
             is StaticSendParamsState.Idle -> onExitOfIdle()
@@ -554,7 +566,7 @@ class StaticSendParamsStateMachine(
 
 
     // Transition Content (W3C SCXML 3.13)
-    // SCE-MAP: static_send_params.scxml:23 :: _machine
+    // SCE-MAP: static_send_params.scxml:22 :: _machine
     override fun executeTransitionContent(source: StaticSendParamsState, transitionIndex: Int) {
         when (source) {
             is StaticSendParamsState.Idle -> transitionContentOfIdle(transitionIndex)
@@ -584,13 +596,15 @@ class StaticSendParamsStateMachine(
 
 
             if (run send@{
-            var paramFailed = false
             val sendPayload = mutableMapOf<String, Any?>()
             try {
                 putParam(sendPayload, "total", (com.sce.forge.runtime.SceChecked.mul(vCount, 2.toUInt())).toLong())
             } catch (_: com.sce.forge.runtime.AlgorithmFailure) {
-                raisePlatformError(StaticSendParamsEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<send> <param name='total'> could not be read")
-                paramFailed = true
+                // docs/adr/0167, D1: a value that cannot be computed refuses the event
+                // whole: one error, nothing delivered, and the error ends the block
+                // (W3C SCXML 6.2, 4.9).
+                raisePlatformError(StaticSendParamsEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> <param name='total'> could not be computed, so the event is not sent", "__send_0")
+                return@send true
             }
 
             putParam(sendPayload, "ok", vCount > 2.toUInt())
@@ -600,7 +614,7 @@ class StaticSendParamsStateMachine(
             val sendData = buildJsonFromParams(sendPayload)
             // W3C SCXML 6.2: send to this session's external queue
             send(StaticSendParamsEvent.Echo, EventMetadata.sentBy(sessionId, sendId = "__send_0", data = sendData))
-            paramFailed
+            false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
                 // processed ends the block.
@@ -613,35 +627,44 @@ class StaticSendParamsStateMachine(
 
 
             if (run send@{
-            var paramFailed = false
             val sendPayload = mutableMapOf<String, Any?>()
             try {
                 putParam(sendPayload, "total", (com.sce.forge.runtime.SceChecked.mul(vCount, 2.toUInt())).toLong())
             } catch (_: com.sce.forge.runtime.AlgorithmFailure) {
-                raisePlatformError(StaticSendParamsEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<send> <param name='total'> could not be read")
-                paramFailed = true
+                // docs/adr/0167, D1: a value that cannot be computed refuses the event
+                // whole: one error, nothing delivered, and the error ends the block
+                // (W3C SCXML 6.2, 4.9).
+                raisePlatformError(StaticSendParamsEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> <param name='total'> could not be computed, so the event is not sent", "__send_1")
+                return@send true
             }
 
             try {
                 putParam(sendPayload, "part", (com.sce.forge.runtime.SceChecked.add(vSmall, vSmall)).toLong())
             } catch (_: com.sce.forge.runtime.AlgorithmFailure) {
-                raisePlatformError(StaticSendParamsEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<send> <param name='part'> could not be read")
-                paramFailed = true
+                // docs/adr/0167, D1: a value that cannot be computed refuses the event
+                // whole: one error, nothing delivered, and the error ends the block
+                // (W3C SCXML 6.2, 4.9).
+                raisePlatformError(StaticSendParamsEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> <param name='part'> could not be computed, so the event is not sent", "__send_1")
+                return@send true
             }
 
             val sendData = buildJsonFromParams(sendPayload)
             // W3C SCXML 6.2: send to this session's external queue
             send(StaticSendParamsEvent.Partial, EventMetadata.sentBy(sessionId, sendId = "__send_1", data = sendData))
-            paramFailed
+            false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
                 // processed ends the block.
                 return
             } // end of run send@ (W3C SCXML 6.2: a discarded message)
+
+            if (try { vFollowed = com.sce.forge.runtime.SceChecked.add(vFollowed, 1.toUInt()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(StaticSendParamsEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='followed'>: an integer operation overflowed or failed"); true }) {
+                return
+            }
     }
 
     private fun transitionContentOfIdleAt2() {
-                // SCE-MAP: static_send_params.scxml:52 :: idle :: _transition_2
+                // SCE-MAP: static_send_params.scxml:53 :: idle :: _transition_2
                 if (pendingEchoPayload == null) {
                     return
                 }
@@ -656,7 +679,7 @@ class StaticSendParamsStateMachine(
     }
 
     private fun transitionContentOfIdleAt3() {
-                // SCE-MAP: static_send_params.scxml:57 :: idle :: _transition_3
+                // SCE-MAP: static_send_params.scxml:58 :: idle :: _transition_3
                 if (pendingPartialPayload == null) {
                     return
                 }
@@ -667,7 +690,7 @@ class StaticSendParamsStateMachine(
     }
 
     private fun transitionContentOfIdleAt4() {
-                // SCE-MAP: static_send_params.scxml:61 :: idle :: _transition_4
+                // SCE-MAP: static_send_params.scxml:62 :: idle :: _transition_4
 
             if (try { vRefusals = com.sce.forge.runtime.SceChecked.add(vRefusals, 1.toUInt()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(StaticSendParamsEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='refusals'>: an integer operation overflowed or failed"); true }) {
                 return

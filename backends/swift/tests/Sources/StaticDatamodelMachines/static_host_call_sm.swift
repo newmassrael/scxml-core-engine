@@ -419,6 +419,7 @@ public final class StaticHostCallPolicy: InvocablePolicy {
 
                 // W3C SCXML G.7: <sce:action name="showAttempts">
                 self.actions.showAttempts(self.vAttempts, self.vAttempts >= 3)
+
             }
         default:
             break  // No entry actions
@@ -539,6 +540,7 @@ public final class StaticHostCallPolicy: InvocablePolicy {
 
                 // W3C SCXML G.7: <sce:action name="showDue">
                 self.actions.showDue(self.vDue, self.vUrgent)
+
                 }
             case 2:
                 // W3C SCXML 4.9: a transition's content is one block; an error ends it.
@@ -550,6 +552,7 @@ public final class StaticHostCallPolicy: InvocablePolicy {
 
                 // W3C SCXML G.7: <sce:action name="showDue">
                 self.actions.showDue(self.vDue, self.vUrgent)
+
                 }
             case 3:
                 // W3C SCXML 4.9: a transition's content is one block; an error ends it.
@@ -565,6 +568,7 @@ public final class StaticHostCallPolicy: InvocablePolicy {
 
                 // W3C SCXML G.7: <sce:action name="showDue">
                 self.actions.showDue(self.vDue, self.vUrgent)
+
                 }
             default:
                 break

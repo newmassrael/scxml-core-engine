@@ -822,9 +822,9 @@ public final class StaticComposedSendPolicy: InvocablePolicy {
 
                 // W3C SCXML 6.2: send id="__send_0"
                 do {
-                    // W3C SCXML 5.7.1 + 4.9: a <param> that cannot be read is reported and its
-                    // pair left out, and the message still goes; the error ends the block once
-                    // it has. Read at the end of this element.
+                    // W3C SCXML 5.7.1 + 4.9: a <param> a script engine cannot read is reported
+                    // and its pair left out, and the message still goes; the error ends the block
+                    // once it has. Read at the end of this element.
                     var paramFailed = false
                     var sendParts: [PayloadPair] = []
                     do {
@@ -867,9 +867,9 @@ public final class StaticComposedSendPolicy: InvocablePolicy {
 
                 // W3C SCXML 6.2: send id="__send_1"
                 do {
-                    // W3C SCXML 5.7.1 + 4.9: a <param> that cannot be read is reported and its
-                    // pair left out, and the message still goes; the error ends the block once
-                    // it has. Read at the end of this element.
+                    // W3C SCXML 5.7.1 + 4.9: a <param> a script engine cannot read is reported
+                    // and its pair left out, and the message still goes; the error ends the block
+                    // once it has. Read at the end of this element.
                     var paramFailed = false
                     var sendParts: [PayloadPair] = []
                     do {
@@ -882,7 +882,7 @@ public final class StaticComposedSendPolicy: InvocablePolicy {
                         var sendError = EventWithMetadata.platformError(StaticComposedSendEvent.errorExecution, reason: .paramUnfit, message: "<send> <param name=kept> holds fewer elements than the 1 its field's type declares, so the event is not sent")
                         sendError.metadata.sendID = "__send_1"
                         engine.raise(sendError)
-break sceBlock
+                            break sceBlock
                     }
                     do {
                         let sceValue: WireValue = .integer(Int64(UInt8(3)))
@@ -985,9 +985,9 @@ break sceBlock
 
                 // W3C SCXML 6.2: send id="__send_2"
                 do {
-                    // W3C SCXML 5.7.1 + 4.9: a <param> that cannot be read is reported and its
-                    // pair left out, and the message still goes; the error ends the block once
-                    // it has. Read at the end of this element.
+                    // W3C SCXML 5.7.1 + 4.9: a <param> a script engine cannot read is reported
+                    // and its pair left out, and the message still goes; the error ends the block
+                    // once it has. Read at the end of this element.
                     var paramFailed = false
                     var sendParts: [PayloadPair] = []
                     do {
@@ -1000,7 +1000,7 @@ break sceBlock
                         var sendError = EventWithMetadata.platformError(StaticComposedSendEvent.errorExecution, reason: .paramUnfit, message: "<send> <param name=kept> holds fewer elements than the 1 its field's type declares, so the event is not sent")
                         sendError.metadata.sendID = "__send_2"
                         engine.raise(sendError)
-break sceBlock
+                            break sceBlock
                     }
                     do {
                         let sceValue: WireValue = .integer(Int64(UInt8(3)))
@@ -1032,9 +1032,9 @@ break sceBlock
 
                 // W3C SCXML 6.2: send id="__send_3"
                 do {
-                    // W3C SCXML 5.7.1 + 4.9: a <param> that cannot be read is reported and its
-                    // pair left out, and the message still goes; the error ends the block once
-                    // it has. Read at the end of this element.
+                    // W3C SCXML 5.7.1 + 4.9: a <param> a script engine cannot read is reported
+                    // and its pair left out, and the message still goes; the error ends the block
+                    // once it has. Read at the end of this element.
                     var paramFailed = false
                     var sendParts: [PayloadPair] = []
                     do {

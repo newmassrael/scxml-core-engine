@@ -678,6 +678,7 @@ func (p *StaticHostDutyChildSceSynthInvokeWorkerPolicy) ExecuteEntryActions(stat
 
 		// W3C SCXML G.7: <sce:action name="begin_work">
 		p.actions.BeginWork()
+
 		}()
 	default:
 		// No entry actions
@@ -712,6 +713,7 @@ func (p *StaticHostDutyChildSceSynthInvokeWorkerPolicy) ExecuteExitActions(state
 
 		// W3C SCXML G.7: <sce:action name="end_work">
 		p.actions.EndWork()
+
 		}()
 	default:
 		// No exit actions

@@ -407,6 +407,7 @@ public final class StaticChildHostSceSynthInvokeWorkerPolicy: InvocablePolicy {
 
                 // W3C SCXML G.7: <sce:action name="started">
                 self.actions.started()
+
             }
         default:
             break  // No entry actions
@@ -512,6 +513,7 @@ public final class StaticChildHostSceSynthInvokeWorkerPolicy: InvocablePolicy {
 
                 // W3C SCXML G.7: <sce:action name="finished">
                 self.actions.finished(self.vSteps)
+
                 }
             default:
                 break

@@ -939,9 +939,9 @@ func (p *StaticSendHttpPolicy) ExecuteTransitionContent(source StaticSendHttpSta
 	{
 	// W3C SCXML 6.2: Evaluate <param> expressions at send time
 	{
-		// W3C SCXML 5.7.1 + 4.9: a <param> that cannot be read is reported
-		// and its pair left out, and the message still goes; the error ends
-		// the block once it has. Read at the end of this element.
+		// W3C SCXML 5.7.1 + 4.9: a <param> a script engine cannot read is
+		// reported and its pair left out, and the message still goes; the
+		// error ends the block once it has. Read at the end of this element.
 		paramFailed := false
 		// W3C SCXML 6.2 / test178: a name may repeat and every value must be
 		// delivered, so this is an ordered list rather than a map. The typed
@@ -963,12 +963,13 @@ func (p *StaticSendHttpPolicy) ExecuteTransitionContent(source StaticSendHttpSta
 		{
 			var sceFailure scealgorithm.Failure
 			sceValue := int64(scealgorithm.MulUint32(&sceFailure, p.vCount, 2))
-			if !sceFailure.Failed() {
-				parts = append(parts, sce.EventDataParam{Name: "twice", Value: sceValue})
-			} else {
-				engine.Raise(sce.NewPlatformError(StaticSendHttpEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<send> <param name='twice'> failed to evaluate"))
-				paramFailed = true
+			if sceFailure.Failed() {
+				errEvt := sce.NewPlatformError(StaticSendHttpEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<send> <param name='twice'> could not be computed, so the event is not sent")
+				errEvt.Metadata.SendID = "__send_0"
+				engine.Raise(errEvt)
+				return  // W3C SCXML 6.2 + 4.9: nothing delivered, and the error ends the block
 			}
+			parts = append(parts, sce.EventDataParam{Name: "twice", Value: sceValue})
 		}
 		{
 			sceValue := int64(p.vDelta)
@@ -1014,9 +1015,9 @@ func (p *StaticSendHttpPolicy) ExecuteTransitionContent(source StaticSendHttpSta
 	{
 	// W3C SCXML 6.2: Evaluate <param> expressions at send time
 	{
-		// W3C SCXML 5.7.1 + 4.9: a <param> that cannot be read is reported
-		// and its pair left out, and the message still goes; the error ends
-		// the block once it has. Read at the end of this element.
+		// W3C SCXML 5.7.1 + 4.9: a <param> a script engine cannot read is
+		// reported and its pair left out, and the message still goes; the
+		// error ends the block once it has. Read at the end of this element.
 		paramFailed := false
 		// W3C SCXML 6.2 / test178: a name may repeat and every value must be
 		// delivered, so this is an ordered list rather than a map. The typed
@@ -1030,12 +1031,13 @@ func (p *StaticSendHttpPolicy) ExecuteTransitionContent(source StaticSendHttpSta
 		{
 			var sceFailure scealgorithm.Failure
 			sceValue := int64(scealgorithm.MulUint32(&sceFailure, p.vCount, 2000000000))
-			if !sceFailure.Failed() {
-				parts = append(parts, sce.EventDataParam{Name: "big", Value: sceValue})
-			} else {
-				engine.Raise(sce.NewPlatformError(StaticSendHttpEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<send> <param name='big'> failed to evaluate"))
-				paramFailed = true
+			if sceFailure.Failed() {
+				errEvt := sce.NewPlatformError(StaticSendHttpEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<send> <param name='big'> could not be computed, so the event is not sent")
+				errEvt.Metadata.SendID = "__send_1"
+				engine.Raise(errEvt)
+				return  // W3C SCXML 6.2 + 4.9: nothing delivered, and the error ends the block
 			}
+			parts = append(parts, sce.EventDataParam{Name: "big", Value: sceValue})
 		}
 		eventDataStr := sce.BuildJSONFromTypedParams(parts)
 		_ = eventDataStr

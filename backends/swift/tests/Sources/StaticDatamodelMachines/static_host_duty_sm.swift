@@ -383,8 +383,10 @@ public final class StaticHostDutyPolicy: InvocablePolicy {
                 // W3C SCXML G.7: <sce:action name="start_keepalive">
                 self.actions.startKeepalive()
 
+
                 // W3C SCXML G.7: <sce:action name="note_engaged">
                 self.actions.noteEngaged()
+
             }
         default:
             break  // No entry actions
@@ -415,6 +417,7 @@ public final class StaticHostDutyPolicy: InvocablePolicy {
 
                 // W3C SCXML G.7: <sce:action name="stop_keepalive">
                 self.actions.stopKeepalive()
+
             }
         default:
             break  // No exit actions

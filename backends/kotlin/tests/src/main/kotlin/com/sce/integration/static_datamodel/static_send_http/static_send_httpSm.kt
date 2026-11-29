@@ -454,7 +454,6 @@ class StaticSendHttpStateMachine(
 
 
             if (run send@{
-            var paramFailed = false
             val sendPayload = mutableMapOf<String, Any?>()
             putParam(sendPayload, "count", (vCount).toLong())
 
@@ -465,8 +464,11 @@ class StaticSendHttpStateMachine(
             try {
                 putParam(sendPayload, "twice", (com.sce.forge.runtime.SceChecked.mul(vCount, 2.toUInt())).toLong())
             } catch (_: com.sce.forge.runtime.AlgorithmFailure) {
-                raisePlatformError(StaticSendHttpEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<send> <param name='twice'> could not be read")
-                paramFailed = true
+                // docs/adr/0167, D1: a value that cannot be computed refuses the event
+                // whole: one error, nothing delivered, and the error ends the block
+                // (W3C SCXML 6.2, 4.9).
+                raisePlatformError(StaticSendHttpEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> <param name='twice'> could not be computed, so the event is not sent", "__send_0")
+                return@send true
             }
 
             putParam(sendPayload, "delta", (vDelta).toLong())
@@ -482,7 +484,7 @@ class StaticSendHttpStateMachine(
             // W3C SCXML C.2: BasicHTTP send — one arm for a static and a dynamic target
             val httpContent = ""
             performHttpSend("http://example.invalid/hook", "note", httpContent, sendWireParams, "__send_0")
-            paramFailed
+            false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
                 // processed ends the block.
@@ -495,15 +497,17 @@ class StaticSendHttpStateMachine(
 
 
             if (run send@{
-            var paramFailed = false
             val sendPayload = mutableMapOf<String, Any?>()
             putParam(sendPayload, "count", (vCount).toLong())
 
             try {
                 putParam(sendPayload, "big", (com.sce.forge.runtime.SceChecked.mul(vCount, 2000000000.toUInt())).toLong())
             } catch (_: com.sce.forge.runtime.AlgorithmFailure) {
-                raisePlatformError(StaticSendHttpEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<send> <param name='big'> could not be read")
-                paramFailed = true
+                // docs/adr/0167, D1: a value that cannot be computed refuses the event
+                // whole: one error, nothing delivered, and the error ends the block
+                // (W3C SCXML 6.2, 4.9).
+                raisePlatformError(StaticSendHttpEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> <param name='big'> could not be computed, so the event is not sent", "__send_1")
+                return@send true
             }
 
             val sendData = buildJsonFromParams(sendPayload)
@@ -515,7 +519,7 @@ class StaticSendHttpStateMachine(
             // W3C SCXML C.2: BasicHTTP send — one arm for a static and a dynamic target
             val httpContent = ""
             performHttpSend("http://example.invalid/hook", "note", httpContent, sendWireParams, "__send_1")
-            paramFailed
+            false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
                 // processed ends the block.

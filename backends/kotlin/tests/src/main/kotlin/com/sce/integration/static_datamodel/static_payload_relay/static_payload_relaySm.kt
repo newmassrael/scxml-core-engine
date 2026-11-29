@@ -561,21 +561,23 @@ class StaticPayloadRelayStateMachine(
 
 
             if (run send@{
-            var paramFailed = false
             val sendPayload = mutableMapOf<String, Any?>()
             putParam(sendPayload, "layout", (pendingViewShownPayload!!.layout).declaredName)
 
             try {
                 putParam(sendPayload, "zoom", (com.sce.forge.runtime.SceChecked.add(pendingViewShownPayload!!.zoom, 1.toUByte())).toLong())
             } catch (_: com.sce.forge.runtime.AlgorithmFailure) {
-                raisePlatformError(StaticPayloadRelayEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<send> <param name='zoom'> could not be read")
-                paramFailed = true
+                // docs/adr/0167, D1: a value that cannot be computed refuses the event
+                // whole: one error, nothing delivered, and the error ends the block
+                // (W3C SCXML 6.2, 4.9).
+                raisePlatformError(StaticPayloadRelayEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> <param name='zoom'> could not be computed, so the event is not sent", "__send_0")
+                return@send true
             }
 
             val sendData = buildJsonFromParams(sendPayload)
             // W3C SCXML 6.2: send to this session's external queue
             send(StaticPayloadRelayEvent.View.Relayed, EventMetadata.sentBy(sessionId, sendId = "__send_0", data = sendData))
-            paramFailed
+            false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
                 // processed ends the block.

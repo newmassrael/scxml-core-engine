@@ -351,6 +351,7 @@ public final class StaticHostedSecondPolicy: InvocablePolicy {
 
                 // W3C SCXML G.7: <sce:action name="second_ran">
                 self.actions.secondRan()
+
             }
         default:
             break  // No entry actions

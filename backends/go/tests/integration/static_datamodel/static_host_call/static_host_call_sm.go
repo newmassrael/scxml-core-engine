@@ -754,6 +754,7 @@ func (p *StaticHostCallPolicy) ExecuteEntryActions(state StaticHostCallState, en
 
 		// W3C SCXML G.7: <sce:action name="showAttempts">
 		p.actions.ShowAttempts(p.vAttempts, p.vAttempts >= 3)
+
 		}()
 	default:
 		// No entry actions
@@ -881,6 +882,7 @@ func (p *StaticHostCallPolicy) ExecuteTransitionContent(source StaticHostCallSta
 
 		// W3C SCXML G.7: <sce:action name="showDue">
 		p.actions.ShowDue(p.vDue, p.vUrgent)
+
 			}()
 		case 2:
 //line static_host_call.scxml:43
@@ -893,6 +895,7 @@ func (p *StaticHostCallPolicy) ExecuteTransitionContent(source StaticHostCallSta
 
 		// W3C SCXML G.7: <sce:action name="showDue">
 		p.actions.ShowDue(p.vDue, p.vUrgent)
+
 			}()
 		case 3:
 //line static_host_call.scxml:50
@@ -909,6 +912,7 @@ func (p *StaticHostCallPolicy) ExecuteTransitionContent(source StaticHostCallSta
 
 		// W3C SCXML G.7: <sce:action name="showDue">
 		p.actions.ShowDue(p.vDue, p.vUrgent)
+
 			}()
 		}
 	}

@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 7b6671a94be88abda2f73634df3307273ff72c56f35cdcd8b1d92070b798c605
+// source-hash: 352864a4c39c778283c5c2d21ccea9374d94c18f74d8157bd491e6060cfe25b4
 // source: statechart_static_host_params.scxml
 
 
@@ -21,7 +21,7 @@
 // entry/exit actions, and event processing.
 
 
-// SCE-MAP: statechart_static_host_params.scxml:79 :: _machine
+// SCE-MAP: statechart_static_host_params.scxml:81 :: _machine
 
 package statechart_static_host_params
 
@@ -162,17 +162,18 @@ const (
 	StatechartStaticHostParamsEventAfter StatechartStaticHostParamsEvent = 0
 	StatechartStaticHostParamsEventBig StatechartStaticHostParamsEvent = 1
 	StatechartStaticHostParamsEventBloat StatechartStaticHostParamsEvent = 2
-	StatechartStaticHostParamsEventBump StatechartStaticHostParamsEvent = 3
-	StatechartStaticHostParamsEventDoneInvoke StatechartStaticHostParamsEvent = 4
-	StatechartStaticHostParamsEventDoneInvokeH StatechartStaticHostParamsEvent = 5
-	StatechartStaticHostParamsEventErrorExecution StatechartStaticHostParamsEvent = 6
-	StatechartStaticHostParamsEventGo StatechartStaticHostParamsEvent = 7
-	StatechartStaticHostParamsEventLost StatechartStaticHostParamsEvent = 8
-	StatechartStaticHostParamsEventNotify StatechartStaticHostParamsEvent = 9
-	StatechartStaticHostParamsEventText StatechartStaticHostParamsEvent = 10
-	StatechartStaticHostParamsEventValue StatechartStaticHostParamsEvent = 11
+	StatechartStaticHostParamsEventBoomed StatechartStaticHostParamsEvent = 3
+	StatechartStaticHostParamsEventBump StatechartStaticHostParamsEvent = 4
+	StatechartStaticHostParamsEventDoneInvoke StatechartStaticHostParamsEvent = 5
+	StatechartStaticHostParamsEventDoneInvokeH StatechartStaticHostParamsEvent = 6
+	StatechartStaticHostParamsEventErrorExecution StatechartStaticHostParamsEvent = 7
+	StatechartStaticHostParamsEventGo StatechartStaticHostParamsEvent = 8
+	StatechartStaticHostParamsEventLost StatechartStaticHostParamsEvent = 9
+	StatechartStaticHostParamsEventNotify StatechartStaticHostParamsEvent = 10
+	StatechartStaticHostParamsEventText StatechartStaticHostParamsEvent = 11
+	StatechartStaticHostParamsEventValue StatechartStaticHostParamsEvent = 12
 	// W3C SCXML 3.13: Sentinel for eventless transition dispatch
-	StatechartStaticHostParamsEventNull StatechartStaticHostParamsEvent = 12
+	StatechartStaticHostParamsEventNull StatechartStaticHostParamsEvent = 13
 )
 
 func (e StatechartStaticHostParamsEvent) String() string {
@@ -183,6 +184,8 @@ func (e StatechartStaticHostParamsEvent) String() string {
 		return "big"
 	case StatechartStaticHostParamsEventBloat:
 		return "bloat"
+	case StatechartStaticHostParamsEventBoomed:
+		return "boomed"
 	case StatechartStaticHostParamsEventBump:
 		return "bump"
 	case StatechartStaticHostParamsEventDoneInvoke:
@@ -987,6 +990,8 @@ func (p *StatechartStaticHostParamsPolicy) GetEventFromName(name string) (Statec
 		return StatechartStaticHostParamsEventBig, true
 	case "bloat":
 		return StatechartStaticHostParamsEventBloat, true
+	case "boomed":
+		return StatechartStaticHostParamsEventBoomed, true
 	case "bump":
 		return StatechartStaticHostParamsEventBump, true
 	case "done.invoke":
@@ -1116,11 +1121,11 @@ func (p *StatechartStaticHostParamsPolicy) ClearEventMetadata() {
 // ExecuteEntryActions enters one state (W3C SCXML 3.8): adds it to the
 // configuration, runs its <onentry>, and its <initial> transition's content when
 // its initial state is entered by default.
-//line statechart_static_host_params.scxml:79
+//line statechart_static_host_params.scxml:81
 func (p *StatechartStaticHostParamsPolicy) ExecuteEntryActions(state StatechartStaticHostParamsState, engine *sce.Engine[StatechartStaticHostParamsState, StatechartStaticHostParamsEvent], isDefaultEntry bool) {
 	switch state {
 	case StatechartStaticHostParamsStateWorking:
-//line statechart_static_host_params.scxml:108
+//line statechart_static_host_params.scxml:110
 		// W3C SCXML 3.8 + 4.9: onentry block 0, its own function so an
 		// error ends it with `return` from however deep a <foreach> it came.
 		func() {
@@ -1129,9 +1134,9 @@ func (p *StatechartStaticHostParamsPolicy) ExecuteEntryActions(state StatechartS
 	{
 	// W3C SCXML 6.2: Evaluate <param> expressions at send time
 	{
-		// W3C SCXML 5.7.1 + 4.9: a <param> that cannot be read is reported
-		// and its pair left out, and the message still goes; the error ends
-		// the block once it has. Read at the end of this element.
+		// W3C SCXML 5.7.1 + 4.9: a <param> a script engine cannot read is
+		// reported and its pair left out, and the message still goes; the
+		// error ends the block once it has. Read at the end of this element.
 		paramFailed := false
 		// W3C SCXML 6.2 / test178: a name may repeat and every value must be
 		// delivered, so this is an ordered list rather than a map. The typed
@@ -1153,12 +1158,13 @@ func (p *StatechartStaticHostParamsPolicy) ExecuteEntryActions(state StatechartS
 		{
 			var sceFailure scealgorithm.Failure
 			sceValue := int64(scealgorithm.MulUint32(&sceFailure, p.vCount, 2))
-			if !sceFailure.Failed() {
-				parts = append(parts, sce.EventDataParam{Name: "twice", Value: sceValue})
-			} else {
-				engine.Raise(sce.NewPlatformError(StatechartStaticHostParamsEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<send> <param name='twice'> failed to evaluate"))
-				paramFailed = true
+			if sceFailure.Failed() {
+				errEvt := sce.NewPlatformError(StatechartStaticHostParamsEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<send> <param name='twice'> could not be computed, so the event is not sent")
+				errEvt.Metadata.SendID = "__send_0"
+				engine.Raise(errEvt)
+				return  // W3C SCXML 6.2 + 4.9: nothing delivered, and the error ends the block
 			}
+			parts = append(parts, sce.EventDataParam{Name: "twice", Value: sceValue})
 		}
 		{
 			sceValue := int64(p.vDelta)
@@ -1167,16 +1173,6 @@ func (p *StatechartStaticHostParamsPolicy) ExecuteEntryActions(state StatechartS
 		{
 			sceValue := float64(p.vRatio)
 			parts = append(parts, sce.EventDataParam{Name: "ratio", Value: sceValue})
-		}
-		{
-			var sceFailure scealgorithm.Failure
-			sceValue := int64(scealgorithm.MulUint32(&sceFailure, p.vCount, 2000000000))
-			if !sceFailure.Failed() {
-				parts = append(parts, sce.EventDataParam{Name: "boom", Value: sceValue})
-			} else {
-				engine.Raise(sce.NewPlatformError(StatechartStaticHostParamsEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<send> <param name='boom'> failed to evaluate"))
-				paramFailed = true
-			}
 		}
 		eventDataStr := sce.BuildJSONFromTypedParams(parts)
 		_ = eventDataStr
@@ -1227,6 +1223,81 @@ func (p *StatechartStaticHostParamsPolicy) ExecuteEntryActions(state StatechartS
 
 	// W3C SCXML 6.2: send id="__send_1"
 	{
+	// W3C SCXML 6.2: Evaluate <param> expressions at send time
+	{
+		// W3C SCXML 5.7.1 + 4.9: a <param> a script engine cannot read is
+		// reported and its pair left out, and the message still goes; the
+		// error ends the block once it has. Read at the end of this element.
+		paramFailed := false
+		// W3C SCXML 6.2 / test178: a name may repeat and every value must be
+		// delivered, so this is an ordered list rather than a map. The typed
+		// value is kept rather than its text — a receiver reading
+		// `_event.data.value === 42` finds the string "42" unequal.
+		parts := make([]sce.EventDataParam, 0)
+		{
+			sceValue := int64(p.vCount)
+			parts = append(parts, sce.EventDataParam{Name: "count", Value: sceValue})
+		}
+		{
+			var sceFailure scealgorithm.Failure
+			sceValue := int64(scealgorithm.MulUint32(&sceFailure, p.vCount, 2000000000))
+			if sceFailure.Failed() {
+				errEvt := sce.NewPlatformError(StatechartStaticHostParamsEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<send> <param name='boom'> could not be computed, so the event is not sent")
+				errEvt.Metadata.SendID = "__send_1"
+				engine.Raise(errEvt)
+				return  // W3C SCXML 6.2 + 4.9: nothing delivered, and the error ends the block
+			}
+			parts = append(parts, sce.EventDataParam{Name: "boom", Value: sceValue})
+		}
+		eventDataStr := sce.BuildJSONFromTypedParams(parts)
+		_ = eventDataStr
+	// §scxml-6.2.5: "x-sce-host" is served by the host, which
+	// declared it to this build. Dispatch rather than refuse — and take the
+	// whole send, because a processor the host serves owns delivery; falling
+	// through would also enqueue the event locally and the document would see
+	// the act twice.
+	{
+		hostParams := sce.WireParamsFromTypedParams(parts)
+		hostRequest := sce.HostSendRequest{
+			ProcessorType: "x-sce-host",
+			EventName:     "boomed",
+			Target:        "somewhere",
+			Content:       "",
+			Params:        hostParams,
+			SendID:        "__send_1",
+			// W3C SCXML 5.10: the payload computed above, once, for every arm.
+			EventData: eventDataStr,
+			// SCE_MESH.md §mesh-10.7: the invokeid of the event being
+			// processed now, carried back out as a W3C child's send to its
+			// parent carries it (§scxml-6.4.1). Analysis keeps the field on
+			// every machine with a host-served send.
+			InvokeID: p.pendingEventInvokeid,
+		}
+		_, hostServed := engine.PerformHostSend(hostRequest)
+		// W3C SCXML 6.2: a declared type with no handler registered is, from
+		// the document's side, a processor the platform does not support — the
+		// act it asked for was performed by nobody. Same event as an
+		// undeclared type, so a wiring mistake cannot read as success.
+		if !hostServed && !engine.HasEventProcessor("x-sce-host") {
+			errEvt := sce.NewPlatformError(StatechartStaticHostParamsEventErrorExecution, sceerrorreason.ErrorReasonProcessorUnregistered, "<send type='x-sce-host'> names a processor the host declared but never registered")
+			errEvt.Metadata.SendID = "__send_1"
+			engine.Raise(errEvt)
+		}
+	}
+		// W3C SCXML 4.9: the <param> error ends the block, from however deep a
+		// <foreach> it came — the block is its own function.
+		if paramFailed {
+			return
+		}
+	}
+	}
+		}()
+		// W3C SCXML 3.8 + 4.9: onentry block 2, its own function so an
+		// error ends it with `return` from however deep a <foreach> it came.
+		func() {
+
+	// W3C SCXML 6.2: send id="__send_2"
+	{
 	{
 		// W3C SCXML 5.6.2: the value of <content expr> is the output of
 		// <content>, the event's data. Under `datamodel="sce-static"` it is one
@@ -1259,7 +1330,7 @@ func (p *StatechartStaticHostParamsPolicy) ExecuteEntryActions(state StatechartS
 			Target:        "somewhere",
 			Content:       sce.ToWireString(contentValue),
 			Params:        hostParams,
-			SendID:        "__send_1",
+			SendID:        "__send_2",
 			// W3C SCXML 5.10: the payload computed above, once, for every arm.
 			EventData: eventDataStr,
 			// SCE_MESH.md §mesh-10.7: the invokeid of the event being
@@ -1275,7 +1346,7 @@ func (p *StatechartStaticHostParamsPolicy) ExecuteEntryActions(state StatechartS
 		// undeclared type, so a wiring mistake cannot read as success.
 		if !hostServed && !engine.HasEventProcessor("x-sce-host") {
 			errEvt := sce.NewPlatformError(StatechartStaticHostParamsEventErrorExecution, sceerrorreason.ErrorReasonProcessorUnregistered, "<send type='x-sce-host'> names a processor the host declared but never registered")
-			errEvt.Metadata.SendID = "__send_1"
+			errEvt.Metadata.SendID = "__send_2"
 			engine.Raise(errEvt)
 		}
 	}
@@ -1287,7 +1358,7 @@ func (p *StatechartStaticHostParamsPolicy) ExecuteEntryActions(state StatechartS
 	}
 	}
 
-	// W3C SCXML 6.2: send id="__send_2"
+	// W3C SCXML 6.2: send id="__send_3"
 	{
 	{
 		// W3C SCXML 5.6.2: the value of <content expr> is the output of
@@ -1314,7 +1385,7 @@ func (p *StatechartStaticHostParamsPolicy) ExecuteEntryActions(state StatechartS
 			Target:        "somewhere",
 			Content:       sce.ToWireString(contentValue),
 			Params:        hostParams,
-			SendID:        "__send_2",
+			SendID:        "__send_3",
 			// W3C SCXML 5.10: the payload computed above, once, for every arm.
 			EventData: eventDataStr,
 			// SCE_MESH.md §mesh-10.7: the invokeid of the event being
@@ -1330,18 +1401,18 @@ func (p *StatechartStaticHostParamsPolicy) ExecuteEntryActions(state StatechartS
 		// undeclared type, so a wiring mistake cannot read as success.
 		if !hostServed && !engine.HasEventProcessor("x-sce-host") {
 			errEvt := sce.NewPlatformError(StatechartStaticHostParamsEventErrorExecution, sceerrorreason.ErrorReasonProcessorUnregistered, "<send type='x-sce-host'> names a processor the host declared but never registered")
-			errEvt.Metadata.SendID = "__send_2"
+			errEvt.Metadata.SendID = "__send_3"
 			engine.Raise(errEvt)
 		}
 	}
 	}
 	}
 		}()
-		// W3C SCXML 3.8 + 4.9: onentry block 2, its own function so an
+		// W3C SCXML 3.8 + 4.9: onentry block 3, its own function so an
 		// error ends it with `return` from however deep a <foreach> it came.
 		func() {
 
-	// W3C SCXML 6.2: send id="__send_3"
+	// W3C SCXML 6.2: send id="__send_4"
 	{
 	{
 		// W3C SCXML 5.6.2: the value of <content expr> is the output of
@@ -1375,7 +1446,7 @@ func (p *StatechartStaticHostParamsPolicy) ExecuteEntryActions(state StatechartS
 			Target:        "somewhere",
 			Content:       sce.ToWireString(contentValue),
 			Params:        hostParams,
-			SendID:        "__send_3",
+			SendID:        "__send_4",
 			// W3C SCXML 5.10: the payload computed above, once, for every arm.
 			EventData: eventDataStr,
 			// SCE_MESH.md §mesh-10.7: the invokeid of the event being
@@ -1391,7 +1462,7 @@ func (p *StatechartStaticHostParamsPolicy) ExecuteEntryActions(state StatechartS
 		// undeclared type, so a wiring mistake cannot read as success.
 		if !hostServed && !engine.HasEventProcessor("x-sce-host") {
 			errEvt := sce.NewPlatformError(StatechartStaticHostParamsEventErrorExecution, sceerrorreason.ErrorReasonProcessorUnregistered, "<send type='x-sce-host'> names a processor the host declared but never registered")
-			errEvt.Metadata.SendID = "__send_3"
+			errEvt.Metadata.SendID = "__send_4"
 			engine.Raise(errEvt)
 		}
 	}
@@ -1403,7 +1474,7 @@ func (p *StatechartStaticHostParamsPolicy) ExecuteEntryActions(state StatechartS
 	}
 	}
 
-	// W3C SCXML 6.2: send id="__send_4"
+	// W3C SCXML 6.2: send id="__send_5"
 	{
 	{
 		// W3C SCXML 5.6.2: the value of <content expr> is the output of
@@ -1430,7 +1501,7 @@ func (p *StatechartStaticHostParamsPolicy) ExecuteEntryActions(state StatechartS
 			Target:        "somewhere",
 			Content:       sce.ToWireString(contentValue),
 			Params:        hostParams,
-			SendID:        "__send_4",
+			SendID:        "__send_5",
 			// W3C SCXML 5.10: the payload computed above, once, for every arm.
 			EventData: eventDataStr,
 			// SCE_MESH.md §mesh-10.7: the invokeid of the event being
@@ -1446,7 +1517,7 @@ func (p *StatechartStaticHostParamsPolicy) ExecuteEntryActions(state StatechartS
 		// undeclared type, so a wiring mistake cannot read as success.
 		if !hostServed && !engine.HasEventProcessor("x-sce-host") {
 			errEvt := sce.NewPlatformError(StatechartStaticHostParamsEventErrorExecution, sceerrorreason.ErrorReasonProcessorUnregistered, "<send type='x-sce-host'> names a processor the host declared but never registered")
-			errEvt.Metadata.SendID = "__send_4"
+			errEvt.Metadata.SendID = "__send_5"
 			engine.Raise(errEvt)
 		}
 	}
@@ -1475,7 +1546,7 @@ func (p *StatechartStaticHostParamsPolicy) ExecuteEntryActions(state StatechartS
 // <initial> content) when the history was taken with nothing recorded. The
 // engine asks for it by the entry set's defaultHistoryContent answer; a history
 // that restored what it recorded runs nothing.
-//line statechart_static_host_params.scxml:79
+//line statechart_static_host_params.scxml:81
 func (p *StatechartStaticHostParamsPolicy) ExecuteHistoryDefaultContent(history sce.HistoryID, engine *sce.Engine[StatechartStaticHostParamsState, StatechartStaticHostParamsEvent]) {
 	// W3C SCXML 3.10.2: no <history> in this document has default content.
 }
@@ -1483,7 +1554,7 @@ func (p *StatechartStaticHostParamsPolicy) ExecuteHistoryDefaultContent(history 
 // ExecuteExitActions exits one state (W3C SCXML 3.9): records its histories,
 // runs its <onexit>, cancels its invocations and removes it from the
 // configuration — §scxml-D-exitStates's order.
-//line statechart_static_host_params.scxml:79
+//line statechart_static_host_params.scxml:81
 func (p *StatechartStaticHostParamsPolicy) ExecuteExitActions(state StatechartStaticHostParamsState, engine *sce.Engine[StatechartStaticHostParamsState, StatechartStaticHostParamsEvent], configurationBeforeExit []StatechartStaticHostParamsState) {
 	// §scxml-D-exitStates orders one state's exit as onexit, then
 	// cancelInvoke, then configuration.delete(s), so `In(s)` inside s's own
@@ -1511,7 +1582,7 @@ func (p *StatechartStaticHostParamsPolicy) ExecuteExitActions(state StatechartSt
 // BindCurrentEvent binds the event whose transitions are about to be selected as
 // the _event their guards read (W3C SCXML 5.10) — before the first guard runs,
 // and not for an eventless selection, which has no event of its own.
-//line statechart_static_host_params.scxml:79
+//line statechart_static_host_params.scxml:81
 func (p *StatechartStaticHostParamsPolicy) BindCurrentEvent(event StatechartStaticHostParamsEvent, engine *sce.Engine[StatechartStaticHostParamsState, StatechartStaticHostParamsEvent]) {
 	// This document's guards never read _event, so there is nothing to bind.
 }
@@ -1521,7 +1592,7 @@ func (p *StatechartStaticHostParamsPolicy) BindCurrentEvent(event StatechartStat
 // that event enables and whose guard holds. The engine walks the atomic states
 // and their ancestors and keeps the ordered set; the null event asks for
 // eventless transitions.
-//line statechart_static_host_params.scxml:79
+//line statechart_static_host_params.scxml:81
 func (p *StatechartStaticHostParamsPolicy) FirstEnabledTransition(state StatechartStaticHostParamsState, event StatechartStaticHostParamsEvent, engine *sce.Engine[StatechartStaticHostParamsState, StatechartStaticHostParamsEvent]) (sce.EnabledTransition[StatechartStaticHostParamsState, sce.HistoryID], bool) {
 	switch state {
 	case StatechartStaticHostParamsStateIdle:
@@ -1594,13 +1665,13 @@ func (p *StatechartStaticHostParamsPolicy) FirstEnabledTransition(state Statecha
 
 // ExecuteTransitionContent runs one transition's executable content (W3C SCXML
 // 3.13), between the microstep's exits and its entries.
-//line statechart_static_host_params.scxml:79
+//line statechart_static_host_params.scxml:81
 func (p *StatechartStaticHostParamsPolicy) ExecuteTransitionContent(source StatechartStaticHostParamsState, transitionIndex int, engine *sce.Engine[StatechartStaticHostParamsState, StatechartStaticHostParamsEvent]) {
 	switch source {
 	case StatechartStaticHostParamsStateIdle:
 		switch transitionIndex {
 		case 0:
-//line statechart_static_host_params.scxml:94
+//line statechart_static_host_params.scxml:96
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
@@ -1619,7 +1690,7 @@ func (p *StatechartStaticHostParamsPolicy) ExecuteTransitionContent(source State
 
 			}()
 		case 1:
-//line statechart_static_host_params.scxml:99
+//line statechart_static_host_params.scxml:101
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
@@ -1628,7 +1699,7 @@ func (p *StatechartStaticHostParamsPolicy) ExecuteTransitionContent(source State
 
 			}()
 		case 2:
-//line statechart_static_host_params.scxml:102
+//line statechart_static_host_params.scxml:104
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
@@ -1640,7 +1711,7 @@ func (p *StatechartStaticHostParamsPolicy) ExecuteTransitionContent(source State
 	case StatechartStaticHostParamsStateWorking:
 		switch transitionIndex {
 		case 0:
-//line statechart_static_host_params.scxml:145
+//line statechart_static_host_params.scxml:152
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 

@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 64a8385358de6171caaeaaaf781f41e7e0790752557003da7a12b2bac2fd7bf5
+// source-hash: 0b43653e9d621d6e7ba1d6e1eb6c3dffc514c7ad35a7db8875d6394705164daa
 // source: static_send_params.scxml
 
 
@@ -21,7 +21,7 @@
 // entry/exit actions, and event processing.
 
 
-// SCE-MAP: static_send_params.scxml:23 :: _machine
+// SCE-MAP: static_send_params.scxml:22 :: _machine
 
 package static_send_params
 
@@ -246,12 +246,12 @@ func StaticSendParamsRaisePartial(e *sce.Engine[StaticSendParamsState, StaticSen
 // this machine names when every record schema it holds is in its first
 // revision (docs/adr/0045, section 2). The generator computes it once, so it is
 // the text every backend's constant is.
-const StaticSendParamsSavedShapeFormat2 = "7e5e95cee8de997396fe13304f2b1d4514e4e762405c5db762384b1df906a243"
+const StaticSendParamsSavedShapeFormat2 = "7ff5edf61f0ee4df947c1286ae2bec73558b1b23bfd17d8e5957632bb597361c"
 
 // StaticSendParamsSavedShapeFormat2Revised is the shape a format-2 saved state
 // of this machine names when it names a later revision of a record schema or
 // an enum.
-const StaticSendParamsSavedShapeFormat2Revised = "7e38631c4ad4fb4e0086252d3257a27fbbe316fe81cc222ff55b9a23a0a9825e"
+const StaticSendParamsSavedShapeFormat2Revised = "fa2845fe58593dc9046f07cae8c10baef71afdeb5b42650415144e9373635a30"
 
 // StaticSendParamsSavedEnumKeys names each enum a value of a saved state of
 // this machine is of, by its document (docs/adr/0044): the key `revisions`
@@ -266,10 +266,10 @@ var StaticSendParamsSavedEnumKeys = [...]string{}
 // one saved at an earlier revision of a record schema is read with each field a
 // later revision added at its default.
 var StaticSendParamsSavedShape = sce.SavedShape{
-	First:          "7e5e95cee8de997396fe13304f2b1d4514e4e762405c5db762384b1df906a243",
-	Revised:        "7e38631c4ad4fb4e0086252d3257a27fbbe316fe81cc222ff55b9a23a0a9825e",
-	Format2First:   "7e5e95cee8de997396fe13304f2b1d4514e4e762405c5db762384b1df906a243",
-	Format2Revised: "7e38631c4ad4fb4e0086252d3257a27fbbe316fe81cc222ff55b9a23a0a9825e",
+	First:          "7ff5edf61f0ee4df947c1286ae2bec73558b1b23bfd17d8e5957632bb597361c",
+	Revised:        "fa2845fe58593dc9046f07cae8c10baef71afdeb5b42650415144e9373635a30",
+	Format2First:   "7ff5edf61f0ee4df947c1286ae2bec73558b1b23bfd17d8e5957632bb597361c",
+	Format2Revised: "fa2845fe58593dc9046f07cae8c10baef71afdeb5b42650415144e9373635a30",
 	Records: []sce.RecordLineage{
 	},
 	Enums: []sce.EnumLineage{
@@ -307,6 +307,7 @@ func StaticSendParamsSaveAt(engine *sce.Engine[StaticSendParamsState, StaticSend
 	variables.Set("partialTotal", sce.SavedWriteUint32(p.vPartialTotal))
 	variables.Set("partialPart", sce.SavedWriteUint8(p.vPartialPart))
 	variables.Set("refusals", sce.SavedWriteUint32(p.vRefusals))
+	variables.Set("followed", sce.SavedWriteUint32(p.vFollowed))
 	var children []sce.SavedChild
 	return sce.SaveSession(engine, &StaticSendParamsSavedShape, variables,
 		sce.SaveHistory[StaticSendParamsState, StaticSendParamsEvent](p, StaticSendParamsHistories),
@@ -373,6 +374,11 @@ func StaticSendParamsJudge(saved *sce.SavedState) error {
 	if raw, err := grown.Variable("refusals"); err != nil {
 		return err
 	} else if _, err := sce.SavedReadUint32(raw, "refusals"); err != nil {
+		return err
+	}
+	if raw, err := grown.Variable("followed"); err != nil {
+		return err
+	} else if _, err := sce.SavedReadUint32(raw, "followed"); err != nil {
 		return err
 	}
 	return sce.JudgeSession[StaticSendParamsState, StaticSendParamsEvent](p, grown)
@@ -474,6 +480,14 @@ func StaticSendParamsRestoreAt(policy *StaticSendParamsPolicy, saved *sce.SavedS
 	if err != nil {
 		return nil, err
 	}
+	raw10, err := grown.Variable("followed")
+	if err != nil {
+		return nil, err
+	}
+	read10, err := sce.SavedReadUint32(raw10, "followed")
+	if err != nil {
+		return nil, err
+	}
 	if err := sce.JudgeSession[StaticSendParamsState, StaticSendParamsEvent](policy, grown); err != nil {
 		return nil, err
 	}
@@ -486,6 +500,7 @@ func StaticSendParamsRestoreAt(policy *StaticSendParamsPolicy, saved *sce.SavedS
 	policy.vPartialTotal = read7
 	policy.vPartialPart = read8
 	policy.vRefusals = read9
+	policy.vFollowed = read10
 	for _, recorded := range history {
 		policy.SetHistoryValue(recorded.History, recorded.States)
 	}
@@ -587,6 +602,8 @@ type StaticSendParamsPolicy struct {
 	vPartialPart uint8
 	// W3C SCXML 5.2: the `refusals` datamodel variable, published (`sce:direction="out"`).
 	vRefusals uint32
+	// W3C SCXML 5.2: the `followed` datamodel variable, published (`sce:direction="out"`).
+	vFollowed uint32
 	// W3C SCXML 6.4: Parent communication (unbounded — see sce.ParentEventQueue)
 	ParentExternalQueue *sce.ParentEventQueue
 	InvokeID           string
@@ -612,6 +629,7 @@ func NewStaticSendParamsPolicy() StaticSendParamsPolicy {
 	var vPartialTotal uint32 = 0
 	var vPartialPart uint8 = 0
 	var vRefusals uint32 = 0
+	var vFollowed uint32 = 0
 	return StaticSendParamsPolicy{
 		// docs/adr/0045: a session has an id, which a saved state names it by and
 		// a peer addresses it by. A host that has one for it gives it with
@@ -627,6 +645,7 @@ func NewStaticSendParamsPolicy() StaticSendParamsPolicy {
 		vPartialTotal: vPartialTotal,
 		vPartialPart: vPartialPart,
 		vRefusals: vRefusals,
+		vFollowed: vFollowed,
 	}
 }
 
@@ -675,6 +694,12 @@ func (p *StaticSendParamsPolicy) Refusals() uint32 {
 	return p.vRefusals
 }
 
+// Followed reports what the published `followed` datamodel
+// variable holds now (W3C SCXML 5.2). Only the machine writes it.
+func (p *StaticSendParamsPolicy) Followed() uint32 {
+	return p.vFollowed
+}
+
 // StaticSendParamsInvokeParams holds the values a parent's `<param>` and
 // `namelist` give this machine's variables before it starts (§scxml-6.4.1). A
 // variable left nil, or absent for an optional one, keeps the value its `<data>`
@@ -689,6 +714,7 @@ type StaticSendParamsInvokeParams struct {
 	VPartialTotal *uint32
 	VPartialPart *uint8
 	VRefusals *uint32
+	VFollowed *uint32
 }
 
 // AcceptParams gives this machine the values handed carries, each as the
@@ -750,6 +776,12 @@ func (p *StaticSendParamsPolicy) AcceptParams(handed StaticSendParamsInvokeParam
 	} else {
 		vRefusals = 0
 	}
+	var vFollowed uint32
+	if handed.VFollowed != nil {
+		vFollowed = *handed.VFollowed
+	} else {
+		vFollowed = 0
+	}
 	p.vCount = vCount
 	p.vSmall = vSmall
 	p.vLabel = vLabel
@@ -759,6 +791,7 @@ func (p *StaticSendParamsPolicy) AcceptParams(handed StaticSendParamsInvokeParam
 	p.vPartialTotal = vPartialTotal
 	p.vPartialPart = vPartialPart
 	p.vRefusals = vRefusals
+	p.vFollowed = vFollowed
 }
 
 
@@ -1054,7 +1087,7 @@ func (p *StaticSendParamsPolicy) ClearEventMetadata() {
 // ExecuteEntryActions enters one state (W3C SCXML 3.8): adds it to the
 // configuration, runs its <onentry>, and its <initial> transition's content when
 // its initial state is entered by default.
-//line static_send_params.scxml:23
+//line static_send_params.scxml:22
 func (p *StaticSendParamsPolicy) ExecuteEntryActions(state StaticSendParamsState, engine *sce.Engine[StaticSendParamsState, StaticSendParamsEvent], isDefaultEntry bool) {
 	switch state {
 	default:
@@ -1067,7 +1100,7 @@ func (p *StaticSendParamsPolicy) ExecuteEntryActions(state StaticSendParamsState
 // <initial> content) when the history was taken with nothing recorded. The
 // engine asks for it by the entry set's defaultHistoryContent answer; a history
 // that restored what it recorded runs nothing.
-//line static_send_params.scxml:23
+//line static_send_params.scxml:22
 func (p *StaticSendParamsPolicy) ExecuteHistoryDefaultContent(history sce.HistoryID, engine *sce.Engine[StaticSendParamsState, StaticSendParamsEvent]) {
 	// W3C SCXML 3.10.2: no <history> in this document has default content.
 }
@@ -1075,7 +1108,7 @@ func (p *StaticSendParamsPolicy) ExecuteHistoryDefaultContent(history sce.Histor
 // ExecuteExitActions exits one state (W3C SCXML 3.9): records its histories,
 // runs its <onexit>, cancels its invocations and removes it from the
 // configuration — §scxml-D-exitStates's order.
-//line static_send_params.scxml:23
+//line static_send_params.scxml:22
 func (p *StaticSendParamsPolicy) ExecuteExitActions(state StaticSendParamsState, engine *sce.Engine[StaticSendParamsState, StaticSendParamsEvent], configurationBeforeExit []StaticSendParamsState) {
 	// §scxml-D-exitStates orders one state's exit as onexit, then
 	// cancelInvoke, then configuration.delete(s), so `In(s)` inside s's own
@@ -1092,7 +1125,7 @@ func (p *StaticSendParamsPolicy) ExecuteExitActions(state StaticSendParamsState,
 // BindCurrentEvent binds the event whose transitions are about to be selected as
 // the _event their guards read (W3C SCXML 5.10) — before the first guard runs,
 // and not for an eventless selection, which has no event of its own.
-//line static_send_params.scxml:23
+//line static_send_params.scxml:22
 func (p *StaticSendParamsPolicy) BindCurrentEvent(event StaticSendParamsEvent, engine *sce.Engine[StaticSendParamsState, StaticSendParamsEvent]) {
 	// This document's guards never read _event, so there is nothing to bind.
 }
@@ -1102,7 +1135,7 @@ func (p *StaticSendParamsPolicy) BindCurrentEvent(event StaticSendParamsEvent, e
 // that event enables and whose guard holds. The engine walks the atomic states
 // and their ancestors and keeps the ordered set; the null event asks for
 // eventless transitions.
-//line static_send_params.scxml:23
+//line static_send_params.scxml:22
 func (p *StaticSendParamsPolicy) FirstEnabledTransition(state StaticSendParamsState, event StaticSendParamsEvent, engine *sce.Engine[StaticSendParamsState, StaticSendParamsEvent]) (sce.EnabledTransition[StaticSendParamsState, sce.HistoryID], bool) {
 	switch state {
 	case StaticSendParamsStateIdle:
@@ -1162,7 +1195,7 @@ func (p *StaticSendParamsPolicy) FirstEnabledTransition(state StaticSendParamsSt
 
 // ExecuteTransitionContent runs one transition's executable content (W3C SCXML
 // 3.13), between the microstep's exits and its entries.
-//line static_send_params.scxml:23
+//line static_send_params.scxml:22
 func (p *StaticSendParamsPolicy) ExecuteTransitionContent(source StaticSendParamsState, transitionIndex int, engine *sce.Engine[StaticSendParamsState, StaticSendParamsEvent]) {
 	switch source {
 	case StaticSendParamsStateIdle:
@@ -1176,9 +1209,9 @@ func (p *StaticSendParamsPolicy) ExecuteTransitionContent(source StaticSendParam
 	{
 	// W3C SCXML 6.2: Evaluate <param> expressions at send time
 	{
-		// W3C SCXML 5.7.1 + 4.9: a <param> that cannot be read is reported
-		// and its pair left out, and the message still goes; the error ends
-		// the block once it has. Read at the end of this element.
+		// W3C SCXML 5.7.1 + 4.9: a <param> a script engine cannot read is
+		// reported and its pair left out, and the message still goes; the
+		// error ends the block once it has. Read at the end of this element.
 		paramFailed := false
 		// W3C SCXML 6.2 / test178: a name may repeat and every value must be
 		// delivered, so this is an ordered list rather than a map. The typed
@@ -1188,12 +1221,13 @@ func (p *StaticSendParamsPolicy) ExecuteTransitionContent(source StaticSendParam
 		{
 			var sceFailure scealgorithm.Failure
 			sceValue := int64(scealgorithm.MulUint32(&sceFailure, p.vCount, 2))
-			if !sceFailure.Failed() {
-				parts = append(parts, sce.EventDataParam{Name: "total", Value: sceValue})
-			} else {
-				engine.Raise(sce.NewPlatformError(StaticSendParamsEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<send> <param name='total'> failed to evaluate"))
-				paramFailed = true
+			if sceFailure.Failed() {
+				errEvt := sce.NewPlatformError(StaticSendParamsEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<send> <param name='total'> could not be computed, so the event is not sent")
+				errEvt.Metadata.SendID = "__send_0"
+				engine.Raise(errEvt)
+				return  // W3C SCXML 6.2 + 4.9: nothing delivered, and the error ends the block
 			}
+			parts = append(parts, sce.EventDataParam{Name: "total", Value: sceValue})
 		}
 		{
 			sceValue := p.vCount > 2
@@ -1229,9 +1263,9 @@ func (p *StaticSendParamsPolicy) ExecuteTransitionContent(source StaticSendParam
 	{
 	// W3C SCXML 6.2: Evaluate <param> expressions at send time
 	{
-		// W3C SCXML 5.7.1 + 4.9: a <param> that cannot be read is reported
-		// and its pair left out, and the message still goes; the error ends
-		// the block once it has. Read at the end of this element.
+		// W3C SCXML 5.7.1 + 4.9: a <param> a script engine cannot read is
+		// reported and its pair left out, and the message still goes; the
+		// error ends the block once it has. Read at the end of this element.
 		paramFailed := false
 		// W3C SCXML 6.2 / test178: a name may repeat and every value must be
 		// delivered, so this is an ordered list rather than a map. The typed
@@ -1241,22 +1275,24 @@ func (p *StaticSendParamsPolicy) ExecuteTransitionContent(source StaticSendParam
 		{
 			var sceFailure scealgorithm.Failure
 			sceValue := int64(scealgorithm.MulUint32(&sceFailure, p.vCount, 2))
-			if !sceFailure.Failed() {
-				parts = append(parts, sce.EventDataParam{Name: "total", Value: sceValue})
-			} else {
-				engine.Raise(sce.NewPlatformError(StaticSendParamsEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<send> <param name='total'> failed to evaluate"))
-				paramFailed = true
+			if sceFailure.Failed() {
+				errEvt := sce.NewPlatformError(StaticSendParamsEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<send> <param name='total'> could not be computed, so the event is not sent")
+				errEvt.Metadata.SendID = "__send_1"
+				engine.Raise(errEvt)
+				return  // W3C SCXML 6.2 + 4.9: nothing delivered, and the error ends the block
 			}
+			parts = append(parts, sce.EventDataParam{Name: "total", Value: sceValue})
 		}
 		{
 			var sceFailure scealgorithm.Failure
 			sceValue := int64(scealgorithm.AddUint8(&sceFailure, p.vSmall, p.vSmall))
-			if !sceFailure.Failed() {
-				parts = append(parts, sce.EventDataParam{Name: "part", Value: sceValue})
-			} else {
-				engine.Raise(sce.NewPlatformError(StaticSendParamsEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<send> <param name='part'> failed to evaluate"))
-				paramFailed = true
+			if sceFailure.Failed() {
+				errEvt := sce.NewPlatformError(StaticSendParamsEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<send> <param name='part'> could not be computed, so the event is not sent")
+				errEvt.Metadata.SendID = "__send_1"
+				engine.Raise(errEvt)
+				return  // W3C SCXML 6.2 + 4.9: nothing delivered, and the error ends the block
 			}
+			parts = append(parts, sce.EventDataParam{Name: "part", Value: sceValue})
 		}
 		eventDataStr := sce.BuildJSONFromTypedParams(parts)
 		_ = eventDataStr
@@ -1274,9 +1310,15 @@ func (p *StaticSendParamsPolicy) ExecuteTransitionContent(source StaticSendParam
 		}
 	}
 	}
+
+
+	if func() bool { var sceFailure scealgorithm.Failure; sceValue := scealgorithm.AddUint32(&sceFailure, p.vFollowed, 1); if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(StaticSendParamsEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<assign location='followed'>: an integer operation overflowed or failed")); return true }; p.vFollowed = sceValue; return false }() {
+		return  // W3C SCXML 4.9: the error ends the block
+	}
+
 			}()
 		case 2:
-//line static_send_params.scxml:52
+//line static_send_params.scxml:53
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != StaticSendParamsPayloadTagEcho {
@@ -1298,7 +1340,7 @@ func (p *StaticSendParamsPolicy) ExecuteTransitionContent(source StaticSendParam
 
 			}()
 		case 3:
-//line static_send_params.scxml:57
+//line static_send_params.scxml:58
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 				if p.pendingPayloadTag != StaticSendParamsPayloadTagPartial {
@@ -1314,7 +1356,7 @@ func (p *StaticSendParamsPolicy) ExecuteTransitionContent(source StaticSendParam
 
 			}()
 		case 4:
-//line static_send_params.scxml:61
+//line static_send_params.scxml:62
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 

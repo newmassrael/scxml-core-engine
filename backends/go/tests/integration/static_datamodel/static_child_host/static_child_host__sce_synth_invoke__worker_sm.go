@@ -710,6 +710,7 @@ func (p *StaticChildHostSceSynthInvokeWorkerPolicy) ExecuteEntryActions(state St
 
 		// W3C SCXML G.7: <sce:action name="started">
 		p.actions.Started()
+
 		}()
 	default:
 		// No entry actions
@@ -821,6 +822,7 @@ func (p *StaticChildHostSceSynthInvokeWorkerPolicy) ExecuteTransitionContent(sou
 
 		// W3C SCXML G.7: <sce:action name="finished">
 		p.actions.Finished(p.vSteps)
+
 			}()
 		}
 	}

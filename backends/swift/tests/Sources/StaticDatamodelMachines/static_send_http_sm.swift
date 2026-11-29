@@ -530,9 +530,9 @@ public final class StaticSendHttpPolicy: InvocablePolicy {
 
                 // W3C SCXML 6.2: send id="__send_0"
                 do {
-                    // W3C SCXML 5.7.1 + 4.9: a <param> that cannot be read is reported and its
-                    // pair left out, and the message still goes; the error ends the block once
-                    // it has. Read at the end of this element.
+                    // W3C SCXML 5.7.1 + 4.9: a <param> a script engine cannot read is reported
+                    // and its pair left out, and the message still goes; the error ends the block
+                    // once it has. Read at the end of this element.
                     var paramFailed = false
                     // W3C SCXML C.2 + 6.2.3: the form is a rendering of this one evaluation, the
                     // text each value spells, so a second reading of the data model cannot
@@ -554,8 +554,13 @@ public final class StaticSendHttpPolicy: InvocablePolicy {
                         let sceValue: WireValue = .integer(Int64((try Checked.mul(self.vCount, 2))))
                         appendFormParam(&sendForm, "twice", sceValue)
                     } catch {
-                            engine.raise(EventWithMetadata.platformError(StaticSendHttpEvent.errorExecution, reason: .expressionFailed, message: "<send> <param name=twice> failed to evaluate"))
-                            paramFailed = true
+                            // docs/adr/0167, D1: a value that cannot be computed refuses the
+                            // event whole: one error, nothing delivered, and the error ends the
+                            // block (W3C SCXML 6.2, 4.9).
+                        var sendError = EventWithMetadata.platformError(StaticSendHttpEvent.errorExecution, reason: .expressionFailed, message: "<send> <param name=twice> could not be computed, so the event is not sent")
+                        sendError.metadata.sendID = "__send_0"
+                        engine.raise(sendError)
+                            break sceBlock
                     }
                     do {
                         let sceValue: WireValue = .integer(Int64(self.vDelta))
@@ -588,9 +593,9 @@ public final class StaticSendHttpPolicy: InvocablePolicy {
 
                 // W3C SCXML 6.2: send id="__send_1"
                 do {
-                    // W3C SCXML 5.7.1 + 4.9: a <param> that cannot be read is reported and its
-                    // pair left out, and the message still goes; the error ends the block once
-                    // it has. Read at the end of this element.
+                    // W3C SCXML 5.7.1 + 4.9: a <param> a script engine cannot read is reported
+                    // and its pair left out, and the message still goes; the error ends the block
+                    // once it has. Read at the end of this element.
                     var paramFailed = false
                     // W3C SCXML C.2 + 6.2.3: the form is a rendering of this one evaluation, the
                     // text each value spells, so a second reading of the data model cannot
@@ -604,8 +609,13 @@ public final class StaticSendHttpPolicy: InvocablePolicy {
                         let sceValue: WireValue = .integer(Int64((try Checked.mul(self.vCount, 2000000000))))
                         appendFormParam(&sendForm, "big", sceValue)
                     } catch {
-                            engine.raise(EventWithMetadata.platformError(StaticSendHttpEvent.errorExecution, reason: .expressionFailed, message: "<send> <param name=big> failed to evaluate"))
-                            paramFailed = true
+                            // docs/adr/0167, D1: a value that cannot be computed refuses the
+                            // event whole: one error, nothing delivered, and the error ends the
+                            // block (W3C SCXML 6.2, 4.9).
+                        var sendError = EventWithMetadata.platformError(StaticSendHttpEvent.errorExecution, reason: .expressionFailed, message: "<send> <param name=big> could not be computed, so the event is not sent")
+                        sendError.metadata.sendID = "__send_1"
+                        engine.raise(sendError)
+                            break sceBlock
                     }
                     // W3C SCXML C.2: a BasicHTTP send. The engine hands the request to the transport
                     // the host registered (`setHTTPSendCallback`); a document with no `<content>`

@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 64a8385358de6171caaeaaaf781f41e7e0790752557003da7a12b2bac2fd7bf5
+// source-hash: 0b43653e9d621d6e7ba1d6e1eb6c3dffc514c7ad35a7db8875d6394705164daa
 // source: static_send_params.scxml
 
 
@@ -20,7 +20,7 @@
 // Implements StatePolicy with full transition logic, entry/exit actions, and
 // event processing.
 
-// SCE-MAP: static_send_params.scxml:23 :: _machine
+// SCE-MAP: static_send_params.scxml:22 :: _machine
 
 import SceRuntime
 import SceForgeRuntime
@@ -159,6 +159,8 @@ public final class StaticSendParamsPolicy: InvocablePolicy {
     var vPartialPart: UInt8
     /// W3C SCXML 5.2: the `refusals` datamodel variable, published (`sce:direction="out"`).
     var vRefusals: UInt32
+    /// W3C SCXML 5.2: the `followed` datamodel variable, published (`sce:direction="out"`).
+    var vFollowed: UInt32
 
     /// Reports what the published `total` datamodel variable holds now
     /// (W3C SCXML 5.2). Only the machine writes it.
@@ -180,6 +182,10 @@ public final class StaticSendParamsPolicy: InvocablePolicy {
     /// (W3C SCXML 5.2). Only the machine writes it.
     public var refusals: UInt32 { vRefusals }
 
+    /// Reports what the published `followed` datamodel variable holds now
+    /// (W3C SCXML 5.2). Only the machine writes it.
+    public var followed: UInt32 { vFollowed }
+
     /// W3C SCXML 6.4.1: the values a parent's `<param>` and `namelist` give this
     /// machine's variables before it starts, each in the slot named as its
     /// variable's property is. A slot left `nil` keeps the value its `<data>` gave
@@ -195,6 +201,7 @@ public final class StaticSendParamsPolicy: InvocablePolicy {
         public var vPartialTotal: UInt32? = nil
         public var vPartialPart: UInt8? = nil
         public var vRefusals: UInt32? = nil
+        public var vFollowed: UInt32? = nil
     }
 
     /// Gives this machine the values `params` carries, each as the initial value of its
@@ -256,6 +263,12 @@ public final class StaticSendParamsPolicy: InvocablePolicy {
         } else {
             vRefusals = 0
         }
+        let vFollowed: UInt32
+        if let handed = params.vFollowed {
+            vFollowed = handed
+        } else {
+            vFollowed = 0
+        }
         self.vCount = vCount
         self.vSmall = vSmall
         self.vLabel = vLabel
@@ -265,6 +278,7 @@ public final class StaticSendParamsPolicy: InvocablePolicy {
         self.vPartialTotal = vPartialTotal
         self.vPartialPart = vPartialPart
         self.vRefusals = vRefusals
+        self.vFollowed = vFollowed
     }
 
     public init() {
@@ -277,6 +291,7 @@ public final class StaticSendParamsPolicy: InvocablePolicy {
         let vPartialTotal: UInt32 = 0
         let vPartialPart: UInt8 = 0
         let vRefusals: UInt32 = 0
+        let vFollowed: UInt32 = 0
         self.vCount = vCount
         self.vSmall = vSmall
         self.vLabel = vLabel
@@ -286,6 +301,7 @@ public final class StaticSendParamsPolicy: InvocablePolicy {
         self.vPartialTotal = vPartialTotal
         self.vPartialPart = vPartialPart
         self.vRefusals = vRefusals
+        self.vFollowed = vFollowed
 
         sessionID = drawSessionID()
     }
@@ -663,17 +679,22 @@ public final class StaticSendParamsPolicy: InvocablePolicy {
 
                 // W3C SCXML 6.2: send id="__send_0"
                 do {
-                    // W3C SCXML 5.7.1 + 4.9: a <param> that cannot be read is reported and its
-                    // pair left out, and the message still goes; the error ends the block once
-                    // it has. Read at the end of this element.
+                    // W3C SCXML 5.7.1 + 4.9: a <param> a script engine cannot read is reported
+                    // and its pair left out, and the message still goes; the error ends the block
+                    // once it has. Read at the end of this element.
                     var paramFailed = false
                     var sendParts: [PayloadPair] = []
                     do {
                         let sceValue: WireValue = .integer(Int64((try Checked.mul(self.vCount, 2))))
                         sendParts.append(PayloadPair("total", sceValue))
                     } catch {
-                            engine.raise(EventWithMetadata.platformError(StaticSendParamsEvent.errorExecution, reason: .expressionFailed, message: "<send> <param name=total> failed to evaluate"))
-                            paramFailed = true
+                            // docs/adr/0167, D1: a value that cannot be computed refuses the
+                            // event whole: one error, nothing delivered, and the error ends the
+                            // block (W3C SCXML 6.2, 4.9).
+                        var sendError = EventWithMetadata.platformError(StaticSendParamsEvent.errorExecution, reason: .expressionFailed, message: "<send> <param name=total> could not be computed, so the event is not sent")
+                        sendError.metadata.sendID = "__send_0"
+                        engine.raise(sendError)
+                            break sceBlock
                     }
                     do {
                         let sceValue: WireValue = .truth(self.vCount > 2)
@@ -707,24 +728,34 @@ public final class StaticSendParamsPolicy: InvocablePolicy {
 
                 // W3C SCXML 6.2: send id="__send_1"
                 do {
-                    // W3C SCXML 5.7.1 + 4.9: a <param> that cannot be read is reported and its
-                    // pair left out, and the message still goes; the error ends the block once
-                    // it has. Read at the end of this element.
+                    // W3C SCXML 5.7.1 + 4.9: a <param> a script engine cannot read is reported
+                    // and its pair left out, and the message still goes; the error ends the block
+                    // once it has. Read at the end of this element.
                     var paramFailed = false
                     var sendParts: [PayloadPair] = []
                     do {
                         let sceValue: WireValue = .integer(Int64((try Checked.mul(self.vCount, 2))))
                         sendParts.append(PayloadPair("total", sceValue))
                     } catch {
-                            engine.raise(EventWithMetadata.platformError(StaticSendParamsEvent.errorExecution, reason: .expressionFailed, message: "<send> <param name=total> failed to evaluate"))
-                            paramFailed = true
+                            // docs/adr/0167, D1: a value that cannot be computed refuses the
+                            // event whole: one error, nothing delivered, and the error ends the
+                            // block (W3C SCXML 6.2, 4.9).
+                        var sendError = EventWithMetadata.platformError(StaticSendParamsEvent.errorExecution, reason: .expressionFailed, message: "<send> <param name=total> could not be computed, so the event is not sent")
+                        sendError.metadata.sendID = "__send_1"
+                        engine.raise(sendError)
+                            break sceBlock
                     }
                     do {
                         let sceValue: WireValue = .integer(Int64((try Checked.add(self.vSmall, self.vSmall))))
                         sendParts.append(PayloadPair("part", sceValue))
                     } catch {
-                            engine.raise(EventWithMetadata.platformError(StaticSendParamsEvent.errorExecution, reason: .expressionFailed, message: "<send> <param name=part> failed to evaluate"))
-                            paramFailed = true
+                            // docs/adr/0167, D1: a value that cannot be computed refuses the
+                            // event whole: one error, nothing delivered, and the error ends the
+                            // block (W3C SCXML 6.2, 4.9).
+                        var sendError = EventWithMetadata.platformError(StaticSendParamsEvent.errorExecution, reason: .expressionFailed, message: "<send> <param name=part> could not be computed, so the event is not sent")
+                        sendError.metadata.sendID = "__send_1"
+                        engine.raise(sendError)
+                            break sceBlock
                     }
                     let sendEventData = payloadJSON(sendParts)
                     do {
@@ -743,6 +774,12 @@ public final class StaticSendParamsPolicy: InvocablePolicy {
                         break sceBlock
                     }
                 }
+
+
+                if ({ () -> Bool in do { let sceValue: UInt32 = (try Checked.add(self.vFollowed, 1)); self.vFollowed = sceValue } catch { engine.raise(EventWithMetadata.platformError(StaticSendParamsEvent.errorExecution, reason: .expressionFailed, message: "<assign location='followed'>: an integer operation overflowed or failed")); return true }; return false }()) {
+                    break sceBlock  // W3C SCXML 4.9: the error ends the block
+                }
+
                 }
             case 2:
                 // W3C SCXML 4.9: a transition's content is one block; an error ends it.
@@ -849,10 +886,10 @@ extension StaticSendParamsPolicy: SavedPolicy {
     /// re-typed or moved something a saved state names refuses it.
     public static var savedShape: SavedShape {
         SavedShape(
-            first: "7e5e95cee8de997396fe13304f2b1d4514e4e762405c5db762384b1df906a243",
-            revised: "7e38631c4ad4fb4e0086252d3257a27fbbe316fe81cc222ff55b9a23a0a9825e",
-            format2First: "7e5e95cee8de997396fe13304f2b1d4514e4e762405c5db762384b1df906a243",
-            format2Revised: "7e38631c4ad4fb4e0086252d3257a27fbbe316fe81cc222ff55b9a23a0a9825e")
+            first: "7ff5edf61f0ee4df947c1286ae2bec73558b1b23bfd17d8e5957632bb597361c",
+            revised: "fa2845fe58593dc9046f07cae8c10baef71afdeb5b42650415144e9373635a30",
+            format2First: "7ff5edf61f0ee4df947c1286ae2bec73558b1b23bfd17d8e5957632bb597361c",
+            format2Revised: "fa2845fe58593dc9046f07cae8c10baef71afdeb5b42650415144e9373635a30")
     }
 
     /// Every variable, by document id, in declaration order, each as a saved state holds it: the
@@ -868,6 +905,7 @@ extension StaticSendParamsPolicy: SavedPolicy {
             SavedEntry("partialTotal", SavedValues.of(vPartialTotal)),
             SavedEntry("partialPart", SavedValues.of(vPartialPart)),
             SavedEntry("refusals", SavedValues.of(vRefusals)),
+            SavedEntry("followed", SavedValues.of(vFollowed)),
         ]
     }
 
@@ -883,6 +921,7 @@ extension StaticSendParamsPolicy: SavedPolicy {
         let value6 = try SavedValues.uint32(try saved.variable("partialTotal"), "partialTotal")
         let value7 = try SavedValues.uint8(try saved.variable("partialPart"), "partialPart")
         let value8 = try SavedValues.uint32(try saved.variable("refusals"), "refusals")
+        let value9 = try SavedValues.uint32(try saved.variable("followed"), "followed")
         return { [self] in
             self.vCount = value0
             self.vSmall = value1
@@ -893,6 +932,7 @@ extension StaticSendParamsPolicy: SavedPolicy {
             self.vPartialTotal = value6
             self.vPartialPart = value7
             self.vRefusals = value8
+            self.vFollowed = value9
         }
     }
 }

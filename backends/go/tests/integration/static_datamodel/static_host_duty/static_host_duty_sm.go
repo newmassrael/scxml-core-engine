@@ -686,8 +686,10 @@ func (p *StaticHostDutyPolicy) ExecuteEntryActions(state StaticHostDutyState, en
 		// W3C SCXML G.7: <sce:action name="start_keepalive">
 		p.actions.StartKeepalive()
 
+
 		// W3C SCXML G.7: <sce:action name="note_engaged">
 		p.actions.NoteEngaged()
+
 		}()
 	default:
 		// No entry actions
@@ -722,6 +724,7 @@ func (p *StaticHostDutyPolicy) ExecuteExitActions(state StaticHostDutyState, eng
 
 		// W3C SCXML G.7: <sce:action name="stop_keepalive">
 		p.actions.StopKeepalive()
+
 		}()
 	default:
 		// No exit actions

@@ -737,6 +737,7 @@ public final class StaticInvokeEndingOrderPolicy: InvocablePolicy {
                 // W3C SCXML G.7: <sce:action name="beforeQuestion">
                 self.actions.beforeQuestion()
 
+
                 // W3C SCXML 6.2: send id="__send_0"
                 do {
                     let sendEventData = ""

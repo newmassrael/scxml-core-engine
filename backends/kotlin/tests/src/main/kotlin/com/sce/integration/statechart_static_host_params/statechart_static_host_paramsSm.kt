@@ -1,11 +1,11 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 7b6671a94be88abda2f73634df3307273ff72c56f35cdcd8b1d92070b798c605
+// source-hash: 352864a4c39c778283c5c2d21ccea9374d94c18f74d8157bd491e6060cfe25b4
 // source: statechart_static_host_params.scxml
 
 // GENERATED CODE — DO NOT EDIT
 // Source: sce-build/tests/fixtures/host_processor/statechart_static_host_params.scxml
 // Generator: SCE Kotlin Code Generator v1.0
-// SCE-MAP: statechart_static_host_params.scxml:79 :: _machine
+// SCE-MAP: statechart_static_host_params.scxml:81 :: _machine
 
 package com.sce.integration.statechart_static_host_params
 
@@ -26,6 +26,7 @@ sealed interface StatechartStaticHostParamsEvent : Event {
     data object After : StatechartStaticHostParamsEvent
     data object Big : StatechartStaticHostParamsEvent
     data object Bloat : StatechartStaticHostParamsEvent
+    data object Boomed : StatechartStaticHostParamsEvent
     data object Bump : StatechartStaticHostParamsEvent
     sealed interface Done : StatechartStaticHostParamsEvent {
         sealed interface Invoke : Done {
@@ -408,6 +409,7 @@ class StatechartStaticHostParamsStateMachine(
         "after" -> StatechartStaticHostParamsEvent.After
         "big" -> StatechartStaticHostParamsEvent.Big
         "bloat" -> StatechartStaticHostParamsEvent.Bloat
+        "boomed" -> StatechartStaticHostParamsEvent.Boomed
         "bump" -> StatechartStaticHostParamsEvent.Bump
         "done.invoke" -> StatechartStaticHostParamsEvent.Done.Invoke.Self
         "done.invoke.h" -> StatechartStaticHostParamsEvent.Done.Invoke.H
@@ -426,6 +428,7 @@ class StatechartStaticHostParamsStateMachine(
         is StatechartStaticHostParamsEvent.After -> "after"
         is StatechartStaticHostParamsEvent.Big -> "big"
         is StatechartStaticHostParamsEvent.Bloat -> "bloat"
+        is StatechartStaticHostParamsEvent.Boomed -> "boomed"
         is StatechartStaticHostParamsEvent.Bump -> "bump"
         is StatechartStaticHostParamsEvent.Done.Invoke.Self -> "done.invoke"
         is StatechartStaticHostParamsEvent.Done.Invoke.H -> "done.invoke.h"
@@ -482,7 +485,7 @@ class StatechartStaticHostParamsStateMachine(
 
 
     // Entry Actions (W3C SCXML 3.8)
-    // SCE-MAP: statechart_static_host_params.scxml:79 :: _machine
+    // SCE-MAP: statechart_static_host_params.scxml:81 :: _machine
     override fun onEntry(state: StatechartStaticHostParamsState, isDefaultEntry: Boolean) {
         when (state) {
             is StatechartStaticHostParamsState.Done -> onEntryOfDone()
@@ -493,23 +496,22 @@ class StatechartStaticHostParamsStateMachine(
 
 
     private fun onEntryOfDone() {
-                // SCE-MAP: statechart_static_host_params.scxml:151 :: done :: _state_body
+                // SCE-MAP: statechart_static_host_params.scxml:158 :: done :: _state_body
                 // W3C SCXML 3.7: Top-level final state reached
                 markFinalStateReached()
     }
 
     private fun onEntryOfIdle() {
-                // SCE-MAP: statechart_static_host_params.scxml:93 :: idle :: _state_body
+                // SCE-MAP: statechart_static_host_params.scxml:95 :: idle :: _state_body
     }
 
     private fun onEntryOfWorking() {
-                // SCE-MAP: statechart_static_host_params.scxml:108 :: working :: _state_body
-                // W3C SCXML 3.8: Onentry block 1/3
+                // SCE-MAP: statechart_static_host_params.scxml:110 :: working :: _state_body
+                // W3C SCXML 3.8: Onentry block 1/4
                 run {
 
 
             if (run send@{
-            var paramFailed = false
             val sendPayload = mutableMapOf<String, Any?>()
             putParam(sendPayload, "count", (vCount).toLong())
 
@@ -520,20 +522,16 @@ class StatechartStaticHostParamsStateMachine(
             try {
                 putParam(sendPayload, "twice", (com.sce.forge.runtime.SceChecked.mul(vCount, 2.toUInt())).toLong())
             } catch (_: com.sce.forge.runtime.AlgorithmFailure) {
-                raisePlatformError(StatechartStaticHostParamsEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<send> <param name='twice'> could not be read")
-                paramFailed = true
+                // docs/adr/0167, D1: a value that cannot be computed refuses the event
+                // whole: one error, nothing delivered, and the error ends the block
+                // (W3C SCXML 6.2, 4.9).
+                raisePlatformError(StatechartStaticHostParamsEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> <param name='twice'> could not be computed, so the event is not sent", "__send_0")
+                return@send true
             }
 
             putParam(sendPayload, "delta", (vDelta).toLong())
 
             putParam(sendPayload, "ratio", vRatio)
-
-            try {
-                putParam(sendPayload, "boom", (com.sce.forge.runtime.SceChecked.mul(vCount, 2000000000.toUInt())).toLong())
-            } catch (_: com.sce.forge.runtime.AlgorithmFailure) {
-                raisePlatformError(StatechartStaticHostParamsEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<send> <param name='boom'> could not be read")
-                paramFailed = true
-            }
 
             val sendData = buildJsonFromParams(sendPayload)
             // The same pairs as the text a form carries (W3C SCXML C.2), so no
@@ -568,36 +566,37 @@ class StatechartStaticHostParamsStateMachine(
             if (hostServed == null && !hasEventProcessor("x-sce-host")) {
                 raisePlatformError(StatechartStaticHostParamsEvent.Error.Execution, ErrorReason.PROCESSOR_UNREGISTERED, "<send type='x-sce-host'> names a processor the host declared but never registered", "__send_0")
             }
-            paramFailed
+            false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
                 // processed ends the block.
                 return@run
             } // end of run send@ (W3C SCXML 6.2: a discarded message)
                 }
-                // W3C SCXML 3.8: Onentry block 2/3
+                // W3C SCXML 3.8: Onentry block 2/4
                 run {
 
 
             if (run send@{
-            var paramFailed = false
-            // W3C SCXML 5.6.2: the value of <content expr> is the event's data.
-            // Under `datamodel="sce-static"` it is one value lowered to native
-            // code (`Action::native_content_value`), read from the machine's own
-            // fields now and kept, so the event's data and the text a host takes
-            // as `content` are renderings of the one reading. "If the evaluation
-            // of 'expr' produces an error, the Processor MUST place
-            // error.execution in the internal event queue and use the empty
-            // string as the value of the <content> element."
-            val sendContentValue: Any = try {
-                (com.sce.forge.runtime.SceChecked.mul(vCount, 2.toUInt())).toLong()
+            val sendPayload = mutableMapOf<String, Any?>()
+            putParam(sendPayload, "count", (vCount).toLong())
+
+            try {
+                putParam(sendPayload, "boom", (com.sce.forge.runtime.SceChecked.mul(vCount, 2000000000.toUInt())).toLong())
             } catch (_: com.sce.forge.runtime.AlgorithmFailure) {
-                raisePlatformError(StatechartStaticHostParamsEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> contentexpr failed to evaluate", "__send_1")
-                paramFailed = true
-                ""
+                // docs/adr/0167, D1: a value that cannot be computed refuses the event
+                // whole: one error, nothing delivered, and the error ends the block
+                // (W3C SCXML 6.2, 4.9).
+                raisePlatformError(StatechartStaticHostParamsEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> <param name='boom'> could not be computed, so the event is not sent", "__send_1")
+                return@send true
             }
-            val sendData = valueToJson(sendContentValue)
-            val sendWireParams = emptyMap<String, List<String>>()
+
+            val sendData = buildJsonFromParams(sendPayload)
+            // The same pairs as the text a form carries (W3C SCXML C.2), so no
+            // `<param>` is evaluated twice.
+            val sendWireParams = sendPayload.mapValues { (_, v) ->
+                if (v is RepeatedParam) v.values.map { valueToWireString(it) } else listOf(valueToWireString(v))
+            }
             // W3C SCXML 6.2.5: "x-sce-host" is served by the host,
             // which declared it to this build. Dispatch rather than refuse —
             // and take the whole send, because a processor the host serves
@@ -605,9 +604,9 @@ class StatechartStaticHostParamsStateMachine(
             // locally and the document would see the act twice.
             val hostRequest = HostSendRequest(
                 processorType = "x-sce-host",
-                eventName = "value",
+                eventName = "boomed",
                 target = "somewhere",
-                content = valueToWireString(sendContentValue),
+                content = "",
                 params = sendWireParams,
                 sendId = "__send_1",
                 eventData = sendData,
@@ -624,6 +623,63 @@ class StatechartStaticHostParamsStateMachine(
             // as success.
             if (hostServed == null && !hasEventProcessor("x-sce-host")) {
                 raisePlatformError(StatechartStaticHostParamsEvent.Error.Execution, ErrorReason.PROCESSOR_UNREGISTERED, "<send type='x-sce-host'> names a processor the host declared but never registered", "__send_1")
+            }
+            false
+            }) {
+                // W3C SCXML 4.9: an error raised while this element was
+                // processed ends the block.
+                return@run
+            } // end of run send@ (W3C SCXML 6.2: a discarded message)
+                }
+                // W3C SCXML 3.8: Onentry block 3/4
+                run {
+
+
+            if (run send@{
+            var paramFailed = false
+            // W3C SCXML 5.6.2: the value of <content expr> is the event's data.
+            // Under `datamodel="sce-static"` it is one value lowered to native
+            // code (`Action::native_content_value`), read from the machine's own
+            // fields now and kept, so the event's data and the text a host takes
+            // as `content` are renderings of the one reading. "If the evaluation
+            // of 'expr' produces an error, the Processor MUST place
+            // error.execution in the internal event queue and use the empty
+            // string as the value of the <content> element."
+            val sendContentValue: Any = try {
+                (com.sce.forge.runtime.SceChecked.mul(vCount, 2.toUInt())).toLong()
+            } catch (_: com.sce.forge.runtime.AlgorithmFailure) {
+                raisePlatformError(StatechartStaticHostParamsEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> contentexpr failed to evaluate", "__send_2")
+                paramFailed = true
+                ""
+            }
+            val sendData = valueToJson(sendContentValue)
+            val sendWireParams = emptyMap<String, List<String>>()
+            // W3C SCXML 6.2.5: "x-sce-host" is served by the host,
+            // which declared it to this build. Dispatch rather than refuse —
+            // and take the whole send, because a processor the host serves
+            // owns delivery; falling through would also enqueue the event
+            // locally and the document would see the act twice.
+            val hostRequest = HostSendRequest(
+                processorType = "x-sce-host",
+                eventName = "value",
+                target = "somewhere",
+                content = valueToWireString(sendContentValue),
+                params = sendWireParams,
+                sendId = "__send_2",
+                eventData = sendData,
+                // SCE_MESH.md §mesh-10.7: the invokeid of the event being
+                // processed now, carried back out as a W3C child's send to its
+                // parent carries it (§scxml-6.4.1).
+                invokeId = currentEventMetadata.invokeId
+            )
+            val hostServed = performHostSend(hostRequest)
+            // W3C SCXML 6.2: a declared type with no handler registered is,
+            // from the document's side, a processor the platform does not
+            // support — the act it asked for was performed by nobody. Same
+            // event as an undeclared type, so a wiring mistake cannot read
+            // as success.
+            if (hostServed == null && !hasEventProcessor("x-sce-host")) {
+                raisePlatformError(StatechartStaticHostParamsEvent.Error.Execution, ErrorReason.PROCESSOR_UNREGISTERED, "<send type='x-sce-host'> names a processor the host declared but never registered", "__send_2")
             }
             paramFailed
             }) {
@@ -656,7 +712,7 @@ class StatechartStaticHostParamsStateMachine(
                 target = "somewhere",
                 content = valueToWireString(sendContentValue),
                 params = sendWireParams,
-                sendId = "__send_2",
+                sendId = "__send_3",
                 eventData = sendData,
                 // SCE_MESH.md §mesh-10.7: the invokeid of the event being
                 // processed now, carried back out as a W3C child's send to its
@@ -670,7 +726,7 @@ class StatechartStaticHostParamsStateMachine(
             // event as an undeclared type, so a wiring mistake cannot read
             // as success.
             if (hostServed == null && !hasEventProcessor("x-sce-host")) {
-                raisePlatformError(StatechartStaticHostParamsEvent.Error.Execution, ErrorReason.PROCESSOR_UNREGISTERED, "<send type='x-sce-host'> names a processor the host declared but never registered", "__send_2")
+                raisePlatformError(StatechartStaticHostParamsEvent.Error.Execution, ErrorReason.PROCESSOR_UNREGISTERED, "<send type='x-sce-host'> names a processor the host declared but never registered", "__send_3")
             }
             false
             }) {
@@ -679,7 +735,7 @@ class StatechartStaticHostParamsStateMachine(
                 return@run
             } // end of run send@ (W3C SCXML 6.2: a discarded message)
                 }
-                // W3C SCXML 3.8: Onentry block 3/3
+                // W3C SCXML 3.8: Onentry block 4/4
                 run {
 
 
@@ -696,7 +752,7 @@ class StatechartStaticHostParamsStateMachine(
             val sendContentValue: Any = try {
                 (com.sce.forge.runtime.SceChecked.mul(vCount, 2000000000.toUInt())).toLong()
             } catch (_: com.sce.forge.runtime.AlgorithmFailure) {
-                raisePlatformError(StatechartStaticHostParamsEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> contentexpr failed to evaluate", "__send_3")
+                raisePlatformError(StatechartStaticHostParamsEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> contentexpr failed to evaluate", "__send_4")
                 paramFailed = true
                 ""
             }
@@ -713,7 +769,7 @@ class StatechartStaticHostParamsStateMachine(
                 target = "somewhere",
                 content = valueToWireString(sendContentValue),
                 params = sendWireParams,
-                sendId = "__send_3",
+                sendId = "__send_4",
                 eventData = sendData,
                 // SCE_MESH.md §mesh-10.7: the invokeid of the event being
                 // processed now, carried back out as a W3C child's send to its
@@ -727,7 +783,7 @@ class StatechartStaticHostParamsStateMachine(
             // event as an undeclared type, so a wiring mistake cannot read
             // as success.
             if (hostServed == null && !hasEventProcessor("x-sce-host")) {
-                raisePlatformError(StatechartStaticHostParamsEvent.Error.Execution, ErrorReason.PROCESSOR_UNREGISTERED, "<send type='x-sce-host'> names a processor the host declared but never registered", "__send_3")
+                raisePlatformError(StatechartStaticHostParamsEvent.Error.Execution, ErrorReason.PROCESSOR_UNREGISTERED, "<send type='x-sce-host'> names a processor the host declared but never registered", "__send_4")
             }
             paramFailed
             }) {
@@ -760,7 +816,7 @@ class StatechartStaticHostParamsStateMachine(
                 target = "somewhere",
                 content = valueToWireString(sendContentValue),
                 params = sendWireParams,
-                sendId = "__send_4",
+                sendId = "__send_5",
                 eventData = sendData,
                 // SCE_MESH.md §mesh-10.7: the invokeid of the event being
                 // processed now, carried back out as a W3C child's send to its
@@ -774,7 +830,7 @@ class StatechartStaticHostParamsStateMachine(
             // event as an undeclared type, so a wiring mistake cannot read
             // as success.
             if (hostServed == null && !hasEventProcessor("x-sce-host")) {
-                raisePlatformError(StatechartStaticHostParamsEvent.Error.Execution, ErrorReason.PROCESSOR_UNREGISTERED, "<send type='x-sce-host'> names a processor the host declared but never registered", "__send_4")
+                raisePlatformError(StatechartStaticHostParamsEvent.Error.Execution, ErrorReason.PROCESSOR_UNREGISTERED, "<send type='x-sce-host'> names a processor the host declared but never registered", "__send_5")
             }
             false
             }) {
@@ -883,7 +939,7 @@ class StatechartStaticHostParamsStateMachine(
     }
 
     // Exit Actions (W3C SCXML 3.9)
-    // SCE-MAP: statechart_static_host_params.scxml:79 :: _machine
+    // SCE-MAP: statechart_static_host_params.scxml:81 :: _machine
     override fun onExit(state: StatechartStaticHostParamsState) {
         when (state) {
             is StatechartStaticHostParamsState.Done -> onExitOfDone()
@@ -894,15 +950,15 @@ class StatechartStaticHostParamsStateMachine(
 
 
     private fun onExitOfDone() {
-                // SCE-MAP: statechart_static_host_params.scxml:151 :: done :: _state_body
+                // SCE-MAP: statechart_static_host_params.scxml:158 :: done :: _state_body
     }
 
     private fun onExitOfIdle() {
-                // SCE-MAP: statechart_static_host_params.scxml:93 :: idle :: _state_body
+                // SCE-MAP: statechart_static_host_params.scxml:95 :: idle :: _state_body
     }
 
     private fun onExitOfWorking() {
-                // SCE-MAP: statechart_static_host_params.scxml:108 :: working :: _state_body
+                // SCE-MAP: statechart_static_host_params.scxml:110 :: working :: _state_body
                 // W3C SCXML 6.4: Cancel pending invokes for exited state (deferred but not yet executed)
                 cancelPendingInvokesForState(StatechartStaticHostParamsState.Working)
                 // W3C SCXML 6.4: the host's invocation ends with the state
@@ -915,7 +971,7 @@ class StatechartStaticHostParamsStateMachine(
 
 
     // Transition Content (W3C SCXML 3.13)
-    // SCE-MAP: statechart_static_host_params.scxml:79 :: _machine
+    // SCE-MAP: statechart_static_host_params.scxml:81 :: _machine
     override fun executeTransitionContent(source: StatechartStaticHostParamsState, transitionIndex: Int) {
         when (source) {
             is StatechartStaticHostParamsState.Idle -> transitionContentOfIdle(transitionIndex)
@@ -941,7 +997,7 @@ class StatechartStaticHostParamsStateMachine(
 
 
     private fun transitionContentOfIdleAt0() {
-                // SCE-MAP: statechart_static_host_params.scxml:94 :: idle :: _transition_0
+                // SCE-MAP: statechart_static_host_params.scxml:96 :: idle :: _transition_0
 
             if (try { vCount = com.sce.forge.runtime.SceChecked.add(vCount, 1.toUInt()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(StatechartStaticHostParamsEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='count'>: an integer operation overflowed or failed"); true }) {
                 return
@@ -953,13 +1009,13 @@ class StatechartStaticHostParamsStateMachine(
     }
 
     private fun transitionContentOfIdleAt1() {
-                // SCE-MAP: statechart_static_host_params.scxml:99 :: idle :: _transition_1
+                // SCE-MAP: statechart_static_host_params.scxml:101 :: idle :: _transition_1
 
             vCount = 3000000000.toUInt()
     }
 
     private fun transitionContentOfIdleAt2() {
-                // SCE-MAP: statechart_static_host_params.scxml:102 :: idle :: _transition_2
+                // SCE-MAP: statechart_static_host_params.scxml:104 :: idle :: _transition_2
 
             vHuge = 3000000000.toUInt()
     }
@@ -978,7 +1034,7 @@ class StatechartStaticHostParamsStateMachine(
 
 
     private fun transitionContentOfWorkingAt0() {
-                // SCE-MAP: statechart_static_host_params.scxml:145 :: working :: _transition_0
+                // SCE-MAP: statechart_static_host_params.scxml:152 :: working :: _transition_0
 
             if (try { vErrors = com.sce.forge.runtime.SceChecked.add(vErrors, 1.toUInt()); false } catch (_: com.sce.forge.runtime.AlgorithmFailure) { raisePlatformError(StatechartStaticHostParamsEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<assign location='errors'>: an integer operation overflowed or failed"); true }) {
                 return

@@ -591,13 +591,15 @@ class StaticSendNamelistStateMachine(
 
 
             if (run send@{
-            var paramFailed = false
             val sendPayload = mutableMapOf<String, Any?>()
             try {
                 putParam(sendPayload, "zoom", (com.sce.forge.runtime.SceChecked.add(vZoom, 1.toUByte())).toLong())
             } catch (_: com.sce.forge.runtime.AlgorithmFailure) {
-                raisePlatformError(StaticSendNamelistEvent.Error.Execution, ErrorReason.LOCATION_INVALID, "<send> <param name='zoom'> could not be read")
-                paramFailed = true
+                // docs/adr/0167, D1: a value that cannot be computed refuses the event
+                // whole: one error, nothing delivered, and the error ends the block
+                // (W3C SCXML 6.2, 4.9).
+                raisePlatformError(StaticSendNamelistEvent.Error.Execution, ErrorReason.EXPRESSION_FAILED, "<send> <param name='zoom'> could not be computed, so the event is not sent", "__send_1")
+                return@send true
             }
 
             putParam(sendPayload, "layout", (vLayout).declaredName)
@@ -605,7 +607,7 @@ class StaticSendNamelistStateMachine(
             val sendData = buildJsonFromParams(sendPayload)
             // W3C SCXML 6.2: send to this session's external queue
             send(StaticSendNamelistEvent.View.Shown, EventMetadata.sentBy(sessionId, sendId = "__send_1", data = sendData))
-            paramFailed
+            false
             }) {
                 // W3C SCXML 4.9: an error raised while this element was
                 // processed ends the block.

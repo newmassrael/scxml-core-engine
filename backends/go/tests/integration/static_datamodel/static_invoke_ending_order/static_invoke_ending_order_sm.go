@@ -1290,6 +1290,7 @@ func (p *StaticInvokeEndingOrderPolicy) ExecuteTransitionContent(source StaticIn
 		// W3C SCXML G.7: <sce:action name="beforeQuestion">
 		p.actions.BeforeQuestion()
 
+
 	// W3C SCXML 6.2: send id="__send_0"
 	{
 	{

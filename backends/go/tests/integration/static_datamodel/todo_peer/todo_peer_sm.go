@@ -4482,9 +4482,9 @@ func (p *TodoPeerPolicy) ExecuteTransitionContent(source TodoPeerState, transiti
 	{
 	// W3C SCXML 6.2: Evaluate <param> expressions at send time
 	{
-		// W3C SCXML 5.7.1 + 4.9: a <param> that cannot be read is reported
-		// and its pair left out, and the message still goes; the error ends
-		// the block once it has. Read at the end of this element.
+		// W3C SCXML 5.7.1 + 4.9: a <param> a script engine cannot read is
+		// reported and its pair left out, and the message still goes; the
+		// error ends the block once it has. Read at the end of this element.
 		paramFailed := false
 		// W3C SCXML 6.2 / test178: a name may repeat and every value must be
 		// delivered, so this is an ordered list rather than a map. The typed
@@ -4506,17 +4506,15 @@ func (p *TodoPeerPolicy) ExecuteTransitionContent(source TodoPeerState, transiti
 		{
 			var sceFailure scealgorithm.Failure
 			sceValue := func() any { if len(p.vTaking) < 1 { sceFailure.Fail(scealgorithm.Precondition) }; return func() []any { sceItems := make([]any, 0, len(p.vTaking)); for _, sceElement := range p.vTaking { sceItems = append(sceItems, map[string]any{"kind": int64(sceElement.kind), "id": int64(sceElement.id), "field": int64(sceElement.field), "value": sce.Int64PayloadText(sceElement.value), "text": sceElement.text, "wallTime": sce.Int64PayloadText(sceElement.wallTime), "counter": int64(sceElement.counter), "nodeId": sce.Uint64PayloadText(sceElement.nodeId)}) }; return sceItems }() }()
-			if !sceFailure.Failed() {
-				parts = append(parts, sce.EventDataParam{Name: "ops", Value: sceValue})
-			} else {
+			if sceFailure.Failed() {
 				// docs/adr/0086, section 15.6: the list is short of its field's
-				// lower count, so the event is refused whole: one error, nothing
-				// delivered, and the error ends the block (W3C SCXML 6.2.3, 4.9).
+				// lower count, a value the event cannot carry.
 				errEvt := sce.NewPlatformError(TodoPeerEventErrorExecution, sceerrorreason.ErrorReasonParamUnfit, "<send> <param name='ops'> holds fewer elements than the 1 its field's type declares, so the event is not sent")
 				errEvt.Metadata.SendID = "__send_3"
 				engine.Raise(errEvt)
-				return
+				return  // W3C SCXML 6.2 + 4.9: nothing delivered, and the error ends the block
 			}
+			parts = append(parts, sce.EventDataParam{Name: "ops", Value: sceValue})
 		}
 		eventDataStr := sce.BuildJSONFromTypedParams(parts)
 		_ = eventDataStr

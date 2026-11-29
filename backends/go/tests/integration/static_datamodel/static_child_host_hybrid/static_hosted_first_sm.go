@@ -644,6 +644,7 @@ func (p *StaticHostedFirstPolicy) ExecuteEntryActions(state StaticHostedFirstSta
 
 		// W3C SCXML G.7: <sce:action name="first_ran">
 		p.actions.FirstRan()
+
 		}()
 	default:
 		// No entry actions

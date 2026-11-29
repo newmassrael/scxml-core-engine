@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 24758da7d6a9a9d945200e7f03a36808764170ad28e6ad955030c5b680443ce9
+// source-hash: f5c5b4d0e57c506ca10f9785ca07dfc0ea600e1169edc733261c84de27345f77
 // source: static_host_call_arguments.scxml
 
 
@@ -21,7 +21,7 @@
 // entry/exit actions, and event processing.
 
 
-// SCE-MAP: static_host_call_arguments.scxml:17 :: _machine
+// SCE-MAP: static_host_call_arguments.scxml:20 :: _machine
 
 package static_host_call_arguments
 
@@ -168,12 +168,12 @@ func (e StaticHostCallArgumentsEvent) String() string {
 // this machine names when every record schema it holds is in its first
 // revision (docs/adr/0045, section 2). The generator computes it once, so it is
 // the text every backend's constant is.
-const StaticHostCallArgumentsSavedShapeFormat2 = "1d66bba63035b1b4ec33d7d46b2b57bd67d01fc8da43f277cbba640a8108595f"
+const StaticHostCallArgumentsSavedShapeFormat2 = "498b1f0f98ca136c3c1690bb246a0995764b9f6743c72872da2729858c798020"
 
 // StaticHostCallArgumentsSavedShapeFormat2Revised is the shape a format-2 saved state
 // of this machine names when it names a later revision of a record schema or
 // an enum.
-const StaticHostCallArgumentsSavedShapeFormat2Revised = "1ff739666bbb0e49544b4a2d34d41f72695a0db1df86a3763cd391262556113d"
+const StaticHostCallArgumentsSavedShapeFormat2Revised = "24425b7841fb705ef53a7260663cf1d14fcd8ea17f5da7958094e38fff9f44e5"
 
 // StaticHostCallArgumentsSavedEnumKeys names each enum a value of a saved state of
 // this machine is of, by its document (docs/adr/0044): the key `revisions`
@@ -188,10 +188,10 @@ var StaticHostCallArgumentsSavedEnumKeys = [...]string{}
 // one saved at an earlier revision of a record schema is read with each field a
 // later revision added at its default.
 var StaticHostCallArgumentsSavedShape = sce.SavedShape{
-	First:          "1d66bba63035b1b4ec33d7d46b2b57bd67d01fc8da43f277cbba640a8108595f",
-	Revised:        "1ff739666bbb0e49544b4a2d34d41f72695a0db1df86a3763cd391262556113d",
-	Format2First:   "1d66bba63035b1b4ec33d7d46b2b57bd67d01fc8da43f277cbba640a8108595f",
-	Format2Revised: "1ff739666bbb0e49544b4a2d34d41f72695a0db1df86a3763cd391262556113d",
+	First:          "498b1f0f98ca136c3c1690bb246a0995764b9f6743c72872da2729858c798020",
+	Revised:        "24425b7841fb705ef53a7260663cf1d14fcd8ea17f5da7958094e38fff9f44e5",
+	Format2First:   "498b1f0f98ca136c3c1690bb246a0995764b9f6743c72872da2729858c798020",
+	Format2Revised: "24425b7841fb705ef53a7260663cf1d14fcd8ea17f5da7958094e38fff9f44e5",
 	Records: []sce.RecordLineage{
 	},
 	Enums: []sce.EnumLineage{
@@ -222,6 +222,7 @@ func StaticHostCallArgumentsSaveAt(engine *sce.Engine[StaticHostCallArgumentsSta
 	variables := sce.NewJSONObject()
 	variables.Set("level", sce.SavedWriteUint8(p.vLevel))
 	variables.Set("errors", sce.SavedWriteUint8(p.vErrors))
+	variables.Set("followed", sce.SavedWriteUint8(p.vFollowed))
 	var children []sce.SavedChild
 	return sce.SaveSession(engine, &StaticHostCallArgumentsSavedShape, variables,
 		sce.SaveHistory[StaticHostCallArgumentsState, StaticHostCallArgumentsEvent](p, StaticHostCallArgumentsHistories),
@@ -253,6 +254,11 @@ func StaticHostCallArgumentsJudge(saved *sce.SavedState) error {
 	if raw, err := grown.Variable("errors"); err != nil {
 		return err
 	} else if _, err := sce.SavedReadUint8(raw, "errors"); err != nil {
+		return err
+	}
+	if raw, err := grown.Variable("followed"); err != nil {
+		return err
+	} else if _, err := sce.SavedReadUint8(raw, "followed"); err != nil {
 		return err
 	}
 	return sce.JudgeSession[StaticHostCallArgumentsState, StaticHostCallArgumentsEvent](p, grown)
@@ -298,11 +304,20 @@ func StaticHostCallArgumentsRestoreAt(policy *StaticHostCallArgumentsPolicy, sav
 	if err != nil {
 		return nil, err
 	}
+	raw3, err := grown.Variable("followed")
+	if err != nil {
+		return nil, err
+	}
+	read3, err := sce.SavedReadUint8(raw3, "followed")
+	if err != nil {
+		return nil, err
+	}
 	if err := sce.JudgeSession[StaticHostCallArgumentsState, StaticHostCallArgumentsEvent](policy, grown); err != nil {
 		return nil, err
 	}
 	policy.vLevel = read1
 	policy.vErrors = read2
+	policy.vFollowed = read3
 	for _, recorded := range history {
 		policy.SetHistoryValue(recorded.History, recorded.States)
 	}
@@ -395,6 +410,8 @@ type StaticHostCallArgumentsPolicy struct {
 	vLevel uint8
 	// W3C SCXML 5.2: the `errors` datamodel variable, published (`sce:direction="out"`).
 	vErrors uint8
+	// W3C SCXML 5.2: the `followed` datamodel variable, published (`sce:direction="out"`).
+	vFollowed uint8
 	// W3C SCXML 6.4: Parent communication (unbounded — see sce.ParentEventQueue)
 	ParentExternalQueue *sce.ParentEventQueue
 	InvokeID           string
@@ -418,6 +435,7 @@ type StaticHostCallArgumentsPolicy struct {
 func NewStaticHostCallArgumentsPolicy(actions StaticHostCallArgumentsActions) StaticHostCallArgumentsPolicy {
 	var vLevel uint8 = 250
 	var vErrors uint8 = 0
+	var vFollowed uint8 = 0
 	return StaticHostCallArgumentsPolicy{
 		actions: actions,
 		// docs/adr/0045: a session has an id, which a saved state names it by and
@@ -427,6 +445,7 @@ func NewStaticHostCallArgumentsPolicy(actions StaticHostCallArgumentsActions) St
 		SessionID: sce.DrawSessionID(),
 		vLevel: vLevel,
 		vErrors: vErrors,
+		vFollowed: vFollowed,
 	}
 }
 
@@ -451,6 +470,12 @@ func (p *StaticHostCallArgumentsPolicy) Errors() uint8 {
 	return p.vErrors
 }
 
+// Followed reports what the published `followed` datamodel
+// variable holds now (W3C SCXML 5.2). Only the machine writes it.
+func (p *StaticHostCallArgumentsPolicy) Followed() uint8 {
+	return p.vFollowed
+}
+
 // StaticHostCallArgumentsInvokeParams holds the values a parent's `<param>` and
 // `namelist` give this machine's variables before it starts (§scxml-6.4.1). A
 // variable left nil, or absent for an optional one, keeps the value its `<data>`
@@ -458,6 +483,7 @@ func (p *StaticHostCallArgumentsPolicy) Errors() uint8 {
 type StaticHostCallArgumentsInvokeParams struct {
 	VLevel *uint8
 	VErrors *uint8
+	VFollowed *uint8
 }
 
 // AcceptParams gives this machine the values handed carries, each as the
@@ -477,8 +503,15 @@ func (p *StaticHostCallArgumentsPolicy) AcceptParams(handed StaticHostCallArgume
 	} else {
 		vErrors = 0
 	}
+	var vFollowed uint8
+	if handed.VFollowed != nil {
+		vFollowed = *handed.VFollowed
+	} else {
+		vFollowed = 0
+	}
 	p.vLevel = vLevel
 	p.vErrors = vErrors
+	p.vFollowed = vFollowed
 }
 
 
@@ -712,7 +745,7 @@ func (p *StaticHostCallArgumentsPolicy) ClearEventMetadata() {
 // ExecuteEntryActions enters one state (W3C SCXML 3.8): adds it to the
 // configuration, runs its <onentry>, and its <initial> transition's content when
 // its initial state is entered by default.
-//line static_host_call_arguments.scxml:17
+//line static_host_call_arguments.scxml:20
 func (p *StaticHostCallArgumentsPolicy) ExecuteEntryActions(state StaticHostCallArgumentsState, engine *sce.Engine[StaticHostCallArgumentsState, StaticHostCallArgumentsEvent], isDefaultEntry bool) {
 	switch state {
 	default:
@@ -725,7 +758,7 @@ func (p *StaticHostCallArgumentsPolicy) ExecuteEntryActions(state StaticHostCall
 // <initial> content) when the history was taken with nothing recorded. The
 // engine asks for it by the entry set's defaultHistoryContent answer; a history
 // that restored what it recorded runs nothing.
-//line static_host_call_arguments.scxml:17
+//line static_host_call_arguments.scxml:20
 func (p *StaticHostCallArgumentsPolicy) ExecuteHistoryDefaultContent(history sce.HistoryID, engine *sce.Engine[StaticHostCallArgumentsState, StaticHostCallArgumentsEvent]) {
 	// W3C SCXML 3.10.2: no <history> in this document has default content.
 }
@@ -733,7 +766,7 @@ func (p *StaticHostCallArgumentsPolicy) ExecuteHistoryDefaultContent(history sce
 // ExecuteExitActions exits one state (W3C SCXML 3.9): records its histories,
 // runs its <onexit>, cancels its invocations and removes it from the
 // configuration — §scxml-D-exitStates's order.
-//line static_host_call_arguments.scxml:17
+//line static_host_call_arguments.scxml:20
 func (p *StaticHostCallArgumentsPolicy) ExecuteExitActions(state StaticHostCallArgumentsState, engine *sce.Engine[StaticHostCallArgumentsState, StaticHostCallArgumentsEvent], configurationBeforeExit []StaticHostCallArgumentsState) {
 	// §scxml-D-exitStates orders one state's exit as onexit, then
 	// cancelInvoke, then configuration.delete(s), so `In(s)` inside s's own
@@ -750,7 +783,7 @@ func (p *StaticHostCallArgumentsPolicy) ExecuteExitActions(state StaticHostCallA
 // BindCurrentEvent binds the event whose transitions are about to be selected as
 // the _event their guards read (W3C SCXML 5.10) — before the first guard runs,
 // and not for an eventless selection, which has no event of its own.
-//line static_host_call_arguments.scxml:17
+//line static_host_call_arguments.scxml:20
 func (p *StaticHostCallArgumentsPolicy) BindCurrentEvent(event StaticHostCallArgumentsEvent, engine *sce.Engine[StaticHostCallArgumentsState, StaticHostCallArgumentsEvent]) {
 	// This document's guards never read _event, so there is nothing to bind.
 }
@@ -760,7 +793,7 @@ func (p *StaticHostCallArgumentsPolicy) BindCurrentEvent(event StaticHostCallArg
 // that event enables and whose guard holds. The engine walks the atomic states
 // and their ancestors and keeps the ordered set; the null event asks for
 // eventless transitions.
-//line static_host_call_arguments.scxml:17
+//line static_host_call_arguments.scxml:20
 func (p *StaticHostCallArgumentsPolicy) FirstEnabledTransition(state StaticHostCallArgumentsState, event StaticHostCallArgumentsEvent, engine *sce.Engine[StaticHostCallArgumentsState, StaticHostCallArgumentsEvent]) (sce.EnabledTransition[StaticHostCallArgumentsState, sce.HistoryID], bool) {
 	switch state {
 	case StaticHostCallArgumentsStateIdle:
@@ -800,29 +833,47 @@ func (p *StaticHostCallArgumentsPolicy) FirstEnabledTransition(state StaticHostC
 
 // ExecuteTransitionContent runs one transition's executable content (W3C SCXML
 // 3.13), between the microstep's exits and its entries.
-//line static_host_call_arguments.scxml:17
+//line static_host_call_arguments.scxml:20
 func (p *StaticHostCallArgumentsPolicy) ExecuteTransitionContent(source StaticHostCallArgumentsState, transitionIndex int, engine *sce.Engine[StaticHostCallArgumentsState, StaticHostCallArgumentsEvent]) {
 	switch source {
 	case StaticHostCallArgumentsStateIdle:
 		switch transitionIndex {
 		case 0:
-//line static_host_call_arguments.scxml:24
+//line static_host_call_arguments.scxml:28
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
 		// W3C SCXML G.7: <sce:action name="report">
-		{ var sceFailure scealgorithm.Failure; sceArg0 := scealgorithm.AddUint8(&sceFailure, p.vLevel, 1); if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(StaticHostCallArgumentsEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<sce:action name='report'>: an integer operation overflowed or failed")) } else { p.actions.Report(sceArg0) } }
+		if func() bool { var sceFailure scealgorithm.Failure; sceArg0 := scealgorithm.AddUint8(&sceFailure, p.vLevel, 1); if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(StaticHostCallArgumentsEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<sce:action name='report'>: an integer operation overflowed or failed")); return true }; p.actions.Report(sceArg0); return false }() {
+			return  // W3C SCXML 4.9: the error ends the block
+		}
+
+
+
+	if func() bool { var sceFailure scealgorithm.Failure; sceValue := scealgorithm.AddUint8(&sceFailure, p.vFollowed, 1); if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(StaticHostCallArgumentsEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<assign location='followed'>: an integer operation overflowed or failed")); return true }; p.vFollowed = sceValue; return false }() {
+		return  // W3C SCXML 4.9: the error ends the block
+	}
+
 			}()
 		case 1:
-//line static_host_call_arguments.scxml:29
+//line static_host_call_arguments.scxml:34
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 
 		// W3C SCXML G.7: <sce:action name="report">
-		{ var sceFailure scealgorithm.Failure; sceArg0 := scealgorithm.AddUint8(&sceFailure, p.vLevel, 10); if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(StaticHostCallArgumentsEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<sce:action name='report'>: an integer operation overflowed or failed")) } else { p.actions.Report(sceArg0) } }
+		if func() bool { var sceFailure scealgorithm.Failure; sceArg0 := scealgorithm.AddUint8(&sceFailure, p.vLevel, 10); if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(StaticHostCallArgumentsEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<sce:action name='report'>: an integer operation overflowed or failed")); return true }; p.actions.Report(sceArg0); return false }() {
+			return  // W3C SCXML 4.9: the error ends the block
+		}
+
+
+
+	if func() bool { var sceFailure scealgorithm.Failure; sceValue := scealgorithm.AddUint8(&sceFailure, p.vFollowed, 1); if sceFailure.Failed() { engine.Raise(sce.NewPlatformError(StaticHostCallArgumentsEventErrorExecution, sceerrorreason.ErrorReasonExpressionFailed, "<assign location='followed'>: an integer operation overflowed or failed")); return true }; p.vFollowed = sceValue; return false }() {
+		return  // W3C SCXML 4.9: the error ends the block
+	}
+
 			}()
 		case 2:
-//line static_host_call_arguments.scxml:34
+//line static_host_call_arguments.scxml:40
 			// W3C SCXML 4.9: a transition's content is one block; an error ends it.
 			func() {
 

@@ -644,6 +644,7 @@ func (p *StaticHostedSecondPolicy) ExecuteEntryActions(state StaticHostedSecondS
 
 		// W3C SCXML G.7: <sce:action name="second_ran">
 		p.actions.SecondRan()
+
 		}()
 	default:
 		// No entry actions

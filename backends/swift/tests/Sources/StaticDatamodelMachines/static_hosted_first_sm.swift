@@ -351,6 +351,7 @@ public final class StaticHostedFirstPolicy: InvocablePolicy {
 
                 // W3C SCXML G.7: <sce:action name="first_ran">
                 self.actions.firstRan()
+
             }
         default:
             break  // No entry actions

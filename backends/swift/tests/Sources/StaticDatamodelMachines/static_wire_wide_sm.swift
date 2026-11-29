@@ -600,9 +600,9 @@ public final class StaticWireWidePolicy: InvocablePolicy {
 
                 // W3C SCXML 6.2: send id="__send_0"
                 do {
-                    // W3C SCXML 5.7.1 + 4.9: a <param> that cannot be read is reported and its
-                    // pair left out, and the message still goes; the error ends the block once
-                    // it has. Read at the end of this element.
+                    // W3C SCXML 5.7.1 + 4.9: a <param> a script engine cannot read is reported
+                    // and its pair left out, and the message still goes; the error ends the block
+                    // once it has. Read at the end of this element.
                     var paramFailed = false
                     var sendParts: [PayloadPair] = []
                     do {
@@ -613,8 +613,13 @@ public final class StaticWireWidePolicy: InvocablePolicy {
                         let sceValue: WireValue = .signed64((try Checked.sub(self.pendingWideInPayload.small, 1)))
                         sendParts.append(PayloadPair("small", sceValue))
                     } catch {
-                            engine.raise(EventWithMetadata.platformError(StaticWireWideEvent.errorExecution, reason: .expressionFailed, message: "<send> <param name=small> failed to evaluate"))
-                            paramFailed = true
+                            // docs/adr/0167, D1: a value that cannot be computed refuses the
+                            // event whole: one error, nothing delivered, and the error ends the
+                            // block (W3C SCXML 6.2, 4.9).
+                        var sendError = EventWithMetadata.platformError(StaticWireWideEvent.errorExecution, reason: .expressionFailed, message: "<send> <param name=small> could not be computed, so the event is not sent")
+                        sendError.metadata.sendID = "__send_0"
+                        engine.raise(sendError)
+                            break sceBlock
                     }
                     let sendEventData = payloadJSON(sendParts)
                     do {

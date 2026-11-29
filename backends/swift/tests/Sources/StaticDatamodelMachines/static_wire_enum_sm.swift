@@ -647,9 +647,9 @@ public final class StaticWireEnumPolicy: InvocablePolicy {
 
                 // W3C SCXML 6.2: send id="__send_0"
                 do {
-                    // W3C SCXML 5.7.1 + 4.9: a <param> that cannot be read is reported and its
-                    // pair left out, and the message still goes; the error ends the block once
-                    // it has. Read at the end of this element.
+                    // W3C SCXML 5.7.1 + 4.9: a <param> a script engine cannot read is reported
+                    // and its pair left out, and the message still goes; the error ends the block
+                    // once it has. Read at the end of this element.
                     var paramFailed = false
                     var sendParts: [PayloadPair] = []
                     do {
@@ -684,9 +684,9 @@ public final class StaticWireEnumPolicy: InvocablePolicy {
 
                 // W3C SCXML 6.2: send id="__send_1"
                 do {
-                    // W3C SCXML 5.7.1 + 4.9: a <param> that cannot be read is reported and its
-                    // pair left out, and the message still goes; the error ends the block once
-                    // it has. Read at the end of this element.
+                    // W3C SCXML 5.7.1 + 4.9: a <param> a script engine cannot read is reported
+                    // and its pair left out, and the message still goes; the error ends the block
+                    // once it has. Read at the end of this element.
                     var paramFailed = false
                     var sendParts: [PayloadPair] = []
                     do {
@@ -721,9 +721,9 @@ public final class StaticWireEnumPolicy: InvocablePolicy {
 
                 // W3C SCXML 6.2: send id="__send_2"
                 do {
-                    // W3C SCXML 5.7.1 + 4.9: a <param> that cannot be read is reported and its
-                    // pair left out, and the message still goes; the error ends the block once
-                    // it has. Read at the end of this element.
+                    // W3C SCXML 5.7.1 + 4.9: a <param> a script engine cannot read is reported
+                    // and its pair left out, and the message still goes; the error ends the block
+                    // once it has. Read at the end of this element.
                     var paramFailed = false
                     var sendParts: [PayloadPair] = []
                     do {
