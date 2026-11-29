@@ -17,6 +17,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod common;
+
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -628,16 +630,16 @@ fn rust_unit(path: &Path) -> String {
     files.remove(0)
 }
 
-/// The fields of `self` an impl reads, in the order it reads them.
-#[derive(Default)]
-struct SelfFields(Vec<String>);
+/// The fields of the value named `.0` an impl item reads, in the order it
+/// reads them: `self` in `atom`, the record a selector of `ATOMS` is handed.
+struct FieldsOf(&'static str, Vec<String>);
 
-impl<'ast> syn::visit::Visit<'ast> for SelfFields {
+impl<'ast> syn::visit::Visit<'ast> for FieldsOf {
     fn visit_expr_field(&mut self, field: &'ast syn::ExprField) {
         use quote::ToTokens;
         if let syn::Expr::Path(base) = field.base.as_ref() {
-            if base.path.is_ident("self") {
-                self.0.push(field.member.to_token_stream().to_string());
+            if base.path.is_ident(self.0) {
+                self.1.push(field.member.to_token_stream().to_string());
             }
         }
         syn::visit::visit_expr_field(self, field);
@@ -646,8 +648,8 @@ impl<'ast> syn::visit::Visit<'ast> for SelfFields {
 
 /// Each type `text`, a Rust file, makes a key of the runtime's map
 /// (`impl ::sce_portable_bytes::MapKey for <type>`), with the fields of it whose
-/// atoms the key is, in order; read off the syntax tree. The impl's `atoms` and
-/// its `atom` name the same fields in the same order.
+/// atoms the key is, in order; read off the syntax tree. The impl's `ATOMS`
+/// counts the fields its `atom` reads, in the same order.
 fn map_key_impls(text: &str) -> Vec<(String, Vec<String>)> {
     use quote::ToTokens;
     let tree = syn::parse_file(text).expect("the unit parses as Rust");
@@ -666,23 +668,24 @@ fn map_key_impls(text: &str) -> Vec<(String, Vec<String>)> {
             if named != ["sce_portable_bytes", "MapKey"] {
                 return None;
             }
-            let fields_of = |name: &str| {
-                let mut read = SelfFields::default();
-                for item in &implemented.items {
-                    if let syn::ImplItem::Fn(function) = item {
-                        if function.sig.ident == name {
-                            syn::visit::Visit::visit_impl_item_fn(&mut read, function);
-                        }
+            let mut atoms = FieldsOf("key", Vec::new());
+            let mut atom = FieldsOf("self", Vec::new());
+            for item in &implemented.items {
+                match item {
+                    syn::ImplItem::Const(count) if count.ident == "ATOMS" => {
+                        syn::visit::Visit::visit_impl_item_const(&mut atoms, count);
                     }
+                    syn::ImplItem::Fn(function) if function.sig.ident == "atom" => {
+                        syn::visit::Visit::visit_impl_item_fn(&mut atom, function);
+                    }
+                    _ => {}
                 }
-                read.0
-            };
+            }
+            let (atoms, atom) = (atoms.1, atom.1);
             let ty = implemented.self_ty.to_token_stream().to_string();
-            let atoms = fields_of("atoms");
-            let atom = fields_of("atom");
             assert_eq!(
                 atoms, atom,
-                "{ty}: `atoms` and `atom` name one sequence of fields"
+                "{ty}: `ATOMS` and `atom` name one sequence of fields"
             );
             Some((ty, atom))
         })
@@ -740,6 +743,95 @@ fn a_rust_record_or_enum_unit_is_a_key_of_the_runtimes_map() {
     assert!(
         map_key_impls(&unit).is_empty(),
         "a record with a float field is no key:\n{unit}"
+    );
+}
+
+/// docs/adr/0108, D1: a unit that makes its type a key holds no operator and no
+/// index of its own, so a consumer that denies the panic-free lints
+/// (`sce_build::rust_lint_policy`) on the crate that holds it compiles it as it
+/// is. A record's count of atoms is a constant the compiler sums from its
+/// fields' types (`RecordAtoms`), not a sum the file computes. Read over a
+/// record of two integers, a record of a number, a truth value and a bounded
+/// text, and an enum, compiled as one crate of sibling modules against the
+/// runtime.
+///
+/// A probe that adds two numbers is run with the same flags first and must be
+/// refused: on a toolchain where the lints judged nothing, every unit would
+/// pass.
+#[test]
+fn a_rust_key_unit_is_clean_under_the_panic_free_lints() {
+    use sce_build::rust_lint_policy::PANIC_FREE_LINTS;
+    let Some(clippy) = sce_build::toolchain::locate("clippy-driver") else {
+        sce_build::toolchain::skipped(
+            "a_rust_key_unit_is_clean_under_the_panic_free_lints: clippy-driver not on PATH",
+        );
+        return;
+    };
+    let scratch = tempfile::tempdir().expect("a scratch directory");
+    let runtime = common::rust_runtime::rustc_flags(scratch.path());
+    let lint = |crate_name: &str, src: &Path| {
+        let mut command = Command::new(&clippy);
+        command
+            .args(["--edition", "2021", "--crate-type", "rlib"])
+            .args(["--crate-name", crate_name])
+            .args(&runtime);
+        for name in PANIC_FREE_LINTS {
+            command.args(["-D", name]);
+        }
+        command
+            .arg("--out-dir")
+            .arg(scratch.path())
+            .arg(src)
+            .output()
+            .expect("run clippy-driver")
+    };
+
+    let probe = scratch.path().join("probe.rs");
+    std::fs::write(
+        &probe,
+        "pub fn sum(a: usize, b: usize) -> usize {\n    a + b\n}\n",
+    )
+    .expect("write the probe");
+    let refused = lint("probe", &probe);
+    let said = String::from_utf8_lossy(&refused.stderr).into_owned();
+    assert!(
+        !refused.status.success()
+            && (said.contains("arithmetic_side_effects")
+                || said.contains("arithmetic-side-effects")),
+        "clippy-driver let an addition through under -D clippy::arithmetic_side_effects, \
+         so a clean unit below would prove nothing.\nstderr:\n{said}",
+    );
+
+    let units = [
+        ("map_peer_key", fixtures().join("map_peer_key.scxml")),
+        ("map_face", fixtures().join("map_face.scxml")),
+        (
+            "put_outcome",
+            repo_root().join("stdlib/collection/put_outcome.scxml"),
+        ),
+    ];
+    let mut library = String::new();
+    for (name, document) in &units {
+        let text = rust_unit(document);
+        assert!(
+            !map_key_impls(&text).is_empty(),
+            "{name}: the unit makes no type a key, so its lint run proves nothing:\n{text}"
+        );
+        let path = scratch.path().join(format!("{name}.rs"));
+        std::fs::write(&path, text).expect("write a unit");
+        library.push_str(&format!(
+            "#[path = {:?}]\npub mod {name};\n",
+            path.to_string_lossy()
+        ));
+    }
+    let root = scratch.path().join("keys.rs");
+    std::fs::write(&root, library).expect("write the crate root");
+    let linted = lint("keys", &root);
+    assert!(
+        linted.status.success(),
+        "a generated Rust key unit is not clean under the panic-free lints \
+         {PANIC_FREE_LINTS:?}.\nstderr:\n{}",
+        String::from_utf8_lossy(&linted.stderr),
     );
 }
 

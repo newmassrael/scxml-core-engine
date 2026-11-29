@@ -116,5 +116,5 @@ pub fn atom(a: KeyAtom<'_>, b: KeyAtom<'_>) -> Ordering {
 /// may be compared with a value of another type that has the same atoms, as a
 /// map looks one up.
 pub fn keys<A: MapKey + ?Sized, B: MapKey + ?Sized>(a: &A, b: &B) -> Ordering {
-    list(a.atoms(), b.atoms(), |at| atom(a.atom(at), b.atom(at)))
+    list(A::ATOMS, B::ATOMS, |at| atom(a.atom(at), b.atom(at)))
 }

@@ -38,12 +38,11 @@ pub struct GcraDecisionPayload {
 /// docs/adr/0108, D1: a payload is a key of a map by its fields' atoms, in the
 /// order its schema declares the fields.
 impl ::sce_portable_bytes::MapKey for GcraDecisionPayload {
-    #[inline]
-    fn atoms(&self) -> usize {
-        ::sce_portable_bytes::MapKey::atoms(&self.admitted)
-            + ::sce_portable_bytes::MapKey::atoms(&self.tat)
-            + ::sce_portable_bytes::MapKey::atoms(&self.retry_after)
-    }
+    const ATOMS: usize = ::sce_portable_bytes::RecordAtoms::<Self>::new()
+        .field(|key| &key.admitted)
+        .field(|key| &key.tat)
+        .field(|key| &key.retry_after)
+        .atoms();
     #[inline]
     fn atom(&self, at: usize) -> ::sce_portable_bytes::KeyAtom<'_> {
         ::sce_portable_bytes::FieldAtoms::at(at)

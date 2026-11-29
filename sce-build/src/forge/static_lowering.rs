@@ -7475,18 +7475,18 @@ impl StaticTarget for RustTarget {
         Some(rust_map_type(key, value, &capacity.to_string()))
     }
     // The runtime's `MapKey`: each field's atoms, in the order the schema
-    // declares the fields.
+    // declares the fields, their count summed by the compiler from the fields'
+    // types (`RecordAtoms`), so the file holds no arithmetic of its own.
     fn map_key_record_def(
         &self,
         ty: &str,
         fields: &[String],
         _schema: &EntrySchema,
     ) -> Option<String> {
-        let atoms = fields
+        let counted: String = fields
             .iter()
-            .map(|field| format!("::sce_rust_runtime::MapKey::atoms(&self.{field})"))
-            .collect::<Vec<_>>()
-            .join("\n            + ");
+            .map(|field| format!("\n        .field(|key| &key.{field})"))
+            .collect();
         let named: String = fields
             .iter()
             .map(|field| format!("\n            .field(&self.{field})"))
@@ -7495,9 +7495,8 @@ impl StaticTarget for RustTarget {
             "/// docs/adr/0108, D1: a `{ty}` is a key of a map by its fields' atoms, in the \
              order its schema declares the fields.\n\
              impl ::sce_rust_runtime::MapKey for {ty} {{\n    \
-             #[inline]\n    \
-             fn atoms(&self) -> usize {{\n        \
-             {atoms}\n    }}\n    \
+             const ATOMS: usize = ::sce_rust_runtime::RecordAtoms::<Self>::new(){counted}\n        \
+             .atoms();\n    \
              #[inline]\n    \
              fn atom(&self, at: usize) -> ::sce_rust_runtime::KeyAtom<'_> {{\n        \
              ::sce_rust_runtime::FieldAtoms::at(at){named}\n            .atom()\n    }}\n}}"
@@ -7510,8 +7509,7 @@ impl StaticTarget for RustTarget {
             "/// docs/adr/0108, D1: a value of `{ty}` is a key of a map by the number its \
              document declares for it.\n\
              impl ::sce_rust_runtime::MapKey for {ty} {{\n    \
-             #[inline]\n    \
-             fn atoms(&self) -> usize {{\n        1\n    }}\n    \
+             const ATOMS: usize = 1;\n    \
              #[inline]\n    \
              fn atom(&self, _at: usize) -> ::sce_rust_runtime::KeyAtom<'_> {{\n        \
              ::sce_rust_runtime::KeyAtom::Integer(::core::convert::From::from(self.to_underlying()))\n    \

@@ -334,7 +334,7 @@ pub use sce_portable_bytes as portable;
 pub use sce_portable_bytes::{
     BoundedMap, BoundedSet, DefaultMapStorage, FieldAtoms, FromSeed, Inline, KeyAtom, LendRefused,
     Lent, LentCell, LentIndexed, LentIndexedSlot, LentSlot, Linear, MapCursor, MapFound, MapKey,
-    MapSeed, MapSeeds, MapSlot, MapStorage, PutOutcome, RemoveOutcome,
+    MapSeed, MapSeeds, MapSlot, MapStorage, PutOutcome, RecordAtoms, RemoveOutcome,
 };
 
 /// A seed for the maps of one machine, drawn from the operating system's

@@ -300,7 +300,7 @@ impl KeyAtom<'_> {
 /// is its fields' atoms in the order its schema declares the fields.
 ///
 /// A map compares two keys atom by atom and hashes a key's atoms
-/// (docs/adr/0108, D8), both through these two functions and nothing else, so
+/// (docs/adr/0108, D8), both through these two items and nothing else, so
 /// its equality and its hash agree by construction. A key may therefore be
 /// looked up by a value of another type that has the same atoms: a literal or a
 /// value of another width for an integer, a text slice for a bounded text, a
@@ -308,19 +308,19 @@ impl KeyAtom<'_> {
 /// map's code is compiled for the key's type, so comparing two integer keys is
 /// comparing two integers.
 pub trait MapKey {
-    /// How many atoms the key is: one, or for a record the sum of its fields'.
-    fn atoms(&self) -> usize;
-    /// The atom at position `at`, below [`Self::atoms`].
+    /// How many atoms a key of the type is: one, or for a record the sum of its
+    /// fields' ([`RecordAtoms`]). The sequence is fixed (docs/adr/0108, D1), so
+    /// the count is the type's and not a value's, and a record's is summed where
+    /// it is compiled.
+    const ATOMS: usize;
+    /// The atom at position `at`, below [`Self::ATOMS`].
     fn atom(&self, at: usize) -> KeyAtom<'_>;
 }
 
 macro_rules! integer_key {
     ($($t:ty),*) => {$(
         impl MapKey for $t {
-            #[inline]
-            fn atoms(&self) -> usize {
-                1
-            }
+            const ATOMS: usize = 1;
             #[inline]
             fn atom(&self, _at: usize) -> KeyAtom<'_> {
                 KeyAtom::Integer(i128::from(*self))
@@ -331,10 +331,7 @@ macro_rules! integer_key {
 integer_key!(u8, u16, u32, u64, i8, i16, i32, i64);
 
 impl MapKey for bool {
-    #[inline]
-    fn atoms(&self) -> usize {
-        1
-    }
+    const ATOMS: usize = 1;
     #[inline]
     fn atom(&self, _at: usize) -> KeyAtom<'_> {
         KeyAtom::Truth(*self)
@@ -344,10 +341,7 @@ impl MapKey for bool {
 macro_rules! bytes_key {
     ($(($($generics:tt)*) $t:ty => |$key:ident| $bytes:expr;)*) => {$(
         impl<$($generics)*> MapKey for $t {
-            #[inline]
-            fn atoms(&self) -> usize {
-                1
-            }
+            const ATOMS: usize = 1;
             #[inline]
             fn atom(&self, _at: usize) -> KeyAtom<'_> {
                 let $key = self;
@@ -368,10 +362,7 @@ bytes_key! {
 
 #[cfg(feature = "alloc")]
 impl MapKey for alloc::string::String {
-    #[inline]
-    fn atoms(&self) -> usize {
-        1
-    }
+    const ATOMS: usize = 1;
     #[inline]
     fn atom(&self, _at: usize) -> KeyAtom<'_> {
         KeyAtom::Bytes(self.as_bytes())
@@ -379,13 +370,66 @@ impl MapKey for alloc::string::String {
 }
 
 impl<T: MapKey + ?Sized> MapKey for &T {
-    #[inline]
-    fn atoms(&self) -> usize {
-        (**self).atoms()
-    }
+    const ATOMS: usize = T::ATOMS;
     #[inline]
     fn atom(&self, at: usize) -> KeyAtom<'_> {
         (**self).atom(at)
+    }
+}
+
+/// How many atoms a record's canonical form is, its fields' summed in the order
+/// its schema declares the fields: what a generated record's [`MapKey::ATOMS`]
+/// is, `RecordAtoms::<Self>::new().field(|key| &key.a).field(|key| &key.b).atoms()`.
+///
+/// Each field is named by a function that selects it from the record, which is
+/// never called: it gives the field's type, whose [`MapKey::ATOMS`] is added,
+/// so the sum is the compiler's, made where the record is compiled, and a
+/// generated file holds no arithmetic of its own for it.
+pub struct RecordAtoms<R: ?Sized> {
+    atoms: usize,
+    record: PhantomData<fn(&R)>,
+}
+
+impl<R: ?Sized> RecordAtoms<R> {
+    /// No field of the record named yet.
+    #[inline]
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            atoms: 0,
+            record: PhantomData,
+        }
+    }
+
+    /// The next field of the record, the one `_select` reads.
+    ///
+    /// # Panics
+    ///
+    /// When the record is more atoms than a `usize` counts; evaluated for a
+    /// [`MapKey::ATOMS`], that is a build error.
+    #[inline]
+    #[must_use]
+    pub const fn field<T: MapKey + ?Sized>(self, _select: fn(&R) -> &T) -> Self {
+        match self.atoms.checked_add(T::ATOMS) {
+            Some(atoms) => Self {
+                atoms,
+                record: PhantomData,
+            },
+            None => panic!("a record is more atoms than a usize counts"),
+        }
+    }
+
+    /// The record's atoms, every field named.
+    #[inline]
+    #[must_use]
+    pub const fn atoms(self) -> usize {
+        self.atoms
+    }
+}
+
+impl<R: ?Sized> Default for RecordAtoms<R> {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -416,7 +460,7 @@ impl<'k> FieldAtoms<'k> {
         if self.found.is_some() {
             return self;
         }
-        let atoms = field.atoms();
+        let atoms = T::ATOMS;
         if self.rest < atoms {
             Self {
                 rest: 0,
@@ -448,14 +492,13 @@ impl<'k> FieldAtoms<'k> {
 /// Whether `a` and `b` are one key: the same sequence of atoms ([`MapKey`]).
 #[inline]
 fn same_key<A: MapKey + ?Sized, B: MapKey + ?Sized>(a: &A, b: &B) -> bool {
-    let atoms = a.atoms();
-    atoms == b.atoms() && (0..atoms).all(|at| a.atom(at) == b.atom(at))
+    A::ATOMS == B::ATOMS && (0..A::ATOMS).all(|at| a.atom(at) == b.atom(at))
 }
 
 /// The hash of `key` under `seed`: SipHash-1-3 of its atoms' canonical bytes.
 fn hash_of<Q: MapKey + ?Sized>(seed: &MapSeed, key: &Q) -> u64 {
     let mut sip = SipHash13::new(seed);
-    for at in 0..key.atoms() {
+    for at in 0..Q::ATOMS {
         key.atom(at).hash_into(&mut sip);
     }
     sip.finish()
@@ -2945,7 +2988,7 @@ mod tests {
     #[test]
     fn a_record_key_is_its_fields_atoms_in_order() {
         let pair = Pair { low: 1, high: 2 };
-        assert_eq!(pair.atoms(), 2);
+        assert_eq!(Pair::ATOMS, 2);
         assert_eq!(pair.atom(0), KeyAtom::Integer(1));
         assert_eq!(pair.atom(1), KeyAtom::Integer(2));
         assert!(same_key(&pair, &Pair { low: 1, high: 2 }));
@@ -3040,9 +3083,10 @@ mod tests {
     }
 
     impl MapKey for Pair {
-        fn atoms(&self) -> usize {
-            self.low.atoms() + self.high.atoms()
-        }
+        const ATOMS: usize = RecordAtoms::<Self>::new()
+            .field(|key| &key.low)
+            .field(|key| &key.high)
+            .atoms();
         fn atom(&self, at: usize) -> KeyAtom<'_> {
             FieldAtoms::at(at).field(&self.low).field(&self.high).atom()
         }
@@ -4047,9 +4091,7 @@ mod tests {
     }
 
     impl MapKey for Watched<'_> {
-        fn atoms(&self) -> usize {
-            1
-        }
+        const ATOMS: usize = 1;
         fn atom(&self, at: usize) -> KeyAtom<'_> {
             self.reads.set(self.reads.get() + 1);
             self.key.atom(at)

@@ -38,12 +38,11 @@ pub struct CausalEntryPayload {
 /// docs/adr/0108, D1: a payload is a key of a map by its fields' atoms, in the
 /// order its schema declares the fields.
 impl ::sce_portable_bytes::MapKey for CausalEntryPayload {
-    #[inline]
-    fn atoms(&self) -> usize {
-        ::sce_portable_bytes::MapKey::atoms(&self.hi)
-            + ::sce_portable_bytes::MapKey::atoms(&self.lo)
-            + ::sce_portable_bytes::MapKey::atoms(&self.seq)
-    }
+    const ATOMS: usize = ::sce_portable_bytes::RecordAtoms::<Self>::new()
+        .field(|key| &key.hi)
+        .field(|key| &key.lo)
+        .field(|key| &key.seq)
+        .atoms();
     #[inline]
     fn atom(&self, at: usize) -> ::sce_portable_bytes::KeyAtom<'_> {
         ::sce_portable_bytes::FieldAtoms::at(at)

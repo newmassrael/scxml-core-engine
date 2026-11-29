@@ -15,7 +15,10 @@
   key's canonical form is a fixed sequence of atoms (an integer, a `bool`, a byte string), and a map compares two keys
   atom by atom and hashes a key's atoms, both read through one function of the key's type, on the consumer's
   measurement that a Rust lookup compared keys through a dynamic call and wrote the probe's bytes once more to count
-  them.
+  them. Amended 2026-11-29 (D8, Order of work step 9): Rust's count of a key's atoms is a constant of the key's type,
+  since D1 fixes the sequence, so a record's count is summed by the compiler from its fields' types (an overflow is a
+  build error) and a generated file holds no arithmetic operator for it, on a consumer's build that denies
+  `clippy::arithmetic_side_effects` on the crate that holds the generated units and refused their sum.
   Amended by: ADR 0154 (proposed 2026-11-28), D2, D4 "Storage" and D8: Rust has two storages a host lends, sized at
   run time, a host reads the slot each entry is held in, and a map an algorithm builds or copies is kept in the
   owned storage of the map it follows.
@@ -356,7 +359,8 @@ written in order: an integer as the 16 little-endian bytes of its 128-bit value,
 as its length in eight little-endian bytes and then its bytes. A lane reads a key's atoms through functions of the
 key's type that the compiler resolves where the map's code is built for that type, never through a function the
 lookup is handed at run time, so a lookup of an integer key compares two integers and a lookup of a text key
-compares two byte strings. Rust's `MapKey` is that pair of functions (`atoms`, `atom`); C11's map macros will give
+compares two byte strings. Rust's `MapKey` is that pair: `ATOMS`, the count, a constant of the key's type because
+D1 fixes the sequence (amended 2026-11-29; it was a function of the value), and the function `atom`; C11's map macros will give
 each key type its own comparison of atoms in place of the function pointer a lookup is handed today (Order of work,
 step 9). The hash appears in no output, order or saved form, so a
 seed that differs between runs, engines or a save and its restore changes nothing a document or a scenario sees.
@@ -546,9 +550,10 @@ section.
    (`gen_cases.py`), and the Interpreter's algorithm runner hands an `inout` slot its holder. Moved out of step 7 so
    that step could land on the scenarios that already held it on all three lanes.
 8. C++, Kotlin, Go, Python, Swift, one landing each, each removing its `generate/unsupported-feature`.
-9. (Amended 2026-11-28.) A key's atoms (D1, D8). Rust first: `MapKey` is `atoms` and `atom` over `KeyAtom`, a record's
-   generated impl names its fields through `FieldAtoms`, and `KeyFeed` is gone; the hash of every key is the bytes
-   it was. C11 next: the map macros declare, for each key type, the function that reads a key's atom at a position,
+9. (Amended 2026-11-28 and 2026-11-29.) A key's atoms (D1, D8). Rust first: `MapKey` is the constant `ATOMS` and
+   the function `atom` over `KeyAtom`, a record's generated impl names its fields through `RecordAtoms`, which
+   sums their types' counts where the record is compiled, and `FieldAtoms`, which reads the atom at a position, and
+   `KeyFeed` is gone; the hash of every key is the bytes it was. C11 next: the map macros declare, for each key type, the function that reads a key's atom at a position,
    and a lookup of a map type compares atoms through it, in place of `sce_map_feed_fn` and the byte window
    `sce_map_same_key` holds two keys' bytes in.
 

@@ -10,7 +10,7 @@
 use core::cmp::Ordering;
 
 use sce_portable_bytes::{
-    compare, BoundedSet, FieldAtoms, Inline, KeyAtom, MapKey, MapSeed, PutOutcome,
+    compare, BoundedSet, FieldAtoms, Inline, KeyAtom, MapKey, MapSeed, PutOutcome, RecordAtoms,
 };
 
 /// A record key of three fields, made a key as a generated record is: its
@@ -23,9 +23,11 @@ struct Route {
 }
 
 impl MapKey for Route {
-    fn atoms(&self) -> usize {
-        self.area.atoms() + self.name.atoms() + self.up.atoms()
-    }
+    const ATOMS: usize = RecordAtoms::<Self>::new()
+        .field(|key| &key.area)
+        .field(|key| &key.name)
+        .field(|key| &key.up)
+        .atoms();
 
     fn atom(&self, at: usize) -> KeyAtom<'_> {
         FieldAtoms::at(at)

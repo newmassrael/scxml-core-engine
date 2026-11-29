@@ -37,11 +37,10 @@ pub struct OrderingSlotPayload {
 /// docs/adr/0108, D1: a payload is a key of a map by its fields' atoms, in the
 /// order its schema declares the fields.
 impl ::sce_portable_bytes::MapKey for OrderingSlotPayload {
-    #[inline]
-    fn atoms(&self) -> usize {
-        ::sce_portable_bytes::MapKey::atoms(&self.seq)
-            + ::sce_portable_bytes::MapKey::atoms(&self.arrived_at_ms)
-    }
+    const ATOMS: usize = ::sce_portable_bytes::RecordAtoms::<Self>::new()
+        .field(|key| &key.seq)
+        .field(|key| &key.arrived_at_ms)
+        .atoms();
     #[inline]
     fn atom(&self, at: usize) -> ::sce_portable_bytes::KeyAtom<'_> {
         ::sce_portable_bytes::FieldAtoms::at(at)

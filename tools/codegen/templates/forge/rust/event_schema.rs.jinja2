@@ -63,12 +63,11 @@ pub struct {{ payload_struct_name }} {
 /// docs/adr/0108, D1: a payload is a key of a map by its fields' atoms, in the
 /// order its schema declares the fields.
 impl ::sce_portable_bytes::MapKey for {{ payload_struct_name }} {
-    #[inline]
-    fn atoms(&self) -> usize {
+    const ATOMS: usize = ::sce_portable_bytes::RecordAtoms::<Self>::new()
 {% for field in rust_map_key_fields %}
-        {% if not loop.first %}+ {% endif %}::sce_portable_bytes::MapKey::atoms(&self.{{ field }})
+        .field(|key| &key.{{ field }})
 {% endfor %}
-    }
+        .atoms();
     #[inline]
     fn atom(&self, at: usize) -> ::sce_portable_bytes::KeyAtom<'_> {
         ::sce_portable_bytes::FieldAtoms::at(at)
