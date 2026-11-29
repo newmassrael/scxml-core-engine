@@ -1197,6 +1197,39 @@ From a downstream consumer's review:
 - C5. A snapshot of a value shared across execution contexts (read-copy-update) is the seam's, behind the door, and
   not the value's: stated in Not in scope.
 
+## Decided while building
+
+Step 3, the sizes, the depth and the JSON Schema (`sce-build/src/forge/value_type/node_bound.rs`, the JSON Schema's
+arm in `value_type.rs`; `sce-build/tests/an_inductive_type_is_sized_by_its_node_bound.rs`):
+
+1. **An absent child in a record's field is left out of a CBOR encoding, and counted as left out.** ADR 0101 section
+   2.1 leaves out a record's field that is absent, and the size calculus counts such a field present (ADR 0086 section
+   2.1), which is exact for a type whose largest value holds every optional present. A term within its node bound
+   holds absent children at its leaves, so `C` of a member's type counts a field whose optional child is absent as
+   left out with its key, the map's head over the fields written: the last link of a chain is 9 bytes and not 15, and
+   `C` stays exact as D4 asks. JSON writes the key and `null`, as the wire does, and an absent element of a list is
+   `null` and `0xf6` in either form.
+2. **A depth bound at or above the node bound is computed without the level index**, since no path of a term of `B`
+   nodes holds more than `B`; below it, the terms of at most `d` levels are computed from those of `d - 1`.
+3. **A use's `$defs` hold the members a `$ref` reaches**, each once under `<document>/<member>`, as the schema of
+   every type gathers the records it holds. A union member's case writes its record member's fields inline, as ADR
+   0092 section 3.1 writes a case's record so that a converter can prove the cases disjoint, so a record member held
+   only as a case has no entry of its own. D4's "a `$defs` entry per member" is read as one entry for each member the
+   value can hold.
+4. **A size is computed where a size is read, for that use's bounds.** Amendment 8's "once per member up to the
+   largest bound used" is met in what it excludes, a variable or an algorithm, which reads no size, and in its cost:
+   one computation yields every smaller bound on its way, in the time D4 states. A memo across a build is not kept:
+   the folds are pure functions of a type and the scope it is read in, each pass reads the scope again from its
+   imports, and a memo would need a place outside both.
+5. **The longest pointer of an inductive type is not computed in this step.** It is what a lift's refusal names a
+   place by (ADR 0087 section 2.4), and the lift of an inductive type is D4's streaming reader of step 6, which states
+   it; until then the pointer's fold refuses the type as before, and a lift of it with it.
+6. **The GBNF fold refuses a member's type by a reason of its own**, a grammar that states a node bound only by
+   unfolding the type (`GrammarError::NoExactGrammar`), which a position that asks for a grammar reports in its own
+   refusal (a model's answer: `validation/model-answer-schema`). D14's code `inductive/no-exact-grammar`, which would
+   class that refusal by its own code at its position, is not made in this step, and no step of the order of work
+   names it: it stays open.
+
 ## Sources
 
 Goguen, Thatcher, Wagner and Wright 1977 ("Initial algebra semantics and continuous algebras", Journal of the ACM
