@@ -7962,9 +7962,10 @@ impl ForgeDocument {
 /// src>`, the document the properties are of; any number of `<sce:observer id
 /// src>`, each a statechart that takes every observation as its event and
 /// remembers what a property needs; at most one `<sce:assume>`, what the
-/// machine assumes of its environment; and one `<sce:guarantee>`, what the
-/// machine guarantees under it. Each holds properties in the five forms of
-/// D15 ([`PropertyForm`]), each named by the `sce:req` token it states. The
+/// machine assumes of its environment, which may also hold one `<sce:arrival
+/// when="settled"/>`; and one `<sce:guarantee>`, what the machine guarantees
+/// under it. Each holds properties in the five forms of D15
+/// ([`PropertyForm`]), each named by the `sce:req` token it states. The
 /// parser holds the document to its shape; what a condition reads, and which
 /// forms the model has a translation for, are judged where the machine is in
 /// hand (`crate::formal::properties`).
@@ -7982,6 +7983,12 @@ pub struct PropertiesModel {
     /// assumes of the events that come to it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub assumptions: Vec<Property>,
+    /// `<sce:arrival when="settled"/>` in `<sce:assume>`: the host gives the
+    /// machine its next event from outside only when it is settled, running
+    /// with its macrostep ended and its external queue empty. A form of its
+    /// own, written only as an assumption, since no observation shows it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub arrives_settled: bool,
     /// The properties of `<sce:guarantee>` in document order: what the machine
     /// guarantees while its assumptions hold.
     pub guarantees: Vec<Property>,
@@ -8063,8 +8070,9 @@ impl PropertyForm {
 /// Schema (per `<scxml sce:kind="exploration">` body): one `<sce:machine
 /// src>`, the document explored; and at most one `<sce:outside most>`
 /// holding one `<sce:event name>` per event that may come from outside, with
-/// `most` the most of them that come in one run. A document with no
-/// `<sce:outside>` lets none come.
+/// `most` the most of them that come in one run, written exactly where the
+/// properties do not assume `<sce:arrival when="settled"/>`. A document with
+/// no `<sce:outside>` lets none come.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct ExplorationModel {
@@ -8075,8 +8083,11 @@ pub struct ExplorationModel {
     /// The names of the events that may come from outside, in document order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub outside: Vec<String>,
-    /// The most events that come from outside in one run.
-    pub most: u32,
+    /// The most events that come from outside in one run; none where the
+    /// properties assume that the environment waits for the machine to
+    /// settle (`<sce:arrival when="settled"/>`), which counts no arrival.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub most: Option<u32>,
     /// Post-preprocessor source position of the `<scxml
     /// sce:kind="exploration">` root element, which a refusal of the document
     /// as a whole names.

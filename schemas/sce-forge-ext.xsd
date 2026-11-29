@@ -998,8 +998,8 @@
        sce:req token it states. The forms are declared here, local to the
        two blocks that hold them, because `step` names another element
        globally (a step of a cycle). -->
-  <xs:complexType name="propertyFormsType">
-    <xs:choice minOccurs="0" maxOccurs="unbounded">
+  <xs:group name="propertyForms">
+    <xs:choice>
       <xs:element name="always">
         <xs:complexType>
           <xs:attribute name="req" type="xs:string"/>
@@ -1033,14 +1033,37 @@
         </xs:complexType>
       </xs:element>
     </xs:choice>
-  </xs:complexType>
+  </xs:group>
 
-  <xs:element name="assume" type="sce:propertyFormsType"/>
+  <!-- An assumption holds the forms and, at most once, `arrival` (D15, the
+       amendment of 2026-11-29): `when="settled"` states that the host gives
+       the next event from outside only when the machine is settled. A form of
+       its own, written only here: no observation shows it. -->
+  <xs:element name="assume">
+    <xs:complexType>
+      <xs:choice minOccurs="0" maxOccurs="unbounded">
+        <xs:group ref="sce:propertyForms"/>
+        <xs:element name="arrival">
+          <xs:complexType>
+            <xs:attribute name="when" type="xs:string"/>
+          </xs:complexType>
+        </xs:element>
+      </xs:choice>
+    </xs:complexType>
+  </xs:element>
 
-  <xs:element name="guarantee" type="sce:propertyFormsType"/>
+  <xs:element name="guarantee">
+    <xs:complexType>
+      <xs:choice minOccurs="0" maxOccurs="unbounded">
+        <xs:group ref="sce:propertyForms"/>
+      </xs:choice>
+    </xs:complexType>
+  </xs:element>
 
   <!-- The events that may come from outside, one `event` each, and the
-       most that come in one run. `event` is local, as the forms are. -->
+       most that come in one run, which an exploration of properties that
+       assume `arrival when="settled"` does not write. `event` is local, as
+       the forms are. -->
   <xs:element name="outside">
     <xs:complexType>
       <xs:sequence>

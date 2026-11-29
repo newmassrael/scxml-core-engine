@@ -4845,6 +4845,10 @@
         {
           "description": "What one machine promises. See [`PropertiesModel`].",
           "properties": {
+            "arrives_settled": {
+              "description": "`<sce:arrival when=\"settled\"/>` in `<sce:assume>`: the host gives the machine its next event from outside only when it is settled, running with its macrostep ended and its external queue empty. A form of its own, written only as an assumption, since no observation shows it.",
+              "type": "boolean"
+            },
             "assumptions": {
               "description": "The properties of `<sce:assume>` in document order: what the machine assumes of the events that come to it.",
               "items": {
@@ -4913,10 +4917,13 @@
               "type": "string"
             },
             "most": {
-              "description": "The most events that come from outside in one run.",
+              "description": "The most events that come from outside in one run; none where the properties assume that the environment waits for the machine to settle (`<sce:arrival when=\"settled\"/>`), which counts no arrival.",
               "format": "uint32",
               "minimum": 0.0,
-              "type": "integer"
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "name": {
               "type": "string"
@@ -4943,7 +4950,6 @@
           "required": [
             "kind",
             "machine",
-            "most",
             "name"
           ],
           "type": "object"
