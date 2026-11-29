@@ -64,11 +64,13 @@ pub use crate::link::{deliver, is_path_segment, LinkEvent};
 /// The path segment before the version and the client's name (section 22.1).
 pub const PATH_ROOT: &str = "/sce-mesh/";
 
-/// The version of the binding this crate speaks, as the path spells it.
-pub const VERSION: &str = "1";
+/// The version of the binding a client of this crate posts under, as the path spells it: `framed`
+/// (`sce:std/mesh/link_version`), each item of a body a link frame (section 22.2). A server of
+/// this crate serves it and `bare`, the version before it, whose items are envelopes as they are.
+pub const VERSION: &str = "2";
 
-/// The path a client posts to, before its own machine name: `/sce-mesh/1/`.
-pub const PATH_PREFIX: &str = "/sce-mesh/1/";
+/// The path a client posts to, before its own machine name: `/sce-mesh/2/`.
+pub const PATH_PREFIX: &str = "/sce-mesh/2/";
 
 /// The media type of a request's and a response's body: a CBOR sequence (RFC 8742), the framing
 /// of §mesh-22.2.

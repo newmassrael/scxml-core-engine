@@ -56,6 +56,7 @@ use super::{
     HttpsFailure, HttpsRequest, HttpsResponse, LinkEvent, RetryAfter, ACK_HEADER, CONTENT_TYPE,
     EPOCH_HEADER, ETAG_HEADER, FIRST_HEADER, HOLD_HEADER, IF_MATCH_HEADER, MARK_HEADER,
 };
+use crate::frame::{self, LinkVersion, Unframed};
 use crate::generated::envelope::Envelope;
 use crate::reconnect::Backoff;
 use sce_forge_runtime::codec::SceCursor;
@@ -107,7 +108,9 @@ pub(super) enum Lane {
 pub(super) enum Input {
     /// The shell started: it carries out what it is asked from now on.
     Started,
-    /// The core of the machine transmitted an envelope to the server.
+    /// The core of the machine transmitted an envelope to the server: the link frame an exchange
+    /// carries it in (SCE_MESH.md section 22.2), which the shell made, for every other member of
+    /// the group the server realises or for one alone.
     Transmitted(Vec<u8>),
     /// [`Task::Draw`] is done: what was drawn, or `None` when the random source gave nothing.
     Drawn(Lane, Option<Drawn>),
@@ -230,12 +233,31 @@ struct Membership {
     next: u64,
 }
 
-/// The number a sender gave `envelope` in its stream (`sequence_no`), when it is an envelope
-/// that carries one.
-fn number_of(envelope: &[u8]) -> Option<u64> {
+/// The number a sender gave the envelope `message` carries in its stream (`sequence_no`), when
+/// it is an envelope that carries one. A message is a link frame (SCE_MESH.md section 22.2), and
+/// bytes that are no frame are read as they are.
+fn number_of(message: &[u8]) -> Option<u64> {
+    let envelope = frame::unframe(message).map_or(message, |unframed| unframed.envelope);
     Envelope::decode(&mut SceCursor::new(envelope))
         .ok()
         .and_then(|envelope| envelope.sequence_no)
+}
+
+/// What of the messages an exchange carried the host is told back (unsent, carried, fenced): the
+/// envelope of each frame for the group, and bytes that are no frame as they are. An answer to one
+/// member of a causal group is not told back: it is never sent again nor raised, since the
+/// member's next vector asks again (docs/adr/0085, section 3.4).
+fn told_back(messages: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
+    messages
+        .into_iter()
+        .filter_map(|message| match frame::unframe(&message) {
+            Ok(Unframed {
+                member: Some(_), ..
+            }) => None,
+            Ok(Unframed { envelope, .. }) => Some(envelope.to_vec()),
+            Err(_) => Some(message),
+        })
+        .collect()
 }
 
 /// One of the profile's checks of a signed answer: `verify_response` of a `200`, `verify_refusal`
@@ -352,6 +374,11 @@ impl ClientCore {
             send: LaneState::new(),
             membership,
         }
+    }
+
+    /// The server machine's name: the peer every [`LinkEvent`] the client tells is of.
+    pub(super) fn server(&self) -> &str {
+        &self.settings.server
     }
 
     /// Whether the client stopped: it takes no envelope from the core of the machine any more.
@@ -713,11 +740,14 @@ impl ClientCore {
                 // docs/adr/0109, D10: under `receipt: durable` the server answers `200` only once
                 // a durable checkpoint holds what the request carried, which is the binding's
                 // acknowledgement of it: the host's core holds it no more.
-                if self.settings.durable && !carried.is_empty() {
-                    effects.push(Effect::Tell(LinkEvent::Carried(
-                        self.settings.server.clone(),
-                        carried,
-                    )));
+                if self.settings.durable {
+                    let carried = told_back(carried);
+                    if !carried.is_empty() {
+                        effects.push(Effect::Tell(LinkEvent::Carried(
+                            self.settings.server.clone(),
+                            carried,
+                        )));
+                    }
                 }
                 self.take_mailbox(&sent.mark, &response, effects);
                 Then::Continue
@@ -824,11 +854,15 @@ impl ClientCore {
         let Some(passed) = self.mailbox.take(sent, numbering, first, count) else {
             return;
         };
-        for (index, envelope) in (0..count).zip(envelopes) {
+        // §mesh-22.2: each item is a link frame, whose envelope is handed on with the member it
+        // names, if any; bytes that are no frame are handed on as they are, for the core to report
+        // as an envelope that does not decode.
+        for (index, message) in (0..count).zip(envelopes) {
             if index >= passed {
-                effects.push(Effect::Tell(LinkEvent::Received(
-                    self.settings.server.clone(),
-                    envelope,
+                effects.push(Effect::Tell(frame::arrived(
+                    &self.settings.server,
+                    LinkVersion::Framed,
+                    message,
                 )));
             }
         }
@@ -1033,14 +1067,14 @@ impl ClientCore {
         self.lane(lane).failures = 0;
         effects.push(Effect::Tell(LinkEvent::Fenced(
             self.settings.server.clone(),
-            unknown,
+            told_back(unknown),
         )));
         Then::Continue
     }
 
     /// The envelopes were not sent: hand them back, oldest first.
     fn hand_back(&self, envelopes: Vec<Vec<u8>>, effects: &mut Vec<Effect>) {
-        for envelope in envelopes {
+        for envelope in told_back(envelopes) {
             effects.push(Effect::Tell(LinkEvent::Unsent(
                 self.settings.server.clone(),
                 envelope,

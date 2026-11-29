@@ -64,6 +64,7 @@ use super::signature::{
     draw_nonce, normalize_target_uri, RequestKey, UnsignedRequest, NONCE_BYTES,
 };
 use super::{is_path_segment, Credential, HttpsFailure, HttpsResponse, LinkEvent, PATH_PREFIX};
+use crate::frame;
 use crate::reconnect::Backoff;
 
 /// Why a browser client was not made, or an input was not taken.
@@ -115,6 +116,9 @@ impl fmt::Display for BrowserError {
 pub struct BrowserClient {
     core: ClientCore,
     key: RequestKey,
+    /// This machine's name: a node forwards nothing, so it takes the envelope of a frame only when
+    /// the frame names no member or names it (SCE_MESH.md section 22.2).
+    own: String,
     /// The request each lane asked the page to sign, by `lane_index`, until it is signed.
     signing: [Option<UnsignedRequest>; 2],
     /// What the spread of a backoff is drawn from: the seed the page drew, and how many draws
@@ -153,10 +157,11 @@ impl BrowserClient {
     /// The client asks nothing until [`Self::started`].
     pub fn start(settings: &str, seed: &[u8]) -> Result<BrowserClient, BrowserError> {
         let seed: [u8; 32] = seed.try_into().map_err(|_| BrowserError::Seed)?;
-        let (core, key) = read_settings(settings)?;
+        let (core, key, own) = read_settings(settings)?;
         Ok(BrowserClient {
             core: ClientCore::new(core),
             key,
+            own,
             signing: [None, None],
             seed,
             draws: 0,
@@ -173,9 +178,18 @@ impl BrowserClient {
         self.run(Input::Started)
     }
 
-    /// The node gives the server `envelope`, which its store holds already.
+    /// The node gives the server `envelope`, which its store holds already, in a link frame for
+    /// the group the server realises (SCE_MESH.md section 22.2). One larger than a frame holds is
+    /// handed back unsent at once.
     pub fn transmitted(&mut self, envelope: &[u8]) -> String {
-        self.run(Input::Transmitted(envelope.to_vec()))
+        match frame::frame(envelope, None) {
+            Ok(message) => self.run(Input::Transmitted(message)),
+            Err(_) => Value::Array(alloc::vec![told(LinkEvent::Unsent(
+                self.core.server().to_string(),
+                envelope.to_vec(),
+            ))])
+            .to_string(),
+        }
     }
 
     /// The page drew `random` (empty when its source gave nothing) and read `moment_ms`, in
@@ -299,6 +313,9 @@ impl BrowserClient {
     fn effect(&mut self, effect: Effect, effects: &mut Vec<Value>) -> Option<Input> {
         match effect {
             Effect::Count(outcome) => effects.push(json!({ "count": outcome.value() })),
+            // A node forwards nothing: the envelope of a frame that names another member is not
+            // its to take (SCE_MESH.md section 22.2).
+            Effect::Tell(LinkEvent::Addressed(_, member, _)) if member != self.own => {}
             Effect::Tell(event) => effects.push(told(event)),
             Effect::Ask(lane, Task::Draw) => effects.push(json!({
                 "ask": "draw",
@@ -374,7 +391,7 @@ impl BrowserClient {
 
 /// The core's settings and the node's public key, read from `text` as [`BrowserClient::start`]
 /// says.
-fn read_settings(text: &str) -> Result<(CoreSettings, RequestKey), BrowserError> {
+fn read_settings(text: &str) -> Result<(CoreSettings, RequestKey, String), BrowserError> {
     let value: Value =
         serde_json::from_str(text).map_err(|error| BrowserError::Settings(error.to_string()))?;
     let text_of = |name: &str| -> Result<String, BrowserError> {
@@ -403,7 +420,7 @@ fn read_settings(text: &str) -> Result<(CoreSettings, RequestKey), BrowserError>
     if value.get("durable").and_then(Value::as_bool) != Some(true) {
         return Err(BrowserError::NotDurable);
     }
-    // SCE_MESH.md section 22.1: every exchange posts to `<base>/sce-mesh/1/<client>`, the one
+    // SCE_MESH.md section 22.1: every exchange posts to `<base>/sce-mesh/2/<client>`, the one
     // rule both shells hold a base and a name to.
     if !is_path_segment(&own) {
         return Err(BrowserError::NotAPathSegment(own));
@@ -426,7 +443,7 @@ fn read_settings(text: &str) -> Result<(CoreSettings, RequestKey), BrowserError>
     let url = alloc::format!("{trimmed}{PATH_PREFIX}{own}");
     let target_uri =
         normalize_target_uri(&url).ok_or_else(|| BrowserError::BadBase(base.clone()))?;
-    let defaults = ClientSettings::new(trimmed, own, server, Credential::Mtls);
+    let defaults = ClientSettings::new(trimmed, own.clone(), server, Credential::Mtls);
     let backoff = match value.get("backoff") {
         None | Some(Value::Null) => defaults.backoff,
         Some(backoff) => read_backoff(backoff, defaults.backoff)?,
@@ -453,7 +470,7 @@ fn read_settings(text: &str) -> Result<(CoreSettings, RequestKey), BrowserError>
         durable: true,
         instance: false,
     };
-    Ok((settings, RequestKey::new(&public_key)))
+    Ok((settings, RequestKey::new(&public_key), own))
 }
 
 /// A backoff object, each field absent taken from `defaults`.
@@ -567,7 +584,7 @@ fn millis(duration: Duration) -> u64 {
 fn told(event: LinkEvent) -> Value {
     match event {
         LinkEvent::Ready(peer) => json!({ "tell": "ready", "peer": peer }),
-        LinkEvent::Received(peer, envelope) => {
+        LinkEvent::Received(peer, envelope) | LinkEvent::Addressed(peer, _, envelope) => {
             json!({ "tell": "arrived", "peer": peer, "envelope": STANDARD.encode(envelope) })
         }
         LinkEvent::Unsent(peer, envelope) => {
@@ -605,7 +622,7 @@ mod tests {
     use sce_rust_crypto::ed25519::KeyPair;
 
     const ORIGIN: &str = "http://127.0.0.1:4100";
-    const TARGET: &str = "http://127.0.0.1:4100/sce-mesh/1/phone";
+    const TARGET: &str = "http://127.0.0.1:4100/sce-mesh/2/phone";
     const EPOCH: &str = "0123456789abcdef0123456789abcdef";
     /// 2027-01-15, in seconds and in milliseconds since the Unix epoch.
     const NOW_S: i64 = 1_800_000_000;
