@@ -54,7 +54,7 @@ use crate::run_trace::{fields_of, Fired, Microstep, RunTrace, Step};
 /// header of `schemas/sce-formal-traces.v1.schema.json` repeats.
 pub const TRACES_SCHEMA_STATUS: &str = "pre-release";
 
-const TRACE_KEYS: &[&str] = &["trace", "module", "config", "altered"];
+const TRACE_KEYS: &[&str] = &["trace", "module", "config", "outside", "altered"];
 const ALTERED_KEYS: &[&str] = &["step", "kind", "field", "value"];
 
 /// The invariant of a trace module that its run has not been consumed whole.
@@ -83,6 +83,11 @@ pub struct TraceDecl {
     pub module: String,
     /// A configuration of that module whose constants the run is judged under.
     pub config: String,
+    /// The events that may come from outside, each as the document spells
+    /// its name, which the judge gives the model as `Outside` in place of the
+    /// configuration (`super::outside`).
+    #[serde(default)]
+    pub outside: Option<Vec<String>>,
     #[serde(default)]
     pub altered: Vec<Altered>,
     #[serde(flatten)]
@@ -467,7 +472,8 @@ pub fn declared(manifest: &Manifest, dir: &Path) -> Vec<String> {
         if let Some(parent) = path.parent() {
             run_dirs.insert(parent.to_path_buf());
         }
-        if !beside(dir, &format!("{}.tla", decl.module)).is_file() {
+        let module_text = std::fs::read_to_string(beside(dir, &format!("{}.tla", decl.module)));
+        if module_text.is_err() {
             problems.push(format!("{name}: its model {} has no .tla", decl.module));
         }
         match std::fs::read_to_string(beside(dir, &decl.config)) {
@@ -475,7 +481,22 @@ pub fn declared(manifest: &Manifest, dir: &Path) -> Vec<String> {
                 "{name}: {} gives the model no constants",
                 decl.config
             )),
-            Ok(_) => {}
+            Ok(config) => {
+                if let Some(outside) = &decl.outside {
+                    let found = super::outside::problems(
+                        outside,
+                        &decl.module,
+                        module_text.as_deref().ok(),
+                        &decl.config,
+                        &config,
+                    );
+                    problems.extend(
+                        found
+                            .into_iter()
+                            .map(|problem| format!("{name}: {problem}")),
+                    );
+                }
+            }
             Err(e) => problems.push(format!("{name}: {} cannot be read: {e}", decl.config)),
         }
         let text = match std::fs::read_to_string(&path) {
@@ -531,6 +552,31 @@ pub fn declared(manifest: &Manifest, dir: &Path) -> Vec<String> {
     problems
 }
 
+/// What a run of TLC that judges `trace`, a run of `decl`'s model under the
+/// configuration whose text is `config_text`, is given: the module it checks,
+/// the modules written beside the sources, and its configuration. The events
+/// from outside the manifest states are given the model by a module that
+/// extends it (`super::outside`), which the trace module then extends.
+fn trace_run(
+    decl: &TraceDecl,
+    config_text: &str,
+    trace: &RunTrace,
+) -> (String, Vec<(String, String)>, String) {
+    let staged = decl
+        .outside
+        .as_deref()
+        .map(|outside| super::outside::stage(&decl.module, &decl.config, config_text, outside));
+    let (model, config_text) = match &staged {
+        Some(staged) => (staged.module.as_str(), staged.config.as_str()),
+        None => (decl.module.as_str(), config_text),
+    };
+    let carried = format!("{model}Trace");
+    let mut extra = vec![(format!("{carried}.tla"), trace_module(model, trace))];
+    extra.extend(staged.as_ref().map(|staged| staged.file.clone()));
+    let config = trace_config(config_text);
+    (carried, extra, config)
+}
+
 /// Judge `trace`, a run of `decl`'s model, by TLC.
 fn judge_run(
     tools: tlc::Tools<'_>,
@@ -540,14 +586,13 @@ fn judge_run(
     trace: &RunTrace,
     resources: tlc::Resources,
 ) -> Result<(Judged, String), FormalError> {
-    let carried = format!("{}Trace", decl.module);
-    let extra = vec![(format!("{carried}.tla"), trace_module(&decl.module, trace))];
+    let (carried, extra, config) = trace_run(decl, config_text, trace);
     let answer = tlc::run(&tlc::Run {
         tools,
         sources: dir,
         module: &carried,
         config_name: &format!("{carried}.cfg"),
-        config_text: &trace_config(config_text),
+        config_text: &config,
         extra: &extra,
         resources,
         write_graph: true,
@@ -861,6 +906,75 @@ mod tests {
             &fixture.declared(&fixture.manifest()),
             "AppendixD.tla is not the semantics this judge carries",
         );
+    }
+
+    /// A generated model's written transitions, for the events a manifest
+    /// states may come from outside.
+    const GENERATED: &str = "---- MODULE M ----\nEXTENDS AppendixD\n\nDocTransitions == <<\n    Transition(\"s0\", {<<\"go\", \"on\">>}, NoCond, <<\"pass\">>, NoContent),\n    Initial(Root, <<\"s0\">>, NoContent)\n>>\n====\n";
+
+    /// Turns red if `outside` is not read, a name the model does not know or
+    /// a configuration that gives Outside too passes, or a known name is
+    /// refused.
+    #[test]
+    fn the_events_from_outside_are_ones_the_model_knows() {
+        let fixture = Fixture::new();
+        fixture.put("M.tla", GENERATED);
+        let mut manifest = fixture.manifest();
+        manifest["traces"][0]["outside"] = json!(["go.on"]);
+        assert_eq!(fixture.declared(&manifest), Vec::<String>::new());
+        manifest["traces"][0]["outside"] = json!(["stop"]);
+        one_problem(
+            &fixture.declared(&manifest),
+            "traces/M.rust.json: the event \"stop\" from outside is no event M knows",
+        );
+        manifest["traces"][0]["outside"] = json!(["go.on"]);
+        fixture.put(
+            "M.cfg",
+            &CONFIG.replace(
+                "    States <- DocStates\n",
+                "    States <- DocStates\n    Outside = {}\n",
+            ),
+        );
+        one_problem(
+            &fixture.declared(&manifest),
+            "M.cfg gives Outside, and the manifest states `outside` too",
+        );
+    }
+
+    /// Turns red if a run whose manifest states `outside` is checked over the
+    /// model itself, or its configuration loses the substitution of
+    /// `Outside`; or if a run that states none is given anything new.
+    #[test]
+    fn a_run_with_events_from_outside_is_checked_over_the_module_that_states_them() {
+        let trace = RunTrace::from_json(RUN).expect("a run");
+        let mut decl: TraceDecl = serde_json::from_value(json!({
+            "trace": "traces/M.rust.json", "module": "M", "config": "M.cfg",
+            "outside": ["go.on"], "altered": [],
+        }))
+        .expect("a declaration");
+        let (carried, extra, config) = trace_run(&decl, CONFIG, &trace);
+        assert_eq!(carried, "M_OutsideTrace");
+        let names: Vec<&str> = extra.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, ["M_OutsideTrace.tla", "M_Outside.tla"]);
+        assert!(
+            extra[0].1.contains("\nEXTENDS M_Outside\n"),
+            "{}",
+            extra[0].1
+        );
+        assert!(
+            extra[1].1.contains("OutsideEvents == {<<\"go\", \"on\">>}"),
+            "{}",
+            extra[1].1
+        );
+        assert!(
+            config.starts_with("CONSTANTS\n    Outside <- OutsideEvents\n"),
+            "{config}"
+        );
+        decl.outside = None;
+        let (carried, extra, config) = trace_run(&decl, CONFIG, &trace);
+        assert_eq!(carried, "MTrace");
+        assert_eq!(extra.len(), 1);
+        assert_eq!(config, trace_config(CONFIG));
     }
 
     #[test]

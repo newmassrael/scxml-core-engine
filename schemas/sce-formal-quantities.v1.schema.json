@@ -71,7 +71,7 @@
           "items": {
             "$ref": "#/definitions/event"
           },
-          "description": "The events that may come from outside, the configuration's `Outside`."
+          "description": "The events that may come from outside, each as the document spells its name: the JANI model's environment and, where there are any, the TLA+ module's `Outside`, which the judge gives it in the configuration it stages (where there are none, the configuration gives `Outside` the empty set itself). A name no transition of the module is selected by, and a configuration that gives `Outside` as well as a manifest that states events, are refused as `formal/declaration`."
         },
         "max_outside": {
           "type": "integer",

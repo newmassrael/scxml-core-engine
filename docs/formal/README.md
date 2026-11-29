@@ -279,6 +279,16 @@ delayed send that comes due, are not in a run and may come between any two steps
 altered run, one field given another value, which must be refused at that step: a trace that says too little is
 accepted though the run was wrong.
 
+The events that may come from outside a generated document's model are its `Outside`, a set of event values, each
+the sequence of its name's tokens, which a configuration cannot write. A run of `traces.json` (and of `models.json`,
+and a model of `quantities.json`) states them instead as `outside`, each as the document spells its name
+(`"outside": ["session.open", "go"]`); the judge writes beside the staged sources a module `<configuration>_Outside`
+that extends the model and defines `OutsideEvents` as the model writes event values
+(`sce-build/src/formal/outside.rs`, with the generator's own printer), checks the run over it, and stages the
+configuration with `Outside <- OutsideEvents` in its `CONSTANTS`. `MaxOutside` stays as the configuration gives it.
+A name no transition of the model is selected by, a module that is no document's generated model (it has no
+`DocTransitions`), and a configuration that gives `Outside` as well are refused (`formal/declaration`).
+
 Each lane records its runs with the command below, and the same tests hold each run to its recorded file:
 
 - Rust: `UPDATE_EXPECT=1 cargo test -p sce-rust-tests --test a_run_is_a_behaviour_of_its_model` (the runtime's

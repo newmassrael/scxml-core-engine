@@ -96,8 +96,11 @@ pub struct ModelDecl {
     /// asks (`sce-codegen model --w3c-verdict`).
     #[serde(default)]
     pub w3c_verdict: bool,
-    /// The events that may come from outside, which the configuration gives
-    /// the module as `Outside`.
+    /// The events that may come from outside, each as the document spells
+    /// its name: the JANI model's environment, and, where there are any, what
+    /// the judge gives the TLA+ module as `Outside` in place of the
+    /// configuration (`super::outside`); where there are none the
+    /// configuration gives `Outside` the empty set itself.
     #[serde(default)]
     pub outside: Vec<String>,
     /// The most of them that come, the configuration's `MaxOutside`.
@@ -117,7 +120,7 @@ impl ModelDecl {
             outside: self
                 .outside
                 .iter()
-                .map(|event| event.split('.').map(str::to_string).collect())
+                .map(|event| document_model::event_tokens(event))
                 .collect(),
             max_outside: self.max_outside,
         }
@@ -206,15 +209,25 @@ pub fn declared(manifest: &Manifest, dir: &Path) -> Vec<String> {
             Ok(config) if traces::constants_section(&config).trim().is_empty() => problems.push(
                 format!("{name}: {} gives the model no constants", decl.config),
             ),
-            Ok(_) => {}
-            Err(e) => problems.push(format!("{name}: {} cannot be read: {e}", decl.config)),
-        }
-        for event in &decl.outside {
-            if event.split('.').any(str::is_empty) {
-                problems.push(format!(
-                    "{name}: the event {event:?} from outside has an empty token"
-                ));
+            Ok(config) => {
+                if !decl.outside.is_empty() {
+                    let module_text =
+                        std::fs::read_to_string(dir.join(format!("{}.tla", decl.module))).ok();
+                    let found = super::outside::problems(
+                        &decl.outside,
+                        &decl.module,
+                        module_text.as_deref(),
+                        &decl.config,
+                        &config,
+                    );
+                    problems.extend(
+                        found
+                            .into_iter()
+                            .map(|problem| format!("{name}: {problem}")),
+                    );
+                }
             }
+            Err(e) => problems.push(format!("{name}: {} cannot be read: {e}", decl.config)),
         }
         match runs_of(&dir.join(&decl.traces), &decl.module) {
             Ok((_, runs)) if runs.is_empty() => problems.push(format!(
@@ -562,18 +575,30 @@ fn same_graph(
     written: &JaniModel,
     report: &mut Report<'_>,
 ) -> Result<Result<Space, String>, FormalError> {
-    let config_text = models::read(&dir.join(&decl.config));
+    let read_config = models::read(&dir.join(&decl.config));
+    // The events from outside the manifest states are given the module by a
+    // module that extends it, whose graph is the module's (`super::outside`).
+    let staged = (!decl.outside.is_empty())
+        .then(|| super::outside::stage(&decl.module, &decl.config, &read_config, &decl.outside));
+    let (checked, beside, config_text) = match &staged {
+        Some(staged) => (
+            staged.module.as_str(),
+            std::slice::from_ref(&staged.file),
+            staged.config.as_str(),
+        ),
+        None => (decl.module.as_str(), &[][..], read_config.as_str()),
+    };
     let dump = format!(
         "SPECIFICATION Spec\n{}CHECK_DEADLOCK FALSE\n",
-        models::constants_config(&config_text)
+        models::constants_config(config_text)
     );
     let answer = tlc::run(&tlc::Run {
         tools: tools.tlc,
         sources: dir,
-        module: &decl.module,
+        module: checked,
         config_name: &format!("{}Graph.cfg", decl.module),
         config_text: &dump,
-        extra: &[],
+        extra: beside,
         resources: tools.resources,
         write_graph: true,
     })?;
@@ -1089,6 +1114,44 @@ mod tests {
                 "missing {expected:?} in\n{problems}"
             );
         }
+    }
+
+    /// The events from outside a quantities manifest states are read as every
+    /// judge reads them (`super::super::outside`): each one the module knows,
+    /// and stated in the manifest or the configuration, never both. Turns red
+    /// if a name the module does not know or a configuration that gives
+    /// Outside too passes.
+    #[test]
+    fn the_events_from_outside_are_known_and_stated_once() {
+        let dir =
+            super::super::WorkDir::new("test-quantities-outside").expect("a working directory");
+        std::fs::write(
+            dir.path().join("M.tla"),
+            "---- MODULE M ----\nDocTransitions == <<\n    Transition(\"a\", {<<\"go\">>}, NoCond, <<\"b\">>, NoContent)\n>>\n====\n",
+        )
+        .expect("written");
+        std::fs::write(
+            dir.path().join("M.cfg"),
+            "SPECIFICATION Spec\nCONSTANTS\n    Outside = {}\n    MaxOutside = 1\n",
+        )
+        .expect("written");
+        let manifest = parse(
+            r#"{"v": 1, "models": [{"jani": "M.jani", "document": "m.scxml", "module": "M",
+                "config": "M.cfg", "outside": ["go", "stop"], "max_outside": 1,
+                "traces": "traces.json"}]}"#,
+        )
+        .expect("a manifest");
+        let problems = declared(&manifest, dir.path()).join("\n");
+        for expected in [
+            "M.jani: M.cfg gives Outside, and the manifest states `outside` too",
+            "M.jani: the event \"stop\" from outside is no event M knows",
+        ] {
+            assert!(
+                problems.contains(expected),
+                "missing {expected:?} in\n{problems}"
+            );
+        }
+        assert!(!problems.contains("\"go\" from outside"), "{problems}");
     }
 
     /// Turns red if the status this judge states of its surface leaves the
