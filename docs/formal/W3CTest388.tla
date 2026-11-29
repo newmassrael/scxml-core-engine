@@ -65,12 +65,12 @@ DocGuard(cond, data, event, conf) ==
       [] cond = "Var1 == 3" -> data.Var1 = 3
 
 DocExecute(block, data, event) ==
-    CASE block = "states.s0.transitions[0]" -> Effect(data, <<>>, <<>>, <<<<"timeout">>>>)
-      [] block = "onentry s0" -> Effect([data EXCEPT !.Var1 = data.Var1 + 1], <<>>, <<>>, <<>>)
-      [] block = "onentry s011" -> Effect(data, <<<<"entering", "s011">>>>, <<>>, <<>>)
-      [] block = "onentry s012" -> Effect(data, <<<<"entering", "s012">>>>, <<>>, <<>>)
-      [] block = "onentry s021" -> Effect(data, <<<<"entering", "s021">>>>, <<>>, <<>>)
-      [] block = "onentry s022" -> Effect(data, <<<<"entering", "s022">>>>, <<>>, <<>>)
+    CASE block = "states.s0.transitions[0]" -> Effect(data, <<>>, <<>>, <<<<"timeout">>>>, <<>>)
+      [] block = "onentry s0" -> Effect([data EXCEPT !.Var1 = data.Var1 + 1], <<>>, <<>>, <<>>, <<>>)
+      [] block = "onentry s011" -> Effect(data, <<<<"entering", "s011">>>>, <<>>, <<>>, <<>>)
+      [] block = "onentry s012" -> Effect(data, <<<<"entering", "s012">>>>, <<>>, <<>>, <<>>)
+      [] block = "onentry s021" -> Effect(data, <<<<"entering", "s021">>>>, <<>>, <<>>, <<>>)
+      [] block = "onentry s022" -> Effect(data, <<<<"entering", "s022">>>>, <<>>, <<>>, <<>>)
 
 \* Appendix D with every part in, over the same tables: what each part taken
 \* out must break, beside the invariant it names.
