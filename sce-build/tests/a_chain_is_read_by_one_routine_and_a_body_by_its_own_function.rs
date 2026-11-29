@@ -415,9 +415,10 @@ fn the_kinds_a_gate_asks_of_a_chain_are_the_list_the_routine_notes_them_in() {
     }
 }
 
-/// A view scans a chain by one call of the runtime's `walk_chain` with its walk
-/// and its hook, and the site the hook is told: no loop, no show of an entry and
-/// no count of its own.
+/// A view scans a chain by one call of the runtime's `walk_chain` with its walk,
+/// its hook and the inputs its first entry is read with, the site the hook is
+/// told being a constant of the chain's rule (docs/adr/0171): no loop, no show
+/// of an entry and no count of its own.
 #[test]
 fn a_view_scans_a_chain_by_one_call_of_the_runtime_with_its_walk() {
     for name in ONE_CHAIN {
@@ -450,10 +451,8 @@ fn a_view_scans_a_chain_by_one_call_of_the_runtime_with_its_walk() {
     let body = flat(view_read("codec_chain_prev_carrier", &code));
     for said in [
         format!(
-            "{RUNTIME}walk_chain::<CodecChainPrevCarrierEntriesWalk, CodecChainPrevCarrierEntriesChain, _, 2>(cursor, _hook, {RUNTIME}ChainScan {{"
+            "{RUNTIME}walk_chain::<CodecChainPrevCarrierEntriesWalk, CodecChainPrevCarrierEntriesChain, _, 2>(cursor, _hook, {RUNTIME}ChainScan {{ args: [0, head & 0x1] }});"
         ),
-        format!("site: {RUNTIME}ChainSite {{ codec: \"codec_chain_prev_carrier\", field: \"entries\" }},"),
-        "args: [0, head & 0x1], });".to_string(),
     ] {
         assert!(
             body.contains(&said),
@@ -461,10 +460,12 @@ fn a_view_scans_a_chain_by_one_call_of_the_runtime_with_its_walk() {
         );
     }
     // The scan reads where the chain ends off the rule the eager read reads it
-    // off, of the entry as the walk reads it.
+    // off, of the entry as the walk reads it, and the site its entries are shown
+    // at off the same rule.
     let said = format!(
         "impl {RUNTIME}ChainScanRule<super::codec_chain_prev_entry::CodecChainPrevEntryView> \
          for CodecChainPrevCarrierEntriesChain {{ \
+         const SITE: {RUNTIME}ChainSite = {RUNTIME}ChainSite {{ codec: \"codec_chain_prev_carrier\", field: \"entries\" }}; \
          fn follows(_e: &super::codec_chain_prev_entry::CodecChainPrevEntryView) -> bool {{ _e.z() }} }}"
     );
     assert!(

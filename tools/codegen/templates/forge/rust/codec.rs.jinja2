@@ -711,12 +711,13 @@ impl{{ struct_lifetime }} {{ struct_name }}{{ struct_lifetime }} {
 {% endfor %}
 {% endif %}
 {% if emit_views and view_is_alias %}
-{% set hook_generics = (decode_generics[:-1] ~ ", H: " ~ runtime_codec ~ "::ChainHook>") if decode_generics else ("<H: " ~ runtime_codec ~ "::ChainHook>") %}
+{# docs/adr/0171: the read hands `_hook` to nothing, so it asks nothing of it. #}
+{% set hook_generics = (decode_generics[:-1] ~ ", H>") if decode_generics else "<H>" %}
 {% for form in read_forms %}
 
     /// [`Self::read{{ form }}`], under the name every view reads with a chain hook
     /// (docs/adr/0130): `{{ struct_name }}` is its own view and holds no chain,
-    /// so `_hook` is shown nothing.
+    /// so `_hook` is shown nothing and may be any hook.
     #[inline(always)]
     pub fn read_with{{ form }}{{ hook_generics }}(cursor: &mut SceReader<{{ cursor_lifetime }}>{{ params_after_first_arg }}{{ dispatch_tag_param_decl }}, _hook: &mut H) -> Self{{ decode_where }} {
         Self::read{{ form }}(cursor{{ decode_forward_args_with_comma }})
@@ -844,6 +845,7 @@ impl{{ struct_lifetime }} {{ struct_name }}{{ struct_lifetime }} {
 {% if emit_views %}
 
 // ── View (ADR 0049) ──────────────────────────────────────────────────
+{{ view_hook_item }}
 {% if view_entry_walk %}
 {{ view_entry_walk }}
 {% endif %}
@@ -1043,7 +1045,7 @@ impl{{ view_lifetime }} {{ struct_name }}View{{ view_lifetime }} {
     {{ view_read_attr }}
 {% endif %}
 {% endif %}
-    pub fn read_with{{ form }}<H: {{ runtime_codec }}::ChainHook>(cursor: &mut SceReader<{{ view_cursor_lifetime }}>{{ params_after_first_arg }}{{ dispatch_tag_param_decl }}, _hook: &mut H) -> Self {
+    pub fn read_with{{ form }}{{ view_hook_generics }}(cursor: &mut SceReader<{{ view_hook_cursor_lifetime }}>{{ params_after_first_arg }}{{ dispatch_tag_param_decl }}, _hook: &mut H) -> Self {
 {% set view_decode = true %}
 {% with fields = (held_fields if form else fields), wire_fields = (held_wire_fields if form else wire_fields), site_suffix = form %}
 {% include '_macros/forge_rust_codec_decode_body.jinja2' %}
@@ -1054,7 +1056,7 @@ impl{{ view_lifetime }} {{ struct_name }}View{{ view_lifetime }} {
     /// [`Self::decode_into`] with each chain entry shown to `hook`
     /// ([`Self::read_with`]); the frame's verdict is the first refusal, the
     /// hook's among them.
-    pub fn decode_with<H: {{ runtime_codec }}::ChainHook>(cursor: &mut SceCursor<{{ view_cursor_lifetime }}>, _out: &mut Self{{ params_after_first_arg }}{{ dispatch_tag_param_decl }}, hook: &mut H) -> Result<(), CodecError> {
+    pub fn decode_with{{ view_hook_generics }}(cursor: &mut SceCursor<{{ view_hook_cursor_lifetime }}>, _out: &mut Self{{ params_after_first_arg }}{{ dispatch_tag_param_decl }}, hook: &mut H) -> Result<(), CodecError> {
         cursor.read_frame(|cursor| *_out = Self::read_with(cursor{{ decode_forward_args_with_comma }}, hook))
     }
 
@@ -1204,7 +1206,17 @@ impl {{ runtime_codec }}::RecordRead for {{ struct_name }}{{ arm.variant_name }}
     type View<'f> = {{ arm.view_body_type }}{{ arm.view_body_lifetime | replace("'a", "'f") }};
 
     #[inline]
-    fn read_with<'f, H: {{ runtime_codec }}::ChainHook>(reader: &mut SceReader<'f>, hook: &mut H) -> Self::View<'f> {
+    fn read<'f>(reader: &mut SceReader<'f>) -> Self::View<'f> {
+        {{ arm.view_body_type }}::read_with(reader, &mut ())
+    }
+}
+
+{% if arm.rust_cfg %}
+{{ arm.rust_cfg }}
+{% endif %}
+impl<'f, H: {{ arm.view_hook }}<'f>> {{ runtime_codec }}::RecordReadWith<'f, H> for {{ struct_name }}{{ arm.variant_name }}Record {
+    #[inline]
+    fn read_with(reader: &mut SceReader<'f>, hook: &mut H) -> Self::View<'f> {
         {{ arm.view_body_type }}::read_with(reader, hook)
     }
 }

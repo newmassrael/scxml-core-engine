@@ -15459,6 +15459,12 @@ fn render_codec(
                                 .into(),
                             );
                             let entry = format!("{body_type}View");
+                            let entry_hook = rust_view::hook_path(
+                                imports
+                                    .iter()
+                                    .find(|i| i.alias == alias)
+                                    .expect("a repeat imports its entry codec"),
+                            );
                             // How the list reads an entry: a marker type, so the list
                             // holds no function over the bytes' lifetime. A repeat
                             // carries nothing from one entry to the next, so it reads
@@ -15470,6 +15476,7 @@ fn render_codec(
                                 entry_ty: &rust_view::view_type(imports, alias, &body_type)
                                     .replace("<'a>", "<'b>"),
                                 shared: rust_view::shared_entry_walk(f, m, imports),
+                                hook: &entry_hook,
                                 inputs: repeat_thread.inputs.len(),
                                 advance: &[],
                             });
@@ -15788,12 +15795,18 @@ fn render_codec(
                             let entry_ty = rust_view::view_type(imports, alias, &body_type)
                                 .replace("<'a>", "<'b>");
                             let advance = rust_view::chain_advance(&view_list, &entry_binds);
+                            let entry_import = imports
+                                .iter()
+                                .find(|i| i.alias == alias)
+                                .expect("a chain imports its entry codec");
+                            let entry_hook = rust_view::hook_path(entry_import);
                             let walked = rust_view::WalkedList {
                                 codec: &m.name,
                                 field: &f.id,
                                 entry: &entry,
                                 entry_ty: &entry_ty,
                                 shared: rust_view::shared_entry_walk(f, m, imports),
+                                hook: &entry_hook,
                                 inputs: entry_thread.inputs.len(),
                                 advance: &advance,
                             };
@@ -15807,11 +15820,8 @@ fn render_codec(
                                 obj.insert("view_held_walk_item".into(), item.into());
                             }
                             // The scan reads where the chain ends off the chain's
-                            // rule, of the entry as the walk reads it: its view.
-                            let entry_import = imports
-                                .iter()
-                                .find(|i| i.alias == alias)
-                                .expect("a chain imports its entry codec");
+                            // rule, of the entry as the walk reads it: its view; and
+                            // the site its entries are shown to a hook as.
                             obj.insert(
                                 "view_chain_rule_item".into(),
                                 rust_view::chain_scan_rule_item(
@@ -15822,6 +15832,7 @@ fn render_codec(
                                     ),
                                     import_codec_view_borrowed(imports, alias),
                                     rust_flag_acc.as_deref(),
+                                    (m.name.as_str(), f.id.as_str()),
                                 )
                                 .into(),
                             );
@@ -15839,7 +15850,6 @@ fn render_codec(
                             let view_stmt = rust_view::tlv_chain_decode_stmt(
                                 &view_list,
                                 &rust_view::ViewChain {
-                                    codec: &m.name,
                                     walk: &scan.name,
                                     rule: &chain_rule,
                                 },
@@ -17427,8 +17437,10 @@ fn render_codec(
                 }
                 if emit_views {
                     // ADR 0049: the arm of the view's variant enum holds the
-                    // body's view.
+                    // body's view, read with a hook its hook trait names
+                    // (docs/adr/0171).
                     obj.insert("view_body_type".into(), format!("{body_type}View").into());
+                    obj.insert("view_hook".into(), rust_view::hook_path(arm_import).into());
                     obj.insert(
                         "view_body_lifetime".into(),
                         rust_view::view_lifetime(import_codec_view_borrowed(
@@ -18341,6 +18353,22 @@ fn render_codec(
                 "view_cursor_lifetime".into(),
                 if view_borrowed { "'a" } else { "'_" }.into(),
             );
+            // docs/adr/0171: the hook trait a read of the view asks its hook to
+            // be, and how each read that takes a hook names it: at the view's
+            // lifetime where the view has one, and at a lifetime of the read's
+            // own where it has none, since a bound names its lifetime.
+            let hook = rust_view::hook_name(&filters::to_pascal_case(m.name.clone()));
+            ctx.insert(
+                "view_hook_item".into(),
+                rust_view::hook_item(m, imports, &import_cfgs).into(),
+            );
+            let (hook_generics, hook_cursor) = if view_borrowed {
+                (format!("<H: {hook}<'a>>"), "'a")
+            } else {
+                (format!("<'f, H: {hook}<'f>>"), "'f")
+            };
+            ctx.insert("view_hook_generics".into(), hook_generics.into());
+            ctx.insert("view_hook_cursor_lifetime".into(), hook_cursor.into());
             let view_variant_borrowed = m.variant.as_ref().is_some_and(|v| {
                 v.arms
                     .iter()

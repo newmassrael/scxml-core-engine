@@ -198,7 +198,14 @@ fn every_rust_item_of_a_gated_arm_carries_its_cfg_and_no_other_does() {
             || lines
                 .get(at + 2)
                 .is_some_and(|after| after.starts_with("pub trait CodecZenohRequestGatedChild"));
+        // The trait the hook trait asks for a gated arm's through, and its impl
+        // (docs/adr/0171).
+        let hook_of_a_gated_arm = next.contains("GatedHook")
+            || lines
+                .get(at + 2)
+                .is_some_and(|after| after.starts_with("pub trait CodecZenohRequestGatedHook"));
         let follows_a_gated_item = storage_of_a_gated_arm
+            || hook_of_a_gated_arm
             || GATED.iter().any(|arm| heads_arm(next, arm))
             || heads_tag(next, 0x01)
             || heads_tag(next, 0x02)
@@ -299,6 +306,70 @@ fn a_storage_trait_asks_for_a_gated_arm_where_the_arm_is_compiled() {
     assert!(
         !whole.contains("CodecZenohMsgPutStorage"),
         "a gated arm's trait is a plain supertrait:\n{whole}"
+    );
+}
+
+/// The hook trait of the view asks for a gated arm's hook trait only where the
+/// arm is compiled: an attribute cannot go on a supertrait, so the arm's is
+/// asked for through a trait of its own that asks for nothing in a build
+/// without the feature, as the storage trait asks for its storage
+/// (docs/adr/0171). An arm every build compiles is a plain supertrait.
+#[test]
+fn a_hook_trait_asks_for_a_gated_arms_hook_where_the_arm_is_compiled() {
+    let code = generate(
+        Language::Rust,
+        &ForgeCompileOptions {
+            views: true,
+            ..ForgeCompileOptions::default()
+        },
+    );
+    let lines: Vec<&str> = code.lines().collect();
+    for child in GATED {
+        let hook = format!("super::{}::{child}Hook<'f>", snake(child));
+        let at = lines
+            .iter()
+            .position(|l| {
+                l.starts_with("pub trait CodecZenohRequestGatedHook")
+                    && l.ends_with(&format!(": {hook} {{}}"))
+            })
+            .unwrap_or_else(|| panic!("no gated trait asks for {hook}"));
+        // The attribute, then the `dead_code` allowance, then the trait.
+        assert_eq!(
+            lines[at - 2].trim(),
+            CFG,
+            "{child}'s hook trait is not gated"
+        );
+        let helper = lines[at]
+            .trim_start_matches("pub trait ")
+            .split('<')
+            .next()
+            .expect("the trait has a name");
+        let empty = format!("pub trait {helper}<'f> {{}}");
+        let off = lines
+            .iter()
+            .position(|l| *l == empty)
+            .unwrap_or_else(|| panic!("no empty trait `{empty}` for a build without it"));
+        assert_eq!(lines[off - 2].trim(), CFG_OFF, "`{empty}` is not gated off");
+        let whole = lines
+            .iter()
+            .find(|l| l.starts_with("pub trait CodecZenohRequestHook<'f>:"))
+            .expect("the codec has a hook trait");
+        assert!(
+            whole.contains(&format!(" {helper}<'f>")),
+            "the hook trait does not ask for {child}'s through {helper}:\n{whole}"
+        );
+        assert!(
+            !whole.contains(&hook),
+            "a gated arm's hook trait is a plain supertrait:\n{whole}"
+        );
+    }
+    let whole = lines
+        .iter()
+        .find(|l| l.starts_with("pub trait CodecZenohRequestHook<'f>:"))
+        .expect("the codec has a hook trait");
+    assert!(
+        whole.contains("super::codec_zenoh_query::CodecZenohQueryHook<'f>"),
+        "the arm every build compiles is not a plain supertrait:\n{whole}"
     );
 }
 

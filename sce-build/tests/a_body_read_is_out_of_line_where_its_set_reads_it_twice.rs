@@ -853,22 +853,33 @@ fn a_codec_outside_the_hot_closure_prints_what_it_printed() {
     }
 }
 
-/// The body of the `ListWalk` impl of the walk `walk` the code declares, its
-/// entry read with no flag input.
+/// The bodies of the `ListWalk` impl of the walk `walk` the code declares, its
+/// entry read with no flag input, and of the `ListWalkWith` impl after it.
 fn walk_impl<'c>(code: &'c str, walk: &str) -> &'c str {
     walk_impl_of(code, "ListWalk<0> for ", walk)
 }
 
-/// The body of the `ListWalk` impl of the walk `walk` the code declares, its
+/// The bodies of the `ListWalk` impl of the walk `walk` the code declares, its
 /// head `inputs`, the trait with the count of its entry's flag inputs, then
-/// `for `.
+/// `for `, and of the `ListWalkWith` impl printed right after it: the walk of
+/// a list, which reads each entry with `()`, and the walk with a hook, which
+/// reads it with the hook it is handed (docs/adr/0171).
 fn walk_impl_of<'c>(code: &'c str, inputs: &str, walk: &str) -> &'c str {
     let head = format!("::{inputs}{walk} {{");
     let at = code
         .find(&head)
         .unwrap_or_else(|| panic!("no walk {walk} is declared:\n{code}"));
     let body = &code[at..];
-    &body[..body.find("\n}\n").unwrap_or(body.len())]
+    let end = body
+        .match_indices("\n}\n")
+        .nth(1)
+        .map_or(body.len(), |(end, _)| end);
+    let both = &body[..end];
+    assert!(
+        both.contains("ListWalkWith<'f, H, ") && both.contains(", &mut ())"),
+        "the walk {walk} is not a walk of a list followed by its walk with a hook:\n{both}"
+    );
+    both
 }
 
 /// A list names its entry's one walk at every site, a hot view's as a cold

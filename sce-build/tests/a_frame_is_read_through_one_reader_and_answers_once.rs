@@ -293,21 +293,30 @@ fn a_contradiction_of_the_gates_is_recorded_in_the_reader() {
 }
 
 /// A walk reads each entry with the view's total read, inlined, and tests no
-/// refusal of its own: the list's walk names no `Result`. It reads with the hook
-/// it is handed (docs/adr/0136), which the scan of a chain hands it.
+/// refusal of its own: the list's walk names no `Result`. A walk of the list
+/// reads with `()`, and the walk with a hook reads with the hook it is handed
+/// (docs/adr/0136, docs/adr/0171), which the scan of a chain hands it.
 #[test]
 fn a_walk_reads_its_entries_with_the_total_read() {
     let code = rust_of("codec_tlv_chain_basic");
-    assert!(
-        code.contains(
-            "fn read_with<'b, H: ::sce_forge_runtime::codec::ChainHook>(_r: &mut SceReader<'b>, "
-        ),
-        "the walk does not read through the reader:\n{code}"
-    );
-    assert!(
-        !code.contains("-> Result<Self::Entry<'b>, CodecError>"),
-        "the walk answers a refusal per entry:\n{code}"
-    );
+    for read in [
+        "fn read<'b>(_r: &mut SceReader<'b>, ",
+        "fn read_with(_r: &mut SceReader<'f>, ",
+    ] {
+        assert!(
+            code.contains(read),
+            "the walk does not read through the reader (`{read}`):\n{code}"
+        );
+    }
+    for answer in [
+        "-> Result<Self::Entry<'b>, CodecError>",
+        "-> Result<Self::Entry<'f>, CodecError>",
+    ] {
+        assert!(
+            !code.contains(answer),
+            "the walk answers a refusal per entry:\n{code}"
+        );
+    }
 }
 
 /// Codecs whose views scan a repeat: one to a count and one to the end of its

@@ -7,8 +7,11 @@
 //! Every view reads with `read_with(cursor, .., hook)`, `read` being that read
 //! with `()`, and hands the hook to every body it reads: an arm, an embedded
 //! body, a list's entry. A `<sce:tlv-chain>` scan shows the hook each entry
-//! right after it is read, named by the chain's codec and field, and the
-//! frame's reader keeps what the hook refuses. What a hook sees, frame by
+//! right after it is read, as the walk decoded it and at the site its rule
+//! holds, named by the chain's codec and field (docs/adr/0171), and the
+//! frame's reader keeps what the hook refuses. The hook a view's read takes is
+//! bounded by the codec's hook trait, `{Codec}Hook<'f>`, which asks for a
+//! `ChainHook` of each entry type the read reaches. What a hook sees, frame by
 //! frame, is held by `forge_source_round_trip`'s `records` module.
 
 use std::path::PathBuf;
@@ -131,9 +134,12 @@ fn a_view_hands_its_hook_to_every_body_it_reads() {
 
 /// A chain's scan shows each entry to the hook right after it is read, named by
 /// the codec that declares the chain and the chain's field. The scan is the
-/// runtime's `walk_chain` (docs/adr/0136), handed the view's hook and the site;
-/// that it shows each entry right after its read, before the next is read, is
-/// held by its unit tests (`chain::tests::a_scan_shows_each_entry_to_its_hook_as_it_is_read`).
+/// runtime's `walk_chain` (docs/adr/0136), handed the view's hook and the
+/// inputs; the site is a constant of the chain's rule (docs/adr/0171). That it
+/// shows each entry right after its read, before the next is read, as the walk
+/// decoded it and at the rule's site, is held by its unit tests
+/// (`chain::tests::a_scan_shows_each_entry_to_its_hook_as_it_is_read`,
+/// `chain::tests::a_hook_keeps_each_entry_as_the_walk_decoded_it_with_its_bytes_at_the_rules_site`).
 #[test]
 fn a_chain_scan_shows_each_entry_to_the_hook_by_its_site() {
     let code = rust_of("codec_zenoh_oam");
@@ -141,23 +147,35 @@ fn a_chain_scan_shows_each_entry_to_the_hook_by_its_site() {
     let scanned = "::sce_forge_runtime::codec::walk_chain::<\
                    super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk, \
                    CodecZenohOamExtensionsChain, _, 0>(cursor, _hook, \
-                   ::sce_forge_runtime::codec::ChainScan { \
-                   site: ::sce_forge_runtime::codec::ChainSite { codec: \"codec_zenoh_oam\", \
-                   field: \"extensions\" },";
+                   ::sce_forge_runtime::codec::ChainScan { args: [] });";
     assert!(
         flat.contains(scanned),
-        "the OAM chain is not scanned with the view's hook by its site:\n{code}"
+        "the OAM chain is not scanned with the view's hook and its inputs alone:\n{code}"
     );
-    // The walk hands the entry the hook it is given: the scan's, while the scan
-    // reads it, and `()` in a walk of the list, which shows no entry again. It
-    // names no hook of the view's own.
-    let walks: Vec<(usize, &str)> = code
-        .match_indices(
-            "fn read_with<'b, H: ::sce_forge_runtime::codec::ChainHook>(_r: &mut SceReader<'b>",
-        )
+    let site = "for CodecZenohOamExtensionsChain { \
+                const SITE: ::sce_forge_runtime::codec::ChainSite = \
+                ::sce_forge_runtime::codec::ChainSite { codec: \"codec_zenoh_oam\", \
+                field: \"extensions\" };";
+    assert!(
+        flat.contains(
+            "::sce_forge_runtime::codec::ChainScanRule<super::codec_zenoh_ext_entry::CodecZenohExtEntryView"
+        ),
+        "the OAM chain's rule is not a rule of the entry's view:\n{code}"
+    );
+    assert!(
+        flat.contains(site),
+        "the OAM chain's rule does not hold its site:\n{code}"
+    );
+    // The walk with a hook hands the entry the hook it is given, the scan's
+    // while the scan reads it; it names no hook of the view's own.
+    let hooked: Vec<(usize, &str)> = code
+        .match_indices("fn read_with(_r: &mut SceReader<'f>")
         .collect();
-    assert!(!walks.is_empty(), "the OAM view has no walk:\n{code}");
-    for walk in walks {
+    assert!(
+        !hooked.is_empty(),
+        "the OAM view has no walk with a hook:\n{code}"
+    );
+    for walk in hooked {
         let body = &code[walk.0..];
         let body = &body[..body.find("\n    }\n").expect("the walk's read closes")];
         assert!(
@@ -165,4 +183,132 @@ fn a_chain_scan_shows_each_entry_to_the_hook_by_its_site() {
             "a walk reads its entry with another hook than the one it is handed:\n{body}"
         );
     }
+    // A walk of the list reads each entry with `()`, so it shows no entry again.
+    let plain: Vec<(usize, &str)> = code
+        .match_indices("fn read<'b>(_r: &mut SceReader<'b>")
+        .collect();
+    assert!(!plain.is_empty(), "the OAM view has no walk:\n{code}");
+    for walk in plain {
+        let body = &code[walk.0..];
+        let body = &body[..body.find("\n    }\n").expect("the walk's read closes")];
+        assert!(
+            body.contains(", &mut ())") && !body.contains("_h)"),
+            "a walk of a list reads its entry with another hook than ():\n{body}"
+        );
+    }
+    // The walk with a hook is one for every hook the entry's hook trait is.
+    assert!(
+        flat.contains(
+            "impl<'f, H: CodecZenohExtEntryHook<'f>> \
+             ::sce_forge_runtime::codec::ListWalkWith<'f, H, 0> for CodecZenohExtEntryWalk {"
+        ),
+        "the entry's walk with a hook is not bounded by the entry's hook trait:\n{code}"
+    );
+}
+
+/// The line of `code` that starts with `head`.
+fn line_of<'c>(code: &'c str, head: &str) -> &'c str {
+    code.lines()
+        .find(|l| l.starts_with(head))
+        .unwrap_or_else(|| panic!("no line starts with `{head}`:\n{code}"))
+}
+
+/// The bounds of the hook trait of `codec`, as its declaration lists them, and
+/// that its one impl, for every type, asks for the same.
+fn hook_bounds<'c>(code: &'c str, codec: &str) -> Vec<&'c str> {
+    let head = format!("pub trait {codec}Hook<'f>");
+    let declared = line_of(code, &head);
+    let bounds = declared[head.len()..]
+        .strip_suffix(" {}")
+        .unwrap_or_else(|| panic!("{codec}Hook declares no item of its own:\n{declared}"));
+    let impl_head = format!("impl<'f, H: ?Sized> {codec}Hook<'f> for H");
+    let implemented = line_of(code, &impl_head);
+    match bounds.strip_prefix(": ") {
+        Some(bounds) => {
+            assert_eq!(
+                implemented,
+                format!("{impl_head} where H: {bounds} {{}}"),
+                "{codec}Hook is not implemented for every type that is its bounds"
+            );
+            bounds.split(" + ").collect()
+        }
+        None => {
+            assert_eq!(bounds, "", "{codec}Hook is malformed:\n{declared}");
+            assert_eq!(implemented, format!("{impl_head} {{}}"));
+            Vec::new()
+        }
+    }
+}
+
+/// A codec's hook trait asks for a `ChainHook` of the entry of each chain of
+/// its own, as the walk decodes it, and for the hook trait of each codec its
+/// read hands the hook to, each once (docs/adr/0171). The view's read and
+/// decode with a hook are bounded by it, so a hook of an entry type the read
+/// does not reach is no hook of the read, and `()` is one of every read.
+#[test]
+fn a_codecs_hook_trait_asks_for_each_chain_its_read_reaches() {
+    let code = rust_of("codec_zenoh_oam");
+    let oam = hook_bounds(&code, "CodecZenohOam");
+    let chain = oam
+        .iter()
+        .position(|b| {
+            b.starts_with(
+                "::sce_forge_runtime::codec::ChainHook<'f, \
+                 super::codec_zenoh_ext_entry::CodecZenohExtEntryView",
+            )
+        })
+        .unwrap_or_else(|| panic!("the OAM hook asks for no hook of its chain's entry: {oam:?}"));
+    assert_eq!(
+        chain, 0,
+        "the OAM chain's own entry is not asked for first: {oam:?}"
+    );
+    for child in [
+        "super::codec_zenoh_ext_entry::CodecZenohExtEntryHook<'f>",
+        "super::codec_zenoh_ext_unit::CodecZenohExtUnitHook<'f>",
+        "super::codec_zenoh_ext_zint::CodecZenohExtZintHook<'f>",
+        "super::codec_zenoh_ext_zbuf::CodecZenohExtZbufHook<'f>",
+    ] {
+        assert_eq!(
+            oam.iter().filter(|b| **b == child).count(),
+            1,
+            "the OAM hook does not ask for {child} once: {oam:?}"
+        );
+    }
+    // The unit arm is the default too, and is asked for once.
+    assert_eq!(
+        oam.len(),
+        5,
+        "the OAM hook asks for more than it reads: {oam:?}"
+    );
+    // A codec that reads no chain and no other codec asks for nothing.
+    assert!(hook_bounds(&code, "CodecZenohExtUnit").is_empty());
+    // The view's read and decode with a hook ask for the trait.
+    for read in [
+        "pub fn read_with<H: CodecZenohOamHook<'a>>(cursor: &mut SceReader<'a>",
+        "pub fn decode_with<H: CodecZenohOamHook<'a>>(cursor: &mut SceCursor<'a>",
+    ] {
+        assert!(
+            code.contains(read),
+            "the OAM view's read does not ask for its hook trait: {read}"
+        );
+    }
+
+    // A codec that holds the OAM as an arm, and no chain of its own, asks for
+    // the OAM's hook trait, through which the OAM's chain is asked for, and
+    // for each other arm's, once though the OAM is its default arm too.
+    let code = rust_of("codec_zenoh_network_envelope");
+    let envelope = hook_bounds(&code, "CodecZenohNetworkEnvelope");
+    assert_eq!(
+        envelope,
+        [
+            "super::codec_zenoh_interest::CodecZenohInterestHook<'f>",
+            "super::codec_zenoh_response_final::CodecZenohResponseFinalHook<'f>",
+            "super::codec_zenoh_response::CodecZenohResponseHook<'f>",
+            "super::codec_zenoh_request::CodecZenohRequestHook<'f>",
+            "super::codec_zenoh_push::CodecZenohPushHook<'f>",
+            "super::codec_zenoh_declare::CodecZenohDeclareHook<'f>",
+            "super::codec_zenoh_oam::CodecZenohOamHook<'f>",
+        ],
+        "the envelope's hook trait is not its arms' hook traits"
+    );
 }

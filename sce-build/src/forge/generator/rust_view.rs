@@ -112,6 +112,139 @@ pub(super) fn held_walk_name(codec: &str, field: &str) -> String {
     )
 }
 
+/// The name of the hook trait a codec's module writes ([`hook_item`]): `{Codec}Hook`,
+/// `type_name` being the codec's type name (docs/adr/0171).
+pub(super) fn hook_name(type_name: &str) -> String {
+    format!("{type_name}Hook")
+}
+
+/// The hook trait of the codec imported as `imp`, as a path a module of the set names it by.
+pub(super) fn hook_path(imp: &ImportContext) -> String {
+    format!("super::{}::{}", imp.namespace, hook_name(&imp.type_name))
+}
+
+/// `bound`, added to `bounds` where it is not there already.
+fn push_once(bounds: &mut Vec<String>, bound: String) {
+    if !bounds.contains(&bound) {
+        bounds.push(bound);
+    }
+}
+
+/// The hook trait of the view of codec `m` (docs/adr/0171): `{Codec}Hook<'f>`, what a read
+/// of the view from a frame of the lifetime `'f` asks of the hook it shows each chain entry
+/// to. It is a [`ChainHook`](sce_forge_runtime::records::ChainHook) of the entry of each chain
+/// of `m`, as the chain's walk decodes it, and the hook trait of each codec the read hands its
+/// hook to: an embedded body, an arm of the variant, the entry of a list or of a chain. Each
+/// bound is asked once. It is implemented for every type that is all of them, `()` among
+/// them, so a consumer names it and implements the `ChainHook`s it asks for. A codec that
+/// reaches no chain asks for nothing.
+///
+/// A codec read only in a build with a feature (an arm that names one, docs/adr/0072,
+/// `import_cfgs`) cannot be asked for by a supertrait, since an attribute does not go on
+/// one: it is asked for through a trait of its own, `{Codec}GatedHook{i}<'f>`, which asks for
+/// nothing in a build without the feature, as the storage trait asks for such an arm's.
+pub(super) fn hook_item(
+    m: &CodecModel,
+    imports: &[ImportContext],
+    import_cfgs: &std::collections::BTreeMap<String, String>,
+) -> String {
+    use crate::forge::codec_totality::child_alias;
+    let type_name = filters::to_pascal_case(m.name.clone());
+    let name = hook_name(&type_name);
+    let import = |alias: &str| {
+        imports
+            .iter()
+            .find(|i| i.alias == alias && i.kind == "codec")
+    };
+    let mut bounds: Vec<String> = Vec::new();
+    // The entries of the codec's own chains, each as its walk decodes it.
+    for imp in m
+        .fields
+        .iter()
+        .filter(|f| f.is_tlv_chain())
+        .filter_map(child_alias)
+        .filter_map(import)
+    {
+        let lifetime = if import_codec_view_borrowed(imports, &imp.alias) {
+            "<'f>"
+        } else {
+            ""
+        };
+        push_once(
+            &mut bounds,
+            format!(
+                "{RUNTIME_CODEC}::ChainHook<'f, super::{}::{}View{lifetime}>",
+                imp.namespace, imp.type_name
+            ),
+        );
+    }
+    // Every codec the read hands its hook to.
+    let arms = m
+        .variant
+        .iter()
+        .flat_map(|v| v.arms.iter().chain(v.default_arm.iter()))
+        .map(|arm| arm.body_alias.as_str());
+    let mut gated_aliases: Vec<&str> = Vec::new();
+    let mut gated = String::new();
+    for imp in m
+        .fields
+        .iter()
+        .filter_map(child_alias)
+        .chain(arms)
+        .filter_map(import)
+    {
+        let child = format!("{}<'f>", hook_path(imp));
+        let Some(cfg) = import_cfgs.get(&imp.alias) else {
+            push_once(&mut bounds, child);
+            continue;
+        };
+        if gated_aliases.contains(&imp.alias.as_str()) {
+            continue;
+        }
+        let helper = format!("{type_name}GatedHook{}", gated_aliases.len());
+        gated_aliases.push(&imp.alias);
+        let cfg_off = cfg
+            .strip_prefix("#[cfg(")
+            .and_then(|c| c.strip_suffix(")]"))
+            .map(|c| format!("#[cfg(not({c}))]"))
+            .expect("a build feature's cfg is an attribute #[cfg(..)]");
+        gated.push_str(&format!(
+            "{cfg}\n\
+             #[allow(dead_code)]\n\
+             pub trait {helper}<'f>: {child} {{}}\n\
+             \n\
+             {cfg}\n\
+             impl<'f, H: ?Sized + {child}> {helper}<'f> for H {{}}\n\
+             \n\
+             {cfg_off}\n\
+             #[allow(dead_code)]\n\
+             pub trait {helper}<'f> {{}}\n\
+             \n\
+             {cfg_off}\n\
+             impl<'f, H: ?Sized> {helper}<'f> for H {{}}\n\
+             \n"
+        ));
+        push_once(&mut bounds, format!("{helper}<'f>"));
+    }
+    let (supertraits, where_clause) = if bounds.is_empty() {
+        (String::new(), String::new())
+    } else {
+        let all = bounds.join(" + ");
+        (format!(": {all}"), format!(" where H: {all}"))
+    };
+    format!(
+        "{gated}\
+         /// What a read of `{type_name}View` asks of the hook it shows each chain entry to\n\
+         /// (docs/adr/0171): a `ChainHook` of the entry of every chain the read reaches, this\n\
+         /// codec's and those of every codec it reads. Every type that is all of them is one,\n\
+         /// `()` among them.\n\
+         #[allow(dead_code)]\n\
+         pub trait {name}<'f>{supertraits} {{}}\n\
+         \n\
+         impl<'f, H: ?Sized> {name}<'f> for H{where_clause} {{}}\n"
+    )
+}
+
 /// How one list of a view reads its entries: the marker type its field names, and the item
 /// that stands for it in the parent's module.
 pub(super) struct ListWalkOf {
@@ -206,6 +339,9 @@ pub(super) struct WalkedList<'a> {
     pub entry_ty: &'a str,
     /// The import whose module's walk the list reads by ([`shared_entry_walk`]).
     pub shared: Option<&'a ImportContext>,
+    /// The entry's hook trait as a path ([`hook_path`]), which a walk of the list
+    /// with a hook asks its hook to be (docs/adr/0171).
+    pub hook: &'a str,
     /// How many flag inputs the entry's decode takes.
     pub inputs: usize,
     /// How the values the list carries are rewritten from the entry just read, as
@@ -229,6 +365,7 @@ pub(super) fn list_walk(list: &WalkedList<'_>) -> ListWalkOf {
         entry,
         entry_ty,
         shared,
+        hook,
         inputs,
         advance,
     } = *list;
@@ -251,7 +388,14 @@ pub(super) fn list_walk(list: &WalkedList<'_>) -> ListWalkOf {
             }
         }
         None => ListWalkOf {
-            item: walk_item(&own, entry, entry_ty, inputs, advance),
+            item: walk_item(&EntryWalk {
+                walk: &own,
+                entry,
+                entry_ty,
+                hook,
+                inputs,
+                advance,
+            }),
             ty: own,
         },
     }
@@ -272,6 +416,7 @@ pub(super) fn scan_walk(list: &WalkedList<'_>, site: ReadSite) -> ScanWalk {
         entry,
         entry_ty,
         shared,
+        hook,
         inputs,
         ..
     } = *list;
@@ -295,6 +440,7 @@ pub(super) fn scan_walk(list: &WalkedList<'_>, site: ReadSite) -> ScanWalk {
                 walk: &walk_name(codec, field),
                 entry,
                 entry_ty,
+                hook,
                 inputs,
                 vis: "",
             });
@@ -331,11 +477,19 @@ pub(super) fn entry_walk_item(
         entry.clone()
     };
     let walk = entry_walk_name(struct_name);
+    let hook = hook_name(struct_name);
     let shared = format!(
         "/// How a list of `{struct_name}` reads its entries when it carries nothing from one\n\
          /// entry to the next: one walk for every such list of every codec.\n\
          {}",
-        walk_item(&walk, &entry, &entry_ty, inputs, &[])
+        walk_item(&EntryWalk {
+            walk: &walk,
+            entry: &entry,
+            entry_ty: &entry_ty,
+            hook: &hook,
+            inputs,
+            advance: &[],
+        })
     );
     if !hot {
         return shared;
@@ -351,10 +505,30 @@ pub(super) fn entry_walk_item(
             walk: &walk,
             entry: &entry,
             entry_ty: &entry_ty,
+            hook: &hook,
             inputs,
             vis: "pub(super) ",
         })
     )
+}
+
+/// A walk a module writes, as [`walk_item`] prints it.
+struct EntryWalk<'a> {
+    /// The walk's name.
+    walk: &'a str,
+    /// The entry's view as a path for a call (`{Entry}View`).
+    entry: &'a str,
+    /// The entry's view as a type, with the lifetime `'b` where it carries one.
+    entry_ty: &'a str,
+    /// The entry's hook trait as a path ([`hook_path`]), which the walk with a hook
+    /// asks its hook to be (docs/adr/0171).
+    hook: &'a str,
+    /// How many flag inputs the entry's decode takes, each handed over from `args` by
+    /// position.
+    inputs: usize,
+    /// The statements that rewrite the carried values from `_e`, the entry just read,
+    /// into `_s`.
+    advance: &'a [String],
 }
 
 /// The marker type of one list and how it reads an entry
@@ -365,23 +539,21 @@ pub(super) fn entry_walk_item(
 /// invariant in that lifetime, so a view decoded from a long-lived buffer could not be lent for a
 /// shorter time. The entry is `Entry<'b>` for the reader's `'b` here, as a generic associated type
 /// says and a function pointer cannot. The read is the entry view's total read (docs/adr/0128),
-/// inlined into the walk, so a walk tests no refusal field by field. It hands the entry the hook
-/// it is given (`read_with`, docs/adr/0130): the scan of a chain reads its entries through the walk
-/// with the view's hook (`walk_chain`, docs/adr/0136), and a walk of the list reads them with
-/// `()`, so it shows no entry again.
-///
-/// `entry` is the entry's view as a path for a call (`{Entry}View`), `entry_ty` as a type with the
-/// lifetime `'b` where it carries one, and `inputs` how many flag inputs its decode takes, each
-/// handed over from `args` by position. `advance` rewrites the carried values from `_e`, the entry
-/// just read, into `_s`. The walk calls the entry's entry point, whatever the body that holds
-/// the list (docs/adr/0140).
-pub(super) fn walk_item(
-    walk: &str,
-    entry: &str,
-    entry_ty: &str,
-    inputs: usize,
-    advance: &[String],
-) -> String {
+/// inlined into the walk, so a walk tests no refusal field by field. A walk of the list reads
+/// each entry with `()`, so it shows no entry again; the scan of a chain reads its entries
+/// through the walk with the view's hook (`walk_chain`, docs/adr/0136), by
+/// [`ListWalkWith`](sce_forge_runtime::view::ListWalkWith), implemented for every hook that is
+/// the entry's hook trait (docs/adr/0171), which it hands the entry's read (docs/adr/0130). The
+/// walk calls the entry's entry point, whatever the body that holds the list (docs/adr/0140).
+fn walk_item(of: &EntryWalk<'_>) -> String {
+    let EntryWalk {
+        walk,
+        entry,
+        entry_ty,
+        hook,
+        inputs,
+        advance,
+    } = *of;
     let call_args: String = (0..inputs).map(|i| format!(", _a[{i}]")).collect();
     let advance = advance.join(" ");
     format!(
@@ -392,11 +564,18 @@ pub(super) fn walk_item(
              type Entry<'b> = {entry_ty};\n\
          \n    \
              #[inline(always)]\n    \
-             fn read_with<'b, H: {RUNTIME_CODEC}::ChainHook>(_r: &mut SceReader<'b>, _a: &[u8; {inputs}], _h: &mut H) -> Self::Entry<'b> {{\n        \
-                 {entry}::read_with(_r{call_args}, _h)\n    \
+             fn read<'b>(_r: &mut SceReader<'b>, _a: &[u8; {inputs}]) -> Self::Entry<'b> {{\n        \
+                 {entry}::read_with(_r{call_args}, &mut ())\n    \
              }}\n\
          \n    \
              fn advance(_e: &Self::Entry<'_>, _s: &mut [u8; {inputs}]) {{ {advance} }}\n\
+         }}\n\
+         \n\
+         impl<'f, H: {hook}<'f>> {RUNTIME_CODEC}::ListWalkWith<'f, H, {inputs}> for {walk} {{\n    \
+             #[inline(always)]\n    \
+             fn read_with(_r: &mut SceReader<'f>, _a: &[u8; {inputs}], _h: &mut H) -> Self::Entry<'f> {{\n        \
+                 {entry}::read_with(_r{call_args}, _h)\n    \
+             }}\n\
          }}\n"
     )
 }
@@ -411,6 +590,8 @@ struct HeldWalk<'a> {
     entry: &'a str,
     /// The entry's view as a type, as [`walk_item`] takes it.
     entry_ty: &'a str,
+    /// The entry's hook trait as a path, as [`walk_item`] takes it.
+    hook: &'a str,
     /// How many flag inputs the entry's decode takes.
     inputs: usize,
     /// The walk's visibility with the space after it: `pub(super) ` for the walk an entry's
@@ -421,13 +602,14 @@ struct HeldWalk<'a> {
 /// The walk `of.walk` held in place (docs/adr/0140): the same entry, read by its form held in
 /// place, `read_with_inline`, and carried from one entry to the next by that walk's own
 /// `advance`, so the two walks of one list carry by one text. The walk a hot body's scan of a
-/// chain reads by ([`scan_walk`]); no list names it.
+/// chain reads by ([`scan_walk`]), with the view's hook as [`walk_item`]'s is; no list names it.
 fn held_walk_item(of: &HeldWalk<'_>) -> String {
     let HeldWalk {
         held,
         walk,
         entry,
         entry_ty,
+        hook,
         inputs,
         vis,
     } = *of;
@@ -441,13 +623,20 @@ fn held_walk_item(of: &HeldWalk<'_>) -> String {
              type Entry<'b> = {entry_ty};\n\
          \n    \
              #[inline(always)]\n    \
-             fn read_with<'b, H: {RUNTIME_CODEC}::ChainHook>(_r: &mut SceReader<'b>, _a: &[u8; {inputs}], _h: &mut H) -> Self::Entry<'b> {{\n        \
-                 {entry}::read_with{held_form}(_r{call_args}, _h)\n    \
+             fn read<'b>(_r: &mut SceReader<'b>, _a: &[u8; {inputs}]) -> Self::Entry<'b> {{\n        \
+                 {entry}::read_with{held_form}(_r{call_args}, &mut ())\n    \
              }}\n\
          \n    \
              #[inline(always)]\n    \
              fn advance(_e: &Self::Entry<'_>, _s: &mut [u8; {inputs}]) {{\n        \
                  <{walk} as {RUNTIME_CODEC}::ListWalk<{inputs}>>::advance(_e, _s)\n    \
+             }}\n\
+         }}\n\
+         \n\
+         impl<'f, H: {hook}<'f>> {RUNTIME_CODEC}::ListWalkWith<'f, H, {inputs}> for {held} {{\n    \
+             #[inline(always)]\n    \
+             fn read_with(_r: &mut SceReader<'f>, _a: &[u8; {inputs}], _h: &mut H) -> Self::Entry<'f> {{\n        \
+                 {entry}::read_with{held_form}(_r{call_args}, _h)\n    \
              }}\n\
          }}\n"
     )
@@ -676,9 +865,6 @@ pub(super) fn repeat_decode_stmt(list: &ViewList) -> String {
 
 /// What a `<sce:tlv-chain>` view scan needs beyond the list itself.
 pub(super) struct ViewChain<'a> {
-    /// The document name of the codec that declares the chain, which the
-    /// chain hook is told with each entry (docs/adr/0130).
-    pub codec: &'a str,
     /// The walk the scan reads an entry by ([`scan_walk`]): the list's walk in the
     /// entry point, and the walk held in place in the form held in place of a hot
     /// body (docs/adr/0140). Either carries from one entry to the next what a walk of
@@ -697,28 +883,39 @@ pub(super) struct ViewChain<'a> {
 /// says for the eager read and the scan alike. `entry` is the path of the
 /// entry's view, which carries the lifetime `'b` where `borrowed`; the scan
 /// names it by its path, as the walk it reads by may.
+///
+/// The rule holds the site its entries are shown to a hook as, `SITE`: the
+/// chain field `site.1` of the codec whose document name is `site.0`
+/// (docs/adr/0130), a constant of the rule so a hook's comparison of it folds
+/// in each instance of the scan (docs/adr/0171).
 pub(super) fn chain_scan_rule_item(
     rule: &str,
     entry: &str,
     borrowed: bool,
     follows: Option<&str>,
+    site: (&str, &str),
 ) -> String {
     let (generics, entry) = if borrowed {
         ("<'b>", format!("{entry}<'b>"))
     } else {
         ("", entry.to_string())
     };
-    let body = match follows {
+    let (codec, field) = site;
+    let follows = match follows {
         Some(acc) => format!(
-            " {{\n    \
-                 fn follows(_e: &{entry}) -> bool {{\n        \
-                     _e.{acc}()\n    \
-                 }}\n\
+            "\n\
+             \n    \
+             fn follows(_e: &{entry}) -> bool {{\n        \
+                 _e.{acc}()\n    \
              }}"
         ),
-        None => " {}".to_string(),
+        None => String::new(),
     };
-    format!("impl{generics} {RUNTIME_CODEC}::ChainScanRule<{entry}> for {rule}{body}\n")
+    format!(
+        "impl{generics} {RUNTIME_CODEC}::ChainScanRule<{entry}> for {rule} {{\n    \
+             const SITE: {RUNTIME_CODEC}::ChainSite = {RUNTIME_CODEC}::ChainSite {{ codec: \"{codec}\", field: \"{field}\" }};{follows}\n\
+         }}\n"
+    )
 }
 
 /// A `<sce:tlv-chain>` field of a view: one call of the runtime's `walk_chain`
@@ -727,7 +924,8 @@ pub(super) fn chain_scan_rule_item(
 /// makes every check the eager decode makes, in the same order: the entry's own
 /// read, the flag that ends the chain, and the guards after the loop that tell a
 /// chain cut short from one that ran past `max-depth` (`tlv_chain_guard`). Each
-/// entry is shown to the view's hook right after it is read (docs/adr/0130), and
+/// entry is shown to the view's hook right after it is read (docs/adr/0130), as
+/// the walk decoded it and at the site the rule holds (docs/adr/0171), and
 /// counted only where its read was whole, so the count is the entries a walk of
 /// the list yields.
 ///
@@ -738,18 +936,14 @@ pub(super) fn tlv_chain_decode_stmt(list: &ViewList, chain: &ViewChain) -> Strin
     use crate::generator::Language;
     let field = list.field;
     let id = list.id();
-    let ViewChain { codec, walk, rule } = *chain;
+    let ViewChain { walk, rule } = *chain;
     let value = list.value();
     let scan = format!(
         "let _rest = cursor.rest();\n            \
-         let _count = {RUNTIME_CODEC}::walk_chain::<{walk}, {rule}, _, {inputs}>(cursor, _hook, {RUNTIME_CODEC}::ChainScan {{\n                \
-             site: {RUNTIME_CODEC}::ChainSite {{ codec: \"{codec}\", field: \"{field_id}\" }},\n                \
-             args: [{args}],\n            \
-         }});\n            \
+         let _count = {RUNTIME_CODEC}::walk_chain::<{walk}, {rule}, _, {inputs}>(cursor, _hook, {RUNTIME_CODEC}::ChainScan {{ args: [{args}] }});\n            \
          _out.{id} = {value};",
         inputs = list.inputs.len(),
         args = list.start_args(),
-        field_id = field.id,
     );
     match &field.present_if {
         None => format!("{{\n            {scan}\n        }}"),
