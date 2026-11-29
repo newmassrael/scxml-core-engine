@@ -2151,7 +2151,7 @@ fn cpp_text_expr(text: String) -> String {
 ///
 /// Same file the C++, Rust, Go, Kotlin and Python engines load; the C11
 /// backend cannot read it at runtime, so codegen carries it instead.
-pub const ECMA_SEMANTICS_LUA: &str = include_str!("../../sce/include/scripting/ecma_semantics.lua");
+pub const ECMA_SEMANTICS_LUA: &str = checkout_file!("sce/include/scripting/ecma_semantics.lua");
 
 /// The shared §scxml-B-2 `JSON` builtins, bound at compile time.
 ///
@@ -2160,7 +2160,7 @@ pub const ECMA_SEMANTICS_LUA: &str = include_str!("../../sce/include/scripting/e
 /// is what every backend's structured `<data>` reader asks the engine for,
 /// and a C11 session without it would be the one backend that could not
 /// answer.
-pub const JSON_BUILTINS_LUA: &str = include_str!("../../sce/include/scripting/json_builtins.lua");
+pub const JSON_BUILTINS_LUA: &str = checkout_file!("sce/include/scripting/json_builtins.lua");
 
 /// Split a Lua source file into chunks, each of which the C11 embed carries
 /// as a string literal short enough for a conforming C compiler.

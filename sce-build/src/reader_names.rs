@@ -955,13 +955,12 @@ impl Reserved {
 
 /// The runtime type each backend's generated machine extends or
 /// implements, whose members a reader would hide or duplicate.
-const RUST_RUNTIME_POLICY: &str = include_str!("../../backends/rust/runtime/src/policy.rs");
-const KOTLIN_RUNTIME_ENGINE: &str = include_str!(
-    "../../backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt"
+const RUST_RUNTIME_POLICY: &str = checkout_file!("backends/rust/runtime/src/policy.rs");
+const KOTLIN_RUNTIME_ENGINE: &str = checkout_file!(
+    "backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt"
 );
-const PYTHON_RUNTIME_POLICY: &str =
-    include_str!("../../backends/python/runtime/sce_runtime/policy.py");
-const CPP_RUNTIME_ENGINE: &str = include_str!("../../sce/include/static/StaticExecutionEngine.h");
+const PYTHON_RUNTIME_POLICY: &str = checkout_file!("backends/python/runtime/sce_runtime/policy.py");
+const CPP_RUNTIME_ENGINE: &str = checkout_file!("sce/include/static/StaticExecutionEngine.h");
 
 /// The templates a backend's generated type is emitted from — the backend's
 /// own directory, read through the registry the generator loads from.

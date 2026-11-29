@@ -56,7 +56,9 @@ use std::path::{Path, PathBuf};
 mod generator_witness {
     include!("src/generator_witness.rs");
 }
-use generator_witness::{digest_hex, witness_paths, DIGEST_UNAVAILABLE, RUN_TIME_TREE};
+use generator_witness::{
+    digest_hex, witness_paths, DIGEST_UNAVAILABLE, OUT_DIR_TREE, RUN_TIME_TREE, WITNESS_FILES,
+};
 
 // Every instruction this script gives cargo, as it gave it. Cargo keeps them
 // in a file of its own build directory, whose place is cargo's to change (it
@@ -78,6 +80,7 @@ macro_rules! instruct {
 
 fn main() {
     emit_source_digest();
+    emit_checkout_files();
     emit_template_registry();
     emit_stdlib_registry();
     let kept = INSTRUCTIONS.with(|kept| kept.borrow().join("\n"));
@@ -86,10 +89,55 @@ fn main() {
     std::fs::write(&dest, kept + "\n").unwrap_or_else(|e| panic!("write {}: {e}", dest.display()));
 }
 
+/// This package's directory, the one cargo reads a watched path against.
+fn package_root() -> PathBuf {
+    PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR is set by cargo"))
+}
+
 /// Workspace root, one level above this crate.
 fn workspace_root() -> PathBuf {
-    PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR is set by cargo"))
-        .join("..")
+    package_root().join("..")
+}
+
+/// Copy `source`, the file of the checkout at `relative` from the workspace
+/// root, to `$OUT_DIR/<OUT_DIR_TREE>/<relative>`, and return the path it
+/// has there from `$OUT_DIR`, as an `include_str!` of it spells it.
+///
+/// The library compiles a file of the checkout in from this copy and never
+/// from its place in the checkout (`generator_witness::WITNESS_FILES` says
+/// why): cargo records a file under the build directory relative to it, and
+/// one elsewhere outside the package by its absolute path, which a copy of
+/// the tree at another path does not hold.
+fn copy_into_out_dir(source: &Path, relative: &str) -> String {
+    let within = format!("/{OUT_DIR_TREE}/{relative}");
+    let dest = PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR is set by cargo"))
+        .join(OUT_DIR_TREE)
+        .join(relative);
+    let dir = dest.parent().expect("a copied file has a directory");
+    std::fs::create_dir_all(dir).unwrap_or_else(|e| panic!("Cannot create {}: {e}", dir.display()));
+    std::fs::copy(source, &dest).unwrap_or_else(|e| {
+        panic!(
+            "Cannot copy {} to {}: {e}",
+            source.display(),
+            dest.display()
+        )
+    });
+    within
+}
+
+/// Copy each member of `WITNESS_FILES` the checkout holds into `$OUT_DIR`,
+/// where `checkout_file!` compiles it in from. They are watched as members
+/// of the witness (`emit_source_digest`). A crate built without its
+/// workspace holds none of them, and a library line that compiles one in
+/// names the copy it could not find.
+fn emit_checkout_files() {
+    let workspace = workspace_root();
+    for file in WITNESS_FILES {
+        let source = workspace.join(file);
+        if source.is_file() {
+            copy_into_out_dir(&source, file);
+        }
+    }
 }
 
 /// Embed the content witness described in `src/generator_witness.rs`.
@@ -166,23 +214,16 @@ fn emit_stdlib_registry() {
 /// alone and not of `read_dir` order.
 fn emit_embedded_tree(tree_root: &str, extension: &str, static_name: &str, file: &str) {
     let workspace = workspace_root();
-    // Canonicalize so the emitted `include_str!` paths are absolute:
-    // the generated file lives in OUT_DIR, where a relative path would
-    // resolve against the wrong directory.
-    let root = workspace
-        .join(tree_root)
-        .canonicalize()
-        .unwrap_or_else(|e| {
-            // The tree is part of this repository, so absence means a
-            // broken checkout rather than a supported build shape. Failing
-            // here names the missing path; emitting an empty registry
-            // instead would defer the failure to whatever consumer happened
-            // to ask for an entry first.
-            panic!(
-                "embedded tree not found at {}/{tree_root}: {e}",
-                workspace.display()
-            )
-        });
+    let root = workspace.join(tree_root);
+    // The tree is part of this repository, so absence means a broken
+    // checkout rather than a supported build shape. Failing here names the
+    // missing path; emitting an empty registry instead would defer the
+    // failure to whatever consumer happened to ask for an entry first.
+    assert!(
+        root.is_dir(),
+        "embedded tree not found at {}/{tree_root}",
+        workspace.display()
+    );
 
     let mut entries = Vec::new();
     collect_tree(&root, &root, extension, &mut entries);
@@ -198,11 +239,12 @@ fn emit_embedded_tree(tree_root: &str, extension: &str, static_name: &str, file:
          pub(crate) static {static_name}: &[(&str, &str)] = &[\n",
         tree_root
     );
+    // Each file is compiled in from its copy in OUT_DIR, as a file of
+    // `WITNESS_FILES` is (`copy_into_out_dir`).
     for (name, path) in &entries {
+        let within = copy_into_out_dir(path, &format!("{tree_root}/{name}"));
         out.push_str(&format!(
-            "    ({:?}, include_str!({:?})),\n",
-            name,
-            path.display().to_string()
+            "    ({name:?}, include_str!(concat!(env!(\"OUT_DIR\"), {within:?}))),\n"
         ));
     }
     out.push_str("];\n");
@@ -236,6 +278,12 @@ fn collect_tree(root: &Path, current: &Path, extension: &str, out: &mut Vec<(Str
 
 /// Ask cargo to re-run this script when `path` changes.
 ///
+/// The path is given relative to this package, which cargo reads it
+/// against, so the watch names the same file in a copy of the tree at
+/// another path; an absolute one named the file of the tree the script last
+/// ran in, and cargo reran the script and rebuilt the crate in every copy
+/// ("the rerun-if-changed instructions changed").
+///
 /// ⚠ `path` must exist. Cargo reads a watched path that does not as
 /// changed on every build, so the script re-runs each time and everything
 /// compiled from its output is rebuilt after it. Measured 2026-09-24: a
@@ -246,5 +294,13 @@ fn collect_tree(root: &Path, current: &Path, extension: &str, out: &mut Vec<(Str
 /// runtime's build script behind it — one every four and a half minutes,
 /// in series on their shared target directory.
 fn watch(path: &Path) {
-    instruct!("cargo:rerun-if-changed={}", path.display());
+    let package = package_root();
+    let relative = path.strip_prefix(&package).unwrap_or_else(|_| {
+        panic!(
+            "a watched path is reached from the package root, and {} is not under {}",
+            path.display(),
+            package.display()
+        )
+    });
+    instruct!("cargo:rerun-if-changed={}", relative.display());
 }

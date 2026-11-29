@@ -18,7 +18,7 @@ use crate::toolchain::{self, ToolLocator};
 
 /// Default C++ formatting style, bundled with the codegen binary.
 /// Sourced from `tools/codegen/default.clang-format`.
-const DEFAULT_STYLE: &str = include_str!("../../tools/codegen/default.clang-format");
+const DEFAULT_STYLE: &str = checkout_file!("tools/codegen/default.clang-format");
 
 /// The one clang-format major that may shape a generated C++ artefact.
 ///
