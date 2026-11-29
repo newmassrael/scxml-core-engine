@@ -1,0 +1,779 @@
+# ADR 0169 — Every document carries the proof obligations its generator derives, every obligation is discharged under a content-addressed cache, and the landing gate alone judges them
+
+- Status: Proposed (2026-11-29). Written under the owner's standing rule: the most long-term correct structure,
+  textbook in its foundations, cost ignored. The main session reviews it and accepts it, or returns it with its
+  amendments. Amended before review (2026-11-29) by six additions the owner approved, relayed by the main session: D10
+  to D15.
+- Date: 2026-11-29
+- Requested by: the owner, after the incident the Context states, who asked for the long-term, textbook structure,
+  whatever it costs.
+- Amends, each in the landing that moves it (each amended document gains an "Amended by: ADR 0169" line there):
+  - ADR 0115: "The levels" gain a level 0, the generic obligations every document holds whatever it declares (D2); D5
+    (a formal manifest is complete in both directions against the derived obligations, not only against the files of
+    the tree, D5 here); D15 ("a document that declares nothing is judged as it was" becomes: a document that declares
+    nothing holds D2's obligations, and one that uses a construct of D3's table declares the property the table
+    names).
+  - ADR 0156: D4 (obligations are derived for every document of every kind, with or without a model, and written into
+    one manifest, D5 here); D7 (thinness is the property of D11, decided by a proof under havoc seams; the rule D7
+    states stays as the condition under which a seam's bounded harness proof is complete); D11 and D14 (the trusted
+    base and the limits gain the obligation deriver, the cost analysis and the discharge cache, D8 and D15 here); D17
+    (a `<sce:while>` with no measure states `max-iter`, which is the bound `loop-passes` names; the obligation that a
+    statement classed total never fails is an entry of the manifest).
+  - ADR 0118 (Proposed): its D2 term (constants and named limits under `+`, `*` and `max`) is the one algebra of every
+    bound and every cost; its D3 part with no bound is refused where it was reported (D2 here). Open question 2
+    settles the order if ADR 0118 is not accepted first.
+  - ADR 0120 as amended 2026-11-25, and ADR 0160 D1: the discharge of an obligation is never `ci_only` (D7).
+  - ADR 0146: the commands `sce-codegen formal obligations` (D5) and `sce-codegen formal allowlist` (D14);
+    `docs/formal/models.json`, `proofs.json` and `traces.json` gain the field `discharges`, added without a version
+    bump under the registry's policy (D5); D5's list of manifests gains the obligation manifest, the discharge record
+    and the grandfather list.
+  - ADR 0133: its classification is the discharge of the totality obligation; its rule is unchanged.
+  - ADR 0164 D8 and ADR 0166 D4 and D7: structural recursion discharges termination; a generic's cost is a term in its
+    bound parameters, compared once on the generic where the comparison is symbolic and on each instance otherwise.
+  - `SCE_FORGE.md` §4.12 and `docs/SCE_ACCEPTED_SUBSET.md` §2.15 ("An algorithm's map slot", whose parameter "states
+    no bound"): every parameter of a list, map, set, text or byte string states its bound (D2).
+  - `SCE_ERROR_CONTRACT.md` and the appendix of `docs/SCE_ACCEPTED_SUBSET.md`: the codes of D16.
+  - `SCE_WIRE_CONTRACTS.md`: the rows of D5, D6, D9 and D14.
+  - bx RFC 0024 (the integrator judges the obligations of the candidate, D7) and RFC 0084 (a discharge is a verdict
+    reused by its key, D6).
+- Scope: this record decides the structure, the refusals and the order. It changes no code, no document and no
+  generated output. Each step lands with a test that fails without it.
+- Related: ADR 0002 (no liveness diagnostic), ADR 0050 (a bound is read by name), ADR 0077 and ADR 0086 (a bound is
+  part of a type), ADR 0085 (the causal route), ADR 0094 (a source hash covers what a document reads), ADR 0097 (a
+  content-addressed action cache), ADR 0108 (maps), ADR 0111 (links), ADR 0119 (quantities), ADR 0132 (a delayed-send
+  queue sized by its document), ADR 0145 (a gate runs in a pulled image), ADR 0150, 0151, 0152, 0153 and 0157 (the
+  constructs of D3's table).
+
+## Context
+
+### The incident
+
+- `stdlib/mesh/causal_cut.scxml` landed on 2026-11-08 (`9d636241689`, "Write the causal delivery rule as standard Mesh
+  algorithms"). It takes `members: uint32` and `known: list<record:Known>`, with no bound, and returns
+  `list<record:Entry>[64]`. For each entry of `known` its body walks the members it has collected (`holders`, at most
+  64) and, for each, walks `known` again: `K * H * K` innermost tests for `K` entries and `H <= 64` members. A
+  member's vector names up to 64 authors, so in a view of 64 members `K` reaches `64 * 64 = 4096` and one call makes
+  about `4096 * 64 * 4096`, 1.07e9, innermost tests. The Rust Mesh core calls it from `stable_cut`
+  (`backends/rust/mesh/src/causal.rs`), building `known` from every row it holds, on every receive.
+- A world test hung on main from 2026-11-08 to 2026-11-29, and nobody read it: the workspace CI lane was already red
+  for other reasons, and the landing gate judges only a fast set (ADR 0120 as amended 2026-11-25, `ci_only` in
+  `tools/git-hooks/gate_registry.py`), which hosted CI audits after landing.
+- The answer the algorithm computed was right. What failed was a property no obligation covered, its cost, on an input
+  that had no bound. A rewrite that walks `known` once per author, `O(K * V)` for a view of `V`, was written on
+  2026-11-29 and is not on main as this record is written.
+
+Three defects made the incident, and each is structural: a type with no bound was admitted where every other type
+states one; no obligation stated a cost, so no tool computed one; and a red verdict could stand on main for three
+weeks because the place that judged a landing did not judge it and the place that ran it judged nothing.
+
+### What the tree holds, read at `a5dffc29b7d`
+
+- **Bounds.** Every variable, local, return value and event field states a bound (ADR 0077, ADR 0086, ADR 0108). A
+  parameter of an algorithm is "a view of its argument and states no bound" (`docs/SCE_ACCEPTED_SUBSET.md` §2.15). 106
+  parameters of a list, map, set, text or byte string state none: 68 in 49 documents of `stdlib/`, 37 in 34 test
+  fixtures and one in `sce-build/kind-examples/algorithm.scxml`.
+- **Termination.** `<sce:foreach>` walks a copy of a bounded collection (ADR 0156 D17). `<sce:while>` takes an
+  optional `max-iter` (`schemas/sce-forge-ext.xsd`), and `<sce:decreases>` is parsed and refused by name (ADR 0164 D8,
+  ADR 0115 D10). A while loop with neither is accepted.
+- **Totality.** ADR 0133: the interval analysis of `sce-build/src/forge/int_ranges.rs` proves an operation safe or the
+  algorithm declares `may-fail` or is refused (`algorithm/undeclared-integer-failure`); a codec refuses by name what
+  it cannot decode (`sce-build/src/forge/codec_totality.rs`).
+- **Cost.** Nothing computes one. ADR 0118, proposed, computes a codec's size as a term of named limits and a
+  machine's state bound as one, or names the part with none. `sce-build/src/microstep_bounds.rs`,
+  `internal_queue_bound.rs`, `scheduler_bound.rs` and `send_id_bound.rs` size the runtime's buffers from a document's
+  tree.
+- **Obligations.** ADR 0156 D4 decides that the obligations of a document with a model are generated; none is. The
+  formal manifests (`docs/formal/models.json`, `proofs.json`, `traces.json`, `quantities.json`) are written by hand
+  and judged complete against the files of the tree (ADR 0146 D5), never against a list of what must be proved:
+  `proofs.json` declares nine proved files, each naming the record it serves.
+- **Domain properties.** A document that declares none "is judged as it was" (ADR 0115 D15). `<sce:noninterference>`
+  (ADR 0151 D7), the subscription model (ADR 0152 D10) and a protocol's refinement (ADR 0156 D6) are each required by
+  their record's prose and by no check on a document that uses the construct.
+- **Seams.** ADR 0156 D7 decides that a seam declares a contract, that the generator writes its harness, and that
+  "thin is a rule a program checks" over the seam's body. None of it is built.
+- **Judging.** A landing judges what fits its budget (ADR 0160 D1 and D2); a gate that does not fit is `ci_only` and
+  is audited after landing.
+- **A list kept by hand drifts.** `SCE_ERROR_CONTRACT.md` §5 records that the code table, kept by hand until
+  2026-08-12, named 96 of 346 codes while it said it was complete; it is generated now.
+
+## The textbook structure
+
+- **A check that can be bypassed is advice.** A reference monitor mediates every access, cannot be tampered with by
+  what it judges, and is small enough to be verified (Anderson 1972); complete mediation, economy of mechanism and
+  separation of privilege (Saltzer and Schroeder 1975). For a repository the access is a write to main.
+- **The obligations of a program are a function of its text.** Floyd 1967 and Hoare 1969 attach a verification
+  condition to each construct; a verification-condition generator derives them from the program's semantics (Dijkstra
+  1975; Barnett et al. 2005, Boogie; Filliatre and Paskevich 2013, Why3; Leino 2010, Dafny). A list of obligations
+  kept beside the program is a second specification of it.
+- **What is undecidable in general is made decidable by restricting the language, and the restriction is part of the
+  claim.** No procedure decides termination or any nontrivial semantic property of a general program (Turing 1936;
+  Rice 1953). A program of bounded loops always ends and its running time is bounded by a function computed from its
+  text (Meyer and Ritchie 1967, LOOP programs); sizes written into types give reactive programs termination and bounds
+  (Hughes, Pareto and Sabry 1996, sized types). Model checking a finite-state system is decidable (Clarke, Emerson and
+  Sistla 1986; Vardi and Wolper 1986); with unbounded FIFO channels it is not (Brand and Zafiropulo 1983), nor for a
+  family of every size (Apt and Kozen 1986). A claim checked within bounds is a theorem about those bounds (Biere,
+  Cimatti, Clarke and Zhu 1999).
+- **A resource bound is computed from the program.** Wegbreit 1975; cost relations (Albert, Arenas, Genaim, Puebla and
+  Zanardini 2012); SPEED (Gulwani, Mehra and Chilimbi 2009); multivariate amortized resource analysis (Hoffmann,
+  Aehlig and Hofmann 2012); worst-case execution time with loop bounds as flow facts (Wilhelm et al. 2008). The bound
+  is a function of the input sizes; on inputs that are bounded, its value at the bounds is a number a budget holds. A
+  reaction of a synchronous program is bounded by hypothesis, and the hypothesis is checked against the environment's
+  deadline (Berry and Gonthier 1992).
+- **An inductive invariant is checked one step at a time** (Floyd 1967; k-induction, Sheeran, Singh and Stalmarck
+  2000), so a type or a bound invariant costs one step per transition, never a search of the reachable states.
+- **A component is proved against an environment that is any environment its assumption allows** (Jones 1983,
+  rely-guarantee; Abadi and Lamport 1995, assume-guarantee; Kupferman and Vardi 1996, module checking). An
+  implementation of the environment is not modelled: its choice is a nondeterministic value (havoc, as Boogie writes
+  it).
+- **A contract is checked where it is crossed, and a violation blames the side that broke it** (Meyer 1992; Findler
+  and Felleisen 2002). A monitor of a run answers only what a finite prefix can show (Bauer, Leucker and Schallhart
+  2011).
+- **Confinement**: a program that may leak does so through any channel it can write, storage channels included
+  (Lampson 1973); a frame says what a call may change (McCarthy and Hayes 1969; Reynolds 2002).
+- **A waiver is a record**: a deviation names the rule, the place and the reason, and is approved and counted (MISRA
+  Compliance:2020; Rust's lint reasons, RFC 2383). A suppression with no reason is the shape no count sees.
+- **A baseline only shrinks.** An analysis is adopted on a large code base by reporting only what a change adds
+  against a baseline (Sadowski et al. 2018; Distefano et al. 2019); a baseline that may grow constrains nothing.
+- **A result is reused by the hash of what it read** (Merkle 1987; Dolstra 2006, Nix; Mokhov, Mitchell and Peyton
+  Jones 2018, constructive and verifying traces). A certificate is checked by a small checker rather than trusted
+  (Necula 1997, proof-carrying code; Barendregt and Wiedijk 2005, the de Bruijn criterion); who produced a result is
+  attested (Torres-Arias et al. 2019, in-toto).
+- **The merge result is what is tested before it lands** (the "not rocket science" rule, ADR 0160 D1).
+- **A generator is trusted by checking each output** (Pnueli, Siegel and Singerman 1998; Necula 2000), as ADR 0156 D11
+  has it.
+
+## Decision
+
+### D1. Five layers, and one point that judges
+
+| Layer | Does | Decides |
+|---|---|---|
+| The document | declares: its types with their bounds, its budgets, its domain properties, its seams' contracts, its exemptions | nothing about itself |
+| The generator | derives the obligations of a document, and of a set of documents, from the one typed tree the emitters lower (`StaticScope`, the algorithm scope), as a pure function of the documents, the build's limits and its own version | which obligations exist |
+| The build | discharges each obligation: by a check inside the generator (well-formedness, the interval analysis, the cost term), by TLC, Apalache, TLAPS, Verus, Kani or CBMC, each pinned (ADR 0146 D3), and writes a discharge record | nothing: it only runs |
+| The judge | the landing integrator (bx RFC 0024) with the server's rule that only the integrator moves main (ADR 0160 D6): a candidate lands only if every obligation of its exact tree has a passing discharge (D7) | whether main moves |
+| The editor | an editor, a language server or the authoring MCP calls the same `sce-codegen` at the pinned revision and shows the obligations and the cached discharges early | nothing |
+
+- **The generator is the only source of the list.** It is the one program that reads a document's semantics; a list
+  kept elsewhere is a second statement of them, and drifts (the code table of the Context). A person writes what a
+  document declares and, where no procedure finds one, a proof; the person never writes which obligations exist.
+- **The build only runs.** A discharge record is a fact about one obligation and its inputs (D6), not a verdict about
+  a change.
+- **The judge is a reference monitor** (Anderson 1972). Complete mediation: the server's rule makes the integrator the
+  only write path to main. Tamper-resistance: the judge derives the candidate's obligations with the candidate's
+  generator and with the base's (D7, the derivation is monotone), so a change cannot drop an obligation and the code
+  it guarded in one step. Small enough to verify: what the judge itself computes is a set inclusion over content
+  hashes and a check of attestations; every proof is the provers'.
+- **The editor shows and never judges.** It has no logic of its own: its answer is the command's, byte for byte. A
+  difference between the editor and the judge is a defect of the editor's pin.
+- **Why not the editor.** It is not on the write path: a change made without it, or with it switched off, reaches the
+  queue all the same. It runs on a developer's machine, outside the trusted base, under settings the judge does not
+  see. A check only an editor runs is a lint.
+- **Why not the compiler alone.** A compiler sees one compile unit at one moment. Several obligations are facts about
+  a change and a whole tree: that every obligation of the merge result is discharged, not of the branch; that the
+  derivation did not narrow between the base and the candidate; that the exemption ledger and the grandfather list
+  moved only as D4 and D9 allow; that `docs/formal/proofs.json` and the manifest agree in both directions. A compiler
+  that ran every prover would also make every build depend on the provers' cost and their pins, and would be bypassed
+  by the flag that turns it off. The generator derives and checks what one document decides (D2's checks inside it
+  refuse a document at once, in the editor as at the gate); what needs the change and the tree is the judge's.
+
+### D2. The generic obligations of every document
+
+Every document of every kind carries these, derived with no input from its author. They are what every document holds
+whatever it declares: level 0 of ADR 0115's levels.
+
+1. **Well-formed.** The grammar (`schemas/sce-forge.xsd`, `sce-forge-ext.xsd`), the types and every validation rule.
+   Discharged by the generator; listed so it is counted and its discharge cached.
+2. **Total.** No operation fails at run time unless the document declares the failure: an integer leaving its width, a
+   division by zero, an index out of range, a store past a bound, a decode of bytes that are not a value (ADR 0133,
+   ADR 0077). Discharged by the interval analysis, and, for a document with a model, held again by TLC on every state
+   it explores (ADR 0156 D17, "the obligation that it never fails").
+3. **Ends.** Every loop and every recursion ends, and every macrostep ends:
+   - an algorithm's language is a language of bounded loops (Meyer and Ritchie 1967): `<sce:foreach>` walks a copy of
+     a collection of bounded length; a `<sce:while>` states `max-iter` or a measure (`<sce:decreases>`, ADR 0115 D10),
+     and one with neither is refused (`algorithm/while-unbounded`); a pass past `max-iter` is a declared failure; a
+     recursion takes disjoint parts of one argument (ADR 0164 D8);
+   - a statechart's macrostep ends when its eventless transitions and its raised events are bounded: the internal
+     queue bound of ADR 0133 D5 and ADR 0156 D17's `MacrostepsEnd`.
+4. **Bounded.** Every collection a document holds or receives has a bound stated in its type: every variable, local,
+   return and field already does; **every parameter of a list, a map, a set, a text or a byte string now does too**,
+   as a number, a named limit (ADR 0050) or a bound parameter (ADR 0166, `[$N]`). A parameter stays a view of its
+   argument (no copy is made), and its bound is a precondition of the call: held statically at a call from a document
+   (the argument's bound is at most the parameter's, as ADR 0086 holds a bound), and at a call from a host by the type
+   each lane gives the host, a view that carries the bound and is built only by a conversion that refuses a longer
+   value. A parameter with no bound is refused (`algorithm/param-unbounded`). A part of a machine's state with no
+   bound (ADR 0118 D3: an internal queue a loop of raises grows, delayed sends a loop schedules) is refused
+   (`obligation/state-unbounded`), where ADR 0118 reported it.
+5. **Within its budget.** The generator computes a static bound on the cost of each algorithm call and of each
+   macrostep, as a term of ADR 0118 D2's algebra over the declared bounds:
+   - **The unit** is a tick: one per statement executed and one per operator or read of an expression. A built-in
+     operation (a text comparison, `has`, a `put`, a codec's read) costs a term of its operands' bounds that its entry
+     in `sce-build/src/forge/intrinsic_registry.rs` declares as part of its contract, the worst case over the lanes,
+     which every lane must meet (D8).
+   - **The rules** are syntax-directed: a sequence costs the sum of its parts; an `<sce:if>` its conditions and the
+     largest of its branches; a `<sce:foreach>` over `x` costs `|x| * (1 + body)` with `|x|` at most the bound of `x`;
+     a `<sce:while>` its `max-iter`, or the bound the interval analysis gives its measure's first value, times its
+     condition and body; a call the callee's term with the callee's bounds replaced by the arguments' (a summary per
+     algorithm, composed, as cost relations compose); a recursion of ADR 0164 D8 at most its node bound of activations
+     of its body; a macrostep the largest chain of microsteps the internal queue bound admits, each its exits, its
+     transitions' content and its entries.
+   - **The result is a polynomial** in the bounds with natural coefficients and `max`, monotone in every bound, so its
+     value at a build's limits bounds every smaller input. It is an upper bound, not an estimate: worst case, never
+     expected cost (an expected cost is a quantity of ADR 0119).
+   - **The budget** is what the document declares (`<sce:budget ticks="..."/>` on an algorithm's signature or a
+     statechart's root, a number or a term of named limits), or else its kind's default: Open question 1 proposes 2^24
+     ticks for an algorithm call and 2^26 for a macrostep. A deployment may declare a budget per reaction, the
+     deadline of the synchronous hypothesis (Berry and Gonthier 1992), which every machine's macrostep in it must
+     hold.
+   - **The obligation** is that the term's value at the build's limits is at most the budget. The bounds are part of
+     the claim: a build at other limits (`--limit`) is another obligation, with another key (D6). A refusal prints the
+     term and its value: "the cost of a call is at most `2*64*c*|known|^2 + ...` ticks, `|known|` = 4096 at this
+     build's limits, 2.1e9, past the default budget of an algorithm call, 2^24" (`obligation/cost-over-budget`). A
+     generic of ADR 0166 is compared once where its term is dominated by its budget coefficient by coefficient, and on
+     each instance otherwise.
+   - **Why a value and not a class.** An asymptotic class judges nothing a bound has made finite: a cubic loop over a
+     list of 4 is cheap and a linear one over 2^32 is not. The degree of the term is printed for the reader; the value
+     at the declared bounds is what is judged.
+   - **What a tick is not.** A tick is no time. What a lane spends per tick is measured (as ADR 0118 D3 leaves a
+     language's bytes to measurement), and a deadline in seconds is a deployment's, held by a measurement against the
+     term.
+
+**Statecharts: the decidable fragment.** Once every value is bounded (item 4, and ADR 0156 D17's values), a machine is
+finite-state at a build's limits, and every property of ADR 0115 D15's forms is decidable on it by model checking. Two
+kinds of check follow:
+
+- **The generic obligations are inductive**: `TypeOK`, the bound invariants and the configuration invariants (ADR 0156
+  D4) are each checked one step per row of the transition table (k-induction with k = 1, Apalache), whose cost grows
+  with the size of a row and not with the reachable states. Where the one-step check fails on an unreachable state,
+  the obligation is discharged by TLC's exploration within the bounds, and the record says which.
+- **A domain property** (D3) is checked by exploration within the bounds the exploration names, and its verdict is
+  *holds within* those bounds (ADR 0115 D15). Undecidable without them: a machine with an unbounded queue (Brand and
+  Zafiropulo 1983), a deployment of any number of machines (Apt and Kozen 1986), a property of all inputs of a type
+  that is not finite (Rice 1953). The bound turns each into a decidable claim about the bounded system, and *for every
+  size* is said only by a theorem whose conditions the generator decides (ADR 0156 D5) or by a proof (TLAPS, Verus).
+  The verdict never says more than was judged.
+
+### D3. A construct requires the property that makes it correct
+
+A document that uses a construct of this table declares the property the table names, in its properties document (ADR
+0115 D15) or where the record of the construct places it. The generator refuses a document that uses the construct
+without the declaration, naming the construct and the property (`obligation/property-undeclared`). The table is data
+of the generator (one row per construct, read by the deriver and printed into the appendix of
+`docs/SCE_ACCEPTED_SUBSET.md`), so a construct a later record adds gains its row in that record.
+
+| Construct | Property the document must declare | Record | Discharged by |
+|---|---|---|---|
+| a view whose rows have an audience (who may read, ADR 0151 D5) | `<sce:noninterference view="..."/>`: what a viewer sees depends only on rows the viewer may read | ADR 0151 D7 | TLC on the self-composed model |
+| a machine that publishes a value computed from a filtered table | `<sce:noninterference/>` of the machine | ADR 0151 D10 | TLC on the self-composed model |
+| a published value a client may subscribe to | the refinement of `ValueService.tla` by the server's subscription protocol: no change after a cursor is skipped, one slow client delays none | ADR 0152 D10 | TLC (`Subscriptions.tla`), traces |
+| a protocol: a document that implements a connector or a service another machine relies on | a promise module and the refinement mapping to it | ADR 0115 D1 and D2, ADR 0156 D6 | TLC, Apalache, TLAPS |
+| replicated state (a shared list, a `broadcast-log`, a merge of `stdlib/merge/`) | convergence: two replicas that delivered the same changes hold the same value (strong eventual consistency, Shapiro et al. 2011; Gomes et al. 2017) | ADR 0046, ADR 0062 | TLC (`SharedListConvergence.tla` the pattern) |
+| a causal route | causal delivery (a change is delivered after every change it depends on, Lamport 1978; Birman, Schiper and Stephenson 1991) and the stability of the cut (it is at most every member's delivered vector) | ADR 0085 | TLC |
+| a `queue` shared by more than one party | its rows linearizable to the bounded FIFO with its declared full policy (Herlihy and Wing 1990) | ADR 0157 D1 and D5 | GenMC, TLC |
+| a blob held by grants | a blob a fact or a state reaches is never collected | ADR 0153 D4 | TLC |
+| an outbound exchange retried by its invocation's key | at most one effect per key (`AtMostOnceService.tla`) | ADR 0150 | TLC |
+| a lease or a fence | at most one holder acts under a fence at a time | ADR 0115 (`CheckpointWrite.tla`) | TLC |
+| a binding that declares `ordering:`, `delivery:` or `receipt:` | the connector's promise it names (`OrderingBuffer.tla`, `DurableReceipt.tla`) | ADR 0156 D8 | TLC, composition |
+| a seam (a host operation, a host invocation, a link's driver) | its contract: type, range, failures and eventual return (D10) | ADR 0156 D7, D10 here | Kani, CBMC, Verus; the boundary validator (D12) |
+
+The table holds what the tree has records for; a construct with no row declares nothing beyond D2. ADR 0002 stands: a
+valid document is never refused because a liveness property might fail; it is refused because it did not say which one
+it promises.
+
+### D4. An exemption is explicit, local, gives its reason, and is counted
+
+- **The form.** `<sce:exempt obligation="..." reason="..."/>` stands on the element whose obligation it waives (the
+  loop, the parameter, the algorithm, the machine, the construct), names the obligation by its kind (`cost`, a
+  property of D3's table) and states a reason that is not empty; it may name a record or an open debt that answers it.
+  Nothing is exempt by a setting, a flag, a file elsewhere or a comment.
+- **What can be exempted.** A cost budget and a domain property of D3. Never well-formedness, totality, termination or
+  a bound (D2 items 1 to 4): each is cheap to state, and the generated code relies on each for its memory and its
+  progress. Exempting one of them is refused (`obligation/exemption-not-exemptible`).
+- **The ledger.** The generator writes every exemption of a document set into the obligation manifest (D5): the
+  obligation it waives, the place, the reason. An exemption that waives no obligation the generator derives is refused
+  (`obligation/exemption-matches-nothing`), so a stale one cannot outlive its cause; one with no reason is refused
+  (`obligation/exemption-without-reason`).
+- **Counted and isolated.** An exemption weakens what is checked, so a commit that adds one changes nothing but
+  documents beside it and names its reason in a bullet (`- Spec: <why>`), as ADR 0115 D11 rules for every change of
+  what a check says (`tools/git-hooks/spec_isolation.py`). The judge reports the ledger's count and its change with
+  every landing.
+
+### D5. The obligation manifest is generated and content-addressed
+
+- **The manifest.** `sce-codegen formal obligations` writes, for a document set at a build's limits, one record per
+  obligation: its **name** (its kind, the document, the node's path, the property's `sce:req` token where it has one),
+  stable while the document keeps the node; its **statement** in a canonical form (the term and the budget; the
+  invariant; the property and the bounds); its **discharger** (the generator's own check, or a tool and the
+  configuration it runs); the **inputs** it reads, by their hashes (the document's input closure by its source hash,
+  ADR 0094; the generated model; a proved file); and its **key** (D6). The exemption ledger (D4) is a part of it. Two
+  identities, as a build system has a target's label and an action's digest: the name for people and for
+  cross-references, the key for the cache.
+- **Not committed.** The manifest is a build output (ADR 0097): the judge and the editor compute it; the judge reports
+  its difference between the base and the candidate, which is what a reviewer reads.
+- **A wire surface.** `schemas/sce-obligations.v1.schema.json`, `pre-release`, with its status constant beside its
+  producer and a row in `SCE_WIRE_CONTRACTS.md`, `"v": 1`, unknown keys refused (ADR 0146 D5's policy).
+- **The hand-written manifests are checked against it in both directions.** `docs/formal/proofs.json`, `models.json`
+  and `traces.json` hold what a person writes (a proof, the parts of a protocol and the runs that take each out, the
+  mutants a proof must refuse), which no generator can write, so they are not generated: each entry gains
+  `discharges`, the names of the obligations it discharges. The judge refuses an obligation whose discharger is a
+  hand-written proof or model and that no entry discharges, and an entry that discharges no derived obligation
+  (`formal/discharge-mismatch`, naming each). For the first the command prints the skeleton of the entry to write.
+
+### D6. The discharge cache
+
+- **The key** is the hash of: the obligation's statement in its canonical form; the specification it is checked
+  against (the promise and the model modules, their configuration, the semantics modules of ADR 0156 D2); the inputs
+  (D5); the tools by the digests `toolchain.json` pins, with their options and the memory they are given; the build's
+  limits; and the digest of the judge's own sources. Every input is declared by the derivation, not discovered by
+  tracing a run: a discharger runs in a pulled image (ADR 0145) with only its declared inputs mounted, so it cannot
+  read what its key does not cover (a constructive trace; Mokhov, Mitchell and Peyton Jones 2018).
+- **The record** holds the verdict, the counts the tool reported (a count of distinct states, which ADR 0115 D11
+  pins), the bounds reached, the digest of the tool's output, where it ran, and an attestation.
+- **Who may write.** Only the integrator's executors write the namespace the judge reads, each record signed with the
+  executor's key (an in-toto statement). A developer's machine and an editor write a namespace of their own that the
+  judge never reads as evidence; they may read the judge's.
+- **Certificates first.** Where a discharger emits a certificate a small checker checks (a TLAPS proof checked by its
+  back end's kernel, a proof of unsatisfiability a checker of its format reads), the cache keeps the certificate and
+  the judge checks it: the checker, not the run, is then trusted (the de Bruijn criterion). Otherwise the record is
+  trusted by its attestation, and the judge recomputes a sample of the records it reads, and any record on request; a
+  recomputation that disagrees voids the record, every record of that executor since its last agreeing sample, and the
+  key of that executor until the owner restores it.
+- **Invalidation is by key.** Nothing expires by time: a changed input is another key. A tool found unsound is revoked
+  by its digest, and every record it produced is void. A result that is not a verdict (a tool out of memory, a
+  timeout, "could not run") is never cached as one.
+
+### D7. What the judge decides
+
+A candidate lands only if, for its exact merge result:
+
+1. every obligation the candidate's generator derives has a passing discharge record under its key, cached and
+   attested, or computed by the integrator's executors for this judgment;
+2. the derivation is monotone: every obligation the base's generator derives on the candidate's documents is derived
+   by the candidate's generator too, unless the commit that narrows the derivation changes the deriver and nothing
+   else and names its reason (`- Spec: <why>`), as ADR 0115 D11 rules; otherwise it is refused
+   (`formal/derivation-narrowed`);
+3. every exemption gives its reason (D4), and the hand-written manifests agree with the manifest both ways (D5);
+4. the grandfather list only shrank (D9).
+
+- **"Fast set, CI later" stops applying to obligations.** A discharge is never `ci_only`: `gate_registry.py`'s
+  self-test refuses an obligation gate marked so. Tests stay under ADR 0160; obligations are what main must never be
+  red in.
+- **A red is never hidden by another red.** The judge's answer is per obligation, not per lane: it names each
+  obligation that has no passing discharge. Since main lands only with every obligation discharged, a red obligation
+  on main is impossible, and a new one is the only one a refusal names. The incident's mechanism (a lane red for other
+  reasons hiding a new failure behind it) has no counterpart.
+- **The time a judgment takes.** Honestly: a fresh exploration can take minutes and a whole tree's obligations hours.
+  What makes it bearable is that a change moves few keys. A judgment discharges only the obligations whose keys the
+  candidate moved; the rest are cache hits. The discharge starts when an item is submitted (bx RFC 0024), not when it
+  reaches the head of the queue, so it runs while the item waits; it is split per obligation (a row's step check, a
+  property's run), so ADR 0160 D2's makespan over the executors applies to it. An item whose obligations are not
+  discharged in time waits; it never lands unjudged. A domain property's exploration costs what its bounds make it
+  cost, and the manifest prints the cost it last took beside it, so the bound is the author's lever, visible where it
+  is set.
+
+### D8. The trusted base, and the assumptions named
+
+Each verdict of the judge rests on, and names:
+
+- **the generator**, as the deriver of the obligations: that it derives all of them. Held by the monotone derivation
+  (D7.2), by a corpus of documents each with a defect a derived obligation must refuse (one per kind of D2 and per row
+  of D3), and by ADR 0156 D12's second implementation in time;
+- **the cost analysis**: that a term bounds what every lane does. Held by a lane built with a tick counter, run over
+  the conformance corpus (`tests/forge/conformance`), whose counted ticks must not exceed the term at the case's
+  sizes, as ADR 0118 D1 holds its fold to the bytes, and by a mutation that drops one rule of the term which must turn
+  that test red;
+- **the provers**: TLC, Apalache, TLAPS's back ends, Verus and Z3, Kani and CBMC, pinned (ADR 0156 D13 and D14);
+- **the cache**: the executors' keys, the sampling of D6, and the hash function;
+- **the judge and the server's rule** that only the integrator moves main;
+- **the host effects** of ADR 0156 D17 (a `<sce:action>` is performed) and the seams' contracts (D10), each listed
+  with every verdict;
+- **what lies below**: compilers, operating system, hardware (ADR 0156 D14).
+
+**Translation validation** would replace the trust in "the code is the model" by a check per output (Pnueli, Siegel
+and Singerman 1998). ADR 0156 D11 does it for the control of every machine (each output's tables held to the model's).
+For the operators of a document, and for the loop structure the cost term is computed over, this record does not build
+it: the runs of ADR 0115 D8 and the tick counts above detect a divergence, and do not exclude one. It is the stated
+path to shrink the base (D15), a record of its own.
+
+### D9. Migration
+
+- **The incident's document.** `known` is a flat list that spells a matrix clock entry by entry: one row per member of
+  the view, one entry per author (Wuu and Bernstein 1984; Raynal, Schiper and Toueg 1991). The textbook representation
+  is the matrix, keyed by member and by author, and the stable cut its column minimum, maintained as each row changes
+  in `O(V)` per changed entry. An algorithm's nested map is not lowered on every backend the rule is generated for
+  (`SCE_FORGE.md` §4.12), so the matrix waits for that lowering and a record of its own. Until then `known` states the
+  bound the matrix has: `list<record:Known>[4096]`, the view's 64 members times a vector's 64 authors, written as the
+  product of the two named limits once ADR 0118 D2's terms are bounds a type may state, and as 4096 before. The Rust
+  Mesh core's `stable_cut` builds `known` from its own row and the rows it holds: that table is bounded by the view,
+  and the conversion of D2 item 4 refuses a longer list at the seam, so a host that keeps a departed member's row is
+  found there. With the bound, the body of 2026-11-08 costs about `c * 64 * 4096^2` ticks and is refused by D2 item 5;
+  the rewrite that walks `known` once per author holds the default budget or declares its own (step 1).
+- **The other 105 parameters** state bounds in the step that refuses their absence (step 1): the command prints, for
+  each, the largest bound any document of the tree passes to it, and a person chooses for a parameter a host calls. A
+  bound is cheap to state; grandfathering it would be a debt with nothing bought.
+- **The grandfather list.** For every other kind of obligation, the step that introduces its derivation computes, on
+  the tree at that step, the obligations of that kind that fail, and writes them to `docs/formal/grandfathered.json`,
+  by name, with the verdict each had. The list is generated, committed and checked:
+  - an entry names an obligation the generator derives and that fails; an entry whose obligation now passes is refused
+    as stale (`formal/grandfather-stale`), so a fix removes it in the same change;
+  - the list of a candidate is a subset of the base's (`formal/grandfather-grew`), but in the commit that introduces a
+    kind's derivation, which may add entries of that kind alone;
+  - a grandfathered obligation is discharged and reported with every judgment, and does not block; every other
+    obligation does, a new document's from its first commit.
+  It is a baseline that shrinks (Sadowski et al. 2018), its count printed with every landing.
+
+### D10. A seam is the environment
+
+- **The model never holds a seam's implementation.** Each call of a seam (a host operation that answers, a host
+  invocation, a link's driver) is, in the generated model, an action of the environment whose result is a
+  nondeterministic choice among every value the seam's declared contract admits: its type, its range (a predicate in
+  ADR 0115 D10's expression language) and its declared failures, and, as a separate fairness assumption, that it
+  returns. The model is the machine composed with the most general environment the contract allows (Jones 1983; Abadi
+  and Lamport 1995; Kupferman and Vardi 1996).
+- **A property is proved for every seam that keeps its contract**, not for the seam a deployment ships. The
+  exploration names the values a seam's result ranges over only to make the search finite; a range narrower than the
+  contract's is a bound reached, and the verdict is *holds within* it, named (ADR 0115 D15). A type in which the
+  machine is data independent may stand for its whole range by ADR 0156 D5's theorem.
+- **A seam with no contract has no model.** A document whose seam declares no type, range and return is refused by
+  name (`obligation/seam-contract-missing`); D3's last row makes the contract a required declaration.
+- This is ADR 0156 D17's "host-run `<invoke>` whose completion data the exploration names" and its `<sce:action>` that
+  answers nothing, given one rule: what answers is a havoc within its contract.
+
+### D11. Thinness is what the proof under havoc seams says
+
+- **The definition.** A deployment is thin when every property it claims holds with every seam replaced by the havoc
+  of D10. A seam that decides nothing the properties depend on is then thin by definition, whatever its code looks
+  like.
+- **Why not by reading the seam's code.** "This code makes no decision that matters" is a nontrivial property of what
+  the code computes, and Rice's theorem makes every such property undecidable. A syntactic rule (ADR 0156 D7's: no
+  state across calls but declared handles, loops of constant bound, branches only to turn an outcome of the world into
+  a declared value) is a sufficient condition, and stays as what makes a seam's bounded harness proof complete; it is
+  not the definition, and a seam that keeps it may still carry a decision in the value it chooses.
+- **A decision found in a seam is reported as one.** When a property fails under havoc seams, the generator asks, for
+  each seam result on the counterexample's path, whether the property holds once that choice is left free over its
+  contract again from the same prefix. A violation that needs a seam to choose a particular value or a particular
+  subset is reported as a decision in that seam (`formal/seam-decision`), naming the seam, the call, the values the
+  property needs and the property: the decision must move into the document, where it is proved, and the seam keeps
+  the contract. Any other violation is a violation of the document.
+
+### D12. The contract is checked where it is crossed
+
+- **Range and shape.** The generator emits, on every lane, a validator for each seam's result, run where the result
+  enters the machine, before any of the datamodel reads it. A result outside the contract's type or range never
+  reaches the datamodel: it becomes the seam's declared error event (`error.seam` with the seam's name and the
+  predicate that failed, the spelling fixed by the step that builds it), raised as `error.execution` is, so the
+  document handles it as it handles any declared failure, and the model holds that event among the seam's outcomes.
+  The assumption D10 makes is then checked at run time, and a violation blames the seam (Findler and Felleisen 2002).
+- **Return.** Liveness under a seam rests on the declared fairness assumption that each call returns. The seam's
+  contract states the time within which it returns (`<sce:returns within="..."/>`); the lane arms a timer at the call,
+  and the timeout raises the seam's declared timeout event. The model holds that event as a possible outcome of every
+  call, so every property must hold when it fires, and a liveness property is judged under the fairness assumption
+  only where the document names it. At run time a liveness property is not monitorable on a finite prefix; the timeout
+  turns the seam's return into a bounded one, which is (Bauer, Leucker and Schallhart 2011).
+
+### D13. No hidden channel
+
+- **A seam is stateless, or its state is a declared external resource.** A seam that keeps state across calls declares
+  it as a resource of the environment (a store, a clock, a socket): a variable of the model that only the seam's
+  declared operations change, with the frame of each operation (what it may read and write, McCarthy and Hayes 1969;
+  Reynolds 2002). Two seams that share a resource declare the same one, and the model holds it once.
+- **Anything else is an assumption, named.** State shared between seams outside the datamodel and the declared
+  resources (a global, a static, a file both open) would let one seam's call change another's answer without the model
+  seeing it: a storage channel (Lampson 1973). Where a deployment has one that no checker can see, it is a named
+  assumption listed with every verdict. Where the allowlist checker (D14) can see it in the code of a seam (a `static`
+  or global with interior mutability, a value two seam implementations both reach, a resource opened outside the
+  declared ones), it refuses it (`formal/allowlist`).
+
+### D14. A downstream repository is judged by the same checker, at its own gate
+
+- **SCE owns the definition and one checker**: `sce-codegen formal allowlist`, which reads a downstream repository at
+  the SCE revision it pins (ADR 0146 D7's shape) and accepts only:
+  - generated files whose bytes are what the pinned generator writes for the repository's documents (by their hashes,
+    ADR 0094 and ADR 0097);
+  - implementations of declared seams, each implementing only the signatures the generator declared for it and calling
+    only generated interfaces and the platform operations its declared resources name (D13);
+  - exemptions with a reason, under D4's rules: generated into a ledger, recorded, and in a list that only shrinks, as
+    D9's grandfather list.
+- **The downstream repository's own landing gate is its point of enforcement**, as the integrator is this repository's
+  (D1). SCE cannot see code outside its build and does not claim to.
+- **No second copy of the judging logic downstream**: the downstream gate runs the checker at the pinned revision; a
+  rule changes in SCE and reaches the downstream repository when it moves its pin.
+- **The languages the checker reads** are the lanes the downstream repository builds, Rust first by the owner's scope
+  rule of 2026-11-22; a lane the checker cannot read is refused whole, never accepted unread.
+
+### D15. The limits, stated
+
+- **Bounds.** A TLC verdict is a claim within the bounds the exploration declares, and says so (*holds within*). A
+  claim for every size is TLAPS's, or an inductive invariant checked by Apalache for every length or proved by Verus,
+  or a theorem of ADR 0156 D5 whose conditions the generator decides.
+- **The model and the code.** That the code is the model rests on the generator in the trusted base, checked by runs
+  (ADR 0115 D8) and, for the control, by ADR 0156 D11's tables; translation validation is the stated path to shrink
+  that part of the base (D8).
+- **Time and performance** are outside TLA+: a model's step has no duration. They belong to the cost obligation (D2
+  item 5), whose ticks are a bound on work, and to measurement, which turns ticks into time on one lane on one
+  machine.
+- **The rest of ADR 0156 D14 stands**: no procedure finds an inductive invariant in general; progress holds only under
+  a named fairness; the checkers, the compilers and what lies below are trusted.
+
+### D16. Refusals
+
+Each is a `DiagnosticCode` variant with a golden record, a row in the appendix of `docs/SCE_ACCEPTED_SUBSET.md`
+(`acceptance_doc_covers_every_code`) and its line in `SCE_ERROR_CONTRACT.md`'s generated catalog, added in the step
+that first emits it.
+
+| Code | Stage | Refuses |
+|---|---|---|
+| `algorithm/param-unbounded` | `validation` | a parameter of a list, map, set, text or byte string that states no bound (D2.4) |
+| `algorithm/while-unbounded` | `validation` | a `<sce:while>` with neither `max-iter` nor a measure (D2.3) |
+| `obligation/cost-over-budget` | `validation` | a call or a macrostep whose cost term, at the build's limits, passes its budget; the message prints the term, its value and the budget (D2.5) |
+| `obligation/state-unbounded` | `validation` | a part of a machine's state with no bound (D2.4) |
+| `obligation/property-undeclared` | `validation` | a construct of D3's table used with no declaration of its property, naming both (D3) |
+| `obligation/seam-contract-missing` | `validation` | a seam with no type, range or return declared (D10) |
+| `obligation/exemption-without-reason` | `validation` | an exemption whose reason is empty (D4) |
+| `obligation/exemption-matches-nothing` | `validation` | an exemption that waives no derived obligation (D4) |
+| `obligation/exemption-not-exemptible` | `validation` | an exemption of well-formedness, totality, termination or a bound (D4) |
+| `formal/obligation-undischarged` | `formal` | an obligation with no passing discharge record (D7) |
+| `formal/discharge-mismatch` | `formal` | a hand-written manifest and the obligation manifest that disagree, in either direction (D5) |
+| `formal/discharge-unattested` | `formal` | a record with no valid attestation, of a revoked tool, or voided by a recomputation (D6) |
+| `formal/derivation-narrowed` | `formal` | a candidate whose generator derives fewer obligations than the base's, outside a commit of its own (D7) |
+| `formal/grandfather-grew` | `formal` | a grandfather list with an entry the base lacks, outside the commit that introduces its kind (D9) |
+| `formal/grandfather-stale` | `formal` | a grandfathered obligation that now passes (D9) |
+| `formal/seam-decision` | `formal` | a property that holds only if a seam chooses particular values (D11) |
+| `formal/allowlist` | `formal` | a downstream file that is not generated, a seam implementation that does more than its signatures, a hidden channel the checker sees, or an exemption without its reason (D13, D14) |
+
+The stage of `obligation/cost-over-budget` depends on the build's limits, which `check` and `generate` both take: Open
+question 3.
+
+## Relations
+
+- **ADR 0115.** Its levels gain level 0: D2's generic obligations, which every document holds whatever it declares,
+  are the default level; ADR 0115 D15's "a document that declares nothing is judged as it was" holds only for D3's
+  domain properties, and only where the document uses no construct of D3's table. D5's completeness of a manifest
+  gains its second direction (D5 here); D11's isolation rule covers an exemption (D4) and a narrowed derivation (D7).
+- **ADR 0156.** D4's obligations are derived for every document, not only one with a model, and written into the
+  manifest; D7's thinness rule becomes the completeness condition of a seam's harness proof, and thinness is D11's;
+  D11 and D14 gain the deriver, the cost analysis and the cache (D8, D15). **D17**: a `<sce:while>` with no measure
+  now states `max-iter`, so its *holds within* `loop-passes` names a declared bound, never one the build guessed; a
+  `<sce:while>` with neither is refused before a model is written; the obligation that a statement the build classes
+  total never fails is an entry of the manifest discharged by TLC on every explored state; the host answers D17 models
+  are D10's havoc within a contract.
+- **The landing records.** ADR 0120 as amended 2026-11-25 and ADR 0160 D1: an obligation's discharge is never
+  `ci_only`. bx RFC 0024: the integrator judges D7 for every item, and starts its discharges at submission. bx RFC
+  0084: a discharge is a verdict reused by its key; its key is declared by the derivation rather than traced from a
+  run.
+- **`SCE_WIRE_CONTRACTS.md`.** Rows for the obligation manifest (D5), the discharge record (D6), the grandfather list
+  (D9) and the allowlist checker's report (D14), each `pre-release` with its status constant beside its producer; and
+  the field `discharges` of the formal models, proofs and traces manifests, added without a version bump under the
+  registry's policy.
+- **`SCE_ERROR_CONTRACT.md` and `docs/SCE_ACCEPTED_SUBSET.md`.** D16's codes; §2.15's algorithm parameter states its
+  bound.
+
+## Consequences
+
+- An algorithm parameter that holds a collection states its bound, and every lane's host entry gives the host a
+  bounded view; 106 parameters move in step 1, and every committed generated tree whose documents change moves its
+  `source-hash`.
+- Every document has a manifest of obligations, computed by the judge and the editor alike; a reviewer reads its
+  difference between the base and the candidate.
+- No obligation is audited after landing. A landing whose obligations are not discharged waits; the discharge starts
+  at submission, so the wait is the part of the work the change made new.
+- `docs/formal/*.json` gain `discharges`; a person still writes the proofs, the protocols and the mutants, and the
+  command names what is missing.
+- A seam's contract is checked on every lane at run time, by a validator and a timer the generator writes; a seam that
+  answers out of its contract raises a declared event instead of corrupting the datamodel.
+- A downstream repository gains one command to run at its own gate, and no rule to copy.
+- The cost of judging is paid once per key, by the integrator's executors, and is the price of main never being red in
+  an obligation.
+
+## Alternatives rejected
+
+- **A list of obligations kept by hand** (extend `proofs.json` with what must be proved). It is the second statement
+  of the documents that drifted in the Context's code table.
+- **The editor or the language server as the place that judges.** Not on the write path, outside the trusted base,
+  switchable (D1).
+- **The compiler alone.** It sees a unit, not a change against a tree; the merge result, the narrowed derivation and
+  the ratchets are invisible to it (D1).
+- **Hosted CI as the place that judges obligations.** It runs after the landing, and a red it reports is read when
+  someone reads it: the incident.
+- **An asymptotic class as the budget.** It judges nothing a bound made finite (D2.5).
+- **A timeout on tests as the cost check.** It finds a slow input a test happens to give, after the code is written,
+  and nothing about the inputs no test gives; the incident's test hung rather than failing. A test's own time limit is
+  ADR 0160's business and is welcome there; it is no obligation.
+- **Bound polymorphism by default** (an unbounded parameter read as an implicit size variable). At a host's call no
+  document supplies the size, so the cost has no value there, which is the incident; explicit bounds, and ADR 0166's
+  bound parameters where a document is generic, say the same thing with the bound written.
+- **A grandfather list that may grow, or one kept by hand.** A baseline that grows constrains nothing, and a hand list
+  drifts (D9).
+- **Thinness by inspecting seam code alone.** Undecidable as a definition (Rice 1953), and incomplete as a check: a
+  seam can decide through the value it returns (D11).
+- **Modelling a seam's implementation.** It proves the deployment for one seam and none other, and makes the model as
+  large as the host (D10).
+- **A copy of the checker downstream.** Two judges drift; the pin moves one (D14).
+
+## Not in scope
+
+- The matrix-clock representation of the causal cut, which waits for an algorithm's nested map on every backend (D9).
+- Translation validation of a document's operators and loop structure (D8, D15).
+- Expected or probabilistic cost (ADR 0119).
+- A deadline in seconds as an obligation: a measurement on a machine, not a proof.
+- The second, independent implementation of the deriver: ADR 0156 D12's corpus and record.
+
+## Order of work
+
+Each step lands after this record is accepted, with the test that is red without it. Steps 1 to 3 need nothing but the
+tree; step 9 onwards waits where it says.
+
+1. **The incident becomes unrepresentable.** The generator refuses a collection parameter with no bound
+   (`algorithm/param-unbounded`) and a `<sce:while>` with no bound (`algorithm/while-unbounded`); computes the cost
+   term of every algorithm call (a module beside `int_ranges.rs`, `sce-build/src/forge/cost_term.rs`, over ADR 0118
+   D2's term, built here if ADR 0118 has not built it, Open question 2); reads `<sce:budget>` and the default; and
+   refuses a call whose term passes its budget (`obligation/cost-over-budget`), the term in the message. The same step
+   states the bound of every one of the 106 parameters (`causal_cut`'s `known` at 4096, D9), with each code's golden
+   record and appendix row. Tests: `sce-build/tests/an_algorithm_parameter_states_its_bound.rs`, whose fixture of the
+   body of 2026-11-08 with `known` unbounded must be refused as `algorithm/param-unbounded`;
+   `sce-build/tests/an_algorithm_is_held_to_its_cost_budget.rs`, whose fixture of that body with `known` bounded at
+   4096 must be refused as `obligation/cost-over-budget` with a message that contains `|known|^2` and the value at
+   4096, with one case per rule (a sequence, a branch, a loop, nested loops, a `max-iter`, a call substituted, a
+   declared budget that admits the body). Red without it: the fixture of 2026-11-08 generates. The committed generated
+   trees of the standard library's documents need regenerating in the landing.
+1a. **The host's view carries the bound.** Every lane's algorithm entry takes a bounded view, built by a conversion
+    that refuses a longer value: `backends/rust/forge-conformance/tests/a_host_view_refuses_past_its_bound.rs` (4097
+    entries handed to `causal_cut` refused at the conversion), and its counterpart on each lane that generates
+    algorithms. Red without it: the Rust entry takes a slice of any length.
+2. **The cost term is held to counted ticks** (D8): a Rust build of the conformance cases with a tick counter,
+   `backends/rust/forge-conformance/tests/a_call_costs_no_more_than_its_term.rs`, and the mutation casefile
+   `sce-build/tests/mutations/a_cost_term_bounds_its_ticks.cases`, whose case that drops the multiplication of a
+   `<sce:foreach>` must turn the test red.
+3. **Exemptions and budgets** (D4): the grammar, the ledger and the three exemption codes;
+   `sce-build/tests/an_exemption_gives_its_reason_and_is_counted.rs`, with one case per refusal. Red without it:
+   `<sce:exempt>` is an unknown element.
+4. **The obligation manifest** (D5): `sce-codegen formal obligations`, `schemas/sce-obligations.v1.schema.json` and
+   its row; `sce-build/tests/every_document_derives_its_generic_obligations.rs` (each generic kind derived for a
+   fixture of every `sce:kind`; names stable across runs; the key moves when a bound, a limit or a tool pin moves and
+   only then), and `the_obligations_schema_rejects_what_the_generator_does_not_write`. Red without it: the command
+   does not exist.
+5. **Both directions against the hand-written manifests** (D5): `discharges` in `docs/formal/proofs.json`,
+   `models.json` and `traces.json` and their schemas;
+   `the_formal_manifests_discharge_exactly_the_derived_obligations`, with a case that removes an entry and one that
+   adds an entry that discharges nothing. Red without it: an obligation with no entry passes.
+6. **The grandfather list** (D9): `docs/formal/grandfathered.json`, its schema and row, `formal/grandfather-grew` and
+   `formal/grandfather-stale`; `sce-build/tests/the_grandfather_list_only_shrinks.rs`. Red without it: a list with an
+   entry added is accepted.
+7. **The discharge cache** (D6), in this repository's judge and in bx: the key, the record, the attestation, the
+   revocation, the sampling; `sce-build/tests/a_discharge_is_found_by_the_hash_of_what_it_read.rs` (each input class
+   moves the key; a record of a revoked tool digest is void; a record of an unknown signer is refused as
+   `formal/discharge-unattested`; a timeout is never a record), and `a_bounded_discharge_names_its_bounds` (D15). Red
+   without it: a record whose tool pin moved is read as current.
+8. **The judge** (D7): the integrator judges the obligation manifest of the merge result; the monotone derivation;
+   `gate_registry.py --self-test` refuses an obligation gate marked `ci_only`; a bx integrator test in which a
+   candidate with one undischarged obligation is refused naming it, and one whose generator drops an obligation is
+   refused as `formal/derivation-narrowed`. Red without it: the candidate lands.
+9. **D3's table**: the rows as data, `obligation/property-undeclared`,
+   `sce-build/tests/a_construct_requires_its_property.rs` with a case per row. Red without it: a view with an audience
+   and no `<sce:noninterference>` generates. A row whose property has no checker yet is a grandfather entry of its
+   kind (step 6).
+10. **A seam is the environment** (D10), after ADR 0156 D17's step 2b and with ADR 0156 D7's contract form: a seam's
+    result a choice over its contract, `obligation/seam-contract-missing`; `sce-build/src/formal/document_model.rs`'s
+    test in which a property that holds only for results in `0..10` of a seam whose contract admits `0..100` must be
+    violated. Red without it: the exploration's narrower values make it hold.
+11. **Thinness by proof** (D11): `formal/seam-decision`; a fixture deployment whose property holds only when a seam
+    answers one value is reported as a decision in that seam, naming it and the value; another whose violation needs
+    no seam choice is reported as a violation of the document. Red without it: both are plain violations.
+12. **The boundary** (D12), Rust first:
+    `backends/rust/scenarios/tests/a_seam_result_outside_its_contract_raises_its_error_event.rs` and
+    `a_seam_that_does_not_return_raises_its_timeout_event`, each with the model holding the event as an outcome. Red
+    without it: an out-of-range result reaches the datamodel.
+13. **No hidden channel, and the downstream checker** (D13, D14): `sce-codegen formal allowlist` over a fixture
+    repository, `tests/formal/allowlist/`, in which each of these must be refused as `formal/allowlist`: a generated
+    file edited by hand, a seam implementation with a function its signature does not declare, a call to an interface
+    the generator did not write, a `static` two seam implementations share, an exemption with no reason, a file in a
+    language the checker does not read; and an untouched repository accepted. Red without it: the command does not
+    exist.
+14. **Statecharts' generic obligations** (D2), after ADR 0156 D17's steps 2a to 2c and D4: `TypeOK` and the bound
+    invariants as one-step checks per row, the macrostep's end, `obligation/state-unbounded`; a fixture whose internal
+    queue a loop of raises grows must be refused. Red without it: it generates.
+15. **The cost of a macrostep and a deployment's reaction budget** (D2.5): a fixture whose transition calls an
+    algorithm whose cost passes the machine's budget is refused. Red without it: it generates.
+16. **The editor** (D1): the authoring MCP's answer for a document's obligations equals the command's bytes; red
+    without it: the MCP has no such answer.
+
+## Open questions
+
+The reviewer settles each before acceptance.
+
+1. **The default budgets**: 2^24 ticks for an algorithm call and 2^26 for a macrostep, proposed so that the body of
+   2026-11-08 at 4096 entries (about 1e9 innermost tests, each several ticks) is refused by two orders of magnitude
+   and a linear body at the same bound is not. The tick table of step 1 fixes the coefficients; the numbers are the
+   owner's.
+2. **ADR 0118 is Proposed.** This record needs only its D2 term. Either ADR 0118 is accepted first, or this record's
+   step 1 builds the term and ADR 0118 reads it.
+3. **The stage of `obligation/cost-over-budget`**: `validation` (the document and the limits `check` is given decide
+   it) or `generate`, as `codegen/standard-host-bound-relation` is for a relation of limits.
+4. **Attestation**: a key per executor of the integrator, and the rate at which the judge recomputes sampled records;
+   and whether a developer's attested record may be admitted at all (proposed: never).
+5. **`causal_cut`'s bound**: 4096 now and the matrix clock in a record of its own (D9), or the matrix first, which
+   waits for an algorithm's nested map on every backend.
+6. **ADR 0156 D7's syntactic rule** for a seam: kept as the condition under which a seam's bounded harness proof is
+   complete (D11), or withdrawn.
+7. **The time a judgment may take**: whether an item whose fresh discharges exceed ADR 0160's budget waits in the
+   queue (proposed) or is judged in a lane of its own that still blocks its landing.
+8. **The spelling of a seam's error and timeout events** (D12), and whether `<sce:returns within>` is the contract's
+   or the deployment's.
+
+## Sources
+
+Anderson 1972 (*Computer Security Technology Planning Study*, ESD-TR-73-51); Saltzer and Schroeder 1975 ("The
+protection of information in computer systems", Proceedings of the IEEE 63(9)); Floyd 1967 ("Assigning meanings to
+programs", Mathematical Aspects of Computer Science); Hoare 1969 ("An axiomatic basis for computer programming", CACM
+12(10)); Dijkstra 1975 ("Guarded commands, nondeterminacy and formal derivation of programs", CACM 18(8)); Barnett,
+Chang, DeLine, Jacobs and Leino 2005 ("Boogie: a modular reusable verifier for object-oriented programs", FMCO 2005,
+LNCS 4111); Filliatre and Paskevich 2013 ("Why3: where programs meet provers", ESOP); Leino 2010 ("Dafny: an automatic
+program verifier for functional correctness", LPAR-16); Turing 1936 ("On computable numbers", Proceedings of the
+London Mathematical Society 2(42)); Rice 1953 ("Classes of recursively enumerable sets and their decision problems",
+Transactions of the AMS 74(2)); Meyer and Ritchie 1967 ("The complexity of loop programs", ACM National Conference);
+Hughes, Pareto and Sabry 1996 ("Proving the correctness of reactive systems using sized types", POPL); Clarke, Emerson
+and Sistla 1986 ("Automatic verification of finite-state concurrent systems using temporal logic specifications",
+TOPLAS 8(2)); Vardi and Wolper 1986 ("An automata-theoretic approach to automatic program verification", LICS); Brand
+and Zafiropulo 1983 ("On communicating finite-state machines", JACM 30(2)); Apt and Kozen 1986 ("Limits for automatic
+verification of finite-state concurrent systems", Information Processing Letters 22(6)); Biere, Cimatti, Clarke and
+Zhu 1999 ("Symbolic model checking without BDDs", TACAS); Wegbreit 1975 ("Mechanical program analysis", CACM 18(9));
+Albert, Arenas, Genaim, Puebla and Zanardini 2012 ("Cost analysis of object-oriented bytecode programs", Theoretical
+Computer Science 413(1)); Gulwani, Mehra and Chilimbi 2009 ("SPEED: precise and efficient static estimation of program
+computational complexity", POPL); Hoffmann, Aehlig and Hofmann 2012 ("Multivariate amortized resource analysis",
+TOPLAS 34(3)); Wilhelm et al. 2008 ("The worst-case execution-time problem: overview of methods and survey of tools",
+ACM TECS 7(3)); Berry and Gonthier 1992 ("The Esterel synchronous programming language: design, semantics,
+implementation", Science of Computer Programming 19(2)); Sheeran, Singh and Stalmarck 2000 ("Checking safety
+properties using induction and a SAT-solver", FMCAD); Jones 1983 ("Tentative steps toward a development method for
+interfering programs", TOPLAS 5(4)); Abadi and Lamport 1995 ("Conjoining specifications", TOPLAS 17(3)); Kupferman and
+Vardi 1996 ("Module checking", CAV); Meyer 1992 ("Applying design by contract", IEEE Computer 25(10)); Findler and
+Felleisen 2002 ("Contracts for higher-order functions", ICFP); Bauer, Leucker and Schallhart 2011 ("Runtime
+verification for LTL and TLTL", TOSEM 20(4)); Lampson 1973 ("A note on the confinement problem", CACM 16(10));
+McCarthy and Hayes 1969 ("Some philosophical problems from the standpoint of artificial intelligence", Machine
+Intelligence 4); Reynolds 2002 ("Separation logic: a logic for shared mutable data structures", LICS); MISRA 2020
+(*MISRA Compliance:2020*); Rust RFC 2383 (lint reasons); Sadowski, Aftandilian, Eagle, Miller-Cushon and Jaspan 2018
+("Lessons from building static analysis tools at Google", CACM 61(4)); Distefano, Fahndrich, Logozzo and O'Hearn 2019
+("Scaling static analyses at Facebook", CACM 62(8)); Merkle 1987 ("A digital signature based on a conventional
+encryption function", CRYPTO); Dolstra 2006 (*The Purely Functional Software Deployment Model*, PhD thesis, Utrecht
+University); Mokhov, Mitchell and Peyton Jones 2018 ("Build systems a la carte", ICFP); Necula 1997 ("Proof-carrying
+code", POPL); Barendregt and Wiedijk 2005 ("The challenge of computer mathematics", Philosophical Transactions of the
+Royal Society A 363); Torres-Arias, Afzali, Kuppusamy, Curtmola and Cappos 2019 ("in-toto: providing farm-to-table
+guarantees for bits and bytes", USENIX Security); Pnueli, Siegel and Singerman 1998 ("Translation validation", TACAS);
+Necula 2000 ("Translation validation for an optimizing compiler", PLDI); Lamport 1978 ("Time, clocks, and the ordering
+of events in a distributed system", CACM 21(7)); Birman, Schiper and Stephenson 1991 ("Lightweight causal and atomic
+group multicast", TOCS 9(3)); Wuu and Bernstein 1984 ("Efficient solutions to the replicated log and dictionary
+problems", PODC); Raynal, Schiper and Toueg 1991 ("The causal ordering abstraction and a simple way to implement it",
+Information Processing Letters 39(6)); Shapiro, Preguica, Baquero and Zawirski 2011 ("Conflict-free replicated data
+types", SSS); Gomes, Kleppmann, Mulligan and Beresford 2017 ("Verifying strong eventual consistency in distributed
+systems", OOPSLA); Herlihy and Wing 1990 ("Linearizability: a correctness condition for concurrent objects", TOPLAS
+12(3)).
+
+What was checked, and what was not:
+
+- **Checked, in this repository, for this record:** the incident's document, its caller and the date it landed; the
+  count of parameters with no bound (a search of every tracked `<sce:param>` of a list, map, set, text or byte string
+  type with no bracket); `<sce:while>`'s optional `max-iter` in `schemas/sce-forge-ext.xsd`; the records this one
+  amends, at the sections named; the formal manifests' fields; the error contract's stage table and its account of the
+  hand-kept code table.
+- **Not checked:** the coefficients of any cost term, which step 1's tick table fixes; the cost of the rewrite of
+  2026-11-29 under that table; the sources above against their texts beyond the result each is cited for, which is the
+  result the literature attributes to it.
