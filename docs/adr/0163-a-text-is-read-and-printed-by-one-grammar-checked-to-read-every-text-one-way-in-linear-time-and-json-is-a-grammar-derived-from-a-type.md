@@ -5,7 +5,9 @@
   consumer's review; reworked on the first review and the consumer's, and amended on acceptance with every amendment of
   the second, as listed in "Amended on acceptance".
 - Landed: step 1 of "Order of work" (this record, accepted, and the "Amended by: ADR 0163" lines of ADR 0087 and ADR
-  0164). No other step is built, and no theorem, model or test of it has been run.
+  0164). Built: step 2 (the operations on automata in `sce-rust-regexp`) and step 3 (the crate `sce-json-text`, the
+  runtime's JSON writers delegating to it, and C11's `float32` writer, "Decided while building step 3"); steps 4 to
+  18 are not. No theorem or model of it has been run.
 - Date: 2026-11-28 (proposed); 2026-11-29 (reworked, and accepted).
 - Written under the owner's standing rule (the most long-term correct structure, textbook in its foundations, cost
   ignored; decided, not asked) and the owner's scope rule of 2026-11-22: a facility is built on the backends a consumer
@@ -1503,6 +1505,44 @@ took on acceptance (2026-11-29). Where a later review changed what an earlier on
 29. `offset` is the refusal's offset (D6, D12).
 
 Declined: none.
+
+## Decided while building step 3
+
+Each a reading of the record where it left the form open; none changes what is written.
+
+1. **A sink is the crate's trait, `Sink::put(&str)` with an error type of its own**, not `core::fmt::Write`. A writer
+   hands it whole UTF-8 pieces; `Measure` counts them and `String` (under the feature `alloc`) appends them, both with
+   the error `Infallible`, so a caller that cannot fail holds no error path (ADR 0133); `SliceSink` writes into a buffer
+   its caller lends and refuses with `Full` the piece that does not fit, keeping the pieces it took. It is the measure,
+   then write, of `backends/rust/link-runtime/src/json.rs` (ADR 0041), the writer D13 names as the next to delegate,
+   and of the printer's `MAX_TEXT` (D6). `fmt::Write` would carry no reason in its error and bring the formatting
+   machinery into every sink.
+2. **The digits are `core`'s shortest formatting** (`{:e}` with no precision: Grisu, with Dragon4 where Grisu cannot
+   decide), which computes them for the format of its argument, so a binary32's digits are its own; the crate places
+   them by ECMAScript's rule from `k` and `n` and writes the sign, the zeros and the exponent itself. A second
+   implementation of the shortest digits (Ryu) would be a second copy of what `core` already holds correctly; D14
+   names the correct rounding an assumption the tests hold, and this step's tests hold it on every case of
+   `real_text.json` and `float32_text.json`, on 65536 binary32 patterns at a stride of 65537 and on every power of two
+   (each read back as itself, and no decimal of one digit fewer reading back), and in C11 on the same sample read back
+   by `strtof`. All 2^32 patterns are D14's test, in the step that lands the text codec's `float` conversion.
+3. **The placement reads the digits, not the value**, as D8 states for `ecmascript`: the binary32 nearest `1e-6`,
+   which lies below it, is `0.000001`, and the one nearest `1e20` is `100000000000000000000`. Either zero is `0` and a
+   value that is not finite is `NaN`, `Infinity` or `-Infinity`, as `json::number_text` wrote; the text codec's
+   `-0` and its refusal of a float that is not finite (D8, items 1 and 2) are the codec's, decided before it calls the
+   writer.
+4. **The runtime asks for the crate through `std`**, an optional dependency with its `alloc` feature, since its `json`
+   module is `std` only and the bare-metal profile carries no JSON writer; the crate alone is built and linted for
+   `thumbv7em-none-eabihf` without `alloc` in the gate `nostd-mcu`. It joins the generator's witness, since
+   `sce-codegen` links the runtime.
+5. **`tests/json_text/float32_text.json` lands in this step with its writing cases**, in the `cases` array every
+   lane's reader of a shared table walks: each the bits of a binary32 and the one text written for it, which reads back
+   to it (negative zero aside). Step 4 adds the cases only a reader holds (the double-rounding witness, a text between
+   `f32::MAX` and the overflow threshold, the refusal at it) and the other lanes' readers and writers.
+6. **C11's writer is `sce_number_text_float32`** beside `sce_number_text`, both one search parametrised by the format
+   (`sce_number_shortest`: the first precision whose rounding reads back, or the decimal one unit above it, at most nine
+   digits for a binary32 and read back by `strtof`, which rounds once into binary32) and one placement
+   (`sce_number_text_in`). The search is the one `sce_number_text` already ran; 2^-96 is its binary32 witness of the
+   decimal one unit above.
 
 ## Sources
 
