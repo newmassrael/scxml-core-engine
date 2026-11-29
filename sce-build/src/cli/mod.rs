@@ -9275,50 +9275,10 @@ fn cmd_generate(
     if let Some(deploy_file) = deploy_path {
         match crate::compile_mesh_transport(&mut model, Path::new(deploy_file), lang) {
             Ok(result) => {
-                for w in result
-                    .dynamic_target_sends
-                    .iter()
-                    .filter(|s| s.is_warning())
-                {
-                    eprintln!("Warning: {w}");
-                }
-                for n in &result.deadline_override_notices {
-                    eprintln!("Notice: {n}");
-                }
-                for n in &result.subscription_lint_notices {
-                    eprintln!("Lint: {n}");
-                }
-                // SCE_MESH.md §7.7 circular dependency detection. A ring
-                // is reported once per build, by its lexicographically
-                // smallest member, so repeating the machine name here
-                // would be misleading — the cycle text names every
-                // participant already.
-                for c in &result.invoke_wait_cycles {
-                    eprintln!("Warning: {c}");
-                }
-                // SCE_MESH.md §16.4 auto-merge notice stream: surfacing
-                // the merge events is what keeps permissive mode out of
-                // the silently-broken-hook pattern — an author who
-                // wrote a split partition plan must see that the
-                // analyzer collapsed it, otherwise the build behaves
-                // differently from what the author requested.
-                for n in &result.distributability_merge_notices {
-                    eprintln!(
-                        "Notice: machine '{}' <parallel id=\"{}\"> {:?} auto-merged — \
-                         partitions {:?} absorbed into '{}' (SCE_MESH.md §16.4).",
-                        n.machine, n.parallel_id, n.rule, n.absorbed, n.canonical,
-                    );
-                }
-                // SCE_MESH.md §16.3 R3 snapshot-read notices: advisory
-                // only; printed so authors see "entry-point sync
-                // required" cues without a build error.
-                for n in &result.distributability_snapshot_notices {
-                    eprintln!(
-                        "Notice: machine '{}' <parallel id=\"{}\"> region '{}' reads \
-                         ancestor data '{}' that sibling region '{}' writes — \
-                         snapshot captured at parallel entry (SCE_MESH.md §16.3 R3).",
-                        n.machine, n.parallel_id, n.reader_region, n.location, n.writer_region,
-                    );
+                // What the build says of the transport and does not refuse,
+                // printed as every producer of a deployed machine prints it.
+                for notice in result.notices() {
+                    eprintln!("{notice}");
                 }
                 // What the transport read beside the deploy (a device's
                 // `vsomeip.json`) is an input of the run, as the deploy is.
@@ -9333,35 +9293,14 @@ fn cmd_generate(
                 }
             }
             // A refusal of the deployment is placed in it, at the key it names
-            // (docs/adr/0106 #76); a refusal of the documents keeps its own place.
-            Err(e @ crate::mesh::error::MeshError::Deploy(_)) => {
-                let at = fs::read_to_string(deploy_file)
-                    .ok()
-                    .and_then(|text| match &e {
-                        crate::mesh::error::MeshError::Deploy(refusal) => refusal.mark_in(&text),
-                        _ => None,
-                    });
-                let located = Located::new(
-                    ForgeError::from(e),
-                    deploy_file,
-                    at.map(|mark| mark.line),
-                    at.map(|mark| mark.col),
-                );
-                error_format.emit_and_exit(&located, "Mesh error: ")
-            }
-            // A refusal of a statement of the document the mesh stage judged
-            // stands on that statement, in the document (docs/adr/0114, D1).
-            Err(e) if e.document_location().is_some() => {
-                let at = e.document_location().cloned();
-                let located = Located::new(
-                    ForgeError::from(e),
-                    scxml_path,
-                    at.as_ref().and_then(|at| at.line),
-                    at.as_ref().and_then(|at| at.col),
-                );
-                error_format.emit_and_exit(&located, "Mesh error: ")
-            }
-            Err(e) => error_format.emit_and_exit(&e, "Mesh error: "),
+            // (docs/adr/0106 #76), and a refusal of a statement of the document
+            // the mesh stage judged on that statement (docs/adr/0114, D1), as
+            // every producer of a deployed machine places it; any other keeps
+            // its own place.
+            Err(e) => match crate::place_mesh_refusal(e, deploy_file, scxml_path) {
+                Ok(located) => error_format.emit_and_exit(&located, "Mesh error: "),
+                Err(unplaced) => error_format.emit_and_exit(&unplaced, "Mesh error: "),
+            },
         }
     }
 

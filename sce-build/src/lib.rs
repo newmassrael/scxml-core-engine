@@ -10904,6 +10904,61 @@ pub struct MeshResult {
     pub device: Option<String>,
 }
 
+impl MeshResult {
+    /// What the build says of the machine's transport and does not refuse,
+    /// one line each, as every producer of a deployed machine prints them.
+    ///
+    /// The `<send targetexpr>`s that lost something; the deadlines a
+    /// per-invoke value overrode; the subscribe sends that did not qualify
+    /// for auto-symmetry; the invoke rings of SCE_MESH.md §7.7, each reported
+    /// once per build by its lexicographically smallest member, whose text
+    /// names every participant; the §16.4 auto-merges of a permissive
+    /// partition plan, which an author who wrote a split plan must see
+    /// collapsed, or the build behaves otherwise than the plan says; and the
+    /// §16.3 R3 snapshot reads, advisory cues that an entry point needs a
+    /// sync.
+    pub fn notices(&self) -> Vec<String> {
+        let mut lines: Vec<String> = Vec::new();
+        lines.extend(
+            self.dynamic_target_sends
+                .iter()
+                .filter(|send| send.is_warning())
+                .map(|send| format!("Warning: {send}")),
+        );
+        lines.extend(
+            self.deadline_override_notices
+                .iter()
+                .map(|notice| format!("Notice: {notice}")),
+        );
+        lines.extend(
+            self.subscription_lint_notices
+                .iter()
+                .map(|notice| format!("Lint: {notice}")),
+        );
+        lines.extend(
+            self.invoke_wait_cycles
+                .iter()
+                .map(|cycle| format!("Warning: {cycle}")),
+        );
+        lines.extend(self.distributability_merge_notices.iter().map(|n| {
+            format!(
+                "Notice: machine '{}' <parallel id=\"{}\"> {:?} auto-merged — \
+                 partitions {:?} absorbed into '{}' (SCE_MESH.md §16.4).",
+                n.machine, n.parallel_id, n.rule, n.absorbed, n.canonical,
+            )
+        }));
+        lines.extend(self.distributability_snapshot_notices.iter().map(|n| {
+            format!(
+                "Notice: machine '{}' <parallel id=\"{}\"> region '{}' reads \
+                 ancestor data '{}' that sibling region '{}' writes — \
+                 snapshot captured at parallel entry (SCE_MESH.md §16.3 R3).",
+                n.machine, n.parallel_id, n.reader_region, n.location, n.writer_region,
+            )
+        }));
+        lines
+    }
+}
+
 /// Generate mesh transport routing code for an SCXML model.
 ///
 /// This is the single public API for the mesh pipeline — CLI, test harness,
@@ -12608,6 +12663,47 @@ pub fn compile_mesh_transport(
             .device_name_for_machine(&effective_machine_name)
             .map(str::to_string),
     })
+}
+
+/// A refusal the deployment `deploy_file` raised against the machine of
+/// `document` ([`apply_deploy_model_mutations`], [`compile_mesh_transport`]),
+/// placed where it was written: a refusal of a key of the deployment at that
+/// key (docs/adr/0106 #76), a refusal of a statement of the document the mesh
+/// stage judged on that statement (docs/adr/0114, D1). `Err` hands back a
+/// refusal of neither, which each producer reports where it reports the rest
+/// of its run's.
+///
+/// One placement for every producer of a deployed machine.
+pub fn place_mesh_refusal(
+    err: mesh::error::MeshError,
+    deploy_file: &str,
+    document: &str,
+) -> Result<CompileError, mesh::error::MeshError> {
+    let in_deployment = match &err {
+        mesh::error::MeshError::Deploy(refusal) => Some(
+            std::fs::read_to_string(deploy_file)
+                .ok()
+                .and_then(|text| refusal.mark_in(&text)),
+        ),
+        _ => None,
+    };
+    if let Some(at) = in_deployment {
+        return Ok(forge::error::Located::new(
+            forge::error::ForgeError::from(err),
+            deploy_file,
+            at.map(|mark| mark.line),
+            at.map(|mark| mark.col),
+        ));
+    }
+    match err.document_location().cloned() {
+        Some(at) => Ok(forge::error::Located::new(
+            forge::error::ForgeError::from(err),
+            document,
+            at.line,
+            at.col,
+        )),
+        None => Err(err),
+    }
 }
 
 /// Validate event coverage across multiple SCXML models in a deployment.
