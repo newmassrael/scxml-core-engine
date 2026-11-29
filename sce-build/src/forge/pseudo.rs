@@ -2246,11 +2246,15 @@ fn render_properties(m: &PropertiesModel) -> Vec<Node> {
             ));
         }
         for (block, properties) in [("assume", &m.assumptions), ("guarantee", &m.guarantees)] {
-            if properties.is_empty() {
+            let arrival = block == "assume" && m.arrives_settled;
+            if properties.is_empty() && !arrival {
                 continue;
             }
             out.line(block);
             out.nested(|out| {
+                if arrival {
+                    out.line("arrival when settled");
+                }
                 for property in properties {
                     render_property(out, property);
                 }
@@ -2289,7 +2293,8 @@ fn render_property(out: &mut Out<'_>, property: &Property) {
 }
 
 /// An exploration document (docs/adr/0115, D15): the machine it explores, the
-/// most events that come from outside, and one line per event that may come.
+/// most events that come from outside where it names them, and one line per
+/// event that may come.
 fn render_exploration(m: &ExplorationModel) -> Vec<Node> {
     let mut out = Out::new();
     out.line(&format!(
@@ -2298,7 +2303,10 @@ fn render_exploration(m: &ExplorationModel) -> Vec<Node> {
         text(&m.machine)
     ));
     out.nested(|out| {
-        out.line(&format!("outside most {}", m.most));
+        match m.most {
+            Some(most) => out.line(&format!("outside most {most}")),
+            None => out.line("outside"),
+        }
         out.nested(|out| {
             for event in &m.outside {
                 out.line(&format!("event {}", text(event)));

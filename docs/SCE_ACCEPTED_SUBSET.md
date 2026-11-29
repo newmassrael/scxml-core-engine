@@ -557,16 +557,22 @@ takes every observation of the machine as its event, `id` an identifier a condit
 reads it by; at most one `<sce:assume>`; and one `<sce:guarantee>` of at least one
 property. Each block holds properties in five forms, each named by the `sce:req` token
 it states in `req`, unique in the document: `<sce:always cond>`, `<sce:step cond>`,
-`<sce:recurs cond unless>`, `<sce:leads-to from to>` and `<sce:possible cond>`. An
-`exploration` document holds one `<sce:machine src>` and at most one `<sce:outside
-most>` of one `<sce:event name>` per event that may come from outside, a name of
-non-empty dot-separated tokens, unique in the document, with `most` above 0 exactly when
-an event is named. A missing attribute or element, an empty value, a name or `req`
-written twice, a second `<sce:machine>`, `<sce:assume>`, `<sce:guarantee>` or
-`<sce:outside>`, and a `most` that is no count are refused by the parser with the
+`<sce:recurs cond unless>`, `<sce:leads-to from to>` and `<sce:possible cond>`.
+`<sce:assume>` may also hold one `<sce:arrival when="settled"/>`, a form of its own
+written nowhere else: the host gives the machine its next event from outside only when
+it is settled (running, its macrostep ended and its external queue empty), and the
+machine is held to settling again. An `exploration` document holds one `<sce:machine
+src>` and at most one `<sce:outside most>` of one `<sce:event name>` per event that may
+come from outside, a name of non-empty dot-separated tokens, unique in the document,
+with `most`, where it is written, above 0 exactly when an event is named; an exploration
+of properties that assume `<sce:arrival when="settled"/>` leaves `most` out, and every
+other that names an event writes it, which the judge holds. A missing attribute or
+element, an empty value, a name or `req` written twice, a second `<sce:machine>`,
+`<sce:assume>`, `<sce:guarantee>`, `<sce:outside>` or `<sce:arrival>`, a `when` other
+than `settled`, and a `most` that is no count are refused by the parser with the
 `validation/*` codes those shapes take everywhere. What a condition may read, and which
-forms have a translation into the machine's model, are the judge's
-(`sce-codegen formal properties`).
+forms have a translation into the machine's model, are the judge's (`sce-codegen formal
+properties`).
 
 `view` is a read model (docs/adr/0151, D1). Amended by: ADR 0151 (D1, D2, D3, D5, D6,
 D8 and D12, step 2 of its order of work): a view document holds at most one

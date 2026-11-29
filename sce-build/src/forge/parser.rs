@@ -3658,6 +3658,48 @@ fn read_properties_of(
     Ok(properties)
 }
 
+/// Read the `<sce:arrival>` of one `<sce:assume>` (docs/adr/0115, D15):
+/// whether the environment gives the machine its next event from outside only
+/// when it is settled. At most one, and `when` names the one moment there is.
+/// Read in no other place, so an `<sce:arrival>` anywhere else is an element
+/// the parse leaves unread and refuses.
+fn read_arrival(block: &roxmltree::Node, doc: &str) -> Result<bool, Located<ForgeError>> {
+    let arrivals: Vec<roxmltree::Node> = sce_children(block, "arrival").collect();
+    if let Some(second) = arrivals.get(1) {
+        return Err(located(
+            second,
+            doc,
+            ValidationError::AttributeRuleViolated {
+                element: "<sce:arrival>".into(),
+                attr: "(element)".into(),
+                value: String::new(),
+                rule: "at most one <sce:arrival> per assumption: the environment waits for the \
+                       machine or it does not"
+                    .into(),
+            },
+        ));
+    }
+    let Some(arrival) = arrivals.first() else {
+        return Ok(false);
+    };
+    let when = required_text(arrival, "<sce:arrival>", "when", doc)?;
+    if when != "settled" {
+        return Err(located(
+            arrival,
+            doc,
+            ValidationError::AttributeRuleViolated {
+                element: "<sce:arrival>".into(),
+                attr: "when".into(),
+                value: when,
+                rule: "settled: the host gives the next event from outside only when the \
+                       machine is running, its macrostep ended and its external queue empty"
+                    .into(),
+            },
+        ));
+    }
+    Ok(true)
+}
+
 /// Read a `sce:kind="properties"` document (docs/adr/0115, D15): the machine
 /// it is of, its observers, its assumptions and its guarantees. A refusal is
 /// placed on the element that shows it.
@@ -3721,9 +3763,12 @@ fn parse_properties(
             },
         ));
     }
-    let assumptions = match assumes.first() {
-        Some(block) => read_properties_of(block, label, &mut seen)?,
-        None => Vec::new(),
+    let (assumptions, arrives_settled) = match assumes.first() {
+        Some(block) => (
+            read_properties_of(block, label, &mut seen)?,
+            read_arrival(block, doc)?,
+        ),
+        None => (Vec::new(), false),
     };
 
     let guarantee_blocks: Vec<roxmltree::Node> = sce_children(root, "guarantee").collect();
@@ -3771,6 +3816,7 @@ fn parse_properties(
         machine,
         observers,
         assumptions,
+        arrives_settled,
         guarantees,
         source_location: forge_source_location_of(root, doc),
     })
@@ -3801,21 +3847,27 @@ fn parse_exploration(
         ));
     }
     let mut outside: Vec<String> = Vec::new();
-    let mut most = 0u32;
+    // `most` is written where the properties count the events that come;
+    // where they assume that the environment waits for the machine to settle
+    // it is not, which the judge holds, since it has both documents in hand.
+    let mut most: Option<(u32, String)> = None;
     if let Some(block) = blocks.first() {
-        let written = required_text(block, "<sce:outside>", "most", doc)?;
-        most = parse_int(&written).ok_or_else(|| {
-            located(
-                block,
-                doc,
-                ValidationError::AttributeRuleViolated {
-                    element: "<sce:outside>".into(),
-                    attr: "most".into(),
-                    value: written.clone(),
-                    rule: "a count of events, an integer from 0 to 4294967295".into(),
-                },
-            )
-        })?;
+        if block.attribute("most").is_some() {
+            let written = required_text(block, "<sce:outside>", "most", doc)?;
+            let count = parse_int(&written).ok_or_else(|| {
+                located(
+                    block,
+                    doc,
+                    ValidationError::AttributeRuleViolated {
+                        element: "<sce:outside>".into(),
+                        attr: "most".into(),
+                        value: written.clone(),
+                        rule: "a count of events, an integer from 0 to 4294967295".into(),
+                    },
+                )
+            })?;
+            most = Some((count, written));
+        }
         for node in sce_children(block, "event") {
             let name = required_text(&node, "<sce:event>", "name", doc)?;
             if name.split('.').any(str::is_empty) || name.chars().any(char::is_whitespace) {
@@ -3845,20 +3897,22 @@ fn parse_exploration(
             }
             outside.push(name);
         }
-        if (most == 0) != outside.is_empty() {
-            return Err(located(
-                block,
-                doc,
-                ValidationError::AttributeRuleViolated {
-                    element: "<sce:outside>".into(),
-                    attr: "most".into(),
-                    value: written,
-                    rule: "events that may come and a most above 0, or neither: a most above 0 \
-                           with no <sce:event> lets nothing come, and an event with a most of 0 \
-                           never comes"
-                        .into(),
-                },
-            ));
+        if let Some((count, written)) = &most {
+            if (*count == 0) != outside.is_empty() {
+                return Err(located(
+                    block,
+                    doc,
+                    ValidationError::AttributeRuleViolated {
+                        element: "<sce:outside>".into(),
+                        attr: "most".into(),
+                        value: written.clone(),
+                        rule: "events that may come and a most above 0, or neither: a most \
+                               above 0 with no <sce:event> lets nothing come, and an event \
+                               with a most of 0 never comes"
+                            .into(),
+                    },
+                ));
+            }
         }
     }
 
@@ -3866,7 +3920,7 @@ fn parse_exploration(
         name: label.identifier.to_string(),
         machine,
         outside,
-        most,
+        most: most.map(|(count, _)| count),
         source_location: forge_source_location_of(root, doc),
     })
 }

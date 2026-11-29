@@ -1046,6 +1046,9 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                 "one <sce:machine src>; any number of <sce:observer id src>, each a statechart \
                  that takes every observation as its event and remembers what a property needs; \
                  at most one <sce:assume> and one <sce:guarantee>",
+                "an assumption may also hold <sce:arrival when=\"settled\"/>: the host gives the \
+                 next event from outside only to a settled machine, and the machine must settle \
+                 again",
                 "five forms, each named by the sce:req token it states (req): <sce:always cond>, \
                  <sce:step cond> (previous(...) reads the observation before), <sce:recurs cond \
                  unless>, <sce:leads-to from to> and <sce:possible cond>",
@@ -1073,7 +1076,8 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
             notes: &[
                 "one <sce:machine src>, the machine the properties document names too",
                 "at most one <sce:outside most>, holding one <sce:event name> per event that may \
-                 come; with none, no event comes",
+                 come; with none, no event comes. most is left out exactly where the properties \
+                 assume <sce:arrival when=\"settled\"/>",
                 "a declaration: it emits nothing, and a build never reads it",
             ],
             example: Example::Document(include_str!("../../kind-examples/exploration.scxml")),

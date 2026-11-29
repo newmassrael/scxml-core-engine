@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- docs/adr/0115, D15: minimal properties document for the forge_ast_export
-     round-trip drift guard: one observer, one assumption, and a guarantee in
-     each of the five forms, the smallest shape that carries every field. -->
+     round-trip drift guard: one observer, one assumption beside the arrival
+     that waits for a settled machine, and a guarantee in each of the five
+     forms, the smallest shape that carries every field. -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
        version="1.0"
@@ -10,6 +11,7 @@
   <sce:machine src="machine.scxml"/>
   <sce:observer id="since" src="since.scxml"/>
   <sce:assume>
+    <sce:arrival when="settled"/>
     <sce:recurs req="ENV-1" cond="_event.name == 'tick'"/>
   </sce:assume>
   <sce:guarantee>

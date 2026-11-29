@@ -537,7 +537,7 @@ pub fn write(documents: &Documents) -> Result<PropertiesModule, FormalError> {
         // one that holds so holds within the bound, which the run of
         // `WithinMost` names; a lasso in which no bound refuses a step still
         // breaks it. With no event from outside no bound cuts anything.
-        let escape = exploration.most > 0 && judged == Judged::Temporal;
+        let escape = exploration.most.is_some_and(|most| most > 0) && judged == Judged::Temporal;
         let texts: Vec<String> = slots.iter().map(|slot| slot.text.clone()).collect();
         statements.push_str(&format!(
             "\\* {}\n{operator} ==\n    {}\n\n",
@@ -606,7 +606,7 @@ pub fn write(documents: &Documents) -> Result<PropertiesModule, FormalError> {
         observers: &observer_text,
         count: observers.len(),
         outside: &exploration.outside,
-        most: exploration.most,
+        most: exploration.most.unwrap_or(0),
         assumed: &assumed,
         recurring: &recurring,
         statements: &statements,
@@ -621,7 +621,7 @@ pub fn write(documents: &Documents) -> Result<PropertiesModule, FormalError> {
             .iter()
             .map(|assumption| assumption.req.clone())
             .collect(),
-        most: exploration.most,
+        most: exploration.most.unwrap_or(0),
         rows: facts
             .rows
             .iter()
@@ -1467,6 +1467,110 @@ mod tests {
             <sce:possible req="TURN-4" cond="In('unlocked')"/>
             <sce:always req="TURN-5" cond="!In('unlocked') || since.In('paid')"/>
         </sce:guarantee>"#;
+
+    /// docs/adr/0115, D15: `<sce:arrival when="settled"/>` is a form of its
+    /// own, written only as an assumption. Turns red if it is read anywhere
+    /// else (a guarantee, beside the blocks, an exploration), read without its
+    /// moment or with another, read twice, or taken for a property of the five
+    /// forms.
+    #[test]
+    fn the_arrival_is_read_only_in_an_assumption() {
+        let properties = |body: &str| {
+            format!(
+                r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"
+                    xmlns:sce="http://sce.dev/ext" version="1.0" sce:kind="properties"
+                    name="turnstile_properties">
+                <sce:machine src="turnstile.scxml"/>
+                {body}
+                </scxml>"#
+            )
+        };
+        let guarantee =
+            r#"<sce:guarantee><sce:always req="TURN-1" cond="!In('unlocked')"/></sce:guarantee>"#;
+        let ForgeDocument::Properties(waits) = forge(
+            &properties(&format!(
+                r#"<sce:assume><sce:arrival when="settled"/></sce:assume>{guarantee}"#
+            )),
+            "turnstile_properties",
+        ) else {
+            panic!("a properties document");
+        };
+        assert!(waits.arrives_settled);
+        assert!(
+            waits.assumptions.is_empty(),
+            "the arrival is no property of the five forms"
+        );
+        let ForgeDocument::Properties(counts) =
+            forge(&properties(guarantee), "turnstile_properties")
+        else {
+            panic!("a properties document");
+        };
+        assert!(!counts.arrives_settled);
+        let refused = [
+            (
+                properties(
+                    r#"<sce:guarantee><sce:arrival when="settled"/><sce:always req="TURN-1" cond="!In('unlocked')"/></sce:guarantee>"#,
+                ),
+                "in a guarantee",
+            ),
+            (
+                properties(&format!(r#"<sce:arrival when="settled"/>{guarantee}"#)),
+                "beside the blocks",
+            ),
+            (
+                properties(&format!(
+                    r#"<sce:assume><sce:arrival/></sce:assume>{guarantee}"#
+                )),
+                "without its moment",
+            ),
+            (
+                properties(&format!(
+                    r#"<sce:assume><sce:arrival when="idle"/></sce:assume>{guarantee}"#
+                )),
+                "at another moment",
+            ),
+            (
+                properties(&format!(
+                    r#"<sce:assume><sce:arrival when="settled"/><sce:arrival when="settled"/></sce:assume>{guarantee}"#
+                )),
+                "twice",
+            ),
+            (
+                EXPLORATION.replace(
+                    "<sce:outside",
+                    r#"<sce:arrival when="settled"/><sce:outside"#,
+                ),
+                "in an exploration",
+            ),
+        ];
+        for (text, place) in refused {
+            let parsed = crate::forge::parser::parse_forge_with_imports(
+                &text,
+                crate::DocumentLabel::symmetric("turnstile_properties"),
+            );
+            assert!(parsed.is_err(), "an arrival {place} must be refused");
+        }
+    }
+
+    /// docs/adr/0115, D15: an exploration of properties that assume the
+    /// environment waits names its events and no most. Turns red if `most` is
+    /// required again, or if a written most stops being read.
+    #[test]
+    fn an_exploration_may_name_its_events_without_a_most() {
+        let ForgeDocument::Exploration(open) = forge(
+            &EXPLORATION.replace(r#"<sce:outside most="3">"#, "<sce:outside>"),
+            "turnstile_exploration",
+        ) else {
+            panic!("an exploration document");
+        };
+        assert_eq!(open.most, None);
+        assert_eq!(open.outside, ["coin", "push"]);
+        let ForgeDocument::Exploration(counted) = forge(EXPLORATION, "turnstile_exploration")
+        else {
+            panic!("an exploration document");
+        };
+        assert_eq!(counted.most, Some(3));
+    }
 
     /// Turns red if a form is written as another formula, a condition stops
     /// reading the observation it names, or the observation before stops
