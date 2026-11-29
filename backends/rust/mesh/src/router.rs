@@ -1816,7 +1816,7 @@ impl Router {
             .ok_or_else(|| RouterError::UnknownPeer(peer.to_string()))?
             .config;
         if config.causal.is_some() {
-            return self.receive_causal(peer, bytes, now_ms);
+            return self.receive_causal(peer, bytes);
         }
         let delivery = config.delivery;
         let raise = |signal| {
@@ -2040,12 +2040,7 @@ impl Router {
     /// section 3.4). An envelope of another epoch, or by a replica the view
     /// does not hold, is raised as `causalViewMismatch` and is not delivered
     /// (docs/adr/0085, section 3.2).
-    fn receive_causal(
-        &mut self,
-        peer: &str,
-        bytes: Vec<u8>,
-        now_ms: i64,
-    ) -> Result<Vec<Effect>, RouterError> {
+    fn receive_causal(&mut self, peer: &str, bytes: Vec<u8>) -> Result<Vec<Effect>, RouterError> {
         // §mesh-10.12: every envelope of a causal peer reaches its layer
         // before the engine; a `causalVector` is a repair and a mark, and
         // never reaches an engine.
