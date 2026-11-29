@@ -134,7 +134,10 @@ What the model reads so far, and refuses by name past it:
   is derived from the body's arm as an embed's is, and the value's own where
   the value holds an arm that does not use the import; where it lies inside
   the tag it is the tag's, so the body's arm is held to the one the tag's bits
-  name, and a value whose body holds another is no value of the codec. Such a
+  name, and a value whose body holds another is no value of the codec. At a
+  known arm the tag is the arm's own, so the body is that one arm of it, and
+  the value states the arm's value alone: the frame is that arm's, and the
+  decode reads it by the arm the tag's bits name. Such a
   variant held as the entries of a list, or used with no flag to read its tag
   from, is not read yet;
 * a variant on a whole carrier with flags left out (`tag-except="c.Z"`,
@@ -2016,6 +2019,29 @@ def arm_held(codec: Codec, variant: Field, value) -> Arm:
     raise ValueError(f"{codec.name}: a variant states `arm` or `tag`, and `body`")
 
 
+def known_inner(codec: Codec, variant: Field, arm: Arm) -> Arm | None:
+    """The one arm of its body a known arm holds where its import's dispatch
+    lies inside the variant's tag (docs/adr/0100 §1.2): the tag is the arm's
+    own, so the body's arm is the one the tag's bits name, or the body's
+    default arm where none does. `None` for any other arm."""
+    if arm.tag is None or arm.dispatch is None:
+        return None
+    carrier, _, name = arm.dispatch.partition(".")
+    if not codec.inside_tag(variant, carrier, name):
+        return None
+    bits = codec.flag(carrier, name)
+    value = (arm.tag >> bits.bit) & ((1 << bits.width) - 1)
+    body = arm.codec.variant()
+    inner = next((a for a in body.arms if a.tag == value), body.default_arm)
+    if inner is None:
+        raise Refused(f"{codec.name}: the arm {arm.tag:#x} names {value}, which no arm of "
+                      f"`{arm.alias}` takes")
+    if inner.binds:
+        raise Unread(f"{codec.name}: the arm {arm.tag:#x} holds `{inner.alias}`, which takes "
+                     "inputs of its body's")
+    return inner
+
+
 def chosen_arm(
     codec: Codec, variant: Field, value, source: dict, inputs: dict[str, int]
 ) -> tuple[int, bytes]:
@@ -2024,6 +2050,11 @@ def chosen_arm(
     each input as its import binds it."""
     arm = arm_held(codec, variant, value)
     tag = value["tag"] if arm.tag is None else arm.tag
+    # A known arm whose body's tag is its own holds the one arm of the body that
+    # tag names, whose value the arm states (docs/adr/0100 §1.2).
+    inner = known_inner(codec, variant, arm)
+    if inner is not None:
+        return tag, encode(inner.codec, value["body"])
     handed = handed_to(codec, arm.codec, arm.binds, value["body"], source, inputs)
     return tag, encode(arm.codec, value["body"], handed)
 
@@ -2168,7 +2199,7 @@ def encode(codec: Codec, source: dict, inputs: dict | None = None) -> bytes:
         # of the codec, as a known arm's body is that one arm's type and the
         # default arm's pair is built by a checked constructor.
         held_arm = arm_held(codec, variant, source[variant.id])
-        if held_arm.dispatch is not None:
+        if held_arm.dispatch is not None and known_inner(codec, variant, held_arm) is None:
             d_carrier, _, d_name = held_arm.dispatch.partition(".")
             body_tag = value_tag(held_arm.codec, source[variant.id]["body"])
             if codec.inside_tag(variant, d_carrier, d_name):
@@ -2412,12 +2443,17 @@ def decode_at(
             handed = handed_on(codec, arm.binds, carriers, inputs)
             # A body whose caller hands its tag is handed the flag that holds
             # it, read from the carrier: inside the tag, `(tag >> bit) & mask`
-            # (docs/adr/0100 §1.2).
+            # (docs/adr/0100 §1.2). At a known arm whose body's tag is its own,
+            # the body is the one arm of it that tag names, read as that arm.
+            inner = known_inner(codec, f, arm)
             arm_child_tag = (
                 measure_on_wire(codec, arm.dispatch, raw, carriers)
                 if arm.dispatch is not None else None
             )
-            body, at = decode_at(arm.codec, frame, at, end, handed, arm_child_tag)
+            if inner is not None:
+                body, at = decode_at(inner.codec, frame, at, end, {})
+            else:
+                body, at = decode_at(arm.codec, frame, at, end, handed, arm_child_tag)
             raw[f.id] = {"body": body} | (
                 {"tag": arm_tag} if arm.tag is None else {"arm": arm.alias}
             )
@@ -4435,6 +4471,10 @@ FIXTURES = {
              "the arm 0x33, M set by the tag"),
             ({"header": 0xB3, "body": {"arm": TE_NODE_ID, "body": {"value": 0x80}}},
              "the arm 0x33 with Z set"),
+            ({"header": 0x04, "body": {"arm": TE_BY_ENC, "body": {}}},
+             "the arm 0x04, whose body's encoding 0 is its own: the unit arm, stated alone"),
+            ({"header": 0x84, "body": {"arm": TE_BY_ENC, "body": {}}},
+             "the arm 0x04 with Z set"),
             ({"header": 0x05, "body": {"tag": 0x05,
                                        "body": {"body": {"arm": TE_UNIT, "body": {}}}}},
              "the default arm, encoding 0: its body holds the unit arm"),
@@ -4457,7 +4497,9 @@ FIXTURES = {
         "the entry of an extension chain (docs/adr/0100 §1.5) without its refusals: a "
         "variant on the whole header with Z left out, whose default arm's body is read by "
         "the encoding, two bits inside the tag (§1.2). The encode writes the tag into the "
-        "bits it covers and holds the body's arm to the one they name; Z is the value's own.",
+        "bits it covers and holds the body's arm to the one they name; Z is the value's own. "
+        "The arm 0x04 holds the same body, whose encoding its tag fixes, so it holds the "
+        "body's unit arm alone.",
     ),
     "codec_variant_tag_except_chain": Fixture(
         [
