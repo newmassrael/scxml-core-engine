@@ -79,6 +79,16 @@
 // closure; this one suspicious-category lint reads the `match` of a constant
 // default as a hand-written `unwrap_or_default`.
 #![allow(clippy::manual_unwrap_or_default)]
+// docs/adr/0086, section 16.3: a machine of `platform.class: mcu`, or of none,
+// keeps every collection in itself (`Inline`), so the payload enum holds each
+// event's payload in place and is as large as its largest event by design: the
+// room a build reserves and never allocates. Boxing that variant, what this
+// perf-category lint asks for, would allocate, which such a machine is built
+// not to do. Seen 2026-11-29 under `-D warnings`: `static_composed_payload`
+// (`BatchSent`, 544 bytes) and `todo_peer` (`RecordListChange`, 9248
+// bytes). A machine of `ap` keeps its collections on the heap and stays held
+// to the lint.
+#![allow(clippy::large_enum_variant)]
 #![doc = "SCE-MAP: request_life.scxml:25 :: _machine"]
 // SCE-MAP: request_life.scxml:25 :: _machine
 
