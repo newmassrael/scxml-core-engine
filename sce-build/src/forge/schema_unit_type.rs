@@ -372,6 +372,10 @@ pub(crate) fn rust_holds_storage(ty: &ValueType, scope: &TypeScope) -> bool {
         // A number, a truth value, an enum and a decimal (docs/adr/0162) are
         // of a fixed width, and hold nothing a storage keeps.
         ValueType::Scalar(_) | ValueType::Decimal(_) => false,
+        // A value of a member of an inductive document is a tree held in an
+        // arena of at most its node bound (docs/adr/0164), a bounded list of
+        // nodes, so it names the storage its holder chose.
+        ValueType::Inductive { .. } => true,
         ValueType::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
         }
@@ -458,6 +462,14 @@ pub(crate) fn rust_storage_conversion(ty: &ValueType, scope: &TypeScope, value: 
         | ValueType::Set { .. }
         | ValueType::Scalar(_)
         | ValueType::Decimal(_) => value.to_string(),
+        // docs/adr/0164, D13: no lowering holds a value of a member of an
+        // inductive document yet; the type that would hold it is refused first.
+        ValueType::Inductive { .. } => {
+            unreachable!(
+                "{}",
+                crate::forge::value_type::inductive_unlowered(&ty.to_string())
+            )
+        }
         ValueType::Param { .. } => {
             unreachable!("{}", crate::forge::value_type::GENERIC_GENERATES_NOTHING)
         }
