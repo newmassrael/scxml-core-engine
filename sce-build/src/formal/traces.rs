@@ -32,6 +32,13 @@
 //! the very step that was altered; refused later, it was explained where it was
 //! altered, and the step says less than the judge needs.
 //!
+//! A model judged with the environment that waits (its configuration gives
+//! `ArriveSettled` TRUE, docs/adr/0115, D15) lets an event come from outside,
+//! and a delayed send come due, only to a settled machine. A run it refuses is
+//! judged again with events arriving at any moment; where that run goes past
+//! the step, the host broke the assumption there, and the run is reported so
+//! and judged no further, which is the meaning of an assumption.
+//!
 //! The paths of a manifest are read relative to its directory, which holds the
 //! models it names (as a models manifest's do), and every file of the directory
 //! of a declared run is declared, so a run dropped from the manifest is seen.
@@ -44,7 +51,8 @@ use regex::Regex;
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::models::{files_with, listed, unknown_keys, Report};
+use super::models::{constants_of, files_with, listed, unknown_keys, Report};
+use super::properties::ARRIVAL_SETTLED;
 use super::tlc;
 use super::toolchain::{self, TlcPin};
 use super::FormalError;
@@ -348,6 +356,12 @@ pub enum Judged {
     Accepted,
     /// No behaviour explains the step at this place of the run's `steps`.
     RefusedAt(usize),
+    /// Judged with the environment that waits, no behaviour explains the step
+    /// at this place, and one does where events arrive at any moment: an event
+    /// came from outside, or a delayed send came due, before it while the
+    /// machine was not settled, so the run broke the assumption there and is
+    /// judged no further (docs/adr/0115, D15).
+    ArrivalUnsettled(usize),
     /// TLC did not judge: what it answered.
     NoVerdict(String),
 }
@@ -373,6 +387,49 @@ pub fn judged(answer: &tlc::Answer) -> Judged {
         status => Judged::NoVerdict(format!(
             "TLC answered {status}, which judges nothing of a run"
         )),
+    }
+}
+
+/// Whether a configuration gives `ArriveSettled` TRUE: its model lets an
+/// event come from outside, and a delayed send come due, only to a settled
+/// machine (docs/adr/0115, D15).
+pub fn arrives_settled(config_text: &str) -> bool {
+    constants_of(config_text)
+        .get("ArriveSettled")
+        .is_some_and(|value| value == "TRUE")
+}
+
+/// `config_text` with `ArriveSettled` FALSE: events arrive at any moment.
+pub fn arriving_anytime(config_text: &str) -> String {
+    let mut text: String = config_text
+        .lines()
+        .map(|line| {
+            let code = line.split("\\*").next().unwrap_or("");
+            match code.split_once('=') {
+                Some((name, value)) if name.trim() == "ArriveSettled" && value.trim() == "TRUE" => {
+                    "    ArriveSettled = FALSE".to_string()
+                }
+                _ => line.to_string(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    text.push('\n');
+    text
+}
+
+/// What a run refused under the environment that waits (`waiting`) is,
+/// given what the same run is where events arrive at any moment
+/// (`anytime`): where that run goes past the step refused, the refusal was
+/// of an arrival the assumption does not let come there, and the assumption
+/// is broken at that step; else the refusal is the run's.
+pub fn under_arrival(waiting: Judged, anytime: Judged) -> Judged {
+    match (waiting, anytime) {
+        (Judged::RefusedAt(at), Judged::Accepted) => Judged::ArrivalUnsettled(at),
+        (Judged::RefusedAt(at), Judged::RefusedAt(later)) if later > at => {
+            Judged::ArrivalUnsettled(at)
+        }
+        (waiting, _) => waiting,
     }
 }
 
@@ -600,6 +657,27 @@ fn judge_run(
     Ok((judged(&answer), answer.output))
 }
 
+/// Judge `trace` as [`judge_run`] does, and, where the configuration gives
+/// the environment that waits and the run is refused, again with events
+/// arriving at any moment, to tell the assumption broken from a run the model
+/// does not have ([`under_arrival`]).
+fn judge_assumed(
+    tools: tlc::Tools<'_>,
+    dir: &Path,
+    decl: &TraceDecl,
+    config_text: &str,
+    trace: &RunTrace,
+    resources: tlc::Resources,
+) -> Result<(Judged, String), FormalError> {
+    let (verdict, output) = judge_run(tools, dir, decl, config_text, trace, resources)?;
+    if !matches!(verdict, Judged::RefusedAt(_)) || !arrives_settled(config_text) {
+        return Ok((verdict, output));
+    }
+    let anytime = arriving_anytime(config_text);
+    let (without, _) = judge_run(tools, dir, decl, &anytime, trace, resources)?;
+    Ok((under_arrival(verdict, without), output))
+}
+
 fn tail_lines(output: &str, count: usize) -> String {
     let lines: Vec<&str> = output.lines().collect();
     lines[lines.len().saturating_sub(count)..].join("\n")
@@ -675,11 +753,19 @@ pub fn check(
             problems: vec![format!("{name}: {e}")],
         })?;
         judged_runs += 1;
-        let (verdict, output) = judge_run(tools, dir, decl, &config_text, &trace, resources)?;
+        let (verdict, output) = judge_assumed(tools, dir, decl, &config_text, &trace, resources)?;
         let wrong = match verdict {
             Judged::Accepted => None,
             Judged::RefusedAt(at) => Some(format!(
                 "the run of the lane {} is no behaviour of {}: no step of the model explains {}",
+                trace.lane,
+                decl.module,
+                step_named(&trace, at)
+            )),
+            Judged::ArrivalUnsettled(at) => Some(format!(
+                "the run of the lane {} breaks the assumption {ARRIVAL_SETTLED} of {}: an \
+                 event came from outside, or a delayed send came due, while the machine was \
+                 not settled, before {}, so the run is judged no further",
                 trace.lane,
                 decl.module,
                 step_named(&trace, at)
@@ -710,12 +796,17 @@ pub fn check(
                     problems: vec![format!("{name}: {problem}")],
                 })?;
             let (verdict, output) =
-                judge_run(tools, dir, decl, &config_text, &altered_trace, resources)?;
+                judge_assumed(tools, dir, decl, &config_text, &altered_trace, resources)?;
             let wrong = match verdict {
                 Judged::RefusedAt(at) if at == altered.step => None,
                 Judged::RefusedAt(at) => Some(format!(
                     "refused at {} and not where it was altered: the altered step is explained, \
                      so the step says less than the judge needs (docs/adr/0115, D4)",
+                    step_named(&altered_trace, at)
+                )),
+                Judged::ArrivalUnsettled(at) => Some(format!(
+                    "refused at {} for an event that came while the machine was not settled, \
+                     and not for the alteration",
                     step_named(&altered_trace, at)
                 )),
                 Judged::Accepted => Some(
@@ -1176,6 +1267,48 @@ mod tests {
         assert_eq!(
             schema["x-sce-schema-status"],
             Value::from(TRACES_SCHEMA_STATUS)
+        );
+    }
+
+    /// docs/adr/0115, D15: a configuration of the environment that waits is
+    /// known by its constant, and the same run is judged again with arrivals at
+    /// any moment. Turns red if ArriveSettled is read from another section or
+    /// value, if taking it away moves anything else, or if a refusal the
+    /// arrivals explain is told as the run's, or one they do not as the
+    /// assumption's.
+    #[test]
+    fn a_run_refused_only_for_an_unsettled_arrival_breaks_the_assumption() {
+        let waiting = "SPECIFICATION Spec\nCONSTANTS\n    Root = \"scxml\"\n    MaxOutside = 0\n    ArriveSettled = TRUE\n    RunToCompletion = TRUE\nINVARIANTS\n    LegalConfiguration\n";
+        assert!(arrives_settled(waiting));
+        let anytime = arriving_anytime(waiting);
+        assert!(!arrives_settled(&anytime));
+        assert_eq!(
+            anytime,
+            waiting.replace("ArriveSettled = TRUE", "ArriveSettled = FALSE")
+        );
+        assert!(!arrives_settled(CONFIG));
+        assert!(!arrives_settled(
+            "CONSTANTS\n    ArriveSettled = FALSE\nINVARIANTS\n    ArriveSettled\n"
+        ));
+        assert_eq!(
+            under_arrival(Judged::RefusedAt(2), Judged::Accepted),
+            Judged::ArrivalUnsettled(2)
+        );
+        assert_eq!(
+            under_arrival(Judged::RefusedAt(2), Judged::RefusedAt(4)),
+            Judged::ArrivalUnsettled(2)
+        );
+        assert_eq!(
+            under_arrival(Judged::RefusedAt(2), Judged::RefusedAt(2)),
+            Judged::RefusedAt(2)
+        );
+        assert_eq!(
+            under_arrival(Judged::RefusedAt(2), Judged::NoVerdict("75".to_string())),
+            Judged::RefusedAt(2)
+        );
+        assert_eq!(
+            under_arrival(Judged::Accepted, Judged::Accepted),
+            Judged::Accepted
         );
     }
 }
