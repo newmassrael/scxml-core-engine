@@ -32,8 +32,8 @@ mutation_oracles backends/c/tests/unit/shared_table.h backends/c/tests/unit/json
 
 mutation_case "the decimal one unit above the rounded one is never tried" <<'PY'
 edit("backends/c/runtime/include/sce/number_text.h",
-     "            if (sce_number_reads_back(above, k, above_exponent, magnitude)) {",
-     "            if (false) {")
+     "        if (sce_number_reads_back(above, k, above_exponent, magnitude, binary32)) {",
+     "        if (false) {")
 PY
 
 # ── The layout ─────────────────────────────────────────────────────

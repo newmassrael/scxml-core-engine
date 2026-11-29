@@ -5639,8 +5639,9 @@ endif()
 # tests/json_text/string_escape.json — the table every engine's writer reads
 # (ARCHITECTURE.md, "JSON Text (Single Source of Truth)") — and the `sce-static`
 # wire writer's float, measured against tests/json_text/real_text.json
-# ("JSON Number Text"). Header-only code, so the test needs nothing a
-# configuration can leave out.
+# ("JSON Number Text"), and the float32 writer, measured against
+# tests/json_text/float32_text.json (docs/adr/0163, D9). Header-only code, so
+# the test needs nothing a configuration can leave out.
 add_executable(sce_c_json_text_unit_test unit/json_text_test.c)
 # The real numbers it reads and writes are the text unit's (docs/adr/0110, D2).
 target_link_libraries(sce_c_json_text_unit_test PRIVATE sce_c_runtime sce_c_text)
@@ -5648,7 +5649,8 @@ target_include_directories(sce_c_json_text_unit_test PRIVATE
     "${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/include")
 target_compile_definitions(sce_c_json_text_unit_test PRIVATE
     SCE_JSON_TEXT_TABLE="${CMAKE_SOURCE_DIR}/tests/json_text/string_escape.json"
-    SCE_JSON_REAL_TEXT_TABLE="${CMAKE_SOURCE_DIR}/tests/json_text/real_text.json")
+    SCE_JSON_REAL_TEXT_TABLE="${CMAKE_SOURCE_DIR}/tests/json_text/real_text.json"
+    SCE_JSON_FLOAT32_TEXT_TABLE="${CMAKE_SOURCE_DIR}/tests/json_text/float32_text.json")
 set_target_properties(sce_c_json_text_unit_test PROPERTIES
     C_STANDARD 11
     C_STANDARD_REQUIRED ON

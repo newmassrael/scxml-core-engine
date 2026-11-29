@@ -13,6 +13,10 @@
 // value as its IEEE 754 bits, and the `sce-static` wire writer is held to them
 // three ways: the number's own text, a pair of a data object, and the text a
 // host request carries a param as.
+//
+// A `float32` is written from its own shortest digits (docs/adr/0163, D9): the
+// cases live in tests/json_text/float32_text.json, each value as its binary32
+// bits, and `sce_number_text_float32` is held to them.
 
 #include <sce/event_payload.h>
 #include <sce/forge/wire.h>
@@ -33,8 +37,11 @@
 #ifndef SCE_JSON_REAL_TEXT_TABLE
 #error "SCE_JSON_REAL_TEXT_TABLE names tests/json_text/real_text.json; the build defines it"
 #endif
+#ifndef SCE_JSON_FLOAT32_TEXT_TABLE
+#error "SCE_JSON_FLOAT32_TEXT_TABLE names tests/json_text/float32_text.json; the build defines it"
+#endif
 
-enum { FIELD_CAP = 256, MIN_CASES = 8, MIN_REAL_CASES = 40 };
+enum { FIELD_CAP = 256, MIN_CASES = 8, MIN_REAL_CASES = 40, MIN_FLOAT32_CASES = 30 };
 
 static int check_string_case(const char *object, int index) {
     char name[FIELD_CAP];
@@ -157,11 +164,101 @@ static int check_non_finite(void) {
     return failures;
 }
 
+// What the float32 writer writes for one case of the shared table, and that the
+// text reads back as the value.
+static int check_float32_case(const char *object, int index) {
+    char name[FIELD_CAP];
+    char bits[FIELD_CAP];
+    char text[FIELD_CAP];
+    size_t name_len = 0u;
+    size_t bits_len = 0u;
+    size_t text_len = 0u;
+    const char *refusal = read_field(object, "name", name, sizeof(name), &name_len);
+    if (refusal == NULL) {
+        refusal = read_field(object, "bits", bits, sizeof(bits), &bits_len);
+    }
+    if (refusal == NULL) {
+        refusal = read_field(object, "text", text, sizeof(text), &text_len);
+    }
+    if (refusal != NULL) {
+        fprintf(stderr, "FAIL: float32 case %d: the walker refused it: %s\n", index, refusal);
+        return 1;
+    }
+    // The bits are the value: no engine's float parser is the one deciding.
+    const uint32_t pattern = (uint32_t)strtoul(bits, NULL, 16);
+    float value;
+    memcpy(&value, &pattern, sizeof(value));
+    char written[64];
+    if (sce_number_text_float32(value, written, sizeof(written)) == 0u || strcmp(written, text) != 0) {
+        fprintf(stderr, "FAIL: %s: the float32 text is %s, the table says %s\n", name, written, text);
+        return 1;
+    }
+    if (strtof(written, NULL) != value) {
+        fprintf(stderr, "FAIL: %s: %s does not read back as the value\n", name, written);
+        return 1;
+    }
+    return 0;
+}
+
+// Whether the binary32 `pattern`, when finite and not zero, is written as a text
+// that reads back as the same pattern: 1 when it is not, 0 otherwise.
+static int check_float32_reads_back(uint32_t pattern) {
+    float value;
+    memcpy(&value, &pattern, sizeof(value));
+    if (value - value != 0.0f || value == 0.0f) {
+        return 0;
+    }
+    char written[64];
+    if (sce_number_text_float32(value, written, sizeof(written)) == 0u) {
+        fprintf(stderr, "FAIL: the float32 %08x has no text\n", (unsigned)pattern);
+        return 1;
+    }
+    const float read = strtof(written, NULL);
+    uint32_t read_pattern;
+    memcpy(&read_pattern, &read, sizeof(read_pattern));
+    if (read_pattern != pattern) {
+        fprintf(stderr, "FAIL: the float32 %08x is written %s, which reads back as %08x\n", (unsigned)pattern, written,
+                (unsigned)read_pattern);
+        return 1;
+    }
+    return 0;
+}
+
+// A float32 is printed by its own shortest digits (docs/adr/0163, D9): every case
+// of the shared table, the digits of a binary32 and not those of the binary64
+// that holds its value, and a sample of the binary32 patterns (every 65537th, and
+// every power of two) read back from the text written for each. The number of
+// cases of the table is written into `*cases`.
+static int a_float32_is_printed_by_its_own_shortest_digits(int *cases) {
+    int failures = 0;
+    *cases = walk_table(SCE_JSON_FLOAT32_TEXT_TABLE, check_float32_case, &failures);
+
+    char own[64];
+    char binary64[64];
+    const float tenth = 0.1f;
+    (void)sce_number_text_float32(tenth, own, sizeof(own));
+    (void)sce_number_text((double)tenth, binary64, sizeof(binary64));
+    if (strcmp(own, "0.1") != 0 || strcmp(binary64, "0.10000000149011612") != 0) {
+        fprintf(stderr, "FAIL: 0.1f is written %s, and as a binary64 %s\n", own, binary64);
+        failures++;
+    }
+
+    for (uint64_t step = 0u; step <= UINT32_MAX / 65537u; step++) {
+        failures += check_float32_reads_back((uint32_t)(step * 65537u));
+    }
+    for (uint32_t exponent = 1u; exponent < 255u; exponent++) {
+        failures += check_float32_reads_back(exponent << 23);
+    }
+    return failures;
+}
+
 int main(void) {
     int failures = 0;
     const int cases = walk_table(SCE_JSON_TEXT_TABLE, check_string_case, &failures);
     const int real_cases = walk_table(SCE_JSON_REAL_TEXT_TABLE, check_real_case, &failures);
     failures += check_non_finite();
+    int float32_cases = 0;
+    failures += a_float32_is_printed_by_its_own_shortest_digits(&float32_cases);
 
     // A floor, not an equality: adding a case must not have to touch it, but
     // a table that stopped being read must not pass either.
@@ -173,10 +270,15 @@ int main(void) {
         fprintf(stderr, "FAIL: the real table produced only %d case(s)\n", real_cases);
         failures++;
     }
+    if (float32_cases < MIN_FLOAT32_CASES) {
+        fprintf(stderr, "FAIL: the float32 table produced only %d case(s)\n", float32_cases);
+        failures++;
+    }
     if (failures != 0) {
         return 1;
     }
-    printf("json_text: %d case(s) written in the one form, %d float(s) spelled as ECMAScript spells them\n", cases,
-           real_cases);
+    printf("json_text: %d case(s) written in the one form, %d float(s) spelled as ECMAScript spells them, "
+           "%d float32(s) by their own digits\n",
+           cases, real_cases, float32_cases);
     return 0;
 }
