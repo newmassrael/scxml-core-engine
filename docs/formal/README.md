@@ -123,6 +123,22 @@ observer calls no host: an `<sce:action>` of one is refused.
 - `--record` writes the judgement with the digests of the machine, the properties and their observers, the exploration
   and the judge (`schemas/sce-formal-verdicts.v1.schema.json`); `--recorded` reports a recorded one instead of judging,
   and refuses it when a digest moved: a verdict of another digest is none.
+- **An environment that waits** (D15, amended 2026-11-29). `<sce:arrival when="settled"/>` in a properties document's
+  `<sce:assume>` states that the host gives the machine its next event from outside only when it is settled: running,
+  its macrostep ended, its external queue empty (Appendix D's `Settled`). The model is judged with `ArriveSettled` TRUE,
+  under which `Arrive` and `Due` wait for `Settled` and `arrived` stays 0, so the exploration of such a document names
+  its events and no `most`, and one that names a `most` is refused (`formal/declaration`), as is an exploration of any
+  other document that names events and no `most`. The capacities of the queues bound the search instead: the document's
+  `sce:scheduler-capacity` the delayed sends waiting, its `sce:capacity` the external queue. Every step of the
+  interpreter is held within them; a step that would pass a declared one is *violated* (`the queues stay within their
+  declared capacities`), since the runtime refuses it, and where the document declares none the search bounds the queue
+  at 2, named as a bound reached. Every such document also guarantees that the machine settles again (`SettlesAgain`,
+  `[]<>(Settled \/ phase = "end")`, reported as `the machine settles again`), judged with the interpreter's weak
+  fairness: a machine that keeps its external queue from emptying is violated with the run to the cycle. The element is
+  listed with every verdict as not discharged, as `<sce:arrival when="settled"/>`. A model whose configuration takes
+  `RunToCompletion` out is judged with `ArriveSettled` FALSE (`models.json` refuses it otherwise). A run of a model
+  judged with `ArriveSettled` TRUE that the model refuses, and that is a behaviour past that step where events arrive at
+  any moment, is reported by `sce-codegen formal traces` as the assumption broken at that step and is judged no further.
 
 - **A violation is a scenario** (D15, and D8's converse). The properties module names each kind of step by an action of
   its own (`PStart`, `PEventless`, `PInternal`, `PExternal`, `PStop`, `PArrive`, `PDueAny`), so the behaviour TLC
@@ -133,7 +149,9 @@ observer calls no host: an `<sce:action>` of one is refused.
   as a scenario is *not judged*, since no lane could show it is the code's. A `<sce:possible>` that holds has a
   witness, the run TLC finds to a state where its condition holds, held the same way. A `<sce:possible>` that fails
   has no run, and its scenario of the state from which it was lost is a step after this one. `--scenarios <dir>`
-  writes each as `<req>.scenario.json` (`macrosteps.scenario.json` for a macrostep that does not end).
+  writes each as `<req>.scenario.json` (`macrosteps.scenario.json` for a macrostep that does not end,
+  `settles.scenario.json` for a machine that does not settle again, `capacities.scenario.json` for a step that
+  passes a declared capacity).
 - **Every lane replays it.** A lane's harness gives the machine a scenario's inputs, on a manual clock, with its trace
   port on, and records the run the port is told as `<req>.<lane>.json` beside it; `sce-build/src/formal/replay.rs`
   judges each such run to be the scenario's, step for step, the configurations as sets. Every lane replays the
@@ -164,8 +182,9 @@ An observer reads the name of the event an observation took and its own data, an
 property of a deployment (D12) and the watch beside a lane are the steps after this one. The formal-models gate judges
 the fixture under `sce-build/tests/fixtures/formal_properties`: every form held, every form broken on purpose, a
 vacuous guarantee, an assumption about the machine itself, the scenario of each violation and witness held to the one
-committed under `scenarios/` (written with one worker, whose first violation of a level is one run), and a guarantee
-no alteration breaks.
+committed under `scenarios/` (written with one worker, whose first violation of a level is one run), a guarantee
+no alteration breaks, a wait for an event that keeps coming that is vacuous where arrivals are counted and holds of
+the whole space where the environment waits, and a machine that never settles again under that assumption.
 
 ## Theorems, bounded and for every size (D3)
 
