@@ -164,6 +164,7 @@ mod tests {
                    <data id="t" sce:type="uint64" expr="0"/>
                  </datamodel>
                  <state id="a">{body}</state>
+                 <state id="heard"><transition event="seen" cond="heard_ms &gt; 0" target="a"/></state>
                </scxml>"#
         );
         crate::parser::SCXMLParser::new()
@@ -179,7 +180,7 @@ mod tests {
             r#"<transition event="go" cond="_x.now_ms &gt; 0"/>"#,
             r#"<onentry><assign location="t" expr="_x.now_ms"/></onentry>"#,
             r#"<onentry><send event="go" delayexpr="(_x.now_ms + heard_ms) + 'ms'"/></onentry>"#,
-            r#"<onentry><if cond="t == 0"><log expr="1"/><elseif cond="_x.now_ms == t"/><log expr="2"/></if></onentry>"#,
+            r#"<onentry><if cond="t === 0"><log expr="1"/><elseif cond="_x.now_ms === t"/><log expr="2"/></if></onentry>"#,
             r##"<onentry><send event="go" target="#_internal"><param name="at" expr="_x.now_ms"/></send></onentry>"##,
         ] {
             let model = parse(body);

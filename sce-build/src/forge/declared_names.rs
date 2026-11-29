@@ -602,9 +602,7 @@ pub fn reject_input_named_as_an_act(
 ) -> Result<(), Located<ForgeError>> {
     let mut acts: Vec<String> = Vec::new();
     crate::host_processor_analyzer::walk_model_actions(model, &mut |_, action| {
-        if action.action_type == "native_action"
-            && !acts.iter().any(|act| *act == action.native_action_name)
-        {
+        if action.action_type == "native_action" && !acts.contains(&action.native_action_name) {
             acts.push(action.native_action_name.clone());
         }
     });

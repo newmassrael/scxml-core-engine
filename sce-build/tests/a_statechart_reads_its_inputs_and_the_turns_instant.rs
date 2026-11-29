@@ -430,7 +430,7 @@ fn a_machine_that_samples_a_turn_is_outside_the_compiled_class() {
         ),
         (
             r#"<data id="ready" sce:type="bool" expr="false"/>"#,
-            "ready || _x.now_ms == 0",
+            "ready || _x.now_ms === 0",
         ),
     ] {
         let (ok, out, rust) = generate("rust", &machine(data, read));

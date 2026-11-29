@@ -492,7 +492,9 @@ mod tests {
                   <data id="ready" sce:type="bool" sce:direction="in"/>
                   <data id="count" sce:type="uint32" expr="0"/>
                 </datamodel>
-                <state id="a"/>
+                <state id="a">
+                  <transition event="go" cond="ready &amp;&amp; heard_ms &gt; limit" target="a"/>
+                </state>
               </scxml>"#,
         ));
         let ids: Vec<&str> = found.host_inputs.iter().map(|v| v.id.as_str()).collect();
