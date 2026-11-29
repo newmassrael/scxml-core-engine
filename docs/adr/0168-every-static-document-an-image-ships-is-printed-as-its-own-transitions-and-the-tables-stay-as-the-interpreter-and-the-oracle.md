@@ -248,6 +248,25 @@ threshold is not:
 - **The amendment is made before the measurement it governs.** Stage 1's figures for criteria 2 to 4 are taken anew
   under it, on stage 1's code as it would land, and those figures are the ones judged.
 
+#### The two sides, amended before stage 1's verdict (2026-11-30)
+
+Under the amended measure, the open came out 27.6 Ir per open higher, and the function-level difference showed what
+the comparison had been measuring. All of it was inside one host action of the consumer's, the one that encodes and
+sends a handshake message. It was a whole number per open on one side and fractional on the other, so a cost that
+depends on a value had come in with the SCE version. And the open ran the table form on both sides: the consumer names
+its session machine as `Engine<Policy>`, not through the alias, so stage 1's compiled form was not on that path at all.
+Two defects of the comparison, neither of the code:
+
+- **The baseline is SCE at the stage's merge base, not the consumer's pin.** "The consumer's main and a temporary pin
+  branch" compared the stage together with every change SCE's main had taken since the consumer last moved its pin.
+  The two sides differ in the stage alone: the consumer's tree with SCE at the commit the stage's branch is based on,
+  and the same tree with SCE at the stage's tip. Each side is fully regenerated from its SCE.
+- **The treatment names every machine of the stage's class through its alias** (`<Machine>Machine`), which names the
+  compiled form (decision 1), wherever the consumer's code names the machine. A machine named as `Engine<Policy>`
+  measures the table form, and its figures say nothing of the stage.
+- All six criteria are taken anew on these two sides, the sizes included. Criterion 1's earlier figures were taken on
+  the confounded pair, even where they favoured the stage.
+
 ### Prediction (to test the model; it accepts nothing and rejects nothing)
 
 The model is the one ADR 0159's measurement confirmed on the code side: a stage removes the runtime the image linked
