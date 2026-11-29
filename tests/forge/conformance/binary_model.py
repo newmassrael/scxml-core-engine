@@ -4460,7 +4460,7 @@ FIXTURES = {
     "codec_variant_tag_except": Fixture(
         [
             ({"header": 0x21, "body": {"arm": TE_QOS, "body": {"value": 4}}},
-             "the arm 0x21, the one marked default=\"true\""),
+             "the arm 0x21, the arm marked as the default"),
             ({"header": 0xA1, "body": {"arm": TE_QOS, "body": {"value": 4}}},
              "the arm 0x21 with Z set"),
             ({"header": 0x42, "body": {"arm": TE_TIMESTAMP, "body": {"value": [7, 7]}}},
