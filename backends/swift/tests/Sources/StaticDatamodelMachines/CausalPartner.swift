@@ -1,0 +1,50 @@
+// SCE-GENERATED — DO NOT EDIT
+// source-hash: d658c7be084c5409fa57902dd9bbe9fca08cc6bcdd6487859a51388fb456b8fe
+// source: sce:std/mesh/causal_partner.scxml
+// SCE-MAP: causal_partner.scxml:31 :: _forge_body
+
+// SCE Forge: Auto-generated from Extended SCXML (sce:kind="algorithm")
+// Runtime: none
+// Do not edit — regenerate from the source SCXML file.
+//
+// RFC §synth-5-A: pure synchronous function with bounded loops, no instance
+// state. A static function of the caseless enum `CausalPartner`, a file of the
+// module that calls it: a call is qualified by the enum
+// (`CausalPartner.causalPartner(…)`), which a member of the calling type
+// cannot hide as it would hide a free function of the same name.
+
+public enum CausalPartner {
+    public static func causalPartner(_ members: [EnvelopeIdPayload], _ own: EnvelopeIdPayload, _ last: EnvelopeIdPayload) -> [EnvelopeIdPayload] {
+        var hasAfter: Bool = false
+        var afterHi: UInt64 = 0
+        var afterLo: UInt64 = 0
+        var hasLeast: Bool = false
+        var leastHi: UInt64 = 0
+        var leastLo: UInt64 = 0
+        for member in members {
+            if member.hi != own.hi || member.lo != own.lo {
+                if !hasLeast || member.hi < leastHi || member.hi == leastHi && member.lo < leastLo {
+                    leastHi = member.hi
+                    leastLo = member.lo
+                    hasLeast = true
+                }
+                if (member.hi > last.hi || member.hi == last.hi && member.lo > last.lo) && (!hasAfter || member.hi < afterHi || member.hi == afterHi && member.lo < afterLo) {
+                    afterHi = member.hi
+                    afterLo = member.lo
+                    hasAfter = true
+                }
+            }
+        }
+        var out: [EnvelopeIdPayload] = []
+        out.reserveCapacity(1)
+        if hasAfter {
+            let next: EnvelopeIdPayload = EnvelopeIdPayload(hi: afterHi, lo: afterLo)
+            out.append(next)
+        }
+        if !hasAfter && hasLeast {
+            let first: EnvelopeIdPayload = EnvelopeIdPayload(hi: leastHi, lo: leastLo)
+            out.append(first)
+        }
+        return out
+    }
+}

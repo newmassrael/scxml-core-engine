@@ -13,6 +13,7 @@ pub mod causal_cut;
 pub mod causal_entry;
 pub mod causal_known;
 pub mod causal_lacks;
+pub mod causal_partner;
 pub mod causal_raise;
 pub mod dedup_admit;
 pub mod dedup_holds;

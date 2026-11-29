@@ -3156,6 +3156,38 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         }
     }}
 
+// MARK: - algorithm: causal_partner
+
+@Test func causalPartnerMatchesReference() throws {
+
+    for testCase in try oracleCases("pure_functions", "causal_partner") {
+        let args = try oracleArray(testCase.member("args"))
+        let arg0 = try oracleArray(args[0]).map { element in
+            EnvelopeIdPayload(
+                hi: try oracleInteger(element.member("hi"), as: UInt64.self),
+                lo: try oracleInteger(element.member("lo"), as: UInt64.self)
+            )
+        }
+        let arg1 = EnvelopeIdPayload(
+            hi: try oracleInteger(args[1].member("hi"), as: UInt64.self),
+            lo: try oracleInteger(args[1].member("lo"), as: UInt64.self)
+        )
+        let arg2 = EnvelopeIdPayload(
+            hi: try oracleInteger(args[2].member("hi"), as: UInt64.self),
+            lo: try oracleInteger(args[2].member("lo"), as: UInt64.self)
+        )
+        let returned = CausalPartner.causalPartner(arg0, arg1, arg2)
+        let expected = try oracleArray(testCase.member("expected"))
+        #expect(returned.count == expected.count, "causal_partner length")
+        for k in expected.indices where k < returned.count {
+            let e = expected[k]
+            let expectedHi = try oracleInteger(e.member("hi"), as: UInt64.self)
+            #expect(returned[k].hi == expectedHi, "causal_partner.hi")
+            let expectedLo = try oracleInteger(e.member("lo"), as: UInt64.self)
+            #expect(returned[k].lo == expectedLo, "causal_partner.lo")
+        }
+    }}
+
 // MARK: - algorithm: changes_apply
 
 @Test func changesApplyMatchesReference() throws {
