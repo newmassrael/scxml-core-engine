@@ -292,6 +292,11 @@ pub mod requirements_report;
 /// [`xinclude`] and [`template`] and mirrored by the C++ runtime's
 /// `FragmentResolver.h`.
 pub mod resolve;
+/// Where a run reads the generator's run-time files, its templates and its
+/// schemas: the SCE source tree, or the copies compiled into the binary for a
+/// run on a checkout that does not hold the generator's sources. See
+/// [`run_time_files::RunTimeFiles`].
+pub mod run_time_files;
 /// The run trace: the one JSON form every lane's trace port writes a run of a
 /// machine in, as the steps of Appendix D it took (docs/adr/0115, D4 and D8).
 /// Here, and not in a runtime, so `sce-codegen formal traces` reads the run of
@@ -12982,12 +12987,18 @@ pub fn classify_document(content: &str) -> Pipeline {
 /// A generator installed on a machine that does not carry the source tree it
 /// was built from has no templates until `SCE_TEMPLATE_DIR` names them. That is
 /// a fault of the installation and no fault of a document, and it is reported
-/// as one: `generate/template-load`, whose message names where it looked.
+/// as one: `generate/template-load`, whose message names where it looked and
+/// what to do about it.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("{detail}. Set SCE_TEMPLATE_DIR to the installed templates directory (e.g. /usr/local/share/sce/codegen/templates)")]
+#[error("{detail}. {remedy}")]
 pub struct TemplatesNotFound {
     detail: String,
+    remedy: &'static str,
 }
+
+/// What an installation without its templates does about it.
+const NAME_THE_INSTALLED_TEMPLATES: &str = "Set SCE_TEMPLATE_DIR to the installed templates \
+     directory (e.g. /usr/local/share/sce/codegen/templates)";
 
 impl From<TemplatesNotFound> for forge::error::GenerateError {
     fn from(missing: TemplatesNotFound) -> Self {
@@ -12997,24 +13008,53 @@ impl From<TemplatesNotFound> for forge::error::GenerateError {
 
 /// Locate the base template directory (contains rust/, kotlin/, actions/).
 ///
-/// The one search: `SCE_TEMPLATE_DIR`, then `tools/codegen/templates` of the
-/// tree the run works in ([`source_tree::find`]). Never the tree the binary
-/// was compiled in: that path is the build machine's, and a binary that
-/// carried it differed in its bytes by where it was built.
+/// The one search: the tree compiled into this binary when the run reads that
+/// one ([`run_time_files::RunTimeFiles::CompiledIn`], whose base is
+/// [`generator_witness::RUN_TIME_TREE`], the path the tree has in the
+/// generator's sources), else `SCE_TEMPLATE_DIR`, then
+/// `tools/codegen/templates` of the tree the run works in
+/// ([`source_tree::find`]). Never the tree the binary was compiled in: that
+/// path is the build machine's, and a binary that carried it differed in its
+/// bytes by where it was built.
 pub fn locate_template_base() -> Result<std::path::PathBuf, TemplatesNotFound> {
+    let run_time =
+        run_time_files::RunTimeFiles::of_this_run().map_err(|unknown| TemplatesNotFound {
+            detail: unknown.to_string(),
+            remedy: "Leave it unset, or set it to the one value it takes",
+        })?;
     search_template_base(
+        run_time,
         std::env::var_os("SCE_TEMPLATE_DIR").as_deref(),
         &source_tree::search_starts(),
     )
 }
 
-/// [`locate_template_base`] over what it reads from its environment: the
-/// directory `SCE_TEMPLATE_DIR` names, if any, and the directories the search
-/// for a tree climbs from.
+/// [`locate_template_base`] over what it reads from its environment: where
+/// the run reads its run-time files, the directory `SCE_TEMPLATE_DIR` names,
+/// if any, and the directories the search for a tree climbs from.
 fn search_template_base(
+    run_time: run_time_files::RunTimeFiles,
     named: Option<&std::ffi::OsStr>,
     starts: &[std::path::PathBuf],
 ) -> Result<std::path::PathBuf, TemplatesNotFound> {
+    if run_time == run_time_files::RunTimeFiles::CompiledIn {
+        // A run reads one template tree: one told both to read the copies
+        // compiled in and a directory is refused rather than given either.
+        if let Some(dir) = named {
+            return Err(TemplatesNotFound {
+                detail: format!(
+                    "{}={} asks for the templates compiled into this generator, and \
+                     SCE_TEMPLATE_DIR names '{}'",
+                    run_time_files::VARIABLE,
+                    run_time_files::COMPILED_IN,
+                    Path::new(dir).display()
+                ),
+                remedy:
+                    "Leave SCE_TEMPLATE_DIR unset in a run that reads the compiled-in templates",
+            });
+        }
+        return Ok(std::path::PathBuf::from(generator_witness::RUN_TIME_TREE));
+    }
     if let Some(dir) = named {
         let p = Path::new(dir);
         // Named, so the only place looked: a directory the operator meant and
@@ -13025,6 +13065,7 @@ fn search_template_base(
                     "SCE_TEMPLATE_DIR names '{}', which is no directory",
                     p.display()
                 ),
+                remedy: NAME_THE_INSTALLED_TEMPLATES,
             });
         }
         // If pointing to a language subdir, go up one level
@@ -13048,6 +13089,7 @@ fn search_template_base(
             templates.display(),
             looked.join(", ")
         ),
+        remedy: NAME_THE_INSTALLED_TEMPLATES,
     })
 }
 
@@ -13079,18 +13121,43 @@ mod tests {
             .to_path_buf();
         let inside = checkout.join("sce-build/src");
         let absent = PathBuf::from("/nonexistent/sce-templates");
-        let found = search_template_base(None, &[absent.clone(), inside.clone()]);
+        let disk = run_time_files::RunTimeFiles::SourceTree;
+        let found = search_template_base(disk, None, &[absent.clone(), inside.clone()]);
         assert_eq!(found, Ok(checkout.join("tools/codegen/templates")));
-        let none = search_template_base(None, std::slice::from_ref(&absent)).expect_err("no tree");
+        let none =
+            search_template_base(disk, None, std::slice::from_ref(&absent)).expect_err("no tree");
         assert!(
             none.to_string().contains("/nonexistent/sce-templates"),
             "{none}"
         );
-        let named = search_template_base(Some(absent.as_os_str()), &[inside])
+        let named = search_template_base(disk, Some(absent.as_os_str()), &[inside])
             .expect_err("a named directory is the only place looked");
         assert!(
             named.to_string().contains("SCE_TEMPLATE_DIR names"),
             "{named}"
+        );
+    }
+
+    /// A run that reads the compiled-in templates is given the path the tree
+    /// has in the generator's sources, whatever tree a search would find, and
+    /// one that also names a directory is refused rather than given either.
+    #[test]
+    fn a_run_that_reads_the_compiled_in_templates_searches_no_tree() {
+        let compiled_in = run_time_files::RunTimeFiles::CompiledIn;
+        let checkout = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        assert_eq!(
+            search_template_base(compiled_in, None, std::slice::from_ref(&checkout)),
+            Ok(PathBuf::from(generator_witness::RUN_TIME_TREE))
+        );
+        let both = search_template_base(
+            compiled_in,
+            Some(checkout.as_os_str()),
+            std::slice::from_ref(&checkout),
+        )
+        .expect_err("a run reads one template tree");
+        assert!(
+            both.to_string().contains("SCE_TEMPLATE_DIR names"),
+            "{both}"
         );
     }
 

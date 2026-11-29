@@ -24,22 +24,23 @@ include!(concat!(env!("OUT_DIR"), "/embedded_templates.rs"));
 /// therefore addressed by the same name from every scope.
 const SHARED_MACRO_PREFIX: &str = "_macros/";
 
-/// The templates visible to `language`, named as that language's
-/// templates address them.
+/// The compiled-in templates a loader scoped to `subdir` reads, a directory
+/// named by its path under the template tree's root (`""` for the root),
+/// named as the templates of that directory address them.
 ///
-/// This mirrors [`crate::generator::load_templates`] exactly, and the
-/// mirroring is the point — the two must agree for a given tree or the
-/// native and WASM generators diverge:
+/// This mirrors [`crate::generator::load_templates`] over the tree on disk
+/// exactly, and the mirroring is the point: the two must agree for a given
+/// tree, or a run that reads the compiled-in copies (WASM, and a run that
+/// serves a checkout without the generator's sources) diverges from one that
+/// reads the disk:
 ///
-/// - A language whose subdir is `""` (C++, C11) sees the whole tree
-///   under full relative names, because the filesystem loader walks
-///   from the root for those languages.
-/// - Any other language sees its own subdir with the prefix stripped,
-///   plus `_macros/` unstripped, because the filesystem loader walks
-///   the language directory and then re-walks `_macros/` with the tree
-///   root as its base.
-pub fn embedded_templates_for(language: Language) -> Vec<(&'static str, &'static str)> {
-    let subdir = language.template_subdir();
+/// - The root (C++ and C11 scope to it) sees the whole tree under full
+///   relative names, because the filesystem loader walks from the root.
+/// - Any other directory sees its own templates with its prefix stripped,
+///   plus `_macros/` unstripped, because the filesystem loader walks the
+///   directory and then re-walks `_macros/` with the tree root as its base.
+pub fn scope_of(subdir: &str) -> Vec<(&'static str, &'static str)> {
+    let subdir = subdir.trim_end_matches('/');
     if subdir.is_empty() {
         return EMBEDDED_TEMPLATES.to_vec();
     }
@@ -56,6 +57,13 @@ pub fn embedded_templates_for(language: Language) -> Vec<(&'static str, &'static
             }
         })
         .collect()
+}
+
+/// The templates visible to `language`, named as that language's
+/// templates address them: [`scope_of`] its loader scope
+/// ([`Language::template_subdir`]).
+pub fn embedded_templates_for(language: Language) -> Vec<(&'static str, &'static str)> {
+    scope_of(language.template_subdir())
 }
 
 /// Every language the embedded registry can serve.

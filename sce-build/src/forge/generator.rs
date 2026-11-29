@@ -2393,15 +2393,10 @@ fn load_forge_templates(
     if !options.embedded_templates {
         return generator::load_templates(env, directory, language);
     }
-    let prefix = format!("forge/{}/", language.forge_template_subdir());
-    for &(name, content) in crate::template_registry::EMBEDDED_TEMPLATES {
-        let scoped = name
-            .strip_prefix(&prefix)
-            .or_else(|| name.starts_with("_macros/").then_some(name));
-        if let Some(scoped) = scoped {
-            generator::register_template(env, scoped.to_string(), content, language)
-                .map_err(|e| crate::forge::error::GenerateError::TemplateLoad(e.to_string()))?;
-        }
+    let scope = format!("forge/{}", language.forge_template_subdir());
+    for (name, content) in crate::template_registry::scope_of(&scope) {
+        generator::register_template(env, name.to_string(), content, language)
+            .map_err(|e| crate::forge::error::GenerateError::TemplateLoad(e.to_string()))?;
     }
     Ok(())
 }

@@ -24,6 +24,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+use crate::generator_witness::FORGE_SCHEMA;
+use crate::run_time_files::RunTimeFiles;
+
 // libxml2 is linked only under the `xsd` feature; see `validate_or_skip`.
 #[cfg(feature = "xsd")]
 use libxml::parser::Parser;
@@ -158,24 +161,50 @@ impl std::fmt::Display for XsdErrors {
 /// Resolve the absolute path of `schemas/sce-forge.xsd`.
 ///
 /// Resolution order:
-/// 1. `SCE_SCHEMAS_DIR` environment variable (for tests / overrides)
-/// 2. `schemas/sce-forge.xsd` of the tree the run works in
+/// 1. A run that reads the generator's compiled-in run-time files
+///    ([`RunTimeFiles::CompiledIn`]) reads the compiled-in schemas, placed
+///    where libxml2 can resolve the forge schema's import
+///    ([`crate::run_time_files::compiled_in_schema_root`]), and nothing else.
+/// 2. `SCE_SCHEMAS_DIR` environment variable (for tests / overrides)
+/// 3. `schemas/sce-forge.xsd` of the tree the run works in
 ///    ([`crate::source_tree::find`]), never of the tree the binary was
 ///    compiled in
 ///
-/// Returns `None` if the schema file cannot be located. Callers may
+/// Returns `Ok(None)` if the schema file cannot be located. Callers may
 /// treat this as a non-fatal "validation skipped" condition — see
 /// `validate_or_skip` below — so dropping `sce-build` into a downstream
-/// crate that does not vendor the schemas does not break the build.
-pub fn find_schema_path() -> Option<PathBuf> {
+/// crate that does not vendor the schemas does not break the build. A run
+/// that reads the compiled-in schemas always has them, so one that cannot
+/// place them, or is also pointed at `SCE_SCHEMAS_DIR`, is an `Err` rather
+/// than a skip.
+pub fn find_schema_path() -> Result<Option<PathBuf>, String> {
+    let run_time = RunTimeFiles::of_this_run().map_err(|e| e.to_string())?;
+    if run_time == RunTimeFiles::CompiledIn {
+        if let Ok(dir) = std::env::var("SCE_SCHEMAS_DIR") {
+            return Err(format!(
+                "{}={} asks for the schemas compiled into this generator, and \
+                 SCE_SCHEMAS_DIR names '{dir}': a run reads one schema set",
+                crate::run_time_files::VARIABLE,
+                crate::run_time_files::COMPILED_IN
+            ));
+        }
+        return crate::run_time_files::compiled_in_schema_root()
+            .map(|root| Some(root.join(FORGE_SCHEMA)))
+            .map_err(|e| {
+                format!(
+                    "the schemas compiled into this generator could not be placed for \
+                     libxml2 to read: {e}"
+                )
+            });
+    }
     if let Ok(dir) = std::env::var("SCE_SCHEMAS_DIR") {
         let p = Path::new(&dir).join("sce-forge.xsd");
         if p.exists() {
-            return Some(p);
+            return Ok(Some(p));
         }
     }
-    let schema = Path::new("schemas/sce-forge.xsd");
-    crate::source_tree::find(schema).map(|root| root.join(schema))
+    let schema = Path::new(FORGE_SCHEMA);
+    Ok(crate::source_tree::find(schema).map(|root| root.join(schema)))
 }
 
 /// Cache the resolved schema path so we resolve filesystem paths once per
@@ -183,9 +212,12 @@ pub fn find_schema_path() -> Option<PathBuf> {
 /// is rebuilt per-call because libxml's `SchemaValidationContext` holds
 /// raw FFI pointers and is not `Sync`.
 #[cfg(feature = "xsd")]
-fn cached_schema_path() -> Option<&'static Path> {
-    static SCHEMA_PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
-    SCHEMA_PATH.get_or_init(find_schema_path).as_deref()
+fn cached_schema_path() -> Result<Option<&'static Path>, &'static str> {
+    static SCHEMA_PATH: OnceLock<Result<Option<PathBuf>, String>> = OnceLock::new();
+    match SCHEMA_PATH.get_or_init(find_schema_path) {
+        Ok(path) => Ok(path.as_deref()),
+        Err(detail) => Err(detail.as_str()),
+    }
 }
 
 /// Validate `xml_text` against `schemas/sce-forge.xsd` using libxml2.
@@ -422,8 +454,17 @@ pub fn warn_if_not_validated(outcome: XsdOutcome) {
 #[cfg(feature = "xsd")]
 pub fn validate_or_skip(xml_text: &str, source_label: &str) -> Result<XsdOutcome, XsdErrors> {
     match cached_schema_path() {
-        Some(p) => validate(xml_text, source_label, p).map(|()| XsdOutcome::Validated),
-        None => Ok(XsdOutcome::NotValidated(XsdSkipReason::SchemaNotFound)),
+        Ok(Some(p)) => validate(xml_text, source_label, p).map(|()| XsdOutcome::Validated),
+        Ok(None) => Ok(XsdOutcome::NotValidated(XsdSkipReason::SchemaNotFound)),
+        Err(detail) => Err(XsdErrors {
+            source_label: source_label.to_string(),
+            diagnostics: vec![XsdDiag {
+                line: None,
+                col: None,
+                message: detail.to_string(),
+                file: None,
+            }],
+        }),
     }
 }
 

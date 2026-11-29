@@ -9825,8 +9825,11 @@ impl DepfileEntry {
 /// The templates a render for `lang` from `template_dir` can read.
 ///
 /// Taken from the loader rather than from a second walk of our own.
-/// `loader_template_files` is what `load_templates` registers, so the depfile
-/// cannot name a smaller set than the render can reach. Walking `template_dir`
+/// `template_scope` is what `load_templates` registers, so the depfile
+/// cannot name a smaller set than the render can reach. A template compiled
+/// into the binary (a run that reads the compiled-in tree,
+/// `crate::run_time_files`) is no file to name: it is part of the program,
+/// which [`this_program`] names. Walking `template_dir`
 /// alone — the shape this used to have — silently dropped the shared
 /// `_macros/` family for every backend scoped to a subdirectory (rust,
 /// kotlin, go, python): editing `_macros/sce_map_marker.jinja2` left their
@@ -9842,7 +9845,8 @@ impl DepfileEntry {
 /// pruning every undeclared template and re-rendering.
 fn language_template_files(template_dir: &Path, lang: Language) -> Vec<PathBuf> {
     let foreign = lang.foreign_template_prefixes();
-    crate::generator::loader_template_files(template_dir)
+    crate::generator::template_scope(template_dir)
+        .unwrap_or_default()
         .into_iter()
         .filter(|(name, _)| {
             // Matched against the loader-registered name, which is relative
@@ -9859,7 +9863,7 @@ fn language_template_files(template_dir: &Path, lang: Language) -> Vec<PathBuf> 
             // the whole `forge/` half of the other five backends.
             !name.split('/').any(|c| foreign.contains(&c))
         })
-        .map(|(_, path)| path)
+        .filter_map(|(_, file)| file.on_disk().map(Path::to_path_buf))
         .collect()
 }
 

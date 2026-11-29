@@ -9,6 +9,7 @@ use crate::filters;
 use crate::forge::error::GenerateError;
 use crate::forge::symbol_mangling;
 use crate::model::SCXMLModel;
+use crate::run_time_files::TemplateFile;
 use crate::template_lexing::Syntax;
 use minijinja::Environment;
 use std::collections::{BTreeSet, HashMap};
@@ -6645,8 +6646,10 @@ fn load_template_strings(
 /// `sce-codegen`, 19.6s for C++ and 15.9s for C11 against 1.5s for Go. Read on
 /// demand, the same document takes 2.7s for C++ and 3.8s for C11.
 ///
-/// The scope is [`loader_template_files`], the list the depfile writer reports,
-/// so what a depfile names and what a render can read are one list.
+/// The scope is [`template_scope`], the list the depfile writer reports, so
+/// what a depfile names and what a render can read are one list. It is read
+/// from the tree this run reads ([`crate::run_time_files`]): the directory on
+/// disk, or the copy compiled into the binary, addressed by the same path.
 ///
 /// `backend` is the backend the environment renders for. Every template goes
 /// through the rewrite [`register_template`] applies, which needs it to read a
@@ -6656,21 +6659,13 @@ pub fn load_templates(
     dir: &Path,
     backend: Language,
 ) -> Result<(), GenerateError> {
-    if !dir.exists() {
-        return Err(GenerateError::TemplateLoad(format!(
-            "Template directory not found: {}",
-            dir.display()
-        )));
-    }
-    let mut scope: HashMap<String, PathBuf> = HashMap::new();
-    for (name, path) in loader_template_files(dir) {
-        if let Some(earlier) = scope.insert(name.clone(), path.clone()) {
+    let mut scope: HashMap<String, TemplateFile> = HashMap::new();
+    for (name, file) in template_scope(dir)? {
+        if let Some(earlier) = scope.insert(name.clone(), file.clone()) {
             // Reading everything up front let the later file win in silence;
             // which one a render reads must not depend on walk order.
             return Err(GenerateError::TemplateLoad(format!(
-                "two templates answer to {name}: {} and {}",
-                earlier.display(),
-                path.display()
+                "two templates answer to {name}: {earlier} and {file}"
             )));
         }
     }
@@ -6685,19 +6680,55 @@ pub fn load_templates(
         install_rewrite_filters(env, syntax);
     }
     env.set_loader(move |name| {
-        let Some(path) = scope.get(name) else {
+        let Some(file) = scope.get(name) else {
             return Ok(None);
         };
-        let content = std::fs::read_to_string(path).map_err(|e| {
+        let content = file.read().map_err(|e| {
             minijinja::Error::new(
                 minijinja::ErrorKind::InvalidOperation,
-                format!("Cannot read template {}: {e}", path.display()),
+                format!("Cannot read template {file}: {e}"),
             )
         })?;
         let text = rewritten_template(name, &content, Syntax::of_template(name, backend))?;
         Ok(Some(text.to_string()))
     });
     Ok(())
+}
+
+/// Every template [`load_templates`] can read for `dir`, by the name it
+/// registers: the loader's scope itself. A run that reads the tree on disk
+/// reads [`loader_template_files`]; a run that reads the copies compiled in
+/// reads [`crate::template_registry::scope_of`] the directory `dir` names
+/// under the tree's root, the same scope over the same names.
+pub fn template_scope(dir: &Path) -> Result<Vec<(String, TemplateFile)>, GenerateError> {
+    let compiled_in = crate::run_time_files::RunTimeFiles::of_this_run()
+        .map_err(|e| GenerateError::TemplateLoad(e.to_string()))
+        .and_then(|run_time| {
+            crate::run_time_files::compiled_in_name(run_time, dir)
+                .map_err(GenerateError::TemplateLoad)
+        })?;
+    if let Some(subdir) = compiled_in {
+        if !crate::run_time_files::is_template_directory(dir) {
+            return Err(GenerateError::TemplateLoad(format!(
+                "Template directory not found in the templates compiled into this generator: {}",
+                dir.display()
+            )));
+        }
+        return Ok(crate::template_registry::scope_of(&subdir)
+            .into_iter()
+            .map(|(name, text)| (name.to_string(), TemplateFile::CompiledIn(text)))
+            .collect());
+    }
+    if !dir.exists() {
+        return Err(GenerateError::TemplateLoad(format!(
+            "Template directory not found: {}",
+            dir.display()
+        )));
+    }
+    Ok(loader_template_files(dir)
+        .into_iter()
+        .map(|(name, path)| (name, TemplateFile::Disk(path)))
+        .collect())
 }
 
 /// Where the workspace-shared `_macros/` tree sits relative to `dir`, as

@@ -2563,21 +2563,20 @@ pub fn lang_supports_fixture(
 /// the fragment is written: the harness grows one kind at a time, and a fixture is never
 /// skipped for want of a fragment that exists.
 ///
-/// Asked of the template tree on disk, the one `render_harness` loads the fragment from, and
-/// not of the registry embedded in the binary: a binary is not rebuilt for a template edit
-/// (the generator witness leaves the templates out because they are read at run time), so
-/// an embedded copy would say a fragment is missing that the renderer is about to read.
+/// Asked of the template tree this run reads (`crate::run_time_files`), the one
+/// `render_harness` loads the fragment from: the tree on disk for a run on the generator's
+/// own sources, where a binary is not rebuilt for a template edit (the generator witness
+/// leaves the templates out because they are read at run time), and the copy compiled in
+/// for a run that reads that one.
 fn has_conformance_fragment(language: crate::generator::Language, kind: &str) -> bool {
     let layout = harness_layout(language);
     let kinds = crate::find_template_base()
         .join(layout.template_subdir)
         .join("kinds");
     let stem = format!("{kind}.");
-    std::fs::read_dir(kinds).is_ok_and(|entries| {
-        entries
-            .flatten()
-            .any(|entry| entry.file_name().to_string_lossy().starts_with(&stem))
-    })
+    crate::run_time_files::file_names_in(&kinds)
+        .iter()
+        .any(|name| name.starts_with(&stem))
 }
 
 /// Whether the generator of `language`, which writes the fixture's kind in part, writes
@@ -5004,7 +5003,7 @@ pub fn render_harness(
 ) -> Result<RenderedHarness, String> {
     let layout = harness_layout(language);
     let template_dir: PathBuf = template_base.join(layout.template_subdir);
-    if !template_dir.exists() {
+    if !crate::run_time_files::is_template_directory(&template_dir) {
         return Err(format!(
             "conformance template directory not found: {}",
             template_dir.display()

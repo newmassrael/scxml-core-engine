@@ -2094,11 +2094,12 @@ fn generate_cpp_mesh(inputs: MeshCodegenInputs<'_>) -> Result<GeneratedOutput, C
 
     let template_name = "mesh/cpp/mesh_transport.h.jinja2";
     let template_path = template_base.join(template_name);
-    let template_content =
-        std::fs::read_to_string(&template_path).map_err(|e| CodegenError::TemplateRead {
+    let template_content = crate::run_time_files::read_template(&template_path).map_err(|e| {
+        CodegenError::TemplateRead {
             path: template_path.display().to_string(),
             source: e,
-        })?;
+        }
+    })?;
 
     // SCE Protocol-Synthesis RFC §synth-5-O: the transport template imports
     // the shared SCE-MAP marker macro. The mesh codegen builds its own
@@ -2108,8 +2109,8 @@ fn generate_cpp_mesh(inputs: MeshCodegenInputs<'_>) -> Result<GeneratedOutput, C
     // use in their `{% import %}` statements.
     let macro_template_name = "_macros/sce_map_marker.jinja2";
     let macro_template_path = template_base.join(macro_template_name);
-    let macro_template_content =
-        std::fs::read_to_string(&macro_template_path).map_err(|e| CodegenError::TemplateRead {
+    let macro_template_content = crate::run_time_files::read_template(&macro_template_path)
+        .map_err(|e| CodegenError::TemplateRead {
             path: macro_template_path.display().to_string(),
             source: e,
         })?;
@@ -2842,25 +2843,26 @@ fn generate_host_mesh(
     let template_name = host_peer_table_template(language)
         .expect("mesh_backend names only host-core languages here");
     let template_path = template_base.join(template_name);
-    let template_content =
-        std::fs::read_to_string(&template_path).map_err(|e| CodegenError::TemplateRead {
+    let template_content = crate::run_time_files::read_template(&template_path).map_err(|e| {
+        CodegenError::TemplateRead {
             path: template_path.display().to_string(),
             source: e,
-        })?;
+        }
+    })?;
     // The same SCE-MAP marker macro the C++ transport header imports, so the
     // table carries the traceability marker every emitted file owes.
     let macro_template_name = "_macros/sce_map_marker.jinja2";
     let macro_template_path = template_base.join(macro_template_name);
-    let macro_template_content =
-        std::fs::read_to_string(&macro_template_path).map_err(|e| CodegenError::TemplateRead {
+    let macro_template_content = crate::run_time_files::read_template(&macro_template_path)
+        .map_err(|e| CodegenError::TemplateRead {
             path: macro_template_path.display().to_string(),
             source: e,
         })?;
     let mut env = minijinja::Environment::new();
     crate::generator::register_symbol_artifact_global(&mut env);
     for (name, content) in [
-        (macro_template_name, macro_template_content.as_str()),
-        (template_name, template_content.as_str()),
+        (macro_template_name, &*macro_template_content),
+        (template_name, &*template_content),
     ] {
         crate::generator::register_template(&mut env, name.to_string(), content, language)
             .map_err(|e| CodegenError::TemplateRender(e.to_string()))?;

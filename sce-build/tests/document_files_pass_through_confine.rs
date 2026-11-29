@@ -153,9 +153,7 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
             ("document_exists", 1),
             ("read_document", 1),
             ("load", 1),
-            ("render_harness", 2),
-            // Asks the generator's own template tree for a backend's conformance fragment.
-            ("has_conformance_fragment", 1),
+            ("render_harness", 1),
         ],
     ),
     (
@@ -167,7 +165,7 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
         "src/generator.rs",
         Why::Installation,
         &[
-            ("load_templates", 2),
+            ("template_scope", 1),
             ("shared_macro_dir", 1),
             ("collect", 3),
         ],
@@ -189,6 +187,18 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
         &[("search_template_base", 2)],
     ),
     ("src/requirement_manifest.rs", Why::Operator, &[("load", 1)]),
+    // Every read of the generator's template tree and of its schemas: the tree on disk, or the
+    // copies compiled in, placed where libxml2 resolves the forge schema's import.
+    (
+        "src/run_time_files.rs",
+        Why::Installation,
+        &[
+            ("read", 1),
+            ("is_template_directory", 1),
+            ("file_names_in", 1),
+            ("holds_compiled_in_schemas", 1),
+        ],
+    ),
     ("src/requirement_sidecar.rs", Why::Operator, &[("load", 1)]),
     ("src/scenario_judge.rs", Why::Operator, &[("load", 1)]),
     (
@@ -420,11 +430,6 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
         "src/forge/xsd_validator.rs",
         Why::Installation,
         &[("find_schema_path", 1)],
-    ),
-    (
-        "src/mesh/codegen.rs",
-        Why::Installation,
-        &[("generate_cpp_mesh", 2), ("generate_host_mesh", 2)],
     ),
     ("src/mesh/deploy.rs", Why::Operator, &[("parse_deploy", 1)]),
     ("src/mesh/vsomeip_config.rs", Why::Operator, &[("load", 1)]),
