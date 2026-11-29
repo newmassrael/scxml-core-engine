@@ -119,6 +119,8 @@ pub struct BrowserClient {
     /// This machine's name: a node forwards nothing, so it takes the envelope of a frame only when
     /// the frame names no member or names it (SCE_MESH.md section 22.2).
     own: String,
+    /// The server machine's name: the peer of an envelope handed back before the core took it.
+    server: String,
     /// The request each lane asked the page to sign, by `lane_index`, until it is signed.
     signing: [Option<UnsignedRequest>; 2],
     /// What the spread of a backoff is drawn from: the seed the page drew, and how many draws
@@ -158,10 +160,12 @@ impl BrowserClient {
     pub fn start(settings: &str, seed: &[u8]) -> Result<BrowserClient, BrowserError> {
         let seed: [u8; 32] = seed.try_into().map_err(|_| BrowserError::Seed)?;
         let (core, key, own) = read_settings(settings)?;
+        let server = core.server.clone();
         Ok(BrowserClient {
             core: ClientCore::new(core),
             key,
             own,
+            server,
             signing: [None, None],
             seed,
             draws: 0,
@@ -185,7 +189,7 @@ impl BrowserClient {
         match frame::frame(envelope, None) {
             Ok(message) => self.run(Input::Transmitted(message)),
             Err(_) => Value::Array(alloc::vec![told(LinkEvent::Unsent(
-                self.core.server().to_string(),
+                self.server.clone(),
                 envelope.to_vec(),
             ))])
             .to_string(),
