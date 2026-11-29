@@ -4232,6 +4232,18 @@ enum Commands {
         judge: FormalCommand,
     },
 
+    /// A view (docs/adr/0151), answered by its reference evaluator.
+    ///
+    /// The evaluator is the specification every lane's maintained value is
+    /// held to (D11): the plan the build makes of the document, evaluated from
+    /// scratch and naively, every join a nested loop, every group a full pass,
+    /// every order a sort, refusing a plan that does not keep the rule T1 is
+    /// proved of (D7).
+    View {
+        #[command(subcommand)]
+        command: ViewCommand,
+    },
+
     /// Write a document's model over Appendix D as a TLA+ module on stdout
     /// (docs/adr/0115, D7).
     ///
@@ -5100,6 +5112,7 @@ pub fn main() {
         } => cmd_check_aot_briefs(&manifest, &header_dir),
         Commands::CheckQueueHistory { files } => cmd_check_queue_history(&files),
         Commands::Formal { judge } => cmd_formal(judge),
+        Commands::View { command } => cmd_view(command, error_format),
         Commands::Model {
             scxml,
             module,
@@ -5415,6 +5428,7 @@ fn assert_unchanged_refusal(command: &Commands) -> Option<String> {
         | Commands::CheckAotBriefs { .. }
         | Commands::CheckQueueHistory { .. }
         | Commands::Formal { .. }
+        | Commands::View { .. }
         | Commands::Model { .. }
         | Commands::CheckBroadcastHistory { .. }
         | Commands::CheckInboxHistory { .. }
@@ -16840,6 +16854,77 @@ enum FormalTool {
     /// The model checker of C, for harnesses generated from the contracts of a
     /// C11 seam (docs/adr/0146, D3).
     Cbmc,
+}
+
+/// What `sce-codegen view` does with a view document.
+#[derive(Subcommand, Debug)]
+enum ViewCommand {
+    /// Print the value of a view over tables, by its reference evaluator
+    /// (docs/adr/0151, D11).
+    ///
+    /// The document is read and planned as the build plans it, with every view
+    /// it imports. TABLES is a JSON object: `tables`, each table's rows by its
+    /// name (a table of an imported view by the import's alias, a dot and its
+    /// name), a map's row an object of `key` and `row` and a set's an object of
+    /// `key`, each value in the language-neutral value form; `viewers`, the
+    /// identities of the viewers kept; and `followed`, the position each
+    /// document of relations was followed to, by its alias. The answer, on
+    /// stdout, is for each viewer its identity, its value (`rows` and `total`)
+    /// and the value's deterministic CBOR bytes in hexadecimal; for a view with
+    /// no viewer, the one value and its bytes.
+    Eval {
+        /// The view document.
+        document: String,
+        /// The tables, as JSON.
+        tables: String,
+    },
+}
+
+// ── Subcommand: view ────────────────────────────────────────────
+//
+// A view's value by its reference evaluator (docs/adr/0151, D11): the document
+// read and planned as the build plans it, the plan lowered into the
+// evaluator's form, and the tables evaluated from scratch.
+
+fn cmd_view(command: ViewCommand, error_format: ErrorFormat) {
+    match command {
+        ViewCommand::Eval { document, tables } => cmd_view_eval(&document, &tables, error_format),
+    }
+}
+
+fn cmd_view_eval(document: &str, tables: &str, error_format: ErrorFormat) {
+    let parsed = parse_forge_review_input(document, error_format);
+    let dir = std::path::Path::new(document)
+        .parent()
+        .unwrap_or(std::path::Path::new("."));
+    let plan = match crate::forge::view::plan(&parsed, dir, document) {
+        Ok(Some(plan)) => plan,
+        Ok(None) => cli_exit(CliError::Usage {
+            detail: format!(
+                "view eval evaluates a view, and {document} is a document of another kind"
+            ),
+        }),
+        Err(e) => error_format.emit_forge_and_exit(&e),
+    };
+    let lowered = crate::forge::view::reference::plan(&plan)
+        .unwrap_or_else(|detail| cli_exit(CliError::Usage { detail }));
+    let text = std::fs::read_to_string(tables).unwrap_or_else(|e| {
+        cli_exit(CliError::ReadInput {
+            path: tables.to_string(),
+            source: e,
+        })
+    });
+    let json: serde_json::Value = serde_json::from_str(&text).unwrap_or_else(|e| {
+        cli_exit(CliError::Usage {
+            detail: format!("{tables} is no JSON: {e}"),
+        })
+    });
+    let input = sce_view_reference::input_from_json(&lowered, &json)
+        .unwrap_or_else(|e| cli_exit(CliError::Usage { detail: e.0 }));
+    let values = sce_view_reference::evaluate(&lowered, &input)
+        .unwrap_or_else(|e| cli_exit(CliError::Usage { detail: e.0 }));
+    let answer = sce_view_reference::answer_json(&lowered, &input, &values);
+    out_line(&serde_json::to_string_pretty(&answer).unwrap_or_default());
 }
 
 /// Run one judge of `sce-codegen formal`. See `Commands::Formal`.

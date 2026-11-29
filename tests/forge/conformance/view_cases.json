@@ -1,0 +1,5136 @@
+{
+ "about": "Cases of the views of sce-build/tests/fixtures/view/, written by an independent model (tests/forge/conformance/view_model.py) from a recorded seed: the steps put and remove tasks, and values[i] is the view's value after steps[i], in the language-neutral value form (docs/adr/0151, D11).",
+ "cases": [
+  {
+   "view": "top_tasks.scxml",
+   "seed": 151301,
+   "steps": [
+    {
+     "put": {
+      "key": 3,
+      "row": {
+       "project": 2,
+       "assignee": 2,
+       "open": false,
+       "due": 4,
+       "title": "test",
+       "points": 7,
+       "hours": "-0",
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "remove": 3
+    },
+    {
+     "put": {
+      "key": 7,
+      "row": {
+       "project": 3,
+       "assignee": 3,
+       "open": false,
+       "due": 1,
+       "title": "ship",
+       "points": 7,
+       "hours": 0.5,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 3,
+      "row": {
+       "project": 3,
+       "assignee": 1,
+       "open": true,
+       "due": 6,
+       "title": "test",
+       "points": 5,
+       "hours": 1.0000000150474662e+30,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "remove": 3
+    },
+    {
+     "remove": 7
+    },
+    {
+     "put": {
+      "key": 8,
+      "row": {
+       "project": 4,
+       "assignee": 3,
+       "open": true,
+       "due": 0,
+       "title": "test",
+       "points": 8,
+       "hours": 0.0,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 6,
+      "row": {
+       "project": 3,
+       "assignee": 1,
+       "open": true,
+       "due": 0,
+       "title": "Build",
+       "points": 2,
+       "hours": 0.5,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 4,
+      "row": {
+       "project": 1,
+       "assignee": 3,
+       "open": true,
+       "due": 5,
+       "title": "ship",
+       "points": 9,
+       "hours": 0.0,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 8,
+      "row": {
+       "project": 3,
+       "assignee": 3,
+       "open": false,
+       "due": 2,
+       "title": "plan",
+       "points": 1,
+       "hours": "nan",
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "remove": 6
+    },
+    {
+     "put": {
+      "key": 9,
+      "row": {
+       "project": 2,
+       "assignee": 2,
+       "open": true,
+       "due": 1,
+       "title": "test",
+       "points": 11,
+       "hours": 1.0000000150474662e+30,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 8,
+      "row": {
+       "project": 4,
+       "assignee": 3,
+       "open": false,
+       "due": 1,
+       "title": "Build",
+       "points": 5,
+       "hours": 1.0000000150474662e+30,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 2,
+      "row": {
+       "project": 4,
+       "assignee": 3,
+       "open": true,
+       "due": 6,
+       "title": "ship",
+       "points": 6,
+       "hours": 16777216.0,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 2,
+      "row": {
+       "project": 2,
+       "assignee": 3,
+       "open": true,
+       "due": 5,
+       "title": "plan",
+       "points": 12,
+       "hours": 0.5,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 8,
+      "row": {
+       "project": 1,
+       "assignee": 3,
+       "open": true,
+       "due": 5,
+       "title": "écrire",
+       "points": 4,
+       "hours": "-0",
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "remove": 2
+    },
+    {
+     "put": {
+      "key": 8,
+      "row": {
+       "project": 1,
+       "assignee": 3,
+       "open": true,
+       "due": 3,
+       "title": "Build",
+       "points": 2,
+       "hours": 0.5,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 2,
+      "row": {
+       "project": 1,
+       "assignee": 2,
+       "open": true,
+       "due": 3,
+       "title": "Build",
+       "points": 11,
+       "hours": "nan",
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 7,
+      "row": {
+       "project": 2,
+       "assignee": 3,
+       "open": true,
+       "due": 6,
+       "title": "ship",
+       "points": 10,
+       "hours": "inf",
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 6,
+      "row": {
+       "project": 2,
+       "assignee": 1,
+       "open": false,
+       "due": 5,
+       "title": "Build",
+       "points": 8,
+       "hours": 0.10000000149011612,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "remove": 8
+    },
+    {
+     "put": {
+      "key": 1,
+      "row": {
+       "project": 2,
+       "assignee": 1,
+       "open": false,
+       "due": 3,
+       "title": "ship",
+       "points": 10,
+       "hours": -1.0,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 7,
+      "row": {
+       "project": 3,
+       "assignee": 1,
+       "open": false,
+       "due": 1,
+       "title": "Build",
+       "points": 9,
+       "hours": 0.5,
+       "relations_at": 0
+      }
+     }
+    }
+   ],
+   "values": [
+    {
+     "rows": [
+      {
+       "task": 3,
+       "title": "test",
+       "due": 4
+      }
+     ],
+     "total": 1
+    },
+    {
+     "rows": [],
+     "total": 0
+    },
+    {
+     "rows": [
+      {
+       "task": 7,
+       "title": "ship",
+       "due": 1
+      }
+     ],
+     "total": 1
+    },
+    {
+     "rows": [
+      {
+       "task": 7,
+       "title": "ship",
+       "due": 1
+      },
+      {
+       "task": 3,
+       "title": "test",
+       "due": 6
+      }
+     ],
+     "total": 2
+    },
+    {
+     "rows": [
+      {
+       "task": 7,
+       "title": "ship",
+       "due": 1
+      }
+     ],
+     "total": 1
+    },
+    {
+     "rows": [],
+     "total": 0
+    },
+    {
+     "rows": [
+      {
+       "task": 8,
+       "title": "test",
+       "due": 0
+      }
+     ],
+     "total": 1
+    },
+    {
+     "rows": [
+      {
+       "task": 6,
+       "title": "Build",
+       "due": 0
+      },
+      {
+       "task": 8,
+       "title": "test",
+       "due": 0
+      }
+     ],
+     "total": 2
+    },
+    {
+     "rows": [
+      {
+       "task": 6,
+       "title": "Build",
+       "due": 0
+      },
+      {
+       "task": 8,
+       "title": "test",
+       "due": 0
+      },
+      {
+       "task": 4,
+       "title": "ship",
+       "due": 5
+      }
+     ],
+     "total": 3
+    },
+    {
+     "rows": [
+      {
+       "task": 6,
+       "title": "Build",
+       "due": 0
+      },
+      {
+       "task": 8,
+       "title": "plan",
+       "due": 2
+      },
+      {
+       "task": 4,
+       "title": "ship",
+       "due": 5
+      }
+     ],
+     "total": 3
+    },
+    {
+     "rows": [
+      {
+       "task": 8,
+       "title": "plan",
+       "due": 2
+      },
+      {
+       "task": 4,
+       "title": "ship",
+       "due": 5
+      }
+     ],
+     "total": 2
+    },
+    {
+     "rows": [
+      {
+       "task": 9,
+       "title": "test",
+       "due": 1
+      },
+      {
+       "task": 8,
+       "title": "plan",
+       "due": 2
+      },
+      {
+       "task": 4,
+       "title": "ship",
+       "due": 5
+      }
+     ],
+     "total": 3
+    },
+    {
+     "rows": [
+      {
+       "task": 8,
+       "title": "Build",
+       "due": 1
+      },
+      {
+       "task": 9,
+       "title": "test",
+       "due": 1
+      },
+      {
+       "task": 4,
+       "title": "ship",
+       "due": 5
+      }
+     ],
+     "total": 3
+    },
+    {
+     "rows": [
+      {
+       "task": 8,
+       "title": "Build",
+       "due": 1
+      },
+      {
+       "task": 9,
+       "title": "test",
+       "due": 1
+      },
+      {
+       "task": 4,
+       "title": "ship",
+       "due": 5
+      }
+     ],
+     "total": 4
+    },
+    {
+     "rows": [
+      {
+       "task": 8,
+       "title": "Build",
+       "due": 1
+      },
+      {
+       "task": 9,
+       "title": "test",
+       "due": 1
+      },
+      {
+       "task": 2,
+       "title": "plan",
+       "due": 5
+      }
+     ],
+     "total": 4
+    },
+    {
+     "rows": [
+      {
+       "task": 9,
+       "title": "test",
+       "due": 1
+      },
+      {
+       "task": 2,
+       "title": "plan",
+       "due": 5
+      },
+      {
+       "task": 4,
+       "title": "ship",
+       "due": 5
+      }
+     ],
+     "total": 4
+    },
+    {
+     "rows": [
+      {
+       "task": 9,
+       "title": "test",
+       "due": 1
+      },
+      {
+       "task": 4,
+       "title": "ship",
+       "due": 5
+      },
+      {
+       "task": 8,
+       "title": "écrire",
+       "due": 5
+      }
+     ],
+     "total": 3
+    },
+    {
+     "rows": [
+      {
+       "task": 9,
+       "title": "test",
+       "due": 1
+      },
+      {
+       "task": 8,
+       "title": "Build",
+       "due": 3
+      },
+      {
+       "task": 4,
+       "title": "ship",
+       "due": 5
+      }
+     ],
+     "total": 3
+    },
+    {
+     "rows": [
+      {
+       "task": 9,
+       "title": "test",
+       "due": 1
+      },
+      {
+       "task": 2,
+       "title": "Build",
+       "due": 3
+      },
+      {
+       "task": 8,
+       "title": "Build",
+       "due": 3
+      }
+     ],
+     "total": 4
+    },
+    {
+     "rows": [
+      {
+       "task": 9,
+       "title": "test",
+       "due": 1
+      },
+      {
+       "task": 2,
+       "title": "Build",
+       "due": 3
+      },
+      {
+       "task": 8,
+       "title": "Build",
+       "due": 3
+      }
+     ],
+     "total": 5
+    },
+    {
+     "rows": [
+      {
+       "task": 9,
+       "title": "test",
+       "due": 1
+      },
+      {
+       "task": 2,
+       "title": "Build",
+       "due": 3
+      },
+      {
+       "task": 8,
+       "title": "Build",
+       "due": 3
+      }
+     ],
+     "total": 6
+    },
+    {
+     "rows": [
+      {
+       "task": 9,
+       "title": "test",
+       "due": 1
+      },
+      {
+       "task": 2,
+       "title": "Build",
+       "due": 3
+      },
+      {
+       "task": 4,
+       "title": "ship",
+       "due": 5
+      }
+     ],
+     "total": 5
+    },
+    {
+     "rows": [
+      {
+       "task": 9,
+       "title": "test",
+       "due": 1
+      },
+      {
+       "task": 1,
+       "title": "ship",
+       "due": 3
+      },
+      {
+       "task": 2,
+       "title": "Build",
+       "due": 3
+      }
+     ],
+     "total": 6
+    },
+    {
+     "rows": [
+      {
+       "task": 7,
+       "title": "Build",
+       "due": 1
+      },
+      {
+       "task": 9,
+       "title": "test",
+       "due": 1
+      },
+      {
+       "task": 1,
+       "title": "ship",
+       "due": 3
+      }
+     ],
+     "total": 6
+    }
+   ]
+  },
+  {
+   "view": "top_tasks.scxml",
+   "seed": 151302,
+   "steps": [
+    {
+     "put": {
+      "key": 9,
+      "row": {
+       "project": 4,
+       "assignee": 1,
+       "open": true,
+       "due": 0,
+       "title": "Build",
+       "points": 8,
+       "hours": 1.0,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 4,
+      "row": {
+       "project": 3,
+       "assignee": 3,
+       "open": true,
+       "due": 0,
+       "title": "plan",
+       "points": 5,
+       "hours": "-inf",
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 9,
+      "row": {
+       "project": 4,
+       "assignee": 1,
+       "open": false,
+       "due": 0,
+       "title": "ship",
+       "points": 1,
+       "hours": -1.0000000150474662e+30,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "remove": 9
+    },
+    {
+     "remove": 4
+    },
+    {
+     "put": {
+      "key": 8,
+      "row": {
+       "project": 2,
+       "assignee": 1,
+       "open": false,
+       "due": 0,
+       "title": "test",
+       "points": 8,
+       "hours": 1.401298464324817e-45,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 5,
+      "row": {
+       "project": 3,
+       "assignee": 1,
+       "open": true,
+       "due": 4,
+       "title": "Build",
+       "points": 9,
+       "hours": 1.0,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 1,
+      "row": {
+       "project": 2,
+       "assignee": 1,
+       "open": true,
+       "due": 6,
+       "title": "plan",
+       "points": 10,
+       "hours": "-inf",
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 7,
+      "row": {
+       "project": 2,
+       "assignee": 1,
+       "open": false,
+       "due": 2,
+       "title": "Build",
+       "points": 4,
+       "hours": -1.0000000150474662e+30,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 4,
+      "row": {
+       "project": 1,
+       "assignee": 3,
+       "open": true,
+       "due": 5,
+       "title": "écrire",
+       "points": 1,
+       "hours": "nan",
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 4,
+      "row": {
+       "project": 2,
+       "assignee": 1,
+       "open": false,
+       "due": 4,
+       "title": "plan",
+       "points": 6,
+       "hours": "-inf",
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 7,
+      "row": {
+       "project": 3,
+       "assignee": 2,
+       "open": false,
+       "due": 5,
+       "title": "ship",
+       "points": 0,
+       "hours": 1.0000000150474662e+30,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 9,
+      "row": {
+       "project": 3,
+       "assignee": 2,
+       "open": false,
+       "due": 2,
+       "title": "plan",
+       "points": 10,
+       "hours": "inf",
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 1,
+      "row": {
+       "project": 4,
+       "assignee": 1,
+       "open": false,
+       "due": 4,
+       "title": "Build",
+       "points": 10,
+       "hours": "-inf",
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 1,
+      "row": {
+       "project": 3,
+       "assignee": 2,
+       "open": false,
+       "due": 3,
+       "title": "test",
+       "points": 12,
+       "hours": 1.401298464324817e-45,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 1,
+      "row": {
+       "project": 2,
+       "assignee": 1,
+       "open": true,
+       "due": 4,
+       "title": "Build",
+       "points": 13,
+       "hours": 0.0,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "remove": 9
+    },
+    {
+     "put": {
+      "key": 1,
+      "row": {
+       "project": 1,
+       "assignee": 1,
+       "open": true,
+       "due": 5,
+       "title": "écrire",
+       "points": 8,
+       "hours": "nan",
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "remove": 8
+    },
+    {
+     "remove": 5
+    },
+    {
+     "put": {
+      "key": 9,
+      "row": {
+       "project": 4,
+       "assignee": 3,
+       "open": true,
+       "due": 3,
+       "title": "écrire",
+       "points": 7,
+       "hours": "-0",
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 5,
+      "row": {
+       "project": 1,
+       "assignee": 2,
+       "open": true,
+       "due": 0,
+       "title": "test",
+       "points": 11,
+       "hours": 16777216.0,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 6,
+      "row": {
+       "project": 3,
+       "assignee": 1,
+       "open": false,
+       "due": 1,
+       "title": "ship",
+       "points": 0,
+       "hours": 1.401298464324817e-45,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 8,
+      "row": {
+       "project": 2,
+       "assignee": 3,
+       "open": false,
+       "due": 0,
+       "title": "écrire",
+       "points": 1,
+       "hours": 16777216.0,
+       "relations_at": 0
+      }
+     }
+    }
+   ],
+   "values": [
+    {
+     "rows": [
+      {
+       "task": 9,
+       "title": "Build",
+       "due": 0
+      }
+     ],
+     "total": 1
+    },
+    {
+     "rows": [
+      {
+       "task": 4,
+       "title": "plan",
+       "due": 0
+      },
+      {
+       "task": 9,
+       "title": "Build",
+       "due": 0
+      }
+     ],
+     "total": 2
+    },
+    {
+     "rows": [
+      {
+       "task": 4,
+       "title": "plan",
+       "due": 0
+      },
+      {
+       "task": 9,
+       "title": "ship",
+       "due": 0
+      }
+     ],
+     "total": 2
+    },
+    {
+     "rows": [
+      {
+       "task": 4,
+       "title": "plan",
+       "due": 0
+      }
+     ],
+     "total": 1
+    },
+    {
+     "rows": [],
+     "total": 0
+    },
+    {
+     "rows": [
+      {
+       "task": 8,
+       "title": "test",
+       "due": 0
+      }
+     ],
+     "total": 1
+    },
+    {
+     "rows": [
+      {
+       "task": 8,
+       "title": "test",
+       "due": 0
+      },
+      {
+       "task": 5,
+       "title": "Build",
+       "due": 4
+      }
+     ],
+     "total": 2
+    },
+    {
+     "rows": [
+      {
+       "task": 8,
+       "title": "test",
+       "due": 0
+      },
+      {
+       "task": 5,
+       "title": "Build",
+       "due": 4
+      },
+      {
+       "task": 1,
+       "title": "plan",
+       "due": 6
+      }
+     ],
+     "total": 3
+    },
+    {
+     "rows": [
+      {
+       "task": 8,
+       "title": "test",
+       "due": 0
+      },
+      {
+       "task": 7,
+       "title": "Build",
+       "due": 2
+      },
+      {
+       "task": 5,
+       "title": "Build",
+       "due": 4
+      }
+     ],
+     "total": 4
+    },
+    {
+     "rows": [
+      {
+       "task": 8,
+       "title": "test",
+       "due": 0
+      },
+      {
+       "task": 7,
+       "title": "Build",
+       "due": 2
+      },
+      {
+       "task": 5,
+       "title": "Build",
+       "due": 4
+      }
+     ],
+     "total": 5
+    },
+    {
+     "rows": [
+      {
+       "task": 8,
+       "title": "test",
+       "due": 0
+      },
+      {
+       "task": 7,
+       "title": "Build",
+       "due": 2
+      },
+      {
+       "task": 4,
+       "title": "plan",
+       "due": 4
+      }
+     ],
+     "total": 5
+    },
+    {
+     "rows": [
+      {
+       "task": 8,
+       "title": "test",
+       "due": 0
+      },
+      {
+       "task": 4,
+       "title": "plan",
+       "due": 4
+      },
+      {
+       "task": 5,
+       "title": "Build",
+       "due": 4
+      }
+     ],
+     "total": 5
+    },
+    {
+     "rows": [
+      {
+       "task": 8,
+       "title": "test",
+       "due": 0
+      },
+      {
+       "task": 9,
+       "title": "plan",
+       "due": 2
+      },
+      {
+       "task": 4,
+       "title": "plan",
+       "due": 4
+      }
+     ],
+     "total": 6
+    },
+    {
+     "rows": [
+      {
+       "task": 8,
+       "title": "test",
+       "due": 0
+      },
+      {
+       "task": 9,
+       "title": "plan",
+       "due": 2
+      },
+      {
+       "task": 1,
+       "title": "Build",
+       "due": 4
+      }
+     ],
+     "total": 6
+    },
+    {
+     "rows": [
+      {
+       "task": 8,
+       "title": "test",
+       "due": 0
+      },
+      {
+       "task": 9,
+       "title": "plan",
+       "due": 2
+      },
+      {
+       "task": 1,
+       "title": "test",
+       "due": 3
+      }
+     ],
+     "total": 6
+    },
+    {
+     "rows": [
+      {
+       "task": 8,
+       "title": "test",
+       "due": 0
+      },
+      {
+       "task": 9,
+       "title": "plan",
+       "due": 2
+      },
+      {
+       "task": 1,
+       "title": "Build",
+       "due": 4
+      }
+     ],
+     "total": 6
+    },
+    {
+     "rows": [
+      {
+       "task": 8,
+       "title": "test",
+       "due": 0
+      },
+      {
+       "task": 1,
+       "title": "Build",
+       "due": 4
+      },
+      {
+       "task": 4,
+       "title": "plan",
+       "due": 4
+      }
+     ],
+     "total": 5
+    },
+    {
+     "rows": [
+      {
+       "task": 8,
+       "title": "test",
+       "due": 0
+      },
+      {
+       "task": 4,
+       "title": "plan",
+       "due": 4
+      },
+      {
+       "task": 5,
+       "title": "Build",
+       "due": 4
+      }
+     ],
+     "total": 5
+    },
+    {
+     "rows": [
+      {
+       "task": 4,
+       "title": "plan",
+       "due": 4
+      },
+      {
+       "task": 5,
+       "title": "Build",
+       "due": 4
+      },
+      {
+       "task": 1,
+       "title": "écrire",
+       "due": 5
+      }
+     ],
+     "total": 4
+    },
+    {
+     "rows": [
+      {
+       "task": 4,
+       "title": "plan",
+       "due": 4
+      },
+      {
+       "task": 1,
+       "title": "écrire",
+       "due": 5
+      },
+      {
+       "task": 7,
+       "title": "ship",
+       "due": 5
+      }
+     ],
+     "total": 3
+    },
+    {
+     "rows": [
+      {
+       "task": 9,
+       "title": "écrire",
+       "due": 3
+      },
+      {
+       "task": 4,
+       "title": "plan",
+       "due": 4
+      },
+      {
+       "task": 1,
+       "title": "écrire",
+       "due": 5
+      }
+     ],
+     "total": 4
+    },
+    {
+     "rows": [
+      {
+       "task": 5,
+       "title": "test",
+       "due": 0
+      },
+      {
+       "task": 9,
+       "title": "écrire",
+       "due": 3
+      },
+      {
+       "task": 4,
+       "title": "plan",
+       "due": 4
+      }
+     ],
+     "total": 5
+    },
+    {
+     "rows": [
+      {
+       "task": 5,
+       "title": "test",
+       "due": 0
+      },
+      {
+       "task": 6,
+       "title": "ship",
+       "due": 1
+      },
+      {
+       "task": 9,
+       "title": "écrire",
+       "due": 3
+      }
+     ],
+     "total": 6
+    },
+    {
+     "rows": [
+      {
+       "task": 5,
+       "title": "test",
+       "due": 0
+      },
+      {
+       "task": 8,
+       "title": "écrire",
+       "due": 0
+      },
+      {
+       "task": 6,
+       "title": "ship",
+       "due": 1
+      }
+     ],
+     "total": 7
+    }
+   ]
+  },
+  {
+   "view": "top_tasks.scxml",
+   "seed": 151303,
+   "steps": [
+    {
+     "put": {
+      "key": 6,
+      "row": {
+       "project": 2,
+       "assignee": 3,
+       "open": false,
+       "due": 0,
+       "title": "test",
+       "points": 10,
+       "hours": 1.0,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 7,
+      "row": {
+       "project": 2,
+       "assignee": 3,
+       "open": true,
+       "due": 2,
+       "title": "Build",
+       "points": 13,
+       "hours": 16777216.0,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 2,
+      "row": {
+       "project": 1,
+       "assignee": 1,
+       "open": false,
+       "due": 6,
+       "title": "plan",
+       "points": 2,
+       "hours": 0.0,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 3,
+      "row": {
+       "project": 4,
+       "assignee": 2,
+       "open": false,
+       "due": 6,
+       "title": "plan",
+       "points": 9,
+       "hours": "inf",
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 5,
+      "row": {
+       "project": 4,
+       "assignee": 1,
+       "open": false,
+       "due": 4,
+       "title": "Build",
+       "points": 2,
+       "hours": "inf",
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 5,
+      "row": {
+       "project": 4,
+       "assignee": 2,
+       "open": false,
+       "due": 2,
+       "title": "ship",
+       "points": 12,
+       "hours": "-0",
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "remove": 3
+    },
+    {
+     "put": {
+      "key": 3,
+      "row": {
+       "project": 2,
+       "assignee": 3,
+       "open": false,
+       "due": 0,
+       "title": "écrire",
+       "points": 5,
+       "hours": 0.5,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "remove": 6
+    },
+    {
+     "put": {
+      "key": 4,
+      "row": {
+       "project": 4,
+       "assignee": 3,
+       "open": false,
+       "due": 2,
+       "title": "écrire",
+       "points": 0,
+       "hours": "nan",
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 4,
+      "row": {
+       "project": 4,
+       "assignee": 2,
+       "open": false,
+       "due": 4,
+       "title": "ship",
+       "points": 6,
+       "hours": 1.0,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 3,
+      "row": {
+       "project": 2,
+       "assignee": 1,
+       "open": true,
+       "due": 4,
+       "title": "test",
+       "points": 7,
+       "hours": 1.0000000150474662e+30,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 6,
+      "row": {
+       "project": 1,
+       "assignee": 1,
+       "open": true,
+       "due": 3,
+       "title": "plan",
+       "points": 12,
+       "hours": "-0",
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 9,
+      "row": {
+       "project": 2,
+       "assignee": 3,
+       "open": true,
+       "due": 1,
+       "title": "plan",
+       "points": 2,
+       "hours": "inf",
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 9,
+      "row": {
+       "project": 4,
+       "assignee": 1,
+       "open": true,
+       "due": 5,
+       "title": "écrire",
+       "points": 8,
+       "hours": 0.0,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 5,
+      "row": {
+       "project": 3,
+       "assignee": 2,
+       "open": false,
+       "due": 1,
+       "title": "Build",
+       "points": 13,
+       "hours": -1.0,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "remove": 7
+    },
+    {
+     "remove": 2
+    },
+    {
+     "put": {
+      "key": 9,
+      "row": {
+       "project": 4,
+       "assignee": 3,
+       "open": true,
+       "due": 5,
+       "title": "plan",
+       "points": 12,
+       "hours": 1.401298464324817e-45,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "remove": 6
+    },
+    {
+     "put": {
+      "key": 7,
+      "row": {
+       "project": 2,
+       "assignee": 3,
+       "open": false,
+       "due": 4,
+       "title": "plan",
+       "points": 2,
+       "hours": -1.0000000150474662e+30,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "remove": 7
+    },
+    {
+     "put": {
+      "key": 7,
+      "row": {
+       "project": 1,
+       "assignee": 1,
+       "open": true,
+       "due": 5,
+       "title": "plan",
+       "points": 5,
+       "hours": 1.0000000150474662e+30,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 9,
+      "row": {
+       "project": 4,
+       "assignee": 1,
+       "open": true,
+       "due": 1,
+       "title": "écrire",
+       "points": 9,
+       "hours": "nan",
+       "relations_at": 0
+      }
+     }
+    }
+   ],
+   "values": [
+    {
+     "rows": [
+      {
+       "task": 6,
+       "title": "test",
+       "due": 0
+      }
+     ],
+     "total": 1
+    },
+    {
+     "rows": [
+      {
+       "task": 6,
+       "title": "test",
+       "due": 0
+      },
+      {
+       "task": 7,
+       "title": "Build",
+       "due": 2
+      }
+     ],
+     "total": 2
+    },
+    {
+     "rows": [
+      {
+       "task": 6,
+       "title": "test",
+       "due": 0
+      },
+      {
+       "task": 7,
+       "title": "Build",
+       "due": 2
+      },
+      {
+       "task": 2,
+       "title": "plan",
+       "due": 6
+      }
+     ],
+     "total": 3
+    },
+    {
+     "rows": [
+      {
+       "task": 6,
+       "title": "test",
+       "due": 0
+      },
+      {
+       "task": 7,
+       "title": "Build",
+       "due": 2
+      },
+      {
+       "task": 2,
+       "title": "plan",
+       "due": 6
+      }
+     ],
+     "total": 4
+    },
+    {
+     "rows": [
+      {
+       "task": 6,
+       "title": "test",
+       "due": 0
+      },
+      {
+       "task": 7,
+       "title": "Build",
+       "due": 2
+      },
+      {
+       "task": 5,
+       "title": "Build",
+       "due": 4
+      }
+     ],
+     "total": 5
+    },
+    {
+     "rows": [
+      {
+       "task": 6,
+       "title": "test",
+       "due": 0
+      },
+      {
+       "task": 5,
+       "title": "ship",
+       "due": 2
+      },
+      {
+       "task": 7,
+       "title": "Build",
+       "due": 2
+      }
+     ],
+     "total": 5
+    },
+    {
+     "rows": [
+      {
+       "task": 6,
+       "title": "test",
+       "due": 0
+      },
+      {
+       "task": 5,
+       "title": "ship",
+       "due": 2
+      },
+      {
+       "task": 7,
+       "title": "Build",
+       "due": 2
+      }
+     ],
+     "total": 4
+    },
+    {
+     "rows": [
+      {
+       "task": 3,
+       "title": "écrire",
+       "due": 0
+      },
+      {
+       "task": 6,
+       "title": "test",
+       "due": 0
+      },
+      {
+       "task": 5,
+       "title": "ship",
+       "due": 2
+      }
+     ],
+     "total": 5
+    },
+    {
+     "rows": [
+      {
+       "task": 3,
+       "title": "écrire",
+       "due": 0
+      },
+      {
+       "task": 5,
+       "title": "ship",
+       "due": 2
+      },
+      {
+       "task": 7,
+       "title": "Build",
+       "due": 2
+      }
+     ],
+     "total": 4
+    },
+    {
+     "rows": [
+      {
+       "task": 3,
+       "title": "écrire",
+       "due": 0
+      },
+      {
+       "task": 4,
+       "title": "écrire",
+       "due": 2
+      },
+      {
+       "task": 5,
+       "title": "ship",
+       "due": 2
+      }
+     ],
+     "total": 5
+    },
+    {
+     "rows": [
+      {
+       "task": 3,
+       "title": "écrire",
+       "due": 0
+      },
+      {
+       "task": 5,
+       "title": "ship",
+       "due": 2
+      },
+      {
+       "task": 7,
+       "title": "Build",
+       "due": 2
+      }
+     ],
+     "total": 5
+    },
+    {
+     "rows": [
+      {
+       "task": 5,
+       "title": "ship",
+       "due": 2
+      },
+      {
+       "task": 7,
+       "title": "Build",
+       "due": 2
+      },
+      {
+       "task": 3,
+       "title": "test",
+       "due": 4
+      }
+     ],
+     "total": 5
+    },
+    {
+     "rows": [
+      {
+       "task": 5,
+       "title": "ship",
+       "due": 2
+      },
+      {
+       "task": 7,
+       "title": "Build",
+       "due": 2
+      },
+      {
+       "task": 6,
+       "title": "plan",
+       "due": 3
+      }
+     ],
+     "total": 6
+    },
+    {
+     "rows": [
+      {
+       "task": 9,
+       "title": "plan",
+       "due": 1
+      },
+      {
+       "task": 5,
+       "title": "ship",
+       "due": 2
+      },
+      {
+       "task": 7,
+       "title": "Build",
+       "due": 2
+      }
+     ],
+     "total": 7
+    },
+    {
+     "rows": [
+      {
+       "task": 5,
+       "title": "ship",
+       "due": 2
+      },
+      {
+       "task": 7,
+       "title": "Build",
+       "due": 2
+      },
+      {
+       "task": 6,
+       "title": "plan",
+       "due": 3
+      }
+     ],
+     "total": 7
+    },
+    {
+     "rows": [
+      {
+       "task": 5,
+       "title": "Build",
+       "due": 1
+      },
+      {
+       "task": 7,
+       "title": "Build",
+       "due": 2
+      },
+      {
+       "task": 6,
+       "title": "plan",
+       "due": 3
+      }
+     ],
+     "total": 7
+    },
+    {
+     "rows": [
+      {
+       "task": 5,
+       "title": "Build",
+       "due": 1
+      },
+      {
+       "task": 6,
+       "title": "plan",
+       "due": 3
+      },
+      {
+       "task": 3,
+       "title": "test",
+       "due": 4
+      }
+     ],
+     "total": 6
+    },
+    {
+     "rows": [
+      {
+       "task": 5,
+       "title": "Build",
+       "due": 1
+      },
+      {
+       "task": 6,
+       "title": "plan",
+       "due": 3
+      },
+      {
+       "task": 3,
+       "title": "test",
+       "due": 4
+      }
+     ],
+     "total": 5
+    },
+    {
+     "rows": [
+      {
+       "task": 5,
+       "title": "Build",
+       "due": 1
+      },
+      {
+       "task": 6,
+       "title": "plan",
+       "due": 3
+      },
+      {
+       "task": 3,
+       "title": "test",
+       "due": 4
+      }
+     ],
+     "total": 5
+    },
+    {
+     "rows": [
+      {
+       "task": 5,
+       "title": "Build",
+       "due": 1
+      },
+      {
+       "task": 3,
+       "title": "test",
+       "due": 4
+      },
+      {
+       "task": 4,
+       "title": "ship",
+       "due": 4
+      }
+     ],
+     "total": 4
+    },
+    {
+     "rows": [
+      {
+       "task": 5,
+       "title": "Build",
+       "due": 1
+      },
+      {
+       "task": 3,
+       "title": "test",
+       "due": 4
+      },
+      {
+       "task": 4,
+       "title": "ship",
+       "due": 4
+      }
+     ],
+     "total": 5
+    },
+    {
+     "rows": [
+      {
+       "task": 5,
+       "title": "Build",
+       "due": 1
+      },
+      {
+       "task": 3,
+       "title": "test",
+       "due": 4
+      },
+      {
+       "task": 4,
+       "title": "ship",
+       "due": 4
+      }
+     ],
+     "total": 4
+    },
+    {
+     "rows": [
+      {
+       "task": 5,
+       "title": "Build",
+       "due": 1
+      },
+      {
+       "task": 3,
+       "title": "test",
+       "due": 4
+      },
+      {
+       "task": 4,
+       "title": "ship",
+       "due": 4
+      }
+     ],
+     "total": 5
+    },
+    {
+     "rows": [
+      {
+       "task": 5,
+       "title": "Build",
+       "due": 1
+      },
+      {
+       "task": 9,
+       "title": "écrire",
+       "due": 1
+      },
+      {
+       "task": 3,
+       "title": "test",
+       "due": 4
+      }
+     ],
+     "total": 5
+    }
+   ]
+  },
+  {
+   "view": "floating_hours.scxml",
+   "seed": 151311,
+   "steps": [
+    {
+     "put": {
+      "key": 1,
+      "row": {
+       "project": 1,
+       "assignee": 2,
+       "open": true,
+       "due": 32,
+       "title": "plan",
+       "points": 13,
+       "hours": "-0",
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 5,
+      "row": {
+       "project": 2,
+       "assignee": 2,
+       "open": true,
+       "due": 58,
+       "title": "plan",
+       "points": 5,
+       "hours": 0.10000000149011612,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 8,
+      "row": {
+       "project": 1,
+       "assignee": 1,
+       "open": true,
+       "due": 32,
+       "title": "ship",
+       "points": 1,
+       "hours": 0.0,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 9,
+      "row": {
+       "project": 1,
+       "assignee": 1,
+       "open": true,
+       "due": 41,
+       "title": "ship",
+       "points": 2,
+       "hours": "-inf",
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 5,
+      "row": {
+       "project": 2,
+       "assignee": 1,
+       "open": true,
+       "due": 54,
+       "title": "Build",
+       "points": 10,
+       "hours": 0.0,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 2,
+      "row": {
+       "project": 4,
+       "assignee": 2,
+       "open": false,
+       "due": 29,
+       "title": "écrire",
+       "points": 0,
+       "hours": 1.0000000150474662e+30,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 3,
+      "row": {
+       "project": 1,
+       "assignee": 3,
+       "open": false,
+       "due": 75,
+       "title": "ship",
+       "points": 11,
+       "hours": 1.0000000150474662e+30,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 7,
+      "row": {
+       "project": 4,
+       "assignee": 3,
+       "open": false,
+       "due": 19,
+       "title": "Build",
+       "points": 6,
+       "hours": 0.10000000149011612,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 5,
+      "row": {
+       "project": 1,
+       "assignee": 1,
+       "open": true,
+       "due": 54,
+       "title": "test",
+       "points": 12,
+       "hours": 1.0000000150474662e+30,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 4,
+      "row": {
+       "project": 1,
+       "assignee": 1,
+       "open": true,
+       "due": 90,
+       "title": "plan",
+       "points": 1,
+       "hours": "-0",
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 5,
+      "row": {
+       "project": 4,
+       "assignee": 2,
+       "open": true,
+       "due": 42,
+       "title": "test",
+       "points": 0,
+       "hours": 0.0,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 8,
+      "row": {
+       "project": 1,
+       "assignee": 3,
+       "open": true,
+       "due": 12,
+       "title": "Build",
+       "points": 1,
+       "hours": 16777216.0,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 4,
+      "row": {
+       "project": 2,
+       "assignee": 2,
+       "open": false,
+       "due": 99,
+       "title": "Build",
+       "points": 4,
+       "hours": 0.10000000149011612,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "remove": 3
+    },
+    {
+     "put": {
+      "key": 3,
+      "row": {
+       "project": 4,
+       "assignee": 2,
+       "open": false,
+       "due": 18,
+       "title": "écrire",
+       "points": 3,
+       "hours": "-inf",
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 7,
+      "row": {
+       "project": 3,
+       "assignee": 2,
+       "open": false,
+       "due": 8,
+       "title": "plan",
+       "points": 10,
+       "hours": "-0",
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 6,
+      "row": {
+       "project": 3,
+       "assignee": 3,
+       "open": false,
+       "due": 69,
+       "title": "test",
+       "points": 8,
+       "hours": "-inf",
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 3,
+      "row": {
+       "project": 2,
+       "assignee": 2,
+       "open": true,
+       "due": 62,
+       "title": "écrire",
+       "points": 0,
+       "hours": -1.0000000150474662e+30,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 9,
+      "row": {
+       "project": 4,
+       "assignee": 1,
+       "open": true,
+       "due": 25,
+       "title": "Build",
+       "points": 13,
+       "hours": 0.0,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "remove": 6
+    },
+    {
+     "remove": 1
+    },
+    {
+     "remove": 5
+    },
+    {
+     "put": {
+      "key": 4,
+      "row": {
+       "project": 2,
+       "assignee": 2,
+       "open": false,
+       "due": 77,
+       "title": "Build",
+       "points": 4,
+       "hours": 0.10000000149011612,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "remove": 4
+    }
+   ],
+   "values": [
+    {
+     "rows": [
+      {
+       "project": 1,
+       "hours": 0.0,
+       "fewest": "-0",
+       "most": "-0"
+      }
+     ],
+     "total": 1
+    },
+    {
+     "rows": [
+      {
+       "project": 2,
+       "hours": 0.10000000149011612,
+       "fewest": 0.10000000149011612,
+       "most": 0.10000000149011612
+      },
+      {
+       "project": 1,
+       "hours": 0.0,
+       "fewest": "-0",
+       "most": "-0"
+      }
+     ],
+     "total": 2
+    },
+    {
+     "rows": [
+      {
+       "project": 2,
+       "hours": 0.10000000149011612,
+       "fewest": 0.10000000149011612,
+       "most": 0.10000000149011612
+      },
+      {
+       "project": 1,
+       "hours": 0.0,
+       "fewest": "-0",
+       "most": 0.0
+      }
+     ],
+     "total": 2
+    },
+    {
+     "rows": [
+      {
+       "project": 2,
+       "hours": 0.10000000149011612,
+       "fewest": 0.10000000149011612,
+       "most": 0.10000000149011612
+      },
+      {
+       "project": 1,
+       "hours": "-inf",
+       "fewest": "-inf",
+       "most": 0.0
+      }
+     ],
+     "total": 2
+    },
+    {
+     "rows": [
+      {
+       "project": 2,
+       "hours": 0.0,
+       "fewest": 0.0,
+       "most": 0.0
+      },
+      {
+       "project": 1,
+       "hours": "-inf",
+       "fewest": "-inf",
+       "most": 0.0
+      }
+     ],
+     "total": 2
+    },
+    {
+     "rows": [
+      {
+       "project": 4,
+       "hours": 1.0000000150474662e+30,
+       "fewest": 1.0000000150474662e+30,
+       "most": 1.0000000150474662e+30
+      },
+      {
+       "project": 2,
+       "hours": 0.0,
+       "fewest": 0.0,
+       "most": 0.0
+      },
+      {
+       "project": 1,
+       "hours": "-inf",
+       "fewest": "-inf",
+       "most": 0.0
+      }
+     ],
+     "total": 3
+    },
+    {
+     "rows": [
+      {
+       "project": 4,
+       "hours": 1.0000000150474662e+30,
+       "fewest": 1.0000000150474662e+30,
+       "most": 1.0000000150474662e+30
+      },
+      {
+       "project": 2,
+       "hours": 0.0,
+       "fewest": 0.0,
+       "most": 0.0
+      },
+      {
+       "project": 1,
+       "hours": "-inf",
+       "fewest": "-inf",
+       "most": 1.0000000150474662e+30
+      }
+     ],
+     "total": 3
+    },
+    {
+     "rows": [
+      {
+       "project": 4,
+       "hours": 1.0000000150474662e+30,
+       "fewest": 0.10000000149011612,
+       "most": 1.0000000150474662e+30
+      },
+      {
+       "project": 2,
+       "hours": 0.0,
+       "fewest": 0.0,
+       "most": 0.0
+      },
+      {
+       "project": 1,
+       "hours": "-inf",
+       "fewest": "-inf",
+       "most": 1.0000000150474662e+30
+      }
+     ],
+     "total": 3
+    },
+    {
+     "rows": [
+      {
+       "project": 4,
+       "hours": 1.0000000150474662e+30,
+       "fewest": 0.10000000149011612,
+       "most": 1.0000000150474662e+30
+      },
+      {
+       "project": 1,
+       "hours": "-inf",
+       "fewest": "-inf",
+       "most": 1.0000000150474662e+30
+      }
+     ],
+     "total": 2
+    },
+    {
+     "rows": [
+      {
+       "project": 4,
+       "hours": 1.0000000150474662e+30,
+       "fewest": 0.10000000149011612,
+       "most": 1.0000000150474662e+30
+      },
+      {
+       "project": 1,
+       "hours": "-inf",
+       "fewest": "-inf",
+       "most": 1.0000000150474662e+30
+      }
+     ],
+     "total": 2
+    },
+    {
+     "rows": [
+      {
+       "project": 4,
+       "hours": 1.0000000150474662e+30,
+       "fewest": 0.0,
+       "most": 1.0000000150474662e+30
+      },
+      {
+       "project": 1,
+       "hours": "-inf",
+       "fewest": "-inf",
+       "most": 1.0000000150474662e+30
+      }
+     ],
+     "total": 2
+    },
+    {
+     "rows": [
+      {
+       "project": 4,
+       "hours": 1.0000000150474662e+30,
+       "fewest": 0.0,
+       "most": 1.0000000150474662e+30
+      },
+      {
+       "project": 1,
+       "hours": "-inf",
+       "fewest": "-inf",
+       "most": 1.0000000150474662e+30
+      }
+     ],
+     "total": 2
+    },
+    {
+     "rows": [
+      {
+       "project": 4,
+       "hours": 1.0000000150474662e+30,
+       "fewest": 0.0,
+       "most": 1.0000000150474662e+30
+      },
+      {
+       "project": 2,
+       "hours": 0.10000000149011612,
+       "fewest": 0.10000000149011612,
+       "most": 0.10000000149011612
+      },
+      {
+       "project": 1,
+       "hours": "-inf",
+       "fewest": "-inf",
+       "most": 1.0000000150474662e+30
+      }
+     ],
+     "total": 3
+    },
+    {
+     "rows": [
+      {
+       "project": 4,
+       "hours": 1.0000000150474662e+30,
+       "fewest": 0.0,
+       "most": 1.0000000150474662e+30
+      },
+      {
+       "project": 2,
+       "hours": 0.10000000149011612,
+       "fewest": 0.10000000149011612,
+       "most": 0.10000000149011612
+      },
+      {
+       "project": 1,
+       "hours": "-inf",
+       "fewest": "-inf",
+       "most": 16777216.0
+      }
+     ],
+     "total": 3
+    },
+    {
+     "rows": [
+      {
+       "project": 2,
+       "hours": 0.10000000149011612,
+       "fewest": 0.10000000149011612,
+       "most": 0.10000000149011612
+      },
+      {
+       "project": 1,
+       "hours": "-inf",
+       "fewest": "-inf",
+       "most": 16777216.0
+      },
+      {
+       "project": 4,
+       "hours": "-inf",
+       "fewest": "-inf",
+       "most": 1.0000000150474662e+30
+      }
+     ],
+     "total": 3
+    },
+    {
+     "rows": [
+      {
+       "project": 2,
+       "hours": 0.10000000149011612,
+       "fewest": 0.10000000149011612,
+       "most": 0.10000000149011612
+      },
+      {
+       "project": 3,
+       "hours": 0.0,
+       "fewest": "-0",
+       "most": "-0"
+      },
+      {
+       "project": 1,
+       "hours": "-inf",
+       "fewest": "-inf",
+       "most": 16777216.0
+      },
+      {
+       "project": 4,
+       "hours": "-inf",
+       "fewest": "-inf",
+       "most": 1.0000000150474662e+30
+      }
+     ],
+     "total": 4
+    },
+    {
+     "rows": [
+      {
+       "project": 2,
+       "hours": 0.10000000149011612,
+       "fewest": 0.10000000149011612,
+       "most": 0.10000000149011612
+      },
+      {
+       "project": 1,
+       "hours": "-inf",
+       "fewest": "-inf",
+       "most": 16777216.0
+      },
+      {
+       "project": 3,
+       "hours": "-inf",
+       "fewest": "-inf",
+       "most": "-0"
+      },
+      {
+       "project": 4,
+       "hours": "-inf",
+       "fewest": "-inf",
+       "most": 1.0000000150474662e+30
+      }
+     ],
+     "total": 4
+    },
+    {
+     "rows": [
+      {
+       "project": 4,
+       "hours": 1.0000000150474662e+30,
+       "fewest": 0.0,
+       "most": 1.0000000150474662e+30
+      },
+      {
+       "project": 2,
+       "hours": -1.0000000150474662e+30,
+       "fewest": -1.0000000150474662e+30,
+       "most": 0.10000000149011612
+      },
+      {
+       "project": 1,
+       "hours": "-inf",
+       "fewest": "-inf",
+       "most": 16777216.0
+      },
+      {
+       "project": 3,
+       "hours": "-inf",
+       "fewest": "-inf",
+       "most": "-0"
+      }
+     ],
+     "total": 4
+    },
+    {
+     "rows": [
+      {
+       "project": 4,
+       "hours": 1.0000000150474662e+30,
+       "fewest": 0.0,
+       "most": 1.0000000150474662e+30
+      },
+      {
+       "project": 1,
+       "hours": 16777216.0,
+       "fewest": "-0",
+       "most": 16777216.0
+      },
+      {
+       "project": 2,
+       "hours": -1.0000000150474662e+30,
+       "fewest": -1.0000000150474662e+30,
+       "most": 0.10000000149011612
+      },
+      {
+       "project": 3,
+       "hours": "-inf",
+       "fewest": "-inf",
+       "most": "-0"
+      }
+     ],
+     "total": 4
+    },
+    {
+     "rows": [
+      {
+       "project": 4,
+       "hours": 1.0000000150474662e+30,
+       "fewest": 0.0,
+       "most": 1.0000000150474662e+30
+      },
+      {
+       "project": 1,
+       "hours": 16777216.0,
+       "fewest": "-0",
+       "most": 16777216.0
+      },
+      {
+       "project": 3,
+       "hours": 0.0,
+       "fewest": "-0",
+       "most": "-0"
+      },
+      {
+       "project": 2,
+       "hours": -1.0000000150474662e+30,
+       "fewest": -1.0000000150474662e+30,
+       "most": 0.10000000149011612
+      }
+     ],
+     "total": 4
+    },
+    {
+     "rows": [
+      {
+       "project": 4,
+       "hours": 1.0000000150474662e+30,
+       "fewest": 0.0,
+       "most": 1.0000000150474662e+30
+      },
+      {
+       "project": 1,
+       "hours": 16777216.0,
+       "fewest": 16777216.0,
+       "most": 16777216.0
+      },
+      {
+       "project": 3,
+       "hours": 0.0,
+       "fewest": "-0",
+       "most": "-0"
+      },
+      {
+       "project": 2,
+       "hours": -1.0000000150474662e+30,
+       "fewest": -1.0000000150474662e+30,
+       "most": 0.10000000149011612
+      }
+     ],
+     "total": 4
+    },
+    {
+     "rows": [
+      {
+       "project": 4,
+       "hours": 1.0000000150474662e+30,
+       "fewest": 0.0,
+       "most": 1.0000000150474662e+30
+      },
+      {
+       "project": 1,
+       "hours": 16777216.0,
+       "fewest": 16777216.0,
+       "most": 16777216.0
+      },
+      {
+       "project": 3,
+       "hours": 0.0,
+       "fewest": "-0",
+       "most": "-0"
+      },
+      {
+       "project": 2,
+       "hours": -1.0000000150474662e+30,
+       "fewest": -1.0000000150474662e+30,
+       "most": 0.10000000149011612
+      }
+     ],
+     "total": 4
+    },
+    {
+     "rows": [
+      {
+       "project": 4,
+       "hours": 1.0000000150474662e+30,
+       "fewest": 0.0,
+       "most": 1.0000000150474662e+30
+      },
+      {
+       "project": 1,
+       "hours": 16777216.0,
+       "fewest": 16777216.0,
+       "most": 16777216.0
+      },
+      {
+       "project": 3,
+       "hours": 0.0,
+       "fewest": "-0",
+       "most": "-0"
+      },
+      {
+       "project": 2,
+       "hours": -1.0000000150474662e+30,
+       "fewest": -1.0000000150474662e+30,
+       "most": 0.10000000149011612
+      }
+     ],
+     "total": 4
+    },
+    {
+     "rows": [
+      {
+       "project": 4,
+       "hours": 1.0000000150474662e+30,
+       "fewest": 0.0,
+       "most": 1.0000000150474662e+30
+      },
+      {
+       "project": 1,
+       "hours": 16777216.0,
+       "fewest": 16777216.0,
+       "most": 16777216.0
+      },
+      {
+       "project": 3,
+       "hours": 0.0,
+       "fewest": "-0",
+       "most": "-0"
+      },
+      {
+       "project": 2,
+       "hours": -1.0000000150474662e+30,
+       "fewest": -1.0000000150474662e+30,
+       "most": -1.0000000150474662e+30
+      }
+     ],
+     "total": 4
+    }
+   ]
+  },
+  {
+   "view": "floating_hours.scxml",
+   "seed": 151312,
+   "steps": [
+    {
+     "put": {
+      "key": 4,
+      "row": {
+       "project": 1,
+       "assignee": 2,
+       "open": false,
+       "due": 30,
+       "title": "ship",
+       "points": 4,
+       "hours": -1.0,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "remove": 4
+    },
+    {
+     "put": {
+      "key": 3,
+      "row": {
+       "project": 1,
+       "assignee": 3,
+       "open": false,
+       "due": 25,
+       "title": "test",
+       "points": 7,
+       "hours": 16777216.0,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 6,
+      "row": {
+       "project": 2,
+       "assignee": 1,
+       "open": true,
+       "due": 63,
+       "title": "Build",
+       "points": 11,
+       "hours": "-inf",
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 6,
+      "row": {
+       "project": 2,
+       "assignee": 3,
+       "open": true,
+       "due": 73,
+       "title": "plan",
+       "points": 11,
+       "hours": 16777216.0,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 3,
+      "row": {
+       "project": 3,
+       "assignee": 2,
+       "open": true,
+       "due": 70,
+       "title": "Build",
+       "points": 4,
+       "hours": "nan",
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 9,
+      "row": {
+       "project": 3,
+       "assignee": 2,
+       "open": true,
+       "due": 42,
+       "title": "écrire",
+       "points": 8,
+       "hours": 1.0000000150474662e+30,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 1,
+      "row": {
+       "project": 1,
+       "assignee": 1,
+       "open": false,
+       "due": 13,
+       "title": "plan",
+       "points": 2,
+       "hours": 0.0,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 9,
+      "row": {
+       "project": 3,
+       "assignee": 2,
+       "open": false,
+       "due": 23,
+       "title": "écrire",
+       "points": 9,
+       "hours": 0.0,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 1,
+      "row": {
+       "project": 2,
+       "assignee": 2,
+       "open": true,
+       "due": 71,
+       "title": "écrire",
+       "points": 1,
+       "hours": -1.0000000150474662e+30,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 2,
+      "row": {
+       "project": 1,
+       "assignee": 1,
+       "open": true,
+       "due": 25,
+       "title": "plan",
+       "points": 7,
+       "hours": "nan",
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "remove": 9
+    },
+    {
+     "remove": 6
+    },
+    {
+     "put": {
+      "key": 8,
+      "row": {
+       "project": 3,
+       "assignee": 3,
+       "open": true,
+       "due": 40,
+       "title": "test",
+       "points": 5,
+       "hours": 0.5,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 1,
+      "row": {
+       "project": 1,
+       "assignee": 1,
+       "open": false,
+       "due": 52,
+       "title": "écrire",
+       "points": 3,
+       "hours": 0.0,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "remove": 8
+    },
+    {
+     "put": {
+      "key": 6,
+      "row": {
+       "project": 1,
+       "assignee": 2,
+       "open": true,
+       "due": 0,
+       "title": "écrire",
+       "points": 1,
+       "hours": 16777216.0,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 8,
+      "row": {
+       "project": 1,
+       "assignee": 3,
+       "open": false,
+       "due": 33,
+       "title": "plan",
+       "points": 13,
+       "hours": 0.10000000149011612,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 6,
+      "row": {
+       "project": 4,
+       "assignee": 1,
+       "open": false,
+       "due": 59,
+       "title": "plan",
+       "points": 7,
+       "hours": "nan",
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 7,
+      "row": {
+       "project": 4,
+       "assignee": 1,
+       "open": true,
+       "due": 44,
+       "title": "test",
+       "points": 4,
+       "hours": 1.0,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 6,
+      "row": {
+       "project": 2,
+       "assignee": 1,
+       "open": false,
+       "due": 11,
+       "title": "plan",
+       "points": 8,
+       "hours": 16777216.0,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 8,
+      "row": {
+       "project": 4,
+       "assignee": 3,
+       "open": true,
+       "due": 67,
+       "title": "test",
+       "points": 10,
+       "hours": 16777216.0,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 1,
+      "row": {
+       "project": 2,
+       "assignee": 1,
+       "open": false,
+       "due": 44,
+       "title": "test",
+       "points": 5,
+       "hours": 16777216.0,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "remove": 3
+    }
+   ],
+   "values": [
+    {
+     "rows": [
+      {
+       "project": 1,
+       "hours": -1.0,
+       "fewest": -1.0,
+       "most": -1.0
+      }
+     ],
+     "total": 1
+    },
+    {
+     "rows": [],
+     "total": 0
+    },
+    {
+     "rows": [
+      {
+       "project": 1,
+       "hours": 16777216.0,
+       "fewest": 16777216.0,
+       "most": 16777216.0
+      }
+     ],
+     "total": 1
+    },
+    {
+     "rows": [
+      {
+       "project": 1,
+       "hours": 16777216.0,
+       "fewest": 16777216.0,
+       "most": 16777216.0
+      },
+      {
+       "project": 2,
+       "hours": "-inf",
+       "fewest": "-inf",
+       "most": "-inf"
+      }
+     ],
+     "total": 2
+    },
+    {
+     "rows": [
+      {
+       "project": 1,
+       "hours": 16777216.0,
+       "fewest": 16777216.0,
+       "most": 16777216.0
+      },
+      {
+       "project": 2,
+       "hours": 16777216.0,
+       "fewest": 16777216.0,
+       "most": 16777216.0
+      }
+     ],
+     "total": 2
+    },
+    {
+     "rows": [
+      {
+       "project": 3,
+       "hours": "nan",
+       "fewest": "nan",
+       "most": "nan"
+      },
+      {
+       "project": 2,
+       "hours": 16777216.0,
+       "fewest": 16777216.0,
+       "most": 16777216.0
+      }
+     ],
+     "total": 2
+    },
+    {
+     "rows": [
+      {
+       "project": 3,
+       "hours": "nan",
+       "fewest": 1.0000000150474662e+30,
+       "most": "nan"
+      },
+      {
+       "project": 2,
+       "hours": 16777216.0,
+       "fewest": 16777216.0,
+       "most": 16777216.0
+      }
+     ],
+     "total": 2
+    },
+    {
+     "rows": [
+      {
+       "project": 3,
+       "hours": "nan",
+       "fewest": 1.0000000150474662e+30,
+       "most": "nan"
+      },
+      {
+       "project": 2,
+       "hours": 16777216.0,
+       "fewest": 16777216.0,
+       "most": 16777216.0
+      },
+      {
+       "project": 1,
+       "hours": 0.0,
+       "fewest": 0.0,
+       "most": 0.0
+      }
+     ],
+     "total": 3
+    },
+    {
+     "rows": [
+      {
+       "project": 3,
+       "hours": "nan",
+       "fewest": 0.0,
+       "most": "nan"
+      },
+      {
+       "project": 2,
+       "hours": 16777216.0,
+       "fewest": 16777216.0,
+       "most": 16777216.0
+      },
+      {
+       "project": 1,
+       "hours": 0.0,
+       "fewest": 0.0,
+       "most": 0.0
+      }
+     ],
+     "total": 3
+    },
+    {
+     "rows": [
+      {
+       "project": 3,
+       "hours": "nan",
+       "fewest": 0.0,
+       "most": "nan"
+      },
+      {
+       "project": 2,
+       "hours": -1.0000000150474662e+30,
+       "fewest": -1.0000000150474662e+30,
+       "most": 16777216.0
+      }
+     ],
+     "total": 2
+    },
+    {
+     "rows": [
+      {
+       "project": 1,
+       "hours": "nan",
+       "fewest": "nan",
+       "most": "nan"
+      },
+      {
+       "project": 3,
+       "hours": "nan",
+       "fewest": 0.0,
+       "most": "nan"
+      },
+      {
+       "project": 2,
+       "hours": -1.0000000150474662e+30,
+       "fewest": -1.0000000150474662e+30,
+       "most": 16777216.0
+      }
+     ],
+     "total": 3
+    },
+    {
+     "rows": [
+      {
+       "project": 1,
+       "hours": "nan",
+       "fewest": "nan",
+       "most": "nan"
+      },
+      {
+       "project": 3,
+       "hours": "nan",
+       "fewest": "nan",
+       "most": "nan"
+      },
+      {
+       "project": 2,
+       "hours": -1.0000000150474662e+30,
+       "fewest": -1.0000000150474662e+30,
+       "most": 16777216.0
+      }
+     ],
+     "total": 3
+    },
+    {
+     "rows": [
+      {
+       "project": 1,
+       "hours": "nan",
+       "fewest": "nan",
+       "most": "nan"
+      },
+      {
+       "project": 3,
+       "hours": "nan",
+       "fewest": "nan",
+       "most": "nan"
+      },
+      {
+       "project": 2,
+       "hours": -1.0000000150474662e+30,
+       "fewest": -1.0000000150474662e+30,
+       "most": -1.0000000150474662e+30
+      }
+     ],
+     "total": 3
+    },
+    {
+     "rows": [
+      {
+       "project": 1,
+       "hours": "nan",
+       "fewest": "nan",
+       "most": "nan"
+      },
+      {
+       "project": 3,
+       "hours": "nan",
+       "fewest": 0.5,
+       "most": "nan"
+      },
+      {
+       "project": 2,
+       "hours": -1.0000000150474662e+30,
+       "fewest": -1.0000000150474662e+30,
+       "most": -1.0000000150474662e+30
+      }
+     ],
+     "total": 3
+    },
+    {
+     "rows": [
+      {
+       "project": 1,
+       "hours": "nan",
+       "fewest": 0.0,
+       "most": "nan"
+      },
+      {
+       "project": 3,
+       "hours": "nan",
+       "fewest": 0.5,
+       "most": "nan"
+      }
+     ],
+     "total": 2
+    },
+    {
+     "rows": [
+      {
+       "project": 1,
+       "hours": "nan",
+       "fewest": 0.0,
+       "most": "nan"
+      },
+      {
+       "project": 3,
+       "hours": "nan",
+       "fewest": "nan",
+       "most": "nan"
+      }
+     ],
+     "total": 2
+    },
+    {
+     "rows": [
+      {
+       "project": 1,
+       "hours": "nan",
+       "fewest": 0.0,
+       "most": "nan"
+      },
+      {
+       "project": 3,
+       "hours": "nan",
+       "fewest": "nan",
+       "most": "nan"
+      }
+     ],
+     "total": 2
+    },
+    {
+     "rows": [
+      {
+       "project": 1,
+       "hours": "nan",
+       "fewest": 0.0,
+       "most": "nan"
+      },
+      {
+       "project": 3,
+       "hours": "nan",
+       "fewest": "nan",
+       "most": "nan"
+      }
+     ],
+     "total": 2
+    },
+    {
+     "rows": [
+      {
+       "project": 1,
+       "hours": "nan",
+       "fewest": 0.0,
+       "most": "nan"
+      },
+      {
+       "project": 3,
+       "hours": "nan",
+       "fewest": "nan",
+       "most": "nan"
+      },
+      {
+       "project": 4,
+       "hours": "nan",
+       "fewest": "nan",
+       "most": "nan"
+      }
+     ],
+     "total": 3
+    },
+    {
+     "rows": [
+      {
+       "project": 1,
+       "hours": "nan",
+       "fewest": 0.0,
+       "most": "nan"
+      },
+      {
+       "project": 3,
+       "hours": "nan",
+       "fewest": "nan",
+       "most": "nan"
+      },
+      {
+       "project": 4,
+       "hours": "nan",
+       "fewest": 1.0,
+       "most": "nan"
+      }
+     ],
+     "total": 3
+    },
+    {
+     "rows": [
+      {
+       "project": 1,
+       "hours": "nan",
+       "fewest": 0.0,
+       "most": "nan"
+      },
+      {
+       "project": 3,
+       "hours": "nan",
+       "fewest": "nan",
+       "most": "nan"
+      },
+      {
+       "project": 2,
+       "hours": 16777216.0,
+       "fewest": 16777216.0,
+       "most": 16777216.0
+      },
+      {
+       "project": 4,
+       "hours": 1.0,
+       "fewest": 1.0,
+       "most": 1.0
+      }
+     ],
+     "total": 4
+    },
+    {
+     "rows": [
+      {
+       "project": 1,
+       "hours": "nan",
+       "fewest": 0.0,
+       "most": "nan"
+      },
+      {
+       "project": 3,
+       "hours": "nan",
+       "fewest": "nan",
+       "most": "nan"
+      },
+      {
+       "project": 4,
+       "hours": 16777217.0,
+       "fewest": 1.0,
+       "most": 16777216.0
+      },
+      {
+       "project": 2,
+       "hours": 16777216.0,
+       "fewest": 16777216.0,
+       "most": 16777216.0
+      }
+     ],
+     "total": 4
+    },
+    {
+     "rows": [
+      {
+       "project": 1,
+       "hours": "nan",
+       "fewest": "nan",
+       "most": "nan"
+      },
+      {
+       "project": 3,
+       "hours": "nan",
+       "fewest": "nan",
+       "most": "nan"
+      },
+      {
+       "project": 2,
+       "hours": 33554432.0,
+       "fewest": 16777216.0,
+       "most": 16777216.0
+      },
+      {
+       "project": 4,
+       "hours": 16777217.0,
+       "fewest": 1.0,
+       "most": 16777216.0
+      }
+     ],
+     "total": 4
+    },
+    {
+     "rows": [
+      {
+       "project": 1,
+       "hours": "nan",
+       "fewest": "nan",
+       "most": "nan"
+      },
+      {
+       "project": 2,
+       "hours": 33554432.0,
+       "fewest": 16777216.0,
+       "most": 16777216.0
+      },
+      {
+       "project": 4,
+       "hours": 16777217.0,
+       "fewest": 1.0,
+       "most": 16777216.0
+      }
+     ],
+     "total": 3
+    }
+   ]
+  },
+  {
+   "view": "floating_hours.scxml",
+   "seed": 151313,
+   "steps": [
+    {
+     "put": {
+      "key": 1,
+      "row": {
+       "project": 1,
+       "assignee": 3,
+       "open": false,
+       "due": 27,
+       "title": "test",
+       "points": 7,
+       "hours": 16777216.0,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "remove": 1
+    },
+    {
+     "put": {
+      "key": 7,
+      "row": {
+       "project": 3,
+       "assignee": 1,
+       "open": true,
+       "due": 98,
+       "title": "ship",
+       "points": 4,
+       "hours": 0.10000000149011612,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 5,
+      "row": {
+       "project": 3,
+       "assignee": 1,
+       "open": true,
+       "due": 90,
+       "title": "écrire",
+       "points": 1,
+       "hours": "-inf",
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "remove": 5
+    },
+    {
+     "put": {
+      "key": 3,
+      "row": {
+       "project": 4,
+       "assignee": 3,
+       "open": false,
+       "due": 25,
+       "title": "Build",
+       "points": 0,
+       "hours": 0.10000000149011612,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 5,
+      "row": {
+       "project": 4,
+       "assignee": 1,
+       "open": true,
+       "due": 35,
+       "title": "ship",
+       "points": 11,
+       "hours": 0.10000000149011612,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "remove": 5
+    },
+    {
+     "put": {
+      "key": 6,
+      "row": {
+       "project": 4,
+       "assignee": 2,
+       "open": true,
+       "due": 10,
+       "title": "Build",
+       "points": 8,
+       "hours": 1.0000000150474662e+30,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 5,
+      "row": {
+       "project": 3,
+       "assignee": 3,
+       "open": false,
+       "due": 78,
+       "title": "test",
+       "points": 10,
+       "hours": 0.5,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 6,
+      "row": {
+       "project": 1,
+       "assignee": 1,
+       "open": false,
+       "due": 74,
+       "title": "écrire",
+       "points": 7,
+       "hours": 16777216.0,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 2,
+      "row": {
+       "project": 2,
+       "assignee": 2,
+       "open": true,
+       "due": 8,
+       "title": "ship",
+       "points": 4,
+       "hours": 0.5,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "remove": 5
+    },
+    {
+     "remove": 2
+    },
+    {
+     "remove": 3
+    },
+    {
+     "put": {
+      "key": 2,
+      "row": {
+       "project": 1,
+       "assignee": 2,
+       "open": false,
+       "due": 46,
+       "title": "écrire",
+       "points": 4,
+       "hours": 16777216.0,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 1,
+      "row": {
+       "project": 2,
+       "assignee": 1,
+       "open": false,
+       "due": 30,
+       "title": "plan",
+       "points": 11,
+       "hours": "-0",
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 1,
+      "row": {
+       "project": 3,
+       "assignee": 3,
+       "open": true,
+       "due": 11,
+       "title": "ship",
+       "points": 10,
+       "hours": -1.0,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 5,
+      "row": {
+       "project": 3,
+       "assignee": 3,
+       "open": true,
+       "due": 61,
+       "title": "ship",
+       "points": 5,
+       "hours": "inf",
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "remove": 7
+    },
+    {
+     "put": {
+      "key": 2,
+      "row": {
+       "project": 2,
+       "assignee": 3,
+       "open": false,
+       "due": 18,
+       "title": "écrire",
+       "points": 11,
+       "hours": 1.0000000150474662e+30,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 5,
+      "row": {
+       "project": 2,
+       "assignee": 3,
+       "open": false,
+       "due": 90,
+       "title": "ship",
+       "points": 12,
+       "hours": -1.0,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 7,
+      "row": {
+       "project": 2,
+       "assignee": 1,
+       "open": true,
+       "due": 7,
+       "title": "ship",
+       "points": 1,
+       "hours": 0.10000000149011612,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 4,
+      "row": {
+       "project": 2,
+       "assignee": 2,
+       "open": true,
+       "due": 63,
+       "title": "Build",
+       "points": 9,
+       "hours": -1.0000000150474662e+30,
+       "relations_at": 0
+      }
+     }
+    }
+   ],
+   "values": [
+    {
+     "rows": [
+      {
+       "project": 1,
+       "hours": 16777216.0,
+       "fewest": 16777216.0,
+       "most": 16777216.0
+      }
+     ],
+     "total": 1
+    },
+    {
+     "rows": [],
+     "total": 0
+    },
+    {
+     "rows": [
+      {
+       "project": 3,
+       "hours": 0.10000000149011612,
+       "fewest": 0.10000000149011612,
+       "most": 0.10000000149011612
+      }
+     ],
+     "total": 1
+    },
+    {
+     "rows": [
+      {
+       "project": 3,
+       "hours": "-inf",
+       "fewest": "-inf",
+       "most": 0.10000000149011612
+      }
+     ],
+     "total": 1
+    },
+    {
+     "rows": [
+      {
+       "project": 3,
+       "hours": 0.10000000149011612,
+       "fewest": 0.10000000149011612,
+       "most": 0.10000000149011612
+      }
+     ],
+     "total": 1
+    },
+    {
+     "rows": [
+      {
+       "project": 3,
+       "hours": 0.10000000149011612,
+       "fewest": 0.10000000149011612,
+       "most": 0.10000000149011612
+      },
+      {
+       "project": 4,
+       "hours": 0.10000000149011612,
+       "fewest": 0.10000000149011612,
+       "most": 0.10000000149011612
+      }
+     ],
+     "total": 2
+    },
+    {
+     "rows": [
+      {
+       "project": 4,
+       "hours": 0.20000000298023224,
+       "fewest": 0.10000000149011612,
+       "most": 0.10000000149011612
+      },
+      {
+       "project": 3,
+       "hours": 0.10000000149011612,
+       "fewest": 0.10000000149011612,
+       "most": 0.10000000149011612
+      }
+     ],
+     "total": 2
+    },
+    {
+     "rows": [
+      {
+       "project": 3,
+       "hours": 0.10000000149011612,
+       "fewest": 0.10000000149011612,
+       "most": 0.10000000149011612
+      },
+      {
+       "project": 4,
+       "hours": 0.10000000149011612,
+       "fewest": 0.10000000149011612,
+       "most": 0.10000000149011612
+      }
+     ],
+     "total": 2
+    },
+    {
+     "rows": [
+      {
+       "project": 4,
+       "hours": 1.0000000150474662e+30,
+       "fewest": 0.10000000149011612,
+       "most": 1.0000000150474662e+30
+      },
+      {
+       "project": 3,
+       "hours": 0.10000000149011612,
+       "fewest": 0.10000000149011612,
+       "most": 0.10000000149011612
+      }
+     ],
+     "total": 2
+    },
+    {
+     "rows": [
+      {
+       "project": 4,
+       "hours": 1.0000000150474662e+30,
+       "fewest": 0.10000000149011612,
+       "most": 1.0000000150474662e+30
+      },
+      {
+       "project": 3,
+       "hours": 0.6000000014901161,
+       "fewest": 0.10000000149011612,
+       "most": 0.5
+      }
+     ],
+     "total": 2
+    },
+    {
+     "rows": [
+      {
+       "project": 1,
+       "hours": 16777216.0,
+       "fewest": 16777216.0,
+       "most": 16777216.0
+      },
+      {
+       "project": 3,
+       "hours": 0.6000000014901161,
+       "fewest": 0.10000000149011612,
+       "most": 0.5
+      },
+      {
+       "project": 4,
+       "hours": 0.10000000149011612,
+       "fewest": 0.10000000149011612,
+       "most": 0.10000000149011612
+      }
+     ],
+     "total": 3
+    },
+    {
+     "rows": [
+      {
+       "project": 1,
+       "hours": 16777216.0,
+       "fewest": 16777216.0,
+       "most": 16777216.0
+      },
+      {
+       "project": 3,
+       "hours": 0.6000000014901161,
+       "fewest": 0.10000000149011612,
+       "most": 0.5
+      },
+      {
+       "project": 2,
+       "hours": 0.5,
+       "fewest": 0.5,
+       "most": 0.5
+      },
+      {
+       "project": 4,
+       "hours": 0.10000000149011612,
+       "fewest": 0.10000000149011612,
+       "most": 0.10000000149011612
+      }
+     ],
+     "total": 4
+    },
+    {
+     "rows": [
+      {
+       "project": 1,
+       "hours": 16777216.0,
+       "fewest": 16777216.0,
+       "most": 16777216.0
+      },
+      {
+       "project": 2,
+       "hours": 0.5,
+       "fewest": 0.5,
+       "most": 0.5
+      },
+      {
+       "project": 3,
+       "hours": 0.10000000149011612,
+       "fewest": 0.10000000149011612,
+       "most": 0.10000000149011612
+      },
+      {
+       "project": 4,
+       "hours": 0.10000000149011612,
+       "fewest": 0.10000000149011612,
+       "most": 0.10000000149011612
+      }
+     ],
+     "total": 4
+    },
+    {
+     "rows": [
+      {
+       "project": 1,
+       "hours": 16777216.0,
+       "fewest": 16777216.0,
+       "most": 16777216.0
+      },
+      {
+       "project": 3,
+       "hours": 0.10000000149011612,
+       "fewest": 0.10000000149011612,
+       "most": 0.10000000149011612
+      },
+      {
+       "project": 4,
+       "hours": 0.10000000149011612,
+       "fewest": 0.10000000149011612,
+       "most": 0.10000000149011612
+      }
+     ],
+     "total": 3
+    },
+    {
+     "rows": [
+      {
+       "project": 1,
+       "hours": 16777216.0,
+       "fewest": 16777216.0,
+       "most": 16777216.0
+      },
+      {
+       "project": 3,
+       "hours": 0.10000000149011612,
+       "fewest": 0.10000000149011612,
+       "most": 0.10000000149011612
+      }
+     ],
+     "total": 2
+    },
+    {
+     "rows": [
+      {
+       "project": 1,
+       "hours": 33554432.0,
+       "fewest": 16777216.0,
+       "most": 16777216.0
+      },
+      {
+       "project": 3,
+       "hours": 0.10000000149011612,
+       "fewest": 0.10000000149011612,
+       "most": 0.10000000149011612
+      }
+     ],
+     "total": 2
+    },
+    {
+     "rows": [
+      {
+       "project": 1,
+       "hours": 33554432.0,
+       "fewest": 16777216.0,
+       "most": 16777216.0
+      },
+      {
+       "project": 3,
+       "hours": 0.10000000149011612,
+       "fewest": 0.10000000149011612,
+       "most": 0.10000000149011612
+      },
+      {
+       "project": 2,
+       "hours": 0.0,
+       "fewest": "-0",
+       "most": "-0"
+      }
+     ],
+     "total": 3
+    },
+    {
+     "rows": [
+      {
+       "project": 1,
+       "hours": 33554432.0,
+       "fewest": 16777216.0,
+       "most": 16777216.0
+      },
+      {
+       "project": 3,
+       "hours": -0.8999999985098839,
+       "fewest": -1.0,
+       "most": 0.10000000149011612
+      }
+     ],
+     "total": 2
+    },
+    {
+     "rows": [
+      {
+       "project": 3,
+       "hours": "inf",
+       "fewest": -1.0,
+       "most": "inf"
+      },
+      {
+       "project": 1,
+       "hours": 33554432.0,
+       "fewest": 16777216.0,
+       "most": 16777216.0
+      }
+     ],
+     "total": 2
+    },
+    {
+     "rows": [
+      {
+       "project": 3,
+       "hours": "inf",
+       "fewest": -1.0,
+       "most": "inf"
+      },
+      {
+       "project": 1,
+       "hours": 33554432.0,
+       "fewest": 16777216.0,
+       "most": 16777216.0
+      }
+     ],
+     "total": 2
+    },
+    {
+     "rows": [
+      {
+       "project": 3,
+       "hours": "inf",
+       "fewest": -1.0,
+       "most": "inf"
+      },
+      {
+       "project": 2,
+       "hours": 1.0000000150474662e+30,
+       "fewest": 1.0000000150474662e+30,
+       "most": 1.0000000150474662e+30
+      },
+      {
+       "project": 1,
+       "hours": 16777216.0,
+       "fewest": 16777216.0,
+       "most": 16777216.0
+      }
+     ],
+     "total": 3
+    },
+    {
+     "rows": [
+      {
+       "project": 2,
+       "hours": 1.0000000150474662e+30,
+       "fewest": -1.0,
+       "most": 1.0000000150474662e+30
+      },
+      {
+       "project": 1,
+       "hours": 16777216.0,
+       "fewest": 16777216.0,
+       "most": 16777216.0
+      },
+      {
+       "project": 3,
+       "hours": -1.0,
+       "fewest": -1.0,
+       "most": -1.0
+      }
+     ],
+     "total": 3
+    },
+    {
+     "rows": [
+      {
+       "project": 2,
+       "hours": 1.0000000150474662e+30,
+       "fewest": -1.0,
+       "most": 1.0000000150474662e+30
+      },
+      {
+       "project": 1,
+       "hours": 16777216.0,
+       "fewest": 16777216.0,
+       "most": 16777216.0
+      },
+      {
+       "project": 3,
+       "hours": -1.0,
+       "fewest": -1.0,
+       "most": -1.0
+      }
+     ],
+     "total": 3
+    },
+    {
+     "rows": [
+      {
+       "project": 1,
+       "hours": 16777216.0,
+       "fewest": 16777216.0,
+       "most": 16777216.0
+      },
+      {
+       "project": 2,
+       "hours": -0.8999999985098839,
+       "fewest": -1.0000000150474662e+30,
+       "most": 1.0000000150474662e+30
+      },
+      {
+       "project": 3,
+       "hours": -1.0,
+       "fewest": -1.0,
+       "most": -1.0
+      }
+     ],
+     "total": 3
+    }
+   ]
+  },
+  {
+   "view": "floating_hours.scxml",
+   "seed": 151314,
+   "steps": [
+    {
+     "put": {
+      "key": 4,
+      "row": {
+       "project": 4,
+       "assignee": 2,
+       "open": true,
+       "due": 37,
+       "title": "plan",
+       "points": 6,
+       "hours": 0.5,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 2,
+      "row": {
+       "project": 4,
+       "assignee": 2,
+       "open": true,
+       "due": 25,
+       "title": "test",
+       "points": 13,
+       "hours": -1.0,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 2,
+      "row": {
+       "project": 2,
+       "assignee": 1,
+       "open": false,
+       "due": 84,
+       "title": "ship",
+       "points": 8,
+       "hours": -1.0,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 5,
+      "row": {
+       "project": 3,
+       "assignee": 2,
+       "open": true,
+       "due": 84,
+       "title": "Build",
+       "points": 3,
+       "hours": -1.0,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "remove": 2
+    },
+    {
+     "put": {
+      "key": 8,
+      "row": {
+       "project": 1,
+       "assignee": 1,
+       "open": true,
+       "due": 89,
+       "title": "test",
+       "points": 1,
+       "hours": -1.0,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "remove": 5
+    },
+    {
+     "remove": 4
+    },
+    {
+     "remove": 8
+    },
+    {
+     "put": {
+      "key": 4,
+      "row": {
+       "project": 4,
+       "assignee": 1,
+       "open": true,
+       "due": 25,
+       "title": "test",
+       "points": 6,
+       "hours": 0.10000000149011612,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "remove": 4
+    },
+    {
+     "put": {
+      "key": 8,
+      "row": {
+       "project": 3,
+       "assignee": 2,
+       "open": false,
+       "due": 0,
+       "title": "test",
+       "points": 10,
+       "hours": "nan",
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "remove": 8
+    },
+    {
+     "put": {
+      "key": 9,
+      "row": {
+       "project": 1,
+       "assignee": 2,
+       "open": true,
+       "due": 98,
+       "title": "test",
+       "points": 2,
+       "hours": -1.0000000150474662e+30,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "remove": 9
+    },
+    {
+     "put": {
+      "key": 3,
+      "row": {
+       "project": 2,
+       "assignee": 2,
+       "open": true,
+       "due": 42,
+       "title": "Build",
+       "points": 10,
+       "hours": -1.0,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 5,
+      "row": {
+       "project": 4,
+       "assignee": 3,
+       "open": true,
+       "due": 37,
+       "title": "Build",
+       "points": 5,
+       "hours": "-0",
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 8,
+      "row": {
+       "project": 2,
+       "assignee": 3,
+       "open": false,
+       "due": 89,
+       "title": "ship",
+       "points": 8,
+       "hours": 1.0,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 1,
+      "row": {
+       "project": 3,
+       "assignee": 1,
+       "open": false,
+       "due": 63,
+       "title": "écrire",
+       "points": 3,
+       "hours": 1.0,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 4,
+      "row": {
+       "project": 2,
+       "assignee": 3,
+       "open": true,
+       "due": 20,
+       "title": "ship",
+       "points": 6,
+       "hours": 1.0,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "put": {
+      "key": 7,
+      "row": {
+       "project": 3,
+       "assignee": 2,
+       "open": true,
+       "due": 68,
+       "title": "Build",
+       "points": 8,
+       "hours": 0.5,
+       "relations_at": 0
+      }
+     }
+    },
+    {
+     "remove": 8
+    },
+    {
+     "remove": 5
+    },
+    {
+     "remove": 4
+    }
+   ],
+   "values": [
+    {
+     "rows": [
+      {
+       "project": 4,
+       "hours": 0.5,
+       "fewest": 0.5,
+       "most": 0.5
+      }
+     ],
+     "total": 1
+    },
+    {
+     "rows": [
+      {
+       "project": 4,
+       "hours": -0.5,
+       "fewest": -1.0,
+       "most": 0.5
+      }
+     ],
+     "total": 1
+    },
+    {
+     "rows": [
+      {
+       "project": 4,
+       "hours": 0.5,
+       "fewest": 0.5,
+       "most": 0.5
+      },
+      {
+       "project": 2,
+       "hours": -1.0,
+       "fewest": -1.0,
+       "most": -1.0
+      }
+     ],
+     "total": 2
+    },
+    {
+     "rows": [
+      {
+       "project": 4,
+       "hours": 0.5,
+       "fewest": 0.5,
+       "most": 0.5
+      },
+      {
+       "project": 2,
+       "hours": -1.0,
+       "fewest": -1.0,
+       "most": -1.0
+      },
+      {
+       "project": 3,
+       "hours": -1.0,
+       "fewest": -1.0,
+       "most": -1.0
+      }
+     ],
+     "total": 3
+    },
+    {
+     "rows": [
+      {
+       "project": 4,
+       "hours": 0.5,
+       "fewest": 0.5,
+       "most": 0.5
+      },
+      {
+       "project": 3,
+       "hours": -1.0,
+       "fewest": -1.0,
+       "most": -1.0
+      }
+     ],
+     "total": 2
+    },
+    {
+     "rows": [
+      {
+       "project": 4,
+       "hours": 0.5,
+       "fewest": 0.5,
+       "most": 0.5
+      },
+      {
+       "project": 1,
+       "hours": -1.0,
+       "fewest": -1.0,
+       "most": -1.0
+      },
+      {
+       "project": 3,
+       "hours": -1.0,
+       "fewest": -1.0,
+       "most": -1.0
+      }
+     ],
+     "total": 3
+    },
+    {
+     "rows": [
+      {
+       "project": 4,
+       "hours": 0.5,
+       "fewest": 0.5,
+       "most": 0.5
+      },
+      {
+       "project": 1,
+       "hours": -1.0,
+       "fewest": -1.0,
+       "most": -1.0
+      }
+     ],
+     "total": 2
+    },
+    {
+     "rows": [
+      {
+       "project": 1,
+       "hours": -1.0,
+       "fewest": -1.0,
+       "most": -1.0
+      }
+     ],
+     "total": 1
+    },
+    {
+     "rows": [],
+     "total": 0
+    },
+    {
+     "rows": [
+      {
+       "project": 4,
+       "hours": 0.10000000149011612,
+       "fewest": 0.10000000149011612,
+       "most": 0.10000000149011612
+      }
+     ],
+     "total": 1
+    },
+    {
+     "rows": [],
+     "total": 0
+    },
+    {
+     "rows": [
+      {
+       "project": 3,
+       "hours": "nan",
+       "fewest": "nan",
+       "most": "nan"
+      }
+     ],
+     "total": 1
+    },
+    {
+     "rows": [],
+     "total": 0
+    },
+    {
+     "rows": [
+      {
+       "project": 1,
+       "hours": -1.0000000150474662e+30,
+       "fewest": -1.0000000150474662e+30,
+       "most": -1.0000000150474662e+30
+      }
+     ],
+     "total": 1
+    },
+    {
+     "rows": [],
+     "total": 0
+    },
+    {
+     "rows": [
+      {
+       "project": 2,
+       "hours": -1.0,
+       "fewest": -1.0,
+       "most": -1.0
+      }
+     ],
+     "total": 1
+    },
+    {
+     "rows": [
+      {
+       "project": 4,
+       "hours": 0.0,
+       "fewest": "-0",
+       "most": "-0"
+      },
+      {
+       "project": 2,
+       "hours": -1.0,
+       "fewest": -1.0,
+       "most": -1.0
+      }
+     ],
+     "total": 2
+    },
+    {
+     "rows": [
+      {
+       "project": 2,
+       "hours": 0.0,
+       "fewest": -1.0,
+       "most": 1.0
+      },
+      {
+       "project": 4,
+       "hours": 0.0,
+       "fewest": "-0",
+       "most": "-0"
+      }
+     ],
+     "total": 2
+    },
+    {
+     "rows": [
+      {
+       "project": 3,
+       "hours": 1.0,
+       "fewest": 1.0,
+       "most": 1.0
+      },
+      {
+       "project": 2,
+       "hours": 0.0,
+       "fewest": -1.0,
+       "most": 1.0
+      },
+      {
+       "project": 4,
+       "hours": 0.0,
+       "fewest": "-0",
+       "most": "-0"
+      }
+     ],
+     "total": 3
+    },
+    {
+     "rows": [
+      {
+       "project": 2,
+       "hours": 1.0,
+       "fewest": -1.0,
+       "most": 1.0
+      },
+      {
+       "project": 3,
+       "hours": 1.0,
+       "fewest": 1.0,
+       "most": 1.0
+      },
+      {
+       "project": 4,
+       "hours": 0.0,
+       "fewest": "-0",
+       "most": "-0"
+      }
+     ],
+     "total": 3
+    },
+    {
+     "rows": [
+      {
+       "project": 3,
+       "hours": 1.5,
+       "fewest": 0.5,
+       "most": 1.0
+      },
+      {
+       "project": 2,
+       "hours": 1.0,
+       "fewest": -1.0,
+       "most": 1.0
+      },
+      {
+       "project": 4,
+       "hours": 0.0,
+       "fewest": "-0",
+       "most": "-0"
+      }
+     ],
+     "total": 3
+    },
+    {
+     "rows": [
+      {
+       "project": 3,
+       "hours": 1.5,
+       "fewest": 0.5,
+       "most": 1.0
+      },
+      {
+       "project": 2,
+       "hours": 0.0,
+       "fewest": -1.0,
+       "most": 1.0
+      },
+      {
+       "project": 4,
+       "hours": 0.0,
+       "fewest": "-0",
+       "most": "-0"
+      }
+     ],
+     "total": 3
+    },
+    {
+     "rows": [
+      {
+       "project": 3,
+       "hours": 1.5,
+       "fewest": 0.5,
+       "most": 1.0
+      },
+      {
+       "project": 2,
+       "hours": 0.0,
+       "fewest": -1.0,
+       "most": 1.0
+      }
+     ],
+     "total": 2
+    },
+    {
+     "rows": [
+      {
+       "project": 3,
+       "hours": 1.5,
+       "fewest": 0.5,
+       "most": 1.0
+      },
+      {
+       "project": 2,
+       "hours": -1.0,
+       "fewest": -1.0,
+       "most": -1.0
+      }
+     ],
+     "total": 2
+    }
+   ]
+  }
+ ]
+}

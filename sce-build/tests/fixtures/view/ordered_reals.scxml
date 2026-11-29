@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0151, D2: samples in the order of their floating numbers, by IEEE
+     754-2019 totalOrder: -0 before +0, and the NaN after the positive infinity. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="view"
+       name="ordered_reals">
+  <sce:import kind="event-schema" src="sample.scxml" as="Sample"/>
+  <sce:import kind="event-schema" src="sample_row.scxml" as="SampleRow"/>
+  <sce:table name="samples" type="map&lt;uint64, record:Sample&gt;[samples_max=100]" public="true"/>
+  <sce:query>
+    <sce:from table="samples" as="s"/>
+    <sce:select>
+      <sce:field name="id" expr="s.key"/>
+      <sce:field name="x" expr="s.row.x"/>
+    </sce:select>
+    <sce:order by="x asc"/>
+  </sce:query>
+  <sce:result type="record:SampleRow" key="id" bound="sample_rows=100"/>
+</scxml>

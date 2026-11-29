@@ -1,0 +1,113 @@
+# Mutation cases for "a view reads a table only through its filter" (docs/adr/0151,
+# D6 and D7, step 3 of its order of work).
+#
+# Run with
+# `scripts/mutate sce-build/tests/mutations/a_view_reads_a_table_only_through_its_filter.cases`.
+#
+# T1 says a view's value for a viewer is a function of what the viewer may read,
+# and it rests on two rules the reference evaluator keeps in
+# `backends/rust/view-reference/src/lifted.rs`: a table is read through its filter
+# before any other operator meets its rows (`through_its_filter`, the rule
+# `refusal_at` holds every plan to, which the build's `ViewPlan::verify` calls),
+# and a join of a lifted plan meets one viewer's rows with that viewer's alone
+# (`partners`). Each case below takes one of them away, and must do two things:
+#
+# - turn `sce-build/tests/a_change_outside_a_viewers_relations_leaves_its_value_byte_identical.rs`
+#   red: a change of rows the viewer may not read moves the viewer's value;
+# - make the proof of T1 fail: each case's edit of `lifted.rs` is a mutant of its
+#   entry in `docs/formal/proofs.json`, which `sce-codegen formal proofs` runs, and
+#   Verus refuses it, since the function no longer computes the specification of
+#   `backends/rust/formal-spec/view.rs` that T1 is proved over.
+#
+# The first case moves the filter of the first join's right side after the join,
+# in the build and in the rule together, so the build makes the plan and the
+# evaluator evaluates it. On an inner join the move changes no value (a selection
+# commutes with a join), so the killer is the left join of `task_projects.scxml`:
+# a task whose project the viewer may not read is dropped by the filter after the
+# join, and comes back when that project is removed.
+#
+# Anchors are literal slices of the source; an edit that moves one is reported
+# INCONCLUSIVE with the anchor quoted, never as a pass.
+
+mutation_tests -p sce-build --test a_change_outside_a_viewers_relations_leaves_its_value_byte_identical
+mutation_targets backends/rust/view-reference/src/lifted.rs sce-build/src/forge/view/build.rs
+
+# The filter of the first join's right side is read after the join: the join reads
+# the scan of the projects, every row of them, and the filter keeps the joined rows
+# whose project the viewer may read. Killed by
+# `a_change_outside_a_viewers_relations_leaves_a_left_join_of_a_filtered_table_byte_identical`.
+mutation_case "the filter is moved after the first join" <<'PY'
+edit("backends/rust/view-reference/src/lifted.rs",
+     r'''        (Step::Filter { .. }, _) => false,
+        (_, read) => !is_scan(read),
+''',
+     r'''        (Step::Filter { .. }, _) => true,
+        (_, _) => true,
+''')
+edit("sce-build/src/forge/view/build.rs",
+     r'''        let right = self.read(&join.table, &join.alias, false, join.line)?;
+''',
+     r'''        let moved = !self
+            .operators
+            .iter()
+            .any(|node| matches!(node.op, Operator::Join { .. }));
+        let mut right = self.read(&join.table, &join.alias, false, join.line)?;
+        if moved {
+            self.operators.pop();
+            right -= 1;
+        }
+''')
+edit("sce-build/src/forge/view/build.rs",
+     r'''        Ok(self.push(
+            Operator::Join {
+                left,
+                right,
+                kind: join.kind,
+                on,
+                by_right_key,
+                on_viewers,
+            },
+            columns,
+            key,
+            size,
+        ))
+''',
+     r'''        let joined = self.push(
+            Operator::Join {
+                left,
+                right,
+                kind: join.kind,
+                on,
+                by_right_key,
+                on_viewers: on_viewers || moved,
+            },
+            columns.clone(),
+            key.clone(),
+            size.clone(),
+        );
+        if !moved {
+            return Ok(joined);
+        }
+        Ok(self.push(
+            Operator::Filter {
+                input: joined,
+                table: join.table.clone(),
+            },
+            columns,
+            key,
+            size,
+        ))
+''')
+PY
+
+# A join of a lifted plan meets one viewer's rows of its left side with the rows of
+# its right side of every viewer, as if the viewer were dropped from its columns: a
+# project another viewer may read is met once more for that viewer. Killed by
+# `a_change_outside_a_viewers_relations_leaves_the_board_byte_identical` (a project is
+# counted once per viewer that reads it, so another viewer's relation moves the
+# count) and by the left join's test (a task meets a project another viewer reads).
+mutation_case "a join meets the rows of every viewer" <<'PY'
+edit("backends/rust/view-reference/src/lifted.rs",
+     r'''    if on_viewers || !right_carries {''',
+     r'''    if (on_viewers && false) || !right_carries {''')
+PY

@@ -1,0 +1,72 @@
+{
+ "tables": {
+  "tasks": [
+   {
+    "key": 1,
+    "row": {
+     "project": 1,
+     "assignee": 1,
+     "open": true,
+     "due": 3,
+     "title": "plan",
+     "points": 1,
+     "hours": 0.5,
+     "relations_at": 0
+    }
+   },
+   {
+    "key": 2,
+    "row": {
+     "project": 1,
+     "assignee": 2,
+     "open": true,
+     "due": 1,
+     "title": "build",
+     "points": 2,
+     "hours": 1,
+     "relations_at": 0
+    }
+   },
+   {
+    "key": 3,
+    "row": {
+     "project": 2,
+     "assignee": 1,
+     "open": false,
+     "due": 1,
+     "title": "test",
+     "points": 3,
+     "hours": 1.5,
+     "relations_at": 0
+    }
+   },
+   {
+    "key": 4,
+    "row": {
+     "project": 2,
+     "assignee": 3,
+     "open": true,
+     "due": 0,
+     "title": "ship",
+     "points": 5,
+     "hours": 2,
+     "relations_at": 0
+    }
+   },
+   {
+    "key": 5,
+    "row": {
+     "project": 3,
+     "assignee": 2,
+     "open": false,
+     "due": 2,
+     "title": "plan",
+     "points": 8,
+     "hours": 2.5,
+     "relations_at": 0
+    }
+   }
+  ]
+ },
+ "viewers": []
+}

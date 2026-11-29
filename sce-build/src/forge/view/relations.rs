@@ -190,11 +190,13 @@ pub(super) fn plan(
     }
 
     let tuples = SizeTerm::Bound(PlanBound::of(&bound));
+    let names = tuple_names(types, &record);
     Ok(RelationsPlan {
         tuples: TuplesTable {
             name: table.name.clone(),
             record,
             size: tuples.clone(),
+            names,
         },
         relations: relations
             .iter()
@@ -212,6 +214,35 @@ pub(super) fn plan(
 }
 
 /// Why the record `alias` is no relation tuple, where it is not one.
+/// The names of the values of each field of the tuple record `alias` that names
+/// a type or a relation as a value of an enum, by the numbers the enum declares.
+fn tuple_names(types: &TypeScope, alias: &str) -> BTreeMap<String, Vec<(i128, String)>> {
+    let Some(record) = types.records.get(alias) else {
+        return BTreeMap::new();
+    };
+    record
+        .fields
+        .iter()
+        .filter(|(name, _)| ["object_type", "relation", "subject_type"].contains(&name.as_str()))
+        .filter_map(|(name, ty)| {
+            let ValueType::Scalar(SceType::Enum(named)) = ty else {
+                return None;
+            };
+            let scoped = record
+                .scope
+                .enums
+                .get(&named.alias)
+                .or_else(|| types.enums.get(&named.alias))?;
+            let values = scoped
+                .variants
+                .iter()
+                .map(|variant| (variant.value, variant.name.clone()))
+                .collect();
+            Some((name.clone(), values))
+        })
+        .collect()
+}
+
 fn tuple_shape_refusal(types: &TypeScope, alias: &str) -> Option<String> {
     let Some(record) = types.records.get(alias) else {
         return Some(format!(
