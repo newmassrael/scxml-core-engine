@@ -1903,6 +1903,78 @@ pub enum ValidationError {
     )]
     AlgorithmParamContract { name: String, contract: String },
 
+    /// docs/adr/0166, D4: an operation on a value of a type parameter, or a
+    /// rule of the language at one, whose condition the parameter's declared
+    /// classes do not entail. `place` is where it is written, `rule` the
+    /// operation or the position, `parameter` the parameter (the record's
+    /// `actual`, with its sigil), `declared` its declaration, `requirement`
+    /// what meets the rule, and `classes` the classes any one of which would
+    /// (the record's `expected`), none where no class does.
+    ///
+    /// Wire code: `type-param/class-not-held`.
+    #[error(
+        "{place}: {rule}, at the type parameter `${parameter}` ({declared}), needs \
+         {requirement} (docs/adr/0166, D4)"
+    )]
+    ClassNotHeld {
+        place: String,
+        rule: String,
+        parameter: String,
+        declared: String,
+        requirement: String,
+        classes: Vec<String>,
+    },
+
+    /// docs/adr/0166, D3: a field a later revision of a generic event schema
+    /// adds (`sce:since`) whose type holds a type parameter, and which is
+    /// neither an optional value, read absent, nor a list, read empty, nor a
+    /// parameter of a numeric class with a literal default every member holds.
+    /// No other literal is of every type a parameter ranges over. `field` is
+    /// the field, `written` its type (the record's `actual`), `parameter` the
+    /// parameter it holds.
+    ///
+    /// Wire code: `type-param/added-field-without-default`.
+    #[error(
+        "<data id=\"{field}\"> sce:type=\"{written}\": a field a later revision adds whose \
+         type holds the type parameter `${parameter}` is an optional value, read absent, or a \
+         list, read empty, or a parameter of a numeric class with a literal default every \
+         member holds; no other literal is of every type (docs/adr/0166, D3)"
+    )]
+    AddedFieldWithoutDefault {
+        field: String,
+        written: String,
+        parameter: String,
+    },
+
+    /// docs/adr/0166, D3: a revision of a generic that adds a parameter: a
+    /// field a later revision adds names one no field of the first revision
+    /// names. A revision keeps its generic's parameters, and a generic with
+    /// others is a new family under an event of its own. `field` is the
+    /// field, `parameter` the parameter (the record's `actual`).
+    ///
+    /// Wire code: `type-param/revision-changes-parameters`.
+    #[error(
+        "<data id=\"{field}\">: a field a later revision adds names the parameter \
+         `${parameter}`, which no field of the first revision names, and a revision keeps its \
+         generic's parameters: a generic with others is a new family, under an event of its \
+         own (docs/adr/0166, D3)"
+    )]
+    RevisionChangesParameters { field: String, parameter: String },
+
+    /// docs/adr/0166, D3: an instance of a parametric event schema imported by
+    /// a statechart, whose every imported schema is the schema of an event it
+    /// takes or sends. An event's name names one schema, and a family is many,
+    /// so an instance is a record and no event's schema. `src` is the import
+    /// (the record's `actual`), `event` the family's event.
+    ///
+    /// Wire code: `type-param/instance-as-event`.
+    #[error(
+        "<sce:import src=\"{src}\">: an instance of the parametric schema of `{event}` is a \
+         record and no event's schema, since an event's name names one schema and a family \
+         is many; a schema of its own holds the instance as a field (docs/adr/0166, D3)"
+    )]
+    InstanceAsEvent { src: String, event: String },
+
     /// docs/adr/0101, section 4.4: the largest encoding of a value of `ty` at
     /// `place` is past 2^64 - 1 bytes, so the build has no number to size an
     /// encode, a buffer or a slot by. Raised where `C` of a CBOR codec's entry
@@ -7038,6 +7110,19 @@ pub enum ImportError {
     /// Wire code: `type-param/argument-unknown`.
     #[error("{site}: {argument} {reason} (docs/adr/0166, D3)")]
     ArgumentUnknown {
+        site: String,
+        argument: String,
+        reason: String,
+    },
+
+    /// docs/adr/0166, D3 and D4: an argument outside its parameter's classes,
+    /// a bound below its parameter's `min`, or an algorithm whose signature
+    /// does not fit the declared one at the type arguments. `argument` names
+    /// it (the record's `actual`), `reason` where it fails.
+    ///
+    /// Wire code: `type-param/argument-outside-class`.
+    #[error("{site}: {argument} {reason} (docs/adr/0166, D3)")]
+    ArgumentOutsideClass {
         site: String,
         argument: String,
         reason: String,

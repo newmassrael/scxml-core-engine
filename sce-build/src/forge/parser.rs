@@ -619,6 +619,11 @@ pub fn parse_forge_with_imports_and_plugin(
     // not define for its element, and these parsers read only what they know
     // (`crate::scxml_attributes` says what that let through).
     crate::scxml_attributes::refuse_unknown_scxml_attributes(&root, diag)?;
+    // docs/adr/0166, D4: a generic is checked once, here where it is read,
+    // with its parameters abstract and at each member of a numeric class.
+    // After the read ledger has closed, since the judgement at a member reads
+    // the document again, with a ledger of its own.
+    crate::forge::check_once::check(&root, content, label, kind, &parameters)?;
 
     Ok(Some(ParsedForge {
         document,
@@ -1914,6 +1919,16 @@ fn read_union_body(
         let record = match node.attribute("record").map(str::trim) {
             None => None,
             Some(alias) if records.iter().any(|r| r == alias) => Some(alias.to_string()),
+            // docs/adr/0166, D2: a case that is a type parameter, which the
+            // reader has held to name one the document declares, and the
+            // check once to hold the class `record`.
+            Some(written)
+                if written
+                    .strip_prefix('$')
+                    .is_some_and(crate::forge::value_type::is_parameter_name) =>
+            {
+                Some(written.to_string())
+            }
             Some(alias) => {
                 return Err(located(
                     &node,
@@ -16264,6 +16279,12 @@ fn read_field_revision(
                 },
             ));
         }
+        // docs/adr/0166, D3: a field a later revision adds whose type is a type
+        // parameter is judged by the check once, which knows the parameter's
+        // classes: only a numeric one has a literal of every member, which is
+        // held to each member where the document is read at it
+        // ([`crate::forge::check_once`]).
+        (Some(_), _) if matches!(field.sce_type, ValueType::Param { .. }) => {}
         (Some(added), None) => {
             return Err(located(
                 data,

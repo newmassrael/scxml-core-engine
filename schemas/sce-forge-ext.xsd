@@ -1212,11 +1212,18 @@
        That the cases and the variants are one to one, and that no case's
        record declares the tag's key, are the parser's and the import
        check's rules (`validation/union-cases`,
-       `validation/union-tag-collision`), each with its own diagnostic. -->
+       `validation/union-tag-collision`), each with its own diagnostic.
+
+       In a generic union `record` may be a type parameter, `$R`
+       (docs/adr/0166, D2), so it is `xs:string` and the parser owns its
+       refusals: an alias no import gives (`validation/invalid-attribute`),
+       a parameter the document does not declare
+       (`type-param/unknown-parameter`), and one that does not hold the class
+       `record` (`type-param/class-not-held`). -->
   <xs:element name="case">
     <xs:complexType>
       <xs:attribute name="variant" type="xs:string" use="required"/>
-      <xs:attribute name="record" type="xs:NCName"/>
+      <xs:attribute name="record" type="xs:string"/>
     </xs:complexType>
   </xs:element>
 

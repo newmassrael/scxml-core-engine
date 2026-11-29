@@ -5351,6 +5351,10 @@ pub fn compile_forge_from_parsed(
 ) -> Result<generator::GeneratedOutput, forge::error::Located<forge::error::ForgeError>> {
     use forge::error::Located;
 
+    // docs/adr/0166, D3 and D4: what each import passes a generic, held to
+    // the generic's parameters before any import is read as an instance.
+    forge::check_once::check_imports(parsed, base_dir, label.diagnostic_label)?;
+
     // docs/adr/0166, D6: the root document held to the arguments the command
     // line gives it. A generic generates nothing of its own, each instance
     // being the document its arguments make, so none reaches a generator.

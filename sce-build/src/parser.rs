@@ -3104,6 +3104,31 @@ impl SCXMLParser {
                 |error: ImportError| Located::new(error.into(), diag_label, import.line, None);
             let source = crate::forge::import_source::ImportSource::read(base_dir, import)
                 .map_err(|error| Located::new(error.into(), diag_label, import.line, None))?;
+            // docs/adr/0166, D3: every event schema a statechart imports is the
+            // schema of an event it takes or sends, and an event's name names
+            // one schema, so an instance of a parametric schema, a record of a
+            // family of many, is refused here, at the import.
+            if import.kind == ForgeKind::EventSchema && !import.arguments.is_empty() {
+                let generic = crate::forge::parser::parse_forge_with_imports(
+                    &source.content,
+                    source.label(),
+                )?;
+                if let Some(ForgeDocument::EventSchema(schema)) = generic
+                    .filter(|generic| !generic.parameters.is_empty())
+                    .map(|generic| generic.document)
+                {
+                    return Err(Located::new(
+                        crate::forge::error::ValidationError::InstanceAsEvent {
+                            src: import.src.clone(),
+                            event: schema.event_name,
+                        }
+                        .into(),
+                        diag_label,
+                        import.line,
+                        None,
+                    ));
+                }
+            }
             // A defect of the sibling is reported at the sibling, in its own words.
             let Some(parsed) = source.parse()? else {
                 return Err(at_the_import(ImportError::NotForge {

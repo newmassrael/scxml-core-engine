@@ -11817,7 +11817,7 @@ assertions is held to.
 
 ---
 
-## Appendix — `DiagnosticCode` index (607 codes)
+## Appendix — `DiagnosticCode` index (612 codes)
 
 This appendix is the **drift-guarded coverage target** for the
 `acceptance_doc_covers_every_code` test. Every slash-path string in
@@ -12393,6 +12393,11 @@ Codes that the author can avoid by writing a better SCXML /
 | `type-param/argument-missing` | Import |
 | `type-param/argument-unknown` | Import |
 | `type-param/argument-flag-in-a-set` | Cli |
+| `type-param/class-not-held` | Validation |
+| `type-param/argument-outside-class` | Import |
+| `type-param/added-field-without-default` | Validation |
+| `type-param/revision-changes-parameters` | Validation |
+| `type-param/instance-as-event` | Validation |
 
 ### Diagnostic-only
 

@@ -1,0 +1,744 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+//! A generic document is checked once, under the classes of its parameters
+//! (docs/adr/0166, D4, step 3 of its order of work): every rule of the
+//! language that admits a type by a condition is met at a parameter only where
+//! its declared classes entail the condition (`check_once::RULES`), an
+//! operation on a value of a parameter only where a class grants it, and a
+//! parameter of a numeric class is judged at each member of its class, several
+//! at each combination of their members. What an import passes a generic is
+//! held to its parameters' classes, `min`s and signatures.
+//!
+//! The documents are judged where every reader reads one
+//! (`parse_forge_with_imports`); an import's arguments where the importer's
+//! imports are read for generation (`check_once::check_imports`), from
+//! documents written beside each other in a directory of their own.
+
+use std::path::Path;
+
+use sce_build::forge::check_once::{check_imports, rule, Site};
+use sce_build::forge::diagnostic::{DiagnosticCode, ToDiagnostics};
+use sce_build::forge::error::{ForgeError, Located, ValidationError};
+use sce_build::forge::model::ParsedForge;
+use sce_build::forge::parser::parse_forge_with_imports;
+use sce_build::DocumentLabel;
+use tempfile::tempdir;
+
+const LABEL: DocumentLabel<'static> = DocumentLabel {
+    identifier: "probe",
+    diagnostic_label: "probe.scxml",
+};
+
+/// An algorithm `probe` whose root holds `declarations`, whose signature holds
+/// `signature` and whose body holds `body`.
+fn algorithm(declarations: &str, signature: &str, body: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="algorithm" name="probe">
+{declarations}
+  <sce:signature>
+{signature}
+  </sce:signature>
+  <sce:body>
+{body}
+  </sce:body>
+</scxml>
+"#
+    )
+}
+
+/// An event schema `entry` of revision `revision` whose root holds
+/// `declarations` and whose datamodel holds `fields`.
+fn schema(revision: u32, declarations: &str, fields: &str) -> String {
+    let revision = if revision > 1 {
+        format!(r#" sce:revision="{revision}""#)
+    } else {
+        String::new()
+    };
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="entry" sce:event-name="probe.entry"{revision}>
+{declarations}
+  <datamodel>
+{fields}
+  </datamodel>
+</scxml>
+"#
+    )
+}
+
+/// A union `choice` over the enum `Kind` whose case `full` is the type
+/// parameter `R`, declared of `classes`.
+fn union(classes: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="union" name="choice">
+  <sce:type-param name="R" of="{classes}"/>
+  <sce:import kind="enum" src="kind.scxml" as="Kind"/>
+  <datamodel>
+    <data id="kind" sce:type="enum:Kind">
+      <sce:case variant="empty"/>
+      <sce:case variant="full" record="$R"/>
+    </data>
+  </datamodel>
+</scxml>
+"#
+    )
+}
+
+/// A CBOR codec `wrap` whose one entry is the type parameter `V`, declared of
+/// `classes`, and whose root says `may_fail` of its encode.
+fn codec(classes: &str, may_fail: bool) -> String {
+    let may_fail = if may_fail {
+        r#" sce:encode-may-fail="true""#
+    } else {
+        ""
+    };
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:encoding="cbor" sce:codec-format="2" name="wrap" version="1.0"{may_fail}>
+  <sce:type-param name="V" of="{classes}"/>
+  <datamodel>
+    <data id="raw" sce:type="bytes" sce:direction="in"/>
+    <data id="value" sce:type="$V" sce:key="0" sce:direction="out"/>
+  </datamodel>
+</scxml>
+"#
+    )
+}
+
+fn parse(text: &str) -> ParsedForge {
+    parse_forge_with_imports(text, LABEL)
+        .unwrap_or_else(|e| panic!("the generic is accepted: {e:?}"))
+        .expect("a forge document")
+}
+
+fn refused(text: &str) -> Located<ForgeError> {
+    match parse_forge_with_imports(text, LABEL) {
+        Ok(_) => panic!("the generic is refused:\n{text}"),
+        Err(refused) => refused,
+    }
+}
+
+/// The wire code of a refusal.
+fn code_of(err: &Located<ForgeError>) -> DiagnosticCode {
+    err.error.to_diagnostics()[0].code
+}
+
+/// The rule and the parameter of a `type-param/class-not-held` refusal.
+fn class_not_held(err: &Located<ForgeError>) -> (String, String) {
+    match &err.error {
+        ForgeError::Validation(refusal) => match refusal.as_ref() {
+            ValidationError::ClassNotHeld {
+                rule, parameter, ..
+            } => (rule.clone(), parameter.clone()),
+            other => panic!("type-param/class-not-held, got {other:?}"),
+        },
+        other => panic!("type-param/class-not-held, got {other:?}"),
+    }
+}
+
+/// The position the table of rules names `site` by.
+fn position(site: Site) -> String {
+    rule(site)
+        .expect("the table of rules states the rule")
+        .position
+        .to_string()
+}
+
+/// Assert `text` is refused by the rule at `site`, at the parameter
+/// `parameter`.
+fn refused_by(text: &str, site: Site, parameter: &str) {
+    let err = refused(text);
+    assert!(
+        matches!(code_of(&err), DiagnosticCode::TypeParamClassNotHeld),
+        "{}: {err}",
+        code_of(&err).as_str()
+    );
+    assert_eq!(
+        class_not_held(&err),
+        (position(site), parameter.to_string())
+    );
+}
+
+/// Assert `text` is refused for the operation `operation` on a value of
+/// `parameter`.
+fn refused_operation(text: &str, operation: &str, parameter: &str) {
+    let err = refused(text);
+    assert!(
+        matches!(code_of(&err), DiagnosticCode::TypeParamClassNotHeld),
+        "{}: {err}",
+        code_of(&err).as_str()
+    );
+    assert_eq!(
+        class_not_held(&err),
+        (operation.to_string(), parameter.to_string())
+    );
+}
+
+/// The `actual` of each `reached-from` site of a refusal, in order.
+fn members_named(err: &Located<ForgeError>) -> Vec<String> {
+    err.related()
+        .iter()
+        .filter_map(|site| site.actual.clone())
+        .collect()
+}
+
+// ── An accepted case for each class ─────────────────────────────────────────
+
+#[test]
+fn each_class_admits_what_it_grants() {
+    // present: the value of an optional; an algorithm's slot asks wire inside.
+    parse(&algorithm(
+        r#"  <sce:type-param name="T" of="present wire"/>"#,
+        r#"    <sce:param name="x" type="optional&lt;$T&gt;"/>
+    <sce:return type="bool"/>"#,
+        r#"    <sce:return expr="x !== null"/>"#,
+    ));
+    // wire: an event schema's field.
+    parse(&schema(
+        1,
+        r#"  <sce:type-param name="E" of="wire"/>"#,
+        r#"    <data id="element" sce:type="$E" sce:direction="in"/>"#,
+    ));
+    // key: `===`, and a map's key.
+    parse(&algorithm(
+        r#"  <sce:type-param name="K" of="key"/>"#,
+        r#"    <sce:param name="a" type="$K"/>
+    <sce:param name="b" type="$K"/>
+    <sce:param name="m" type="map&lt;$K, uint8&gt;"/>
+    <sce:return type="bool"/>"#,
+        r#"    <sce:return expr="a === b"/>"#,
+    ));
+    // scalar: a local initialised whole, and a list's element.
+    parse(&algorithm(
+        r#"  <sce:type-param name="T" of="scalar"/>"#,
+        r#"    <sce:param name="x" type="$T"/>
+    <sce:param name="xs" type="list&lt;$T&gt;"/>
+    <sce:return type="$T"/>"#,
+        r#"    <sce:var name="y" type="$T" init="x"/>
+    <sce:return expr="y"/>"#,
+    ));
+    // fixed: a parameter's value returned where a value of its type is.
+    parse(&algorithm(
+        r#"  <sce:type-param name="T" of="fixed"/>"#,
+        r#"    <sce:param name="x" type="$T"/>
+    <sce:return type="$T"/>"#,
+        r#"    <sce:return expr="x"/>"#,
+    ));
+    // record: a union's case.
+    parse(&union("record"));
+    // cbor: a CBOR codec's entry, the codec saying its encode may refuse.
+    parse(&codec("cbor", true));
+    // integer, unsigned, signed and float: a number's operations, judged at
+    // each member.
+    for (classes, body) in [
+        ("integer", r#"    <sce:return expr="x &amp; 1"/>"#),
+        (
+            "unsigned",
+            r#"    <sce:if cond="x === _x.types.$W.min">
+      <sce:return expr="x"/>
+    </sce:if>
+    <sce:return expr="x &amp; 1"/>"#,
+        ),
+        ("signed", r#"    <sce:return expr="x &amp; 1"/>"#),
+        ("float", r#"    <sce:return expr="x * 2.0"/>"#),
+    ] {
+        let declarations = format!(r#"  <sce:type-param name="W" of="{classes}"/>"#);
+        parse(&algorithm(
+            &declarations,
+            r#"    <sce:param name="x" type="$W"/>
+    <sce:return type="$W"/>"#,
+            body,
+        ));
+    }
+}
+
+#[test]
+fn the_classes_an_import_needs_are_held_by_the_importers_parameter() {
+    let dir = tempdir().expect("tempdir");
+    write_record_and_codec(dir.path(), "entry", "cbor");
+    // entry: a field of a record an algorithm names; cbor: the type a CBOR
+    // codec is imported at.
+    let importer = parse(&importer_of("entry cbor"));
+    check_imports(&importer, dir.path(), "probe.scxml").expect("the imports are accepted");
+}
+
+// ── class-not-held at each rule of the table ────────────────────────────────
+
+#[test]
+fn each_rule_of_the_table_refuses_a_parameter_whose_classes_do_not_entail_it() {
+    // The value of an optional, at a parameter that is wire and may be absent.
+    refused_by(
+        &algorithm(
+            r#"  <sce:type-param name="T" of="wire"/>"#,
+            r#"    <sce:param name="x" type="optional&lt;$T&gt;"/>
+    <sce:return type="bool"/>"#,
+            r#"    <sce:return expr="x !== null"/>"#,
+        ),
+        Site::Optional,
+        "T",
+    );
+    // A map's key.
+    refused_by(
+        &algorithm(
+            r#"  <sce:type-param name="K" of="wire"/>"#,
+            r#"    <sce:param name="m" type="map&lt;$K, uint8&gt;"/>
+    <sce:return type="bool"/>"#,
+            r#"    <sce:return expr="true"/>"#,
+        ),
+        Site::Key,
+        "K",
+    );
+    // An event schema's field.
+    refused_by(
+        &schema(
+            1,
+            r#"  <sce:type-param name="E"/>"#,
+            r#"    <data id="element" sce:type="$E" sce:direction="in"/>"#,
+        ),
+        Site::SchemaField,
+        "E",
+    );
+    // A CBOR codec's entry.
+    refused_by(&codec("present", true), Site::CborEntry, "V");
+    // A type inside another type of an algorithm's slot: a map's value.
+    refused_by(
+        &algorithm(
+            r#"  <sce:type-param name="V"/>"#,
+            r#"    <sce:param name="m" type="map&lt;uint8, $V&gt;"/>
+    <sce:return type="bool"/>"#,
+            r#"    <sce:return expr="true"/>"#,
+        ),
+        Site::Nested,
+        "V",
+    );
+    // The return of an algorithm that does not declare may-fail.
+    refused_by(
+        &algorithm(
+            r#"  <sce:type-param name="T"/>"#,
+            r#"    <sce:param name="x" type="$T"/>
+    <sce:return type="$T"/>"#,
+            r#"    <sce:return expr="x"/>"#,
+        ),
+        Site::TotalReturn,
+        "T",
+    );
+    // A list an algorithm holds, of a key alone: a text is a key and no list
+    // element there.
+    refused_by(
+        &algorithm(
+            r#"  <sce:type-param name="E" of="key"/>"#,
+            r#"    <sce:param name="xs" type="list&lt;$E&gt;"/>
+    <sce:return type="bool"/>"#,
+            r#"    <sce:return expr="true"/>"#,
+        ),
+        Site::ListElement,
+        "E",
+    );
+    // A local of $T initialised whole, without scalar.
+    refused_by(
+        &algorithm(
+            r#"  <sce:type-param name="T" of="key"/>"#,
+            r#"    <sce:param name="x" type="$T"/>
+    <sce:return type="bool"/>"#,
+            r#"    <sce:var name="y" type="$T" init="x"/>
+    <sce:return expr="y === x"/>"#,
+        ),
+        Site::WholeLocal,
+        "T",
+    );
+    // id(x: $T) -> $T without fixed: a text's view is no text of its bound.
+    refused_by(
+        &algorithm(
+            r#"  <sce:type-param name="T" of="key"/>"#,
+            r#"    <sce:param name="x" type="$T"/>
+    <sce:return type="$T"/>"#,
+            r#"    <sce:return expr="x"/>"#,
+        ),
+        Site::ViewInPlace,
+        "T",
+    );
+    // A union's case, at a parameter that is fixed and no record.
+    refused_by(&union("fixed"), Site::UnionCase, "R");
+    // A CBOR codec at a parameter, without sce:encode-may-fail.
+    refused_by(&codec("cbor", false), Site::CborCodec, "V");
+}
+
+#[test]
+fn a_rule_an_import_puts_the_importers_parameter_under_is_held_there() {
+    let dir = tempdir().expect("tempdir");
+    // A field of a record an algorithm names, at a parameter that is wire.
+    write_record_and_codec(dir.path(), "wire", "cbor");
+    let importer = parse(&importer_of("wire cbor"));
+    let err = check_imports(&importer, dir.path(), "probe.scxml").expect_err("refused");
+    assert!(
+        matches!(code_of(&err), DiagnosticCode::TypeParamClassNotHeld),
+        "{}: {err}",
+        code_of(&err).as_str()
+    );
+    assert_eq!(
+        class_not_held(&err),
+        (position(Site::RecordField), "T".to_string())
+    );
+    // The type a CBOR codec is imported at, at a parameter that is entry and
+    // has no one CBOR form declared.
+    write_record_and_codec(dir.path(), "entry", "wire");
+    let importer = parse(&importer_of("entry"));
+    let err = check_imports(&importer, dir.path(), "probe.scxml").expect_err("refused");
+    assert_eq!(
+        class_not_held(&err),
+        (position(Site::CborImport), "T".to_string())
+    );
+}
+
+// ── The operations a class grants ───────────────────────────────────────────
+
+#[test]
+fn an_operation_no_class_of_the_parameter_grants_is_refused() {
+    let compare = |classes: &str, expr: &str| {
+        algorithm(
+            &format!(r#"  <sce:type-param name="T"{classes}/>"#),
+            r#"    <sce:param name="a" type="$T"/>
+    <sce:param name="b" type="$T"/>
+    <sce:return type="bool"/>"#,
+            &format!(r#"    <sce:return expr="{expr}"/>"#),
+        )
+    };
+    // `===` at a parameter of no class, and of a class that is no key.
+    refused_operation(&compare("", "a === b"), "`===`", "T");
+    refused_operation(&compare(r#" of="wire""#, "a !== b"), "`!==`", "T");
+    // A number's order at a key.
+    refused_operation(&compare(r#" of="key""#, "a &lt; b"), "`<`", "T");
+    // A field read, which no class grants.
+    refused_operation(
+        &compare(r#" of="key entry""#, "a.size === 0"),
+        "a read of `.size`",
+        "T",
+    );
+    // A condition.
+    refused_operation(
+        &algorithm(
+            r#"  <sce:type-param name="T" of="key"/>"#,
+            r#"    <sce:param name="a" type="$T"/>
+    <sce:return type="bool"/>"#,
+            r#"    <sce:if cond="a">
+      <sce:return expr="true"/>
+    </sce:if>
+    <sce:return expr="false"/>"#,
+        ),
+        "a condition",
+        "T",
+    );
+    // A number's width at a parameter of no numeric class.
+    refused_operation(
+        &algorithm(
+            r#"  <sce:type-param name="T" of="key"/>"#,
+            r#"    <sce:param name="a" type="$T"/>
+    <sce:return type="uint32"/>"#,
+            r#"    <sce:return expr="_x.types.$T.bits"/>"#,
+        ),
+        "`_x.types.$T.bits`",
+        "T",
+    );
+    // The same comparison is accepted where key holds.
+    parse(&compare(r#" of="key""#, "a === b"));
+}
+
+// ── Numeric classes, at each member ─────────────────────────────────────────
+
+/// An algorithm of a `$W` of `unsigned` that holds `literal` in a local of `$W`.
+fn masked(literal: &str) -> String {
+    algorithm(
+        r#"  <sce:type-param name="W" of="unsigned"/>"#,
+        r#"    <sce:param name="x" type="$W"/>
+    <sce:return type="$W"/>"#,
+        &format!(
+            r#"    <sce:var name="mask" type="$W" init="{literal}"/>
+    <sce:return expr="x &amp; mask"/>"#
+        ),
+    )
+}
+
+#[test]
+fn a_numeric_parameter_is_judged_at_each_member_and_a_refusal_names_it() {
+    // 0x1FF fits uint16, uint32 and uint64, and no uint8.
+    let err = refused(&masked("0x1FF"));
+    assert!(
+        matches!(code_of(&err), DiagnosticCode::ExpressionLiteralOutOfRange),
+        "{}: {err}",
+        code_of(&err).as_str()
+    );
+    assert_eq!(members_named(&err), ["$W = uint8"]);
+    // Placed at the generic's own line, the local's.
+    assert_eq!(err.location.line, Some(10));
+    // A literal every member holds is accepted at each.
+    parse(&masked("0xFF"));
+}
+
+/// An algorithm of `$A` of `unsigned` and `$B` of `signed` that holds
+/// `_x.types.$B.bits * factor` in a local of `$A`.
+fn scaled(factor: u32) -> String {
+    algorithm(
+        r#"  <sce:type-param name="A" of="unsigned"/>
+  <sce:type-param name="B" of="signed"/>"#,
+        r#"    <sce:param name="x" type="$A"/>
+    <sce:param name="y" type="$B"/>
+    <sce:return type="$A"/>"#,
+        &format!(
+            r#"    <sce:var name="d" type="$A" init="_x.types.$B.bits * {factor}"/>
+    <sce:if cond="y &gt; 0">
+      <sce:return expr="x"/>
+    </sce:if>
+    <sce:return expr="x &amp; d"/>"#
+        ),
+    )
+}
+
+#[test]
+fn two_numeric_parameters_are_judged_at_each_combination_and_a_refusal_names_it() {
+    // 64 * 4 = 256 is no uint8, and 32 * 4 = 128 is: the one combination
+    // refused is uint8 with int64.
+    let err = refused(&scaled(4));
+    assert_eq!(members_named(&err), ["$A = uint8", "$B = int64"]);
+    // 64 * 2 = 128 lands in every member of $A.
+    parse(&scaled(2));
+}
+
+// ── Revisions of a generic schema ───────────────────────────────────────────
+
+#[test]
+fn a_revision_adds_a_field_of_a_parameter_only_where_a_reader_takes_it_without_a_literal() {
+    let declares = r#"  <sce:type-param name="E" of="key entry"/>"#;
+    let first = r#"    <data id="element" sce:type="$E" sce:direction="in"/>"#;
+    // A field of $E a later revision adds has no literal of every type.
+    let err = refused(&schema(
+        2,
+        declares,
+        &format!(
+            r#"{first}
+    <data id="extra" sce:type="$E" sce:direction="in" sce:since="2"/>"#
+        ),
+    ));
+    assert!(
+        matches!(
+            code_of(&err),
+            DiagnosticCode::TypeParamAddedFieldWithoutDefault
+        ),
+        "{}: {err}",
+        code_of(&err).as_str()
+    );
+    // An optional one reads absent, and a list one reads empty.
+    parse(&schema(
+        2,
+        declares,
+        &format!(
+            r#"{first}
+    <data id="maybe" sce:type="optional&lt;$E&gt;" sce:direction="in" sce:since="2"/>
+    <data id="many" sce:type="list&lt;$E&gt;[4]" sce:direction="in" sce:since="2"/>"#
+        ),
+    ));
+    // A numeric parameter's literal default is accepted where every member
+    // holds it, and refused, naming the member, where one does not.
+    let numeric = |default: &str| {
+        schema(
+            2,
+            r#"  <sce:type-param name="W" of="unsigned"/>"#,
+            &format!(
+                r#"    <data id="count" sce:type="$W" sce:direction="in"/>
+    <data id="limit" sce:type="$W" sce:direction="in" sce:since="2" sce:default="{default}"/>"#
+            ),
+        )
+    };
+    parse(&numeric("7"));
+    let err = refused(&numeric("300"));
+    assert_eq!(members_named(&err), ["$W = uint8"]);
+}
+
+#[test]
+fn a_revision_that_adds_a_parameter_is_refused() {
+    let err = refused(&schema(
+        2,
+        r#"  <sce:type-param name="E" of="key entry"/>
+  <sce:type-param name="F" of="key entry"/>"#,
+        r#"    <data id="element" sce:type="$E" sce:direction="in"/>
+    <data id="other" sce:type="optional&lt;$F&gt;" sce:direction="in" sce:since="2"/>"#,
+    ));
+    assert!(
+        matches!(
+            code_of(&err),
+            DiagnosticCode::TypeParamRevisionChangesParameters
+        ),
+        "{}: {err}",
+        code_of(&err).as_str()
+    );
+}
+
+// ── An import's arguments ───────────────────────────────────────────────────
+
+/// The fixtures of `sce-build/tests/fixtures/type_param/`, with
+/// `ordered_first.scxml` rewritten by `rewrite`, written into `dir`; the
+/// rewritten importer parsed.
+fn ordered_first(dir: &Path, rewrite: impl Fn(String) -> String) -> ParsedForge {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/type_param");
+    for name in ["first_of.scxml", "less_than.scxml", "generic_entry.scxml"] {
+        std::fs::copy(fixtures.join(name), dir.join(name)).expect("copy the fixture");
+    }
+    let importer =
+        std::fs::read_to_string(fixtures.join("ordered_first.scxml")).expect("read the importer");
+    parse(&rewrite(importer))
+}
+
+/// The refusal of `importer`'s imports, read from `dir`.
+fn imports_refused(importer: &ParsedForge, dir: &Path) -> Located<ForgeError> {
+    check_imports(importer, dir, "ordered_first.scxml").expect_err("the import is refused")
+}
+
+#[test]
+fn an_argument_outside_its_parameters_class_min_or_signature_is_refused() {
+    let dir = tempdir().expect("tempdir");
+    // Every argument holds its parameter: uint32 is a key, and less_than
+    // takes two uint32 and returns a bool.
+    let importer = ordered_first(dir.path(), |text| text);
+    check_imports(&importer, dir.path(), "ordered_first.scxml").expect("the arguments fit");
+    // A class: a float is no key.
+    let importer = ordered_first(dir.path(), |text| {
+        text.replace(
+            r#"<sce:type-arg name="T" type="uint32"/>"#,
+            r#"<sce:type-arg name="T" type="float32"/>"#,
+        )
+    });
+    let err = imports_refused(&importer, dir.path());
+    assert!(
+        matches!(code_of(&err), DiagnosticCode::TypeParamArgumentOutsideClass),
+        "{}: {err}",
+        code_of(&err).as_str()
+    );
+    // A signature: less_than takes uint32 where the declared signature, at
+    // uint64, takes uint64.
+    let importer = ordered_first(dir.path(), |text| {
+        text.replace(
+            r#"<sce:type-arg name="T" type="uint32"/>"#,
+            r#"<sce:type-arg name="T" type="uint64"/>"#,
+        )
+    });
+    let err = imports_refused(&importer, dir.path());
+    assert!(
+        matches!(code_of(&err), DiagnosticCode::TypeParamArgumentOutsideClass),
+        "{}: {err}",
+        code_of(&err).as_str()
+    );
+    assert!(err.to_string().contains("less_than"), "{err}");
+    // A min: the generic entry's bound parameter is at least 2.
+    let holder = parse(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="holder" sce:event-name="probe.holder">
+  <sce:import kind="event-schema" src="generic_entry.scxml" as="Entry">
+    <sce:type-arg name="E" type="uint64"/>
+    <sce:bound-arg name="N" bound="1"/>
+  </sce:import>
+  <datamodel>
+    <data id="inner" sce:type="record:Entry" sce:direction="in"/>
+  </datamodel>
+</scxml>
+"#,
+    );
+    let err = imports_refused(&holder, dir.path());
+    assert!(
+        matches!(code_of(&err), DiagnosticCode::TypeParamArgumentOutsideClass),
+        "{}: {err}",
+        code_of(&err).as_str()
+    );
+    assert!(err.to_string().contains("min 2"), "{err}");
+}
+
+// ── An instance is no event's schema ────────────────────────────────────────
+
+#[test]
+fn a_statechart_refuses_an_instance_as_an_events_schema() {
+    let dir = tempdir().expect("tempdir");
+    std::fs::write(
+        dir.path().join("entry.scxml"),
+        schema(
+            1,
+            r#"  <sce:type-param name="E" of="key entry"/>"#,
+            r#"    <data id="element" sce:type="$E" sce:direction="in"/>"#,
+        ),
+    )
+    .expect("write the generic");
+    let machine = dir.path().join("machine.scxml");
+    std::fs::write(
+        &machine,
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="idle" datamodel="sce-static" name="machine">
+  <sce:import kind="event-schema" src="entry.scxml" as="Entry">
+    <sce:type-arg name="E" type="uint64"/>
+  </sce:import>
+  <datamodel>
+    <data id="count" sce:type="uint32" expr="0"/>
+  </datamodel>
+  <state id="idle"/>
+</scxml>
+"#,
+    )
+    .expect("write the machine");
+    let err = sce_build::parser::SCXMLParser::new()
+        .parse_file(&machine.to_string_lossy())
+        .expect_err("the instance is refused as an event's schema");
+    assert!(
+        matches!(code_of(&err), DiagnosticCode::TypeParamInstanceAsEvent),
+        "{}: {err}",
+        code_of(&err).as_str()
+    );
+}
+
+// ── Documents an import judges ──────────────────────────────────────────────
+
+/// Into `dir`: a generic event schema `entry.scxml` whose field is its type
+/// parameter `E` of `record_classes`, and a generic CBOR codec `wrap.scxml`
+/// whose entry is its type parameter `V` of `codec_classes`.
+fn write_record_and_codec(dir: &Path, record_classes: &str, codec_classes: &str) {
+    std::fs::write(
+        dir.join("entry.scxml"),
+        schema(
+            1,
+            &format!(r#"  <sce:type-param name="E" of="{record_classes}"/>"#),
+            r#"    <data id="element" sce:type="$E" sce:direction="in"/>"#,
+        ),
+    )
+    .expect("write the record");
+    std::fs::write(dir.join("wrap.scxml"), codec(codec_classes, true)).expect("write the codec");
+}
+
+/// A generic algorithm of `$T` of `classes` that imports the record and the
+/// codec `write_record_and_codec` writes, each at `$T`.
+fn importer_of(classes: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="algorithm" name="reader">
+  <sce:type-param name="T" of="{classes}"/>
+  <sce:import kind="event-schema" src="entry.scxml" as="Entry">
+    <sce:type-arg name="E" type="$T"/>
+  </sce:import>
+  <sce:import kind="codec" src="wrap.scxml" as="wrap">
+    <sce:type-arg name="V" type="$T"/>
+  </sce:import>
+  <sce:signature>
+    <sce:param name="e" type="record:Entry"/>
+    <sce:return type="bool"/>
+  </sce:signature>
+  <sce:body>
+    <sce:return expr="true"/>
+  </sce:body>
+</scxml>
+"#
+    )
+}

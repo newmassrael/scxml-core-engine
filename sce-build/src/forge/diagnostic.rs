@@ -3232,6 +3232,28 @@ pub enum DiagnosticCode {
     /// `--with-imports` or with `orchestrate` (docs/adr/0166, D6).
     #[serde(rename = "type-param/argument-flag-in-a-set")]
     TypeParamArgumentFlagInASet,
+    /// An operation on a value of a type parameter, or a rule of the language
+    /// at one, whose condition its declared classes do not entail
+    /// (docs/adr/0166, D4).
+    #[serde(rename = "type-param/class-not-held")]
+    TypeParamClassNotHeld,
+    /// An argument outside its parameter's classes, a bound below its `min`,
+    /// or an algorithm whose signature does not fit (docs/adr/0166, D3).
+    #[serde(rename = "type-param/argument-outside-class")]
+    TypeParamArgumentOutsideClass,
+    /// A field a later revision of a generic schema adds whose type holds a
+    /// type parameter and which a reader cannot take without a literal no
+    /// type of the parameter has (docs/adr/0166, D3).
+    #[serde(rename = "type-param/added-field-without-default")]
+    TypeParamAddedFieldWithoutDefault,
+    /// A revision of a generic that adds, removes or re-classes a parameter
+    /// (docs/adr/0166, D3).
+    #[serde(rename = "type-param/revision-changes-parameters")]
+    TypeParamRevisionChangesParameters,
+    /// An instance of a parametric schema taken or sent as an event's schema
+    /// (docs/adr/0166, D3).
+    #[serde(rename = "type-param/instance-as-event")]
+    TypeParamInstanceAsEvent,
 
     // ── Mesh pipeline ────────────────────────────────────────
     // Deploy stage
@@ -4746,6 +4768,12 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         TypeParamArgumentMissing,
         TypeParamArgumentUnknown,
         TypeParamArgumentFlagInASet,
+        // ADR 0166, D3 and D4: the check once and an import's arguments
+        TypeParamClassNotHeld,
+        TypeParamArgumentOutsideClass,
+        TypeParamAddedFieldWithoutDefault,
+        TypeParamRevisionChangesParameters,
+        TypeParamInstanceAsEvent,
         // Mesh Deploy
         MeshDeployRead,
         MeshDeployParse,
@@ -5137,6 +5165,11 @@ impl DiagnosticCode {
             TypeParamAlgorithmParamContract => Some("ADR 0166 D2"),
             TypeParamArgumentMissing | TypeParamArgumentUnknown => Some("ADR 0166 D3"),
             TypeParamArgumentFlagInASet => Some("ADR 0166 D6"),
+            TypeParamClassNotHeld => Some("ADR 0166 D4"),
+            TypeParamArgumentOutsideClass
+            | TypeParamAddedFieldWithoutDefault
+            | TypeParamRevisionChangesParameters
+            | TypeParamInstanceAsEvent => Some("ADR 0166 D3"),
 
             // ── Forge XSD ────────────────────────────────────────
             XmlSchemaValidation => Some("SCE Forge XSD"),
@@ -6578,6 +6611,11 @@ impl DiagnosticCode {
             | TypeParamArgumentMissing
             | TypeParamArgumentUnknown
             | TypeParamArgumentFlagInASet
+            | TypeParamClassNotHeld
+            | TypeParamArgumentOutsideClass
+            | TypeParamAddedFieldWithoutDefault
+            | TypeParamRevisionChangesParameters
+            | TypeParamInstanceAsEvent
             | MeshDeployRead
             | MeshDeployParse
             | MeshDeployUnsupportedVersion
@@ -7255,6 +7293,11 @@ impl DiagnosticCode {
             TypeParamArgumentMissing => "type-param/argument-missing",
             TypeParamArgumentUnknown => "type-param/argument-unknown",
             TypeParamArgumentFlagInASet => "type-param/argument-flag-in-a-set",
+            TypeParamClassNotHeld => "type-param/class-not-held",
+            TypeParamArgumentOutsideClass => "type-param/argument-outside-class",
+            TypeParamAddedFieldWithoutDefault => "type-param/added-field-without-default",
+            TypeParamRevisionChangesParameters => "type-param/revision-changes-parameters",
+            TypeParamInstanceAsEvent => "type-param/instance-as-event",
             MeshDeployRead => "mesh/deploy-read",
             MeshDeployParse => "mesh/deploy-parse",
             MeshDeployUnsupportedVersion => "mesh/deploy-unsupported-version",
@@ -9637,6 +9680,57 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
             actual: Some(contract.clone()),
             fix: None,
             key_fragments: vec![name.clone(), contract.clone()],
+        },
+        // docs/adr/0166, D4: the parameter, with its sigil, is `actual`, and
+        // the classes any one of which meets the rule are `expected`, none
+        // where no class does; which class to declare is the author's, so no
+        // fix.
+        ValidationError::ClassNotHeld {
+            place,
+            rule,
+            parameter,
+            classes,
+            ..
+        } => DiagnosticPayload {
+            code: DiagnosticCode::TypeParamClassNotHeld,
+            stage: Stage::Validation,
+            expected: (!classes.is_empty()).then(|| classes.clone()),
+            actual: Some(format!("${parameter}")),
+            fix: None,
+            key_fragments: vec![place.clone(), rule.clone(), parameter.clone()],
+        },
+        // docs/adr/0166, D3: the field's type is `actual`; whether the field
+        // goes, is optional or is a list is the author's, so no fix.
+        ValidationError::AddedFieldWithoutDefault {
+            field,
+            written,
+            parameter,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::TypeParamAddedFieldWithoutDefault,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(written.clone()),
+            fix: None,
+            key_fragments: vec![field.clone(), parameter.clone()],
+        },
+        // docs/adr/0166, D3: the parameter the revision adds is `actual`.
+        ValidationError::RevisionChangesParameters { field, parameter } => DiagnosticPayload {
+            code: DiagnosticCode::TypeParamRevisionChangesParameters,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(format!("${parameter}")),
+            fix: None,
+            key_fragments: vec![field.clone(), parameter.clone()],
+        },
+        // docs/adr/0166, D3: the import is `actual`; a schema of the
+        // statechart's own that holds the instance is the author's to write.
+        ValidationError::InstanceAsEvent { src, event } => DiagnosticPayload {
+            code: DiagnosticCode::TypeParamInstanceAsEvent,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(src.clone()),
+            fix: None,
+            key_fragments: vec![src.clone(), event.clone()],
         },
         ValidationError::JournalValueAssigned {
             element,
@@ -13126,6 +13220,16 @@ fn import_fields(e: &ImportError) -> DiagnosticPayload {
             fix: None,
             key_fragments: vec![site.clone(), argument.clone()],
         },
+        // docs/adr/0166, D3 and D4: the argument is `actual`; another argument
+        // is the author's to write, so no fix.
+        ImportError::ArgumentOutsideClass { site, argument, .. } => DiagnosticPayload {
+            code: DiagnosticCode::TypeParamArgumentOutsideClass,
+            stage: Stage::Import,
+            expected: None,
+            actual: Some(argument.clone()),
+            fix: None,
+            key_fragments: vec![site.clone(), argument.clone()],
+        },
         ImportError::ReadError { src, .. } => DiagnosticPayload {
             code: DiagnosticCode::ImportReadError,
             stage: Stage::Import,
@@ -15305,6 +15409,70 @@ mod tests {
                 }
                 .into(),
                 r#"{"v":1,"id":"fnv1a:5ecf7c37f5f557a9","code":"type-param/argument-unknown","stage":"import","spec":"ADR 0166 D3","message":"<sce:import src=\"orset_entry.scxml\">: the type argument `F` names no parameter of `orset_entry`, whose parameters are `E` (docs/adr/0166, D3)","actual":"the type argument `F`"}"#,
+            ),
+            (
+                // A list's element at a parameter whose classes entail neither
+                // `scalar` nor `record` (docs/adr/0166, D4): the parameter is
+                // `actual`, the classes that would meet the rule `expected`.
+                "type-param/class-not-held",
+                ValidationError::ClassNotHeld {
+                    place: "<sce:param> type=\"list<$E>[8]\"".into(),
+                    rule: "the element of a list an algorithm holds".into(),
+                    parameter: "E".into(),
+                    declared: "of=\"key\"".into(),
+                    requirement: "one of the classes `scalar`, `record`, none of which its classes entail; add one to of= (SCE_FORGE.md section 4.12: a text is no element there)"
+                        .into(),
+                    classes: vec!["scalar".into(), "record".into()],
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:2d6da2fa95fa98e6","code":"type-param/class-not-held","stage":"validation","spec":"ADR 0166 D4","message":"<sce:param> type=\"list<$E>[8]\": the element of a list an algorithm holds, at the type parameter `$E` (of=\"key\"), needs one of the classes `scalar`, `record`, none of which its classes entail; add one to of= (SCE_FORGE.md section 4.12: a text is no element there) (docs/adr/0166, D4)","expected":["scalar","record"],"actual":"$E"}"#,
+            ),
+            (
+                // A type argument outside its parameter's class (docs/adr/0166,
+                // D3): the argument is `actual`.
+                "type-param/argument-outside-class",
+                ImportError::ArgumentOutsideClass {
+                    site: "<sce:import src=\"first_of.scxml\">".into(),
+                    argument: "the type argument `T`".into(),
+                    reason: "is `float32`, which does not hold the class `key` the type parameter `T` of `first_of` declares: `float32` is a float, which is no key"
+                        .into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:5e226324a172904f","code":"type-param/argument-outside-class","stage":"import","spec":"ADR 0166 D3","message":"<sce:import src=\"first_of.scxml\">: the type argument `T` is `float32`, which does not hold the class `key` the type parameter `T` of `first_of` declares: `float32` is a float, which is no key (docs/adr/0166, D3)","actual":"the type argument `T`"}"#,
+            ),
+            (
+                // A field a later revision adds at a parameter of no numeric
+                // class (docs/adr/0166, D3): the field's type is `actual`.
+                "type-param/added-field-without-default",
+                ValidationError::AddedFieldWithoutDefault {
+                    field: "element".into(),
+                    written: "$E".into(),
+                    parameter: "E".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:469331e9dc9a2836","code":"type-param/added-field-without-default","stage":"validation","spec":"ADR 0166 D3","message":"<data id=\"element\"> sce:type=\"$E\": a field a later revision adds whose type holds the type parameter `$E` is an optional value, read absent, or a list, read empty, or a parameter of a numeric class with a literal default every member holds; no other literal is of every type (docs/adr/0166, D3)","actual":"$E"}"#,
+            ),
+            (
+                // A revision that adds a parameter (docs/adr/0166, D3): the
+                // parameter is `actual`.
+                "type-param/revision-changes-parameters",
+                ValidationError::RevisionChangesParameters {
+                    field: "label".into(),
+                    parameter: "F".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:535dd2ddedd54ceb","code":"type-param/revision-changes-parameters","stage":"validation","spec":"ADR 0166 D3","message":"<data id=\"label\">: a field a later revision adds names the parameter `$F`, which no field of the first revision names, and a revision keeps its generic's parameters: a generic with others is a new family, under an event of its own (docs/adr/0166, D3)","actual":"$F"}"#,
+            ),
+            (
+                // An instance of a parametric schema a statechart imports as an
+                // event's schema (docs/adr/0166, D3): the import is `actual`.
+                "type-param/instance-as-event",
+                ValidationError::InstanceAsEvent {
+                    src: "orset_entry.scxml".into(),
+                    event: "merge.orset_entry".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:db1788fe151c3bb3","code":"type-param/instance-as-event","stage":"validation","spec":"ADR 0166 D3","message":"<sce:import src=\"orset_entry.scxml\">: an instance of the parametric schema of `merge.orset_entry` is a record and no event's schema, since an event's name names one schema and a family is many; a schema of its own holds the instance as a field (docs/adr/0166, D3)","actual":"orset_entry.scxml"}"#,
             ),
             (
                 "forge/strict-equality",
@@ -23302,6 +23470,11 @@ mod tests {
             | TypeParamArgumentMissing
             | TypeParamArgumentUnknown
             | TypeParamArgumentFlagInASet
+            | TypeParamClassNotHeld
+            | TypeParamArgumentOutsideClass
+            | TypeParamAddedFieldWithoutDefault
+            | TypeParamRevisionChangesParameters
+            | TypeParamInstanceAsEvent
             | MeshDeployRead
             | MeshDeployParse
             | MeshDeployDuplicateMachine
@@ -24249,6 +24422,9 @@ mod tests {
                 | TypeParamParameterUnused | TypeParamAlgorithmParamContract
                 | TypeParamArgumentMissing | TypeParamArgumentUnknown
                 | TypeParamArgumentFlagInASet
+                | TypeParamClassNotHeld | TypeParamArgumentOutsideClass
+                | TypeParamAddedFieldWithoutDefault | TypeParamRevisionChangesParameters
+                | TypeParamInstanceAsEvent
                 | MeshDeployRead | MeshDeployParse | MeshDeployUnsupportedVersion
                 | MeshDeployDuplicateMachine | MeshDeployInvalidOrderingTimings
                 | MeshDeployChildEntryShape | MeshDeployChildUnknownParent
@@ -24477,9 +24653,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            607,
+            612,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 607 distinct variants to match the DiagnosticCode \
+             expected 612 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -25427,6 +25603,13 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             // docs/adr/0166, D6: a flag of the command line, refused before any
             // document is read; its namespace is the facility's, not `cli/`.
             | TypeParamArgumentFlagInASet
+            // docs/adr/0166, D3 and D4: read on forge documents and on a
+            // statechart's imports, which no anchored statechart writes yet.
+            | TypeParamClassNotHeld
+            | TypeParamArgumentOutsideClass
+            | TypeParamAddedFieldWithoutDefault
+            | TypeParamRevisionChangesParameters
+            | TypeParamInstanceAsEvent
             | MeshDeployRead
             | MeshDeployParse
             | MeshDeployUnsupportedVersion

@@ -712,6 +712,13 @@ pub(crate) fn hold_uses(
                     met(name, Sort::Bound)?;
                 }
             }
+            // A union's case may be a type parameter (D2), whose argument the
+            // check once holds to the class `record`.
+            if sce_element && local == "case" && attr.name() == "record" {
+                if let Some(name) = value.trim().strip_prefix('$') {
+                    met(name, Sort::Type)?;
+                }
+            }
             for name in read_after(value, "_x.limits.$") {
                 met(name, Sort::Bound)?;
             }
