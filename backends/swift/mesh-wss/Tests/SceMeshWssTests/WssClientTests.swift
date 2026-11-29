@@ -5,7 +5,7 @@
 //
 // The SwiftNIO client of the WebSocket binding (SCE_MESH.md §mesh-18) against a real WebSocket
 // server, the Swift twin of the Kotlin and Rust bindings' socket tests. It pins what the client puts
-// on the wire and how it reports the link: the path that names the client (§mesh-18.1), one envelope
+// on the wire and how it reports the link: the path that names the client (§mesh-18.1), one link frame
 // per binary message and the 1003 close a text message earns (§mesh-18.2), and the ready, lost and
 // keepalive edges (§mesh-18.3).
 
@@ -92,13 +92,15 @@ func sendRequest(_ event: String, target: String = "#server", sendID: String = "
 
         let ready = try #require(events.next())
         #expect(ready == .ready(peer: "server"))
-        #expect(server.paths.next() == "/sce-mesh/1/client")
+        #expect(server.paths.next() == "/sce-mesh/2/client")
         deliver(ready, to: endpoint)
 
-        // Client to server: the core's envelope, as the socket carried it.
+        // Client to server: the core's envelope, in a frame for the group, as the socket carried it.
         endpoint.send(sendRequest("go"))
         let bytes = try #require(server.received.next())
-        var cursor = SceCursor(bytes)
+        let frame = try #require(LinkFrames.unframe(bytes))
+        #expect(frame.member == nil)
+        var cursor = SceCursor(frame.envelope)
         let sent = try Envelope.decode(&cursor)
         #expect(sent.event_type == "go")
         #expect(sent.source == "client")
@@ -114,7 +116,8 @@ func sendRequest(_ event: String, target: String = "#server", sendID: String = "
         guard case let .done(effects) = routed, effects.count == 1, case let .transmit(_, reply) = effects[0] else {
             throw Unexpected(description: "expected one transmission, got \(routed)")
         }
-        try #require(server.sockets.next()).send(binary: reply)
+        let framed = try #require(LinkFrames.frame(reply, member: nil))
+        try #require(server.sockets.next()).send(binary: framed)
         let received = try #require(events.next())
         guard case .received = received else {
             throw Unexpected(description: "expected a received message, got \(received)")
@@ -199,9 +202,10 @@ func sendRequest(_ event: String, target: String = "#server", sendID: String = "
     }
 
     /// docs/adr/0085, section 3.4: an answer to one member of a group goes on the link to the server, the
-    /// client's one way, as it came, and is refused while no link is open. Red if the client refuses it on
-    /// an open link or writes it anywhere else.
-    @Test func anAnswerToOneMemberGoesOnTheLinkToTheServer() throws {
+    /// group's relay, in a link frame that names the member, and is refused while no link is open. Red if the
+    /// frame names no member, which the relay would send to the whole group, or the client refuses the
+    /// answer on an open link.
+    @Test func anAnswerToOneMemberGoesToTheRelayInAFrameNamingIt() throws {
         let server = try TestServer()
         defer { server.shutdown() }
         let events = Inbox<LinkEvent>()
@@ -214,8 +218,49 @@ func sendRequest(_ event: String, target: String = "#server", sendID: String = "
         #expect(ready == .ready(peer: "server"))
 
         #expect(link.transmitTo(peer: "server", member: "tablet", bytes: [1, 2, 3]) == nil)
-        #expect(server.received.next() == [1, 2, 3])
+        let bytes = try #require(server.received.next())
+        #expect(LinkFrames.unframe(bytes) == Unframed(member: "tablet", envelope: [1, 2, 3]))
         link.close()
+    }
+
+    /// §mesh-18.2: a client forwards nothing, so it takes the envelope of a frame that names no member or
+    /// names it, drops one for another member, and hands bytes that are no frame to its core as they are.
+    /// Red if the client takes an envelope the relay meant for another member.
+    @Test func aClientTakesOnlyTheFramesForItOrForTheGroup() throws {
+        let server = try TestServer()
+        defer { server.shutdown() }
+        let events = Inbox<LinkEvent>()
+        let link = try client(server, events: events)
+        link.connect()
+        #expect(events.next() == .ready(peer: "server"))
+        let socket = try #require(server.sockets.next())
+
+        let sent: [([UInt8], String?)] = [([1], "tablet"), ([2], "client"), ([3], nil)]
+        for (envelope, member) in sent {
+            let framed = try #require(LinkFrames.frame(envelope, member: member))
+            socket.send(binary: framed)
+        }
+        socket.send(binary: [4])
+        for expected: [UInt8] in [[2], [3], [4]] {
+            #expect(events.next() == .received(peer: "server", bytes: expected))
+        }
+        link.close()
+    }
+
+    /// A frame is read back as it was written, and a frame of another version, one with bytes after it,
+    /// and an envelope are no frame. Red if a frame is read whatever its version.
+    @Test func aFrameIsReadOnlyInItsVersionAndWhole() throws {
+        let toBob = try #require(LinkFrames.frame([1, 2], member: "bob"))
+        #expect(LinkFrames.unframe(toBob) == Unframed(member: "bob", envelope: [1, 2]))
+        let bare = LinkFrame(version: .bare, envelope: [1], member: nil)
+        let bareBytes = try #require(encodeToBytes({ sink in try bare.encode(into: &sink) }))
+        #expect(LinkFrames.unframe(bareBytes) == nil)
+        #expect(LinkFrames.unframe(toBob + [0]) == nil)
+        var envelope = Envelope()
+        envelope.id = [UInt8](repeating: 7, count: 16)
+        envelope.source = "alice"
+        let envelopeBytes = try #require(encodeToBytes({ sink in try envelope.encode(into: &sink) }))
+        #expect(LinkFrames.unframe(envelopeBytes) == nil)
     }
 
     @Test func aSendBeforeTheLinkIsOpenIsARetryableFailure() throws {
