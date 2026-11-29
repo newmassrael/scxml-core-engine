@@ -9011,46 +9011,29 @@ fn parse_codec_tlv_chain_from_node(
                  entry-id=\"header\") and leave the flags out of it",
             ));
         }
-        let mut except: Vec<String> = Vec::new();
-        for token in raw.split_whitespace() {
-            let spelled_flag = token
-                .split_once('.')
-                .filter(|(carrier, flag)| is_ident(carrier) && is_ident(flag));
-            let Some((carrier, flag)) = spelled_flag else {
-                return Err(refuse_entry_id(
-                    "entry-id-except",
-                    raw,
+        use crate::forge::codec_constraints::{read_except_list, ExceptListRefusal};
+        let except = read_except_list(raw, &identifier.name).map_err(|refused| {
+            let rule = match refused {
+                ExceptListRefusal::Malformed => {
                     "a whitespace-separated list of '<field>.<flag>', each part an \
-                     identifier, naming flags of the field entry-id names",
-                ));
+                     identifier, naming flags of the field entry-id names"
+                        .to_string()
+                }
+                ExceptListRefusal::OtherField { token } => format!(
+                    "'{token}' is not a flag of '{}', the field entry-id names; \
+                     the identifier can only leave out flags of its own field",
+                    identifier.name
+                ),
+                ExceptListRefusal::Repeated { token } => {
+                    format!("'{token}' is listed more than once")
+                }
+                ExceptListRefusal::Empty => {
+                    "at least one '<field>.<flag>'; drop the attribute to leave nothing out"
+                        .to_string()
+                }
             };
-            if carrier != identifier.name {
-                return Err(refuse_entry_id(
-                    "entry-id-except",
-                    raw,
-                    &format!(
-                        "'{token}' is not a flag of '{}', the field entry-id names; \
-                         the identifier can only leave out flags of its own field",
-                        identifier.name
-                    ),
-                ));
-            }
-            if except.iter().any(|seen| seen == flag) {
-                return Err(refuse_entry_id(
-                    "entry-id-except",
-                    raw,
-                    &format!("'{token}' is listed more than once"),
-                ));
-            }
-            except.push(flag.to_string());
-        }
-        if except.is_empty() {
-            return Err(refuse_entry_id(
-                "entry-id-except",
-                raw,
-                "at least one '<field>.<flag>'; drop the attribute to leave nothing out",
-            ));
-        }
+            refuse_entry_id("entry-id-except", raw, &rule)
+        })?;
         identifier.except = except;
     }
 
