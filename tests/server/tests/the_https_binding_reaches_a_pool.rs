@@ -155,8 +155,10 @@ impl ServerHost for PoolHost {
                 // The accepting side hands back nothing it could not write: what the pool sends
                 // waits in the client's mailbox. Nor does it tell an interruption, a restart, an
                 // answer that did not verify, an exchange that carried what the client sent or a
-                // fence, which are what a client observes of its server.
-                LinkEvent::Unsent(..)
+                // fence, which are what a client observes of its server. A pool binds no causal
+                // group, so no client of it frames an envelope for one member of one.
+                LinkEvent::Addressed(..)
+                | LinkEvent::Unsent(..)
                 | LinkEvent::Interrupted(..)
                 | LinkEvent::Restarted(_)
                 | LinkEvent::Unauthenticated(..)
@@ -508,6 +510,7 @@ impl Client {
                     LinkEvent::Lost(..) | LinkEvent::Interrupted(..) => self.ready = false,
                     // An answer that carried envelopes leaves the link as ready as it was.
                     LinkEvent::Received(..)
+                    | LinkEvent::Addressed(..)
                     | LinkEvent::Unsent(..)
                     | LinkEvent::Restarted(_)
                     | LinkEvent::Unauthenticated(..)
@@ -660,7 +663,7 @@ fn a_pool_answers_through_a_proxy_that_inspects_tls() {
     let plaintext = String::from_utf8_lossy(&log.lock().expect("the proxy's log").plaintext)
         .to_ascii_lowercase();
     assert!(
-        plaintext.contains(&format!("post /sce-mesh/1/{CLIENT} http/1.1")),
+        plaintext.contains(&format!("post /sce-mesh/2/{CLIENT} http/1.1")),
         "the proxy read no exchange in the clear"
     );
 }

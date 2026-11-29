@@ -37,9 +37,15 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::WebSocketStream;
 
 use crate::endpoint::{Transport, TransportFailure};
+use crate::frame::{self, LinkVersion};
 
-/// The path a client opens, before its own machine name (§mesh-18.1).
-pub const PATH_PREFIX: &str = "/sce-mesh/1/";
+/// The path segment before the version and the client's name (§mesh-18.1).
+pub const PATH_ROOT: &str = "/sce-mesh/";
+
+/// The path a client opens, before its own machine name (§mesh-18.1): version `framed` of the
+/// binding (`sce:std/mesh/link_version`), each message a link frame (§mesh-18.2). A server
+/// accepts it and `/sce-mesh/1/`, version `bare`, whose messages are envelopes as they are.
+pub const PATH_PREFIX: &str = "/sce-mesh/2/";
 
 /// The keepalive interval when the deployment sets none (§mesh-18.3).
 pub const DEFAULT_KEEPALIVE: Duration = Duration::from_secs(30);
@@ -68,7 +74,23 @@ pub struct WssTransport {
 #[derive(Default)]
 struct Links {
     next_id: LinkId,
-    writers: HashMap<String, (LinkId, mpsc::UnboundedSender<Vec<u8>>)>,
+    writers: HashMap<String, Writer>,
+}
+
+/// One open link's writer: its id, the version of the binding it speaks, and what queues for it.
+struct Writer {
+    id: LinkId,
+    version: LinkVersion,
+    queue: mpsc::UnboundedSender<Outgoing>,
+}
+
+/// A message queued for a link: what goes on the wire, and the envelope the host is told back
+/// when the link closes before writing it. An answer to one member of a causal group is told
+/// back as nothing: it is never sent again nor raised, since the member's next vector asks again
+/// (docs/adr/0085, section 3.4).
+struct Outgoing {
+    message: Vec<u8>,
+    unsent: Option<Vec<u8>>,
 }
 
 impl WssTransport {
@@ -76,8 +98,12 @@ impl WssTransport {
         Self::default()
     }
 
-    fn open(&self, peer: &str) -> (LinkId, mpsc::UnboundedReceiver<Vec<u8>>) {
-        let (tx, rx) = mpsc::unbounded_channel();
+    fn open(
+        &self,
+        peer: &str,
+        version: LinkVersion,
+    ) -> (LinkId, mpsc::UnboundedReceiver<Outgoing>) {
+        let (queue, rx) = mpsc::unbounded_channel();
         let mut links = self
             .links
             .lock()
@@ -86,7 +112,9 @@ impl WssTransport {
         let id = links.next_id;
         // A newer link to the same peer replaces the older one: the older
         // one's writer stops receiving, and it is about to close.
-        links.writers.insert(peer.to_string(), (id, tx));
+        links
+            .writers
+            .insert(peer.to_string(), Writer { id, version, queue });
         (id, rx)
     }
 
@@ -98,53 +126,91 @@ impl WssTransport {
         if links
             .writers
             .get(peer)
-            .is_some_and(|(current, _)| *current == id)
+            .is_some_and(|writer| writer.id == id)
         {
             links.writers.remove(peer);
         }
     }
-}
 
-impl Transport for WssTransport {
-    fn transmit(&mut self, peer: &str, bytes: &[u8]) -> Result<(), TransportFailure> {
+    /// Queue `envelope` for the link to `peer`, written as that link's version writes it
+    /// (§mesh-18.2): under `bare` as it is, under `framed` in a link frame for `member` alone or,
+    /// when it is `None`, for every other member of the group the node at the other end
+    /// realises. A link of `bare` has no place for a member, and is refused one.
+    fn queue(
+        &self,
+        peer: &str,
+        member: Option<&str>,
+        envelope: &[u8],
+    ) -> Result<(), TransportFailure> {
         let links = self
             .links
             .lock()
             .expect("the link table is never left mid-update");
-        let Some((_, writer)) = links.writers.get(peer) else {
+        let Some(writer) = links.writers.get(peer) else {
             return Err(TransportFailure {
                 retryable: true,
                 message: Some(alloc::format!("no link to {peer}")),
                 queue_full: None,
             });
         };
-        writer.send(bytes.to_vec()).map_err(|_| TransportFailure {
+        let message = match (writer.version, member) {
+            (LinkVersion::Bare, None) => envelope.to_vec(),
+            (LinkVersion::Bare, Some(_)) => {
+                return Err(TransportFailure {
+                    retryable: false,
+                    message: Some(alloc::format!(
+                        "the link to {peer} speaks version {} of the binding, whose messages \
+                         name no member",
+                        LinkVersion::Bare.to_underlying()
+                    )),
+                    queue_full: None,
+                })
+            }
+            (LinkVersion::Framed, member) => {
+                frame::frame(envelope, member).map_err(|_| TransportFailure {
+                    retryable: false,
+                    message: Some(alloc::format!(
+                        "the envelope to {peer} is larger than a link frame holds"
+                    )),
+                    queue_full: None,
+                })?
+            }
+        };
+        let outgoing = Outgoing {
+            message,
+            unsent: member.is_none().then(|| envelope.to_vec()),
+        };
+        writer.queue.send(outgoing).map_err(|_| TransportFailure {
             retryable: true,
             message: Some(alloc::format!("the link to {peer} closed")),
             queue_full: None,
         })
     }
+}
 
-    /// The group's own link, which reaches every member and not one alone (docs/adr/0085, section
-    /// 3.4). A link is read under the name the end that opened it gave it: the server a client
-    /// dialled, or the client the path names (§mesh-18.1). So a member reads a link to this
-    /// machine as its binding to this machine, never as the group, and only the link to the node
-    /// that realises the group, which every member dialled by the group's name, is read as the
-    /// group. That node forwards what it is given to every other member, and a message on the
-    /// link is a bare envelope (§mesh-18.2) that names no member it could be forwarded to alone.
+impl Transport for WssTransport {
+    fn transmit(&mut self, peer: &str, bytes: &[u8]) -> Result<(), TransportFailure> {
+        self.queue(peer, None, bytes)
+    }
+
+    /// The answer to a causal vector, to the one member `member` of the group `peer` is
+    /// (docs/adr/0085, section 3.4): on the link to `peer`, the group's relay, which every member
+    /// dialled by the group's name, in a link frame that names the member (§mesh-18.2). The relay
+    /// forwards it over that member's link alone, and the member reads it under the group's name.
     fn transmit_to(
         &mut self,
         peer: &str,
-        _member: &str,
+        member: &str,
         bytes: &[u8],
     ) -> Result<(), TransportFailure> {
-        self.transmit(peer, bytes)
+        self.queue(peer, Some(member), bytes)
     }
 }
 
-/// Serve one connection the host accepted: read the client's name from the
-/// upgrade path, answer 404 for a version this does not speak or a name
-/// `is_bound` refuses (§mesh-18.1), and run the link until it ends.
+/// Serve one connection the host accepted: read the version and the client's
+/// name from the upgrade path, answer 404 for a version this does not speak
+/// (`bare` and `framed` it does) or a name `is_bound` refuses (§mesh-18.1),
+/// and run the link until it ends.
 pub async fn accept<S>(
     stream: S,
     is_bound: impl Fn(&str) -> bool,
@@ -216,8 +282,9 @@ where
     )
     .await
     .map_err(WssError::Handshake)?;
-    let peer = peer.expect("an upgrade completes only after the callback named the peer");
-    run(peer, ws, transport, events, keepalive).await;
+    let (peer, version) =
+        peer.expect("an upgrade completes only after the callback named the peer");
+    run(peer, version, ws, transport, events, keepalive).await;
     Ok(())
 }
 
@@ -254,17 +321,19 @@ impl LinkConfig {
     }
 }
 
-/// The upgrade's verdict (§mesh-18.1): the client named in the path, when it
-/// is one `admit` accepts with the token it sent, is written to `peer`;
+/// The upgrade's verdict (§mesh-18.1): the client named in the path, with the
+/// version of the binding the path names, when it is a version this speaks and
+/// a client `admit` accepts with the token it sent, is written to `peer`;
 /// anything else is 404, so that a name that is bound and one that is not
-/// cannot be told apart by asking.
+/// cannot be told apart by asking, and a client of a version this does not
+/// speak is refused rather than misread.
 ///
 /// The callback's error is `ErrorResponse` because tungstenite's `Callback`
 /// contract says so; its size is the library's, not this crate's to box.
 #[allow(clippy::result_large_err)]
 fn route_upgrade<'a>(
     admit: &'a impl Fn(&str, Option<&str>) -> bool,
-    peer: &'a mut Option<String>,
+    peer: &'a mut Option<(String, LinkVersion)>,
 ) -> impl FnOnce(&Request, Response) -> Result<Response, ErrorResponse> + 'a {
     move |request: &Request, response: Response| {
         let token = request
@@ -272,9 +341,15 @@ fn route_upgrade<'a>(
             .get(http::header::AUTHORIZATION)
             .and_then(|value| value.to_str().ok())
             .and_then(|value| value.strip_prefix("Bearer "));
-        match request.uri().path().strip_prefix(PATH_PREFIX) {
-            Some(name) if is_path_segment(name) && admit(name, token) => {
-                *peer = Some(name.to_string());
+        let named = request
+            .uri()
+            .path()
+            .strip_prefix(PATH_ROOT)
+            .and_then(|rest| rest.split_once('/'))
+            .and_then(|(version, name)| frame::version_of(version).map(|version| (version, name)));
+        match named {
+            Some((version, name)) if is_path_segment(name) && admit(name, token) => {
+                *peer = Some((name.to_string(), version));
                 Ok(response)
             }
             _ => Err(not_found()),
@@ -334,7 +409,15 @@ pub async fn connect_authenticated(
     )
     .await
     .map_err(WssError::Handshake)?;
-    run(server.to_string(), ws, transport, events, keepalive).await;
+    run(
+        server.to_string(),
+        LinkVersion::Framed,
+        ws,
+        transport,
+        events,
+        keepalive,
+    )
+    .await;
     Ok(())
 }
 
@@ -344,9 +427,10 @@ fn not_found() -> ErrorResponse {
     response
 }
 
-/// One ready link, until it closes, fails, or stops answering pings.
+/// One ready link of `version`, until it closes, fails, or stops answering pings.
 async fn run<S>(
     peer: String,
+    version: LinkVersion,
     ws: WebSocketStream<S>,
     transport: WssTransport,
     events: mpsc::UnboundedSender<LinkEvent>,
@@ -354,7 +438,7 @@ async fn run<S>(
 ) where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let (id, mut outgoing) = transport.open(&peer);
+    let (id, mut outgoing) = transport.open(&peer, version);
     let (mut sink, mut stream) = ws.split();
     let _ = events.send(LinkEvent::Ready(peer.clone()));
 
@@ -363,18 +447,20 @@ async fn run<S>(
     let mut awaiting_pong: Option<Instant> = None;
     let reason = loop {
         tokio::select! {
-            bytes = outgoing.recv() => {
-                let Some(bytes) = bytes else {
+            queued = outgoing.recv() => {
+                let Some(Outgoing { message, unsent }) = queued else {
                     break "the link was replaced by a newer one".to_string();
                 };
-                if let Err(error) = sink.send(Message::Binary(bytes.clone().into())).await {
-                    let _ = events.send(LinkEvent::Unsent(peer.clone(), bytes));
+                if let Err(error) = sink.send(Message::Binary(message.into())).await {
+                    if let Some(envelope) = unsent {
+                        let _ = events.send(LinkEvent::Unsent(peer.clone(), envelope));
+                    }
                     break alloc::format!("write failed: {error}");
                 }
             }
             message = stream.next() => match message {
                 Some(Ok(Message::Binary(bytes))) => {
-                    let _ = events.send(LinkEvent::Received(peer.clone(), bytes.to_vec()));
+                    let _ = events.send(frame::arrived(&peer, version, bytes.to_vec()));
                 }
                 // §mesh-18.2: text is not an envelope.
                 Some(Ok(Message::Text(_))) => {
@@ -406,8 +492,10 @@ async fn run<S>(
 
     transport.close(&peer, id);
     outgoing.close();
-    while let Ok(bytes) = outgoing.try_recv() {
-        let _ = events.send(LinkEvent::Unsent(peer.clone(), bytes));
+    while let Ok(Outgoing { unsent, .. }) = outgoing.try_recv() {
+        if let Some(envelope) = unsent {
+            let _ = events.send(LinkEvent::Unsent(peer.clone(), envelope));
+        }
     }
     let _ = events.send(LinkEvent::Lost(peer, reason));
 }
@@ -508,31 +596,226 @@ mod tests {
             .expect("the link task holds the channel open")
     }
 
-    /// docs/adr/0085, section 3.4: an answer to one member of a group leaves on the group's link,
-    /// the one every member reads as the group, and never on a link to the member, which the
-    /// member reads as its binding to this machine. Red if it is written to the member's link.
+    /// docs/adr/0085, section 3.4: an answer to one member of a group leaves on the link to the
+    /// group's relay in a link frame that names the member, never on a link to the member, which
+    /// the member reads as its binding to this machine; and it is never told back unsent. Red if
+    /// the frame names no member (the relay would send the answer to the whole group), or the
+    /// answer goes on the member's link.
     #[test]
-    fn an_answer_to_one_member_leaves_on_the_groups_link_and_never_on_the_members() {
+    fn an_answer_to_one_member_leaves_for_the_relay_in_a_frame_naming_it() {
         let mut transport = WssTransport::new();
-        let (_, mut member) = transport.open("bob");
+        let (_, mut member) = transport.open("bob", LinkVersion::Framed);
         let failure = transport
             .transmit_to("people", "bob", b"answer")
             .expect_err("no link to the group");
         assert!(failure.retryable);
+
+        let (_, mut group) = transport.open("people", LinkVersion::Framed);
+        transport
+            .transmit_to("people", "bob", b"answer")
+            .expect("the group's link takes it");
+        let queued = group.try_recv().expect("queued for the relay");
+        assert_eq!(
+            frame::unframe(&queued.message),
+            Ok(frame::Unframed {
+                member: Some("bob"),
+                envelope: b"answer",
+            })
+        );
+        assert_eq!(queued.unsent, None, "an answer is not told back");
         assert!(
             member.try_recv().is_err(),
             "nothing went to the member's link"
         );
 
-        let (_, mut group) = transport.open("people");
-        transport
-            .transmit_to("people", "bob", b"answer")
-            .expect("the group's link takes it");
-        assert_eq!(group.try_recv().ok(), Some(b"answer".to_vec()));
-        assert!(
-            member.try_recv().is_err(),
-            "nothing went to the member's link"
+        transport.transmit("people", b"change").unwrap();
+        let queued = group.try_recv().expect("queued for the relay");
+        assert_eq!(
+            frame::unframe(&queued.message),
+            Ok(frame::Unframed {
+                member: None,
+                envelope: b"change",
+            })
         );
+        assert_eq!(queued.unsent, Some(b"change".to_vec()));
+    }
+
+    /// §mesh-18.2: a link of version `bare` carries each envelope as it is and has no place for a
+    /// member, so an answer to one member is refused on it rather than sent where a relay would
+    /// forward it to every member. Red if the bare link is given the answer.
+    #[test]
+    fn a_link_of_version_one_carries_bare_envelopes_and_refuses_an_answer() {
+        let mut transport = WssTransport::new();
+        let (_, mut old) = transport.open("people", LinkVersion::Bare);
+        let refused = transport
+            .transmit_to("people", "bob", b"answer")
+            .expect_err("no place for the member");
+        assert!(!refused.retryable);
+        assert!(old.try_recv().is_err(), "nothing was queued");
+        transport.transmit("people", b"change").unwrap();
+        assert_eq!(
+            old.try_recv().map(|queued| queued.message).ok(),
+            Some(b"change".to_vec())
+        );
+    }
+
+    /// The link a client of this crate dials for `name`, to the relay of the group `people` at
+    /// `base`, and the events it tells.
+    fn dial_people(
+        base: &str,
+        name: &'static str,
+    ) -> (WssTransport, mpsc::UnboundedReceiver<LinkEvent>) {
+        let transport = WssTransport::new();
+        let (tx, events) = mpsc::unbounded_channel();
+        let dialing = transport.clone();
+        let base = base.to_string();
+        tokio::spawn(async move {
+            let _ = connect(&base, name, "people", dialing, tx, DEFAULT_KEEPALIVE).await;
+        });
+        (transport, events)
+    }
+
+    /// docs/adr/0085, section 3.4, over real sockets: three members dial the group's relay, which
+    /// forwards between them ([`crate::relay::GroupRelay`]). An answer one member sends another
+    /// reaches that member's link alone, under the group's name, and a change for the group
+    /// reaches every other member. Red if the client's frame names no member or the relay sends
+    /// the answer to the group (carol would be sent it).
+    #[tokio::test]
+    async fn an_answer_reaches_one_member_through_the_relay() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = alloc::format!("ws://{}", listener.local_addr().unwrap());
+        let relay = Arc::new(Mutex::new(crate::relay::GroupRelay::new()));
+        let relay_transport = WssTransport::new();
+        let (relay_tx, mut relay_events) = mpsc::unbounded_channel();
+        tokio::spawn({
+            let transport = relay_transport.clone();
+            async move {
+                while let Ok((stream, _)) = listener.accept().await {
+                    let (transport, tx) = (transport.clone(), relay_tx.clone());
+                    tokio::spawn(async move {
+                        let _ = accept(
+                            stream,
+                            |name| ["alice", "bob", "carol"].contains(&name),
+                            transport,
+                            tx,
+                            DEFAULT_KEEPALIVE,
+                        )
+                        .await;
+                    });
+                }
+            }
+        });
+        tokio::spawn({
+            let relay = Arc::clone(&relay);
+            let mut transport = relay_transport;
+            async move {
+                while let Some(event) = relay_events.recv().await {
+                    relay
+                        .lock()
+                        .expect("the relay is never left mid-update")
+                        .take(event, &mut transport);
+                }
+            }
+        });
+
+        let (mut alice, mut alice_events) = dial_people(&base, "alice");
+        let (_bob, mut bob_events) = dial_people(&base, "bob");
+        let (mut carol, mut carol_events) = dial_people(&base, "carol");
+        for events in [&mut alice_events, &mut bob_events, &mut carol_events] {
+            assert_eq!(next(events).await, LinkEvent::Ready("people".to_string()));
+        }
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let joined = relay
+                .lock()
+                .expect("the relay is never left mid-update")
+                .members()
+                .count();
+            if joined == 3 {
+                break;
+            }
+            assert!(Instant::now() < deadline, "the relay saw every member join");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+
+        alice.transmit_to("people", "bob", b"answer").unwrap();
+        assert_eq!(
+            next(&mut bob_events).await,
+            LinkEvent::Received("people".to_string(), b"answer".to_vec())
+        );
+        assert!(
+            tokio::time::timeout(Duration::from_millis(200), carol_events.recv())
+                .await
+                .is_err(),
+            "carol was sent nothing"
+        );
+
+        carol.transmit("people", b"change").unwrap();
+        for events in [&mut alice_events, &mut bob_events] {
+            assert_eq!(
+                next(events).await,
+                LinkEvent::Received("people".to_string(), b"change".to_vec())
+            );
+        }
+    }
+
+    /// §mesh-18.1: a server serves a client of version `bare` as before, its messages envelopes
+    /// as they are, and refuses at the upgrade a version it does not speak. Red if the server
+    /// reads a bare envelope as a frame, or accepts a path of another version.
+    #[tokio::test]
+    async fn a_server_serves_version_one_as_it_was_and_refuses_a_version_it_does_not_speak() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let transport = WssTransport::new();
+        let (server_tx, mut server_events) = mpsc::unbounded_channel();
+        tokio::spawn({
+            let transport = transport.clone();
+            async move {
+                while let Ok((stream, _)) = listener.accept().await {
+                    let (transport, tx) = (transport.clone(), server_tx.clone());
+                    tokio::spawn(async move {
+                        let _ = accept(
+                            stream,
+                            |name| name == "client",
+                            transport,
+                            tx,
+                            DEFAULT_KEEPALIVE,
+                        )
+                        .await;
+                    });
+                }
+            }
+        });
+
+        let refused =
+            tokio_tungstenite::connect_async(alloc::format!("ws://{address}/sce-mesh/3/client"))
+                .await;
+        let Err(tokio_tungstenite::tungstenite::Error::Http(response)) = refused else {
+            panic!("expected an HTTP refusal of version 3");
+        };
+        assert_eq!(response.status(), http::StatusCode::NOT_FOUND);
+
+        let (mut old, _) =
+            tokio_tungstenite::connect_async(alloc::format!("ws://{address}/sce-mesh/1/client"))
+                .await
+                .expect("version 1 is served");
+        assert_eq!(
+            next(&mut server_events).await,
+            LinkEvent::Ready("client".to_string())
+        );
+        old.send(Message::Binary(b"bare".to_vec().into()))
+            .await
+            .unwrap();
+        assert_eq!(
+            next(&mut server_events).await,
+            LinkEvent::Received("client".to_string(), b"bare".to_vec())
+        );
+        let mut writer = transport.clone();
+        writer.transmit("client", b"back").unwrap();
+        let Some(Ok(Message::Binary(back))) = old.next().await else {
+            panic!("the server's envelope, as it is");
+        };
+        assert_eq!(back.to_vec(), b"back".to_vec());
     }
 
     #[tokio::test]

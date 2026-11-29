@@ -48,6 +48,7 @@ use super::client_core::{ClientCore, CoreSettings, Drawn, Effect, Input, Lane, T
 use super::signature::{draw_nonce, normalize_target_uri, RequestSigner};
 use super::{is_path_segment, until, Credential, HttpsTransport, LinkEvent, PATH_PREFIX};
 use crate::endpoint::{Transport, TransportFailure};
+use crate::frame;
 use crate::peers::{is_instance_id, HttpsAuthenticator, Peer, PeerLink, Receipt};
 use crate::reconnect::Backoff;
 
@@ -84,7 +85,7 @@ pub struct ClientSettings {
     /// The instance this machine runs as, when it is an instance of an open machine
     /// (docs/adr/0113, D1 and D7): the host gives the id, and keeps it, and its core speaks as it
     /// (`Router::speak_as_instance`). Every exchange then posts to
-    /// `<base>/sce-mesh/1/<own>/<instance>`; the client joins before it carries anything, makes
+    /// `<base>/sce-mesh/2/<own>/<instance>`; the client joins before it carries anything, makes
     /// every other exchange under the incarnation its server offered (`If-Match`) with its
     /// low-water mark (`Sce-Mesh-Mark`), and on a fence (`412`) tells the host what its server
     /// had not acknowledged ([`LinkEvent::Fenced`]) and joins anew. `None` for a machine that is
@@ -263,7 +264,34 @@ pub struct HttpsClientTransport {
 }
 
 impl Transport for HttpsClientTransport {
+    /// An envelope for the group the server realises, or for the server's own machine: carried in
+    /// a link frame that names no member (SCE_MESH.md section 22.2).
     fn transmit(&mut self, peer: &str, bytes: &[u8]) -> Result<(), TransportFailure> {
+        self.carry(peer, None, bytes)
+    }
+
+    /// The answer to a causal vector, to the one member `member` of the group the server realises
+    /// (docs/adr/0085, section 3.4): carried to the server in a link frame that names the member
+    /// (SCE_MESH.md section 22.2), which the server, the group's relay, forwards to that member alone.
+    fn transmit_to(
+        &mut self,
+        peer: &str,
+        member: &str,
+        bytes: &[u8],
+    ) -> Result<(), TransportFailure> {
+        self.carry(peer, Some(member), bytes)
+    }
+}
+
+impl HttpsClientTransport {
+    /// Carry `envelope` to the server `peer` in a link frame for `member` alone, or, when it is
+    /// `None`, for every other member of the group the server realises (SCE_MESH.md section 22.2).
+    fn carry(
+        &self,
+        peer: &str,
+        member: Option<&str>,
+        envelope: &[u8],
+    ) -> Result<(), TransportFailure> {
         if peer != self.shared.server {
             return Err(TransportFailure {
                 retryable: false,
@@ -271,6 +299,13 @@ impl Transport for HttpsClientTransport {
                 queue_full: None,
             });
         }
+        let message = frame::frame(envelope, member).map_err(|_| TransportFailure {
+            retryable: false,
+            message: Some(alloc::format!(
+                "the envelope to {peer} is larger than a link frame holds"
+            )),
+            queue_full: None,
+        })?;
         let mut state = self.shared.lock();
         if state.core.stopped() {
             return Err(TransportFailure {
@@ -279,22 +314,8 @@ impl Transport for HttpsClientTransport {
                 queue_full: None,
             });
         }
-        self.shared
-            .step(&mut state, Input::Transmitted(bytes.to_vec()));
+        self.shared.step(&mut state, Input::Transmitted(message));
         Ok(())
-    }
-
-    /// The binding's one way, to its server, which reaches every member when the server is the
-    /// node that realises a group (docs/adr/0085, section 3.4). The client has no other exchange,
-    /// and what an exchange carries is bare envelopes that name no member the server could forward
-    /// them to alone.
-    fn transmit_to(
-        &mut self,
-        peer: &str,
-        _member: &str,
-        bytes: &[u8],
-    ) -> Result<(), TransportFailure> {
-        self.transmit(peer, bytes)
     }
 }
 
@@ -330,7 +351,7 @@ impl HttpsClient {
         if !base_is_allowed(base) {
             return Err(ClientError::BadBase(settings.base));
         }
-        // §mesh-22.1: every exchange posts to `<base>/sce-mesh/1/<client>`; the path is the only
+        // §mesh-22.1: every exchange posts to `<base>/sce-mesh/2/<client>`; the path is the only
         // place the client's machine name travels. An instance of an open machine posts under the
         // pair `<machine>/<instance>` (docs/adr/0113, D2).
         let url = match &settings.instance {
@@ -855,7 +876,7 @@ mod tests {
         }
         client.stop();
         let asked = port.asked.lock().unwrap();
-        assert_eq!(asked[0].url, "https://cal.example/api/sce-mesh/1/phone/a1");
+        assert_eq!(asked[0].url, "https://cal.example/api/sce-mesh/2/phone/a1");
         assert!(header_of(&asked[0], super::super::signature::NONCE_HEADER).is_some());
         assert_eq!(header_of(&asked[0], super::super::IF_MATCH_HEADER), None);
         assert_eq!(
@@ -900,7 +921,7 @@ mod tests {
 
         let asked = port.asked.lock().unwrap();
         let first = &asked[0];
-        assert_eq!(first.url, "https://cal.example/api/sce-mesh/1/phone");
+        assert_eq!(first.url, "https://cal.example/api/sce-mesh/2/phone");
         assert!(first.body.is_empty(), "a poll carries nothing");
         let header = |name: &str| {
             first
@@ -1053,7 +1074,7 @@ mod tests {
             .find(|request| !request.body.is_empty())
             .cloned()
             .expect("an exchange carried the envelope");
-        assert_eq!(carried.body, [0x09]);
+        assert_eq!(carried.body, framed(&[0x09], None));
         assert!(carried
             .headers
             .contains(&(HOLD_HEADER.to_string(), "0".to_string())));
@@ -1067,12 +1088,19 @@ mod tests {
         assert!(transport.transmit("cloud", &[0x01]).is_err(), "stopped");
     }
 
+    /// A message of the binding's version `framed` (SCE_MESH.md section 22.2): `envelope` in a link frame for
+    /// `member` alone, or for the group.
+    fn framed(envelope: &[u8], member: Option<&str>) -> Vec<u8> {
+        frame::frame(envelope, member).expect("within the frame's bounds")
+    }
+
     /// docs/adr/0085, section 3.4: an answer to one member of a group is carried to the client's
-    /// one server, as anything the client sends is, and a binding to another server is refused it
-    /// as a transmission is. Red if the client refuses the answer, or takes the member for the
+    /// one server, the group's relay, in a link frame that names the member, and a binding to
+    /// another server is refused it as a transmission is. Red if the frame names no member (the
+    /// relay would send the answer to the whole group), or the client takes the member for the
     /// server it sends to.
     #[test]
-    fn an_answer_to_one_member_is_carried_to_the_one_server() {
+    fn an_answer_to_one_member_is_carried_to_the_server_in_a_frame_naming_it() {
         let port = Arc::new(Scripted::default());
         let (tx, rx) = mpsc::channel();
         let client = HttpsClient::start(settings(), port.clone(), move |event| {
@@ -1094,21 +1122,29 @@ mod tests {
                 .lock()
                 .unwrap()
                 .iter()
-                .any(|request| request.body == [0x0b]);
-            if carried || std::time::Instant::now() >= deadline {
+                .find(|request| !request.body.is_empty())
+                .cloned();
+            if carried.is_some() || std::time::Instant::now() >= deadline {
                 break carried;
             }
             std::thread::sleep(Duration::from_millis(10));
         };
-        assert!(carried, "an exchange to the server carried the answer");
+        let carried = carried.expect("an exchange to the server carried the answer");
+        assert_eq!(
+            frame::unframe(&carried.body),
+            Ok(frame::Unframed {
+                member: Some("tablet"),
+                envelope: &[0x0b],
+            })
+        );
+        assert!(
+            carried.url.ends_with("/sce-mesh/2/phone"),
+            "posted under the version whose frames name a member: {}",
+            carried.url
+        );
         client.stop();
     }
 
-    /// docs/adr/0109, D10: under `receipt: durable` a client acknowledges only what its host
-    /// reported a durable checkpoint holds, never merely what it handed on, and a mark of an
-    /// incarnation it left moves nothing; each `200` that carried what the core transmitted is
-    /// told to the host as `Carried`. Red if `ClientCore::acknowledging` answers `mark` alone, or the
-    /// `200` branch of `take_outcome` tells no `Carried`.
     #[test]
     fn a_durable_client_acknowledges_only_what_its_host_holds_and_tells_what_a_200_carried() {
         let port = Arc::new(Scripted::default());
@@ -1198,7 +1234,7 @@ mod tests {
                 .lock()
                 .unwrap()
                 .iter()
-                .filter(|request| request.body == [0x0a])
+                .filter(|request| request.body == framed(&[0x0a], None))
                 .count()
         };
         let deadline = std::time::Instant::now() + Duration::from_secs(5);

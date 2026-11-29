@@ -25,8 +25,14 @@ use crate::endpoint::{Endpoint, Environment, Transport, TransportFailure};
 pub enum LinkEvent {
     /// `peer`'s binding is ready.
     Ready(String),
-    /// A binary message from `peer`: one envelope's bytes.
+    /// A binary message from `peer`: one envelope's bytes. On a link of version `framed`
+    /// (SCE_MESH.md sections 18.2 and 22.2) the envelope of a frame that names no member.
     Received(String, Vec<u8>),
+    /// The envelope of a link frame from `peer` that names `member` (SCE_MESH.md sections 18.2
+    /// and 22.2): one envelope's bytes, which a relay forwards to that member alone
+    /// ([`crate::relay::GroupRelay`]). An endpoint forwards nothing, and takes it only when
+    /// `member` is its own machine.
+    Addressed(String, String, Vec<u8>),
     /// An envelope queued for `peer` that the link closed before writing.
     Unsent(String, Vec<u8>),
     /// The link to `peer` closed, failed, or stopped answering; the words say which. What `peer`
@@ -65,6 +71,9 @@ pub fn deliver<T: Transport, E: Environment>(endpoint: &mut Endpoint<T, E>, even
     match event {
         LinkEvent::Ready(peer) => endpoint.peer_ready(&peer),
         LinkEvent::Received(peer, bytes) => endpoint.receive(&peer, bytes),
+        LinkEvent::Addressed(peer, member, bytes) => {
+            endpoint.receive_addressed(&peer, &member, bytes);
+        }
         LinkEvent::Unsent(peer, bytes) => endpoint.transmit_failed(
             &peer,
             bytes,

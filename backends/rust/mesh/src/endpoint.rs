@@ -76,15 +76,14 @@ pub trait Transport: Send {
     /// what `peer` carries, so that they reach its causal binding and no
     /// other.
     ///
-    /// Every transport says how, and none inherits an answer. One whose
-    /// medium lets the sender choose the name the member reads them by (a
-    /// Zenoh inbox key, a simulated link that carries the group's name) sends
-    /// them to that member alone. One whose only way to the group is a node
-    /// that forwards what it is given to every member, over links that carry
-    /// bare envelopes and so no member's address (a relay over WebSocket or
-    /// HTTPS), sends them the way it sends what `peer` carries, and says so: a
-    /// member they were not meant for takes a change it holds as delivered
-    /// already, so only the cost differs, never what a copy holds.
+    /// Every transport says how, and none inherits an answer; each sends them
+    /// to that member alone. One whose medium lets the sender choose the name
+    /// the member reads them by (a Zenoh inbox key, a simulated link that
+    /// carries the group's name) puts them under that name. One whose way to
+    /// the group is a relay every member dialled by the group's name (the
+    /// WebSocket and HTTPS bindings) puts them on the link to the relay in a
+    /// link frame that names the member (SCE_MESH.md sections 18.2 and 22.2),
+    /// which the relay forwards over that member's link alone.
     fn transmit_to(
         &mut self,
         peer: &str,
@@ -473,6 +472,16 @@ impl<T: Transport, E: Environment> Endpoint<T, E> {
         let now = self.environment.now_ms();
         let effects = self.router.receive(peer, bytes, now);
         self.take_in(peer, effects);
+    }
+
+    /// Envelope `bytes` of a link frame from `peer` that names `member` (SCE_MESH.md sections
+    /// 18.2 and 22.2), which asks the node it reaches to forward it to that member alone. An
+    /// endpoint forwards nothing: it takes the envelope as `peer`'s when `member` is its own
+    /// machine, and drops one for another member, which it has no link to forward on.
+    pub fn receive_addressed(&mut self, peer: &str, member: &str, bytes: Vec<u8>) {
+        if member == self.router.machine() {
+            self.receive(peer, bytes);
+        }
     }
 
     /// [`Self::receive`], for a host that answers its sender by what became of the envelope: an
@@ -1685,6 +1694,29 @@ mod tests {
         assert!(hub.has_peer("ecu"));
         assert!(hub.take_host_errors().is_empty());
         assert!(hub.take_calls().is_empty());
+    }
+
+    /// SCE_MESH.md section 18.2: an endpoint forwards nothing, so it takes the envelope of a frame
+    /// that names its own machine as the link's, and drops one that names another member. Red if
+    /// `deliver` hands the core an envelope a frame meant for another member, or drops one meant
+    /// for this machine.
+    #[test]
+    fn an_endpoint_takes_a_frame_for_itself_and_drops_one_for_another_member() {
+        let mut ecu = endpoint("ecu", "hmi", None);
+        let mut hmi = endpoint("hmi", "ecu", None);
+        ecu.send(&send("go", "s-7"));
+        let (_, bytes) = ecu.transport.sent.pop().unwrap();
+
+        deliver(
+            &mut hmi,
+            LinkEvent::Addressed("ecu".to_string(), "tablet".to_string(), bytes.clone()),
+        );
+        assert!(raised(&mut hmi).is_empty(), "a frame for another member");
+        deliver(
+            &mut hmi,
+            LinkEvent::Addressed("ecu".to_string(), "hmi".to_string(), bytes),
+        );
+        assert_eq!(raised(&mut hmi).len(), 1, "a frame for this machine");
     }
 
     #[test]

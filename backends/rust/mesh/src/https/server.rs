@@ -52,7 +52,7 @@
 //! why, and each `401` by its authenticator. [`HttpsServer::health`] says whether it takes
 //! exchanges in, whether a stop is going on, and whether the stores it reads answer.
 
-use alloc::collections::VecDeque;
+use alloc::collections::{BTreeMap, VecDeque};
 use alloc::string::{String, ToString};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -92,9 +92,10 @@ use super::{
     decode_install_secret, draw_epoch, entity_tag, incarnation_of, install_digest, is_epoch,
     is_path_segment, split_sequence, LinkEvent, ACK_HEADER, BEARER_SCHEME, CONTENT_TYPE,
     EPOCH_HEADER, ETAG_HEADER, FIRST_HEADER, HOLD_HEADER, IF_MATCH_HEADER, INSTALL_SCHEME,
-    JOINING_PROOF, PATH_ROOT, VERSION,
+    JOINING_PROOF, PATH_ROOT,
 };
 use crate::endpoint::{Transport, TransportFailure};
+use crate::frame::{self, LinkVersion};
 use crate::health::Health;
 use crate::outbox::{Outboxes, Wake};
 use crate::peers::{
@@ -562,6 +563,12 @@ struct Client {
     epoch: String,
     /// The envelopes not yet acknowledged, by number, oldest first; the numbers are consecutive.
     entries: VecDeque<(u64, Vec<u8>)>,
+    /// The member of a group each entry that names one is for, by the entry's number
+    /// (§mesh-22.2): what the client, the group's relay, forwards to that member alone.
+    members: BTreeMap<u64, String>,
+    /// The version of the binding the client's last exchange posted under (§mesh-22.1), which
+    /// decides how a response writes the mailbox; `None` before its first.
+    version: Option<LinkVersion>,
     /// The number the next envelope gets; the first is 1.
     next: u64,
     ready: bool,
@@ -579,6 +586,8 @@ impl Client {
         Client {
             epoch,
             entries: VecDeque::new(),
+            members: BTreeMap::new(),
+            version: None,
             next: 1,
             ready: false,
             in_flight: 0,
@@ -599,16 +608,24 @@ impl Client {
             && Arc::strong_count(&self.order) == 1
     }
 
-    /// The numbered envelopes a response carries: the oldest first, as many as fit in `most`
-    /// bytes, and always the first, so that an envelope larger than the bound still leaves
-    /// (docs/adr/0109, D1). The rest go at the next exchange.
-    fn response(&self, most: usize) -> (Option<u64>, Vec<u8>) {
+    /// The numbered envelopes a response in `version` carries: the oldest first, as many as fit in
+    /// `most` bytes, and always the first, so that an envelope larger than the bound still leaves
+    /// (docs/adr/0109, D1). The rest go at the next exchange. Under `framed` each is a link frame
+    /// that names the member its entry is for, if any (§mesh-22.2); under `bare`, which has no
+    /// place for a member, each is the envelope as it is.
+    fn response(&self, most: usize, version: LinkVersion) -> (Option<u64>, Vec<u8>) {
         let mut body = Vec::new();
-        for (_, bytes) in &self.entries {
-            if !body.is_empty() && body.len().saturating_add(bytes.len()) > most {
+        for (number, envelope) in &self.entries {
+            let message = match version {
+                LinkVersion::Bare => envelope.clone(),
+                LinkVersion::Framed => {
+                    framed(envelope, self.members.get(number).map(String::as_str))
+                }
+            };
+            if !body.is_empty() && body.len().saturating_add(message.len()) > most {
                 break;
             }
-            body.extend_from_slice(bytes);
+            body.extend_from_slice(&message);
         }
         (self.entries.front().map(|(number, _)| *number), body)
     }
@@ -627,6 +644,31 @@ impl Client {
             .is_some_and(|(number, _)| *number <= ack)
         {
             self.entries.pop_front();
+        }
+        self.members = self.members.split_off(&ack.saturating_add(1));
+    }
+}
+
+/// `envelope` as a link frame for `member` alone, or for the group (§mesh-22.2). An envelope
+/// larger than a frame holds, which no core's envelope is, is written as it is, so that the client
+/// hands its core bytes it reports as an envelope that does not decode rather than losing them
+/// unseen.
+fn framed(envelope: &[u8], member: Option<&str>) -> Vec<u8> {
+    frame::frame(envelope, member).unwrap_or_else(|_| envelope.to_vec())
+}
+
+/// A body of `bare` envelopes, `body`, written in `version` (§mesh-22.2): under `framed` each
+/// envelope in a link frame for the group, as a durable client's outbox, which holds no member,
+/// is answered.
+fn written_in(body: Vec<u8>, version: LinkVersion) -> Vec<u8> {
+    match version {
+        LinkVersion::Bare => body,
+        LinkVersion::Framed => {
+            let mut framed_body = Vec::new();
+            for envelope in split_sequence(&body) {
+                framed_body.extend_from_slice(&framed(&envelope, None));
+            }
+            framed_body
         }
     }
 }
@@ -708,6 +750,27 @@ pub struct MailboxTransport {
 
 impl Transport for MailboxTransport {
     fn transmit(&mut self, peer: &str, bytes: &[u8]) -> Result<(), TransportFailure> {
+        self.put(peer, bytes, None)
+    }
+
+    /// The answer to a causal vector, to the one member `member` of the group the client `peer`
+    /// realises (docs/adr/0085, section 3.4): it waits in `peer`'s mailbox, and leaves in a link
+    /// frame that names the member (§mesh-22.2), which the client, the group's relay, forwards to
+    /// that member alone. Refused unless the client posts under `framed`: a response of `bare`
+    /// has no place for the member, and the relay would send the answer to the whole group.
+    fn transmit_to(
+        &mut self,
+        peer: &str,
+        member: &str,
+        bytes: &[u8],
+    ) -> Result<(), TransportFailure> {
+        self.put(peer, bytes, Some(member))
+    }
+}
+
+impl MailboxTransport {
+    /// Put `bytes` in `peer`'s mailbox, for `member` alone when it names one.
+    fn put(&self, peer: &str, bytes: &[u8], member: Option<&str>) -> Result<(), TransportFailure> {
         // docs/adr/0109, D10: a durable client's mailbox is its outbox, appended to only by the
         // write that keeps the checkpoint which holds the envelope; one handed to the transport
         // would be answered from nowhere, so it is refused aloud.
@@ -722,6 +785,20 @@ impl Transport for MailboxTransport {
             });
         }
         let mut clients = self.mailboxes.lock();
+        let framed = clients
+            .get(peer)
+            .is_some_and(|client| client.version == Some(LinkVersion::Framed));
+        if member.is_some() && !framed {
+            return Err(TransportFailure {
+                retryable: false,
+                message: Some(alloc::format!(
+                    "{peer} does not post under version {} of the binding, whose frames alone \
+                     name a member",
+                    LinkVersion::Framed.to_underlying()
+                )),
+                queue_full: None,
+            });
+        }
         let client = match self.mailboxes.entry(&mut clients, peer) {
             Ok(client) => client,
             Err(why) => {
@@ -748,24 +825,13 @@ impl Transport for MailboxTransport {
                 queue_full: Some(u32::try_from(client.entries.len()).unwrap_or(u32::MAX)),
             });
         }
+        if let Some(member) = member {
+            client.members.insert(client.next, member.to_string());
+        }
         client.entries.push_back((client.next, bytes.to_vec()));
         client.next += 1;
         client.arrived.notify_waiters();
         Ok(())
-    }
-
-    /// The binding's own mailbox (docs/adr/0085, section 3.4). A client reads its mailbox as what
-    /// this server sends it, under its binding to this server, never under a group's name it
-    /// shares with other clients: so the only mailbox read as the peer `peer` is `peer`'s, and a
-    /// member's own mailbox would be read as another binding. Each mailbox entry is a bare
-    /// envelope that names no member it could be forwarded to alone.
-    fn transmit_to(
-        &mut self,
-        peer: &str,
-        _member: &str,
-        bytes: &[u8],
-    ) -> Result<(), TransportFailure> {
-        self.transmit(peer, bytes)
     }
 }
 
@@ -1556,14 +1622,17 @@ fn stale(settings: &ServerSettings, present: &str, answered: Option<&Answered>) 
     refused
 }
 
-/// The client name a path posts under, when it is `<base>/sce-mesh/<version>/<name>` with the
-/// version this server speaks, or `<base>/sce-mesh/<version>/<machine>/<instance>` for an
-/// instance of an open machine (docs/adr/0113, D2), named by the pair; `None` is a `404`. The
-/// path is the only place the server learns the client's name from (§mesh-22.1).
-fn client_of<'a>(base_path: &str, path: &'a str) -> Option<&'a str> {
+/// The version and the client name a path posts under, when it is
+/// `<base>/sce-mesh/<version>/<name>` with a version this server speaks (`bare` or `framed`,
+/// `sce:std/mesh/link_version`), or `<base>/sce-mesh/<version>/<machine>/<instance>` for an
+/// instance of an open machine (docs/adr/0113, D2), named by the pair; `None` is a `404`, so a
+/// client of a version this server does not speak is refused rather than misread. The path is the
+/// only place the server learns the client's name from (§mesh-22.1).
+fn client_of<'a>(base_path: &str, path: &'a str) -> Option<(LinkVersion, &'a str)> {
     let rest = path.strip_prefix(base_path)?.strip_prefix(PATH_ROOT)?;
     let (version, name) = rest.split_once('/')?;
-    (version == VERSION && (is_path_segment(name) || instance_of(name).is_some())).then_some(name)
+    let version = frame::version_of(version)?;
+    (is_path_segment(name) || instance_of(name).is_some()).then_some((version, name))
 }
 
 /// What the exchange of an instance of an open machine asks of its membership (docs/adr/0113,
@@ -1931,7 +2000,7 @@ async fn exchange(
         return answered;
     }
     let settings = &shared.settings;
-    let Some(name) = client_of(&settings.base_path, request.uri().path()) else {
+    let Some((version, name)) = client_of(&settings.base_path, request.uri().path()) else {
         return answer(ResponseStatus::NotFound);
     };
     let name = name.to_string();
@@ -2375,6 +2444,7 @@ async fn exchange(
             };
             let current = client.epoch.clone();
             client.acknowledge(ack, acked_in.as_deref(), &current);
+            client.version = Some(version);
             let became_ready = !client.ready;
             client.ready = true;
             (became_ready, Arc::clone(&client.arrived))
@@ -2392,7 +2462,7 @@ async fn exchange(
         events.extend(
             envelopes
                 .into_iter()
-                .map(|envelope| LinkEvent::Received(name.clone(), envelope)),
+                .map(|message| frame::arrived(&name, version, message)),
         );
         // docs/adr/0113, D5: an instance's envelopes reach the host with the judgement of its
         // edge, and so does a confirmation that ended an incarnation, which the host tells the
@@ -2473,14 +2543,18 @@ async fn exchange(
     // (docs/adr/0109, D10), numbered in the outbox's incarnation.
     let (epoch, first, body) = match &durable_outboxes {
         Some(outboxes) => match outboxes.response(&name, settings.max_response_bytes) {
-            Some(carried) => (Some(carried.incarnation), carried.first, carried.body),
+            Some(carried) => (
+                Some(carried.incarnation),
+                carried.first,
+                written_in(carried.body, version),
+            ),
             None => (None, None, Vec::new()),
         },
         None => {
             let clients = shared.mailboxes.lock();
             match clients.get(&name) {
                 Some(client) => {
-                    let (first, body) = client.response(settings.max_response_bytes);
+                    let (first, body) = client.response(settings.max_response_bytes, version);
                     (Some(client.epoch.clone()), first, body)
                 }
                 None => (None, None, Vec::new()),
@@ -2601,11 +2675,29 @@ pub fn server_tls(
 mod tests {
     use super::*;
 
+    /// §mesh-22.1: a server serves both versions of the binding and refuses any other at the path.
+    /// Red if a version the server does not speak is taken, so that a client writing frames of a
+    /// later version would be read as one of these.
     #[test]
     fn a_client_is_named_by_the_last_segment_of_its_versioned_path() {
-        assert_eq!(client_of("", "/sce-mesh/1/phone"), Some("phone"));
-        assert_eq!(client_of("/api", "/api/sce-mesh/1/phone"), Some("phone"));
-        assert_eq!(client_of("", "/sce-mesh/2/phone"), None, "another version");
+        assert_eq!(
+            client_of("", "/sce-mesh/1/phone"),
+            Some((LinkVersion::Bare, "phone"))
+        );
+        assert_eq!(
+            client_of("/api", "/api/sce-mesh/1/phone"),
+            Some((LinkVersion::Bare, "phone"))
+        );
+        assert_eq!(
+            client_of("", "/sce-mesh/2/phone"),
+            Some((LinkVersion::Framed, "phone"))
+        );
+        assert_eq!(client_of("", "/sce-mesh/3/phone"), None, "another version");
+        assert_eq!(
+            client_of("", "/sce-mesh/02/phone"),
+            None,
+            "not its spelling"
+        );
         assert_eq!(
             client_of("", "/sce-mesh/1/a/b/c"),
             None,
@@ -2613,7 +2705,7 @@ mod tests {
         );
         assert_eq!(
             client_of("", "/sce-mesh/1/phone/a1"),
-            Some("phone/a1"),
+            Some((LinkVersion::Bare, "phone/a1")),
             "an instance of an open machine is named by its pair (docs/adr/0113, D2)"
         );
         assert_eq!(
@@ -2684,29 +2776,73 @@ mod tests {
         );
     }
 
-    /// docs/adr/0085, section 3.4: an answer to one member is put in the binding's own mailbox,
-    /// the one its client reads as that binding, and never in the member's, which the member reads
-    /// as its binding to this server. Red if it is put in the member's mailbox.
-    #[test]
-    fn an_answer_to_one_member_waits_in_the_bindings_own_mailbox() {
+    /// A mailbox of `capacity` entries per client and room for `max_clients`, and the transport
+    /// that puts in it.
+    fn mailbox_transport(
+        capacity: usize,
+        max_clients: usize,
+    ) -> (Arc<Mailboxes>, MailboxTransport) {
         let mailboxes = Arc::new(Mailboxes {
-            capacity: 4,
-            max_clients: 4,
+            capacity,
+            max_clients,
             clients: Mutex::new(HashMap::new()),
             durable: OnceLock::new(),
         });
-        let mut transport = MailboxTransport {
+        let transport = MailboxTransport {
             mailboxes: Arc::clone(&mailboxes),
         };
+        (mailboxes, transport)
+    }
+
+    /// docs/adr/0085, section 3.4: an answer to one member of the group a client realises waits in
+    /// that client's mailbox and leaves in a link frame naming the member, which the client, the
+    /// group's relay, forwards to that member alone; the frames before and after it name no one,
+    /// and an acknowledgement forgets the member with the entry. Red if the frame names no member,
+    /// or the answer is put in the member's own mailbox.
+    #[test]
+    fn an_answer_to_one_member_leaves_in_a_frame_naming_it() {
+        let (mailboxes, mut transport) = mailbox_transport(4, 4);
+        {
+            let mut clients = mailboxes.lock();
+            let relay = mailboxes.entry(&mut clients, "people").expect("room");
+            relay.version = Some(LinkVersion::Framed);
+        }
+        transport.transmit("people", &[6]).unwrap();
         transport.transmit_to("people", "tablet", &[7]).unwrap();
-        let clients = mailboxes.lock();
-        let held: Vec<&[u8]> = clients["people"]
-            .entries
-            .iter()
-            .map(|(_, bytes)| bytes.as_slice())
-            .collect();
-        assert_eq!(held, [&[7u8][..]]);
+        transport.transmit("people", &[8]).unwrap();
+
+        let mut clients = mailboxes.lock();
         assert!(!clients.contains_key("tablet"), "the member's mailbox");
+        let relay = clients.get_mut("people").expect("the relay's mailbox");
+        let mut expected = frame::frame(&[6], None).unwrap();
+        expected.extend(frame::frame(&[7], Some("tablet")).unwrap());
+        expected.extend(frame::frame(&[8], None).unwrap());
+        assert_eq!(
+            relay.response(usize::MAX, LinkVersion::Framed),
+            (Some(1), expected)
+        );
+        relay.acknowledge(2, Some(EPOCH), EPOCH);
+        assert!(relay.members.is_empty(), "the member left with its entry");
+    }
+
+    /// §mesh-22.2: a client that posts under `bare`, whose responses have no place for a member,
+    /// or that has not posted at all, is refused an answer to one member, which then waits nowhere.
+    /// Red if the server queues it, to leave as a bare envelope its relay would send to the whole
+    /// group.
+    #[test]
+    fn an_answer_to_one_member_is_refused_for_a_client_of_version_one() {
+        let (mailboxes, mut transport) = mailbox_transport(4, 4);
+        let refused = transport
+            .transmit_to("people", "tablet", &[7])
+            .expect_err("no exchange of the client says how it reads");
+        assert!(!refused.retryable);
+        {
+            let mut clients = mailboxes.lock();
+            let relay = mailboxes.entry(&mut clients, "people").expect("room");
+            relay.version = Some(LinkVersion::Bare);
+        }
+        assert!(transport.transmit_to("people", "tablet", &[7]).is_err());
+        assert!(mailboxes.lock()["people"].entries.is_empty());
     }
 
     /// docs/adr/0109, D1: at `max_clients` entries a send to a client the server holds none for
@@ -2773,20 +2909,21 @@ mod tests {
         for n in 1..=3u64 {
             client.entries.push_back((n, alloc::vec![n as u8; 4]));
         }
+        let bare = LinkVersion::Bare;
         assert_eq!(
-            client.response(8),
+            client.response(8, bare),
             (Some(1), alloc::vec![1, 1, 1, 1, 2, 2, 2, 2])
         );
-        assert_eq!(client.response(7), (Some(1), alloc::vec![1, 1, 1, 1]));
+        assert_eq!(client.response(7, bare), (Some(1), alloc::vec![1, 1, 1, 1]));
         assert_eq!(
-            client.response(2),
+            client.response(2, bare),
             (Some(1), alloc::vec![1, 1, 1, 1]),
             "an envelope larger than the bound still leaves, alone"
         );
-        assert_eq!(client.response(usize::MAX).1.len(), 12);
+        assert_eq!(client.response(usize::MAX, bare).1.len(), 12);
         client.acknowledge(1, Some(EPOCH), EPOCH);
         assert_eq!(
-            client.response(8),
+            client.response(8, bare),
             (Some(2), alloc::vec![2, 2, 2, 2, 3, 3, 3, 3])
         );
     }
@@ -3307,6 +3444,92 @@ mod tests {
             body,
             timeout: Duration::from_secs(10),
         }
+    }
+
+    /// [`request_as`], posted under `framed` (§mesh-22.1): each item of its body a link frame.
+    fn framed_request(
+        name: &str,
+        address: std::net::SocketAddr,
+        body: Vec<u8>,
+    ) -> super::super::HttpsRequest {
+        super::super::HttpsRequest {
+            url: alloc::format!("http://{address}{}{name}", super::super::PATH_PREFIX),
+            ..request_as(name, address, body)
+        }
+    }
+
+    /// A host that is a group's relay: it runs no machine, and forwards what each member posts
+    /// through the server's own transport (docs/adr/0085, section 3.2).
+    struct Relaying {
+        relay: Mutex<crate::relay::GroupRelay>,
+        transport: Arc<OnceLock<MailboxTransport>>,
+    }
+
+    impl ServerHost for Relaying {
+        fn deliver(&self, events: Vec<LinkEvent>) -> Durability {
+            if let Some(transport) = self.transport.get() {
+                let mut transport = transport.clone();
+                let mut relay = self.relay.lock().expect(HELD);
+                for event in events {
+                    relay.take(event, &mut transport);
+                }
+            }
+            Durability::Now
+        }
+    }
+
+    /// docs/adr/0085, section 3.4: over the HTTPS binding a group's relay is a server whose host
+    /// forwards what each member posts. An answer a member posts in a frame naming another reaches
+    /// that member's mailbox alone, which it reads under the group's name, and a change for the
+    /// group reaches every other member. Red if the server reads no member from a frame, or the
+    /// relay forwards the answer to the whole group.
+    #[test]
+    fn an_answer_reaches_one_member_through_a_relay_over_https() {
+        use super::super::HttpsTransport;
+
+        let transport = Arc::new(OnceLock::new());
+        let Serving {
+            _runtime,
+            server,
+            address,
+            port,
+        } = serving_with(
+            ServerSettings::default(),
+            |name: &str| ["alice", "bob", "carol"].contains(&name),
+            Relaying {
+                relay: Mutex::new(crate::relay::GroupRelay::new()),
+                transport: Arc::clone(&transport),
+            },
+        );
+        assert!(transport.set(server.transport()).is_ok());
+        let exchange = |name: &str, body: Vec<u8>| {
+            let response = port
+                .exchange(framed_request(name, address, body))
+                .expect("a response");
+            assert_eq!(response.status, 200, "{name}");
+            response.body
+        };
+        for name in ["alice", "bob", "carol"] {
+            assert!(exchange(name, Vec::new()).is_empty(), "{name} joins");
+        }
+
+        let answer = frame::frame(&[0x42], Some("bob")).unwrap();
+        assert!(exchange("alice", answer).is_empty());
+        let to_bob = frame::frame(&[0x42], None).unwrap();
+        assert_eq!(exchange("bob", Vec::new()), to_bob, "bob's answer");
+        assert!(exchange("carol", Vec::new()).is_empty(), "not carol's");
+        assert!(exchange("alice", Vec::new()).is_empty(), "nor its sender's");
+
+        let change = frame::frame(&[0x43], None).unwrap();
+        assert!(exchange("carol", change.clone()).is_empty());
+        assert_eq!(exchange("alice", Vec::new()), change, "the group's change");
+        let mut both = to_bob;
+        both.extend_from_slice(&change);
+        assert_eq!(
+            exchange("bob", Vec::new()),
+            both,
+            "bob acknowledged nothing yet"
+        );
     }
 
     /// A server whose host's endpoint checkpoints answers an exchange that carried envelopes only

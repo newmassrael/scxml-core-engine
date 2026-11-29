@@ -461,6 +461,7 @@ impl ClientSide {
                     LinkEvent::Ready(_) => self.ready = true,
                     LinkEvent::Lost(..) | LinkEvent::Interrupted(..) => self.ready = false,
                     LinkEvent::Received(..)
+                    | LinkEvent::Addressed(..)
                     | LinkEvent::Unsent(..)
                     | LinkEvent::Restarted(_)
                     | LinkEvent::Unauthenticated(..)
@@ -1069,7 +1070,7 @@ pub fn through_a_proxy_that_inspects_tls<H: Harness>(harness: &H) {
     let plaintext =
         String::from_utf8_lossy(&log.lock().expect("the proxy log").plaintext).to_ascii_lowercase();
     assert!(
-        plaintext.contains("post /sce-mesh/1/phone http/1.1"),
+        plaintext.contains("post /sce-mesh/2/phone http/1.1"),
         "the proxy read no exchange in the clear"
     );
 }
