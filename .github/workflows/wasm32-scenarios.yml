@@ -42,6 +42,7 @@ on:
       - 'backends/rust/portable-bytes/**'
       - 'backends/rust/decimal/**'
       - 'backends/rust/regexp/**'
+      - 'backends/rust/json-text/**'
       # The browser node (docs/adr/0117): its module and kit, the Mesh host core it
       # holds and the crates that core builds with, and the binding's echo server.
       - 'backends/rust/browser-node/**'
@@ -83,6 +84,7 @@ on:
       - 'backends/rust/portable-bytes/**'
       - 'backends/rust/decimal/**'
       - 'backends/rust/regexp/**'
+      - 'backends/rust/json-text/**'
       # The browser node (docs/adr/0117): its module and kit, the Mesh host core it
       # holds and the crates that core builds with, and the binding's echo server.
       - 'backends/rust/browser-node/**'

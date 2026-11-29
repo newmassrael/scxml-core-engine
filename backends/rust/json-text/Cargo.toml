@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+[package]
+name = "sce-json-text"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "JSON text as SCE writes it on every engine: a string's one escaped form, and a float64 or float32 as the shortest digits of its own format placed by ECMAScript's Number::toString, written in pieces into a sink, with no heap"
+publish = false
+
+# The one JSON text writer of the Rust crates (docs/adr/0163, D13): the runtime's JSON module
+# delegates its escaper and its number text to it, and so does every writer that joins it. A crate
+# of its own, named for what it writes, so a writer that holds no runtime (a codec's printer, a
+# link's reply) calls the same code. `no_std` and no heap: a writer hands its text to the caller's
+# sink in pieces, and the sinks here hold it in a buffer the caller lends or only count it.
+
+[lib]
+name = "sce_json_text"
+path = "src/lib.rs"
+
+[features]
+# Without a feature the crate is `no_std` with no allocator. `alloc` adds one thing: a `String` is
+# a sink, which takes every piece. It only adds (docs/adr/0053).
+default = []
+alloc = []
+
+[dev-dependencies]
+# The reader the shared tables are read with in the tests (tests/json_text). A test's only; the
+# writer under test is built without `alloc`, so the tables are written through the sinks with no
+# heap.
+serde_json = "1"
+
+[lints]
+workspace = true

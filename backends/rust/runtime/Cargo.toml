@@ -43,7 +43,7 @@ default = ["std", "http-send", "macrostep-diagnostics", "log"]
 # A bare-metal crate asks for nothing: `default-features = false`. Its image is
 # built for its own target by a command that selects it alone, and Cargo
 # unifies features only across the packages one command builds.
-std = ["sce-portable-bytes/alloc", "bounded-inbox"]
+std = ["sce-portable-bytes/alloc", "bounded-inbox", "dep:sce-json-text", "sce-json-text/alloc"]
 
 # The bare-metal profile's inbox (docs/adr/0084): `BoundedInbox`, which a
 # deployment declares in a `static`, and `Engine::attach_inbox`, which hands
@@ -238,6 +238,10 @@ sce-portable-bytes = { path = "../portable-bytes", default-features = false }
 # on MCU targets it falls back to lock-based emulation. Standard
 # embedded-Rust pattern — used by `embassy`, `defmt`, etc.
 portable-atomic = { version = "1", default-features = false, features = ["fallback"] }
+# The one JSON text writer (docs/adr/0163, D13): the `json` module's escaper and number text
+# delegate to it, writing into a `String`. Optional, and asked for by `std`, the profile that
+# holds the `json` module.
+sce-json-text = { path = "../json-text", optional = true }
 # The CBOR items the record codec writes and reads (`record-cbor` above);
 # optional, so a build that does not ask for the codec does not compile it.
 sce-forge-runtime = { path = "../forge-runtime", default-features = false, features = ["alloc"], optional = true }

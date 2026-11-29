@@ -49,6 +49,7 @@ pub const WITNESS_FILES: &[&str] = &[
     "backends/rust/portable-bytes/Cargo.toml",
     "backends/rust/decimal/Cargo.toml",
     "backends/rust/regexp/Cargo.toml",
+    "backends/rust/json-text/Cargo.toml",
     "backends/go/tests/go.sum",
     "backends/go/tests/harness/harness.go",
     "backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt",
@@ -86,6 +87,8 @@ pub const WITNESS_FILES: &[&str] = &[
 /// them: the type of a decimal operation's result is computed with it
 /// (`forge::decimal_result`). So are the regular expressions: a literal a
 /// document writes is read, built and printed by them (`forge::regexp_literal`).
+/// So is the JSON text writer the runtime's `json` module delegates its escapes
+/// and its number text to.
 pub const WITNESS_TREES: &[&str] = &[
     "sce-build/src",
     "sce-build/kind-examples",
@@ -95,6 +98,7 @@ pub const WITNESS_TREES: &[&str] = &[
     "backends/rust/portable-bytes/src",
     "backends/rust/decimal/src",
     "backends/rust/regexp/src",
+    "backends/rust/json-text/src",
 ];
 
 /// The directory of the run-time files the binary compiles in without the
@@ -408,12 +412,13 @@ mod tests {
     }
 
     /// One file in each tree of the local packages the generator links.
-    const LINKED_PACKAGE_SOURCES: [&str; 5] = [
+    const LINKED_PACKAGE_SOURCES: [&str; 6] = [
         "backends/rust/runtime/src/lib.rs",
         "backends/rust/runtime/generated/mod.rs",
         "backends/rust/portable-bytes/src/lib.rs",
         "backends/rust/decimal/src/lib.rs",
         "backends/rust/regexp/src/lib.rs",
+        "backends/rust/json-text/src/lib.rs",
     ];
 
     #[test]

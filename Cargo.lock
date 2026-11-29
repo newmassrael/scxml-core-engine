@@ -4007,6 +4007,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "sce-json-text"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "sce-link-runtime"
 version = "0.1.0"
 
@@ -4249,6 +4256,7 @@ dependencies = [
  "loom",
  "portable-atomic",
  "sce-forge-runtime",
+ "sce-json-text",
  "sce-portable-bytes",
  "thiserror 2.0.18",
 ]

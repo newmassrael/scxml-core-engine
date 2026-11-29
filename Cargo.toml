@@ -14,6 +14,9 @@ members = [
     # The value of decimal(P, S) and its proved arithmetic (docs/adr/0162, D12), which
     # sce-portable-bytes re-exports.
     "backends/rust/decimal",
+    # The one JSON text writer of the Rust crates (docs/adr/0163, D13): a string's escapes and a
+    # float's shortest digits, which the runtime's JSON module delegates to.
+    "backends/rust/json-text",
     # The regular expressions of docs/adr/0149: the reader of I-Regexp, the construction and the
     # simulation, shared by the build and the machines.
     "backends/rust/regexp",

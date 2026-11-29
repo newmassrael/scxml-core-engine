@@ -2315,6 +2315,7 @@ inputs = [
     "backends/rust/portable-bytes/**",
     "backends/rust/decimal/**",
     "backends/rust/regexp/**",
+    "backends/rust/json-text/**",
 ]
 outputs = ["tests/forge/expected/*"]
 
@@ -2574,6 +2575,7 @@ inputs = [
     "backends/rust/portable-bytes/**",
     "backends/rust/decimal/**",
     "backends/rust/regexp/**",
+    "backends/rust/json-text/**",
     "backends/swift/forge-runtime/**",
 ]
 outputs = ["tests/forge/cbor_pin/captured.json"]
