@@ -128,9 +128,23 @@ What the model reads so far, and refuses by name past it:
   holds the tag (`<sce:variant-dispatch flag="c.f">` on the import): the
   encode derives the flag from the arm the body holds, the tag masked to the
   flag's bits, the value's own where a gate leaves the body out, and the
-  decode hands the body what it read there. Such a variant held as an arm or
-  as the entries of a list, or embedded with no flag to read its tag from, is
-  not read yet;
+  decode hands the body what it read there. The import's dispatch holds
+  wherever the import is used, an arm and the default arm as an embed
+  (docs/adr/0100 §1.2): where the flag lies outside the variant's own tag it
+  is derived from the body's arm as an embed's is, and the value's own where
+  the value holds an arm that does not use the import; where it lies inside
+  the tag it is the tag's, so the body's arm is held to the one the tag's bits
+  name, and a value whose body holds another is no value of the codec. Such a
+  variant held as the entries of a list, or used with no flag to read its tag
+  from, is not read yet;
+* a variant on a whole carrier with flags left out (`tag-except="c.Z"`,
+  docs/adr/0100 §1.1): the discriminant is the carrier with the bits of the
+  flags it lists cleared, and no arm's tag, nor the default arm's, sets one of
+  them. The carrier is presented whole; the encode writes the arm's tag, a
+  known arm's value or the tag the default arm holds, into the bits the tag
+  covers, and the flags left out keep the value's bits or the role something
+  else gives them, as the flag a chain ends on. The decode reads the arm by
+  the carrier with those bits cleared;
 * a gate the encode cannot derive a flag from: no group (R4c, R6) but a
   check (`codec_roles::source_checks`). It is a disjunction of the codec's own
   flags one of whose flags another gate reads, a disjunction that reads a flag
@@ -211,7 +225,7 @@ READ_ATTRIBUTES = {
         "entry-id-except",
         f"{SCE}present-if",
     },
-    "variant": {"tag"},
+    "variant": {"tag", "tag-except"},
 }
 
 #: The attributes of the document root the model reads. `sce:encode-may-fail`
@@ -439,6 +453,10 @@ class Arm:
     alias: str
     codec: Codec
     binds: dict[str, str]
+    #: Of an arm whose codec is a variant that takes its tag from its caller:
+    #: the flag of a carrier of the parent that holds it, as the import names
+    #: it (`<sce:variant-dispatch flag="carrier.flag">`, docs/adr/0100 §1.2).
+    dispatch: str | None = None
 
 
 @dataclass
@@ -475,6 +493,9 @@ class Field:
     tag_ref: str | None = None
     arms: list[Arm] = field(default_factory=list)
     default_arm: Arm | None = None
+    #: Of a variant whose tag is a whole carrier: the flags of it the tag leaves
+    #: out (`tag-except`, docs/adr/0100 §1.1), in the order listed.
+    tag_except: list[str] = field(default_factory=list)
     #: Of a variant whose tag a peeked byte holds (`<sce:peek-byte>`): that
     #: byte's flags, `tag_ref` naming one as `peek.flag`. The byte is the arm's
     #: own first, which the arm's value states: the variant writes no tag, and
@@ -699,9 +720,37 @@ class Codec:
 
     def is_tag(self, f: Field) -> bool:
         """Whether `f` is the field a variant's tag is in: a known arm's tag is
-        that arm's, and a default arm's the one it holds (docs/adr/0058 §1)."""
+        that arm's, and a default arm's the one it holds (docs/adr/0058 §1). A
+        carrier whose tag leaves flags out is not: the flags it leaves out are
+        the value's or their own role's, so the carrier is presented whole and
+        the bits the tag covers are the arm's (docs/adr/0100 §1.1)."""
         variant = self.variant()
-        return variant is not None and variant.tag_ref == f.id
+        return variant is not None and variant.tag_ref == f.id and not variant.tag_except
+
+    def tag_mask(self, variant: Field) -> int | None:
+        """Of a variant whose tag leaves flags out (`tag-except`, docs/adr/0100
+        §1.1): the bits of the discriminant, the carrier's with each listed
+        flag's bits cleared; `None` for any other variant, whose tag is read
+        whole."""
+        if not variant.tag_except:
+            return None
+        carrier = self.field(variant.tag_ref)
+        left_out = 0
+        for name in variant.tag_except:
+            bits = self.flag(carrier.id, name)
+            left_out |= ((1 << bits.width) - 1) << bits.bit
+        return ((1 << carrier.bits) - 1) & ~left_out
+
+    def inside_tag(self, variant: Field, carrier: str, name: str) -> bool:
+        """Whether the flag `name` of `carrier` lies inside the tag of
+        `variant`, a tag that leaves flags out: every bit of it is a bit of the
+        discriminant, so its value is the tag's (docs/adr/0100 §1.1, §1.2)."""
+        mask = self.tag_mask(variant)
+        if mask is None or carrier != variant.tag_ref:
+            return False
+        bits = self.flag(carrier, name)
+        held = ((1 << bits.width) - 1) << bits.bit
+        return held & mask == held
 
     def presented(self, f: Field) -> bool:
         return (not self.is_length(f) or self.stated(f)) and not self.is_tag(f)
@@ -844,6 +893,42 @@ class Codec:
             for c in f.gate.clauses
         )
 
+    def check_arm_dispatch(self, variant: Field) -> None:
+        """Refuse what the model does not read of a tag that leaves flags out
+        and of a dispatch at an arm (docs/adr/0100 §1.1, §1.2): a flag the tag
+        covers is the arm's, so nothing else derives or reads it here; a
+        dispatched flag is a flag of a carrier, and one outside the tag is
+        derived by nothing but the arm's body."""
+        mask = self.tag_mask(variant)
+        others = [c.label() for g in self.groups() for c in g.clauses]
+        others += [bound for f in self.fields for bound in f.binds.values()]
+        others += [bound for a in [*variant.arms, variant.default_arm] if a is not None
+                   for bound in a.binds.values()]
+        others += [f.dispatch for f in self.fields if f.dispatch is not None]
+        others += [f"{c}.{n}" for c, n in self.gate_flags()]
+        others += list(self.measured())
+        if mask is not None:
+            carrier = self.field(variant.tag_ref)
+            for flag in carrier.flags:
+                if self.inside_tag(variant, carrier.id, flag.name) and \
+                        f"{carrier.id}.{flag.name}" in others:
+                    raise Unread(f"{self.name}: {carrier.id}.{flag.name} lies inside the tag and "
+                                 "something else reads or derives it, which is not read yet")
+        for a in [*variant.arms, variant.default_arm]:
+            if a is None or a.dispatch is None:
+                continue
+            carrier, _, name = a.dispatch.partition(".")
+            held_in = next((f for f in self.fields if f.id == carrier and f.carrier), None)
+            if held_in is None or not any(g.name == name for g in held_in.flags):
+                raise Unread(f"{self.name}: the arm of `{a.alias}` takes its tag from "
+                             f"`{a.dispatch}`, no flag of a carrier")
+            if self.inside_tag(variant, carrier, name):
+                continue
+            if mask is not None and carrier == variant.tag_ref:
+                raise Unread(f"{self.name}: `{a.dispatch}` lies partly inside the tag")
+            if a.dispatch in others or a.dispatch == variant.tag_ref:
+                raise Unread(f"{self.name}: {a.dispatch} is derived by two kinds")
+
     def gate_flags(self) -> dict[tuple[str, str], list[Field]]:
         """Each flag of a carrier a gate of one flag names, and the presented
         fields it gates: the encoder sets it from their presence. A flag input
@@ -979,6 +1064,9 @@ class Codec:
                     or f"{carrier}.{name}" in elsewhere
                     or sum(f.dispatch == f"{carrier}.{name}" for f in self.fields) > 1):
                 raise Unread(f"{self.name}: {carrier}.{name} is derived by two kinds")
+        variant = self.variant()
+        if variant is not None:
+            self.check_arm_dispatch(variant)
         for name, measured in self.measured().items():
             carrier, _, flag = name.partition(".")
             if flag:
@@ -1269,6 +1357,7 @@ def read_held(
 def read_variant(
     stem: str,
     node,
+    fields: list[Field],
     imports: dict[str, Codec],
     inputs: list[str],
     binds: dict[str, dict[str, str]],
@@ -1277,22 +1366,50 @@ def read_variant(
     """A `<sce:variant>`: the value holds one arm, `body`, and the tag is the
     arm's, in a field or a flag before it, or, with no `tag`, handed to the
     decode by its caller; the parent hands the arm's codec each flag input as
-    its import binds it."""
+    its import binds it, and the tag of a variant whose caller hands it from
+    the flag its import dispatches it by (docs/adr/0100 §1.2). A tag on a whole
+    carrier may leave flags of it out (`tag-except`, §1.1), `fields` being
+    the fields declared before the variant."""
     tag_ref = node.get("tag")
     arms: list[Arm] = []
     default_arm = None
     peek: list[Flag] | None = None
+    tag_except: list[str] = []
+    if node.get("tag-except") is not None:
+        # The grammar of a chain's `entry-id-except` (SCE_FORGE.md §4.6.2):
+        # whitespace-separated `carrier.flag`, each a flag of the whole carrier
+        # the tag names, once each, and some bit left over.
+        carrier = next((f for f in fields if f.id == tag_ref and f.carrier), None)
+        if carrier is None:
+            raise Refused(f"{stem}: tag-except leaves flags out of `{tag_ref}`, no whole "
+                          "carrier of the codec")
+        for token in node.get("tag-except").split():
+            held_in, _, name = token.partition(".")
+            if (held_in != tag_ref or not any(g.name == name for g in carrier.flags)
+                    or name in tag_except):
+                raise Refused(f"{stem}: tag-except lists `{token}`, no flag of `{tag_ref}` "
+                              "listed once")
+            tag_except.append(name)
+        if not tag_except:
+            raise Refused(f"{stem}: tag-except lists no flag")
 
     def arm(tag: int | None, alias: str) -> Arm:
         codec = imports.get(alias)
         if codec is None:
             raise Unread(f"{stem}: an arm holds `{alias}`, which is not imported")
-        # An arm is chosen by this variant's tag and is handed none of its own.
-        if codec.caller_tag() or alias in dispatch:
-            raise Unread(f"{stem}: the arm of `{alias}` is a variant whose caller hands its tag, "
-                         "which an arm is not handed")
+        # An arm is chosen by this variant's tag. A body whose own variant takes
+        # its tag from its caller is handed it from the flag its import names,
+        # wherever the import is used (docs/adr/0100 §1.2).
+        dispatched = dispatch.get(alias)
+        if codec.caller_tag():
+            if dispatched is None:
+                raise Unread(f"{stem}: the arm of `{alias}` is a variant whose caller hands its "
+                             "tag, and no <sce:variant-dispatch> names the flag that holds it")
+        elif dispatched is not None:
+            raise Unread(f"{stem}: the import of `{alias}` dispatches a codec whose wire form "
+                         "holds its own tag")
         bound = bound_inputs(stem, f"the arm of `{alias}`", alias, codec, binds, inputs)
-        return Arm(tag, alias, codec, bound)
+        return Arm(tag, alias, codec, bound, dispatched)
 
     for child in node:
         if child.tag == f"{SCE}arm" and not set(child.attrib) - {"value", "type", "default"}:
@@ -1308,6 +1425,14 @@ def read_variant(
                 raise Unread(f"{stem}: the tag `{tag_ref}` is no flag of the peeked byte")
         else:
             raise Unread(f"{stem}: a variant's <{child.tag}> is not read yet")
+    # No arm's tag sets a bit the tag leaves out (docs/adr/0100 §1.1).
+    left_out = 0
+    for name in tag_except:
+        bits = next(g for g in carrier.flags if g.name == name)
+        left_out |= ((1 << bits.width) - 1) << bits.bit
+    for a in arms:
+        if a.tag & left_out:
+            raise Refused(f"{stem}: the arm {a.tag:#x} sets a bit tag-except leaves out")
     return Field(
         id="body",
         sce_type="variant",
@@ -1320,6 +1445,7 @@ def read_variant(
         arms=arms,
         default_arm=default_arm,
         peek=peek,
+        tag_except=tag_except,
     )
 
 
@@ -1391,7 +1517,7 @@ def read_document(path: Path) -> Codec:
         if extra := sorted(set(node.attrib) - READ_ATTRIBUTES[kind]):
             raise Unread(f"{stem}: `{id}` declares {', '.join(extra)}, which is not read yet")
         if kind == "variant":
-            fields.append(read_variant(stem, node, imports, inputs, binds, dispatch))
+            fields.append(read_variant(stem, node, fields, imports, inputs, binds, dispatch))
             continue
         if kind != "field":
             fields.append(read_held(stem, node, kind, imports, inputs, binds, dispatch))
@@ -1881,6 +2007,11 @@ def arm_held(codec: Codec, variant: Field, value) -> Arm:
             raise ValueError(f"{codec.name}: the variant has no default arm")
         if tag in (a.tag for a in variant.arms) or not 0 <= tag < 1 << tag_width(codec, variant):
             raise ValueError(f"{codec.name}: {tag} is an arm's tag or past the tag's bits")
+        # A tag that leaves flags out has none of their bits (docs/adr/0100
+        # §1.1): a default arm holds a tag of the discriminant's domain.
+        mask = codec.tag_mask(variant)
+        if mask is not None and tag & ~mask:
+            raise ValueError(f"{codec.name}: {tag:#x} sets a bit the tag leaves out")
         return variant.default_arm
     raise ValueError(f"{codec.name}: a variant states `arm` or `tag`, and `body`")
 
@@ -2018,11 +2149,36 @@ def encode(codec: Codec, source: dict, inputs: dict | None = None) -> bytes:
     # a peeked byte is written by no one but the arm, as its own first byte,
     # and one the caller hands by no one here: the caller writes it.
     forced_tag = None
+    # A tag that leaves flags out: its carrier and the bits the tag covers.
+    masked = None
+    # The flag a dispatch at the held arm derives, outside the tag, and its value.
+    arm_dispatched: dict[tuple[str, str], int] = {}
     if variant is not None:
         tag, contents[variant.id] = chosen_arm(codec, variant, source[variant.id], source, inputs)
         carrier, _, flag_name = (variant.tag_ref or "").partition(".")
         if flag_name and variant.peek is None:
             forced_tag = (carrier, flag_name)
+        mask = codec.tag_mask(variant)
+        if mask is not None:
+            masked = (carrier, mask)
+        # A dispatch at the arm the value holds (docs/adr/0100 §1.2). Outside
+        # the tag it is derived from the arm the body holds, as an embed's is.
+        # Inside it the flag is the tag's: the body's arm is held to the one
+        # the tag's bits name, and a value whose body holds another is no value
+        # of the codec, as a known arm's body is that one arm's type and the
+        # default arm's pair is built by a checked constructor.
+        held_arm = arm_held(codec, variant, source[variant.id])
+        if held_arm.dispatch is not None:
+            d_carrier, _, d_name = held_arm.dispatch.partition(".")
+            body_tag = value_tag(held_arm.codec, source[variant.id]["body"])
+            if codec.inside_tag(variant, d_carrier, d_name):
+                bits = codec.flag(d_carrier, d_name)
+                named = (tag >> bits.bit) & ((1 << bits.width) - 1)
+                if body_tag != named:
+                    raise ValueError(f"{codec.name}: the tag {tag:#x} names the arm {named} of "
+                                     f"`{held_arm.alias}`, and the body holds {body_tag}")
+            else:
+                arm_dispatched[(d_carrier, d_name)] = body_tag
     # The flag that holds the tag of a body whose caller hands it is the tag of
     # the arm the body holds, masked to the flag's bits; where a gate leaves the
     # body out, nothing derives it.
@@ -2030,12 +2186,18 @@ def encode(codec: Codec, source: dict, inputs: dict | None = None) -> bytes:
         key: value_tag(body.child, source[body.id])
         for key, body in codec.dispatched().items()
         if source[body.id] is not None
-    }
+    } | arm_dispatched
     carriers: dict[str, int] = {}
     for f in codec.fields:
         if not f.carrier:
             continue
         value = source[f.id]
+        if masked is not None and masked[0] == f.id:
+            # The bits the tag covers are the arm's: a known arm's value or the
+            # tag the default arm holds, neither of which sets a bit the tag
+            # leaves out. Those bits stay the value's, or their own role's
+            # below (docs/adr/0100 §1.1).
+            value = (value & ~masked[1]) | tag
         for flag in f.flags:
             mask = ((1 << flag.width) - 1) << flag.bit
             gated = codec.gate_flags().get((f.id, flag.name))
@@ -2239,11 +2401,23 @@ def decode_at(
                 arm_tag = (frame[at] >> flag.bit) & ((1 << flag.width) - 1)
             else:
                 arm_tag = measure_on_wire(codec, f.tag_ref, raw, carriers)
+                # A tag that leaves flags out is read with their bits cleared
+                # (docs/adr/0100 §1.1).
+                mask = codec.tag_mask(f)
+                if mask is not None:
+                    arm_tag &= mask
             arm = next((a for a in f.arms if a.tag == arm_tag), f.default_arm)
             if arm is None:
                 raise ValueError(f"{codec.name}: no arm has the tag {arm_tag}")
             handed = handed_on(codec, arm.binds, carriers, inputs)
-            body, at = decode_at(arm.codec, frame, at, end, handed)
+            # A body whose caller hands its tag is handed the flag that holds
+            # it, read from the carrier: inside the tag, `(tag >> bit) & mask`
+            # (docs/adr/0100 §1.2).
+            arm_child_tag = (
+                measure_on_wire(codec, arm.dispatch, raw, carriers)
+                if arm.dispatch is not None else None
+            )
+            body, at = decode_at(arm.codec, frame, at, end, handed, arm_child_tag)
             raw[f.id] = {"body": body} | (
                 {"tag": arm_tag} if arm.tag is None else {"arm": arm.alias}
             )
@@ -2456,6 +2630,15 @@ def prev_entry(ext_id: int, value: int, after: int, tag: int | None, more: bool)
     entry before is of kind 4) and `tagged` (whether it has a tag)."""
     arm = {"arm": 0, "long_value": value} if after else {"arm": 1, "short_value": value}
     return {"header": ext_id | (0x80 if more else 0), "after_marker": arm, "tag": tag}
+
+
+#: The bodies of the entries docs/adr/0100 §1.5 writes, each an arm's codec by
+#: the name its import gives it.
+TE_UNIT = "codec_variant_tag_except_unit"
+TE_QOS = "codec_variant_tag_except_qos"
+TE_NODE_ID = "codec_variant_tag_except_node_id"
+TE_TIMESTAMP = "codec_variant_tag_except_timestamp"
+TE_BY_ENC = "codec_variant_tag_except_by_enc"
 
 
 #: Each fixture this model writes, with its hand-chosen sources: every edge of
@@ -4181,6 +4364,156 @@ FIXTURES = {
         "values only (docs/adr/0065 §6 R4a, R4e): the value says N as the body does, nothing "
         "where the body holds the arm that does not read it, and the encode takes none. M "
         "holds the tag of the body's arm (<sce:variant-dispatch>).",
+    ),
+    "codec_variant_tag_except_unit": Fixture(
+        [({}, "an extension of the unit encoding: nothing")],
+        "a body of no field: its value states nothing and its frame is empty.",
+    ),
+    "codec_variant_tag_except_qos": Fixture(
+        [({"value": 0}, "zero, one VLE byte"), ({"value": 0x80}, "two VLE bytes")],
+        "a body of the z64 encoding: one VLE.",
+    ),
+    "codec_variant_tag_except_node_id": Fixture(
+        [({"value": 7}, "one VLE byte"), ({"value": 0x4000}, "three VLE bytes")],
+        "a body of the z64 encoding: one VLE.",
+    ),
+    "codec_variant_tag_except_timestamp": Fixture(
+        [
+            ({"value": []}, "no bytes: the length alone"),
+            ({"value": [1, 2, 3]}, "three bytes after their VLE length"),
+            ({"value": list(range(16))}, "sixteen bytes, the bound"),
+        ],
+        "a body of the zbuf encoding: bytes whose VLE length is derived from them.",
+    ),
+    "codec_variant_tag_except_by_enc": Fixture(
+        [
+            ({"body": {"arm": TE_UNIT, "body": {}}}, "encoding 0, unit: no bytes"),
+            ({"body": {"arm": TE_QOS, "body": {"value": 5}}}, "encoding 1, z64"),
+            ({"body": {"arm": TE_TIMESTAMP, "body": {"value": [9, 8]}}},
+             "encoding 2, zbuf"),
+            ({"body": {"tag": 3, "body": {}}}, "encoding 3, which no arm names: the default arm"),
+            ({"body": {"tag": 0xFF, "body": {}}}, "the largest tag the caller can hand"),
+        ],
+        "a variant with no tag of its own, read by the encoding its caller hands it: an arm "
+        "for each of unit, z64 and zbuf, and a default arm for every other tag.",
+    ),
+    "codec_variant_tag_except_plain": Fixture(
+        [
+            ({"header": 0x21, "body": {"arm": TE_QOS, "body": {"value": 5}}},
+             "the arm 0x21, Z clear"),
+            ({"header": 0xA1, "body": {"arm": TE_QOS, "body": {"value": 5}}},
+             "the arm 0x21 with Z set: Z is no bit of the tag, so the same arm"),
+            ({"header": 0x42, "body": {"arm": TE_TIMESTAMP, "body": {"value": [1, 2]}}},
+             "the arm 0x42, Z clear"),
+            ({"header": 0xC2, "body": {"arm": TE_TIMESTAMP, "body": {"value": []}}},
+             "the arm 0x42 with Z set"),
+            ({"header": 0x05, "body": {"tag": 0x05, "body": {}}},
+             "a tag no arm names: the default arm writes it into the bits it covers"),
+            ({"header": 0x85, "body": {"tag": 0x05, "body": {}}},
+             "the same tag with Z set: still the default arm, holding 0x05"),
+            ({"header": 0x33, "body": {"tag": 0x33, "body": {}}},
+             "0x33, an arm of the full entry and none of this one: the default arm"),
+            ({"header": 0x00, "body": {"tag": 0x00, "body": {}}}, "the least tag of the domain"),
+            ({"header": 0xFF, "body": {"tag": 0x7F, "body": {}}},
+             "the largest tag of the domain, with Z set beside it"),
+        ],
+        "a variant on the whole header with Z left out (tag-except=\"header.Z\", docs/adr/0100 "
+        "§1.1): the arm is chosen by header & 0x7F, its tag written into those bits, and Z "
+        "is the value's own.",
+    ),
+    "codec_variant_tag_except": Fixture(
+        [
+            ({"header": 0x21, "body": {"arm": TE_QOS, "body": {"value": 4}}},
+             "the arm 0x21, the one marked default=\"true\""),
+            ({"header": 0xA1, "body": {"arm": TE_QOS, "body": {"value": 4}}},
+             "the arm 0x21 with Z set"),
+            ({"header": 0x42, "body": {"arm": TE_TIMESTAMP, "body": {"value": [7, 7]}}},
+             "the arm 0x42"),
+            ({"header": 0xC2, "body": {"arm": TE_TIMESTAMP, "body": {"value": [7, 7]}}},
+             "the arm 0x42 with Z set"),
+            ({"header": 0x33, "body": {"arm": TE_NODE_ID, "body": {"value": 0x80}}},
+             "the arm 0x33, M set by the tag"),
+            ({"header": 0xB3, "body": {"arm": TE_NODE_ID, "body": {"value": 0x80}}},
+             "the arm 0x33 with Z set"),
+            ({"header": 0x05, "body": {"tag": 0x05,
+                                       "body": {"body": {"arm": TE_UNIT, "body": {}}}}},
+             "the default arm, encoding 0: its body holds the unit arm"),
+            ({"header": 0x25, "body": {"tag": 0x25,
+                                       "body": {"body": {"arm": TE_QOS,
+                                                         "body": {"value": 9}}}}},
+             "the default arm, encoding 1: its body holds the z64 arm"),
+            ({"header": 0xC5, "body": {"tag": 0x45,
+                                       "body": {"body": {"arm": TE_TIMESTAMP,
+                                                         "body": {"value": [1]}}}}},
+             "the default arm, encoding 2, with Z set: its body holds the zbuf arm"),
+            ({"header": 0x65, "body": {"tag": 0x65,
+                                       "body": {"body": {"tag": 3, "body": {}}}}},
+             "the default arm, encoding 3: its body's default arm holds 3"),
+            ({"header": 0xB1, "body": {"tag": 0x31,
+                                       "body": {"body": {"arm": TE_QOS,
+                                                         "body": {"value": 1}}}}},
+             "0x31, M and encoding 1 with no arm's id: the default arm, with Z set"),
+        ],
+        "the entry of an extension chain (docs/adr/0100 §1.5) without its refusals: a "
+        "variant on the whole header with Z left out, whose default arm's body is read by "
+        "the encoding, two bits inside the tag (§1.2). The encode writes the tag into the "
+        "bits it covers and holds the body's arm to the one they name; Z is the value's own.",
+    ),
+    "codec_variant_tag_except_chain": Fixture(
+        [
+            ({"extensions": [{"header": 0x21, "body": {"arm": TE_QOS, "body": {"value": 1}}}]},
+             "one entry: Z clear, as the chain derives it"),
+            ({"extensions": [
+                {"header": 0xA1, "body": {"arm": TE_QOS, "body": {"value": 1}}},
+                {"header": 0xC2, "body": {"arm": TE_TIMESTAMP, "body": {"value": [5]}}},
+                {"header": 0x05, "body": {"tag": 0x05, "body": {}}},
+            ]}, "three entries: Z set on all but the last, each read by its tag without Z"),
+            ({"extensions": [
+                {"header": 0x85, "body": {"tag": 0x05, "body": {}}},
+                {"header": 0x21, "body": {"arm": TE_QOS, "body": {"value": 2}}},
+            ]}, "a default entry first, Z set by the chain: its tag is still 0x05"),
+        ],
+        "a chain that ends on Z, the flag its entry's tag leaves out (docs/adr/0100 §1.1): "
+        "the chain sets Z where an entry stands, and the arm of an entry is chosen by its "
+        "header without Z, wherever it stands.",
+    ),
+    "codec_variant_dispatch_at_arm": Fixture(
+        [
+            ({"header": 0x01, "body": {"arm": TE_QOS, "body": {"value": 9}}},
+             "the arm 0x1, whose body takes no tag: enc is the value's own, 0"),
+            ({"header": 0xB1, "body": {"arm": TE_QOS, "body": {"value": 9}}},
+             "the arm 0x1 with enc 3 and more set, both the value's own"),
+            ({"header": 0x02, "body": {"arm": TE_BY_ENC,
+                                       "body": {"body": {"arm": TE_UNIT, "body": {}}}}},
+             "the arm 0x2: enc derived from its body's unit arm, 0"),
+            ({"header": 0x12, "body": {"arm": TE_BY_ENC,
+                                       "body": {"body": {"arm": TE_QOS,
+                                                         "body": {"value": 300}}}}},
+             "the arm 0x2: enc derived from its body's z64 arm, 1"),
+            ({"header": 0xA2, "body": {"arm": TE_BY_ENC,
+                                       "body": {"body": {"arm": TE_TIMESTAMP,
+                                                         "body": {"value": [1, 2, 3]}}}}},
+             "the arm 0x2: enc 2 from its body's zbuf arm, more set beside it"),
+            ({"header": 0x32, "body": {"arm": TE_BY_ENC,
+                                       "body": {"body": {"tag": 3, "body": {}}}}},
+             "the arm 0x2: enc 3 from its body's default arm"),
+            ({"header": 0x00, "body": {"tag": 0, "body": {"body": {"arm": TE_UNIT, "body": {}}}}},
+             "the default arm with kind 0: enc 0 from its body's unit arm"),
+            ({"header": 0x13, "body": {"tag": 3,
+                                       "body": {"body": {"arm": TE_QOS,
+                                                         "body": {"value": 1}}}}},
+             "the default arm with kind 3: enc 1 from its body's z64 arm"),
+            ({"header": 0xA7, "body": {"tag": 7,
+                                       "body": {"body": {"arm": TE_TIMESTAMP,
+                                                         "body": {"value": []}}}}},
+             "the default arm with kind 7, more set: enc 2 from its body's zbuf arm"),
+            ({"header": 0x34, "body": {"tag": 4, "body": {"body": {"tag": 3, "body": {}}}}},
+             "the default arm with kind 4: enc 3 from its body's default arm"),
+        ],
+        "a dispatch outside the variant's tag at an arm and at the default arm (docs/adr/0100 "
+        "§1.2): where the value holds either, enc is derived from the arm its body holds, as "
+        "an embed's is, and the decode hands the body what it read; where the value holds "
+        "the arm 0x1, enc is the value's own.",
     ),
 }
 
