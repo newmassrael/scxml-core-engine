@@ -37,8 +37,9 @@ public func deliver(_ event: LinkEvent, to endpoint: Endpoint) {
     }
 }
 
-/// The path a client opens, before its own machine name (SCE_MESH.md §mesh-18.1).
-public let wssPathPrefix = "/sce-mesh/1/"
+/// The path a client opens, before its own machine name (SCE_MESH.md §mesh-18.1): version `framed` of
+/// the binding (`sce:std/mesh/link_version`), each message a link frame (SCE_MESH.md section 18.2).
+public let wssPathPrefix = "/sce-mesh/2/"
 
 /// Whether a name is a path segment as it stands: RFC 3986's unreserved characters, so no encoding can
 /// make two names one.

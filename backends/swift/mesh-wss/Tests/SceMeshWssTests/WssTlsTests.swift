@@ -72,11 +72,12 @@ private func serving(_ pair: (certificate: NIOSSLCertificate, key: NIOSSLPrivate
         let link = try client(port: server.port, events: events, trusting: pair.certificate)
         link.connect()
         #expect(events.next() == .ready(peer: "server"))
-        #expect(server.paths.next() == "/sce-mesh/1/client")
+        #expect(server.paths.next() == "/sce-mesh/2/client")
 
         #expect(link.transmit(peer: "server", bytes: [1, 2, 3]) == nil)
-        #expect(server.received.next() == [1, 2, 3])
-        try #require(server.sockets.next()).send(binary: [4, 5])
+        #expect(server.received.next() == LinkFrames.frame([1, 2, 3], member: nil))
+        let framed = try #require(LinkFrames.frame([4, 5], member: nil))
+        try #require(server.sockets.next()).send(binary: framed)
         #expect(events.next() == .received(peer: "server", bytes: [4, 5]))
         link.close()
     }

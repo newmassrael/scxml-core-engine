@@ -2,10 +2,10 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 //
 // The WebSocket binding's client (SCE_MESH.md §mesh-18) over SwiftNIO: the socket plumbing between
-// one server link and the router core, and nothing else. It dials `<base>/sce-mesh/1/<own>`, reports
-// what happens on the link as `LinkEvent`s, and is the `Transport` the core's sends reach the socket
-// through. It is the Swift row of the implementations table (§mesh-18.4), beside the Rust client over
-// tokio-tungstenite and the Kotlin one over OkHttp.
+// one server link and the router core, and nothing else. It dials `<base>/sce-mesh/2/<own>`, writes
+// each envelope in a link frame (§mesh-18.2), reports what happens on the link as `LinkEvent`s, and is
+// the `Transport` the core's sends reach the socket through. It is the Swift row of the implementations
+// table (§mesh-18.4), beside the Rust client over tokio-tungstenite and the Kotlin one over OkHttp.
 //
 // NIO calls back on the link's event loop, so `events` runs there; the host posts each event to the
 // thread that steps its engine and calls `deliver(_:to:)` there, which keeps the endpoint confined to
@@ -72,8 +72,10 @@ public final class WssClient: Transport, @unchecked Sendable {
         var awaitingPong = false
         var keepalive: RepeatedTask?
         var nextSequence: UInt64 = 0
-        /// What was handed to the socket and not yet written, oldest first.
-        var handed: [(sequence: UInt64, bytes: [UInt8])] = []
+        /// What was handed to the socket and not yet written, oldest first: the envelope a closing link
+        /// tells back unsent, `nil` for an answer to one member of a causal group, which is never sent
+        /// again nor raised (docs/adr/0085, section 3.4).
+        var handed: [(sequence: UInt64, unsent: [UInt8]?)] = []
     }
 
     private let host: String
@@ -82,6 +84,7 @@ public final class WssClient: Transport, @unchecked Sendable {
     private let path: String
     private let hostHeader: String
     private let server: String
+    private let own: String
     private let configuration: WssConfiguration
     private let group: any EventLoopGroup
     private let events: @Sendable (LinkEvent) -> Void
@@ -116,6 +119,7 @@ public final class WssClient: Transport, @unchecked Sendable {
         self.path = prefix + wssPathPrefix + own
         self.hostHeader = components.port.map { "\(host):\($0)" } ?? host
         self.server = server
+        self.own = own
         self.configuration = configuration
         self.group = group
         self.events = events
@@ -157,35 +161,45 @@ public final class WssClient: Transport, @unchecked Sendable {
         }
     }
 
+    /// An envelope for the server, or for every other member of the group it realises: a frame that names
+    /// no member.
     public func transmit(peer: String, bytes: [UInt8]) -> TransportFailure? {
+        send(peer: peer, member: nil, envelope: bytes)
+    }
+
+    /// The answer to a causal vector, to the one member `member` of the group the server realises
+    /// (docs/adr/0085, section 3.4): on the link to the server, the group's relay, which every member
+    /// dialled by the group's name, in a link frame that names the member (§mesh-18.2). The relay forwards
+    /// it over that member's link alone, and the member reads it under the group's name.
+    public func transmitTo(peer: String, member: String, bytes: [UInt8]) -> TransportFailure? {
+        send(peer: peer, member: member, envelope: bytes)
+    }
+
+    /// Write `envelope` on the link in a frame for `member` alone, or for the group when it is `nil`.
+    private func send(peer: String, member: String?, envelope: [UInt8]) -> TransportFailure? {
+        guard let message = LinkFrames.frame(envelope, member: member) else {
+            return TransportFailure(
+                retryable: false, message: "the envelope to \(peer) is larger than a link frame holds")
+        }
         let handed = state.withLockedValue { state -> (channel: any Channel, sequence: UInt64, generation: Int)? in
             guard state.active, state.open, let channel = state.channel else {
                 return nil
             }
             let sequence = state.nextSequence
             state.nextSequence += 1
-            state.handed.append((sequence, bytes))
+            state.handed.append((sequence, member == nil ? envelope : nil))
             return (channel, sequence, state.generation)
         }
         guard let handed else {
             return TransportFailure(retryable: true, message: "no link to \(peer)")
         }
-        var buffer = handed.channel.allocator.buffer(capacity: bytes.count)
-        buffer.writeBytes(bytes)
+        var buffer = handed.channel.allocator.buffer(capacity: message.count)
+        buffer.writeBytes(message)
         let frame = WebSocketFrame(fin: true, opcode: .binary, maskKey: .random(), data: buffer)
         handed.channel.writeAndFlush(frame).whenSuccess {
             self.written(generation: handed.generation, sequence: handed.sequence)
         }
         return nil
-    }
-
-    /// The link to the server, the client's one way, which reaches every member when the server is the
-    /// node that realises the group (docs/adr/0085, section 3.4). A member reads a link under the name
-    /// the end that opened it gave it (§mesh-18.1), so only the link every member dialled by the group's
-    /// name is read as the group; and a message on it is a bare envelope (§mesh-18.2) that names no
-    /// member it could be forwarded to alone.
-    public func transmitTo(peer: String, member: String, bytes: [UInt8]) -> TransportFailure? {
-        transmit(peer: peer, bytes: bytes)
     }
 
     /// The socket has written `sequence`: it is no longer something a closing link leaves unsent.
@@ -205,7 +219,7 @@ public final class WssClient: Transport, @unchecked Sendable {
             }
             state.active = false
             state.open = false
-            let unsent = state.handed.map(\.bytes)
+            let unsent = state.handed.compactMap(\.unsent)
             state.handed.removeAll()
             let channel = state.channel
             state.channel = nil
@@ -323,10 +337,18 @@ public final class WssClient: Transport, @unchecked Sendable {
         }
     }
 
-    fileprivate func received(_ generation: Int, _ bytes: [UInt8]) {
+    /// §mesh-18.2: the envelope of a frame that names no member, or names this machine; a client forwards
+    /// nothing, so one for another member is not its to take. Bytes that are no frame reach the core as
+    /// they are, which reports them as an envelope that does not decode.
+    fileprivate func received(_ generation: Int, _ message: [UInt8]) {
         let open = state.withLockedValue { $0.generation == generation && $0.active && $0.open }
-        if open {
-            events(.received(peer: server, bytes: bytes))
+        guard open else { return }
+        guard let unframed = LinkFrames.unframe(message) else {
+            events(.received(peer: server, bytes: message))
+            return
+        }
+        if unframed.member == nil || unframed.member == own {
+            events(.received(peer: server, bytes: unframed.envelope))
         }
     }
 
@@ -395,7 +417,7 @@ private final class UpgradeRequest: ChannelInboundHandler, RemovableChannelHandl
     }
 }
 
-/// What the link reads once it is a WebSocket: one envelope per binary message (§mesh-18.2), text
+/// What the link reads once it is a WebSocket: one link frame per binary message (§mesh-18.2), text
 /// refused with the 1003 close, pings answered, and the peer's close answered.
 private final class Frames: ChannelInboundHandler {
     typealias InboundIn = WebSocketFrame
