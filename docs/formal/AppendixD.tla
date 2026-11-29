@@ -52,12 +52,16 @@
 (* that fails raises what the document says it raises; the datamodel is    *)
 (* bound early; a delayed send is due at any moment after it is made,      *)
 (* since time is D15's, and no send is cancelled; an event from outside is *)
-(* any of Outside, at most MaxOutside of them; a call of the host, an      *)
-(* <sce:action>, is an output with no answer, which the host performs      *)
-(* (docs/adr/0156, D17). Not modelled, and refused                         *)
-(* by name where a document has one: invoke, finalize and autoforward, the *)
-(* cancel event of a parent session, late binding, a send to another       *)
-(* session, and In() inside executable content.                            *)
+(* any of Outside, at most MaxOutside of them; or, where ArriveSettled     *)
+(* holds, any number of them, each given only when the machine is Settled  *)
+(* (running, its macrostep done and its external queue empty), which is    *)
+(* then also the only moment a delayed send comes due, so time does not    *)
+(* pass within a macrostep and arrived stays 0 (docs/adr/0115, D15, the    *)
+(* environment that waits); a call of the host, an <sce:action>, is an     *)
+(* output with no answer, which the host performs (docs/adr/0156, D17).    *)
+(* Not modelled, and refused by name where a document has one: invoke,     *)
+(* finalize and autoforward, the cancel event of a parent session, late    *)
+(* binding, a send to another session, and In() inside executable content. *)
 (***************************************************************************)
 EXTENDS Naturals, Sequences, FiniteSets
 
@@ -75,6 +79,7 @@ CONSTANTS
     Execute(_, _, _),   \* Execute(block, datamodel, event): an Effect
     Outside,            \* the events that may come from outside
     MaxOutside,         \* the most of them that come
+    ArriveSettled,      \* each comes only when the machine is Settled
     ExitOrder, EntryOrder, RemoveConflicts, EnterAncestors, FillParallel,
     RecordHistory, DeepHistory, DoneCompound, DoneParallel, RunToCompletion
 
@@ -447,6 +452,12 @@ TakeEvent(m) ==
 
 MacrostepDone(m) == SelectEventlessTransitions(m) = <<>> /\ m.intq = <<>>
 
+\* The machine is settled: running, its macrostep done, and nothing from
+\* outside waiting on its external queue. Where ArriveSettled holds, the
+\* environment gives an event and a delayed send comes due only then
+\* (docs/adr/0115, D15).
+Settled == phase = "loop" /\ MacrostepDone(Machine) /\ externalQueue = <<>>
+
 Becomes(r) ==
     /\ configuration' = r.m.conf
     /\ historyValue' = r.m.hist
@@ -521,21 +532,25 @@ Internal == CanInternal /\ Becomes(InternalResult) /\ UNCHANGED <<arrived, outco
 External == CanExternal /\ Becomes(ExternalResult) /\ UNCHANGED <<arrived, outcome>>
 Stop == CanStop /\ Becomes(StopResult) /\ outcome' = StopOutcome /\ UNCHANGED arrived
 
-\* The environment: the i-th delayed send comes due, onto the external queue.
+\* The environment: the i-th delayed send comes due, onto the external queue;
+\* only to a settled machine where ArriveSettled holds.
 Due(i) ==
     /\ phase = "loop"
+    /\ ArriveSettled => Settled
     /\ externalQueue' = Append(externalQueue, delayed[i])
     /\ delayed' = [j \in 1..Len(delayed) - 1 |-> IF j < i THEN delayed[j] ELSE delayed[j + 1]]
     /\ told' = NoTold
     /\ UNCHANGED <<configuration, historyValue, datamodel, internalQueue, currentEvent,
                    phase, arrived, outcome>>
 
-\* The environment: the event e comes from outside.
+\* The environment: the event e comes from outside, while fewer than
+\* MaxOutside have; where ArriveSettled holds, to a settled machine, and
+\* uncounted.
 Arrive(e) ==
     /\ phase = "loop"
-    /\ arrived < MaxOutside
+    /\ IF ArriveSettled THEN Settled ELSE arrived < MaxOutside
     /\ externalQueue' = Append(externalQueue, e)
-    /\ arrived' = arrived + 1
+    /\ arrived' = IF ArriveSettled THEN arrived ELSE arrived + 1
     /\ told' = NoTold
     /\ UNCHANGED <<configuration, historyValue, datamodel, internalQueue, delayed,
                    currentEvent, phase, outcome>>
