@@ -4531,3 +4531,44 @@ generated again; the Rust machines of `rust-static-datamodel` are generated twic
   - `try_from_vec` and `into_vec` are `Heap`'s alone; `try_from_iter` builds a list of any storage from a `Vec`.
   - A `use .. as Alias` of a record that became generic names it with its storage where it is a type:
     `type Card = card::CardPayload<Inline>;`.
+
+## A Rust chain hook is shown each entry as the walk decoded it, at a site its chain's rule holds (ADR 0171)
+
+Landing: the commits that add this section (decisions 4 and 5 of ADR 0171). The Rust codec goldens and every tree of
+generated Rust codecs with views change; a consumer regenerates its Rust codecs. No frame decodes differently, and a
+read with `()` reads what it read.
+
+- **`codec::ChainHook` is a trait of the entry type and the frame's lifetime**: `ChainHook<'f, E: ?Sized>`, with
+  `fn entry(&mut self, site: ChainSite, entry: &E, bytes: &'f [u8]) -> Result<(), EntryRefused>`. `entry` is the
+  entry as the walk decoded it (the entry codec's view) and `bytes` what it occupies in the frame; both borrow the
+  frame for `'f`, so a hook may keep either past the call. A hook written against the old trait fails with `E0107`
+  (missing generics for trait `ChainHook`): write `impl<'f> ChainHook<'f, {Entry}View<'f>> for MyHook`, one impl for
+  each entry type the reads it is handed reach (the view of an entry that borrows nothing is named without `<'f>`),
+  and judge an entry by the fields of `entry` where it decoded `bytes` again. A hook that judges the bytes alone
+  may be one impl for every entry type, `impl<'f, E: ?Sized> ChainHook<'f, E> for MyHook`. `()` admits every entry
+  of every type.
+- **A view's read with a hook asks for the codec's hook trait**: every codec module generated with views declares
+  `pub trait {Codec}Hook<'f>`, whose supertraits are a `ChainHook<'f, E>` of the entry `E` of each chain of the
+  codec, as its walk decodes it, and the hook trait of each codec its read hands the hook to (an embedded body, an
+  arm, the entry of a list or of a chain), each once; it is implemented for every type that is all of them. A codec
+  that reaches no chain asks for nothing. `read_with`, `read_with_inline` and `decode_with` take
+  `H: {Codec}Hook<'a>` at the view's lifetime, and a view that borrows nothing takes a lifetime of its own,
+  `<'f, H: {Codec}Hook<'f>>`. A hook handed to a read that reaches an entry type it has no impl for fails with
+  `E0277` naming that `ChainHook<'f, E>`: add the impl. A consumer names the trait in a generic function of its own
+  (`fn read_frame<'f, H: {Codec}Hook<'f>>(..)`) and never implements it. An arm under a build feature (ADR 0072)
+  is asked for through `{Codec}GatedHook{i}<'f>`, which asks for nothing in a build without the feature, so a hook
+  implements no `ChainHook` for an arm its build leaves out.
+- **The site is a constant of the chain's rule**: `ChainScanRule<E>` holds `const SITE: ChainSite`, which each
+  generated `{Codec}{Field}Chain` sets to the codec's document name and the chain field's id, and `walk_chain`
+  shows every entry at `C::SITE`; `ChainScan` holds `args` alone. In each instance of the scan the site is a
+  constant, so a hook that tells its chains apart by comparing `site` with a `ChainSite` constant of its own has
+  the comparison folded. A rule or a scan written by hand fails with `E0046` (missing `SITE`) or `E0560` (no field
+  `site` in `ChainScan`): move the site into the rule.
+- **`ListWalk` and `RecordRead` read with no hook, and a read with one is a trait of its own**: `ListWalk::read(reader,
+  args)` is the required method, every chain entry admitted, and `ListWalkWith<'f, H, K>: ListWalk<K>` reads with a
+  hook, `read_with(reader, args, hook)`; `RecordRead::read(reader)` likewise, beside
+  `RecordReadWith<'f, H>: RecordRead`, and `Record::read_with(hook)` asks `W: RecordReadWith<'f, H>`. The generated
+  walks and record kinds implement both, the hooked one for every hook that is the entry's or the arm's hook trait.
+  A walk written by hand fails with `E0407` (no method `read_with` in `ListWalk`): rename it `read`, hand the
+  entry's own read `&mut ()`, and implement `ListWalkWith` for the hooks it hands on. `show_entry(reader, hook,
+  site, &entry, at)` takes the decoded entry.
