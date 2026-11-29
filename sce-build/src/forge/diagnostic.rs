@@ -3164,6 +3164,11 @@ pub enum DiagnosticCode {
     /// missing, or is not the one pinned (docs/adr/0146, D1).
     #[serde(rename = "formal/tool-unavailable")]
     FormalToolUnavailable,
+    /// A formal judge whose tool ran out of the memory the judge gave it, so
+    /// the run judged nothing; the judge is given more with `--memory`
+    /// (docs/adr/0146, D1).
+    #[serde(rename = "formal/tool-out-of-memory")]
+    FormalToolOutOfMemory,
     /// A document with a construct that has no translation into its model
     /// over Appendix D, which `sce-codegen model` refuses by name and writes
     /// no model of (docs/adr/0115, D7).
@@ -4707,6 +4712,7 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         FormalDeclaration,
         FormalVerdict,
         FormalToolUnavailable,
+        FormalToolOutOfMemory,
         FormalNoTranslation,
         FormalIsolation,
         FormalPropertyRefused,
@@ -5084,7 +5090,9 @@ impl DiagnosticCode {
         use DiagnosticCode::*;
         match self {
             // ── Formal judges (docs/adr/0146) ───────────────────
-            FormalDeclaration | FormalVerdict | FormalToolUnavailable => Some("ADR 0146 D1"),
+            FormalDeclaration | FormalVerdict | FormalToolUnavailable | FormalToolOutOfMemory => {
+                Some("ADR 0146 D1")
+            }
             // ── The view kind (docs/adr/0151) ───────────────────
             ViewExpressionMayFail | ViewAggregateMayOverflow => Some("ADR 0151 D1"),
             ViewResultKeyNotUnique | ViewBoundWithoutOrder => Some("ADR 0151 D2"),
@@ -6533,6 +6541,7 @@ impl DiagnosticCode {
             | FormalDeclaration
             | FormalVerdict
             | FormalToolUnavailable
+            | FormalToolOutOfMemory
             | FormalNoTranslation
             | FormalIsolation
             | FormalPropertyRefused
@@ -7201,6 +7210,7 @@ impl DiagnosticCode {
             FormalDeclaration => "formal/declaration",
             FormalVerdict => "formal/verdict",
             FormalToolUnavailable => "formal/tool-unavailable",
+            FormalToolOutOfMemory => "formal/tool-out-of-memory",
             FormalNoTranslation => "formal/no-translation",
             FormalIsolation => "formal/isolation",
             FormalPropertyRefused => "formal/property-refused",
@@ -21613,6 +21623,15 @@ mod tests {
                 r#"{"v":1,"id":"fnv1a:96a37a5b0ddc36d5","code":"formal/tool-unavailable","stage":"formal","spec":"ADR 0146 D1","message":"TLC is not available: no TLC at /home/u/.cache/sce-formal/tla2tools-1.7.4.jar: sce-codegen formal install","actual":"no TLC at /home/u/.cache/sce-formal/tla2tools-1.7.4.jar: sce-codegen formal install"}"#,
             ),
             (
+                "formal/tool-out-of-memory",
+                FormalError::OutOfMemory {
+                    tool: "TLC".into(),
+                    heap_mb: 2458,
+                    direct_mb: 1229,
+                },
+                r#"{"v":1,"id":"fnv1a:58884e64ff7b97f5","code":"formal/tool-out-of-memory","stage":"formal","spec":"ADR 0146 D1","message":"TLC ran out of the memory the judge gave it (2458 megabytes of heap, 1229 off the heap), so the run judged nothing: give the judge more with --memory","actual":"-Xmx2458m -XX:MaxDirectMemorySize=1229m"}"#,
+            ),
+            (
                 "formal/no-translation",
                 FormalError::NoTranslation {
                     document: "test.scxml".into(),
@@ -23126,6 +23145,7 @@ mod tests {
             // reason: no candidate list spells either.
             | FormalIsolation
             | FormalToolUnavailable
+            | FormalToolOutOfMemory
             // The repair is a document without the constructs the refusal names,
             // or a translation of them in the generator: no candidate list.
             | FormalNoTranslation
@@ -24075,6 +24095,7 @@ mod tests {
                 | CliPseudoUnavailable
                 | CliDiagramUnavailable | CliDiagramDoesNotFit | CliProfileUnusable
                 | FormalDeclaration | FormalVerdict | FormalToolUnavailable
+                | FormalToolOutOfMemory
                 | FormalNoTranslation | FormalIsolation | FormalPropertyRefused
                 | TypeParamKindNotParametric | TypeParamUnknownParameter
                 | TypeParamParameterUnused | TypeParamAlgorithmParamContract
@@ -24304,9 +24325,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            602,
+            603,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 602 distinct variants to match the DiagnosticCode \
+             expected 603 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -25234,6 +25255,7 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             // The judge of what changes a check reads commits: no statechart.
             | FormalIsolation
             | FormalToolUnavailable
+            | FormalToolOutOfMemory
             // `sce-codegen model` reads a statechart, and its record names every
             // construct it refuses with the place of each in the text, in one
             // record: no single node's anchors are its to carry.

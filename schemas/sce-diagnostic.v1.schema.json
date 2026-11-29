@@ -424,6 +424,7 @@
         "formal/declaration",
         "formal/verdict",
         "formal/tool-unavailable",
+        "formal/tool-out-of-memory",
         "formal/no-translation",
         "formal/isolation",
         "formal/property-refused",

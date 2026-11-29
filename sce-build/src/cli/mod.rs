@@ -4221,8 +4221,9 @@ enum Commands {
     /// 1 with `formal/declaration` (the manifest is not as the tree is) or
     /// `formal/verdict` (a run answered otherwise than declared), 15 with
     /// `formal/tool-unavailable` (a pinned tool or its runtime is missing, or
-    /// is not the one pinned). A judge never fetches a tool;
-    /// `formal install` does.
+    /// is not the one pinned) or `formal/tool-out-of-memory` (a tool ran out
+    /// of the memory the judge gave it, `--memory`). A judge never fetches a
+    /// tool; `formal install` does.
     Formal {
         #[command(subcommand)]
         judge: FormalCommand,
