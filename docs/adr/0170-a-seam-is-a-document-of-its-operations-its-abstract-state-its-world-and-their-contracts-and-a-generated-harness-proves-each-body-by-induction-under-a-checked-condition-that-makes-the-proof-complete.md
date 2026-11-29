@@ -1,0 +1,428 @@
+# ADR 0170 — A seam is a document of its operations, its abstract state, its world and their contracts, and a generated harness proves each body by induction under a checked condition that makes the proof complete
+
+- Status: Accepted (2026-11-29) by the main session under the owner's standing rule for this line of records ("비용무시하고
+  가장장기적으로 올바르고, 학술적으로 교과서적이고, 궁극적인 구조로", ADR 0156's acceptance), after an independent review
+  whose fifteen amendments are all taken (section "Review", which names where). Proposed the same day as 0169, renumbered
+  0170 before landing because ADR 0169, "Every document carries the proof obligations its generator derives ...",
+  took that number, and revised to depend on it (section "Review", "Reconciled with ADR 0169").
+- Date: 2026-11-29
+- The record ADR 0156 D7 calls for ("New record, which amends ADR 0115 D10 and D13"), in the division ADR 0169 and this
+  record agreed on 2026-11-29: ADR 0169 decides what a seam means to a proof (D10, a seam's result is havoc within its
+  contract; D11, a deployment is thin when every property it claims holds under havoc seams; D12, the contract is
+  checked at the boundary; D13, no hidden channel; D14, the allowlist of declared seams), and this record decides the
+  contract's concrete form and the proof of a seam's body against it. One contract text gives both: the havoc of
+  ADR 0169 D10 and the harness of D4 here.
+- Amends, each amended record gaining an "Amended by: ADR 0169" line in the landing that moves it:
+  - ADR 0156 D7: its first two bullets are decided here as D1 to D4 and D6 to D8; its first bullet's place of
+    declaration is changed by D1 (a seam is a document of its own, which every place that names it reads); its third
+    bullet, "thin is a rule a program checks", is ADR 0169 D11's, which makes thinness a property of the deployment
+    and keeps the rule as the condition under which a seam's bounded harness proof is complete: D5 here is that
+    condition; its table in D13 marks Kani and CBMC as used, by D4.
+  - ADR 0115 D10: `<sce:ensure>` is added, with `old(e)` and `result`, to the expression language of a contract; an
+    algorithm's contract and a seam's are one form (D2).
+  - ADR 0115 D13: a shell declared a seam is judged by its contract (D4 to D6), not only by D4's traces.
+  - ADR 0146 D1: its code table gains `formal/seam-harness-incomplete` (D6).
+  - ADR 0156 line 841 ("an `<sce:action>` answers nothing on every generated lane") stands: D8 keeps it.
+- Depends on: ADR 0169 (D3's seam row, D10 to D14), ADR 0156 D2 (what a host call means), ADR 0115 D10 (the expression language), ADR 0146 (one judge, one
+  command, every repository on its own manifest; its runners, D4; its registration, D5), ADR 0111 D3 and D4 and its
+  order steps 3 and 3a (the lending transmit operation and the pool whose slots it moves).
+- Related: ADR 0156 D8 (a machine is proved alone against the promises of its connectors: a seam's contract module is
+  such a promise, D3), ADR 0156 D12 (the seam contract form and ABI as a registered surface), ADR 0147 D3 (a
+  sequential specification and linearizability), ADR 0110 D2 (the C11 seams a deployment defines), ADR 0090 and ADR
+  0107 (host invocations).
+- Requested by: a downstream consumer, 2026-11-29, with ten seams of its own and their contracts in one line each
+  (section "The consumer's cases").
+
+## Context
+
+ADR 0156 states the theorem a system is judged by. Its third premise is that each seam meets its contract and is thin
+enough that a bounded proof of it is complete. Read from the tree on 2026-11-29:
+
+- **A contract is half a contract.** `<sce:require>` is parsed only in an algorithm's body
+  (`sce-build/src/forge/parser.rs`, `AlgorithmStmt::Require`) and is a run-time precondition of a `may-fail`
+  algorithm. `<sce:ensure>`, `<sce:invariant>` and `<sce:decreases>` are no element; on a parameter they are refused
+  (`sce-build/src/forge/type_param.rs`, `AlgorithmParamContract`). Nothing renders a contract for a checker.
+- **No seam has a declaration a contract could sit on.** A host operation's signature is inferred from its call sites
+  (`sce-build/src/forge/native_action.rs`); a host invocation's from its request and result schemas
+  (`sce-build/src/forge/host_invoker_interface.rs`); a link driver is a kind name in a deployment
+  (`sce-build/src/mesh/deploy.rs`, `KNOWN_DRIVERS`) and the hand-written `Link` trait of
+  `backends/rust/link-runtime/src/lib.rs` (`rx`, `tx`, `poll`); a C11 seam is a function the runtime declares in a
+  header and a deployment defines (`_sce_clock_now_ms`, `_sce_log_write`, ...).
+- **Kani 0.68.0 and CBMC 6.11.0 are pinned** (`sce-build/src/formal/toolchain.json`) and installed by
+  `sce-codegen formal install`; nothing runs them.
+- **The first seam ADR 0156 D7 names does not exist yet.** ADR 0111 order step 3, the link's lending transmit
+  operation, has not landed; the copying `Link::tx` has.
+
+The consumer's ten cases show what a seam is in practice: a link driver's lending operations over a network stack's
+buffers, a blocking send, the same operations shared with another context, a clock, a host's implementation of a
+generated operations trait, two functions of a C ABI over Rust bodies, and a TLS adapter in C.
+
+### Prior art
+
+- **Data refinement.** An operation is specified over an abstract state by a precondition and a postcondition
+  relating the state before and after. An implementation is correct when an abstraction function, under a
+  representation invariant, maps its initial state to the abstract initial state and every operation commutes with it
+  (Hoare, "Proof of correctness of data representations", Acta Informatica 1, 1972; VDM; Z). Both obligations are
+  about one step, so their proof needs no bound on the length of a run: correctness of every run follows by induction.
+- **Assumption and guarantee** (Jones, rely and guarantee, 1983; Abadi and Lamport, "Conjoining specifications",
+  TOPLAS 1995): a component is proved under what it assumes of its environment, and must itself keep what its
+  environment assumes of it. The world below a seam is such an environment.
+- **Bounded model checking with unwinding assertions** proves a property of every execution whose loops run at most
+  `k` times and proves that `k` suffices (CBMC, Clarke, Kroening and Lerda, TACAS 2004). Kani is its front end for
+  Rust. Within one operation of a body that keeps D5's condition every loop has a constant bound, so the unwinding is complete.
+- **Frame conditions** (Borgida, Mylopoulos and Reiter, "On the frame problem in procedure specifications", IEEE TSE
+  1995): what an operation does not mention, it does not change.
+- **Data independence** (Wolper, POPL 1986): a program that only copies and compares values of a type is checked over
+  a small domain of that type.
+- **A thin shell, trusted and traced** (IronFleet, SOSP 2015; ADR 0115 D13): the code that moves packets decides
+  nothing, so what it does is a function of what the world answers.
+
+### Sources
+
+Read for this record: Hoare 1972; Clarke, Kroening and Lerda 2004; Abadi and Lamport 1995; Borgida, Mylopoulos and
+Reiter 1995; the Kani documentation of its harnesses, `kani::any`, `kani::Arbitrary`, `kani::cover!` and unwinding;
+the CBMC documentation of its checks and `goto-instrument`. Not read again here, and cited as ADR 0156 cites them:
+Jones 1983, Wolper 1986, IronFleet. What Kani 0.68 and CBMC 6.11 do is confirmed by order step 2 before any step
+relies on it (section "Order of work").
+
+## Decision
+
+### D1. A seam is a document: its operations, its abstract state, its world and their contracts
+
+A seam is declared in a document of its own kind, `sce:kind="seam"`. Every place that names the seam reads it (D8):
+one seam has many users (every deployment of a link kind, every statechart calling a host operation), and C11 seams
+are named by no document at all, so a declaration at one of its users would be a declaration at none of the others.
+This changes ADR 0156 D7's first bullet ("declared where the document or the deployment already names it") to: named
+where a document or a deployment already names it, declared once.
+
+```xml
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="seam" name="link_tx" version="1.0">
+  <sce:world>
+    <sce:handle name="frame_buffer"/>
+    <sce:world-state>
+      <sce:field name="sent" type="bytes[64]" initial=""/>
+    </sce:world-state>
+    <sce:call name="transmit" result="sce:std/link/tx_result">
+      <sce:param name="bytes" type="bytes[64]"/>
+      <sce:ensure cond="result == 'sent' ? sent == bytes : sent == old(sent)"/>
+    </sce:call>
+  </sce:world>
+  <sce:state>
+    <sce:field name="open" type="bool" initial="true"/>
+  </sce:state>
+  <sce:init result="sce:std/seam/init_outcome"/>
+  <sce:operation name="tx" result="sce:std/link/tx_result">
+    <sce:param name="frame" type="bytes[64]"/>
+    <sce:require cond="open"/>
+    <sce:ensure cond="result == 'sent' ? world.sent == frame : world.sent == old(world.sent)"/>
+  </sce:operation>
+</scxml>
+```
+
+- **The abstract state** (`<sce:state>`), when a seam has one, is the external resource ADR 0169 D13 says the model
+  declares for it, and nothing else of the seam's state reaches the model. It is a record of fields of bounded types: ADR 0115 D10's booleans, bounded
+  integers and enumerations, fixed arrays of them, and `bytes[N]`, a byte string of at most `N` bytes that a contract
+  only copies, slices and compares. Each field has its initial value. A field of a type that is not bounded is refused
+  when the document is read (`validation/*`, exit 3), so every contract module is finite.
+- **The world** (`<sce:world>`) is what the body may use below the seam:
+  - **opaque handle types** (`<sce:handle>`): a value the world gives and takes back, with no operation of its own;
+  - **a world state** (`<sce:world-state>`), fields as above, which the world's contracts speak of;
+  - **calls** (`<sce:call>`) with typed parameters and results (handles, the bounded types, `bytes[N]`), each with
+    its own `<sce:require>` and `<sce:ensure>` over its parameters, its result and the world state. A world call's
+    precondition is an obligation of the body; its postcondition is what the body may assume (Abadi and Lamport
+    1995). So a body that frees a buffer twice, transmits after a free or leaks one breaks a world precondition or a
+    seam postcondition that names the world state, and is refused.
+- **Initialisation** (`<sce:init>`) is an operation with parameters, world calls and a result, whose postcondition on
+  success is that the abstract state is the declared initial state.
+- **An operation** (`<sce:operation>`) has typed parameters, a result (an enumeration of outcomes, a bounded value,
+  or a record of both, its type and range the contract's), its declared failures (`<sce:fails outcome="...">`, each an
+  outcome of the result's enumeration the caller must handle), its eventual return (`<sce:returns within="..."/>`, a
+  duration the contract owns: a deployment may tighten it and never loosen it, ADR 0169), a precondition `<sce:require>` over the parameters and the state, and a postcondition
+  `<sce:ensure>` over the parameters, the result, the state and the world state after, `old(e)` (the value of `e`
+  when the operation was called) and `world.<field>`. A field no postcondition names is unchanged (the frame
+  condition, Borgida, Mylopoulos and Reiter 1995).
+- **A result that lends storage** (a slice of a buffer) is compared through a declared abstraction of it, its length
+  and the range it covers, and its contents as `bytes[N]`; never as a pointer.
+- **One expression language.** `cond` is ADR 0115 D10's language, the one an algorithm's `<sce:require>` is written
+  in, extended by `old(e)`, `result`, `world.<field>`, and the byte operations above. An algorithm gains
+  `<sce:ensure>` in the same form.
+
+- **At the boundary** (ADR 0169 D12) a result outside the contract raises `error.seam.contract` and a call past its
+  `within` raises `error.seam.timeout` (the namespace of the platform's errors, §scxml-5.10), each carrying the seam,
+  the operation and what was violated; the generated interface (D2) is where the checks are written.
+
+### D2. A seam document generates its interface, and the world's
+
+For Rust, a trait of the operations with `fn init(world: &mut W, ..) -> Result<Self, Outcome>`, generic over
+`W: <Seam>World`; the trait `<Seam>World` of the world's calls; one type per handle, a newtype that is neither `Copy`
+nor arithmetic and has no operation; the abstract state's type; and the trait `<Seam>Abstraction` (D3). For C11, a
+header of the operations' prototypes, `<seam>_init`, the world's prototypes, each handle as an incomplete `struct`
+pointer, the state's `struct` and the abstraction's prototype.
+
+- **A body's fields may only be handles**, `Option`s of handles, fixed arrays of them, and values of the abstract
+  state's bounded types, so the type checker keeps a body from computing with a handle (a `u32` declared a handle
+  cannot be a counter).
+- **A deployment gives an adapter** from `<Seam>World` to its stack (lwIP's `pbuf`s, a socket). The adapter lies
+  below the seam (D7), like the stack it calls.
+- **Nothing else of the interface is written by hand.** `sce_link_runtime::Link` becomes the trait generated from the
+  standard library's link seams (`sce:std/link/tx`, `rx`, `lend`) and is committed, held by a check that generates it
+  again and compares. `Link::poll(deadline_us)`, which bounds its work by time, becomes a world call of the receive
+  seam, not an operation of it.
+
+### D3. An implementation gives an abstraction function and, where it needs one, a representation invariant
+
+An implementation of a seam is correct when (Hoare 1972):
+
+1. **initialisation**: `init`, from any world answers its contracts admit, returns either a refusal its contract
+   admits or a state `c` with `inv(c)` and `abs(c)` the initial abstract state;
+2. **each operation**: from any state `c` with `inv(c)` and `abs(c)` a reachable state of the contract module, and
+   any arguments with the precondition true of `abs(c)`, the body returns, keeps every world call's precondition, and
+   leaves `c'` with `inv(c')` and the result and `abs(c')` as the postcondition admits.
+
+By induction on the length of a run, every reachable state of the implementation then satisfies `inv` and maps to a
+reachable state of the contract, and every operation it performs is one the contract allows.
+
+- **The person writes `abs`** (`<Seam>Abstraction::abstract_state`; C11 `<seam>_abstract`) and, when a reachable
+  abstract state admits concrete states no run reaches, **`inv`** (`<Seam>Abstraction::invariant`; C11
+  `<seam>_invariant`). They are the refinement mapping and the inductive invariant ADR 0156 lists among what a person
+  writes. They read only fields of the production build; no item of the body but these two is under `cfg(kani)` or
+  `__CPROVER`; and either is refused if it contains `kani::assume` or `__CPROVER_assume` (ADR 0115 D11's rule that a
+  check may not weaken itself).
+- **The person writes no harness, no stub, no world and no assumption.** Everything else of the proof is generated
+  (D4).
+
+### D4. The generator writes the harness: Hoare's two obligations, unbounded
+
+From the seam document and the implementation the manifest names (D6), `sce-codegen` writes:
+
+- **The contract module**, `<Seam>.tla`: the abstract state and the world state, one action per operation whose
+  enabling condition is the precondition and whose effect is any state, world state and result the postcondition
+  admits. `bytes[N]` is explored over a two-value domain of one byte and lengths up to `N` (Wolper 1986). It is the
+  seam's promise in ADR 0156 D8's sense, the module a machine's model composes with in place of the body. TLC writes
+  its reachable abstract states, which the harness reads as a table.
+- **The Rust harness** (Kani), one per obligation of D3:
+  - the world is generated: a `<Seam>World` whose every call asserts its precondition and returns `kani::any` within
+    its postcondition, keeping the world state;
+  - handles are `kani::any` (each handle type derives `kani::Arbitrary` under `cfg(kani)`), so the state `c` of
+    obligation 2 is any value of the body's fields, assumed to satisfy `inv` and to map into the reachable table;
+  - the arguments are `kani::any` under the precondition; the postcondition, `inv(c')` and every world precondition
+    are asserted; a panic, an overflow, an out-of-bounds index or an unwinding assertion that fails is a refusal;
+  - unwinding assertions are on, with the bound the largest constant loop bound of the body plus one (D5 makes every
+    bound a constant);
+  - `kani::cover!` for each operation with its precondition true and for each outcome: an operation or outcome never
+    covered is a refusal, so no obligation holds because nothing reached it (ADR 0115 D5).
+- **The C11 harness** (CBMC), of the same contract, by the same construction: `__CPROVER_assume` for preconditions and
+  for `inv`, `__CPROVER_assert` for postconditions and world preconditions, `__CPROVER_cover`, a generated world of
+  nondeterministic results within each call's postcondition, `--unwind` with `--unwinding-assertions`,
+  `--bounds-check`, `--pointer-check`, `--pointer-overflow-check`, `--signed-overflow-check`,
+  `--conversion-check`, `--undefined-shift-check` and `--memory-leak-check`.
+- **A pure seam** (no abstract state, no world: a function of its arguments) also gets a Verus specification of the
+  same contract, as ADR 0156 D7 states; its Kani harness is obligation 2 alone.
+
+### D5. The condition under which a body's harness proof is complete, checked before any harness runs
+
+Thinness is ADR 0169 D11's: a deployment is thin when every property it claims holds under havoc seams, and a seam
+that decides nothing those properties depend on is thin by that definition, whatever its code looks like. What this
+record adds is the condition on a body under which D4's harness, whose loops are unwound to constant bounds, is a
+complete proof of the body against its contract. A body is refused, with the place and the clause named
+(`formal/seam-harness-incomplete`, D6), when:
+
+1. **it keeps state other than its fields**: it reads or writes a `static`, a `thread_local!`, a `static mut`, a
+   global or a function-scope `static` (C11), or a cell, lock or atomic; its fields are restricted by D2's types;
+2. **it holds a loop whose bound is not a constant**: a `for` over a range or an array whose length is a constant is
+   allowed; `while`, `loop`, recursion and a `for` over an iterator of run-time length are refused; in C11, a loop
+   of the goto program whose bound the loop analysis of the pinned CBMC does not find constant is refused;
+3. **it branches other than to turn a world call's result into a value of an enumeration the contract declares**:
+   the condition of every `if`, `match`, `?`, early `return` or C11 branch must depend only on the result of a
+   world call of the same body, by data flow through local bindings. A branch on an argument, a field or a constant
+   is a decision, which belongs in a document; ADR 0169 D11's diagnosis `formal/seam-decision` names such a branch
+   where a property depends on it, and is never the verdict. A branch whose other arm is a panic or an assertion that the harness
+   proves unreachable is no decision (a bounds check, an `unwrap` of a lent handle). A precondition is never checked
+   again by a body whose callers are generated machines: they are held to it by the machine's model (ADR 0156 D8);
+4. **it calls outside its world**: every call is to a world call, to the seam's own operations, or to a function of the
+   language's core library that allocates nothing and decides nothing (copying, slicing, arithmetic that cannot
+   overflow under the precondition);
+5. **it is shared**: a seam whose type is `Sync` through interior mutability, or a C11 seam called from more than one
+   context (an interrupt among them), is refused here. Its contract module is its sequential specification, and a
+   shared seam is judged by linearizability against it (Herlihy and Wing, TOPLAS 1990), ADR 0147 D3's method
+   generalised beyond the inbox, in a record of its own. Until that record, the judge lists a shared seam as an
+   unjudged premise of the theorem.
+
+The rule reads the Rust body **after macro expansion** (the pinned Kani toolchain's `-Zunpretty=expanded`), so no
+macro hides a loop, a `static` or a branch, and `?` is read as the `match` it is; and the C11 body as the goto program
+of the pinned CBMC (`goto-cc`, then `goto-instrument`'s JSON output of the goto functions and its loop analysis), so
+the program the rule reads is the program CBMC proves.
+
+### D6. One judge: `sce-codegen formal seams`
+
+`sce-codegen formal seams --manifest <seams manifest>`, one command of the formal judge (ADR 0146), on a repository's
+own manifest at the revision it pins, through the runners `formal::kani` and `formal::cbmc` (ADR 0146 D4):
+
+- **The manifest** (`schemas/sce-formal-seams.v1.schema.json`, `SEAMS_SCHEMA_STATUS = "pre-release"`, a row in
+  `SCE_WIRE_CONTRACTS.md`, ADR 0146 D5) names each implementation: the seam document; the lane; for Rust, the crate,
+  the implementing type and the file of its body; for C11, the source files and the prefix of its functions; and
+  **mutants**, each a change of the body that must be refused (by the rule or by a harness), as the proofs manifest's
+  are (ADR 0115 D13).
+- **The verdicts**, per implementation: `complete` (D5), `init` and `step` (D4), `covered` (D4), and every mutant
+  refused, each printed as it is reached. The judge leaves through the formal family's codes: a body D5 refuses is
+  `formal/seam-harness-incomplete` (stage `formal`, spec `ADR 0170 D5`, exit 1, added to ADR 0146 D1's table and to
+  `SCE_ERROR_CONTRACT.md` §6's exit-1 row); a harness that refuses is `formal/verdict` (exit 1); a manifest not as
+  the tree is `formal/declaration`; a tool that cannot run is `formal/tool-unavailable` and one that ran out of
+  memory `formal/tool-out-of-memory` (exit 15).
+- **Recorded verdicts.** As `formal properties` does, the judge records with each verdict the digests of every input
+  of the build: the seam document, the crate's or the C sources, `Cargo.lock`, the generated world and harness, and the
+  pins. A later run reports the recorded verdict while none of them moved.
+- **Unjudged premises.** The judge lists, for the repository, every host operation of a generated machine that no seam
+  covers (D8) and every shared seam (D5 clause 5), so ADR 0156's third premise never fails in silence.
+- **The declared seams.** `sce-codegen formal seams --list` writes every seam document of the repository and the
+  implementations its manifest names, the list ADR 0169 D14's allowlist checker reads to know which seams are declared.
+- **Isolation.** Seam documents join `formal isolation` (ADR 0115 D11), as ADR 0115 already says `<sce:ensure>` does
+  when it is built.
+- **Registration.** The seam kind joins the grammar's row, and the generated traits and headers are ADR 0156 D12's
+  "seam contract form and ABI", `pre-release`.
+
+### D7. What is outside
+
+- **Below the seam**: the world's own correctness, and the deployment's adapter from `<Seam>World` to its stack. A world
+  call is assumed to keep its contract; that the stack or the hardware does so is ADR 0156's "below the seam".
+- **Shared seams**: D5 clause 5. The consumer's case 6 goes there, and so does a lending driver whose completion comes
+  from an interrupt (ADR 0111 D4's `shared` book).
+- **Liveness**: a contract states what an operation does when it returns; that it returns is the unwinding
+  assertion's. That the world eventually answers is not stated.
+
+### D8. Where a seam is named
+
+- **A link driver**: the standard library's `sce:std/link/tx`, `sce:std/link/rx` and, after ADR 0111 order steps 3
+  and 3a, `sce:std/link/lend`. A deployment's link driver kind names its implementation in the seams manifest.
+- **A host operation** of a statechart (`<sce:action>`): a statechart may import seam documents
+  (`<sce:import kind="seam">`); then every `<sce:action>` it calls is an operation of an imported seam, and its
+  signature is the seam's, not one inferred from its call sites. An operation an `<sce:action>` calls has no result
+  (ADR 0156 line 841); a host operation that answers is a host-run `<invoke>`. The generated `<Machine>Actions` trait
+  becomes the supertrait of the imported seams' traits. A statechart that imports none keeps today's inference, and
+  each of its host operations is an unjudged premise (D6).
+- **A host invocation**: a seam document may name the invocation (`<sce:operation name="start_<id>" invoke="<id>">`)
+  to give `start` and `cancel` a contract.
+- **A C11 seam the runtime declares** (ADR 0110 D2): each gets a seam document in the C11 runtime, the clock first.
+- **A library's own functions** (a C ABI over Rust bodies): a library may declare any function of its own a seam and
+  judge it the same way. A library seam whose callers are not generated machines checks its precondition and returns a
+  declared refusal outcome, since no model holds its callers to it.
+
+## The first seams
+
+- **`sce:std/link/tx`**, the copying transmit that exists (`Link::tx`; `StubLink`): `tx(frame)` with `open`
+  required, and the world's `transmit` receiving exactly `frame` when the result is `sent` (D1's example). Its
+  fixtures are `StubLink` and a loopback copying driver, and the consumer's case 5 (`send_blocking`).
+- **`sce:std/link/lend`**, ADR 0111 D3's lending operation, once ADR 0111 order steps 3 and 3a have landed: its
+  abstract state is the slot states of RFC §synth-5-E for the slots the driver holds; `take(range)` hands the prefix
+  and the batch to the world's `transmit`, which receives exactly those bytes; `complete`, an operation the host calls
+  when the world reports the send done, returns the slot (`tx_complete`, then `pool_return`). The generated pool lends
+  the slot and keeps the book (ADR 0111 D4), so the driver holds no book. The consumer's cases 1 to 4
+  (`acquire`, `storage`, `send`, `abort`, with the driver keeping its own book) are a different interface: they are
+  judged against `sce:std/link/lend` once the consumer's driver takes ADR 0111 D3's form, and until then they are a
+  library seam of the consumer's (D8) with the contract its one-line statements give.
+
+## The consumer's cases
+
+| # | Case | Where it goes |
+|---|---|---|
+| 1-4 | a network stack driver's `tx_slot_acquire`, `storage`, `send`, `abort` | `sce:std/link/lend` once the driver takes ADR 0111 D3's form; until then a library seam of the consumer's |
+| 5 | `send_blocking`: no panic on any bytes, `dropped` with no peer | `sce:std/link/tx`, the first seam |
+| 6 | the lending operations shared with another context | D5 clause 5: a later record's linearizability |
+| 7 | a clock's `now_us`: no overflow while the tick rate is positive, monotone if the tick is | a seam of the consumer's runtime, as the C11 clock (D8) |
+| 8 | a host's implementation of a generated operations trait: each operation sets one bit of an outbox | a statechart's host operations through an imported seam (D8) |
+| 9-10 | two functions of a C ABI over Rust bodies | library seams (D8), judged by Kani |
+| — | a TLS adapter in C | a library seam, judged by CBMC |
+
+## Consequences
+
+- A seam has one text, and every check of it is generated from that text: the interface, the world's interface, the
+  contract module, the Kani and CBMC harnesses, a pure seam's Verus specification. A seam's body and its adapter are
+  the only code of the system neither generated nor written in a document; this record proves the body.
+- A body that decides is refused by D5, so the decisions a shell made move into documents, where the model sees them. The
+  consumer's driver bodies that branch on their own bookkeeping are refused until the book is the generated pool's
+  (ADR 0111 D4).
+- A machine's model composes with a seam's contract module in place of its body (ADR 0156 D8), so a deployment's
+  composition reads one module per seam, written by no one.
+- `sce_link_runtime::Link` stops being hand-written.
+
+## Alternatives rejected
+
+- **A bounded sequence of operations from the constructor, to a depth computed from the contract** (this record's
+  first draft). The depth TLC reports is the eccentricity of the initial state, not a bound on the implementation's
+  runs: an implementation may take more steps than its contract to reach a state, and a check of pairs of runs within
+  the depth does not close the induction (Biere, Cimatti, Clarke and Zhu, TACAS 1999; Kroening and Strichman, VMCAI
+  2003). Hoare's two obligations prove every run with no depth.
+- **Stubbing the world's functions with `#[kani::stub]`.** A stub needs the exact path and signature of the function it
+  replaces, which a seam document does not state, and cannot build the foreign values (a network stack's buffer) such
+  functions return. A generated world trait over generated handle types needs neither.
+- **Kani's function contracts on the body (`#[kani::requires]`, `#[kani::ensures]`, `proof_for_contract`).** They
+  are a rendering of obligation 2 for one function and remain available to the generator; the harness of D4 is
+  written directly so that the same construction serves CBMC and the reachable-state table, and so that a world's
+  contracts are asserted at each call.
+- **A contract written beside the body, in the implementation's language.** Two lanes would carry two texts of one
+  contract, and the machine's model could not compose with either.
+- **The completeness condition as a review checklist.** It would be read once. A program that refuses a body keeps it.
+- **Calling the condition "thin".** ADR 0169 D11 gives the word its meaning, a property of the deployment under havoc
+  seams; one word keeps one meaning.
+
+## Order of work
+
+1. This record, after ADR 0169; ADR 0115 D10 and D13, ADR 0146 D1 and ADR 0156 D7 marked amended.
+2. The seam kind: grammar, parser, model, `<sce:ensure>` with `old`, `result` and `world` (also on algorithms);
+   `bytes[N]`; the generated Rust traits, handle types and C11 header; the contract module and its reachable table by
+   TLC. Before step 3, a fixture confirms on the pinned Kani 0.68 and CBMC 6.11 each feature D4 and D5 use
+   (`kani::Arbitrary` derivation under `cfg(kani)`, `kani::cover!`, unwinding, `-Zunpretty=expanded` on the pinned
+   nightly; CBMC's checks and `goto-instrument`'s JSON and loop analysis), and the record is amended where one is not
+   as described.
+3. The Rust harnesses, the Rust completeness condition, `formal::kani`, `sce-codegen formal seams` and its manifest, on
+   `sce:std/link/tx` with `StubLink`, a loopback copying driver and the consumer's case 5; `Link` generated from the
+   link seams; mutants that the rule and each harness refuse.
+4. The C11 harness, `formal::cbmc` and the C11 condition on the goto program; the C11 clock seam.
+5. `sce:std/link/lend`, after ADR 0111 order steps 3 and 3a, with the loopback lending driver; the consumer's cases 1
+   to 4.
+6. A statechart's host operations through imported seams; host invocations; the unjudged-premise list.
+7. A pure seam's Verus specification.
+8. ADR 0156 D8: a machine's model composed with its seams' contract modules.
+
+## Open questions
+
+- Whether a seam's frame condition (a field no postcondition names is unchanged) stays implicit or is stated by
+  `<sce:modifies>`. It is implicit here because a postcondition that repeats every unchanged field is one nobody reads.
+
+## Review
+
+An independent review on 2026-11-29 made fifteen amendments, all taken:
+
+1. The completeness argument of the first draft did not hold (a run longer than the contract's depth; pairs of runs
+   do not close the induction; a counter in a handle). Taken: D3 and D4 prove Hoare's two obligations unbounded, with
+   a representation invariant; the first draft's harness is under "Alternatives rejected".
+2. The world is a generated trait over generated handle types, not stubs. Taken: D1, D2, D4; stubs rejected.
+3. The world needs contracts the body must keep. Taken: D1 (world state, world calls' contracts), D4 (asserted).
+4. Byte contents were outside every contract. Taken: `bytes[N]` (D1), data independence (D4), the first seam's
+   `transmit` receiving exactly the frame.
+5. The first draft's first seam was the consumer's driver interface, not ADR 0111 D3's. Taken: section "The first
+   seams"; `Link` generated (D2); `poll` a world call.
+6. The order of work depended on ADR 0111 step 3. Taken: step 3 is `sce:std/link/tx`, step 5 is `lend`.
+7. Initialisation was undeclared. Taken: `<sce:init>` (D1), obligation 1 (D3).
+8. The rule could be evaded (macros; goto loops; `cfg(kani)` state; bounds checks). Taken: D5's reading after
+   expansion and of the goto program's loop analysis, the unreachable-panic arm, D3's restriction on `abs` and `inv`.
+9. ADR 0147 does not judge shared seams. Taken: D5 clause 5 (linearizability, a record of its own, an unjudged premise
+   until then), D7.
+10. The diagnostic code needed its registration. Taken: D6; an unbounded field is `validation/*` (D1); ADR 0146 D1
+    amended.
+11. Registration, isolation, runners and digests. Taken: D6.
+12. Consistency with ADR 0156 (place of declaration, line 841, two imported seams, unjudged host operations, library
+    seams' callers). Taken: D1's first paragraph, D8, D6's unjudged premises.
+13. Vacuity. Taken: `kani::cover!` and `__CPROVER_cover` (D4).
+14. Style: "frame condition", a Sources section, the title. Taken.
+15. CBMC flags and `goto-instrument` on 6.11. Taken: D4's flags; order step 2 confirms the tools.
+
+### Reconciled with ADR 0169
+
+ADR 0169 (proof obligations, accepted the same day) amends ADR 0156 D7 as well. The two records were reconciled with
+its author on 2026-11-29: ADR 0169 keeps the number and the semantics (D10 to D14), this record keeps the concrete form
+and is renumbered 0170. Taken here: D5 is the completeness condition of the harness, not the definition of thinness,
+and its code is `formal/seam-harness-incomplete`; ADR 0169's fixed points of the contract are in D1 (type and range,
+declared failures, `<sce:returns within>` owned by the contract, `error.seam.contract` and `error.seam.timeout` at
+the boundary, the abstract state as the model's external resource); D6 lists the declared seams for ADR 0169 D14.
