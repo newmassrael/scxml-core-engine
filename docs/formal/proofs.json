@@ -480,7 +480,7 @@
       "file": "backends/rust/decimal/src/exact.rs",
       "compiled_by": "backends/rust/decimal/src/lib.rs",
       "decision": "docs/adr/0162",
-      "verified": 97,
+      "verified": 154,
       "includes": [
         "backends/rust/formal-spec/compare.rs",
         "backends/rust/formal-spec/decimal.rs"
