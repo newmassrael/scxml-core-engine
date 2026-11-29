@@ -26,6 +26,8 @@ PY
 
 mutation_case "a default arm answers no tag of its own" <<'PY'
 edit("sce-build/src/forge/generator/rust_source.rs",
-     r'''                    None => tags.push_str("            Self::Default { tag, .. } => tag.get(),\n"),''',
-     r'''                    None => tags.push_str("            Self::Default { .. } => 0,\n"),''')
+     r'''                        "            {} => tag.get(),\n",
+                        self.default_of("Self", "tag, ..")''',
+     r'''                        "            {} => 0,\n",
+                        self.default_of("Self", "..")''')
 PY
