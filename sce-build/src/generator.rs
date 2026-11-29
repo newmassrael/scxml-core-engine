@@ -3197,9 +3197,10 @@ fn rust_candidate_rows(
 /// judged on `lowered`, the model the template renders, whose guards and
 /// `<sce:action>` calls the backend has lowered, so it is judged on what is
 /// printed. Each state's onentry, onexit and initial content, and each
-/// transition's guard and content, is one function of the policy the effects
-/// call: the lists of those functions say which are written, and an effect
-/// names only the ones that have something to run.
+/// transition's guard and content, is one function of the policy, and each
+/// distinct exit chain and entry path of those calls is one function of the
+/// machine (docs/adr/0168, decision 2): the lists of those functions say which
+/// are written, and an effect names only the ones that have something to run.
 fn rust_compiled_machine(model: &SCXMLModel, lowered: &SCXMLModel) -> Option<serde_json::Value> {
     use crate::document_tables::{DocumentTables, TransitionOrigin};
     use crate::effect_plan::{Effect, EffectPlan};
@@ -3227,6 +3228,26 @@ fn rust_compiled_machine(model: &SCXMLModel, lowered: &SCXMLModel) -> Option<ser
         |state: u16| state_of(state).is_some_and(|s| !s.initial_transition_actions.is_empty());
     let acting_exits =
         |states: &[u16]| -> Vec<u16> { states.iter().copied().filter(|&s| exits(s)).collect() };
+    // Each distinct exit chain and each distinct entry path is one function
+    // the effects call (docs/adr/0168, decision 2): the code twin of the
+    // tables' pool of entry paths. A chain with nothing to run is no function.
+    let exit_chains: std::cell::RefCell<Vec<Vec<u16>>> = std::cell::RefCell::default();
+    let entry_paths: std::cell::RefCell<Vec<Vec<serde_json::Value>>> =
+        std::cell::RefCell::default();
+    fn pooled<T: PartialEq>(pool: &std::cell::RefCell<Vec<T>>, item: T) -> usize {
+        let mut pool = pool.borrow_mut();
+        match pool.iter().position(|known| *known == item) {
+            Some(position) => position,
+            None => {
+                pool.push(item);
+                pool.len() - 1
+            }
+        }
+    }
+    let exit_chain = |states: &[u16]| -> Option<usize> {
+        let chain = acting_exits(states);
+        (!chain.is_empty()).then(|| pooled(&exit_chains, chain))
+    };
     let effect_json = |effect: &Effect| {
         let entries: Vec<serde_json::Value> = effect
             .entries
@@ -3240,17 +3261,17 @@ fn rust_compiled_machine(model: &SCXMLModel, lowered: &SCXMLModel) -> Option<ser
                 })
             })
             .collect();
+        let entries = (!entries.is_empty()).then(|| pooled(&entry_paths, entries));
         // A run that ends is exited where it ended, as Appendix D's
         // exitInterpreter exits it: the top-level <final>, alone.
         let end_exits = if effect.ends {
             plan.state(effect.next)
-                .map(|state| acting_exits(&state.stop_exits))
-                .unwrap_or_default()
+                .and_then(|state| exit_chain(&state.stop_exits))
         } else {
-            Vec::new()
+            None
         };
         serde_json::json!({
-            "exits": acting_exits(&effect.exits),
+            "exits": exit_chain(&effect.exits),
             "content": effect.content,
             "entries": entries,
             "next": id(effect.next),
@@ -3305,7 +3326,7 @@ fn rust_compiled_machine(model: &SCXMLModel, lowered: &SCXMLModel) -> Option<ser
             serde_json::json!({
                 "id": id(state.state),
                 "cells": cells,
-                "stop_exits": acting_exits(&state.stop_exits),
+                "stop_exits": exit_chain(&state.stop_exits),
             })
         })
         .collect();
@@ -3351,6 +3372,8 @@ fn rust_compiled_machine(model: &SCXMLModel, lowered: &SCXMLModel) -> Option<ser
         "initial": numbered(&initial),
         "guards": guards,
         "contents": contents,
+        "exit_chains": exit_chains.borrow().clone(),
+        "entry_paths": entry_paths.borrow().clone(),
     }))
 }
 

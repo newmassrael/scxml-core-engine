@@ -17,10 +17,12 @@
 
     Each state's onentry, onexit and initial content, and each transition's
     guard and content, is one function of the policy, written from the same
-    action templates and the same guard macro as the hooks `Engine` calls, and
-    an effect calls them in order. The effects share the functions, so a block
-    that several effects run is written once and the compiler decides where a
-    copy of it is the smaller.
+    action templates and the same guard macro as the hooks `Engine` calls.
+    Each distinct exit chain and entry path of those calls is one function of
+    the machine (docs/adr/0168, decision 2), and an effect calls its exit
+    chain, its content and its entry path. The effects share the functions, so
+    a block that several effects run is written once and the compiler decides
+    where a copy of it is the smaller.
 
     A host names the machine by the alias, whichever form it is, and the
     constant beside it says which.
@@ -202,12 +204,8 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
         if self.run.is_running() {
             match self.run.get_current_state() {
 {% for state in compiled.states %}
-{% if state.stop_exits %}
-                {{ machine_name }}State::{{ state.id | to_state_variant }} => {
-{% for exit in state.stop_exits %}
-                    self.policy.sce_exit_{{ exit }}();
-{% endfor %}
-                }
+{% if state.stop_exits is not none %}
+                {{ machine_name }}State::{{ state.id | to_state_variant }} => self.sce_exits_{{ state.stop_exits }}(),
 {% endif %}
 {% endfor %}
                 _ => {}
@@ -218,13 +216,37 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
 {% for effect in compiled.effects %}
 
     fn sce_effect_{{ loop.index0 }}(&mut self) {
-{% for exit in effect.exits %}
-        self.policy.sce_exit_{{ exit }}();
-{% endfor %}
+{% if effect.exits is not none %}
+        self.sce_exits_{{ effect.exits }}();
+{% endif %}
 {% if effect.content is not none %}
         self.policy.sce_content_{{ effect.content }}();
 {% endif %}
-{% for entry in effect.entries %}
+{% if effect.entries is not none %}
+        self.sce_entries_{{ effect.entries }}();
+{% endif %}
+        self.run.enter({{ machine_name }}State::{{ effect.next | to_state_variant }});
+{% if effect.ends %}
+        self.run.end_in({{ machine_name }}State::{{ effect.next | to_state_variant }});
+{% if effect.end_exits is not none %}
+        self.sce_exits_{{ effect.end_exits }}();
+{% endif %}
+        self.run.exit();
+{% endif %}
+    }
+{% endfor %}
+{% for chain in compiled.exit_chains %}
+
+    fn sce_exits_{{ loop.index0 }}(&mut self) {
+{% for exit in chain %}
+        self.policy.sce_exit_{{ exit }}();
+{% endfor %}
+    }
+{% endfor %}
+{% for path in compiled.entry_paths %}
+
+    fn sce_entries_{{ loop.index0 }}(&mut self) {
+{% for entry in path %}
 {% if entry.enter %}
         self.policy.sce_enter_{{ entry.state }}();
 {% endif %}
@@ -232,14 +254,6 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
         self.policy.sce_initial_{{ entry.state }}();
 {% endif %}
 {% endfor %}
-        self.run.enter({{ machine_name }}State::{{ effect.next | to_state_variant }});
-{% if effect.ends %}
-        self.run.end_in({{ machine_name }}State::{{ effect.next | to_state_variant }});
-{% for exit in effect.end_exits %}
-        self.policy.sce_exit_{{ exit }}();
-{% endfor %}
-        self.run.exit();
-{% endif %}
     }
 {% endfor %}
 }
