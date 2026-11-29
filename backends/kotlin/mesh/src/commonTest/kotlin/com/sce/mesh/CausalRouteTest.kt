@@ -9,6 +9,7 @@
 
 package com.sce.mesh
 
+import com.sce.forge.runtime.SceCursor
 import com.sce.generated.envelope.Envelope
 import com.sce.generated.envelope.EnvelopeEventTypeText
 import com.sce.generated.envelope.EnvelopeIdBytes
@@ -25,7 +26,7 @@ import kotlin.test.fail
 
 class CausalRouteTest {
     /**
-     * A causal group of three, every copy one machine `list` on its own
+     * A causal group of three, every copy a machine of its own on its own
      * device; the binding `#people` is the group's route. Unbuffered, so a
      * release is transmitted at once.
      */
@@ -55,9 +56,12 @@ class CausalRouteTest {
 
     private fun id(n: Int) = ByteArray(16) { n.toByte() }
 
+    /** The machine of copy [n], from 1: the one its member of the view names. */
+    private fun machineOf(n: Int): String = people.causal!!.view[n - 1].substringAfter('/')
+
     /** The copy of the list whose replica is `[n; 16]`, started. */
     private fun copy(n: Int): Router {
-        val router = Router("list", 8u, 50)
+        val router = Router(machineOf(n), 8u, 50)
         router.addPeer("people", people)
         assertNull(router.startCausal("people", CausalStart.NewIncarnation(Replica.fromBytes(id(n))), 64, 100))
         return router
@@ -81,6 +85,14 @@ class CausalRouteTest {
             val transmit = effect as? Effect.Transmit ?: fail("expected only transmissions, got $effect")
             assertEquals("people", transmit.peer)
             transmit.bytes
+        }
+
+    /** What a vector was answered with: each repair and the member it goes to, the vector's sender. */
+    private fun answered(routed: Routed): List<Pair<String, ByteArray>> =
+        done(routed).map { effect ->
+            val repair = effect as? Effect.TransmitTo ?: fail("expected only repairs to one member, got $effect")
+            assertEquals("people", repair.peer)
+            Pair(repair.member, repair.bytes)
         }
 
     private fun events(effects: List<Effect>): List<String> =
@@ -128,27 +140,70 @@ class CausalRouteTest {
     }
 
     /**
-     * Repair, on a link that comes back. Red if a peer that becomes ready asks
-     * for no vector: the lost change then waits for the period.
+     * Repair, on a link that comes back. The laptop has heard the phone's
+     * vector, so its own names the phone, which answers it. Red if a peer that
+     * becomes ready asks for no vector: the lost change then waits for the
+     * period.
      */
     @Test
     fun aLinkThatComesBackSendsAVectorAndRepairsWhatWasLost() {
         val phone = copy(1)
         val laptop = copy(2)
+        val mark = sent(phone.announce("people", id(4), 0))
+        assertTrue(done(laptop.receive("people", mark[0], 0)).isEmpty())
         val dot = accepted(phone.send(request("edit", ""), id(9), 0))
         sent(phone.committed("people", dot, 0))
         val ready = done(laptop.peerReady("people", 10))
         assertTrue(announceDue(ready), "$ready")
         val vector = sent(laptop.announce("people", id(3), 10))
         assertEquals(1, vector.size)
-        val answer = sent(phone.receive("people", vector[0], 10))
+        val answer = answered(phone.receive("people", vector[0], 10))
         assertEquals(1, answer.size)
-        assertEquals(listOf("edit"), events(done(laptop.receive("people", answer[0], 10))))
+        assertEquals(machineOf(2), answer[0].first)
+        assertEquals(listOf("edit"), events(done(laptop.receive("people", answer[0].second, 10))))
         // A peer that is not causal asks for no vector when it comes back.
         val other = Router("list", 8u, 50)
         other.addPeer("people", plain)
         assertFalse(announceDue(done(other.peerReady("people", 10))))
     }
+
+    /**
+     * Repair by one named partner (docs/adr/0085, section 3.4). The laptop
+     * lost the phone's change, which the tablet holds too. The laptop's vector
+     * names the phone, the first member it heard from by identity: the tablet
+     * records the mark and answers nothing, and the phone answers it with the
+     * change, to the laptop alone. The laptop's next vector names the tablet.
+     * Red if a member the vector does not name answers (the tablet then sends
+     * the change too), if the answer goes to the route (a transmission to the
+     * group, which `answered` refuses), or if the vector names no partner or
+     * the same one again.
+     */
+    @Test
+    fun aVectorIsAnsweredByItsPartnerAloneAndToItsSenderAlone() {
+        val phone = copy(1)
+        val laptop = copy(2)
+        val tablet = copy(3)
+        for (from in listOf(phone, tablet)) {
+            val mark = sent(from.announce("people", id(4), 0))
+            assertTrue(done(laptop.receive("people", mark[0], 0)).isEmpty())
+        }
+        val dot = accepted(phone.send(request("edit", ""), id(9), 0))
+        val change = sent(phone.committed("people", dot, 0))
+        assertEquals(listOf("edit"), events(done(tablet.receive("people", change[0], 0))))
+        val vector = sent(laptop.announce("people", id(5), 10))
+        assertEquals(Replica.fromBytes(id(1)), partnerOf(vector[0]))
+        assertTrue(done(tablet.receive("people", vector[0], 10)).isEmpty())
+        val answer = answered(phone.receive("people", vector[0], 10))
+        assertEquals(1, answer.size)
+        assertEquals(machineOf(2), answer[0].first)
+        assertEquals(listOf("edit"), events(done(laptop.receive("people", answer[0].second, 10))))
+        val next = sent(laptop.announce("people", id(6), 20))
+        assertEquals(Replica.fromBytes(id(3)), partnerOf(next[0]))
+    }
+
+    /** The repair partner the vector [bytes] names, read off the wire. */
+    private fun partnerOf(bytes: ByteArray): Replica? =
+        envelopePartner(Envelope.decode(SceCursor(bytes)).valueOrNull() ?: fail("a vector decodes"))
 
     /**
      * The period. Red if the tick never asks for a vector, or asks only past
@@ -258,6 +313,12 @@ class CausalRouteTest {
                     }
                     is Effect.Accepted -> act(at, copies[at].committed(effect.peer, effect.dot, now))
                     is Effect.AnnounceDue -> act(at, copies[at].announce(effect.peer, nextId(), now))
+                    // A repair goes to the one copy whose vector asked for it.
+                    is Effect.TransmitTo -> {
+                        val target = (1..3).indexOfFirst { machineOf(it) == effect.member }
+                        assertTrue(target >= 0, "a repair goes to a member of the view: ${effect.member}")
+                        if (!(lossy && rng.chance(30))) wire += Pair(target, effect.bytes)
+                    }
                     is Effect.Deliver -> take(at, effect.data)
                     else -> fail("copy $at: unexpected $effect")
                 }

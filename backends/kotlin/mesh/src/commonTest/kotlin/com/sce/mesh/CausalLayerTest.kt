@@ -59,8 +59,14 @@ class CausalLayerTest {
     /** Give [message] to [at]: the names it delivers, in order. */
     private fun give(at: CausalLayer<Msg>, message: Msg): List<Int> = taken(at.receive(message.tag, message)).map { it.name }
 
-    /** Give [to] the `causalVector` of [from]: what [to] answers with. */
-    private fun exchange(from: CausalLayer<Msg>, to: CausalLayer<Msg>): List<Msg> = taken(to.receiveSummary(from.summary()))
+    /** Give [to] the `causalVector` of [from] naming [to] as its repair partner: what [to] answers with. */
+    private fun exchange(from: CausalLayer<Msg>, to: CausalLayer<Msg>): List<Msg> =
+        taken(to.receiveSummary(from.summary(), to.replica))
+
+    /** Give [to] the `causalVector` of [from] naming no partner: a mark alone, which [to] answers with nothing. */
+    private fun mark(from: CausalLayer<Msg>, to: CausalLayer<Msg>) {
+        assertEquals(emptyList(), taken(to.receiveSummary(from.summary(), null)), "a vector that names no partner is a mark alone")
+    }
 
     private fun column(at: CausalLayer<Msg>, of: Replica): ULong =
         at.delivered.firstOrNull { Replica.of(it) == of }?.seq ?: 0uL
@@ -153,6 +159,48 @@ class CausalLayerTest {
         val q = layer(view, 2, 16)
         make(p, 1)
         val answer = exchange(q, p)
+        assertEquals(1, answer.size)
+        assertEquals(listOf(1), give(q, answer[0]))
+    }
+
+    /**
+     * The partner (docs/adr/0085, section 3.4). A copy that has heard from no
+     * member names none; one that has names the members it heard from in
+     * replica-identity order, one step for each vector, and the first again
+     * after the last. Red if the rotation does not move (the second vector
+     * names replica 2 again), or follows the order the members were heard in
+     * (the first names 3).
+     */
+    @Test
+    fun aVectorNamesEachMemberHeardFromInTurnByIdentity() {
+        val p = layer(view, 1, 16)
+        assertEquals(null, p.nextPartner())
+        mark(layer(view, 3, 16), p)
+        mark(layer(view, 2, 16), p)
+        assertEquals(replica(2), p.nextPartner())
+        assertEquals(replica(3), p.nextPartner())
+        assertEquals(replica(2), p.nextPartner())
+    }
+
+    /**
+     * Only the partner answers (docs/adr/0085, section 3.4). A vector that
+     * lacks a change two members hold is answered by the one it names, and the
+     * other records the mark and answers nothing; a vector that names no
+     * partner is answered by none. Red if a member the vector does not name
+     * answers, which is the rule of section 3.2 before section 3.4: the author
+     * then sends the change too.
+     */
+    @Test
+    fun onlyThePartnerAVectorNamesAnswersIt() {
+        val p = layer(view, 1, 16)
+        val q = layer(view, 2, 16)
+        val r = layer(view, 3, 16)
+        val c1 = make(p, 1)
+        assertEquals(listOf(1), give(r, c1))
+        val vector = q.summary()
+        assertEquals(emptyList(), taken(p.receiveSummary(vector, replica(3))))
+        assertEquals(emptyList(), taken(r.receiveSummary(vector, null)))
+        val answer = taken(r.receiveSummary(vector, replica(3)))
         assertEquals(1, answer.size)
         assertEquals(listOf(1), give(q, answer[0]))
     }
@@ -309,7 +357,7 @@ class CausalLayerTest {
         assertEquals(CausalReceived.Rejected(Rejection.OtherEpoch(1uL)), q.receive(tag, Msg(tag, sent.name)))
         assertEquals(
             CausalReceived.Rejected(Rejection.OtherEpoch(1uL)),
-            q.receiveSummary(CausalTag(1uL, listOf(replica(1).entry(0uL)))),
+            q.receiveSummary(CausalTag(1uL, listOf(replica(1).entry(0uL))), replica(2)),
         )
         assertEquals(0uL, column(q, replica(1)))
     }
@@ -318,9 +366,9 @@ class CausalLayerTest {
     @Test
     fun aVectorWithNoSenderOrPastItsBoundIsMalformed() {
         val q = layer(view, 2, 16)
-        assertEquals(CausalReceived.Rejected(Rejection.Malformed), q.receiveSummary(CausalTag(0uL, emptyList())))
+        assertEquals(CausalReceived.Rejected(Rejection.Malformed), q.receiveSummary(CausalTag(0uL, emptyList()), replica(2)))
         val long = (1..CAUSAL_VECTOR_BOUND + 1).map { replica(it).entry(1uL) }
-        assertEquals(CausalReceived.Rejected(Rejection.Malformed), q.receiveSummary(CausalTag(0uL, long)))
+        assertEquals(CausalReceived.Rejected(Rejection.Malformed), q.receiveSummary(CausalTag(0uL, long), replica(2)))
     }
 
     /** A replica's identity reads back from its bytes, its first eight the high half, big-endian. */
@@ -385,7 +433,7 @@ class CausalLayerTest {
     private sealed class Packet {
         data class Change(val message: Msg) : Packet()
 
-        data class Vector(val from: Int, val tag: CausalTag) : Packet()
+        data class Vector(val from: Int, val tag: CausalTag, val partner: Replica?) : Packet()
     }
 
     /**
@@ -417,7 +465,7 @@ class CausalLayerTest {
                     is Packet.Change ->
                         delivered[target] += taken(copies[target].receive(packet.message.tag, packet.message))
                     is Packet.Vector -> {
-                        for (message in taken(copies[target].receiveSummary(packet.tag))) {
+                        for (message in taken(copies[target].receiveSummary(packet.tag, packet.partner))) {
                             send(packet.from, Packet.Change(message), lossy)
                         }
                     }
@@ -442,8 +490,9 @@ class CausalLayerTest {
                     3 -> {
                         val from = rng.below(3)
                         val tag = copies[from].summary()
+                        val partner = copies[from].nextPartner()
                         for (to in 0 until 3) {
-                            if (to != from) send(to, Packet.Vector(from, tag), true)
+                            if (to != from) send(to, Packet.Vector(from, tag, partner), true)
                         }
                     }
                     else -> if (wire.isNotEmpty()) deliverOne(true)
@@ -453,10 +502,10 @@ class CausalLayerTest {
             // The quiet part: links that lose nothing, a vector from each copy
             // per round, until every copy holds every change.
             repeat(20) {
-                val tags = copies.map { it.summary() }
-                for ((from, tag) in tags.withIndex()) {
+                val vectors = copies.map { Pair(it.summary(), it.nextPartner()) }
+                for ((from, vector) in vectors.withIndex()) {
                     for (to in 0 until 3) {
-                        if (to != from) send(to, Packet.Vector(from, tag), false)
+                        if (to != from) send(to, Packet.Vector(from, vector.first, vector.second), false)
                     }
                 }
                 while (wire.isNotEmpty()) deliverOne(false)

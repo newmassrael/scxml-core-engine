@@ -16,6 +16,7 @@ import com.sce.forge.runtime.AlgorithmError
 import com.sce.forge.runtime.AlgorithmResult
 import com.sce.forge.runtime.SceCursor
 import com.sce.generated.envelope.Envelope
+import com.sce.generated.envelope.EnvelopeCausalPartnerBytes
 import com.sce.generated.envelope.EnvelopeDataBytes
 import com.sce.generated.envelope.EnvelopeEventTypeText
 import com.sce.generated.envelope.EnvelopeIdBytes
@@ -132,6 +133,16 @@ sealed class Effect {
      * envelope id and calls [Router.announce].
      */
     data class AnnounceDue(val peer: String) : Effect()
+
+    /**
+     * Hand [bytes] to the transport bound to the causal peer [peer], a group,
+     * for its one member [member]: the machine whose `causalVector` they answer
+     * (docs/adr/0085, section 3.4), so that a repair reaches the copy that
+     * asked for it and no other ([Transport.transmitTo]). A lost one is asked
+     * for again by that copy's next vector, so the host neither retries it nor
+     * raises its loss.
+     */
+    class TransmitTo(val peer: String, val member: String, val bytes: ByteArray) : Effect()
 }
 
 /** What became of a request [Router.invoke] was handed. */
@@ -267,13 +278,16 @@ class Router(val machine: String, dedupWindow: UInt, gapTimeoutMs: Long) {
 
     /**
      * Send this copy's `causalVector` to the causal peer [peer] (pattern 23:
-     * the epoch and its delivered vector, keys 19 and 20). [id] is the
-     * envelope id the host drew.
+     * the epoch and its delivered vector, keys 19 and 20, and the repair
+     * partner it names, key 22). [id] is the envelope id the host drew. Each
+     * vector is one step of the partner's rotation (docs/adr/0085, section
+     * 3.4).
      */
     fun announce(peer: String, id: ByteArray, nowMs: Long): Routed {
         val bound = peers[peer] ?: return Routed.Refused(RouterError.UnknownPeer(peer))
         val causal = bound.causal ?: return Routed.Refused(notStarted(peer, bound))
         val tag = causal.layer.summary()
+        val partner = causal.layer.nextPartner()
         causal.announcedMs = nowMs
         // Each entry is made in the class of its bound (docs/adr/0081 §2): one
         // past it is an envelope that cannot be written.
@@ -284,6 +298,9 @@ class Router(val machine: String, dedupWindow: UInt, gapTimeoutMs: Long) {
             event_type = EnvelopeEventTypeText.fewest(),
             pattern = PatternKind.CAUSAL_VECTOR,
             datacontenttype = PayloadCodec.NONE,
+            causal_partner = partner?.let {
+                EnvelopeCausalPartnerBytes.of(it.toBytes()) ?: return Routed.Refused(RouterError.Encode)
+            },
         )
         val bytes = stamp(envelope, tag)?.encodeToByteArray() ?: return Routed.Refused(RouterError.Encode)
         return Routed.Done(dispatch(peer, bound, bytes, nowMs))
@@ -493,7 +510,7 @@ class Router(val machine: String, dedupWindow: UInt, gapTimeoutMs: Long) {
      */
     fun receive(peer: String, bytes: ByteArray, nowMs: Long): Routed {
         val bound = peers[peer] ?: return Routed.Refused(RouterError.UnknownPeer(peer))
-        if (bound.config.causal != null) return receiveCausal(peer, bound, bytes, nowMs)
+        if (bound.config.causal != null) return receiveCausal(peer, bound, bytes)
         // SCE_MESH.md section 10.9, invariant 10: the link names the machine at its other end, and
         // `source` is only what the envelope says. One that names another machine is refused before
         // anything kept by sender sees it (the duplicate window, the ordering hold, a request's
@@ -561,11 +578,13 @@ class Router(val machine: String, dedupWindow: UInt, gapTimeoutMs: Long) {
      * Envelope [bytes] the causal peer [peerName] delivered: a change goes
      * through the causal layer, which delivers it with whatever it releases,
      * holds it or drops it; a `causalVector` is recorded as its sender's mark
-     * and answered with every change of the log it lacks. An envelope of
-     * another epoch, or by a replica the view does not hold, is raised as
-     * `causalViewMismatch` and is not delivered (docs/adr/0085, section 3.2).
+     * and, when it names this copy as its repair partner, answered with every
+     * change of the log it lacks, sent to its sender alone (docs/adr/0085,
+     * section 3.4). An envelope of another epoch, or by a replica the view does
+     * not hold, is raised as `causalViewMismatch` and is not delivered
+     * (docs/adr/0085, section 3.2).
      */
-    private fun receiveCausal(peerName: String, peer: Peer, bytes: ByteArray, nowMs: Long): Routed {
+    private fun receiveCausal(peerName: String, peer: Peer, bytes: ByteArray): Routed {
         // §mesh-10.12: every envelope of a causal peer reaches its layer
         // before the engine; a `causalVector` is a repair and a mark, and
         // never reaches an engine.
@@ -582,7 +601,11 @@ class Router(val machine: String, dedupWindow: UInt, gapTimeoutMs: Long) {
         }
         val causal = peer.causal ?: return Routed.Refused(notStarted(peerName, peer))
         val summary = envelope.pattern == PatternKind.CAUSAL_VECTOR
-        val received = if (summary) causal.layer.receiveSummary(tag) else causal.layer.receive(tag, bytes)
+        val received = if (summary) {
+            causal.layer.receiveSummary(tag, envelopePartner(envelope))
+        } else {
+            causal.layer.receive(tag, bytes)
+        }
         val messages = when (received) {
             is CausalReceived.Messages -> received.messages
             is CausalReceived.Rejected -> return when (val rejection = received.rejection) {
@@ -594,8 +617,9 @@ class Router(val machine: String, dedupWindow: UInt, gapTimeoutMs: Long) {
             }
         }
         // A vector is answered with the changes it lacks, sent back as they
-        // were sent; a change releases the changes it lets this copy deliver.
-        if (summary) return Routed.Done(messages.flatMap { dispatch(peerName, peer, it, nowMs) })
+        // were sent to the member that sent it alone (docs/adr/0085, section
+        // 3.4); a change releases the changes it lets this copy deliver.
+        if (summary) return Routed.Done(messages.map { Effect.TransmitTo(peerName, envelope.source.text, it) })
         // These bytes decoded on arrival, and decoding is a function of the
         // bytes alone.
         return Routed.Done(
