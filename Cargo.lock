@@ -3930,6 +3930,7 @@ dependencies = [
  "quote",
  "regex",
  "roxmltree",
+ "sce-decimal",
  "sce-rust-lua",
  "sce-rust-runtime",
  "sce-ttcn3-validator",

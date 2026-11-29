@@ -35,6 +35,7 @@ pub mod cross_kind_check;
 pub mod cycle_check;
 pub mod cycle_expand;
 pub mod decimal_lanes;
+pub mod decimal_result;
 pub mod declared_names;
 pub mod delay_count;
 pub mod deployment;

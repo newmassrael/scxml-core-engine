@@ -270,6 +270,16 @@ impl DecimalType {
         10u128.pow(u32::from(self.precision)) - 1
     }
 
+    /// The least type of scale `scale` that holds a coefficient of magnitude
+    /// `largest` (docs/adr/0162, D3): of as many digits as `largest` has, and
+    /// of no fewer than the scale, which the grammar asks; `None` where that is
+    /// past [`Self::MAX_PRECISION`] digits.
+    pub fn least_holding(largest: u128, scale: u8) -> Option<Self> {
+        let digits = largest.checked_ilog10().map_or(1, |power| power + 1);
+        let precision = u8::try_from(digits).ok()?.max(scale).max(1);
+        Self::new(precision, scale)
+    }
+
     /// `J(decimal(p, s))` (docs/adr/0162, D9): the canonical text as a string,
     /// its quotes, a minus sign, the integer digits (a lone `0` where the
     /// type has none) and, where `s > 0`, a point and `s` digits. Tight: the
