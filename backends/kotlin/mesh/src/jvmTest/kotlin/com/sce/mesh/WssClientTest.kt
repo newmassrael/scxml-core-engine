@@ -6,7 +6,7 @@
 // The OkHttp client of the WebSocket binding (SCE_MESH.md §18) against a
 // real WebSocket server, the Kotlin twin of the Rust binding's socket tests.
 // It pins what the client puts on the wire and how it reports the link: the
-// path that names the client (§18.1), one envelope per binary message and
+// path that names the client (§18.1), one link frame per binary message and
 // the 1003 close a text message earns (§18.2), and the ready and lost
 // edges (§18.3).
 
@@ -139,12 +139,14 @@ class WssClientTest {
         link.connect()
 
         assertEquals(LinkEvent.Ready("server"), clientEvents.next())
-        assertEquals("/sce-mesh/1/client", server.takeRequest().url.encodedPath)
+        assertEquals("/sce-mesh/2/client", server.takeRequest().url.encodedPath)
         deliver(endpoint, LinkEvent.Ready("server"))
 
-        // Client to server: the core's envelope, as the socket carried it.
+        // Client to server: the core's envelope, in a frame for the group, as the socket carried it.
         endpoint.send(request("go"))
-        val sent = Envelope.decode(SceCursor(serverReceived.next())).valueOr { fail("not an envelope: ${it.error}") }
+        val frame = LinkFrames.unframe(serverReceived.next()) ?: fail("not a link frame")
+        assertEquals(null, frame.member)
+        val sent = Envelope.decode(SceCursor(frame.envelope)).valueOr { fail("not an envelope: ${it.error}") }
         assertEquals("go", sent.event_type.text)
         assertEquals("client", sent.source.text)
         assertEquals("s-1", sent.subject?.text)
@@ -157,7 +159,7 @@ class WssClientTest {
             ByteArray(16) { 9 },
             0,
         ) as Routed.Done).effects.single() as Effect.Transmit
-        serverSockets.next().send(reply.bytes.toByteString())
+        serverSockets.next().send(framed(reply.bytes, null))
         val received = clientEvents.next()
         assertIs<LinkEvent.Received>(received)
         deliver(endpoint, received)
@@ -169,13 +171,18 @@ class WssClientTest {
         link.close()
     }
 
+    /** [envelope] in a link frame for [member] alone, or for the group, as a binary message. */
+    private fun framed(envelope: ByteArray, member: String?): ByteString =
+        (LinkFrames.frame(envelope, member) ?: fail("a frame within its bounds")).toByteString()
+
     /**
      * docs/adr/0085, section 3.4: an answer to one member of a group goes on the link to the
-     * server, the client's one way, as it came, and is refused while no link is open. Red if the
-     * client refuses it on an open link or writes it anywhere else.
+     * server, the group's relay, in a link frame that names the member, and is refused while no
+     * link is open. Red if the frame names no member, which the relay would send to the whole
+     * group, or the client refuses the answer on an open link.
      */
     @Test
-    fun anAnswerToOneMemberGoesOnTheLinkToTheServer() {
+    fun anAnswerToOneMemberGoesToTheRelayInAFrameNamingIt() {
         server.enqueue(MockResponse.Builder().webSocketUpgrade(serverListener).build())
         val link = client()
         val answer = byteArrayOf(1, 2, 3)
@@ -184,7 +191,34 @@ class WssClientTest {
         assertEquals(LinkEvent.Ready("server"), clientEvents.next())
 
         assertEquals(null, link.transmitTo("server", "tablet", answer))
-        assertTrue(serverReceived.next().contentEquals(answer))
+        val frame = LinkFrames.unframe(serverReceived.next()) ?: fail("not a link frame")
+        assertEquals("tablet", frame.member)
+        assertTrue(frame.envelope.contentEquals(answer))
+        link.close()
+    }
+
+    /**
+     * SCE_MESH.md section 18.2: a client forwards nothing, so it takes the envelope of a frame that names no
+     * member or names it, drops one for another member, and hands bytes that are no frame to its
+     * core as they are. Red if the client takes an envelope the relay meant for another member.
+     */
+    @Test
+    fun aClientTakesOnlyTheFramesForItOrForTheGroup() {
+        server.enqueue(MockResponse.Builder().webSocketUpgrade(serverListener).build())
+        val link = client()
+        link.connect()
+        assertEquals(LinkEvent.Ready("server"), clientEvents.next())
+        val socket = serverSockets.next()
+
+        socket.send(framed(byteArrayOf(1), "tablet"))
+        socket.send(framed(byteArrayOf(2), "client"))
+        socket.send(framed(byteArrayOf(3), null))
+        socket.send(byteArrayOf(4).toByteString())
+        for (expected in listOf(byteArrayOf(2), byteArrayOf(3), byteArrayOf(4))) {
+            val received = clientEvents.next()
+            assertIs<LinkEvent.Received>(received)
+            assertTrue(received.bytes.contentEquals(expected), "got ${received.bytes.toList()}")
+        }
         link.close()
     }
 
