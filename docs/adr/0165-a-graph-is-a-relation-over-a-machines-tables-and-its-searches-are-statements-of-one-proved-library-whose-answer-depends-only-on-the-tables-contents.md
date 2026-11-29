@@ -842,6 +842,45 @@ main session; amendment 5 carries the main session's later decision on the downs
     values that no variant declares, and it is the order of declaration wherever the values are numbered in that
     order. ADR 0151's header carries the line.
 
+## Decided while building step 3
+
+Each a reading of the record where it left the form open; none changes what a statement means.
+
+1. **The core reads rows.** The arcs are laid out as rows, the arcs of the tail `u` at the positions
+   `start[u]..start[u + 1]`, and at each position the arc's tail, head, weight and the rank of its entry's key among the
+   edges' keys. A head that is no vertex's number, the number at or past the count of vertices the adapter writes for
+   an end that is no key, leaves no arc, and the core drops it, so C1 is of the subgraph induced on the vertices (D1);
+   a tail is always a vertex, since only a vertex has a row. The specification, `formal-spec/graph.rs`, reads the same
+   arrays as one sequence of arcs, and the rows are the core's index into it (CLRS 22.1).
+2. **The core's labels are a 64-bit weight summed in 128 bits and a 32-bit count**, one core for both widths of D6: a
+   least label's sum is at most `(B_V - 1) x (2^64 - 1)`, below `2^96`, and the adapter narrows it to a `uint64` where
+   D6 chose that width. A weight expression whose proven largest value passes `2^64 - 1` is refused by
+   `graph/label-may-overflow` (step 5), the one width D6 left open.
+3. **Every loop is a step.** Verus refuses a contract on a `while` loop of plain Rust, so each loop of a search is
+   `while step(..) {}`: each step is proved against a contract that states what it does, and a checked caller under
+   `cfg(verus_only)` runs the same loop with its invariant and proves the whole search's specification from the steps'
+   contracts (C1, C8). The loops are the drivers of `backends/rust/forge-runtime/src/graph.rs`, the module the core is
+   compiled by, as the loop of `compare::list` is to `compare/scalar.rs`.
+4. **Breadth-first search and Dijkstra's algorithm share one invariant**, of a search that settles a least label
+   first (CLRS Theorem 24.6), stated once over the labels `(0, count)` and `(sum, count)`; breadth-first search's
+   queue gives a least label first by the order of its counts (CLRS Lemma 22.3). The vertices it settles are proved
+   to be the least fixed point of `reach_step`, so `<sce:reach>` and the mark of `<sce:prune>` are breadth-first
+   search's settled vertices.
+5. **A vertex's `first` is written as it is settled**, from its parent's, which is settled before it since its label is
+   lower; a root's `first`, `parent` and `via` are `NONE`.
+6. **Kahn's heap is Dijkstra's**, one indexed binary heap, unkeyed: its order is the vertex number alone.
+7. **C8 is stated with the heap's height**, `floor(log2 V) + 1`, which is `ceil(log2 (V + 1))`, the most levels a
+   push, a decrease or a pop moves an element: Dijkstra's algorithm moves at most `(2V + E)` heights, Kahn's at most
+   `2V`. Breadth-first search and Dijkstra's algorithm read each arc at most once, Kahn's algorithm twice, once to
+   count and once to count down, and the witness once. `GraphWork` is defined in the core, where these bounds are
+   proved; step 4's adapter returns it.
+8. **A mutant may be made in an included file**, which it names by `in` (`schemas/sce-formal-proofs.v1.schema.json`,
+   the format of ADR 0146 D5 as `includes` amended it): the judge read a mutant only in the proved file, and two of
+   step 3's are changes of a specification, an iteration of `fixpoint.rs` one step short and the count of arcs dropped
+   from a label of `graph.rs`.
+9. **The witness of a graph Kahn's order leaves nothing of is empty**: its driver writes no vertex and answers a
+   length of zero, so a caller need not test the outcome before asking for it.
+
 ## Sources
 
 Cormen, Leiserson, Rivest and Stein 2009 (*Introduction to Algorithms*, 3rd ed., MIT Press: Appendix B.4; sections
