@@ -240,6 +240,8 @@
         "expression/type-mismatch",
         "expression/argument-count-mismatch",
         "expression/literal-out-of-range",
+        "expression/invalid-regexp",
+        "expression/regexp-too-large",
         "expression/go-ternary-unsupported",
         "import/file-not-found",
         "import/kind-mismatch",

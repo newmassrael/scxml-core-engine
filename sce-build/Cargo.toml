@@ -40,6 +40,11 @@ sce-decimal = { path = "../backends/rust/decimal" }
 # plan's expressions are handed to it as its trees, and the build's check of a plan holds the rule
 # it proves T1 of (`lifted::admits`). It depends on nothing of this crate.
 sce-view-reference = { path = "../backends/rust/view-reference" }
+# A regular expression a document writes is compiled when the machine is built (docs/adr/0149,
+# D2): read and counted by the reader a machine reads a value of `regexp[N]` with, its classes
+# expanded from the pinned Unicode data, determinised and made minimal by the construction behind
+# the crate's `build` feature, so the build and a run hold one language.
+sce-rust-regexp = { path = "../backends/rust/regexp", features = ["build"] }
 # libxml2 FFI for XSD schema validation. Used at the parser entry point
 # to validate the sce: extension namespace against schemas/sce-forge.xsd
 # before any structural parsing runs. Build dependency: libxml2-dev
@@ -2011,6 +2016,16 @@ required-features = ["cli"]
 [[test]]
 name = "an_event_field_of_any_type_is_refused_by_name_where_it_is_not_lowered"
 path = "tests/an_event_field_of_any_type_is_refused_by_name_where_it_is_not_lowered.rs"
+required-features = ["cli"]
+
+# A regular expression a document writes is compiled when the machine is built:
+# its minimal table, Thompson's automaton past `regexp_states`, its refusals,
+# the Unicode version its unit declares, and the lanes that refuse it
+# (docs/adr/0149, Order of work step 5). It runs `sce-codegen`, so it carries
+# the `cli` gate.
+[[test]]
+name = "a_regexp_literal_is_compiled_when_the_machine_is_built"
+path = "tests/a_regexp_literal_is_compiled_when_the_machine_is_built.rs"
 required-features = ["cli"]
 
 # A decimal is read with its precision and its scale, and refused by name by

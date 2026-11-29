@@ -113,6 +113,10 @@ pub(crate) enum RustStmt {
     Let { pattern: String, init: RustExpr },
     /// `value;`
     Expr(RustExpr),
+    /// An item the block declares, written as it is but for the `;` that ends it: a `const` the
+    /// block reads (the constants of a printed automaton, docs/adr/0149, D2, item 4). An item of a
+    /// block is seen by the whole block and by nothing outside it.
+    Item(String),
 }
 
 /// The prefix operators the emitter writes.
@@ -555,6 +559,7 @@ impl RustExpr {
                             init.write(Slot::Enclosed, out);
                         }
                         RustStmt::Expr(value) => value.write(Slot::Enclosed, out),
+                        RustStmt::Item(item) => out.push_str(item),
                     }
                     out.push_str("; ");
                 }
@@ -1221,9 +1226,10 @@ mod tests {
                 .collect(),
             RustExpr::Block { statements, tail } => statements
                 .iter()
-                .map(|statement| match statement {
-                    RustStmt::Let { init, .. } => init,
-                    RustStmt::Expr(value) => value,
+                .filter_map(|statement| match statement {
+                    RustStmt::Let { init, .. } => Some(init),
+                    RustStmt::Expr(value) => Some(value),
+                    RustStmt::Item(_) => None,
                 })
                 .chain(std::iter::once(&**tail))
                 .collect(),
@@ -1287,5 +1293,42 @@ mod tests {
                 "no cast was drawn in a {parent}: {seen:?}"
             );
         }
+    }
+
+    /// An item of a block is written before the block's tail, ended by its `;`, and the block
+    /// reads back as one that declares it; the block is grouped where it is an operand, as any
+    /// block is. The constants of a printed automaton are such items (docs/adr/0149, D2, item 4).
+    #[test]
+    fn an_item_of_a_block_is_written_before_its_tail() {
+        let block = RustExpr::block(
+            vec![
+                RustStmt::Item("const A: u8 = 1".to_string()),
+                RustStmt::Item("const _: () = assert!(A == 1)".to_string()),
+            ],
+            op(RustBinOp::Add, at("A"), at("x")),
+        );
+        let text = block.to_string();
+        assert_eq!(
+            text,
+            "{ const A: u8 = 1; const _: () = assert!(A == 1); A + x }"
+        );
+        let read = syn::parse_str::<syn::Block>(&text)
+            .unwrap_or_else(|e| panic!("`{text}` is no block: {e}"));
+        assert!(
+            matches!(
+                read.stmts.as_slice(),
+                [
+                    syn::Stmt::Item(syn::Item::Const(_)),
+                    syn::Stmt::Item(syn::Item::Const(_)),
+                    syn::Stmt::Expr(_, None)
+                ]
+            ),
+            "`{text}` reads as {} statements",
+            read.stmts.len()
+        );
+        assert_eq!(
+            op(RustBinOp::Mul, block, at("y")).to_string(),
+            "({ const A: u8 = 1; const _: () = assert!(A == 1); A + x }) * y"
+        );
     }
 }

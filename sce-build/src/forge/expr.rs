@@ -59,11 +59,13 @@
 //   use explicit masking. Kotlin has `ushr` and Python promotes to big-int.
 
 use crate::forge::error::{ExprError, Spanned};
+use crate::forge::regexp_literal;
 use crate::forge::ring_ops::{self, OverflowRule, RingOp};
 use crate::forge::rust_optional;
 use crate::forge::types::{
     join_arith, join_int, join_shift, CallReading, InferredType, OptionalElem, ShiftCount, TypeCtx,
 };
+use sce_rust_regexp::Test;
 use std::collections::HashMap;
 use std::fmt;
 
@@ -960,6 +962,7 @@ fn resolve_then_rename(
     // Judged on the tree as the author wrote it: a rename makes a read a
     // fragment of no type.
     reject_unlowered_optional(ast, target)?;
+    reject_unserved_text_tests(ast, target)?;
     if !lowerings.is_empty() {
         lower_stateful_import_calls(ast, lowerings);
     }
@@ -3616,10 +3619,144 @@ fn reject_call_argument_mismatches(
             }
         } else if is_bytes_eq_builtin(callee, ctx) {
             judge_arguments("eq", &BYTES_EQ_PARAMS, callee, args, source)?;
+        } else if let Some(test) = text_test(callee) {
+            judge_arguments(
+                regexp_literal::test_name(test),
+                &TEXT_TEST_PARAMS,
+                callee,
+                args,
+                source,
+            )?;
+            judge_regexp_literal(test, &args[1], source)?;
         }
     }
     for child in expr_children(expr) {
         reject_call_argument_mismatches(child, ctx, source)?;
+    }
+    Ok(())
+}
+
+/// The parameters of `matches(text, r)` and `search(text, r)` (docs/adr/0149, D1): the text
+/// tested, and the regular expression, a string literal the build compiles (D2).
+const TEXT_TEST_PARAMS: [InferredType; 2] = [InferredType::Str, InferredType::Str];
+
+/// The test of a text `callee` names: `matches` or `search`, the vocabulary's whatever the
+/// document declares, as `len` and `round` are (docs/adr/0149, D1).
+fn text_test(callee: &TypedExpr) -> Option<Test> {
+    match &callee.kind {
+        ExprKind::Ident(name) => regexp_literal::test_named(name),
+        _ => None,
+    }
+}
+
+/// The regular expression of a call of `test`, read and counted as the build compiles it
+/// (docs/adr/0149, D2, items 1 and 2): a string literal, refused where RFC 9485's grammar stops
+/// (`expression/invalid-regexp`) and where Thompson's automaton passes `regexp_nfa_states`
+/// (`expression/regexp-too-large`). Judged before any lane lowers it, so a document is refused
+/// alike whatever it is built for.
+fn judge_regexp_literal(test: Test, regexp: &TypedExpr, source: &str) -> Result<(), Refusal> {
+    let text = regexp_literal_text(test, regexp, source)?;
+    regexp_literal::compiled(text)
+        .map(drop)
+        .map_err(|refused| regexp_refusal(text, refused, regexp, source))
+}
+
+/// The text of the regular expression `regexp` a call of `test` is handed, refused when it is
+/// no string literal: the build compiles a regular expression the document writes
+/// (docs/adr/0149, D2).
+fn regexp_literal_text<'e>(
+    test: Test,
+    regexp: &'e TypedExpr,
+    source: &str,
+) -> Result<&'e str, Refusal> {
+    match &regexp.kind {
+        ExprKind::StringLit { value } => Ok(value.as_str()),
+        _ => Err(ExprError::UnsupportedConstruct {
+            construct: format!(
+                "a call of `{}` whose regular expression is no string literal: the build \
+                 compiles the regular expression a document writes (docs/adr/0149, D2)",
+                regexp_literal::test_name(test)
+            ),
+            observed: regexp
+                .span
+                .clone()
+                .and_then(|span| source.get(span))
+                .map(str::to_string),
+        }
+        .at(regexp.span.clone())),
+    }
+}
+
+/// The refusal of the regular expression `text`, the literal `regexp` of `source`. One the
+/// grammar stops in is placed at the character it stops at, or at the closing quote where the
+/// text ends, when the literal is spelled without escapes, so that its bytes are the document's;
+/// at the literal otherwise, and so is one whose automaton is too large.
+fn regexp_refusal(
+    text: &str,
+    refused: sce_rust_regexp::Refused,
+    regexp: &TypedExpr,
+    source: &str,
+) -> Refusal {
+    match refused {
+        sce_rust_regexp::Refused::Invalid { offset, reason } => {
+            let spelled = regexp.span.clone().filter(|span| {
+                source.get(span.clone()).is_some_and(|written| {
+                    written.len() == text.len() + 2
+                        && written.get(1..written.len() - 1) == Some(text)
+                })
+            });
+            let at = match spelled {
+                Some(span) => {
+                    let byte = span.start + 1 + offset;
+                    let width = text
+                        .get(offset..)
+                        .and_then(|rest| rest.chars().next())
+                        .map_or(1, char::len_utf8);
+                    Some(byte..byte + width)
+                }
+                None => regexp.span.clone(),
+            };
+            ExprError::InvalidRegexp {
+                regexp: text.to_string(),
+                offset,
+                reason: regexp_literal::reason_text(reason),
+            }
+            .at(at)
+        }
+        sce_rust_regexp::Refused::TooLarge { states, bound } => ExprError::RegexpTooLarge {
+            regexp: text.to_string(),
+            states,
+            bound,
+        }
+        .at(regexp.span.clone()),
+    }
+}
+
+/// Refuse `matches` and `search` on a lane that does not serve them (docs/adr/0149, D6): the
+/// automaton the build prints and its walk are Rust's, native and wasm32.
+fn reject_unserved_text_tests(expr: &TypedExpr, target: ExprTarget) -> Result<(), Refusal> {
+    if target == ExprTarget::Rust {
+        return Ok(());
+    }
+    if let ExprKind::Call { callee, .. } = &expr.kind {
+        if let Some(test) = text_test(callee) {
+            let lane = match target.language() {
+                Some(language) => language.canonical_name().to_string(),
+                None => "Interpreter".to_string(),
+            };
+            let name = regexp_literal::test_name(test);
+            return Err(ExprError::UnsupportedConstruct {
+                construct: format!(
+                    "`{name}`, a test of a text against a regular language, on the {lane} lane: \
+                     the lanes that serve it are rust (docs/adr/0149, D6)"
+                ),
+                observed: Some(name.to_string()),
+            }
+            .at(callee.span.clone()));
+        }
+    }
+    for child in expr_children(expr) {
+        reject_unserved_text_tests(child, target)?;
     }
     Ok(())
 }
@@ -7828,6 +7965,14 @@ pub(crate) fn infer_types(expr: &mut TypedExpr, ctx: &TypeCtx<'_>) {
                     *call_params = BYTES_EQ_PARAMS.to_vec();
                     InferredType::Bool
                 }
+                // `matches(t, r)` and `search(t, r)` answer whether a text is in a
+                // regular language, whole or in part (docs/adr/0149, D1). Their
+                // parameters are recorded so the argument check judges them as it
+                // judges any declared signature's.
+                None if text_test(callee).is_some() => {
+                    *call_params = TEXT_TEST_PARAMS.to_vec();
+                    InferredType::Bool
+                }
                 None => InferredType::Unknown,
             }
         }
@@ -9247,16 +9392,19 @@ fn real_to_int_builtin(callee: &TypedExpr, args: &[TypedExpr]) -> Option<RealToI
 /// Names a forge expression may call without the context registering them.
 ///
 /// `len` is the length builtin (`is_len_builtin` types it) and `eq` the
-/// bytes-comparison builtin; both lower to each backend's native idiom. Every
+/// bytes-comparison builtin; both lower to each backend's native idiom.
+/// `matches` and `search` test a text against a regular language
+/// (docs/adr/0149, D1), lowered to an automaton the build prints on the lane
+/// that serves them and refused by name on every other ([`text_test`]). Every
 /// other callable reaches a forge expression by being REGISTERED — a stateless
 /// cross-file import, an `<sce:helper>` declaration, or a stateful import's
 /// method — so `ctx.funcs` is the rest of the vocabulary. The eight wrapping
 /// and saturating operations (docs/adr/0063) are the vocabulary too, but are
 /// never calls past the parser ([`total_operation`]).
-const EXPR_BUILTINS: [&str; 4] = ["len", "eq", "round", "floor"];
+const EXPR_BUILTINS: [&str; 6] = ["len", "eq", "round", "floor", "matches", "search"];
 
 /// Every name the forge expression vocabulary provides without the document
-/// declaring it (docs/SCE_ACCEPTED_SUBSET.md §3.4.1): the four builtins and
+/// declaring it (docs/SCE_ACCEPTED_SUBSET.md §3.4.1): the six builtins and
 /// the eight wrapping and saturating operations. A call of one of them is the
 /// vocabulary's, whatever the document declares, so a callable the document
 /// declares under one of these names could never be called, and is refused
@@ -12303,6 +12451,28 @@ fn emit_rust(expr: &TypedExpr, expected: InferredType) -> Result<RustExpr, Refus
     rust_coerce(raw, expr.ty, expected, expr)
 }
 
+/// `matches(text, r)` or `search(text, r)` on Rust (docs/adr/0149, D2): the automaton the build
+/// made of the literal `r`, printed as the constants of a block whose value is its walk over the
+/// UTF-8 bytes of `text`, which a machine holds as a `&str`, a `String` or a `SceString`.
+fn rust_text_test(test: Test, args: &[TypedExpr]) -> Result<RustExpr, Refusal> {
+    let [text, regexp] = args else {
+        return Err(ExprError::ArgumentCount {
+            callee: regexp_literal::test_name(test).to_string(),
+            expected: TEXT_TEST_PARAMS.len(),
+            actual: args.len(),
+        }
+        .at(None));
+    };
+    let written = regexp_literal_text(test, regexp, "")?;
+    let automaton = regexp_literal::automaton(written, test)
+        .map_err(|refused| regexp_refusal(written, refused, regexp, ""))?;
+    let bytes = RustExpr::path_call(
+        "::core::convert::AsRef::<[u8]>::as_ref",
+        vec![emit_rust(text, InferredType::Unknown)?.prefixed(RustUnOp::Ref)],
+    );
+    Ok(regexp_literal::rust_test(&automaton, test, bytes))
+}
+
 /// `len(value)`: Rust's `len`, a `usize`, which counts a text in its UTF-8
 /// bytes.
 fn rust_length(value: &TypedExpr) -> Result<RustExpr, Refusal> {
@@ -12842,6 +13012,9 @@ fn rust_emit_value(expr: &TypedExpr) -> Result<RustExpr, Refusal> {
             }
             if let Some(op) = real_to_int_builtin(callee, args) {
                 return Ok(rust_real_to_int(op, &args[0])?.cast("i64"));
+            }
+            if let Some(test) = text_test(callee) {
+                return rust_text_test(test, args);
             }
             let mut emitted_args = Vec::with_capacity(args.len());
             for (i, a) in args.iter().enumerate() {

@@ -84,6 +84,7 @@ pub mod quantity;
 pub mod quantity_check;
 pub mod quantity_codegen;
 pub mod queryables;
+pub mod regexp_literal;
 pub mod requirement_nodes;
 pub mod retention;
 pub mod review_table;

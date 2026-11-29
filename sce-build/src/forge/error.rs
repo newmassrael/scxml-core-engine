@@ -6712,6 +6712,38 @@ pub enum ExprError {
         max: String,
     },
 
+    /// A regular expression a document writes that is not an I-Regexp
+    /// (`expression/invalid-regexp`, docs/adr/0149, D2, item 1): RFC 9485's
+    /// grammar stops at the byte `offset` of its text, where it found what
+    /// `reason` says. `regexp` is the text, which the wire reports as
+    /// `actual`.
+    #[error(
+        "the regular expression `{regexp}` is not an I-Regexp: RFC 9485's grammar stops at \
+         byte {offset} of it, at {reason}"
+    )]
+    InvalidRegexp {
+        regexp: String,
+        offset: usize,
+        reason: &'static str,
+    },
+
+    /// A regular expression a document writes whose Thompson's automaton has
+    /// more states than the named bound `regexp_nfa_states`
+    /// (`expression/regexp-too-large`, docs/adr/0149, D2, item 2): `states`
+    /// is the automaton's count, read from the expression without building
+    /// it, and `bound` the bound the build was held to, which the wire
+    /// reports as `expected`.
+    #[error(
+        "the regular expression `{regexp}` is built into an automaton of {states} states, past \
+         the bound `regexp_nfa_states` of {bound}; `sce-codegen --limit regexp_nfa_states=N` \
+         moves it"
+    )]
+    RegexpTooLarge {
+        regexp: String,
+        states: u64,
+        bound: usize,
+    },
+
     /// A conditional expression the Go emitter cannot give a result type.
     /// Go lowers `c ? a : b` to a typed function literal, so it needs a type
     /// it can spell; neither the slot the value flows into nor the

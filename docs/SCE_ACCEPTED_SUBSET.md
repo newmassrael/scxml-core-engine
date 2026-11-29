@@ -2296,10 +2296,10 @@ no typed interpretation or are explicitly excluded:
   which judges attribute values — measured 2026-09-24, an expression
   compared with `99999999999999999999999` checked clean.
 
-### §3.4.1 The forge expression vocabulary — twelve names
+### §3.4.1 The forge expression vocabulary — fourteen names
 
 A forge expression (`expr=` on an `sce:kind` document's `<data>`, and every
-expression of a `datamodel="sce-static"` statechart) may call exactly twelve
+expression of a `datamodel="sce-static"` statechart) may call exactly fourteen
 names without the document registering them:
 
 | Name | What it does |
@@ -2308,6 +2308,8 @@ names without the document registering them:
 | `eq(a, b)` | bytes comparison |
 | `round(x)` | nearest whole number, **half away from zero** |
 | `floor(x)` | largest whole number not greater than `x`, **toward −∞** |
+| `matches(t, r)` | whether the whole of the `string` `t` is in the language of the I-Regexp `r` (RFC 9485; RFC 9535 section 2.4.6), a `bool` (docs/adr/0149, D1) |
+| `search(t, r)` | whether some part of `t` is, the text around it any well-formed text (RFC 9535 section 2.4.7), a `bool` |
 | `wrappingAdd(a, b)`, `wrappingSub(a, b)`, `wrappingMul(a, b)`, `wrappingNeg(a)` | the exact result modulo 2^W of the operands' one integer type (docs/adr/0063) |
 | `saturatingAdd(a, b)`, `saturatingSub(a, b)`, `saturatingMul(a, b)`, `saturatingNeg(a)` | the exact result held to that type's bounds; `saturatingNeg` of a signed type only |
 
@@ -2316,7 +2318,20 @@ The last eight never fail, so they raise no `error.execution` in a
 rules (one declared integer type, a literal taking it, no operation of
 literals alone) and their lowering are SCE_FORGE.md §3.4.2.
 
-The twelve are declared before any document. A call of one of them is the
+`matches` and `search` take a regular expression written as a string literal,
+an I-Regexp (RFC 9485), which the build compiles (docs/adr/0149, D2). A literal
+that is not one is refused as `expression/invalid-regexp` where the grammar
+stops; one whose Thompson's automaton passes the bound `regexp_nfa_states`
+(1024) is refused as `expression/regexp-too-large`, naming the count and the
+bound; any other second argument is `expression/unsupported-construct`. All
+three are judged on every lane. The Rust lane prints the minimal deterministic
+automaton over bytes when the subset construction stays within `regexp_states`
+(4096), and Thompson's automaton with its classes' ranges otherwise: each test
+takes time linear in the text. `sce-codegen --limit` moves either bound. Every
+other lane and the Interpreter refuse a call of either by name
+(docs/adr/0149, D6).
+
+The fourteen are declared before any document. A call of one of them is the
 vocabulary's whatever the document declares, so an import alias or an
 `<sce:helper>` the document declares under one of these names could never be
 called, and is refused where it is declared as `validation/duplicate-id`
@@ -11851,7 +11866,7 @@ assertions is held to.
 
 ---
 
-## Appendix — `DiagnosticCode` index (612 codes)
+## Appendix — `DiagnosticCode` index (614 codes)
 
 This appendix is the **drift-guarded coverage target** for the
 `acceptance_doc_covers_every_code` test. Every slash-path string in
@@ -12248,6 +12263,8 @@ Codes that the author can avoid by writing a better SCXML /
 | `expression/type-mismatch` | Expression |
 | `expression/argument-count-mismatch` | Expression |
 | `expression/literal-out-of-range` | Expression |
+| `expression/invalid-regexp` | Expression |
+| `expression/regexp-too-large` | Expression |
 | `expression/go-ternary-unsupported` | Expression |
 | `import/file-not-found` | Import |
 | `import/kind-mismatch` | Import |

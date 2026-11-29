@@ -878,6 +878,14 @@ impl<const N: usize> Default for SceString<N> {
     }
 }
 
+/// The UTF-8 bytes of the text: what a test of a text against a regular language reads
+/// (docs/adr/0149, D1), as it reads a `&str` or a `String`.
+impl<const N: usize> AsRef<[u8]> for SceString<N> {
+    fn as_ref(&self) -> &[u8] {
+        self.as_str().as_bytes()
+    }
+}
+
 /// A text parsed from its own spelling, refused past `N` bytes as
 /// [`SceString::from_text`] refuses it: what a host-run request's text field is
 /// read back as, through the one `parse` every field of the request takes.
