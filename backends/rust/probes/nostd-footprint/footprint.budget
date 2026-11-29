@@ -768,3 +768,19 @@ STACK_ROOTS_PLAIN='Engine<sce_nostd_plain_machine::PlainFootprintProbePolicy>>::
 # per place (the consumer's pico image: -5,692 bytes of text, receive instructions flat).
 STACK_BYTES_PLAIN=576
 STACK_TOLERANCE_BYTES=256
+
+# The two forms of a program whose documents are of the compiled class (docs/adr/0159), weighed
+# by the probe's `compiled-documents` configuration on the same documents and calls: each machine
+# as `Engine` over its tables (`_TABLES`), then as its own transition body (`_FORM`). The image
+# of one machine is held as well as what one more costs, since the body's saving is mostly the
+# engine a program of bodies no longer links, which the difference of two images cancels.
+# The engine a form links: the tables form must link it, the compiled form nothing of it.
+ENGINE_SYMBOL_PATTERN='<?sce_rust_runtime::(engine|helpers::(microstep|state_set|run_store|tables|event_queue))::.*'
+IMAGE_BYTES_COMPILED_TABLES=203245
+MACHINE_BYTES_COMPILED_TABLES=952
+STACK_ROOTS_COMPILED_TABLES='Engine<sce_nostd_compiled_machine::ReactiveSessionPolicy<sce_nostd_footprint_probe::compiled_documents::ProbeHost>>>::initialize Engine<sce_nostd_compiled_machine::ReactiveSessionPolicy<sce_nostd_footprint_probe::compiled_documents::ProbeHost>>>::process_event'
+STACK_BYTES_COMPILED_TABLES=496
+IMAGE_BYTES_COMPILED_FORM=200666
+MACHINE_BYTES_COMPILED_FORM=386
+STACK_ROOTS_COMPILED_FORM='ReactiveSessionCompiled<sce_nostd_footprint_probe::compiled_documents::ProbeHost>>::initialize ReactiveSessionCompiled<sce_nostd_footprint_probe::compiled_documents::ProbeHost>>::process_event'
+STACK_BYTES_COMPILED_FORM=32

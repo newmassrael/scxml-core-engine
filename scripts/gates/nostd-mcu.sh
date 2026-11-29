@@ -534,6 +534,84 @@ sce_footprint_weigh "diagnostics off" "$MACHINE_BYTES_NO_DIAGNOSTICS" "$CORE_BYT
 sce_footprint_weigh "plain documents" "$MACHINE_BYTES_PLAIN" "$CORE_BYTES_PLAIN" absent absent \
     "$STACK_ROOTS_PLAIN" "$STACK_BYTES_PLAIN" --features plain-documents
 
+# A program whose documents are of the compiled class (docs/adr/0159), weighed in its two forms on the
+# same documents and the same calls: each machine as `Engine` over its tables, then each as its own
+# transition body. The first machine is the session the differential test drives in both forms
+# (tests/integration/static_class/reactive_session.scxml), the second a link machine of the class.
+# Each form's image of one machine, what one more machine costs and the stack of its deepest call are
+# held to budgets of their own, the tables form must link the engine (or the instrument does not see
+# it) and the compiled form must link nothing of it, and the compiled form may cost no more than the
+# tables form on any of the three: printing a machine as its body is taken where it is no worse on
+# every axis the probe weighs.
+"$CODEGEN" --workspace-root "$SCE_REPO_ROOT" generate \
+    -l rust --no-std --output-dir backends/rust/probes/nostd-footprint/compiled-machine/src \
+    tests/integration/static_class/reactive_session.scxml >/dev/null 2>&1 \
+    || sce_gate_fail "footprint probe generation (compiled documents)"
+"$CODEGEN" --workspace-root "$SCE_REPO_ROOT" generate \
+    -l rust --no-std --output-dir backends/rust/probes/nostd-footprint/compiled-second/src \
+    sce-build/tests/fixtures/no_std/compiled_link_probe.scxml >/dev/null 2>&1 \
+    || sce_gate_fail "footprint probe generation (compiled documents, second machine)"
+
+# One form of the compiled documents: its images of one and two machines, whether it links the
+# engine as the form says, and its stack. Prints `one machine` and `one more` for the comparison.
+sce_footprint_form() {
+    local label="$1" image_budget="$2" machine_budget="$3" engine="$4" stack_roots="$5" stack_budget="$6"
+    shift 6
+    local one two machine linked lo hi
+    one="$(sce_footprint_image "$label, one machine" "$@")"
+    two="$(sce_footprint_image "$label, two machines" "$@" --features second-machine)"
+    machine=$(( two - one ))
+    linked="$(sce_footprint_linked "$ENGINE_SYMBOL_PATTERN")"
+    case "$engine" in
+        linked)
+            [[ -n "$linked" ]] || sce_gate_fail "MCU instrument does not see the engine of the tables form ($label)"
+            ;;
+        absent)
+            if [[ -n "$linked" ]]; then
+                printf '  [nostd-mcu] %s: links the engine, though every machine is its own body:\n' "$label" >&2
+                printf '%s\n' "$linked" >&2
+                sce_gate_fail "MCU compiled form links the engine ($label)"
+            fi
+            ;;
+    esac
+    printf '  [nostd-mcu] %-26s engine %s; images %d / %d byte(s)\n' "$label:" "$engine" "$one" "$two" >&2
+    printf '  [nostd-mcu] %-26s one machine %6d byte(s) (budget %d), one more machine %5d byte(s) (budget %d)\n' \
+        "$label:" "$one" "$image_budget" "$machine" "$machine_budget" >&2
+    sce_footprint_stack "$label" "$stack_roots" "$stack_budget" >&2
+    for pair in "$one:$image_budget:one machine" "$machine:$machine_budget:one more machine"; do
+        IFS=: read -r bytes budget what <<<"$pair"
+        lo=$(( budget - TOLERANCE_BYTES ))
+        hi=$(( budget + TOLERANCE_BYTES ))
+        if (( bytes > hi || bytes < lo )); then
+            printf '  [nostd-mcu] running %s; the budget was measured with %s\n' \
+                "$(rustc --version)" "$MEASURED_WITH" >&2
+            printf '  [nostd-mcu] re-pin the budget in %s if the change is meant, and say\n' \
+                "$FOOTPRINT_BUDGET" >&2
+            printf '  [nostd-mcu] in the commit message what the bytes bought.\n' >&2
+            sce_gate_fail "MCU $what outside its budget ($label: $bytes, band $lo..$hi)"
+        fi
+    done
+    printf '%d %d\n' "$one" "$machine"
+}
+
+read -r tables_one tables_machine < <(
+    sce_footprint_form "compiled documents, tables" "$IMAGE_BYTES_COMPILED_TABLES" \
+        "$MACHINE_BYTES_COMPILED_TABLES" linked "$STACK_ROOTS_COMPILED_TABLES" \
+        "$STACK_BYTES_COMPILED_TABLES" --features compiled-documents
+) || sce_gate_fail "MCU compiled documents, tables form"
+read -r compiled_one compiled_machine < <(
+    sce_footprint_form "compiled documents, bodies" "$IMAGE_BYTES_COMPILED_FORM" \
+        "$MACHINE_BYTES_COMPILED_FORM" absent "$STACK_ROOTS_COMPILED_FORM" \
+        "$STACK_BYTES_COMPILED_FORM" --features compiled-form
+) || sce_gate_fail "MCU compiled documents, compiled form"
+[[ "$tables_one$compiled_one" =~ ^[0-9]+$ ]] || sce_gate_fail "MCU compiled documents gave no figure"
+(( STACK_BYTES_COMPILED_FORM <= STACK_BYTES_COMPILED_TABLES )) \
+    || sce_gate_fail "MCU compiled form pinned at a deeper stack than the tables form"
+(( compiled_one <= tables_one && compiled_machine <= tables_machine )) \
+    || sce_gate_fail "MCU compiled form larger than the tables form (one machine $compiled_one against $tables_one, one more $compiled_machine against $tables_machine)"
+printf '  [nostd-mcu] compiled documents:        bodies save %d byte(s) of one machine, %d of each machine more\n' \
+    "$(( tables_one - compiled_one ))" "$(( tables_machine - compiled_machine ))"
+
 # The frame of a codec's lent decode on the target, which the engine's stack
 # above does not reach: a bare-metal client measured a put's `decode_into` at
 # 1,416 bytes while its group read its lists into locals, and the decode now

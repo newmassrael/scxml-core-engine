@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# The footprint probe's second machine with `compiled-documents` and
+# `second-machine`: another document of the compiled class
+# (sce-build/tests/fixtures/no_std/compiled_link_probe.scxml, docs/adr/0159), so
+# what one more machine costs is weighed in each form. Its source is generated
+# by `scripts/gates/nostd-mcu.sh` and never committed.
+
+[package]
+name = "sce-nostd-compiled-second"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Generated no_std second machine of the compiled class, weighed by the footprint probe in both forms"
+license = "AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial"
+
+[lib]
+name = "sce_nostd_compiled_second"
+path = "src/compiled_link_probe_sm.rs"
+
+[dependencies]
+sce-rust-runtime = { path = "../../../runtime", default-features = false }

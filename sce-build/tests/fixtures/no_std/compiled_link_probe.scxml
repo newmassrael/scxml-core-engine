@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The footprint instrument's second document of the compiled class
+  (docs/adr/0159): a link machine, shaped as a bare-metal consumer's transport
+  machines are. Every effect is an <sce:action> call, no transition is
+  eventless or guarded, nothing is raised, sent or invoked, and the one <final>
+  is a child of the <scxml> element, so its document is of the reactive class
+  (docs/adr/0148) and the generator prints it as its own transition body
+  beside Engine<P>.
+
+  Consumed by sce-nostd-footprint-probe with its `compiled-documents` and
+  `second-machine` features, beside tests/integration/static_class/
+  reactive_session.scxml: the image with both machines minus the image with
+  the first is what one more machine of the class costs, weighed once with
+  both driven as Engine and once, with `compiled-form`, with both driven as
+  their printed bodies. It is a different document from the first so that
+  nothing of one can stand for the other.
+
+  It holds what such a machine uses: a transition with content between two
+  atomic states, a compound state entered by its initial attribute whose
+  transitions are taken from each of its children, onentry and onexit on
+  atomic and compound states, a targetless transition with content, and a
+  top-level final whose entry ends the run.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       name="compiled_link_probe"
+       initial="down"
+       datamodel="null">
+  <state id="down">
+    <onentry>
+      <sce:action name="link_down" effect="notice"/>
+    </onentry>
+    <transition event="connect" target="connecting">
+      <sce:action name="start_connect" effect="notice"/>
+    </transition>
+    <transition event="shutdown" target="gone"/>
+  </state>
+  <state id="connecting">
+    <onentry>
+      <sce:action name="arm_connect_timer" effect="notice"/>
+    </onentry>
+    <onexit>
+      <sce:action name="disarm_connect_timer" effect="notice"/>
+    </onexit>
+    <transition event="connected" target="up"/>
+    <transition event="failed" target="down">
+      <sce:action name="count_failure" effect="notice"/>
+    </transition>
+    <transition event="shutdown" target="gone"/>
+  </state>
+  <state id="up" initial="idle">
+    <onentry>
+      <sce:action name="link_up" effect="notice"/>
+    </onentry>
+    <onexit>
+      <sce:action name="flush" effect="notice"/>
+    </onexit>
+    <transition event="lost" target="down"/>
+    <transition event="shutdown" target="gone">
+      <sce:action name="send_bye" effect="notice"/>
+    </transition>
+    <state id="idle">
+      <transition event="frame" target="receiving"/>
+    </state>
+    <state id="receiving">
+      <onentry>
+        <sce:action name="open_frame" effect="notice"/>
+      </onentry>
+      <transition event="more">
+        <sce:action name="append_frame" effect="notice"/>
+      </transition>
+      <transition event="end" target="idle">
+        <sce:action name="deliver_frame" effect="notice"/>
+      </transition>
+    </state>
+  </state>
+  <final id="gone">
+    <onentry>
+      <sce:action name="released" effect="notice"/>
+    </onentry>
+  </final>
+</scxml>

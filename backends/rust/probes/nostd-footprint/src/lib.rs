@@ -27,12 +27,19 @@
 #![no_std]
 #![deny(warnings)]
 
+#[cfg(not(feature = "compiled-documents"))]
 use sce_rust_runtime::Engine;
+
+#[cfg(all(feature = "plain-documents", feature = "compiled-documents"))]
+compile_error!(
+    "`plain-documents` and `compiled-documents` each name the image's machines; ask for one"
+);
 
 // The first machine: a `<parallel>` with two `<history>`, or with
 // `plain-documents` one with neither (docs/adr/0066, decision 4). The image
-// links only the one named here.
-#[cfg(not(feature = "plain-documents"))]
+// links only the one named here. With `compiled-documents` the image's
+// machines are the ones `compiled_documents` below names instead.
+#[cfg(not(any(feature = "plain-documents", feature = "compiled-documents")))]
 use sce_nostd_build_probe::{
     ParallelHistoryProbeEvent as FirstEvent, ParallelHistoryProbePolicy as FirstPolicy,
 };
@@ -63,6 +70,7 @@ const PROBE_SESSION_ID: sce_rust_runtime::helpers::session_id::SessionId =
 ///
 /// Returns the engine's running flag so the call cannot be folded away as
 /// having no observable result.
+#[cfg(not(feature = "compiled-documents"))]
 #[no_mangle]
 pub extern "C" fn sce_footprint_step() -> bool {
     let policy = FirstPolicy::new_with_checked_session_id(PROBE_SESSION_ID);
@@ -75,6 +83,7 @@ pub extern "C" fn sce_footprint_step() -> bool {
 /// `Engine::process_event` — the external-event path, which reaches the main
 /// loop by a different route than `step` and is the one a consumer driving
 /// from an interrupt handler uses.
+#[cfg(not(feature = "compiled-documents"))]
 #[no_mangle]
 pub extern "C" fn sce_footprint_process_event() -> bool {
     let policy = FirstPolicy::new_with_checked_session_id(PROBE_SESSION_ID);
@@ -89,6 +98,7 @@ pub extern "C" fn sce_footprint_process_event() -> bool {
 /// through the scheduler is the one `step` never reaches, so without this
 /// entry point a document's `<send delay>` cost nothing in the image and its
 /// footprint was the one a consumer's firmware alone could see.
+#[cfg(not(feature = "compiled-documents"))]
 #[no_mangle]
 pub extern "C" fn sce_footprint_tick() -> bool {
     let policy = FirstPolicy::new_with_checked_session_id(PROBE_SESSION_ID);
@@ -102,7 +112,7 @@ pub extern "C" fn sce_footprint_tick() -> bool {
 /// the `second-machine` feature only (docs/adr/0064, decision 7). The gate
 /// weighs the image with and without it: the difference is what one more
 /// machine costs, and the code the machines share is in both.
-#[cfg(feature = "second-machine")]
+#[cfg(all(feature = "second-machine", not(feature = "compiled-documents")))]
 #[no_mangle]
 pub extern "C" fn sce_footprint_second_machine() -> bool {
     use sce_nostd_queue_size_machine::{
@@ -133,7 +143,7 @@ pub extern "C" fn sce_footprint_second_machine() -> bool {
 /// leaving this out is how the two configurations are weighed against each
 /// other, and an entry point that called an accessor the build does not have
 /// would just be a build error dressed as a measurement.
-#[cfg(feature = "macrostep-diagnostics")]
+#[cfg(all(feature = "macrostep-diagnostics", not(feature = "compiled-documents")))]
 #[no_mangle]
 pub extern "C" fn sce_footprint_diagnostics() -> u32 {
     let policy = FirstPolicy::new_with_checked_session_id(PROBE_SESSION_ID);
@@ -141,4 +151,185 @@ pub extern "C" fn sce_footprint_diagnostics() -> u32 {
     let Ok(()) = engine.initialize();
     engine.step();
     engine.truncated_macrosteps()
+}
+
+/// The machines of a program whose documents are of the compiled class
+/// (docs/adr/0159), with `compiled-documents`: each driven as `Engine` over
+/// its tables, or with `compiled-form` as its own transition body, by the same
+/// calls, so the two images differ only in the form.
+///
+/// The calls are the ones a host of such a machine makes: build it, start it,
+/// hand it an external event, stop it. A machine of the class takes no
+/// `step` or `tick`: one external event is one microstep and nothing is
+/// queued or delayed (docs/adr/0148). The machine and the event pass through
+/// `black_box`, so neither form is weighed with its state or its event known
+/// to the optimiser: a printed body's `match` would otherwise fold to the one
+/// arm of a constant pair, and be weighed smaller than any host's.
+#[cfg(feature = "compiled-documents")]
+mod compiled_documents {
+    use core::hint::black_box;
+
+    use sce_nostd_compiled_machine::{
+        ReactiveSessionActions, ReactiveSessionEvent, ReactiveSessionPolicy,
+    };
+    #[cfg(feature = "second-machine")]
+    use sce_nostd_compiled_second::{
+        CompiledLinkProbeActions, CompiledLinkProbeEvent, CompiledLinkProbePolicy,
+    };
+
+    extern "C" {
+        /// The host's side of every `<sce:action>` of the probe's documents,
+        /// left undefined: the staticlib is weighed, never linked into a
+        /// program, and a call to a function the optimiser cannot see is one it
+        /// can neither fold nor drop, as a host's own call is.
+        fn sce_footprint_host_call(operation: u32);
+    }
+
+    /// The host of the probe's machines: each operation is one call out.
+    pub struct ProbeHost;
+
+    impl ProbeHost {
+        fn call(operation: u32) {
+            // SAFETY: `sce_footprint_host_call` takes a number and returns
+            // nothing; the probe is weighed and never run.
+            unsafe { sce_footprint_host_call(operation) }
+        }
+    }
+
+    impl ReactiveSessionActions for ProbeHost {
+        fn note_idle(&mut self) {
+            Self::call(0)
+        }
+        fn dial(&mut self) {
+            Self::call(1)
+        }
+        fn arm_timer(&mut self) {
+            Self::call(2)
+        }
+        fn disarm_timer(&mut self) {
+            Self::call(3)
+        }
+        fn report_timeout(&mut self) {
+            Self::call(4)
+        }
+        fn send_init(&mut self) {
+            Self::call(5)
+        }
+        fn send_open(&mut self) {
+            Self::call(6)
+        }
+        fn left_confirming(&mut self) {
+            Self::call(7)
+        }
+        fn start_lease(&mut self) {
+            Self::call(8)
+        }
+        fn note_established(&mut self) {
+            Self::call(9)
+        }
+        fn stop_lease(&mut self) {
+            Self::call(10)
+        }
+        fn note_ping(&mut self) {
+            Self::call(11)
+        }
+        fn send_close(&mut self) {
+            Self::call(12)
+        }
+        fn start_send(&mut self) {
+            Self::call(13)
+        }
+        fn stop_send(&mut self) {
+            Self::call(14)
+        }
+        fn note_closed(&mut self) {
+            Self::call(15)
+        }
+        fn release(&mut self) {
+            Self::call(16)
+        }
+    }
+
+    #[cfg(feature = "second-machine")]
+    impl CompiledLinkProbeActions for ProbeHost {
+        fn link_down(&mut self) {
+            Self::call(100)
+        }
+        fn start_connect(&mut self) {
+            Self::call(101)
+        }
+        fn arm_connect_timer(&mut self) {
+            Self::call(102)
+        }
+        fn disarm_connect_timer(&mut self) {
+            Self::call(103)
+        }
+        fn count_failure(&mut self) {
+            Self::call(104)
+        }
+        fn link_up(&mut self) {
+            Self::call(105)
+        }
+        fn flush(&mut self) {
+            Self::call(106)
+        }
+        fn send_bye(&mut self) {
+            Self::call(107)
+        }
+        fn open_frame(&mut self) {
+            Self::call(108)
+        }
+        fn append_frame(&mut self) {
+            Self::call(109)
+        }
+        fn deliver_frame(&mut self) {
+            Self::call(110)
+        }
+        fn released(&mut self) {
+            Self::call(111)
+        }
+    }
+
+    /// The machine a host builds over `$policy`, in the form the build asks
+    /// for, started, handed `$event` and stopped; its running flag is the
+    /// result, so the calls cannot be folded away as having none.
+    macro_rules! drive {
+        ($compiled:path, $policy:expr, $event:expr) => {{
+            #[cfg(feature = "compiled-form")]
+            let mut machine = <$compiled>::new($policy);
+            #[cfg(not(feature = "compiled-form"))]
+            let mut machine = sce_rust_runtime::Engine::new($policy);
+            let Ok(()) = machine.initialize();
+            let machine = black_box(&mut machine);
+            machine.process_event(black_box($event));
+            machine.stop();
+            machine.is_running()
+        }};
+    }
+
+    /// The first machine (tests/integration/static_class/reactive_session.scxml).
+    #[no_mangle]
+    pub extern "C" fn sce_footprint_compiled_first() -> bool {
+        drive!(
+            sce_nostd_compiled_machine::ReactiveSessionCompiled<ProbeHost>,
+            ReactiveSessionPolicy::new_with_checked_session_id(super::PROBE_SESSION_ID, ProbeHost),
+            ReactiveSessionEvent::Open
+        )
+    }
+
+    /// The second machine (sce-build/tests/fixtures/no_std/compiled_link_probe.scxml),
+    /// with `second-machine` only: the difference of the two images is what one
+    /// more machine of the class costs in the form asked for.
+    #[cfg(feature = "second-machine")]
+    #[no_mangle]
+    pub extern "C" fn sce_footprint_compiled_second() -> bool {
+        drive!(
+            sce_nostd_compiled_second::CompiledLinkProbeCompiled<ProbeHost>,
+            CompiledLinkProbePolicy::new_with_checked_session_id(
+                super::PROBE_SESSION_ID,
+                ProbeHost
+            ),
+            CompiledLinkProbeEvent::Connect
+        )
+    }
 }
