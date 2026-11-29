@@ -223,6 +223,31 @@ No axis may be worse, and the size of criterion 1 must fall. The differential pr
 precondition of the measurement, not a criterion. The callgrind and size figures of a fat-LTO build are deterministic,
 so "not higher" has no tolerance.
 
+#### The callgrind measure, amended before stage 1's verdict (2026-11-30)
+
+Criteria 2 to 4 rest on the sentence above: the figures are deterministic, so "not higher" has no tolerance. The
+consumer's measure did not meet it. It counted the instructions of a timed window divided by the messages received in
+it, and that window holds the wait between messages: the readiness wait, the clock reads and the computation of the
+next due instant, which run as many times as the scheduler's timing makes them run. Stage 1's receive cell was reported
+as 3,198 Ir against 3,199. Measured again on the same two trees in two runs on one host, it gave +0.4 and -13.5 Ir, and
+the same tree moved by 38 Ir between runs. In both runs every function that runs a whole number of times per message
+(the message's read, its walk and its delivery) counted the same on both sides to the instruction. Only the waiting
+functions, at fractional counts, differed.
+
+A figure that changes between two runs of one build cannot be held to "not higher" with no tolerance, and widening the
+tolerance would answer a defect of the instrument with a change of the threshold. So the instrument is amended and the
+threshold is not:
+
+- **Criteria 2, 3 and 4 count the instructions of the message's processing alone**: callgrind collects only inside
+  the entry that takes one received message (one handshake for criterion 3), by `--toggle-collect` on that entry,
+  divided by the number of messages. The wait between messages is not collected. Its figure is reported beside
+  the criterion and judges nothing.
+- **Both sides are measured in one run of the harness**, on one host, with one toolchain, as before.
+- **"Not higher" keeps no tolerance.** A figure under the amended measure that differs between two runs of one build
+  is itself a defect of the measure, reported as such. It is not a verdict.
+- **The amendment is made before the measurement it governs.** Stage 1's figures for criteria 2 to 4 are taken anew
+  under it, on stage 1's code as it would land, and those figures are the ones judged.
+
 ### Prediction (to test the model; it accepts nothing and rejects nothing)
 
 The model is the one ADR 0159's measurement confirmed on the code side: a stage removes the runtime the image linked
