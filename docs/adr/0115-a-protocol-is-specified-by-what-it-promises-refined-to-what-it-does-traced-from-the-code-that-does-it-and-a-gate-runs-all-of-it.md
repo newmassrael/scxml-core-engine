@@ -5,6 +5,11 @@
   owner's order. Amended 2026-11-22 by the owner: D15, with what it changes of D7 and D8. Amended 2026-11-23 by the
   owner, at a consumer's requirements for a proof made at the level of a design: D7 takes a codec by its values and
   refusals, a connector of every kind by its promise, and the faults of a channel as parameters; D8 gains its converse.
+- Amended 2026-11-29 by the main session under the owner's standing rule, at a consumer's report that every behaviour
+  of its machines ended at the count of events from outside, so that no property of progress could be judged and a
+  search took over half an hour: D15 gains a properties document's assumption `<sce:arrival when="settled"/>`, under which time and the environment
+  wait for the machine to settle, and the bounds and guarantee it brings (section D15, "A properties document may assume
+  that the environment waits").
 - Amended by: ADR 0117 (D1): D13's first module is the `https` client's core, separated from its native shell
   (`https/client_core.rs`), and its numbers (`https/client_mailbox.rs`) are the first proof.
 - Amended by: ADR 0119 (2026-11-28, the owner): a level of quantity; a document's probabilistic model is generated
@@ -476,6 +481,60 @@ person or of another system is listed with every verdict as *not discharged*, an
 the model records each as *reached*, by its name. A document that only copies and compares a type for equality is *data
 independent* in it, and a few values may stand for all; how many, and for which properties, is a theorem with conditions
 of its own, so no verdict uses it before it is read and stated here.
+
+**A properties document may assume that the environment waits** (amended 2026-11-29, section "Amendment of 2026-11-29").
+`<sce:arrival when="settled"/>` in a properties document's assumption states that the host gives the machine its next
+event from outside only when it is settled: running (Appendix D's `phase = "loop"`), its macrostep ended (no eventless
+transition enabled, the internal queue empty) and its external queue empty. It is a safety property over the arrival
+step that reads the machine's state but constrains none of its steps (Abadi and Lamport 1995). No observation shows it,
+so it is a form of its own, written only as an assumption. An exploration never states it; an exploration of a document
+that states it names no count of arrivals, and one that names a count is refused.
+
+- It is listed with every verdict judged under it as *not discharged*, unless the sender is a machine of SCE whose
+  properties document guarantees it (D12). A host of the Rust runtime keeps it when: `initialize` has returned before
+  the first event; each event from outside is handed by one call of `process_event`, `process_event_with` or
+  `process_event_with_meta`, and never by `raise_external` or its spellings, `apply_mesh_call(s)`, or the end of a
+  host-run invocation without such a call between two of them; the session never has an inbox (no `inbox()`, no
+  `attach_inbox`), since ADR 0084's drain adds events at every macrostep boundary while the machine's own sends are
+  still queued; and no call was cut (`truncated_event_chains` and `truncated_macrosteps` stay zero). `tick` may be
+  called between those calls.
+- Under it, at most one event from outside waits. The model bounds what the count bounded: the delayed sends waiting by
+  the document's `sce:scheduler-capacity` (ADR 0132), and the external queue by its `sce:capacity`. A step that would
+  pass either is *violated*, since the runtime refuses it, or, where no capacity is declared, a bound *reached*. A
+  machine whose other values, counts and capacities cut nothing is explored whole, and its verdict can be *holds of the
+  whole space*. The runtime reads its clock once per turn (`begin_turn`), and `tick` hands over one due send at a
+  time, into an empty queue; so under the element `Due` is also enabled only when the machine is settled: time does not
+  pass within a macrostep.
+- Under it, every properties document also guarantees that the machine settles again: `<>`settled leads to itself,
+  judged with the interpreter's weak fairness. A machine that never lets its external queue empty (it answers an event
+  by sending itself another) is *violated*, with the run to the cycle, as one whose macrostep never ends is; this is the
+  case the runtime's external-event budget cuts. Without this guarantee the machine could keep every event out, and
+  every guarantee about answering one would hold for nothing. A fairness assumed of an arriving event is
+  `WF_vars(Arrive(e))`, which the element makes meaningful: `Arrive(e)` stays enabled while the machine rests.
+- Without the element, events arrive at any moment up to the count the exploration names, as before. A machine that
+  must cope with events arriving while it is busy (a burst from a network, a post through the inbox) is judged by a
+  properties document without it. A machine judged both ways has two properties documents, the second importing the
+  first's guarantees. D5's `RunToCompletion` part is always judged under an exploration without the element, which
+  would otherwise hide what taking it out breaks.
+- The model writes it as a constant `ArriveSettled` of Appendix D's environment. `Settled == phase = "loop" /\
+  MacrostepDone(Machine) /\ externalQueue = <<>>` is defined without reference to `RunToCompletion`. When the constant
+  holds, `Arrive` and `Due` require `Settled`, and `arrived` stays unchanged. Appendix D's header comment says so,
+  and the generator writes the capacities above.
+- D8 under it: each scenario hands every event from outside to a settled machine, and each lane replays it by the calls
+  listed above, with no inbox. The runs drawn at random keep the assumption. A trace from a host that breaks it (an
+  arrival while the machine was not settled) is reported as the assumption broken at that step, and is not judged
+  against the guarantees past it, which is the meaning of an assumption.
+
+**Amendment of 2026-11-29.** A consumer reported that every behaviour of its machines ended at the count of events from
+outside, so that no property of progress could be judged, a *recurs*-assumed *leads-to* was always vacuous, and a search
+took over half an hour. The paragraph above was proposed as an exploration's element and reviewed independently the same
+day; the review's seven required amendments are all taken (the assumption is a properties document's, since an
+exploration claims nothing; the host conditions under which the Rust runtime keeps it, `process_event` returning when
+the external queue is empty and the inbox draining at every boundary; the capacities that bound the space and `Due`
+waiting too; the guarantee that the machine settles again; D5's part taken out judged without it; the model's
+`Settled`; D8's scenarios and traces), as are its two optional ones (the header's wording, the model's consequence). Its
+suggestion that the runtime count arrivals made while the machine was not settled is not taken here: it is a runtime
+feature with its own record.
 
 **A verdict never says more than was judged**, and is of exactly one machine, properties, exploration and tool, by their
 digests; a verdict of other digests is none.
