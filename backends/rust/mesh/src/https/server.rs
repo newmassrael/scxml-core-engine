@@ -753,6 +753,20 @@ impl Transport for MailboxTransport {
         client.arrived.notify_waiters();
         Ok(())
     }
+
+    /// The binding's own mailbox (docs/adr/0085, section 3.4). A client reads its mailbox as what
+    /// this server sends it, under its binding to this server, never under a group's name it
+    /// shares with other clients: so the only mailbox read as the peer `peer` is `peer`'s, and a
+    /// member's own mailbox would be read as another binding. Each mailbox entry is a bare
+    /// envelope that names no member it could be forwarded to alone.
+    fn transmit_to(
+        &mut self,
+        peer: &str,
+        _member: &str,
+        bytes: &[u8],
+    ) -> Result<(), TransportFailure> {
+        self.transmit(peer, bytes)
+    }
 }
 
 struct Shared {
@@ -2668,6 +2682,31 @@ mod tests {
             clients["phone"].epoch, clients["tablet"].epoch,
             "each mailbox draws its own incarnation"
         );
+    }
+
+    /// docs/adr/0085, section 3.4: an answer to one member is put in the binding's own mailbox,
+    /// the one its client reads as that binding, and never in the member's, which the member reads
+    /// as its binding to this server. Red if it is put in the member's mailbox.
+    #[test]
+    fn an_answer_to_one_member_waits_in_the_bindings_own_mailbox() {
+        let mailboxes = Arc::new(Mailboxes {
+            capacity: 4,
+            max_clients: 4,
+            clients: Mutex::new(HashMap::new()),
+            durable: OnceLock::new(),
+        });
+        let mut transport = MailboxTransport {
+            mailboxes: Arc::clone(&mailboxes),
+        };
+        transport.transmit_to("people", "tablet", &[7]).unwrap();
+        let clients = mailboxes.lock();
+        let held: Vec<&[u8]> = clients["people"]
+            .entries
+            .iter()
+            .map(|(_, bytes)| bytes.as_slice())
+            .collect();
+        assert_eq!(held, [&[7u8][..]]);
+        assert!(!clients.contains_key("tablet"), "the member's mailbox");
     }
 
     /// docs/adr/0109, D1: at `max_clients` entries a send to a client the server holds none for
