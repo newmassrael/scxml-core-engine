@@ -4196,14 +4196,17 @@ fn render_rust(
     }
     let scheduler_basis = scheduler.basis_lines();
     model_lowered.into_artifact_coordinates();
+    // docs/adr/0086, section 16.3: the class the machine is generated for, a
+    // deployment's where one places it, which chooses where it keeps its
+    // collections.
+    let platform_class = model.platform_class.or(options.platform_class);
     let ctx = minijinja::context! {
         model => minijinja::Value::from_serialize(&model_lowered),
         machine_name => machine_name,
         license_config => minijinja::Value::from_serialize(license_config()),
         no_std => options.no_std,
-        rust_storage => crate::forge::composed_lowering::rust_machine_storage(
-            model.platform_class.or(options.platform_class),
-        ),
+        rust_storage => crate::forge::composed_lowering::rust_machine_storage(platform_class),
+        keeps_inline => crate::forge::composed_lowering::rust_machine_keeps_inline(platform_class),
         max_configuration => microstep_bounds.configuration,
         tables => minijinja::Value::from_serialize(&tables),
         max_send_id => bounds.send_id,
