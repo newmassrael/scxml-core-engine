@@ -894,7 +894,7 @@ mod tests {
 
     /// The stable cut `causal_cut` answers for `members` and `known`.
     fn cut_of(members: u32, known: &[CausalKnownPayload]) -> Vec<Entry> {
-        let mut cut: SceOwnedList<Entry, VECTOR_BOUND> = SceOwnedList::new();
+        let mut cut: BoundedList<Entry, VECTOR_BOUND, Heap> = BoundedList::new();
         assert!(
             causal_cut(members, known, &mut cut).is_ok(),
             "the cut of a view of at most 64 members fits its bound"
