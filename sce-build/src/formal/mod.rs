@@ -222,7 +222,10 @@ mod tests {
         let expected = format!(
             "{module}.tla is not the semantics this judge carries; remove it, the judge supplies it"
         );
-        assert_eq!(semantics_problems(sources.path()), [expected.clone()]);
+        assert_eq!(
+            semantics_problems(sources.path()),
+            std::slice::from_ref(&expected)
+        );
         match stage_modules(sources.path(), into.path(), &[]) {
             Err(FormalError::Declaration { problems, .. }) => assert_eq!(problems, [expected]),
             other => panic!("a copy that differs is refused, got {other:?}"),
