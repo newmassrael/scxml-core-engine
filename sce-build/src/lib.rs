@@ -154,11 +154,15 @@ pub mod generator;
 /// surrogate for dependency identity, since compiled bytes are not
 /// reproducible enough to hash directly.
 ///
-/// The Jinja2 template tree is **not** in the set, and that omission is
-/// load-bearing rather than an oversight. A native `sce-codegen` reads
-/// templates from disk at run time (`SCE_TEMPLATE_DIR`, resolved by
-/// `template::find_template_base`); the `include_str!` registry `build.rs`
-/// emits serves the WASM build, which has no filesystem. So an edited
+/// The Jinja2 template tree is **not** in the set, and neither are the
+/// schemas a run reads ([`generator_witness::RUN_TIME_SCHEMAS`]); that
+/// omission is load-bearing rather than an oversight. A native `sce-codegen`
+/// run on a checkout of its own sources reads them from disk at run time
+/// (`SCE_TEMPLATE_DIR`, resolved by [`locate_template_base`]); the
+/// `include_str!` registries `build.rs` emits serve the WASM build, which has
+/// no filesystem, and a run on a checkout that does not hold the generator's
+/// sources ([`run_time_files`]), whose actions name them by
+/// [`GENERATOR_RUN_TIME_DIGEST`]. So an edited
 /// template is already in effect for the binary CMake invokes, and
 /// demanding a rebuild for one would refuse a build that is correct — the
 /// same false refusal the mtime attempt was reverted for. A template edit
@@ -516,6 +520,17 @@ pub mod xinclude;
 /// [`generator_witness`] for the failure that made it necessary and for why
 /// a timestamp cannot stand in for it.
 pub const GENERATOR_SOURCE_DIGEST: &str = env!("SCE_GENERATOR_SOURCE_DIGEST");
+
+/// The digest of the generator's run-time files as this binary carries them:
+/// [`generator_witness::run_time_digest_hex`] of the templates and schemas
+/// `build.rs` compiled in, taken when it compiled them.
+///
+/// A run on a checkout of the generator's own sources reads those files from
+/// the checkout, each an input of the generation that reads it. A run on any
+/// other checkout reads the compiled-in copies ([`run_time_files`]), so its
+/// action names them by this value beside [`GENERATOR_SOURCE_DIGEST`]
+/// (`action::identity::RunTime`, ADR 0097, amendment of 2026-11-29).
+pub const GENERATOR_RUN_TIME_DIGEST: &str = env!("SCE_GENERATOR_RUN_TIME_DIGEST");
 
 /// Where a machine a document carries was written, which places every record
 /// raised against it ([`carried_children`]).

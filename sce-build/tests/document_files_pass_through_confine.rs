@@ -175,7 +175,13 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
     (
         "src/generator_witness.rs",
         Why::Installation,
-        &[("walk", 2), ("hash_file", 1)],
+        // `holds_generator_sources` asks whether the checkout a run serves is
+        // the generator's own source tree.
+        &[
+            ("walk", 2),
+            ("hash_file", 1),
+            ("holds_generator_sources", 1),
+        ],
     ),
     (
         "src/lib.rs",

@@ -359,9 +359,11 @@ fn every_file_of_this_tree_the_binary_compiles_in_is_witnessed() {
          binary's: {sources:?}"
     );
 
-    // One exemption: the template tree, which every run reads from disk and
-    // which is an input of each generation (`RUN_TIME_TREE`). Nothing of git
-    // is exempt. The build script read the HEAD and the ref it names until
+    // The exemptions: the run-time files, the template tree and the schemas a
+    // run reads (`RUN_TIME_TREE`, `RUN_TIME_SCHEMAS`), which a run on this
+    // checkout reads from disk as inputs of each generation, and which the
+    // run-time digest names for a run that reads the copies compiled in.
+    // Nothing of git is exempt. The build script read the HEAD and the ref it names until
     // 2026-11, for a commit stamp, and that made every commit a new binary; a
     // file of `.git` in this list now means the build reads the commit again.
     let unwitnessed: Vec<&PathBuf> = sources
@@ -369,6 +371,9 @@ fn every_file_of_this_tree_the_binary_compiles_in_is_witnessed() {
         .filter(|path| {
             !witnessed.contains(*path)
                 && !path.starts_with(sce_build::generator_witness::RUN_TIME_TREE)
+                && !sce_build::generator_witness::RUN_TIME_SCHEMAS
+                    .iter()
+                    .any(|schema| path.as_path() == Path::new(schema))
         })
         .collect();
     assert!(
@@ -465,13 +470,18 @@ fn build_script_instructions() -> Vec<(String, String)> {
 
 /// Whether `path` (canonical) is a file or directory of this checkout that
 /// the generator is built or run from: a member of the witness, inside one of
-/// its trees, or inside the template tree a run reads.
+/// its trees, inside the template tree a run reads, or a schema a run reads.
 fn is_an_input_of_the_tree(root: &Path, path: &Path) -> bool {
-    use sce_build::generator_witness::{RUN_TIME_TREE, WITNESS_FILES, WITNESS_TREES};
+    use sce_build::generator_witness::{
+        RUN_TIME_SCHEMAS, RUN_TIME_TREE, WITNESS_FILES, WITNESS_TREES,
+    };
     let Ok(relative) = path.strip_prefix(root) else {
         return false;
     };
-    WITNESS_FILES.iter().any(|file| relative == Path::new(file))
+    WITNESS_FILES
+        .iter()
+        .chain(RUN_TIME_SCHEMAS)
+        .any(|file| relative == Path::new(file))
         || WITNESS_TREES
             .iter()
             .chain(std::iter::once(&RUN_TIME_TREE))
@@ -503,7 +513,12 @@ fn the_build_script_hands_the_compiler_only_what_the_tree_determines() {
     // Each variable the script may set, with the value this tree gives it.
     let digest = sce_build::generator_witness::digest_hex(&root)
         .expect("the witness set of this checkout is readable");
-    let derived = [("SCE_GENERATOR_SOURCE_DIGEST", digest.as_str())];
+    let run_time = sce_build::generator_witness::run_time_digest_hex(&root)
+        .expect("the run-time files of this checkout are readable");
+    let derived = [
+        ("SCE_GENERATOR_SOURCE_DIGEST", digest.as_str()),
+        ("SCE_GENERATOR_RUN_TIME_DIGEST", run_time.as_str()),
+    ];
 
     let mut stray = Vec::new();
     for (kind, value) in &instructions {

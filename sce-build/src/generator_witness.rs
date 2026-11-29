@@ -78,18 +78,57 @@ pub const WITNESS_TREES: &[&str] = &[
     "backends/rust/portable-bytes/src",
 ];
 
-/// The one directory the binary may compile files from without the witness
-/// covering them, relative to the workspace root: the Jinja2 template tree.
+/// The directory of the run-time files the binary compiles in without the
+/// witness covering them, relative to the workspace root: the Jinja2 template
+/// tree. [`RUN_TIME_SCHEMAS`] are the others.
 ///
-/// A native `sce-codegen` reads its templates from disk on every run
-/// (`SCE_TEMPLATE_DIR`, `template::find_template_base`); the copy `build.rs`
-/// embeds serves the WASM build, which has no filesystem. So a template is
-/// an input of each generation that renders it, named in that generation's
-/// depfile, and never of the generator: folding the tree in here would make
-/// every template edit demand a rebuild that changes nothing. Every other
-/// file of the checkout the binary compiles in has to be a witness member
+/// A native `sce-codegen` run on a checkout of its own sources reads its
+/// templates from that checkout (`SCE_TEMPLATE_DIR`,
+/// `crate::locate_template_base`). So a template is an input of each
+/// generation that renders it, named in that generation's depfile, and never
+/// of the generator: folding the tree in here would make every template edit
+/// demand a rebuild that changes nothing. The copy `build.rs` embeds serves a
+/// run that has no such checkout: the WASM build, which has no filesystem, and
+/// a run on a checkout that does not hold the generator's sources
+/// (`crate::run_time_files`), whose actions name the copy by
+/// [`run_time_digest_hex`] instead. Every other file of the checkout the
+/// binary compiles in has to be a witness member
 /// (`every_file_of_this_tree_the_binary_compiles_in_is_witnessed`).
 pub const RUN_TIME_TREE: &str = "tools/codegen/templates";
+
+/// The extension of the files of [`RUN_TIME_TREE`] a run reads, and the ones
+/// `build.rs` embeds: a template.
+pub const RUN_TIME_TEMPLATE_EXTENSION: &str = "jinja2";
+
+/// The forge schema a run validates a document against
+/// (`forge::xsd_validator`), relative to the workspace root.
+pub const FORGE_SCHEMA: &str = "schemas/sce-forge.xsd";
+
+/// The `sce:` extension schema [`FORGE_SCHEMA`] imports, beside it.
+pub const FORGE_EXTENSION_SCHEMA: &str = "schemas/sce-forge-ext.xsd";
+
+/// The schemas a run reads, relative to the workspace root: run-time files
+/// as the template tree is, read from the checkout when it holds the
+/// generator's sources and from the copies `build.rs` embeds otherwise, and
+/// so no witness members either. Named one by one because `schemas` holds
+/// much else no run reads.
+pub const RUN_TIME_SCHEMAS: &[&str] = &[FORGE_SCHEMA, FORGE_EXTENSION_SCHEMA];
+
+/// The witness members whose presence says that a checkout holds the
+/// generator's sources: the manifest and the build script of the generator's
+/// own package.
+pub const SOURCE_MARKERS: &[&str] = &["sce-build/Cargo.toml", "sce-build/build.rs"];
+
+/// Whether the checkout at `workspace_root` holds the generator's sources:
+/// whether either of [`SOURCE_MARKERS`] is there. Either one is enough, so a
+/// checkout that holds part of the sources is one that holds them, and its
+/// missing members are refused by [`digest_hex`] rather than taken for a
+/// checkout of some other project.
+pub fn holds_generator_sources(workspace_root: &Path) -> bool {
+    SOURCE_MARKERS
+        .iter()
+        .any(|marker| workspace_root.join(marker).is_file())
+}
 
 /// Value [`crate::GENERATOR_SOURCE_DIGEST`] carries when the build could
 /// not read the witness set — a vendored crate or a release tarball with
@@ -150,7 +189,40 @@ pub fn witness_paths(workspace_root: &Path) -> Result<Vec<PathBuf>, WitnessError
 
 /// Hex-encoded sha256 over the witness set's contents.
 pub fn digest_hex(workspace_root: &Path) -> Result<String, WitnessError> {
-    let entries = collect(workspace_root)?;
+    Ok(relative_digest_hex(
+        workspace_root,
+        collect(workspace_root)?,
+    ))
+}
+
+/// Hex-encoded sha256 over the generator's run-time files: every template of
+/// [`RUN_TIME_TREE`] and each of [`RUN_TIME_SCHEMAS`], folded as the witness
+/// is, by their paths relative to `workspace_root`.
+///
+/// It is the digest of what `build.rs` embeds of them, which it hands the
+/// compiler as `SCE_GENERATOR_RUN_TIME_DIGEST`: a run that reads the embedded
+/// copies reads exactly these bytes, so an action of such a run names them by
+/// this value, as it names the generator's sources by [`digest_hex`].
+pub fn run_time_digest_hex(workspace_root: &Path) -> Result<String, WitnessError> {
+    let tree = workspace_root.join(RUN_TIME_TREE);
+    let mut entries = BTreeMap::new();
+    let mut budget = MAX_DESCENTS;
+    walk(&tree, &tree, &mut entries, &mut budget)?;
+    entries.retain(|path, _| {
+        path.extension().and_then(|e| e.to_str()) == Some(RUN_TIME_TEMPLATE_EXTENSION)
+    });
+    for file in RUN_TIME_SCHEMAS {
+        let path = workspace_root.join(file);
+        let hash = hash_file(&path)?;
+        entries.insert(path, hash);
+    }
+    Ok(relative_digest_hex(workspace_root, entries))
+}
+
+/// The fold of `entries`, each keyed by its path relative to
+/// `workspace_root`, so that the digest is a function of the files and not of
+/// where they were checked out.
+fn relative_digest_hex(workspace_root: &Path, entries: BTreeMap<PathBuf, [u8; 32]>) -> String {
     let relative: BTreeMap<PathBuf, [u8; 32]> = entries
         .into_iter()
         .map(|(path, hash)| {
@@ -161,7 +233,7 @@ pub fn digest_hex(workspace_root: &Path) -> Result<String, WitnessError> {
             (key, hash)
         })
         .collect();
-    Ok(hex_encode(&hash_btreemap(&relative)))
+    hex_encode(&hash_btreemap(&relative))
 }
 
 /// Absolute path → content hash for every member of the set.
@@ -410,6 +482,80 @@ mod tests {
             digest_hex(tmp.path()).unwrap(),
             "a template edit demanded a generator rebuild it does not need"
         );
+    }
+
+    /// A tree holding the run-time files beside the witness set: one template
+    /// in each of two directories of the template tree, a file of it that is
+    /// no template, and the schemas a run reads.
+    fn run_time_files(dir: &Path) {
+        let templates = dir.join(RUN_TIME_TREE);
+        fs::create_dir_all(templates.join("rust")).unwrap();
+        fs::write(templates.join("rust/state_machine.rs.jinja2"), b"{{ a }}").unwrap();
+        fs::write(templates.join("license_header.jinja2"), b"// h").unwrap();
+        fs::write(templates.join("README.md"), b"notes").unwrap();
+        for schema in RUN_TIME_SCHEMAS {
+            let path = dir.join(schema);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, format!("<!-- {schema} -->")).unwrap();
+        }
+    }
+
+    /// What the witness leaves out the run-time digest names: an edited
+    /// template or schema moves it, a file of the template tree that is no
+    /// template (and so is not embedded) does not, and neither does where the
+    /// tree is checked out.
+    #[test]
+    fn the_run_time_digest_names_the_templates_and_schemas_a_run_reads() {
+        let a = tempfile::tempdir().unwrap();
+        let b = tempfile::tempdir().unwrap();
+        run_time_files(a.path());
+        run_time_files(b.path());
+        let before = run_time_digest_hex(a.path()).unwrap();
+        assert_eq!(
+            before,
+            run_time_digest_hex(b.path()).unwrap(),
+            "the run-time digest read the checkout location"
+        );
+
+        fs::write(a.path().join(RUN_TIME_TREE).join("README.md"), b"more").unwrap();
+        assert_eq!(
+            before,
+            run_time_digest_hex(a.path()).unwrap(),
+            "a file no run reads moved the run-time digest"
+        );
+
+        let template = a
+            .path()
+            .join(RUN_TIME_TREE)
+            .join("rust/state_machine.rs.jinja2");
+        fs::write(&template, b"{{ b }}").unwrap();
+        let after_template = run_time_digest_hex(a.path()).unwrap();
+        assert_ne!(
+            before, after_template,
+            "an edited template left the run-time digest"
+        );
+
+        fs::write(a.path().join(FORGE_EXTENSION_SCHEMA), b"<!-- edited -->").unwrap();
+        assert_ne!(
+            after_template,
+            run_time_digest_hex(a.path()).unwrap(),
+            "an edited schema left the run-time digest"
+        );
+    }
+
+    /// A checkout holds the generator's sources when it holds either marker,
+    /// and one that holds neither (a consumer's) does not.
+    #[test]
+    fn a_checkout_holds_the_generators_sources_by_either_marker() {
+        let consumer = tempfile::tempdir().unwrap();
+        assert!(!holds_generator_sources(consumer.path()));
+        for marker in SOURCE_MARKERS {
+            let partial = tempfile::tempdir().unwrap();
+            let path = partial.path().join(marker);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, b"").unwrap();
+            assert!(holds_generator_sources(partial.path()), "{marker}");
+        }
     }
 
     /// `build.rs` turns this list into the `cargo:rerun-if-changed` set. If
