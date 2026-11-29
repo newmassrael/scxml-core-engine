@@ -27,7 +27,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use super::identity::{GeneratorIdentity, GENERATOR_FEATURES, GENERATOR_PROFILE};
+use super::identity::{GeneratorIdentity, RunTime, GENERATOR_FEATURES, GENERATOR_PROFILE};
 use super::input_root::{input_root, InputFile};
 use super::materialize::{ActionKind, Report};
 use super::reapi::{Digest, DIGEST_FUNCTION};
@@ -65,6 +65,13 @@ pub struct GeneratorRecord {
     pub features: String,
     /// The profile it is built in.
     pub profile: String,
+    /// The digest of the run-time files it carries, its templates and
+    /// schemas, when its runs read those rather than the checkout's: a
+    /// checkout that does not hold the generator's sources
+    /// (`identity::RunTime::CompiledIn`). Absent when the runs read them from
+    /// the checkout, where each is an input of the action that read it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_time: Option<String>,
 }
 
 impl GeneratorRecord {
@@ -76,6 +83,10 @@ impl GeneratorRecord {
             os_family: identity.os_family.clone(),
             features: GENERATOR_FEATURES.to_string(),
             profile: GENERATOR_PROFILE.to_string(),
+            run_time: match &identity.run_time {
+                RunTime::InInputRoot => None,
+                RunTime::CompiledIn(digest) => Some(digest.clone()),
+            },
         }
     }
 }
@@ -349,6 +360,7 @@ mod tests {
     fn generator(source: &str) -> GeneratorRecord {
         GeneratorRecord::of(&GeneratorIdentity {
             source_digest: source.to_string(),
+            run_time: RunTime::InInputRoot,
             rustc: "1.91.0 abc x86_64-unknown-linux-gnu".to_string(),
             os_family: "linux".to_string(),
         })

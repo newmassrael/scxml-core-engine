@@ -3,7 +3,9 @@
 
 //! Which generator an action names (ADR 0097, answer 1): the digest of its
 //! source closure, the compiler that builds it and how it is built, never the
-//! digest of its binary.
+//! digest of its binary; and, for a generator that serves a checkout other
+//! than its own source tree, the digest of the run-time files it carries
+//! (ADR 0097, amendment of 2026-11-29).
 //!
 //! A binary's bytes are not reproducible across hosts, so a key over them
 //! would give every machine a cache of its own; the sources, the toolchain and
@@ -12,7 +14,7 @@
 //! no generator built, so a machine with a warm cache takes every output
 //! without building one.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use super::reapi::Property;
@@ -31,11 +33,44 @@ pub const GENERATOR_FEATURES: &str = "default,cli";
 /// between profiles and can change what a run does.
 pub const GENERATOR_PROFILE: &str = "debug";
 
+/// The value of the `sce.generator.run-time` property for a generator whose
+/// runs read its run-time files from the checkout ([`RunTime::InInputRoot`]).
+pub const RUN_TIME_IN_INPUT_ROOT: &str = "input-root";
+
+/// Where the runs of a generator read its run-time files, the template tree
+/// and the schemas (`generator_witness::RUN_TIME_TREE`, `RUN_TIME_SCHEMAS`),
+/// and so how an action names them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RunTime {
+    /// From the checkout, which holds the generator's sources: each file a
+    /// generation reads of them is in that generation's input root, so the
+    /// generator's name holds none of them.
+    InInputRoot,
+    /// The copies compiled into the generator, by the digest `build.rs` took
+    /// of them ([`crate::GENERATOR_RUN_TIME_DIGEST`]): the checkout holds no
+    /// such files, and a run reads none from it (`crate::run_time_files`).
+    CompiledIn(String),
+}
+
+impl RunTime {
+    /// The value an action's `sce.generator.run-time` property holds.
+    pub fn property_value(&self) -> &str {
+        match self {
+            RunTime::InInputRoot => RUN_TIME_IN_INPUT_ROOT,
+            RunTime::CompiledIn(digest) => digest.as_str(),
+        }
+    }
+}
+
 /// The generator an action is run by.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GeneratorIdentity {
-    /// [`generator_witness::digest_hex`] of the checkout.
+    /// [`generator_witness::digest_hex`] of the checkout when it holds the
+    /// generator's sources, else the digest the generator carries
+    /// ([`crate::GENERATOR_SOURCE_DIGEST`]).
     pub source_digest: String,
+    /// Where its runs read its run-time files.
+    pub run_time: RunTime,
     /// The compiler's `release`, `commit-hash` and `host`, from `rustc -vV`.
     pub rustc: String,
     /// The operating system the generator runs on (REAPI's `OSFamily`).
@@ -54,12 +89,30 @@ pub enum IdentityError {
     NoCompiler { rustc: String, detail: String },
     #[error("`{rustc} -vV` printed no `{field}:` line, so the compiler cannot be named")]
     CompilerUnnamed { rustc: String, field: &'static str },
+    #[error(
+        "the checkout at {root} does not hold the generator's sources, so the generator that \
+         serves it is named by the source digest it carries, and this one carries none: its \
+         build could not read its source closure. A key from it would name every such build \
+         alike; build it from a whole checkout of its sources (a git dependency is one)"
+    )]
+    Unwitnessed { root: PathBuf },
 }
 
 impl GeneratorIdentity {
-    /// The generator the checkout at `root` builds, with the compiler `cargo`
-    /// would use: `$RUSTC` when it is set, else `rustc`.
+    /// The generator that runs on the checkout at `root`, which is this
+    /// program or one built from its sources, with the compiler `cargo` would
+    /// use: `$RUSTC` when it is set, else `rustc`.
+    ///
+    /// What names it depends on the checkout ([`named_generator`]): a
+    /// checkout that holds the generator's sources names the generator they
+    /// build, and any other checkout is served by this one, named by what it
+    /// carries.
     pub fn of_checkout(root: &Path) -> Result<GeneratorIdentity, IdentityError> {
+        let (source_digest, run_time) = named_generator(
+            root,
+            crate::GENERATOR_SOURCE_DIGEST,
+            crate::GENERATOR_RUN_TIME_DIGEST,
+        )?;
         let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_string());
         let output =
             Command::new(&rustc)
@@ -77,7 +130,8 @@ impl GeneratorIdentity {
         }
         let text = String::from_utf8_lossy(&output.stdout);
         Ok(GeneratorIdentity {
-            source_digest: generator_witness::digest_hex(root)?,
+            source_digest,
+            run_time,
             rustc: compiler_name(&text).map_err(|field| IdentityError::CompilerUnnamed {
                 rustc: rustc.clone(),
                 field,
@@ -97,10 +151,45 @@ impl GeneratorIdentity {
             property("OSFamily", &self.os_family),
             property("sce.generator.features", GENERATOR_FEATURES),
             property("sce.generator.profile", GENERATOR_PROFILE),
+            property("sce.generator.run-time", self.run_time.property_value()),
             property("sce.generator.rustc", &self.rustc),
             property("sce.generator.source", &self.source_digest),
         ]
     }
+}
+
+/// The source digest and the run-time files of the generator that runs on the
+/// checkout at `root`, for a program that carries `carried_source` and
+/// `carried_run_time` (its [`crate::GENERATOR_SOURCE_DIGEST`] and
+/// [`crate::GENERATOR_RUN_TIME_DIGEST`]).
+///
+/// A tool is named by the tool that runs and the files it runs with, never by
+/// the tree it is asked about. A checkout that holds the generator's sources
+/// ([`generator_witness::holds_generator_sources`]) is that tree, and its
+/// generator is the one its sources build: the digest of the checkout, which a
+/// program built from other sources is refused for, its run-time files read
+/// from the checkout as inputs of each generation. A checkout that does not is
+/// served by this program: named by the source digest it carries, and its
+/// run-time files by the digest of the copies it carries. A program that
+/// carries no source digest ([`generator_witness::DIGEST_UNAVAILABLE`]) cannot
+/// serve one, since every such program would share the key.
+fn named_generator(
+    root: &Path,
+    carried_source: &str,
+    carried_run_time: &str,
+) -> Result<(String, RunTime), IdentityError> {
+    if generator_witness::holds_generator_sources(root) {
+        return Ok((generator_witness::digest_hex(root)?, RunTime::InInputRoot));
+    }
+    if carried_source == generator_witness::DIGEST_UNAVAILABLE {
+        return Err(IdentityError::Unwitnessed {
+            root: root.to_path_buf(),
+        });
+    }
+    Ok((
+        carried_source.to_string(),
+        RunTime::CompiledIn(carried_run_time.to_string()),
+    ))
 }
 
 /// The compiler named by the `release`, `commit-hash` and `host` lines of
@@ -158,6 +247,7 @@ mod tests {
     fn the_identity_names_every_part_as_a_property() {
         let identity = GeneratorIdentity {
             source_digest: "s".into(),
+            run_time: RunTime::InInputRoot,
             rustc: "r".into(),
             os_family: "linux".into(),
         };
@@ -168,9 +258,78 @@ mod tests {
                 "OSFamily",
                 "sce.generator.features",
                 "sce.generator.profile",
+                "sce.generator.run-time",
                 "sce.generator.rustc",
                 "sce.generator.source"
             ]
         );
+    }
+
+    /// The run-time property says whether the runs read the checkout's files
+    /// or the copies compiled in, and names the copies by their digest.
+    #[test]
+    fn the_run_time_property_names_where_the_runs_read_their_files() {
+        let value = |run_time: RunTime| {
+            GeneratorIdentity {
+                source_digest: "s".into(),
+                run_time,
+                rustc: "r".into(),
+                os_family: "linux".into(),
+            }
+            .properties()
+            .into_iter()
+            .find(|p| p.name == "sce.generator.run-time")
+            .map(|p| p.value)
+        };
+        assert_eq!(
+            value(RunTime::InInputRoot).as_deref(),
+            Some(RUN_TIME_IN_INPUT_ROOT)
+        );
+        assert_eq!(value(RunTime::CompiledIn("d".into())).as_deref(), Some("d"));
+    }
+
+    /// A checkout without the generator's sources is served by the program,
+    /// named by what it carries, wherever the program's own sources are.
+    #[test]
+    fn a_checkout_without_the_generators_sources_names_the_program_that_serves_it() {
+        let consumer = tempfile::tempdir().expect("a checkout");
+        assert_eq!(
+            named_generator(consumer.path(), "carried", "copies").expect("served"),
+            (
+                "carried".to_string(),
+                RunTime::CompiledIn("copies".to_string())
+            )
+        );
+    }
+
+    /// A program that carries no source digest serves no checkout: every such
+    /// program would share the key.
+    #[test]
+    fn a_program_without_a_source_digest_serves_no_checkout() {
+        let consumer = tempfile::tempdir().expect("a checkout");
+        let refused = named_generator(
+            consumer.path(),
+            generator_witness::DIGEST_UNAVAILABLE,
+            "copies",
+        )
+        .expect_err("no digest to name it by");
+        assert!(
+            matches!(refused, IdentityError::Unwitnessed { .. }),
+            "{refused}"
+        );
+    }
+
+    /// A checkout that holds part of the generator's sources is the
+    /// generator's own tree, and the part it lacks is refused rather than
+    /// answered by what the program carries.
+    #[test]
+    fn a_checkout_holding_part_of_the_sources_is_refused_for_the_rest() {
+        let partial = tempfile::tempdir().expect("a checkout");
+        let manifest = partial.path().join("sce-build/Cargo.toml");
+        std::fs::create_dir_all(manifest.parent().expect("a directory")).expect("a directory");
+        std::fs::write(&manifest, b"[package]\n").expect("a manifest");
+        let refused = named_generator(partial.path(), "carried", "copies")
+            .expect_err("the witness is unreadable");
+        assert!(matches!(refused, IdentityError::Witness(_)), "{refused}");
     }
 }

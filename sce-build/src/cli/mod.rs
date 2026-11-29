@@ -15968,9 +15968,13 @@ fn cmd_verify_generator(root: Option<&str>, error_format: ErrorFormat) {
     // that validation to establish.
     let workspace_root = match root {
         Some(explicit) => PathBuf::from(explicit),
-        None => locate_workspace_root(current_workspace_root_override().as_deref()).unwrap_or_else(
-            || std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from(".")),
-        ),
+        None => locate_workspace_root(
+            current_workspace_root_override().as_deref(),
+            crate::generator_witness::RUN_TIME_TREE,
+        )
+        .unwrap_or_else(|| {
+            std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."))
+        }),
     };
     let shown = workspace_root.display().to_string();
 
@@ -16028,9 +16032,7 @@ fn cmd_materialize(
     provenance: Option<&Path>,
     error_format: ErrorFormat,
 ) {
-    use crate::action::{
-        generation, identity, materialize, provenance as record, store, tree as trees,
-    };
+    use crate::action::{generation, materialize, provenance as record, store, tree as trees};
     let fail = |detail: String| -> ! {
         error_format.emit_and_exit(
             &CliError::ScxmlGenerate {
@@ -16040,15 +16042,15 @@ fn cmd_materialize(
             "",
         )
     };
-    let root = locate_workspace_root(current_workspace_root_override().as_deref())
-        .unwrap_or_else(|| cli_exit(CliError::ProjectRootNotFound));
-    let identity =
-        identity::GeneratorIdentity::of_checkout(&root).unwrap_or_else(|e| fail(e.to_string()));
+    let root = locate_workspace_root(
+        current_workspace_root_override().as_deref(),
+        trees::MANIFEST_DIRECTORY,
+    )
+    .unwrap_or_else(|| cli_exit(CliError::ProjectRootNotFound));
     let binary = std::env::current_exe()
         .unwrap_or_else(|e| fail(format!("this program cannot name its own binary: {e}")));
     let generator =
-        generation::Generator::new(&root, &binary, crate::GENERATOR_SOURCE_DIGEST, identity)
-            .unwrap_or_else(|e| fail(e.to_string()));
+        generation::Generator::for_checkout(&root, &binary).unwrap_or_else(|e| fail(e.to_string()));
     let store = store::LocalStore::for_this_machine().unwrap_or_else(|| {
         fail(
             "no action cache: none of SCE_ACTION_CACHE, XDG_CACHE_HOME and HOME is set".to_string(),
@@ -16098,7 +16100,7 @@ fn cmd_materialize(
 fn cmd_fleet_compare(trees: &[String], generator: &Path, error_format: ErrorFormat) {
     use crate::action::determinism::{compare, Verdict};
     use crate::action::store::{ContentStore, LocalStore, RemoteStore, ENDPOINT_VARIABLE};
-    use crate::action::{generation, identity, materialize, tree as manifests};
+    use crate::action::{generation, materialize, tree as manifests};
     let fail = |detail: String| -> ! {
         error_format.emit_and_exit(
             &CliError::ScxmlGenerate {
@@ -16114,16 +16116,16 @@ fn cmd_fleet_compare(trees: &[String], generator: &Path, error_format: ErrorForm
             "no fleet: {ENDPOINT_VARIABLE} names no REAPI endpoint to compare against"
         )),
     };
-    let root = locate_workspace_root(current_workspace_root_override().as_deref())
-        .unwrap_or_else(|| cli_exit(CliError::ProjectRootNotFound));
-    let identity =
-        identity::GeneratorIdentity::of_checkout(&root).unwrap_or_else(|e| fail(e.to_string()));
+    let root = locate_workspace_root(
+        current_workspace_root_override().as_deref(),
+        manifests::MANIFEST_DIRECTORY,
+    )
+    .unwrap_or_else(|| cli_exit(CliError::ProjectRootNotFound));
     // The generator is built from the sources this program was, so it
     // carries the digest this program does; a stale one is refused by the
     // generator itself, which names the checkout it was built from.
-    let generator =
-        generation::Generator::new(&root, generator, crate::GENERATOR_SOURCE_DIGEST, identity)
-            .unwrap_or_else(|e| fail(e.to_string()));
+    let generator = generation::Generator::for_checkout(&root, generator)
+        .unwrap_or_else(|e| fail(e.to_string()));
     let scratch = std::env::temp_dir().join(format!("sce-fleet-compare-{}", std::process::id()));
     let mut differed = false;
     for name in trees {
@@ -16200,12 +16202,15 @@ fn collect_generated_files(out_dir: &Path) -> Vec<std::path::PathBuf> {
     out.into_iter().collect()
 }
 
-/// Locate the SCE workspace root — the checkout carrying
-/// `tools/codegen/templates/` and the generator sources
-/// `verify-generator` compares this binary against. Resolution priority
-/// (each layer must validate the `tools/codegen/templates/` shape —
-/// paths failing the check fall through to the next layer rather than
-/// silently answering about the wrong root):
+/// Locate the checkout a command works on: the first directory holding
+/// `marker`, a path relative to it. `verify-generator` asks for the
+/// generator's own source tree (`tools/codegen/templates/`, beside the sources
+/// it compares this binary against); `materialize` and `fleet-compare` ask
+/// for the checkout that declares the trees (`tools/codegen/trees/`), which is
+/// this repository or a package outside it that holds none of the generator's
+/// sources (`Generator::for_checkout`). Resolution priority (each layer must
+/// hold `marker` — paths failing the check fall through to the next layer
+/// rather than silently answering about the wrong root):
 ///
 ///   1. `explicit` argument — surfaced as `--workspace-root <PATH>`
 ///      on the CLI; takes precedence so vendored consumers can pin
@@ -16214,49 +16219,45 @@ fn collect_generated_files(out_dir: &Path) -> Vec<std::path::PathBuf> {
 ///   2. `SCE_WORKSPACE_ROOT` env var — mirrors the `SCE_TEMPLATE_DIR`
 ///      escape hatch already documented for [`crate::find_template_base`].
 ///   3. The tree the run works in ([`crate::source_tree::find`]): the
-///      first directory holding `tools/codegen/templates/` above the
-///      working directory, above the package Cargo runs this process for
-///      (a vendoring workspace's `cargo run -p sce-build` names the
-///      vendored crate), or above this executable. Never the checkout the
-///      binary was compiled in: that path is the build machine's, and a
-///      binary that carried it differed in its bytes by where it was built.
+///      first directory holding `marker` above the working directory, above
+///      the package Cargo runs this process for (a vendoring workspace's
+///      `cargo run -p sce-build` names the vendored crate), or above this
+///      executable. Never the checkout the binary was compiled in: that path
+///      is the build machine's, and a binary that carried it differed in its
+///      bytes by where it was built.
 ///
 /// Returns `None` only if every layer fails; `verify-generator` then
 /// falls back to the current directory, and says so if that tree
 /// cannot be read.
-fn locate_workspace_root(explicit: Option<&Path>) -> Option<std::path::PathBuf> {
-    fn validates(candidate: &Path) -> bool {
-        candidate
-            .join("tools")
-            .join("codegen")
-            .join("templates")
-            .exists()
+fn locate_workspace_root(explicit: Option<&Path>, marker: &str) -> Option<std::path::PathBuf> {
+    fn validates(candidate: &Path, marker: &str) -> bool {
+        candidate.join(marker).exists()
     }
 
     if let Some(p) = explicit {
-        if validates(p) {
+        if validates(p, marker) {
             return Some(p.to_path_buf());
         }
         // Explicit override that does not validate is a user mistake
         // worth surfacing, even though a later layer may still resolve.
         eprintln!(
-            "sce-codegen: --workspace-root '{}' does not contain tools/codegen/templates/",
+            "sce-codegen: --workspace-root '{}' does not contain {marker}/",
             p.display(),
         );
     }
 
     if let Ok(env_root) = std::env::var("SCE_WORKSPACE_ROOT") {
         let candidate = std::path::PathBuf::from(env_root);
-        if validates(&candidate) {
+        if validates(&candidate, marker) {
             return Some(candidate);
         }
         eprintln!(
-            "sce-codegen: SCE_WORKSPACE_ROOT '{}' does not contain tools/codegen/templates/",
+            "sce-codegen: SCE_WORKSPACE_ROOT '{}' does not contain {marker}/",
             candidate.display(),
         );
     }
 
-    crate::source_tree::find(Path::new(crate::generator_witness::RUN_TIME_TREE))
+    crate::source_tree::find(Path::new(marker))
 }
 
 // ── Subcommand: plan-batch ─────────────────────────────────────

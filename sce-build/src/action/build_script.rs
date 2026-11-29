@@ -6,6 +6,13 @@
 //!
 //! # The build script is its own generator
 //!
+//! The checkout is the package's own: this repository, or a package outside
+//! it that takes `sce-build` as a build-dependency pinned to a commit and
+//! declares its trees in its own `tools/codegen/trees`. Such a checkout holds
+//! none of the generator's sources, so the generator is named by what it
+//! carries and its runs read the templates and schemas compiled into it
+//! ([`Generator::for_checkout`], `crate::run_time_files`).
+//!
 //! Cargo builds no binary of another package for a build script, and a
 //! nested `cargo build` would wait on the lock of the build that runs it. So
 //! the build script links this library, which carries every command of
@@ -44,7 +51,6 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use super::generation::{GenerationError, Generator, READS_FLAG};
-use super::identity::{GeneratorIdentity, IdentityError};
 use super::materialize::{materialize, remove_unproduced, MaterializeError};
 use super::provenance::{
     self, tree_provenance, GeneratedProvenance, GeneratorRecord, ProvenanceError, PROVENANCE_FILE,
@@ -124,8 +130,6 @@ pub enum BuildScriptError {
     #[error("writing {path}: {source}")]
     Write { path: PathBuf, source: io::Error },
     #[error("{0}")]
-    Identity(#[from] IdentityError),
-    #[error("{0}")]
     Generation(#[from] GenerationError),
     #[error("{0}")]
     Manifest(#[from] ManifestError),
@@ -161,9 +165,8 @@ pub fn materialize_trees(trees: &[&str]) -> Result<Materialized, BuildScriptErro
     let manifest_dir = build_variable("CARGO_MANIFEST_DIR")?;
     let out_dir = build_variable("OUT_DIR")?;
     let root = checkout_of(&manifest_dir).ok_or(BuildScriptError::NoCheckout(manifest_dir))?;
-    let identity = GeneratorIdentity::of_checkout(&root)?;
     let binary = std::env::current_exe().map_err(BuildScriptError::NoExecutable)?;
-    let generator = Generator::new(&root, &binary, crate::GENERATOR_SOURCE_DIGEST, identity)?;
+    let generator = Generator::for_checkout(&root, &binary)?;
     let store = LocalStore::for_this_machine().ok_or(BuildScriptError::NoStore)?;
     // The checkout as the generator resolved it, so that every watched path
     // is spelled under the same root as the files the runs read.

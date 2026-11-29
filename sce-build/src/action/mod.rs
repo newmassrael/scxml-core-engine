@@ -13,7 +13,8 @@
 //! - [`reapi`]: the REAPI messages a key and a result are made of.
 //! - [`input_root`]: the Merkle tree of an action's inputs.
 //! - [`store`]: the action cache and the content store, and the local one.
-//! - [`identity`]: which generator an action names.
+//! - [`identity`]: which generator an action names, and where its runs read
+//!   the generator's run-time files.
 //! - [`generation`]: one generator invocation as an action, looked up by the
 //!   files its last run read and run when they moved.
 //! - [`tree`]: the manifest of a generated tree, `tools/codegen/trees/<tree>.toml`.
