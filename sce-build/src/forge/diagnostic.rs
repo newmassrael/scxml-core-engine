@@ -2007,18 +2007,18 @@ pub enum DiagnosticCode {
     #[serde(rename = "codec/variant-arm-inner-mid-undeclared")]
     CodecVariantArmInnerMidUndeclared,
 
-    // ── Caller-tag variant shape: a variant arm
-    //    body resolves to a codec whose `<sce:variant>` is itself in
-    //    caller-tag shape (no `tag=` attribute). Caller-tag shape requires the
-    //    caller to supply the dispatch tag positionally; in a
-    //    variant-arm context there is no natural source for that tag
-    //    (the parent dispatcher's own tag selects WHICH arm, not what
-    //    to forward), and codegen would emit a call missing the tag
-    //    arg → downstream rustc/g++/etc. arity mismatch. Reject
-    //    upstream with a typed diagnostic so the author sees the
-    //    constraint at codegen time. Stage = Validation. ──
-    #[serde(rename = "codec/variant-arm-body-caller-tag-unsupported")]
-    CodecVariantArmBodyCallerTagUnsupported,
+    // ── docs/adr/0100 §1.2: a flag dispatched inside the importing
+    //    variant's own tag, at an arm or at the default, takes its bits
+    //    from the tag, and the caller-tag body names no arm with a value
+    //    they hold and has no catch-all. Stage = Validation. ──
+    #[serde(rename = "codec/variant-dispatch-arm-tag-unmatched")]
+    CodecVariantDispatchArmTagUnmatched,
+
+    // ── docs/adr/0100 §1.1: a declaration states an element another
+    //    declaration derives (a chain that ends on a flag its entry's tag
+    //    covers), naming the other declaration. Stage = Validation. ──
+    #[serde(rename = "codec/constraint-on-derived-element")]
+    CodecConstraintOnDerivedElement,
 
     // ── RFC variant-default-overlay: deploy.yaml
     //    `variant_defaults:` names a codec + arm value, but the codec
@@ -4646,9 +4646,10 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         CodecVariantArmMidMismatch,
         // RFC variant-default-uniformity — inner codec missing wire-MID constant
         CodecVariantArmInnerMidUndeclared,
-        // Caller-tag variant shape — variant arm body
-        // is a caller-tag dispatcher with no natural tag source
-        CodecVariantArmBodyCallerTagUnsupported,
+        // docs/adr/0100 — a dispatch inside the tag, and a second source of
+        // a derived element
+        CodecVariantDispatchArmTagUnmatched,
+        CodecConstraintOnDerivedElement,
         // RFC variant-default-uniformity — every variant must mark a default arm
         CodecVariantNoDefaultArm,
         // docs/adr/0072 — an arm a build may leave out
@@ -5534,6 +5535,10 @@ impl DiagnosticCode {
 
             // ── A codec's encode totality (SCE_FORGE.md §4.6, docs/adr/0065) ──
             CodecCapacityInvalid => Some("ADR 0077 §7"),
+            // ── A tag with flags left out, and a dispatch at every use of an
+            //    import (SCE_FORGE.md §4.6, docs/adr/0100) ──
+            CodecConstraintOnDerivedElement => Some("SCE Forge §4.6 + ADR 0100 §1.1"),
+            CodecVariantDispatchArmTagUnmatched => Some("SCE Forge §4.6 + ADR 0100 §1.2"),
             CodecUndeclaredEncodeRefusal
             | CodecEncodeMayFailWithoutRefusal
             | CodecListCannotMove => Some("SCE Forge §4.6"),
@@ -5548,7 +5553,6 @@ impl DiagnosticCode {
             | CodecVariantDuplicateDefaultArm
             | CodecVariantArmMidMismatch
             | CodecVariantArmInnerMidUndeclared
-            | CodecVariantArmBodyCallerTagUnsupported
             | CodecVariantNoDefaultArm
             | CodecVariantFeatureOnRequiredArm
             | CodecVariantDefaultOverlayArmNotDeclared
@@ -6540,7 +6544,8 @@ impl DiagnosticCode {
             | CodecVariantDuplicateDefaultArm
             | CodecVariantArmMidMismatch
             | CodecVariantArmInnerMidUndeclared
-            | CodecVariantArmBodyCallerTagUnsupported
+            | CodecVariantDispatchArmTagUnmatched
+            | CodecConstraintOnDerivedElement
             | CodecVariantNoDefaultArm
             | CodecVariantFeatureOnRequiredArm
             | CodecVariantDefaultOverlayArmNotDeclared
@@ -7147,9 +7152,8 @@ impl DiagnosticCode {
             CodecVariantDuplicateDefaultArm => "codec/variant-duplicate-default-arm",
             CodecVariantArmMidMismatch => "codec/variant-arm-mid-mismatch",
             CodecVariantArmInnerMidUndeclared => "codec/variant-arm-inner-mid-undeclared",
-            CodecVariantArmBodyCallerTagUnsupported => {
-                "codec/variant-arm-body-caller-tag-unsupported"
-            }
+            CodecVariantDispatchArmTagUnmatched => "codec/variant-dispatch-arm-tag-unmatched",
+            CodecConstraintOnDerivedElement => "codec/constraint-on-derived-element",
             CodecVariantNoDefaultArm => "codec/variant-no-default-arm",
             CodecVariantFeatureOnRequiredArm => "codec/variant-feature-on-required-arm",
             CodecVariantDefaultOverlayArmNotDeclared => {
@@ -10751,31 +10755,24 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
                 expected_flag.clone(),
             ],
         },
-        ValidationError::CodecVariantArmBodyCallerTagUnsupported {
+        ValidationError::CodecVariantDispatchArmTagUnmatched {
             parent_codec,
             arm_value,
             embedded_alias,
-            embedded_codec,
+            carrier,
+            flag,
+            value,
+            named,
+            ..
         } => DiagnosticPayload {
-            code: DiagnosticCode::CodecVariantArmBodyCallerTagUnsupported,
+            code: DiagnosticCode::CodecVariantDispatchArmTagUnmatched,
             stage: Stage::Validation,
-            // Repair is structural — either add `tag=` to the inner
-            // codec or move the import from variant arm to <sce:embed>.
-            // Both alternatives are deterministic for the author, so
-            // `fix: None` per NeutralOrDeterministic class.
-            //
-            // `arm_value` is `Some(v)` for enumerated arms and `None`
-            // for the catch-all `<sce:default>` arm. The expected[]
-            // slot renders `<default>` so authors with both a
-            // value=0x00 arm AND a default arm see two distinct
-            // diagnostics (key_fragments preserves the disambiguation
-            // for the FNV1a id too).
-            expected: Some(vec![arm_value
-                .map(|v| format!("{v:#x}"))
-                .unwrap_or_else(|| "<default>".to_string())]),
-            // The alias the arm's `type=` spells; the codec's own name is
-            // the message's — this document never writes it.
-            actual: Some(embedded_alias.clone()),
+            // The tags the body's arms are chosen by ride `expected`: whether
+            // to add an arm, a catch-all, or move the outer arm is the
+            // author's, so no fix. `arm_value` is `None` for the
+            // `<sce:default>` arm, kept apart from an arm at 0x0 in the id.
+            expected: Some(named.iter().map(|v| format!("{v:#x}")).collect()),
+            actual: Some(format!("{value:#x}")),
             fix: None,
             key_fragments: vec![
                 parent_codec.clone(),
@@ -10783,8 +10780,24 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
                     .map(|v| format!("{v:#x}"))
                     .unwrap_or_else(|| "<default>".to_string()),
                 embedded_alias.clone(),
-                embedded_codec.clone(),
+                format!("{carrier}.{flag}"),
+                format!("{value:#x}"),
             ],
+        },
+        ValidationError::CodecConstraintOnDerivedElement {
+            codec,
+            element,
+            declaration,
+            derived_by,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::CodecConstraintOnDerivedElement,
+            stage: Stage::Validation,
+            // The other declaration rides `expected`; which of the two the
+            // author removes is theirs, so no fix.
+            expected: Some(vec![derived_by.clone()]),
+            actual: Some(element.clone()),
+            fix: None,
+            key_fragments: vec![codec.clone(), element.clone(), declaration.clone()],
         },
         ValidationError::CodecRepeatCountRefsLaterField {
             codec,
@@ -19420,17 +19433,33 @@ mod tests {
                 .into(),
                 r#"{"v":1,"id":"fnv1a:0bf3318e19f672aa","code":"codec/variant-arm-inner-mid-undeclared","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.B","message":"codec 'session_envelope': <sce:arm value=0x2/> selects inner codec 'session_put', but 'session_put' does not declare a <sce:flag value=\"...\"/> constant on its dispatch field — the inner's Default would zero-fill the wire byte and break round-trip; add <sce:flag name='mid' value=0x2/> to 'session_put'","expected":["0x2"],"actual":"session_put"}"#,
             ),
-            // ── Caller-tag variant shape — variant arm body is caller-tag dispatcher ─
+            // ── docs/adr/0100 §1.2 — a dispatch inside the tag names no arm of its body ─
             (
-                "forge/codec-variant-arm-body-caller-tag-unsupported",
-                ValidationError::CodecVariantArmBodyCallerTagUnsupported {
-                    parent_codec: "session_envelope".into(),
-                    arm_value: Some(0x03),
-                    embedded_alias: "session_inner".into(),
-                    embedded_codec: "session_inner".into(),
+                "forge/codec-variant-dispatch-arm-tag-unmatched",
+                ValidationError::CodecVariantDispatchArmTagUnmatched {
+                    parent_codec: "push_ext_entry".into(),
+                    arm_value: Some(0x42),
+                    embedded_alias: "unknown_body".into(),
+                    embedded_codec: "ext_body_by_enc".into(),
+                    carrier: "header".into(),
+                    flag: "enc".into(),
+                    value: 0x2,
+                    named: vec![0x0, 0x1],
                 }
                 .into(),
-                r#"{"v":1,"id":"fnv1a:8259656376e7288f","code":"codec/variant-arm-body-caller-tag-unsupported","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.B","message":"codec 'session_envelope': variant arm value=0x3 (alias 'session_inner') resolves to codec 'session_inner' whose <sce:variant> is in caller-tag shape (no tag= attribute) — there is no natural source for the inner tag in a variant-arm context. Either add tag=\"<field>\" to 'session_inner' so it reads its tag from its own wire bytes, or expose 'session_inner' via <sce:embed> + <sce:variant-dispatch> on a parent flag instead of as a variant arm body.","expected":["0x3"],"actual":"session_inner"}"#,
+                r#"{"v":1,"id":"fnv1a:63501434664ae597","code":"codec/variant-dispatch-arm-tag-unmatched","stage":"validation","spec":"SCE Forge §4.6 + ADR 0100 §1.2","message":"codec 'push_ext_entry': <sce:variant-dispatch flag=\"header.enc\"/> on import 'unknown_body' lies inside the variant's tag, so the arm value=0x42 hands 'ext_body_by_enc' the value 0x2, and 'ext_body_by_enc' names no arm with it and has no <sce:default>; give 'ext_body_by_enc' an arm for 0x2 or a <sce:default>, or choose an arm tag whose bits name an arm of its body","expected":["0x0","0x1"],"actual":"0x2"}"#,
+            ),
+            // ── docs/adr/0100 §1.1 — a chain ends on a flag its entry's tag covers ─
+            (
+                "forge/codec-constraint-on-derived-element",
+                ValidationError::CodecConstraintOnDerivedElement {
+                    codec: "push_message".into(),
+                    element: "the flag 'header.Z' of 'push_ext_entry'".into(),
+                    declaration: "<sce:tlv-chain id='exts' entry-flag-name=\"Z\">".into(),
+                    derived_by: "the tag of the variant of 'push_ext_entry'".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:b013936089198fb1","code":"codec/constraint-on-derived-element","stage":"validation","spec":"SCE Forge §4.6 + ADR 0100 §1.1","message":"codec 'push_message': <sce:tlv-chain id='exts' entry-flag-name=\"Z\"> states the flag 'header.Z' of 'push_ext_entry', and the tag of the variant of 'push_ext_entry' derives it; an element one declaration derives is stated by no other, so remove one of the two","expected":["the tag of the variant of 'push_ext_entry'"],"actual":"the flag 'header.Z' of 'push_ext_entry'"}"#,
             ),
             // ── RFC variant-default-uniformity — no default arm declared ─
             (
@@ -23092,7 +23121,8 @@ mod tests {
             | PoolStageCopyPolicyError
             | CodecVariantArmMidMismatch
             | CodecVariantArmInnerMidUndeclared
-            | CodecVariantArmBodyCallerTagUnsupported
+            | CodecVariantDispatchArmTagUnmatched
+            | CodecConstraintOnDerivedElement
             | CodecVariantDispatchBitWidthMismatch
             | CodecVariantDispatchArmsNotDistinguishableWithoutDefault
             | CodecVariantDispatchCarrierAfterEmbed
@@ -24518,7 +24548,8 @@ mod tests {
                 | CodecVariantDuplicateDefaultArm
                 | CodecVariantArmMidMismatch
                 | CodecVariantArmInnerMidUndeclared
-                | CodecVariantArmBodyCallerTagUnsupported
+                | CodecVariantDispatchArmTagUnmatched
+                | CodecConstraintOnDerivedElement
                 | CodecVariantNoDefaultArm
                 | CodecVariantFeatureOnRequiredArm
                 | CodecVariantDefaultOverlayArmNotDeclared
@@ -25697,7 +25728,8 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | CodecVariantDuplicateDefaultArm
             | CodecVariantArmMidMismatch
             | CodecVariantArmInnerMidUndeclared
-            | CodecVariantArmBodyCallerTagUnsupported
+            | CodecVariantDispatchArmTagUnmatched
+            | CodecConstraintOnDerivedElement
             | CodecVariantNoDefaultArm
             | CodecVariantFeatureOnRequiredArm
             | CodecVariantDefaultOverlayArmNotDeclared

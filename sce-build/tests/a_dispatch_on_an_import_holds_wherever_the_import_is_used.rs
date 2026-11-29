@@ -1,0 +1,434 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+//! docs/adr/0100 §1.2: a `<sce:variant-dispatch>` on an import holds wherever
+//! the import is used, an embed, an arm and the `<sce:default>` arm, judged by
+//! one validator with the codes the embed has always had. A dispatched flag
+//! outside the variant's tag is derived from the arm the body holds; one inside
+//! it takes its bits from the tag, and a value of them the body names no arm
+//! for is `codec/variant-dispatch-arm-tag-unmatched`. A backend that does not
+//! print a dispatch at an arm refuses it by name.
+
+use sce_build::forge::codec_roles::{CodecRoles, Derivation, ElementId};
+use sce_build::forge::error::{ForgeError, GenerateError, ValidationError};
+use sce_build::generator::Language;
+use std::path::{Path, PathBuf};
+
+/// A directory of documents for one test, removed when it is dropped.
+struct Documents(PathBuf);
+
+impl Documents {
+    fn new(tag: &str) -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "sce_dispatch_at_every_use_{tag}_{}_{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        for name in [
+            "unit",
+            "zint",
+            "zbuf",
+            "reserved",
+            "qos",
+            "timestamp",
+            "node_id",
+        ] {
+            std::fs::write(dir.join(format!("{name}.scxml")), leaf(name)).expect("write leaf");
+        }
+        Self(dir)
+    }
+
+    fn write(&self, name: &str, text: &str) -> PathBuf {
+        let path = self.0.join(format!("{name}.scxml"));
+        std::fs::write(&path, text).expect("write document");
+        path
+    }
+
+    fn dir(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Documents {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn leaf(name: &str) -> String {
+    format!(
+        r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="little" name="{name}">
+  <datamodel><sce:field id="v" sce:type="uint8" sce:byte="0" sce:bit-size="8"/></datamodel>
+</scxml>"#
+    )
+}
+
+/// A variant whose tag its caller supplies, an arm for each encoding unit,
+/// zint and zbuf, and `{extra}` spliced among its arms.
+fn body_by_enc(extra: &str) -> String {
+    format!(
+        r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="little" name="ext_body_by_enc">
+  <sce:import src="unit.scxml" kind="codec" as="unit"/>
+  <sce:import src="zint.scxml" kind="codec" as="zint"/>
+  <sce:import src="zbuf.scxml" kind="codec" as="zbuf"/>
+  <sce:import src="reserved.scxml" kind="codec" as="reserved"/>
+  <datamodel>
+    <sce:variant>
+      <sce:arm value="0x0" type="unit" default="true"/>
+      <sce:arm value="0x1" type="zint"/>
+      <sce:arm value="0x2" type="zbuf"/>
+      {extra}
+    </sce:variant>
+  </datamodel>
+</scxml>"#
+    )
+}
+
+/// The extension entry of docs/adr/0100 §1.5 without its refusals: a tag on
+/// the whole header with `Z` left out, the unknown identities read by their
+/// encoding through `header.enc`, inside the tag, and `{arms}` spliced in.
+fn entry(arms: &str) -> String {
+    format!(
+        r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="little" name="push_ext_entry">
+  <sce:import src="qos.scxml" kind="codec" as="qos"/>
+  <sce:import src="timestamp.scxml" kind="codec" as="timestamp"/>
+  <sce:import src="node_id.scxml" kind="codec" as="node_id"/>
+  <sce:import src="ext_body_by_enc.scxml" kind="codec" as="unknown_body">
+    <sce:variant-dispatch flag="header.enc"/>
+  </sce:import>
+  <sce:import src="ext_body_by_enc.scxml" kind="codec" as="known_body">
+    <sce:variant-dispatch flag="header.enc"/>
+  </sce:import>
+  <datamodel>
+    <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="ext_id" bit="0" width="4"/>
+      <sce:flag name="M" bit="4"/>
+      <sce:flag name="enc" bit="5" width="2"/>
+      <sce:flag name="Z" bit="7"/>
+    </sce:flags>
+    <sce:variant tag="header" tag-except="header.Z">
+      <sce:arm value="0x21" type="qos" default="true"/>
+      <sce:arm value="0x42" type="timestamp"/>
+      <sce:arm value="0x33" type="node_id"/>
+      {arms}
+      <sce:default type="unknown_body"/>
+    </sce:variant>
+  </datamodel>
+</scxml>"#
+    )
+}
+
+/// A variant on a field of its own, `kind`, whose arm `0x2` and default arm
+/// are variants whose tag their caller supplies, dispatched on flags of
+/// `hdr`, outside the tag: `{flags}` and the two dispatches spliced in.
+fn dispatch_at_arm(flags: &str, at_arm: &str, at_default: &str) -> String {
+    format!(
+        r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="little" name="dispatch_at_arm">
+  <sce:import src="unit.scxml" kind="codec" as="unit"/>
+  <sce:import src="ext_body_by_enc.scxml" kind="codec" as="body">{at_arm}</sce:import>
+  <sce:import src="ext_body_by_enc.scxml" kind="codec" as="fallback">{at_default}</sce:import>
+  <datamodel>
+    <sce:flags id="hdr" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      {flags}
+    </sce:flags>
+    <sce:field id="kind" sce:type="uint8" sce:byte="1" sce:bit-size="8"/>
+    <sce:variant tag="kind">
+      <sce:arm value="0x1" type="unit" default="true"/>
+      <sce:arm value="0x2" type="body"/>
+      <sce:default type="fallback"/>
+    </sce:variant>
+  </datamodel>
+</scxml>"#
+    )
+}
+
+const HDR: &str = r#"<sce:flag name="enc" bit="0" width="2"/>
+      <sce:flag name="alt" bit="2" width="2"/>"#;
+const AT_ARM: &str = r#"<sce:variant-dispatch flag="hdr.enc"/>"#;
+const AT_DEFAULT: &str = r#"<sce:variant-dispatch flag="hdr.alt"/>"#;
+
+fn compile(docs: &Documents, name: &str, text: &str, lang: Language) -> Result<(), ForgeError> {
+    sce_build::compile_forge_with_imports(
+        text,
+        sce_build::DocumentLabel::symmetric(name),
+        lang,
+        docs.dir(),
+        &sce_build::ForgeCompileOptions::default(),
+    )
+    .map(|_| ())
+    .map_err(|located| located.error)
+}
+
+fn validation(result: Result<(), ForgeError>) -> ValidationError {
+    match result {
+        Err(ForgeError::Validation(boxed)) => *boxed,
+        other => panic!("expected a validation refusal, got {other:?}"),
+    }
+}
+
+fn refused_by_name(result: Result<(), ForgeError>) -> String {
+    match result {
+        Err(ForgeError::Generate(boxed)) => match *boxed {
+            GenerateError::UnsupportedFeature { detail, .. } => detail,
+            other => panic!("expected generate/unsupported-feature, got {other:?}"),
+        },
+        other => panic!("expected generate/unsupported-feature, got {other:?}"),
+    }
+}
+
+fn roles(path: &Path) -> CodecRoles {
+    sce_build::codec_roles_file(path, &[], &sce_build::ForgeCompileOptions::default())
+        .expect("the codec reads")
+        .expect("the document is a codec")
+}
+
+fn derived(roles: &CodecRoles, field: &str, flag: &str) -> Vec<Derivation> {
+    let id = ElementId::Flag {
+        field: field.to_string(),
+        flag: flag.to_string(),
+    };
+    roles
+        .derived()
+        .find(|(element, _)| **element == id)
+        .map(|(_, by)| by.to_vec())
+        .unwrap_or_default()
+}
+
+#[test]
+fn a_dispatch_outside_the_tag_is_derived_from_the_arm_and_the_default() {
+    let docs = Documents::new("outside");
+    docs.write("ext_body_by_enc", &body_by_enc(""));
+    let path = docs.write("dispatch_at_arm", &dispatch_at_arm(HDR, AT_ARM, AT_DEFAULT));
+    let roles = roles(&path);
+    assert_eq!(
+        derived(&roles, "hdr", "enc"),
+        vec![Derivation::ParentTag {
+            embeds: vec!["<arm 0x2>".to_string()]
+        }]
+    );
+    assert_eq!(
+        derived(&roles, "hdr", "alt"),
+        vec![Derivation::ParentTag {
+            embeds: vec!["<default>".to_string()]
+        }]
+    );
+    assert!(roles.ambiguous().is_empty(), "{:?}", roles.ambiguous());
+}
+
+#[test]
+fn a_backend_that_does_not_print_a_dispatch_at_an_arm_refuses_it_by_name() {
+    let docs = Documents::new("by_name");
+    docs.write("ext_body_by_enc", &body_by_enc(""));
+    let text = dispatch_at_arm(HDR, AT_ARM, AT_DEFAULT);
+    for lang in [
+        Language::Cpp,
+        Language::C11,
+        Language::Go,
+        Language::Kotlin,
+        Language::Python,
+        Language::Swift,
+    ] {
+        let detail = refused_by_name(compile(&docs, "dispatch_at_arm", &text, lang));
+        assert!(
+            detail.contains(
+                "the arm value=0x2, whose import 'body' carries a <sce:variant-dispatch>"
+            ),
+            "{lang:?}: {detail}"
+        );
+    }
+    // A body whose tag its caller supplies, at an arm with no dispatch: the
+    // body's default="true" arm is the one its decode is handed.
+    let text = dispatch_at_arm(HDR, "", "");
+    let detail = refused_by_name(compile(&docs, "dispatch_at_arm", &text, Language::Cpp));
+    assert!(
+        detail.contains(
+            "the arm value=0x2, whose body 'body' is a variant whose tag its caller supplies"
+        ),
+        "{detail}"
+    );
+}
+
+#[test]
+fn every_use_is_judged_with_the_codes_of_an_embed() {
+    let docs = Documents::new("codes");
+    docs.write("ext_body_by_enc", &body_by_enc(""));
+    let at = |flags: &str, at_arm: &str, at_default: &str| {
+        validation(compile(
+            &docs,
+            "dispatch_at_arm",
+            &dispatch_at_arm(flags, at_arm, at_default),
+            Language::Rust,
+        ))
+    };
+
+    match at(HDR, r#"<sce:variant-dispatch flag="hdr.X"/>"#, AT_DEFAULT) {
+        ValidationError::CodecVariantDispatchFlagNotResolved {
+            embedded_alias,
+            candidates,
+            ..
+        } => {
+            assert_eq!(embedded_alias, "body");
+            assert_eq!(
+                candidates,
+                vec!["hdr.enc".to_string(), "hdr.alt".to_string()]
+            );
+        }
+        other => panic!("expected codec/variant-dispatch-flag-not-resolved, got {other:?}"),
+    }
+
+    let valued = r#"<sce:flag name="enc" bit="0" width="2" value="1"/>
+      <sce:flag name="alt" bit="2" width="2"/>"#;
+    match at(valued, AT_ARM, AT_DEFAULT) {
+        ValidationError::CodecVariantDispatchFlagHasStaticValue { flag, .. } => {
+            assert_eq!(flag, "enc");
+        }
+        other => panic!("expected codec/variant-dispatch-flag-has-static-value, got {other:?}"),
+    }
+
+    let narrow = r#"<sce:flag name="enc" bit="0" width="2"/>
+      <sce:flag name="alt" bit="2" width="1"/>"#;
+    match at(narrow, AT_ARM, AT_DEFAULT) {
+        ValidationError::CodecVariantDispatchBitWidthMismatch {
+            embedded_alias,
+            flag_width,
+            arm_count,
+            ..
+        } => {
+            assert_eq!(embedded_alias, "fallback");
+            assert_eq!((flag_width, arm_count), (1, 3));
+        }
+        other => panic!("expected codec/variant-dispatch-bit-width-mismatch, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_caller_tag_body_with_neither_dispatch_nor_default_arm_is_refused_at_an_arm() {
+    let docs = Documents::new("no_default");
+    docs.write(
+        "ext_body_by_enc",
+        &body_by_enc("").replace(r#" default="true""#, ""),
+    );
+    match validation(compile(
+        &docs,
+        "dispatch_at_arm",
+        &dispatch_at_arm(HDR, "", AT_DEFAULT),
+        Language::Rust,
+    )) {
+        ValidationError::CodecVariantDispatchArmsNotDistinguishableWithoutDefault {
+            parent_codec,
+            embedded_alias,
+            embedded_codec,
+        } => {
+            assert_eq!(parent_codec, "dispatch_at_arm");
+            assert_eq!(embedded_alias, "body");
+            assert_eq!(embedded_codec, "ext_body_by_enc");
+        }
+        other => panic!(
+            "expected codec/variant-dispatch-arms-not-distinguishable-without-default, got \
+             {other:?}"
+        ),
+    }
+}
+
+#[test]
+fn a_dispatch_inside_the_tag_at_the_default_names_every_encoding_it_is_handed() {
+    let docs = Documents::new("inside_default");
+    docs.write("ext_body_by_enc", &body_by_enc(""));
+    match validation(compile(&docs, "push_ext_entry", &entry(""), Language::Rust)) {
+        ValidationError::CodecVariantDispatchArmTagUnmatched {
+            arm_value,
+            embedded_alias,
+            embedded_codec,
+            flag,
+            value,
+            named,
+            ..
+        } => {
+            assert_eq!(arm_value, None, "the default arm");
+            assert_eq!(embedded_alias, "unknown_body");
+            assert_eq!(embedded_codec, "ext_body_by_enc");
+            assert_eq!(flag, "enc");
+            assert_eq!(value, 3, "the reserved encoding reaches the default arm");
+            assert_eq!(named, vec![0, 1, 2]);
+        }
+        other => panic!("expected codec/variant-dispatch-arm-tag-unmatched, got {other:?}"),
+    }
+
+    // A body with an arm for the fourth encoding is matched: the dispatch is
+    // the tag's, and the roles derive enc from the tag alone.
+    docs.write(
+        "ext_body_by_enc",
+        &body_by_enc(r#"<sce:arm value="0x3" type="reserved"/>"#),
+    );
+    let path = docs.write("push_ext_entry", &entry(""));
+    let roles = roles(&path);
+    assert_eq!(
+        derived(&roles, "header", "enc"),
+        vec![Derivation::VariantTag {
+            default_arm_presents: true
+        }],
+        "a dispatch inside the tag is not a second derivation"
+    );
+    assert!(roles.ambiguous().is_empty(), "{:?}", roles.ambiguous());
+    // Every backend but Rust refuses the tag that leaves flags out by name.
+    let detail = refused_by_name(compile(&docs, "push_ext_entry", &entry(""), Language::Cpp));
+    assert!(
+        detail.contains(r#"a <sce:variant tag="header" tag-except="header.Z">"#),
+        "{detail}"
+    );
+
+    // A body with a catch-all takes the value no arm names: the validators
+    // pass it, and the backend's refusal by name is what is left.
+    docs.write(
+        "ext_body_by_enc",
+        &body_by_enc(r#"<sce:default type="reserved"/>"#),
+    );
+    let detail = refused_by_name(compile(&docs, "push_ext_entry", &entry(""), Language::Cpp));
+    assert!(detail.contains("tag-except"), "{detail}");
+}
+
+#[test]
+fn a_dispatch_inside_the_tag_at_a_known_arm_names_an_arm_of_its_body() {
+    let docs = Documents::new("inside_arm");
+    docs.write(
+        "ext_body_by_enc",
+        &body_by_enc(r#"<sce:arm value="0x3" type="reserved"/>"#),
+    );
+    // 0x62: identity 2, encoding 3, no Z: the known arm hands its body 3.
+    let arm = r#"<sce:arm value="0x62" type="known_body"/>"#;
+    let path = docs.write("push_ext_entry", &entry(arm));
+    assert_eq!(
+        derived(&roles(&path), "header", "enc"),
+        vec![Derivation::VariantTag {
+            default_arm_presents: true
+        }]
+    );
+
+    let docs = Documents::new("inside_arm_unmatched");
+    docs.write("ext_body_by_enc", &body_by_enc(""));
+    match validation(compile(
+        &docs,
+        "push_ext_entry",
+        &entry(arm),
+        Language::Rust,
+    )) {
+        ValidationError::CodecVariantDispatchArmTagUnmatched {
+            arm_value,
+            embedded_alias,
+            value,
+            ..
+        } => {
+            assert_eq!(arm_value, Some(0x62));
+            assert_eq!(embedded_alias, "known_body");
+            assert_eq!(value, 3);
+        }
+        other => panic!("expected codec/variant-dispatch-arm-tag-unmatched, got {other:?}"),
+    }
+}

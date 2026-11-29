@@ -3594,6 +3594,28 @@ pub fn swift_codec_printed_file(
     )
 }
 
+/// The sentence the generator of `language` refuses the codec at `path` with
+/// for a construct of identity dispatch its backend does not print
+/// (docs/adr/0100 §1.1, §1.2), or `None` where it holds none or the backend
+/// prints them: the one answer `generate` and the conformance schedule read, so
+/// a lane runs a case exactly where its backend prints the fixture. Read as
+/// `compile_forge_file` reads it, its imports resolved. `Ok(None)` for a
+/// document that is not a codec.
+pub fn codec_identity_dispatch_refusal_file(
+    path: &Path,
+    include_dirs: &[PathBuf],
+    options: &ForgeCompileOptions,
+    language: generator::Language,
+) -> Result<Option<Option<String>>, forge::error::Located<forge::error::ForgeError>> {
+    read_codec_file_as(
+        path,
+        include_dirs,
+        options,
+        language,
+        |model, imports, _| forge::generator::identity_dispatch_refusal(language, &model, imports),
+    )
+}
+
 /// Every form of the codec at `path` that the C++ printer does not lower
 /// (docs/adr/0081 step 4), in the order the printer meets them, the first of
 /// which the C++ backend refuses the codec by; empty where it lowers every
@@ -5606,6 +5628,10 @@ pub fn compile_forge_from_parsed(
             forge::cbor_codec::enum_carrier(&import_ctx, alias)
         })?;
         forge::generator::validate_cross_codec_chain_entry_id(m, &import_ctx)
+            .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
+        // docs/adr/0100 §1.1: a chain does not end on a flag its entry's tag
+        // covers, which would give the flag a second source.
+        forge::generator::validate_cross_codec_chain_end_outside_entry_tag(m, &import_ctx)
             .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
         forge::codec_totality::check(m, &import_ctx)
             .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
@@ -8567,6 +8593,10 @@ fn validate_and_enrich_imports(
                     // Parents importing this codec MUST supply a `tag: u8`
                     // arg at the leaf's decode call site.
                     ctx.codec_variant_is_caller_tag = v.tag_field.is_none();
+                    // docs/adr/0100 §1.1: the partition of a tag on a whole
+                    // field, which a chain of this entry codec is checked
+                    // against (it does not end on a flag the tag covers).
+                    ctx.codec_tag_partition = forge::codec_constraints::TagPartition::of(cm);
                 }
             }
             // RFC §synth-5-C cross-resolution: the link kind's

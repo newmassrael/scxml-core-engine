@@ -796,6 +796,7 @@ references against a real document and drift silently.
 | `broadcast-log/wrap-bound-below-deploy-minimum` | `generate` | no |  |
 | `broadcast-log/wrap-bound-unstated` | `generate` | no |  |
 | `codec/capacity-invalid` | `validation` | no | ADR 0077 §7 |
+| `codec/constraint-on-derived-element` | `validation` | no | SCE Forge §4.6 + ADR 0100 §1.1 |
 | `codec/dma-alignment-unsatisfiable` | `validation` | no | SCE Protocol-Synthesis RFC §5.B |
 | `codec/encode-may-fail-without-refusal` | `validation` | no | SCE Forge §4.6 |
 | `codec/flag-bind-carrier-after-embed` | `validation` | no | SCE Protocol-Synthesis RFC §5.B |
@@ -809,11 +810,11 @@ references against a real document and drift silently.
 | `codec/present-if-refs-later-field` | `validation` | no | SCE Protocol-Synthesis RFC §5.B |
 | `codec/repeat-count-refs-later-field` | `validation` | no | SCE Protocol-Synthesis RFC §5.B |
 | `codec/undeclared-encode-refusal` | `validation` | no | SCE Forge §4.6 |
-| `codec/variant-arm-body-caller-tag-unsupported` | `validation` | no | SCE Protocol-Synthesis RFC §5.B |
 | `codec/variant-arm-inner-mid-undeclared` | `validation` | no | SCE Protocol-Synthesis RFC §5.B |
 | `codec/variant-arm-mid-mismatch` | `validation` | no | SCE Protocol-Synthesis RFC §5.B |
 | `codec/variant-arm-unreachable` | `validation` | no | SCE Protocol-Synthesis RFC §5.B |
 | `codec/variant-default-overlay-arm-not-declared` | `validation` | `replace_one_of` | SCE Protocol-Synthesis RFC §5.B |
+| `codec/variant-dispatch-arm-tag-unmatched` | `validation` | no | SCE Forge §4.6 + ADR 0100 §1.2 |
 | `codec/variant-dispatch-arms-not-distinguishable-without-default` | `validation` | no | SCE Protocol-Synthesis RFC §5.B |
 | `codec/variant-dispatch-bit-width-mismatch` | `validation` | no | SCE Protocol-Synthesis RFC §5.B |
 | `codec/variant-dispatch-carrier-after-embed` | `validation` | no | SCE Protocol-Synthesis RFC §5.B |

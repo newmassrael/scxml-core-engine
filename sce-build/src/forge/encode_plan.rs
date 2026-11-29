@@ -23,6 +23,7 @@
 //!   every order its maps are written in (docs/adr/0101, section 5.1).
 
 use crate::forge::bit_layout::{self, Piece, Slot};
+use crate::forge::codec_constraints::{body_uses, DispatchBits, TagPartition, UseSite};
 use crate::forge::codec_roles::{
     self, BindSite, CodecRoles, Derivation, ElementId, GateGroup, InputValue, Role,
 };
@@ -121,6 +122,56 @@ pub struct EncodePlan<'m> {
     pub overridable: Vec<(&'m CodecField, &'m FlagDef)>,
     /// The writes of the encode, in wire order.
     pub program: Vec<Write<'m>>,
+    /// The tag of the codec's variant where it is a whole field of its own
+    /// (docs/adr/0100 §1.1): the discriminant's mask with the `tag-except`
+    /// flags cleared, its domain, the named arms and the tags the default arm
+    /// is admitted with, and which flags of the carrier the tag covers. `None`
+    /// for a codec with no such variant.
+    pub tag: Option<TagPartition>,
+    /// Each dispatch at an arm or at the `<sce:default>` arm of the codec's
+    /// variant (docs/adr/0100 §1.2), in the order of the arms: the flag its
+    /// import's `<sce:variant-dispatch>` names and how the encode comes by its
+    /// bits. A dispatch at an embed is a [`Derive::ParentTag`] as it always was.
+    pub arm_dispatches: Vec<ArmDispatch<'m>>,
+}
+
+/// A dispatch at an arm or at the `<sce:default>` arm of the codec's variant
+/// (docs/adr/0100 §1.2): the body of the arm is a variant whose tag its caller
+/// supplies, and the caller supplies the bits of `flag` of `carrier`.
+pub struct ArmDispatch<'m> {
+    /// The arm, or the default arm.
+    pub site: UseSite,
+    /// The import alias of the arm's codec, the dispatched body.
+    pub codec: String,
+    /// The carrier the dispatched flag is a flag of.
+    pub carrier: &'m CodecField,
+    /// The dispatched flag; the decode hands the body `(carrier >> bit) & mask`.
+    pub flag: &'m FlagDef,
+    /// How the encode comes by the flag's bits: derived from the arm the body
+    /// holds where the flag lies outside the tag ([`DispatchBits::Derived`]),
+    /// the arm's own tag where it lies inside a known arm's tag
+    /// ([`DispatchBits::Known`], the body's arm known at build), or the tag
+    /// the default arm holds ([`DispatchBits::Held`], the value the pair of the
+    /// tag and the body, the body's arm held to the one the tag's bits name).
+    pub bits: DispatchBits,
+    /// Each arm of the body's variant and its tag masked to the flag's width,
+    /// what a derived flag takes from the arm the body holds, and what the
+    /// tag's bits are matched against where they are the tag's.
+    pub arms: Vec<TagArm>,
+    /// Whether the body's variant has a `<sce:default>` arm, which takes the
+    /// value no arm names.
+    pub catch_all: bool,
+}
+
+impl ArmDispatch<'_> {
+    /// The arm of the body a tag's bits `value` choose: its import alias, or
+    /// `None` where no arm names it and the body's `<sce:default>` takes it.
+    pub fn body_arm(&self, value: u64) -> Option<&str> {
+        self.arms
+            .iter()
+            .find(|arm| arm.tag == value)
+            .map(|arm| arm.codec.as_str())
+    }
 }
 
 /// One write of the encode.
@@ -761,6 +812,8 @@ impl<'m> EncodePlan<'m> {
         let entry_ids = entry_ids(model, imports);
         let overridable = overridable(model, &roles);
         let program = program(model, &roles, imports);
+        let tag = TagPartition::of(model);
+        let arm_dispatches = arm_dispatches(model, tag.as_ref(), imports);
         EncodePlan {
             model,
             roles,
@@ -777,6 +830,8 @@ impl<'m> EncodePlan<'m> {
             entry_ids,
             overridable,
             program,
+            tag,
+            arm_dispatches,
         }
     }
 
@@ -1155,6 +1210,57 @@ fn bound_input<'m>(
     measures
 }
 
+/// Each dispatch at an arm or at the default arm of `model`'s variant
+/// ([`EncodePlan::arm_dispatches`]), read from every use of an import
+/// ([`body_uses`]) and the tag's partition ([`TagPartition::dispatch_bits`]).
+/// A use whose carrier or flag does not resolve was refused by the validator
+/// first, and has none.
+fn arm_dispatches<'m>(
+    model: &'m CodecModel,
+    tag: Option<&TagPartition>,
+    imports: &[ImportContext],
+) -> Vec<ArmDispatch<'m>> {
+    let uses = body_uses(model, &|alias| {
+        imports
+            .iter()
+            .find(|i| i.alias == alias)
+            .and_then(|i| i.embed_dispatch.as_ref())
+            .map(|d| d.flag_source.clone())
+    });
+    uses.into_iter()
+        .filter(|u| u.site.is_arm())
+        .filter_map(|u| {
+            let (carrier_name, flag_name) = u.dispatch?;
+            let import = imports.iter().find(|i| i.alias == u.alias)?;
+            let carrier = model.fields.iter().find(|f| f.id == carrier_name)?;
+            let flag = carrier.flags.iter().find(|f| f.name == flag_name)?;
+            let bits = tag
+                .and_then(|t| t.dispatch_bits(&u.site, &carrier_name, flag))
+                .unwrap_or(DispatchBits::Derived);
+            let mask = crate::forge::codec_constraints::flag_bits(0, flag.width);
+            let arms = import
+                .codec_variant_arms_for_inversion
+                .iter()
+                .flatten()
+                .map(|arm| TagArm {
+                    codec: arm.body_alias.clone(),
+                    tag: arm.value & mask,
+                    feature: arm.feature.clone(),
+                })
+                .collect();
+            Some(ArmDispatch {
+                site: u.site,
+                codec: u.alias,
+                carrier,
+                flag,
+                bits,
+                arms,
+                catch_all: import.codec_variant_has_catch_all,
+            })
+        })
+        .collect()
+}
+
 /// The bits of the carrier flag `element` that the arms of embedded variants
 /// fill, or `None` where the codec holds no such carrier.
 fn parent_tag<'m>(
@@ -1171,7 +1277,12 @@ fn parent_tag<'m>(
         .filter(|d| &d.carrier_field_id == field && &d.carrier_flag == flag)
         .filter_map(|d| {
             let import = imports.iter().find(|i| i.alias == d.embed_alias)?;
-            let body = model.fields.iter().find(|f| f.id == d.embed_field_id)?;
+            // A dispatch at an arm of the codec's own variant has no embedded
+            // body to read the arm from; it is the plan's `arm_dispatches`.
+            let crate::forge::codec_constraints::UseSite::Embed { field, .. } = &d.site else {
+                return None;
+            };
+            let body = model.fields.iter().find(|f| &f.id == field)?;
             let mask: u64 = (1u64 << d.width) - 1;
             Some(TagTerm {
                 body,

@@ -44,6 +44,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+use crate::forge::codec_constraints::TagPartition;
 use crate::forge::codec_totality::child_alias;
 use crate::forge::generator::{collect_parent_tag_derivations, ImportContext};
 use crate::forge::model::{
@@ -114,7 +115,9 @@ pub enum Derivation {
     /// name, so the arm presents it.
     VariantTag { default_arm_presents: bool },
     /// The bit-range filled from the active arm of the variants embedded as
-    /// `embeds`, which the import declares with `<sce:variant-dispatch>`.
+    /// `embeds`, which the import declares with `<sce:variant-dispatch>`: an
+    /// embedded field by its id, or an arm of the codec's own variant whose
+    /// import declares it (docs/adr/0100 §1.2), `<arm 0x..>` or `<default>`.
     ParentTag { embeds: Vec<String> },
     /// The flag of each entry of `chains`, set on every entry but the last: the
     /// flag the chain ends on (`terminate-on="entry-flag"`).
@@ -1064,6 +1067,10 @@ pub fn classify_with(
         }
     }
 
+    // The tag of a variant on a whole field that leaves flags out
+    // (`tag-except`, docs/adr/0100 §1.1), whose covered flags are the arm's.
+    let masked_tag = TagPartition::of(model).filter(TagPartition::is_masked);
+
     for field in &model.fields {
         rows.push(Row {
             id: ElementId::Field(field.id.clone()),
@@ -1085,13 +1092,19 @@ pub fn classify_with(
         // a relation the measure checks. So is a gate on a flag wider than one
         // bit: presence says whether it is zero, not which value it holds.
         if let Some(gate) = &field.present_if {
-            let one_bit = model
+            let gated_flag = model
                 .fields
                 .iter()
                 .find(|c| c.id == gate.field_id)
-                .and_then(|c| c.flags.iter().find(|d| d.name == gate.flag_name))
-                .is_none_or(|d| d.width == 1);
-            if gate.scope == PresentIfScope::Local && gate.or_with.is_none() && one_bit {
+                .and_then(|c| c.flags.iter().find(|d| d.name == gate.flag_name));
+            let one_bit = gated_flag.is_none_or(|d| d.width == 1);
+            // A flag inside a tag that leaves flags out is the arm's
+            // (docs/adr/0100 §1.1): a gate on it is a check of the gate
+            // against the tag, not a second derivation of the flag.
+            let in_tag = masked_tag.as_ref().is_some_and(|tag| {
+                tag.field == gate.field_id && gated_flag.is_some_and(|d| tag.covers(d))
+            });
+            if gate.scope == PresentIfScope::Local && gate.or_with.is_none() && one_bit && !in_tag {
                 derive(
                     ElementId::Flag {
                         field: gate.field_id.clone(),
@@ -1195,6 +1208,23 @@ pub fn classify_with(
                 );
             }
         }
+        // A tag that leaves flags out derives the flags it covers from the
+        // arm, each as the tag; the flags it leaves out keep their roles
+        // (docs/adr/0100 §1.1).
+        if let Some(tag) = &masked_tag {
+            let carrier = model.fields.iter().find(|f| f.id == tag.field);
+            for flag in carrier.map(|c| tag.covered(c)).unwrap_or_default() {
+                derive(
+                    ElementId::Flag {
+                        field: tag.field.clone(),
+                        flag: flag.name.clone(),
+                    },
+                    Derivation::VariantTag {
+                        default_arm_presents: variant.default_arm.is_some(),
+                    },
+                );
+            }
+        }
     }
 
     for parent in collect_parent_tag_derivations(model, imports) {
@@ -1204,7 +1234,7 @@ pub fn classify_with(
                 flag: parent.carrier_flag.clone(),
             },
             Derivation::ParentTag {
-                embeds: vec![parent.embed_field_id.clone()],
+                embeds: vec![parent.site.label()],
             },
         );
     }

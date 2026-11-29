@@ -2528,6 +2528,23 @@ pub fn lang_supports_fixture(
             {
                 return Ok(false);
             }
+            // A construct of identity dispatch (docs/adr/0100 §1.1, §1.2):
+            // scheduled exactly where the generator's refusal of it admits the
+            // codec, its imports resolved as the generator resolves them.
+            if model.variant.is_some()
+                && !crate::forge::generator::prints_identity_dispatch(language)
+            {
+                let refused = crate::codec_identity_dispatch_refusal_file(
+                    &scxml_path,
+                    &[],
+                    &crate::ForgeCompileOptions::default(),
+                    language,
+                )
+                .map_err(|e| format!("fixture {}: {}", fixture.name, e.error))?;
+                if refused.flatten().is_some() {
+                    return Ok(false);
+                }
+            }
         }
     }
     // Per-fixture `may-fail` gate (SCE_FORGE.md §3.4.1): a backend lowers a
