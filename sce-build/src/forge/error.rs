@@ -2566,48 +2566,61 @@ pub enum ValidationError {
         expected_flag: String,
     },
 
-    /// A variant arm
-    /// body resolves to a codec whose `<sce:variant>` is itself in
-    /// caller-tag shape (no `tag=` attribute). Caller-tag leaves require
-    /// the caller to supply the dispatch tag as a positional decode
-    /// argument; in a variant-arm context there is no natural source
-    /// for that tag (the parent dispatcher uses its OWN tag field to
-    /// select which arm to invoke, not to forward a tag onward). The
-    /// codegen would emit `ArmBody::decode(cursor, [flag-binds…])`
-    /// without the required `tag` arg, producing a downstream compile
-    /// error (`rustc E0061: missing argument of type u8`). Reject
-    /// upstream with a typed diagnostic so the author sees the
-    /// constraint at codegen time instead of through a cross-language
-    /// compiler error.
-    ///
-    /// `arm_value` is `Some(v)` for enumerated `<sce:arm value="v">`
-    /// arms and `None` for the catch-all `<sce:default>` arm (which
-    /// has no specific value but goes through the same codegen call
-    /// site and has the same arity requirement). The two are
-    /// indistinguishable downstream but must be distinguishable in the
-    /// diagnostic so authors with BOTH an enumerated arm at 0x00 AND a
-    /// default arm see two distinct messages.
-    ///
-    /// Repair: either give the arm body its own `tag=` attribute on
-    /// `<sce:variant>` so it reads the tag from its own wire bytes,
-    /// or redesign so the dispatcher consumes the caller-tag leaf through
-    /// `<sce:embed>` with `<sce:variant-dispatch>` (the embed-site
-    /// path which threads the tag from a parent flag — already
-    /// supported).
+    /// docs/adr/0100 §1.2: a flag dispatched inside the importing variant's own
+    /// tag, at an arm or at the `<sce:default>`, takes its bits from the tag,
+    /// and the caller-tag body it is handed to names no arm with a value those
+    /// bits can hold. At a known arm the tag is its `value` (`arm_value`
+    /// `Some`); at the default arm it is any tag the default is admitted with
+    /// (`arm_value` `None`). The body has no `<sce:default>` to catch it.
+    /// The repair is the author's: an arm in the body, a default in the body,
+    /// or another tag for the outer arm.
     #[error(
-        "codec '{parent_codec}': variant arm {} (alias '{embedded_alias}') resolves to codec \
-         '{embedded_codec}' whose <sce:variant> is in caller-tag shape (no tag= attribute) \
-         — there is no natural source for the inner tag in a variant-arm context. Either add \
-         tag=\"<field>\" to '{embedded_codec}' so it reads its tag from its own wire bytes, \
-         or expose '{embedded_codec}' via <sce:embed> + <sce:variant-dispatch> on a parent \
-         flag instead of as a variant arm body.",
-        arm_value.map(|v| format!("value={v:#x}")).unwrap_or_else(|| "<default>".to_string())
+        "codec '{parent_codec}': <sce:variant-dispatch flag=\"{carrier}.{flag}\"/> on import \
+         '{embedded_alias}' lies inside the variant's tag, so {} hands '{embedded_codec}' the \
+         value {value:#x}, and '{embedded_codec}' names no arm with it and has no \
+         <sce:default>; give '{embedded_codec}' an arm for {value:#x} or a <sce:default>, or \
+         {}",
+        arm_value
+            .map(|v| format!("the arm value={v:#x}"))
+            .unwrap_or_else(|| "the default arm, with a tag no arm names,".to_string()),
+        if arm_value.is_some() {
+            "choose an arm tag whose bits name an arm of its body"
+        } else {
+            "name the tags that carry the value with arms of their own"
+        }
     )]
-    CodecVariantArmBodyCallerTagUnsupported {
+    CodecVariantDispatchArmTagUnmatched {
         parent_codec: String,
+        /// The outer arm's tag, or `None` for the `<sce:default>` arm.
         arm_value: Option<u64>,
         embedded_alias: String,
         embedded_codec: String,
+        carrier: String,
+        flag: String,
+        /// The value the dispatched flag takes that the body names no arm with.
+        value: u64,
+        /// The tags the body's arms are chosen by.
+        named: Vec<u64>,
+    },
+
+    /// docs/adr/0100 §1.1: a declaration states an element another
+    /// declaration of the codec derives, so the element would have two
+    /// sources (docs/adr/0058 §1). `element` names it, `declaration` the one
+    /// refused and `derived_by` the other. The case this record raises it
+    /// for: a chain that ends on a flag of its entry codec (`entry-flag-name`)
+    /// whose variant's tag covers that flag, so the arm the entry holds and
+    /// the chain would both set it, and an entry's identity would depend on
+    /// where it stands. The repair is the author's: leave the flag out of
+    /// the tag (`tag-except`), or end the chain on another flag.
+    #[error(
+        "codec '{codec}': {declaration} states {element}, and {derived_by} derives it; an \
+         element one declaration derives is stated by no other, so remove one of the two"
+    )]
+    CodecConstraintOnDerivedElement {
+        codec: String,
+        element: String,
+        declaration: String,
+        derived_by: String,
     },
 
     /// Variant default-arm uniformity rule: the

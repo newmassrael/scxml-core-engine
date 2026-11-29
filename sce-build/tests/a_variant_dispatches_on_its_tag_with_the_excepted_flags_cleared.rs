@@ -1,0 +1,359 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+//! docs/adr/0100 §1.1: a variant dispatches on a whole field of its own with the
+//! flags `tag-except` names cleared. The parser reads the attribute with the
+//! reader and the resolver `entry-id-except` uses, refuses an arm value with an
+//! excepted bit set and `value=` on a flag the tag covers, judges exhaustiveness
+//! over the masked domain; the roles derive the covered flags from the arm and
+//! keep the excepted ones' roles; a chain does not end on a covered flag.
+
+use sce_build::forge::codec_constraints::TagPartition;
+use sce_build::forge::codec_roles::{self, Derivation, ElementId};
+use sce_build::forge::codec_totality::{self, RefusalKind};
+use sce_build::forge::error::{ForgeError, ValidationError};
+use sce_build::forge::model::{CodecModel, ForgeDocument};
+
+/// The extension entry of docs/adr/0100 §1.5 without its refusals, with
+/// `{tag}`, `{flags}`, `{arms}` and `{fields}` spliced in.
+fn entry(tag: &str, flags: &str, arms: &str, fields: &str) -> String {
+    format!(
+        r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="little" name="push_ext_entry">
+  <sce:import src="qos.scxml" kind="codec" as="qos"/>
+  <sce:import src="timestamp.scxml" kind="codec" as="timestamp"/>
+  <sce:import src="node_id.scxml" kind="codec" as="node_id"/>
+  <sce:import src="unknown_body.scxml" kind="codec" as="unknown_body"/>
+  <datamodel>
+    <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      {flags}
+    </sce:flags>
+    {fields}
+    <sce:variant {tag}>
+      {arms}
+    </sce:variant>
+  </datamodel>
+</scxml>"#
+    )
+}
+
+const FLAGS: &str = r#"<sce:flag name="ext_id" bit="0" width="4"/>
+      <sce:flag name="M" bit="4"/>
+      <sce:flag name="enc" bit="5" width="2"/>
+      <sce:flag name="Z" bit="7"/>"#;
+
+const TAG: &str = r#"tag="header" tag-except="header.Z""#;
+
+const ARMS: &str = r#"<sce:arm value="0x21" type="qos" default="true"/>
+      <sce:arm value="0x42" type="timestamp"/>
+      <sce:arm value="0x33" type="node_id"/>
+      <sce:default type="unknown_body"/>"#;
+
+fn parse(xml: &str) -> Result<CodecModel, ForgeError> {
+    match sce_build::forge::parser::parse_forge(
+        xml,
+        sce_build::DocumentLabel::symmetric("push_ext_entry"),
+    ) {
+        Ok(Some(ForgeDocument::Codec(m))) => Ok(m),
+        Ok(_) => panic!("the document is a codec"),
+        Err(located) => Err(located.error),
+    }
+}
+
+/// The attribute-rule refusal `xml` is parsed to, as `(attr, value, rule)`.
+fn rule_violated(xml: &str) -> (String, String, String) {
+    match parse(xml) {
+        Err(ForgeError::Validation(boxed)) => match *boxed {
+            ValidationError::AttributeRuleViolated {
+                attr, value, rule, ..
+            } => (attr, value, rule),
+            other => panic!("expected attribute-rule-violated, got {other:?}"),
+        },
+        Err(other) => panic!("expected a validation refusal, got {other:?}"),
+        Ok(_) => panic!("expected a refusal, the document parsed"),
+    }
+}
+
+#[test]
+fn a_tag_that_leaves_flags_out_is_read_and_partitioned() {
+    let model = parse(&entry(TAG, FLAGS, ARMS, "")).expect("the entry parses");
+    let variant = model.variant.as_ref().expect("the entry has a variant");
+    assert_eq!(variant.tag_except, vec!["Z".to_string()]);
+    let partition = TagPartition::of(&model).expect("the tag is the whole header");
+    assert_eq!(partition.mask, 0x7f);
+    assert_eq!(partition.domain_size(), Some(128));
+    assert!(partition.default_admits(0x22));
+    assert!(!partition.default_admits(0xa2));
+}
+
+#[test]
+fn a_variant_without_tag_except_serializes_as_it_did() {
+    let plain = entry(r#"tag="header""#, FLAGS, ARMS, "");
+    let model = parse(&plain).expect("the entry parses");
+    let ast = serde_json::to_string(&model.variant).expect("the variant serializes");
+    assert!(!ast.contains("tag_except"), "{ast}");
+    let masked = parse(&entry(TAG, FLAGS, ARMS, "")).expect("the entry parses");
+    let ast = serde_json::to_string(&masked.variant).expect("the variant serializes");
+    assert!(ast.contains(r#""tag_except":["Z"]"#), "{ast}");
+}
+
+#[test]
+fn tag_except_on_a_tag_that_is_not_a_whole_flags_field_is_refused() {
+    let on_a_flag = entry(
+        r#"tag="header.enc" tag-except="header.Z""#,
+        FLAGS,
+        r#"<sce:arm value="0x1" type="qos" default="true"/><sce:default type="unknown_body"/>"#,
+        "",
+    );
+    let (attr, _, rule) = rule_violated(&on_a_flag);
+    assert_eq!(attr, "tag-except");
+    assert!(rule.contains("whole field"), "{rule}");
+
+    let plain_field = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="little" name="plain">
+  <sce:import src="qos.scxml" kind="codec" as="qos"/>
+  <datamodel>
+    <data id="kind" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:variant tag="kind" tag-except="kind.Z">
+      <sce:arm value="0x1" type="qos" default="true"/>
+      <sce:default type="qos"/>
+    </sce:variant>
+  </datamodel>
+</scxml>"#;
+    let (attr, _, rule) = rule_violated(plain_field);
+    assert_eq!(attr, "tag-except");
+    assert!(rule.contains("not a <sce:flags> carrier"), "{rule}");
+}
+
+#[test]
+fn tag_except_is_read_and_resolved_as_entry_id_except_is() {
+    let (attr, value, rule) =
+        rule_violated(&entry(r#"tag="header" tag-except="Z""#, FLAGS, ARMS, ""));
+    assert_eq!((attr.as_str(), value.as_str()), ("tag-except", "Z"));
+    assert!(rule.contains("whitespace-separated list"), "{rule}");
+
+    let (_, _, rule) = rule_violated(&entry(
+        r#"tag="header" tag-except="other.Z""#,
+        FLAGS,
+        ARMS,
+        "",
+    ));
+    assert!(
+        rule.contains("'other.Z' is not a flag of 'header'"),
+        "{rule}"
+    );
+
+    let (_, _, rule) = rule_violated(&entry(
+        r#"tag="header" tag-except="header.Z header.Z""#,
+        FLAGS,
+        ARMS,
+        "",
+    ));
+    assert!(rule.contains("listed more than once"), "{rule}");
+
+    // A flag the field lacks: the refusal entry-id-except gives the same
+    // mistake, naming the flags the field declares.
+    let (attr, _, rule) = rule_violated(&entry(
+        r#"tag="header" tag-except="header.Q""#,
+        FLAGS,
+        ARMS,
+        "",
+    ));
+    assert_eq!(attr, "tag-except");
+    assert!(rule.contains("declares no flag 'Q'"), "{rule}");
+    assert!(rule.contains("header.Z"), "{rule}");
+}
+
+#[test]
+fn an_arm_value_with_an_excepted_bit_is_refused_naming_it_without_the_bit() {
+    let arms = r#"<sce:arm value="0x21" type="qos" default="true"/>
+      <sce:arm value="0xc2" type="timestamp"/>
+      <sce:default type="unknown_body"/>"#;
+    let (attr, value, rule) = rule_violated(&entry(TAG, FLAGS, arms, ""));
+    assert_eq!((attr.as_str(), value.as_str()), ("value", "0xc2"));
+    assert!(rule.contains("header.Z"), "{rule}");
+    assert!(rule.contains("0x42"), "{rule}");
+
+    // The default="true" arm is held to the same.
+    let arms = r#"<sce:arm value="0xa1" type="qos" default="true"/>
+      <sce:default type="unknown_body"/>"#;
+    let (attr, value, rule) = rule_violated(&entry(TAG, FLAGS, arms, ""));
+    assert_eq!((attr.as_str(), value.as_str()), ("value", "0xa1"));
+    assert!(rule.contains("0x21"), "{rule}");
+}
+
+#[test]
+fn value_on_a_flag_the_tag_covers_is_refused() {
+    let flags = FLAGS.replace(
+        r#"<sce:flag name="M" bit="4"/>"#,
+        r#"<sce:flag name="M" bit="4" value="1"/>"#,
+    );
+    let (attr, value, rule) = rule_violated(&entry(TAG, &flags, ARMS, ""));
+    assert_eq!((attr.as_str(), value.as_str()), ("value", "1"));
+    assert!(rule.contains("'header.M' lies inside the tag"), "{rule}");
+
+    // The flag the tag leaves out keeps its value=.
+    let flags = FLAGS.replace(
+        r#"<sce:flag name="Z" bit="7"/>"#,
+        r#"<sce:flag name="Z" bit="7" value="1"/>"#,
+    );
+    parse(&entry(TAG, &flags, ARMS, "")).expect("an excepted flag may carry value=");
+}
+
+#[test]
+fn exhaustiveness_is_judged_over_the_masked_domain() {
+    let few = r#"<sce:arm value="0x21" type="qos" default="true"/>
+      <sce:arm value="0x42" type="timestamp"/>"#;
+    match parse(&entry(TAG, FLAGS, few, "")) {
+        Err(ForgeError::Validation(boxed)) => match *boxed {
+            ValidationError::CodecVariantArmUnreachable {
+                domain_size,
+                arm_count,
+                ..
+            } => {
+                assert_eq!(domain_size, Some(128));
+                assert_eq!(arm_count, 2);
+            }
+            other => panic!("expected codec/variant-arm-unreachable, got {other:?}"),
+        },
+        other => panic!("expected codec/variant-arm-unreachable, got {other:?}"),
+    }
+
+    // Every tag of the 128 with Z clear named: exhaustive with no default arm,
+    // where the whole byte would want 256.
+    let every: String = (0..128u32)
+        .map(|v| {
+            let marker = if v == 0 { r#" default="true""# } else { "" };
+            format!(r#"<sce:arm value="{v:#x}" type="qos"{marker}/>"#)
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    parse(&entry(TAG, FLAGS, &every, "")).expect("128 arms cover the masked domain");
+}
+
+#[test]
+fn the_covered_flags_are_the_arms_and_the_excepted_flag_keeps_its_role() {
+    let gated = r#"<sce:field id="opt" sce:type="uint32" sce:byte="1" sce:bit-size="vle" sce:present-if="header.M"/>"#;
+    let model = parse(&entry(TAG, FLAGS, ARMS, gated)).expect("the entry parses");
+    let roles = codec_roles::classify(&model, &[]);
+    let derived = |flag: &str| -> Vec<Derivation> {
+        roles
+            .derived()
+            .find(|(id, _)| {
+                **id == ElementId::Flag {
+                    field: "header".to_string(),
+                    flag: flag.to_string(),
+                }
+            })
+            .map(|(_, by)| by.to_vec())
+            .unwrap_or_default()
+    };
+    for covered in ["ext_id", "M", "enc"] {
+        assert_eq!(
+            derived(covered),
+            vec![Derivation::VariantTag {
+                default_arm_presents: true
+            }],
+            "header.{covered}"
+        );
+    }
+    assert_eq!(derived("Z"), Vec::new(), "the excepted flag is presented");
+
+    // A gate on a covered flag is a check of the gate against the tag, not a
+    // second derivation of the flag.
+    assert!(
+        roles.checks.iter().any(|check| check.field == "opt"),
+        "{:?}",
+        roles.checks
+    );
+    let totality = codec_totality::analyse(&model, &mut codec_totality::Resolved(&[]));
+    assert!(totality.refuses(RefusalKind::PresentIfMismatch, "opt"));
+
+    // The same gate on a variant without tag-except derives nothing new: the
+    // tag is the whole header, and M is a flag of it the gate derives.
+    let plain = parse(&entry(r#"tag="header""#, FLAGS, ARMS, gated)).expect("parses");
+    let roles = codec_roles::classify(&plain, &[]);
+    assert!(roles.checks.iter().all(|check| check.field != "opt"));
+}
+
+#[test]
+fn a_chain_does_not_end_on_a_flag_its_entry_tag_covers() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "sce_tag_except_chain_{}_{}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    let leaf = |name: &str| {
+        format!(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="little" name="{name}">
+  <datamodel><sce:field id="v" sce:type="uint8" sce:byte="0" sce:bit-size="8"/></datamodel>
+</scxml>"#
+        )
+    };
+    for name in ["qos", "timestamp", "node_id", "unknown_body"] {
+        std::fs::write(dir.join(format!("{name}.scxml")), leaf(name)).expect("write leaf");
+    }
+    std::fs::write(
+        dir.join("push_ext_entry.scxml"),
+        entry(TAG, FLAGS, ARMS, ""),
+    )
+    .expect("write entry");
+    let message = |flag: &str| {
+        format!(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="little" name="push_message">
+  <sce:import src="push_ext_entry.scxml" kind="codec" as="push_ext_entry"/>
+  <datamodel>
+    <sce:field id="kind" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:tlv-chain id="exts" type="push_ext_entry" sce:byte="1"
+                   terminate-on="entry-flag" entry-flag-name="{flag}"/>
+  </datamodel>
+</scxml>"#
+        )
+    };
+    let compile = |flag: &str| {
+        sce_build::compile_forge_with_imports(
+            &message(flag),
+            sce_build::DocumentLabel::symmetric("push_message"),
+            sce_build::generator::Language::Rust,
+            &dir,
+            &sce_build::ForgeCompileOptions::default(),
+        )
+    };
+    match compile("M") {
+        Err(located) => match located.error {
+            ForgeError::Validation(boxed) => match *boxed {
+                ValidationError::CodecConstraintOnDerivedElement {
+                    codec,
+                    element,
+                    derived_by,
+                    ..
+                } => {
+                    assert_eq!(codec, "push_message");
+                    assert_eq!(element, "the flag 'header.M' of 'push_ext_entry'");
+                    assert_eq!(derived_by, "the tag of the variant of 'push_ext_entry'");
+                }
+                other => panic!("expected codec/constraint-on-derived-element, got {other:?}"),
+            },
+            other => panic!("expected codec/constraint-on-derived-element, got {other:?}"),
+        },
+        Ok(_) => panic!("a chain that ends on a covered flag must be refused"),
+    }
+    // Ending on the flag the tag leaves out is the shape the record states.
+    if let Err(located) = compile("Z") {
+        assert!(
+            !matches!(
+                &located.error,
+                ForgeError::Validation(boxed)
+                    if matches!(**boxed, ValidationError::CodecConstraintOnDerivedElement { .. })
+            ),
+            "a chain that ends on the excepted flag is not a second derivation: {:?}",
+            located.error
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

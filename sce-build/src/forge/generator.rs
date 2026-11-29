@@ -823,6 +823,14 @@ pub struct ImportContext {
     #[serde(skip)]
     pub codec_variant_is_caller_tag: bool,
 
+    /// docs/adr/0100 §1.1: for a codec import whose variant dispatches on a
+    /// whole field of its own, the partition of that tag, the flags
+    /// `tag-except` leaves out resolved. `None` for any other import. A
+    /// chain whose entry codec this is reads it to refuse ending on a flag
+    /// the tag covers.
+    #[serde(skip)]
+    pub codec_tag_partition: Option<crate::forge::codec_constraints::TagPartition>,
+
     /// RFC flag inversion: for codec imports whose model declares
     /// `<sce:flag-inputs>`, the imported leaf's declared input list.
     /// Captured at enrichment time from the parsed `CodecModel`.
@@ -1873,6 +1881,7 @@ fn resolve_single_import(
         codec_variant_has_default_arm: None,
         codec_variant_has_catch_all: false,
         codec_variant_is_caller_tag: false,
+        codec_tag_partition: None,
         codec_flag_inputs: Vec::new(),
         flag_binds: imp.flag_binds.clone(),
         // Populated by the enum-import enrichment in `lib.rs`, which is
@@ -14924,13 +14933,9 @@ fn render_codec(
     // for must be values that identifier can hold. The bits a chain leaves
     // out of that identifier are read from the same resolution, once, here.
     validate_cross_codec_chain_entry_id(m, imports)?;
+    // docs/adr/0100 §1.1: a chain does not end on a flag its entry's tag covers.
+    validate_cross_codec_chain_end_outside_entry_tag(m, imports)?;
     let chain_masks = chain_identifier_masks(m, imports);
-
-    // RFC flag inversion + caller-tag variant shape: reject the
-    // variant-arm-body-is-caller-tag-dispatcher configuration upfront
-    // so the author sees a typed diagnostic at codegen time instead of
-    // a cross-language compiler arity-mismatch error downstream.
-    validate_cross_codec_variant_arm_not_caller_tag(m, imports)?;
 
     // RFC flag inversion: parent-local cross-doc validator
     // for the `<sce:flag-bind>` import-site declaration. Walks every
@@ -14940,6 +14945,18 @@ fn render_codec(
     // RPF / `parent.X` predicate validators until the last fixture
     // migrates off the legacy forms.
     validate_cross_codec_flag_bind(m, imports)?;
+
+    // docs/adr/0100 §1.1, §1.2: a tag with flags left out, and an arm or the
+    // default arm whose import carries a dispatch or whose body takes its
+    // caller's tag, are printed only where `prints_identity_dispatch` says.
+    // Elsewhere each is refused by name, after every validator has judged the
+    // document, in the sentence the conformance schedule reads too.
+    if let Some(why) = identity_dispatch_refusal(lang, m, imports) {
+        return Err(ForgeError::from(GenerateError::unsupported_at(
+            why,
+            m.source_location.clone(),
+        )));
+    }
 
     // RFC §synth-5-B parent-flags closures complete: all six backends (Rust / Cpp /
     // Kotlin / Go / C11 / Python) emit codec parent-flags dependency.
@@ -18771,6 +18788,67 @@ fn resolve_variant_arm_body_type(
     })
 }
 
+/// docs/adr/0100 §1.1: a chain that ends on a flag of its entry codec
+/// (`terminate-on="entry-flag"`, `entry-flag-name`) that the entry codec's
+/// variant tag covers, a tag that leaves flags out with `tag-except`, is
+/// refused: the arm the entry holds derives that flag, and the chain would set
+/// it again, so an entry's identity would change with its place in the chain.
+/// The flag the chain ends on is one the tag leaves out.
+pub(crate) fn validate_cross_codec_chain_end_outside_entry_tag(
+    parent: &CodecModel,
+    imports: &[ImportContext],
+) -> Result<(), ForgeError> {
+    use crate::forge::error::ValidationError;
+
+    for chain in parent.fields.iter().filter(|f| f.is_tlv_chain()) {
+        let BitSize::TlvChain {
+            terminate_on: TlvTerminateStrategy::EntryFlag { flag_name },
+            ..
+        } = &chain.bit_size
+        else {
+            continue;
+        };
+        let Some(entry) = chain
+            .tlv_chain_body_alias
+            .as_deref()
+            .and_then(|alias| imports.iter().find(|i| i.alias == alias))
+        else {
+            continue;
+        };
+        let Some(partition) = entry
+            .codec_tag_partition
+            .as_ref()
+            .filter(|partition| partition.is_masked())
+        else {
+            continue;
+        };
+        let covered = entry
+            .codec_fields
+            .iter()
+            .filter(|f| f.id == partition.field)
+            .flat_map(|f| f.flags.iter())
+            .any(|flag| &flag.name == flag_name && partition.covers(flag));
+        if covered {
+            return Err(ForgeError::Validation(Box::new(
+                ValidationError::CodecConstraintOnDerivedElement {
+                    codec: parent.name.clone(),
+                    element: format!(
+                        "the flag '{}.{flag_name}' of '{}'",
+                        partition.field, entry.document_name
+                    ),
+                    declaration: format!(
+                        "<sce:tlv-chain id='{}' entry-flag-name=\"{flag_name}\">",
+                        chain.id
+                    ),
+                    derived_by: format!("the tag of the variant of '{}'", entry.document_name),
+                },
+            ))
+            .at_line(chain.line));
+        }
+    }
+    Ok(())
+}
+
 /// `validate_cross_codec_chain_entry_id`: the cross-document half of
 /// `<sce:tlv-chain entry-id="…">`. The parser reads the spelling; whether the
 /// entry codec has what the spelling names is a fact about another document,
@@ -19294,13 +19372,15 @@ pub(crate) fn chain_identifier_masks(
 /// Imports without parsed model (failed enrichment) skip — the
 /// diagnostic that surfaces is the upstream parse/import error, not
 /// this layout check.
-/// RFC parent-tag dispatch — parent-local cross-doc validator for the
-/// `<sce:variant-dispatch>` import-site declaration.
+/// RFC parent-tag dispatch, docs/adr/0100 §1.2 — parent-local cross-doc
+/// validator for the `<sce:variant-dispatch>` import-site declaration, at
+/// every use of the import: an embed, an arm of the codec's own variant and
+/// its `<sce:default>` arm ([`crate::forge::codec_constraints::body_uses`]).
+/// One validator judges every use, with the codes the embed has always had.
 ///
-/// Walks the parent codec's `Embed` fields; for each field whose import
-/// carries an `EmbedDispatch` (parsed from `<sce:variant-dispatch
-/// flag="X.Y"/>` child of `<sce:import>`), resolves the dotted reference
-/// against the parent's own fields and enforces five constraints:
+/// For each use whose import carries a dispatch (`<sce:variant-dispatch
+/// flag="X.Y"/>`), it resolves the dotted reference against the parent's own
+/// fields and enforces:
 ///
 /// 1. Carrier field `X` declared on the parent
 /// 2. Flag `Y` declared on that carrier's `<sce:flags>` list
@@ -19308,27 +19388,36 @@ pub(crate) fn chain_identifier_masks(
 ///    with the derived bit value from the variant's arm choice)
 /// 4. Flag width can encode the imported variant's arm count
 ///    (1 << width ≥ arms.len())
-/// 5. Carrier field is declared BEFORE the embed field
-///    (declaration order matches wire order; carrier-first convention)
+/// 5. Carrier field is declared BEFORE an embed field that uses the import
+///    (declaration order matches wire order; carrier-first convention). A
+///    variant is the codec's suffix, so every carrier precedes an arm.
+/// 6. A flag inside the variant's own tag, at an arm or at the default arm,
+///    takes its bits from the tag: each value it takes there, in a known
+///    arm's tag or in a tag the default arm is admitted with, names an arm of
+///    the body, or the body has a `<sce:default>`
+///    (`codec/variant-dispatch-arm-tag-unmatched`).
 ///
 /// Additionally: if an import targets a variant codec and the
 /// import carries NO `<sce:variant-dispatch>`, the imported codec MUST
 /// have a `default="true"` arm — otherwise the parent's decode cannot
-/// deterministically select an arm.
+/// deterministically select an arm — at an arm as at an embed.
 fn validate_cross_codec_variant_dispatch(
     parent: &CodecModel,
     imports: &[ImportContext],
 ) -> Result<(), ForgeError> {
+    use crate::forge::codec_constraints::{body_uses, DispatchBits, TagPartition, UseSite};
     use crate::forge::error::ValidationError;
 
-    for (embedded_index, field) in parent.fields.iter().enumerate() {
-        if !field.is_embed() {
-            continue;
-        }
-        let embed_alias = match field.embed_body_alias.as_ref() {
-            Some(a) => a,
-            None => continue,
-        };
+    let partition = TagPartition::of(parent);
+    let uses = body_uses(parent, &|alias| {
+        imports
+            .iter()
+            .find(|i| i.alias == alias)
+            .and_then(|i| i.embed_dispatch.as_ref())
+            .map(|d| d.flag_source.clone())
+    });
+    for body_use in &uses {
+        let embed_alias = &body_use.alias;
         let imp = match imports.iter().find(|i| &i.alias == embed_alias) {
             Some(i) => i,
             None => continue,
@@ -19339,149 +19428,185 @@ fn validate_cross_codec_variant_dispatch(
             .map(|v| v.len());
         let imported_has_default_arm: bool = imp.codec_variant_has_default_arm.unwrap_or(false);
 
-        match imp.embed_dispatch.as_ref() {
-            None => {
-                // No dispatch + imported codec is a variant
-                // without a default arm ⇒ decode cannot pick an arm.
-                if let Some(arm_count) = imported_variant_arm_count {
-                    if arm_count > 0 && !imported_has_default_arm {
-                        // On the embedding field, whose `type=` names the
-                        // import that needs a dispatch.
-                        return Err(ForgeError::Validation(Box::new(
-                            ValidationError::CodecVariantDispatchArmsNotDistinguishableWithoutDefault {
-                                parent_codec: parent.name.clone(),
-                                embedded_alias: embed_alias.clone(),
-                                embedded_codec: imp.document_name.clone(),
-                            },
-                        ))
-                        .at_line(field.line));
-                    }
+        let Some((carrier_name, flag_name)) = &body_use.dispatch else {
+            // No dispatch + imported codec is a variant
+            // without a default arm ⇒ decode cannot pick an arm. At an arm of
+            // this codec's variant only a body whose tag its caller supplies
+            // needs one: a body that reads its own tag picks its own arm.
+            let needs_tag = !body_use.site.is_arm() || imp.codec_variant_is_caller_tag;
+            if let Some(arm_count) = imported_variant_arm_count {
+                if needs_tag && arm_count > 0 && !imported_has_default_arm {
+                    // On the element that uses the import: the embedding
+                    // field, or the arm, whose `type=` names it.
+                    return Err(ForgeError::Validation(Box::new(
+                        ValidationError::CodecVariantDispatchArmsNotDistinguishableWithoutDefault {
+                            parent_codec: parent.name.clone(),
+                            embedded_alias: embed_alias.clone(),
+                            embedded_codec: imp.document_name.clone(),
+                        },
+                    ))
+                    .at_line(body_use.line));
                 }
             }
-            Some(dispatch) => {
-                let (carrier_name, flag_name) = match dispatch.flag_source.split_once('.') {
-                    Some((c, f)) => (c.trim().to_string(), f.trim().to_string()),
-                    // Parser shape-validated dotted form; reaching here
-                    // means parser invariant slipped — skip silently
-                    // rather than double-fire.
-                    None => continue,
-                };
+            continue;
+        };
+        let dispatch = imp
+            .embed_dispatch
+            .as_ref()
+            .expect("a use carries the dispatch its import declares");
 
-                // (1) Carrier field exists on the parent.
-                let carrier_lookup = parent
+        // (1) Carrier field exists on the parent.
+        let carrier_lookup = parent
+            .fields
+            .iter()
+            .enumerate()
+            .find(|(_, f)| &f.id == carrier_name);
+        let (carrier_index, carrier_field) = match carrier_lookup {
+            Some((i, f)) => (i, f),
+            None => {
+                let available: Vec<String> = parent
                     .fields
                     .iter()
-                    .enumerate()
-                    .find(|(_, f)| f.id == carrier_name);
-                let (carrier_index, carrier_field) = match carrier_lookup {
-                    Some((i, f)) => (i, f),
-                    None => {
-                        let available: Vec<String> = parent
-                            .fields
-                            .iter()
-                            .filter(|f| !f.flags.is_empty())
-                            .map(|f| f.id.clone())
-                            .collect();
-                        return Err(ForgeError::Validation(Box::new(
-                            ValidationError::CodecVariantDispatchFlagNotResolved {
-                                parent_codec: parent.name.clone(),
-                                embedded_alias: embed_alias.clone(),
-                                flag_source: dispatch.flag_source.clone(),
-                                detail: format!(
-                                    "carrier '{carrier_name}' is not declared on this codec"
-                                ),
-                                candidates: available,
-                            },
-                        ))
-                        .at_line(dispatch.line));
-                    }
-                };
-
-                // (2) Flag exists on that carrier.
-                let flag_def = match carrier_field.flags.iter().find(|f| f.name == flag_name) {
-                    Some(f) => f,
-                    None => {
-                        let available: Vec<String> = carrier_field
-                            .flags
-                            .iter()
-                            .map(|f| format!("{}.{}", carrier_name, f.name))
-                            .collect();
-                        return Err(ForgeError::Validation(Box::new(
-                            ValidationError::CodecVariantDispatchFlagNotResolved {
-                                parent_codec: parent.name.clone(),
-                                embedded_alias: embed_alias.clone(),
-                                flag_source: dispatch.flag_source.clone(),
-                                detail: format!(
-                                    "flag '{flag_name}' is not declared on carrier '{carrier_name}'"
-                                ),
-                                candidates: available,
-                            },
-                        ))
-                        .at_line(dispatch.line));
-                    }
-                };
-
-                // (3) Flag must not carry a static value=.
-                if let Some(static_value) = flag_def.value {
-                    return Err(ForgeError::Validation(Box::new(
-                        ValidationError::CodecVariantDispatchFlagHasStaticValue {
-                            parent_codec: parent.name.clone(),
-                            embedded_alias: embed_alias.clone(),
-                            carrier: carrier_name.clone(),
-                            flag: flag_name.clone(),
-                            static_value,
-                            value_text: flag_def.value_text.clone(),
-                        },
-                    ))
-                    .at_line(flag_def.line));
-                }
-
-                // (4) Flag width must encode the arm count.
-                if let Some(arm_count) = imported_variant_arm_count {
-                    let flag_width = flag_def.width.max(1);
-                    let max_values: u64 = if flag_width >= 64 {
-                        u64::MAX
-                    } else {
-                        1u64 << flag_width
-                    };
-                    if (arm_count as u64) > max_values {
-                        return Err(ForgeError::Validation(Box::new(
-                            ValidationError::CodecVariantDispatchBitWidthMismatch {
-                                parent_codec: parent.name.clone(),
-                                embedded_alias: embed_alias.clone(),
-                                embedded_codec: imp.document_name.clone(),
-                                carrier: carrier_name.clone(),
-                                flag: flag_name.clone(),
-                                flag_width,
-                                max_values,
-                                arm_count,
-                            },
-                        ))
-                        .at_line(flag_def.line));
-                    }
-                }
-
-                // (5) Carrier declared before embed.
-                if carrier_index > embedded_index {
-                    return Err(ForgeError::Validation(Box::new(
-                        ValidationError::CodecVariantDispatchCarrierAfterEmbed {
-                            parent_codec: parent.name.clone(),
-                            embedded_alias: embed_alias.clone(),
-                            embedded_field: field.id.clone(),
-                            carrier: carrier_name.clone(),
-                            flag: flag_name.clone(),
-                            carrier_index,
-                            embedded_index,
-                        },
-                    ))
-                    .at_line(carrier_field.line)
-                    .related_row(
-                        RelatedRole::MustFollow,
-                        field.line,
-                        Some(field.id.clone()),
-                    ));
-                }
+                    .filter(|f| !f.flags.is_empty())
+                    .map(|f| f.id.clone())
+                    .collect();
+                return Err(ForgeError::Validation(Box::new(
+                    ValidationError::CodecVariantDispatchFlagNotResolved {
+                        parent_codec: parent.name.clone(),
+                        embedded_alias: embed_alias.clone(),
+                        flag_source: dispatch.flag_source.clone(),
+                        detail: format!("carrier '{carrier_name}' is not declared on this codec"),
+                        candidates: available,
+                    },
+                ))
+                .at_line(dispatch.line));
             }
+        };
+
+        // (2) Flag exists on that carrier.
+        let flag_def = match carrier_field.flags.iter().find(|f| &f.name == flag_name) {
+            Some(f) => f,
+            None => {
+                let available: Vec<String> = carrier_field
+                    .flags
+                    .iter()
+                    .map(|f| format!("{}.{}", carrier_name, f.name))
+                    .collect();
+                return Err(ForgeError::Validation(Box::new(
+                    ValidationError::CodecVariantDispatchFlagNotResolved {
+                        parent_codec: parent.name.clone(),
+                        embedded_alias: embed_alias.clone(),
+                        flag_source: dispatch.flag_source.clone(),
+                        detail: format!(
+                            "flag '{flag_name}' is not declared on carrier '{carrier_name}'"
+                        ),
+                        candidates: available,
+                    },
+                ))
+                .at_line(dispatch.line));
+            }
+        };
+
+        // (3) Flag must not carry a static value=.
+        if let Some(static_value) = flag_def.value {
+            return Err(ForgeError::Validation(Box::new(
+                ValidationError::CodecVariantDispatchFlagHasStaticValue {
+                    parent_codec: parent.name.clone(),
+                    embedded_alias: embed_alias.clone(),
+                    carrier: carrier_name.clone(),
+                    flag: flag_name.clone(),
+                    static_value,
+                    value_text: flag_def.value_text.clone(),
+                },
+            ))
+            .at_line(flag_def.line));
+        }
+
+        // (4) Flag width must encode the arm count.
+        if let Some(arm_count) = imported_variant_arm_count {
+            let flag_width = flag_def.width.max(1);
+            let max_values: u64 = if flag_width >= 64 {
+                u64::MAX
+            } else {
+                1u64 << flag_width
+            };
+            if (arm_count as u64) > max_values {
+                return Err(ForgeError::Validation(Box::new(
+                    ValidationError::CodecVariantDispatchBitWidthMismatch {
+                        parent_codec: parent.name.clone(),
+                        embedded_alias: embed_alias.clone(),
+                        embedded_codec: imp.document_name.clone(),
+                        carrier: carrier_name.clone(),
+                        flag: flag_name.clone(),
+                        flag_width,
+                        max_values,
+                        arm_count,
+                    },
+                ))
+                .at_line(flag_def.line));
+            }
+        }
+
+        // (5) Carrier declared before an embed that uses the import.
+        if let UseSite::Embed {
+            field: embedded_field,
+            index: embedded_index,
+        } = &body_use.site
+        {
+            if carrier_index > *embedded_index {
+                return Err(ForgeError::Validation(Box::new(
+                    ValidationError::CodecVariantDispatchCarrierAfterEmbed {
+                        parent_codec: parent.name.clone(),
+                        embedded_alias: embed_alias.clone(),
+                        embedded_field: embedded_field.clone(),
+                        carrier: carrier_name.clone(),
+                        flag: flag_name.clone(),
+                        carrier_index,
+                        embedded_index: *embedded_index,
+                    },
+                ))
+                .at_line(carrier_field.line)
+                .related_row(
+                    RelatedRole::MustFollow,
+                    body_use.line,
+                    Some(embedded_field.clone()),
+                ));
+            }
+        }
+
+        // (6) A flag inside the variant's own tag, at an arm or the default
+        // arm: the values the tag gives it name arms of the body.
+        let Some(partition) = &partition else {
+            continue;
+        };
+        if imp.codec_variant_has_catch_all {
+            continue;
+        }
+        let named: std::collections::BTreeSet<u64> = imp
+            .codec_variant_arms_for_inversion
+            .iter()
+            .flatten()
+            .map(|arm| arm.value)
+            .collect();
+        let unmatched = match partition.dispatch_bits(&body_use.site, carrier_name, flag_def) {
+            Some(DispatchBits::Known { value }) => (!named.contains(&value)).then_some(value),
+            Some(DispatchBits::Held) => partition.default_unmatched(flag_def, &named),
+            Some(DispatchBits::Derived) | None => None,
+        };
+        if let Some(value) = unmatched {
+            return Err(ForgeError::Validation(Box::new(
+                ValidationError::CodecVariantDispatchArmTagUnmatched {
+                    parent_codec: parent.name.clone(),
+                    arm_value: body_use.site.arm_tag(),
+                    embedded_alias: embed_alias.clone(),
+                    embedded_codec: imp.document_name.clone(),
+                    carrier: carrier_name.clone(),
+                    flag: flag_name.clone(),
+                    value,
+                    named: named.into_iter().collect(),
+                },
+            ))
+            .at_line(body_use.line));
         }
     }
     Ok(())
@@ -19516,65 +19641,6 @@ fn validate_cross_codec_variant_dispatch(
 /// only as variant arm bodies (the dispatcher pattern) also surface
 /// — the dispatcher's local `header` carrier is exactly the kind of
 /// source the binds reach for.
-///
-/// RFC flag inversion + caller-tag variant shape — reject the
-/// variant-arm-body-is-caller-tag-dispatcher configuration. Walks
-/// `parent.variant.arms` (and the `<sce:default>` arm if present) and
-/// rejects any arm whose `body_alias` resolves to an import whose
-/// `codec_variant_is_caller_tag` is true. Caller-tag leaves require the
-/// caller to supply the dispatch tag positionally; in a variant-arm
-/// context there is no natural source for that tag (the parent
-/// dispatcher uses its own tag to select WHICH arm, not to forward
-/// onward), so codegen would emit a call missing the tag arg →
-/// downstream rustc/g++/etc. arity mismatch. Rejecting upstream gives
-/// the author a typed diagnostic with the structural repair (add
-/// `tag=` to the inner codec, or expose it via `<sce:embed>` instead).
-///
-/// Walks BOTH enumerated arms and the catch-all `<sce:default>` arm
-/// since both go through the same arm-body codegen call site and have
-/// the same arity requirement.
-fn validate_cross_codec_variant_arm_not_caller_tag(
-    parent: &CodecModel,
-    imports: &[ImportContext],
-) -> Result<(), ForgeError> {
-    use crate::forge::error::ValidationError;
-    let variant = match parent.variant.as_ref() {
-        Some(v) => v,
-        None => return Ok(()),
-    };
-    let check_arm =
-        |arm: &crate::forge::model::VariantArm, arm_value: Option<u64>| -> Result<(), ForgeError> {
-            let imp = match imports.iter().find(|i| i.alias == arm.body_alias) {
-                Some(i) => i,
-                None => return Ok(()),
-            };
-            if imp.codec_variant_is_caller_tag {
-                // On the arm, whose `type=` names the import.
-                return Err(ForgeError::Validation(Box::new(
-                    ValidationError::CodecVariantArmBodyCallerTagUnsupported {
-                        parent_codec: parent.name.clone(),
-                        arm_value,
-                        embedded_alias: arm.body_alias.clone(),
-                        embedded_codec: imp.document_name.clone(),
-                    },
-                ))
-                .at_line(arm.line));
-            }
-            Ok(())
-        };
-    for arm in &variant.arms {
-        check_arm(arm, Some(arm.value))?;
-    }
-    if let Some(default_arm) = variant.default_arm.as_ref() {
-        // The `<sce:default>` catch-all has no specific arm value;
-        // pass `None` so the diagnostic surfaces "<default>" rather
-        // than a sentinel 0x00 that would collide with a real
-        // enumerated arm value=0x00 in the message.
-        check_arm(default_arm, None)?;
-    }
-    Ok(())
-}
-
 fn validate_cross_codec_flag_bind(
     parent: &CodecModel,
     imports: &[ImportContext],
@@ -29075,76 +29141,162 @@ fn decode_multibyte_unified(
     }
 }
 
-/// RFC §synth-5-B parent-tag carriers — analyze a parent codec's embed fields to
-/// discover which (carrier, flag) pairs need encode-time derivation
-/// from an embedded parent-tag variant arm.
+/// RFC §synth-5-B parent-tag carriers, docs/adr/0100 §1.2 — analyze where a
+/// parent codec uses a variant whose import declares `<sce:variant-dispatch>`,
+/// to discover which (carrier, flag) pairs need encode-time derivation from the
+/// arm the body holds.
 ///
-/// Walks `m.fields` for `BitSize::Embed` entries; for each whose
-/// import declares `<sce:variant-dispatch>`, resolves the bit/width
-/// from the parent's own flag layout and records one [`ParentTagDerivation`].
-/// Multiple embeds OR-ing onto the same parent carrier are grouped
+/// Walks every use of an import ([`crate::forge::codec_constraints::body_uses`]):
+/// the embedded fields, the arms of the codec's own variant and its
+/// `<sce:default>` arm. For each whose import declares a dispatch, resolves the
+/// bit/width from the parent's own flag layout and records one
+/// [`ParentTagDerivation`]. A dispatched flag inside the variant's own tag, at
+/// an arm or the default arm, is the tag's and not derived from the body
+/// ([`crate::forge::codec_constraints::DispatchBits`]), so it records none.
+/// Multiple uses OR-ing onto the same parent carrier are grouped
 /// downstream by `parent_tag_derivation_block` and `parent_tag_carrier_or_suffix_map`
 /// so each carrier emits exactly one local + one OR injection site.
 pub(crate) fn collect_parent_tag_derivations(
     m: &CodecModel,
     imports: &[ImportContext],
 ) -> Vec<ParentTagDerivation> {
+    use crate::forge::codec_constraints::{body_uses, DispatchBits, TagPartition, UseSite};
+    let partition = TagPartition::of(m);
+    // `validate_cross_codec_variant_dispatch` has already enforced carrier
+    // existence, flag existence, bit-width fit, no-static-value conflict, and
+    // declaration order, at every use.
+    let uses = body_uses(m, &|alias| {
+        imports
+            .iter()
+            .find(|i| i.alias == alias)
+            .and_then(|i| i.embed_dispatch.as_ref())
+            .map(|d| d.flag_source.clone())
+    });
     let mut out = Vec::new();
-    for f in &m.fields {
-        if !f.is_embed() {
+    for body_use in uses {
+        let Some((carrier_name, flag_name)) = body_use.dispatch else {
+            // No dispatch: either a non-variant import or a caller-tag leaf
+            // with no parent dispatch (the caller picks the arm).
+            continue;
+        };
+        let Some(imp) = imports.iter().find(|i| i.alias == body_use.alias) else {
+            continue;
+        };
+        let Some(carrier_field) = m.fields.iter().find(|cf| cf.id == carrier_name) else {
+            continue;
+        };
+        let Some(flag_def) = carrier_field.flags.iter().find(|fd| fd.name == flag_name) else {
+            continue;
+        };
+        let arms = match imp.codec_variant_arms_for_inversion.as_ref() {
+            Some(a) if !a.is_empty() => a.clone(),
+            _ => continue,
+        };
+        let inside_tag = partition
+            .as_ref()
+            .and_then(|p| p.dispatch_bits(&body_use.site, &carrier_name, flag_def))
+            .is_some_and(|bits| bits != DispatchBits::Derived);
+        if inside_tag {
             continue;
         }
-        let alias = match &f.embed_body_alias {
-            Some(a) => a,
-            None => continue,
+        let present_if = match &body_use.site {
+            UseSite::Embed { field, .. } => m
+                .fields
+                .iter()
+                .find(|f| &f.id == field)
+                .and_then(|f| f.present_if.clone()),
+            UseSite::Arm { .. } | UseSite::Default => None,
         };
-        let imp = match imports.iter().find(|i| i.alias == *alias) {
-            Some(i) => i,
-            None => continue,
-        };
-
-        // RFC parent-tag dispatch: prefer the new parent-side dispatch
-        // declaration (`<sce:variant-dispatch>` on the parent's import).
-        // The new path resolves bit/width/arms entirely from the
-        // parent's own model + the imported codec's variant arms — no
-        // dependency on the leaf's deprecated `tag="parent.X"` form.
-        // `validate_cross_codec_variant_dispatch` has already
-        // enforced carrier existence, flag existence, bit-width fit,
-        // no-static-value conflict, and declaration order.
-        if let Some(dispatch) = imp.embed_dispatch.as_ref() {
-            let (carrier_name, flag_name) = match dispatch.flag_source.split_once('.') {
-                Some((c, fl)) => (c.trim().to_string(), fl.trim().to_string()),
-                None => continue,
-            };
-            let carrier_field = match m.fields.iter().find(|cf| cf.id == carrier_name) {
-                Some(cf) => cf,
-                None => continue,
-            };
-            let flag_def = match carrier_field.flags.iter().find(|fd| fd.name == flag_name) {
-                Some(fd) => fd,
-                None => continue,
-            };
-            let arms = match imp.codec_variant_arms_for_inversion.as_ref() {
-                Some(a) if !a.is_empty() => a.clone(),
-                _ => continue,
-            };
-            out.push(ParentTagDerivation {
-                embed_field_id: f.id.clone(),
-                embed_alias: alias.clone(),
-                carrier_field_id: carrier_name,
-                carrier_flag: flag_name,
-                bit: flag_def.bit,
-                width: flag_def.width.max(1),
-                present_if: f.present_if.clone(),
-                arms,
-                catch_all: imp.codec_variant_has_catch_all,
-            });
-        }
-        // No `embed_dispatch` → this embed isn't parent-tag dispatched at
-        // the parent; either non-variant import or caller-tag leaf with
-        // no parent dispatch (caller picks the arm).
+        out.push(ParentTagDerivation {
+            site: body_use.site,
+            embed_alias: body_use.alias,
+            carrier_field_id: carrier_name,
+            carrier_flag: flag_name,
+            bit: flag_def.bit,
+            width: flag_def.width.max(1),
+            present_if,
+            arms,
+            catch_all: imp.codec_variant_has_catch_all,
+        });
     }
     out
+}
+
+/// Whether the backend of `lang` prints the constructs of identity dispatch
+/// (docs/adr/0100 §1.1, §1.2): a tag that leaves flags out, and a dispatch at
+/// an arm or at the `<sce:default>` arm. The Rust printer prints them, from the
+/// plan's facts ([`crate::forge::codec_constraints::TagPartition`],
+/// [`crate::forge::codec_constraints::body_uses`],
+/// [`crate::forge::codec_constraints::DispatchBits`]); every other backend
+/// refuses them by name until its step of the record's landing order.
+pub(crate) fn prints_identity_dispatch(lang: crate::generator::Language) -> bool {
+    matches!(lang, crate::generator::Language::Rust)
+}
+
+/// docs/adr/0100 §1.1, §1.2: the sentence `generate` refuses the codec `m`
+/// with on `lang` for a construct of identity dispatch its backend does not
+/// print ([`prints_identity_dispatch`]), or `None` where `m` holds none or
+/// the backend prints them: a `<sce:variant tag-except>`, and an arm or the
+/// `<sce:default>` arm whose import carries a `<sce:variant-dispatch>` or whose
+/// body is a variant whose tag its caller supplies. Each is refused by name and
+/// never generated wrong; the conformance schedule reads this same sentence
+/// ([`crate::codec_identity_dispatch_refusal_file`]), so no lane runs a case
+/// its backend refuses.
+pub(crate) fn identity_dispatch_refusal(
+    lang: crate::generator::Language,
+    m: &CodecModel,
+    imports: &[ImportContext],
+) -> Option<String> {
+    if prints_identity_dispatch(lang) {
+        return None;
+    }
+    let variant = m.variant.as_ref()?;
+    let lowering = |construct: String| {
+        format!(
+            "codec '{}': {construct} has no {lang:?} lowering yet",
+            m.name
+        )
+    };
+    if !variant.tag_except.is_empty() {
+        let field = variant.tag_field.as_deref().unwrap_or_default();
+        let spelled = variant
+            .tag_except
+            .iter()
+            .map(|flag| format!("{field}.{flag}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        return Some(lowering(format!(
+            "a <sce:variant tag=\"{field}\" tag-except=\"{spelled}\">"
+        )));
+    }
+    let arms = variant
+        .arms
+        .iter()
+        .map(|arm| (format!("the arm value={:#x}", arm.value), arm))
+        .chain(
+            variant
+                .default_arm
+                .iter()
+                .map(|arm| ("the <sce:default> arm".to_string(), arm)),
+        );
+    for (label, arm) in arms {
+        let Some(imp) = imports.iter().find(|i| i.alias == arm.body_alias) else {
+            continue;
+        };
+        if imp.embed_dispatch.is_some() {
+            return Some(lowering(format!(
+                "{label}, whose import '{}' carries a <sce:variant-dispatch>,",
+                arm.body_alias
+            )));
+        }
+        if imp.codec_variant_is_caller_tag {
+            return Some(lowering(format!(
+                "{label}, whose body '{}' is a variant whose tag its caller supplies,",
+                arm.body_alias
+            )));
+        }
+    }
+    None
 }
 
 /// RFC §synth-5-B parent-tag dispatch — one (embed → carrier) derivation. A parent codec
@@ -29170,7 +29322,10 @@ pub(crate) fn collect_parent_tag_derivations(
 /// ([`parent_tag_unsaid_with`]), as a decode that read the frame left them.
 #[derive(Debug, Clone)]
 pub(crate) struct ParentTagDerivation {
-    pub(crate) embed_field_id: String,
+    /// Where the import is used: an embedded field, or an arm or the default
+    /// arm of the codec's own variant (docs/adr/0100 §1.2).
+    pub(crate) site: crate::forge::codec_constraints::UseSite,
+    /// The import alias of the dispatched body's codec.
     pub(crate) embed_alias: String,
     pub(crate) carrier_field_id: String,
     /// The flag of the carrier whose bit-range the embed's active arm fills.
@@ -29187,6 +29342,21 @@ pub(crate) struct ParentTagDerivation {
 }
 
 impl ParentTagDerivation {
+    /// The embedded field the derivation is of. A backend that prints from
+    /// its template asks it only of a codec it renders, and it refuses a
+    /// dispatch at an arm before it renders ([`identity_dispatch_refusal`]);
+    /// the Rust backend, which prints one, reads the plan and not this.
+    pub(crate) fn embed_field(&self) -> &str {
+        match &self.site {
+            crate::forge::codec_constraints::UseSite::Embed { field, .. } => field,
+            crate::forge::codec_constraints::UseSite::Arm { .. }
+            | crate::forge::codec_constraints::UseSite::Default => unreachable!(
+                "a dispatch at an arm is refused before a template backend renders the codec \
+                 (identity_dispatch_refusal)"
+            ),
+        }
+    }
+
     /// The bits of the carrier's byte the flag the embed fills holds, in place.
     fn filled(&self) -> u64 {
         (((1u64 << self.width) - 1) << self.bit) & 0xFF
@@ -29209,7 +29379,7 @@ fn parent_tag_unsaid_with<'d>(
     let others: Vec<&'d ParentTagDerivation> = items
         .iter()
         .copied()
-        .filter(|o| o.carrier_flag == d.carrier_flag && o.embed_field_id != d.embed_field_id)
+        .filter(|o| o.carrier_flag == d.carrier_flag && o.site != d.site)
         .collect();
     others
         .iter()
@@ -29350,7 +29520,7 @@ fn parent_tag_match_term_kotlin(
     items: &[&ParentTagDerivation],
     imports: &[ImportContext],
 ) -> String {
-    let snake = filters::to_snake_case(d.embed_field_id.clone());
+    let snake = filters::to_snake_case(d.embed_field().to_string());
     let embed_pascal = parent_tag_embed_pascal(d, imports);
     let mask: u64 = (1u64 << d.width) - 1;
     // The name the catch-all's entry reads the body by: the lambda's `it`
@@ -29393,7 +29563,7 @@ fn parent_tag_match_term_kotlin(
                         .map(|o| {
                             format!(
                                 "this.{} == null",
-                                filters::to_snake_case(o.embed_field_id.clone())
+                                filters::to_snake_case(o.embed_field().to_string())
                             )
                         })
                         .collect::<Vec<_>>()
@@ -29431,7 +29601,7 @@ fn parent_tag_switch_block_go(
     local: &str,
     imports: &[ImportContext],
 ) -> String {
-    let pascal = filters::to_pascal_case(d.embed_field_id.clone());
+    let pascal = filters::to_pascal_case(d.embed_field().to_string());
     let mask: u64 = (1u64 << d.width) - 1;
     // A gated embed is read once, where it is present, into a local the arms
     // dispatch on; an ungated one is the struct's own member.
@@ -29485,7 +29655,7 @@ fn parent_tag_switch_block_go(
                             .iter()
                             .map(|o| format!(
                                 "!s.{}.IsPresent()",
-                                filters::to_pascal_case(o.embed_field_id.clone())
+                                filters::to_pascal_case(o.embed_field().to_string())
                             ))
                             .collect::<Vec<_>>()
                             .join(" && ")
@@ -29550,7 +29720,7 @@ fn parent_tag_switch_block_c11(
     imports: &[ImportContext],
 ) -> String {
     let embed_pascal = parent_tag_embed_pascal(d, imports);
-    let snake = filters::to_snake_case(d.embed_field_id.clone());
+    let snake = filters::to_snake_case(d.embed_field().to_string());
     let mask: u64 = (1u64 << d.width) - 1;
     let mut switch_block = format!("    switch (self->{snake}.body.kind) {{\n");
     for arm in &d.arms {
@@ -36009,19 +36179,25 @@ pub fn generate_swift_with_imports(
         // The unit of an entry codec of a list, read where the import is resolved, through
         // the lists it holds in turn. A CBOR map and a content-line component are refused in
         // their encoding's one shared sentence, which the conformance schedule reads too.
-        ForgeDocument::Codec(m) => swift_codec::document_refusal(m, &|alias| {
-            imports
-                .iter()
-                .find(|import| import.alias == alias)
-                .and_then(|import| {
-                    import.swift_unlowered.clone().or_else(|| {
-                        import
-                            .embed_dispatch
-                            .as_ref()
-                            .and_then(|_| swift_codec::dispatch_outside_an_embed(m, alias))
-                    })
+        // A construct of identity dispatch (docs/adr/0100) is refused by the one
+        // sentence every backend gives, before what is Swift's own.
+        ForgeDocument::Codec(m) => {
+            identity_dispatch_refusal(Language::Swift, m, imports).or_else(|| {
+                swift_codec::document_refusal(m, &|alias| {
+                    imports
+                        .iter()
+                        .find(|import| import.alias == alias)
+                        .and_then(|import| {
+                            import.swift_unlowered.clone().or_else(|| {
+                                import
+                                    .embed_dispatch
+                                    .as_ref()
+                                    .and_then(|_| swift_codec::dispatch_outside_an_embed(m, alias))
+                            })
+                        })
                 })
-        }),
+            })
+        }
         // A timer is a period, a fire event and two optional hooks over the runtime's
         // clock, none of which depends on a type Swift has yet to spell.
         ForgeDocument::Timer(_) => None,
@@ -54829,6 +55005,7 @@ mod tests {
             codec_variant_has_default_arm: None,
             codec_variant_has_catch_all: false,
             codec_variant_is_caller_tag: false,
+            codec_tag_partition: None,
             codec_flag_inputs: Vec::new(),
             flag_binds: Vec::new(),
             enum_qualified_type: qualified.to_string(),
@@ -55781,6 +55958,7 @@ mod tests {
                 codec_variant_has_default_arm: None,
                 codec_variant_has_catch_all: false,
                 codec_variant_is_caller_tag: false,
+                codec_tag_partition: None,
                 codec_flag_inputs: Vec::new(),
                 flag_binds: Vec::new(),
                 enum_qualified_type: String::new(),
@@ -55862,6 +56040,7 @@ mod tests {
                 codec_variant_has_default_arm: None,
                 codec_variant_has_catch_all: false,
                 codec_variant_is_caller_tag: false,
+                codec_tag_partition: None,
                 codec_flag_inputs: Vec::new(),
                 flag_binds: Vec::new(),
                 enum_qualified_type: String::new(),

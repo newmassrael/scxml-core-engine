@@ -16,7 +16,11 @@
 //! - the tag partition of a variant on a whole own field: the discriminant's
 //!   mask and domain, the named arms, the tags the default arm is admitted
 //!   with, and the bits a dispatched use inside the tag takes
-//!   ([`TagPartition`]).
+//!   ([`TagPartition`]);
+//! - every use of an imported codec as a body, an embed, an arm or the default
+//!   arm, with the flag a `<sce:variant-dispatch>` on its import names there
+//!   ([`body_uses`]), and how an arm's use comes by those bits
+//!   ([`DispatchBits`]).
 
 use crate::forge::model::{CodecField, CodecModel, FlagDef, VariantArm};
 
@@ -364,6 +368,163 @@ impl TagPartition {
     }
 }
 
+/// Where a codec uses a codec it imports as a body (docs/adr/0100 §1.2): an
+/// embedded field, an arm of its own variant, or its `<sce:default>` arm. A
+/// `<sce:variant-dispatch>` on the import applies at every one of them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UseSite {
+    /// The embedded field `field`, at `index` among the codec's fields.
+    Embed {
+        /// The field's id.
+        field: String,
+        /// Its place in declaration order.
+        index: usize,
+    },
+    /// The arm of the codec's own variant chosen by `tag`.
+    Arm {
+        /// The arm's tag.
+        tag: u64,
+    },
+    /// The codec's `<sce:default>` arm.
+    Default,
+}
+
+impl UseSite {
+    /// The arm's tag at an arm, `None` at the default arm and at an embed.
+    pub fn arm_tag(&self) -> Option<u64> {
+        match self {
+            UseSite::Arm { tag } => Some(*tag),
+            UseSite::Embed { .. } | UseSite::Default => None,
+        }
+    }
+
+    /// Whether the use is an arm or the default arm of the codec's variant.
+    pub fn is_arm(&self) -> bool {
+        !matches!(self, UseSite::Embed { .. })
+    }
+
+    /// The use as a table of roles names it: the embedded field's id,
+    /// `<arm 0x..>` or `<default>`.
+    pub fn label(&self) -> String {
+        match self {
+            UseSite::Embed { field, .. } => field.clone(),
+            UseSite::Arm { tag } => format!("<arm {tag:#x}>"),
+            UseSite::Default => "<default>".to_string(),
+        }
+    }
+}
+
+/// One use of an imported codec as a body, and the flag its import's
+/// `<sce:variant-dispatch flag="carrier.flag">` names, if any.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BodyUse {
+    /// Where the body is used.
+    pub site: UseSite,
+    /// The import alias of the body's codec.
+    pub alias: String,
+    /// The dispatch the import declares, as `(carrier, flag)`.
+    pub dispatch: Option<(String, String)>,
+    /// The row of the element that uses the body: the embed's field, or the
+    /// arm.
+    pub line: Option<u32>,
+}
+
+/// Every use of an imported codec as a body in `model`, in order: its
+/// embedded fields, then its variant's arms and its `<sce:default>` arm.
+/// `dispatch_of` answers, for an import alias, the dotted flag its
+/// `<sce:variant-dispatch>` names. The one walk the validator, the roles and
+/// the plan read, so a dispatch holds wherever its import is used.
+pub fn body_uses(model: &CodecModel, dispatch_of: &dyn Fn(&str) -> Option<String>) -> Vec<BodyUse> {
+    let dispatch = |alias: &str| {
+        dispatch_of(alias).and_then(|source| {
+            source
+                .split_once('.')
+                .map(|(carrier, flag)| (carrier.trim().to_string(), flag.trim().to_string()))
+        })
+    };
+    let mut uses: Vec<BodyUse> = model
+        .fields
+        .iter()
+        .enumerate()
+        .filter(|(_, field)| field.is_embed())
+        .filter_map(|(index, field)| {
+            let alias = field.embed_body_alias.as_deref()?;
+            Some(BodyUse {
+                site: UseSite::Embed {
+                    field: field.id.clone(),
+                    index,
+                },
+                alias: alias.to_string(),
+                dispatch: dispatch(alias),
+                line: field.line,
+            })
+        })
+        .collect();
+    if let Some(variant) = &model.variant {
+        for arm in &variant.arms {
+            uses.push(BodyUse {
+                site: UseSite::Arm { tag: arm.value },
+                alias: arm.body_alias.clone(),
+                dispatch: dispatch(&arm.body_alias),
+                line: arm.line,
+            });
+        }
+        if let Some(default_arm) = &variant.default_arm {
+            uses.push(BodyUse {
+                site: UseSite::Default,
+                alias: default_arm.body_alias.clone(),
+                dispatch: dispatch(&default_arm.body_alias),
+                line: default_arm.line,
+            });
+        }
+    }
+    uses
+}
+
+/// How the bits a dispatch at an arm or at the default arm names are come by
+/// on encode (docs/adr/0100 §1.2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DispatchBits {
+    /// The flag lies outside the variant's tag: it is derived from the arm the
+    /// body holds, as an embed's is.
+    Derived,
+    /// The flag lies inside the tag of a known arm: its value is `value`, the
+    /// tag's bits, so the body's arm is the one chosen by it, known at build.
+    Known {
+        /// The flag's value in the arm's tag.
+        value: u64,
+    },
+    /// The flag lies inside the tag at the default arm: the arm's value is the
+    /// pair of its tag and its body, the body's arm held to the one the tag's
+    /// bits name.
+    Held,
+}
+
+impl TagPartition {
+    /// How a use at an arm or the default arm of this variant comes by the
+    /// bits of the dispatched flag `flag` of the carrier `carrier`; `None`
+    /// at an embed, which derives them as it always has.
+    pub fn dispatch_bits(
+        &self,
+        site: &UseSite,
+        carrier: &str,
+        flag: &FlagDef,
+    ) -> Option<DispatchBits> {
+        if !site.is_arm() {
+            return None;
+        }
+        if carrier != self.field || !self.covers(flag) {
+            return Some(DispatchBits::Derived);
+        }
+        Some(match site {
+            UseSite::Arm { tag } => DispatchBits::Known {
+                value: self.bits_of(*tag, flag),
+            },
+            UseSite::Default | UseSite::Embed { .. } => DispatchBits::Held,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -582,5 +743,54 @@ mod tests {
                 .replace(r#"value="0x33""#, r#"value="0x3""#),
         );
         assert_eq!(TagPartition::of(&model), None);
+    }
+    #[test]
+    fn a_dispatch_on_an_import_is_read_at_every_use_of_it() {
+        let model = codec(ENTRY);
+        let uses = body_uses(&model, &|alias| {
+            (alias == "unknown_body").then(|| "header.enc".to_string())
+        });
+        let sites: Vec<(UseSite, &str)> = uses
+            .iter()
+            .map(|u| (u.site.clone(), u.alias.as_str()))
+            .collect();
+        assert_eq!(
+            sites,
+            vec![
+                (UseSite::Arm { tag: 0x21 }, "qos"),
+                (UseSite::Arm { tag: 0x42 }, "timestamp"),
+                (UseSite::Arm { tag: 0x33 }, "node_id"),
+                (UseSite::Default, "unknown_body"),
+            ]
+        );
+        assert_eq!(
+            uses[3].dispatch,
+            Some(("header".to_string(), "enc".to_string()))
+        );
+        assert!(uses[..3].iter().all(|u| u.dispatch.is_none()));
+    }
+
+    #[test]
+    fn a_dispatched_flag_inside_the_tag_is_known_at_an_arm_and_held_at_the_default() {
+        let (partition, header) = entry();
+        let enc = flag(&header, "enc");
+        assert_eq!(
+            partition.dispatch_bits(&UseSite::Arm { tag: 0x42 }, "header", enc),
+            Some(DispatchBits::Known { value: 2 })
+        );
+        assert_eq!(
+            partition.dispatch_bits(&UseSite::Default, "header", enc),
+            Some(DispatchBits::Held)
+        );
+        // Z is left out of the tag: a dispatch on it is derived from the body.
+        assert_eq!(
+            partition.dispatch_bits(&UseSite::Default, "header", flag(&header, "Z")),
+            Some(DispatchBits::Derived)
+        );
+        let embed = UseSite::Embed {
+            field: "body".to_string(),
+            index: 1,
+        };
+        assert_eq!(partition.dispatch_bits(&embed, "header", enc), None);
     }
 }

@@ -1189,7 +1189,7 @@ fn parent_tag_locals(derivations: &[ParentTagDerivation]) -> Vec<String> {
             .collect();
         let local = parent_tag_local(index);
         let mask = (1u64 << d.width) - 1;
-        let embed = &d.embed_field_id;
+        let embed = d.embed_field();
         lines.push(format!("        let {local}: UInt8"));
         let (held, pad) = if d.present_if.is_some() {
             lines.push(format!("        if let held = self.{embed} {{"));
@@ -1230,7 +1230,7 @@ fn parent_tag_locals(derivations: &[ParentTagDerivation]) -> Vec<String> {
                     } else {
                         let none = others
                             .iter()
-                            .map(|o| format!("self.{} == nil", o.embed_field_id))
+                            .map(|o| format!("self.{} == nil", o.embed_field()))
                             .collect::<Vec<_>>()
                             .join(" && ");
                         format!("({none}) ? ({kept}) : 0")

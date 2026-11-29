@@ -12088,7 +12088,8 @@ Codes that the author can avoid by writing a better SCXML /
 | `codec/variant-duplicate-default-arm` | Validation |
 | `codec/variant-arm-mid-mismatch` | Validation |
 | `codec/variant-arm-inner-mid-undeclared` | Validation |
-| `codec/variant-arm-body-caller-tag-unsupported` | Validation |
+| `codec/variant-dispatch-arm-tag-unmatched` | Validation |
+| `codec/constraint-on-derived-element` | Validation |
 | `codec/variant-no-default-arm` | Validation |
 | `codec/variant-feature-on-required-arm` | Validation |
 | `codec/variant-default-overlay-arm-not-declared` | Validation |
