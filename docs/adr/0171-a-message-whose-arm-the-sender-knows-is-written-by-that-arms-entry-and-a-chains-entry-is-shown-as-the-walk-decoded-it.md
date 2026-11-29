@@ -174,15 +174,26 @@ holds the decoded view, which borrows the frame for `'f`.
 rule and hook, so in each instance the site a hook is shown is a constant, and a hook's comparison of it with another
 site's constant is a comparison of two constants, which the instance folds.
 
-### 6. An embedded body inside a length (R1)
+### 6. An embedded body inside a length (R1): the grammar has it, `sce:length-from`
 
-`<sce:embed>` gains `sce:length-prefix="vle"`: the embedded codec's frame is preceded by its length in bytes, as a
-vle. The writer counts the body with the embedded codec's own writer run into a counting sink (`count_source`, or
-`count_{arm}` where the parent writes an arm), writes the length, then the body; the reader reads the length, reads the
-body within that many bytes (a sub-reader of exactly that span, ADR 0143), and refuses a body that does not fill it. The
-embedded codec's frame is its own: the length is the parent's field and the body reads no byte past it. Every backend
-reads and writes it (ADR 0010 decision 2); the grammar's schema, the parser's checks and the conformance fixtures land
-with it.
+R1 is met by a construct the grammar already holds, and this record adds none. `<sce:embed sce:length-from="<id>">`
+names a sibling integer field declared before the embed (a vle, typically). The sibling is derived
+(`codec_roles::Derivation::EncodedLengthOf`, ADR 0058 §1): the encode computes it as the length of the embedded body's
+frame, counted by the body's own writer, writes it, then writes the body; the decode reads the body from a sub-window of
+exactly that many bytes, so the body reads no byte past it. A value states the length
+only where a gate leaves the body out, as with a `length-ref` field's length. Every backend reads and writes it, and
+the corpus holds it in the shape R1 names: `codec_zenoh_source_info_ext` (a vle size, then a source-info body within
+it), `codec_zenoh_timestamp_ext`, `codec_present_if_length_from` (the same, gated) and
+`codec_zenoh_decl_ext_keyexpr`.
+
+A consumer describes a ZBuf extension whose body is a codec of its own as that pair: the size field and the embed
+bounded by it, the body's codec its fields (a query value's encoding, then its payload as the rest of the window). A
+body that is a variant is written through the arm entry of decision 2 like any embedded body; the parent's length is the
+count of what the body's writer writes.
+
+Refused: a second spelling, `sce:length-prefix="vle"` on the embed with no named field, as R1 suggested. It states the
+same wire with a field the document does not name, and two spellings of one shape are two paths through the parser,
+the plan and seven backends that must agree. The named field is also what a view reads the declared size from.
 
 ### 7. A bytes field presented as several slices (R2)
 
@@ -251,7 +262,7 @@ not change the verdict of the criteria.
   both ways and compares the bytes (step 2's test).
 - `ChainHook` is a trait of the entry type: a consumer's hook is written once per entry type its reads reach. A hook of
   one entry type can no longer be handed to a read that reaches another, which is the compile error it should be.
-- R1 is a grammar construct and lands in every backend; R2 and R6 are interfaces of the backends whose writers are
+- R1 is the existing `sce:length-from` (decision 6); R2 and R6 are interfaces of the backends whose writers are
   instantiated per source type: Rust in this record, C++ in a landing of its own that reads the same plan facts.
 
 ## Alternatives considered
@@ -281,7 +292,7 @@ not change the verdict of the criteria.
 3. R6: decisions 1 and 2 in the Rust printer; a conformance test that writes every arm of every codec with a variant
    through its entry and through `write_source` and compares the bytes and the counts; the goldens.
 4. R2: `ByteRun` and the bytes accessor; goldens and the conformance lane.
-5. R1: the grammar, the parser, the plan, every backend's reader and writer, the conformance fixtures.
+5. R1: no change to the generator (decision 6); the consumer describes its ZBuf bodies with `sce:length-from`.
 6. The runtime's one vle reader and one vle writer (ADR 0138), named by the attribution above: the callers of
    `SceCursor::read_vle_inner` and `encode_vle` read through the reader's and the sink's one function.
 7. Each step measured by the consumer on the criteria; the verdict recorded here.
