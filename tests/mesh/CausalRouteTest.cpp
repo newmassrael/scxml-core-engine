@@ -191,14 +191,14 @@ TEST(CausalRouteTest, AVectorIsAnsweredByThePartnerItNamesAlone) {
     const auto vector = laptop.announce(id(5), 10);
     ASSERT_TRUE(vector.has_value());
     const MeshEnvelope asked = overTheWire(*vector);
-    EXPECT_EQ(asked.causal_partner, std::optional<std::array<std::uint8_t, 16>>(replica(1).id));
+    EXPECT_EQ(asked.causal_partner, (std::optional<std::array<std::uint8_t, 16>>(replica(1).id)));
     EXPECT_TRUE(tablet.receive(asked).send.empty());
     const CausalReceipt answer = phone.receive(asked);
     ASSERT_EQ(answer.send.size(), 1u);
     EXPECT_EQ(types(laptop.receive(overTheWire(answer.send[0])).deliver), std::vector<std::string>{"edit"});
     const auto next = laptop.announce(id(6), 20);
     ASSERT_TRUE(next.has_value());
-    EXPECT_EQ(overTheWire(*next).causal_partner, std::optional<std::array<std::uint8_t, 16>>(replica(3).id));
+    EXPECT_EQ(overTheWire(*next).causal_partner, (std::optional<std::array<std::uint8_t, 16>>(replica(3).id)));
 }
 
 // The period. Red if a route is never owed a vector again once it announced:

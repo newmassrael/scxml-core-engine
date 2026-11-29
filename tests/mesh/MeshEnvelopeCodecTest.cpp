@@ -687,7 +687,7 @@ TEST(MeshEnvelopeCodecTest, CausalPartnerIsWrittenAsKey22AndReadBack) {
 
     MeshEnvelope decoded;
     ASSERT_TRUE(SCE::Mesh::decodeEnvelope(bytes.data(), bytes.size(), decoded));
-    EXPECT_EQ(decoded.causal_partner, std::optional<std::array<uint8_t, 16>>(partner));
+    EXPECT_EQ(decoded.causal_partner, (std::optional<std::array<uint8_t, 16>>(partner)));
     EXPECT_EQ(env, decoded);
     const auto replica = SCE::Mesh::envelopeCausalPartner(decoded);
     ASSERT_TRUE(replica.has_value());
