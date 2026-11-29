@@ -95,6 +95,7 @@ pub const WITNESS_TREES: &[&str] = &[
     "backends/rust/portable-bytes/src",
     "backends/rust/decimal/src",
     "backends/rust/regexp/src",
+    "backends/rust/view-reference/src",
 ];
 
 /// The directory of the run-time files the binary compiles in without the
@@ -408,12 +409,13 @@ mod tests {
     }
 
     /// One file in each tree of the local packages the generator links.
-    const LINKED_PACKAGE_SOURCES: [&str; 5] = [
+    const LINKED_PACKAGE_SOURCES: [&str; 6] = [
         "backends/rust/runtime/src/lib.rs",
         "backends/rust/runtime/generated/mod.rs",
         "backends/rust/portable-bytes/src/lib.rs",
         "backends/rust/decimal/src/lib.rs",
         "backends/rust/regexp/src/lib.rs",
+        "backends/rust/view-reference/src/lib.rs",
     ];
 
     #[test]
