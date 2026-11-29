@@ -1523,7 +1523,7 @@ mod tests {
     }
 
     /// A call of the host changes no value and puts nothing on a queue
-    /// (`docs/formal/HostCall.tla`), so the second encoding writes nothing of
+    /// (docs/adr/0156, D17), so the second encoding writes nothing of
     /// it: a document whose content calls the host has the model of the same
     /// document without the calls. Turns red if a call is refused here, or
     /// changes a control or an edge.

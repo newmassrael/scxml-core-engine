@@ -17,7 +17,7 @@
 //!   state by state over the module's variables and step by step, with the
 //!   initial states, and not up to isomorphism. A model whose graph differs is
 //!   refused with the first state or step that differs. The calls of the host
-//!   a step told (`told.called`, `docs/formal/HostCall.tla`) are left out of
+//!   a step told (`told.called`, docs/adr/0156, D17) are left out of
 //!   TLC's states ([`without_calls`]): no step reads them, and the JANI model
 //!   writes nothing of them.
 //! - **The runs are accepted by both (D4.2).** Every recorded run a traces
@@ -270,7 +270,7 @@ fn unescaped(label: &str) -> String {
 }
 
 /// The field of AppendixD.tla's `told` that holds the calls of the host the
-/// step made (`docs/formal/HostCall.tla`).
+/// step made (docs/adr/0156, D17).
 const CALLED: &str = "called";
 
 /// `state` without the calls of the host its step told: a call changes no
@@ -1020,7 +1020,7 @@ mod tests {
             told
         };
         let call = Value::record([
-            ("op", Value::string("open")),
+            ("action", Value::string("open")),
             ("args", Value::Seq(Vec::new())),
         ]);
         // As TLC writes them, each state with the calls its step told; the

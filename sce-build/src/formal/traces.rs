@@ -856,10 +856,10 @@ mod tests {
             fixture.put(&format!("{module}.tla"), text);
         }
         assert_eq!(fixture.declared(&fixture.manifest()), Vec::<String>::new());
-        fixture.put("HostCall.tla", "---- MODULE HostCall ----\n====\n");
+        fixture.put("AppendixD.tla", "---- MODULE AppendixD ----\n====\n");
         one_problem(
             &fixture.declared(&fixture.manifest()),
-            "HostCall.tla is not the semantics this judge carries",
+            "AppendixD.tla is not the semantics this judge carries",
         );
     }
 
@@ -952,7 +952,7 @@ mod tests {
     }
 
     /// The run trace format states no call of the host
-    /// (`docs/formal/HostCall.tla`), so each step is held to what `told` says
+    /// (docs/adr/0156, D17), so each step is held to what `told` says
     /// of its exits, rows and entries, and never to `told` whole, whose calls
     /// a run that states none would contradict. Turns red if a step compares
     /// `told` whole again.

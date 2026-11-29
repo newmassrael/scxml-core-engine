@@ -59,7 +59,6 @@ pub const WITNESS_FILES: &[&str] = &[
     "backends/rust/runtime/src/policy.rs",
     "backends/rust/tests/src/harness.rs",
     "docs/formal/AppendixD.tla",
-    "docs/formal/HostCall.tla",
     "sce/include/scripting/ecma_semantics.lua",
     "sce/include/scripting/json_builtins.lua",
     "sce/include/static/StaticExecutionEngine.h",
