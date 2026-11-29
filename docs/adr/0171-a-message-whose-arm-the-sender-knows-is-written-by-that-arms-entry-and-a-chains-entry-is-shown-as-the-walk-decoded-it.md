@@ -53,9 +53,12 @@ form the consumer's sender or receiver needs.
   chains by hand rather than through the generated walk.
 - **SCE's own runtime (18,499 B):** `codec.rs` 5,491 B in 39 bodies, `reader.rs` 5,247 in 54, `bounded.rs` 3,141
   in 54, `storage.rs` 1,388, `view.rs` 1,011, `algorithm.rs` 996 (the key-expression algorithms, not a codec),
-  `membership.rs` 625. Two readers of a vle are linked: `SceCursor::read_vle_inner` (434 B) and
-  `SceReader::read_vle_inner` (81 B); and three writers: `encode_vle` (341 B), `SliceSink::write_vle_long` (92 B)
-  and each sink's own `write_vle_u64`. ADR 0138 states one of each.
+  `membership.rs` 625. Spread over 39 to 54 bodies each, these are the runtime's short forms held in place where a
+  body reads or writes (a ZInt of one or two bytes, a capacity test, a bound), which ADR 0140 holds in place on the hot
+  path and calls out of line elsewhere. The vle is already one decode and one encode (ADR 0138): the out-of-line
+  `SceCursor::read_vle_inner` (434 B) is the one decode, which `SceReader::read_vle_inner` (81 B) calls past its
+  one- and two-byte reads, and `encode_vle` (341 B) is the one encode, which a sink's `write_vle_long` (92 B) calls
+  past its one- and two-byte stores. Neither pair is a copy, and this record names no runtime change.
 
 The consumer asked for six changes (its codec lane, section 3). The owner ruled on each on 2026-11-29: R1, R2, R4, R5
 and R6 accepted; R3 refused as a build mode and kept as the generator's default rule. This record decides them.
@@ -293,7 +296,5 @@ not change the verdict of the criteria.
    through its entry and through `write_source` and compares the bytes and the counts; the goldens.
 4. R2: `ByteRun` and the bytes accessor; goldens and the conformance lane.
 5. R1: no change to the generator (decision 6); the consumer describes its ZBuf bodies with `sce:length-from`.
-6. The runtime's one vle reader and one vle writer (ADR 0138), named by the attribution above: the callers of
-   `SceCursor::read_vle_inner` and `encode_vle` read through the reader's and the sink's one function.
-7. Each step measured by the consumer on the criteria; the verdict recorded here.
-8. C++: decisions 1, 2 and 7 in the C++ printer, in a landing of its own.
+6. Each step measured by the consumer on the criteria; the verdict recorded here.
+7. C++: decisions 1, 2 and 7 in the C++ printer, in a landing of its own.
