@@ -251,6 +251,16 @@ fn a_deployed_set_with_imports_writes_each_machine_s_transport_as_generate_write
         writer.contains("follows: sce_rust_mesh::peers::Follows::NONE,"),
         "the pool that keeps the journal follows none:\n{writer}"
     );
+    // Neither machine has a peer, so each table imports only what it names: a
+    // host crate that includes it builds without an unused import.
+    for table in [&writer, &follower] {
+        let imports: Vec<&str> = table.lines().filter(|l| l.starts_with("use ")).collect();
+        assert_eq!(
+            imports,
+            ["use sce_rust_mesh::peers::Machine;"],
+            "a table with no peer imports only `Machine`:\n{table}"
+        );
+    }
 
     for (machine, document) in [("settings", &settings), ("company", &company)] {
         let alone = tmp.path().join(format!("alone_{machine}"));

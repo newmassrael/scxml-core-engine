@@ -36,9 +36,15 @@ sce_rust_mesh::peers::HttpsAuthenticator::{% if word == "bearer" %}Bearer{% elif
 // A host builds its router with `MACHINE.router()` and opens one connection per
 // `PeerLink` below; every rule about envelopes lives in `sce_rust_mesh`.
 
+{# A peer's types are named by every peer and by nothing else, so a machine with no peer
+   imports only `Machine`: a host crate's build stays free of unused imports. #}
+{% if peers or open_peers %}
 use sce_rust_mesh::inbound::Delivery;
 use sce_rust_mesh::peers::{Machine, Peer, PeerLink};
 use sce_rust_mesh::router::PeerConfig;
+{% else %}
+use sce_rust_mesh::peers::Machine;
+{% endif %}
 
 /// {{ machine }}'s side of the deployment.
 pub const MACHINE: Machine = Machine {
