@@ -1,6 +1,6 @@
 # ADR 0169 — Every document carries the proof obligations its generator derives, every obligation is discharged under a content-addressed cache, and the landing gate alone judges them
 
-- Status: Proposed (2026-11-29). Written under the owner's standing rule: the most long-term correct structure,
+- Status: Accepted (2026-11-29), with the settlements and amendments R1 to R4 of "Review and acceptance". Proposed the same day, written under the owner's standing rule: the most long-term correct structure,
   textbook in its foundations, cost ignored. The main session reviews it and accepts it, or returns it with its
   amendments. Amended before review (2026-11-29) by six additions the owner approved, relayed by the main session: D10
   to D15.
@@ -719,6 +719,69 @@ The reviewer settles each before acceptance.
    queue (proposed) or is judged in a lane of its own that still blocks its landing.
 8. **The spelling of a seam's error and timeout events** (D12), and whether `<sce:returns within>` is the contract's
    or the deployment's.
+
+## Review and acceptance (2026-11-29)
+
+The main session reviewed the record against its sources under the owner's standing rule: the most long-term correct
+structure, textbook in its foundations, cost ignored, forks decided without asking. The structure stands: the
+generator is the only deriver, the integrator is the only judge, the editor and the compiler alone are rejected as
+enforcement points for the reasons D1 gives, and every verdict says no more than was judged. Accepted with the
+settlements and the four amendments below, which bind the order of work.
+
+### The open questions, settled
+
+1. **Default budgets: 2^24 ticks for an algorithm call and 2^26 for a macrostep**, as proposed. They refuse the body of
+   2026-11-08 at 4096 entries by about two orders of magnitude and admit the linear body that replaced it
+   (`O(|known| * V)`, about 2.6e5 innermost tests at 4096 entries and a view of 64). A default is a class's budget
+   and not a promise about time: a document or a deployment that needs a tighter budget declares it (D2, item 5), and
+   one that needs a looser one declares that, which is visible in review and in the manifest.
+2. **ADR 0118's term is built by this record's step 1.** The algebra of a bound and of a cost is one module, written
+   once and read by both records. ADR 0118 stays Proposed and is amended to read the module, so its acceptance no
+   longer blocks this record and cannot fork the algebra.
+3. **`obligation/cost-over-budget` is a `validation` diagnostic** when the document and the limits `check` is
+   given decide it, which is every algorithm and every statechart judged alone. A budget a deployment declares per
+   reaction is judged at `generate`, where the deployment is read, as
+   `codegen/standard-host-bound-relation` is. One code, two stages, each the earliest at which its inputs exist.
+4. **Attestation.** One signing key per executor of the integrator, held on the integrator's hosts only. A record
+   signed by any other key, a developer's machine included, is never admitted: it is advice, as the editor's view is
+   (D1). The judge recomputes every record of a tool whose digest it has not judged before, and otherwise a uniform
+   sample of one record in 32 per judgment, the rate a setting of the integrator. A recomputation that disagrees
+   revokes the tool's digest (D6) and re-keys every record it signed.
+5. **`causal_cut` is bounded at 4096 now** (64 holders of a vector of at most 64 entries), the bound the matrix of a
+   view of 64 has, and the matrix clock moves to a record of its own once an algorithm's nested map lowers on every
+   backend. The incident becomes unrepresentable in step 1 without waiting for a new data structure.
+6. **ADR 0156 D7's syntactic rule is kept** as the condition under which a seam's bounded harness proof is complete,
+   and is no longer the definition of thinness (D11). A sufficient syntactic condition and a semantic definition do
+   not compete: the first makes a proof complete, the second says what the proof means.
+7. **An item whose fresh discharges exceed ADR 0160's budget waits in the queue**, as proposed. It is never judged in
+   a lane that lands it before its obligations are discharged, and it never lands unjudged.
+8. **The events of D12 are `error.seam.contract` and `error.seam.timeout`**, in the `error.*` namespace of
+   §scxml-5.10's platform errors (`error.execution`, `error.communication`), each carrying the seam, the call and
+   what was violated. `<sce:returns within>` is the contract's: the seam promises it. A deployment may tighten it
+   and may never loosen it, since a looser deadline would let a deployment break a guarantee the proof assumed
+   (refinement may strengthen a guarantee, never weaken it).
+
+### Amendments made in review
+
+- **R1. A change of a prover or of the generator is a candidate like any other.** A tool digest is part of every key
+  it discharges (D6), so a toolchain upgrade re-keys the records it touches, and the candidate that moves it lands
+  only when every re-keyed obligation is discharged under the new digest. Without this, "a red obligation on main is
+  impossible" (D7) would hold only between upgrades.
+- **R2. `formal/seam-decision` is a diagnosis, never the verdict.** The verdict of D11 is the first bullet: the
+  property holds under havoc seams or it does not. The classification of a counterexample by re-checking with a
+  choice left free from the same prefix names where the decision most likely lives. It never turns a refusal into an
+  acceptance, and a counterexample it cannot classify is reported as a violation of the document.
+- **R3. Under-derivation is the deriver's failure, and the deriver is in the trusted base.** D7's monotonicity
+  catches a derivation that narrows between two generators. It cannot catch an obligation no generator ever derived.
+  Each row of D2 and of D3's table therefore lands with a test that builds a document violating it and asserts the
+  refusal, so that every obligation the record names is shown to be derived. A row without such a test does not land.
+- **R4. The cost unit is held to measurement once per lane.** The tick table's worst case over the lanes (D8) is
+  checked by a test per lane that runs each intrinsic at its bounds and asserts the measured operation count is at
+  most the declared term. Without it, the claim that every lane meets the table would be stated and not checked.
+
+### Status
+
+Accepted (2026-11-29), with R1 to R4. Step 1 of the order of work starts with this acceptance.
 
 ## Sources
 
