@@ -2,9 +2,10 @@
 
 - Status: Accepted (2026-11-29) under the owner's standing rule, by the main session the owner delegated the decision
   to, after an independent review; amended on acceptance as listed in "Amended on acceptance".
-- Built: steps 1 and 2 of "Order of work" (`SCE_FORGE.md` §3.7; the grammar, the three declarations, the three
-  arguments and the command line's flags, with the codes of step 2). Until step 4 makes an instance, a generic and
-  every import of one are refused by name (`generate/unsupported-feature`) where they would be generated.
+- Built: steps 1 to 3 of "Order of work" (`SCE_FORGE.md` §3.7; the grammar, the three declarations, the three
+  arguments and the command line's flags, with the codes of step 2; the check once of D4, with the codes of step 3,
+  as "Decided while building" says). Until step 4 makes an instance, a generic and every import of one are refused by
+  name (`generate/unsupported-feature`) where they would be generated.
 - Date: 2026-11-28 (proposed); 2026-11-29 (accepted)
 - Written under the owner's standing rule (the most long-term correct structure, textbook in its foundations, cost
   ignored) and the owner's scope rule of 2026-11-22: a facility is built on the backends a consumer needs, Rust by
@@ -888,6 +889,64 @@ offers one.
 27. The downstream consumer's review, point 2: it accepts monomorphisation, every lane with C11, models of instances
     alone and the cost per instance in the manifest; Consequences adds that a microcontroller's flash for instances is
     measured as every unit's is.
+
+## Decided while building
+
+Step 3, the check once (D4). Each fork was decided by the textbook structure above and is recorded here.
+
+1. **Where it runs.** A generic is checked where it is read, by its document alone: the reader
+   (`parse_forge_with_imports`) runs `sce-build/src/forge/check_once.rs` after its read ledger has closed, so every
+   reader of a generic, an import's among them, meets a refusal at the generic's line. What an import passes is
+   checked where the importer's imports are read for generation (`compile_forge_from_parsed`), before any of them is
+   read as an instance: each argument's classes, a bound's `min`, an algorithm's signature, and the rules the
+   importer's own parameter meets at the import. The reader holds no directory to read an import from, so that half
+   cannot be the reader's.
+2. **The positions and the operations are two lists.** The positions are the table `check_once::RULES`, one row a
+   rule, each naming the classes any one of which entails its condition; a position with no row states no condition
+   (the generic is judged by assuming the worst only where the language states a condition, ISO/IEC 8652:2012
+   §12.3(11)). The operations are D2's column "Grants" (`grants`): equality where `key` holds or a numeric class does
+   (a float compares), a number's arithmetic, order and bits where a numeric class holds, `_x.types.$W.bits` there
+   too, and `.min` and `.max` where `integer` holds. Any other operation on a value of a parameter, a field read, an
+   index, a condition, a loop over it, an argument of a builtin, is one no class grants. A value handed to an
+   algorithm parameter or to an imported algorithm is moved and needs no class.
+3. **The rows.** The value of an `optional<…>` needs `present`; a map's key and a set's element `key`; an event
+   schema's field and a CBOR codec's entry `wire` at any depth; a type inside another type of an algorithm's slot
+   `wire`, and so does the return of an algorithm that does not declare `may-fail`; the element of a list an
+   algorithm holds `scalar` or `record`; a local of `$T` `scalar` (every such `<sce:var>` is initialised whole: the
+   reader requires the `init` of a local that is no buffer, record or union); a `<sce:return>` of a parameter declared
+   `$T` where the signature returns `$T` `fixed`; a union's case `record`, written `record="$R"` (the XSD's
+   `record` is widened to `xs:string` and the parser owns its refusals); a CBOR codec whose entry holds a parameter
+   declares `sce:encode-may-fail="true"`, a row no class meets; a CBOR codec imported at a type that holds the
+   importer's parameter `cbor`; an event schema an algorithm imports at its own parameter, where a field of the
+   schema is the schema's parameter, `entry`.
+4. **The judgement at each member is a reading of the written document.** A numeric parameter's members are the
+   fixed-width numbers that hold every class it declares. At each combination the document is written with each
+   numeric parameter's declaration blanked (its rows kept, so every line is the generic's), each
+   `_x.types.$W.bits`, `.min` and `.max` as the member's literal, and each `$W` as the member, and the reader reads it
+   again, every rule a written document is read by. An algorithm that imports nothing and keeps no other parameter
+   has its body judged there as the lowerings judge it before any of them renders it: each local's `init` and each
+   returned value landed in its scalar (a literal its type cannot hold is refused) and the judges every backend asks
+   (`judge_algorithm_body`). An algorithm that imports is judged at its members by each instance (D5), since its body
+   is judged only with its imports read. A refusal at a member keeps its own code and carries a `reached-from`
+   related site at each numeric parameter's declaration whose `actual` is `$W = <member>`: that is how it names the
+   member or the combination (SCE_ERROR_CONTRACT §2.4), and no code is added for it.
+5. **A revision within one document.** A later revision's fields say `sce:since`. The parameters of the first
+   revision are those its fields name (D1 holds every parameter to a use); a field a later revision adds that names a
+   parameter, of either sort, no field of the first revision names adds one (`revision-changes-parameters`). One
+   document can neither remove a parameter (no revision removes a field) nor re-class one; the comparison of two
+   documents of one family, which would see that, is the saved state's (D3) and lands with an instance's lineage. A
+   field a later revision adds whose type is a type parameter is left by the reader's revision rules to this check,
+   which admits it at a numeric parameter with a `sce:default`; the reader then holds that literal at each member.
+6. **A lesser count past `min`.** `[J..$N]` with `J` past the `min` of `$N` is refused as
+   `validation/attribute-rule-violated`: D4 states the rule and D10 gives it no code of its own.
+7. **`instance-as-event` at the import.** Every event schema a statechart imports is the schema of an event it takes
+   or sends, so a statechart's import that passes arguments to a parametric schema is refused there, before the
+   import would be read as an instance.
+8. **An algorithm argument fits by its written types.** Each parameter is compared without its outermost bound (a
+   parameter is a view), the return whole, at the type arguments, and a record by the alias each document names it
+   by; comparing records by their documents' identity needs both resolved, which the elaboration of step 4 does.
+9. **A record holds `key`** where it is flat in the importer's scope (`type_scope`): each field an integer, a bool, an
+   enum or a bounded text.
 
 ## Sources
 
