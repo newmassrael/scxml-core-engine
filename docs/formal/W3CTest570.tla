@@ -53,8 +53,8 @@ DocGuard(cond, data, event, conf) ==
     CASE cond = "Var1 == 1" -> data.Var1 = 1
 
 DocExecute(block, data, event) ==
-    CASE block = "states.p0.transitions[0]" -> Effect([data EXCEPT !.Var1 = 1], <<>>, <<>>, <<>>)
-      [] block = "onentry p0" -> Effect(data, <<<<"e1">>, <<"e2">>>>, <<>>, <<<<"timeout">>>>)
+    CASE block = "states.p0.transitions[0]" -> Effect([data EXCEPT !.Var1 = 1], <<>>, <<>>, <<>>, <<>>)
+      [] block = "onentry p0" -> Effect(data, <<<<"e1">>, <<"e2">>>>, <<>>, <<<<"timeout">>>>, <<>>)
 
 \* Appendix D with every part in, over the same tables: what each part taken
 \* out must break, beside the invariant it names.
