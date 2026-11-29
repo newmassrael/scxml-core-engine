@@ -115,15 +115,25 @@ Names give(Layer &at, const Msg &message) {
     return names;
 }
 
-/// Give `to` the `causalVector` of `from`: the messages `to` answers with.
+/// Give `to` the `causalVector` of `from` naming `to` as its repair partner:
+/// the messages `to` answers with.
 std::vector<Msg> exchange(const Layer &from, Layer &to) {
-    auto taken = to.receiveSummary(from.summary());
+    auto taken = to.receiveSummary(from.summary(), to.replica());
     auto *answer = std::get_if<std::vector<Msg>>(&taken);
     if (answer == nullptr) {
         ADD_FAILURE() << "a vector of the view is taken in";
         return {};
     }
     return std::move(*answer);
+}
+
+/// Give `to` the `causalVector` of `from` naming no partner: a mark alone,
+/// which `to` answers with nothing.
+void mark(const Layer &from, Layer &to) {
+    auto taken = to.receiveSummary(from.summary(), std::nullopt);
+    const auto *answer = std::get_if<std::vector<Msg>>(&taken);
+    ASSERT_NE(answer, nullptr) << "a vector of the view is taken in";
+    EXPECT_TRUE(answer->empty()) << "a vector that names no partner is a mark alone";
 }
 
 std::uint64_t column(const Layer &at, const CausalReplica &of) {
@@ -225,6 +235,50 @@ TEST(CausalLayerTest, ALostChangeIsReceivedAfterOneVectorExchange) {
     auto q = layer(view(), 2, 16);
     (void)make(p, 1);
     const auto answer = exchange(q, p);
+    ASSERT_EQ(answer.size(), 1u);
+    EXPECT_EQ(give(q, answer[0]), Names{1});
+}
+
+// The partner (docs/adr/0085, section 3.4). A copy that has heard from no
+// member names none; one that has names the members it heard from in
+// replica-identity order, one step for each vector, and the first again after
+// the last. Red if the rotation does not move (the second vector names
+// replica 2 again), or follows the order the members were heard in (the
+// first names 3).
+TEST(CausalLayerTest, AVectorNamesEachMemberHeardFromInTurnByIdentity) {
+    auto p = layer(view(), 1, 16);
+    EXPECT_EQ(p.nextPartner(), std::nullopt);
+    const auto r = layer(view(), 3, 16);
+    const auto q = layer(view(), 2, 16);
+    mark(r, p);
+    mark(q, p);
+    EXPECT_EQ(p.nextPartner(), std::optional<CausalReplica>(replica(2)));
+    EXPECT_EQ(p.nextPartner(), std::optional<CausalReplica>(replica(3)));
+    EXPECT_EQ(p.nextPartner(), std::optional<CausalReplica>(replica(2)));
+}
+
+// Only the partner answers (docs/adr/0085, section 3.4). A vector that lacks a
+// change two members hold is answered by the one it names, and the other
+// records the mark and answers nothing; a vector that names no partner is
+// answered by none. Red if a member the vector does not name answers, which
+// is the rule of section 3.2 before section 3.4: the author then sends the
+// change too.
+TEST(CausalLayerTest, OnlyThePartnerAVectorNamesAnswersIt) {
+    auto p = layer(view(), 1, 16);
+    auto q = layer(view(), 2, 16);
+    auto r = layer(view(), 3, 16);
+    const Msg c1 = make(p, 1);
+    EXPECT_EQ(give(r, c1), Names{1});
+    const CausalTag vector = q.summary();
+    const auto answers = [&vector](Layer &at, const std::optional<CausalReplica> &partner) {
+        auto taken = at.receiveSummary(vector, partner);
+        const auto *answer = std::get_if<std::vector<Msg>>(&taken);
+        EXPECT_NE(answer, nullptr) << "a vector of the view is taken in";
+        return answer == nullptr ? std::vector<Msg>{} : *answer;
+    };
+    EXPECT_TRUE(answers(p, replica(3)).empty());
+    EXPECT_TRUE(answers(r, std::nullopt).empty());
+    const auto answer = answers(r, replica(3));
     ASSERT_EQ(answer.size(), 1u);
     EXPECT_EQ(give(q, answer[0]), Names{1});
 }
@@ -380,7 +434,7 @@ TEST(CausalLayerTest, AChangeOfAnotherEpochIsRejectedAndNotDelivered) {
     CausalTag vector;
     vector.epoch = 1;
     vector.vector = {replica(1).entry(0)};
-    auto summary = q.receiveSummary(vector);
+    auto summary = q.receiveSummary(vector, replica(2));
     const auto *refused = std::get_if<CausalRejected>(&summary);
     ASSERT_NE(refused, nullptr);
     EXPECT_EQ(*refused, CausalRejected::otherEpoch(1));

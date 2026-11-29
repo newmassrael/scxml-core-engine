@@ -15,10 +15,13 @@
 //   and an accepted change leaves only when the host reports its journal
 //   record committed (`committed`), which gives the envelopes to send.
 // * This copy's `causalVector` (pattern 23) is owed to the peer on a period
-//   (`announceDue`) and whenever its link comes back; `announce` writes it.
+//   (`announceDue`) and whenever its link comes back; `announce` writes it,
+//   naming the repair partner the layer's rotation gives (key 22).
 // * An envelope that arrives (`receive`) is a change, which the layer
 //   delivers, holds or drops, or a `causalVector`, which the layer records as
-//   its sender's mark and answers with every change of the log it lacks. An
+//   its sender's mark and, when the vector names this copy as its partner,
+//   answers with every change of the log it lacks (docs/adr/0085, section
+//   3.4). An
 //   envelope of another epoch, or by a replica the view does not hold, is
 //   raised as CAUSAL_VIEW_MISMATCH; one without its tag, or with half of it,
 //   as ENVELOPE_CORRUPT; neither is delivered.
@@ -64,8 +67,9 @@ struct CausalRouteFault {
 
 /// What an envelope that arrived on a causal binding comes to.
 struct CausalReceipt {
-    /// Envelopes to send to the binding's peer: the changes its vector lacks,
-    /// as they were sent, their tags intact.
+    /// Envelopes to send to the binding's peer, the machine whose vector they
+    /// answer: the changes its vector lacks, as they were sent, their tags
+    /// intact. Empty unless the vector named this copy as its partner.
     std::vector<MeshEnvelope> send;
     /// Envelopes to hand to the engine, in a causal order.
     std::vector<MeshEnvelope> deliver;
@@ -148,8 +152,10 @@ public:
     }
 
     /// This copy's `causalVector` (pattern 23: the epoch and its delivered
-    /// vector, keys 19 and 20), under the envelope id `id` the host drew.
-    /// Empty when the route is not started.
+    /// vector, keys 19 and 20, and the repair partner it names, key 22), under
+    /// the envelope id `id` the host drew. Each vector is one step of the
+    /// partner's rotation (docs/adr/0085, section 3.4). Empty when the route
+    /// is not started.
     [[nodiscard]] std::optional<MeshEnvelope> announce(const std::array<std::uint8_t, 16> &id, std::int64_t now_ms) {
         if (!layer_) {
             return std::nullopt;
@@ -163,6 +169,7 @@ public:
         if (!stampCausalTag(env, layer_->summary())) {
             return std::nullopt;
         }
+        stampCausalPartner(env, layer_->nextPartner());
         announced_ms_ = now_ms;
         return env;
     }
@@ -186,8 +193,9 @@ public:
         // §mesh-10.12: a change goes through the layer's rule, and a
         // `causalVector` is recorded as its sender's mark and answered with
         // every change of the log it lacks; it never reaches the engine.
-        CausalTaken<MeshEnvelope> taken =
-            env.pattern == PatternKind::CausalVector ? layer_->receiveSummary(tag) : layer_->receive(tag, env);
+        CausalTaken<MeshEnvelope> taken = env.pattern == PatternKind::CausalVector
+                                              ? layer_->receiveSummary(tag, envelopeCausalPartner(env))
+                                              : layer_->receive(tag, env);
         if (auto *rejected = std::get_if<CausalRejected>(&taken)) {
             switch (rejected->kind) {
             case CausalRejected::Kind::OtherEpoch:

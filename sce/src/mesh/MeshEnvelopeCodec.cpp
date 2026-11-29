@@ -155,7 +155,7 @@ std::optional<GenEnvelope> toGenerated(const MeshEnvelope &env) {
         return std::nullopt;
     }
     std::optional<Text> subject, replyTo, rpcErrorMessage, parallelId, regionId, childSessionId;
-    std::optional<Id> correlationId, invokeId, routingId;
+    std::optional<Id> correlationId, invokeId, routingId, causalPartner;
     if (!boundedOptional(env.subject, boundedText, subject) || !boundedOptional(env.reply_to, boundedText, replyTo) ||
         !boundedOptional(env.rpc_error_message, boundedText, rpcErrorMessage) ||
         !boundedOptional(env.parallel_id, boundedText, parallelId) ||
@@ -163,7 +163,8 @@ std::optional<GenEnvelope> toGenerated(const MeshEnvelope &env) {
         !boundedOptional(env.child_session_id, boundedText, childSessionId) ||
         !boundedOptional(env.correlation_id, boundedId, correlationId) ||
         !boundedOptional(env.invoke_id, boundedId, invokeId) ||
-        !boundedOptional(env.routing_id, boundedId, routingId)) {
+        !boundedOptional(env.routing_id, boundedId, routingId) ||
+        !boundedOptional(env.causal_partner, boundedId, causalPartner)) {
         return std::nullopt;
     }
     // The vector's records in the generated payload type, held in the list
@@ -201,6 +202,7 @@ std::optional<GenEnvelope> toGenerated(const MeshEnvelope &env) {
         /*causal_epoch=*/env.causal_epoch,
         /*causal_vector=*/causalVector,
         /*instance=*/std::nullopt,
+        /*causal_partner=*/causalPartner,
     };
 }
 
@@ -226,6 +228,7 @@ MeshEnvelope toRuntime(const GenEnvelope &g) {
     env.child_session_id = mapOptional(g.child_session_id(), text);
     env.causal_epoch = g.causal_epoch();
     env.causal_vector = mapOptional(g.causal_vector(), causalToRuntime);
+    env.causal_partner = mapOptional(g.causal_partner(), array16);
     return env;
 }
 

@@ -7,8 +7,8 @@
 // (docs/adr/0085, sections 3 and 3.2; SCE_MESH.md §mesh-10.12), and
 // generated for every language: whether a change is dropped, delivered or
 // held (sce:std/mesh/causal_admit), the merge of two vectors (causal_raise),
-// whether a vector lacks a change (causal_lacks) and the stable cut
-// (causal_cut). The C++ tree is generated into sce/src/mesh/generated/ by
+// whether a vector lacks a change (causal_lacks), the stable cut (causal_cut)
+// and the repair partner a vector names (causal_partner). The C++ tree is generated into sce/src/mesh/generated/ by
 // sce/src/mesh/generate_envelope.sh, beside the envelope codec.
 //
 // These functions are the one door to it. Each converts the runtime's
@@ -27,6 +27,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace SCE::Mesh {
@@ -80,5 +81,13 @@ causalRaise(::SCE::Forge::Span<const CausalEntry> vector, ::SCE::Forge::Span<con
 /// `capacity-exceeded` past kCausalVectorBound entries.
 [[nodiscard]] ::SCE::Forge::AlgorithmResult<std::vector<CausalEntry>>
 causalCut(std::uint32_t members, ::SCE::Forge::Span<const CausalKnown> known);
+
+/// causal_partner: the member of `members` after `last` in identity order,
+/// and the first again when none is after it, `own` never; none when
+/// `members` names no member but `own` (docs/adr/0085, section 3.4). Each
+/// identity is an entry's replica, `hi` then `lo`; its `seq` is not read, and
+/// the partner's is 0.
+[[nodiscard]] std::optional<CausalEntry> causalPartner(::SCE::Forge::Span<const CausalEntry> members,
+                                                       const CausalEntry &own, const CausalEntry &last);
 
 }  // namespace SCE::Mesh

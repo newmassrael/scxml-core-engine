@@ -6190,8 +6190,9 @@ struct TransportRouter {
     /// An envelope of a causal binding's peer goes to that binding's route,
     /// whichever endpoint it arrived on: a change is delivered once and in a
     /// causal order with whatever it releases, held, or dropped; a vector is
-    /// recorded as the peer's mark and answered with every change the peer
-    /// lacks; an envelope of another view raises CAUSAL_VIEW_MISMATCH and one
+    /// recorded as the peer's mark and, when it names this copy as its repair
+    /// partner, answered with every change the peer lacks, to the peer alone;
+    /// an envelope of another view raises CAUSAL_VIEW_MISMATCH and one
     /// without its tag ENVELOPE_CORRUPT. True when the envelope was a route's
     /// to judge. The peer of a binding is the machine it targets, which is
     /// the `source` of every envelope it sends.
