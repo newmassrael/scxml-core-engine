@@ -186,12 +186,22 @@ with it.
 
 ### 7. A bytes field presented as several slices (R2)
 
-A source's accessor of a `bytes` field returns `Bounded<impl ByteRun + '_, MAX, MIN>` in place of
-`Bytes<'_, MAX, MIN>`. `sce_forge_runtime::codec::ByteRun` is the bytes of one field as a run of slices: its length
-(the sum) and its slices in order. `&[u8]` and `&[&[u8]]` implement it, so `Bytes` is still a source of it and a
-consumer presents a field that lies in two places, a get's parameters and its `_anyke` suffix, as the two slices.
-The encode writes a length from `len()` and the slices one after the other. The parts, the builder, the owned value and
-the view keep `Bytes`: they hold one slice, which is a run of one.
+A source's accessor of a `bytes` field returns `Bounded<impl ByteRun, MAX, MIN>` in place of `Bytes<'_, MAX, MIN>`
+(an opaque return type of a trait's method holds every lifetime in scope, so it borrows the source as `Bytes<'_>` did).
+`sce_forge_runtime::codec::ByteRun` is the bytes of one field as a run of slices: its length (the sum, which is its
+count of entries) and its slices in order. It is `Copy`, as a slice is, so an encode reads it as often as it reads a
+slice. `&[u8]` implements it, so `Bytes` is still a source of it, and so does `Gathered`, the slices of a
+`&[&[u8]]` held in order, so a consumer presents a field that lies in two places, a get's parameters and its `_anyke`
+suffix, as the two slices. A `Bounded` counts what its list holds: a bare `&[&[u8]]` is a list of slices, counted by
+the slice, and `Gathered` is the run that counts their bytes, so `Bounded<Gathered, MAX, MIN>::new` refuses a run of
+more than `MAX` bytes however few slices hold it.
+
+The encode writes a length from `len()` and the slices one after the other, one write each; the writer of a cold
+codec's table (ADR 0155) reads a row's bytes the same way (`TableSource::byte_count`, `TableSource::write_bytes`). Two
+runs are compared by their bytes, however each is cut. The parts, the builder, the owned value and the view keep
+`Bytes`: they hold one slice, which is a run of one. A codec whose source is read into its parts, by its own write
+(`write_parts_in`) or by a parent's (`{Codec}Parts::of`), presents a `bytes` field as the `Bytes` its parts hold:
+a run of several slices could be held there only by copying it together.
 
 ## Acceptance
 

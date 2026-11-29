@@ -4617,3 +4617,49 @@ A consumer regenerates its Rust codecs.
   };
   CodecZenohRequestWire::encode_codec_zenoh_msg_put(&envelope, &put, &mut sink)?;
   ```
+
+## A source presents a bytes field as a run of slices (ADR 0171, decision 7)
+
+Landing: the commits that add this section. The Rust golden of every codec with a `bytes` field changes: the type of
+its source's accessor, and the encode's write of the field (`_v.write_to(w)?` where it was
+`w.write_bytes(_v.into_inner())?`). The bytes every encode writes do not change. A consumer regenerates its Rust
+codecs.
+
+- **The accessor of a `bytes` field returns `Bounded<impl ByteRun, MAX, MIN>`** in place of `Bytes<'_, MAX, MIN>`,
+  in an `Option` where a gate leaves the field out, and as the member of the group where a gate decides it with
+  others. `sce_forge_runtime::codec::ByteRun` is the bytes of one field as a run of slices: its length is its
+  `Entries::entry_count`, the bytes of every slice together, `slices()` yields the slices in order, and it is
+  `Copy`. The encode writes a length or a count from `len()` and the bytes by one write for each slice.
+- **A source of the consumer's own may keep returning `Bytes`**: `&[u8]` is a `ByteRun`, so a `Bytes` is a run of
+  one slice. The signature is the trait's; the body is unchanged. A concrete return type in its place refines the
+  trait's signature, which rustc warns of (`refining_impl_trait`) and a build that denies warnings refuses.
+
+  ```rust
+  fn parameters(&self) -> Option<Bounded<impl ByteRun, { usize::MAX }>> {
+      self.parameters // an Option<Bytes<'_, { usize::MAX }>>, as before
+  }
+  ```
+
+- **A source may present a field that lies in several places as a gathered run**, with nothing copied together:
+  `Gathered::new(&[first, second])` holds the slices in order, and `Bounded::new` holds it to the field's bound by
+  its bytes, not by its slices: `None` for a run of more than `MAX` bytes or fewer than `MIN`. A bare
+  `&[&[u8]]` is a list, which a `Bounded` counts by the slice, so it is no `ByteRun`.
+
+  ```rust
+  fn parameters(&self) -> Option<Bounded<impl ByteRun, { usize::MAX }>> {
+      Bounded::new(Gathered::new(&self.parameter_pieces))
+  }
+  ```
+
+  A run type of the consumer's own implements `Entries`, its count the bytes of its slices together, and
+  `ByteRun`, and is `Copy`.
+- **A codec whose source is read into its parts presents the one slice they hold**: where a codec's parts are made
+  from any source of it (`{Codec}Parts::of`) or its write lowers its source to its parts (`write_parts_in`), the
+  accessor of a `bytes` field returns `Bytes<'_, MAX, MIN>` as before, since its parts hold the field as one slice.
+- **Two runs are compared by their bytes**: `a.same_bytes(&b)` on two `Bounded` runs, or `ByteRun::same_bytes` on
+  two runs, holds when they hold the same bytes, however each is cut; two `Gathered` are equal on the same terms. Two
+  values of the accessor are opaque types and have no `==`.
+- **The table writer of a cold codec (ADR 0155) writes a row's bytes as a run**: `TableSource::bytes(row) -> &[u8]` is
+  gone, and a row's bytes are `byte_count(row)` and `write_bytes(row, sink)`. A `TableSource` written by hand fails
+  with `E0407` (no method `bytes` in `TableSource`): count the row's bytes in `byte_count`, and write them, slice by
+  slice, in `write_bytes`.
