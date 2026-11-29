@@ -14,12 +14,15 @@
 // delivered once, and only after every change in its context; one that is not
 // yet deliverable is held, and a gap is repaired by exchanging vectors, never
 // skipped: there is no gap timeout. Every change sent or delivered is kept
-// until the stable cut passes it.
+// until the stable cut passes it. Each vector names one repair partner, the
+// only member that answers it, and the answer goes to the vector's sender
+// alone (docs/adr/0085, section 3.4).
 //
 // Every decision is a call into the generated standard rules
 // (`sce:std/mesh`): whether a change is dropped, delivered or held
 // (`causal_admit`), the merge of two vectors (`causal_raise`), whether a vector
-// lacks a change (`causal_lacks`) and the stable cut (`causal_cut`). What this
+// lacks a change (`causal_lacks`), the stable cut (`causal_cut`) and the repair
+// partner a vector names (`causal_partner`). What this
 // file adds is the state those rules are applied to and the messages
 // themselves while they are held or logged. The layer is generic over the
 // message, which the router instantiates with an envelope's bytes, and
@@ -40,9 +43,11 @@ import com.sce.generated.causal_cut.causalCut
 import com.sce.generated.causal_entry.CausalEntryPayload
 import com.sce.generated.causal_known.CausalKnownPayload
 import com.sce.generated.causal_lacks.causalLacks
+import com.sce.generated.causal_partner.causalPartner
 import com.sce.generated.causal_raise.causalRaise
 import com.sce.generated.envelope.Envelope
 import com.sce.generated.envelope.EnvelopeCausalVectorList
+import com.sce.generated.envelope_id.EnvelopeIdPayload
 
 /**
  * The most entries a vector holds: the bound of a view, of the envelope's
@@ -225,6 +230,9 @@ class CausalLayer<M : Any>(private val group: CausalGroup, start: CausalStart, p
 
     /** The latest delivered vector known of each other member, by replica. */
     private val known = mutableMapOf<Replica, List<CausalEntryPayload>>()
+
+    /** The repair partner this copy's last vector named, `null` before it named any (docs/adr/0085, section 3.4). */
+    private var lastPartner: Replica? = null
     private val held = mutableListOf<CausalHeld<M>>()
     private val log = mutableListOf<CausalLogged<M>>()
 
@@ -336,19 +344,41 @@ class CausalLayer<M : Any>(private val group: CausalGroup, start: CausalStart, p
     fun summary(): CausalTag = tagOf(replica.entry(ownSeq), delivered)
 
     /**
-     * A member's `causalVector`: recorded as that member's latest known vector
-     * (its mark, which moves the stable cut), and answered with every released
-     * change of the log the vector lacks, in the order the log holds them (a
-     * causal order), as they were sent.
+     * The repair partner this copy's next `causalVector` names (docs/adr/0085,
+     * section 3.4): the member heard from after the one its last vector named,
+     * in replica-identity order, and the first again after the last
+     * (`causal_partner`); `null` while it has heard from no other member, when
+     * the vector is a mark alone. Each call is one step of the rotation, so the
+     * host takes one for each vector it sends.
      */
-    fun receiveSummary(tag: CausalTag): CausalReceived<M> {
+    fun nextPartner(): Replica? {
+        val members = known.keys.map { idOf(it) }
+        val last = lastPartner?.let { idOf(it) } ?: EnvelopeIdPayload(hi = 0uL, lo = 0uL)
+        val chosen = causalPartner(members, idOf(replica), last).firstOrNull() ?: return null
+        return Replica(chosen.hi, chosen.lo).also { lastPartner = it }
+    }
+
+    /**
+     * A member's `causalVector`, naming [partner] as its repair partner:
+     * recorded as that member's latest known vector (its mark, which moves the
+     * stable cut), and, when it names this copy, answered with every released
+     * change of the log the vector lacks, in the order the log holds them (a
+     * causal order), as they were sent. A copy the vector does not name answers
+     * nothing: one member answers each vector (docs/adr/0085, section 3.4).
+     */
+    fun receiveSummary(tag: CausalTag, partner: Replica?): CausalReceived<M> {
         rejectionOf(tag)?.let { return CausalReceived.Rejected(it) }
         val author = Replica.of(tag.vector[0])
         if (author == replica) return CausalReceived.Messages(emptyList())
         if (!holdsMember(author)) return CausalReceived.Rejected(Rejection.NotInView(author))
         // The mark: what the member says it delivered.
         noteKnown(author, tag.vector)
-        val answer = log.filter { it.released && causalLacks(tag.vector, it.dot) }.map { it.message }
+        // docs/adr/0085, section 3.4: only the partner the vector names answers it.
+        val answer = if (partner == replica) {
+            log.filter { it.released && causalLacks(tag.vector, it.dot) }.map { it.message }
+        } else {
+            emptyList()
+        }
         prune()
         return CausalReceived.Messages(answer)
     }
@@ -475,6 +505,15 @@ fun stamp(envelope: Envelope, tag: CausalTag): Envelope? =
     EnvelopeCausalVectorList.of(tag.vector)?.let { vector ->
         envelope.copy(causal_epoch = tag.epoch, causal_vector = vector)
     }
+
+/** The identity of [replica] as the rules hold one: its two big-endian halves. */
+private fun idOf(replica: Replica): EnvelopeIdPayload = EnvelopeIdPayload(hi = replica.hi, lo = replica.lo)
+
+/**
+ * The repair partner a `causalVector` names in key 22 (`causal_partner`),
+ * `null` when it names none (docs/adr/0085, section 3.4).
+ */
+fun envelopePartner(envelope: Envelope): Replica? = envelope.causal_partner?.let { Replica.fromBytes(it.bytes) }
 
 /** The number [vector] gives [replica], 0 when it names none. */
 private fun seen(vector: List<CausalEntryPayload>, replica: Replica): ULong =
