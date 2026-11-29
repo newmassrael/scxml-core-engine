@@ -1,0 +1,535 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+//! The plan of a view in the reference evaluator's form (docs/adr/0151, D11):
+//! each expression as the tree the build typed, lowered where the build reads
+//! the document, and the plan itself lowered one operator for one, each table,
+//! type and relation as `sce_view_reference::plan` names it. `sce-codegen view
+//! eval` answers a view by the evaluator over this form, and the build's check
+//! of a plan holds it to the evaluator's own rule ([`ViewPlan::verify`]).
+//!
+//! An expression is lowered from its typed tree, so the evaluator reads no text
+//! and types nothing: a literal is a value of its type, an enum's variant its
+//! declared number (docs/adr/0047), `x.value` of an optional value proven
+//! present the value itself, a shift and a ring operation of the width of their
+//! type, and a value stored in a floating place a number of that place's
+//! format. A call, an index read and a construct of the algorithm kind are
+//! nothing a view's expressions hold, and refused by name.
+
+use std::collections::BTreeMap;
+
+use sce_view_reference::expr::{BinaryOp, Expr, RingOp, ShiftOp, UnaryOp};
+use sce_view_reference::float::Format;
+use sce_view_reference::plan as reference;
+use sce_view_reference::types::{Records, Type};
+use sce_view_reference::Value;
+
+use super::plan::{
+    Accumulator, Operator, PlanAggregate, PlanBody, PlanExpr, PlanOrderKey, PlanVisibility,
+    QueryPlan, RelationsPlan, TableSource, ViewPlan,
+};
+use crate::forge::expr::{self, BinOp, CheckedOp, ExprKind, TypedExpr};
+use crate::forge::model::{
+    parse_int_literal, RelationRewrite, RewriteCombine, RewriteTerm, ViewJoinKind,
+};
+use crate::forge::ring_ops::{self, OverflowRule};
+use crate::forge::types::InferredType;
+use crate::forge::value_type::TypeScope;
+
+/// The tree of the expression `tree`, typed in a scope whose enums `types`
+/// holds, and stored in a place of the type `place` where it is stored.
+pub(super) fn expr(
+    tree: &TypedExpr,
+    types: &TypeScope,
+    place: Option<InferredType>,
+) -> Result<Expr, String> {
+    let lowered = node(tree, types)?;
+    Ok(match place {
+        Some(InferredType::Float { bits }) if tree.ty != (InferredType::Float { bits }) => {
+            Expr::Float {
+                bits,
+                operand: Box::new(lowered),
+            }
+        }
+        _ => lowered,
+    })
+}
+
+/// The width and the sign of an integer of the type `ty`.
+fn integer(ty: InferredType, text: &str) -> Result<(bool, u8), String> {
+    match ty {
+        InferredType::Int { signed, bits } => Ok((signed, bits)),
+        other => Err(format!(
+            "`{text}` operates on {}, which is no integer of a width",
+            other.describe()
+        )),
+    }
+}
+
+fn node(tree: &TypedExpr, types: &TypeScope) -> Result<Expr, String> {
+    let literal = |value: Value| Ok(Expr::Literal { value });
+    let boxed = |inner: &TypedExpr| node(inner, types).map(Box::new);
+    match &tree.kind {
+        ExprKind::NumberLit(text) => number(text, tree.ty).map(|value| Expr::Literal { value }),
+        ExprKind::StringLit { value } => literal(Value::Text(value.clone())),
+        ExprKind::BytesLit { bytes } => literal(Value::Bytes(bytes.clone())),
+        ExprKind::BoolLit(b) => literal(Value::Bool(*b)),
+        ExprKind::NullLit => literal(Value::Absent),
+        ExprKind::Ident(name) => Ok(Expr::name(name)),
+        ExprKind::Member { object, property } => {
+            if property == "value" && object.ty.is_optional() {
+                return node(object, types);
+            }
+            let path = expr::dotted_path(tree)
+                .ok_or_else(|| format!("the member `{property}` is read of no name"))?;
+            // `Phase.open`, a variant of an enum the document imports: its
+            // declared number.
+            let variant = path.split_once('.').and_then(|(alias, variant)| {
+                types
+                    .enums
+                    .get(alias)?
+                    .variants
+                    .iter()
+                    .find(|v| v.name == variant)
+            });
+            match variant {
+                Some(declared) => literal(Value::Int(declared.value)),
+                None => Ok(Expr::name(&path)),
+            }
+        }
+        ExprKind::Unary { op, operand } => Ok(Expr::Unary {
+            op: match op {
+                expr::UnaryOp::Neg => UnaryOp::Neg,
+                expr::UnaryOp::Pos => UnaryOp::Pos,
+                expr::UnaryOp::Not => UnaryOp::Not,
+                expr::UnaryOp::BitNot => UnaryOp::BitNot,
+            },
+            operand: boxed(operand)?,
+        }),
+        ExprKind::Binary { op, left, right } => match binary(*op) {
+            Ok(op) => Ok(Expr::Binary {
+                op,
+                left: boxed(left)?,
+                right: boxed(right)?,
+            }),
+            Err(shift) => {
+                let (signed, bits) = integer(left.ty, op_text(shift))?;
+                Ok(Expr::Shift {
+                    op: shift,
+                    signed,
+                    bits,
+                    left: boxed(left)?,
+                    right: boxed(right)?,
+                })
+            }
+        },
+        ExprKind::Conditional {
+            condition,
+            consequent,
+            alternate,
+        } => Ok(Expr::Conditional {
+            condition: boxed(condition)?,
+            consequent: boxed(consequent)?,
+            alternate: boxed(alternate)?,
+        }),
+        ExprKind::Total {
+            op,
+            rule,
+            left,
+            right,
+        } => {
+            let (signed, bits) = integer(tree.ty, op.helper())?;
+            Ok(Expr::Ring {
+                op: ring(*op),
+                saturating: *rule == OverflowRule::Saturating,
+                signed,
+                bits,
+                left: boxed(left)?,
+                right: right.as_deref().map(boxed).transpose()?,
+            })
+        }
+        ExprKind::Checked {
+            op, left, right, ..
+        } => {
+            let operand = |side: &Option<Box<TypedExpr>>| {
+                side.as_deref()
+                    .ok_or_else(|| format!("the operation {} has one operand", op.helper()))
+                    .and_then(boxed)
+            };
+            match op {
+                CheckedOp::Narrow => node(left, types),
+                CheckedOp::Neg => Ok(Expr::Unary {
+                    op: UnaryOp::Neg,
+                    operand: boxed(left)?,
+                }),
+                CheckedOp::Add
+                | CheckedOp::Sub
+                | CheckedOp::Mul
+                | CheckedOp::Div
+                | CheckedOp::Rem => Ok(Expr::Binary {
+                    op: match op {
+                        CheckedOp::Add => BinaryOp::Add,
+                        CheckedOp::Sub => BinaryOp::Sub,
+                        CheckedOp::Mul => BinaryOp::Mul,
+                        CheckedOp::Div => BinaryOp::Div,
+                        _ => BinaryOp::Rem,
+                    },
+                    left: boxed(left)?,
+                    right: operand(right)?,
+                }),
+                CheckedOp::Shl | CheckedOp::Shr | CheckedOp::UShr => {
+                    let shift = match op {
+                        CheckedOp::Shl => ShiftOp::Shl,
+                        CheckedOp::Shr => ShiftOp::Shr,
+                        _ => ShiftOp::UShr,
+                    };
+                    let (signed, bits) = integer(tree.ty, op.helper())?;
+                    Ok(Expr::Shift {
+                        op: shift,
+                        signed,
+                        bits,
+                        left: boxed(left)?,
+                        right: operand(right)?,
+                    })
+                }
+                CheckedOp::Index => Err("an index read, which may miss its list".to_string()),
+            }
+        }
+        ExprKind::Call { .. } => {
+            Err("a call: a view's expressions call no function the evaluator holds".to_string())
+        }
+        ExprKind::Index { .. } => Err("an index read, which may miss its list".to_string()),
+        ExprKind::Raw(_) | ExprKind::BytesView { .. } => {
+            Err("a construct of the algorithm kind, which a view's expressions hold none of".into())
+        }
+    }
+}
+
+/// The literal `text` of the type `ty`.
+fn number(text: &str, ty: InferredType) -> Result<Value, String> {
+    let real = |text: &str| {
+        text.trim()
+            .parse::<f64>()
+            .map_err(|_| format!("the literal {text} is no number"))
+    };
+    match ty {
+        InferredType::Float { bits: 32 } => real(text).map(|x| Value::f32(x as f32)),
+        InferredType::Float { .. } | InferredType::UntypedFloat => real(text).map(Value::f64),
+        _ => match parse_int_literal(text.trim()) {
+            Some(n) => Ok(Value::Int(n)),
+            None => real(text).map(Value::f64),
+        },
+    }
+}
+
+fn op_text(op: ShiftOp) -> &'static str {
+    match op {
+        ShiftOp::Shl => "<<",
+        ShiftOp::Shr => ">>",
+        ShiftOp::UShr => ">>>",
+    }
+}
+
+/// The operator `op`, or the shift it is, which is lowered with the width of
+/// its type.
+fn binary(op: BinOp) -> Result<BinaryOp, ShiftOp> {
+    Ok(match op {
+        BinOp::Add => BinaryOp::Add,
+        BinOp::Sub => BinaryOp::Sub,
+        BinOp::Mul => BinaryOp::Mul,
+        BinOp::Div => BinaryOp::Div,
+        BinOp::Mod => BinaryOp::Rem,
+        BinOp::StrictEq => BinaryOp::Eq,
+        BinOp::StrictNeq => BinaryOp::Ne,
+        BinOp::Lt => BinaryOp::Lt,
+        BinOp::Gt => BinaryOp::Gt,
+        BinOp::LtEq => BinaryOp::Le,
+        BinOp::GtEq => BinaryOp::Ge,
+        BinOp::And => BinaryOp::And,
+        BinOp::Or => BinaryOp::Or,
+        BinOp::BitAnd => BinaryOp::BitAnd,
+        BinOp::BitOr => BinaryOp::BitOr,
+        BinOp::BitXor => BinaryOp::BitXor,
+        BinOp::Coalesce => BinaryOp::Coalesce,
+        BinOp::Shl => return Err(ShiftOp::Shl),
+        BinOp::Shr => return Err(ShiftOp::Shr),
+        BinOp::UShr => return Err(ShiftOp::UShr),
+    })
+}
+
+fn ring(op: ring_ops::RingOp) -> RingOp {
+    match op {
+        ring_ops::RingOp::Add => RingOp::Add,
+        ring_ops::RingOp::Sub => RingOp::Sub,
+        ring_ops::RingOp::Mul => RingOp::Mul,
+        ring_ops::RingOp::Neg => RingOp::Neg,
+    }
+}
+
+/// The plan `view` in the reference evaluator's form.
+pub fn plan(view: &ViewPlan) -> Result<reference::Plan, String> {
+    let mut records: Records = BTreeMap::new();
+    for (alias, fields) in &view.records {
+        let fields = fields
+            .iter()
+            .map(|column| Ok((column.name.clone(), Type::parse(&column.ty)?)))
+            .collect::<Result<Vec<(String, Type)>, String>>()?;
+        records.insert(alias.clone(), fields);
+    }
+    let reads = view
+        .reads
+        .iter()
+        .map(|read| Ok((read.alias.clone(), plan(&read.plan)?)))
+        .collect::<Result<Vec<(String, reference::Plan)>, String>>()?;
+    let body = match &view.body {
+        PlanBody::Query(query) => reference::Body::Query(Box::new(self::query(query, &records)?)),
+        PlanBody::Relations(relations) => reference::Body::Relations(self::relations(relations)),
+    };
+    Ok(reference::Plan {
+        view: view.view.clone(),
+        viewer: view.viewer.map(|viewer| viewer.as_attr().to_string()),
+        records,
+        reads,
+        body,
+    })
+}
+
+fn tree(expr: &PlanExpr) -> Expr {
+    expr.tree.clone()
+}
+
+fn order(keys: &[PlanOrderKey]) -> Vec<reference::OrderKey> {
+    keys.iter()
+        .map(|key| reference::OrderKey {
+            expr: tree(&key.expr),
+            descending: key.descending,
+            absent_first: key.absent_first,
+        })
+        .collect()
+}
+
+fn query(query: &QueryPlan, records: &Records) -> Result<reference::Query, String> {
+    let place = |table: &str| {
+        query
+            .tables
+            .iter()
+            .position(|t| t.name == table)
+            .ok_or_else(|| format!("the plan declares no table {table}"))
+    };
+    let tables = query
+        .tables
+        .iter()
+        .map(|table| {
+            let source = match &table.source {
+                TableSource::Map { key, value } => reference::Source::Map {
+                    key: Type::parse(key)?,
+                    value: Type::parse(value)?,
+                },
+                TableSource::Set { key } => reference::Source::Set {
+                    key: Type::parse(key)?,
+                },
+                TableSource::View { view, .. } => reference::Source::View { view: view.clone() },
+            };
+            let visibility = match &table.visibility {
+                PlanVisibility::Public => reference::Visibility::Public,
+                PlanVisibility::PassedOn { .. } => reference::Visibility::PassedOn,
+                PlanVisibility::Relation {
+                    relations,
+                    relation,
+                    object_type,
+                    object,
+                    at,
+                } => reference::Visibility::Relation {
+                    relations: relations.clone(),
+                    relation: relation.clone(),
+                    object_type: object_type.clone(),
+                    object: tree(object),
+                    at: at.as_ref().map(tree),
+                },
+            };
+            Ok(reference::Table {
+                name: table.name.clone(),
+                source,
+                visibility,
+            })
+        })
+        .collect::<Result<Vec<reference::Table>, String>>()?;
+    let mut operators = Vec::with_capacity(query.operators.len());
+    for node in &query.operators {
+        operators.push(match &node.op {
+            Operator::Scan { table, alias } => reference::Operator::Scan {
+                table: place(table)?,
+                alias: alias.clone(),
+            },
+            Operator::Filter { input, table } => reference::Operator::Filter {
+                input: *input,
+                table: place(table)?,
+            },
+            Operator::Join {
+                left,
+                right,
+                kind,
+                on,
+                on_viewers,
+                ..
+            } => reference::Operator::Join {
+                left: *left,
+                right: *right,
+                outer: *kind == ViewJoinKind::Left,
+                on: tree(on),
+                on_viewers: *on_viewers,
+            },
+            Operator::Where { input, cond } => reference::Operator::Where {
+                input: *input,
+                cond: tree(cond),
+            },
+            Operator::Group { input, by, outputs } => reference::Operator::Group {
+                input: *input,
+                by: by.iter().map(tree).collect(),
+                outputs: outputs
+                    .iter()
+                    .map(|output| aggregate(output, records))
+                    .collect::<Result<Vec<reference::Aggregate>, String>>()?,
+            },
+            Operator::Select { input, fields } => reference::Operator::Select {
+                input: *input,
+                fields: fields
+                    .iter()
+                    .map(|field| (field.name.clone(), tree(&field.expr)))
+                    .collect(),
+            },
+            Operator::Order { input, by } => reference::Operator::Order {
+                input: *input,
+                by: order(by),
+            },
+            Operator::Cut { input, bound } => reference::Operator::Cut {
+                input: *input,
+                bound: bound.max,
+            },
+        });
+    }
+    let result_fields = records
+        .get(&query.result.record)
+        .ok_or_else(|| format!("the plan names no record {}", query.result.record))?
+        .iter()
+        .map(|(name, _)| name.clone())
+        .collect();
+    Ok(reference::Query {
+        lifted: query.lifted,
+        tables,
+        operators,
+        output: query.output,
+        result_fields,
+    })
+}
+
+fn aggregate(output: &PlanAggregate, records: &Records) -> Result<reference::Aggregate, String> {
+    Ok(match output {
+        PlanAggregate::Field(field) => reference::Aggregate::Field {
+            name: field.name.clone(),
+            expr: tree(&field.expr),
+        },
+        PlanAggregate::Count { name } => reference::Aggregate::Count { name: name.clone() },
+        PlanAggregate::Sum(sum) => reference::Aggregate::Sum {
+            name: sum.name.clone(),
+            expr: tree(&sum.expr),
+            floating: match sum.accumulator {
+                Accumulator::Floating { format, .. } => Some(Format::of_bits(format)),
+                Accumulator::Integer { .. } => None,
+            },
+        },
+        PlanAggregate::Min(field) => reference::Aggregate::Min {
+            name: field.name.clone(),
+            expr: tree(&field.expr),
+        },
+        PlanAggregate::Max(field) => reference::Aggregate::Max {
+            name: field.name.clone(),
+            expr: tree(&field.expr),
+        },
+        PlanAggregate::Nest(nest) => {
+            // A nest's row is a record of its fields in the order its schema
+            // declares them.
+            let declared = records
+                .get(&nest.record)
+                .ok_or_else(|| format!("the plan names no record {}", nest.record))?;
+            let fields = declared
+                .iter()
+                .filter_map(|(name, _)| {
+                    nest.fields
+                        .iter()
+                        .find(|field| field.name == *name)
+                        .map(|field| (field.name.clone(), tree(&field.expr)))
+                })
+                .collect();
+            reference::Aggregate::Nest {
+                name: nest.name.clone(),
+                fields,
+                order: order(&nest.order),
+                bound: nest.bound.max,
+            }
+        }
+    })
+}
+
+fn relations(plan: &RelationsPlan) -> reference::Relations {
+    let id = |object: &str, name: &str| reference::RelationId {
+        object: object.to_string(),
+        name: name.to_string(),
+    };
+    reference::Relations {
+        tuples: plan.tuples.name.clone(),
+        record: plan.tuples.record.clone(),
+        names: plan
+            .tuples
+            .names
+            .iter()
+            .map(|(field, names)| (field.clone(), names.iter().cloned().collect()))
+            .collect(),
+        rules: plan
+            .relations
+            .iter()
+            .map(|rule| reference::Rule {
+                id: id(&rule.object, &rule.name),
+                rewrite: rewrite(&rule.rewrite),
+            })
+            .collect(),
+        strata: plan
+            .strata
+            .iter()
+            .map(|stratum| stratum.iter().map(|r| id(&r.object, &r.name)).collect())
+            .collect(),
+    }
+}
+
+fn rewrite(rewrite: &RelationRewrite) -> reference::Rewrite {
+    reference::Rewrite {
+        intersect: rewrite.combine == RewriteCombine::Intersection,
+        terms: rewrite
+            .terms
+            .iter()
+            .map(|term| match term {
+                RewriteTerm::Direct { subjects } => reference::Term::Direct {
+                    subjects: subjects
+                        .iter()
+                        .map(|s| reference::RelationId {
+                            object: s.object.clone(),
+                            name: s.relation.clone(),
+                        })
+                        .collect(),
+                },
+                RewriteTerm::Computed { relation } => reference::Term::Computed {
+                    relation: relation.clone(),
+                },
+                RewriteTerm::Through { relation, then } => reference::Term::Through {
+                    relation: relation.clone(),
+                    then: then.clone(),
+                },
+                RewriteTerm::All(inner) => reference::Term::All(self::rewrite(inner)),
+            })
+            .collect(),
+        excluded: rewrite
+            .excluded
+            .as_deref()
+            .map(|excluded| Box::new(self::rewrite(excluded))),
+    }
+}

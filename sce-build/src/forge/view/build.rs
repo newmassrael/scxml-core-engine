@@ -110,18 +110,11 @@ pub(super) fn query(
                     filter.line,
                 )?;
                 build.total(&judged, &filter.cond, filter.line)?;
+                let cond = build.expr(&judged, &filter.cond, None, filter.line)?;
                 let node = &build.operators[at];
                 let (columns, key, size) =
                     (node.columns.clone(), node.key.clone(), node.size.clone());
-                build.push(
-                    Operator::Where {
-                        input: at,
-                        cond: PlanExpr::new(&filter.cond),
-                    },
-                    columns,
-                    key,
-                    size,
-                )
+                build.push(Operator::Where { input: at, cond }, columns, key, size)
             }
         };
     }
@@ -191,7 +184,7 @@ pub(super) fn query(
         }
         if !by.iter().any(|key| key.expr.text == *name) {
             by.push(PlanOrderKey {
-                expr: PlanExpr::new(name),
+                expr: PlanExpr::name(name),
                 descending: false,
                 absent_first: true,
                 from_key: true,
@@ -335,7 +328,7 @@ impl Build<'_> {
     /// The first key of every order of a lifted plan: the viewer (D6).
     fn viewer_order_key(&self) -> Option<PlanOrderKey> {
         self.lifted.then(|| PlanOrderKey {
-            expr: PlanExpr::new(VIEWER),
+            expr: PlanExpr::name(VIEWER),
             descending: false,
             absent_first: true,
             from_key: true,
@@ -612,6 +605,7 @@ impl Build<'_> {
             table.line,
         )?;
         self.total(&judged, object, table.line)?;
+        let object_expr = self.expr(&judged, object, None, table.line)?;
         let wanted = InferredType::of_value(tuple_object);
         if judged.tree.ty != wanted {
             return Err(self.at(
@@ -657,14 +651,14 @@ impl Build<'_> {
                         table.line,
                     ));
                 }
-                Some(PlanExpr::new(at))
+                Some(self.expr(&judged, at, None, table.line)?)
             }
         };
         Ok(PlanVisibility::Relation {
             relations: relations.to_string(),
             relation: relation.to_string(),
             object_type,
-            object: PlanExpr::new(object),
+            object: object_expr,
             at,
         })
     }
@@ -757,6 +751,31 @@ impl Build<'_> {
             .map_err(|refusal| self.at(ForgeError::from(refusal), line))
     }
 
+    /// The plan's form of `text`, judged as `judged` and stored in a place of the
+    /// type `place` where it is stored: its text and its tree, which the
+    /// reference evaluator reads (D11). An expression it does not evaluate is
+    /// refused as one the build does not prove total.
+    fn expr(
+        &self,
+        judged: &Judged,
+        text: &str,
+        place: Option<InferredType>,
+        line: Option<u32>,
+    ) -> Result<PlanExpr, Located<ForgeError>> {
+        super::reference::expr(&judged.tree, self.types, place)
+            .map(|tree| PlanExpr::new(text, tree))
+            .map_err(|why| {
+                self.at(
+                    ValidationError::ViewExpressionMayFail {
+                        view: self.view.name.clone(),
+                        expr: text.trim().to_string(),
+                        why,
+                    },
+                    line,
+                )
+            })
+    }
+
     /// Refuse an expression the build does not prove total.
     fn total(
         &self,
@@ -815,6 +834,7 @@ impl Build<'_> {
             join.line,
         )?;
         self.total(&judged, &join.on, join.line)?;
+        let on = self.expr(&judged, &join.on, None, join.line)?;
         if join.kind == ViewJoinKind::Left {
             if let Some(binding) = self.bindings.last_mut() {
                 binding.optional = true;
@@ -866,7 +886,7 @@ impl Build<'_> {
                 left,
                 right,
                 kind: join.kind,
-                on: PlanExpr::new(&join.on),
+                on,
                 by_right_key,
                 on_viewers,
             },
@@ -915,6 +935,7 @@ impl Build<'_> {
         let input_size = self.operators[input].size.clone();
         let input_key = self.own_key(input);
         let mut by_paths: Vec<Option<String>> = Vec::new();
+        let mut by_exprs: Vec<PlanExpr> = Vec::new();
         for by in &group.by {
             let judged = self.judge(
                 &scope,
@@ -924,6 +945,7 @@ impl Build<'_> {
             )?;
             self.total(&judged, by, group.line)?;
             by_paths.push(expr::dotted_path(&judged.tree));
+            by_exprs.push(self.expr(&judged, by, None, group.line)?);
         }
         let known = closure(by_paths.iter().flatten().cloned().collect(), &self.equal);
         let mut outputs: Vec<PlanAggregate> = Vec::new();
@@ -990,7 +1012,13 @@ impl Build<'_> {
                             key_for[at] = Some(name.to_string());
                         }
                     }
-                    PlanAggregate::Field(plan_field(field))
+                    let expr = self.expr(
+                        &judged,
+                        &field.expr,
+                        Some(InferredType::of_value(place)),
+                        line,
+                    )?;
+                    PlanAggregate::Field(plan_field(field, expr))
                 }
                 ViewGroupOutput::Count { .. } => {
                     self.held_count("count", name, place, &input_size, (1, 1), line)?;
@@ -1009,7 +1037,7 @@ impl Build<'_> {
                     let accumulator = self.sum(name, field, &judged, place, &input_size, line)?;
                     PlanAggregate::Sum(PlanSum {
                         name: name.to_string(),
-                        expr: PlanExpr::new(&field.expr),
+                        expr: self.expr(&judged, &field.expr, None, line)?,
                         accumulator,
                     })
                 }
@@ -1023,10 +1051,16 @@ impl Build<'_> {
                         line,
                     )?;
                     self.stored(&judged, &field.expr, place, line)?;
+                    let expr = self.expr(
+                        &judged,
+                        &field.expr,
+                        Some(InferredType::of_value(place)),
+                        line,
+                    )?;
                     if matches!(output, ViewGroupOutput::Min(_)) {
-                        PlanAggregate::Min(plan_field(field))
+                        PlanAggregate::Min(plan_field(field, expr))
                     } else {
-                        PlanAggregate::Max(plan_field(field))
+                        PlanAggregate::Max(plan_field(field, expr))
                     }
                 }
                 ViewGroupOutput::Nest(nest) => PlanAggregate::Nest(self.nest(
@@ -1058,7 +1092,7 @@ impl Build<'_> {
         let at = self.push(
             Operator::Group {
                 input,
-                by: group.by.iter().map(|b| PlanExpr::new(b.as_str())).collect(),
+                by: by_exprs,
                 outputs,
             },
             columns,
@@ -1208,7 +1242,7 @@ impl Build<'_> {
             None => !key.descending,
         };
         Ok(PlanOrderKey {
-            expr: PlanExpr::new(&key.expr),
+            expr: self.expr(&judged, &key.expr, None, line)?,
             descending: key.descending,
             absent_first,
             from_key: false,
@@ -1335,7 +1369,13 @@ impl Build<'_> {
                 field.line,
             )?;
             self.stored(&judged, &field.expr, field_place, field.line)?;
-            fields.push(plan_field(field));
+            let expr = self.expr(
+                &judged,
+                &field.expr,
+                Some(InferredType::of_value(field_place)),
+                field.line,
+            )?;
+            fields.push(plan_field(field, expr));
         }
         if let Some((missing, _)) = record
             .fields
@@ -1353,7 +1393,7 @@ impl Build<'_> {
         }
         for key in rows_key {
             order.push(PlanOrderKey {
-                expr: PlanExpr::new(key),
+                expr: PlanExpr::name(key),
                 descending: false,
                 absent_first: true,
                 from_key: true,
@@ -1419,6 +1459,12 @@ impl Build<'_> {
                 field.line,
             )?;
             self.stored(&judged, &field.expr, place, field.line)?;
+            let lowered = self.expr(
+                &judged,
+                &field.expr,
+                Some(InferredType::of_value(place)),
+                field.line,
+            )?;
             if let Some(path) = expr::dotted_path(&judged.tree) {
                 let given = closure(vec![path], &self.equal);
                 for (at, key) in input_key.iter().enumerate() {
@@ -1427,7 +1473,7 @@ impl Build<'_> {
                     }
                 }
             }
-            fields.push(plan_field(field));
+            fields.push(plan_field(field, lowered));
             columns.push(PlanColumn {
                 name: field.name.clone(),
                 ty: place.to_string(),
@@ -1489,11 +1535,11 @@ fn field_names(record: &ScopedRecord) -> String {
         .join(", ")
 }
 
-/// A column of the document as the plan holds it.
-fn plan_field(field: &ViewOutputField) -> PlanField {
+/// A column of the document as the plan holds it, its expression `expr`.
+fn plan_field(field: &ViewOutputField, expr: PlanExpr) -> PlanField {
     PlanField {
         name: field.name.clone(),
-        expr: PlanExpr::new(&field.expr),
+        expr,
     }
 }
 

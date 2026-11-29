@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A task by its key, its title, and the title of its project, absent where the viewer may read no project of it (docs/adr/0151, D1, a left join). -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="task_project"
+       sce:event-name="board.task_project">
+  <datamodel>
+    <data id="task" sce:type="uint64" sce:direction="in"/>
+    <data id="title" sce:type="string[64]" sce:direction="in"/>
+    <data id="project" sce:type="optional&lt;string[64]&gt;" sce:direction="in"/>
+  </datamodel>
+</scxml>

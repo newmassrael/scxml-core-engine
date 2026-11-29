@@ -355,6 +355,9 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
             // The directory `verify` is given, which a header's `source:` lines are found
             // in: a seed is looked for under the roots the operator named.
             ("anchor_of", 1),
+            // The tables a `view eval` run evaluates a view over, named on its
+            // command line: the operator's input, not a document a document names.
+            ("cmd_view_eval", 1),
         ],
     ),
     (

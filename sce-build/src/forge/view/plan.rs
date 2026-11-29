@@ -37,6 +37,9 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use sce_view_reference::lifted::{Refusal, Step};
+use sce_view_reference::{admits, Expr};
+
 use crate::forge::model::{RelationRewrite, ViewJoinKind, ViewerOf};
 
 /// The position of an operator in [`QueryPlan::operators`].
@@ -176,19 +179,28 @@ pub struct PlanColumn {
     pub ty: String,
 }
 
-/// An expression of SCE's expression language over the names in scope, as the
-/// document writes it; the build has typed it and proved it total.
+/// An expression of SCE's expression language over the names in scope: as the
+/// document writes it, and as the tree the build typed and proved total, which
+/// the reference evaluator reads (D11) and nothing parses again.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(transparent)]
 pub struct PlanExpr {
     pub text: String,
+    pub tree: Expr,
 }
 
 impl PlanExpr {
-    pub fn new(text: &str) -> Self {
+    /// The expression the document writes as `text`, and its tree.
+    pub fn new(text: &str, tree: Expr) -> Self {
         Self {
             text: text.trim().to_string(),
+            tree,
         }
+    }
+
+    /// A name of the rows in scope, a column or a path the build writes itself:
+    /// the viewer, a key, a column of the result.
+    pub fn name(path: &str) -> Self {
+        Self::new(path, Expr::name(path.trim()))
     }
 }
 
@@ -475,6 +487,11 @@ pub struct TuplesTable {
     pub name: String,
     pub record: String,
     pub size: SizeTerm,
+    /// Each field of a tuple that names a type or a relation as a value of an
+    /// enum, with every number its enum declares and the variant's name, the
+    /// name a relation's rules read it by.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub names: BTreeMap<String, Vec<(i128, String)>>,
 }
 
 /// One relation of an object type and its rewrite.
@@ -568,70 +585,36 @@ impl ViewPlan {
 impl QueryPlan {
     /// [`ViewPlan::verify`] of one query.
     pub fn verify(&self) -> Result<(), PlanDefect> {
+        // The rule T1 rests on (D6, D7): every operator reads only operators
+        // before it, a table is read through its filter, and a join of a lifted
+        // plan is on equal viewers. It is the reference evaluator's rule, proved
+        // by Verus, so the plans the build makes are the plans T1 is of.
+        let steps = self.steps()?;
+        admits(&steps, self.lifted).map_err(|refusal| self.defect(refusal))?;
+        // And what T1 does not rest on: every scan is read, by one filter.
         let mut readers: Vec<Vec<OperatorId>> = vec![Vec::new(); self.operators.len()];
         for (at, node) in self.operators.iter().enumerate() {
             for input in node.op.inputs() {
-                if input >= at {
-                    return Err(PlanDefect::ForwardRead { at, input });
-                }
                 readers[input].push(at);
             }
         }
         for (at, node) in self.operators.iter().enumerate() {
-            match &node.op {
-                Operator::Scan { table, .. } => {
-                    if !self.tables.iter().any(|t| &t.name == table) {
-                        return Err(PlanDefect::UnknownTable {
-                            at,
-                            table: table.clone(),
-                        });
-                    }
-                    match readers[at].as_slice() {
-                        [] => {
-                            return Err(PlanDefect::ScanNotFiltered {
-                                table: table.clone(),
-                                at,
-                            })
-                        }
-                        [reader] => {
-                            let filtered = matches!(
-                                &self.operators[*reader].op,
-                                Operator::Filter { table: filtered, .. } if filtered == table
-                            );
-                            if !filtered {
-                                return Err(PlanDefect::ScanReadOutsideItsFilter {
-                                    table: table.clone(),
-                                    at: *reader,
-                                });
-                            }
-                        }
-                        [first, second, ..] => {
-                            let outside =
-                                if matches!(&self.operators[*first].op, Operator::Filter { .. }) {
-                                    *second
-                                } else {
-                                    *first
-                                };
-                            return Err(PlanDefect::ScanReadOutsideItsFilter {
-                                table: table.clone(),
-                                at: outside,
-                            });
-                        }
-                    }
-                }
-                Operator::Filter { input, table } => {
-                    let over_its_scan = matches!(
-                        &self.operators[*input].op,
-                        Operator::Scan { table: scanned, .. } if scanned == table
-                    );
-                    if !over_its_scan {
-                        return Err(PlanDefect::FilterNotOverItsScan {
+            if let Operator::Scan { table, .. } = &node.op {
+                match readers[at].as_slice() {
+                    [] => {
+                        return Err(PlanDefect::ScanNotFiltered {
                             table: table.clone(),
                             at,
-                        });
+                        })
+                    }
+                    [_] => {}
+                    [_, second, ..] => {
+                        return Err(PlanDefect::ScanReadOutsideItsFilter {
+                            table: table.clone(),
+                            at: *second,
+                        })
                     }
                 }
-                _ => {}
             }
         }
         self.verify_viewers()?;
@@ -655,6 +638,76 @@ impl QueryPlan {
         Ok(())
     }
 
+    /// The plan as the viewer's rules read it (`sce_view_reference::lifted`),
+    /// each table by its place among the plan's tables. A scan of a table the
+    /// plan does not declare is refused; a filter of one reads no scan of it.
+    pub fn steps(&self) -> Result<Vec<Step>, PlanDefect> {
+        let place = |table: &str| self.tables.iter().position(|t| t.name == table);
+        self.operators
+            .iter()
+            .enumerate()
+            .map(|(at, node)| -> Result<Step, PlanDefect> {
+                Ok(match &node.op {
+                    Operator::Scan { table, .. } => Step::Scan {
+                        table: place(table).ok_or_else(|| PlanDefect::UnknownTable {
+                            at,
+                            table: table.clone(),
+                        })?,
+                    },
+                    Operator::Filter { input, table } => Step::Filter {
+                        input: *input,
+                        table: place(table).unwrap_or(self.tables.len()),
+                    },
+                    Operator::Join {
+                        left,
+                        right,
+                        on_viewers,
+                        ..
+                    } => Step::Join {
+                        left: *left,
+                        right: *right,
+                        on_viewers: *on_viewers,
+                    },
+                    Operator::Where { input, .. }
+                    | Operator::Group { input, .. }
+                    | Operator::Select { input, .. }
+                    | Operator::Order { input, .. }
+                    | Operator::Cut { input, .. } => Step::Local { input: *input },
+                })
+            })
+            .collect()
+    }
+
+    /// The defect the rule's refusal `refusal` is, its tables named as this plan
+    /// names them.
+    fn defect(&self, refusal: Refusal) -> PlanDefect {
+        let scanned = |at: OperatorId| match self.operators.get(at).map(|node| &node.op) {
+            Some(Operator::Scan { table, .. }) => Some(table.clone()),
+            _ => None,
+        };
+        match refusal {
+            Refusal::ForwardRead { at, input } => PlanDefect::ForwardRead { at, input },
+            Refusal::JoinAcrossViewers { at } => PlanDefect::JoinAcrossViewers { at },
+            Refusal::TableReadOutsideItsFilter { at } => match &self.operators[at].op {
+                Operator::Filter { input, table } => match scanned(*input) {
+                    Some(other) => PlanDefect::ScanReadOutsideItsFilter { table: other, at },
+                    None => PlanDefect::FilterNotOverItsScan {
+                        table: table.clone(),
+                        at,
+                    },
+                },
+                op => PlanDefect::ScanReadOutsideItsFilter {
+                    table: op
+                        .inputs()
+                        .into_iter()
+                        .find_map(scanned)
+                        .unwrap_or_default(),
+                    at,
+                },
+            },
+        }
+    }
+
     /// The viewer's rules of a lifted plan (D6), and that a plan of a view with
     /// no viewer carries none.
     fn verify_viewers(&self) -> Result<(), PlanDefect> {
@@ -675,20 +728,8 @@ impl QueryPlan {
             if !scan && !node.carries_viewer {
                 return Err(PlanDefect::ViewerNotCarried { at });
             }
+            // A join across viewers is refused by the rule of `steps`.
             let keyed = match &node.op {
-                Operator::Join {
-                    left,
-                    right,
-                    on_viewers,
-                    ..
-                } => {
-                    let both = self.operators[*left].carries_viewer
-                        && self.operators[*right].carries_viewer;
-                    if both && !*on_viewers {
-                        return Err(PlanDefect::JoinAcrossViewers { at });
-                    }
-                    true
-                }
                 Operator::Group { outputs, .. } => {
                     let nests_by_viewer = outputs.iter().all(|output| match output {
                         PlanAggregate::Nest(nest) => ordered_by_viewer(&nest.order),

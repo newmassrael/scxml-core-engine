@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0151, D6 and D7: every task, each with the title of its project where
+     the viewer may read the project, and absent where it may not or there is none.
+     The tasks are public and the projects are filtered, so the first join is a
+     left join of a filtered table: a filter that read the projects after it would
+     drop a task whose project the viewer may not read, and tell the viewer that
+     the project is there. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="view"
+       name="task_projects">
+  <sce:import kind="event-schema" src="task.scxml" as="Task"/>
+  <sce:import kind="event-schema" src="project.scxml" as="Project"/>
+  <sce:import kind="event-schema" src="task_project.scxml" as="TaskProject"/>
+  <sce:import kind="view" src="access.scxml" as="Access"/>
+  <sce:viewer of="person"/>
+  <sce:table name="tasks" type="map&lt;uint64, record:Task&gt;[tasks_max=10000]" public="true"/>
+  <sce:table name="projects" type="map&lt;uint64, record:Project&gt;[projects_max=500]">
+    <sce:visible relations="Access" relation="viewer" object="key" at="row.relations_at"/>
+  </sce:table>
+  <sce:query>
+    <sce:from table="tasks" as="t"/>
+    <sce:join table="projects" as="p" on="p.key === t.row.project" kind="left"/>
+    <sce:select>
+      <sce:field name="task" expr="t.key"/>
+      <sce:field name="title" expr="t.row.title"/>
+      <sce:field name="project" expr="p.row.title"/>
+    </sce:select>
+    <sce:order by="task asc"/>
+  </sce:query>
+  <sce:result type="record:TaskProject" key="task" bound="task_rows=10000"/>
+</scxml>

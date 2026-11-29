@@ -201,6 +201,7 @@ from pathlib import Path
 
 import binary_model
 import content_line_model
+import view_model
 
 REFERENCE = Path("tests/forge/conformance/numerical_reference.json")
 
@@ -6311,17 +6312,32 @@ def main(argv) -> int:
     print(content_line_report)
     print(binary_report)
     print(map_and_line_report)
-    if text == original:
+    # The cases of the views (docs/adr/0151, D11) are a file of their own: a
+    # sequence of changes and a value after each, not arguments and answers.
+    view_text, view_report = view_model.regenerate(SplitMix64)
+    print(view_report)
+    view_original = (
+        view_model.CASES.read_text(encoding="utf-8") if view_model.CASES.exists() else ""
+    )
+    stale = [
+        (path, new)
+        for path, new, old in (
+            (REFERENCE, text, original),
+            (view_model.CASES, view_text, view_original),
+        )
+        if new != old
+    ]
+    if not stale:
         print("numerical_reference.json: unchanged")
+        print("view_cases.json: unchanged")
         return 0
     if check:
-        print(
-            "numerical_reference.json: out of date — run "
-            "tests/forge/conformance/gen_cases.py"
-        )
+        for path, _ in stale:
+            print(f"{path.name}: out of date — run tests/forge/conformance/gen_cases.py")
         return 1
-    REFERENCE.write_text(text, encoding="utf-8")
-    print("numerical_reference.json: rewritten")
+    for path, new in stale:
+        path.write_text(new, encoding="utf-8")
+        print(f"{path.name}: rewritten")
     return 0
 
 

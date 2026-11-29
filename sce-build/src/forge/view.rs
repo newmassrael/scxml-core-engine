@@ -16,11 +16,17 @@
 //! expression the build does not prove total, and an aggregate its type may not
 //! hold. The parser holds the document to its shape first ([`crate::forge::parser`]).
 //!
+//! [`reference`] lowers a plan into the form of the reference evaluator,
+//! `sce-view-reference` (D11), which `sce-codegen view eval` answers a view by,
+//! and whose rule, proved by Verus with T1 (D7), [`plan::ViewPlan::verify`]
+//! holds every plan to.
+//!
 //! No backend lowers a view yet: Rust is its lane (D11), from this plan, once
 //! the operators of its forge runtime land, and every other backend and the
 //! Interpreter refuse it by name ([`backend_unsupported`]).
 
 pub mod plan;
+pub mod reference;
 
 mod build;
 mod relations;
