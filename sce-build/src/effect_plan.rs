@@ -153,6 +153,15 @@ pub enum OutsideClass {
     /// The document answers samples of a link.
     #[error("it answers the samples of a link")]
     Samples,
+    /// The document has an input or reads `_x.now_ms`, which its policy samples as
+    /// each turn opens: the compiled form keeps no sample of a turn until ADR 0168's
+    /// stage 2 gives it one, read through the same policy at the same point
+    /// (docs/adr/0172, D5).
+    #[error(
+        "it has an input or reads _x.now_ms, of which the compiled form keeps no sample \
+         of a turn yet (docs/adr/0172, D5)"
+    )]
+    TurnSample,
     /// A state holds data of its own or `<donedata>`.
     #[error("state `{state}` holds data of its own or <donedata>")]
     StateData {
@@ -409,6 +418,11 @@ fn judge_model(model: &SCXMLModel) -> Result<(), OutsideClass> {
     }
     if !model.on_sample_links.is_empty() {
         return Err(OutsideClass::Samples);
+    }
+    // docs/adr/0172, D5: a turn's sample is the table form's until the compiled
+    // form takes one of its own (docs/adr/0168, stage 2).
+    if crate::forge::turn_sample::samples(model) {
+        return Err(OutsideClass::TurnSample);
     }
     let mut states: Vec<&State> = model.states.values().collect();
     states.sort_by_key(|state| state.document_order);

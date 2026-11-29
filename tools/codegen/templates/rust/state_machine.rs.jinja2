@@ -1140,6 +1140,17 @@ pub struct {{ machine_name }}InvokeParams {
 }
 
 {% endif %}
+{% if turn_sample and turn_sample.inputs %}
+/// docs/adr/0172, D2: what the host provided for each input as the turn opened,
+/// asked once per turn, which every read of the turn sees.
+#[derive(Clone, Copy)]
+struct {{ machine_name }}Inputs {
+{% for input in turn_sample.inputs %}
+    {{ input.name }}: {{ input.ty }},
+{% endfor %}
+}
+
+{% endif %}
 // ======================================================================
 // Policy struct
 // ======================================================================
@@ -1236,6 +1247,15 @@ pub struct {{ machine_name }}Policy{{ policy_generics_decl }} {
     /// which the machine is built from and never writes.
     {{ value.name }}: {{ value.ty }},
 {% endfor %}
+{% endif %}
+{% if turn_sample and turn_sample.reads_instant %}
+    /// docs/adr/0172, D3: the instant the turn opened at, which `_x.now_ms` reads.
+    sce_now_ms: u64,
+{% endif %}
+{% if turn_sample and turn_sample.inputs %}
+    /// docs/adr/0172, D2: what the host provided for each input as the turn
+    /// opened.
+    sce_inputs: {{ machine_name }}Inputs,
 {% endif %}
 {% if static_seeds_algorithms %}
     /// docs/adr/0108, D8: the seed each call of an algorithm that builds a map
@@ -1553,6 +1573,18 @@ impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }}
 {% for value in deployment["values"] %}
             {{ value.name }},
 {% endfor %}
+{% endif %}
+{# docs/adr/0172, D2 and D3: no turn has opened yet, and nothing reads the
+   sample before one does (no initial value reads it). #}
+{% if turn_sample and turn_sample.reads_instant %}
+            sce_now_ms: 0,
+{% endif %}
+{% if turn_sample and turn_sample.inputs %}
+            sce_inputs: {{ machine_name }}Inputs {
+{% for input in turn_sample.inputs %}
+                {{ input.name }}: {{ input.unsampled }},
+{% endfor %}
+            },
 {% endif %}
 {% if static_seeds_algorithms %}
             sce_algorithm_seed: sce_map_seeds.draw(),
@@ -2657,6 +2689,24 @@ impl{{ policy_generics_decl }} StatePolicy for {{ machine_name }}Policy{{ policy
     // docs/adr/0045: this session's own id, the one its host gave.
     fn own_session_id(&self) -> &str {
         self.session_id
+    }
+{% endif %}
+{% if turn_sample %}
+
+    // docs/adr/0172, D2 and D3: the turn's sample, taken once as the engine opens
+    // the turn, from the clock reading every deadline of the turn is judged against:
+    // the instant, and each input as the host holds it now.
+    fn open_turn(&mut self, {% if turn_sample.reads_instant %}now_ms{% else %}_now_ms{% endif %}: u64) {
+{% if turn_sample.reads_instant %}
+        self.sce_now_ms = now_ms;
+{% endif %}
+{% if turn_sample.inputs %}
+        self.sce_inputs = {{ machine_name }}Inputs {
+{% for input in turn_sample.inputs %}
+            {{ input.name }}: self.actions.{{ input.method }}(),
+{% endfor %}
+        };
+{% endif %}
     }
 {% endif %}
 {% if model.invokes | scxml or model.invokes | hybrid %}

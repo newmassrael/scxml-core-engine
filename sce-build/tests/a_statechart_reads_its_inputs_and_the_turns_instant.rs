@@ -259,10 +259,185 @@ fn an_initial_value_reads_no_sample_of_a_turn() {
 /// refused, naming every backend that would declare the two as one.
 #[test]
 fn an_input_named_as_an_act_is_refused() {
-    let doc = well_formed().replace("<onentry>", r#"<onentry><sce:action name="heardMs"/>"#);
+    let doc = well_formed().replace(
+        "<onentry>",
+        r#"<onentry><sce:action name="heardMs" effect="notice"/>"#,
+    );
     let out = refused_at(&doc, "validation/colliding-code-identifier", INPUT_LINE);
     assert!(
         out.contains("input 'heard_ms'") && out.contains("host action 'heardMs'"),
         "{out}"
     );
+}
+
+/// Every Rust source `generate` wrote into `dir`, joined.
+fn generated_rust(dir: &Path) -> String {
+    let mut text = String::new();
+    for entry in std::fs::read_dir(dir).expect("the output directory") {
+        let path = entry.expect("an entry").path();
+        if path.extension().is_some_and(|e| e == "rs") {
+            text.push_str(&std::fs::read_to_string(&path).expect("a generated source"));
+        }
+    }
+    text
+}
+
+/// `generate -l <lane>` of `doc`: whether it passed, what it printed, and the Rust it
+/// wrote (empty for any other lane).
+fn generate(lane: &str, doc: &str) -> (bool, String, String) {
+    let out_dir = tempdir().expect("an output directory");
+    let out_path = out_dir.path().to_str().expect("a utf-8 path").to_string();
+    let mut args = vec!["generate", "-l", lane, "-o", out_path.as_str()];
+    if lane == "go" {
+        args.extend(["--go-module-prefix", "example.test/generated"]);
+    }
+    let (ok, out) = run(&args, doc);
+    let rust = if lane == "rust" {
+        generated_rust(out_dir.path())
+    } else {
+        String::new()
+    };
+    (ok, out, rust)
+}
+
+/// The lease with its input taken out and its guard reading the instant alone.
+fn instant_only() -> String {
+    lease("", "1000", r#"      <log expr="lease_ms"/>"#)
+        .replace(
+            r#"    <data id="heard_ms" sce:type="uint64" sce:direction="in"/>"#,
+            "",
+        )
+        .replace(
+            "_x.now_ms &lt; heard_ms + lease_ms",
+            "_x.now_ms &lt; lease_ms",
+        )
+}
+
+/// The lease with its guard reading the input alone and no read of the instant.
+fn input_only() -> String {
+    lease("", "1000", r#"      <log expr="heard_ms"/>"#).replace(
+        "_x.now_ms &lt; heard_ms + lease_ms",
+        "heard_ms &lt; lease_ms",
+    )
+}
+
+/// docs/adr/0172, D2 to D4: the Rust machine's host interface answers the input, its
+/// policy holds the turn's sample and takes it as the engine opens the turn, and every
+/// read of the input or the instant is a read of that sample.
+#[test]
+fn a_rust_machine_samples_its_inputs_and_the_instant_as_a_turn_opens() {
+    let (ok, out, rust) = generate("rust", &well_formed());
+    assert!(ok, "Rust generates the machine:\n{out}");
+    for held in [
+        "fn heard_ms(&self) -> u64;",
+        "fn open_turn(&mut self, now_ms: u64)",
+        "self.sce_now_ms = now_ms;",
+        "heard_ms: self.actions.heard_ms(),",
+        "self.sce_inputs.heard_ms",
+    ] {
+        assert!(rust.contains(held), "no `{held}` in:\n{rust}");
+    }
+}
+
+/// A machine that reads no instant holds none, and one with no input asks its host for
+/// none; a machine with neither takes no sample and keeps the default `open_turn`.
+#[test]
+fn a_rust_machine_holds_only_the_sample_it_reads() {
+    let (ok, out, rust) = generate("rust", &input_only());
+    assert!(ok, "Rust generates the machine:\n{out}");
+    assert!(
+        rust.contains("fn open_turn(&mut self, _now_ms: u64)"),
+        "{rust}"
+    );
+    assert!(!rust.contains("sce_now_ms"), "{rust}");
+
+    let (ok, out, rust) = generate("rust", &instant_only());
+    assert!(ok, "Rust generates the machine:\n{out}");
+    assert!(rust.contains("self.sce_now_ms = now_ms;"), "{rust}");
+    assert!(!rust.contains("sce_inputs"), "{rust}");
+
+    let neither = instant_only().replace("_x.now_ms &lt; lease_ms", "lease_ms &gt; 0");
+    let (ok, out, rust) = generate("rust", &neither);
+    assert!(ok, "Rust generates the machine:\n{out}");
+    for absent in ["fn open_turn(", "sce_now_ms", "sce_inputs"] {
+        assert!(!rust.contains(absent), "`{absent}` in:\n{rust}");
+    }
+}
+
+/// docs/adr/0172, D7: every lane but Rust, and the Interpreter's lowering, refuses an
+/// input and a read of the instant by name, naming the record.
+#[test]
+fn every_other_lane_refuses_an_input_and_the_instant_by_name() {
+    for (doc, named) in [(input_only(), "heard_ms"), (instant_only(), "_x.now_ms")] {
+        for &language in sce_build::generator::Language::ALL {
+            if language == sce_build::generator::Language::Rust {
+                continue;
+            }
+            let lane = language.canonical_name();
+            let (ok, out, _) = generate(lane, &doc);
+            assert!(!ok, "{lane} lowers no {named} yet:\n{out}");
+            assert!(
+                out.contains("\"code\":\"generate/unsupported-feature\"")
+                    && out.contains(named)
+                    && out.contains("(docs/adr/0172, D7)"),
+                "{lane}:\n{out}"
+            );
+        }
+        let refusal = sce_build::forge::static_js::lower_source(&doc, "probe")
+            .expect_err("the Interpreter's lowering holds no sample of a turn yet");
+        let text = format!("{refusal:?}");
+        assert!(
+            text.contains("UnsupportedFeature") && text.contains("docs/adr/0172"),
+            "{text}"
+        );
+    }
+}
+
+/// docs/adr/0172, D5: a machine that reads an input is outside the compiled class, which
+/// keeps no sample of a turn yet, where the same machine reading a variable of its own
+/// is of it.
+#[test]
+fn a_machine_that_samples_a_turn_is_outside_the_compiled_class() {
+    let machine = |data: &str, read: &str| {
+        format!(
+            r#"<?xml version="1.0"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="a" datamodel="sce-static" name="probe">
+  <datamodel>
+    {data}
+  </datamodel>
+  <state id="a"><transition event="go" cond="{read}" target="b"/></state>
+  <state id="b"><transition event="back" target="a"/></state>
+</scxml>
+"#
+        )
+    };
+    let compiled = "MachineForm::Compiled";
+    let own = machine(
+        r#"<data id="ready" sce:type="bool" expr="false"/>"#,
+        "ready",
+    );
+    let (ok, out, rust) = generate("rust", &own);
+    assert!(ok, "{out}");
+    assert!(
+        rust.contains(compiled),
+        "a variable of its own keeps the class:\n{rust}"
+    );
+    for (data, read) in [
+        (
+            r#"<data id="ready" sce:type="bool" sce:direction="in"/>"#,
+            "ready",
+        ),
+        (
+            r#"<data id="ready" sce:type="bool" expr="false"/>"#,
+            "ready || _x.now_ms == 0",
+        ),
+    ] {
+        let (ok, out, rust) = generate("rust", &machine(data, read));
+        assert!(ok, "{out}");
+        assert!(
+            !rust.contains(compiled),
+            "`{read}` takes the machine out of the class:\n{rust}"
+        );
+    }
 }

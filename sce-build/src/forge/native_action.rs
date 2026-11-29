@@ -1505,6 +1505,47 @@ fn args_for(lang: Language, accessor: &str, field: &str, ty: &SceType) -> Vec<St
     }
 }
 
+/// The name of the method of the host interface that answers the input `id`
+/// (docs/adr/0172, D4): the input's name, in `lang`'s spelling of a method, the
+/// spelling an act of the same name takes.
+pub(crate) fn input_method_name(lang: Language, id: &str) -> String {
+    method_name(lang, id)
+}
+
+/// One input a statechart's host answers (`<data sce:direction="in">`,
+/// docs/adr/0172, D4): its id, the method that answers it and the type the
+/// method answers.
+struct HostInput {
+    id: String,
+    method: String,
+    ty: String,
+}
+
+/// The inputs `model` declares, as `lang`'s host interface answers each; none for
+/// a backend whose machine takes no sample of a turn yet, which refuses an input
+/// by name where it lowers the model
+/// ([`crate::forge::static_lowering::refuse_turn_sample`]).
+fn host_inputs(model: &SCXMLModel, machine_name: &str, lang: Language) -> Vec<HostInput> {
+    if lang != Language::Rust {
+        return Vec::new();
+    }
+    crate::forge::turn_sample::inputs(model)
+        .filter_map(|input| {
+            let held = input.value_type.as_ref()?.scalar()?;
+            let ty = match held {
+                SceType::Enum(reference) => crate::forge::static_lowering::target_for(lang)?
+                    .enum_type(machine_name, &reference.alias)?,
+                other => crate::forge::generator::rust_type(other).to_string(),
+            };
+            Some(HostInput {
+                id: input.id.clone(),
+                method: method_name(lang, &input.id),
+                ty,
+            })
+        })
+        .collect()
+}
+
 /// The generated host interface's name: `<Machine>Actions` wherever a type is
 /// PascalCase, the `_t`-suffixed snake form C uses for a typedef.
 pub fn interface_name(lang: Language, machine_name: &str) -> String {
@@ -1608,6 +1649,9 @@ fn render_with_options(
     // borrows `model` for the actions, and written on each invoke so the
     // template that starts the child reads the call and not a name.
     let child_hosts = lower_child_hosts(model, lang, nesting, &interface);
+    // docs/adr/0172, D4: an input is answered by the host as an act is performed by
+    // it, so a machine with an input has a host interface even with no act.
+    let inputs = host_inputs(model, machine_name, lang);
     let mut calls = CallRendering {
         lang,
         machine_name,
@@ -1617,7 +1661,7 @@ fn render_with_options(
         sigs: BTreeMap::new(),
         payload_events: BTreeSet::new(),
     };
-    let mut any = !child_hosts.is_empty();
+    let mut any = !child_hosts.is_empty() || !inputs.is_empty();
 
     for state in model.states.values_mut() {
         // Eventless positions: every native action here is no-argument
@@ -1668,11 +1712,12 @@ fn render_with_options(
         .keys()
         .map(|n| method_name(lang, n))
         .chain(child_hosts.iter().map(|h| method_name(lang, &h.operation)))
+        .chain(inputs.iter().map(|input| input.method.clone()))
         .collect();
     let has_duty = document_has_duties(model);
     let (interface_def, interface_name) = if any {
         (
-            build_interface(lang, &name, &sigs, &child_hosts, has_duty),
+            build_interface(lang, &name, &sigs, &child_hosts, has_duty, &inputs),
             name,
         )
     } else {
@@ -1682,7 +1727,7 @@ fn render_with_options(
     // apart, because it holds its calls in a `Vec` and the template emits it
     // only where `alloc` is.
     let recording_def = if any && lang == Language::Rust {
-        rust_recording_host(&interface_name, &sigs, &child_hosts, has_duty)
+        rust_recording_host(&interface_name, &sigs, &child_hosts, has_duty, &inputs)
     } else {
         String::new()
     };
@@ -2263,6 +2308,7 @@ fn build_interface(
     sigs: &BTreeMap<String, Signature>,
     children: &[ChildHost],
     has_duty: bool,
+    inputs: &[HostInput],
 ) -> String {
     const DOC: [&str; 3] = [
         "W3C SCXML G.7: host operations dispatched by `<sce:action>`.",
@@ -2314,6 +2360,15 @@ fn build_interface(
                     "    fn {}(&mut self) -> Self::{};\n",
                     method_name(lang, &child.operation),
                     child.associated_type()
+                ));
+            }
+            // docs/adr/0172, D4: each input the host provides, asked once as each turn
+            // opens; reading it changes nothing of the host's.
+            for input in inputs {
+                methods.push_str(&format!(
+                    "    /// The input `{}` as the host holds it now (docs/adr/0172, D2).\n    \
+                     fn {}(&self) -> {};\n",
+                    input.id, input.method, input.ty
                 ));
             }
             format!(
@@ -2716,6 +2771,7 @@ fn rust_recording_host(
     sigs: &BTreeMap<String, Signature>,
     children: &[ChildHost],
     has_duty: bool,
+    inputs: &[HostInput],
 ) -> String {
     let lang = Language::Rust;
     // The type a recorded call holds an argument in: the owned copy of a borrowed
@@ -2812,6 +2868,23 @@ fn rust_recording_host(
             values.join(", ")
         ));
     }
+    // docs/adr/0172, D4: each input answers the value the test gave it last; a turn
+    // that reads one the test gave none is a test that forgot it, and says so.
+    let mut setters = String::new();
+    for input in inputs {
+        let HostInput { id, method, ty } = input;
+        let field = format!("input_{method}");
+        fields.push_str(&format!("    {field}: Option<{ty}>,\n"));
+        ctor_fields.push(format!("{field}: None"));
+        setters.push_str(&format!(
+            "    /// The value the machine reads as the input `{id}` from the next turn on.\n    \
+             pub fn set_{method}(&mut self, value: {ty}) {{\n        self.{field} = Some(value);\n    }}\n\n"
+        ));
+        methods.push_str(&format!(
+            "    fn {method}(&self) -> {ty} {{\n        self.{field}.expect(\"Recording{interface_name} \
+             was given no value of the input `{id}` (set_{method}) before a turn that reads it\")\n    }}\n"
+        ));
+    }
     let generics = if type_params.is_empty() {
         String::new()
     } else {
@@ -2851,7 +2924,7 @@ fn rust_recording_host(
          {derive}\
          pub struct Recording{interface_name}{bounded} {{\n    calls: Vec<{interface_name}Call>,\n{host_fields}}}\n\n\
          impl{bounded} Recording{interface_name}{generics} {{\n\
-         {constructor}    \
+         {constructor}{setters}    \
          /// Every call so far, oldest first.\n    \
          pub fn calls(&self) -> &[{interface_name}Call] {{\n        &self.calls\n    }}\n\n    \
          /// Forget the calls recorded so far.\n    \
@@ -3197,8 +3270,8 @@ mod tests {
     #[test]
     fn the_realization_is_declared_only_where_the_machine_has_a_duty() {
         for lang in crate::forge::codegen_matrix::emitting(ForgeKind::Statechart) {
-            let with = build_interface(lang, "MActions", &BTreeMap::new(), &[], true);
-            let without = build_interface(lang, "MActions", &BTreeMap::new(), &[], false);
+            let with = build_interface(lang, "MActions", &BTreeMap::new(), &[], true, &[]);
+            let without = build_interface(lang, "MActions", &BTreeMap::new(), &[], false, &[]);
             let member = realization_member(lang);
             assert!(with.contains(member.trim_end()), "{lang:?}:\n{with}");
             assert!(!without.contains("ealization"), "{lang:?}:\n{without}");
@@ -3207,11 +3280,18 @@ mod tests {
 
     #[test]
     fn a_recorder_of_a_machine_with_a_duty_says_it_simulates() {
-        let rust = rust_recording_host("MActions", &BTreeMap::new(), &[], true);
+        let rust = rust_recording_host("MActions", &BTreeMap::new(), &[], true, &[]);
         assert!(rust.contains("ActionRealization::Simulates"), "{rust}");
-        let kotlin = build_interface(Language::Kotlin, "MActions", &BTreeMap::new(), &[], true);
+        let kotlin = build_interface(
+            Language::Kotlin,
+            "MActions",
+            &BTreeMap::new(),
+            &[],
+            true,
+            &[],
+        );
         assert!(kotlin.contains("ActionRealization.SIMULATES"), "{kotlin}");
-        let plain = rust_recording_host("MActions", &BTreeMap::new(), &[], false);
+        let plain = rust_recording_host("MActions", &BTreeMap::new(), &[], false, &[]);
         assert!(!plain.contains("ealization"), "{plain}");
     }
 
@@ -3398,7 +3478,7 @@ mod tests {
             ],
         );
         sigs.insert("reset_slot".to_string(), Vec::new());
-        let out = build_interface(Language::Kotlin, "MActions", &sigs, &[], false);
+        let out = build_interface(Language::Kotlin, "MActions", &sigs, &[], false, &[]);
         assert!(
             out.contains("class RecordingMActions : MActions {"),
             "the recorder implements the interface it is generated from:\n{out}"
@@ -3430,7 +3510,7 @@ mod tests {
         }];
         let mut sigs: BTreeMap<String, Signature> = BTreeMap::new();
         sigs.insert("reset_slot".to_string(), Vec::new());
-        let out = build_interface(Language::Kotlin, "MActions", &sigs, &children, false);
+        let out = build_interface(Language::Kotlin, "MActions", &sigs, &children, false, &[]);
         assert!(
             out.contains("    fun resetSlot()\n    fun actionsForWorker(): WorkerActions\n}"),
             "the acts, then the operation that answers a child's host:\n{out}"
@@ -3451,7 +3531,7 @@ mod tests {
             "the question is recorded, then answered:\n{out}"
         );
         // A parent with no child to answer for is as it was.
-        let plain = build_interface(Language::Kotlin, "MActions", &sigs, &[], false);
+        let plain = build_interface(Language::Kotlin, "MActions", &sigs, &[], false, &[]);
         assert!(!plain.contains("Source"), "{plain}");
     }
 
@@ -3466,7 +3546,7 @@ mod tests {
         }];
         let mut sigs: BTreeMap<String, Signature> = BTreeMap::new();
         sigs.insert("reset_slot".to_string(), Vec::new());
-        let out = build_interface(Language::Python, "MActions", &sigs, &children, false);
+        let out = build_interface(Language::Python, "MActions", &sigs, &children, false, &[]);
         let act = out.find("def reset_slot(self) -> None:").expect(&out);
         let factory = out
             .find("def actions_for_worker(self) -> \"WorkerActions\":")
@@ -3475,7 +3555,7 @@ mod tests {
             act < factory,
             "the acts, then the operation that answers a child's host:\n{out}"
         );
-        let plain = build_interface(Language::Python, "MActions", &sigs, &[], false);
+        let plain = build_interface(Language::Python, "MActions", &sigs, &[], false, &[]);
         assert!(!plain.contains("actions_for"), "{plain}");
     }
 
@@ -3499,7 +3579,7 @@ mod tests {
         }];
         let mut sigs: BTreeMap<String, Signature> = BTreeMap::new();
         sigs.insert("reset_slot".to_string(), Vec::new());
-        let out = build_interface(Language::Cpp, "MActions", &sigs, &children, false);
+        let out = build_interface(Language::Cpp, "MActions", &sigs, &children, false, &[]);
         let act = out.find("virtual void resetSlot() = 0;").expect(&out);
         let factory = out
             .find("virtual ::SCE::Generated::worker::WorkerActions& actionsForWorker() = 0;")
@@ -3508,7 +3588,7 @@ mod tests {
             act < factory,
             "the acts, then the operation that answers a child's host:\n{out}"
         );
-        let plain = build_interface(Language::Cpp, "MActions", &sigs, &[], false);
+        let plain = build_interface(Language::Cpp, "MActions", &sigs, &[], false, &[]);
         assert!(!plain.contains("actionsFor"), "{plain}");
     }
 
@@ -3530,7 +3610,7 @@ mod tests {
         );
         let mut sigs: BTreeMap<String, Signature> = BTreeMap::new();
         sigs.insert("reset_slot".to_string(), Vec::new());
-        let out = build_interface(Language::C11, "m_actions_t", &sigs, &children, false);
+        let out = build_interface(Language::C11, "m_actions_t", &sigs, &children, false, &[]);
         let act = out
             .find("void (*reset_slot)(void *user_data);")
             .expect(&out);
@@ -3541,7 +3621,7 @@ mod tests {
             act < factory,
             "the acts, then the operation that answers a child's host:\n{out}"
         );
-        let plain = build_interface(Language::C11, "m_actions_t", &sigs, &[], false);
+        let plain = build_interface(Language::C11, "m_actions_t", &sigs, &[], false, &[]);
         assert!(!plain.contains("actions_for"), "{plain}");
     }
 
@@ -3623,7 +3703,7 @@ mod tests {
             ],
         );
         sigs.insert("reset_slot".to_string(), Vec::new());
-        let out = rust_recording_host("MActions", &sigs, &[], false);
+        let out = rust_recording_host("MActions", &sigs, &[], false, &[]);
         assert!(
             out.contains("impl MActions for RecordingMActions {"),
             "the recorder implements the trait it is generated from:\n{out}"
@@ -3665,7 +3745,7 @@ mod tests {
         );
         let mut sigs: BTreeMap<String, Signature> = BTreeMap::new();
         sigs.insert("reset_slot".to_string(), Vec::new());
-        let out = build_interface(Language::Rust, "MActions", &sigs, &children, false);
+        let out = build_interface(Language::Rust, "MActions", &sigs, &children, false, &[]);
         assert!(
             out.contains(
                 "pub trait MActions {\n    type ActionsForWorker: super::worker_sm::WorkerActions + 'static;\n"
@@ -3681,7 +3761,7 @@ mod tests {
             "the acts, then the operation that answers a child's host:\n{out}"
         );
 
-        let recording = rust_recording_host("MActions", &sigs, &children, false);
+        let recording = rust_recording_host("MActions", &sigs, &children, false, &[]);
         assert!(
             recording.contains(
                 "pub struct RecordingMActions<ActionsForWorkerHost: super::worker_sm::WorkerActions + 'static> {"
@@ -3701,7 +3781,7 @@ mod tests {
             ),
             "the question is recorded, then answered:\n{recording}"
         );
-        let plain = build_interface(Language::Rust, "MActions", &sigs, &[], false);
+        let plain = build_interface(Language::Rust, "MActions", &sigs, &[], false, &[]);
         assert!(!plain.contains("type "), "{plain}");
     }
 
@@ -3755,7 +3835,7 @@ mod tests {
                  std::optional<std::vector<uint8_t>> blob, std::optional<bool> urgent) = 0;\n",
             ),
         ] {
-            let out = build_interface(lang, "MActions", &sigs, &[], false);
+            let out = build_interface(lang, "MActions", &sigs, &[], false, &[]);
             assert!(out.contains(declared), "{lang:?}:\n{out}");
         }
     }
@@ -3775,7 +3855,7 @@ mod tests {
                 ("ratio".to_string(), optional(SceType::Float64)),
             ],
         );
-        let out = build_interface(Language::C11, "m_actions_t", &sigs, &[], false);
+        let out = build_interface(Language::C11, "m_actions_t", &sigs, &[], false, &[]);
         assert!(
             out.contains(
                 "    void (*show)(void *user_data, sce_optional_int32_t day, \
@@ -3791,7 +3871,7 @@ mod tests {
     #[test]
     fn the_recorders_keep_an_argument_that_may_be_absent_by_value() {
         let sigs = optional_signatures();
-        let rust = rust_recording_host("MActions", &sigs, &[], false);
+        let rust = rust_recording_host("MActions", &sigs, &[], false, &[]);
         for needle in [
             "    Show { day: Option<i32>, note: Option<String>, blob: Option<Vec<u8>>, \
              urgent: Option<bool> },\n",
@@ -3802,7 +3882,7 @@ mod tests {
         ] {
             assert!(rust.contains(needle), "`{needle}` in:\n{rust}");
         }
-        let kotlin = build_interface(Language::Kotlin, "MActions", &sigs, &[], false);
+        let kotlin = build_interface(Language::Kotlin, "MActions", &sigs, &[], false, &[]);
         for needle in [
             "data class Show(val day: Int?, val note: String?, val blob: List<Byte>?, \
              val urgent: Boolean?) : Call",

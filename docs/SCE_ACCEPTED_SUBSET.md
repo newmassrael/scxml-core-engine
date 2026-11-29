@@ -7523,7 +7523,9 @@ and a test component, which the test system starts with the suite's module param
 declaring one, are `scxml/static-datamodel-rule`. The machine reads it and never writes
 it: every statement that writes a value the deployment supplies (above), written with an
 input or a place inside one, is `validation/input-assigned`, the place as written its
-`actual`. A turn reads each input once, when it opens, at the point where it reads the
+`actual`. A child session is started by its parent, which hands it values as `<param>`s,
+so an `<invoke>` of a child that declares an input is refused at the invoke
+(`scxml/static-datamodel-rule`). A turn reads each input once, when it opens, at the point where it reads the
 clock, and every read of the input in the turn's macrosteps sees that value: a host action
 the turn performs cannot change what the turn reads, and two guards of one turn never see
 two values (D2). An input no expression of the document reads is `validation/input-unread`,

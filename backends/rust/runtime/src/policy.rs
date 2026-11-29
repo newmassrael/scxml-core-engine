@@ -1147,6 +1147,20 @@ pub trait StatePolicy: Sized + 'static {
     /// default says.
     fn follow_clock_in_children(&mut self, _clock: crate::SceClock) {}
 
+    /// docs/adr/0172, D2 and D3: a turn has opened at `now_ms`, the one
+    /// reading of the machine's clock every deadline of the turn is judged
+    /// against and every delay of it is measured from (see
+    /// [`Engine::step`](crate::Engine::step) and its siblings, each a turn).
+    ///
+    /// A policy whose document has an input or reads `_x.now_ms` takes the
+    /// turn's sample here: the instant, and the value its host answers for
+    /// each input, asked once. Every read of the turn sees that sample, so a
+    /// host action the turn performs cannot change what the turn reads, and
+    /// two guards of one turn never see two values. Called by the call that
+    /// opens the turn and by no call nested inside it. A policy that samples
+    /// nothing does nothing, which is what the default says.
+    fn open_turn(&mut self, _now_ms: u64) {}
+
     /// §scxml-6.2 + §scxml-6.4: deliver a delayed `<send target="#_<invokeid>">`
     /// whose wait is over to that invocation, by name — a child need not
     /// declare every event its parent sends.

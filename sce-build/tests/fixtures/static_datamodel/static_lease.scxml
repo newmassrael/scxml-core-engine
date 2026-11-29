@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  datamodel="sce-static" (docs/SCE_ACCEPTED_SUBSET.md §2.15, "An input the host provides"
+  and "The turn's instant"; docs/adr/0172, D1 to D3): a lease re-armed lazily.
+
+  `heard_ms` is an input: the instant the peer was last heard, which the host keeps in its
+  row and writes on every receipt without a call into the machine. The machine arms
+  `lease.check` to come due one lease after that instant, measured from the instant the
+  turn opened at, `_x.now_ms`. When it comes due it reads the host's word again: a peer
+  heard since is given the time left, re-armed for the same absolute instant whatever the
+  lateness of the turn, and one not heard since expires the lease, which records the
+  instant of the turn that found it expired.
+
+  `probe` reads the input, has the host perform `hear`, which writes the host's word, and
+  reads the input again: both reads see the sample the turn opened with (D2).
+
+  Rust samples the input and the instant as each turn opens
+  (backends/rust/tests/tests/a_lease_expires_one_lease_after_its_peer_was_last_heard.rs);
+  every other backend, and the Interpreter's lowering, refuses the input by name.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="open" datamodel="sce-static" name="static_lease">
+  <datamodel>
+    <data id="heard_ms" sce:type="uint64" sce:direction="in"/>
+    <data id="lease_ms" sce:type="uint64" expr="100" sce:direction="out"/>
+    <data id="rearmed" sce:type="uint32" expr="0" sce:direction="out"/>
+    <data id="expired_at" sce:type="uint64" expr="0" sce:direction="out"/>
+    <data id="before" sce:type="uint64" expr="0" sce:direction="out"/>
+    <data id="after" sce:type="uint64" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="open">
+    <onentry>
+      <send event="lease.check" id="lease" delayexpr="(heard_ms + lease_ms - _x.now_ms) + 'ms'"/>
+    </onentry>
+    <transition event="lease.check" cond="_x.now_ms &lt; heard_ms + lease_ms" type="internal">
+      <assign location="rearmed" expr="rearmed + 1"/>
+      <send event="lease.check" id="lease" delayexpr="(heard_ms + lease_ms - _x.now_ms) + 'ms'"/>
+    </transition>
+    <transition event="lease.check" target="closed">
+      <assign location="expired_at" expr="_x.now_ms"/>
+    </transition>
+    <transition event="probe" type="internal">
+      <assign location="before" expr="heard_ms"/>
+      <sce:action name="hear" effect="notice"/>
+      <assign location="after" expr="heard_ms"/>
+    </transition>
+  </state>
+  <final id="closed"/>
+</scxml>

@@ -3201,6 +3201,9 @@ fn rust_candidate_rows(
 /// distinct exit chain and entry path of those calls is one function of the
 /// machine (docs/adr/0168, decision 2): the lists of those functions say which
 /// are written, and an effect names only the ones that have something to run.
+/// A document with an input or a read of `_x.now_ms` is outside the class until
+/// ADR 0168's stage 2, whose compiled form keeps no sample of a turn yet
+/// (docs/adr/0172, D5, [`crate::effect_plan::OutsideClass::TurnSample`]).
 fn rust_compiled_machine(model: &SCXMLModel, lowered: &SCXMLModel) -> Option<serde_json::Value> {
     use crate::document_tables::{DocumentTables, TransitionOrigin};
     use crate::effect_plan::{Effect, EffectPlan};
@@ -4455,6 +4458,9 @@ fn render_rust(
         // docs/adr/0109, D12: the values the deployment supplies, which the
         // machine is built from; none for a machine that declares none.
         deployment => minijinja::Value::from_serialize(&static_lowering.deployment),
+        // docs/adr/0172, D2 and D3: what the policy samples as each turn opens;
+        // none for a machine with no input that reads no `_x.now_ms`.
+        turn_sample => minijinja::Value::from_serialize(&static_lowering.turn_sample),
         // docs/adr/0108, D8: the machine keeps a seed for the algorithms it
         // calls that build a map local with no map to draw one from.
         static_seeds_algorithms => static_lowering.seeds_algorithms,

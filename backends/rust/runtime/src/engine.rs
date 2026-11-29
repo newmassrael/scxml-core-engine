@@ -1514,6 +1514,14 @@ impl<P: StatePolicy> Engine<P> {
     #[inline]
     fn begin_turn(&mut self) -> bool {
         let opened = self.state.core.open_turn(EngineState::<P>::HAL_NOW);
+        // docs/adr/0172, D2 and D3: the turn's sample is taken where its clock
+        // is read, from the same reading, so an input and `_x.now_ms` are as
+        // fixed for the turn as every deadline of it is. Only by the call that
+        // opened it: a nested one finds the sample taken.
+        if opened {
+            let now_ms = self.state.core.sched_now(EngineState::<P>::HAL_NOW);
+            self.policy.open_turn(now_ms);
+        }
         // §scxml-6.4: a host-owned clock is a value, so the sessions this one
         // invoked hold the reading of the moment they started; they are moved
         // to this turn's before anything in it reaches them. Only by the call

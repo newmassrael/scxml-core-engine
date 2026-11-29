@@ -238,9 +238,52 @@ pub struct StaticPrincipal {
     pub read: String,
 }
 
+/// Where a target's machine holds the sample a turn takes as it opens (docs/adr/0172, D2
+/// and D3, [`StaticTarget::turn_sample`]): what `_x.now_ms` reads, and the record whose
+/// field of an input's name holds the value the host provided for it.
+#[derive(Debug, Clone, Copy)]
+pub struct TurnSamplePlaces {
+    pub instant: &'static str,
+    pub inputs: &'static str,
+}
+
+/// One input of a machine (`<data sce:direction="in">`, docs/adr/0172, D1), as the
+/// target holds it in the turn's sample.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct StaticInput {
+    /// The `<data id>`.
+    pub id: String,
+    /// The field of the sample that holds it, as the target names a variable's.
+    pub name: String,
+    /// The method of the host interface that answers it, named as the input is
+    /// ([`crate::forge::native_action::input_method_name`]).
+    pub method: String,
+    /// The type it is held in: a fixed-width integer's, `bool`'s or the machine's
+    /// own type for its enum.
+    pub ty: String,
+    /// A value of [`Self::ty`] the sample holds before the first turn opens, which
+    /// nothing reads: no initial value of a variable reads an input, so every read
+    /// of one is in a turn, after its sample.
+    pub unsampled: String,
+}
+
+/// What a machine samples when a turn opens (docs/adr/0172, D2 and D3); `None` on
+/// [`StaticLowering::turn_sample`] for a machine that samples nothing, whose policy
+/// takes no sample.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct TurnSample {
+    /// Whether an expression reads `_x.now_ms`, so the machine holds the instant.
+    pub reads_instant: bool,
+    /// Each input, in declaration order; empty for a machine that declares none.
+    pub inputs: Vec<StaticInput>,
+}
+
 /// What lowering a `sce-static` machine produced beyond the rewritten model.
 #[derive(Debug, Clone, Default)]
 pub struct StaticLowering {
+    /// What the machine samples when a turn opens, `None` for a machine that declares
+    /// no input and reads no `_x.now_ms` (docs/adr/0172, D2 and D3).
+    pub turn_sample: Option<TurnSample>,
     /// The person behind an instance the machine reads, `None` for a machine of a
     /// document that reads none ([`StaticPrincipal`]).
     pub principal: Option<StaticPrincipal>,
@@ -2640,6 +2683,13 @@ pub trait StaticTarget {
     /// `None` for a target whose machine holds no person, which refuses a document that
     /// declares one by its name ([`refuse_principal`]).
     fn event_principal(&self) -> Option<(&'static str, &'static str)> {
+        None
+    }
+    /// Where the machine holds the sample a turn takes as it opens (docs/adr/0172, D2 and
+    /// D3): the instant `_x.now_ms` reads and the record each input is read from; or
+    /// `None` for a target whose machine takes none yet, which refuses a document that
+    /// declares an input or reads the instant by its name ([`refuse_turn_sample`]).
+    fn turn_sample(&self) -> Option<TurnSamplePlaces> {
         None
     }
     /// The expression that reads the person the event being processed was said for into an
@@ -6577,6 +6627,15 @@ impl StaticTarget for RustTarget {
     fn event_principal(&self) -> Option<(&'static str, &'static str)> {
         Some(("self.pending_event_principal", "self.pending_event_quoted"))
     }
+    // The policy holds the turn's sample, which `StatePolicy::open_turn` takes as the
+    // engine opens the turn (docs/adr/0172, D2 and D3): the instant in `sce_now_ms`
+    // and each input in the field of its name of `sce_inputs`.
+    fn turn_sample(&self) -> Option<TurnSamplePlaces> {
+        Some(TurnSamplePlaces {
+            instant: "self.sce_now_ms",
+            inputs: "self.sce_inputs",
+        })
+    }
     // The runtime's `Principal`, bound as `person`, taken field by field into the record
     // the document declares: each text held to its field's bound, a text past it refusing
     // the delivery with the field it does not fit (`StatePolicy::admit_principal`), and the
@@ -8254,10 +8313,13 @@ fn names(scope: &StaticScope, target: &dyn StaticTarget) -> Vec<(String, String)
         .variables
         .iter()
         .map(|v| {
-            (
-                v.id.clone(),
-                target.variable_ref(v, target.field_ref(&target.field_name(&v.id))),
-            )
+            // An input is read from the turn's sample, never from a field of its own
+            // (docs/adr/0172, D2); a target with no sample refused it before the walk.
+            let read = match target.turn_sample().filter(|_| v.is_input()) {
+                Some(places) => format!("{}.{}", places.inputs, target.field_name(&v.id)),
+                None => target.variable_ref(v, target.field_ref(&target.field_name(&v.id))),
+            };
+            (v.id.clone(), read)
         })
         // A string field of a record variable, for a target that reads it through
         // the buffer that holds it: `last.label` is the buffer's text. The field of
@@ -9481,6 +9543,68 @@ fn deployment_value(
     })
 }
 
+/// An input (docs/adr/0172, D1) as the machine holds it in the turn's sample: in the
+/// type a variable of its type is held in, an enum's declared with the machine's
+/// types, and before the first turn at a value of that type nothing reads. Its type
+/// was held to a fixed-width integer, `bool` or an enum where it was parsed.
+fn static_input(
+    var: &crate::model::Variable,
+    declarations: &mut TypeDeclarations<'_>,
+) -> Result<StaticInput, GenerateError> {
+    let target = declarations.target;
+    let what = format!("<data id=\"{}\" sce:direction=\"in\">", var.id);
+    let held = var
+        .value_type
+        .as_ref()
+        .and_then(crate::forge::model::AlgorithmValueType::scalar)
+        .ok_or_else(|| {
+            GenerateError::unsupported(format!(
+                "{what}: an input is of a scalar type (docs/adr/0172, D1)"
+            ))
+        })?;
+    let (ty, unsampled) = match held {
+        SceType::Enum(reference) => {
+            let ty = declarations.enum_type(&reference.alias).map_err(|_| {
+                GenerateError::unsupported(format!(
+                    "{what}: an input of an enum has no {} lowering yet (docs/adr/0172, D7)",
+                    target.name()
+                ))
+            })?;
+            let first = declarations
+                .enums
+                .iter()
+                .find(|declared| declared.ty == ty)
+                .and_then(|declared| declared.variants.first())
+                .map(|variant| variant.ident.clone())
+                .ok_or_else(|| {
+                    GenerateError::unsupported(format!(
+                        "{what}: the enum `{}` declares no variant to hold",
+                        reference.alias
+                    ))
+                })?;
+            let unsampled = format!("{ty}::{first}");
+            (ty, unsampled)
+        }
+        SceType::Bool => (target.scalar_type(held), "false".to_string()),
+        _ => (target.scalar_type(held), "0".to_string()),
+    };
+    // The host interface is a generated backend's; the Interpreter's lowering holds
+    // no sample and was refused before the walk.
+    let language = target.expr_target().language().ok_or_else(|| {
+        GenerateError::unsupported(format!(
+            "{what}: {} has no host interface to ask an input of (docs/adr/0172, D7)",
+            target.name()
+        ))
+    })?;
+    Ok(StaticInput {
+        id: var.id.clone(),
+        name: target.field_name(&var.id),
+        method: crate::forge::native_action::input_method_name(language, &var.id),
+        ty,
+        unsampled,
+    })
+}
+
 /// The values a machine's deployment supplies, as [`DeploymentValues`] states
 /// them: `None` for a machine that declares none. The depth and the longest
 /// pointer are those of a record whose fields are the values, the object the
@@ -9771,6 +9895,10 @@ pub fn lower(
     };
     refuse_event_origin(model, target)?;
     refuse_principal(model, target)?;
+    refuse_turn_sample(model, target)?;
+    // docs/adr/0172, D3: read off the document as written, before the walk
+    // rewrites any of it.
+    let reads_instant = crate::forge::turn_sample::reads_instant(model);
     // A host action inside an `<if>` or a `<foreach>` (docs/adr/0167, D3) is
     // called once per pass where the backend lowers it there (D4). A backend
     // that renders each call into its host interface does not yet, and refuses
@@ -10109,7 +10237,7 @@ pub fn lower(
     // element.
     let list_vars: ListVars = variables
         .iter()
-        .filter(|v| !v.from_deployment)
+        .filter(|v| !v.from_deployment && !v.is_input())
         .filter_map(|v| {
             let elem = v.value_type.as_ref()?.list_elem()?.clone();
             Some((v.id.clone(), (elem, v.capacity()?)))
@@ -10197,6 +10325,9 @@ pub fn lower(
     // docs/adr/0109, D12: the values the deployment supplies, which are fields
     // of the machine built from its `Deployment` and none of `fields`.
     let mut deployment_values = Vec::new();
+    // docs/adr/0172, D1 and D2: the inputs, held in the turn's sample and none of
+    // `fields`.
+    let mut inputs: Vec<StaticInput> = Vec::new();
     // docs/adr/0108, D6 item 4: the records and the enums the machine's maps
     // hold in their units' types, asked of the target once, which every
     // declaration, statement and expression below reads.
@@ -10276,6 +10407,12 @@ pub fn lower(
             // document's: the machine is built from it (docs/adr/0109, D12).
             if var.from_deployment {
                 deployment_values.push(deployment_value(var, model, &mut declarations)?);
+                continue;
+            }
+            // An input is no field of the machine: it is held in the turn's sample,
+            // which the host fills as each turn opens (docs/adr/0172, D1 and D2).
+            if var.is_input() {
+                inputs.push(static_input(var, &mut declarations)?);
                 continue;
             }
             let published = var.direction == Some(crate::forge::model::Direction::Out);
@@ -11582,6 +11719,11 @@ pub fn lower(
     let imports: Vec<String> = imports.into_iter().collect();
     let scratch = target.scratch(machine, &scratch_sites);
     let deployment = deployment_of(deployment_values)?;
+    // docs/adr/0172, D2 and D3: what the machine samples as each turn opens.
+    let turn_sample = (reads_instant || !inputs.is_empty()).then_some(TurnSample {
+        reads_instant,
+        inputs,
+    });
     // The units the machine's types name: of the storage its calls write into,
     // where it holds one (docs/adr/0082), and of each record and each enum its
     // maps hold in their units' types (docs/adr/0108, D6 item 4), whose map
@@ -11593,6 +11735,7 @@ pub fn lower(
     };
     header_imports.extend(declarations.unit_imports);
     Ok(StaticLowering {
+        turn_sample,
         principal,
         fields,
         deployment,
@@ -12877,7 +13020,14 @@ fn saved_shape(model: &SCXMLModel, scope: &StaticScope) -> Option<SavedShape> {
     // not of its state (docs/adr/0109, D12, and its Open question 3): a saved
     // state holds none of it, and a restore takes the deployment's current
     // value, so it is no line of the shape that judges what a state holds.
-    for var in scope.variables.iter().filter(|v| !v.from_deployment) {
+    // An input is part of the machine's interface and not of its state either
+    // (docs/adr/0172, D1): the host provides it again at the first turn after a
+    // restore.
+    for var in scope
+        .variables
+        .iter()
+        .filter(|v| !v.from_deployment && !v.is_input())
+    {
         // A variable is named by its shape type, the type its present value is
         // (docs/adr/0055, section 6): an optional value by the type inside it,
         // so a variable widened from `T` to `optional<T>` keeps the shape, and
@@ -26057,7 +26207,48 @@ fn renames<'a>(
         map.insert(crate::forge::principal::PRINCIPAL, principal);
         map.insert(crate::forge::principal::QUOTED, quoted);
     }
+    // docs/adr/0172, D3: the instant the turn opened at, as the machine holds it.
+    if let Some(places) = target.turn_sample() {
+        map.insert(crate::forge::expr::TURN_INSTANT, places.instant);
+    }
     map
+}
+
+/// Refuse, on a target whose machine takes no sample when a turn opens
+/// ([`StaticTarget::turn_sample`]), a `sce-static` document that declares an input or
+/// reads the turn's instant, `_x.now_ms` (docs/adr/0172, D7): its lowering would name a
+/// value the machine does not hold. Refused by the target's name, at the input's
+/// declaration or the first element that reads the instant, before anything is lowered.
+pub(crate) fn refuse_turn_sample(
+    model: &SCXMLModel,
+    target: &dyn StaticTarget,
+) -> Result<(), GenerateError> {
+    if model.datamodel != crate::model::Datamodel::SceStatic || target.turn_sample().is_some() {
+        return Ok(());
+    }
+    if let Some(input) = crate::forge::turn_sample::inputs(model).next() {
+        return Err(GenerateError::unsupported_at(
+            format!(
+                "<data id=\"{}\" sce:direction=\"in\">: an input its host provides, sampled \
+                 when each turn opens, has no {} lowering yet (docs/adr/0172, D7)",
+                input.id,
+                target.name()
+            ),
+            input.source_location.clone(),
+        ));
+    }
+    if let Some(at) = crate::forge::turn_sample::first_instant_read(model) {
+        return Err(GenerateError::unsupported_at(
+            format!(
+                "`{}`, the instant a turn opened at, has no {} lowering yet \
+                 (docs/adr/0172, D7)",
+                crate::forge::expr::TURN_INSTANT,
+                target.name()
+            ),
+            at,
+        ));
+    }
+    Ok(())
 }
 
 /// Refuse, on a target whose machine holds no person ([`StaticTarget::event_principal`]), a
