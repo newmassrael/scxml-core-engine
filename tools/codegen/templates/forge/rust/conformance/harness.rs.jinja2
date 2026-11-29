@@ -41,6 +41,15 @@ mod fixtures {
 {% endfor %}
 }
 
+// The one storage the harness holds every text, byte string, list and map in,
+// which a value it hands a generated unit names (docs/adr/0086, section 16.3):
+// `Inline`, whatever features the build turns on, so the lane holds a unit to
+// values that never allocate. A unit's payload generic over its storage is
+// named `Payload::<SceStorage>`, as the generator names it, and an algorithm
+// that writes a list writes it into a destination of this storage.
+#[allow(dead_code)]
+type SceStorage = ::sce_portable_bytes::Inline;
+
 {% for f in fixtures %}
 {% if f.kind == "interpolation" or f.kind == "filter" or f.kind == "observer" or f.kind == "validator" or f.kind == "codec" %}
 {#- A codec `Inline` does not hold has no default profile and so no `{Name}`:
