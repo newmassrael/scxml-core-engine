@@ -8068,11 +8068,12 @@ impl PropertyForm {
 /// specification, and a build never reads it.
 ///
 /// Schema (per `<scxml sce:kind="exploration">` body): one `<sce:machine
-/// src>`, the document explored; and at most one `<sce:outside most>`
-/// holding one `<sce:event name>` per event that may come from outside, with
-/// `most` the most of them that come in one run, written exactly where the
-/// properties do not assume `<sce:arrival when="settled"/>`. A document with
-/// no `<sce:outside>` lets none come.
+/// src features>`, the document explored and, where it carries feature
+/// conditions (ADR 0057), the features the machine is built with; and at most
+/// one `<sce:outside most>` holding one `<sce:event name>` per event that may
+/// come from outside, with `most` the most of them that come in one run,
+/// written exactly where the properties do not assume `<sce:arrival
+/// when="settled"/>`. A document with no `<sce:outside>` lets none come.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct ExplorationModel {
@@ -8080,6 +8081,11 @@ pub struct ExplorationModel {
     /// The `src` of `<sce:machine>`, as written: the document explored,
     /// relative to this one.
     pub machine: String,
+    /// The `features` of `<sce:machine>`, in the order written: the features
+    /// the machine is built with, empty for the variant with no feature on,
+    /// and none where the exploration names no variant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub features: Option<Vec<String>>,
     /// The names of the events that may come from outside, in document order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub outside: Vec<String>,

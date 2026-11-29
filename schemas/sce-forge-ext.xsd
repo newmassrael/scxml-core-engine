@@ -980,10 +980,14 @@
        here: which are required, what a name may be and how many of an
        element a document holds are the parser's rules
        (`parse_properties`, `parse_exploration`), held once there so
-       each refusal carries its own diagnostic. -->
+       each refusal carries its own diagnostic. `features`, a
+       space-separated list of feature names (ADR 0057 §2), is written on
+       an exploration's `machine` alone: the variant the machine is built
+       as, which a properties document never names. -->
   <xs:element name="machine">
     <xs:complexType>
       <xs:attribute name="src" type="xs:string"/>
+      <xs:attribute name="features" type="xs:string"/>
     </xs:complexType>
   </xs:element>
 

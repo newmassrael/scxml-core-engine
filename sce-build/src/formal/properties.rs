@@ -159,12 +159,21 @@ pub fn read(properties: &Path, exploration: &Path) -> Result<Documents, Unread> 
             )],
         }));
     }
-    let machine = read_statechart(&machine_path)?;
+    let machine = read_statechart(&machine_path, exploration_model.features.as_deref())?;
+    if exploration_model.features.is_none() {
+        if let Some(line) = &machine.model.product_line {
+            return Err(Unread::Formal(unselected_variant(
+                exploration,
+                &machine_path,
+                line,
+            )));
+        }
+    }
     let mut observers = Vec::with_capacity(properties_model.observers.len());
     for observer in &properties_model.observers {
         observers.push(ReadObserver {
             id: observer.id.clone(),
-            document: read_statechart(&beside(properties, &observer.src))?,
+            document: read_statechart(&beside(properties, &observer.src), None)?,
         });
     }
     Ok(Documents {
@@ -237,17 +246,46 @@ fn read_forge<T>(
 }
 
 /// The statechart at `path`, analysed as the generator receives it, so its
-/// tables are the ones its code is printed from.
-fn read_statechart(path: &Path) -> Result<Read<SCXMLModel>, Unread> {
+/// tables are the ones its code is printed from: the variant `features`
+/// select where they are given ([`document_model::read_document`]).
+fn read_statechart(path: &Path, features: Option<&[String]>) -> Result<Read<SCXMLModel>, Unread> {
     let text = read_text(path)?;
     let shown = path.to_string_lossy().into_owned();
-    let mut model = crate::parser::SCXMLParser::new().parse_file(&shown)?;
-    crate::analyzer::analyze(&mut model, &shown);
+    let model = document_model::read_document(&shown, features)?;
     Ok(Read {
         path: path.to_path_buf(),
         text,
         model,
     })
+}
+
+/// The refusal of an exploration that names no variant of a machine written
+/// against a feature model (docs/adr/0115, D15): a judgement is of one
+/// machine, and the machine is the variant the features it is built with
+/// select, which only the exploration names. Said with the features the
+/// machine's conditions name, so the author knows what there is to choose.
+fn unselected_variant(
+    exploration: &Path,
+    machine: &Path,
+    line: &crate::product_line::ProductLine,
+) -> FormalError {
+    let mentioned = line.mentioned_features();
+    let named = if mentioned.is_empty() {
+        "whose conditions name no feature".to_string()
+    } else {
+        let quoted: Vec<String> = mentioned.iter().map(|name| format!("`{name}`")).collect();
+        format!("whose conditions name {}", quoted.join(", "))
+    };
+    FormalError::Declaration {
+        manifest: exploration.display().to_string(),
+        problems: vec![format!(
+            "explores {}, written against the feature model `{}` {named}, and names no \
+             variant of it: write the features the machine is built with as the `features` \
+             of <sce:machine>, empty for the variant with no feature on",
+            machine.display(),
+            line.model_name(),
+        )],
+    }
 }
 
 /// What a guarantee is judged as by TLC.
@@ -1803,6 +1841,162 @@ mod tests {
             panic!("an exploration document");
         };
         assert_eq!(counted.most, Some(3));
+    }
+
+    /// docs/adr/0115, D15: an exploration names the variant of the machine it
+    /// explores by the features the machine is built with, and only an
+    /// exploration does. Turns red if the list is read otherwise than
+    /// written, if no list and an empty one are read alike, or if a name
+    /// outside the grammar, a name written twice or a list on the machine of
+    /// a properties document is taken.
+    #[test]
+    fn an_exploration_names_the_features_the_machine_is_built_with() {
+        let built = |features: &str| {
+            EXPLORATION.replace(
+                r#"<sce:machine src="turnstile.scxml"/>"#,
+                &format!(r#"<sce:machine src="turnstile.scxml" features="{features}"/>"#),
+            )
+        };
+        let features_of = |text: &str| match forge(text, "turnstile_exploration") {
+            ForgeDocument::Exploration(explored) => explored.features,
+            _ => panic!("an exploration document"),
+        };
+        assert_eq!(features_of(EXPLORATION), None);
+        assert_eq!(features_of(&built("")), Some(Vec::new()));
+        assert_eq!(
+            features_of(&built(" alarm  fast-close ")),
+            Some(vec!["alarm".to_string(), "fast-close".to_string()])
+        );
+        let properties = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"
+                xmlns:sce="http://sce.dev/ext" version="1.0" sce:kind="properties"
+                name="turnstile_properties">
+            <sce:machine src="turnstile.scxml" features="alarm"/>
+            <sce:guarantee><sce:always req="TURN-1" cond="!In('unlocked')"/></sce:guarantee>
+            </scxml>"#;
+        for (text, label, what) in [
+            (
+                built("Alarm"),
+                "turnstile_exploration",
+                "a name outside the grammar",
+            ),
+            (
+                built("alarm alarm"),
+                "turnstile_exploration",
+                "a name written twice",
+            ),
+            (
+                properties.to_string(),
+                "turnstile_properties",
+                "a list on the properties' machine",
+            ),
+        ] {
+            let parsed = crate::forge::parser::parse_forge_with_imports(
+                &text,
+                crate::DocumentLabel::symmetric(label),
+            );
+            assert!(parsed.is_err(), "{what} must be refused");
+        }
+        assert!(
+            crate::forge::parser::parse_forge_with_imports(
+                &properties.replace(r#" features="alarm""#, ""),
+                crate::DocumentLabel::symmetric("turnstile_properties"),
+            )
+            .is_ok(),
+            "the control: the properties without the list are taken"
+        );
+    }
+
+    /// A document of the fixture the properties judge is run on.
+    fn fixture(name: &str) -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/formal_properties")
+            .join(name)
+    }
+
+    /// The door's properties, read with the exploration `exploration`.
+    fn read_door(exploration: &str) -> Result<Documents, Unread> {
+        read(&fixture("door_properties.scxml"), &fixture(exploration))
+    }
+
+    /// The row of the door's one transition that only `alarm` keeps.
+    const TAMPER: &str = r#"{<<"tamper">>}"#;
+
+    /// docs/adr/0115, D15: the machine judged is the variant the exploration
+    /// names, read through the projection `generate --features` reads. Turns
+    /// red if the features are not given the projection: the transition only
+    /// `alarm` keeps would then be in both models, or in neither.
+    #[test]
+    fn the_model_is_of_the_variant_the_exploration_names() {
+        let alarmed = write(&read_door("door_alarm_exploration.scxml").expect("the documents"))
+            .expect("a module");
+        assert!(
+            alarmed.machine.text.contains(TAMPER),
+            "{}",
+            alarmed.machine.text
+        );
+        let plain =
+            write(&read_door("door_exploration.scxml").expect("the documents")).expect("a module");
+        assert!(
+            !plain.machine.text.contains(TAMPER),
+            "{}",
+            plain.machine.text
+        );
+    }
+
+    /// docs/adr/0115, D15: a machine written against a feature model is
+    /// judged only as a variant its exploration names, and a feature its
+    /// model does not declare names none. Turns red if an exploration that
+    /// names no variant is taken, or refused without the features the
+    /// conditions name (and only those), or if an undeclared feature is
+    /// taken.
+    #[test]
+    fn a_variant_not_named_or_not_declared_is_refused() {
+        match read_door("door_unselected_exploration.scxml") {
+            Err(Unread::Formal(FormalError::Declaration { manifest, problems })) => {
+                assert!(
+                    manifest.ends_with("door_unselected_exploration.scxml"),
+                    "{manifest}"
+                );
+                assert_eq!(problems.len(), 1, "{problems:?}");
+                assert!(
+                    problems[0].contains(
+                        "written against the feature model `door_features` whose conditions \
+                         name `alarm`, and names no variant of it"
+                    ),
+                    "{problems:?}"
+                );
+                assert!(!problems[0].contains("chime"), "{problems:?}");
+            }
+            other => panic!("expected the exploration refused, got {other:?}"),
+        }
+        match read_door("door_unknown_exploration.scxml") {
+            Err(Unread::Document(refused)) => assert!(
+                matches!(
+                    &refused.error,
+                    ForgeError::Validation(error) if matches!(
+                        **error,
+                        crate::forge::error::ValidationError::FeatureSelectionUndeclared { .. }
+                    )
+                ),
+                "{refused:?}"
+            ),
+            other => panic!("expected the selection refused, got {other:?}"),
+        }
+    }
+
+    /// docs/adr/0115, D15: a verdict is of exactly one machine, and two
+    /// variants of one document are two machines. Turns red if the machine's
+    /// digest stops covering the features it is built with.
+    #[test]
+    fn the_verdict_is_of_the_variant_judged() {
+        let digest = |exploration: &str| {
+            super::super::verdicts::Digests::of(&read_door(exploration).expect("the documents"))
+                .machine
+        };
+        assert_ne!(
+            digest("door_alarm_exploration.scxml"),
+            digest("door_exploration.scxml")
+        );
     }
 
     /// A properties body that assumes the environment waits for the machine

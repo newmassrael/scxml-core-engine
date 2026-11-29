@@ -562,17 +562,26 @@ it states in `req`, unique in the document: `<sce:always cond>`, `<sce:step cond
 written nowhere else: the host gives the machine its next event from outside only when
 it is settled (running, its macrostep ended and its external queue empty), and the
 machine is held to settling again. An `exploration` document holds one `<sce:machine
-src>` and at most one `<sce:outside most>` of one `<sce:event name>` per event that may
+src features>`, `features` a space-separated list of feature names (ADR 0057 §2), each
+once, written exactly where the machine carries feature conditions: the variant judged,
+the features the machine is built with, empty for the variant with no feature on; and at
+most one `<sce:outside most>` of one `<sce:event name>` per event that may
 come from outside, a name of non-empty dot-separated tokens, unique in the document,
 with `most`, where it is written, above 0 exactly when an event is named; an exploration
 of properties that assume `<sce:arrival when="settled"/>` leaves `most` out, and every
 other that names an event writes it, which the judge holds. A missing attribute or
-element, an empty value, a name or `req` written twice, a second `<sce:machine>`,
+element, an empty value other than of `features`, a name or `req` written twice, a
+second `<sce:machine>`,
 `<sce:assume>`, `<sce:guarantee>`, `<sce:outside>` or `<sce:arrival>`, a `when` other
-than `settled`, and a `most` that is no count are refused by the parser with the
-`validation/*` codes those shapes take everywhere. What a condition may read, and which
-forms have a translation into the machine's model, are the judge's (`sce-codegen formal
-properties`).
+than `settled`, a `most` that is no count, a feature written twice or outside the
+grammar of a feature name, and `features` on the `<sce:machine>` of a `properties`
+document are refused by the parser with the `validation/*` codes those shapes take
+everywhere. The judge reads the machine as the variant its exploration names, through
+the projection `generate --features` reads, which holds the selection to the machine's
+feature model; an exploration that names no variant of a machine with feature
+conditions is `formal/declaration`, naming the features the conditions name. What a
+condition may read, and which forms have a translation into the machine's model, are
+the judge's (`sce-codegen formal properties`).
 
 `view` is a read model (docs/adr/0151, D1). Amended by: ADR 0151 (D1, D2, D3, D5, D6,
 D8 and D12, step 2 of its order of work): a view document holds at most one

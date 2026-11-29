@@ -73,8 +73,9 @@ pub const RECORD: &str = "sce-formal-verdicts";
 /// The version of the record's format this judge writes and reads.
 pub const VERSION: u32 = 1;
 
-/// The digests a judgement is of: the lowercase hex sha256 of the machine's
-/// document, of the properties document with each observer's, of the
+/// The digests a judgement is of: the lowercase hex sha256 of the machine (its
+/// document, with the features it is built with where the exploration names
+/// them), of the properties document with each observer's, of the
 /// exploration, and of the judge (the pinned TLC and Java runtime, this
 /// generator's sources and the semantics it writes models against).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -95,7 +96,10 @@ impl Digests {
             .map(|observer| (observer.id.as_str(), observer.document.text.as_str()))
             .collect();
         Self {
-            machine: digest(&[documents.machine.text.as_bytes()]),
+            machine: machine_digest(
+                &documents.machine.text,
+                documents.exploration.model.features.as_deref(),
+            ),
             properties: properties_digest(&documents.properties.text, &observers),
             exploration: digest(&[documents.exploration.text.as_bytes()]),
             tool: tool_digest(),
@@ -116,6 +120,22 @@ fn digest(parts: &[&[u8]]) -> String {
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()
+}
+
+/// The digest of a machine: its document's text and, where the exploration
+/// names the variant judged (ADR 0057 §6), the features it is built with, each
+/// once and in the order of their names, so that one variant has one digest
+/// however its features are listed and two variants of one document have two.
+pub fn machine_digest(text: &str, features: Option<&[String]>) -> String {
+    let mut parts: Vec<&[u8]> = vec![text.as_bytes()];
+    if let Some(features) = features {
+        let mut names: Vec<&str> = features.iter().map(String::as_str).collect();
+        names.sort_unstable();
+        names.dedup();
+        parts.push(b"features".as_slice());
+        parts.extend(names.iter().map(|name| name.as_bytes()));
+    }
+    digest(&parts)
 }
 
 /// The digest of a properties document and its observers, each by the name a
@@ -1259,6 +1279,32 @@ mod tests {
             );
         }
         assert!(read_record("{}", &digests()).is_err());
+    }
+
+    /// Turns red if the features a machine is built with stop being part of
+    /// its digest, if one variant listed in two orders has two digests, or if
+    /// a machine of no variant stops having the digest of its document.
+    #[test]
+    fn the_machine_digest_covers_the_features_it_is_built_with() {
+        let built =
+            |names: &[&str]| -> Vec<String> { names.iter().map(|name| name.to_string()).collect() };
+        let unnamed = machine_digest("m", None);
+        assert_eq!(unnamed, digest(&[b"m".as_slice()]));
+        let none_on = machine_digest("m", Some(built(&[]).as_slice()));
+        let alarm = machine_digest("m", Some(built(&["alarm"]).as_slice()));
+        let both = machine_digest("m", Some(built(&["alarm", "chime"]).as_slice()));
+        assert_eq!(
+            both,
+            machine_digest("m", Some(built(&["chime", "alarm"]).as_slice()))
+        );
+        let shifted = machine_digest("mfeatures", Some(built(&[]).as_slice()));
+        let all = [&unnamed, &none_on, &alarm, &both, &shifted];
+        for (at, one) in all.iter().enumerate() {
+            assert_eq!(one.len(), 64);
+            for other in &all[at + 1..] {
+                assert_ne!(one, other);
+            }
+        }
     }
 
     /// Turns red if the observers stop being part of what a properties

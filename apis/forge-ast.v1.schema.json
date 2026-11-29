@@ -4906,6 +4906,16 @@
         {
           "description": "The finite values a search of one machine is made over. See [`ExplorationModel`].",
           "properties": {
+            "features": {
+              "description": "The `features` of `<sce:machine>`, in the order written: the features the machine is built with, empty for the variant with no feature on, and none where the exploration names no variant.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
             "kind": {
               "enum": [
                 "exploration"

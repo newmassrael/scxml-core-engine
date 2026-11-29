@@ -2293,8 +2293,8 @@ fn render_property(out: &mut Out<'_>, property: &Property) {
 }
 
 /// An exploration document (docs/adr/0115, D15): the machine it explores, the
-/// most events that come from outside where it names them, and one line per
-/// event that may come.
+/// features it is built with where it names them, the most events that come
+/// from outside where it names them, and one line per event that may come.
 fn render_exploration(m: &ExplorationModel) -> Vec<Node> {
     let mut out = Out::new();
     out.line(&format!(
@@ -2303,6 +2303,11 @@ fn render_exploration(m: &ExplorationModel) -> Vec<Node> {
         text(&m.machine)
     ));
     out.nested(|out| {
+        match &m.features {
+            Some(features) if features.is_empty() => out.line("built with no feature"),
+            Some(features) => out.line(&format!("built with {}", text(&features.join(" ")))),
+            None => {}
+        }
         match m.most {
             Some(most) => out.line(&format!("outside most {most}")),
             None => out.line("outside"),

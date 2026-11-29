@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0115, D15: an exploration of the door built with a feature its
+     feature model does not declare, which the projection refuses. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="door_unknown_exploration">
+  <sce:machine src="door.scxml" features="siren"/>
+  <sce:outside most="2">
+    <sce:event name="open"/>
+    <sce:event name="close"/>
+  </sce:outside>
+</scxml>

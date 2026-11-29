@@ -358,3 +358,32 @@ fn the_model_of_a_variant_is_written_with_the_features_that_select_it() {
         "{record}"
     );
 }
+
+/// The properties judge refuses an exploration that names no variant of a
+/// machine written against a feature model before it admits any tool
+/// (docs/adr/0115, D15), naming the features the machine's conditions name.
+#[test]
+fn an_exploration_that_names_no_variant_is_refused_with_exit_1() {
+    let missing = repo_root().join("target/no-such-tla2tools.jar");
+    let properties = properties_fixture("door_properties.scxml");
+    let exploration = properties_fixture("door_unselected_exploration.scxml");
+    let (status, _, record) = formal(
+        &[
+            "properties",
+            "--properties",
+            shown(&properties),
+            "--exploration",
+            shown(&exploration),
+        ],
+        &missing,
+    );
+    assert_eq!(status, Some(1), "the declaration is judged before any tool");
+    let record = record.expect("a diagnostic record");
+    assert_eq!(record["code"], "formal/declaration", "{record}");
+    assert!(
+        record["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("whose conditions name `alarm`")),
+        "{record}"
+    );
+}

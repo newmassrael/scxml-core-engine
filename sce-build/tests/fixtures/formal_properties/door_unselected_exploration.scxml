@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0115, D15: an exploration of the door that names no variant,
+     which the judge refuses with the features the door's conditions name. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="door_unselected_exploration">
+  <sce:machine src="door.scxml"/>
+  <sce:outside most="2">
+    <sce:event name="open"/>
+    <sce:event name="close"/>
+  </sce:outside>
+</scxml>

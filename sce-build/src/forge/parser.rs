@@ -3710,6 +3710,24 @@ fn parse_properties(
     let kind = ForgeKind::Properties;
     let doc = label.diagnostic_label;
     let machine = read_machine_reference(root, label, kind)?;
+    // The properties hold of the machine in whichever variant is judged; the
+    // exploration names that variant (docs/adr/0115, D15).
+    if let Some(node) = sce_children(root, "machine").next() {
+        if let Some(written) = node.attribute("features") {
+            return Err(located(
+                &node,
+                doc,
+                ValidationError::AttributeRuleViolated {
+                    element: "<sce:machine>".into(),
+                    attr: "features".into(),
+                    value: written.to_string(),
+                    rule: "the features a machine is built with are named by its exploration, \
+                           and the properties are of the machine in every variant judged"
+                        .into(),
+                },
+            ));
+        }
+    }
 
     let mut observers: Vec<PropertyObserver> = Vec::new();
     for node in sce_children(root, "observer") {
@@ -3832,6 +3850,7 @@ fn parse_exploration(
     let kind = ForgeKind::Exploration;
     let doc = label.diagnostic_label;
     let machine = read_machine_reference(root, label, kind)?;
+    let features = read_explored_features(root, doc, kind)?;
 
     let blocks: Vec<roxmltree::Node> = sce_children(root, "outside").collect();
     if let Some(second) = blocks.get(1) {
@@ -3919,10 +3938,60 @@ fn parse_exploration(
     Ok(ExplorationModel {
         name: label.identifier.to_string(),
         machine,
+        features,
         outside,
         most: most.map(|(count, _)| count),
         source_location: forge_source_location_of(root, doc),
     })
+}
+
+/// The `features` of an exploration's `<sce:machine>` (docs/adr/0115, D15):
+/// the features the machine is built with, a space-separated list of feature
+/// names (ADR 0057 §2), each once. Written empty, it names the variant with no
+/// feature on; not written, no variant. Whether the machine's feature model
+/// declares each, and holds what each requires, is the projection's to judge,
+/// as it is for `generate --features`.
+fn read_explored_features(
+    root: &roxmltree::Node,
+    doc: &str,
+    kind: ForgeKind,
+) -> Result<Option<Vec<String>>, Located<ForgeError>> {
+    let Some(node) = sce_children(root, "machine").next() else {
+        return Ok(None);
+    };
+    let Some(written) = node.attribute("features") else {
+        return Ok(None);
+    };
+    let mut features: Vec<String> = Vec::new();
+    for name in written.split_whitespace() {
+        if !crate::feature_model::is_feature_name(name) {
+            return Err(located(
+                &node,
+                doc,
+                ValidationError::AttributeRuleViolated {
+                    element: "<sce:machine>".into(),
+                    attr: "features".into(),
+                    value: written.to_string(),
+                    rule: "feature names separated by spaces, each of lowercase ASCII letters \
+                           and digits in words joined by single hyphens, starting with a letter"
+                        .into(),
+                },
+            ));
+        }
+        if features.iter().any(|known| known == name) {
+            return Err(located(
+                &node,
+                doc,
+                ValidationError::DuplicateId {
+                    kind,
+                    what: "feature".into(),
+                    id: name.to_string(),
+                },
+            ));
+        }
+        features.push(name.to_string());
+    }
+    Ok(Some(features))
 }
 
 /// Read a `sce:kind="view"` document (docs/adr/0151, D1 and D5): its viewer,

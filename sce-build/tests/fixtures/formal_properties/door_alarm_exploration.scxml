@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0115, D15: the door built with `alarm`, opened, closed and
+     tampered with from outside, at most two events in one run. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="door_alarm_exploration">
+  <sce:machine src="door.scxml" features="alarm"/>
+  <sce:outside most="2">
+    <sce:event name="open"/>
+    <sce:event name="close"/>
+    <sce:event name="tamper"/>
+  </sce:outside>
+</scxml>
