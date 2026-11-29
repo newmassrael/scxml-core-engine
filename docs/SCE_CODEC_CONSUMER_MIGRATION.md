@@ -4663,3 +4663,22 @@ codecs.
   gone, and a row's bytes are `byte_count(row)` and `write_bytes(row, sink)`. A `TableSource` written by hand fails
   with `E0407` (no method `bytes` in `TableSource`): count the row's bytes in `byte_count`, and write them, slice by
   slice, in `write_bytes`.
+
+## A variant's tag may leave flags out, and a dispatch holds at every use of its import (ADR 0100 §1.1, §1.2)
+
+Landing: the commits that add this section. No document that uses neither construct changes: its model, its
+`--emit-ast`, its generated code and its bytes are as they were.
+
+- **`codec/variant-arm-body-caller-tag-unsupported` is retired.** An `<sce:arm>` or an `<sce:default>` whose body is a
+  variant whose tag its caller supplies is accepted: with a `<sce:variant-dispatch>` on the import, the caller hands
+  the body the bits of the flag it names; with none, the body's `default="true"` arm, and a body with neither is
+  `codec/variant-dispatch-arms-not-distinguishable-without-default`, as at an embed. A consumer that matched the
+  retired code in a `--error-format=json` record matches those codes instead. Rust prints such an arm; every other
+  backend refuses it with `generate/unsupported-feature`, naming the arm.
+- **`tag-except` on `<sce:variant>`** (`tag="header" tag-except="header.Z"`) dispatches on the whole field with the
+  named flags cleared. The forge AST carries it as `tag_except`, a list of flag names, on the variant, absent when
+  the attribute is. A covered flag (inside the tag) is the arm's and no value presents it; an excepted flag keeps
+  its role. Rust prints the construct; every other backend refuses it with `generate/unsupported-feature`.
+- **Two new codes**: `codec/variant-dispatch-arm-tag-unmatched` (a dispatch inside the tag whose bits name no arm
+  of the body) and `codec/constraint-on-derived-element` (a chain that ends on a flag its entry's tag covers). Both
+  are `validation` and carry no fix.
