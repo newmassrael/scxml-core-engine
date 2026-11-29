@@ -19,6 +19,8 @@ pub mod dedup_admit;
 pub mod dedup_holds;
 pub mod envelope;
 pub mod envelope_id;
+pub mod link_frame;
+pub mod link_version;
 pub mod ordering_drain;
 pub mod ordering_gap_end;
 pub mod ordering_hold;
