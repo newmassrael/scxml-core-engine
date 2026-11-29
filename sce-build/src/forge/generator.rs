@@ -18982,9 +18982,8 @@ struct ResolvedEntryIdentifier {
     /// The bits of that value which are the identifier, when flags are left
     /// out of it (`entry-id-except`); `None` when all of them are.
     mask: Option<u64>,
-    /// The flags left out as `(name, first bit, width)`, in the order the
-    /// author listed them.
-    left_out: Vec<(String, u32, u32)>,
+    /// The flags left out, in the order the author listed them.
+    left_out: Vec<crate::forge::codec_constraints::ExceptedFlag>,
     /// The field the flags are left out of; empty when none are.
     field: String,
 }
@@ -19017,8 +19016,10 @@ impl ResolvedEntryIdentifier {
         let set: Vec<String> = self
             .left_out
             .iter()
-            .filter(|(_, bit, width)| value & flag_bits(*bit, *width) != 0)
-            .map(|(name, bit, _)| format!("{}.{name} (bit {bit})", self.field))
+            .filter(|flag| {
+                value & crate::forge::codec_constraints::flag_bits(flag.bit, flag.width) != 0
+            })
+            .map(|flag| format!("{}.{} (bit {})", self.field, flag.name, flag.bit))
             .collect();
         Some(format!(
             "{who} looks for the identifier {value} in the chain '{chain}', but \
@@ -19026,24 +19027,13 @@ impl ResolvedEntryIdentifier {
              the identifier without those bits is {}",
             self.left_out
                 .iter()
-                .map(|(name, _, _)| format!("{}.{name}", self.field))
+                .map(|flag| format!("{}.{}", self.field, flag.name))
                 .collect::<Vec<_>>()
                 .join(", "),
             set.join(", "),
             value & mask
         ))
     }
-}
-
-/// The bits `width` wide that start at `bit`, as a mask over the carrier's
-/// integer value — the numbering the flag getters and setters use.
-fn flag_bits(bit: u32, width: u32) -> u64 {
-    let ones = if width >= 64 {
-        u64::MAX
-    } else {
-        (1u64 << width) - 1
-    };
-    ones.checked_shl(bit).unwrap_or(0)
 }
 
 /// Resolve what `identifier` names against the entry codec, refusing what no
@@ -19160,38 +19150,31 @@ fn resolve_chain_entry_identifier(
                     identifier.name
                 )));
             }
-            let mut left_out: Vec<(String, u32, u32)> = Vec::new();
-            let mut taken = 0u64;
-            for name in &identifier.except {
-                let Some(flag) = entry_field.flags.iter().find(|f| &f.name == name) else {
-                    let candidates: Vec<String> = entry_field
-                        .flags
-                        .iter()
-                        .map(|f| format!("{}.{}", identifier.name, f.name))
-                        .collect();
+            // The one resolution of a list of flags left out of a carrier,
+            // which a variant's `tag-except` reads as well (docs/adr/0100 §1.1).
+            use crate::forge::codec_constraints::{resolve_excepted, ExceptRefusal};
+            let excepted = match resolve_excepted(entry_field, width, &identifier.except) {
+                Ok(excepted) => excepted,
+                Err(ExceptRefusal::UnknownFlag { flag, declared }) => {
                     return Err(Except(format!(
                         "the field '{}' of the entry codec '{entry_name}' declares no flag \
-                         '{name}' (flags: {})",
+                         '{flag}' (flags: {})",
                         identifier.name,
-                        candidates.join(", ")
+                        declared.join(", ")
                     )));
-                };
-                taken |= flag_bits(flag.bit, flag.width);
-                left_out.push((flag.name.clone(), flag.bit, flag.width));
-            }
-            let all = flag_bits(0, width);
-            let mask = all & !taken;
-            if mask == 0 {
-                return Err(Except(format!(
-                    "the flags it lists cover every bit of '{}' ({width} bits), which \
-                     leaves nothing to tell one kind of entry from another",
-                    identifier.name
-                )));
-            }
+                }
+                Err(ExceptRefusal::NothingLeft { width }) => {
+                    return Err(Except(format!(
+                        "the flags it lists cover every bit of '{}' ({width} bits), which \
+                         leaves nothing to tell one kind of entry from another",
+                        identifier.name
+                    )));
+                }
+            };
             Ok(ResolvedEntryIdentifier {
                 bits: width,
-                mask: Some(mask),
-                left_out,
+                mask: Some(excepted.mask),
+                left_out: excepted.flags,
                 field: identifier.name.clone(),
             })
         }

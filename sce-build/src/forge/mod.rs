@@ -18,6 +18,7 @@ pub mod c11_reasons;
 pub mod c11_scratch;
 pub mod cbor_codec;
 pub mod check_once;
+pub mod codec_constraints;
 pub mod codec_failure;
 pub mod codec_format;
 pub mod codec_roles;
