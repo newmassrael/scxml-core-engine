@@ -465,7 +465,7 @@ pub proof fn lemma_least_number(holds: spec_fn(int) -> bool, k: int) -> (m: int)
 /// A sequence of distinct numbers below `n` holds at most `n` of them.
 pub proof fn lemma_distinct_within(s: Seq<int>, n: nat)
     requires
-        forall|k: int| 0 <= k < s.len() ==> 0 <= #[trigger] s[k] < n,
+        forall|k: int| #![trigger s[k]] 0 <= k < s.len() ==> 0 <= s[k] && s[k] < n,
         forall|k: int, l: int| #![trigger s[k], s[l]] 0 <= k < l < s.len() ==> s[k] != s[l],
     ensures
         s.len() <= n,
@@ -473,7 +473,7 @@ pub proof fn lemma_distinct_within(s: Seq<int>, n: nat)
 {
     if n == 0 {
         if s.len() > 0 {
-            assert(0 <= s[0] < 0);
+            assert(s[0] < n);
         }
     } else {
         let top = n - 1;

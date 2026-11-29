@@ -4133,9 +4133,6 @@ fn breadth_first_is_the_specification(
             k <= mark@.len(),
             mark@.len() == n,
             forall|v: int| 0 <= v < k ==> #[trigger] mark@[v] == UNSEEN,
-        ensures
-            forall|v: int| 0 <= v < n ==> #[trigger] mark@[v] == UNSEEN,
-            mark@.len() == n,
         decreases mark@.len() - k,
     {
         if !clear_step(&mut k, &mut *mark) {
@@ -4168,8 +4165,6 @@ fn breadth_first_is_the_specification(
                     && hops@[v] == 0)),
             forall|j: int| 0 <= j < k && (roots@[j] as int) < n ==> mark@[(#[trigger] roots@[j]) as int] != UNSEEN,
             bfs_queue(mark@, hops@, queue@, search),
-        ensures
-            forall|v: int| #[trigger] spec::is_root(g, r, v) ==> mark@[v] != UNSEEN,
         decreases roots@.len() - k,
     {
         let ghost (m0, h0, q0, s0, k0) = (mark@, hops@, queue@, search, k);
@@ -4254,9 +4249,6 @@ fn breadth_first_is_the_specification(
     loop
         invariant
             bfs_inv(start@, tails@, heads@, ranks@, roots@, mark@, hops@, parent@, through@, first@, queue@, search),
-        ensures
-            bfs_inv(start@, tails@, heads@, ranks@, roots@, mark@, hops@, parent@, through@, first@, queue@, search),
-            bfs_resting(search),
         decreases measure(search, tails@.len() as int, n),
     {
         let ghost (m0, h0, p0, v0, f0, q0, s0) = (mark@, hops@, parent@, through@, first@, queue@, search);
@@ -4806,9 +4798,6 @@ fn shortest_paths_are_the_specification(
             k <= mark@.len(),
             mark@.len() == n,
             forall|v: int| 0 <= v < k ==> #[trigger] mark@[v] == UNSEEN,
-        ensures
-            forall|v: int| 0 <= v < n ==> #[trigger] mark@[v] == UNSEEN,
-            mark@.len() == n,
         decreases mark@.len() - k,
     {
         if !clear_step(&mut k, &mut *mark) {
@@ -4821,9 +4810,6 @@ fn shortest_paths_are_the_specification(
             k <= pos@.len(),
             pos@.len() == n,
             forall|v: int| 0 <= v < k ==> #[trigger] pos@[v] == NONE,
-        ensures
-            forall|v: int| 0 <= v < n ==> #[trigger] pos@[v] == NONE,
-            pos@.len() == n,
         decreases pos@.len() - k,
     {
         if !fill_step(&mut k, &mut *pos, NONE) {
@@ -4862,8 +4848,6 @@ fn shortest_paths_are_the_specification(
                 0 <= v < n ==> (#[trigger] mark@[v] == UNSEEN || (mark@[v] == FOUND && spec::is_root(g, r, v)
                     && dist@[v] == 0 && hops@[v] == 0)),
             forall|j: int| 0 <= j < k && (roots@[j] as int) < n ==> mark@[(#[trigger] roots@[j]) as int] != UNSEEN,
-        ensures
-            forall|v: int| #[trigger] spec::is_root(g, r, v) ==> mark@[v] != UNSEEN,
         decreases roots@.len() - k,
     {
         let ghost (m0, k0, s0) = (mark@, k, search);
@@ -4912,12 +4896,6 @@ fn shortest_paths_are_the_specification(
                 start@, tails@, heads@, weights@, ranks@, roots@, mark@, dist@, hops@, parent@, through@, first@,
                 heap@, pos@, search,
             ),
-        ensures
-            dijkstra_inv(
-                start@, tails@, heads@, weights@, ranks@, roots@, mark@, dist@, hops@, parent@, through@, first@,
-                heap@, pos@, search,
-            ),
-            search.vertex == NONE && search.held == 0,
         decreases measure(search, tails@.len() as int, n),
     {
         let ghost (m0, d0, h0, p0, v0, f0, e0, o0, s0) = (
@@ -5581,9 +5559,6 @@ fn topological_order_is_the_specification(
             k <= indeg@.len(),
             indeg@.len() == n,
             forall|v: int| 0 <= v < k ==> #[trigger] indeg@[v] == 0,
-        ensures
-            forall|v: int| 0 <= v < n ==> #[trigger] indeg@[v] == 0,
-            indeg@.len() == n,
         decreases indeg@.len() - k,
     {
         if !fill_step(&mut k, &mut *indeg, 0) {
@@ -5596,9 +5571,6 @@ fn topological_order_is_the_specification(
             k <= pos@.len(),
             pos@.len() == n,
             forall|v: int| 0 <= v < k ==> #[trigger] pos@[v] == NONE,
-        ensures
-            forall|v: int| 0 <= v < n ==> #[trigger] pos@[v] == NONE,
-            pos@.len() == n,
         decreases pos@.len() - k,
     {
         if !fill_step(&mut k, &mut *pos, NONE) {
@@ -5611,9 +5583,6 @@ fn topological_order_is_the_specification(
             k <= rank@.len(),
             rank@.len() == n,
             forall|v: int| 0 <= v < k ==> #[trigger] rank@[v] == NONE,
-        ensures
-            forall|v: int| 0 <= v < n ==> #[trigger] rank@[v] == NONE,
-            rank@.len() == n,
         decreases rank@.len() - k,
     {
         if !fill_step(&mut k, &mut *rank, NONE) {
@@ -5630,8 +5599,6 @@ fn topological_order_is_the_specification(
             search.work.moves == 0,
             forall|v: int| 0 <= v < n ==> (#[trigger] indeg@[v]) as int == count(into(tails@, heads@, scope@, v), i as int),
             forall|j: int| 0 <= j < m ==> ((#[trigger] tails@[j]) as int) < n,
-        ensures
-            i == m,
         decreases m - i,
     {
         let ghost (d0, i0) = (indeg@, i);
@@ -5676,8 +5643,6 @@ fn topological_order_is_the_specification(
             forall|w: int| 0 <= w < n ==> (#[trigger] pos@[w] != NONE) == (w < v && scope@[w] && indeg@[w] == 0),
             forall|w: int| 0 <= w < n ==> (#[trigger] indeg@[w]) as int == count(into(tails@, heads@, scope@, w), m),
             forall|w: int| 0 <= w < n ==> #[trigger] rank@[w] == NONE,
-        ensures
-            v == n,
         decreases n - v,
     {
         let ghost (o0, v0, s0) = (pos@, v, search);
@@ -5709,9 +5674,6 @@ fn topological_order_is_the_specification(
     loop
         invariant
             kahn_inv(start@, tails@, heads@, scope@, indeg@, heap@, pos@, order@, rank@, search),
-        ensures
-            kahn_inv(start@, tails@, heads@, scope@, indeg@, heap@, pos@, order@, rank@, search),
-            search.vertex == NONE && search.held == 0,
         decreases measure(search, 2 * m, n),
     {
         let ghost (d0, e0, o0, k0, r0, s0) = (indeg@, heap@, pos@, order@, rank@, search);
@@ -5906,9 +5868,6 @@ fn witness_is_the_specification(
             k <= pred@.len(),
             pred@.len() == n,
             forall|v: int| 0 <= v < k ==> #[trigger] pred@[v] == NONE,
-        ensures
-            forall|v: int| 0 <= v < n ==> #[trigger] pred@[v] == NONE,
-            pred@.len() == n,
         decreases pred@.len() - k,
     {
         if !fill_step(&mut k, &mut *pred, NONE) {
@@ -5921,9 +5880,6 @@ fn witness_is_the_specification(
             k <= seen@.len(),
             seen@.len() == n,
             forall|v: int| 0 <= v < k ==> #[trigger] seen@[v] == NONE,
-        ensures
-            forall|v: int| 0 <= v < n ==> #[trigger] seen@[v] == NONE,
-            seen@.len() == n,
         decreases seen@.len() - k,
     {
         if !fill_step(&mut k, &mut *seen, NONE) {
@@ -5941,8 +5897,6 @@ fn witness_is_the_specification(
             forall|j: int| 0 <= j < m ==> ((#[trigger] tails@[j]) as int) < n,
             forall|v: int| 0 <= v < n && !(scope@[v] && rank@[v] == NONE) ==> #[trigger] pred@[v] == NONE,
             forall|v: int| 0 <= v < n && scope@[v] && rank@[v] == NONE ==> #[trigger] least_offered(g, scope@, s, pred@, i as int, v),
-        ensures
-            i == m,
         decreases m - i,
     {
         let ghost (p0, i0) = (pred@, i as int);
@@ -5970,9 +5924,6 @@ fn witness_is_the_specification(
     loop
         invariant
             v <= n,
-            forall|w: int| #![trigger spec::left(g, scope@, s, w)] 0 <= w < v ==> !spec::left(g, scope@, s, w),
-        ensures
-            v == n || spec::left(g, scope@, s, v as int),
             forall|w: int| #![trigger spec::left(g, scope@, s, w)] 0 <= w < v ==> !spec::left(g, scope@, s, w),
         decreases n - v,
     {
@@ -6033,8 +5984,6 @@ fn witness_is_the_specification(
             forall|a: nat, b: nat| #![trigger spec::back(g, scope@, s, x0, a), spec::back(g, scope@, s, x0, b)] a
                 < b < k ==> spec::back(g, scope@, s, x0, a) != spec::back(g, scope@, s, x0, b),
             forall|y: int| #[trigger] spec::left(g, scope@, s, y) ==> pred@[y] as int == spec::predecessor(g, scope@, s, y),
-        ensures
-            seen@[x as int] != NONE,
         decreases n - k,
     {
         proof {
@@ -6136,8 +6085,6 @@ fn witness_is_the_specification(
             best < k,
             (k as int) <= path@.len(),
             forall|y: int| from <= y < j ==> path@[best as int] <= #[trigger] path@[y],
-        ensures
-            j == k,
         decreases k - j,
     {
         if !least_place_step(&mut j, &mut best, k, &*path) {
@@ -6165,8 +6112,6 @@ fn witness_is_the_specification(
                 length as int,
                 d,
             )] as int,
-        ensures
-            c == length,
         decreases length - c,
     {
         if !write_cycle_step(&mut c, from, best, length, &*path, &mut *cycle) {
