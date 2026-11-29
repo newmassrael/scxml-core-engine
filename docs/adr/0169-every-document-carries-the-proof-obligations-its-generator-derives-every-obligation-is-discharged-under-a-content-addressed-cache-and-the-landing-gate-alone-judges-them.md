@@ -546,6 +546,7 @@ question 3.
 
 ## Relations
 
+- **ADR 0170.** The concrete form of a seam's contract, which D10, D12 and D13 here read: a seam document's D1 states each result's type and range, its declared failures (`<sce:fails>`), its eventual return (`<sce:returns within>`, the contract's, which a deployment may only tighten) and its abstract state as D13's external resource. One contract text produces both the model's havoc (D10) and the body's harness (ADR 0170 D4). ADR 0170 D5's code rule is the harness-completeness condition (`formal/seam-harness-incomplete`), not thinness, which is D11's. The boundary events of D12 are ADR 0170's `error.seam.contract` and `error.seam.timeout`. D14's allowlist checker reads the declared seams from `sce-codegen formal seams --list` (ADR 0170 D6).
 - **ADR 0115.** Its levels gain level 0: D2's generic obligations, which every document holds whatever it declares,
   are the default level; ADR 0115 D15's "a document that declares nothing is judged as it was" holds only for D3's
   domain properties, and only where the document uses no construct of D3's table. D5's completeness of a manifest
