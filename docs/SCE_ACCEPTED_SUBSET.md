@@ -11948,7 +11948,7 @@ assertions is held to.
 
 ---
 
-## Appendix — `DiagnosticCode` index (618 codes)
+## Appendix — `DiagnosticCode` index (619 codes)
 
 This appendix is the **drift-guarded coverage target** for the
 `acceptance_doc_covers_every_code` test. Every slash-path string in
