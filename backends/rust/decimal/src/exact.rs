@@ -421,6 +421,8 @@ fn shed(n: Wide, k: u32) -> (Wide, Remainder) {
     };
     #[cfg(verus_only)]
     proof! {
+        assert((unit as u64) as int == unit as int);
+        assert(digits as int == dropped as int);
         lemma_shed_step(
             value(n), value(high), value(quotient), digits as int, unit as int,
             spec::pow10((k - step) as nat), low, rest,
@@ -1006,24 +1008,38 @@ pub fn rounding_product(
         spec::lemma_powers();
         lemma_signed_product(a as int, b as int);
         assert(signed(negative, value(whole)) == a as int * b as int);
+        assert(scale as nat == (sa + sb) as nat);
     }
     if t >= scale {
         #[cfg(verus_only)]
         proof! {
             let p = spec::pow10((t - scale) as nat);
             spec::lemma_pow10_positive((t - scale) as nat);
+            assert((t as nat - (sa + sb) as nat) as nat == (t - scale) as nat);
+            assert(spec::at_scale(a as int * b as int, (sa + sb) as nat, t as nat, code(mode))
+                == (a as int * b as int) * p);
+            assert((a as int * b as int) * p == signed(negative, value(whole)) * p)
+                by (nonlinear_arith)
+                requires
+                    signed(negative, value(whole)) == a as int * b as int,
+            ;
             lemma_signed_times(negative, value(whole), p);
         }
         if whole.hi != 0 || whole.lo > 99999999999999999999999999999999999999 {
             #[cfg(verus_only)]
             proof! {
-                lemma_past_most(value(whole), spec::pow10((t - scale) as nat));
+                let p = spec::pow10((t - scale) as nat);
+                assert(value(whole) > spec::pow10(38) - 1);
+                lemma_past_most(value(whole), p);
+                assert(value(whole) * p > most as int);
             }
             return Err(Failure::Overflow);
         }
         #[cfg(verus_only)]
         proof! {
+            let p = spec::pow10((t - scale) as nat);
             assert(value(whole) == whole.lo as int);
+            assert(value(whole) * p == whole.lo as int * p);
         }
         return settle(negative, align(whole.lo, t - scale), most);
     }
@@ -1035,8 +1051,15 @@ pub fn rounding_product(
         lemma_divided(value(whole), d);
         lemma_quotient_bounds(value(whole), d);
         lemma_rounded_by_magnitude(value(whole), d, value(q), value(whole) % d, negative, rest, mode);
+        assert(((sa + sb) as nat - t as nat) as nat == (scale - t) as nat);
+        assert(spec::at_scale(a as int * b as int, (sa + sb) as nat, t as nat, code(mode))
+            == spec::rounded(signed(negative, value(whole)), d, code(mode)));
     }
     if q.hi != 0 || q.lo > 99999999999999999999999999999999999999 {
+        #[cfg(verus_only)]
+        proof! {
+            assert(value(q) > most as int);
+        }
         return Err(Failure::Overflow);
     }
     #[cfg(verus_only)]
@@ -1087,6 +1110,7 @@ pub fn rounding_quotient(
     proof! {
         spec::lemma_powers();
         spec::lemma_pow10_positive(sa as nat);
+        spec::lemma_pow10_positive((sb + t) as nat);
         lemma_nonzero_scaled(b as int, spec::pow10(sa as nat));
         assert((sb + t) as nat == sb as nat + t as nat);
         lemma_quotient_operands(a as int, sa as nat, b as int, sb as nat, t as nat, code(mode), negative);
@@ -1096,6 +1120,7 @@ pub fn rounding_quotient(
             #[cfg(verus_only)]
             proof! {
                 let n = dividend as int * spec::pow10((sb + t) as nat);
+                lemma_product_is_natural(dividend as int, spec::pow10((sb + t) as nat));
                 lemma_rounded_at_least(n, value(divisor), negative, code(mode));
             }
             Err(Failure::Overflow)
@@ -1104,6 +1129,7 @@ pub fn rounding_quotient(
             #[cfg(verus_only)]
             proof! {
                 let n = dividend as int * spec::pow10((sb + t) as nat);
+                lemma_product_is_natural(dividend as int, spec::pow10((sb + t) as nat));
                 lemma_divided(n, value(divisor));
                 lemma_rounded_by_magnitude(n, value(divisor), q as int, n % value(divisor), negative, rest, mode);
             }
@@ -1205,6 +1231,7 @@ pub fn from_binary(
             #[cfg(verus_only)]
             proof! {
                 let n = significand as int * spec::pow10(t as nat);
+                lemma_product_is_natural(significand as int, spec::pow10(t as nat));
                 lemma_rounded_at_least(n, value(divisor), negative, code(mode));
             }
             Err(Failure::Overflow)
@@ -1213,6 +1240,7 @@ pub fn from_binary(
             #[cfg(verus_only)]
             proof! {
                 let n = significand as int * spec::pow10(t as nat);
+                lemma_product_is_natural(significand as int, spec::pow10(t as nat));
                 lemma_divided(n, value(divisor));
                 lemma_rounded_by_magnitude(n, value(divisor), q as int, n % value(divisor), negative, rest, mode);
             }
@@ -1737,6 +1765,21 @@ proof fn lemma_past_most(m: int, p: int)
         requires
             m >= 0,
             p >= 1,
+    ;
+}
+
+/// A product of two natural numbers is natural.
+proof fn lemma_product_is_natural(x: int, y: int)
+    requires
+        x >= 0,
+        y >= 0,
+    ensures
+        x * y >= 0,
+{
+    assert(x * y >= 0) by (nonlinear_arith)
+        requires
+            x >= 0,
+            y >= 0,
     ;
 }
 
