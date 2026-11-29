@@ -2744,8 +2744,9 @@ mod tests {
     }
 
     /// A call of the host in each place a block is written: an `<onentry>`,
-    /// an `<onexit>`, a transition (after an `<assign>`, so its arguments
-    /// read the datamodel the assignment left) and a final state's entry.
+    /// an `<onexit>`, a transition (one call before an `<assign>` and one
+    /// after it) and a final state's entry. Every call is argument-less, so
+    /// the document is one `native_action::validate` accepts as a file is.
     const HOST_CALLS: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"
             xmlns:sce="http://sce.dev/ext" version="1.0" datamodel="ecmascript" initial="a">
         <datamodel><data id="n" expr="0"/></datamodel>
@@ -2755,10 +2756,7 @@ mod tests {
             <transition event="go" target="b">
                 <sce:action name="note" effect="notice"/>
                 <assign location="n" expr="n + 1"/>
-                <sce:action name="seek" effect="notice">
-                    <sce:arg expr="n * 2"/>
-                    <sce:arg expr="n == 1"/>
-                </sce:action>
+                <sce:action name="mark" effect="notice"/>
             </transition>
         </state>
         <final id="b"><onentry><sce:action name="arrive" effect="notice"/></onentry></final>
@@ -2766,13 +2764,12 @@ mod tests {
 
     /// A host call is an output with no answer (docs/adr/0156, D17): it
     /// changes no value and puts nothing on a queue, and is the fifth
-    /// sequence of its block's `Effect`, in the order the block makes it. AppendixD's `RunBlock`
-    /// appends each block's calls to the step's in the order the blocks run
-    /// (the onexit blocks, the transitions' content, the entry), and the
-    /// step tells them as `told.called`. Turns red if a call is refused,
-    /// dropped, put out of its block's order, or its argument read from the
-    /// datamodel before the assignment that precedes it; or if the semantics
-    /// stops threading the calls into what a step tells.
+    /// sequence of its block's `Effect`, in the order the block makes it.
+    /// AppendixD's `RunBlock` appends each block's calls to the step's in the
+    /// order the blocks run (the onexit blocks, the transitions' content, the
+    /// entry), and the step tells them as `told.called`. Turns red if a call
+    /// is refused, dropped or put out of its block's order, or if the
+    /// semantics stops threading the calls into what a step tells.
     #[test]
     fn a_call_of_the_host_is_an_output_of_the_block_that_makes_it() {
         let written = write(&model_of(HOST_CALLS), "doc.scxml", Options::default())
@@ -2781,7 +2778,7 @@ mod tests {
             r#"block = "onentry a" -> Effect(data, <<>>, <<>>, <<>>, <<[action |-> "open", args |-> <<>>]>>)"#,
             r#"block = "onexit a" -> Effect(data, <<>>, <<>>, <<>>, <<[action |-> "close", args |-> <<>>]>>)"#,
             r#"block = "onentry b" -> Effect(data, <<>>, <<>>, <<>>, <<[action |-> "arrive", args |-> <<>>]>>)"#,
-            r#"block = "states.a.transitions[0]" -> Effect([data EXCEPT !.n = data.n + 1], <<>>, <<>>, <<>>, <<[action |-> "note", args |-> <<>>], [action |-> "seek", args |-> <<(data.n + 1) * 2, (data.n + 1) = 1>>]>>)"#,
+            r#"block = "states.a.transitions[0]" -> Effect([data EXCEPT !.n = data.n + 1], <<>>, <<>>, <<>>, <<[action |-> "note", args |-> <<>>], [action |-> "mark", args |-> <<>>]>>)"#,
             "DocOnExit == [s \\in DocStates |->\n    CASE s = \"a\" -> \"onexit a\"\n",
         ] {
             assert!(
@@ -2797,25 +2794,9 @@ mod tests {
         };
         assert_eq!(blocks["onentry a"].calls, vec![bare("open")]);
         assert_eq!(blocks["onexit a"].calls, vec![bare("close")]);
-        let after = || {
-            Box::new(Term::Arithmetic(
-                Arithmetic::Add,
-                Box::new(Term::Var("n".to_string())),
-                Box::new(Term::Int(1)),
-            ))
-        };
         assert_eq!(
             blocks["states.a.transitions[0]"].calls,
-            vec![
-                bare("note"),
-                Call {
-                    name: "seek".to_string(),
-                    args: vec![
-                        Term::Arithmetic(Arithmetic::Multiply, after(), Box::new(Term::Int(2))),
-                        Term::Compare(Comparison::Equal, after(), Box::new(Term::Int(1))),
-                    ],
-                },
-            ]
+            vec![bare("note"), bare("mark")]
         );
         assert!(blocks["onentry a"].raised.is_empty() && blocks["onentry a"].sent.is_empty());
         let (_, semantics) = SEMANTICS_MODULES[0];
@@ -2828,34 +2809,36 @@ mod tests {
         }
     }
 
-    /// An argument is an expression of the datamodel translated as an
-    /// `<assign>`'s value is, and one with no translation is refused by that
-    /// expression's own refusal, every one at once, never the action as an
-    /// element with no translation. Turns red if an argument the model does
-    /// not hold is dropped, or the call is refused as a whole.
+    /// An argument is translated as an `<assign>`'s value is, and one with no
+    /// translation is refused by that expression's own refusal, every one at
+    /// once, never the action as an element with no translation. The document
+    /// is valid as a file is (its arguments are fields of the imported schema
+    /// of the triggering event), so it is read through the parser's whole
+    /// validation; the model holds no event data, so each argument is refused,
+    /// and the argument-less calls beside them translate. Turns red if an
+    /// argument the model does not hold is dropped, the call is refused as a
+    /// whole, or an argument-less call is refused.
     #[test]
     fn an_argument_with_no_translation_is_refused_by_its_expression() {
-        let found = refusals(
-            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
-                    version="1.0" datamodel="ecmascript" initial="a">
-                <state id="a">
-                    <transition event="go" target="b">
-                        <sce:action name="seek" effect="notice">
-                            <sce:arg expr="_event.data.offset"/>
-                            <sce:arg expr="'far'"/>
-                        </sce:action>
-                    </transition>
-                </state>
-                <final id="b"/>
-            </scxml>"#,
-            Options::default(),
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/event_schema/statechart_native_action.scxml"
         );
+        let mut model = SCXMLParser::new()
+            .parse_file(path)
+            .expect("the fixture is valid as a file is");
+        crate::analyzer::analyze(&mut model, path);
+        let found = match write(&model, "statechart_native_action.scxml", Options::default()) {
+            Err(FormalError::NoTranslation { refusals, .. }) => refusals,
+            other => panic!("expected the arguments refused, got {other:?}"),
+        };
         assert_eq!(
             found,
             [
-                "transition 0 of state `a`: `_event.data.offset`: a member of an object, _event \
-                 among them, which the model does not hold",
-                "transition 0 of state `a`: `'far'`: a string, which the model's data do not hold",
+                "transition 0 of state `idle`: `_event.data.payload`: a member of an object, \
+                 _event among them, which the model does not hold",
+                "transition 0 of state `idle`: `_event.data.offset`: a member of an object, \
+                 _event among them, which the model does not hold",
             ]
         );
     }
