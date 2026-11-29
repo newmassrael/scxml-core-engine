@@ -667,6 +667,21 @@ pub fn declared(manifest: &Manifest, formal: &Path) -> Vec<String> {
                 }
                 if let Some(without) = &run.without {
                     taken_out.insert(without.clone());
+                    // docs/adr/0115, D15: where the environment waits for the
+                    // machine to settle, an event from outside never comes
+                    // during a macrostep, which hides what taking run to
+                    // completion out breaks.
+                    if without == "RunToCompletion"
+                        && constants_of(&text)
+                            .get("ArriveSettled")
+                            .is_some_and(|value| value == "TRUE")
+                    {
+                        problems.push(format!(
+                            "{config}: takes out RunToCompletion with ArriveSettled TRUE, \
+                             where no event from outside comes during a macrostep: judge it \
+                             with events arriving at any moment"
+                        ));
+                    }
                     if off != BTreeSet::from([without.clone()]) {
                         let what = if off.is_empty() {
                             "nothing".to_string()
@@ -2131,5 +2146,32 @@ mod tests {
             schema["x-sce-schema-status"],
             Value::from(MODELS_SCHEMA_STATUS)
         );
+    }
+
+    /// docs/adr/0115, D15: run to completion taken out is judged where events
+    /// arrive at any moment. Turns red if a run that takes it out under the
+    /// environment that waits is let through, or one with arrivals at any
+    /// moment refused.
+    #[test]
+    fn run_to_completion_is_taken_out_only_where_events_arrive_anytime() {
+        let f = Fixture::new();
+        f.write(
+            "M.cfg",
+            &[("RunToCompletion", "TRUE"), ("ArriveSettled", "TRUE")],
+        );
+        f.write(
+            "M_without_part.cfg",
+            &[("RunToCompletion", "FALSE"), ("ArriveSettled", "TRUE")],
+        );
+        let mut manifest = f.manifest();
+        manifest["models"][0]["parts"] = json!({"RunToCompletion": "TRUE"});
+        manifest["models"][0]["runs"][1]["without"] = json!("RunToCompletion");
+        let needle = "M_without_part.cfg: takes out RunToCompletion with ArriveSettled TRUE";
+        assert!(f.finds(&manifest, needle), "{:?}", f.declared(&manifest));
+        f.write(
+            "M_without_part.cfg",
+            &[("RunToCompletion", "FALSE"), ("ArriveSettled", "FALSE")],
+        );
+        assert!(!f.finds(&manifest, needle), "{:?}", f.declared(&manifest));
     }
 }
