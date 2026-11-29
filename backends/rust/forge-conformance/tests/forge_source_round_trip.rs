@@ -1288,6 +1288,7 @@ mod refused_lengths {
 // is read when the handle is, and each chain entry is shown to the hook the
 // record is read with, in that one read.
 mod records {
+    use super::codecs::codec_zenoh_ext_entry::CodecZenohExtEntryView;
     use super::codecs::codec_zenoh_network_envelope::{
         CodecZenohNetworkEnvelopeRecord as Record, CodecZenohNetworkEnvelopeRecords as Records,
     };
@@ -1299,10 +1300,12 @@ mod records {
         field: "extensions",
     };
 
-    /// Each entry shown, by its site; the entry whose first byte is `refuse`
-    /// is refused.
+    /// Each entry shown, by its site, as the bytes it occupies; the header of
+    /// each entry as the walk decoded it; the entry whose first byte is
+    /// `refuse` is refused.
     struct Seen {
         entries: Vec<(ChainSite, Vec<u8>)>,
+        headers: Vec<u8>,
         refuse: Option<u8>,
     }
 
@@ -1310,6 +1313,7 @@ mod records {
         fn admitting() -> Self {
             Self {
                 entries: Vec::new(),
+                headers: Vec::new(),
                 refuse: None,
             }
         }
@@ -1317,15 +1321,24 @@ mod records {
         fn refusing(first: u8) -> Self {
             Self {
                 entries: Vec::new(),
+                headers: Vec::new(),
                 refuse: Some(first),
             }
         }
     }
 
-    impl ChainHook for Seen {
-        fn entry(&mut self, site: ChainSite, entry: &[u8]) -> Result<(), EntryRefused> {
-            self.entries.push((site, entry.to_vec()));
-            match (self.refuse, entry.first()) {
+    // The hook of the one entry type a network message's read reaches
+    // (docs/adr/0171).
+    impl<'f> ChainHook<'f, CodecZenohExtEntryView<'f>> for Seen {
+        fn entry(
+            &mut self,
+            site: ChainSite,
+            entry: &CodecZenohExtEntryView<'f>,
+            bytes: &'f [u8],
+        ) -> Result<(), EntryRefused> {
+            self.entries.push((site, bytes.to_vec()));
+            self.headers.push(entry.header);
+            match (self.refuse, bytes.first()) {
                 (Some(refused), Some(&first)) if refused == first => Err(EntryRefused),
                 _ => Ok(()),
             }
@@ -1373,6 +1386,8 @@ mod records {
             hook.entries,
             vec![(OAM_EXTENSIONS, vec![0x81]), (OAM_EXTENSIONS, vec![0x02])]
         );
+        // Each entry is shown as the walk decoded it, beside its bytes.
+        assert_eq!(hook.headers, vec![0x81, 0x02]);
     }
 
     #[test]

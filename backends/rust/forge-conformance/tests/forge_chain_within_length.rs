@@ -28,6 +28,7 @@ mod codecs {
 }
 
 use codecs::codec_chain_within_length::CodecChainWithinLengthView;
+use codecs::codec_tlv_entry::CodecTlvEntryView;
 use sce_forge_runtime::codec::{ChainHook, ChainSite, CodecError, EntryRefused, SceCursor};
 
 /// The chain of the bounded body, by the codec that declares it and its field.
@@ -48,10 +49,12 @@ const FIRST: [u8; 5] = [0x10, 0x03, 0x41, 0x42, 0x43];
 /// The second entry of the chain, as the bytes it occupies.
 const SECOND: [u8; 3] = [0x20, 0x01, 0x58];
 
-/// Each entry shown, by its site; the entry whose first byte is `refuse` is
+/// Each entry shown, by its site, as the bytes it occupies; the type of each
+/// entry as the walk decoded it; the entry whose first byte is `refuse` is
 /// refused.
 struct Seen {
     entries: Vec<(ChainSite, Vec<u8>)>,
+    types: Vec<u8>,
     refuse: Option<u8>,
 }
 
@@ -59,6 +62,7 @@ impl Seen {
     fn admitting() -> Self {
         Self {
             entries: Vec::new(),
+            types: Vec::new(),
             refuse: None,
         }
     }
@@ -66,15 +70,23 @@ impl Seen {
     fn refusing(first: u8) -> Self {
         Self {
             entries: Vec::new(),
+            types: Vec::new(),
             refuse: Some(first),
         }
     }
 }
 
-impl ChainHook for Seen {
-    fn entry(&mut self, site: ChainSite, entry: &[u8]) -> Result<(), EntryRefused> {
-        self.entries.push((site, entry.to_vec()));
-        match (self.refuse, entry.first()) {
+// The hook of the one entry type the frame's read reaches (docs/adr/0171).
+impl<'f> ChainHook<'f, CodecTlvEntryView<'f>> for Seen {
+    fn entry(
+        &mut self,
+        site: ChainSite,
+        entry: &CodecTlvEntryView<'f>,
+        bytes: &'f [u8],
+    ) -> Result<(), EntryRefused> {
+        self.entries.push((site, bytes.to_vec()));
+        self.types.push(entry.entry_type);
+        match (self.refuse, bytes.first()) {
             (Some(refused), Some(&first)) if refused == first => Err(EntryRefused),
             _ => Ok(()),
         }
@@ -94,6 +106,8 @@ fn each_entry_of_a_chain_within_a_length_is_shown_to_the_hook() {
         hook.entries,
         vec![(EXTENSIONS, FIRST.to_vec()), (EXTENSIONS, SECOND.to_vec())]
     );
+    // Each entry is shown as the walk decoded it, beside its bytes.
+    assert_eq!(hook.types, vec![0x10, 0x20]);
     // The chain ended where the length ended it, and the byte after the body
     // is read as the field it is.
     assert_eq!(view.total_length, 9);
