@@ -1000,6 +1000,7 @@ pub fn rounding_product(
     let negative = (a < 0) != (b < 0);
     let whole = times(magnitude(a), magnitude(b));
     let scale = sa + sb;
+    let most = largest(precision);
     #[cfg(verus_only)]
     proof! {
         spec::lemma_powers();
@@ -1024,7 +1025,7 @@ pub fn rounding_product(
         proof! {
             assert(value(whole) == whole.lo as int);
         }
-        return settle(negative, align(whole.lo, t - scale), largest(precision));
+        return settle(negative, align(whole.lo, t - scale), most);
     }
     let (q, rest) = shed(whole, scale - t);
     #[cfg(verus_only)]
@@ -1042,7 +1043,7 @@ pub fn rounding_product(
     proof! {
         assert(value(q) == q.lo as int);
     }
-    finish(q.lo, rest, negative, mode, largest(precision))
+    finish(q.lo, rest, negative, mode, most)
 }
 
 /// `roundingDiv(a, b, t, mode)` of `a` of scale `sa` and `b` of scale `sb`
