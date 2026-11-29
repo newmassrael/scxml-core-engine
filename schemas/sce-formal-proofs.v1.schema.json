@@ -84,10 +84,15 @@
           "type": "string",
           "description": "What a user relies on that the change breaks."
         },
+        "in": {
+          "type": "string",
+          "pattern": "\\.rs$",
+          "description": "The included specification file the change is made in, one of the entry's includes (docs/adr/0165, D8); without it the change is made in the proved file."
+        },
         "from": {
           "type": "string",
           "minLength": 1,
-          "description": "Text found exactly once in the file."
+          "description": "Text found exactly once in the file the change is made in."
         },
         "to": {
           "type": "string"

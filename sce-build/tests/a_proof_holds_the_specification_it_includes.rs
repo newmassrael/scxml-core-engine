@@ -5,7 +5,9 @@
 // and D13): an entry of a proofs manifest names the specification files its proved file
 // includes by `#[path]`; the judge lays them out beside it as the work tree holds them, so
 // Verus reads the proof whole, and the isolation of what a check says holds an included
-// file whole, so a commit cannot edit it together with code. These need no Verus.
+// file whole, so a commit cannot edit it together with code. A mutant may be made in an
+// included file, which is laid out changed in place of what the work tree holds. These need
+// no Verus.
 
 use std::path::Path;
 use std::process::Command;
@@ -75,6 +77,55 @@ fn an_entry_with_includes_is_read_with_them() {
         .join("../spec/order.rs");
     assert_eq!(
         std::fs::read_to_string(reached).expect("the path the proved file names is there"),
+        SPECIFICATION
+    );
+}
+
+#[test]
+fn a_mutant_made_in_an_included_specification_is_laid_out_in_it() {
+    let work = tempfile::tempdir().expect("a work tree");
+    tree(work.path());
+    let manifest = proofs::parse(&MANIFEST.replace(
+        r#""from": "    a\n""#,
+        r#""in": "spec/order.rs", "from": "    1\n""#,
+    ))
+    .expect("a manifest");
+    assert_eq!(
+        proofs::declared(&manifest, work.path(), &["src/proved.rs".to_string()]),
+        Vec::<String>::new()
+    );
+
+    let scratch = tempfile::tempdir().expect("a directory Verus reads from");
+    let proof = Proof {
+        file: "src/proved.rs".to_string(),
+        verified: 1,
+        mutants: Vec::new(),
+        includes: vec!["spec/order.rs".to_string()],
+    };
+    let changed = SPECIFICATION.replace("    1", "    0");
+    let read = proofs::staged_changed(
+        scratch.path(),
+        work.path(),
+        &proof,
+        PROVED,
+        Some(("spec/order.rs", &changed)),
+    )
+    .expect("laid out");
+    assert_eq!(
+        std::fs::read_to_string(&read).expect("the proved file is there"),
+        PROVED
+    );
+    let reached = read
+        .parent()
+        .expect("the proved file has a directory")
+        .join("../spec/order.rs");
+    assert_eq!(
+        std::fs::read_to_string(&reached).expect("the specification is there"),
+        changed
+    );
+    proofs::staged(scratch.path(), work.path(), &proof, PROVED).expect("laid out again");
+    assert_eq!(
+        std::fs::read_to_string(reached).expect("the specification is there"),
         SPECIFICATION
     );
 }
