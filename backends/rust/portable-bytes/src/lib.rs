@@ -783,7 +783,7 @@ impl<const N: usize, S: ListStorage> Default for SceString<N, S> {
 
 /// The UTF-8 bytes of the text: what a test of a text against a regular language reads
 /// (docs/adr/0149, D1), as it reads a `&str` or a `String`.
-impl<const N: usize> AsRef<[u8]> for SceString<N> {
+impl<const N: usize, S: ListStorage> AsRef<[u8]> for SceString<N, S> {
     fn as_ref(&self) -> &[u8] {
         self.as_str().as_bytes()
     }
