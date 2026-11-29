@@ -54,6 +54,7 @@ pub mod commit;
 #[cfg(feature = "conformance")]
 pub mod conformance;
 pub mod endpoint;
+pub mod frame;
 pub mod generated;
 pub mod generated_rate;
 pub mod health;
@@ -67,6 +68,7 @@ pub mod outbox;
 pub mod peers;
 pub mod pool;
 pub mod reconnect;
+pub mod relay;
 pub mod router;
 pub mod rpc;
 pub mod served;

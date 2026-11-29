@@ -6,9 +6,10 @@
 //! endpoint over the WebSocket binding (SCE_MESH.md §mesh-18) instead of the world's
 //! network, its route `#people` a causal group (`delivery: causal`, docs/adr/0085 section
 //! 3.2). A WebSocket has no topic, so the group is realised by a relay node that forwards
-//! every envelope one member sends to every other member, as it is, tags and all; the
-//! relay runs no machine and reads nothing. A test starts a relay and three copies and
-//! holds what they agree on to what the simulation says.
+//! every envelope one member sends to every other member, as it is, tags and all, and the
+//! answer to a causal vector, which comes in a frame naming one member, to that member
+//! alone (section 3.4); the relay runs no machine and reads nothing of an envelope. A test
+//! starts a relay and three copies and holds what they agree on to what the simulation says.
 //!
 //! ```text
 //! todo_peer_wss relay <listen-address>                 the relay: prints `LISTENING <port>`
@@ -34,16 +35,14 @@
 //! causal layer accepts at once, keeping no journal: a copy that is started again is a new
 //! incarnation (docs/adr/0085, section 3.3). The relay answers `ping` alone.
 
-use std::collections::BTreeSet;
 use std::io::BufRead;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use sce_rust_mesh::causal::{CausalGroup, Replica, Start};
-use sce_rust_mesh::endpoint::{
-    self, CausalVerdict, Endpoint, Environment, SharedEndpoint, Transport,
-};
+use sce_rust_mesh::endpoint::{self, CausalVerdict, Endpoint, Environment, SharedEndpoint};
 use sce_rust_mesh::inbound::Delivery;
+use sce_rust_mesh::relay::GroupRelay;
 use sce_rust_mesh::router::{PeerConfig, Responders, Router};
 use sce_rust_mesh::wss::{self, LinkEvent, WssTransport, DEFAULT_KEEPALIVE};
 use sce_rust_runtime::Engine;
@@ -237,9 +236,9 @@ async fn main() {
     }
 }
 
-/// The relay node of the group: every envelope a member sends it goes to every other member
-/// whose link is up, as it came, and nowhere else. A member whose link is down misses it,
-/// and the layers repair that.
+/// The relay node of the group (`GroupRelay`): every envelope a member sends it goes to every
+/// other member whose link is up, as it came, and one in a frame naming a member to that
+/// member alone. A member whose link is down misses it, and the layers repair that.
 async fn run_relay(address: &str) {
     let transport = WssTransport::new();
     let (link_tx, mut links) = mpsc::unbounded_channel::<LinkEvent>();
@@ -274,37 +273,18 @@ async fn run_relay(address: &str) {
     }
 
     let mut commands = commands();
-    let mut members: BTreeSet<String> = BTreeSet::new();
+    let mut relay = GroupRelay::new();
     let mut transport = transport;
     loop {
         tokio::select! {
-            Some(event) = links.recv() => match event {
-                LinkEvent::Ready(peer) => {
-                    println!("LINK {peer}");
-                    members.insert(peer);
+            Some(event) = links.recv() => {
+                match &event {
+                    LinkEvent::Ready(peer) => println!("LINK {peer}"),
+                    LinkEvent::Lost(peer, _) => println!("LOST {peer}"),
+                    _ => {}
                 }
-                LinkEvent::Lost(peer, _) => {
-                    println!("LOST {peer}");
-                    members.remove(&peer);
-                }
-                LinkEvent::Received(from, bytes) => {
-                    for other in members.iter().filter(|member| **member != from) {
-                        // A member whose link closed in between misses it, as one whose
-                        // link is down does.
-                        let _ = transport.transmit(other, &bytes);
-                    }
-                }
-                // A WebSocket link is ready or lost; it is never interrupted with what its peer
-                // keeps for this machine, nor told its peer started again without it, nor
-                // verifies an answer by a signature of its own, nor acknowledges by an exchange,
-                // nor is fenced as an instance of an open machine.
-                LinkEvent::Unsent(_, _)
-                | LinkEvent::Interrupted(..)
-                | LinkEvent::Restarted(_)
-                | LinkEvent::Unauthenticated(..)
-                | LinkEvent::Carried(..)
-                | LinkEvent::Fenced(..) => {}
-            },
+                relay.take(event, &mut transport);
+            }
             line = commands.recv() => {
                 let Some(line) = line else { break };
                 match serde_json::from_str::<Value>(&line) {

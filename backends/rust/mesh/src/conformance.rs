@@ -645,6 +645,7 @@ impl Watched {
             | LinkEvent::Restarted(named)
             | LinkEvent::Unauthenticated(named, _)
             | LinkEvent::Received(named, _)
+            | LinkEvent::Addressed(named, _, _)
             | LinkEvent::Unsent(named, _)
             | LinkEvent::Carried(named, _)
             | LinkEvent::Fenced(named, _) => named == peer,
