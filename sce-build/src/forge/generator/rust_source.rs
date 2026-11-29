@@ -1241,6 +1241,9 @@ fn value_same(
             })
         }
         Value::List { codec, .. } => entries_same(codec, x, y, held, fresh),
+        // Two runs of slices hold the same bytes however each is cut
+        // (docs/adr/0171, decision 7): the bytes are compared, not the slices.
+        Value::Bytes(_) => Ok(format!("{x}.same_bytes(&{y})")),
         _ => Ok(format!("{x} == {y}")),
     }
 }
@@ -1275,7 +1278,10 @@ fn element_equal(
     let accessor = filters::to_snake_case(element.field.id.clone());
     let read = |v: &str| format!("{}::{accessor}({v})", path.fields_source());
     let (left, right) = (read(a), read(b));
-    if !matches!(element.value, Value::Body { .. } | Value::List { .. }) {
+    if !matches!(
+        element.value,
+        Value::Body { .. } | Value::List { .. } | Value::Bytes(_)
+    ) {
         return Ok(format!("{left} == {right}"));
     }
     *fresh += 1;
@@ -4216,8 +4222,16 @@ impl<'a> Plan<'a> {
                     super::rust_bound_args(bound)
                 ),
             ),
-            // Within the field's bound (docs/adr/0077 §3).
-            Value::Bytes(bound) => super::rust_bounded_text_type(false, bound, "'_"),
+            // Within the field's bound (docs/adr/0077 §3), counted in bytes: the
+            // run of slices the bytes lie in (docs/adr/0171, decision 7), or
+            // the one slice a codec whose source is read into its parts holds.
+            Value::Bytes(bound) if self.reads_into_parts() => {
+                super::rust_bounded_text_type(false, bound, "'_")
+            }
+            Value::Bytes(bound) => format!(
+                "{RUNTIME_CODEC}::Bounded<impl {RUNTIME_CODEC}::ByteRun, {}>",
+                super::rust_bound_args(bound)
+            ),
             Value::Text(bound) => super::rust_bounded_text_type(true, bound, "'_"),
             Value::Scalar(ty) => self.l().type_name(ty).to_string(),
         }
@@ -5463,6 +5477,16 @@ impl<'a> Plan<'a> {
             && self.arms().iter().all(|arm| arm.child.parts_of)
     }
 
+    /// Whether a source of this codec is read into its parts: by its own write
+    /// ([`Self::lowers_to_parts`]) or by a parent's that lowers its variant's
+    /// bodies ([`parts_of_source`]). The parts hold a `bytes` field as one
+    /// slice (`Bytes`), so such a source presents it as that slice; every other
+    /// codec's source presents it as a run of slices, written where it lies
+    /// (docs/adr/0171, decision 7).
+    fn reads_into_parts(&self) -> bool {
+        parts_of_source(self.m()) || self.lowers_to_parts()
+    }
+
     /// `write_source` and `write_source_in` of a codec that lowers its source
     /// ([`Self::lowers_to_parts`]): `write_source_in` reads `src` once into
     /// `{Codec}Parts`, each body of its variant into the body's own parts, and
@@ -5609,7 +5633,7 @@ impl<'a> Plan<'a> {
                         ));
                     }
                     let value = self.read(field, &derived);
-                    lines.push(format!("w.write_bytes({})?;", self.bytes_of(field, &value)));
+                    lines.push(self.bytes_write(field, &value));
                 }
                 Write::Streamed { field, guard, list } => {
                     self.streamed(field, *guard, list.as_ref(), &derived, lines)
@@ -6803,7 +6827,7 @@ impl<'a> Plan<'a> {
                 }
             }
             BitSize::Tail | BitSize::LengthRef => {
-                body.push(format!("w.write_bytes({})?;", self.bytes_of(field, &value)));
+                body.push(self.bytes_write(field, &value));
             }
             BitSize::Vle { width_bits } => {
                 body.push(format!("w.write_vle_u{width_bits}({value})?;"));
@@ -6975,15 +6999,16 @@ impl<'a> Plan<'a> {
         self.read(field, derived)
     }
 
-    /// The `&[u8]` a bytes or text value is written as: the slice or `str` a
-    /// field's `Bytes` or `Text` holds (docs/adr/0077 §3), its bounds having
-    /// been the source's to keep.
-    fn bytes_of(&self, field: &CodecField, value: &str) -> String {
-        let value = format!("{value}.into_inner()");
+    /// The statement that writes a bytes or text value, its bounds having been
+    /// the source's to keep (docs/adr/0077 §3): a text as the UTF-8 bytes of the
+    /// `str` its `Text` holds, in one write; a byte string as the run of slices
+    /// its source presents, one write for each slice (docs/adr/0171, decision
+    /// 7), which is one write for the one slice a `Bytes` holds.
+    fn bytes_write(&self, field: &CodecField, value: &str) -> String {
         if field.is_string() {
-            format!("{value}.as_bytes()")
+            format!("w.write_bytes({value}.into_inner().as_bytes())?;")
         } else {
-            value
+            format!("{value}.write_to(w)?;")
         }
     }
 }
