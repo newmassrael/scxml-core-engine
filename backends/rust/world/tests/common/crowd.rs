@@ -62,9 +62,10 @@ pub fn crowd_group(names: &[String]) -> CausalGroup {
 /// data `data` gives for a node. The world is at rest when it is handed back.
 ///
 /// It keeps no record of its network ([`World::keep_record`]): each change reaches every other
-/// member, every vector does, and a repair answers a vector from every member that holds what
-/// it lacks, so what the network carries grows with the square of the crowd and more, while
-/// what the list's oracle needs grows with the changes made. The oracle reads its monitor.
+/// member and every vector does, so what the network carries grows with the square of the crowd
+/// (a repair adds one copy for each vector that lacks a change, from the partner the vector
+/// names, docs/adr/0085 section 3.4), while what the list's oracle needs grows with the changes
+/// made. The oracle reads its monitor.
 pub fn crowd_group_world<P: StatePolicy + 'static>(
     seed: u64,
     names: &[String],
