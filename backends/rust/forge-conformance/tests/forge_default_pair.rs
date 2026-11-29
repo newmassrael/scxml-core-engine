@@ -10,7 +10,8 @@
 // 6 of the tag): `new` takes a body that holds the arm the encoding names and
 // refuses one that holds another; the unknown tag refuses a tag with Z set; a
 // frame of the default arm decodes to a pair whose body holds the arm its tag
-// names, and encodes back to the frame.
+// names, and encodes back to the frame. The known arm 0x04 uses the same import,
+// and its tag fixes the encoding at 0, so it holds the body's unit arm itself.
 //
 // Gated on `alloc` like the other round-trip tests.
 #![cfg(feature = "alloc")]
@@ -67,5 +68,21 @@ fn a_decoded_default_arm_holds_the_body_its_tag_names() {
         _ => panic!("0x45 names no arm of the entry"),
     }
     assert_eq!(view.header, 0xC5);
+    assert_eq!(view.encode_to_vec(), frame);
+}
+
+#[test]
+fn a_known_arm_whose_body_tag_is_its_own_holds_the_one_arm_it_names() {
+    // The arm 0x04 with Z set: encoding 0, the unit arm, which writes nothing.
+    let frame = [0x84];
+    let view = CodecVariantTagExceptView::decode(&mut SceCursor::new(&frame))
+        .expect("a frame of the arm 0x04");
+    match &view.body {
+        CodecVariantTagExceptViewVariant::CodecVariantTagExceptByEnc(unit) => {
+            // The arm holds the unit arm's view, not the body's whole variant.
+            let _: &codecs::codec_variant_tag_except_unit::CodecVariantTagExceptUnitView = unit;
+        }
+        _ => panic!("0x04 names the arm that holds the body"),
+    }
     assert_eq!(view.encode_to_vec(), frame);
 }

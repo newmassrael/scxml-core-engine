@@ -310,20 +310,25 @@ pub(super) fn shared_entry_walk<'i>(
 /// that walk ([`walk_item`]); one that reads by its entry's walk ([`shared_entry_walk`])
 /// names that walk by its path, and its scan is the runtime's `walk_chain` over it
 /// (docs/adr/0136), so it names its entry's view nowhere.
-pub(super) fn named_views<'m>(
-    m: &'m CodecModel,
+///
+/// An arm names the view of the codec it holds (`encode_plan::Arm::held`): a known
+/// arm whose body's tag is the arm's own holds the one inner arm's codec
+/// (docs/adr/0100 §1.2).
+pub(super) fn named_views(
+    m: &CodecModel,
     imports: &[ImportContext],
-) -> std::collections::BTreeSet<&'m str> {
+) -> std::collections::BTreeSet<String> {
     let lists_and_bodies = m.fields.iter().filter_map(|f| {
         let alias = crate::forge::codec_totality::child_alias(f)?;
         let by_path = f.is_tlv_chain() && shared_entry_walk(f, m, imports).is_some();
-        (!by_path).then_some(alias)
+        (!by_path).then(|| alias.to_string())
     });
-    let arms = m
-        .variant
-        .iter()
-        .flat_map(|v| v.arms.iter().chain(v.default_arm.iter()))
-        .map(|arm| arm.body_alias.as_str());
+    let arms: Vec<String> = if m.variant.is_some() {
+        let plan = crate::forge::encode_plan::EncodePlan::of(m, imports);
+        plan.arms.iter().map(|arm| arm.held().to_string()).collect()
+    } else {
+        Vec::new()
+    };
     lists_and_bodies.chain(arms).collect()
 }
 

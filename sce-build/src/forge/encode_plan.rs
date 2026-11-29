@@ -443,6 +443,20 @@ pub struct Arm<'m> {
     /// `default="true"`, else the first arm the variant names, else the
     /// default arm. Exactly one arm of a variant is it.
     pub by_default: bool,
+    /// The import alias of the codec the arm holds, where it is not `codec`:
+    /// a known arm whose body's tag is chosen by bits inside the variant's own
+    /// tag (`DispatchBits::Known`, docs/adr/0100 §1.2) holds the one arm of
+    /// the body those bits name, the codec the importer imports beside its
+    /// own imports for it. `None` where the arm holds `codec`.
+    pub inner: Option<String>,
+}
+
+impl Arm<'_> {
+    /// The import alias of the codec the arm holds: [`Self::inner`], else
+    /// [`Self::codec`].
+    pub fn held(&self) -> &str {
+        self.inner.as_deref().unwrap_or(self.codec)
+    }
 }
 
 /// The bits of the carrier `carrier` that the arms of embedded variants fill,
@@ -814,6 +828,12 @@ impl<'m> EncodePlan<'m> {
         let program = program(model, &roles, imports);
         let tag = TagPartition::of(model);
         let arm_dispatches = arm_dispatches(model, tag.as_ref(), imports);
+        // docs/adr/0100 §1.2: a known arm whose body's tag is its own holds the
+        // body's one arm that tag names.
+        let mut arms = arms;
+        for arm in &mut arms {
+            arm.inner = known_inner(arm, &arm_dispatches, imports);
+        }
         EncodePlan {
             model,
             roles,
@@ -1261,6 +1281,35 @@ fn arm_dispatches<'m>(
         .collect()
 }
 
+/// The import alias of the codec the known arm `arm` holds where a dispatch at
+/// it lies inside the variant's tag (`DispatchBits::Known`, docs/adr/0100
+/// §1.2): the arm of its body the tag's bits name, the body's default arm where
+/// none does, by the document of its body
+/// ([`ImportContext::codec_arm_documents`]), found among `imports` by that
+/// document. `None` for every other arm, and where the importer does not hold
+/// that codec, which then refuses the document as the validator does.
+fn known_inner(
+    arm: &Arm<'_>,
+    dispatches: &[ArmDispatch<'_>],
+    imports: &[ImportContext],
+) -> Option<String> {
+    let tag = arm.tag?;
+    let dispatch = dispatches.iter().find(|d| d.site == UseSite::Arm { tag })?;
+    let DispatchBits::Known { value } = &dispatch.bits else {
+        return None;
+    };
+    let body = imports.iter().find(|i| i.alias == arm.codec)?;
+    let documents = &body.codec_arm_documents;
+    let document = documents
+        .iter()
+        .find(|d| d.value == Some(*value))
+        .or_else(|| documents.iter().find(|d| d.value.is_none()))?;
+    imports
+        .iter()
+        .find(|i| i.document_name == document.document_name)
+        .map(|i| i.alias.clone())
+}
+
 /// The bits of the carrier flag `element` that the arms of embedded variants
 /// fill, or `None` where the codec holds no such carrier.
 fn parent_tag<'m>(
@@ -1642,6 +1691,7 @@ fn arms(model: &CodecModel) -> Vec<Arm<'_>> {
             tag: Some(arm.value),
             feature: arm.feature.as_deref(),
             by_default: chosen == Some(at),
+            inner: None,
         })
         .collect();
     if let Some(default) = &variant.default_arm {
@@ -1650,6 +1700,7 @@ fn arms(model: &CodecModel) -> Vec<Arm<'_>> {
             tag: None,
             feature: None,
             by_default: chosen.is_none(),
+            inner: None,
         });
     }
     arms
