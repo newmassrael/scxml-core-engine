@@ -14,7 +14,10 @@
   2026-11-29, under the same rule: a `causalVector` names one repair partner, which alone answers it, to its
   sender alone (pull anti-entropy with a named partner), since section 3.2's rule, every receiver answering to the
   group, costs a lacked change up to (n - 1)^2 copies per vector (section 3.4, new; envelope key 22); each
-  transport of each core says how it reaches that one member, and where it cannot, why the group send stays.
+  transport of each core says how it reaches that one member. Amended again the same day, under the same rule:
+  the WebSocket and HTTPS bindings gain version 2, whose messages are link frames that name the member a relay
+  forwards an envelope to alone (`sce:std/mesh/link_frame`), so the answer reaches one member on every transport
+  and the relay's group send, which section 3.4 had kept as an exception, is gone.
 - Date: 2026-11-03; amended 2026-11-08, 2026-11-09 and 2026-11-29
 - Amends:
   - ADR 0046 sections 1 to 4, 6 and 7: a change of several operations is no longer parts held until whole; it is one
@@ -345,7 +348,9 @@ one place holds every change, which is why the copy there does not wait (decided
 
 (Amended 2026-11-29, at the owner's order, under the rule of the decision: the structure that is correct longest
 and is the textbook one, cost ignored. Sections 3 and 3.2 are kept as they were written; where they say that a
-receiver answers a `causalVector`, this section says which receiver answers it, and to whom.)
+receiver answers a `causalVector`, this section says which receiver answers it, and to whom. Amended again the
+same day, under the same rule: a relay over WebSocket or HTTPS forwards an answer to the one member it is for,
+"Where the group is a relay" below, and no transport keeps the group send it had kept.)
 
 **What section 3.2 costs.** Section 3.2 has every member that receives a `causalVector` answer it with every
 change of its log the vector lacks, and the router sends that answer on the route, which is the group. In a view of
@@ -395,17 +400,30 @@ request to one partner for what it lacks, and stays the mark section 3.2 makes i
   (`sendCausalTo`) on `local`, `shm`, `custom_tcp`, `dds` and `zenoh_keyexpr`, and is sent to no machine the
   binding does not target; on a SOME/IP pool binding it goes to the instance the deploy places that machine on, by
   the pool's table of members and instances, and to no other instance of the pool.
-- **Where the group is a relay over bare links, the group send stays, and is the exception to the cost below.** A
-  WebSocket link (Rust `WssTransport`, Kotlin and Swift `WssClient`) and an HTTPS exchange (Rust
-  `HttpsClientTransport` and `MailboxTransport`) are read under the name the end that opened them gave them: a
-  member reads a link to another member, or to a server it dialled by that server's name, as its binding to that
-  machine, never as the group. Only its link to the node that realises the group (section 3.2, "No machine-level
-  relay"), which every member dialled by the group's name, is read as the group, and a message on it is a bare
-  envelope (SCE_MESH.md sections 18.2 and 22) that names no member the node could forward it to alone; the node
-  forwards what it is given to every other member. So these transports send the answer on the group's link, and
-  their `transmit_to` says why: the relay carries it to n - 1 members where a unicast carries it to one, the n - 2
-  it was not meant for drop it by its dot, and what every copy holds is the same. Addressing one member there needs
-  a frame neither binding has, one that names the member the relay is to forward to, and a relay that reads it.
+- **Where the group is a relay, the answer goes to the relay in a frame that names the member.** A WebSocket link
+  and an HTTPS exchange are read under the name the end that opened them gave them: a member reads a link to
+  another member, or to a server it dialled by that server's name, as its binding to that machine, never as the
+  group. Only its link to the node that realises the group (section 3.2, "No machine-level relay"), which every
+  member dialled by the group's name, is read as the group. So the answer cannot go on a link to the member; it
+  goes on the link to the relay, addressed. Version 2 (`framed`) of both bindings writes every message as a link
+  frame, `sce:std/mesh/link_frame`, a standard Mesh document every host core generates: the envelope's bytes as
+  their author wrote them, and the member the node at the other end forwards them to alone, or none (SCE_MESH.md
+  sections 13, 18.2 and 22.2). Rust `WssTransport`, `HttpsClientTransport` and `MailboxTransport`, and Kotlin and
+  Swift `WssClient`, write the answer in a frame that names the member; the relay forwards its envelope over that
+  member's link and no other, written as a frame for the group, and the member reads it under the group's name, as
+  it reads every change. The relay's rule is one state machine that moves nothing, Rust `relay::GroupRelay`, which
+  the real-socket test's relay and a relay over HTTPS (a server whose host forwards through its mailboxes) both
+  run. A node that forwards nothing takes the envelope of a frame that names it and drops one that names another
+  member.
+- **The relay's wire is versioned so that an old relay refuses it.** A client of version 2 opens, or posts to,
+  `/sce-mesh/2/<client>`, and a server answers `404` to a version it does not speak (SCE_MESH.md sections 18.1 and
+  22.1), so a relay of version 1, which would read a frame as a bare envelope and forward it to every member, never
+  takes one. The frame's own key 0 is its version, a number where an envelope's key 0 is a byte string, so a frame
+  is never read as an envelope nor an envelope as a frame, and a reader refuses a frame of a version it does not
+  read. A server of version 2 serves version 1 too, whose messages stay bare envelopes and which has no place for a
+  member: an answer to one member on a link of version 1 is refused, not sent to the group. The frame is no surface
+  `SCE_WIRE_CONTRACTS.md` registers, as the envelope is none; its keys are SCE_MESH.md section 13's, beside the
+  envelope's.
 - **Pooled machines bind no causal group.** A keyed pool would be as many replicas as it holds sessions, and the
   deploy refuses a causal binding on one, so the pool's session transport only hands the method to the pool's own.
 - **The wire.** The partner is envelope key 22, `causal_partner`, an optional 16-byte byte string beside keys 19
@@ -424,11 +442,12 @@ request to one partner for what it lacks, and stays the mark section 3.2 makes i
   it cost n(n - 1)^2. In the crowd test's schedule (a change made in the instant every member sends its vector, on
   links that lose nothing), a change costs at most 2(n - 1) copies: n - 1 as it is sent, and at most one answer to
   each of the n - 1 vectors that lack it.
-- The exception: on a transport whose group is a relay over bare links (WebSocket, HTTPS; "Where the group is a
-  relay over bare links" above), each answer reaches the n - 1 members the relay forwards to, so a change that k
-  members lack costs at most k(n - 1) copies a period, at most (n - 1)^2, still a factor n below section 3.2's
-  n(n - 1)^2, since only the named partner answers. Every other transport, the world's included, keeps the bounds
-  above.
+- These bounds hold on every transport of every core: no transport sends an answer to the group, so a lacked
+  change costs one copy per lack wherever the group is realised. On a relay (WebSocket, HTTPS) the copy crosses two
+  links, the partner's to the relay and the relay's to the member that asked, and reaches no other member; on a
+  medium that addresses each member (Zenoh, the simulated world) it crosses one. No multicast medium is left on
+  which a send to one member reaches the group: the C++ router's bindings target one machine, and its SOME/IP pool
+  addresses the instance.
 
 **Liveness.** Among any n - 1 consecutive vectors of a copy that has heard from every other member, each member is
 named once. A partner that lacks the change too, or whose link to the copy is broken, delays the repair by one
@@ -457,9 +476,15 @@ that every member is asked, and makes it a bound.
 - **Each transport's way to one member.** Every transport with a test harness holds what its `transmit_to` does:
   an answer reaches the member's own inbox under the group's name on Zenoh (Rust, Swift, and their reconnecting
   bindings), the asking machine and no other through the C++ router (on a SOME/IP pool, that machine's instance),
-  and the group's link on WebSocket and HTTPS; and the endpoint of each host core hands an answer to
-  `transmit_to`, never to `transmit`, and does not send a lost one again. Red if an answer is put on the group's
-  inbox, under the sender's own name, on a link to the member, or to a machine the binding does not target.
+  and the link to the relay in a frame that names the member on WebSocket (Rust, Kotlin, Swift) and HTTPS (Rust
+  client and server); and the endpoint of each host core hands an answer to `transmit_to`, never to `transmit`,
+  and does not send a lost one again. Red if an answer is put on the group's inbox, under the sender's own name, on
+  a link to the member, in a frame that names no member, or to a machine the binding does not target.
+- **Through the relay.** A relay forwards a frame that names one member to that member's link alone and a frame for
+  the group to every other member (`relay::GroupRelay`), and end to end over real sockets (WebSocket) and over the
+  HTTPS server's mailboxes an answer one member sends another reaches that member, under the group's name, and no
+  other. A server refuses at the path a version it does not speak, and serves version 1 as it was. Red if the relay
+  forwards an answer to the group, or a client's frame names no member.
 - **The crowd.** In `backends/rust/world`, a change in a crowd of 16 costs at most 2(n - 1) copies in the schedule
   above, and a change one member lost is repaired by one copy that reaches that member alone. Red under section
   3.2's rule, whose answers there are (n - 2)(n - 1) copies.
