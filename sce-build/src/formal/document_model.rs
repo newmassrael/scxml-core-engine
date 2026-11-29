@@ -675,14 +675,19 @@ pub struct Row {
 }
 
 /// One call of the host an `<sce:action>` makes, as Appendix D's `Effect`
-/// holds it (`[action |-> name, args |-> values]`, docs/adr/0156, D17): the
-/// operation by its name, and the value of each `<sce:arg>` in the
-/// document's order, each a term over the datamodel the block began with.
+/// holds it (`[action |-> name, args |-> <<>>]`, docs/adr/0156, D17): the
+/// operation by its name. A call with arguments is refused until D17's
+/// `sce-static` step translates them ([`HOST_ARGUMENT`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Call {
     pub name: String,
-    pub args: Vec<Term>,
 }
+
+/// Why an argument of a host call that would translate is refused: its
+/// translation is ADR 0156 D17's `sce-static` step, the one data model whose
+/// documents may write such an argument.
+const HOST_ARGUMENT: &str =
+    "an argument of a host call, translated with ADR 0156 D17's sce-static step";
 
 /// What a block of executable content does, as Appendix D's `Effect` holds
 /// it: the datamodel after it, the events it makes, each event the sequence
@@ -1032,10 +1037,6 @@ impl<'m> Writer<'m> {
         let mut sent: Vec<String> = Vec::new();
         let mut later: Vec<String> = Vec::new();
         let mut calls: Vec<String> = Vec::new();
-        // Each <data> an <assign> of the block has written so far, by its
-        // value as a term over the datamodel the block began with: what an
-        // argument of a call made after it reads.
-        let mut written: BTreeMap<String, Term> = BTreeMap::new();
         let mut made = Effect::default();
         for action in actions {
             match action.action_type.as_str() {
@@ -1044,8 +1045,6 @@ impl<'m> Writer<'m> {
                         let name = format!("d{}", steps.len() + 1);
                         steps.push(format!("{name} == {step}"));
                         current = name;
-                        let began = assigned.1.substitute(&|data| written.get(data).cloned());
-                        written.insert(assigned.0.clone(), began);
                         made.assigns.push(assigned);
                     }
                 }
@@ -1071,7 +1070,7 @@ impl<'m> Writer<'m> {
                     self.refuse(place, Construct::ObserverCall);
                 }
                 "native_action" if !action.native_action_name.is_empty() => {
-                    if let Some((text, call)) = self.host_call(place, action, &written) {
+                    if let Some((text, call)) = self.host_call(place, action) {
                         calls.push(text);
                         made.calls.push(call);
                     }
@@ -1113,46 +1112,36 @@ impl<'m> Writer<'m> {
     }
 
     /// One `<sce:action>` as the call of the host it makes
-    /// (docs/adr/0156, D17): its operation's name, and each
-    /// `<sce:arg>` translated as an `<assign>`'s value is, as a term over
-    /// the datamodel the block began with, each `<data>` an `<assign>` before
-    /// it wrote read as `written` gives it. The call as the module writes it
-    /// and as a value, or none, every argument with no translation refused,
-    /// where one has none. A duty and a notice are one call: what the host
-    /// owes the machine is no value of the model.
-    fn host_call(
-        &mut self,
-        place: &str,
-        action: &Action,
-        written: &BTreeMap<String, Term>,
-    ) -> Option<(String, Call)> {
+    /// (docs/adr/0156, D17), or none. An argument-less call is its operation's
+    /// name; a duty and a notice are one call, since what the host owes the
+    /// machine is no value of the model. An action with arguments is refused
+    /// by each argument: an argument the model holds no value of by that
+    /// expression's own refusal (`_event.data.<field>`, the arguments a
+    /// document outside `sce-static` may write), and one that would translate
+    /// as an argument whose translation is D17's `sce-static` step: only a
+    /// `sce-static` document writes one, and the model refuses that document
+    /// whole, so no refusal of its own (no `Construct` variant) is needed.
+    fn host_call(&mut self, place: &str, action: &Action) -> Option<(String, Call)> {
         let name = self.string(place, &action.native_action_name);
-        let mut args = Vec::with_capacity(action.params.len());
-        let mut translated = true;
+        if action.params.is_empty() {
+            return Some((
+                format!("[action |-> {name}, args |-> <<>>]"),
+                Call {
+                    name: action.native_action_name.clone(),
+                },
+            ));
+        }
         for param in &action.params {
             let Some(expr) = self.parsed(place, &param.expr) else {
-                translated = false;
                 continue;
             };
-            match self.expression(&expr, true) {
-                Ok(value) => args.push(value.term.substitute(&|data| written.get(data).cloned())),
-                Err(why) => {
-                    self.refuse(place, expression_refusal(&param.expr, why));
-                    translated = false;
-                }
-            }
+            let why = match self.expression(&expr, true) {
+                Ok(_) => HOST_ARGUMENT.to_string(),
+                Err(why) => why,
+            };
+            self.refuse(place, expression_refusal(&param.expr, why));
         }
-        if !translated {
-            return None;
-        }
-        let values: Vec<String> = args.iter().map(|arg| arg.tla("data").alone()).collect();
-        Some((
-            format!("[action |-> {name}, args |-> <<{}>>]", values.join(", ")),
-            Call {
-                name: action.native_action_name.clone(),
-                args,
-            },
-        ))
+        None
     }
 
     /// One `<assign>` as the datamodel after it, `[data EXCEPT !.v = e]`,
@@ -2790,7 +2779,6 @@ mod tests {
         let blocks = &written.tables.blocks;
         let bare = |name: &str| Call {
             name: name.to_string(),
-            args: Vec::new(),
         };
         assert_eq!(blocks["onentry a"].calls, vec![bare("open")]);
         assert_eq!(blocks["onexit a"].calls, vec![bare("close")]);
@@ -2840,6 +2828,46 @@ mod tests {
                 "transition 0 of state `idle`: `_event.data.offset`: a member of an object, \
                  _event among them, which the model does not hold",
             ]
+        );
+    }
+
+    /// An argument that would translate is one only a `sce-static` document
+    /// writes (a value of its scope), and its translation is ADR 0156 D17's
+    /// `sce-static` step: it is refused by name beside the data model itself,
+    /// never written as a call. The document is valid as a file is. Turns red
+    /// if such an argument is translated, dropped in silence, or refused as
+    /// an element with no translation.
+    #[test]
+    fn an_argument_that_would_translate_waits_for_the_sce_static_step() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/static_datamodel/static_host_call.scxml"
+        );
+        let mut model = SCXMLParser::new()
+            .parse_file(path)
+            .expect("the fixture is valid as a file is");
+        crate::analyzer::analyze(&mut model, path);
+        let found = match write(&model, "static_host_call.scxml", Options::default()) {
+            Err(FormalError::NoTranslation { refusals, .. }) => refusals,
+            other => panic!("expected the document refused, got {other:?}"),
+        };
+        for expected in [
+            "the document: the data model `sce-static`, whose expressions have no translation",
+            "the <onentry> of state `idle`: `attempts`: an argument of a host call, translated \
+             with ADR 0156 D17's sce-static step",
+            "the <onentry> of state `idle`: `attempts >= 3`: an argument of a host call, \
+             translated with ADR 0156 D17's sce-static step",
+        ] {
+            assert!(
+                found.iter().any(|refusal| refusal == expected),
+                "missing {expected:?} in {found:#?}"
+            );
+        }
+        assert!(
+            !found
+                .iter()
+                .any(|refusal| refusal.contains("<native_action>")),
+            "{found:#?}"
         );
     }
 
