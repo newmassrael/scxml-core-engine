@@ -1,9 +1,11 @@
 # ADR 0159 — A machine of the reactive class whose content is host calls is printed as its own transition body beside its tables, and a proof over every pair binds the two
 
-- Status: Proposed (2026-11-28). A prototype for the Rust backend lands with this record (sections "Decision" and
-  "Order of the changes"). The record moves to Accepted only on the measurement of section "Acceptance", taken on the
-  consumer's image, and to Rejected if that measurement fails a criterion: the compiled form is then removed as
-  ADR 0135 removed ADR 0129's printed step function.
+- Status: Rejected (2026-11-29), by its own rule: the consumer's measurement failed criterion 3 (section
+  "Measurement and verdict"). The owner confirmed the rejection on 2026-11-29 and did not move the criterion after
+  the data. Superseded by ADR 0168, which takes this record's prototype by cherry-pick and holds it to criteria fixed
+  before its own measurement. The body below is the record as proposed and is not rewritten.
+  (Proposed 2026-11-28: a prototype for the Rust backend landed with this record, to be accepted on the measurement of
+  section "Acceptance" or rejected if that measurement failed a criterion.)
 - Date: 2026-11-28
 - Amends: ADR 0064 (decision 6, "there is one structure and no build mode": a document of the compiled class is
   printed in two forms of one structure, its tables with the shared interpreter and its own transition body, and the
@@ -224,3 +226,39 @@ answer by the same name.
 6. Every generated Rust tree generated again, the lanes, and the measurement of section "Acceptance".
 7. On the measurement: Accepted, after which the C11 and C++ backends take the same plan, each in its own landing with
    its own measurement (the C11 backend already prints its selection as code); or Rejected.
+
+## Measurement and verdict (2026-11-28)
+
+The consumer measured the prototype on its transport image (x86-64, fat LTO, its pin 6a881c21dad1 for both builds,
+one toolchain), with its three machines named by their aliases, against the same image with the machines in table
+form.
+
+| criterion | measured | verdict |
+|---|---|---|
+| 1. the three compiled machines at most 1,600 B of text plus rodata | 1,123 B of text, no named rodata | met |
+| 2. no symbol of `engine`, `helpers::microstep`, `helpers::event_queue` | none | met |
+| 3. the transport row lower by at least 5,000 B | lower by 4,860 B (the whole client image by 4,693 B) | **failed** |
+| 4. receive callgrind equal, handshake and fragmented message lower | receive equal; open 53,400 to 46,083 Ir | receive and open met, fragmented message not measured |
+| 5. the MCU probe | not measured | not reached |
+
+Criterion 3 failed, so the record is Rejected. Criteria 4 and 5 could not change that verdict and were left
+unmeasured.
+
+Why the measurement fell short of the estimate (about 6,700 B; 6,658 B at the estimate's midpoints), read from the
+consumer's two per-symbol explain runs of the client image. Each byte goes to the innermost source line the line
+table gives it, so the split is exact over the text the row counts:
+
+| part | the estimate | measured in the transport row | difference |
+|---|---:|---:|---:|
+| SCE runtime that leaves the image | -5,500 | -4,608, plus 297 of `CompiledRun` | +1,189 |
+| the three machines' tables | -1,800 | 0 (rodata, which no row counts) | +1,800 |
+| generated code: compiled bodies against the hooks they replace | +642 | -11 | -653 |
+| the hand-written hosts and code with no source line | 0 | -538 | -538 |
+| total | -6,658 | -4,860 | +1,798 |
+
+The consumer's size ledger counts in each row the text symbols only (`nm` kinds t, T, w and W), so the tables'
+read-only data was in the estimate and could not be in the row. The errors on the code side cancel to 2 bytes: the
+runtime the image linked was 4,608 B where the estimate said 5,500, and the compiled bodies and the hosts came out
+1,191 B smaller than the estimate assumed. Criterion 3 compared a text-only figure with an estimate that counted
+rodata. ADR 0168 fixes its size criterion on the image's text plus rodata, and keeps a prediction separate from the
+criteria that accept it.
