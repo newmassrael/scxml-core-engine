@@ -164,6 +164,19 @@ impl Transport for KitWire {
             .push((peer.to_string(), bytes.to_vec()));
         Ok(())
     }
+
+    /// The kit's sessions are served by a keyed pool, whose machines bind no causal group: the
+    /// deploy refuses one, since a pool would be as many replicas as it holds sessions.
+    fn transmit_to(
+        &mut self,
+        peer: &str,
+        member: &str,
+        _bytes: &[u8],
+    ) -> Result<(), TransportFailure> {
+        unreachable!(
+            "a session the kit runs binds no causal group, so none answers {member} of {peer}"
+        )
+    }
 }
 
 /// An envelope the kit's transport was handed, as much of it as the kit reads.

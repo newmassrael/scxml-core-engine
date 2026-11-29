@@ -14,6 +14,8 @@ use crate::endpoint::{Environment, Transport, TransportFailure};
 #[derive(Default)]
 pub(crate) struct Recorder {
     pub sent: Vec<(String, Vec<u8>)>,
+    /// What it sent one member of a group: the group, the member and the bytes.
+    pub sent_to: Vec<(String, String, Vec<u8>)>,
     pub failures: VecDeque<TransportFailure>,
 }
 
@@ -23,6 +25,20 @@ impl Transport for Recorder {
             return Err(failure);
         }
         self.sent.push((peer.to_string(), bytes.to_vec()));
+        Ok(())
+    }
+
+    fn transmit_to(
+        &mut self,
+        peer: &str,
+        member: &str,
+        bytes: &[u8],
+    ) -> Result<(), TransportFailure> {
+        if let Some(failure) = self.failures.pop_front() {
+            return Err(failure);
+        }
+        self.sent_to
+            .push((peer.to_string(), member.to_string(), bytes.to_vec()));
         Ok(())
     }
 }
