@@ -7,9 +7,11 @@
 # with no check at run time, on the strength of `TagSpace::includes`, a constant
 # the build asserts (docs/adr/0065 §6 R3). Each case makes `includes` say yes to
 # a pair where the source can hold a tag the target refuses: a known run of the
-# target the source admits part of, or the tags past the target's largest. The
-# runtime's `a_tag_space_includes_another_exactly_when_every_tag_of_it_says_so`,
-# which asks each tag, refuses both.
+# target the source admits part of, the tags past the target's largest, or a
+# tag that sets a bit the target leaves out (docs/adr/0100 §1.1). The runtime's
+# `a_tag_space_includes_another_exactly_when_every_tag_of_it_says_so` and
+# `masked_tag_spaces_include_one_another_exactly_when_every_tag_says_so`, which
+# ask each tag, refuse each.
 #
 # Anchors are literal slices of the source; an edit that moves one is
 # reported INCONCLUSIVE with the anchor quoted, never as a pass.
@@ -20,14 +22,24 @@ mutation_oracles backends/rust/forge-runtime/src/codec.rs
 
 mutation_case "a known run of the target is taken as covered when it is not" <<'PY'
 edit("backends/rust/forge-runtime/src/codec.rs",
-     r'''                if !Self::covered(other.known, first, last) {
-                    return false;
-                }''',
-     r'''                let _ = (first, last);''')
+     r'''            if from <= to && matches!(Self::next_in(except, from), Some(tag) if tag <= to) {
+                return false;
+            }''',
+     r'''            let _ = (from, to);''')
 PY
 
 mutation_case "the tags past the target's largest are not asked about" <<'PY'
 edit("backends/rust/forge-runtime/src/codec.rs",
-     r'''        other.max <= self.max || Self::covered(other.known, self.max + 1, other.max)''',
-     r'''        true''')
+     r'''        if hi > self.max {
+            return false;
+        }''',
+     r'''        let _ = hi;''')
+PY
+
+mutation_case "a tag that sets a bit the target leaves out is taken as admitted" <<'PY'
+edit("backends/rust/forge-runtime/src/codec.rs",
+     r'''            if Self::least_setting(from, places) <= to {
+                return false;
+            }''',
+     r'''            let _ = (from, to);''')
 PY
