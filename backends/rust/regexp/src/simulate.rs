@@ -119,6 +119,12 @@ impl<'s> Regexp<'s> {
         self.states.len()
     }
 
+    /// The state the automaton starts in, and its accepting state.
+    #[cfg(feature = "build")]
+    pub(crate) fn ends(&self) -> (u32, u32) {
+        (self.start, self.accept)
+    }
+
     /// Whether the whole of `text` is in the language (RFC 9535, section 2.4.6). False for a
     /// byte sequence that is not UTF-8.
     pub fn matches(&mut self, text: &[u8]) -> bool {

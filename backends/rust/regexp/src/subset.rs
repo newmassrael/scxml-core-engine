@@ -16,14 +16,14 @@ use crate::walk::Malformed;
 
 /// An automaton over bytes with transitions on ranges of bytes and on no byte, built only to be
 /// determinised.
-struct Nfa {
+pub(crate) struct Nfa {
     edges: Vec<Vec<(u8, u8, u32)>>,
     empty: Vec<Vec<u32>>,
     accepting: Vec<bool>,
 }
 
 impl Nfa {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Nfa {
             edges: Vec::new(),
             empty: Vec::new(),
@@ -32,7 +32,7 @@ impl Nfa {
     }
 
     /// A new state.
-    fn add(&mut self, accepting: bool) -> u32 {
+    pub(crate) fn add(&mut self, accepting: bool) -> u32 {
         self.edges.push(Vec::new());
         self.empty.push(Vec::new());
         self.accepting.push(accepting);
@@ -45,7 +45,7 @@ impl Nfa {
     }
 
     /// A transition from `from` to `to` on no byte.
-    fn empty_edge(&mut self, from: u32, to: u32) {
+    pub(crate) fn empty_edge(&mut self, from: u32, to: u32) {
         self.empty[from as usize].push(to);
     }
 
@@ -65,6 +65,22 @@ impl Nfa {
         match pending {
             Some(read) => self.edge(at, read, read, to),
             None => self.empty_edge(at, to),
+        }
+    }
+
+    /// A path from `from` to `to` that reads one byte of each range of `ranges` in order, through
+    /// states of its own: the UTF-8 of a range of code points, a byte range for each byte of it
+    /// (docs/adr/0149, D2, item 3).
+    pub(crate) fn ranges_path(&mut self, from: u32, ranges: &[(u8, u8)], to: u32) {
+        let mut at = from;
+        for (index, &(first, last)) in ranges.iter().enumerate() {
+            let next = if index + 1 == ranges.len() {
+                to
+            } else {
+                self.add(false)
+            };
+            self.edge(at, first, last, next);
+            at = next;
         }
     }
 
@@ -128,7 +144,7 @@ impl Nfa {
 
     /// The subset construction from `start`: a state for each set of states reached, the empty
     /// set the dead state, stopped once the sets pass `bound`.
-    fn determinise(&self, start: u32, bound: usize) -> Result<Dfa, PastBound> {
+    pub(crate) fn determinise(&self, start: u32, bound: usize) -> Result<Dfa, PastBound> {
         let mut seen = vec![false; self.accepting.len()];
         let mut first = vec![start];
         self.close(&mut first, &mut seen);
