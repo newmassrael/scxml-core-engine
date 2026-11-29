@@ -6,8 +6,7 @@
   in the model's writing, and kept here over the review's text): D1 (a subscription to a machine that keeps one session
   names no key), D10 (`Authorized`, `Silent` per version, `Converges` with the session's publishing, and the code held
   to the model) ("Amended on acceptance", 14 to 16).
-- Built: nothing. Its model (D10) is to be written and checked before any code, and the table of what each part taken
-  out must make TLC find is a prediction until it is.
+- Built: its model (D10, `docs/formal/Subscriptions.tla`, step 2) and the store (step 3; "Decided while building").
 - Date: 2026-11-27
 - Written under the owner's standing rule (the most long-term correct structure, textbook in its foundations, cost
   ignored) and the owner's scope rule of 2026-11-22: built on the backend a consumer needs, Rust first; the contract
@@ -508,6 +507,47 @@ was decided by the main session as stated.
 17. D7, D10, in the writing of the model (2026-11-28; `docs/formal/Subscriptions.tla`, its 19 runs as predicted):
     the unit's rule is `from` equal to the version held, at or below `to`; `Silent` is stated per session; `Converges`
     is owed the versions at which a value changed; the markers' time is no part a bounded model can take out.
+
+## Decided while building
+
+Step 3, the store (2026-11-29), each fork decided by the textbook where the record left it open.
+
+1. **The contract is `ValueStore`, beside `JournalStore` and `MembershipStore`, and its write is `Write::values`**:
+   one edit per changelog, applied in the order given by the write that keeps the checkpoint, each row it changes
+   stamped with the version that write gives (`backends/rust/session-store/src/values.rs`). `Edit::Start` gives a
+   generation and the whole value, in place of whatever the changelog held; `Edit::Change` gives the rows changed, the
+   keys removed and the bounds of the markers (D8); `Edit::Drop` ends the changelog. A changelog is named by its
+   session, its value and its viewer, the empty text for a value every subscriber is given the same, as the empty name
+   is the machine of a store that keeps one.
+2. **The writer draws the generation and the store keeps it**, as an outbox keeps the incarnation its first append
+   names: the store draws no random number. A change of a changelog the store holds none of, and that no edit before
+   it in the write started, is refused whole (`ValuesRefused::Unstarted`): a changelog begins with its whole value. A
+   removal of a session drops each of its changelogs, and one that gives values is refused (`ValuesRefused::Removal`):
+   no row is kept at no version.
+3. **The store judges unchanged bytes too**: a row given with the bytes it holds keeps its version, and a removal of a
+   key that holds no row writes no marker, so `Silent` holds whatever delta the writer hands it.
+4. **A changelog's markers are dropped by the write that changes it**, against that write's moment and the bounds it
+   carries: those that lapsed (a marker removed at `t` lapses at `t + tombstone_retention_ms`, as a lease runs out),
+   then, of the others, the oldest past `tombstones`, which are counted as dropped early (`Changelog::dropped_early`,
+   the metric of D8). A changelog no write changes keeps its markers, at most `tombstones` of them: what a reader is
+   owed depends on no moment at which a lapsed marker goes, as the model's `Lapse` may drop one at any moment or never.
+5. **The floor starts at the version the changelog started at**, below which it cannot say what was removed, and a
+   cursor's version is known only from the floor up to the session's version: one above names no state the store holds,
+   and is answered with a reset, as one below the floor or of another generation is.
+6. **What is owed is read in one transaction** (`ValueStore::owed`), at the session's version: to a whole cursor the
+   rows and markers above it, in the order of their versions and of their keys within one; to a reset's cursor the
+   store still knows, its next page; otherwise a reset's first page. A page is read in key order, holds at most what is
+   asked and at least one row when one remains, so a reset always moves on, and never holds a marker.
+7. **A row keeps the addresses of the blobs it names**, in the order its value names them, given by the write that
+   keeps the row and ended by the write that changes or removes it, starts its changelog again or drops it, and by the
+   removal of its session; `ValueStore::held` answers how many rows hold a grant of an address. The handle of each
+   grant and the count a blob's row keeps (ADR 0153, D3 and D4) are ADR 0153's store, whose layout follows this
+   record's (layout 15 of `SqliteStore`) and counts these grants among a blob's roots.
+8. **The sealing store refuses a write that gives values** (`NoValues`), as a store that keeps no changelog does,
+   rather than hand the wrapped store a row in the clear: `docs/SCE_SEALED_RECORD.md` section 3 has no record for a
+   changelog's row. A deployment that seals its store therefore keeps no changelog until a record seals one, which is
+   owed before the server of step 5 writes values through a sealed store. The committer (ADR 0109, D15) carries the
+   values of each write it holds.
 
 ## Sources
 
