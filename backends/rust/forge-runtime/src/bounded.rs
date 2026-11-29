@@ -24,7 +24,9 @@
 //! A codec's `bytes` and `string` fields are bounded the same way, counted in
 //! bytes (docs/adr/0077 §3): [`Bytes`] and [`Text`] are names for a [`Bounded`]
 //! slice or `str`, and an owned buffer is held through [`Bounded::from_buf`] or
-//! [`Bounded::from_str_buf`].
+//! [`Bounded::from_str_buf`]. A source presents a `bytes` field as a [`ByteRun`],
+//! its bytes as a run of slices, bounded by the bytes they hold together
+//! (docs/adr/0171, decision 7): one slice, or several held as [`Gathered`].
 
 use core::ops::Deref;
 
@@ -750,6 +752,164 @@ impl<const MAX: usize, const MIN: usize> PartialEq<&str> for Bounded<&str, MAX, 
     }
 }
 
+/// The bytes of one `bytes` field as a run of slices in order (docs/adr/0171,
+/// decision 7): what a codec's source presents a byte string as, so a field whose
+/// bytes lie in more than one place, a get's parameters and the suffix kept apart
+/// from them, is written from where it lies with nothing copied together first.
+///
+/// Its length is its count of entries ([`Entries::entry_count`]), the bytes of
+/// every slice together, so [`Bounded::new`] holds a run to the field's bound in
+/// bytes, and [`Bounded::len`] is the number a length field is written as. A run
+/// of one slice, `&[u8]`, is what [`Bytes`] holds; [`Gathered`] holds several.
+/// A run is a borrowed account of bytes held elsewhere, so it is `Copy`, as
+/// `&[u8]` is: an encode reads it as often as it reads a slice.
+pub trait ByteRun: Entries + Copy {
+    /// The slices in order. An empty slice adds no byte to the run.
+    type Slices<'s>: Iterator<Item = &'s [u8]> + Clone
+    where
+        Self: 's;
+
+    /// The slices, from the first.
+    fn slices(&self) -> Self::Slices<'_>;
+
+    /// Write the run into `w`: each slice by one write, in order, so no slice is
+    /// copied and no byte is written alone.
+    fn write_to<K: crate::codec::SceSink + ?Sized>(&self, w: &mut K) -> Result<(), K::Error> {
+        for slice in self.slices() {
+            w.write_bytes(slice)?;
+        }
+        Ok(())
+    }
+
+    /// Whether `other` holds the same bytes in the same order, however either
+    /// is cut into slices.
+    fn same_bytes<R: ByteRun>(&self, other: &R) -> bool {
+        self.entry_count() == other.entry_count() && runs_agree(self.slices(), other.slices())
+    }
+}
+
+/// Whether two runs of slices hold the same bytes in order: compared a common
+/// prefix at a time, with nothing copied, an empty slice skipped.
+fn runs_agree<'x, 'y>(
+    mut xs: impl Iterator<Item = &'x [u8]>,
+    mut ys: impl Iterator<Item = &'y [u8]>,
+) -> bool {
+    let (mut x, mut y): (&[u8], &[u8]) = (&[], &[]);
+    loop {
+        if x.is_empty() {
+            x = xs.find(|s| !s.is_empty()).unwrap_or_default();
+        }
+        if y.is_empty() {
+            y = ys.find(|s| !s.is_empty()).unwrap_or_default();
+        }
+        let n = x.len().min(y.len());
+        if n == 0 {
+            return x.is_empty() && y.is_empty();
+        }
+        let ((x_head, x_rest), (y_head, y_rest)) = (x.split_at(n), y.split_at(n));
+        if x_head != y_head {
+            return false;
+        }
+        (x, y) = (x_rest, y_rest);
+    }
+}
+
+impl ByteRun for &[u8] {
+    type Slices<'s>
+        = core::iter::Once<&'s [u8]>
+    where
+        Self: 's;
+
+    fn slices(&self) -> Self::Slices<'_> {
+        core::iter::once(*self)
+    }
+
+    /// The one slice, by one write.
+    fn write_to<K: crate::codec::SceSink + ?Sized>(&self, w: &mut K) -> Result<(), K::Error> {
+        w.write_bytes(self)
+    }
+}
+
+/// A byte string that lies in several slices, held in order: a [`ByteRun`]
+/// whose length is the bytes of its slices together (docs/adr/0171, decision 7).
+///
+/// A bare `&[&[u8]]` is a list of slices, and a [`Bounded`] of it counts the
+/// slices; a `Bounded<Gathered, MAX, MIN>` counts the bytes, so
+/// [`Bounded::new`] refuses a run of more than `MAX` bytes however few slices
+/// hold them. Two runs are equal when they hold the same bytes, however each is
+/// cut.
+#[derive(Debug, Clone, Copy)]
+pub struct Gathered<'a>(&'a [&'a [u8]]);
+
+impl<'a> Gathered<'a> {
+    /// The slices `pieces`, in order, as one run.
+    pub const fn new(pieces: &'a [&'a [u8]]) -> Self {
+        Self(pieces)
+    }
+
+    /// The slices, in order.
+    pub const fn pieces(&self) -> &'a [&'a [u8]] {
+        self.0
+    }
+}
+
+impl<'a> Entries for Gathered<'a> {
+    /// A run counts its bytes, every slice's together. A count past
+    /// `usize::MAX`, which only slices of one memory named again and again can
+    /// make, is `usize::MAX`.
+    type Iter<'s>
+        = core::iter::Flatten<core::iter::Copied<core::slice::Iter<'a, &'a [u8]>>>
+    where
+        Self: 's;
+
+    fn entry_count(&self) -> usize {
+        self.0
+            .iter()
+            .fold(0usize, |count, piece| count.saturating_add(piece.len()))
+    }
+
+    fn entries(&self) -> Self::Iter<'_> {
+        self.0.iter().copied().flatten()
+    }
+}
+
+impl ByteRun for Gathered<'_> {
+    type Slices<'s>
+        = core::iter::Copied<core::slice::Iter<'s, &'s [u8]>>
+    where
+        Self: 's;
+
+    fn slices(&self) -> Self::Slices<'_> {
+        let pieces: &[&[u8]] = self.0;
+        pieces.iter().copied()
+    }
+}
+
+impl PartialEq for Gathered<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.same_bytes(other)
+    }
+}
+
+impl Eq for Gathered<'_> {}
+
+impl<R: ByteRun, const MAX: usize, const MIN: usize> Bounded<R, MAX, MIN> {
+    /// Write the bytes into `w` slice by slice ([`ByteRun::write_to`]): how a
+    /// codec's encode writes a byte string its source presents.
+    pub fn write_to<K: crate::codec::SceSink + ?Sized>(&self, w: &mut K) -> Result<(), K::Error> {
+        self.0.write_to(w)
+    }
+
+    /// Whether `other` holds the same bytes, however either is cut into slices
+    /// ([`ByteRun::same_bytes`]): how two sources of one codec are compared.
+    pub fn same_bytes<O: ByteRun, const OTHER_MAX: usize, const OTHER_MIN: usize>(
+        &self,
+        other: &Bounded<O, OTHER_MAX, OTHER_MIN>,
+    ) -> bool {
+        self.0.same_bytes(&other.0)
+    }
+}
+
 impl<B: crate::storage::HeldBytes, const MAX: usize, const MIN: usize> Bounded<B, MAX, MIN> {
     /// The bytes, borrowed with their bounds: a value's source read, which
     /// needs no check since what holds them cannot change once it is held.
@@ -1180,6 +1340,7 @@ pub(crate) fn entries_changed() -> ! {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::codec::SceSink;
 
     #[test]
     fn two_lists_of_one_count_are_held_and_two_of_different_counts_are_not() {
@@ -1573,5 +1734,106 @@ mod tests {
             remaining: 2,
         };
         for _ in entries {}
+    }
+
+    /// A sink that keeps what it is handed and how many writes handed it.
+    #[derive(Default)]
+    struct Recording {
+        bytes: heapless::Vec<u8, 32>,
+        writes: usize,
+    }
+
+    impl SceSink for Recording {
+        type Error = core::convert::Infallible;
+
+        fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), Self::Error> {
+            self.writes += 1;
+            self.bytes
+                .extend_from_slice(bytes)
+                .expect("a test writes at most 32 bytes");
+            Ok(())
+        }
+
+        fn position(&self) -> usize {
+            self.bytes.len()
+        }
+
+        fn write_u8(&mut self, b: u8) -> Result<(), Self::Error> {
+            self.write_bytes(&[b])
+        }
+    }
+
+    #[test]
+    fn a_gathered_run_is_as_long_as_its_slices_together_and_keeps_their_order() {
+        let pieces: [&[u8]; 4] = [&[1, 2], &[], &[3], &[4, 5]];
+        let run = Gathered::new(&pieces);
+        assert_eq!(run.entry_count(), 5);
+        assert!(run.slices().eq(pieces));
+        assert!(run.entries().copied().eq([1, 2, 3, 4, 5]));
+        let none: [&[u8]; 2] = [&[], &[]];
+        assert_eq!(Gathered::new(&none).entry_count(), 0);
+        assert_eq!(Gathered::new(&[]).entry_count(), 0);
+    }
+
+    #[test]
+    fn a_run_is_written_one_write_for_each_slice_in_order() {
+        let pieces: [&[u8]; 4] = [&[1, 2], &[], &[3], &[4, 5]];
+        let mut gathered = Recording::default();
+        let Ok(()) = Gathered::new(&pieces).write_to(&mut gathered);
+        assert_eq!(gathered.bytes.as_slice(), &[1, 2, 3, 4, 5]);
+        assert_eq!(gathered.writes, pieces.len());
+        // One slice is a run of one: one write of the whole.
+        let whole: &[u8] = &[1, 2, 3, 4, 5];
+        let mut one = Recording::default();
+        let Ok(()) = whole.write_to(&mut one);
+        assert_eq!(one.bytes, gathered.bytes);
+        assert_eq!(one.writes, 1);
+        // A bounded run writes through its run.
+        let bounded = Bounded::<Gathered<'_>, 8>::new(Gathered::new(&pieces)).expect("five bytes");
+        let mut through = Recording::default();
+        let Ok(()) = bounded.write_to(&mut through);
+        assert_eq!(through.bytes, gathered.bytes);
+        assert_eq!(through.writes, pieces.len());
+    }
+
+    #[test]
+    fn a_gathered_run_is_bounded_by_its_bytes_not_by_its_slices() {
+        let pieces: [&[u8]; 3] = [&[1, 2, 3], &[], &[4, 5]];
+        // Three slices of five bytes: past a bound of four bytes, which three
+        // slices are not.
+        assert!(Bounded::<Gathered<'_>, 4>::new(Gathered::new(&pieces)).is_none());
+        let at_most = Bounded::<Gathered<'_>, 5>::new(Gathered::new(&pieces))
+            .expect("five bytes lie inside a bound of five");
+        assert_eq!(at_most.len(), 5);
+        assert!(!at_most.is_empty());
+        // The fewest bytes are counted the same way.
+        assert!(Bounded::<Gathered<'_>, 8, 6>::new(Gathered::new(&pieces)).is_none());
+        assert!(Bounded::<Gathered<'_>, 8, 5>::new(Gathered::new(&pieces)).is_some());
+        let empty: [&[u8]; 2] = [&[], &[]];
+        assert!(Bounded::<Gathered<'_>, 8, 1>::new(Gathered::new(&empty)).is_none());
+        // A bare list of slices is a list, counted by the slice.
+        assert!(Bounded::<&[&[u8]], 4>::new(&pieces[..]).is_some());
+    }
+
+    #[test]
+    fn two_runs_are_the_same_where_their_bytes_are_however_they_are_cut() {
+        let cut: [&[u8]; 3] = [&[1], &[], &[2, 3, 4]];
+        let other: [&[u8]; 2] = [&[1, 2, 3], &[4]];
+        let whole: &[u8] = &[1, 2, 3, 4];
+        assert!(Gathered::new(&cut).same_bytes(&Gathered::new(&other)));
+        assert!(Gathered::new(&cut).same_bytes(&whole));
+        assert!(whole.same_bytes(&Gathered::new(&other)));
+        assert_eq!(Gathered::new(&cut), Gathered::new(&other));
+        let shorter: &[u8] = &[1, 2, 3];
+        let longer: &[u8] = &[1, 2, 3, 4, 5];
+        let differs: &[u8] = &[1, 2, 3, 5];
+        assert!(!Gathered::new(&cut).same_bytes(&shorter));
+        assert!(!Gathered::new(&cut).same_bytes(&longer));
+        assert!(!Gathered::new(&cut).same_bytes(&differs));
+        assert_ne!(Gathered::new(&cut), Gathered::new(&[differs]));
+        let gathered = Bounded::<Gathered<'_>, 8>::new(Gathered::new(&cut)).expect("four bytes");
+        let bytes = Bytes::<'_, 4>::new(whole).expect("four bytes");
+        assert!(gathered.same_bytes(&bytes));
+        assert!(bytes.same_bytes(&gathered));
     }
 }

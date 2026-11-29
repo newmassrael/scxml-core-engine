@@ -323,11 +323,12 @@ pub use crate::table::{
 // (docs/adr/0065 §4, amendment of 2026-11-24), spelled from the same path.
 pub use crate::array_sink::{ArraySink, BoundedWrite, Vle};
 // A list of at most its bound (docs/adr/0065 §6 R2), and bytes and text of at
-// most theirs (docs/adr/0077 §3), and two lists of one count (docs/adr/0065 §6
-// R5), spelled from the same path.
+// most theirs (docs/adr/0077 §3), a byte string as the run of slices a source
+// presents it as (docs/adr/0171, decision 7), and two lists of one count
+// (docs/adr/0065 §6 R5), spelled from the same path.
 pub use crate::bounded::{
-    try_collect_bounded, Aligned, Bounded, BoundedIter, Bytes, Counted, Entries, Fewest,
-    FromEntries, Text,
+    try_collect_bounded, Aligned, Bounded, BoundedIter, ByteRun, Bytes, Counted, Entries, Fewest,
+    FromEntries, Gathered, Text,
 };
 pub use crate::membership::{
     place_first, place_first_in, Chain, Key, Kinds, OfKind, Placed, SkipAt, Slot, Slots, Without,
