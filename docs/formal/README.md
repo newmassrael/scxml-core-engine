@@ -16,7 +16,7 @@ this file says what is here and how to read it.
 | 4. A model generated from a document (D7, D8) | `AppendixD.tla`: Appendix D once, over a document's tables; `W3CTest388.tla`, `W3CTest570.tla`, `W3CTest403c.tla`: three documents of the W3C corpus, written by `sce-codegen model` | the semantics, the generator for the constructs these three use, and their models |
 | 5. A run read against a model (D4, D8) | `traces.json`: a run of each of the three W3C documents by the Rust, C11, C++, Go, Kotlin, Python and Swift lanes (`traces/`), each a behaviour of its model, and an altered run per kind of step that must be refused where it was altered | the Rust, C11, C++, Go, Kotlin, Python and Swift lanes, for three documents |
 | 4q. Quantity (ADR 0119) | `quantities.json`: `W3CTest403c.jani`, the second encoding of `W3CTest403c.tla`, a JANI model Storm reads, written by `sce-codegen model --jani` from the same tables; its graph held to TLC's and the recorded runs of the module replayed over it (D4.1, D4.2) | the model and its two checks, for one document; no distribution and no property yet (D3) |
-| 6. A function's contract (D10, D13) | `proofs.json`: the numbers of the `https` client, the Rust engine's drain of its inbox refining `EngineInbox` (ADR 0147, D4), the session store's lease and write rules refining the store's actions of `EventJournal` and its journal's positions refining `EventJournal`'s numbering, horizon and follower, a target's outbound side, the edge's rate limits, what a pool decides of a session's slot under its locks (the admit and its bounds, an inbox's count and when it leaves the table, the key's lease), and the comparison of every value against the specification it includes (ADR 0165, C0), by Verus | yes, for nine modules |
+| 6. A function's contract (D10, D13) | `proofs.json`: the numbers of the `https` client, the Rust engine's drain of its inbox refining `EngineInbox` (ADR 0147, D4), the session store's lease and write rules refining the store's actions of `EventJournal` and its journal's positions refining `EventJournal`'s numbering, horizon and follower, a target's outbound side, the edge's rate limits, what a pool decides of a session's slot under its locks (the admit and its bounds, an inbox's count and when it leaves the table, the key's lease), the comparison of every value against the specification it includes (ADR 0165, C0), and the viewer's rules of a view's reference evaluator with T1 (ADR 0151, D7; below), by Verus | yes, for ten modules |
 
 ## The models
 
@@ -291,6 +291,22 @@ Each lane records its runs with the command below, and the same tests hold each 
 
 A lane's run of a document is judged against the one model of that document, and these documents leave a run's steps
 no choice, so the lanes' runs of one document differ only in their lane.
+
+## The theorem of a view (ADR 0151, D7)
+
+**T1, the plans are noninterfering**: over two contents a viewer may read alike (each table's rows the viewer may
+read, `Vis`), every operator but a scan of a plan lifted over its viewers gives that viewer the same rows, for every
+plan the build can make and every size. It is `lemma_t1` of `backends/rust/formal-spec/view.rs`, proved by induction
+on the operator's position over the specification of a plan of four shapes (a scan, a filter, a join, and an operator
+that maps one viewer's rows), and it is of the plans the reference evaluator evaluates: its rule
+(`backends/rust/view-reference/src/lifted.rs`, `refusal_at` and the checked caller of its walk) is proved to admit
+only plans the specification's rule admits, and the partitions a join meets (`partners`) are proved to be the
+specification's. `ViewPlan::verify` holds every plan the build makes to the same rule. Taken as given, and held by the
+tests of the evaluator (`sce-build/tests/a_view_is_answered_by_its_plan.rs`,
+`sce-build/tests/a_change_outside_a_viewers_relations_leaves_its_value_byte_identical.rs`): that each operator that
+maps a viewer's rows is a function of that viewer's partition, which the evaluator maps alone; that a filter keeps the
+rows of the relations' perfect model and of the position they were followed to; and that one value has one form of
+bytes (ADR 0101). T2, that maintenance is exact, is the Rust operators' (ADR 0151, step 5).
 
 ## What all of this stands on
 
