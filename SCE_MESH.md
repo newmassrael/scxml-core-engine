@@ -906,6 +906,19 @@ set, the templates, and each external configuration the deploy names (a device's
 whose machine is built elsewhere; a build that generates the machine as well does not split the
 generation, since the machine run with the deploy writes the transport too.
 
+A deployment whose machines import other documents is generated as one set:
+`sce-codegen orchestrate --scxml a.scxml --scxml b.scxml --with-imports --deploy deploy.yaml -o generated/`
+compiles the documents named and every document they reach, and gives each statechart of the set
+what `generate --deploy` gives one document, by the same library steps (`sce_build::compile_set`):
+the deploy's mutations before its machine is generated, then its transport beside the machine, the
+same transport `generate --deploy` writes for that machine. The run's manifest lists every machine's
+transport, its depfile names what each transport read, and it prints each machine's notices, then
+every event a machine of the set sends that the machine it names takes in no transition (the event
+coverage of step 7, which needs every model at once). Every transport file is named by its machine;
+a file two documents of the set would both write is refused, naming both. `generate --deploy`
+refuses `--with-imports`, since a deployment is a set's question, and a set is generated for no one
+partition: a partition's machine is `generate --partition`'s.
+
 ### 7.4 Generated Transport Code
 
 Each target binding generates a dedicated send function that calls the transport API directly:
