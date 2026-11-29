@@ -441,6 +441,24 @@ Each was accepted by the main session on 2026-11-29.
 10. D1: a table the logic of several sessions reads within one macrostep is a map of one machine (ADR 0108), from the
     consumer's review.
 
+## Decided while building
+
+1. Step 3: a typed payload a host call reads that the delivery did not carry is an argument that failed, so it
+   ends the block as a failed computation does, on every backend and under every data model (D4: a call means one
+   thing wherever it is written). The Interpreter already ended its block there, its action returning `false`; the
+   generated backends went on. ADR 0076's count of a host call with arguments is then that of a statement that ends
+   its block, which holds only if no error path of the call lets the block go on.
+2. Step 3: the Interpreter runs the ECMAScript document the build lowers, whose `<send>` leaves a failed `<param>`
+   out by the recommendation's `<param>` rule. The lowering holds D1 there through the send's own arguments, as it
+   holds a list's lower count (ADR 0086, section 15.6): the event is named through the library's `sentComputed`
+   over the value of each `<param>` that can fail, an `eventexpr` the Interpreter evaluates before any `<param>`,
+   so a value that cannot be computed discards the message with one `error.execution` and ends the block. A value
+   that held is computed again as its `<param>`, which reads the same data: a lowered expression writes nothing. A
+   send whose `event` the document does not spell, and so cannot be renamed, is refused by name.
+3. Step 3: the refusal of a `<send>` whose value cannot be computed carries the send id and the reason
+   `expressionFailed`, as the refusal of the send's own arguments does; a list short of its lower count keeps
+   `paramUnfit`.
+
 ## Sources
 
 - W3C, *State Chart XML (SCXML): State Machine Notation for Control Abstraction*, Recommendation, 1 September 2015:

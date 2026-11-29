@@ -4345,6 +4345,11 @@ documents generate unchanged.
 
 ### §2.15 Static data model — `datamodel="sce-static"`
 
+- Amended by: ADR 0167 (D1 and D4, step 3 of its order of work): a `<send>`
+  whose `<param>` value cannot be computed is not sent, and a host call whose
+  argument fails ends its block, on every backend ("A message is whole or not
+  sent", below, and "Host actions").
+
 §3.2 permits "other platform-defined values" of `datamodel`, and
 `sce-static` is the one SCE defines: a statically typed data model whose
 variables are native fields of the generated machine and whose
@@ -4790,15 +4795,24 @@ so the done event carries what the generated backends carry. A `<content>` that
 holds an element is refused by name there, since an engine reads it as a
 document and the generated backends carry it as a string.
 
-A value that cannot be computed — a checked integer operation that overflows —
-is the evaluation that failed (W3C SCXML 5.7.1): `error.execution` is raised
-when the document declares it, the pair is left out, and the message still goes
-and the invocation still starts, exactly as a pair a script engine could not
-evaluate. A literal string is folded at build time and crosses as written.
+**A message is whole or not sent.** A value of a `<send>`'s `<param>` that
+cannot be computed — a checked integer operation that overflows — refuses the
+message whole (§scxml-6.2; docs/adr/0167, D1): `error.execution` is raised
+once when the document declares it, carrying the send id, nothing is
+delivered to any target, and the error ends the block the send stands in
+(§scxml-4.9), on every backend and the Interpreter, whose lowering names the
+event through the library's `sentComputed` over the values that can fail, one
+of the send's own arguments. A receiver therefore never takes a typed event
+that lacks a field. A value of an `<invoke>`'s `<param>` that cannot be
+computed is the evaluation that failed (W3C SCXML 5.7.1): `error.execution` is
+raised, the pair is left out and the invocation still starts, exactly as a pair
+a script engine could not evaluate. A literal string is folded at build time and
+crosses as written.
 `sce-build/tests/fixtures/host_processor/statechart_static_host_params.scxml`
 holds Rust and Kotlin to it: a run that changes every variable before the send
-and the invoke read them is told from a copy taken at start-up, and a `<param>`
-that overflows is told from one dropped in silence. Measured 2026-10-01, a
+and the invoke read them is told from a copy taken at start-up, a send whose
+`<param>` overflows is told from one that went without it, and an invoke's
+`<param>` that overflows from one dropped in silence. Measured 2026-10-01, a
 `<param expr>` here had been typed, accepted and never lowered: the Kotlin
 machine sent an empty payload, the Rust machine called a script engine it had
 not been given and did not compile, and a host invoke read a copy of the
@@ -7719,8 +7733,9 @@ C++ lowers the model through the same walk, and refuses what it does not by name
 yet"): scalar variables, a transition's guard, `<assign>`, `<if>` /
 `<elseif>`, `<log>`, `<raise>`, `<send>` / `<cancel>` — the `<param>`s of a
 `<send>` are computed into `ScriptValue`s from the machine's own fields and put in
-the typed map the event's JSON is built from (a pair whose value failed is
-reported and left out and the message still goes, §scxml-5.7.1), and a literal
+the typed map the event's JSON is built from (a value that failed refuses the
+message whole, one `error.execution` carrying the send id and the block ended,
+docs/adr/0167, D1), and a literal
 `<content>` is the normalised text handed to the helper `<donedata>` takes with
 no data model, and a BasicHTTP `<send>`'s `<param>`s are the text map the engine
 hands its transport, which renders the form (docs/adr/0005, decision 4) —
@@ -7789,7 +7804,8 @@ computed into a local first and written only when it did not fail, so a failed
 `<assign>` leaves its variable as it was, and the block ends (W3C SCXML 4.9). A
 host call's arguments that can fail are computed into locals the same way, and
 the host is called only when none of them failed; otherwise `error.execution`
-is raised in the call's place (the block does not end, as in Kotlin and Rust).
+is raised in the call's place and the block ends (docs/adr/0167, D4), as on
+every backend: the call is a lambda answering whether it was refused.
 The C++ suite replays every scenario against the generated machines, one unit per
 machine made from the scenario directory (`tests/integration/static_scenarios/`),
 and reads each machine back through its saved state (an event's `data` goes in as
@@ -7835,7 +7851,9 @@ in C++, so a statement that can fail is a function literal called where it
 stands, answering whether it failed; the value is computed into a local first and
 written only when it did not fail, and `return` leaves the closure the block
 runs in (W3C SCXML 4.9). A host call's arguments that can fail are computed
-into locals the same way, and `error.execution` is raised in the call's place.
+into locals the same way, `error.execution` is raised in the call's place, and
+the block ends (docs/adr/0167, D4): the call is a function literal answering
+whether it was refused.
 An imported algorithm is called as the package its own generation puts it in
 (`days_in_month.DaysInMonth(...)`), and the machine imports that package by the
 Go module path the packages live under (`--go-module-prefix`): a Go import path
@@ -7851,10 +7869,10 @@ JSON (5.7.1) while `error.execution` is raised in its place; the value crosses a
 initializes, so a value is read when the invoke executes and a variable nothing
 hands a value to keeps the one its `<data>` gave it; a value that failed is
 reported and the child still starts one value short (5.7.1). A `<send>` `<param>` is the same value on the same wire, appended
-to the typed list `BuildJSONFromTypedParams` writes: a pair that failed is left
-out and reported, and the message still goes (6.2) — so a receiver reading the
-event through its schema finds the field missing, which is an `error.execution`
-of its own.
+to the typed list `BuildJSONFromTypedParams` writes: a value that failed
+refuses the message whole, one `error.execution` carrying the send id, nothing
+delivered and the block ended (docs/adr/0167, D1), so a receiver never reads an
+event whose field is missing.
 The tree `tools/codegen/trees/go-static-datamodel.toml` declares commits one
 package per machine the generator lowers for Go — asked of it, not listed — and
 one per document those machines import, the import closure the generator walks
@@ -7885,8 +7903,8 @@ pair's value is native code reading the policy, written to the done event as the
 JSON the runtime's `to_json_literal` gives it, and a pair whose value failed is
 reported and left out while the others cross (5.7.1). A `<send>`'s `<param>` is
 the same: each value is native code, the pairs are the dict the engine-evaluated
-payload builds, a pair that failed is reported and left out and the message
-still goes (5.7.1, 6.2); and transition content that reads the event's payload
+payload builds, and a value that failed refuses the message whole through
+`_send_argument_error` (docs/adr/0167, D1); and transition content that reads the event's payload
 opens with a check that the delivery carried one, which an unreadable delivery
 did not, so it raises nothing of its own (the lift already did). An
 `<invoke type="scxml">` is started by the machine's own invoke code and handed
@@ -7902,9 +7920,9 @@ a number on the ones that happened to carry an engine. A `<sce:action>` whose
 arguments are typed expressions of the machine's variables is a call on the
 machine's `<Machine>Actions` `Protocol`, each argument read when the call is made;
 an argument whose computation failed (an exception, as every checked operation
-is) costs the call and not the block: the call stands in a `try`, the host is not
-called, and `error.execution` is raised in its place, as on Kotlin, Rust, Go and
-C++. A call that reads the event's payload sits in a block that checks the
+is) costs the call and the rest of its block: the call stands in a `try`, the
+host is not called, `error.execution` is raised in its place and `_ActionAbort`
+ends the block (docs/adr/0167, D4), as on every backend. A call that reads the event's payload sits in a block that checks the
 delivery carried one. An `<invoke>` the host runs reads its `<param>`s from the
 policy's attributes when it starts, into the request's `params` (the payload
 rendered as text) and `event_data` (its JSON), a value that failed left out and
@@ -8014,9 +8032,10 @@ widest of its signedness, or a 64-bit real, written as ECMAScript spells it
 (ARCHITECTURE.md, "JSON Number Text"): a JSON number, `null` where it is not
 finite, and `NaN` / `Infinity` / `-Infinity` where a request carries it as text.
 `test_static_host_params.c` drives `statechart_static_host_params` so. A pair whose
-value failed to compute, or whose
-location is empty, raises `error.execution` and is left out, every other pair
-still crosses (5.7.1) — a `<send>`'s message still goes, and the error ends its
+value failed to compute refuses a `<send>`'s message whole: `error.execution`,
+nothing delivered, and the `return` ends the block (docs/adr/0167, D1). One
+whose location is empty raises `error.execution` and is left out, every other
+pair still crosses (5.7.1) — the message still goes, and the error ends its
 block (4.9) — and an object that does not fit the buffer is `{}` and raises it
 too. A string a typed payload carries is read from the buffer the machine lifts
 it into, and is held to its variable's bound by the `<assign>` it lands in. A
@@ -8066,8 +8085,9 @@ same algorithm uses (`algorithm_qualified_call`). A host action is a call throug
 machine is initialised with (`sm->actions.<op>(sm->actions.user_data, …)`), each
 argument read when the call is made; an argument that can fail is computed into a
 local of its declared type first, and the host is called only when none of them
-failed — otherwise `error.execution` is raised in the call's place and the block
-goes on, as on every backend.
+failed — otherwise `error.execution` is raised in the call's place and the
+function `return`s, which ends the block (docs/adr/0167, D4), as on every
+backend.
 A typed payload is read through the channel the machine already declares for
 it (`sm->pending_payload.as.<event>.<field>`, lifted from the `data` the event
 carries): a guard that reads it is held to `pending_payload.tag` naming that
@@ -9011,6 +9031,17 @@ reads `_event.data` there is refused as `validation/native-action-argument`,
 because no payload is in scope to type it. The host method's parameter types
 are the arguments' types, and every call site of one name must agree on them
 as it must under any data model.
+
+An argument whose computation fails — a checked operation that overflows — is
+not passed: the host is not called, `error.execution` is raised in the call's
+place, and the block the call stands in ends (§scxml-4.9; docs/adr/0167, D4), on
+every backend and the Interpreter and wherever the call stands; inside a
+`<foreach>` the walk ends with it, so the calls made are those of the passes
+before. A typed payload a call reads that the delivery did not carry is an
+argument that failed too, and ends the block the same way. Each generated
+backend renders such a call as an expression that answers whether the call was
+refused, which its dispatcher follows with the exit of the block, or — C and
+Python — with the exit written in the call site.
 
 An argument whose expression is of `optional<T>` over a number, a `bool`, a
 text or a byte string (docs/adr/0055, step 10) is the host method's parameter
