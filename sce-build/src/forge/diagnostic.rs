@@ -940,6 +940,21 @@ pub enum DiagnosticCode {
     /// machine reads and never writes.
     #[serde(rename = "validation/deployment-value-assigned")]
     ValidationDeploymentValueAssigned,
+    /// A statement that writes an input (`<data sce:direction="in">`,
+    /// docs/adr/0172, D1), which the machine reads and never writes.
+    #[serde(rename = "validation/input-assigned")]
+    ValidationInputAssigned,
+    /// An input given a value of the document's: an `expr`, a `<sce:set>`
+    /// or in-line content (docs/adr/0172, D1).
+    #[serde(rename = "validation/input-initialized")]
+    ValidationInputInitialized,
+    /// An input of a type other than a fixed-width integer, `bool` or an
+    /// `enum:<alias>` (docs/adr/0172, D1).
+    #[serde(rename = "validation/input-type")]
+    ValidationInputType,
+    /// An input no expression of the document reads (docs/adr/0172, D2).
+    #[serde(rename = "validation/input-unread")]
+    ValidationInputUnread,
     /// A statement that writes a value held to the journal's facts
     /// (`<data sce:from="journal">`, docs/adr/0114, D1) where no fact is
     /// applied.
@@ -4358,6 +4373,10 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         ValidationMapKeyType,
         ValidationMapInWirePosition,
         ValidationDeploymentValueAssigned,
+        ValidationInputAssigned,
+        ValidationInputInitialized,
+        ValidationInputType,
+        ValidationInputUnread,
         ValidationJournalValueAssigned,
         // ADR 0116, D3 and D4: the record a person is read as, and a quote
         ValidationPrincipalRecord,
@@ -5287,6 +5306,12 @@ impl DiagnosticCode {
 
             // ── A value the deployment supplies (docs/adr/0109, D12) ──
             ValidationDeploymentValueAssigned => Some("ADR 0109 D12"),
+
+            // ── An input the host provides (docs/adr/0172, D1 and D2) ──
+            ValidationInputAssigned | ValidationInputInitialized | ValidationInputType => {
+                Some("ADR 0172 D1")
+            }
+            ValidationInputUnread => Some("ADR 0172 D2"),
 
             // ── A value held to the journal's facts (docs/adr/0114, D1) ──
             ValidationJournalValueAssigned => Some("ADR 0114 D1"),
@@ -6310,6 +6335,10 @@ impl DiagnosticCode {
             | ValidationMapKeyType
             | ValidationMapInWirePosition
             | ValidationDeploymentValueAssigned
+            | ValidationInputAssigned
+            | ValidationInputInitialized
+            | ValidationInputType
+            | ValidationInputUnread
             | ValidationJournalValueAssigned
             | ValidationPrincipalRecord
             | ValidationQuoteRefused
@@ -6925,6 +6954,10 @@ impl DiagnosticCode {
             ValidationMapKeyType => "validation/map-key-type",
             ValidationMapInWirePosition => "validation/map-in-wire-position",
             ValidationDeploymentValueAssigned => "validation/deployment-value-assigned",
+            ValidationInputAssigned => "validation/input-assigned",
+            ValidationInputInitialized => "validation/input-initialized",
+            ValidationInputType => "validation/input-type",
+            ValidationInputUnread => "validation/input-unread",
             ValidationJournalValueAssigned => "validation/journal-value-assigned",
             ValidationPrincipalRecord => "validation/principal-record",
             ValidationQuoteRefused => "validation/quote-refused",
@@ -9635,6 +9668,55 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
                 location.clone(),
                 value.clone(),
             ],
+        },
+        // docs/adr/0172, D1 and D2: the place, the expression, the type or the
+        // input as written is `actual`; each repair is the author's choice, so
+        // neither `expected` nor `fix`.
+        ValidationError::InputAssigned {
+            element,
+            attr,
+            location,
+            value,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::ValidationInputAssigned,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(location.clone()),
+            fix: None,
+            key_fragments: vec![
+                element.clone(),
+                attr.clone(),
+                location.clone(),
+                value.clone(),
+            ],
+        },
+        ValidationError::InputInitialized {
+            input,
+            what,
+            actual,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::ValidationInputInitialized,
+            stage: Stage::Validation,
+            expected: None,
+            actual: actual.clone(),
+            fix: None,
+            key_fragments: vec![input.clone(), what.clone()],
+        },
+        ValidationError::InputType { input, written } => DiagnosticPayload {
+            code: DiagnosticCode::ValidationInputType,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(written.clone()),
+            fix: None,
+            key_fragments: vec![input.clone(), written.clone()],
+        },
+        ValidationError::InputUnread { input } => DiagnosticPayload {
+            code: DiagnosticCode::ValidationInputUnread,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(input.clone()),
+            fix: None,
+            key_fragments: vec![input.clone()],
         },
         // docs/adr/0114, D1: the place as written is `actual`; whether what
         // changes is a fold of the facts or a variable of the machine's own is
@@ -16012,6 +16094,51 @@ mod tests {
                 }
                 .into(),
                 r#"{"v":1,"id":"fnv1a:6aa21c0c5f89a5bc","code":"validation/deployment-value-assigned","stage":"validation","spec":"ADR 0109 D12","message":"<assign> location=\"limits.max_rows\": writes 'limits', a value the deployment supplies, which the machine reads and never writes (docs/adr/0109, D12): keep what changes in a variable of the machine's own","actual":"limits.max_rows"}"#,
+            ),
+            (
+                // An assignment to an input (docs/adr/0172, D1): the place as
+                // written is `actual`.
+                "forge/input-assigned",
+                ValidationError::InputAssigned {
+                    element: "<assign>".into(),
+                    attr: "location".into(),
+                    location: "heard_ms".into(),
+                    value: "heard_ms".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:a1f6eb8eb79416d7","code":"validation/input-assigned","stage":"validation","spec":"ADR 0172 D1","message":"<assign> location=\"heard_ms\": writes 'heard_ms', an input its host provides, which the machine reads and never writes (docs/adr/0172, D1): keep what changes in a variable of the machine's own","actual":"heard_ms"}"#,
+            ),
+            (
+                // An input given an `expr` (docs/adr/0172, D1): the expression
+                // as written is `actual`.
+                "forge/input-initialized",
+                ValidationError::InputInitialized {
+                    input: "heard_ms".into(),
+                    what: "expr".into(),
+                    actual: Some("0".into()),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:f7b7d8aafe227bdd","code":"validation/input-initialized","stage":"validation","spec":"ADR 0172 D1","message":"<data id=\"heard_ms\" sce:direction=\"in\">: expr gives an input a value of the document's, and an input holds the value its host provides and no other (docs/adr/0172, D1)","actual":"0"}"#,
+            ),
+            (
+                // An input of a text (docs/adr/0172, D1): the type as written is
+                // `actual`.
+                "forge/input-type",
+                ValidationError::InputType {
+                    input: "heard_ms".into(),
+                    written: "string[8]".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:8bbb00a6dfe60031","code":"validation/input-type","stage":"validation","spec":"ADR 0172 D1","message":"<data id=\"heard_ms\" sce:direction=\"in\">: sce:type 'string[8]' is no type of an input, which is a fixed-width integer (int8 to int64, uint8 to uint64), bool or enum:<alias>, a value its host hands at each turn (docs/adr/0172, D1)","actual":"string[8]"}"#,
+            ),
+            (
+                // An input nothing reads (docs/adr/0172, D2): its id is `actual`.
+                "forge/input-unread",
+                ValidationError::InputUnread {
+                    input: "heard_ms".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:6a6ccc632fcccf62","code":"validation/input-unread","stage":"validation","spec":"ADR 0172 D2","message":"<data id=\"heard_ms\" sce:direction=\"in\">: no expression of the document reads the input, and each turn asks its host for every input the document declares (docs/adr/0172, D2): read it, or remove it","actual":"heard_ms"}"#,
             ),
             (
                 // An assignment to a value held to the journal's facts where no
@@ -23117,6 +23244,10 @@ mod tests {
             | ValidationMapKeyType
             | ValidationMapInWirePosition
             | ValidationDeploymentValueAssigned
+            | ValidationInputAssigned
+            | ValidationInputInitialized
+            | ValidationInputType
+            | ValidationInputUnread
             | ValidationJournalValueAssigned
             | ValidationPrincipalRecord
             | ValidationQuoteRefused
@@ -24233,6 +24364,8 @@ mod tests {
                 | ValidationUnionCases | ValidationUnionTagCollision
                 | ValidationMapKeyType | ValidationMapInWirePosition
                 | ValidationDeploymentValueAssigned
+                | ValidationInputAssigned | ValidationInputInitialized
+                | ValidationInputType | ValidationInputUnread
                 | ValidationJournalValueAssigned
                 | ValidationPrincipalRecord
                 | ValidationQuoteRefused
@@ -24736,9 +24869,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            614,
+            618,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 614 distinct variants to match the DiagnosticCode \
+             expected 618 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -25398,6 +25531,10 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | ValidationMapKeyType
             | ValidationMapInWirePosition
             | ValidationDeploymentValueAssigned
+            | ValidationInputAssigned
+            | ValidationInputInitialized
+            | ValidationInputType
+            | ValidationInputUnread
             | ValidationJournalValueAssigned
             | ValidationPrincipalRecord
             | ValidationQuoteRefused

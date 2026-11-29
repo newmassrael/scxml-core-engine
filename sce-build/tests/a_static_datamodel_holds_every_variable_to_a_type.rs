@@ -5493,9 +5493,10 @@ fn a_static_machine_that_sends_and_invokes_the_host_needs_no_script_engine() {
 // ── A variable is published by sce:direction="out" ──────────────────────
 
 #[test]
-fn a_variable_the_host_would_write_is_refused() {
+fn an_input_given_a_value_of_the_documents_is_refused() {
     // `out` publishes a variable and `internal` keeps it the machine's own;
-    // `in` would hand the host a write nothing lowers.
+    // `in` declares an input, whose value is its host's and no other
+    // (docs/adr/0172, D1), so an `expr` on it is refused.
     let (ok, out) = run(
         &["check"],
         &doc(
@@ -5503,11 +5504,8 @@ fn a_variable_the_host_would_write_is_refused() {
             r#"<data id="count" sce:type="uint32" expr="0" sce:direction="in"/>"#,
         ),
     );
-    assert!(
-        !ok,
-        "a sce-static variable is written by the machine:\n{out}"
-    );
-    assert_refused_at(&out, "scxml/static-datamodel-rule", 5);
+    assert!(!ok, "an input takes no value of the document's:\n{out}");
+    assert_refused_at(&out, "validation/input-initialized", 5);
 }
 
 #[test]

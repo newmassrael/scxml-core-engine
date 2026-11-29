@@ -68,10 +68,18 @@ pub struct Surface {
     /// Omitted when the document declares none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub deployment: Vec<DeploymentValue>,
+    /// The values the machine's host provides (`<data sce:direction="in">`,
+    /// docs/adr/0172, D1), each with its type as the document writes it, in
+    /// declaration order: the machine's interface to its host, which the
+    /// machine samples once when each turn opens. Omitted when the document
+    /// declares none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub host_inputs: Vec<DeploymentValue>,
 }
 
-/// One value a machine's deployment supplies, as the surface names it
-/// ([`Surface::deployment`]).
+/// One value a machine's deployment supplies, or its host provides, as the
+/// surface names it ([`Surface::deployment`], [`Surface::host_inputs`]): an
+/// id and a type.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DeploymentValue {
@@ -80,6 +88,27 @@ pub struct DeploymentValue {
     /// The type, as the document's `sce:type` spells it in the type grammar.
     #[serde(rename = "type")]
     pub ty: String,
+}
+
+/// Each top-level variable of `model` that `holds`, with its type as the
+/// document writes it, in declaration order.
+fn typed_values(
+    model: &SCXMLModel,
+    holds: impl Fn(&crate::model::Variable) -> bool,
+) -> Vec<DeploymentValue> {
+    model
+        .variables
+        .iter()
+        .filter(|variable| holds(variable))
+        .map(|variable| DeploymentValue {
+            id: variable.id.clone(),
+            ty: variable
+                .value_type
+                .as_ref()
+                .map(|written| written.to_string())
+                .unwrap_or_default(),
+        })
+        .collect()
 }
 
 impl Surface {
@@ -124,19 +153,8 @@ impl Surface {
                 .collect::<BTreeSet<_>>()
                 .into_iter()
                 .collect(),
-            deployment: model
-                .variables
-                .iter()
-                .filter(|variable| variable.from_deployment)
-                .map(|variable| DeploymentValue {
-                    id: variable.id.clone(),
-                    ty: variable
-                        .value_type
-                        .as_ref()
-                        .map(|written| written.to_string())
-                        .unwrap_or_default(),
-                })
-                .collect(),
+            deployment: typed_values(model, |variable| variable.from_deployment),
+            host_inputs: typed_values(model, crate::model::Variable::is_input),
         }
     }
 
@@ -459,6 +477,32 @@ mod tests {
         assert!(found.data.iter().any(|id| id == "count"), "{found:?}");
     }
 
+    /// docs/adr/0172, D1: the values a host provides are the machine's
+    /// interface to it, each with its type as the document writes it, in
+    /// declaration order; a variable of the machine's own and a value the
+    /// deployment supplies are none of them.
+    #[test]
+    fn a_value_the_host_provides_is_listed_with_its_type() {
+        let found = Surface::of(&model(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                    version="1.0" datamodel="sce-static" initial="a">
+                <datamodel>
+                  <data id="heard_ms" sce:type="uint64" sce:direction="in"/>
+                  <data id="limit" sce:type="uint32" sce:from="deployment"/>
+                  <data id="ready" sce:type="bool" sce:direction="in"/>
+                  <data id="count" sce:type="uint32" expr="0"/>
+                </datamodel>
+                <state id="a"/>
+              </scxml>"#,
+        ));
+        let ids: Vec<&str> = found.host_inputs.iter().map(|v| v.id.as_str()).collect();
+        assert_eq!(ids, ["heard_ms", "ready"], "{found:?}");
+        assert_eq!(found.host_inputs[0].ty, "uint64");
+        assert_eq!(found.host_inputs[1].ty, "bool");
+        let deployed: Vec<&str> = found.deployment.iter().map(|v| v.id.as_str()).collect();
+        assert_eq!(deployed, ["limit"], "{found:?}");
+    }
+
     #[test]
     fn a_transition_on_the_wildcard_takes_any_input() {
         let found = Surface::of(&model(
@@ -501,6 +545,11 @@ mod tests {
         full.deployment = vec![DeploymentValue {
             id: "limits".to_string(),
             ty: "record:Limits".to_string(),
+        }];
+        // docs/adr/0172, D1: a value the host provides, with its type.
+        full.host_inputs = vec![DeploymentValue {
+            id: "heard_ms".to_string(),
+            ty: "uint64".to_string(),
         }];
         let wrapper = serde_json::json!({
             "definitions": serde_json::from_str::<serde_json::Value>(MANIFEST_SCHEMA)

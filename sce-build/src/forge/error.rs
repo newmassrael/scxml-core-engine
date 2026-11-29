@@ -1787,6 +1787,77 @@ pub enum ValidationError {
         value: String,
     },
 
+    /// docs/adr/0172, D1: a statement that writes an input
+    /// (`<data sce:direction="in">`), or a place inside one, with every
+    /// statement [`Self::DeploymentValueAssigned`] names. The host holds the
+    /// value and the machine reads it as the turn opened it, so nothing of the
+    /// document writes it. `element` and `attr` name the statement and the
+    /// attribute that names the place, `location` the place as written (the
+    /// record's `actual`), `value` the input it is in. No fix: whether the
+    /// machine keeps a variable of its own for what changes is the author's.
+    ///
+    /// Wire code: `validation/input-assigned`.
+    #[error(
+        "{element} {attr}=\"{location}\": writes '{value}', an input its host provides, \
+         which the machine reads and never writes (docs/adr/0172, D1): keep what changes in a \
+         variable of the machine's own"
+    )]
+    InputAssigned {
+        element: String,
+        attr: String,
+        location: String,
+        value: String,
+    },
+
+    /// docs/adr/0172, D1: an input given a value of the document's: an
+    /// `expr`, a `<sce:set>` or in-line content on its `<data>`. The host's
+    /// value is the only one an input holds. `input` is the `<data>` id,
+    /// `what` what gives it the value (`expr`, `<sce:set>`, `in-line
+    /// content`), and `actual` the expression as written where an `expr`
+    /// gives it, `None` otherwise. No fix: removing it is the repair, and what
+    /// the author meant by it is theirs.
+    ///
+    /// Wire code: `validation/input-initialized`.
+    #[error(
+        "<data id=\"{input}\" sce:direction=\"in\">: {what} gives an input a value of the \
+         document's, and an input holds the value its host provides and no other \
+         (docs/adr/0172, D1)"
+    )]
+    InputInitialized {
+        input: String,
+        what: String,
+        actual: Option<String>,
+    },
+
+    /// docs/adr/0172, D1: an input of a type the host does not hand by value
+    /// at each turn. An input is a fixed-width integer, `bool` or an
+    /// `enum:<alias>`; a text, a byte string, a record, a list, a map or an
+    /// optional value would need a borrow from the host for the length of a
+    /// turn, which is a decision of its own. `input` is the `<data>` id and
+    /// `written` its `sce:type` (the record's `actual`). No fix: which type
+    /// the value is held in is the author's.
+    ///
+    /// Wire code: `validation/input-type`.
+    #[error(
+        "<data id=\"{input}\" sce:direction=\"in\">: sce:type '{written}' is no type of an \
+         input, which is a fixed-width integer (int8 to int64, uint8 to uint64), bool or \
+         enum:<alias>, a value its host hands at each turn (docs/adr/0172, D1)"
+    )]
+    InputType { input: String, written: String },
+
+    /// docs/adr/0172, D2: an input no expression of the document reads. A turn
+    /// asks the host for every input it declares, so one nothing reads is a
+    /// host call for nothing. `input` is the `<data>` id (the record's
+    /// `actual`). No fix: reading it and removing it are both repairs.
+    ///
+    /// Wire code: `validation/input-unread`.
+    #[error(
+        "<data id=\"{input}\" sce:direction=\"in\">: no expression of the document reads the \
+         input, and each turn asks its host for every input the document declares \
+         (docs/adr/0172, D2): read it, or remove it"
+    )]
+    InputUnread { input: String },
+
     /// docs/adr/0114, D1: a statement that writes a value held to the
     /// journal's facts (`<data sce:from="journal">`), or a place inside one,
     /// where no fact is applied: in an `<onentry>`, an `<onexit>`, an initial

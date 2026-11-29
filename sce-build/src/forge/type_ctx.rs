@@ -2218,6 +2218,22 @@ impl StaticScope {
         for (name, value) in &self.limits {
             ctx.limits.insert(name.as_str(), *value);
         }
+        // What `_x.now_ms` reads (docs/adr/0172, D3): the instant the turn
+        // opened at, a `uint64` on the machine's clock, which every expression
+        // of the statechart reads and no statement writes. `_x` is a record
+        // whose members are the platform's variables the document reads by
+        // name.
+        ctx.insert_record(
+            crate::forge::principal::SYSTEM_VARIABLE,
+            RecordShape::Closed,
+        );
+        ctx.insert_var(
+            crate::forge::expr::TURN_INSTANT,
+            InferredType::Int {
+                signed: false,
+                bits: 64,
+            },
+        );
         // What `_x.principal` and `_x.quoted` read (docs/adr/0116, D3 and D4): an
         // optional record of the declared schema each, read as an optional record
         // variable is, and the two the only members of `_x` an expression reads by

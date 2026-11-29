@@ -1084,6 +1084,10 @@ references against a real document and drift silently.
 | `validation/feature-undeclared` | `validation` | no |  |
 | `validation/feature-variant-ill-formed` | `validation` | no |  |
 | `validation/incompatible-attributes` | `validation` | no |  |
+| `validation/input-assigned` | `validation` | no | ADR 0172 D1 |
+| `validation/input-initialized` | `validation` | no | ADR 0172 D1 |
+| `validation/input-type` | `validation` | no | ADR 0172 D1 |
+| `validation/input-unread` | `validation` | no | ADR 0172 D2 |
 | `validation/invalid-attribute` | `validation` | `replace_one_of` |  |
 | `validation/invalid-direction` | `validation` | `replace_one_of` | SCE Forge §3.3 |
 | `validation/invalid-reference` | `validation` | `replace_one_of` |  |

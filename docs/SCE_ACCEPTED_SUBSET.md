@@ -4379,6 +4379,13 @@ documents generate unchanged.
   whose `<param>` value cannot be computed is not sent, and a host call whose
   argument fails ends its block, on every backend ("A message is whole or not
   sent", below, and "Host actions").
+- Amended by: ADR 0172 (D1 and D2, steps 2 and 3 of its order of work):
+  `sce:direction="in"` on a statechart's `<data>`, refused before, declares an
+  input, a value the host provides, sampled once when each turn opens ("An input
+  the host provides", below).
+- Amended by: ADR 0172 (D3, steps 2 and 3 of its order of work): `_x.now_ms`, the
+  instant a turn opened at, is the platform's variable under `_x` beside
+  `_x.limits` and `_x.principal` ("The turn's instant", below).
 
 §3.2 permits "other platform-defined values" of `datamodel`, and
 `sce-static` is the one SCE defines: a statically typed data model whose
@@ -7436,6 +7443,27 @@ build's, is the buffer, the constant and the read, so `--limit` moves all three.
 `a_statechart_reads_a_bound_by_its_name_and_a_host_reads_its_constant` and its
 neighbours in the same test hold this on the six backends.
 
+**The turn's instant: `_x.now_ms`** (docs/adr/0172, D3).
+
+- Amended by: ADR 0172 (D3, steps 2 and 3 of its order of work).
+
+`_x.now_ms` is a `uint64`, the reading of the machine's clock the turn opened with, in
+milliseconds since that clock's origin: the instant every `<send delay>` of the turn is
+measured from and every deadline of the turn is judged against. A turn is a call of the
+host into the machine (the start, an event, a tick), and its clock is read once when it
+opens, so `_x.now_ms` is the same in every read of one turn and never lower in a later
+one. It is the platform's variable under `_x`, beside `_x.limits` and `_x.principal`,
+which no document declares and no statement writes (a write of it names no variable of
+the document and is refused as one). It is read in a guard, an expression of a statement,
+a `delayexpr` and an `<sce:arg>`, so `delayexpr="(t - _x.now_ms) + 'ms'"` arms an event
+that comes due at the instant `t` however late the turn ran. A variable's initial value
+does not read it: the machine is built before any turn opens, and such a read is refused
+at the expression (`scxml/static-datamodel-rule`). A Rust machine reads it from its
+policy, which the engine hands the turn's reading as the turn opens
+(`StatePolicy::open_turn`). Every other backend, and the Interpreter's lowering, refuses
+a document that reads it by name (`generate/unsupported-feature`, naming docs/adr/0172)
+until its own step of that record's order of work.
+
 **A value the deployment supplies: `sce:from="deployment"`** (docs/adr/0109, D12).
 `<data id="limits" sce:type="record:ServerLimits" sce:from="deployment"/>` declares a
 top-level variable whose value the machine's deployment gives it before it starts: a
@@ -7479,6 +7507,43 @@ Go, Python, Swift, C11 and the Interpreter's lowering refuse the `<data>` by nam
 (`generate/unsupported-feature`), as does a `--no-std` Rust build, which carries no JSON
 reader. `sce-build/tests/a_machine_reads_the_values_its_deployment_supplies.rs` holds
 the rules, and `a_deployment_value_is_no_line_of_the_saved_shape` the shape.
+
+**An input the host provides: `sce:direction="in"`** (docs/adr/0172, D1 and D2).
+
+- Amended by: ADR 0172 (D1 and D2, steps 2 and 3 of its order of work).
+
+`<data id="heard_ms" sce:type="uint64" sce:direction="in"/>` declares an input: a value
+the host holds and the machine reads, a top-level variable of a fixed-width integer, `bool`
+or an `enum:<alias>` the document imports. Any other type is refused as
+`validation/input-type`, naming the accepted ones: a text, a byte string, a record, a list,
+a map or an optional value would need a borrow from the host for the length of a turn. The
+host's value is the only one it holds, so an `expr`, a `<sce:set>` or in-line content on
+its `<data>` is `validation/input-initialized`; it has one source, so `sce:from` beside it,
+and a test component, which the test system starts with the suite's module parameters,
+declaring one, are `scxml/static-datamodel-rule`. The machine reads it and never writes
+it: every statement that writes a value the deployment supplies (above), written with an
+input or a place inside one, is `validation/input-assigned`, the place as written its
+`actual`. A turn reads each input once, when it opens, at the point where it reads the
+clock, and every read of the input in the turn's macrosteps sees that value: a host action
+the turn performs cannot change what the turn reads, and two guards of one turn never see
+two values (D2). An input no expression of the document reads is `validation/input-unread`,
+since a turn would ask the host for it for nothing, and a variable's initial value does not
+read one, since the machine is built before any turn opens (`scxml/static-datamodel-rule`).
+An input is part of the machine's interface and not of its state: the manifest's surface
+lists it with its type (`host_inputs`), no saved state holds it, it is no line of the
+saved-state shape, and a restored machine reads the host's current value at its first turn.
+A Rust machine's host interface, `<Machine>Actions`, has one method per input, named as the
+input is and answering a value of its type (`fn heard_ms(&self) -> u64`), which the
+policy asks once per turn in `StatePolicy::open_turn`; an input whose name a host action
+of the machine also takes is refused as `validation/colliding-code-identifier`. A machine
+that has an input or reads `_x.now_ms` is outside the compiled class (docs/adr/0159) until
+ADR 0168's stage 2 gives the compiled form a sample of its own (docs/adr/0172, D5). Every
+other backend, and the Interpreter's lowering, refuses an input by name
+(`generate/unsupported-feature`, naming docs/adr/0172) until its own step of that record's
+order of work. `sce-build/tests/a_statechart_reads_its_inputs_and_the_turns_instant.rs`
+holds the rules, and
+`backends/rust/tests/tests/a_lease_expires_one_lease_after_its_peer_was_last_heard.rs`
+runs a lease re-armed lazily on a manual clock.
 
 **The person behind an instance: `sce:principal`, `_x.principal` and `_x.quoted`**
 (docs/adr/0116, D3 and D4).
@@ -11881,7 +11946,7 @@ assertions is held to.
 
 ---
 
-## Appendix — `DiagnosticCode` index (614 codes)
+## Appendix — `DiagnosticCode` index (618 codes)
 
 This appendix is the **drift-guarded coverage target** for the
 `acceptance_doc_covers_every_code` test. Every slash-path string in
@@ -11980,6 +12045,10 @@ Codes that the author can avoid by writing a better SCXML /
 | `validation/map-key-type` | Validation |
 | `validation/map-in-wire-position` | Validation |
 | `validation/deployment-value-assigned` | Validation |
+| `validation/input-assigned` | Validation |
+| `validation/input-initialized` | Validation |
+| `validation/input-type` | Validation |
+| `validation/input-unread` | Validation |
 | `validation/journal-value-assigned` | Validation |
 | `validation/principal-record` | Validation |
 | `validation/quote-refused` | Validation |

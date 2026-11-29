@@ -239,6 +239,16 @@ pub fn check(
     let plain = judge.ctx(&record_paths);
 
     for var in &scope.variables {
+        // An input has no initial value of the document's to judge
+        // (docs/adr/0172, D1): its type was held to the ones the host hands by
+        // value where it was parsed, and it is read as a value of that type.
+        if var.is_input() {
+            continue;
+        }
+        // A variable's initial value is computed while the machine is being
+        // built, before any turn opens, so it reads neither an input nor the
+        // turn's instant (docs/adr/0172, D2 and D3).
+        judge.start_reads_no_turn_sample(var)?;
         // A map or a set (docs/adr/0108) starts empty and takes no value where
         // it is declared: its type is judged, and its reads, statements and
         // loop where each is written.
@@ -436,6 +446,27 @@ pub fn check(
             }),
     );
     let read = judge.read.borrow();
+    // docs/adr/0172, D2: a turn asks the host for every input the document
+    // declares, so one no expression reads is a host call for nothing.
+    if let Some(unread) = scope
+        .variables
+        .iter()
+        .find(|v| v.is_input() && !read.contains(&v.id))
+    {
+        let at = unread.source_location.as_ref();
+        return Err(Located::new(
+            crate::forge::error::ValidationError::InputUnread {
+                input: unread.id.clone(),
+            }
+            .into(),
+            diag_label,
+            at.and_then(|at| at.line),
+            at.and_then(|at| at.col),
+        ));
+    }
+    // docs/adr/0172, D4: an input is a method of the host interface beside
+    // each act, so no backend may spell the two alike.
+    crate::forge::declared_names::reject_input_named_as_an_act(model, diag_label)?;
     if let Some(unused) = scope.callees.iter().find(|c| !read.contains(&c.alias)) {
         let kind = unused.kind.forge_kind();
         return Err(Located::new(
@@ -3965,8 +3996,10 @@ impl<'a> Judge<'a> {
     /// docs/adr/0109, D12: the refusal of a statement that writes `location`,
     /// the attribute `attr` of `element`, written at `line` and `col`, where it
     /// names a value the deployment supplies or a place inside one, which the
-    /// machine reads and never writes. `None` for a location rooted at any
-    /// other name.
+    /// machine reads and never writes; and docs/adr/0172, D1: where it names an
+    /// input or a place inside one, which the machine reads as the turn opened
+    /// it and never writes either. `None` for a location rooted at any other
+    /// name.
     fn deployment_value_written(
         &self,
         element: &str,
@@ -3977,23 +4010,70 @@ impl<'a> Judge<'a> {
     ) -> Option<Located<ForgeError>> {
         let location = location.trim();
         let root = location.split(['.', '[']).next().unwrap_or("").trim();
-        let value = self
-            .scope
-            .variables
-            .iter()
-            .find(|v| v.from_deployment && !root.is_empty() && v.id == root)?;
-        Some(Located::new(
+        let value =
+            self.scope.variables.iter().find(|v| {
+                (v.from_deployment || v.is_input()) && !root.is_empty() && v.id == root
+            })?;
+        let refusal = if value.from_deployment {
             crate::forge::error::ValidationError::DeploymentValueAssigned {
                 element: element.to_string(),
                 attr: attr.to_string(),
                 location: location.to_string(),
                 value: value.id.clone(),
             }
-            .into(),
-            self.diag_label,
-            line,
-            col,
-        ))
+        } else {
+            crate::forge::error::ValidationError::InputAssigned {
+                element: element.to_string(),
+                attr: attr.to_string(),
+                location: location.to_string(),
+                value: value.id.clone(),
+            }
+        };
+        Some(Located::new(refusal.into(), self.diag_label, line, col))
+    }
+
+    /// docs/adr/0172, D2 and D3: refuse an initial value of `var` that reads
+    /// an input or the turn's instant, `_x.now_ms`. The machine computes its
+    /// variables' initial values while it is being built, before any turn
+    /// opens, so there is no sample for such a read to see.
+    fn start_reads_no_turn_sample(&self, var: &Variable) -> Result<(), Located<ForgeError>> {
+        let starts = std::iter::once((var.expr.as_str(), var.expr_spelling.as_ref())).chain(
+            var.record_fields
+                .iter()
+                .map(|field| (field.expr.as_str(), field.expr_spelling.as_ref())),
+        );
+        for (written, spelling) in starts {
+            if written.trim().is_empty() {
+                continue;
+            }
+            let names = crate::forge::expr::read_identifiers(written).unwrap_or_default();
+            let read = if crate::forge::expr::reads_turn_instant(written) {
+                Some(crate::forge::expr::TURN_INSTANT.to_string())
+            } else {
+                names.into_iter().find(|name| {
+                    self.scope
+                        .variables
+                        .iter()
+                        .any(|v| v.is_input() && v.id == *name)
+                })
+            };
+            if let Some(read) = read {
+                return Err(self.rule_at(
+                    format!("<data id=\"{}\">", var.id),
+                    &format!(
+                        "a variable's initial value is computed while the machine is built, \
+                         before any turn opens, and `{read}` is sampled when a turn opens \
+                         (docs/adr/0172, D2 and D3): assign it in an <onentry> of the initial \
+                         state, which the start's turn runs"
+                    ),
+                    spelling.map(|s| s.row()),
+                    spelling.map(|s| s.col()),
+                    "",
+                    written.trim(),
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// Each place `action` writes itself, as the attribute that names it,
@@ -7481,6 +7561,27 @@ impl<'a> Judge<'a> {
                 .collect(),
             _ => Vec::new(),
         };
+        // docs/adr/0172, D1: nor has it a host whose inputs a child would
+        // sample: the parent hands a child its values as <param>s.
+        if let Some(input) = children
+            .iter()
+            .flat_map(|variables| variables.iter())
+            .find(|variable| variable.is_input())
+        {
+            return Err(self.rule_at(
+                format!("<invoke id=\"{}\">", base.invoke_id),
+                &format!(
+                    "the child declares `{}`, an input its host provides, and a child session \
+                     is started by its parent, which hands it values as <param>s to variables \
+                     of its own (docs/adr/0172, D1)",
+                    input.id
+                ),
+                line,
+                col,
+                state,
+                &input.id,
+            ));
+        }
         if let Some(value) = children
             .into_iter()
             .flatten()

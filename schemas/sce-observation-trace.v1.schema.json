@@ -58,6 +58,19 @@
               "type": { "description": "The type, as the document's sce:type spells it in the type grammar.", "type": "string", "minLength": 1 }
             }
           }
+        },
+        "host_inputs": {
+          "description": "The values the machine's host provides (<data sce:direction=\"in\">, docs/adr/0172, D1), each with its type as the document writes it, in declaration order: the machine's interface to its host, which the machine samples once when each turn opens. Omitted when the document declares none.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "type"],
+            "additionalProperties": false,
+            "properties": {
+              "id": { "description": "The <data> id, the name of the input the host's interface answers.", "type": "string", "minLength": 1 },
+              "type": { "description": "The type, as the document's sce:type spells it in the type grammar.", "type": "string", "minLength": 1 }
+            }
+          }
         }
       }
     },

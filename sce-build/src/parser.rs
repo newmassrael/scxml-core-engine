@@ -985,21 +985,12 @@ fn enforce_static_datamodel(
                 ));
             }
             // `out` publishes a variable to the host and `internal` keeps it
-            // the machine's own. `in` would make it the host's to write, and
-            // nothing lowers such a write, so it is refused rather than
-            // accepted with no effect.
-            if let Some(written) = attribute_as_written_ns(&node, Some(SCE_NAMESPACE), "direction")
-                .filter(|written| written.trim() == "in")
-            {
-                return Err(refused(
-                    format!("sce:direction=\"{written}\""),
-                    "a variable is written only by the machine: sce:direction=\"out\" \
-                     publishes it to the host, \"internal\" (the default) keeps it the \
-                     machine's own",
-                    &node,
-                    Some(written.to_string()),
-                ));
-            }
+            // the machine's own. `in` declares an input (docs/adr/0172, D1): a
+            // value the host holds, which the machine samples when each turn
+            // opens and never writes, so it has no value of the document's and
+            // is of a type the host hands by value.
+            let input = attribute_as_written_ns(&node, Some(SCE_NAMESPACE), "direction")
+                .is_some_and(|written| written.trim() == "in");
             if let Some(written) = attribute_as_written(&node, "src") {
                 return Err(refused(
                     format!("src=\"{written}\""),
@@ -1096,6 +1087,85 @@ fn enforce_static_datamodel(
                          and no in-line content",
                         &node,
                         Some(name.to_string()),
+                    ));
+                }
+            }
+            // docs/adr/0172, D1: an input has one source, the host, and holds
+            // its value and no other; a test component's values are the
+            // suite's module parameters, so it declares none. Its type is one
+            // the host hands by value at each turn.
+            if input {
+                if let Some(from) = attribute_as_written_ns(&node, Some(SCE_NAMESPACE), "from") {
+                    return Err(refused(
+                        format!("sce:from=\"{from}\""),
+                        "an input's value is its host's (sce:direction=\"in\"), and a value has \
+                         one source: sce:from names another",
+                        &node,
+                        Some(from.to_string()),
+                    ));
+                }
+                if test_component {
+                    return Err(refused(
+                        format!("<data id=\"{id}\" sce:direction=\"in\">"),
+                        "a test component is started by the test system, which gives it the \
+                         suite's module parameters and no host's inputs: declare the value a \
+                         module parameter",
+                        &node,
+                        Some(name.to_string()),
+                    ));
+                }
+                let initialized = |what: &str, actual: Option<String>| {
+                    crate::forge::parser::located(
+                        &node,
+                        diag_label,
+                        crate::forge::error::ValidationError::InputInitialized {
+                            input: id.to_string(),
+                            what: what.to_string(),
+                            actual,
+                        },
+                    )
+                };
+                if let Some(expr) = node.attribute("expr") {
+                    return Err(initialized(
+                        "expr",
+                        (!expr.trim().is_empty()).then(|| expr.to_string()),
+                    ));
+                }
+                let builds = node.children().any(|n| {
+                    n.is_element()
+                        && n.tag_name().namespace() == Some(SCE_NAMESPACE)
+                        && n.tag_name().name() == "set"
+                });
+                if builds {
+                    return Err(initialized("<sce:set>", None));
+                }
+                if !character_data(&node).trim().is_empty() {
+                    return Err(initialized("in-line content", None));
+                }
+                let written = crate::sce_attr::read(&node, "type").unwrap_or("");
+                let held = crate::forge::model::SceType::from_attr(written.trim());
+                if !matches!(
+                    held,
+                    Some(
+                        crate::forge::model::SceType::Uint8
+                            | crate::forge::model::SceType::Uint16
+                            | crate::forge::model::SceType::Uint32
+                            | crate::forge::model::SceType::Uint64
+                            | crate::forge::model::SceType::Int8
+                            | crate::forge::model::SceType::Int16
+                            | crate::forge::model::SceType::Int32
+                            | crate::forge::model::SceType::Int64
+                            | crate::forge::model::SceType::Bool
+                            | crate::forge::model::SceType::Enum(_)
+                    )
+                ) {
+                    return Err(crate::forge::parser::located(
+                        &node,
+                        diag_label,
+                        crate::forge::error::ValidationError::InputType {
+                            input: id.to_string(),
+                            written: written.to_string(),
+                        },
                     ));
                 }
             }
@@ -1346,8 +1416,10 @@ fn enforce_static_datamodel(
                     .is_some_and(|flag| matches!(flag.trim(), "true" | "1"));
             // A value the deployment supplies is the other: its value is the
             // deployment's (docs/adr/0109, D12).
+            // An input's is its host's (docs/adr/0172, D1).
             if !module_parameter
                 && !from_deployment
+                && !input
                 && node.attribute("expr").is_none_or(|e| e.trim().is_empty())
             {
                 return Err(refused(
@@ -4227,8 +4299,9 @@ impl SCXMLParser {
                  under any other data model both are the authoring tool's declaration",
             );
         }
-        // Whether the host sees the variable; `enforce_static_datamodel` has
-        // already refused a direction this data model gives no meaning to.
+        // Whether the host sees the variable, or provides it: `in` is an input
+        // (docs/adr/0172, D1), which `enforce_static_datamodel` has already
+        // held to its rules, and reaches the model as `Direction::In`.
         let direction = (model.datamodel == Datamodel::SceStatic).then(|| {
             crate::sce_attr::read(data, "direction")
                 .and_then(|text| crate::forge::model::Direction::from_attr(text.trim()))

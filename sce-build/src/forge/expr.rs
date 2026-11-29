@@ -764,6 +764,32 @@ pub fn infer_expr_type(expr: &str, ctx: &TypeCtx<'_>) -> Result<InferredType, Re
 /// which no document declares, and `limits` the bounds `sce:limit` names.
 const BUILD_LIMITS: (&str, &str) = ("_x", "limits");
 
+/// The instant the turn opened at, `_x.now_ms` (docs/adr/0172, D3): the
+/// platform's variable under `_x`, a `uint64` every expression of a
+/// `sce-static` statechart reads, which no document declares and no statement
+/// writes. The whole path, as the scope declares it and a lowering renames it.
+pub const TURN_INSTANT: &str = "_x.now_ms";
+
+/// [`TURN_INSTANT`] as the two names its read is made of.
+const TURN_INSTANT_PARTS: (&str, &str) = ("_x", "now_ms");
+
+/// Whether `raw_expr` reads the turn's instant, [`TURN_INSTANT`], anywhere in
+/// it. `false` for a text that does not parse, which the judge of the place
+/// it stands in refuses in its own words.
+pub fn reads_turn_instant(raw_expr: &str) -> bool {
+    fn walk(node: &TypedExpr) -> bool {
+        if let ExprKind::Member { object, property } = &node.kind {
+            if matches!(&object.kind, ExprKind::Ident(x) if x == TURN_INSTANT_PARTS.0)
+                && property == TURN_INSTANT_PARTS.1
+            {
+                return true;
+            }
+        }
+        node.children().into_iter().any(walk)
+    }
+    parse_to_ast(raw_expr.trim()).is_ok_and(|ast| walk(&ast))
+}
+
 /// The name `expr` reads a build's bound by, when it is `_x.limits.<name>`.
 fn build_limit_name(expr: &TypedExpr) -> Option<&str> {
     let ExprKind::Member { object, property } = &expr.kind else {

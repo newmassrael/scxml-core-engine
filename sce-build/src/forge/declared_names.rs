@@ -578,6 +578,70 @@ pub fn reject_colliding(
     Ok(())
 }
 
+/// How each backend spells a method of a statechart's host interface
+/// (`<Machine>Actions`), an act's and an input's alike, in [`Language::ALL`]
+/// order: the spelling `crate::forge::native_action` writes the interface
+/// with.
+fn host_method_case(language: Language) -> Case {
+    match language {
+        Language::Rust | Language::Python | Language::C11 => Case::Snake,
+        Language::Go => Case::Pascal,
+        Language::Cpp | Language::Kotlin | Language::Swift => Case::Camel,
+    }
+}
+
+/// docs/adr/0172, D4: refuse an input of a `sce-static` statechart
+/// (`<data sce:direction="in">`) that a backend spells as an act the
+/// document's `<sce:action>`s name. The host interface has one method per
+/// input beside one per act, so the two would be one method declared twice;
+/// the refusal names every backend that folds the pair, as
+/// [`reject_colliding`]'s does, and sits on the input's `<data>`.
+pub fn reject_input_named_as_an_act(
+    model: &crate::model::SCXMLModel,
+    doc_name: &str,
+) -> Result<(), Located<ForgeError>> {
+    let mut acts: Vec<String> = Vec::new();
+    crate::host_processor_analyzer::walk_model_actions(model, &mut |_, action| {
+        if action.action_type == "native_action"
+            && !acts.iter().any(|act| *act == action.native_action_name)
+        {
+            acts.push(action.native_action_name.clone());
+        }
+    });
+    for input in model.variables.iter().filter(|v| v.is_input()) {
+        for act in &acts {
+            let spellings: Vec<(&'static str, String)> = Language::ALL
+                .iter()
+                .filter_map(|language| {
+                    let case = host_method_case(*language);
+                    let spelled = case.spell(&input.id);
+                    (case.spell(act) == spelled).then(|| (language.canonical_name(), spelled))
+                })
+                .collect();
+            if spellings.is_empty() {
+                continue;
+            }
+            let at = input.source_location.as_ref();
+            return Err(Located::new(
+                ValidationError::CollidingCodeIdentifier {
+                    element: "data".to_string(),
+                    attr: "id".to_string(),
+                    value: input.id.clone(),
+                    noun: "input",
+                    other: act.clone(),
+                    other_noun: "host action",
+                    spellings,
+                }
+                .into(),
+                doc_name,
+                at.and_then(|at| at.line),
+                at.and_then(|at| at.col),
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Every backend that spells `value` as `earlier` — the first of them is
 /// the one the refusal was found through — with the spelling they share, in
 /// [`Language::ALL`] order. The repair, renaming one of the two, is the same

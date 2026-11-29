@@ -2123,6 +2123,14 @@ name = "a_machine_reads_the_values_its_deployment_supplies"
 path = "tests/a_machine_reads_the_values_its_deployment_supplies.rs"
 required-features = ["cli"]
 
+# An input a statechart's host provides and the turn's instant (docs/adr/0172): their
+# rules, the Rust machine that samples them, and every other lane refusing them by name.
+# It runs `sce-codegen`, so it carries the `cli` gate.
+[[test]]
+name = "a_statechart_reads_its_inputs_and_the_turns_instant"
+path = "tests/a_statechart_reads_its_inputs_and_the_turns_instant.rs"
+required-features = ["cli"]
+
 # A schema unit declares its payload's JSON Schema and GBNF grammar on every backend, as
 # `payload-schema` prints them (docs/adr/0087, section 1). It runs `sce-codegen`, so it
 # carries the `cli` gate.

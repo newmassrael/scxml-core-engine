@@ -1672,9 +1672,12 @@ pub struct Variable {
     pub record_fields: Vec<crate::forge::model::RecordFieldInit>,
     /// `sce:direction` under `datamodel="sce-static"`: `out` publishes the
     /// variable — the host reads it and the snapshot carries it — and
-    /// `internal`, the default, keeps it the machine's own. `None` under any
-    /// other data model, where the attribute is the authoring tool's
-    /// input/output declaration and the model does not carry it.
+    /// `internal`, the default, keeps it the machine's own. `in` declares an
+    /// input (docs/adr/0172, D1): a value the host holds and the machine reads,
+    /// sampled once when each turn opens (D2), with no value of the document's,
+    /// written by no statement and held by no saved state ([`Self::is_input`]).
+    /// `None` under any other data model, where the attribute is the authoring
+    /// tool's input/output declaration and the model does not carry it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub direction: Option<crate::forge::model::Direction>,
     /// `sce:from="deployment"` under `datamodel="sce-static"`
@@ -1722,6 +1725,15 @@ pub struct Variable {
 }
 
 impl Variable {
+    /// Whether this is an input of a `sce-static` statechart
+    /// (`sce:direction="in"`, docs/adr/0172, D1): a value the host provides,
+    /// which the machine reads as the turn opened it and never writes. It is
+    /// part of the machine's interface and not of its state, as a value the
+    /// deployment supplies is ([`Self::from_deployment`]).
+    pub fn is_input(&self) -> bool {
+        self.direction == Some(crate::forge::model::Direction::In)
+    }
+
     /// A list, text or byte string variable's bound: the most elements, or
     /// UTF-8 bytes, it ever holds, on every backend, at the number the build
     /// gave its limit name. An append or an assignment past it is an execution
