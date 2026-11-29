@@ -23,9 +23,18 @@ class EndpointTest {
         val sent = mutableListOf<Pair<String, ByteArray>>()
         val failures = ArrayDeque<TransportFailure>()
 
+        /** What it sent one member of a group: the group, the member and the bytes. */
+        val sentTo = mutableListOf<Triple<String, String, ByteArray>>()
+
         override fun transmit(peer: String, bytes: ByteArray): TransportFailure? {
             failures.removeFirstOrNull()?.let { return it }
             sent += peer to bytes
+            return null
+        }
+
+        override fun transmitTo(peer: String, member: String, bytes: ByteArray): TransportFailure? {
+            failures.removeFirstOrNull()?.let { return it }
+            sentTo += Triple(peer, member, bytes)
             return null
         }
     }
@@ -306,6 +315,65 @@ class EndpointTest {
         assertEquals(listOf(phone.entry(1uL)), vector.causal_vector?.entries)
         // Each send drew an id, the refused one too; the vector drew the third.
         assertTrue(vector.id.bytes.contentEquals(ByteArray(16) { 3 }))
+    }
+
+    /**
+     * docs/adr/0085, section 3.4: the answer to a vector is handed to the transport for the one
+     * member that sent the vector. The laptop lost the phone's change and has heard the phone's
+     * vector, so its own names the phone, which answers it. Red if the endpoint hands the answer to
+     * [Transport.transmit], the group's way.
+     */
+    @Test
+    fun anAnswerToAVectorGoesToTheMemberThatSentIt() {
+        fun copy(machine: String, n: Int): Pair<Endpoint, Recorder> {
+            val transport = Recorder()
+            val router = Router(machine, 8u, 50)
+            router.addPeer(
+                "people",
+                PeerConfig(
+                    transport = "wss",
+                    buffer = null,
+                    retry = null,
+                    stampSequence = false,
+                    delivery = Delivery(dedup = false, ordered = false),
+                    responders = listOf("people"),
+                    deadlineMs = null,
+                    replyEvents = emptyList(),
+                    causal = CausalGroup("people", 0uL, listOf("phone/phone_list", "laptop/laptop_list")),
+                ),
+            )
+            val endpoint = Endpoint(router, transport, Fixed())
+            val replica = Replica.fromBytes(ByteArray(16) { n.toByte() })
+            assertNull(endpoint.startCausal("people", CausalStart.NewIncarnation(replica), 64, 100))
+            return endpoint to transport
+        }
+        val (phone, phoneWire) = copy("phone_list", 1)
+        val (laptop, laptopWire) = copy("laptop_list", 2)
+
+        phone.peerReady("people")
+        laptop.receive("people", phoneWire.sent.removeLast().second)
+        phone.send(
+            StateMachineEngine.HostSendRequest(
+                processorType = MESH_PROCESSOR_TYPE,
+                eventName = "edit",
+                target = "#people",
+                sendId = "",
+                eventData = """{"a":1}""",
+            ),
+        )
+        val verdict = phone.takeVerdicts().single() as? CausalVerdict.Accepted ?: fail("expected one acceptance")
+        phone.committed("people", verdict.dot)
+        assertEquals(1, phoneWire.sent.size, "the change left the group's way")
+        phoneWire.sent.clear()
+
+        laptop.peerReady("people")
+        phone.receive("people", laptopWire.sent.removeLast().second)
+        assertTrue(phoneWire.sent.isEmpty(), "nothing went the group's way")
+        val (peer, member, bytes) = phoneWire.sentTo.single()
+        assertEquals("people", peer)
+        assertEquals("laptop_list", member)
+        laptop.receive("people", bytes)
+        assertEquals(listOf("edit"), laptop.takeEvents().map { it.name })
     }
 
     @Test

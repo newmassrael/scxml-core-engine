@@ -93,6 +93,17 @@ class WssClient(
         }
     }
 
+    /**
+     * The link to the server, the client's one way, which reaches every member
+     * when the server is the node that realises the group (docs/adr/0085,
+     * section 3.4). A member reads a link under the name the end that opened
+     * it gave it (§mesh-18.1), so only the link every member dialled by the
+     * group's name is read as the group; and a message on it is a bare
+     * envelope (§mesh-18.2) that names no member it could be forwarded to
+     * alone.
+     */
+    override fun transmitTo(peer: String, member: String, bytes: ByteArray): TransportFailure? = transmit(peer, bytes)
+
     /** Forget the messages OkHttp has written: everything but the unwritten tail. */
     private fun prune(open: WebSocket) {
         val unwritten = open.queueSize()
