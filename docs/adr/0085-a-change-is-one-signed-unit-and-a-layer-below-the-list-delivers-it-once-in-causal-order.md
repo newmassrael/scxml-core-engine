@@ -13,7 +13,8 @@
   prerequisites landing 4 waits on in ADR 0086 are named ("Landing order", "Owner's answers"). Amended again on
   2026-11-29, under the same rule: a `causalVector` names one repair partner, which alone answers it, to its
   sender alone (pull anti-entropy with a named partner), since section 3.2's rule, every receiver answering to the
-  group, costs a lacked change up to (n - 1)^2 copies per vector (section 3.4, new; envelope key 22).
+  group, costs a lacked change up to (n - 1)^2 copies per vector (section 3.4, new; envelope key 22); each
+  transport of each core says how it reaches that one member, and where it cannot, why the group send stays.
 - Date: 2026-11-03; amended 2026-11-08, 2026-11-09 and 2026-11-29
 - Amends:
   - ADR 0046 sections 1 to 4, 6 and 7: a change of several operations is no longer parts held until whole; it is one
@@ -378,15 +379,35 @@ request to one partner for what it lacks, and stays the mark section 3.2 makes i
 - **A unicast within the group.** A causal route's binding is the group (section 3.2), and a send on it reaches
   every member. The answer is the one send of the route that goes to one member: the router names the binding and
   that member's machine, the vector's `source`, which a deploy holds unique (`mesh/deploy-duplicate-machine`),
-  and the transport reaches that member over its own link: Rust `Effect::TransmitTo` and
+  and the transport reaches that member so that it reads the answer as it reads what the group carries, by the
+  binding's name, and hands it to its causal binding and no other: Rust `Effect::TransmitTo` and
   `Transport::transmit_to`, Kotlin `Effect.TransmitTo` and `Transport.transmitTo`, Swift `.transmitTo` and
-  `Transport.transmitTo`. A transport whose group has no address for one member (a topic every member reads)
-  carries the answer to the group, as its trait's default does; the members it was not meant for take a change they
-  hold as delivered already, so only the cost differs from a unicast, never what a copy holds. A lost answer is not
-  sent again: the copy's next vector asks again, so a host neither retries the answer nor raises its loss. The C++
-  router serves a causal binding per peer machine (SCE_MESH.md section 10.12), so its answer goes to the vector's
-  sender already; a SOME/IP pool binding sends it to the instance of every view member the pool reaches, as it
-  sends every repair, because the vector names no instance of the pool.
+  `Transport.transmitTo`. The method has no default on any core: each transport says how it reaches one member, so
+  a new transport cannot fall back to the group without deciding to. A lost answer is not sent again: the copy's
+  next vector asks again, so a host neither retries the answer nor raises its loss.
+- **Where the medium addresses one member, the answer goes to it alone.** The Zenoh binding (Rust `ZenohTransport`
+  and its reconnecting binding, Swift `ZenohInbox` and `ZenohReconnectingInbox`) puts it on the member's own inbox
+  under the group's name, `sce-mesh/1/to/<member>/<group>`, whose last chunk the member reads as the peer it came
+  from; a causal binding names no sender (its changes are told apart by their tags), so the group's name in the key
+  claims nothing of who wrote them. The simulated world carries it over the one link between the two, read by the
+  group's name. The C++ router serves a causal binding per peer machine and gives its route only that machine's
+  envelopes (SCE_MESH.md section 10.12), so the answer goes the binding's way to the machine that asked
+  (`sendCausalTo`) on `local`, `shm`, `custom_tcp`, `dds` and `zenoh_keyexpr`, and is sent to no machine the
+  binding does not target; on a SOME/IP pool binding it goes to the instance the deploy places that machine on, by
+  the pool's table of members and instances, and to no other instance of the pool.
+- **Where the group is a relay over bare links, the group send stays, and is the exception to the cost below.** A
+  WebSocket link (Rust `WssTransport`, Kotlin and Swift `WssClient`) and an HTTPS exchange (Rust
+  `HttpsClientTransport` and `MailboxTransport`) are read under the name the end that opened them gave them: a
+  member reads a link to another member, or to a server it dialled by that server's name, as its binding to that
+  machine, never as the group. Only its link to the node that realises the group (section 3.2, "No machine-level
+  relay"), which every member dialled by the group's name, is read as the group, and a message on it is a bare
+  envelope (SCE_MESH.md sections 18.2 and 22) that names no member the node could forward it to alone; the node
+  forwards what it is given to every other member. So these transports send the answer on the group's link, and
+  their `transmit_to` says why: the relay carries it to n - 1 members where a unicast carries it to one, the n - 2
+  it was not meant for drop it by its dot, and what every copy holds is the same. Addressing one member there needs
+  a frame neither binding has, one that names the member the relay is to forward to, and a relay that reads it.
+- **Pooled machines bind no causal group.** A keyed pool would be as many replicas as it holds sessions, and the
+  deploy refuses a causal binding on one, so the pool's session transport only hands the method to the pool's own.
 - **The wire.** The partner is envelope key 22, `causal_partner`, an optional 16-byte byte string beside keys 19
   and 20: the replica identity the vector names, carried by a `causalVector` that names one and by no other
   envelope. The envelope carries an identity as its 16 bytes, as it carries `id`, `correlation_id`, `invoke_id`
@@ -403,6 +424,11 @@ request to one partner for what it lacks, and stays the mark section 3.2 makes i
   it cost n(n - 1)^2. In the crowd test's schedule (a change made in the instant every member sends its vector, on
   links that lose nothing), a change costs at most 2(n - 1) copies: n - 1 as it is sent, and at most one answer to
   each of the n - 1 vectors that lack it.
+- The exception: on a transport whose group is a relay over bare links (WebSocket, HTTPS; "Where the group is a
+  relay over bare links" above), each answer reaches the n - 1 members the relay forwards to, so a change that k
+  members lack costs at most k(n - 1) copies a period, at most (n - 1)^2, still a factor n below section 3.2's
+  n(n - 1)^2, since only the named partner answers. Every other transport, the world's included, keeps the bounds
+  above.
 
 **Liveness.** Among any n - 1 consecutive vectors of a copy that has heard from every other member, each member is
 named once. A partner that lacks the change too, or whose link to the copy is broken, delays the repair by one
@@ -428,6 +454,12 @@ that every member is asked, and makes it a bound.
   the mark and answers nothing. Red if a member the vector does not name answers, which is section 3.2's rule.
 - **To the sender alone.** The router sends the answer to the vector's sender, not to the group. Red if the answer
   is sent on the route.
+- **Each transport's way to one member.** Every transport with a test harness holds what its `transmit_to` does:
+  an answer reaches the member's own inbox under the group's name on Zenoh (Rust, Swift, and their reconnecting
+  bindings), the asking machine and no other through the C++ router (on a SOME/IP pool, that machine's instance),
+  and the group's link on WebSocket and HTTPS; and the endpoint of each host core hands an answer to
+  `transmit_to`, never to `transmit`, and does not send a lost one again. Red if an answer is put on the group's
+  inbox, under the sender's own name, on a link to the member, or to a machine the binding does not target.
 - **The crowd.** In `backends/rust/world`, a change in a crowd of 16 costs at most 2(n - 1) copies in the schedule
   above, and a change one member lost is repaired by one copy that reaches that member alone. Red under section
   3.2's rule, whose answers there are (n - 2)(n - 1) copies.
