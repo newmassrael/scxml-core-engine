@@ -15,8 +15,9 @@
 //! view, never the view of every kind.
 //!
 //! [`ChainHook`] is shown each entry of a `<sce:tlv-chain>` right after it is
-//! read, in the one read of the frame, and may refuse it ([`EntryRefused`]);
-//! what it refuses is the frame's refusal, [`CodecError::ChainEntryRefused`].
+//! read, in the one read of the frame, as the read decoded it and as the bytes
+//! it occupies, and may refuse it ([`EntryRefused`]); what it refuses is the
+//! frame's refusal, [`CodecError::ChainEntryRefused`] (docs/adr/0171).
 
 use core::marker::PhantomData;
 
@@ -48,51 +49,70 @@ impl From<EntryRefused> for CodecError {
     }
 }
 
-/// What a generated read shows each chain entry to: `entry` is the bytes the
-/// entry occupies in the frame, shown right after it is read and before the
-/// next one is. An `Err` refuses the frame there, its verdict
+/// What a generated read shows each entry of a chain whose entries are `E` to
+/// (docs/adr/0171): `entry` is the entry as the read decoded it and `bytes`
+/// the bytes it occupies in the frame, both of the frame's lifetime `'f`, so
+/// a hook may keep either. It is shown right after the entry is read and
+/// before the next one is. An `Err` refuses the frame there, its verdict
 /// [`CodecError::ChainEntryRefused`]; an entry admitted is kept or skipped as
 /// the reading form keeps it.
 ///
-/// `()` admits every entry, and a read with `()` is the read without a hook.
-pub trait ChainHook {
+/// A hook is a hook of each entry type it is shown: a read that reaches the
+/// chains of several entry types asks for one impl of each. `()` admits every
+/// entry of every type, and a read with `()` is the read without a hook.
+pub trait ChainHook<'f, E: ?Sized> {
     /// Admit or refuse one entry of the chain `site`.
-    fn entry(&mut self, site: ChainSite, entry: &[u8]) -> Result<(), EntryRefused>;
+    fn entry(&mut self, site: ChainSite, entry: &E, bytes: &'f [u8]) -> Result<(), EntryRefused>;
 }
 
-impl ChainHook for () {
+impl<'f, E: ?Sized> ChainHook<'f, E> for () {
     #[inline(always)]
-    fn entry(&mut self, _site: ChainSite, _entry: &[u8]) -> Result<(), EntryRefused> {
+    fn entry(
+        &mut self,
+        _site: ChainSite,
+        _entry: &E,
+        _bytes: &'f [u8],
+    ) -> Result<(), EntryRefused> {
         Ok(())
     }
 }
 
-/// Show `hook` the entry `reader` read since `at`, a [`SceReader::mark`] taken
-/// before the entry, and record what it refuses. A frame that has failed shows
+/// Show `hook` the entry `entry` of the chain `site`, which `reader` read
+/// since `at`, a [`SceReader::mark`] taken before the entry, with the bytes it
+/// occupies, and record what it refuses. A frame that has failed shows
 /// nothing: its entry is not one the frame holds.
 #[inline(always)]
-pub fn show_entry<H: ChainHook>(
-    reader: &mut SceReader<'_>,
+pub fn show_entry<'f, E: ?Sized, H: ChainHook<'f, E>>(
+    reader: &mut SceReader<'f>,
     hook: &mut H,
     site: ChainSite,
+    entry: &E,
     at: usize,
 ) {
     if reader.failed() {
         return;
     }
-    let entry = reader.since(at);
-    if let Err(refused) = hook.entry(site, entry) {
+    let bytes = reader.since(at);
+    if let Err(refused) = hook.entry(site, entry, bytes) {
         reader.fail(refused.into());
     }
 }
 
 /// How a record of one kind is read: the view of that kind, read from where the
-/// record starts, its chains shown to `hook`.
+/// record starts, every chain entry admitted.
 pub trait RecordRead {
     /// The view a record of this kind is read as.
     type View<'f>;
     /// Read one record of this kind.
-    fn read_with<'f, H: ChainHook>(reader: &mut SceReader<'f>, hook: &mut H) -> Self::View<'f>;
+    fn read<'f>(reader: &mut SceReader<'f>) -> Self::View<'f>;
+}
+
+/// How a record of one kind is read with its chains shown to a hook of the
+/// type `H`: implemented for every hook that is a hook of each entry type the
+/// kind's read reaches (docs/adr/0171).
+pub trait RecordReadWith<'f, H>: RecordRead {
+    /// Read one record of this kind, each chain entry shown to `hook`.
+    fn read_with(reader: &mut SceReader<'f>, hook: &mut H) -> Self::View<'f>;
 }
 
 /// Read past one record of the kind `W`, as that kind's view, which is
@@ -101,7 +121,7 @@ pub trait RecordRead {
 #[cold]
 #[inline(never)]
 fn skip_record<W: RecordRead>(reader: &mut SceReader<'_>) {
-    let _ = W::read_with(reader, &mut ());
+    let _ = W::read(reader);
 }
 
 /// How the head reads past a record handed out and not read: the skip of the
@@ -199,12 +219,17 @@ impl<'f, W: RecordRead> Record<'_, 'f, W> {
     /// Read the record's view, admitting every chain entry.
     #[inline]
     pub fn read(self) -> W::View<'f> {
-        self.read_with(&mut ())
+        let view = W::read(&mut self.records.reader);
+        self.records.close();
+        view
     }
 
     /// Read the record's view, each chain entry shown to `hook`.
     #[inline]
-    pub fn read_with<H: ChainHook>(self, hook: &mut H) -> W::View<'f> {
+    pub fn read_with<H>(self, hook: &mut H) -> W::View<'f>
+    where
+        W: RecordReadWith<'f, H>,
+    {
         let view = W::read_with(&mut self.records.reader, hook);
         self.records.close();
         view
@@ -215,25 +240,30 @@ impl<'f, W: RecordRead> Record<'_, 'f, W> {
 mod tests {
     use super::*;
 
-    /// A record of a tag byte and a count of bytes after it.
+    /// The chain a [`Counted`] record's body is shown to a hook as.
+    const SITE: ChainSite = ChainSite {
+        codec: "counted",
+        field: "body",
+    };
+
+    /// A record of a tag byte and a count of bytes after it, its body shown to
+    /// a hook as an entry.
     struct Counted;
 
     impl RecordRead for Counted {
         type View<'f> = &'f [u8];
 
-        fn read_with<'f, H: ChainHook>(r: &mut SceReader<'f>, hook: &mut H) -> &'f [u8] {
+        fn read<'f>(r: &mut SceReader<'f>) -> &'f [u8] {
+            <Self as RecordReadWith<'f, ()>>::read_with(r, &mut ())
+        }
+    }
+
+    impl<'f, H: ChainHook<'f, [u8]>> RecordReadWith<'f, H> for Counted {
+        fn read_with(r: &mut SceReader<'f>, hook: &mut H) -> &'f [u8] {
             let at = r.mark();
             let head = r.take_array::<2>();
             let body = r.take_slice(usize::from(head[1]));
-            show_entry(
-                r,
-                hook,
-                ChainSite {
-                    codec: "counted",
-                    field: "body",
-                },
-                at,
-            );
+            show_entry(r, hook, SITE, body, at);
             body
         }
     }
@@ -244,7 +274,7 @@ mod tests {
     impl RecordRead for Pair {
         type View<'f> = &'f [u8; 2];
 
-        fn read_with<'f, H: ChainHook>(r: &mut SceReader<'f>, _hook: &mut H) -> &'f [u8; 2] {
+        fn read<'f>(r: &mut SceReader<'f>) -> &'f [u8; 2] {
             r.take_array::<2>()
         }
     }
@@ -340,15 +370,8 @@ mod tests {
         let at = r.mark();
         r.take_array::<2>();
         let mut hook = Below { limit: 0, seen: 0 };
-        show_entry(
-            &mut r,
-            &mut hook,
-            ChainSite {
-                codec: "counted",
-                field: "body",
-            },
-            at,
-        );
+        let entry: &[u8] = &[0];
+        show_entry(&mut r, &mut hook, SITE, entry, at);
         assert_eq!(hook.seen, 1);
         assert_eq!(r.verdict(), Err(CodecError::ChainEntryRefused));
     }
@@ -374,17 +397,25 @@ mod tests {
         assert_eq!(records.consumed(), 2);
     }
 
-    /// Admits an entry whose first byte is below `limit`, and counts what it saw.
+    /// Admits an entry whose first byte is below `limit`, and counts what it
+    /// saw. The entry it is shown is the record's body, which ends the bytes
+    /// the entry occupies.
     struct Below {
         limit: u8,
         seen: usize,
     }
 
-    impl ChainHook for Below {
-        fn entry(&mut self, site: ChainSite, entry: &[u8]) -> Result<(), EntryRefused> {
-            assert_eq!(site.codec, "counted");
+    impl<'f> ChainHook<'f, [u8]> for Below {
+        fn entry(
+            &mut self,
+            site: ChainSite,
+            entry: &[u8],
+            bytes: &'f [u8],
+        ) -> Result<(), EntryRefused> {
+            assert_eq!(site, SITE);
+            assert!(bytes.ends_with(entry));
             self.seen += 1;
-            match entry.first() {
+            match bytes.first() {
                 Some(&b) if b < self.limit => Ok(()),
                 _ => Err(EntryRefused),
             }
@@ -410,15 +441,8 @@ mod tests {
         let at = r.mark();
         r.take_array::<2>();
         let mut hook = Below { limit: 0, seen: 0 };
-        show_entry(
-            &mut r,
-            &mut hook,
-            ChainSite {
-                codec: "counted",
-                field: "body",
-            },
-            at,
-        );
+        let entry: &[u8] = &[];
+        show_entry(&mut r, &mut hook, SITE, entry, at);
         assert_eq!(hook.seen, 0);
         assert_eq!(r.verdict(), Err(CodecError::NeedMoreBytes));
     }

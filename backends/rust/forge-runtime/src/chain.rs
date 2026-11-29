@@ -27,7 +27,7 @@ use crate::codec::{push_keeping, CodecError, EntryKinds};
 use crate::reader::SceReader;
 use crate::records::{show_entry, ChainHook, ChainSite};
 use crate::storage::HeldList;
-use crate::view::ListWalk;
+use crate::view::ListWalkWith;
 
 /// How a chain ends (`sce:terminate-on`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,11 +89,18 @@ pub trait ChainRule<'f, E, const K: usize>: ChainEnds {
 }
 
 /// How a view's scan reads one chain beside its walk ([`walk_chain`]): where
-/// the chain ends, read off the entry as the walk reads it, `E`. The walk
-/// reads each entry and carries what the chain carries ([`ListWalk`]); a
-/// generated codec implements this on the marker type of the chain, beside
+/// the chain ends, read off the entry as the walk reads it, `E`, and the site
+/// its entries are shown to a hook as. The walk reads each entry and carries
+/// what the chain carries ([`ListWalk`](crate::view::ListWalk)); a generated
+/// codec implements this on the marker type of the chain, beside
 /// [`ChainEnds`].
 pub trait ChainScanRule<E>: ChainEnds {
+    /// The chain each entry is shown to the hook as (docs/adr/0130): a
+    /// constant of the rule, so in each instance of [`walk_chain`] the site a
+    /// hook is shown is a constant, and a hook's comparison of it with another
+    /// site's constant folds (docs/adr/0171).
+    const SITE: ChainSite;
+
     /// Whether `entry` declares an entry after it, as [`ChainRule::follows`]
     /// says of the eager form of the entry.
     fn follows(_entry: &E) -> bool {
@@ -102,10 +109,9 @@ pub trait ChainScanRule<E>: ChainEnds {
 }
 
 /// What a view's scan of one chain is handed beside its rule ([`walk_chain`]):
-/// the site its hook is told, and the inputs its first entry is read with.
+/// the inputs its first entry is read with. The site its hook is told is the
+/// rule's ([`ChainScanRule::SITE`]).
 pub struct ChainScan<const K: usize> {
-    /// The chain each entry is shown to the hook as (docs/adr/0130).
-    pub site: ChainSite,
     /// The inputs the first entry is read with: what the parent hands every
     /// entry, and 0 for each value the chain carries, which is 0 before its
     /// first entry.
@@ -222,8 +228,9 @@ where
 /// each chain's walk and rule (docs/adr/0136).
 ///
 /// Each entry is shown to `hook` right after it is read and before the next
-/// is, as the bytes it occupies, and what the hook refuses is the frame's
-/// refusal (docs/adr/0130); the entry's own body reads with the same hook. An
+/// is, as the walk decoded it and as the bytes it occupies, at the rule's site
+/// (docs/adr/0171), and what the hook refuses is the frame's refusal
+/// (docs/adr/0130); the entry's own body reads with the same hook. An
 /// entry is counted only where its read was whole: one whose read recorded a
 /// refusal is the zeros a total read returns, and the walk, which reads the
 /// span again from its first entry, stops at it, so a count that held it would
@@ -236,11 +243,11 @@ pub fn walk_chain<'f, W, C, H, const K: usize>(
     scan: ChainScan<K>,
 ) -> u32
 where
-    W: ListWalk<K>,
+    W: ListWalkWith<'f, H, K>,
     C: ChainScanRule<W::Entry<'f>>,
-    H: ChainHook,
+    H: ChainHook<'f, W::Entry<'f>>,
 {
-    let ChainScan { site, mut args } = scan;
+    let mut args = scan.args;
     let with_frame = C::END.with_frame();
     let mut left = C::DEPTH;
     let mut count: u32 = 0;
@@ -254,7 +261,7 @@ where
         }
         let at = reader.mark();
         let entry = W::read_with(reader, &args, hook);
-        show_entry(reader, hook, site, at);
+        show_entry(reader, hook, C::SITE, &entry, at);
         if !with_frame {
             more = C::follows(&entry);
         }
@@ -273,6 +280,7 @@ mod tests {
     use super::*;
     use crate::codec::NoKinds;
     use crate::records::EntryRefused;
+    use crate::view::{ListView, ListWalk};
 
     /// An entry of one byte, and one more where its low bit is set; its high
     /// bit is the flag that says another entry follows.
@@ -334,6 +342,8 @@ mod tests {
             }
 
             impl ChainScanRule<Entry> for $name {
+                const SITE: ChainSite = SITE;
+
                 fn follows(e: &Entry) -> bool {
                     follows(e)
                 }
@@ -568,12 +578,18 @@ mod tests {
     impl ListWalk<1> for Walk {
         type Entry<'b> = Entry;
 
-        fn read_with<'b, H: ChainHook>(r: &mut SceReader<'b>, a: &[u8; 1], _hook: &mut H) -> Entry {
+        fn read<'b>(r: &mut SceReader<'b>, a: &[u8; 1]) -> Entry {
             read_entry(r, a)
         }
 
         fn advance(e: &Entry, a: &mut [u8; 1]) {
             carry_second_bit(e, a);
+        }
+    }
+
+    impl<'f, H> ListWalkWith<'f, H, 1> for Walk {
+        fn read_with(r: &mut SceReader<'f>, a: &[u8; 1], _hook: &mut H) -> Entry {
+            read_entry(r, a)
         }
     }
 
@@ -583,10 +599,7 @@ mod tests {
     };
 
     fn scan() -> ChainScan<1> {
-        ChainScan {
-            site: SITE,
-            args: [0],
-        }
+        ChainScan { args: [0] }
     }
 
     /// Admits an entry whose head is below `limit`, and keeps what it saw.
@@ -595,10 +608,17 @@ mod tests {
         seen: heapless::Vec<u8, 4>,
     }
 
-    impl ChainHook for Below {
-        fn entry(&mut self, site: ChainSite, entry: &[u8]) -> Result<(), EntryRefused> {
+    impl<'f> ChainHook<'f, Entry> for Below {
+        fn entry(
+            &mut self,
+            site: ChainSite,
+            entry: &Entry,
+            bytes: &'f [u8],
+        ) -> Result<(), EntryRefused> {
             assert_eq!(site, SITE);
-            let head = entry.first().copied().unwrap_or(0);
+            // The entry shown is the one the walk decoded from those bytes.
+            assert_eq!(bytes.first(), Some(&entry.head));
+            let head = entry.head;
             let _ = self.seen.push(head);
             if head < self.limit {
                 Ok(())
@@ -687,11 +707,7 @@ mod tests {
         struct Strict;
         impl ListWalk<1> for Strict {
             type Entry<'b> = Entry;
-            fn read_with<'b, H: ChainHook>(
-                r: &mut SceReader<'b>,
-                a: &[u8; 1],
-                _hook: &mut H,
-            ) -> Entry {
+            fn read<'b>(r: &mut SceReader<'b>, a: &[u8; 1]) -> Entry {
                 let e = read_entry(r, a);
                 // An entry handed 1 must have its second bit clear.
                 if a[0] == 1 && e.head & 0x02 != 0 {
@@ -701,6 +717,11 @@ mod tests {
             }
             fn advance(e: &Entry, a: &mut [u8; 1]) {
                 carry_second_bit(e, a);
+            }
+        }
+        impl<'f, H> ListWalkWith<'f, H, 1> for Strict {
+            fn read_with(r: &mut SceReader<'f>, a: &[u8; 1], _hook: &mut H) -> Entry {
+                Self::read(r, a)
             }
         }
         let mut r = SceReader::new(&[2, 4, 2]);
@@ -715,5 +736,102 @@ mod tests {
             1
         );
         assert_eq!(r.verdict(), Err(CodecError::PresentIfMismatch));
+    }
+
+    /// An entry laid out as [`Entry`] is, read as its head and the bytes after
+    /// it, which it borrows from the frame it was read from.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    struct Lent<'b> {
+        head: u8,
+        rest: &'b [u8],
+    }
+
+    /// A walk of [`Lent`] entries, carrying nothing.
+    struct LentWalk;
+
+    impl ListWalk<1> for LentWalk {
+        type Entry<'b> = Lent<'b>;
+
+        fn read<'b>(r: &mut SceReader<'b>, _a: &[u8; 1]) -> Lent<'b> {
+            let head = r.take_array::<1>()[0];
+            let rest = r.take_slice(usize::from(head & 1));
+            Lent { head, rest }
+        }
+
+        fn advance(_e: &Lent<'_>, _a: &mut [u8; 1]) {}
+    }
+
+    impl<'f, H> ListWalkWith<'f, H, 1> for LentWalk {
+        fn read_with(r: &mut SceReader<'f>, a: &[u8; 1], _hook: &mut H) -> Lent<'f> {
+            Self::read(r, a)
+        }
+    }
+
+    /// The site of the chain [`LentRule`] is the rule of, which no other rule
+    /// here has.
+    const LENT_SITE: ChainSite = ChainSite {
+        codec: "lent",
+        field: "spans",
+    };
+
+    /// A chain of [`Lent`] entries to the end of its frame.
+    struct LentRule;
+
+    impl ChainEnds for LentRule {
+        const END: ChainEnd = ChainEnd::Frame;
+        const DEPTH: Option<u32> = None;
+    }
+
+    impl<'b> ChainScanRule<Lent<'b>> for LentRule {
+        const SITE: ChainSite = LENT_SITE;
+    }
+
+    /// Keeps each entry it is shown as the walk decoded it, the bytes it
+    /// occupies and the site it was shown at, all for the frame's lifetime.
+    struct Keeps<'f> {
+        kept: heapless::Vec<(Lent<'f>, &'f [u8]), 4>,
+        sites: heapless::Vec<ChainSite, 4>,
+    }
+
+    impl<'f> ChainHook<'f, Lent<'f>> for Keeps<'f> {
+        fn entry(
+            &mut self,
+            site: ChainSite,
+            entry: &Lent<'f>,
+            bytes: &'f [u8],
+        ) -> Result<(), EntryRefused> {
+            let _ = self.kept.push((*entry, bytes));
+            let _ = self.sites.push(site);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_hook_keeps_each_entry_as_the_walk_decoded_it_with_its_bytes_at_the_rules_site() {
+        let frame: [u8; 5] = [2, 3, 9, 5, 7];
+        let mut hook = Keeps {
+            kept: heapless::Vec::new(),
+            sites: heapless::Vec::new(),
+        };
+        let count = {
+            let mut r = SceReader::new(&frame);
+            let count =
+                walk_chain::<LentWalk, LentRule, _, 1>(&mut r, &mut hook, ChainScan { args: [0] });
+            assert_eq!(r.verdict(), Ok(()));
+            count
+        };
+        assert_eq!(count, 3);
+        // What the hook kept is what a walk of the same span yields, entry for
+        // entry, and outlives the reader it was read through.
+        let list: ListView<'_, LentWalk, 1> = ListView::new(&frame, count, [0]);
+        let walked: heapless::Vec<Lent<'_>, 4> = list.iter().collect();
+        let kept: heapless::Vec<Lent<'_>, 4> = hook.kept.iter().map(|(e, _)| *e).collect();
+        assert_eq!(kept, walked);
+        assert_eq!(kept[1].rest, &frame[2..3]);
+        // Each entry's bytes are its span of the frame.
+        let spans: heapless::Vec<&[u8], 4> = hook.kept.iter().map(|(_, b)| *b).collect();
+        assert_eq!(spans, [&frame[0..1], &frame[1..3], &frame[3..5]]);
+        // Every entry is shown at the site of the rule the walk is instantiated at.
+        assert_eq!(hook.sites, [LENT_SITE; 3]);
     }
 }

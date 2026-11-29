@@ -300,12 +300,12 @@ where
 // one module path for the cursor, the sink and the storage policy alike.
 pub use crate::storage::*;
 // The list of a generated view, spelled from the same path as the rest.
-pub use crate::view::{ListIter, ListView, ListWalk, NonEmptyListView};
+pub use crate::view::{ListIter, ListView, ListWalk, ListWalkWith, NonEmptyListView};
 // The reader a generated decode reads one frame through (docs/adr/0128), spelled
 // from the same path as the cursor it starts from.
 pub use crate::reader::SceReader;
 pub use crate::records::{
-    show_entry, ChainHook, ChainSite, EntryRefused, Record, RecordRead, Records,
+    show_entry, ChainHook, ChainSite, EntryRefused, Record, RecordRead, RecordReadWith, Records,
 };
 // The one read of a chain into its list and the one scan of a chain a view
 // keeps as its bytes, which every generated chain calls (docs/adr/0136).
