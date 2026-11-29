@@ -449,16 +449,13 @@ fn a_view_scans_a_chain_by_one_call_of_the_runtime_with_its_walk() {
     }
     let code = rust_of("codec_chain_prev_carrier");
     let body = flat(view_read("codec_chain_prev_carrier", &code));
-    for said in [
-        format!(
-            "{RUNTIME}walk_chain::<CodecChainPrevCarrierEntriesWalk, CodecChainPrevCarrierEntriesChain, _, 2>(cursor, _hook, {RUNTIME}ChainScan {{ args: [0, head & 0x1] }});"
-        ),
-    ] {
-        assert!(
-            body.contains(&said),
-            "codec_chain_prev_carrier's view does not hand the scan `{said}`:\n{body}"
-        );
-    }
+    let said = format!(
+        "{RUNTIME}walk_chain::<CodecChainPrevCarrierEntriesWalk, CodecChainPrevCarrierEntriesChain, _, 2>(cursor, _hook, {RUNTIME}ChainScan {{ args: [0, head & 0x1] }});"
+    );
+    assert!(
+        body.contains(&said),
+        "codec_chain_prev_carrier's view does not hand the scan `{said}`:\n{body}"
+    );
     // The scan reads where the chain ends off the rule the eager read reads it
     // off, of the entry as the walk reads it, and the site its entries are shown
     // at off the same rule.

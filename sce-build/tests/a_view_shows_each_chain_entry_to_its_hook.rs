@@ -196,13 +196,24 @@ fn a_chain_scan_shows_each_entry_to_the_hook_by_its_site() {
             "a walk of a list reads its entry with another hook than ():\n{body}"
         );
     }
-    // The walk with a hook is one for every hook the entry's hook trait is.
+    // The walk with a hook is one for every hook the entry's hook trait is: the
+    // OAM's own walk, which a list of OAM entries reads by, in the OAM's module,
+    // and the walk of the chain's entry in the entry's own module.
     assert!(
         flat.contains(
+            "impl<'f, H: CodecZenohOamHook<'f>> \
+             ::sce_forge_runtime::codec::ListWalkWith<'f, H, 0> for CodecZenohOamWalk {"
+        ),
+        "the OAM's walk with a hook is not bounded by the OAM's hook trait:\n{code}"
+    );
+    let entry = rust_of("codec_zenoh_ext_entry");
+    let entry_flat = entry.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        entry_flat.contains(
             "impl<'f, H: CodecZenohExtEntryHook<'f>> \
              ::sce_forge_runtime::codec::ListWalkWith<'f, H, 0> for CodecZenohExtEntryWalk {"
         ),
-        "the entry's walk with a hook is not bounded by the entry's hook trait:\n{code}"
+        "the entry's walk with a hook is not bounded by the entry's hook trait:\n{entry}"
     );
 }
 
@@ -280,8 +291,10 @@ fn a_codecs_hook_trait_asks_for_each_chain_its_read_reaches() {
         5,
         "the OAM hook asks for more than it reads: {oam:?}"
     );
-    // A codec that reads no chain and no other codec asks for nothing.
-    assert!(hook_bounds(&code, "CodecZenohExtUnit").is_empty());
+    // A codec that reads no chain and no other codec asks for nothing; its
+    // trait is printed in its own module.
+    let unit = rust_of("codec_zenoh_ext_unit");
+    assert!(hook_bounds(&unit, "CodecZenohExtUnit").is_empty());
     // The view's read and decode with a hook ask for the trait.
     for read in [
         "pub fn read_with<H: CodecZenohOamHook<'a>>(cursor: &mut SceReader<'a>",
