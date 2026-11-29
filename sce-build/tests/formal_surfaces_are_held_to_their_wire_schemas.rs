@@ -370,4 +370,18 @@ fn the_quantities_schema_rejects_what_the_judge_refuses() {
     refused("a negative bound on what comes from outside", &|v| {
         v["models"][0]["max_outside"] = serde_json::json!(-1)
     });
+    let mut selected = whole.clone();
+    selected["models"][0]["features"] = serde_json::json!(["alarm", "fast-close"]);
+    let found = errors(&schema, &selected);
+    assert!(
+        found.is_empty(),
+        "the schema refuses a selection of features the judge reads:\n{}",
+        found.join("\n")
+    );
+    refused("a feature named twice", &|v| {
+        v["models"][0]["features"] = serde_json::json!(["alarm", "alarm"])
+    });
+    refused("a feature that is no feature name", &|v| {
+        v["models"][0]["features"] = serde_json::json!(["Alarm"])
+    });
 }

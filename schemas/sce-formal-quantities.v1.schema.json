@@ -82,6 +82,15 @@
           "type": "string",
           "pattern": "\\.json$",
           "description": "The traces manifest whose recorded runs of the module are replayed, relative to the manifest."
+        },
+        "features": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$"
+          },
+          "description": "The features the document's machine is built with, where it carries feature conditions (ADR 0057): both models are of the variant they select, as `sce-codegen model --features` writes it, and the selection is held to the document's feature model as `generate --features` holds it; empty for the variant with no feature on. A document with feature conditions and no `features` has no model."
         }
       }
     }

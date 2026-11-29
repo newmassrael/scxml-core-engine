@@ -63,6 +63,7 @@ const MODEL_KEYS: &[&str] = &[
     "outside",
     "max_outside",
     "traces",
+    "features",
 ];
 
 /// A quantities manifest, as `schemas/sce-formal-quantities.v1.schema.json`
@@ -109,11 +110,25 @@ pub struct ModelDecl {
     /// The traces manifest whose recorded runs of the module are replayed,
     /// relative to the manifest.
     pub traces: String,
+    /// The features the document's machine is built with, where it carries
+    /// feature conditions (ADR 0057): both models are of the variant they
+    /// select, as `sce-codegen model --features` writes it; empty for the
+    /// variant with no feature on.
+    #[serde(default)]
+    pub features: Option<Vec<String>>,
     #[serde(flatten)]
     pub other: BTreeMap<String, Json>,
 }
 
 impl ModelDecl {
+    /// The selection of features as `sce-codegen model` is given it: none
+    /// where the manifest names none.
+    fn features_flag(&self) -> String {
+        self.features.as_ref().map_or(String::new(), |features| {
+            format!(" --features={}", features.join(","))
+        })
+    }
+
     /// The environment the JANI model is written in.
     pub fn environment(&self) -> Environment {
         Environment {
@@ -187,10 +202,22 @@ pub fn declared(manifest: &Manifest, dir: &Path) -> Vec<String> {
         if !declared_models.insert(path.clone()) {
             problems.push(format!("{name}: declared twice"));
         }
+        if let Some(features) = &decl.features {
+            let mut named: BTreeSet<&str> = BTreeSet::new();
+            for feature in features {
+                if !crate::feature_model::is_feature_name(feature) {
+                    problems.push(format!("{name}: {feature:?} is no feature name"));
+                } else if !named.insert(feature.as_str()) {
+                    problems.push(format!("{name}: the feature {feature} is named twice"));
+                }
+            }
+        }
         if !path.is_file() {
             problems.push(format!(
-                "{name}: no such model: sce-codegen model {} --module {} --jani writes it",
-                decl.document, decl.module
+                "{name}: no such model: sce-codegen model {} --module {}{} --jani writes it",
+                decl.document,
+                decl.module,
+                decl.features_flag()
             ));
         }
         if !dir.join(&decl.document).is_file() {
@@ -546,11 +573,10 @@ struct Tools<'a> {
 fn generated(dir: &Path, decl: &ModelDecl) -> Result<Result<JaniModel, String>, FormalError> {
     let path = dir.join(&decl.document);
     let shown_path = path.display().to_string();
-    let mut model = match crate::parser::SCXMLParser::new().parse_file(&shown_path) {
+    let model = match document_model::read_document(&shown_path, decl.features.as_deref()) {
         Ok(model) => model,
         Err(e) => return Ok(Err(format!("{} cannot be read: {e}", decl.document))),
     };
-    crate::analyzer::analyze(&mut model, &shown_path);
     let options = document_model::Options {
         module: Some(&decl.module),
         w3c_verdict: decl.w3c_verdict,
@@ -1114,6 +1140,44 @@ mod tests {
                 "missing {expected:?} in\n{problems}"
             );
         }
+    }
+
+    /// A model's `features` are feature names, each once (ADR 0057 §2), and
+    /// the model the declaration names is written with them. Turns red if a
+    /// name outside the grammar or a name given twice passes, or if the
+    /// command that writes the model loses the selection.
+    #[test]
+    fn a_selection_of_features_is_of_names_each_once() {
+        let dir =
+            super::super::WorkDir::new("test-quantities-features").expect("a working directory");
+        let manifest = parse(
+            r#"{"v": 1, "models": [{"jani": "M.jani", "document": "m.scxml", "module": "M",
+                "config": "M.cfg", "traces": "traces.json",
+                "features": ["alarm", "Alarm", "alarm"]}]}"#,
+        )
+        .expect("a manifest");
+        let problems = declared(&manifest, dir.path()).join("\n");
+        for expected in [
+            "M.jani: \"Alarm\" is no feature name",
+            "M.jani: the feature alarm is named twice",
+            "sce-codegen model m.scxml --module M --features=alarm,Alarm,alarm --jani writes it",
+        ] {
+            assert!(
+                problems.contains(expected),
+                "missing {expected:?} in\n{problems}"
+            );
+        }
+        let plain = parse(
+            r#"{"v": 1, "models": [{"jani": "M.jani", "document": "m.scxml", "module": "M",
+                "config": "M.cfg", "traces": "traces.json", "features": []}]}"#,
+        )
+        .expect("a manifest");
+        let problems = declared(&plain, dir.path()).join("\n");
+        assert!(
+            problems.contains("sce-codegen model m.scxml --module M --features= --jani"),
+            "{problems}"
+        );
+        assert!(!problems.contains("feature name"), "{problems}");
     }
 
     /// The events from outside a quantities manifest states are read as every
