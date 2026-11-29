@@ -497,11 +497,19 @@ pub trait TableSource<E: core::fmt::Debug> {
         true
     }
 
-    /// The bytes of the row `row` ([`Read::Bytes`]), or a text's UTF-8 bytes
-    /// ([`Read::Text`]).
-    fn bytes(&self, row: usize) -> &[u8] {
+    /// How many bytes the row `row` holds ([`Read::Bytes`]), or a text's UTF-8
+    /// bytes ([`Read::Text`]): the number a length derived from it is.
+    fn byte_count(&self, row: usize) -> usize {
         let _ = row;
-        &[]
+        0
+    }
+
+    /// Write the bytes of the row `row` into `sink`: a byte string as the run
+    /// of slices its source presents, one write for each slice (docs/adr/0171,
+    /// decision 7), a text as its UTF-8 bytes.
+    fn write_bytes(&self, row: usize, sink: &mut dyn SceSink<Error = E>) -> Result<(), E> {
+        let _ = (row, sink);
+        Ok(())
     }
 
     /// Write the field of the row `row` ([`Read::Body`]) into `sink`, handed
@@ -605,14 +613,14 @@ pub fn write_table<E: core::fmt::Debug>(
     for ((at, row), slot) in table.rows.iter().enumerate().zip(frame.iter_mut()) {
         *slot = match row.read {
             Read::Uint { .. } | Read::Zint { .. } => src.number(at),
-            Read::Bytes { .. } | Read::Text { .. } => src.bytes(at).len() as u64,
+            Read::Bytes { .. } | Read::Text { .. } => src.byte_count(at) as u64,
             Read::Body { .. } => 0,
         };
     }
     for derive in table.derived {
         let value = match derive.from {
             Derived::Present(row) => u64::from(src.present(usize::from(row))),
-            Derived::Count(row) => src.bytes(usize::from(row)).len() as u64,
+            Derived::Count(row) => src.byte_count(usize::from(row)) as u64,
         };
         if let Source::Row(row) = derive.into.from {
             if let Some(slot) = frame.get_mut(usize::from(row)) {
@@ -632,12 +640,11 @@ pub fn write_table<E: core::fmt::Debug>(
             Read::Uint { bytes, big } => write_uint(sink, number, bytes, big)?,
             Read::Zint { bits } => sink.write_vle_inner(number, u32::from(bits))?,
             Read::Bytes { max, .. } | Read::Text { max, .. } => {
-                let bytes = src.bytes(at);
                 debug_assert!(
-                    bytes.len() as u64 <= max,
+                    src.byte_count(at) as u64 <= max,
                     "a byte string or a text written by a table is held to its row's bound"
                 );
-                sink.write_bytes(bytes)?;
+                src.write_bytes(at, sink)?;
             }
             Read::Body { inputs: wanted } => {
                 let handed = body_inputs(wanted, &frame, inputs);
@@ -864,6 +871,7 @@ pub fn read_chain_table<'f>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bounded::{ByteRun, Entries, Gathered};
     use crate::codec::SliceSink;
 
     /// What a test value's stores were handed, by row.
@@ -1307,13 +1315,14 @@ mod tests {
     }
 
     /// The value of [`WRITTEN`] a write reads, by row: the header, the id, the
-    /// text, the body's one byte and the byte string.
+    /// text, the body's one byte and the byte string, a run of slices as a
+    /// source presents one (docs/adr/0171, decision 7).
     struct Said {
         header: u8,
         id: Option<u16>,
         name: Option<&'static str>,
         body: Option<u8>,
-        bytes: &'static [u8],
+        bytes: Gathered<'static>,
     }
 
     impl<E: core::fmt::Debug> TableSource<E> for Said {
@@ -1334,11 +1343,19 @@ mod tests {
             }
         }
 
-        fn bytes(&self, row: usize) -> &[u8] {
+        fn byte_count(&self, row: usize) -> usize {
             match row {
-                3 => self.name.map(str::as_bytes).unwrap_or_default(),
-                5 => self.bytes,
-                _ => &[],
+                3 => self.name.map_or(0, str::len),
+                5 => self.bytes.entry_count(),
+                _ => 0,
+            }
+        }
+
+        fn write_bytes(&self, row: usize, sink: &mut dyn SceSink<Error = E>) -> Result<(), E> {
+            match row {
+                3 => sink.write_bytes(self.name.map(str::as_bytes).unwrap_or_default()),
+                5 => self.bytes.write_to(sink),
+                _ => Ok(()),
             }
         }
 
@@ -1356,7 +1373,7 @@ mod tests {
                 inputs,
                 &[
                     u64::from(self.header >> 5) & 0x3,
-                    self.bytes.len() as u64 & 0x1
+                    self.bytes.entry_count() as u64 & 0x1
                 ]
             );
             match self.body {
@@ -1386,6 +1403,10 @@ mod tests {
 
     static WRITTEN: FieldTable = FieldTable::with_derived(ROWS, DERIVED);
 
+    /// A byte string of one byte in one slice, and one of none.
+    const ONE_BYTE: &[&[u8]] = &[&[0x99]];
+    const NO_BYTE: &[&[u8]] = &[];
+
     #[test]
     fn a_table_writes_what_its_source_says_and_the_numbers_it_derives() {
         let said = Said {
@@ -1393,7 +1414,7 @@ mod tests {
             id: Some(42),
             name: Some("ok"),
             body: Some(0x77),
-            bytes: &[0x99],
+            bytes: Gathered::new(ONE_BYTE),
         };
         let mut buf = [0u8; 16];
         let mut sink = SliceSink::new(&mut buf);
@@ -1415,7 +1436,7 @@ mod tests {
             id: None,
             name: None,
             body: None,
-            bytes: &[],
+            bytes: Gathered::new(NO_BYTE),
         };
         let mut buf = [0u8; 16];
         let mut sink = SliceSink::new(&mut buf);
@@ -1432,7 +1453,7 @@ mod tests {
             id: Some(42),
             name: Some("ok"),
             body: Some(0x77),
-            bytes: &[0x99],
+            bytes: Gathered::new(ONE_BYTE),
         };
         let mut buf = [0u8; 3];
         let mut sink = SliceSink::new(&mut buf);
@@ -1440,6 +1461,64 @@ mod tests {
             write_table(&mut sink, &WRITTEN, &[1], &said),
             Err(CodecError::BufferOverflow)
         );
+    }
+
+    /// A sink that counts the writes it is handed, over a slice sink.
+    struct Writes<'a> {
+        inner: SliceSink<'a>,
+        writes: usize,
+    }
+
+    impl SceSink for Writes<'_> {
+        type Error = CodecError;
+
+        fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), CodecError> {
+            self.writes += 1;
+            self.inner.write_bytes(bytes)
+        }
+
+        fn position(&self) -> usize {
+            self.inner.position()
+        }
+
+        fn write_u8(&mut self, b: u8) -> Result<(), CodecError> {
+            self.writes += 1;
+            self.inner.write_u8(b)
+        }
+    }
+
+    #[test]
+    fn a_table_writes_a_byte_string_one_write_for_each_slice_and_counts_its_bytes() {
+        // The header and the byte string alone: no id, no text, no body.
+        let write = |pieces: &'static [&'static [u8]]| -> ([u8; 16], usize, usize) {
+            let said = Said {
+                header: 0x10,
+                id: None,
+                name: None,
+                body: None,
+                bytes: Gathered::new(pieces),
+            };
+            let mut buf = [0u8; 16];
+            let (n, writes) = {
+                let mut sink = Writes {
+                    inner: SliceSink::new(&mut buf),
+                    writes: 0,
+                };
+                assert_eq!(write_table(&mut sink, &WRITTEN, &[0], &said), Ok(()));
+                (sink.position(), sink.writes)
+            };
+            (buf, n, writes)
+        };
+        const CUT: &[&[u8]] = &[&[1], &[], &[2, 3]];
+        const WHOLE: &[&[u8]] = &[&[1, 2, 3]];
+        let (cut, cut_len, cut_writes) = write(CUT);
+        let (whole, whole_len, whole_writes) = write(WHOLE);
+        // The header's low nibble is the count of the bytes, not of the slices.
+        assert_eq!(&cut[..cut_len], &[0x13, 1, 2, 3]);
+        assert_eq!(&cut[..cut_len], &whole[..whole_len]);
+        // One write of the header, then one for each slice.
+        assert_eq!(cut_writes, 1 + 3);
+        assert_eq!(whole_writes, 1 + 1);
     }
 
     #[test]
@@ -1614,14 +1693,20 @@ mod tests {
     #[test]
     fn a_value_written_by_a_table_is_read_back_by_the_same_table() {
         const NAMES: [&str; 4] = ["", "a", "ok", "12345678"];
-        const BYTES: [&[u8]; 4] = [&[], &[0x99], &[1, 2, 3], &[0xFF, 0, 0xFF, 0]];
+        // Byte strings as runs of slices, an empty slice among them.
+        const BYTES: [&[&[u8]]; 4] = [
+            &[],
+            &[&[0x99]],
+            &[&[1], &[2, 3]],
+            &[&[0xFF, 0], &[], &[0xFF, 0]],
+        ];
         let mut state = 0x9E37_79B9_7F4A_7C15u64;
         for _ in 0..512 {
             let draw = next(&mut state);
             let id = (draw & 1 == 1).then_some((draw >> 8) as u16);
             let name = (draw & 2 == 2).then_some(NAMES[(draw >> 24) as usize % NAMES.len()]);
             let body = (draw & 4 == 4).then_some((draw >> 32) as u8);
-            let bytes = BYTES[(draw >> 40) as usize % BYTES.len()];
+            let bytes = Gathered::new(BYTES[(draw >> 40) as usize % BYTES.len()]);
             // The body's gate is the header's bit 4 clear, which the value
             // states; bits 5 and 6 are the value's own.
             let header = ((draw >> 48) as u8 & 0x60) | if body.is_some() { 0 } else { 0x10 };
@@ -1644,8 +1729,9 @@ mod tests {
             assert_eq!(reader.remaining(), 0, "{:x?}", &buf[..n]);
             // The header as written: bit 7 the id's presence, the low nibble
             // the count of the byte string.
-            let written =
-                u64::from(header) | if id.is_some() { 0x80 } else { 0 } | bytes.len() as u64;
+            let written = u64::from(header)
+                | if id.is_some() { 0x80 } else { 0 }
+                | bytes.entry_count() as u64;
             assert_eq!(out.numbers[0], Some(written));
             assert_eq!(out.numbers[1], id.map(u64::from));
             assert_eq!(out.absent[1], id.is_none());
@@ -1656,7 +1742,11 @@ mod tests {
                 body.map(|byte| ([(written >> 5) & 3, written & 1], byte))
             );
             assert_eq!(out.absent[4], body.is_none());
-            assert_eq!(out.bytes, Some(bytes));
+            assert!(
+                out.bytes.is_some_and(|read| bytes.same_bytes(&read)),
+                "{:x?}",
+                &buf[..n]
+            );
         }
     }
 }

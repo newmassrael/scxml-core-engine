@@ -239,7 +239,9 @@ fn no_hot_body_calls_the_walker_and_a_cold_codec_of_rows_is_one_call_of_it() {
             "struct CodecZenohQueryRows<'s, S: ?Sized>(&'s S);",
             "::sce_forge_runtime::codec::TableSource<E> for CodecZenohQueryRows<'_, S> {",
             "fn present(&self, row: usize) -> bool {",
-            "fn bytes(&self, row: usize) -> &[u8] {",
+            "fn byte_count(&self, row: usize) -> usize {",
+            "fn write_bytes(&self, row: usize, sink: &mut dyn \
+             ::sce_forge_runtime::codec::SceSink<Error = E>) -> Result<(), E> {",
             "let w = &mut ::sce_forge_runtime::codec::DynSink(sink);",
         ] {
             assert!(
