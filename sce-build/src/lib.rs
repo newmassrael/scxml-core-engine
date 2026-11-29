@@ -2024,6 +2024,7 @@ pub fn compile_scxml_lang_typed_with_section(
             digest: RunDigest::Unavailable(FILE_ENTRY_POINTS),
         },
         |_| Ok(()),
+        |_, _| Ok(()),
     )
 }
 
@@ -2074,6 +2075,7 @@ pub fn compile_scxml_lang_with_deploy(
                     )
                 })
         },
+        |_, _| Ok(()),
     )
 }
 
@@ -2100,22 +2102,32 @@ struct StatechartRun<'a> {
     digest: RunDigest<'a>,
 }
 
-/// Shared body of the compile entries: parse, let the caller mutate the
-/// model, bind the run's digest, emit the machine and every child the
-/// document carries. The hook is where deploy-derived state enters; without
-/// it the deploy-aware path would be a second copy of the language
-/// dispatch below, and the two would drift.
+/// Shared body of the compile entries: parse, bind the run's digest, let the
+/// caller mutate the model, emit the machine and every child the document
+/// carries, and let the caller add what it writes beside them. The hooks are
+/// where deploy-derived state enters; without them the deploy-aware paths
+/// would be a second copy of the language dispatch below, and the two would
+/// drift.
 ///
-/// The run's digest ([`StatechartRun::digest`]) is bound after the hook: the
-/// document set binds the digest its caller writes the files under, and the
-/// file entry points, which compute none, refuse a declaration that needs
-/// one, the document's and each child's alike.
+/// The run's digest ([`StatechartRun::digest`]) is bound before `mutate`, the
+/// order `generate` takes them in (its statechart is bound, then deployed): a
+/// declared transition table or function is the document's, built before a
+/// deployment's mutations. The document set binds the digest its caller
+/// writes the files under, and the file entry points, which compute none,
+/// refuse a declaration that needs one, the document's and each child's
+/// alike.
+///
+/// `emitted` is handed the model the machine was rendered from and the output
+/// that holds it and its children, after both are emitted: what a deployment
+/// writes beside a machine it places is made from that model then, as
+/// `generate --deploy` makes it ([`compile_set`]).
 fn compile_scxml_lang_typed_mutated(
     scxml_path: &str,
     template_dir: &Path,
     language: generator::Language,
     run: &StatechartRun<'_>,
     mutate: impl FnOnce(&mut SCXMLModel) -> Result<(), CompileError>,
+    emitted: impl FnOnce(&mut SCXMLModel, &mut generator::GeneratedOutput) -> Result<(), CompileError>,
 ) -> Result<generator::GeneratedOutput, CompileError> {
     let StatechartRun {
         driver_root,
@@ -2146,8 +2158,8 @@ fn compile_scxml_lang_typed_mutated(
             None,
         )
     })?;
-    mutate(&mut model)?;
     digest.bind(&mut model, scxml_path)?;
+    mutate(&mut model)?;
     if !model.driver_refs.is_empty() {
         match driver_root {
             Some(root) => resolve_driver_refs_with_root(&mut model, scxml_path, root)?,
@@ -2201,6 +2213,7 @@ fn compile_scxml_lang_typed_mutated(
         output.deps.extend(child.deps);
         output.requires.extend(child.requires);
     }
+    emitted(&mut model, &mut output)?;
     output.deps.extend(preprocessor_deps);
     output.deps.sort();
     output.deps.dedup();
@@ -5895,6 +5908,13 @@ pub(crate) fn judge_algorithm_body(
 /// Empty file lists (both slices empty) are legal and return an empty
 /// output vector with no error — `compile_scxml_with_imports(&[], &[],
 /// …)` is the no-op case the orchestrator must not crash on.
+///
+/// `deploy` is a deployment the set is judged against: the cross-document
+/// validators above read it, and its per-machine artifacts are emitted. It
+/// places no machine of the set: a deployment given as text has no file the
+/// mutations and the transport of a machine read it from. The set a
+/// deployment places, each machine of it mutated and given its transport as
+/// `generate --deploy` gives one, is [`compile_set`]'s.
 pub fn compile_scxml_with_imports(
     scxml_files: &[&Path],
     forge_files: &[&Path],
@@ -5903,6 +5923,96 @@ pub fn compile_scxml_with_imports(
     options: &ForgeCompileOptions,
     deploy: Option<&mesh::deploy::DeployConfig>,
 ) -> Result<Vec<(String, generator::GeneratedOutput)>, CompileError> {
+    compile_set_in_scope(
+        scxml_files,
+        forge_files,
+        template_dir,
+        language,
+        options,
+        deploy.map_or(DeployScope::Absent, DeployScope::Judged),
+    )
+    .map(|set| set.outputs)
+}
+
+/// The deployment a document set is generated for, as `orchestrate --deploy`
+/// is given it: what it states, and the file it was read from.
+///
+/// The file is what places the machines. The deployment's mutations of a
+/// machine ([`apply_deploy_model_mutations`]) and the machine's transport
+/// ([`compile_mesh_transport`]) read it from there, and resolve beside it what
+/// it names: the documents of the machines it places, the journals a pool
+/// follows, a device's external configuration.
+#[derive(Debug, Clone, Copy)]
+pub struct SetDeployment<'a> {
+    /// What the deployment states, read from [`Self::file`].
+    pub config: &'a mesh::deploy::DeployConfig,
+    /// The path the deployment was read from, as its reader was given it.
+    pub file: &'a str,
+}
+
+/// What the compile of a document set produced ([`compile_set`]).
+#[derive(Default)]
+pub struct CompiledSet {
+    /// Every document's output, as [`compile_scxml_with_imports`] returns it.
+    /// A statechart's holds, beside its machine, the transport the deployment
+    /// gives that machine.
+    pub outputs: Vec<(String, generator::GeneratedOutput)>,
+    /// What the build says of the deployed machines and does not refuse, one
+    /// line each: each machine's, in the order the statecharts were compiled,
+    /// as `generate --deploy` prints them for one ([`MeshResult::notices`]),
+    /// then each event a machine of the set sends that the machine it names
+    /// takes in no transition ([`validate_mesh_event_coverage`]).
+    pub notices: Vec<String>,
+    /// The files the transports read beside the deployment (a device's
+    /// `vsomeip.json`), inputs of the run as the deployment is.
+    pub reads: Vec<PathBuf>,
+}
+
+/// The document set `scxml_files` and `forge_files`, compiled as
+/// [`compile_scxml_with_imports`] compiles it, and placed by `deployment` when
+/// one is given: the one producer of a deployed set (`orchestrate --deploy`,
+/// and `check`'s document-set route, which predicts its verdict).
+///
+/// Every statechart of the set is given what `generate --deploy` gives one
+/// document: the deployment's mutations of its model before its machine is
+/// rendered, and after it, from the same model, its transport, written
+/// beside the machine. A statechart the deployment places no machine on is
+/// given them too, as `generate --deploy` gives them to any document it is
+/// handed, so the set is refused where `generate --deploy` refuses that
+/// document, on it. The set is generated for no one partition: a
+/// partition's machine is the generation of `generate --partition`.
+///
+/// Every transport file is the machine's own, named by the machine. A file
+/// two documents of the set would both write is refused, naming both, as
+/// any two documents' files are; none is written over another.
+pub fn compile_set(
+    scxml_files: &[&Path],
+    forge_files: &[&Path],
+    template_dir: &Path,
+    language: generator::Language,
+    options: &ForgeCompileOptions,
+    deployment: Option<SetDeployment<'_>>,
+) -> Result<CompiledSet, CompileError> {
+    compile_set_in_scope(
+        scxml_files,
+        forge_files,
+        template_dir,
+        language,
+        options,
+        deployment.map_or(DeployScope::Absent, DeployScope::Placed),
+    )
+}
+
+/// The two entries' shared body, holding the map every refusal leaves
+/// through.
+fn compile_set_in_scope(
+    scxml_files: &[&Path],
+    forge_files: &[&Path],
+    template_dir: &Path,
+    language: generator::Language,
+    options: &ForgeCompileOptions,
+    scope: DeployScope<'_>,
+) -> Result<CompiledSet, CompileError> {
     // Every refusal the set raises against a forge document is in that
     // document's expanded coordinates; it leaves here in the author's.
     // Statechart documents are placed where they are parsed.
@@ -5914,9 +6024,60 @@ pub fn compile_scxml_with_imports(
         template_dir,
         language,
         options,
-        deploy,
+        scope,
     )
     .map_err(|err| sources.authored(err))
+}
+
+/// What a document set's compile does with a deployment.
+#[derive(Clone, Copy)]
+enum DeployScope<'a> {
+    /// None: the set is compiled as written.
+    Absent,
+    /// The set is judged against it and places no machine
+    /// ([`compile_scxml_with_imports`]).
+    Judged(&'a mesh::deploy::DeployConfig),
+    /// The set is judged against it, and every statechart of it is placed by
+    /// it ([`compile_set`]).
+    Placed(SetDeployment<'a>),
+}
+
+impl<'a> DeployScope<'a> {
+    /// What the deployment states, whatever the set does with it.
+    fn config(self) -> Option<&'a mesh::deploy::DeployConfig> {
+        match self {
+            DeployScope::Absent => None,
+            DeployScope::Judged(config) => Some(config),
+            DeployScope::Placed(deployment) => Some(deployment.config),
+        }
+    }
+
+    /// The deployment that places the set's machines, if one does.
+    fn placement(self) -> Option<SetDeployment<'a>> {
+        match self {
+            DeployScope::Placed(deployment) => Some(deployment),
+            DeployScope::Absent | DeployScope::Judged(_) => None,
+        }
+    }
+}
+
+/// A refusal raised while the deployment `deployment_file` places the machine
+/// of `document` in a set, placed as [`place_mesh_refusal`] places it. One
+/// of neither the deployment nor a statement of the document is placed on the
+/// document whose machine it refused, the one member of the set it names.
+fn set_machine_refusal(
+    err: mesh::error::MeshError,
+    deployment_file: &str,
+    document: &str,
+) -> CompileError {
+    place_mesh_refusal(err, deployment_file, document).unwrap_or_else(|unplaced| {
+        forge::error::Located::new(
+            forge::error::ForgeError::from(unplaced),
+            document,
+            None,
+            None,
+        )
+    })
 }
 
 /// The forge documents a build set read, each once, in the order read —
@@ -5960,11 +6121,18 @@ fn compile_document_set(
     template_dir: &Path,
     language: generator::Language,
     options: &ForgeCompileOptions,
-    deploy: Option<&mesh::deploy::DeployConfig>,
-) -> Result<Vec<(String, generator::GeneratedOutput)>, CompileError> {
+    scope: DeployScope<'_>,
+) -> Result<CompiledSet, CompileError> {
     use forge::cross_doc_registry::SceCrossDocRegistry;
     use forge::error::{Located, ValidationError};
     use forge::pool_registry::ForgePoolRegistry;
+
+    // What every judgement below reads of the deployment, and the deployment
+    // that places the set's statecharts, when one does.
+    let deploy = scope.config();
+    let placement = scope.placement();
+    let mut notices: Vec<String> = Vec::new();
+    let mut reads: Vec<PathBuf> = Vec::new();
 
     // Pass 1: parse forge docs, populate cross-doc + pool registries.
     // Worker docs are also captured for the worker-outbox
@@ -6953,9 +7121,64 @@ fn compile_document_set(
                     ),
                 },
             },
-            |_| Ok(()),
+            // SCE_MESH.md section 7.2, step 3: the deployment's mutations of the
+            // model, before its machine is rendered, by the function
+            // `generate --deploy` applies them with and after the same steps.
+            |model| match placement {
+                Some(deployment) => {
+                    apply_deploy_model_mutations(model, Path::new(deployment.file), None)
+                        .map(|_facts| ())
+                        .map_err(|refused| {
+                            set_machine_refusal(refused.source, deployment.file, path_str)
+                        })
+                }
+                None => Ok(()),
+            },
+            // Steps 4 to 7: the machine's transport, made from the model its
+            // machine was rendered from and written beside it, as
+            // `generate --deploy` writes it. Its files join the statechart's
+            // output, so a file of it another document of the set would write
+            // too is refused by `outputs.add` below, naming both.
+            |model, output| {
+                let Some(deployment) = placement else {
+                    return Ok(());
+                };
+                let transport = compile_mesh_transport(model, Path::new(deployment.file), language)
+                    .map_err(|refused| set_machine_refusal(refused, deployment.file, path_str))?;
+                notices.extend(transport.notices());
+                reads.extend(transport.output.deps.iter().cloned());
+                output.files.extend(transport.output.files);
+                output.deps.extend(transport.output.deps);
+                output.requires.extend(transport.output.requires);
+                Ok(())
+            },
         )?;
         outputs.add(basename, path_str, out)?;
+    }
+
+    // SCE_MESH.md section 7.2, step 7, the half that needs every model at once:
+    // an event a machine of the set sends to another that takes it in no
+    // transition (`validate_mesh_event_coverage`). A warning, as the check
+    // is one: a receiver may take the event where this reading does not see.
+    // Read off the documents as their authors wrote them, by the name the
+    // deployment gives each machine, which is the name a `<send target>`
+    // names it by.
+    if let Some(deployment) = placement {
+        let machines: Vec<(String, &SCXMLModel)> = scxml_models
+            .iter()
+            .map(|(_, model)| (deployment.config.machine_key_for(&model.name), model))
+            .collect();
+        let named: Vec<(&str, &SCXMLModel)> = machines
+            .iter()
+            .map(|(name, model)| (name.as_str(), *model))
+            .collect();
+        let uncovered = validate_mesh_event_coverage(&named, Path::new(deployment.file))
+            .map_err(|refused| deploy_refusal(deployment.config, refused))?;
+        notices.extend(
+            uncovered
+                .iter()
+                .map(|warning| format!("Warning: {warning}")),
+        );
     }
 
     // ── Per-machine concurrency artifacts (§synth-5-N) ──
@@ -7049,7 +7272,13 @@ fn compile_document_set(
         }
     }
 
-    Ok(outputs.into_outputs())
+    reads.sort();
+    reads.dedup();
+    Ok(CompiledSet {
+        outputs: outputs.into_outputs(),
+        notices,
+        reads,
+    })
 }
 
 /// The one namespace the documents of a build set share.
@@ -10906,7 +11135,9 @@ pub struct MeshResult {
 
 impl MeshResult {
     /// What the build says of the machine's transport and does not refuse,
-    /// one line each, as every producer of a deployed machine prints them.
+    /// one line each, as every producer of a deployed machine prints them:
+    /// `generate --deploy` for its document, and `orchestrate --deploy` for
+    /// each machine of its set ([`compile_set`]).
     ///
     /// The `<send targetexpr>`s that lost something; the deadlines a
     /// per-invoke value overrode; the subscribe sends that did not qualify
@@ -12673,7 +12904,8 @@ pub fn compile_mesh_transport(
 /// refusal of neither, which each producer reports where it reports the rest
 /// of its run's.
 ///
-/// One placement for every producer of a deployed machine.
+/// One placement for every producer of a deployed machine: `generate
+/// --deploy` and the set a deployment places ([`compile_set`]).
 pub fn place_mesh_refusal(
     err: mesh::error::MeshError,
     deploy_file: &str,
@@ -12711,7 +12943,8 @@ pub fn place_mesh_refusal(
 /// Multi-model API: takes all models referenced by deploy.yaml and
 /// cross-references send events against receiver transitions. Separate
 /// from `compile_mesh_transport` because it requires all models in the
-/// topology, while codegen operates per-model.
+/// topology, while codegen operates per-model: the set a deployment places
+/// ([`compile_set`]) holds them all, and reports what this returns.
 ///
 /// Returns warnings (not errors) for events that have no matching handler
 /// in the target machine.

@@ -2507,8 +2507,11 @@ struct GenerateArgs {
     ///
     /// Not with `--as-child`, `--parent-stem` or `--emit-ast`, which describe
     /// one document's output, nor with `--deploy`: a deployment is a set's
-    /// question, which `orchestrate --deploy --with-imports` answers for the
-    /// documents named and every document they reach, compiled as one set.
+    /// question, which `orchestrate --deploy --with-imports` answers. It
+    /// compiles the documents named and every document they reach as one set,
+    /// and gives each statechart of it what `generate --deploy` gives one
+    /// document: the deployment's mutations and the transport written beside
+    /// its machine.
     #[arg(
         long,
         conflicts_with_all = ["as_child", "parent_stem", "emit_ast", "deploy"]
@@ -4592,16 +4595,29 @@ struct OrchestrateArgs {
     /// with their primary in `GeneratedOutput::files`).
     #[arg(short, long)]
     output_dir: String,
-    /// Optional path to deploy.yaml. When provided, the orchestrator
-    /// runs SCE Protocol-Synthesis RFC §synth-5-K + §synth-5-M cross-doc validators that
-    /// otherwise silent-skip:
+    /// The deployment the set is generated for: this run is the one producer
+    /// of a deployed set. Every statechart of the set is given what
+    /// `generate --deploy` gives one document: the deployment's mutations of
+    /// its model before its machine is generated (its partition context, its
+    /// queue's capacity, the person it holds) and, written beside the
+    /// machine and listed with it, its transport: a peer table or transport
+    /// header, a keyed pool and the journals it follows, the configuration the
+    /// deployment writes for it. Each machine's notices are printed as
+    /// `generate --deploy` prints them, then each event a machine sends that
+    /// the machine it names takes in no transition; what the transports read
+    /// beside the deployment joins the depfile. A transport file another
+    /// document of the set would write too is refused, naming both.
+    ///
+    /// The set is judged against it as well, by the SCE Protocol-Synthesis RFC
+    /// §synth-5-K + §synth-5-M cross-doc validators that otherwise
+    /// silent-skip:
     ///   - `validate_links_cross_doc` (§synth-5-K)
     ///   - `validate_links_burst_invariants` (§synth-5-K [lines 2489-2500])
     ///   - `validate_reassembly_cross_doc` (§synth-5-M [lines 2946-2995])
     ///
-    /// Omit to keep the multi-doc orchestrator deploy-unaware
-    /// (matching every pre-existing call site's silent-skip
-    /// semantics).
+    /// The set is generated for no one partition (`generate --partition`
+    /// generates a partition's machine). Omit to compile the set
+    /// deploy-unaware.
     #[arg(long)]
     deploy: Option<String>,
     /// The machine of `--deploy` the documents are generated for: every
@@ -5561,20 +5577,28 @@ fn cmd_orchestrate(args: OrchestrateArgs, error_format: ErrorFormat) {
         ..Default::default()
     };
 
-    let outputs = match crate::compile_scxml_with_imports(
+    // The one producer of a deployed set: every statechart of it placed by
+    // the deployment as `generate --deploy` places one document, its machine
+    // mutated and its transport written beside it.
+    let compiled = match crate::compile_set(
         &scxml_refs,
         &forge_refs,
         &template_dir,
         lang,
         &options,
-        deploy_cfg.as_ref(),
+        set_deployment(deploy_cfg.as_ref(), deploy_path),
     ) {
-        Ok(o) => o,
+        Ok(compiled) => compiled,
         Err(e) => {
             set_reached_from(reach.chain_of(&e.location.file));
             error_format.emit_forge_and_exit(&e)
         }
     };
+    // Printed as `generate --deploy` prints them for its one machine.
+    for notice in &compiled.notices {
+        eprintln!("{notice}");
+    }
+    let outputs = compiled.outputs;
 
     let out_root = Path::new(output_dir);
     if !out_root.exists() {
@@ -5653,6 +5677,7 @@ fn cmd_orchestrate(args: OrchestrateArgs, error_format: ErrorFormat) {
             documents: &all_documents,
             include_dirs: &include_dirs,
             deploy: deploy_path.map(Path::new),
+            transport_reads: &compiled.reads,
             lang,
             source_set: &drift_ctx.sources,
             error_format,
@@ -5692,6 +5717,9 @@ struct DocumentSetReads<'a> {
     /// The directories a fragment a document includes is looked up in.
     include_dirs: &'a [PathBuf],
     deploy: Option<&'a Path>,
+    /// What the transports of the deployed machines read beside the deploy (a
+    /// device's `vsomeip.json`), inputs of the run as the deploy is.
+    transport_reads: &'a [PathBuf],
     lang: Language,
     /// The synth-6.2.6 source set behind the `source-hash` the run wrote.
     source_set: &'a [PathBuf],
@@ -5700,7 +5728,8 @@ struct DocumentSetReads<'a> {
 
 /// The depfile entry of a document set's run (`orchestrate`): its artefacts,
 /// and every file it read: each document, each fragment a document includes
-/// (`<xi:include>`, `<sce:use>`), the deploy, the source set, every template
+/// (`<xi:include>`, `<sce:use>`), the deploy and what the transports of its
+/// machines read beside it, the source set, every template
 /// of the target language (forge documents and statecharts render from
 /// different parts of the tree, so the scope is its root, less the other
 /// backends' templates) and this program.
@@ -5714,6 +5743,7 @@ fn document_set_depfile_entry(reads: DocumentSetReads<'_>) -> DepfileEntry {
         documents,
         include_dirs,
         deploy,
+        transport_reads,
         lang,
         source_set,
         error_format,
@@ -5737,6 +5767,7 @@ fn document_set_depfile_entry(reads: DocumentSetReads<'_>) -> DepfileEntry {
         }
     }
     read.extend(deploy.map(Path::to_path_buf));
+    read.extend(transport_reads.iter().cloned());
     let Some((first, rest)) = read.split_first() else {
         return DepfileEntry {
             outputs: artifacts.to_vec(),
@@ -6164,6 +6195,18 @@ fn requested_backends(language: &[String], error_format: ErrorFormat) -> (bool, 
             .collect()
     };
     (explicit, langs)
+}
+
+/// The deployment a document set is generated for (`--deploy`): what it
+/// states, read by [`load_deploy_config`], and the path it was read from,
+/// which places the set's machines ([`crate::SetDeployment`]).
+fn set_deployment<'a>(
+    config: Option<&'a crate::mesh::deploy::DeployConfig>,
+    file: Option<&'a str>,
+) -> Option<crate::SetDeployment<'a>> {
+    config
+        .zip(file)
+        .map(|(config, file)| crate::SetDeployment { config, file })
 }
 
 /// Read and parse a `deploy.yaml`, or terminate.
@@ -6857,13 +6900,15 @@ fn cmd_check_document_set(args: CheckArgs, error_format: ErrorFormat) {
     let mut verdicts: Vec<LanguageVerdict> = Vec::new();
     for lang in &langs {
         let template_dir = template_dir_for(*lang);
-        let outcome = crate::compile_scxml_with_imports(
+        // The compile `orchestrate` runs, the set placed by the deployment as
+        // it places it, so a machine or a transport it refuses is refused here.
+        let outcome = crate::compile_set(
             &scxml_refs,
             &forge_refs,
             &template_dir,
             *lang,
             &options,
-            deploy_cfg.as_ref(),
+            set_deployment(deploy_cfg.as_ref(), deploy.as_deref()),
         )
         .map(|_| ());
         // A refusal in a reached document carries the route to it, as the
@@ -9276,7 +9321,8 @@ fn cmd_generate(
         match crate::compile_mesh_transport(&mut model, Path::new(deploy_file), lang) {
             Ok(result) => {
                 // What the build says of the transport and does not refuse,
-                // printed as every producer of a deployed machine prints it.
+                // printed as every producer of a deployed machine prints it
+                // (`orchestrate --deploy` for each machine of its set).
                 for notice in result.notices() {
                     eprintln!("{notice}");
                 }

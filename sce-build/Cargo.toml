@@ -596,6 +596,14 @@ name = "cli_orchestrate_deploy"
 path = "tests/cli_orchestrate_deploy.rs"
 required-features = ["cli"]
 
+# `orchestrate --deploy` gives each statechart of its set what `generate
+# --deploy` gives one document: the deployment's mutations and the transport
+# beside the machine. Spawns `sce-codegen`, so it carries the `cli` gate.
+[[test]]
+name = "a_deployed_set_places_each_machine_as_generate_places_one"
+path = "tests/a_deployed_set_places_each_machine_as_generate_places_one.rs"
+required-features = ["cli"]
+
 # Flag-surface parity between `check`'s document-set route and the
 # producer it names as its reference. `cli_check_cross_doc` pins that the
 # two agree on the documents it feeds them; this pins that they can be
