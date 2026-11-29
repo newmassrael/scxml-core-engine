@@ -28,6 +28,8 @@ import com.sce.mesh.Endpoint
 import com.sce.mesh.Environment
 import com.sce.mesh.PeerConfig
 import com.sce.mesh.Router
+import com.sce.mesh.Transport
+import com.sce.mesh.TransportFailure
 import com.sce.mesh.applyTo
 import com.sce.mesh.register
 import com.sce.runtime.MESH_RPC_INVOKE_TYPE
@@ -41,6 +43,21 @@ import org.junit.jupiter.api.Test
 
 @DisplayName("AMeshRequestReachesTheRouter — SCE_MESH 9.5, 19")
 class AMeshRequestReachesTheRouterTest {
+    /**
+     * A transport that keeps what it was handed. This test binds no causal
+     * group, so nothing answers one member of a group (docs/adr/0085,
+     * section 3.4).
+     */
+    private class Wire(private val sent: MutableList<Pair<String, ByteArray>>) : Transport {
+        override fun transmit(peer: String, bytes: ByteArray): TransportFailure? {
+            sent += peer to bytes
+            return null
+        }
+
+        override fun transmitTo(peer: String, member: String, bytes: ByteArray): TransportFailure? =
+            error("this test binds no causal group, so none answers $member of $peer")
+    }
+
 
     /** Runs the machine into `asking`, with a router recording into [requests] when given. */
     private fun started(
@@ -165,7 +182,7 @@ class AMeshRequestReachesTheRouterTest {
                 ),
             )
         }
-        return Endpoint(router, { peer, bytes -> sent += peer to bytes; null }, Fixed())
+        return Endpoint(router, Wire(sent), Fixed())
     }
 
     /** Runs the machine into `asking` with [endpoint] serving its Mesh traffic. */
