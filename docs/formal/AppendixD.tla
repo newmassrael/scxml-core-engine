@@ -41,7 +41,9 @@
 (* One step is a microstep, the taking of an event that enables nothing,   *)
 (* the start or the exit of the interpreter, or a step of the environment. *)
 (* told is a history variable: what the last step exited, which rows it    *)
-(* took and what it entered, in order, as a trace of a run tells it.       *)
+(* took and what it entered, in order, as a trace of a run tells it, and   *)
+(* the calls of the host its blocks made, in the order they ran (called,   *)
+(* HostCall), which no step reads.                                         *)
 (*                                                                         *)
 (* Taken as given: a condition is a function of the datamodel, the current *)
 (* event and the configuration, and a block of executable content is a     *)
@@ -55,7 +57,7 @@
 (* cancel event of a parent session, late binding, a send to another       *)
 (* session, and In() inside executable content.                            *)
 (***************************************************************************)
-EXTENDS Naturals, Sequences, FiniteSets
+EXTENDS Naturals, Sequences, FiniteSets, HostCall
 
 CONSTANTS
     States,             \* the <state>, <parallel>, <final> and <history> ids
@@ -112,10 +114,11 @@ Initial(source, target, content) ==
 HistoryDefault(history, target, content) ==
     [Transition(history, {}, NoCond, target, content) EXCEPT !.kind = "default"]
 
-\* What a block of executable content does: the datamodel after it, and the
-\* events it raises, sends to the external queue, and sends with a delay.
-Effect(data, raised, sent, later) ==
-    [data |-> data, raise |-> raised, send |-> sent, delay |-> later]
+\* What a block of executable content does: the datamodel after it, the
+\* events it raises, sends to the external queue, and sends with a delay, and
+\* the calls of the host it makes (HostCall), each sequence in the order made.
+Effect(data, raised, sent, later, calls) ==
+    [data |-> data, raise |-> raised, send |-> sent, delay |-> later, call |-> calls]
 
 Histories == {s \in States : Kind[s] = "history"}
 Rows == 1..Len(Transitions)
@@ -180,18 +183,24 @@ DefaultOf == [h \in Histories |->
 
 \* The global variables of the algorithm as one value, which each procedure
 \* below takes and gives (§scxml-D-GlobalVariables); running is phase = "loop".
+\* calls is no variable: the calls of the host the step has made so far, in
+\* the order made, which each step starts without and tells (HostCall).
 Machine == [conf |-> configuration, hist |-> historyValue, data |-> datamodel,
             intq |-> internalQueue, extq |-> externalQueue, delayed |-> delayed,
-            event |-> currentEvent, phase |-> phase]
-NoTold == [exited |-> <<>>, fired |-> <<>>, entered |-> <<>>]
+            event |-> currentEvent, phase |-> phase, calls |-> NoCalls]
+NoTold == [exited |-> <<>>, fired |-> <<>>, entered |-> <<>>, called |-> NoCalls]
 
-\* executeContent of one block: the queues take what it raises and sends, in
-\* the order it makes them.
+\* m as the variables keep it: the calls a step made are told, never kept.
+Kept(m) == [m EXCEPT !.calls = NoCalls]
+
+\* executeContent of one block: the queues take what it raises and sends, and
+\* the step's calls the calls it makes, in the order it makes them.
 RunBlock(b, m) ==
     IF b = NoContent THEN m
     ELSE LET r == Execute(b, m.data, m.event)
          IN [m EXCEPT !.data = r.data, !.intq = @ \o r.raise,
-                      !.extq = @ \o r.send, !.delayed = @ \o r.delay]
+                      !.extq = @ \o r.send, !.delayed = @ \o r.delay,
+                      !.calls = @ \o r.call]
 
 RECURSIVE RunBlocks(_, _)
 RunBlocks(bs, m) == IF bs = <<>> THEN m ELSE RunBlocks(Tail(bs), RunBlock(Head(bs), m))
@@ -414,12 +423,15 @@ EnterStates(ts, m) ==
     IN [m |-> EnterEach(order, entry, m), entered |-> order]
 
 \* §scxml-D-microstepProcedure: exit, §scxml-D-executeTransitionContent, enter.
+\* The calls are those of the onexit blocks, the transitions' content and the
+\* entry's blocks, in the order they ran.
 Microstep(ts, m) ==
     LET exited == ExitStates(ts, m)
         ran == RunBlocks([i \in 1..Len(ts) |-> Transitions[ts[i]].content], exited.m)
         entered == EnterStates(ts, ran)
     IN [m |-> entered.m,
-        told |-> [exited |-> exited.exited, fired |-> ts, entered |-> entered.entered]]
+        told |-> [exited |-> exited.exited, fired |-> ts, entered |-> entered.entered,
+                  called |-> entered.m.calls]]
 
 \* The event m.event, dequeued: the microstep of what it enables, or none.
 TakeEvent(m) ==
@@ -463,7 +475,8 @@ CanStart == phase = "start"
 StartResult ==
     LET entered == EnterStates(<<InitialOf[Root]>>, [Machine EXCEPT !.phase = "loop"])
     IN [m |-> entered.m,
-        told |-> [NoTold EXCEPT !.fired = <<InitialOf[Root]>>, !.entered = entered.entered]]
+        told |-> [NoTold EXCEPT !.fired = <<InitialOf[Root]>>, !.entered = entered.entered,
+                                !.called = entered.m.calls]]
 
 \* §scxml-D-mainEventLoop, the macrostep: an eventless microstep first.
 CanEventless == phase = "loop" /\ SelectEventlessTransitions(Machine) # <<>>
@@ -490,7 +503,7 @@ StopResult ==
     LET order == ExitSequence(configuration)
         ran == RunBlocks([i \in 1..Len(order) |-> OnExit[order[i]]], Machine)
     IN [m |-> [ran EXCEPT !.conf = {}, !.phase = "end"],
-        told |-> [NoTold EXCEPT !.exited = order]]
+        told |-> [NoTold EXCEPT !.exited = order, !.called = ran.calls]]
 StopOutcome ==
     LET top == {s \in configuration : IsFinal(s) /\ Parent[s] = Root}
     IN IF top = {} THEN None ELSE CHOOSE s \in top : TRUE
@@ -531,8 +544,8 @@ Next ==
 Spec == Init /\ [][Next]_vars
 
 \* Whether the result r of a step moves the state; no step of the interpreter
-\* moves arrived.
-Moves(r) == r.m # Machine \/ r.told # told
+\* moves arrived. The calls it made move told alone.
+Moves(r) == Kept(r.m) # Machine \/ r.told # told
 
 \* ENABLED <<Step>>_vars, as a predicate of the current state: a guard holds and
 \* its result moves the state.
