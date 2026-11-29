@@ -55,6 +55,9 @@ pub mod chain;
 pub mod codec;
 pub mod content_line;
 pub mod filter;
+/// The library of the graph statements (docs/adr/0165): searches over vertex
+/// numbers, proved against the specification of a graph, with no allocator.
+pub mod graph;
 // The fixed-capacity list's push and removal, one body each for every entry type
 // and capacity, and its `SceList` impl around them (docs/adr/0141).
 mod fixed_list;

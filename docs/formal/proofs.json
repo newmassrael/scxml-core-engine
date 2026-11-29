@@ -553,6 +553,50 @@
           "to": "            if false && left >= at {"
         }
       ]
+    },
+    {
+      "file": "backends/rust/forge-runtime/src/graph/core.rs",
+      "compiled_by": "backends/rust/forge-runtime/src/graph.rs",
+      "decision": "docs/adr/0165",
+      "verified": 163,
+      "includes": [
+        "backends/rust/formal-spec/fixpoint.rs",
+        "backends/rust/formal-spec/graph.rs"
+      ],
+      "mutants": [
+        {
+          "breaks": "the count of arcs is dropped from a label, so a cycle of weight zero leaves a vertex whose walk of parents never reaches a root",
+          "in": "backends/rust/formal-spec/graph.rs",
+          "from": "    (cost(g, weighted, i), 1)\n",
+          "to": "    (cost(g, weighted, i), 0)\n"
+        },
+        {
+          "breaks": "a tie is kept by the first arc met rather than the least tail and rank",
+          "from": "    tail < parent || (tail == parent && rank < through)\n",
+          "to": "    false\n"
+        },
+        {
+          "breaks": "Kahn's algorithm takes the vertex its heap was given first rather than the least free vertex",
+          "from": "    a < b\n}",
+          "to": "    false\n}"
+        },
+        {
+          "breaks": "an arc whose head is no vertex is kept",
+          "from": "head < n && mark[head] != SETTLED",
+          "to": "mark[head] != SETTLED"
+        },
+        {
+          "breaks": "a search scans every arc once for each vertex it settles, past the arcs its work is bounded by",
+          "from": "    (start[u as usize], start[u as usize + 1])\n",
+          "to": "    (0, start[start.len() - 1])\n"
+        },
+        {
+          "breaks": "the iteration stops one step short, so it need not reach the least fixed point",
+          "in": "backends/rust/formal-spec/fixpoint.rs",
+          "from": "    iterate(f, n, n)\n",
+          "to": "    iterate(f, n, (n - 1) as nat)\n"
+        }
+      ]
     }
   ]
 }
