@@ -36,6 +36,16 @@ sce_gate_tested -- cargo clippy -p sce-rust-runtime --no-default-features \
     --target=thumbv7em-none-eabihf -- -D warnings \
     || sce_gate_fail "no_std runtime clippy"
 
+# The one JSON text writer (docs/adr/0163, D13) is `no_std` with no heap. The
+# runtime's bare-metal profile does not hold it (only `std` asks for it), so it
+# is built for the target on its own, without its `alloc` feature: a writer
+# that a device's codec or reply calls has no path into `std` or an allocator.
+sce_gate_step "no_std JSON text writer build + clippy"
+sce_gate_tested -- cargo build -p sce-json-text --target=thumbv7em-none-eabihf \
+    || sce_gate_fail "no_std JSON text writer build"
+sce_gate_tested -- cargo clippy -p sce-json-text --target=thumbv7em-none-eabihf -- -D warnings \
+    || sce_gate_fail "no_std JSON text writer clippy"
+
 # The `std` profile with none of the features that add to it (docs/adr/0053):
 # no `http-send`, so no BasicHTTP processor, no `macrostep-diagnostics`, and
 # no `log`, so no facade under the `sce_log_*!` macros.

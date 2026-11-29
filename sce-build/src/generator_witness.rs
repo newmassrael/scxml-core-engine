@@ -48,6 +48,7 @@ pub const WITNESS_FILES: &[&str] = &[
     "backends/rust/runtime/Cargo.toml",
     "backends/rust/portable-bytes/Cargo.toml",
     "backends/rust/decimal/Cargo.toml",
+    "backends/rust/json-text/Cargo.toml",
     "backends/go/tests/go.sum",
     "backends/go/tests/harness/harness.go",
     "backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt",
@@ -83,7 +84,8 @@ pub const WITNESS_FILES: &[&str] = &[
 /// changes what the generator answers. The runtime's `src` also holds the
 /// policy source `reader_names.rs` includes. The decimal arithmetic is one of
 /// them: the type of a decimal operation's result is computed with it
-/// (`forge::decimal_result`).
+/// (`forge::decimal_result`). So is the JSON text writer the runtime's `json`
+/// module delegates its escapes and its number text to.
 pub const WITNESS_TREES: &[&str] = &[
     "sce-build/src",
     "sce-build/kind-examples",
@@ -92,6 +94,7 @@ pub const WITNESS_TREES: &[&str] = &[
     "backends/rust/runtime/generated",
     "backends/rust/portable-bytes/src",
     "backends/rust/decimal/src",
+    "backends/rust/json-text/src",
 ];
 
 /// The directory of the run-time files the binary compiles in without the
@@ -405,11 +408,12 @@ mod tests {
     }
 
     /// One file in each tree of the local packages the generator links.
-    const LINKED_PACKAGE_SOURCES: [&str; 4] = [
+    const LINKED_PACKAGE_SOURCES: [&str; 5] = [
         "backends/rust/runtime/src/lib.rs",
         "backends/rust/runtime/generated/mod.rs",
         "backends/rust/portable-bytes/src/lib.rs",
         "backends/rust/decimal/src/lib.rs",
+        "backends/rust/json-text/src/lib.rs",
     ];
 
     #[test]
