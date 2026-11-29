@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0164, D4: an event schema that holds a value of each member of
+     the inductive documents beside this file whose largest encodings, depth
+     and JSON Schema the build computes. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="sized_holder" sce:event-name="inductive.sized">
+  <sce:import kind="inductive" src="labelled_tree.scxml" member="Node" as="Labelled"/>
+  <sce:import kind="inductive" src="chain.scxml" member="Link" as="Chain"/>
+  <sce:import kind="inductive" src="star.scxml" member="Star" as="Star"/>
+  <sce:import kind="inductive" src="tree_value.scxml" member="Value" as="Value"/>
+  <sce:import kind="inductive" src="tree_value.scxml" member="Array" as="Array"/>
+  <sce:import kind="inductive" src="tree_value.scxml" member="Object" as="Object"/>
+  <sce:import kind="inductive" src="tree_value.scxml" member="Member" as="Member"/>
+  <sce:import kind="inductive" src="pair_tree.scxml" member="Tree" as="Tree"/>
+  <sce:import kind="inductive" src="pair_tree.scxml" member="Pair" as="Pair"/>
+  <sce:import kind="inductive" src="expr_tree.scxml" member="Expr" as="Expr"/>
+  <sce:import kind="inductive" src="expr_tree.scxml" member="Branch" as="Branch"/>
+  <datamodel>
+    <data id="labelled" sce:type="record:Labelled[7]" sce:direction="in"/>
+    <data id="chain" sce:type="record:Chain[300]" sce:direction="in"/>
+    <data id="star" sce:type="record:Star[257, depth 2]" sce:direction="in"/>
+    <data id="value" sce:type="union:Value[7]" sce:direction="in"/>
+    <data id="array" sce:type="record:Array[7]" sce:direction="in"/>
+    <data id="object" sce:type="record:Object[7]" sce:direction="in"/>
+    <data id="member" sce:type="record:Member[7]" sce:direction="in"/>
+    <data id="tree" sce:type="union:Tree[7]" sce:direction="in"/>
+    <data id="pair" sce:type="record:Pair[7]" sce:direction="in"/>
+    <data id="expr" sce:type="union:Expr[7]" sce:direction="in"/>
+    <data id="branch" sce:type="record:Branch[7]" sce:direction="in"/>
+  </datamodel>
+</scxml>

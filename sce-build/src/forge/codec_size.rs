@@ -168,6 +168,9 @@ fn cbor_codec(codec: &SizedCodec) -> Result<u64, Unbounded> {
         // A generic codec has no wire form of its own: each instance has its
         // argument's (docs/adr/0166, D5).
         why @ SizeError::Parameter { .. } => Some(Unbounded::NoWireForm(format!("{site}: {why}"))),
+        // A use of a member whose bounds no term fits holds no value, refused
+        // where the import is read (docs/adr/0164, D3); one built here says why.
+        why @ SizeError::NoValue { .. } => Some(Unbounded::NoWireForm(format!("{site}: {why}"))),
     };
     for entry in &m.cbor_entries {
         if let Err(why) =

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0164, D4: an expression tree, a union member whose branch holds
+     one to three children and a list of two places, each a child or none. Its
+     smallest branch holds one leaf: two nodes on two levels. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="inductive" name="expr_tree">
+  <sce:import kind="enum" src="expr_kind.scxml" as="ExprKind"/>
+  <sce:union name="Expr">
+    <datamodel>
+      <data id="kind" sce:type="enum:ExprKind">
+        <sce:case variant="leaf"/>
+        <sce:case variant="branch" record="Branch"/>
+      </data>
+    </datamodel>
+  </sce:union>
+  <sce:record name="Branch">
+    <datamodel>
+      <data id="items" sce:type="list&lt;union:Expr&gt;[1..3]" sce:direction="in"/>
+      <data id="holes" sce:type="list&lt;optional&lt;union:Expr&gt;&gt;[2]" sce:direction="in"/>
+    </datamodel>
+  </sce:record>
+</scxml>

@@ -34,7 +34,9 @@ use crate::forge::error::{ForgeError, GenerateError, Located, ValidationError};
 use crate::forge::model::{
     ForgeDocument, ForgeImport, ForgeKind, InductiveMember, InductiveModel, MemberBody, ParsedForge,
 };
-use crate::forge::value_type::{BoundSlot, ScopedMember, TypeOf, TypeScope, ValueType};
+use crate::forge::value_type::{
+    BoundSlot, GroupBody, GroupMember, ScopedGroup, ScopedMember, TypeOf, TypeScope, ValueType,
+};
 
 /// Why a backend does not generate an inductive document or a value of one of
 /// its members, as every refusal of one says it (docs/adr/0164, D13).
@@ -360,11 +362,17 @@ pub fn check_document(
 }
 
 /// The member `name` of the inductive document `model`, read at `path`, as a
-/// use of it is judged and a fold meets it ([`ScopedMember`]); `None` when
-/// the document declares no member of that name. A member the document
-/// refuses has no facts to give, and a refused document is no import a scope
-/// holds.
-pub fn scoped_member(path: &Path, model: &InductiveModel, name: &str) -> Option<ScopedMember> {
+/// use of it is judged and a fold meets it ([`ScopedMember`]), its document
+/// read in `scope`, the scope the document's own imports name its types in;
+/// `None` when the document declares no member of that name. A member the
+/// document refuses has no facts to give, and a refused document is no import
+/// a scope holds.
+pub fn scoped_member(
+    path: &Path,
+    model: &InductiveModel,
+    name: &str,
+    scope: TypeScope,
+) -> Option<ScopedMember> {
     let at = model
         .members
         .iter()
@@ -379,6 +387,46 @@ pub fn scoped_member(path: &Path, model: &InductiveModel, name: &str) -> Option<
         least_depth: fact.least_depth?,
         cycle: fact.cycle?,
         map_place: map_reached(model, at),
+        group: scoped_group(path, model, scope)?,
+        at,
+    })
+}
+
+/// The inductive document `model`, read at `path`, as the folds over a value
+/// of one of its members read it ([`ScopedGroup`], docs/adr/0164, D4): each
+/// record member's fields, and each union member's cases in its tag enum's
+/// order, read in `scope`. `None` when a union member's tag names no enum
+/// `scope` holds, which the union's check refuses
+/// (`crate::forge::union_check::check_union`).
+pub fn scoped_group(path: &Path, model: &InductiveModel, scope: TypeScope) -> Option<ScopedGroup> {
+    let mut members = Vec::with_capacity(model.members.len());
+    for member in &model.members {
+        let body = match &member.body {
+            MemberBody::Record { fields } => GroupBody::Record {
+                fields: fields
+                    .iter()
+                    .map(|field| (field.id.clone(), field.sce_type.clone()))
+                    .collect(),
+            },
+            MemberBody::Union(union) => GroupBody::Union {
+                tag: union.tag.clone(),
+                tag_enum: union.tag_enum.clone(),
+                cases: crate::forge::import_source::cases_in_order(
+                    union,
+                    scope.enums.get(&union.tag_enum)?,
+                ),
+            },
+        };
+        members.push(GroupMember {
+            name: member.name.clone(),
+            body,
+        });
+    }
+    Some(ScopedGroup {
+        identity: crate::forge::stdlib::identity(path),
+        name: model.name.clone(),
+        members,
+        scope,
     })
 }
 

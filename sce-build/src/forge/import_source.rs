@@ -479,7 +479,9 @@ fn type_scope_at(imports: &[ForgeImport], base_dir: &Path, walk: &mut ScopeWalk)
                 }
             }
             // docs/adr/0164, D1: the member an import of an inductive document
-            // names, with what a use of it is judged by (D3) and a fold meets.
+            // names, with what a use of it is judged by (D3), and its document
+            // with the scope its own imports name its types in, which the
+            // folds over a value of it read (D4).
             ForgeKind::Inductive => {
                 let Some(member) = &import.member else {
                     continue;
@@ -487,14 +489,21 @@ fn type_scope_at(imports: &[ForgeImport], base_dir: &Path, walk: &mut ScopeWalk)
                 let Ok(source) = ImportSource::read(base_dir, import) else {
                     continue;
                 };
+                if walk.on_path.contains(&source.path) {
+                    continue;
+                }
                 let Ok(Some(parsed)) = source.parse() else {
                     continue;
                 };
                 let ForgeDocument::Inductive(model) = &parsed.document else {
                     continue;
                 };
+                let dir = source.path.parent().unwrap_or(base_dir);
+                walk.on_path.push(source.path.clone());
+                let own = type_scope_at(&parsed.imports, dir, walk);
+                walk.on_path.pop();
                 if let Some(scoped) =
-                    crate::forge::inductive::scoped_member(&source.path, model, member)
+                    crate::forge::inductive::scoped_member(&source.path, model, member, own)
                 {
                     scope.members.insert(import.alias.clone(), scoped);
                 }
@@ -532,6 +541,27 @@ fn scoped_union_at(
     union_in_scope(crate::forge::stdlib::identity(path), model, scope)
 }
 
+/// The cases of `model` in its tag enum `tag_enum`'s declaration order, each
+/// with its variant's declared name and number and the record it holds: how a
+/// union document's cases and a union member's (docs/adr/0164, D1) are read.
+/// A variant with no case is refused where the union is checked
+/// (`crate::forge::union_check`), so it holds no case here.
+pub fn cases_in_order(
+    model: &crate::forge::model::UnionModel,
+    tag_enum: &ScopedEnum,
+) -> Vec<ScopedCase> {
+    tag_enum
+        .variants
+        .iter()
+        .filter_map(|variant| {
+            model.case(&variant.name).map(|case| ScopedCase {
+                variant: variant.clone(),
+                record: case.record.clone(),
+            })
+        })
+        .collect()
+}
+
 /// The union `model` is, read in `scope`, the scope its own imports name its
 /// tag's enum and its cases' records in, under `identity`: each case in its tag
 /// enum's declaration order, with the variant's declared name and number.
@@ -543,20 +573,7 @@ pub fn union_in_scope(
     model: &crate::forge::model::UnionModel,
     scope: TypeScope,
 ) -> Option<ScopedUnion> {
-    let tag_enum = scope.enums.get(&model.tag_enum)?;
-    // The enum's order, each variant's case as the document gives it; a
-    // variant with no case is refused where the union is checked
-    // (`crate::forge::union_check`), so it holds no case here.
-    let cases = tag_enum
-        .variants
-        .iter()
-        .filter_map(|variant| {
-            model.case(&variant.name).map(|case| ScopedCase {
-                variant: variant.clone(),
-                record: case.record.clone(),
-            })
-        })
-        .collect();
+    let cases = cases_in_order(model, scope.enums.get(&model.tag_enum)?);
     Some(ScopedUnion {
         identity,
         name: model.name.clone(),

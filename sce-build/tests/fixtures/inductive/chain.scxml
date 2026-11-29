@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0164, D4: a chain of labelled links, each holding the next link
+     or none, so a value of n nodes is one chain of n links, n levels deep. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="inductive" name="chain">
+  <sce:record name="Link">
+    <datamodel>
+      <data id="label" sce:type="uint8" sce:direction="in"/>
+      <data id="next" sce:type="optional&lt;record:Link&gt;" sce:direction="in"/>
+    </datamodel>
+  </sce:record>
+</scxml>

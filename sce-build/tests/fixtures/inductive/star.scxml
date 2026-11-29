@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0164, D4: a labelled node of up to 256 children. At a depth bound
+     of two levels a value is a star, a root and its leaves, whose list head
+     widens at 24 children and again at 256. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="inductive" name="star">
+  <sce:record name="Star">
+    <datamodel>
+      <data id="label" sce:type="uint8" sce:direction="in"/>
+      <data id="children" sce:type="list&lt;record:Star&gt;[256]" sce:direction="in"/>
+    </datamodel>
+  </sce:record>
+</scxml>

@@ -79,13 +79,19 @@
 //! recursion ([`json_max_len`], [`cbor_max_len`]), docs/adr/0086 section 2.
 //! By the same recursion it has a grammar, in two forms: a JSON Schema
 //! ([`json_schema_of`]) and a GBNF grammar ([`gbnf_of`]), docs/adr/0087
-//! section 1.
+//! section 1. A value of a member of an inductive document is a term of at most
+//! its node bound of nodes, whose largest encoding and depth are computed by
+//! dynamic programming over the node count instead (`node_bound`,
+//! docs/adr/0164, D4); its JSON Schema refers to each member by `$ref`, and it
+//! has no GBNF grammar ([`GrammarError::NoExactGrammar`]).
 
 use std::fmt;
 
 use serde::Serialize;
 
 use crate::forge::model::{EntryType, SceType};
+
+mod node_bound;
 
 /// A bound written in a type: the most elements of a list, or the most bytes of
 /// a text or a byte string. `limit` is the name a build may give another number
@@ -2995,6 +3001,14 @@ pub trait TypeEnv {
     fn member(&self, _alias: &str) -> Option<&ScopedMember> {
         None
     }
+    /// The member `alias` names inside the inductive document whose members'
+    /// fields this environment reads, where a member is named with no bracket
+    /// (docs/adr/0164, D3): the document and the member's position in it.
+    /// `None` everywhere else, a member being named outside its document only
+    /// by a use with its bracket ([`Self::member`]).
+    fn inner_member(&self, _alias: &str) -> Option<(&ScopedGroup, usize)> {
+        None
+    }
 }
 
 /// A member of an inductive document, as a use of it is judged and a fold
@@ -3025,6 +3039,117 @@ pub struct ScopedMember {
     /// that holds one stands in no wire position (docs/adr/0164, D9). `None`
     /// when it holds none.
     pub map_place: Option<String>,
+    /// Its document, as the folds over a value of it read the document: a
+    /// value of it is a term of the document's members.
+    pub group: ScopedGroup,
+    /// Its position among [`ScopedGroup::members`].
+    pub at: usize,
+}
+
+/// An inductive document, as the folds over a value of one of its members
+/// read it (docs/adr/0164, D2 and D4): its identity, its name, each member's
+/// fields or cases, and the scope its own imports name its enums, records,
+/// unions and the members of other inductive documents in. A member's fields
+/// name the document's members by name, with no bracket
+/// ([`TypeEnv::inner_member`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScopedGroup {
+    /// What tells the document from every other.
+    pub identity: String,
+    /// Its `<scxml name>`: what a member's lineage and its JSON Schema's
+    /// `$defs` entry are named by, `<document name>/<member>`.
+    pub name: String,
+    /// Its members, in document order.
+    pub members: Vec<GroupMember>,
+    pub scope: TypeScope,
+}
+
+/// One member of a [`ScopedGroup`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupMember {
+    pub name: String,
+    pub body: GroupBody,
+}
+
+/// What a member of a [`ScopedGroup`] holds: a record member's fields, or a
+/// union member's tag, the alias of its tag's enum in the document's scope,
+/// and its cases in the enum's declaration order, a case's record a record
+/// member of the document or an imported event schema.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GroupBody {
+    Record {
+        fields: Vec<(String, ValueType)>,
+    },
+    Union {
+        tag: String,
+        tag_enum: String,
+        cases: Vec<ScopedCase>,
+    },
+}
+
+impl ScopedGroup {
+    /// The position of the member `name`, if the document declares one.
+    pub fn position(&self, name: &str) -> Option<usize> {
+        self.members.iter().position(|member| member.name == name)
+    }
+
+    /// The fields of the record member `name`, or `None` where `name` names
+    /// no record member of the document.
+    pub fn record_member(&self, name: &str) -> Option<&[(String, ValueType)]> {
+        match &self.members[self.position(name)?].body {
+            GroupBody::Record { fields } => Some(fields),
+            GroupBody::Union { .. } => None,
+        }
+    }
+
+    /// What tells the member at `at` from every other member of every
+    /// document.
+    fn member_key(&self, at: usize) -> String {
+        format!("{}#{}", self.identity, self.members[at].name)
+    }
+
+    /// The name of the member at `at`'s JSON Schema in `$defs`, its lineage
+    /// (docs/adr/0164, D1 and D4).
+    fn member_lineage(&self, at: usize) -> String {
+        format!("{}/{}", self.name, self.members[at].name)
+    }
+}
+
+/// The environment a member's fields are read in by a fold that descends into
+/// them: its document's scope, and the document's members by name
+/// ([`TypeEnv::inner_member`]).
+struct MemberEnv<'g> {
+    group: &'g ScopedGroup,
+}
+
+impl TypeEnv for MemberEnv<'_> {
+    fn record_fields(&self, alias: &str) -> Option<Vec<(String, ValueType)>> {
+        self.group.scope.record_fields(alias)
+    }
+    fn enum_type(&self, alias: &str) -> Option<&ScopedEnum> {
+        self.group.scope.enum_type(alias)
+    }
+    fn record_scope(&self, alias: &str) -> Option<&dyn TypeEnv> {
+        self.group.scope.record_scope(alias)
+    }
+    fn record_added(&self, alias: &str) -> Option<&std::collections::BTreeMap<String, AddedField>> {
+        self.group.scope.record_added(alias)
+    }
+    fn record_key(&self, alias: &str) -> String {
+        self.group.scope.record_key(alias)
+    }
+    fn record_name(&self, alias: &str) -> String {
+        self.group.scope.record_name(alias)
+    }
+    fn union_type(&self, alias: &str) -> Option<&ScopedUnion> {
+        self.group.scope.union_type(alias)
+    }
+    fn member(&self, alias: &str) -> Option<&ScopedMember> {
+        self.group.scope.member(alias)
+    }
+    fn inner_member(&self, alias: &str) -> Option<(&ScopedGroup, usize)> {
+        self.group.position(alias).map(|at| (self.group, at))
+    }
 }
 
 /// An enum, as a size reads it: the name of its document, its variants, its
@@ -3222,6 +3347,11 @@ pub enum SizeError {
     /// A type parameter of a generic document, spelled `place`: its size is
     /// each instance's, at its argument (docs/adr/0166, D5).
     Parameter { place: String },
+    /// A use of a member of an inductive document, spelled `place`, whose
+    /// bounds no term fits: its node bound below its member's least value, or
+    /// its depth bound below its least depth, which the import refuses first
+    /// (`inductive/bound-below-least-value`, docs/adr/0164, D3).
+    NoValue { place: String },
 }
 
 /// Why a map or a set has no size and no grammar: its wire form is a decision
@@ -3252,6 +3382,11 @@ impl fmt::Display for SizeError {
                 f,
                 "`{place}` is a type parameter, whose size is each instance's at its argument \
                  (docs/adr/0166, D5)"
+            ),
+            Self::NoValue { place } => write!(
+                f,
+                "`{place}` has no value: its bounds are below the fewest nodes or levels a \
+                 value of its member holds (docs/adr/0164, D3)"
             ),
         }
     }
@@ -3477,34 +3612,40 @@ fn size(
         ValueType::Map { .. } | ValueType::Set { .. } => Err(SizeError::NoWireForm {
             place: ty.to_string(),
         }),
-        ValueType::Inductive { alias, .. } => Err(member_holds_itself(alias, env)),
+        // docs/adr/0164, D4: the largest encoding of a term of at most its
+        // bounds, by dynamic programming over its node count.
+        ValueType::Inductive {
+            alias,
+            nodes,
+            depth,
+            ..
+        } => node_bound::largest(
+            ty,
+            alias,
+            nodes.max,
+            depth.as_deref().map(|depth| depth.max),
+            node_bound::Fold::Size(measure),
+            env,
+        ),
         ValueType::Param { .. } => Err(SizeError::Parameter {
             place: ty.to_string(),
         }),
     }
 }
 
-/// The refusal of a fold over a value of the member `alias` names of an
-/// inductive document (docs/adr/0164, D2): every member lies on a cycle of its
-/// document, so a fold that stops at a record met again on its path refuses the
-/// type as one that holds itself, naming that cycle. An alias no inductive
-/// import gives is unresolved.
+/// The refusal of the longest pointer into a value of the member `alias`
+/// names of an inductive document (docs/adr/0164, D2): every member lies on a
+/// cycle of its document, and the fold of the pointer stops at a record met
+/// again on its path, naming that cycle. The pointer is what a lift's refusal
+/// names a place by (docs/adr/0087, section 2.4), and the lift of an
+/// inductive type is a streaming reader of its own (D4), which states it. An
+/// alias no inductive import gives is unresolved.
 fn member_holds_itself(alias: &str, env: &dyn TypeEnv) -> SizeError {
     match env.member(alias) {
         Some(member) => SizeError::ContainsItself {
             cycle: member.cycle.clone(),
         },
         None => SizeError::Unresolved {
-            alias: alias.to_string(),
-        },
-    }
-}
-
-/// [`member_holds_itself`], as a grammar refuses it.
-fn member_has_no_grammar(alias: &str, env: &dyn TypeEnv) -> GrammarError {
-    match member_holds_itself(alias, env) {
-        SizeError::ContainsItself { cycle } => GrammarError::ContainsItself { cycle },
-        _ => GrammarError::Unresolved {
             alias: alias.to_string(),
         },
     }
@@ -3908,7 +4049,24 @@ fn depth_at(
         ValueType::Map { .. } | ValueType::Set { .. } => Err(SizeError::NoWireForm {
             place: ty.to_string(),
         }),
-        ValueType::Inductive { alias, .. } => Err(member_holds_itself(alias, env)),
+        // docs/adr/0164, D4: the deepest nesting of a term of at most its
+        // bounds, each node's own containers counted at its place.
+        ValueType::Inductive {
+            alias,
+            nodes,
+            depth,
+            ..
+        } => {
+            let deepest = node_bound::largest(
+                ty,
+                alias,
+                nodes.max,
+                depth.as_deref().map(|depth| depth.max),
+                node_bound::Fold::Depth,
+                env,
+            )?;
+            u32::try_from(deepest).map_err(|_| SizeError::Overflow)
+        }
         ValueType::Param { .. } => Err(SizeError::Parameter {
             place: ty.to_string(),
         }),
@@ -4053,6 +4211,11 @@ pub enum GrammarError {
     /// A type parameter of a generic document, spelled `place`: its grammar
     /// is each instance's, at its argument (docs/adr/0166, D5).
     Parameter { place: String },
+    /// A value of a member of an inductive document, spelled `place`, in a
+    /// GBNF grammar (docs/adr/0164, D4): a grammar states a node count only by
+    /// unfolding the type into rules for each count, and one that recurses
+    /// would let a model write a term past its bound, which the lift refuses.
+    NoExactGrammar { place: String },
 }
 
 impl fmt::Display for GrammarError {
@@ -4099,6 +4262,13 @@ impl fmt::Display for GrammarError {
                     place: place.clone(),
                 },
                 f,
+            ),
+            Self::NoExactGrammar { place } => write!(
+                f,
+                "`{place}` is a value of a member of an inductive document, whose node bound a \
+                 GBNF grammar states only by unfolding the type into rules for each count of \
+                 nodes, and a grammar that recurses would let a model write a value past it \
+                 (docs/adr/0164, D4)"
             ),
         }
     }
@@ -4434,6 +4604,8 @@ pub enum Keyword {
     Maximum,
     MaxLength,
     MaxBytes,
+    MaxNodes,
+    MaxDepth,
     Pattern,
     Items,
     MinItems,
@@ -4462,6 +4634,8 @@ impl Keyword {
             Keyword::Maximum => "maximum",
             Keyword::MaxLength => "maxLength",
             Keyword::MaxBytes => "x-sce-max-bytes",
+            Keyword::MaxNodes => "x-sce-max-nodes",
+            Keyword::MaxDepth => "x-sce-max-depth",
             Keyword::Pattern => "pattern",
             Keyword::Items => "items",
             Keyword::MinItems => "minItems",
@@ -4800,6 +4974,14 @@ fn json_schema(
     defs: &mut SchemaDefs,
     on_path: &mut Vec<String>,
 ) -> Result<SchemaObject, GrammarError> {
+    // docs/adr/0164, D4: inside an inductive document a member is named with
+    // no bracket, a part of the value it stands in, and refers to its own
+    // definition.
+    if let ValueType::Record { alias } | ValueType::Union { alias } = ty {
+        if let Some((group, at)) = env.inner_member(alias) {
+            return json_member(group, at, defs, on_path);
+        }
+    }
     Ok(match ty {
         ValueType::Scalar(t) => json_scalar(t, env)?,
         // `maxLength` counts characters (draft-bhutton-json-schema-validation-01,
@@ -4862,13 +5044,116 @@ fn json_schema(
                 place: ty.to_string(),
             })
         }
-        ValueType::Inductive { alias, .. } => return Err(member_has_no_grammar(alias, env)),
+        // docs/adr/0164, D4: a `$ref` to the member's definition, and the use's
+        // bounds beside it, which a reader enforces and a validator of JSON
+        // Schema does not, as it does not a text's `x-sce-max-bytes`.
+        ValueType::Inductive {
+            alias,
+            nodes,
+            depth,
+            ..
+        } => {
+            let member = env.member(alias).ok_or_else(|| GrammarError::Unresolved {
+                alias: alias.to_string(),
+            })?;
+            let mut reference = json_member(&member.group, member.at, defs, on_path)?
+                .with(Keyword::MaxNodes, SchemaNode::value(nodes.max));
+            if let Some(depth) = depth {
+                reference.insert(Keyword::MaxDepth, SchemaNode::value(depth.max));
+            }
+            reference
+        }
         ValueType::Param { .. } => {
             return Err(GrammarError::Parameter {
                 place: ty.to_string(),
             })
         }
     })
+}
+
+/// `{"$ref":"#/$defs/<document>~1<member>"}`, the member at `at` of `group`
+/// defined in `defs` under its lineage (docs/adr/0164, D4), once. A member
+/// met again inside its own definition is its `$ref` alone: the schema
+/// recurses where the type does.
+fn json_member(
+    group: &ScopedGroup,
+    at: usize,
+    defs: &mut SchemaDefs,
+    on_path: &mut Vec<String>,
+) -> Result<SchemaObject, GrammarError> {
+    let name = group.member_lineage(at);
+    let key = group.member_key(at);
+    if on_path.contains(&key) {
+        let reference = format!("#/$defs/{}", pointer_token(&name));
+        return Ok(SchemaObject::default().with(Keyword::Ref, SchemaNode::value(reference)));
+    }
+    defined(defs, name, key, on_path, |defs, on_path| {
+        let env = MemberEnv { group };
+        match &group.members[at].body {
+            GroupBody::Record { fields } => json_object(None, fields, &env, defs, on_path),
+            GroupBody::Union {
+                tag,
+                tag_enum,
+                cases,
+            } => json_member_cases(group, tag, tag_enum, cases, defs, on_path),
+        }
+    })
+}
+
+/// `{"oneOf":[...]}` of the cases of a union member of `group`, one object
+/// per case as a union document's are ([`json_schema_union`]): its tag, a
+/// `const` of its variant's name, then the fields of the record the case
+/// holds, written inline, a record member's as an imported record's.
+fn json_member_cases(
+    group: &ScopedGroup,
+    tag: &str,
+    tag_enum: &str,
+    cases: &[ScopedCase],
+    defs: &mut SchemaDefs,
+    on_path: &mut Vec<String>,
+) -> Result<SchemaObject, GrammarError> {
+    let unresolved = || GrammarError::Unresolved {
+        alias: tag_enum.to_string(),
+    };
+    match group.scope.enum_type(tag_enum) {
+        None => return Err(unresolved()),
+        Some(enumeration) if !enumeration.strict => {
+            return Err(GrammarError::OpenEnum {
+                alias: tag_enum.to_string(),
+            })
+        }
+        Some(_) => {}
+    }
+    if cases.is_empty() {
+        return Err(unresolved());
+    }
+    let env = MemberEnv { group };
+    let mut objects = Vec::with_capacity(cases.len());
+    for case in cases {
+        let lead = (
+            tag.to_string(),
+            SchemaObject::default().with(
+                Keyword::Const,
+                SchemaNode::value(case.variant.name.as_str()),
+            ),
+        );
+        let object = match case.record.as_deref() {
+            None => json_object(Some(lead), &[], &env, defs, on_path)?,
+            Some(record) => match group.record_member(record) {
+                Some(fields) => json_object(Some(lead), fields, &env, defs, on_path)?,
+                None => {
+                    let record = grammar_record(record, &group.scope, on_path)?;
+                    on_path.push(record.key);
+                    let object =
+                        json_object(Some(lead), &record.fields, record.scope, defs, on_path);
+                    on_path.pop();
+                    object?
+                }
+            },
+        };
+        objects.push(object);
+    }
+    Ok(SchemaObject::default().with(Keyword::OneOf, SchemaNode::Schemas(objects)))
 }
 
 /// `S` of a scalar.
@@ -5359,7 +5644,11 @@ fn gbnf(
                 place: ty.to_string(),
             })
         }
-        ValueType::Inductive { alias, .. } => return Err(member_has_no_grammar(alias, env)),
+        ValueType::Inductive { .. } => {
+            return Err(GrammarError::NoExactGrammar {
+                place: ty.to_string(),
+            })
+        }
         ValueType::Param { .. } => {
             return Err(GrammarError::Parameter {
                 place: ty.to_string(),
