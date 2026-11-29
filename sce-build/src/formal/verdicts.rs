@@ -37,7 +37,6 @@
 //! A recorded judgement of other digests is none: [`read_record`] refuses it,
 //! naming each digest that moved.
 
-use std::num::NonZeroUsize;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -462,11 +461,12 @@ pub struct Asked {
     pub coverage: bool,
 }
 
-/// Judge every guarantee of `documents` with the pinned TLC, `workers` the
-/// processors each run is given, and write what each is said to be.
+/// Judge every guarantee of `documents` with the pinned TLC, `resources`
+/// the processors and memory each run is given, and write what each is said
+/// to be.
 pub fn judge(
     documents: &Documents,
-    workers: NonZeroUsize,
+    resources: tlc::Resources,
     asked: Asked,
     report_to: &mut Report<'_>,
 ) -> Result<Judgement, FormalError> {
@@ -486,7 +486,7 @@ pub fn judge(
         tools,
         sources: stage.path(),
         written: &written,
-        workers,
+        resources,
     };
 
     let holding = runner.holding()?;
@@ -539,7 +539,7 @@ pub fn judge(
     }
 
     let coverage = if asked.coverage {
-        let coverage = judge_coverage(documents, &written, &verdicts, tools, workers)?;
+        let coverage = judge_coverage(documents, &written, &verdicts, tools, resources)?;
         report_coverage(&coverage, report_to);
         Some(coverage)
     } else {
@@ -565,7 +565,7 @@ fn judge_coverage(
     written: &PropertiesModule,
     verdicts: &[PropertyVerdict],
     tools: tlc::Tools<'_>,
-    workers: NonZeroUsize,
+    resources: tlc::Resources,
 ) -> Result<Coverage, FormalError> {
     let held: Vec<&super::properties::Guarantee> = written
         .guarantees
@@ -606,7 +606,7 @@ fn judge_coverage(
             tools,
             sources: stage.path(),
             written: &altered,
-            workers,
+            resources,
         };
         let holding = runner.holding()?;
         let mut noticed_by = Vec::new();
@@ -654,7 +654,7 @@ struct Runner<'a> {
     tools: tlc::Tools<'a>,
     sources: &'a Path,
     written: &'a PropertiesModule,
-    workers: NonZeroUsize,
+    resources: tlc::Resources,
 }
 
 impl Runner<'_> {
@@ -724,7 +724,7 @@ impl Runner<'_> {
             config_name: &config_name,
             config_text: &self.written.config(spec, check),
             extra: &[],
-            workers: self.workers,
+            resources: self.resources,
             write_graph: false,
         })
     }
@@ -783,7 +783,7 @@ impl Runner<'_> {
                     self.sources,
                     (name.as_str(), text.as_str()),
                     &self.written.config(Spec::Possible, Check::Nothing),
-                    self.workers,
+                    self.resources,
                 )?;
                 possible_verdict(possible, holding)
             }

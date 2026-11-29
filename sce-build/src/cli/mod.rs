@@ -16638,6 +16638,11 @@ enum FormalCommand {
         /// virtual machine sees, one run at a time.
         #[arg(long, default_value = "auto", value_parser = crate::formal::tlc::workers_spec)]
         workers: std::num::NonZeroUsize,
+        /// The memory the judge is given, megabytes or `auto` (what this
+        /// process may use: its cgroup's limit, else the memory available):
+        /// TLC's heap and the store off it, one run at a time.
+        #[arg(long, default_value = "auto", value_parser = crate::formal::tlc::memory_spec)]
+        memory: crate::formal::tlc::Memory,
         /// Write the counts of distinct states TLC found into the manifest,
         /// after a change that moves a count on purpose; read the diff.
         #[arg(long)]
@@ -16674,6 +16679,11 @@ enum FormalCommand {
         /// virtual machine sees, one run at a time.
         #[arg(long, default_value = "auto", value_parser = crate::formal::tlc::workers_spec)]
         workers: std::num::NonZeroUsize,
+        /// The memory the judge is given, megabytes or `auto` (what this
+        /// process may use: its cgroup's limit, else the memory available):
+        /// TLC's heap and the store off it, one run at a time.
+        #[arg(long, default_value = "auto", value_parser = crate::formal::tlc::memory_spec)]
+        memory: crate::formal::tlc::Memory,
     },
     /// Judge the properties of one machine with the pinned TLC (docs/adr/0115,
     /// D15): every guarantee of a properties document over the machine's model,
@@ -16700,6 +16710,11 @@ enum FormalCommand {
         /// virtual machine sees, one run at a time.
         #[arg(long, default_value = "auto", value_parser = crate::formal::tlc::workers_spec)]
         workers: std::num::NonZeroUsize,
+        /// The memory the judge is given, megabytes or `auto` (what this
+        /// process may use: its cgroup's limit, else the memory available):
+        /// TLC's heap and the store off it, one run at a time.
+        #[arg(long, default_value = "auto", value_parser = crate::formal::tlc::memory_spec)]
+        memory: crate::formal::tlc::Memory,
         /// Write the judgement, with the digests of what it judged, to this
         /// file (`schemas/sce-formal-verdicts.v1.schema.json`).
         #[arg(long, conflicts_with = "recorded")]
@@ -16739,6 +16754,11 @@ enum FormalCommand {
         /// virtual machine sees, one run at a time.
         #[arg(long, default_value = "auto", value_parser = crate::formal::tlc::workers_spec)]
         workers: std::num::NonZeroUsize,
+        /// The memory the judge is given, megabytes or `auto` (what this
+        /// process may use: its cgroup's limit, else the memory available):
+        /// TLC's heap and the store off it, one run at a time.
+        #[arg(long, default_value = "auto", value_parser = crate::formal::tlc::memory_spec)]
+        memory: crate::formal::tlc::Memory,
     },
     /// Judge every commit of the ranges given: one that changes what a formal
     /// check says changes nothing else but documents, and names its reason in
@@ -16815,6 +16835,7 @@ fn cmd_formal(judge: FormalCommand) {
             only,
             shard,
             workers,
+            memory,
             record,
         } => {
             if shard.is_some() && (only.is_some() || record) {
@@ -16834,7 +16855,7 @@ fn cmd_formal(judge: FormalCommand) {
             let options = models::Options {
                 only: only.as_deref(),
                 shard,
-                workers,
+                resources: crate::formal::tlc::Resources { workers, memory },
                 record,
             };
             if let Err(err) = models::check(&manifest, &options, &mut report) {
@@ -16852,14 +16873,22 @@ fn cmd_formal(judge: FormalCommand) {
                 leave(err);
             }
         }
-        FormalCommand::Traces { manifest, workers } => {
+        FormalCommand::Traces {
+            manifest,
+            workers,
+            memory,
+        } => {
             let mut out = |line: &str| out_line(line);
             let mut detail = |text: &str| eprintln!("{text}");
             let mut report = models::Report {
                 out: &mut out,
                 detail: &mut detail,
             };
-            if let Err(err) = crate::formal::traces::check(&manifest, workers, &mut report) {
+            if let Err(err) = crate::formal::traces::check(
+                &manifest,
+                crate::formal::tlc::Resources { workers, memory },
+                &mut report,
+            ) {
                 leave(err);
             }
         }
@@ -16867,6 +16896,7 @@ fn cmd_formal(judge: FormalCommand) {
             properties,
             exploration,
             workers,
+            memory,
             record,
             recorded,
             scenarios,
@@ -16908,7 +16938,7 @@ fn cmd_formal(judge: FormalCommand) {
                 }
                 None => verdicts::judge(
                     &documents,
-                    workers,
+                    crate::formal::tlc::Resources { workers, memory },
                     verdicts::Asked { coverage },
                     &mut report,
                 )
@@ -16941,14 +16971,22 @@ fn cmd_formal(judge: FormalCommand) {
             }
             out_line("every property holds as judged");
         }
-        FormalCommand::Quantities { manifest, workers } => {
+        FormalCommand::Quantities {
+            manifest,
+            workers,
+            memory,
+        } => {
             let mut out = |line: &str| out_line(line);
             let mut detail = |text: &str| eprintln!("{text}");
             let mut report = models::Report {
                 out: &mut out,
                 detail: &mut detail,
             };
-            if let Err(err) = crate::formal::quantities::check(&manifest, workers, &mut report) {
+            if let Err(err) = crate::formal::quantities::check(
+                &manifest,
+                crate::formal::tlc::Resources { workers, memory },
+                &mut report,
+            ) {
                 leave(err);
             }
         }
