@@ -98,12 +98,14 @@ fn artifacts(out: &Output, root: &Path) -> Vec<String> {
         .collect()
 }
 
-/// `text` without its `source-hash` line: a document set's files are headed
-/// by the digest of the whole set and one document's by its own, and that
-/// line is all the two runs are asked to differ in.
-fn without_source_hash(text: &str) -> String {
+/// `text` without its provenance header, the `// source: ` lines naming the
+/// documents it was generated from and the `// source-hash: ` line of their
+/// digest: a document set's files are headed by every document of the set and
+/// one document's run by that document, which is the set's drift contract, and
+/// that header is all the two runs are asked to differ in.
+fn without_provenance_header(text: &str) -> String {
     text.lines()
-        .filter(|line| !line.starts_with("// source-hash: "))
+        .filter(|line| !line.starts_with("// source: ") && !line.starts_with("// source-hash: "))
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -260,8 +262,8 @@ fn a_deployed_set_with_imports_writes_each_machine_s_transport_as_generate_write
         let in_set = fs::read_to_string(set.join(&file)).expect("the set's peer table");
         let by_itself = fs::read_to_string(alone.join(&file)).expect("the document's peer table");
         assert_eq!(
-            without_source_hash(&in_set),
-            without_source_hash(&by_itself),
+            without_provenance_header(&in_set),
+            without_provenance_header(&by_itself),
             "{file}: the set wrote another transport than `generate --deploy` writes"
         );
     }
