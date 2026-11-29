@@ -44,8 +44,9 @@ mod nested_codecs {
 use nested_codecs::codec_nested_body::{CodecNestedBody, CodecNestedBodyOwned};
 use nested_codecs::codec_nested_parent::{CodecNestedParent, CodecNestedParentOwned};
 use nested_codecs::codec_zenoh_locator::{CodecZenohLocator, CodecZenohLocatorOwned};
-use sce_forge_runtime::codec::{Bounded, CodecError, Heap, HeapStr, Inline, SceCursor, SceList};
+use sce_forge_runtime::codec::{Bounded, CodecError, Heap, Inline, SceCursor, SceList};
 use sce_forge_runtime::heapless::Vec as HeaplessVec;
+use sce_forge_runtime::portable::SceString;
 
 /// A borrowed body holding two locators (well under the max-count of 4).
 fn body() -> CodecNestedBody<'static> {
@@ -213,7 +214,8 @@ fn transcode_between_profiles_preserves_the_value() {
 fn an_owned_text_past_its_bound_is_no_owned_value() {
     let oversized = "l".repeat(200);
     assert_eq!(
-        Bounded::<HeapStr<128>, 128>::from_text(&oversized).err(),
+        Bounded::<SceString<128, sce_forge_runtime::portable::Heap>, 128>::from_text(&oversized)
+            .err(),
         Some(CodecError::LengthOutOfRange),
         "a 200-byte locator exceeds the declared max-size of 128",
     );
