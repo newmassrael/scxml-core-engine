@@ -134,6 +134,12 @@ private final class Wire: Transport {
         sent.append((peer, bytes))
         return nil
     }
+
+    /// This test binds no causal group, so nothing answers one member of a group (docs/adr/0085,
+    /// section 3.4).
+    func transmitTo(peer: String, member: String, bytes: [UInt8]) -> TransportFailure? {
+        preconditionFailure("this test binds no causal group, so none answers \(member) of \(peer)")
+    }
 }
 
 @Suite struct AMeshRequestReachesTheRouterThroughTheHostCore {

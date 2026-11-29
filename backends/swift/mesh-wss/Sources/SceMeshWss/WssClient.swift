@@ -179,6 +179,15 @@ public final class WssClient: Transport, @unchecked Sendable {
         return nil
     }
 
+    /// The link to the server, the client's one way, which reaches every member when the server is the
+    /// node that realises the group (docs/adr/0085, section 3.4). A member reads a link under the name
+    /// the end that opened it gave it (§mesh-18.1), so only the link every member dialled by the group's
+    /// name is read as the group; and a message on it is a bare envelope (§mesh-18.2) that names no
+    /// member it could be forwarded to alone.
+    public func transmitTo(peer: String, member: String, bytes: [UInt8]) -> TransportFailure? {
+        transmit(peer: peer, bytes: bytes)
+    }
+
     /// The socket has written `sequence`: it is no longer something a closing link leaves unsent.
     private func written(generation: Int, sequence: UInt64) {
         state.withLockedValue { state in

@@ -264,6 +264,14 @@ public final class ZenohReconnectingInbox: Transport, Sendable {
         return inbox.transmit(peer: peer, bytes: bytes)
     }
 
+    /// The current session's own way to one member (docs/adr/0085, section 3.4).
+    public func transmitTo(peer: String, member: String, bytes: [UInt8]) -> TransportFailure? {
+        guard let inbox = state.withLock({ $0.current?.inbox }) else {
+            return TransportFailure(retryable: true, message: "the session to the router is being reopened")
+        }
+        return inbox.transmitTo(peer: peer, member: member, bytes: bytes)
+    }
+
     /// Stop reopening and close the current session. Closing twice does nothing the second time.
     public func close() {
         let (current, timer) = state.withLock { state -> (ZenohInbox?, (any ZenohTimer)?) in
