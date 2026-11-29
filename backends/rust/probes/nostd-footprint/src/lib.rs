@@ -172,7 +172,7 @@ mod compiled_documents {
     use sce_nostd_compiled_machine::{
         ReactiveSessionActions, ReactiveSessionEvent, ReactiveSessionPolicy,
     };
-    #[cfg(feature = "second-machine")]
+    #[cfg(feature = "compiled-second-machine")]
     use sce_nostd_compiled_second::{
         CompiledLinkProbeActions, CompiledLinkProbeEvent, CompiledLinkProbePolicy,
     };
@@ -250,7 +250,7 @@ mod compiled_documents {
         }
     }
 
-    #[cfg(feature = "second-machine")]
+    #[cfg(feature = "compiled-second-machine")]
     impl CompiledLinkProbeActions for ProbeHost {
         fn link_down(&mut self) {
             Self::call(100)
@@ -318,9 +318,9 @@ mod compiled_documents {
     }
 
     /// The second machine (sce-build/tests/fixtures/no_std/compiled_link_probe.scxml),
-    /// with `second-machine` only: the difference of the two images is what one
+    /// with `compiled-second-machine` only: the difference of the two images is what one
     /// more machine of the class costs in the form asked for.
-    #[cfg(feature = "second-machine")]
+    #[cfg(feature = "compiled-second-machine")]
     #[no_mangle]
     pub extern "C" fn sce_footprint_compiled_second() -> bool {
         drive!(

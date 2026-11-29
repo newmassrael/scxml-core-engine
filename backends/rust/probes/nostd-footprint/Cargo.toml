@@ -74,12 +74,15 @@ second-machine = ["dep:sce-nostd-queue-size-machine"]
 # or nested compound states, which links neither feature's procedures.
 plain-documents = ["dep:sce-nostd-plain-machine"]
 # A program whose documents are of the compiled class (docs/adr/0159): the first
-# machine, and with `second-machine` the second, are documents every effect of
-# which is a host call, driven as `Engine` over their tables. With
+# machine, and with `compiled-second-machine` the second, are documents every
+# effect of which is a host call, driven as `Engine` over their tables. With
 # `compiled-form` as well, each is driven as its own transition body instead,
 # so the gate weighs the two forms of the same documents on the same calls and
 # states what printing a machine as its body saves, or costs, on the target.
-compiled-documents = ["dep:sce-nostd-compiled-machine", "dep:sce-nostd-compiled-second"]
+compiled-documents = ["dep:sce-nostd-compiled-machine"]
+# The second machine of a program of the compiled class: its own feature, not
+# `second-machine`, so each image enables exactly the machines it links.
+compiled-second-machine = ["compiled-documents", "dep:sce-nostd-compiled-second"]
 compiled-form = ["compiled-documents"]
 
 # Release, because a debug build measures the inliner's day off. The consumer

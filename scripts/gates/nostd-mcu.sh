@@ -552,14 +552,15 @@ sce_footprint_weigh "plain documents" "$MACHINE_BYTES_PLAIN" "$CORE_BYTES_PLAIN"
     sce-build/tests/fixtures/no_std/compiled_link_probe.scxml >/dev/null 2>&1 \
     || sce_gate_fail "footprint probe generation (compiled documents, second machine)"
 
-# One form of the compiled documents: its images of one and two machines, whether it links the
-# engine as the form says, and its stack. Prints `one machine` and `one more` for the comparison.
+# One form of the compiled documents: its images of one and two machines (the second enabled by the
+# feature it is given), whether it links the engine as the form says, and its stack. Prints `one machine` and `one more` for the comparison.
 sce_footprint_form() {
     local label="$1" image_budget="$2" machine_budget="$3" engine="$4" stack_roots="$5" stack_budget="$6"
-    shift 6
+    local second="$7"
+    shift 7
     local one two machine linked lo hi
     one="$(sce_footprint_image "$label, one machine" "$@")"
-    two="$(sce_footprint_image "$label, two machines" "$@" --features second-machine)"
+    two="$(sce_footprint_image "$label, two machines" "$@" --features "$second")"
     machine=$(( two - one ))
     linked="$(sce_footprint_linked "$ENGINE_SYMBOL_PATTERN")"
     case "$engine" in
@@ -597,12 +598,12 @@ sce_footprint_form() {
 read -r tables_one tables_machine < <(
     sce_footprint_form "compiled documents, tables" "$IMAGE_BYTES_COMPILED_TABLES" \
         "$MACHINE_BYTES_COMPILED_TABLES" linked "$STACK_ROOTS_COMPILED_TABLES" \
-        "$STACK_BYTES_COMPILED_TABLES" --features compiled-documents
+        "$STACK_BYTES_COMPILED_TABLES" compiled-second-machine --features compiled-documents
 ) || sce_gate_fail "MCU compiled documents, tables form"
 read -r compiled_one compiled_machine < <(
     sce_footprint_form "compiled documents, bodies" "$IMAGE_BYTES_COMPILED_FORM" \
         "$MACHINE_BYTES_COMPILED_FORM" absent "$STACK_ROOTS_COMPILED_FORM" \
-        "$STACK_BYTES_COMPILED_FORM" --features compiled-form
+        "$STACK_BYTES_COMPILED_FORM" compiled-second-machine --features compiled-form
 ) || sce_gate_fail "MCU compiled documents, compiled form"
 [[ "$tables_one$compiled_one" =~ ^[0-9]+$ ]] || sce_gate_fail "MCU compiled documents gave no figure"
 (( STACK_BYTES_COMPILED_FORM <= STACK_BYTES_COMPILED_TABLES )) \
