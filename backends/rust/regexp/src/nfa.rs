@@ -14,14 +14,11 @@
 
 use core::cmp::Ordering;
 
-#[cfg(feature = "build")]
-use alloc::vec::Vec;
-
 use icu_properties::props::{GeneralCategory, GeneralCategoryGroup};
 use icu_properties::CodePointMapData;
 
 #[cfg(feature = "build")]
-use crate::bytes::{complement, merged, scalar_values, Step};
+use crate::bytes::Step;
 
 /// The most states a storage is read as holding: a slot of an exit list is a state's index times
 /// two plus one, and stays clear of `LINK`.
@@ -198,27 +195,16 @@ impl Class {
         (self.first, self.len)
     }
 
-    /// The code points of the class, as sorted ranges none of which touches the next, surrogates
-    /// left out (docs/adr/0149, D2, item 3; D4): the ranges its text writes and the ranges the
-    /// pinned General_Category data gives the values it names, the complement of them for a
-    /// class that begins `[^`.
+    /// The ranges the class's text writes, sorted and merged, the General Category values its
+    /// `\p{..}` and `\P{..}` name, and whether it begins `[^`: what the build expands it from
+    /// (docs/adr/0149, D2, item 3).
     #[cfg(feature = "build")]
-    pub(crate) fn code_points(&self, ranges: &[Range]) -> Vec<(u32, u32)> {
+    pub(crate) fn parts<'r>(
+        &self,
+        ranges: &'r [Range],
+    ) -> (&'r [Range], GeneralCategoryGroup, bool) {
         let own = &ranges[self.first as usize..(self.first + self.len) as usize];
-        let mut held: Vec<(u32, u32)> = own.iter().map(|range| (range.first, range.last)).collect();
-        if self.categories != GeneralCategoryGroup::empty() {
-            held.extend(
-                CodePointMapData::<GeneralCategory>::new()
-                    .iter_ranges_for_group(self.categories)
-                    .map(|range| (*range.start(), *range.end())),
-            );
-        }
-        let held = merged(held);
-        scalar_values(&if self.negated {
-            complement(&held)
-        } else {
-            held
-        })
+        (own, self.categories, self.negated)
     }
 
     /// Whether code point `c` is in the class: a binary search of its ranges, then the

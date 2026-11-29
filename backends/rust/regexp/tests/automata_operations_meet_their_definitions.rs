@@ -825,6 +825,7 @@ fn the_core_walks_with_no_heap() {
         ("walk.rs", include_str!("../src/walk.rs")),
         ("simulate.rs", include_str!("../src/simulate.rs")),
         ("nfa.rs", include_str!("../src/nfa.rs")),
+        ("printed.rs", include_str!("../src/printed.rs")),
         ("syntax.rs", include_str!("../src/syntax.rs")),
         ("utf8.rs", include_str!("../src/utf8.rs")),
     ] {

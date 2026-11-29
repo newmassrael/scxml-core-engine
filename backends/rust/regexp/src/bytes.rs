@@ -16,6 +16,9 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
+use icu_properties::props::{GeneralCategory, GeneralCategoryGroup};
+use icu_properties::CodePointMapData;
+
 use crate::automaton::{Dfa, PastBound};
 use crate::nfa::{Class, Kind, Range, State, NONE};
 use crate::simulate::Regexp;
@@ -173,13 +176,13 @@ impl Compiled {
         for at in 0..self.states.len() {
             nfa.add(test == Test::Matches && at == self.accept as usize);
         }
-        let mut expanded: Vec<Option<Vec<Vec<(u8, u8)>>>> = vec![None; self.classes.len()];
+        let mut expanded: Vec<Option<Sequences>> = vec![None; self.classes.len()];
         let dot = utf8_sequences(&scalar_values(&complement(&[(0x0A, 0x0A), (0x0D, 0x0D)])));
         for (at, state) in self.states.iter().enumerate() {
             let from = at as u32;
             let [next, second] = state.out;
             let one;
-            let sequences: &Vec<Vec<(u8, u8)>> = match state.kind {
+            let sequences: &Sequences = match state.kind {
                 Kind::Split => {
                     for to in [next, second].into_iter().filter(|&to| to != NONE) {
                         nfa.empty_edge(from, to);
@@ -193,7 +196,7 @@ impl Compiled {
                 }
                 Kind::Dot => &dot,
                 Kind::Class(class) => expanded[class as usize].get_or_insert_with(|| {
-                    utf8_sequences(&self.classes[class as usize].code_points(&self.ranges))
+                    utf8_sequences(&code_points(&self.classes[class as usize], &self.ranges))
                 }),
             };
             if next != NONE {
@@ -228,8 +231,7 @@ impl Compiled {
         for class in &self.classes {
             let first = ranges.len() as u32;
             ranges.extend(
-                class
-                    .code_points(&self.ranges)
+                code_points(class, &self.ranges)
                     .into_iter()
                     .map(|(first, last)| Range::new(first, last)),
             );
@@ -315,8 +317,30 @@ fn simulate(parts: Parts<'_>, ends: (u32, u32), test: Test, text: &[u8]) -> bool
     }
 }
 
+/// The UTF-8 of a set of code points: sequences of byte ranges, each byte of a sequence read from
+/// one range ([`utf8_sequences`]).
+type Sequences = Vec<Vec<(u8, u8)>>;
+
+/// The code points of `class`, as sorted ranges none of which touches the next, surrogates left
+/// out (docs/adr/0149, D2, item 3; D4): the ranges its text writes and the ranges the pinned
+/// General_Category data gives the values it names, the complement of them for a class that
+/// begins `[^`. Only the build expands a class; a machine tests a code point against it.
+fn code_points(class: &Class, ranges: &[Range]) -> Vec<(u32, u32)> {
+    let (own, categories, negated) = class.parts(ranges);
+    let mut held: Vec<(u32, u32)> = own.iter().map(|range| (range.first, range.last)).collect();
+    if categories != GeneralCategoryGroup::empty() {
+        held.extend(
+            CodePointMapData::<GeneralCategory>::new()
+                .iter_ranges_for_group(categories)
+                .map(|range| (*range.start(), *range.end())),
+        );
+    }
+    let held = merged(held);
+    scalar_values(&if negated { complement(&held) } else { held })
+}
+
 /// `ranges` sorted, every two that overlap or touch made one.
-pub(crate) fn merged(mut ranges: Vec<(u32, u32)>) -> Vec<(u32, u32)> {
+fn merged(mut ranges: Vec<(u32, u32)>) -> Vec<(u32, u32)> {
     ranges.sort_unstable();
     let mut kept: Vec<(u32, u32)> = Vec::with_capacity(ranges.len());
     for (first, last) in ranges {
@@ -332,7 +356,7 @@ pub(crate) fn merged(mut ranges: Vec<(u32, u32)>) -> Vec<(u32, u32)> {
 }
 
 /// The code points up to U+10FFFF that none of `ranges` holds, `ranges` sorted and apart.
-pub(crate) fn complement(ranges: &[(u32, u32)]) -> Vec<(u32, u32)> {
+fn complement(ranges: &[(u32, u32)]) -> Vec<(u32, u32)> {
     let mut out = Vec::new();
     let mut next = 0u32;
     for &(first, last) in ranges {
@@ -348,7 +372,7 @@ pub(crate) fn complement(ranges: &[(u32, u32)]) -> Vec<(u32, u32)> {
 }
 
 /// The Unicode scalar values of `ranges`: every code point up to U+10FFFF but the surrogates.
-pub(crate) fn scalar_values(ranges: &[(u32, u32)]) -> Vec<(u32, u32)> {
+fn scalar_values(ranges: &[(u32, u32)]) -> Vec<(u32, u32)> {
     let (low, high) = SURROGATES;
     let mut out = Vec::new();
     for &(first, last) in ranges {
@@ -376,7 +400,7 @@ pub(crate) fn scalar_values(ranges: &[(u32, u32)]) -> Vec<(u32, u32)> {
 /// encodings differ in length, then where they differ in a leading byte while the bytes after it
 /// do not each cover their whole range, until the code points of each part are every sequence of
 /// the bytes between the encodings of its first and its last.
-pub(crate) fn utf8_sequences(ranges: &[(u32, u32)]) -> Vec<Vec<(u8, u8)>> {
+fn utf8_sequences(ranges: &[(u32, u32)]) -> Sequences {
     let mut out = Vec::new();
     let mut pending: Vec<(u32, u32)> = ranges.iter().rev().copied().collect();
     'next: while let Some((first, last)) = pending.pop() {
