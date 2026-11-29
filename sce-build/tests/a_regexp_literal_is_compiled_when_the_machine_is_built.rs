@@ -191,7 +191,7 @@ fn a_regexp_past_its_deterministic_bound_is_printed_as_thompsons_automaton() {
         layer = layer
             .iter()
             .flat_map(|text| {
-                [b'a', b'b'].into_iter().map(move |letter| {
+                b"ab".iter().map(move |&letter| {
                     let mut longer = text.clone();
                     longer.push(letter);
                     longer
