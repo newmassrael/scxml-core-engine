@@ -170,7 +170,7 @@ fn fields_with_a_gate_that_is_checked(path: &Path) -> BTreeSet<String> {
 /// What the document's XML declares as derived, read without the model: the
 /// elements named by `sce:length-field`, by `count=` on a `<sce:repeat>`, by
 /// `sce:length-from`, by the tag of a `<sce:variant>` that has a tag of its
-/// own, the flag a `<sce:tlv-chain terminate-on="entry-flag">` ends on, and the
+/// own (the flags it covers where it leaves flags out, docs/adr/0100 §1.1), the flag a `<sce:tlv-chain terminate-on="entry-flag">` ends on, and the
 /// flag a field is gated on in the plain `sce:present-if` form.
 fn declared_in_xml(path: &Path) -> BTreeSet<ElementId> {
     let text = std::fs::read_to_string(path).expect("the document");
@@ -211,7 +211,30 @@ fn declared_in_xml(path: &Path) -> BTreeSet<ElementId> {
         }
         if is_sce(&node, "variant") {
             if let Some(tag) = node.attribute("tag") {
-                if !peeks.contains(tag.split('.').next().unwrap_or(tag)) {
+                if let Some(except) = node.attribute("tag-except") {
+                    // The tag is the whole carrier with the excepted flags left
+                    // out: the arm writes every flag it covers, and the excepted
+                    // ones keep their roles.
+                    let left_out: BTreeSet<&str> = except
+                        .split_whitespace()
+                        .filter_map(|path| path.split_once('.').map(|(_, flag)| flag))
+                        .collect();
+                    let carrier = doc
+                        .descendants()
+                        .find(|n| is_sce(n, "flags") && n.attribute("id") == Some(tag))
+                        .expect("a tag that leaves flags out is a flags carrier");
+                    declared.extend(
+                        carrier
+                            .children()
+                            .filter(|f| is_sce(f, "flag"))
+                            .filter_map(|f| f.attribute("name"))
+                            .filter(|flag| !left_out.contains(flag))
+                            .map(|flag| ElementId::Flag {
+                                field: tag.to_string(),
+                                flag: flag.to_string(),
+                            }),
+                    );
+                } else if !peeks.contains(tag.split('.').next().unwrap_or(tag)) {
                     declared.insert(reference(tag));
                 }
             }
