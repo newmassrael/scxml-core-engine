@@ -4147,6 +4147,7 @@ impl crate::forge::generator::RustHeldCodecs for HeldFrom<'_> {
                 let path = crate::forge::generator::RustCodecPath {
                     module: format!("{HARNESS_FIXTURES}::{}", from.module),
                     type_name: from.type_name.clone(),
+                    variant: plan.model.variant.is_some(),
                 };
                 read(plan, &path, &mut HeldFrom { imported, include })
             },
@@ -4705,6 +4706,7 @@ fn fold_case_rows(
             let rust_path = crate::forge::generator::RustCodecPath {
                 module: format!("{HARNESS_FIXTURES}::{}", fixture.name),
                 type_name: type_name.clone(),
+                variant: matches!(codec_plan, CodecPlan::Positional(plan) if plan.model.variant.is_some()),
             };
             let cpp_path = crate::forge::generator::CppCodecPath::new(type_name.clone());
             let python_path = crate::forge::generator::PythonCodecPath::new(&fixture.name);

@@ -177,6 +177,9 @@ pub(crate) struct CodecPath {
     pub module: String,
     /// The name of its types (`CodecX`, of `CodecXParts` and `CodecXSource`).
     pub type_name: String,
+    /// Whether the codec has a variant, whose source trait then presents the
+    /// arm alone and the trait of its envelope its fields (docs/adr/0171).
+    pub variant: bool,
 }
 
 impl CodecPath {
@@ -184,9 +187,30 @@ impl CodecPath {
         format!("{}::{}Parts", self.module, self.type_name)
     }
 
+    /// The source trait, which presents the arm of a variant (`body`).
     fn source(&self) -> String {
         format!("{}::{}Source", self.module, self.type_name)
     }
+
+    /// The trait the accessors of the codec's fields are declared by
+    /// ([`fields_trait_name`]).
+    fn fields_source(&self) -> String {
+        format!(
+            "{}::{}",
+            self.module,
+            fields_trait_name(&self.type_name, self.variant)
+        )
+    }
+}
+
+/// The name of the trait that declares the accessors of the fields of the codec
+/// whose types are named `type_name`, which a call of one by the trait's path
+/// names: `{Codec}EnvelopeSource` for a codec with a variant, whose
+/// `{Codec}Source` then declares the arm alone (docs/adr/0171), and
+/// `{Codec}Source` otherwise. The one rule of every such call the printer
+/// writes, of the codec itself, of a codec it holds and of a harness's.
+fn fields_trait_name(type_name: &str, variant: bool) -> String {
+    format!("{type_name}{}Source", if variant { "Envelope" } else { "" })
 }
 
 /// What a held codec is read with: its plan, its path and the codecs it holds in
@@ -1249,7 +1273,7 @@ fn element_equal(
     fresh: &mut usize,
 ) -> Result<String, String> {
     let accessor = filters::to_snake_case(element.field.id.clone());
-    let read = |v: &str| format!("{}::{accessor}({v})", path.source());
+    let read = |v: &str| format!("{}::{accessor}({v})", path.fields_source());
     let (left, right) = (read(a), read(b));
     if !matches!(element.value, Value::Body { .. } | Value::List { .. }) {
         return Ok(format!("{left} == {right}"));
@@ -1365,7 +1389,7 @@ fn group_equal(
     Ok(format!(
         "match ({src}::{accessor}({a}), {src}::{accessor}({b})) {{ {} }}",
         arms.join(", "),
-        src = path.source()
+        src = path.fields_source()
     ))
 }
 
@@ -2214,14 +2238,9 @@ impl<'a> Plan<'a> {
             ),
             trait_path: format!("super::{}::{}Source", import.namespace, import.type_name),
             fields_trait_path: format!(
-                "super::{}::{}{}Source",
+                "super::{}::{}",
                 import.namespace,
-                import.type_name,
-                if import.codec_variant.is_some() {
-                    "Envelope"
-                } else {
-                    ""
-                }
+                fields_trait_name(&import.type_name, import.codec_variant.is_some())
             ),
             overrides_path: format!("super::{}::{}Overrides", import.namespace, import.type_name),
             parts_type: format!(
@@ -2768,11 +2787,7 @@ impl<'a> Plan<'a> {
     /// ([`Self::envelope_trait`]) where the codec has a variant, whose source
     /// trait then declares the arm alone, and the source trait otherwise.
     fn fields_trait(&self) -> String {
-        if self.m().variant.is_some() {
-            self.envelope_trait()
-        } else {
-            self.trait_name.clone()
-        }
+        fields_trait_name(self.name(), self.m().variant.is_some())
     }
 
     /// The pattern that binds `_b` to the body of `arm` in the value of the

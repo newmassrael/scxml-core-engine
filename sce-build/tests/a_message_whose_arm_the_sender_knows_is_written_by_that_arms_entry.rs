@@ -598,7 +598,8 @@ const ARM_NAMED_SOURCE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
     <data id="msg_id" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
     <sce:variant tag="msg_id">
       <sce:arm value="0x01" type="source"/>
-      <sce:arm value="0x02" type="codec_variant_session_close"/>
+      <sce:arm value="0x02" type="codec_variant_session_close" default="true"/>
+      <sce:default type="codec_variant_session_close"/>
     </sce:variant>
   </datamodel>
 </scxml>"#;
