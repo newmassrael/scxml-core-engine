@@ -1,0 +1,157 @@
+# ADR 0172 — A statechart reads what its host holds as inputs, sampled once per turn, and the turn's instant as `_x.now_ms`
+
+- Status: Proposed (2026-11-30) under the owner's standing rule (the most long-term correct, textbook structure, cost
+  ignored; decided, not asked), by the session that holds ADR 0168. Written for ADR 0168's stage 2, at the request of a
+  downstream bare-metal consumer whose merged transport chart re-arms a lease and a keep-alive lazily: a receipt
+  stores one word in the host's row and touches neither the machine nor a timer, and the timer event, when it comes
+  due, reads that word and either re-arms for the time left or expires.
+- Landed: nothing. No step of "Order of work" is built.
+- Date: 2026-11-30
+- Amends (each gains an "Amended by: ADR 0172" line in the landing that moves it):
+  - `docs/SCE_ACCEPTED_SUBSET.md` §2.15 (the `sce-static` data model): `sce:direction="in"` on a statechart's
+    `<data>`, refused today, is an input (D1, D2);
+  - `docs/SCE_ACCEPTED_SUBSET.md` §2.15, where it lists the platform's variables under `_x` (`_x.limits`,
+    `_x.principal`): `_x.now_ms` (D3);
+  - ADR 0168, decision 2 and "Order of the changes" step 6: stage 2's compiled form reads inputs and the instant as
+    the table form does, and keeps the table form's host interface for time (D5, D6).
+- Related: ADR 0109 D12 (a value the deployment supplies, read when the machine starts), ADR 0050 (`_x.limits`),
+  ADR 0116 D3 (`_x.principal`), ADR 0108 D10 (a lane refuses by name what it does not yet lower), ADR 0156
+  (the model generator), W3C SCXML §5.10 (system variables) and §6.2 (delayed delivery).
+
+## Context
+
+A `sce-static` statechart reads three kinds of value today: its own variables, which only its executable content
+writes; an event's payload, `_event.data`, while the event is processed; and values the platform fixes, the
+bounds (`_x.limits.<name>`, ADR 0050) and the configuration a deployment supplies (`sce:from="deployment"`,
+ADR 0109 D12), read when the machine starts and never again.
+
+A protocol's timers need a fourth: a value the host keeps changing between turns and the machine reads only when it
+decides. The lease of a session is the example. Zenoh expires a peer exactly one lease after it was last heard; a
+receipt is the hot path, so it must not re-arm a timer, and the consumer's ruling (2026-11-29) is a lazy re-arm: the
+receipt stores the instant it was heard in the host's row, and the lease event, when it comes due, compares that
+instant with now and either re-arms for the time left or expires. The machine therefore needs (a) the host's word,
+read when the event is processed, and (b) the instant now, on the clock the delay is measured on.
+
+Neither exists. `sce:direction="in"` on a statechart's `<data>` is refused, on the ground that "nothing lowers such a
+write": the reading was the host writing into the machine's memory, which would change data outside a step and has
+no place in Appendix D. A value carried on the event would put the word back on the timer path the ruling removes.
+And no expression reads the clock: a relative `delayexpr` computed from the event's processing time drifts by however
+late the host ran the tick, and the drifts add up over the re-arms, so the expiry is not one lease after the last
+receipt but that plus every lateness since.
+
+The engine already fixes what "now" means. `EngineCore::open_turn` reads the machine's `SceClock` once when a turn
+opens (a call of the host into the machine: an event sent, a tick, the start) and judges every deadline and arms every
+delay of the turn against that one reading, because reading it per statement was measured to reorder two sends of one
+`<onentry>` and to let a slow tick chase its own deadlines. The instant a document needs is that reading.
+
+## Decision
+
+### D1. An input is a value the host provides, declared as `sce:direction="in"`
+
+`<data id="heard_ms" sce:type="uint64" sce:direction="in"/>` declares an input: a value the host holds and the machine
+reads. It is the word SCE already uses for a value a forge kind is given (a transform's or a condition's input), now
+for a statechart as well.
+
+- **It is read-only.** No `<assign>`, `<sce:append>`, map write or nested place writes it
+  (`validation/input-assigned`), as a deployment value is not written (ADR 0109 D12).
+- **It has no value of the document's.** An `expr`, content or a `<sce:set>` on it is refused
+  (`validation/input-initialized`): the host's value is the only one.
+- **Its type** is a fixed-width integer, `bool` or an imported enum. Any other type is refused
+  (`validation/input-type`, naming the accepted ones). A text, a byte string, a record, a list or a map would need a
+  borrow from the host for the length of a turn, which is a decision of its own; an amendment widens the list when a
+  consumer needs one.
+- **It is part of the machine's interface, not of its state.** The manifest lists each input with its type. A saved
+  state holds no value of it, a snapshot shows none, and a restore reads the host's current value at its first turn.
+
+### D2. An input is sampled once per turn, when the turn opens
+
+A turn reads each input the document declares once, when it opens, at the point where it reads the clock
+(`open_turn`), and every read of the input in the turn's macrosteps sees that value. A host action the turn performs
+cannot change what the turn reads, and two guards of one turn never see two values. This is the synchronous
+hypothesis of the reactive languages (an instant's inputs are fixed for the instant), and the reading SCE already
+makes of the clock. Reading lazily, at an input's first read in the turn, was considered and refused: a host action
+run earlier in the same turn could then change what the document sees, and the value would depend on the order of the
+document's own statements.
+
+An input that the document declares and never reads is refused (`validation/input-unread`), so a sample is never a
+host call for nothing.
+
+### D3. `_x.now_ms` is the turn's instant
+
+`_x.now_ms` is a `uint64`, the reading of the machine's `SceClock` the turn opened with, in milliseconds since that
+clock's origin: the instant every `<send delay>` of the turn is measured from and every deadline of the turn is judged
+against. It is the platform's variable under `_x`, beside `_x.limits` and `_x.principal`, which no document declares
+and no statement writes. It is the same in every read of one turn and never lower in a later turn (an `SceClock` is
+non-decreasing). So `delayexpr="(t - _x.now_ms) + 'ms'"` arms an event that comes due at the instant `t` exactly,
+however late the turn ran, and the lease of the context is written:
+
+```xml
+<transition event="lease.check" cond="_x.now_ms &lt; heard_ms + lease_ms" type="internal">
+  <send event="lease.check" id="lease" delayexpr="(heard_ms + lease_ms - _x.now_ms) + 'ms'"/>
+</transition>
+<transition event="lease.check" target="Closing"/>
+```
+
+### D4. The host interface
+
+- **Rust**: the machine's actions trait (`<Machine>Actions`, §2.11, the one interface a host implements) has one method per
+  input, `fn heard_ms(&self) -> u64`, named as the input is. An input whose name an action of the machine also takes
+  is refused where the names are compared (`sce-build/src/forge/declared_names.rs`). The policy holds the turn's
+  sample.
+- **C11**: the actions vtable has one function pointer per input, `uint64_t (*heard_ms)(void *user_data)`.
+- **The Interpreter**: the native action host answers an input by name, and a scenario sets inputs with a step
+  `{"inputs": {"heard_ms": 1200}}`, which holds from the next turn on.
+- **`_x.now_ms`** needs nothing of the host: it is the clock the host already installs (`set_clock`, a manual
+  clock it advances, or the HAL's).
+
+### D5. Both forms read them alike (ADR 0168)
+
+The table form and the compiled form read an input and `_x.now_ms` through the same policy, sampled at the same
+point, and ADR 0168's differential test drives both with the same host answers and the same clock. Stage 2 of ADR 0168
+keeps the table form's host interface for time under the same names: `next_ready_at()` (the earliest pending delayed
+send, on the machine's clock), `time_until_next_scheduled_ms()`, `tick()`, `advance_time_ms()` on a manual clock, and
+`now_ms()`. A host that keeps the next deadline of a row in one word stores `next_ready_at()`. The pending delayed
+sends are held in the `PullScheduler` whose capacity the generator already derives from the document.
+
+### D6. Analyses read an input as any value of its type
+
+The static checker and the interval analysis read an input as the whole range of its type, and `_x.now_ms` as the
+whole range of `uint64`. The model generator (ADR 0156) gives each input a value of its type chosen anew at every
+turn, and `_x.now_ms` a value chosen at every turn that is not lower than the last.
+
+### D7. Lanes
+
+Rust (the table form, then the compiled form) and the Interpreter first; C11 next; every other lane refuses an input
+and `_x.now_ms` by name until its own landing (`generate/unsupported-feature`, naming this record), as ADR 0108 D10 has
+each lane refuse a map.
+
+## Alternatives considered
+
+- **The host writes the machine's variable between turns.** Data would change outside a step, invisible to Appendix
+  D, to the saved state (written or not?) and to both analyses. Refused; this is the reading the old refusal of
+  `sce:direction="in"` was right to refuse.
+- **The value on the timer's event.** The host would have to rewrite a pending event on every receipt, which is the
+  timer work on the receive path the ruling removes. Refused.
+- **A new attribute, `sce:source="host"`** (this record's first draft, sent to the consumer on 2026-11-29). SCE already
+  has the word for a value a component is given. Refused for `sce:direction="in"`.
+- **A declared clock datum** (`<data sce:source="clock">`, the same draft). A second declaration of time could be read
+  differently from the clock the scheduler measures delays on. Refused for the platform's `_x.now_ms`.
+- **A new due interface** (`next_due`, `fire_due`, the same draft). The table engine already answers the question by
+  other names, and two forms of one machine keep one interface. Refused for D5.
+- **Sampling at the first read in the turn.** Refused in D2.
+- **A relative re-arm**, `delayexpr="(heard_ms - armed_heard_ms) + 'ms'"`, with no clock read. It is measured from
+  when the event is processed, so each late tick adds its lateness to every later expiry. Refused for D3's absolute
+  form.
+
+## Order of work
+
+1. This record, Proposed.
+2. `sce-build`: the parser accepts `sce:direction="in"` on a `sce-static` statechart's `<data>` with D1's refusals,
+   the type context reads inputs and `_x.now_ms`, D2's unread refusal, the manifest's list; each new code in the
+   accepted subset's appendix.
+3. Rust, the table form: the actions trait's methods, the sample in `open_turn`, `_x.now_ms` from the latched
+   reading; a scenario driving a lease re-armed lazily under a manual clock.
+4. The Interpreter, and the scenario step of D4, run against Rust's on the same scenarios.
+5. Rust, the compiled form, in ADR 0168's stage 2, under its differential test.
+6. The model generator (D6).
+7. C11; then each other lane, each removing its refusal.
