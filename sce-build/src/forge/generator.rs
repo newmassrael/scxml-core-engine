@@ -17394,6 +17394,12 @@ fn render_codec(
                     body_encode_args_first,
                     body_encode_args_with_leading_comma,
                 ) = combine_arm_call_args(&arm_flag_bind_args);
+                // docs/adr/0100 §1.2: a body whose tag its caller supplies is
+                // handed it at an arm as at an embed, after its flag inputs.
+                let body_decode_args_after_cursor = format!(
+                    "{body_decode_args_after_cursor}{}",
+                    arm_caller_tag_arg_decode(arm_import, m, lang)
+                );
                 let mut obj = serde_json::Map::new();
                 // The tag of a caller-tag variant's value, as the accessor
                 // that returns it writes it: the arm's declared tag, from the
@@ -17606,6 +17612,10 @@ fn render_codec(
                     body_encode_args_first,
                     body_encode_args_with_leading_comma,
                 ) = combine_arm_call_args(&default_flag_bind_args);
+                let body_decode_args_after_cursor = format!(
+                    "{body_decode_args_after_cursor}{}",
+                    arm_caller_tag_arg_decode(default_import, m, lang)
+                );
                 let mut obj = serde_json::Map::new();
                 obj.insert("variant_name".into(), variant_arm_name(None).into());
                 // Owned-projection mirror for the default arm. The match
@@ -21797,6 +21807,30 @@ fn compute_flag_input_call_args(
 /// validator should have already raised. The compile failure that
 /// follows surfaces the missing arg visibly rather than emitting a
 /// silently-wrong default.
+/// docs/adr/0100 §1.2: the tag an arm's or the default arm's body is handed
+/// where it is a variant whose tag its caller supplies: the bits of the flag
+/// its import's `<sce:variant-dispatch>` names, read from the carrier the
+/// decode has read, as an embed's are ([`caller_tag_arg_decode`]); nothing
+/// for any other body.
+fn arm_caller_tag_arg_decode(
+    imp: &ImportContext,
+    parent: &CodecModel,
+    lang: crate::generator::Language,
+) -> String {
+    if !imp.codec_variant_is_caller_tag {
+        return String::new();
+    }
+    let carrier = imp
+        .embed_dispatch
+        .as_ref()
+        .and_then(|d| d.flag_source.split_once('.'))
+        .and_then(|(carrier, _)| parent.fields.iter().find(|f| f.id == carrier.trim()));
+    match carrier {
+        Some(carrier) => caller_tag_arg_decode(carrier, imp, parent, lang),
+        None => String::new(),
+    }
+}
+
 fn caller_tag_arg_decode(
     _field: &CodecField,
     imp: &ImportContext,
