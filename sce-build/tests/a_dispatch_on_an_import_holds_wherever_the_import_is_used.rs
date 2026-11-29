@@ -155,12 +155,17 @@ const AT_ARM: &str = r#"<sce:variant-dispatch flag="hdr.enc"/>"#;
 const AT_DEFAULT: &str = r#"<sce:variant-dispatch flag="hdr.alt"/>"#;
 
 fn compile(docs: &Documents, name: &str, text: &str, lang: Language) -> Result<(), ForgeError> {
+    // Go qualifies every import by its module, so a Go compile names one.
+    let options = sce_build::ForgeCompileOptions {
+        go_module_prefix: Some("example.com/generated".to_string()),
+        ..Default::default()
+    };
     sce_build::compile_forge_with_imports(
         text,
         sce_build::DocumentLabel::symmetric(name),
         lang,
         docs.dir(),
-        &sce_build::ForgeCompileOptions::default(),
+        &options,
     )
     .map(|_| ())
     .map_err(|located| located.error)
