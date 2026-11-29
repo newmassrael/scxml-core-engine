@@ -1,7 +1,7 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: bec55a739a978393373f092e4359b5baae882ff212aa68565192d826d6196642
+// source-hash: 8d9da962028ececfaac0647a8d2e7567205f2c75fc2909b67119f5545a9b7f34
 // source: sce:std/mesh/causal_cut.scxml
-// SCE-MAP: causal_cut.scxml:22 :: _forge_body
+// SCE-MAP: causal_cut.scxml:39 :: _forge_body
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="algorithm")
 // Runtime: none
@@ -17,46 +17,84 @@ public enum CausalCut {
     public static func causalCut(_ members: UInt32, _ known: [CausalKnownPayload]) -> [CausalEntryPayload] {
         var holders: [EnvelopeIdPayload] = []
         holders.reserveCapacity(64)
-        var counted: Bool = false
+        var named: [EnvelopeIdPayload] = []
+        named.reserveCapacity(64)
+        var firstHi: UInt64 = 0
+        var firstLo: UInt64 = 0
+        var found: Bool = false
         for mark in known {
-            counted = false
+            found = false
             for holder in holders {
                 if holder.hi == mark.holderHi && holder.lo == mark.holderLo {
-                    counted = true
+                    found = true
                 }
             }
-            if !counted {
+            if !found {
+                if holders.count == 0 {
+                    firstHi = mark.holderHi
+                    firstLo = mark.holderLo
+                }
                 let member: EnvelopeIdPayload = EnvelopeIdPayload(hi: mark.holderHi, lo: mark.holderLo)
                 holders.append(member)
+            }
+            if mark.holderHi == firstHi && mark.holderLo == firstLo {
+                found = false
+                for told in named {
+                    if told.hi == mark.hi && told.lo == mark.lo {
+                        found = true
+                    }
+                }
+                if !found {
+                    let column: EnvelopeIdPayload = EnvelopeIdPayload(hi: mark.hi, lo: mark.lo)
+                    named.append(column)
+                }
             }
         }
         var out: [CausalEntryPayload] = []
         out.reserveCapacity(64)
         if UInt32(truncatingIfNeeded: holders.count) >= members {
-            var done: Bool = false
+            var listed: [EnvelopeIdPayload] = []
+            listed.reserveCapacity(64)
+            var fresh: Bool = false
             var low: UInt64 = 0
-            var value: UInt64 = 0
             for author in known {
-                done = false
-                for cut in out {
-                    if cut.hi == author.hi && cut.lo == author.lo {
-                        done = true
+                fresh = false
+                for candidate in named {
+                    if candidate.hi == author.hi && candidate.lo == author.lo {
+                        fresh = true
                     }
                 }
-                if !done {
-                    low = author.seq
-                    for peer in holders {
-                        value = 0
-                        for entry in known {
-                            if entry.holderHi == peer.hi && entry.holderLo == peer.lo && entry.hi == author.hi && entry.lo == author.lo {
-                                value = entry.seq
-                            }
-                        }
-                        if value < low {
-                            low = value
+                if fresh {
+                    for seen in listed {
+                        if seen.hi == author.hi && seen.lo == author.lo {
+                            fresh = false
                         }
                     }
-                    if low > 0 {
+                }
+                if fresh {
+                    let judged: EnvelopeIdPayload = EnvelopeIdPayload(hi: author.hi, lo: author.lo)
+                    listed.append(judged)
+                    low = author.seq
+                    var naming: [EnvelopeIdPayload] = []
+                    naming.reserveCapacity(64)
+                    for entry in known {
+                        if entry.hi == author.hi && entry.lo == author.lo {
+                            if entry.seq < low {
+                                low = entry.seq
+                            }
+                            found = false
+                            for namer in naming {
+                                if namer.hi == entry.holderHi && namer.lo == entry.holderLo {
+                                    found = true
+                                }
+                            }
+                            if !found {
+                                let signer: EnvelopeIdPayload = EnvelopeIdPayload(hi: entry.holderHi, lo: entry.holderLo)
+                                naming.append(signer)
+                            }
+                        }
+                    }
+                    if naming.count == holders.count && low > 0 {
                         let stable: CausalEntryPayload = CausalEntryPayload(hi: author.hi, lo: author.lo, seq: low)
                         out.append(stable)
                     }

@@ -1,8 +1,8 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: e4fee0c281c307b607a3c3345cfe1a714126d8c0a2b108c63ccb1fcaf291ebc7
+// source-hash: 07efdaec87010b32b964601ab49123dbe1bd0cc360a9d526376067b508d0ea16
 // source: causal_cut.scxml
-#![doc = "SCE-MAP: causal_cut.scxml:22 :: _forge_body"]
-// SCE-MAP: causal_cut.scxml:22 :: _forge_body
+#![doc = "SCE-MAP: causal_cut.scxml:39 :: _forge_body"]
+// SCE-MAP: causal_cut.scxml:39 :: _forge_body
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="algorithm")
 // Runtime: none
@@ -27,53 +27,94 @@ pub fn causal_cut(
     out: &mut SceOwnedList<causal_entry::CausalEntryPayload, 64>,
 ) -> Result<(), CapacityExceeded> {
     let mut holders = SceOwnedList::<envelope_id::EnvelopeIdPayload, 64>::with_capacity(64);
-    let mut counted: bool = false;
+    let mut named = SceOwnedList::<envelope_id::EnvelopeIdPayload, 64>::with_capacity(64);
+    let mut first_hi: u64 = 0;
+    let mut first_lo: u64 = 0;
+    let mut found: bool = false;
     for &mark in known.iter() {
-        counted = false;
+        found = false;
         for &holder in holders.iter() {
             if holder.hi == mark.holder_hi && holder.lo == mark.holder_lo {
-                counted = true;
+                found = true;
             }
         }
-        if !counted {
+        if !found {
+            if holders.len() == 0 {
+                first_hi = mark.holder_hi;
+                first_lo = mark.holder_lo;
+            }
             let member = envelope_id::EnvelopeIdPayload {
                 hi: mark.holder_hi,
                 lo: mark.holder_lo,
             };
             holders.push(member)?;
         }
+        if mark.holder_hi == first_hi && mark.holder_lo == first_lo {
+            found = false;
+            for &told in named.iter() {
+                if told.hi == mark.hi && told.lo == mark.lo {
+                    found = true;
+                }
+            }
+            if !found {
+                let column = envelope_id::EnvelopeIdPayload {
+                    hi: mark.hi,
+                    lo: mark.lo,
+                };
+                named.push(column)?;
+            }
+        }
     }
     out.clear();
     out.reserve(64);
     if holders.len() as u32 >= members {
-        let mut done: bool = false;
+        let mut listed = SceOwnedList::<envelope_id::EnvelopeIdPayload, 64>::with_capacity(64);
+        let mut fresh: bool = false;
         let mut low: u64 = 0;
-        let mut value: u64 = 0;
         for &author in known.iter() {
-            done = false;
-            for &cut in out.iter() {
-                if cut.hi == author.hi && cut.lo == author.lo {
-                    done = true;
+            fresh = false;
+            for &candidate in named.iter() {
+                if candidate.hi == author.hi && candidate.lo == author.lo {
+                    fresh = true;
                 }
             }
-            if !done {
-                low = author.seq;
-                for &peer in holders.iter() {
-                    value = 0;
-                    for &entry in known.iter() {
-                        if entry.holder_hi == peer.hi
-                            && entry.holder_lo == peer.lo
-                            && entry.hi == author.hi
-                            && entry.lo == author.lo
-                        {
-                            value = entry.seq;
-                        }
-                    }
-                    if value < low {
-                        low = value;
+            if fresh {
+                for &seen in listed.iter() {
+                    if seen.hi == author.hi && seen.lo == author.lo {
+                        fresh = false;
                     }
                 }
-                if low > 0 {
+            }
+            if fresh {
+                let judged = envelope_id::EnvelopeIdPayload {
+                    hi: author.hi,
+                    lo: author.lo,
+                };
+                listed.push(judged)?;
+                low = author.seq;
+                let mut naming =
+                    SceOwnedList::<envelope_id::EnvelopeIdPayload, 64>::with_capacity(64);
+                for &entry in known.iter() {
+                    if entry.hi == author.hi && entry.lo == author.lo {
+                        if entry.seq < low {
+                            low = entry.seq;
+                        }
+                        found = false;
+                        for &namer in naming.iter() {
+                            if namer.hi == entry.holder_hi && namer.lo == entry.holder_lo {
+                                found = true;
+                            }
+                        }
+                        if !found {
+                            let signer = envelope_id::EnvelopeIdPayload {
+                                hi: entry.holder_hi,
+                                lo: entry.holder_lo,
+                            };
+                            naming.push(signer)?;
+                        }
+                    }
+                }
+                if naming.len() == holders.len() && low > 0 {
                     let stable = causal_entry::CausalEntryPayload {
                         hi: author.hi,
                         lo: author.lo,

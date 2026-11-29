@@ -1,7 +1,7 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: e4fee0c281c307b607a3c3345cfe1a714126d8c0a2b108c63ccb1fcaf291ebc7
+// source-hash: 07efdaec87010b32b964601ab49123dbe1bd0cc360a9d526376067b508d0ea16
 // source: causal_cut.scxml
-// SCE-MAP: causal_cut.scxml:22 :: _forge_body
+// SCE-MAP: causal_cut.scxml:39 :: _forge_body
 
 // SCE Forge: Auto-generated from Extended SCXML (sce:kind="algorithm")
 // Runtime: none
@@ -23,45 +23,80 @@ import com.sce.generated.envelope_id.*
 
 fun causalCut(members: UInt, known: List<CausalKnownPayload>): List<CausalEntryPayload> {
     val holders = ArrayList<EnvelopeIdPayload>(64)
-    var counted: Boolean = false
+    val named = ArrayList<EnvelopeIdPayload>(64)
+    var firstHi: ULong = 0.toULong()
+    var firstLo: ULong = 0.toULong()
+    var found: Boolean = false
     for (mark in known) {
-        counted = false
+        found = false
         for (holder in holders) {
             if (holder.hi == mark.holderHi && holder.lo == mark.holderLo) {
-                counted = true
+                found = true
             }
         }
-        if (!counted) {
+        if (!found) {
+            if (holders.size == 0) {
+                firstHi = mark.holderHi
+                firstLo = mark.holderLo
+            }
             var member = EnvelopeIdPayload(hi = mark.holderHi, lo = mark.holderLo)
             holders.add(member)
+        }
+        if (mark.holderHi == firstHi && mark.holderLo == firstLo) {
+            found = false
+            for (told in named) {
+                if (told.hi == mark.hi && told.lo == mark.lo) {
+                    found = true
+                }
+            }
+            if (!found) {
+                var column = EnvelopeIdPayload(hi = mark.hi, lo = mark.lo)
+                named.add(column)
+            }
         }
     }
     val out = ArrayList<CausalEntryPayload>(64)
     if (holders.size.toUInt() >= members) {
-        var done: Boolean = false
+        val listed = ArrayList<EnvelopeIdPayload>(64)
+        var fresh: Boolean = false
         var low: ULong = 0.toULong()
-        var value: ULong = 0.toULong()
         for (author in known) {
-            done = false
-            for (cut in out) {
-                if (cut.hi == author.hi && cut.lo == author.lo) {
-                    done = true
+            fresh = false
+            for (candidate in named) {
+                if (candidate.hi == author.hi && candidate.lo == author.lo) {
+                    fresh = true
                 }
             }
-            if (!done) {
-                low = author.seq
-                for (peer in holders) {
-                    value = 0.toULong()
-                    for (entry in known) {
-                        if (entry.holderHi == peer.hi && entry.holderLo == peer.lo && entry.hi == author.hi && entry.lo == author.lo) {
-                            value = entry.seq
-                        }
-                    }
-                    if (value < low) {
-                        low = value
+            if (fresh) {
+                for (seen in listed) {
+                    if (seen.hi == author.hi && seen.lo == author.lo) {
+                        fresh = false
                     }
                 }
-                if (low > 0.toULong()) {
+            }
+            if (fresh) {
+                var judged = EnvelopeIdPayload(hi = author.hi, lo = author.lo)
+                listed.add(judged)
+                low = author.seq
+                val naming = ArrayList<EnvelopeIdPayload>(64)
+                for (entry in known) {
+                    if (entry.hi == author.hi && entry.lo == author.lo) {
+                        if (entry.seq < low) {
+                            low = entry.seq
+                        }
+                        found = false
+                        for (namer in naming) {
+                            if (namer.hi == entry.holderHi && namer.lo == entry.holderLo) {
+                                found = true
+                            }
+                        }
+                        if (!found) {
+                            var signer = EnvelopeIdPayload(hi = entry.holderHi, lo = entry.holderLo)
+                            naming.add(signer)
+                        }
+                    }
+                }
+                if (naming.size == holders.size && low > 0.toULong()) {
                     var stable = CausalEntryPayload(hi = author.hi, lo = author.lo, seq = low)
                     out.add(stable)
                 }
