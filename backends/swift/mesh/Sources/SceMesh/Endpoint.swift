@@ -42,19 +42,16 @@ public protocol Transport: AnyObject {
     func transmit(peer: String, bytes: [UInt8]) -> TransportFailure?
 
     /// Move envelope bytes to one member of the group the causal peer `peer` is: the machine `member`
-    /// of its view, whose `causalVector` they answer (docs/adr/0085, section 3.4). A transport that
-    /// reaches each member over a link of its own sends them over that link alone, which the member
-    /// reads by the group's name, as it reads what the group carries.
+    /// of its view, whose `causalVector` they answer (docs/adr/0085, section 3.4). The member must read
+    /// them as it reads what `peer` carries, so that they reach its causal binding and no other.
+    ///
+    /// Every transport says how, and none inherits an answer. One whose medium lets the sender choose
+    /// the name the member reads them by (a Zenoh inbox key) sends them to that member alone. One whose
+    /// only way to the group is a node that forwards what it is given to every member, over links that
+    /// carry bare envelopes and so no member's address (a relay over WebSocket), sends them the way it
+    /// sends what `peer` carries, and says so: a member they were not meant for takes a change it holds
+    /// as delivered already, so only the cost differs, never what a copy holds.
     func transmitTo(peer: String, member: String, bytes: [UInt8]) -> TransportFailure?
-}
-
-extension Transport {
-    /// For a transport whose group has no address for one member, a topic every member reads: the
-    /// bytes go to the group. A member they were not meant for takes a change it holds as delivered
-    /// already, so only the cost differs from one member's link, never what a copy holds.
-    public func transmitTo(peer: String, member: String, bytes: [UInt8]) -> TransportFailure? {
-        transmit(peer: peer, bytes: bytes)
-    }
 }
 
 /// What the core leaves to the host: the time, and the randomness an envelope id and a retry's jitter
