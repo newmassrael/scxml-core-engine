@@ -2541,6 +2541,43 @@ fn forge_codec_zenoh_ext_entry_rust() {
     assert_standalone_forge_rust("codec_zenoh_ext_entry", "codec_zenoh_ext_entry.rs");
 }
 
+// ADR 0100 §1.1 and §1.2: a variant whose tag leaves flags out, and an
+// import's dispatch at an arm and at the default arm.
+#[test]
+fn forge_codec_variant_tag_except_rust() {
+    assert_standalone_forge_rust("codec_variant_tag_except", "codec_variant_tag_except.rs");
+}
+
+// ADR 0100 §1.1 and §1.2: a variant whose tag leaves flags out, and an
+// import's dispatch at an arm and at the default arm.
+#[test]
+fn forge_codec_variant_tag_except_plain_rust() {
+    assert_standalone_forge_rust(
+        "codec_variant_tag_except_plain",
+        "codec_variant_tag_except_plain.rs",
+    );
+}
+
+// ADR 0100 §1.1 and §1.2: a variant whose tag leaves flags out, and an
+// import's dispatch at an arm and at the default arm.
+#[test]
+fn forge_codec_variant_tag_except_chain_rust() {
+    assert_standalone_forge_rust(
+        "codec_variant_tag_except_chain",
+        "codec_variant_tag_except_chain.rs",
+    );
+}
+
+// ADR 0100 §1.1 and §1.2: a variant whose tag leaves flags out, and an
+// import's dispatch at an arm and at the default arm.
+#[test]
+fn forge_codec_variant_dispatch_at_arm_rust() {
+    assert_standalone_forge_rust(
+        "codec_variant_dispatch_at_arm",
+        "codec_variant_dispatch_at_arm.rs",
+    );
+}
+
 #[test]
 fn forge_codec_zenoh_ext_envelope_rust() {
     assert_standalone_forge_rust("codec_zenoh_ext_envelope", "codec_zenoh_ext_envelope.rs");
