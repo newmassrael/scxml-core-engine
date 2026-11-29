@@ -2999,6 +2999,7 @@ fn parse_codec_variant(
     let mut v = CodecVariant {
         tag_field: None,
         tag_flag: None,
+        tag_except: Vec::new(),
         arms: Vec::new(),
         default_arm: None,
         peek_byte: None,
@@ -3026,6 +3027,24 @@ fn parse_codec_variant(
         let kw: Vec<&str> = k.text.split_whitespace().collect();
         match kw.first().copied() {
             Some("peek-flag") => peek_flags.push(parse_flag_def(&kw, k.number)?),
+            // One flag of the tag's field per line, in the order the author
+            // listed them (docs/adr/0100 §1.1).
+            Some("tag-except") => {
+                let spelled = kw.get(1).copied().unwrap_or("");
+                let Some((field, flag)) = spelled.split_once('.') else {
+                    return Err(ParseError {
+                        line: k.number,
+                        why: format!("`{spelled}` is not `<field>.<flag>`"),
+                    });
+                };
+                if Some(undo(field, k.number)?) != v.tag_field {
+                    return Err(ParseError {
+                        line: k.number,
+                        why: format!("`{spelled}` is not a flag of the variant's tag field"),
+                    });
+                }
+                v.tag_except.push(undo(flag, k.number)?);
+            }
             Some("arm") | Some("default-arm") => {
                 let (head, rest) = k.text.split_once(" -> ").ok_or_else(|| ParseError {
                     line: k.number,

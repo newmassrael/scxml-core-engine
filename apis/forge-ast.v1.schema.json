@@ -1662,6 +1662,13 @@
           ],
           "description": "RFC §synth-5-B peek-byte — peek-byte mode dispatch (Zenoh response/request body MID). `Some` ⇒ variant tag reads `peek_byte`'s next-byte view (carrier is the cursor's next byte without advancing); arm body codec reads same byte as own header. `None` ⇒ own-field mode (back-compat: existing variant goldens omit this field via skip_serializing_if)."
         },
+        "tag_except": {
+          "description": "`tag-except` (docs/adr/0100 §1.1): the flags of the tag's own field, a `<sce:flags>` carrier, that the tag leaves out, by name, in the order listed. The discriminant is the field with their bits cleared; [`crate::forge::codec_constraints::TagPartition`] resolves the bits. Empty for a variant that dispatches on its whole tag, and then left out of the serialized model, so a document that does not use it keeps its `--emit-ast` bytes.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "tag_field": {
           "description": "`id` of the field whose decoded value (or named bit-range, see `tag_flag`) selects an arm. Must reference an unsigned-int field — enforced at parse time. `tag_field` resolves to a field in the codec's own `fields` (whole-field or multi-bit-flag dispatch), or equals `peek_byte.id` when peek-byte mode is active.\n\n`None` ⇒ caller-tag shape: `<sce:variant>` element with no `tag=` attribute. The leaf has no own carrier field; the dispatch value is supplied by the caller as the `tag: u8` decode parameter. Encode signature unchanged (active arm comes from the language-level enum discriminant).",
           "type": [

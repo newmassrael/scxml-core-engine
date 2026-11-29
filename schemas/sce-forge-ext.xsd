@@ -1924,6 +1924,17 @@
            no `tag`) passes; `parse_buffer_pool` enforces the closed
            enum value. -->
       <xs:attribute name="tag" type="xs:string" use="optional"/>
+      <!-- Flags of the field `tag` names whose bits the tag leaves out
+           (docs/adr/0100 §1.1): a whitespace-separated list of
+           `<field>.<flag>`, in the grammar of a chain's
+           `entry-id-except` and resolved by the same function. The
+           discriminant is the field with those bits cleared, and its domain
+           the values of the field's width with every one of them clear.
+           Legal only where `tag` names a whole field of the codec that is a
+           `<sce:flags>` carrier: not a flag, not a peek byte, not absent.
+           sce-build refuses a flag the field lacks, an arm value with an
+           excepted bit set, and `value=` on a flag the tag covers. -->
+      <xs:attribute name="tag-except" type="xs:string" use="optional"/>
       <!-- NL→IR Item C1 Path A — Enum variant attributes. `name` is
            the source-level identifier authors reference as
            `<EnumName>.<variant>`; `value` is the wire byte (decimal
