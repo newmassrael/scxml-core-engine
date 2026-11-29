@@ -517,6 +517,42 @@
           "to": "(p - s + t) as nat"
         }
       ]
+    },
+    {
+      "file": "backends/rust/view-reference/src/lifted.rs",
+      "compiled_by": "backends/rust/view-reference/src/lib.rs",
+      "decision": "docs/adr/0151",
+      "verified": 14,
+      "includes": [
+        "backends/rust/formal-spec/view.rs"
+      ],
+      "mutants": [
+        {
+          "breaks": "a table is read outside its filter: a join reads the scan of a table, and a filter reads a join, so a filter after the first join is admitted",
+          "from": "        (Step::Filter { .. }, _) => false,\n        (_, read) => !is_scan(read),\n",
+          "to": "        (Step::Filter { .. }, _) => true,\n        (_, _) => true,\n"
+        },
+        {
+          "breaks": "a join meets one viewer's rows with the rows of every viewer, as if the viewer were dropped from its columns",
+          "from": "    if on_viewers || !right_carries {",
+          "to": "    if (on_viewers && false) || !right_carries {"
+        },
+        {
+          "breaks": "a join of a lifted plan on its own columns alone is admitted, so it meets the rows one viewer may read with another's",
+          "from": "            if lifted && !on_viewers {",
+          "to": "            if false && lifted && !on_viewers {"
+        },
+        {
+          "breaks": "a filter of one table reading the scan of another is admitted, so the rows of the other are read through no filter of theirs",
+          "from": "        (Step::Filter { table, .. }, Step::Scan { table: scanned }) => scanned == table,",
+          "to": "        (Step::Filter { .. }, Step::Scan { .. }) => true,"
+        },
+        {
+          "breaks": "an operator that reads one after it is admitted, so the rule's induction on the plan has no ground",
+          "from": "            if left >= at {",
+          "to": "            if false && left >= at {"
+        }
+      ]
     }
   ]
 }

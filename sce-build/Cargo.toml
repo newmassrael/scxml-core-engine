@@ -36,6 +36,10 @@ sce-rust-runtime = { path = "../backends/rust/runtime", default-features = false
 # type of a decimal operation's result from its operands' extremes with the arithmetic a
 # machine runs (`forge::decimal_result`), so there is no second arithmetic.
 sce-decimal = { path = "../backends/rust/decimal" }
+# The reference evaluator of a view (docs/adr/0151, D11): `view eval` answers a view by it, a
+# plan's expressions are handed to it as its trees, and the build's check of a plan holds the rule
+# it proves T1 of (`lifted::admits`). It depends on nothing of this crate.
+sce-view-reference = { path = "../backends/rust/view-reference" }
 # libxml2 FFI for XSD schema validation. Used at the parser entry point
 # to validate the sce: extension namespace against schemas/sce-forge.xsd
 # before any structural parsing runs. Build dependency: libxml2-dev

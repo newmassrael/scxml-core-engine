@@ -3934,6 +3934,7 @@ dependencies = [
  "sce-rust-lua",
  "sce-rust-runtime",
  "sce-ttcn3-validator",
+ "sce-view-reference",
  "schemars 0.8.22",
  "serde",
  "serde_json",
@@ -4362,6 +4363,15 @@ name = "sce-ttcn3-validator"
 version = "0.1.0"
 dependencies = [
  "roxmltree",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "sce-view-reference"
+version = "0.1.0"
+dependencies = [
+ "sce-portable-bytes",
  "serde",
  "serde_json",
 ]
