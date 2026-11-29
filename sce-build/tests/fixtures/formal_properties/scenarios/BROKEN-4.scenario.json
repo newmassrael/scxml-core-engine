@@ -23,16 +23,6 @@
     },
     {
       "kind": "external",
-      "event": "push",
-      "fired": [],
-      "exited": [],
-      "entered": [],
-      "configuration": [
-        "locked"
-      ]
-    },
-    {
-      "kind": "external",
       "event": "coin",
       "fired": [
         {
@@ -93,11 +83,6 @@
     },
     {
       "kind": "arrive",
-      "after": 1,
-      "event": "push"
-    },
-    {
-      "kind": "arrive",
       "after": 2,
       "event": "coin"
     },
@@ -108,7 +93,7 @@
     },
     {
       "kind": "due",
-      "after": 5,
+      "after": 3,
       "event": "relock"
     }
   ]

@@ -40,16 +40,6 @@
       "configuration": [
         "locked"
       ]
-    },
-    {
-      "kind": "external",
-      "event": "push",
-      "fired": [],
-      "exited": [],
-      "entered": [],
-      "configuration": [
-        "locked"
-      ]
     }
   ],
   "inputs": [
@@ -65,12 +55,7 @@
     },
     {
       "kind": "arrive",
-      "after": 2,
-      "event": "push"
-    },
-    {
-      "kind": "arrive",
-      "after": 2,
+      "after": 1,
       "event": "push"
     }
   ]

@@ -5,7 +5,6 @@
     {"kind": "start", "entered": ["locked"], "configuration": ["locked"]},
     {"kind": "external", "event": "push", "fired": [], "exited": [], "entered": [], "configuration": ["locked"]},
     {"kind": "external", "event": "push", "fired": [], "exited": [], "entered": [], "configuration": ["locked"]},
-    {"kind": "external", "event": "push", "fired": [], "exited": [], "entered": [], "configuration": ["locked"]},
     {"kind": "external", "event": "push", "fired": [], "exited": [], "entered": [], "configuration": ["locked"]}
   ]
 }
