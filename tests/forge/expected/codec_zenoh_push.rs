@@ -294,20 +294,33 @@ impl<'s, A0: ?Sized, D: ?Sized> CodecZenohPushVariantSource<'s, A0, D> {
 }
 
 // ── Source (ADR 0058) ────────────────────────────────────────────────
-/// What a value of `CodecZenohPush` says: its presented fields. A length, a count
-/// or the flag a gated field is announced by is not among them; the
-/// encode computes those from what is ([`CodecZenohPushWire::encode_source`]).
-pub trait CodecZenohPushSource {
+/// What a value of `CodecZenohPush` says beside the arm of its variant: its
+/// presented fields. A length, a count or the flag a gated field is
+/// announced by is not among them; the encode computes those from what
+/// is. The entry of an arm (`CodecZenohPushWire::encode_{arm}`) reads them here
+/// and the arm's body apart (docs/adr/0171).
+pub trait CodecZenohPushEnvelopeSource {
     /// The `header` field.
     fn header(&self) -> u8;
+}
+
+/// What a value of `CodecZenohPush` says: its presented fields
+/// ([`CodecZenohPushEnvelopeSource`]) and the arm of its variant it holds. A length, a
+/// count or the flag a gated field is announced by is not among them;
+/// the encode computes those from what is
+/// ([`CodecZenohPushWire::encode_source`]).
+pub trait CodecZenohPushSource: CodecZenohPushEnvelopeSource {
     /// The arm of the variant this value holds.
     fn body(&self) -> CodecZenohPushVariantSource<'_, impl super::codec_zenoh_push_body::CodecZenohPushBodySource, impl super::codec_zenoh_push_body::CodecZenohPushBodySource>;
 }
 
-impl<T: CodecZenohPushSource + ?Sized> CodecZenohPushSource for &T {
+impl<T: CodecZenohPushEnvelopeSource + ?Sized> CodecZenohPushEnvelopeSource for &T {
     fn header(&self) -> u8 {
         (**self).header()
     }
+}
+
+impl<T: CodecZenohPushSource + ?Sized> CodecZenohPushSource for &T {
     fn body(&self) -> CodecZenohPushVariantSource<'_, impl super::codec_zenoh_push_body::CodecZenohPushBodySource, impl super::codec_zenoh_push_body::CodecZenohPushBodySource> {
         (**self).body()
     }
@@ -334,10 +347,24 @@ pub struct CodecZenohPushParts<'a> {
     pub body: CodecZenohPushPartsBody<'a>,
 }
 
-impl<'a> CodecZenohPushSource for CodecZenohPushParts<'a> {
+/// The fields of [`CodecZenohPushParts`] beside the arm of the variant, in the same
+/// types: a source of what a value of `CodecZenohPush` says beside its arm
+/// ([`CodecZenohPushEnvelopeSource`]), which the entry of an arm is handed with that
+/// arm's body (docs/adr/0171).
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy)]
+pub struct CodecZenohPushEnvelopeParts {
+    /// The `header` field.
+    pub header: u8,
+}
+
+impl<'a> CodecZenohPushEnvelopeSource for CodecZenohPushParts<'a> {
     fn header(&self) -> u8 {
         self.header
     }
+}
+
+impl<'a> CodecZenohPushSource for CodecZenohPushParts<'a> {
     fn body(&self) -> CodecZenohPushVariantSource<'_, impl super::codec_zenoh_push_body::CodecZenohPushBodySource, impl super::codec_zenoh_push_body::CodecZenohPushBodySource> {
         match &self.body {
             CodecZenohPushPartsBody::CodecZenohPushBody(_b) => CodecZenohPushVariantSource::CodecZenohPushBody(*_b),
@@ -346,10 +373,19 @@ impl<'a> CodecZenohPushSource for CodecZenohPushParts<'a> {
     }
 }
 
-impl CodecZenohPushSource for CodecZenohPush {
+impl CodecZenohPushEnvelopeSource for CodecZenohPushEnvelopeParts {
     fn header(&self) -> u8 {
         self.header
     }
+}
+
+impl CodecZenohPushEnvelopeSource for CodecZenohPush {
+    fn header(&self) -> u8 {
+        self.header
+    }
+}
+
+impl CodecZenohPushSource for CodecZenohPush {
     fn body(&self) -> CodecZenohPushVariantSource<'_, impl super::codec_zenoh_push_body::CodecZenohPushBodySource, impl super::codec_zenoh_push_body::CodecZenohPushBodySource> {
         match &self.body {
             CodecZenohPushVariant::CodecZenohPushBody(_b) => CodecZenohPushVariantSource::CodecZenohPushBody(_b),
@@ -358,10 +394,13 @@ impl CodecZenohPushSource for CodecZenohPush {
     }
 }
 
-impl CodecZenohPushSource for CodecZenohPushView {
+impl CodecZenohPushEnvelopeSource for CodecZenohPushView {
     fn header(&self) -> u8 {
         self.header
     }
+}
+
+impl CodecZenohPushSource for CodecZenohPushView {
     fn body(&self) -> CodecZenohPushVariantSource<'_, impl super::codec_zenoh_push_body::CodecZenohPushBodySource, impl super::codec_zenoh_push_body::CodecZenohPushBodySource> {
         match &self.body {
             CodecZenohPushViewVariant::CodecZenohPushBody(_b) => CodecZenohPushVariantSource::CodecZenohPushBody(_b),
@@ -412,6 +451,62 @@ impl CodecZenohPushWire {
     pub fn count_source<S: CodecZenohPushSource + ?Sized>(src: &S) -> usize {
         let mut _c = ::sce_forge_runtime::codec::CountSink::new();
         let Ok(()) = Self::write_source(src, &mut _c);
+        _c.len()
+    }
+
+    /// Encode what `src` says beside the arm and `body`, the body of
+    /// the arm `CodecZenohPushVariantSource::CodecZenohPushBody`, into the caller-owned sink: the bytes
+    /// [`Self::encode_source`] writes for a value that holds that arm,
+    /// written by this arm's entry, which reaches no other arm's codec
+    /// (docs/adr/0171).
+    pub fn encode_codec_zenoh_push_body<S: CodecZenohPushEnvelopeSource + ?Sized, B: super::codec_zenoh_push_body::CodecZenohPushBodySource + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K) -> Result<(), K::Error> {
+        Self::write_codec_zenoh_push_body(src, body, w)
+    }
+
+    /// [`Self::encode_codec_zenoh_push_body`] without the guard a parent has already made.
+    #[doc(hidden)]
+    pub fn write_codec_zenoh_push_body<S: CodecZenohPushEnvelopeSource + ?Sized, B: super::codec_zenoh_push_body::CodecZenohPushBodySource + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K) -> Result<(), K::Error> {
+        let _d_header_mid: u8 = 29;
+        let _c_header: u8 = (src.header() & !0x1F) | _d_header_mid;
+        w.write_u8(_c_header)?;
+        super::codec_zenoh_push_body::CodecZenohPushBodyWire::write_source(body, w)?;
+        Ok(())
+    }
+
+    /// The bytes [`Self::write_codec_zenoh_push_body`] writes for `src` and `body`,
+    /// counted with nothing written.
+    #[doc(hidden)]
+    pub fn count_codec_zenoh_push_body<S: CodecZenohPushEnvelopeSource + ?Sized, B: super::codec_zenoh_push_body::CodecZenohPushBodySource + ?Sized>(src: &S, body: &B) -> usize {
+        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
+        let Ok(()) = Self::write_codec_zenoh_push_body(src, body, &mut _c);
+        _c.len()
+    }
+
+    /// Encode what `src` says beside the arm and `body`, the body of
+    /// the default arm, whose tag is `tag`, into the caller-owned sink: the bytes
+    /// [`Self::encode_source`] writes for a value that holds that arm,
+    /// written by this arm's entry, which reaches no other arm's codec
+    /// (docs/adr/0171).
+    pub fn encode_default<S: CodecZenohPushEnvelopeSource + ?Sized, B: super::codec_zenoh_push_body::CodecZenohPushBodySource + ?Sized, K: SceSink>(src: &S, tag: CodecZenohPushUnknownTag, body: &B, w: &mut K) -> Result<(), K::Error> {
+        Self::write_default(src, tag, body, w)
+    }
+
+    /// [`Self::encode_default`] without the guard a parent has already made.
+    #[doc(hidden)]
+    pub fn write_default<S: CodecZenohPushEnvelopeSource + ?Sized, B: super::codec_zenoh_push_body::CodecZenohPushBodySource + ?Sized, K: SceSink>(src: &S, tag: CodecZenohPushUnknownTag, body: &B, w: &mut K) -> Result<(), K::Error> {
+        let _d_header_mid: u8 = tag.get();
+        let _c_header: u8 = (src.header() & !0x1F) | _d_header_mid;
+        w.write_u8(_c_header)?;
+        super::codec_zenoh_push_body::CodecZenohPushBodyWire::write_source(body, w)?;
+        Ok(())
+    }
+
+    /// The bytes [`Self::write_default`] writes for `src` and `body`,
+    /// counted with nothing written.
+    #[doc(hidden)]
+    pub fn count_default<S: CodecZenohPushEnvelopeSource + ?Sized, B: super::codec_zenoh_push_body::CodecZenohPushBodySource + ?Sized>(src: &S, tag: CodecZenohPushUnknownTag, body: &B) -> usize {
+        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
+        let Ok(()) = Self::write_default(src, tag, body, &mut _c);
         _c.len()
     }
 }

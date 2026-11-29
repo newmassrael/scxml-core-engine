@@ -404,7 +404,7 @@ pub struct CodecChainHasMarkerExtensionsHas0x12Key;
 
 impl<E: super::codec_zenoh_ext_entry::CodecZenohExtEntrySource> ::sce_forge_runtime::codec::Key<E> for CodecChainHasMarkerExtensionsHas0x12Key {
     fn matches(entry: &E) -> bool {
-        (u64::from(super::codec_zenoh_ext_entry::CodecZenohExtEntrySource::header(entry)) & 0x7F) == 18u64
+        (u64::from(super::codec_zenoh_ext_entry::CodecZenohExtEntryEnvelopeSource::header(entry)) & 0x7F) == 18u64
     }
 }
 

@@ -483,10 +483,12 @@ impl CodecZenohResponseOverrides {
 }
 
 // ── Source (ADR 0058) ────────────────────────────────────────────────
-/// What a value of `CodecZenohResponse` says: its presented fields. A length, a count
-/// or the flag a gated field is announced by is not among them; the
-/// encode computes those from what is ([`CodecZenohResponseWire::encode_source`]).
-pub trait CodecZenohResponseSource {
+/// What a value of `CodecZenohResponse` says beside the arm of its variant: its
+/// presented fields. A length, a count or the flag a gated field is
+/// announced by is not among them; the encode computes those from what
+/// is. The entry of an arm (`CodecZenohResponseWire::encode_{arm}`) reads them here
+/// and the arm's body apart (docs/adr/0171).
+pub trait CodecZenohResponseEnvelopeSource {
     /// The `header` field.
     fn header(&self) -> u8;
     /// The `request_id` field.
@@ -497,11 +499,19 @@ pub trait CodecZenohResponseSource {
     fn suffix(&self) -> Option<::sce_forge_runtime::codec::Text<'_, 65535>>;
     /// The `extensions` field.
     fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntrySource> + Clone, { usize::MAX }, 1>>;
+}
+
+/// What a value of `CodecZenohResponse` says: its presented fields
+/// ([`CodecZenohResponseEnvelopeSource`]) and the arm of its variant it holds. A length, a
+/// count or the flag a gated field is announced by is not among them;
+/// the encode computes those from what is
+/// ([`CodecZenohResponseWire::encode_source`]).
+pub trait CodecZenohResponseSource: CodecZenohResponseEnvelopeSource {
     /// The arm of the variant this value holds.
     fn body(&self) -> CodecZenohResponseVariantSource<'_, impl super::codec_zenoh_reply::CodecZenohReplySource, impl super::codec_zenoh_err::CodecZenohErrSource, impl super::codec_zenoh_reply::CodecZenohReplySource>;
 }
 
-impl<T: CodecZenohResponseSource + ?Sized> CodecZenohResponseSource for &T {
+impl<T: CodecZenohResponseEnvelopeSource + ?Sized> CodecZenohResponseEnvelopeSource for &T {
     fn header(&self) -> u8 {
         (**self).header()
     }
@@ -517,6 +527,9 @@ impl<T: CodecZenohResponseSource + ?Sized> CodecZenohResponseSource for &T {
     fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntrySource> + Clone, { usize::MAX }, 1>> {
         (**self).extensions()
     }
+}
+
+impl<T: CodecZenohResponseSource + ?Sized> CodecZenohResponseSource for &T {
     fn body(&self) -> CodecZenohResponseVariantSource<'_, impl super::codec_zenoh_reply::CodecZenohReplySource, impl super::codec_zenoh_err::CodecZenohErrSource, impl super::codec_zenoh_reply::CodecZenohReplySource> {
         (**self).body()
     }
@@ -552,7 +565,26 @@ pub struct CodecZenohResponseParts<'a> {
     pub body: CodecZenohResponsePartsBody<'a>,
 }
 
-impl<'a> CodecZenohResponseSource for CodecZenohResponseParts<'a> {
+/// The fields of [`CodecZenohResponseParts`] beside the arm of the variant, in the same
+/// types: a source of what a value of `CodecZenohResponse` says beside its arm
+/// ([`CodecZenohResponseEnvelopeSource`]), which the entry of an arm is handed with that
+/// arm's body (docs/adr/0171).
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy)]
+pub struct CodecZenohResponseEnvelopeParts<'a> {
+    /// The `header` field.
+    pub header: u8,
+    /// The `request_id` field.
+    pub request_id: u64,
+    /// The `key_id` field.
+    pub key_id: u32,
+    /// The `suffix` field.
+    pub suffix: Option<::sce_forge_runtime::codec::Text<'a, 65535>>,
+    /// The `extensions` field.
+    pub extensions: Option<::sce_forge_runtime::codec::Bounded<&'a [super::codec_zenoh_ext_entry::CodecZenohExtEntryParts<'a>], { usize::MAX }, 1>>,
+}
+
+impl<'a> CodecZenohResponseEnvelopeSource for CodecZenohResponseParts<'a> {
     fn header(&self) -> u8 {
         self.header
     }
@@ -568,6 +600,9 @@ impl<'a> CodecZenohResponseSource for CodecZenohResponseParts<'a> {
     fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntrySource> + Clone, { usize::MAX }, 1>> {
         self.extensions.as_ref().map(|_l| _l.iter())
     }
+}
+
+impl<'a> CodecZenohResponseSource for CodecZenohResponseParts<'a> {
     fn body(&self) -> CodecZenohResponseVariantSource<'_, impl super::codec_zenoh_reply::CodecZenohReplySource, impl super::codec_zenoh_err::CodecZenohErrSource, impl super::codec_zenoh_reply::CodecZenohReplySource> {
         match &self.body {
             CodecZenohResponsePartsBody::CodecZenohReply(_b) => CodecZenohResponseVariantSource::CodecZenohReply(*_b),
@@ -577,7 +612,25 @@ impl<'a> CodecZenohResponseSource for CodecZenohResponseParts<'a> {
     }
 }
 
-impl<S: CodecZenohResponseStorage> CodecZenohResponseSource for CodecZenohResponseOwned<S> {
+impl<'a> CodecZenohResponseEnvelopeSource for CodecZenohResponseEnvelopeParts<'a> {
+    fn header(&self) -> u8 {
+        self.header
+    }
+    fn request_id(&self) -> u64 {
+        self.request_id
+    }
+    fn key_id(&self) -> u32 {
+        self.key_id
+    }
+    fn suffix(&self) -> Option<::sce_forge_runtime::codec::Text<'_, 65535>> {
+        self.suffix
+    }
+    fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntrySource> + Clone, { usize::MAX }, 1>> {
+        self.extensions.as_ref().map(|_l| _l.iter())
+    }
+}
+
+impl<S: CodecZenohResponseStorage> CodecZenohResponseEnvelopeSource for CodecZenohResponseOwned<S> {
     fn header(&self) -> u8 {
         self.header
     }
@@ -593,6 +646,9 @@ impl<S: CodecZenohResponseStorage> CodecZenohResponseSource for CodecZenohRespon
     fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntrySource> + Clone, { usize::MAX }, 1>> {
         self.extensions.as_ref().map(|_l| _l.list_iter())
     }
+}
+
+impl<S: CodecZenohResponseStorage> CodecZenohResponseSource for CodecZenohResponseOwned<S> {
     fn body(&self) -> CodecZenohResponseVariantSource<'_, impl super::codec_zenoh_reply::CodecZenohReplySource, impl super::codec_zenoh_err::CodecZenohErrSource, impl super::codec_zenoh_reply::CodecZenohReplySource> {
         match &self.body {
             CodecZenohResponseOwnedVariant::CodecZenohReply(_b) => CodecZenohResponseVariantSource::CodecZenohReply(_b),
@@ -602,7 +658,7 @@ impl<S: CodecZenohResponseStorage> CodecZenohResponseSource for CodecZenohRespon
     }
 }
 
-impl<'a> CodecZenohResponseSource for CodecZenohResponseView<'a> {
+impl<'a> CodecZenohResponseEnvelopeSource for CodecZenohResponseView<'a> {
     fn header(&self) -> u8 {
         self.header
     }
@@ -618,6 +674,9 @@ impl<'a> CodecZenohResponseSource for CodecZenohResponseView<'a> {
     fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntrySource> + Clone, { usize::MAX }, 1>> {
         self.extensions.as_ref().map(|_l| _l.iter())
     }
+}
+
+impl<'a> CodecZenohResponseSource for CodecZenohResponseView<'a> {
     fn body(&self) -> CodecZenohResponseVariantSource<'_, impl super::codec_zenoh_reply::CodecZenohReplySource, impl super::codec_zenoh_err::CodecZenohErrSource, impl super::codec_zenoh_reply::CodecZenohReplySource> {
         match &self.body {
             CodecZenohResponseViewVariant::CodecZenohReply(_b) => CodecZenohResponseVariantSource::CodecZenohReply(_b),
@@ -711,6 +770,106 @@ impl CodecZenohResponseWire {
     pub fn count_source<S: CodecZenohResponseSource + ?Sized>(src: &S) -> usize {
         let mut _c = ::sce_forge_runtime::codec::CountSink::new();
         let Ok(()) = Self::write_source(src, &mut _c);
+        _c.len()
+    }
+
+    /// Encode what `src` says beside the arm and `body`, the body of
+    /// the arm `CodecZenohResponseVariantSource::CodecZenohReply`, into the caller-owned sink: the bytes
+    /// [`Self::encode_source`] writes for a value that holds that arm,
+    /// written by this arm's entry, which reaches no other arm's codec
+    /// (docs/adr/0171).
+    pub fn encode_codec_zenoh_reply<S: CodecZenohResponseEnvelopeSource + ?Sized, B: super::codec_zenoh_reply::CodecZenohReplySource + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K) -> Result<(), K::Error> {
+        Self::write_codec_zenoh_reply(src, body, w)
+    }
+
+    /// [`Self::encode_codec_zenoh_reply`] without the guard a parent has already made.
+    #[doc(hidden)]
+    pub fn write_codec_zenoh_reply<S: CodecZenohResponseEnvelopeSource + ?Sized, B: super::codec_zenoh_reply::CodecZenohReplySource + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K) -> Result<(), K::Error> {
+        Self::write_codec_zenoh_reply_in(src, body, w, &CodecZenohResponseOverrides::default())
+    }
+
+    /// [`Self::write_codec_zenoh_reply`] with the flags a parent sets in place of the
+    /// ones `src` presents.
+    #[doc(hidden)]
+    pub fn write_codec_zenoh_reply_in<S: CodecZenohResponseEnvelopeSource + ?Sized, B: super::codec_zenoh_reply::CodecZenohReplySource + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K, over: &CodecZenohResponseOverrides) -> Result<(), K::Error> {
+        Self::write_envelope(src.header(), src.request_id(), src.key_id(), src.suffix(), src.extensions(), w, over)?;
+        super::codec_zenoh_reply::CodecZenohReplyWire::write_source(body, w)?;
+        Ok(())
+    }
+
+    /// The bytes [`Self::write_codec_zenoh_reply`] writes for `src` and `body`,
+    /// counted with nothing written.
+    #[doc(hidden)]
+    pub fn count_codec_zenoh_reply<S: CodecZenohResponseEnvelopeSource + ?Sized, B: super::codec_zenoh_reply::CodecZenohReplySource + ?Sized>(src: &S, body: &B) -> usize {
+        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
+        let Ok(()) = Self::write_codec_zenoh_reply(src, body, &mut _c);
+        _c.len()
+    }
+
+    /// Encode what `src` says beside the arm and `body`, the body of
+    /// the arm `CodecZenohResponseVariantSource::CodecZenohErr`, into the caller-owned sink: the bytes
+    /// [`Self::encode_source`] writes for a value that holds that arm,
+    /// written by this arm's entry, which reaches no other arm's codec
+    /// (docs/adr/0171).
+    pub fn encode_codec_zenoh_err<S: CodecZenohResponseEnvelopeSource + ?Sized, B: super::codec_zenoh_err::CodecZenohErrSource + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K) -> Result<(), K::Error> {
+        Self::write_codec_zenoh_err(src, body, w)
+    }
+
+    /// [`Self::encode_codec_zenoh_err`] without the guard a parent has already made.
+    #[doc(hidden)]
+    pub fn write_codec_zenoh_err<S: CodecZenohResponseEnvelopeSource + ?Sized, B: super::codec_zenoh_err::CodecZenohErrSource + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K) -> Result<(), K::Error> {
+        Self::write_codec_zenoh_err_in(src, body, w, &CodecZenohResponseOverrides::default())
+    }
+
+    /// [`Self::write_codec_zenoh_err`] with the flags a parent sets in place of the
+    /// ones `src` presents.
+    #[doc(hidden)]
+    pub fn write_codec_zenoh_err_in<S: CodecZenohResponseEnvelopeSource + ?Sized, B: super::codec_zenoh_err::CodecZenohErrSource + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K, over: &CodecZenohResponseOverrides) -> Result<(), K::Error> {
+        Self::write_envelope(src.header(), src.request_id(), src.key_id(), src.suffix(), src.extensions(), w, over)?;
+        super::codec_zenoh_err::CodecZenohErrWire::write_source(body, w)?;
+        Ok(())
+    }
+
+    /// The bytes [`Self::write_codec_zenoh_err`] writes for `src` and `body`,
+    /// counted with nothing written.
+    #[doc(hidden)]
+    pub fn count_codec_zenoh_err<S: CodecZenohResponseEnvelopeSource + ?Sized, B: super::codec_zenoh_err::CodecZenohErrSource + ?Sized>(src: &S, body: &B) -> usize {
+        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
+        let Ok(()) = Self::write_codec_zenoh_err(src, body, &mut _c);
+        _c.len()
+    }
+
+    /// Encode what `src` says beside the arm and `body`, the body of
+    /// the default arm, whose tag is `tag`, into the caller-owned sink: the bytes
+    /// [`Self::encode_source`] writes for a value that holds that arm,
+    /// written by this arm's entry, which reaches no other arm's codec
+    /// (docs/adr/0171).
+    pub fn encode_default<S: CodecZenohResponseEnvelopeSource + ?Sized, B: super::codec_zenoh_reply::CodecZenohReplySource + ?Sized, K: SceSink>(src: &S, tag: CodecZenohResponseUnknownTag, body: &B, w: &mut K) -> Result<(), K::Error> {
+        Self::write_default(src, tag, body, w)
+    }
+
+    /// [`Self::encode_default`] without the guard a parent has already made.
+    #[doc(hidden)]
+    pub fn write_default<S: CodecZenohResponseEnvelopeSource + ?Sized, B: super::codec_zenoh_reply::CodecZenohReplySource + ?Sized, K: SceSink>(src: &S, tag: CodecZenohResponseUnknownTag, body: &B, w: &mut K) -> Result<(), K::Error> {
+        Self::write_default_in(src, tag, body, w, &CodecZenohResponseOverrides::default())
+    }
+
+    /// [`Self::write_default`] with the flags a parent sets in place of the
+    /// ones `src` presents.
+    #[doc(hidden)]
+    pub fn write_default_in<S: CodecZenohResponseEnvelopeSource + ?Sized, B: super::codec_zenoh_reply::CodecZenohReplySource + ?Sized, K: SceSink>(src: &S, tag: CodecZenohResponseUnknownTag, body: &B, w: &mut K, over: &CodecZenohResponseOverrides) -> Result<(), K::Error> {
+        let _ = tag;
+        Self::write_envelope(src.header(), src.request_id(), src.key_id(), src.suffix(), src.extensions(), w, over)?;
+        super::codec_zenoh_reply::CodecZenohReplyWire::write_source(body, w)?;
+        Ok(())
+    }
+
+    /// The bytes [`Self::write_default`] writes for `src` and `body`,
+    /// counted with nothing written.
+    #[doc(hidden)]
+    pub fn count_default<S: CodecZenohResponseEnvelopeSource + ?Sized, B: super::codec_zenoh_reply::CodecZenohReplySource + ?Sized>(src: &S, tag: CodecZenohResponseUnknownTag, body: &B) -> usize {
+        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
+        let Ok(()) = Self::write_default(src, tag, body, &mut _c);
         _c.len()
     }
 }

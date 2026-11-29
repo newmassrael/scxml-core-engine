@@ -250,7 +250,7 @@ pub struct CodecZenohQueryValueExtsHas0x4Key;
 
 impl<E: super::codec_zenoh_value_entry::CodecZenohValueEntrySource + ?Sized> ::sce_forge_runtime::codec::Key<E> for CodecZenohQueryValueExtsHas0x4Key {
     fn matches(entry: &E) -> bool {
-        (u64::from(super::codec_zenoh_value_entry::CodecZenohValueEntrySource::header(entry)) & 0xF) == 4u64
+        (u64::from(super::codec_zenoh_value_entry::CodecZenohValueEntryEnvelopeSource::header(entry)) & 0xF) == 4u64
     }
 }
 

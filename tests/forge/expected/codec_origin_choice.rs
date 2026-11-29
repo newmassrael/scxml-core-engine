@@ -321,12 +321,25 @@ impl<'s, A0: ?Sized, A1: ?Sized, D: ?Sized> CodecOriginChoiceVariantSource<'s, A
 }
 
 // ── Source (ADR 0058) ────────────────────────────────────────────────
-/// What a value of `CodecOriginChoice` says: its presented fields. A length, a count
-/// or the flag a gated field is announced by is not among them; the
-/// encode computes those from what is ([`CodecOriginChoiceWire::encode_source`]).
-pub trait CodecOriginChoiceSource {
+/// What a value of `CodecOriginChoice` says beside the arm of its variant: its
+/// presented fields. A length, a count or the flag a gated field is
+/// announced by is not among them; the encode computes those from what
+/// is. The entry of an arm (`CodecOriginChoiceWire::encode_{arm}`) reads them here
+/// and the arm's body apart (docs/adr/0171).
+pub trait CodecOriginChoiceEnvelopeSource {
+}
+
+/// What a value of `CodecOriginChoice` says: its presented fields
+/// ([`CodecOriginChoiceEnvelopeSource`]) and the arm of its variant it holds. A length, a
+/// count or the flag a gated field is announced by is not among them;
+/// the encode computes those from what is
+/// ([`CodecOriginChoiceWire::encode_source`]).
+pub trait CodecOriginChoiceSource: CodecOriginChoiceEnvelopeSource {
     /// The arm of the variant this value holds.
     fn body(&self) -> CodecOriginChoiceVariantSource<'_, impl super::codec_origin_leaf::CodecOriginLeafSource, impl super::codec_origin_scalar::CodecOriginScalarSource, impl super::codec_origin_scalar::CodecOriginScalarSource>;
+}
+
+impl<T: CodecOriginChoiceEnvelopeSource + ?Sized> CodecOriginChoiceEnvelopeSource for &T {
 }
 
 impl<T: CodecOriginChoiceSource + ?Sized> CodecOriginChoiceSource for &T {
@@ -355,6 +368,18 @@ pub struct CodecOriginChoiceParts<'a> {
     pub body: CodecOriginChoicePartsBody<'a>,
 }
 
+/// The fields of [`CodecOriginChoiceParts`] beside the arm of the variant, in the same
+/// types: a source of what a value of `CodecOriginChoice` says beside its arm
+/// ([`CodecOriginChoiceEnvelopeSource`]), which the entry of an arm is handed with that
+/// arm's body (docs/adr/0171).
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy)]
+pub struct CodecOriginChoiceEnvelopeParts {
+}
+
+impl<'a> CodecOriginChoiceEnvelopeSource for CodecOriginChoiceParts<'a> {
+}
+
 impl<'a> CodecOriginChoiceSource for CodecOriginChoiceParts<'a> {
     fn body(&self) -> CodecOriginChoiceVariantSource<'_, impl super::codec_origin_leaf::CodecOriginLeafSource, impl super::codec_origin_scalar::CodecOriginScalarSource, impl super::codec_origin_scalar::CodecOriginScalarSource> {
         match &self.body {
@@ -363,6 +388,12 @@ impl<'a> CodecOriginChoiceSource for CodecOriginChoiceParts<'a> {
             CodecOriginChoicePartsBody::Default { tag, body } => CodecOriginChoiceVariantSource::Default { tag: *tag, body: *body },
         }
     }
+}
+
+impl CodecOriginChoiceEnvelopeSource for CodecOriginChoiceEnvelopeParts {
+}
+
+impl<S: CodecOriginChoiceStorage> CodecOriginChoiceEnvelopeSource for CodecOriginChoiceOwned<S> {
 }
 
 impl<S: CodecOriginChoiceStorage> CodecOriginChoiceSource for CodecOriginChoiceOwned<S> {
@@ -417,6 +448,90 @@ impl CodecOriginChoiceWire {
     pub fn count_source<S: CodecOriginChoiceSource + ?Sized>(src: &S) -> usize {
         let mut _c = ::sce_forge_runtime::codec::CountSink::new();
         let Ok(()) = Self::write_source(src, &mut _c);
+        _c.len()
+    }
+
+    /// Encode what `src` says beside the arm and `body`, the body of
+    /// the arm `CodecOriginChoiceVariantSource::CodecOriginLeaf`, into the caller-owned sink: the bytes
+    /// [`Self::encode_source`] writes for a value that holds that arm,
+    /// written by this arm's entry, which reaches no other arm's codec
+    /// (docs/adr/0171).
+    pub fn encode_codec_origin_leaf<S: CodecOriginChoiceEnvelopeSource + ?Sized, B: super::codec_origin_leaf::CodecOriginLeafSource + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K) -> Result<(), K::Error> {
+        Self::write_codec_origin_leaf(src, body, w)
+    }
+
+    /// [`Self::encode_codec_origin_leaf`] without the guard a parent has already made.
+    #[doc(hidden)]
+    pub fn write_codec_origin_leaf<S: CodecOriginChoiceEnvelopeSource + ?Sized, B: super::codec_origin_leaf::CodecOriginLeafSource + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K) -> Result<(), K::Error> {
+        let _ = src;
+        let _d_tag: u8 = 1;
+        w.write_u8(_d_tag)?;
+        super::codec_origin_leaf::CodecOriginLeafWire::write_source(body, w)?;
+        Ok(())
+    }
+
+    /// The bytes [`Self::write_codec_origin_leaf`] writes for `src` and `body`,
+    /// counted with nothing written.
+    #[doc(hidden)]
+    pub fn count_codec_origin_leaf<S: CodecOriginChoiceEnvelopeSource + ?Sized, B: super::codec_origin_leaf::CodecOriginLeafSource + ?Sized>(src: &S, body: &B) -> usize {
+        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
+        let Ok(()) = Self::write_codec_origin_leaf(src, body, &mut _c);
+        _c.len()
+    }
+
+    /// Encode what `src` says beside the arm and `body`, the body of
+    /// the arm `CodecOriginChoiceVariantSource::CodecOriginScalar`, into the caller-owned sink: the bytes
+    /// [`Self::encode_source`] writes for a value that holds that arm,
+    /// written by this arm's entry, which reaches no other arm's codec
+    /// (docs/adr/0171).
+    pub fn encode_codec_origin_scalar<S: CodecOriginChoiceEnvelopeSource + ?Sized, B: super::codec_origin_scalar::CodecOriginScalarSource + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K) -> Result<(), K::Error> {
+        Self::write_codec_origin_scalar(src, body, w)
+    }
+
+    /// [`Self::encode_codec_origin_scalar`] without the guard a parent has already made.
+    #[doc(hidden)]
+    pub fn write_codec_origin_scalar<S: CodecOriginChoiceEnvelopeSource + ?Sized, B: super::codec_origin_scalar::CodecOriginScalarSource + ?Sized, K: SceSink>(src: &S, body: &B, w: &mut K) -> Result<(), K::Error> {
+        let _ = src;
+        let _d_tag: u8 = 2;
+        w.write_u8(_d_tag)?;
+        super::codec_origin_scalar::CodecOriginScalarWire::write_source(body, w)?;
+        Ok(())
+    }
+
+    /// The bytes [`Self::write_codec_origin_scalar`] writes for `src` and `body`,
+    /// counted with nothing written.
+    #[doc(hidden)]
+    pub fn count_codec_origin_scalar<S: CodecOriginChoiceEnvelopeSource + ?Sized, B: super::codec_origin_scalar::CodecOriginScalarSource + ?Sized>(src: &S, body: &B) -> usize {
+        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
+        let Ok(()) = Self::write_codec_origin_scalar(src, body, &mut _c);
+        _c.len()
+    }
+
+    /// Encode what `src` says beside the arm and `body`, the body of
+    /// the default arm, whose tag is `tag`, into the caller-owned sink: the bytes
+    /// [`Self::encode_source`] writes for a value that holds that arm,
+    /// written by this arm's entry, which reaches no other arm's codec
+    /// (docs/adr/0171).
+    pub fn encode_default<S: CodecOriginChoiceEnvelopeSource + ?Sized, B: super::codec_origin_scalar::CodecOriginScalarSource + ?Sized, K: SceSink>(src: &S, tag: CodecOriginChoiceUnknownTag, body: &B, w: &mut K) -> Result<(), K::Error> {
+        Self::write_default(src, tag, body, w)
+    }
+
+    /// [`Self::encode_default`] without the guard a parent has already made.
+    #[doc(hidden)]
+    pub fn write_default<S: CodecOriginChoiceEnvelopeSource + ?Sized, B: super::codec_origin_scalar::CodecOriginScalarSource + ?Sized, K: SceSink>(src: &S, tag: CodecOriginChoiceUnknownTag, body: &B, w: &mut K) -> Result<(), K::Error> {
+        let _ = src;
+        let _d_tag: u8 = tag.get();
+        w.write_u8(_d_tag)?;
+        super::codec_origin_scalar::CodecOriginScalarWire::write_source(body, w)?;
+        Ok(())
+    }
+
+    /// The bytes [`Self::write_default`] writes for `src` and `body`,
+    /// counted with nothing written.
+    #[doc(hidden)]
+    pub fn count_default<S: CodecOriginChoiceEnvelopeSource + ?Sized, B: super::codec_origin_scalar::CodecOriginScalarSource + ?Sized>(src: &S, tag: CodecOriginChoiceUnknownTag, body: &B) -> usize {
+        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
+        let Ok(()) = Self::write_default(src, tag, body, &mut _c);
         _c.len()
     }
 }
