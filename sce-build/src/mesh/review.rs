@@ -80,6 +80,8 @@ use crate::model::SCXMLModel;
 /// The facts a deployment settles about this machine.
 ///
 /// `model` is read, never written: the pipeline runs against a clone.
+/// `reading` is how the run reads the documents of the deployment's other
+/// machines, which the pipeline reads ([`crate::DocumentReading`]).
 /// The returned [`Deployment`] is keyed by the target exactly as the
 /// document writes it, which is how the renderer finds the `to` clause
 /// to put each fact under.
@@ -87,9 +89,10 @@ pub fn deployment_for(
     model: &SCXMLModel,
     deploy_path: &Path,
     language: Language,
+    reading: &crate::DocumentReading<'_>,
 ) -> Result<Deployment, MeshError> {
     let mut scratch = model.clone();
-    let result = crate::compile_mesh_transport(&mut scratch, deploy_path, language)?;
+    let result = crate::compile_mesh_transport(&mut scratch, deploy_path, language, reading)?;
 
     let mut deployment = Deployment::default();
 

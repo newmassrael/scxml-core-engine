@@ -9359,7 +9359,16 @@ fn cmd_generate(
     // share the same entry point. Server-response injection ran above (pre-SM)
     // and is idempotent, so the re-run inside compile_mesh_transport is a no-op.
     if let Some(deploy_file) = deploy_path {
-        match crate::compile_mesh_transport(&mut model, Path::new(deploy_file), lang) {
+        // The document of another machine of the deployment is read as this
+        // run reads its own: through its include directories and in the
+        // variant its selection of features denotes.
+        let peer_reading = crate::DocumentReading {
+            include_dirs: &document_include_dirs,
+            features: features.as_deref(),
+            held: &[],
+        };
+        match crate::compile_mesh_transport(&mut model, Path::new(deploy_file), lang, &peer_reading)
+        {
             Ok(result) => {
                 // What the build says of the transport and does not refuse,
                 // printed as every producer of a deployed machine prints it
@@ -13650,10 +13659,14 @@ fn cmd_pseudo(
     let deployment = match (deploy, &doc) {
         (None, _) => crate::forge::pseudo::Deployment::default(),
         (Some(path), crate::forge::model::ForgeDocument::Statechart(model)) => {
+            // The command reads its document with no include directory and no
+            // selection of features, and the documents of the deployment's
+            // other machines alike.
             match crate::mesh::review::deployment_for(
                 model,
                 std::path::Path::new(path),
                 crate::generator::Language::Cpp,
+                &crate::DocumentReading::default(),
             ) {
                 Ok(d) => d,
                 Err(e) => cli_exit(CliError::PseudoUnavailable {

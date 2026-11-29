@@ -148,8 +148,13 @@ fn mutual_mesh_rpc_invokes_report_a_cycle() {
     let deploy = fx.write("deploy.yaml", &deploy_two("alpha", "beta"));
 
     let mut model = parse(&alpha, "alpha");
-    let result = sce_build::compile_mesh_transport(&mut model, &deploy, Language::Cpp)
-        .expect("compile_mesh_transport");
+    let result = sce_build::compile_mesh_transport(
+        &mut model,
+        &deploy,
+        Language::Cpp,
+        &sce_build::DocumentReading::default(),
+    )
+    .expect("compile_mesh_transport");
 
     assert_eq!(
         result.invoke_wait_cycles.len(),
@@ -182,8 +187,13 @@ fn a_ring_is_reported_by_only_its_smallest_member() {
     let deploy = fx.write("deploy.yaml", &deploy_two("alpha", "beta"));
 
     let mut model = parse(&beta, "beta");
-    let result = sce_build::compile_mesh_transport(&mut model, &deploy, Language::Cpp)
-        .expect("compile_mesh_transport");
+    let result = sce_build::compile_mesh_transport(
+        &mut model,
+        &deploy,
+        Language::Cpp,
+        &sce_build::DocumentReading::default(),
+    )
+    .expect("compile_mesh_transport");
 
     assert!(
         result.invoke_wait_cycles.is_empty(),
@@ -202,8 +212,13 @@ fn acyclic_invoke_chain_reports_nothing() {
     let deploy = fx.write("deploy.yaml", &deploy_two("alpha", "beta"));
 
     let mut model = parse(&alpha, "alpha");
-    let result = sce_build::compile_mesh_transport(&mut model, &deploy, Language::Cpp)
-        .expect("compile_mesh_transport");
+    let result = sce_build::compile_mesh_transport(
+        &mut model,
+        &deploy,
+        Language::Cpp,
+        &sce_build::DocumentReading::default(),
+    )
+    .expect("compile_mesh_transport");
 
     assert!(
         result.invoke_wait_cycles.is_empty(),
@@ -225,8 +240,13 @@ fn mutual_sends_are_not_a_ring() {
     let deploy = fx.write("deploy.yaml", &deploy_two("alpha", "beta"));
 
     let mut model = parse(&alpha, "alpha");
-    let result = sce_build::compile_mesh_transport(&mut model, &deploy, Language::Cpp)
-        .expect("compile_mesh_transport");
+    let result = sce_build::compile_mesh_transport(
+        &mut model,
+        &deploy,
+        Language::Cpp,
+        &sce_build::DocumentReading::default(),
+    )
+    .expect("compile_mesh_transport");
 
     assert!(
         result.invoke_wait_cycles.is_empty(),

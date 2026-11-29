@@ -127,8 +127,13 @@ fn a_srcexpr_only_document_routes_through_every_declared_binding() {
     let deploy_path = fx.write("deploy.yaml", &deploy(&["alpha", "beta"]));
 
     let mut model = parse(&caller, "caller");
-    let result = sce_build::compile_mesh_transport(&mut model, &deploy_path, Language::Cpp)
-        .expect("compile_mesh_transport");
+    let result = sce_build::compile_mesh_transport(
+        &mut model,
+        &deploy_path,
+        Language::Cpp,
+        &sce_build::DocumentReading::default(),
+    )
+    .expect("compile_mesh_transport");
 
     let transport = result
         .output
@@ -172,8 +177,13 @@ fn a_name_no_binding_carries_reaches_no_dispatch_entry() {
     let deploy_path = fx.write("deploy.yaml", &deploy(&["alpha"]));
 
     let mut model = parse(&caller, "caller");
-    let result = sce_build::compile_mesh_transport(&mut model, &deploy_path, Language::Cpp)
-        .expect("compile_mesh_transport");
+    let result = sce_build::compile_mesh_transport(
+        &mut model,
+        &deploy_path,
+        Language::Cpp,
+        &sce_build::DocumentReading::default(),
+    )
+    .expect("compile_mesh_transport");
 
     let transport = result
         .output

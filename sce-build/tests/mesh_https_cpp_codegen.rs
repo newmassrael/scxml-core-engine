@@ -131,8 +131,13 @@ topology:
     let mut model = parser
         .parse_string(brake_scxml, "brake")
         .expect("parse brake");
-    sce_build::compile_mesh_transport(&mut model, &deploy_path, Language::Cpp)
-        .map(|result| result.output.files[0].1.clone())
+    sce_build::compile_mesh_transport(
+        &mut model,
+        &deploy_path,
+        Language::Cpp,
+        &sce_build::DocumentReading::default(),
+    )
+    .map(|result| result.output.files[0].1.clone())
 }
 
 const DIALING: &str =

@@ -97,8 +97,13 @@ impl Fixture {
         fs::write(self.dir.join("brake.scxml"), brake).expect("write brake");
         let mut parser = sce_build::parser::SCXMLParser::new();
         let mut model = parser.parse_string(brake, "brake").expect("parse brake");
-        let result = sce_build::compile_mesh_transport(&mut model, &deploy_path, Language::Cpp)
-            .map_err(|error| error.to_string())?;
+        let result = sce_build::compile_mesh_transport(
+            &mut model,
+            &deploy_path,
+            Language::Cpp,
+            &sce_build::DocumentReading::default(),
+        )
+        .map_err(|error| error.to_string())?;
         Ok(result
             .output
             .files

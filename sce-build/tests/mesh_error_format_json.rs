@@ -1499,7 +1499,12 @@ fn every_backend_but_rust_refuses_a_deployment_with_an_open_machine() {
             let mut model = sce_build::parser::SCXMLParser::new()
                 .parse_string(document, name)
                 .expect("parse");
-            let compiled = sce_build::compile_mesh_transport(&mut model, &deploy, *language);
+            let compiled = sce_build::compile_mesh_transport(
+                &mut model,
+                &deploy,
+                *language,
+                &sce_build::DocumentReading::default(),
+            );
             let serves_open_instances = match language {
                 Language::Rust => true,
                 Language::Cpp
@@ -1614,7 +1619,12 @@ fn refused_as_named_literally(label: &str, document: &str, state: &str, written:
         .parse_string(document, "server")
         .expect("parse");
     let language = sce_build::generator::Language::Rust;
-    match sce_build::compile_mesh_transport(&mut model, &deploy, language) {
+    match sce_build::compile_mesh_transport(
+        &mut model,
+        &deploy,
+        language,
+        &sce_build::DocumentReading::default(),
+    ) {
         Err(MeshError::Topology(refusal)) => match *refusal {
             TopologyError::OpenMachineNamedLiterally {
                 machine,

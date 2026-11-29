@@ -120,8 +120,13 @@ fn end_to_end_name_resolution_produces_numeric_constants() {
     let deploy_path = fx.write("deploy.yaml", &deploy_with_names("vsomeip.json"));
 
     let mut model = parse_brake();
-    let result = sce_build::compile_mesh_transport(&mut model, &deploy_path, Language::Cpp)
-        .expect("compile_mesh_transport");
+    let result = sce_build::compile_mesh_transport(
+        &mut model,
+        &deploy_path,
+        Language::Cpp,
+        &sce_build::DocumentReading::default(),
+    )
+    .expect("compile_mesh_transport");
 
     // Exactly one generated mesh header for the brake machine.
     assert_eq!(
@@ -230,8 +235,13 @@ topology:
 
     let mut parser = sce_build::parser::SCXMLParser::new();
     let mut model = parser.parse_string(brake, "brake").expect("parse brake");
-    let result = sce_build::compile_mesh_transport(&mut model, &deploy_path, Language::Cpp)
-        .expect("compile_mesh_transport");
+    let result = sce_build::compile_mesh_transport(
+        &mut model,
+        &deploy_path,
+        Language::Cpp,
+        &sce_build::DocumentReading::default(),
+    )
+    .expect("compile_mesh_transport");
     let (_name, code) = &result.output.files[0];
 
     // Both per-event constants must appear with their distinct IDs.
@@ -287,7 +297,12 @@ topology:
     let deploy_path = fx.write("deploy.yaml", deploy);
 
     let mut model = parse_brake();
-    let err = match sce_build::compile_mesh_transport(&mut model, &deploy_path, Language::Cpp) {
+    let err = match sce_build::compile_mesh_transport(
+        &mut model,
+        &deploy_path,
+        Language::Cpp,
+        &sce_build::DocumentReading::default(),
+    ) {
         Ok(_) => panic!("must fail on unused event binding"),
         Err(e) => e,
     };
@@ -312,7 +327,12 @@ fn unresolved_method_name_fails_build_with_config_path() {
     let deploy_path = fx.write("deploy.yaml", &bad_deploy);
 
     let mut model = parse_brake();
-    let result = sce_build::compile_mesh_transport(&mut model, &deploy_path, Language::Cpp);
+    let result = sce_build::compile_mesh_transport(
+        &mut model,
+        &deploy_path,
+        Language::Cpp,
+        &sce_build::DocumentReading::default(),
+    );
     let err = match result {
         Ok(_) => panic!("must fail on unresolved method"),
         Err(e) => e,
@@ -348,7 +368,12 @@ fn missing_external_config_file_reports_path() {
     let deploy_path = fx.write("deploy.yaml", &deploy_with_names("vsomeip_missing.json"));
 
     let mut model = parse_brake();
-    let err = match sce_build::compile_mesh_transport(&mut model, &deploy_path, Language::Cpp) {
+    let err = match sce_build::compile_mesh_transport(
+        &mut model,
+        &deploy_path,
+        Language::Cpp,
+        &sce_build::DocumentReading::default(),
+    ) {
         Ok(_) => panic!("must fail when vsomeip.json missing"),
         Err(e) => e,
     };
@@ -374,7 +399,12 @@ fn malformed_external_config_reports_parse_error() {
     let deploy_path = fx.write("deploy.yaml", &deploy_with_names("vsomeip.json"));
 
     let mut model = parse_brake();
-    let err = match sce_build::compile_mesh_transport(&mut model, &deploy_path, Language::Cpp) {
+    let err = match sce_build::compile_mesh_transport(
+        &mut model,
+        &deploy_path,
+        Language::Cpp,
+        &sce_build::DocumentReading::default(),
+    ) {
         Ok(_) => panic!("must fail on malformed JSON"),
         Err(e) => e,
     };
@@ -400,8 +430,13 @@ fn application_name_from_deploy_yaml_reaches_generated_code() {
     let deploy_path = fx.write("deploy.yaml", &deploy_with_names("vsomeip.json"));
 
     let mut model = parse_brake();
-    let result = sce_build::compile_mesh_transport(&mut model, &deploy_path, Language::Cpp)
-        .expect("compile_mesh_transport");
+    let result = sce_build::compile_mesh_transport(
+        &mut model,
+        &deploy_path,
+        Language::Cpp,
+        &sce_build::DocumentReading::default(),
+    )
+    .expect("compile_mesh_transport");
 
     let (_name, code) = &result.output.files[0];
     assert!(
@@ -447,8 +482,13 @@ topology:
     let deploy_path = fx.write("deploy.yaml", deploy);
 
     let mut model = parse_brake();
-    let result = sce_build::compile_mesh_transport(&mut model, &deploy_path, Language::Cpp)
-        .expect("compile_mesh_transport");
+    let result = sce_build::compile_mesh_transport(
+        &mut model,
+        &deploy_path,
+        Language::Cpp,
+        &sce_build::DocumentReading::default(),
+    )
+    .expect("compile_mesh_transport");
 
     let (_name, code) = &result.output.files[0];
     assert!(
@@ -500,7 +540,12 @@ topology:
     let deploy_path = fx.write("deploy.yaml", yaml);
 
     let mut model = parse_brake();
-    let err = match sce_build::compile_mesh_transport(&mut model, &deploy_path, Language::Cpp) {
+    let err = match sce_build::compile_mesh_transport(
+        &mut model,
+        &deploy_path,
+        Language::Cpp,
+        &sce_build::DocumentReading::default(),
+    ) {
         Ok(_) => panic!("empty event entry must be rejected"),
         Err(e) => e,
     };
@@ -539,7 +584,12 @@ topology:
     let deploy_path = fx.write("deploy.yaml", yaml);
 
     let mut model = parse_brake();
-    let err = match sce_build::compile_mesh_transport(&mut model, &deploy_path, Language::Cpp) {
+    let err = match sce_build::compile_mesh_transport(
+        &mut model,
+        &deploy_path,
+        Language::Cpp,
+        &sce_build::DocumentReading::default(),
+    ) {
         Ok(_) => panic!("reserved keys on zenoh binding must be rejected"),
         Err(e) => e,
     };
@@ -584,7 +634,12 @@ topology:
     let deploy_path = fx.write("deploy.yaml", yaml);
 
     let mut model = parse_brake();
-    let err = match sce_build::compile_mesh_transport(&mut model, &deploy_path, Language::Cpp) {
+    let err = match sce_build::compile_mesh_transport(
+        &mut model,
+        &deploy_path,
+        Language::Cpp,
+        &sce_build::DocumentReading::default(),
+    ) {
         Ok(_) => panic!("reserved SOME/IP ID keys must be rejected"),
         Err(e) => e,
     };
@@ -648,7 +703,12 @@ topology:
 
     let mut parser = sce_build::parser::SCXMLParser::new();
     let mut model = parser.parse_string(scxml, "brake").expect("parse");
-    let err = match sce_build::compile_mesh_transport(&mut model, &deploy_path, Language::Cpp) {
+    let err = match sce_build::compile_mesh_transport(
+        &mut model,
+        &deploy_path,
+        Language::Cpp,
+        &sce_build::DocumentReading::default(),
+    ) {
         Err(e) => e,
         Ok(_) => panic!("collision must reject codegen"),
     };

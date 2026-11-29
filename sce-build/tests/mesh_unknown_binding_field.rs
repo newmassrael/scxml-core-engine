@@ -97,7 +97,13 @@ topology:
 
     let mut parser = sce_build::parser::SCXMLParser::new();
     let mut model = parser.parse_string(BRAKE_SCXML, "brake").expect("parse");
-    sce_build::compile_mesh_transport(&mut model, &deploy_path, Language::Cpp).map(|_| ())
+    sce_build::compile_mesh_transport(
+        &mut model,
+        &deploy_path,
+        Language::Cpp,
+        &sce_build::DocumentReading::default(),
+    )
+    .map(|_| ())
 }
 
 const ZENOH_DEVICE: &str = "      zenoh_keyexpr:\n        mode: peer\n";

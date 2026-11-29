@@ -100,8 +100,13 @@ fn compile(tag: &str, buffer_section: &str) -> Result<String, sce_build::mesh::e
 
     let mut parser = sce_build::parser::SCXMLParser::new();
     let mut model = parser.parse_string(BRAKE_SCXML, "brake").expect("parse");
-    sce_build::compile_mesh_transport(&mut model, &deploy_path, Language::Cpp)
-        .map(|r| r.output.files[0].1.clone())
+    sce_build::compile_mesh_transport(
+        &mut model,
+        &deploy_path,
+        Language::Cpp,
+        &sce_build::DocumentReading::default(),
+    )
+    .map(|r| r.output.files[0].1.clone())
 }
 
 #[test]

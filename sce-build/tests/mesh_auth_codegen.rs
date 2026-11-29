@@ -126,8 +126,13 @@ topology:
     );
 
     let mut model = parse_brake();
-    let result = sce_build::compile_mesh_transport(&mut model, &deploy_path, Language::Cpp)
-        .expect("compile_mesh_transport");
+    let result = sce_build::compile_mesh_transport(
+        &mut model,
+        &deploy_path,
+        Language::Cpp,
+        &sce_build::DocumentReading::default(),
+    )
+    .expect("compile_mesh_transport");
     assert_eq!(
         result.output.files.len(),
         1,
@@ -208,8 +213,13 @@ topology:
     );
 
     let mut model = parse_brake();
-    let result = sce_build::compile_mesh_transport(&mut model, &deploy_path, Language::Cpp)
-        .expect("compile_mesh_transport");
+    let result = sce_build::compile_mesh_transport(
+        &mut model,
+        &deploy_path,
+        Language::Cpp,
+        &sce_build::DocumentReading::default(),
+    )
+    .expect("compile_mesh_transport");
     assert_eq!(
         result.output.files.len(),
         1,
@@ -270,8 +280,13 @@ topology:
     );
 
     let mut model = parse_brake();
-    let result = sce_build::compile_mesh_transport(&mut model, &deploy_path, Language::Cpp)
-        .expect("compile_mesh_transport");
+    let result = sce_build::compile_mesh_transport(
+        &mut model,
+        &deploy_path,
+        Language::Cpp,
+        &sce_build::DocumentReading::default(),
+    )
+    .expect("compile_mesh_transport");
     assert_eq!(
         result.output.files.len(),
         1,

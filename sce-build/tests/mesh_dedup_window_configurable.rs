@@ -102,8 +102,13 @@ fn generate(tag: &str, dedup_section: &str) -> String {
     let deploy_path = fx.write("deploy.yaml", &deploy_yaml(dedup_section));
 
     let mut model = parse_brake();
-    let result = sce_build::compile_mesh_transport(&mut model, &deploy_path, Language::Cpp)
-        .expect("compile_mesh_transport");
+    let result = sce_build::compile_mesh_transport(
+        &mut model,
+        &deploy_path,
+        Language::Cpp,
+        &sce_build::DocumentReading::default(),
+    )
+    .expect("compile_mesh_transport");
     let (_name, code) = &result.output.files[0];
     code.clone()
 }
@@ -160,7 +165,12 @@ fn zero_window_is_rejected_at_parse_time() {
     );
 
     let mut model = parse_brake();
-    let err = match sce_build::compile_mesh_transport(&mut model, &deploy_path, Language::Cpp) {
+    let err = match sce_build::compile_mesh_transport(
+        &mut model,
+        &deploy_path,
+        Language::Cpp,
+        &sce_build::DocumentReading::default(),
+    ) {
         Err(e) => e,
         Ok(_) => panic!("window_size: 0 must not compile"),
     };

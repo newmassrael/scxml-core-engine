@@ -103,8 +103,13 @@ topology:
 
     let mut parser = sce_build::parser::SCXMLParser::new();
     let mut model = parser.parse_string(BRAKE_SCXML, "brake").expect("parse");
-    let result = sce_build::compile_mesh_transport(&mut model, &deploy_path, Language::Cpp)
-        .expect("compile_mesh_transport");
+    let result = sce_build::compile_mesh_transport(
+        &mut model,
+        &deploy_path,
+        Language::Cpp,
+        &sce_build::DocumentReading::default(),
+    )
+    .expect("compile_mesh_transport");
     result.output.files[0].1.clone()
 }
 

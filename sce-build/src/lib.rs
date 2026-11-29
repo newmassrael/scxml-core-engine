@@ -673,17 +673,16 @@ pub(crate) struct ParsedSCXML {
 /// drive Cargo / depfile sinks MUST forward them — see
 /// [`generator::GeneratedOutput::deps`] for the canonical surface.
 ///
-/// `features` is the selection the document is read through (ADR 0057 §6):
-/// the parse reads the variant it denotes. `None` reads the document as
-/// written.
+/// `include_dirs` is the search path the document's preprocessors resolve a
+/// fragment on (`--include-dir`), and `features` the selection the document
+/// is read through (ADR 0057 §6): the parse reads the variant it denotes.
+/// `None` reads the document as written.
 fn compile_model(
     scxml_path: &str,
+    include_dirs: &[PathBuf],
     features: Option<&[String]>,
 ) -> Result<ParsedSCXML, CompileError> {
-    let mut parser = match features {
-        Some(features) => parser::SCXMLParser::new().with_features(features.to_vec()),
-        None => parser::SCXMLParser::new(),
-    };
+    let mut parser = statechart_parser(include_dirs, features);
     let mut model = parser.parse_file(scxml_path)?;
     judge_statechart(&mut model, scxml_path, scxml_path, true)?;
     // No provenance root: the library entry points record the path their
@@ -698,6 +697,79 @@ fn compile_model(
         model,
         preprocessor_deps,
     })
+}
+
+/// The parser a run reads a statechart of its own with: its preprocessors
+/// resolve a fragment on `include_dirs` (`--include-dir`) after the
+/// document's own directory, and it reads the variant `selection` denotes
+/// (ADR 0057 §6), or the document as written for `None`. The one place the
+/// two are put together, so the document a run is handed, a member of a set,
+/// a variant of a product line and the document of another machine of a
+/// deployment ([`DocumentReading`]) are read alike.
+fn statechart_parser(
+    include_dirs: &[PathBuf],
+    selection: Option<&[String]>,
+) -> parser::SCXMLParser {
+    let parser = parser::SCXMLParser::new().with_include_dirs(include_dirs.to_vec());
+    match selection {
+        Some(features) => parser.with_features(features.to_vec()),
+        None => parser,
+    }
+}
+
+/// How a run reads the statecharts it is not handed and reads all the same:
+/// the document of another machine of its deployment, which the checks of
+/// its machine's transport read ([`compile_mesh_transport`]: the receivers
+/// of its sends, the journals it follows, the machines its `<invoke>`s reach).
+///
+/// Such a document is read as the run reads its own. One the run holds
+/// ([`Self::held`]) is that model, in the variant the run read it in, and is
+/// not parsed again. Any other is parsed by its path
+/// ([`parser::SCXMLParser::parse_file_text`]), so its imports and its
+/// fragments resolve from its own directory, its fragments also through the
+/// run's include directories, and in the variant the run's selection of
+/// features denotes when it is written against a feature model
+/// ([`member_selection`]), as a member of a set is read.
+///
+/// `generate --deploy` reads through its own include directories and
+/// selection and holds nothing; `orchestrate --deploy` ([`compile_set`])
+/// through the set's, holding every statechart of the set. The default reads
+/// with neither and holds nothing.
+#[derive(Clone, Copy, Default)]
+pub struct DocumentReading<'a> {
+    /// The search path a document's preprocessors resolve a fragment on
+    /// (`--include-dir`).
+    pub include_dirs: &'a [PathBuf],
+    /// The selection of features the run is generated under (`--features`,
+    /// ADR 0057 §6); `None` for none.
+    pub features: Option<&'a [String]>,
+    /// The statecharts the run has read already, each under the path it read
+    /// it from: the members of a set, as the set compiled them.
+    pub held: &'a [(PathBuf, SCXMLModel)],
+}
+
+impl<'a> DocumentReading<'a> {
+    /// The statechart the run holds of the document `path` names, if it holds
+    /// it. Two spellings of one document are one ([`confine::canonicalize`]):
+    /// a deployment names a machine's document beside the deploy file, and a
+    /// set holds it under the path its caller named.
+    pub fn held(&self, path: &Path) -> Option<&'a SCXMLModel> {
+        let wanted = confine::canonicalize(path).ok()?;
+        self.held
+            .iter()
+            .find(|(held, _)| confine::canonicalize(held).is_ok_and(|held| held == wanted))
+            .map(|(_, model)| model)
+    }
+
+    /// Parse `text`, the document at `path`, as the run parses a document of
+    /// its own: by its path, through the run's include directories, in the
+    /// variant the run's selection denotes when the document is written
+    /// against a feature model.
+    pub fn parse(&self, text: &str, path: &Path) -> Result<SCXMLModel, CompileError> {
+        let selection = member_selection(path, self.include_dirs, self.features)?;
+        statechart_parser(self.include_dirs, selection.as_deref())
+            .parse_file_text(text, &path.to_string_lossy())
+    }
 }
 
 /// Parse SCXML content string, analyze and validate (no filesystem).
@@ -785,9 +857,7 @@ pub fn check_every_variant(
             .names_of(&configuration)
             .map(str::to_string)
             .collect();
-        let mut parser = parser::SCXMLParser::new()
-            .with_include_dirs(include_dirs.to_vec())
-            .with_features(names.clone());
+        let mut parser = statechart_parser(include_dirs, Some(names.as_slice()));
         let judged = parser
             .parse_file(scxml_path)
             .and_then(|mut variant| judge_statechart(&mut variant, scxml_path, scxml_path, lint));
@@ -872,10 +942,7 @@ pub fn member_selections(
     };
     let selections = members
         .iter()
-        .map(|member| {
-            written_against_a_feature_model(member, include_dirs)
-                .map(|written| written.then(|| features.to_vec()))
-        })
+        .map(|member| member_selection(member, include_dirs, Some(features)))
         .collect::<Result<Vec<_>, _>>()?;
     if selections.iter().all(Option::is_none) {
         return Err(forge::error::Located::new(
@@ -889,6 +956,23 @@ pub fn member_selections(
         ));
     }
     Ok(selections)
+}
+
+/// The selection of features `features` as the document at `member` reads it
+/// (ADR 0057 §6): the selection itself when the document is written against a
+/// feature model ([`written_against_a_feature_model`]), and `None`, the
+/// document as written, for any other or when `features` is `None`. The rule
+/// [`member_selections`] applies to each member of a set, and
+/// [`DocumentReading`] to a document of the deployment the run reads.
+pub fn member_selection(
+    member: &Path,
+    include_dirs: &[PathBuf],
+    features: Option<&[String]>,
+) -> Result<Option<Vec<String>>, CompileError> {
+    let Some(features) = features else {
+        return Ok(None);
+    };
+    Ok(written_against_a_feature_model(member, include_dirs)?.then(|| features.to_vec()))
 }
 
 /// Typed error channel for the two `compile_model*` helpers.
@@ -1716,7 +1800,7 @@ pub fn compile_scxml_to_string_typed(
     // (`compile_scxml`, `sce-codegen --write-deps`) must route through
     // an entry that returns [`generator::GeneratedOutput`] so the dep
     // set survives to the depfile sink.
-    let ParsedSCXML { model, .. } = compile_model(scxml_path, None)?;
+    let ParsedSCXML { model, .. } = compile_model(scxml_path, &[], None)?;
     refuse_unbound_digest_outputs(&model, scxml_path, FILE_ENTRY_POINTS)?;
     refuse_carried_children(
         &model,
@@ -2137,10 +2221,17 @@ fn compile_scxml_lang_typed_mutated(
         features,
         digest,
     } = *run;
+    // The run's include directories are the ones it gives every forge
+    // document it compiles; an entry that takes none resolves fragments
+    // beside the document alone.
+    let include_dirs: &[PathBuf] = match forge {
+        Some(forge) => &forge.include_dirs,
+        None => &[],
+    };
     let ParsedSCXML {
         mut model,
         preprocessor_deps,
-    } = compile_model(scxml_path, features)?;
+    } = compile_model(scxml_path, include_dirs, features)?;
     // §scxml-6.2.5: applied here rather than inside `compile_model`
     // because this is the entry point that has the caller's options —
     // and applied before `mutate` and before any generator arm, so the
@@ -6448,7 +6539,8 @@ fn compile_document_set(
         // re-collected in pass-3 by `compile_scxml_lang_typed_with_section`
         // and attached to each per-doc `GeneratedOutput.deps` — so
         // dropping them here is intentional, not a leak.
-        let ParsedSCXML { model, .. } = compile_model(path_str, selection.as_deref())?;
+        let ParsedSCXML { model, .. } =
+            compile_model(path_str, &options.include_dirs, selection.as_deref())?;
         // A statechart's name is its file stem — `SCXMLModel::name` is the
         // label's identifier, never the `name` attribute — so every
         // statechart registers, and an outbox ref `<owner>.inbox` names
@@ -7093,6 +7185,14 @@ fn compile_document_set(
         }
     }
 
+    // How a machine's transport reads the document of another machine of the
+    // deployment: as the set reads its own, and a statechart of the set as the
+    // set compiled it above, in the variant pass 2 read, not parsed again.
+    let peer_reading = DocumentReading {
+        include_dirs: &options.include_dirs,
+        features: options.features.as_deref(),
+        held: &scxml_models,
+    };
     for (scxml_path, selection) in scxml_files.iter().zip(&selections) {
         let path_str = scxml_path.to_str().unwrap_or("");
         let basename = scxml_path
@@ -7177,8 +7277,13 @@ fn compile_document_set(
                 else {
                     return Ok(());
                 };
-                let transport = compile_mesh_transport(model, Path::new(deployment.file), language)
-                    .map_err(|refused| set_machine_refusal(refused, deployment.file, path_str))?;
+                let transport = compile_mesh_transport(
+                    model,
+                    Path::new(deployment.file),
+                    language,
+                    &peer_reading,
+                )
+                .map_err(|refused| set_machine_refusal(refused, deployment.file, path_str))?;
                 notices.extend(transport.notices());
                 reads.extend(transport.output.deps.iter().cloned());
                 output.files.extend(transport.output.files);
@@ -12340,10 +12445,15 @@ pub fn populate_event_queue_capacity_from_deploy(
 
 /// Returns `Ok(MeshResult)` with generated files and all warnings,
 /// or `Err(MeshError)` on hard failure.
+///
+/// `reading` is how the run reads the document of another machine of the
+/// deployment, which the checks of this machine's transport read: as it reads
+/// its own ([`DocumentReading`]).
 pub fn compile_mesh_transport(
     model: &mut SCXMLModel,
     deploy_path: &Path,
     language: generator::Language,
+    reading: &DocumentReading<'_>,
 ) -> Result<MeshResult, mesh::error::MeshError> {
     // SCE_MESH.md §mesh-7.2 build tool analysis. The section's step list is
     // this function's stage sequence: step 3 (apply deployment map) is stage
@@ -12574,8 +12684,12 @@ pub fn compile_mesh_transport(
     // follows journals takes their entries in as it takes requests, each
     // keyed by the field `key_from` names, or each its one session's when
     // `key_from` is `none`.
-    let followed_events =
-        mesh::topology::followed_entry_events(&effective_machine_name, &deploy_cfg, deploy_dir)?;
+    let followed_events = mesh::topology::followed_entry_events(
+        &effective_machine_name,
+        &deploy_cfg,
+        deploy_dir,
+        reading,
+    )?;
     mesh::topology::check_journal(
         &effective_machine_name,
         device.and_then(|d| d.machines.get(&effective_machine_name)),
@@ -12590,6 +12704,7 @@ pub fn compile_mesh_transport(
         model,
         &deploy_cfg,
         deploy_dir,
+        reading,
     )?;
     // docs/adr/0116, D10: a document that reads the person an instance acts for
     // is bound where a person is proved.
@@ -12702,6 +12817,7 @@ pub fn compile_mesh_transport(
         model,
         &deploy_cfg,
         deploy_dir,
+        reading,
     )?;
     if cycles_truncated {
         // No silent caps: say so rather than let an operator read a
@@ -12757,8 +12873,13 @@ pub fn compile_mesh_transport(
         }
 
         // Stage 2d: event coverage — implementation check.
-        let receiver_models =
-            mesh::topology::load_receiver_models(&resolved, &deploy_cfg, deploy_dir, &model.name)?;
+        let receiver_models = mesh::topology::load_receiver_models(
+            &resolved,
+            &deploy_cfg,
+            deploy_dir,
+            &model.name,
+            reading,
+        )?;
         let uncovered = mesh::topology::check_sender_event_coverage(
             &model.name,
             &summary,
@@ -15736,8 +15857,13 @@ topology:
                 .parse_file(tmp.join(file).to_str().unwrap())
                 .expect("parse");
             inject_partition_context_for(&mut model, &deploy_path, None).expect("deploy context");
-            let result = compile_mesh_transport(&mut model, &deploy_path, generator::Language::Cpp)
-                .expect("compile_mesh_transport");
+            let result = compile_mesh_transport(
+                &mut model,
+                &deploy_path,
+                generator::Language::Cpp,
+                &DocumentReading::default(),
+            )
+            .expect("compile_mesh_transport");
             result
                 .output
                 .files

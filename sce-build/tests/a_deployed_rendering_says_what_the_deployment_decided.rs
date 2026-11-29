@@ -183,7 +183,12 @@ fn a_deployed_rendering_carries_the_resolution_codegen_was_given() {
         // A fixture whose deployment this tree rejects is not this
         // file's subject: the pipeline's own suites judge those. Only a
         // resolution that succeeded can be checked against the page.
-        let Ok(deployment) = review::deployment_for(model, yaml, Language::Cpp) else {
+        let Ok(deployment) = review::deployment_for(
+            model,
+            yaml,
+            Language::Cpp,
+            &sce_build::DocumentReading::default(),
+        ) else {
             continue;
         };
         let Ok(text) = pseudo::render_with_deployment(&doc, &deployment) else {
@@ -561,7 +566,14 @@ fn resolving_a_deployment_does_not_touch_the_model() {
         let Ok(before) = pseudo::render(&doc) else {
             continue;
         };
-        if review::deployment_for(model, yaml, Language::Cpp).is_err() {
+        if review::deployment_for(
+            model,
+            yaml,
+            Language::Cpp,
+            &sce_build::DocumentReading::default(),
+        )
+        .is_err()
+        {
             continue;
         }
         checked += 1;
@@ -583,7 +595,13 @@ fn resolving_a_deployment_does_not_touch_the_model() {
         // against a pipeline that mutates nothing, and would be
         // guarding a hazard that does not exist.
         let mut scratch = (**model).clone();
-        if sce_build::compile_mesh_transport(&mut scratch, yaml, Language::Cpp).is_ok()
+        if sce_build::compile_mesh_transport(
+            &mut scratch,
+            yaml,
+            Language::Cpp,
+            &sce_build::DocumentReading::default(),
+        )
+        .is_ok()
             && !review::injected_sends(model, &scratch).is_empty()
         {
             injected_anywhere += 1;

@@ -4469,7 +4469,8 @@ pub fn validate_pattern_capability(
 // ── Build-time event coverage enforcement ───────────────────
 
 /// Load each receiver machine's SCXML model by reading the `source:` path
-/// declared in deploy.yaml (resolved relative to `deploy_dir`).
+/// declared in deploy.yaml (resolved relative to `deploy_dir`), as `reading`
+/// says the run reads a document (see `parse_machine_source`).
 ///
 /// Each unique receiver target (`#motor` → "motor") is loaded once. Errors
 /// cover three distinct failure modes so diagnostics point at the right
@@ -4480,6 +4481,7 @@ pub fn load_receiver_models(
     deploy: &DeployConfig,
     deploy_dir: &Path,
     sender_name: &str,
+    reading: &crate::DocumentReading<'_>,
 ) -> Result<Vec<(String, SCXMLModel)>, TopologyError> {
     // BTreeSet: dedup + deterministic iteration order across platforms.
     let mut seen: BTreeSet<String> = BTreeSet::new();
@@ -4503,7 +4505,7 @@ pub fn load_receiver_models(
 
         // A receiver that is a child session has no document of its own to
         // read; its coverage is not judged (see `parse_machine_source`).
-        if let Some(rx_model) = parse_machine_source(&receiver, machine_cfg, deploy_dir)? {
+        if let Some(rx_model) = parse_machine_source(&receiver, machine_cfg, deploy_dir, reading)? {
             out.push((receiver, rx_model));
         }
     }
@@ -4512,17 +4514,29 @@ pub fn load_receiver_models(
 }
 
 /// Read and parse one machine's SCXML source named by its deploy.yaml
-/// `source:` field.
+/// `source:` field, resolved against `deploy_dir`: the one place the
+/// document of another machine of the deployment is read.
 ///
-/// Shared by the event-coverage loader and the §mesh-7.7 cycle walk so
-/// both reject an absolute `source:` the same way and surface the same
-/// read/parse diagnostics. The caller supplies `machine_cfg` because the
-/// two have different things to say when a machine is missing from the
-/// topology altogether.
+/// It is read as the run reads its own documents (`reading`,
+/// [`crate::DocumentReading`]). A statechart the run holds under that path
+/// (a member of the set `orchestrate --deploy` compiles) is that model, in
+/// the variant the run compiled, and is not parsed again. Any other is parsed
+/// by its path, so its `<sce:import>`s resolve from its own directory, its
+/// `<xi:include>`s and `<sce:use>`s from there and through the run's include
+/// directories, in the variant the run's selection of features denotes when
+/// it is written against a feature model (ADR 0057 §6).
+///
+/// Shared by the event-coverage loader, the §mesh-7.7 cycle walk and the
+/// readers of a followed journal (docs/adr/0114, D4 and D5) so all of them
+/// reject an absolute `source:` the same way and surface the same read/parse
+/// diagnostics. The caller supplies `machine_cfg` because they have
+/// different things to say when a machine is missing from the topology
+/// altogether.
 fn parse_machine_source(
     machine: &str,
     machine_cfg: &crate::mesh::deploy::MachineConfig,
     deploy_dir: &Path,
+    reading: &crate::DocumentReading<'_>,
 ) -> Result<Option<SCXMLModel>, TopologyError> {
     // A child session (`invoked_by:`) names no document of its own: it runs
     // the one its parent's `<invoke>` names, which is read where the parent
@@ -4549,6 +4563,9 @@ fn parse_machine_source(
     // that holds its output in memory reads from there, as a run that writes
     // reads the disk.
     let source_path = deploy_dir.join(source);
+    if let Some(held) = reading.held(&source_path) {
+        return Ok(Some(held.clone()));
+    }
     let content = crate::confine::read_to_string(&source_path).map_err(|e| {
         TopologyError::ReceiverSourceRead {
             machine: machine.to_string(),
@@ -4557,17 +4574,17 @@ fn parse_machine_source(
         }
     })?;
 
-    let mut parser = crate::parser::SCXMLParser::new();
-    parser
-        .parse_string(&content, machine)
+    reading
+        .parse(&content, &source_path)
         .map(Some)
         .map_err(|e| {
-            // Flatten the typed parser error into the mesh-topology
-            // diagnostic channel; adding a typed `source: ForgeError`
-            // field here would require a mesh::error shape change and
-            // is out of scope for the parser-typing refactor. The
-            // machine + path context already tells operators which
-            // source file to inspect.
+            // The typed refusal is flattened into the reason: the same variant
+            // carries the refusal of an observed stream's schema
+            // (`stream_schema_event`), whose reason is no parser error, and the
+            // reason is a key fragment of the record's `id`, so a typed source
+            // would change the wire shape. The machine and the path name the
+            // document to open, and the reason says the refusal the parse of it
+            // gives, in the words `generate` gives it for that document.
             TopologyError::ReceiverSourceParse {
                 machine: machine.to_string(),
                 path: source_path.display().to_string(),
@@ -4576,12 +4593,14 @@ fn parse_machine_source(
         })
 }
 
-/// Load a machine's model by deploy.yaml name; `None` for a child session,
-/// which has no document of its own to load.
+/// Load a machine's model by deploy.yaml name, read as `reading` says
+/// (`parse_machine_source`); `None` for a child session, which has no
+/// document of its own to load.
 fn load_machine_model(
     machine: &str,
     deploy: &DeployConfig,
     deploy_dir: &Path,
+    reading: &crate::DocumentReading<'_>,
 ) -> Result<Option<SCXMLModel>, TopologyError> {
     let machine_cfg = deploy
         .topology
@@ -4595,17 +4614,19 @@ fn load_machine_model(
                 .flat_map(|d| d.machines.keys().cloned())
                 .collect(),
         })?;
-    parse_machine_source(machine, machine_cfg, deploy_dir)
+    parse_machine_source(machine, machine_cfg, deploy_dir, reading)
 }
 
 /// The events of the entries `machine` follows (`follows:`, docs/adr/0114,
 /// D4): each a fact a followed machine's document says (`<send
 /// type="sce:journal">`), or the event of a schema an observed stream of
-/// `streams:` names. Empty for a machine that follows nothing.
+/// `streams:` names. Empty for a machine that follows nothing. A followed
+/// machine's document is read as `reading` says (`parse_machine_source`).
 pub fn followed_entry_events(
     machine: &str,
     deploy: &DeployConfig,
     deploy_dir: &Path,
+    reading: &crate::DocumentReading<'_>,
 ) -> Result<BTreeSet<String>, TopologyError> {
     let follows: Vec<String> = deploy
         .topology
@@ -4619,7 +4640,7 @@ pub fn followed_entry_events(
             for schema in &stream.schemas {
                 events.insert(stream_schema_event(followed, schema, deploy_dir)?);
             }
-        } else if let Some(model) = load_machine_model(followed, deploy, deploy_dir)? {
+        } else if let Some(model) = load_machine_model(followed, deploy, deploy_dir, reading)? {
             events.extend(crate::forge::journal::journal_events(&model));
         }
     }
@@ -4780,13 +4801,16 @@ pub fn check_journal(
 ///
 /// and the read's union holds a case of every schema the stream's facts are of:
 /// the facts the machine itself or the followed machine says, or the schemas of
-/// the observed stream, so no page holds a fact the machine could not read.
+/// the observed stream, so no page holds a fact the machine could not read. A
+/// followed machine's document is read as `reading` says
+/// (`parse_machine_source`).
 pub fn check_journal_reads(
     machine: &str,
     entry: Option<&crate::mesh::deploy::MachineConfig>,
     model: &SCXMLModel,
     deploy: &DeployConfig,
     deploy_dir: &Path,
+    reading: &crate::DocumentReading<'_>,
 ) -> Result<(), crate::mesh::error::MeshError> {
     let follows = |name: &str| entry.is_some_and(|m| m.follows.iter().any(|f| f == name));
     for read in crate::forge::journal::reads(model) {
@@ -4821,7 +4845,7 @@ pub fn check_journal_reads(
             }
             crate::forge::journal::journal_events(model)
         } else if follows(stream) && deploy.device_for_machine(stream).is_some() {
-            load_machine_model(stream, deploy, deploy_dir)?
+            load_machine_model(stream, deploy, deploy_dir, reading)?
                 .map(|followed| crate::forge::journal::journal_events(&followed))
                 .unwrap_or_default()
         } else {
@@ -5454,6 +5478,7 @@ pub fn detect_invoke_wait_cycles(
     start_model: &SCXMLModel,
     deploy: &DeployConfig,
     deploy_dir: &Path,
+    reading: &crate::DocumentReading<'_>,
 ) -> Result<(Vec<InvokeWaitCycle>, bool), TopologyError> {
     // SCE_MESH.md §mesh-7.7 row "Circular dependency detection": this is
     // the conservative over-approximation the section asks for. It errs
@@ -5478,7 +5503,7 @@ pub fn detect_invoke_wait_cycles(
         }
         // A child session is started by its parent, not invoked as a peer:
         // it has no document of its own here and no edge out.
-        let edges = match load_machine_model(&machine, deploy, deploy_dir)? {
+        let edges = match load_machine_model(&machine, deploy, deploy_dir, reading)? {
             Some(model) => static_invoke_targets(&model, &machine, deploy),
             None => BTreeSet::new(),
         };
@@ -5906,7 +5931,14 @@ topology:
         .unwrap();
 
         let resolved = resolved_motor_target();
-        let loaded = load_receiver_models(&resolved, &deploy, &dir, "brake").expect("load");
+        let loaded = load_receiver_models(
+            &resolved,
+            &deploy,
+            &dir,
+            "brake",
+            &crate::DocumentReading::default(),
+        )
+        .expect("load");
         assert_eq!(loaded.len(), 1);
         assert_eq!(loaded[0].0, "motor");
         assert!(!loaded[0].1.states.is_empty());
@@ -5931,9 +5963,109 @@ topology:
 
         let resolved = resolved_motor_target();
         let loaded = crate::confine::with_documents(held, || {
-            load_receiver_models(&resolved, &deploy, &dir, "brake")
+            load_receiver_models(
+                &resolved,
+                &deploy,
+                &dir,
+                "brake",
+                &crate::DocumentReading::default(),
+            )
         })
         .expect("the held receiver is read");
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].0, "motor");
+        assert!(loaded[0].1.states.contains_key("stopped"));
+    }
+
+    /// An enum the geared motor's document imports from beside it.
+    const GEAR_ENUM: &str = r#"<?xml version="1.0"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="enum" name="gear" sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="low" value="0"/>
+      <sce:variant name="high" value="1"/>
+    </data>
+  </datamodel>
+</scxml>
+"#;
+
+    /// The motor, holding a value of the enum it imports from its own
+    /// directory.
+    const GEARED_MOTOR_SCXML: &str = r##"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext" version="1.0" datamodel="sce-static" name="motor" initial="running">
+    <sce:import kind="enum" src="gear.scxml" as="Gear"/>
+    <datamodel>
+        <data id="gear" sce:type="enum:Gear" expr="Gear.low"/>
+    </datamodel>
+    <state id="running">
+        <transition event="brake.activate" target="stopped"/>
+    </state>
+    <state id="stopped"/>
+</scxml>"##;
+
+    /// A receiver's document is read by its path: the enum it imports from its
+    /// own directory, which is not the deploy file's, resolves, and the value
+    /// it holds of it is read. Red if the document is parsed as a string with
+    /// no place on disk, where the enum is declared by no document.
+    #[test]
+    fn a_receiver_s_imports_resolve_from_its_own_directory() {
+        let dir = TempDir::new("own_dir");
+        fs::create_dir_all(dir.join("motor")).unwrap();
+        fs::write(dir.join("motor/gear.scxml"), GEAR_ENUM).unwrap();
+        fs::write(dir.join("motor/motor.scxml"), GEARED_MOTOR_SCXML).unwrap();
+        let deploy = parse_deploy_str(
+            r##"version: "1.0"
+topology:
+  ecu1:
+    machines:
+      brake: { source: brake.scxml, bindings: { "#motor": { transport: local } } }
+      motor: { source: motor/motor.scxml }
+"##,
+        )
+        .unwrap();
+
+        let resolved = resolved_motor_target();
+        let loaded = load_receiver_models(
+            &resolved,
+            &deploy,
+            &dir,
+            "brake",
+            &crate::DocumentReading::default(),
+        )
+        .unwrap_or_else(|refusal| panic!("the receiver's import resolves: {refusal}"));
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].0, "motor");
+        assert!(loaded[0].1.states.contains_key("stopped"));
+    }
+
+    /// A receiver the run holds (a member of the set it compiles) is the model
+    /// it holds, found under another spelling of its path, and its file is not
+    /// parsed again: the file here is no document at all. Red if the loader
+    /// parses the file whatever the run holds.
+    #[test]
+    fn a_receiver_the_run_holds_is_the_model_it_holds() {
+        let dir = TempDir::new("held_model");
+        fs::write(dir.join("motor.scxml"), "<<<not-xml>>>").unwrap();
+        let deploy = parse_deploy_str(
+            r##"version: "1.0"
+topology:
+  ecu1:
+    machines:
+      brake: { source: brake.scxml, bindings: { "#motor": { transport: local } } }
+      motor: { source: ./motor.scxml }
+"##,
+        )
+        .unwrap();
+        let held = [(dir.join("motor.scxml"), parse_model(MOTOR_SCXML, "motor"))];
+        let reading = crate::DocumentReading {
+            held: &held,
+            ..Default::default()
+        };
+
+        let resolved = resolved_motor_target();
+        let loaded = load_receiver_models(&resolved, &deploy, &dir, "brake", &reading)
+            .unwrap_or_else(|refusal| panic!("the held receiver is read: {refusal}"));
         assert_eq!(loaded.len(), 1);
         assert_eq!(loaded[0].0, "motor");
         assert!(loaded[0].1.states.contains_key("stopped"));
@@ -5955,7 +6087,14 @@ topology:
         .unwrap();
 
         let resolved = resolved_motor_target();
-        let err = load_receiver_models(&resolved, &deploy, &dir, "brake").unwrap_err();
+        let err = load_receiver_models(
+            &resolved,
+            &deploy,
+            &dir,
+            "brake",
+            &crate::DocumentReading::default(),
+        )
+        .unwrap_err();
         match err {
             TopologyError::ReceiverNotDeclared {
                 sender,
@@ -5988,7 +6127,14 @@ topology:
         .unwrap();
 
         let resolved = resolved_motor_target();
-        let err = load_receiver_models(&resolved, &deploy, &dir, "brake").unwrap_err();
+        let err = load_receiver_models(
+            &resolved,
+            &deploy,
+            &dir,
+            "brake",
+            &crate::DocumentReading::default(),
+        )
+        .unwrap_err();
         match err {
             TopologyError::ReceiverSourceRead { machine, path, .. } => {
                 assert_eq!(machine, "motor");
@@ -6016,7 +6162,14 @@ topology:
         .unwrap();
 
         let resolved = resolved_motor_target();
-        let err = load_receiver_models(&resolved, &deploy, &dir, "brake").unwrap_err();
+        let err = load_receiver_models(
+            &resolved,
+            &deploy,
+            &dir,
+            "brake",
+            &crate::DocumentReading::default(),
+        )
+        .unwrap_err();
         match err {
             TopologyError::ReceiverSourceParse { machine, .. } => {
                 assert_eq!(machine, "motor");
@@ -6042,7 +6195,14 @@ topology:
         .unwrap();
 
         let resolved = resolved_motor_target();
-        let err = load_receiver_models(&resolved, &deploy, &dir, "brake").unwrap_err();
+        let err = load_receiver_models(
+            &resolved,
+            &deploy,
+            &dir,
+            "brake",
+            &crate::DocumentReading::default(),
+        )
+        .unwrap_err();
         match err {
             TopologyError::AbsoluteSourcePath { machine, path } => {
                 assert_eq!(machine, "motor");

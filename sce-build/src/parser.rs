@@ -2713,6 +2713,25 @@ impl SCXMLParser {
                 )
             }
         })?;
+        self.parse_file_text(&content, scxml_path)
+    }
+
+    /// Parse `content`, the text of the document at `scxml_path` its caller
+    /// read, as [`parse_file`] parses the document it reads there: the machine
+    /// named by the file's stem, its preprocessors expanded from the file's own
+    /// directory and the include directories, its imports, children and
+    /// candidates resolved from that directory, and the variant the parser's
+    /// selection denotes read. For a caller that reads the file itself, to
+    /// answer a file it cannot read in words of its own (the document of
+    /// another machine of a deployment, `crate::mesh::topology`), and is
+    /// otherwise owed the parse every document a run is handed gets.
+    ///
+    /// [`parse_file`]: SCXMLParser::parse_file
+    pub fn parse_file_text(
+        &mut self,
+        content: &str,
+        scxml_path: &str,
+    ) -> Result<SCXMLModel, crate::forge::error::Located<crate::forge::error::ForgeError>> {
         // The machine is named by the file's stem written as an identifier
         // (SCE_ACCEPTED_SUBSET.md §2.1), the name every artifact a backend
         // writes for it derives from.
@@ -2737,7 +2756,7 @@ impl SCXMLParser {
         // (operator-supplied include dirs) and cloned once per parse.
         let extra_dirs = self.include_dirs.clone();
         let (expanded, final_map, deps) =
-            expand_preprocessors(&content, scxml_path, base_dir.as_deref(), &extra_dirs)?;
+            expand_preprocessors(content, scxml_path, base_dir.as_deref(), &extra_dirs)?;
         self.preprocessor_deps = deps;
         let positions = crate::model::AuthoredPositions::new(&diag_label, expanded, final_map);
 

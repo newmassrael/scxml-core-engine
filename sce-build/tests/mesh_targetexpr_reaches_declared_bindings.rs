@@ -124,8 +124,13 @@ fn transport_for(responder: &str, bindings: &[&str], tag: &str) -> (String, Vec<
     let deploy_path = fx.write("deploy.yaml", &deploy(bindings));
 
     let mut model = parse(responder, "responder");
-    let result = sce_build::compile_mesh_transport(&mut model, &deploy_path, Language::Cpp)
-        .expect("compile_mesh_transport");
+    let result = sce_build::compile_mesh_transport(
+        &mut model,
+        &deploy_path,
+        Language::Cpp,
+        &sce_build::DocumentReading::default(),
+    )
+    .expect("compile_mesh_transport");
     let warnings: Vec<String> = result
         .dynamic_target_sends
         .iter()

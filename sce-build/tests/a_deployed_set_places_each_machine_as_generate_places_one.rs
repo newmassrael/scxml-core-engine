@@ -23,7 +23,12 @@
 //     document;
 //   - a statechart the set only reaches through `--with-imports` that the
 //     deployment places no machine on is generated as a member of the set,
-//     with no transport and no refusal.
+//     with no transport and no refusal;
+//   - the document of another machine of the deployment, which a machine's
+//     transport reads (the journal it follows), is read as the run reads its
+//     own: by its path, so its imports resolve from its own directory,
+//     through the run's include directories, and as the set compiled it when
+//     the set holds it.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -271,6 +276,266 @@ fn a_deployed_set_with_imports_writes_each_machine_s_transport_as_generate_write
             "{file}: the set wrote another transport than `generate --deploy` writes"
         );
     }
+}
+
+/// The enum of the group a setting is kept for, which the document of the
+/// machine that keeps the journal imports from beside it.
+const SETTING_GROUP: &str = r#"<?xml version="1.0"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="enum" name="setting_group" sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="company" value="0"/>
+      <sce:variant name="personal" value="1"/>
+    </data>
+  </datamodel>
+</scxml>
+"#;
+
+/// The document of `settings`, the machine that keeps the journal: it imports
+/// [`BOOKED`] and [`SETTING_GROUP`] from its own directory, holds a value of
+/// the enum, and its `book` transition holds `body`.
+fn settings_statechart(body: &str) -> String {
+    format!(
+        r#"<?xml version="1.0"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="s" datamodel="sce-static" name="settings">
+  <sce:import kind="event-schema" src="room_booked.scxml" as="RoomBooked"/>
+  <sce:import kind="enum" src="setting_group.scxml" as="Group"/>
+  <datamodel>
+    <data id="booked" sce:type="uint32" expr="0"/>
+    <data id="group" sce:type="enum:Group" expr="Group.company"/>
+  </datamodel>
+  <state id="s">
+    <transition event="book" type="internal">
+{body}
+    </transition>
+    <transition event="room.booked" type="internal">
+      <assign location="booked" expr="booked + 1"/>
+    </transition>
+  </state>
+</scxml>
+"#
+    )
+}
+
+/// [`JOURNAL_DEPLOY`] with each machine's document in the folder `machines`
+/// beside the deploy file, so a document's own directory is not the deploy
+/// file's.
+const JOURNAL_DEPLOY_OF_MACHINES: &str = r#"version: "1.0"
+topology:
+  cloud:
+    machines:
+      settings:
+        source: machines/settings.scxml
+        sessions: { key_from: client, idle_ms: 1000 }
+        journal: true
+      company:
+        source: machines/company.scxml
+        sessions: { key_from: none, idle_ms: 1000 }
+        follows: [settings]
+"#;
+
+/// A fact said into the journal, of every field of [`BOOKED`], written as a
+/// fragment an `<xi:include>` splices in.
+const SAYS_FRAGMENT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<fragment><send xmlns="http://www.w3.org/2005/07/scxml" type="sce:journal" event="room.booked"><param name="room" expr="'east'"/><param name="at" expr="1700000000000"/></send></fragment>
+"#;
+
+/// The `book` body that says [`SAYS_FRAGMENT`] by including it by name.
+const INCLUDES_SAYS: &str =
+    r#"      <xi:include xmlns:xi="http://www.w3.org/2001/XInclude" href="says.xml"/>"#;
+
+/// The source folder of a deployment of `settings` and `company` written
+/// under `root`: `src/deploy.yaml` ([`JOURNAL_DEPLOY_OF_MACHINES`]) and, in
+/// `src/machines`, `settings` saying `settings_body` in its `book`
+/// transition, `company` following its journal, and the documents they import.
+fn write_machines(root: &Path, settings_body: &str) -> PathBuf {
+    let src = root.join("src");
+    let machines = src.join("machines");
+    fs::create_dir_all(&machines).expect("create the machines directory");
+    let settings_doc = settings_statechart(settings_body);
+    let company_doc = statechart("company", "");
+    for (file, text) in [
+        ("room_booked.scxml", BOOKED),
+        ("setting_group.scxml", SETTING_GROUP),
+        ("settings.scxml", settings_doc.as_str()),
+        ("company.scxml", company_doc.as_str()),
+    ] {
+        fs::write(machines.join(file), text).expect("write a document");
+    }
+    fs::write(src.join("deploy.yaml"), JOURNAL_DEPLOY_OF_MACHINES).expect("write the deploy");
+    src
+}
+
+/// `generate --deploy` of `company` from `src`, the source folder
+/// [`write_machines`] wrote, into `out`, then `extra`.
+fn generate_company(src: &Path, out: &Path, extra: &[&str]) -> Output {
+    let company = src.join("machines/company.scxml");
+    let deploy = src.join("deploy.yaml");
+    let mut args = vec![
+        "generate",
+        utf8(&company),
+        "--deploy",
+        utf8(&deploy),
+        "--input-root",
+        utf8(src),
+        "--language",
+        "rust",
+        "--output-dir",
+        utf8(out),
+    ];
+    args.extend_from_slice(extra);
+    sce_codegen(&args)
+}
+
+/// `orchestrate --deploy --with-imports` of `settings` and `company` from
+/// `src`, the source folder [`write_machines`] wrote, into `out`, then
+/// `extra`.
+fn orchestrate_machines(src: &Path, out: &Path, extra: &[&str]) -> Output {
+    let settings = src.join("machines/settings.scxml");
+    let company = src.join("machines/company.scxml");
+    let deploy = src.join("deploy.yaml");
+    let mut args = vec![
+        "orchestrate",
+        "--scxml",
+        utf8(&settings),
+        "--scxml",
+        utf8(&company),
+        "--with-imports",
+        "--deploy",
+        utf8(&deploy),
+        "--input-root",
+        utf8(src),
+        "--language",
+        "rust",
+        "--output-dir",
+        utf8(out),
+    ];
+    args.extend_from_slice(extra);
+    sce_codegen(&args)
+}
+
+/// What the follower's peer table says of the journal it follows
+/// (docs/adr/0114, D4).
+const FOLLOWS_SETTINGS: [&str; 3] = [
+    "follows: sce_rust_mesh::peers::Follows {",
+    "journals: &[\"settings\"],",
+    "event: \"room.booked\",",
+];
+
+/// The follower's peer table `out` holds, said to name the journal it follows.
+fn follower_follows_settings(out: &Path) -> String {
+    let follower = fs::read_to_string(out.join("company_mesh_peers.rs")).expect("the follower");
+    for expected in FOLLOWS_SETTINGS {
+        assert!(
+            follower.contains(expected),
+            "missing `{expected}`:\n{follower}"
+        );
+    }
+    follower
+}
+
+/// docs/adr/0114, D4: `generate --deploy` of a follower reads the document of
+/// the machine it follows as it reads its own, by its path, so the enum that
+/// document imports from its own directory, and holds a value of, resolves,
+/// and the follower's peer table names the journal and the entries it follows.
+/// Red if the followed document is parsed with no place on disk, which refuses
+/// it (`mesh/topology-receiver-source-parse`, "Group is not declared by this
+/// document").
+#[test]
+fn a_follower_is_generated_when_the_document_it_follows_imports_an_enum_it_uses() {
+    let tmp = tempfile::tempdir().expect("temp dir");
+    let src = write_machines(tmp.path(), SAYS);
+    let out = tmp.path().join("alone");
+    let run = generate_company(&src, &out, &[]);
+    succeeded(&run, "generate --deploy company");
+    follower_follows_settings(&out);
+}
+
+/// The same deployment through `orchestrate --deploy --with-imports`: the set
+/// reads the followed machine's document as it compiled it, and writes both
+/// machines' transports, the follower's in the bytes `generate --deploy`
+/// writes for it alone. Red if the transport of a machine of the set parses
+/// the document of another with no place on disk.
+#[test]
+fn a_deployed_set_whose_followed_document_imports_an_enum_writes_both_transports() {
+    let tmp = tempfile::tempdir().expect("temp dir");
+    let src = write_machines(tmp.path(), SAYS);
+    let set = tmp.path().join("set");
+    let run = orchestrate_machines(&src, &set, &[]);
+    succeeded(&run, "orchestrate --deploy --with-imports");
+    let written = artifacts(&run, &set);
+    for file in ["settings_mesh_peers.rs", "company_mesh_peers.rs"] {
+        assert!(
+            written.iter().any(|w| w == file) && set.join(file).is_file(),
+            "{file} was not written: {written:?}"
+        );
+    }
+    let in_set = follower_follows_settings(&set);
+
+    let alone = tmp.path().join("alone");
+    succeeded(
+        &generate_company(&src, &alone, &[]),
+        "generate --deploy company",
+    );
+    let by_itself =
+        fs::read_to_string(alone.join("company_mesh_peers.rs")).expect("the document's peer table");
+    assert_eq!(
+        without_provenance_header(&in_set),
+        without_provenance_header(&by_itself),
+        "the set wrote another transport than `generate --deploy` writes"
+    );
+}
+
+/// A followed document whose fact is a fragment found only in a directory the
+/// run names (`--include-dir`) is read through the run's include directories:
+/// `generate --deploy` of the follower writes its peer table, and without the
+/// directory the followed document is refused as one that cannot be parsed.
+/// Red if a peer's document is read without the run's include directories.
+#[test]
+fn a_followed_document_is_read_through_the_run_s_include_directories() {
+    let tmp = tempfile::tempdir().expect("temp dir");
+    let src = write_machines(tmp.path(), INCLUDES_SAYS);
+    let fragments = tmp.path().join("fragments");
+    fs::create_dir_all(&fragments).expect("create the fragments directory");
+    fs::write(fragments.join("says.xml"), SAYS_FRAGMENT).expect("write the fragment");
+
+    let out = tmp.path().join("included");
+    let run = generate_company(&src, &out, &["--include-dir", utf8(&fragments)]);
+    succeeded(&run, "generate --deploy --include-dir company");
+    follower_follows_settings(&out);
+
+    // The control: without the directory the fragment is found nowhere.
+    let run = generate_company(&src, &tmp.path().join("bare"), &[]);
+    assert!(
+        !run.status.success(),
+        "the followed document was read without its fragment"
+    );
+    let refusal = record(&run);
+    assert_eq!(
+        refusal["code"], "mesh/topology-receiver-source-parse",
+        "{refusal}"
+    );
+}
+
+/// A deployed set reads each of its statecharts through its include
+/// directories (`orchestrate --include-dir`), as `generate` reads its one
+/// document: the statechart whose fact is a fragment found only there is
+/// compiled, and the follower's transport names the journal it follows. Red
+/// if the set parses a statechart without its include directories.
+#[test]
+fn a_deployed_set_reads_its_statecharts_through_its_include_directories() {
+    let tmp = tempfile::tempdir().expect("temp dir");
+    let src = write_machines(tmp.path(), INCLUDES_SAYS);
+    let fragments = tmp.path().join("fragments");
+    fs::create_dir_all(&fragments).expect("create the fragments directory");
+    fs::write(fragments.join("says.xml"), SAYS_FRAGMENT).expect("write the fragment");
+
+    let set = tmp.path().join("set");
+    let run = orchestrate_machines(&src, &set, &["--include-dir", utf8(&fragments)]);
+    succeeded(&run, "orchestrate --deploy --with-imports --include-dir");
+    follower_follows_settings(&set);
 }
 
 /// A statechart of the smallest shape, named `name`.

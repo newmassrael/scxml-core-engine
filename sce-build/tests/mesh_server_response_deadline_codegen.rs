@@ -96,8 +96,13 @@ fn parse_motor() -> sce_build::model::SCXMLModel {
 
 fn generate(deploy_path: &Path) -> String {
     let mut model = parse_motor();
-    let result = sce_build::compile_mesh_transport(&mut model, deploy_path, Language::Cpp)
-        .expect("compile_mesh_transport");
+    let result = sce_build::compile_mesh_transport(
+        &mut model,
+        deploy_path,
+        Language::Cpp,
+        &sce_build::DocumentReading::default(),
+    )
+    .expect("compile_mesh_transport");
     assert_eq!(
         result.output.files.len(),
         1,
@@ -490,8 +495,13 @@ topology:
 
     let mut parser = sce_build::parser::SCXMLParser::new();
     let mut model = parser.parse_string(brake, "brake").expect("parse brake");
-    let result = sce_build::compile_mesh_transport(&mut model, &deploy_path, Language::Cpp)
-        .expect("compile_mesh_transport");
+    let result = sce_build::compile_mesh_transport(
+        &mut model,
+        &deploy_path,
+        Language::Cpp,
+        &sce_build::DocumentReading::default(),
+    )
+    .expect("compile_mesh_transport");
     let code = &result.output.files[0].1;
 
     assert!(
@@ -549,8 +559,13 @@ topology:
 
     let mut parser = sce_build::parser::SCXMLParser::new();
     let mut model = parser.parse_string(brake, "brake").expect("parse brake");
-    let result = sce_build::compile_mesh_transport(&mut model, &deploy_path, Language::Cpp)
-        .expect("compile_mesh_transport");
+    let result = sce_build::compile_mesh_transport(
+        &mut model,
+        &deploy_path,
+        Language::Cpp,
+        &sce_build::DocumentReading::default(),
+    )
+    .expect("compile_mesh_transport");
     result.output.files[0].1.clone()
 }
 
