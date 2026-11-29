@@ -22961,7 +22961,12 @@ mod tests {
             // range breaks (a lower count is at most its bound). Lowering the
             // count and raising the bound are both repairs, so neither is a
             // `Fix` (docs/adr/0086, section 15.13).
-            | ValidationLowerCountPastBound => ExpectedIsMetadata,
+            | ValidationLowerCountPastBound
+            // `type-param/class-not-held`: `expected` is the rule's condition,
+            // the classes any one of which entails it, as `type-mismatch`'s is
+            // the declared type of a place. Declaring a class and changing the
+            // use are both repairs, so neither is a `Fix` (docs/adr/0166, D4).
+            | TypeParamClassNotHeld => ExpectedIsMetadata,
 
             // ── Deterministic fix or no fix; expected=None ────
             XmlParse
