@@ -83,6 +83,9 @@ const CFG: &str = "#[cfg(feature = \"request-put-del\")]";
 const CFG_OFF: &str = "#[cfg(not(feature = \"request-put-del\"))]";
 const GATED: [&str; 2] = ["CodecZenohMsgPut", "CodecZenohMsgDel"];
 const UNGATED: &str = "CodecZenohQuery";
+/// The import aliases of the gated arms, which name their entries
+/// (docs/adr/0171).
+const GATED_ALIASES: [&str; 2] = ["codec_zenoh_msg_put", "codec_zenoh_msg_del"];
 
 fn generate(language: Language, options: &ForgeCompileOptions) -> String {
     let output = sce_build::compile_forge_with_imports(
@@ -108,6 +111,17 @@ fn heads_arm(line: &str, arm: &str) -> bool {
     t.starts_with(&format!("{arm}("))
         || t.contains(&format!("::{arm}(_b) =>"))
         || t.contains(&format!("::{arm}(_) =>"))
+}
+
+/// Whether `line` is the head of an entry of the arm imported as `alias`:
+/// `encode_{alias}`, `write_{alias}`, `write_{alias}_in` or `count_{alias}`
+/// (docs/adr/0171).
+fn heads_entry(line: &str, alias: &str) -> bool {
+    let t = line.trim_start();
+    ["encode_", "write_", "count_"].iter().any(|verb| {
+        t.starts_with(&format!("pub fn {verb}{alias}<"))
+            || t.starts_with(&format!("pub fn {verb}{alias}_in<"))
+    })
 }
 
 /// The arms of the decode's `match` on the peeked tag, by their value: a
@@ -207,6 +221,7 @@ fn every_rust_item_of_a_gated_arm_carries_its_cfg_and_no_other_does() {
         let follows_a_gated_item = storage_of_a_gated_arm
             || hook_of_a_gated_arm
             || GATED.iter().any(|arm| heads_arm(next, arm))
+            || GATED_ALIASES.iter().any(|alias| heads_entry(next, alias))
             || heads_tag(next, 0x01)
             || heads_tag(next, 0x02)
             || next.starts_with("use super::codec_zenoh_msg_put::")

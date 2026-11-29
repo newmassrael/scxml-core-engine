@@ -4572,3 +4572,48 @@ read with `()` reads what it read.
   A walk written by hand fails with `E0407` (no method `read_with` in `ListWalk`): rename it `read`, hand the
   entry's own read `&mut ()`, and implement `ListWalkWith` for the hooks it hands on. `show_entry(reader, hook,
   site, &entry, at)` takes the decoded entry.
+
+## A codec with a variant presents the fields beside its arm apart, and each arm has an entry (ADR 0171, decisions 1 and 2)
+
+Landing: the commits that add this section. The Rust golden of every codec with a variant changes: it shows the
+envelope's trait and parts and the arms' entries. The bytes `write_source` and `encode_source` write do not change.
+A consumer regenerates its Rust codecs.
+
+- **`{Codec}Source` of a codec with a variant keeps `body()` alone.** Every other accessor moves, with its name,
+  type and documentation, to `{Codec}EnvelopeSource`, which `{Codec}Source` now requires
+  (`pub trait {Codec}Source: {Codec}EnvelopeSource`). A codec with no variant is unchanged.
+- **A consumer's own `impl {Codec}Source for T` splits in two.** It fails with `E0407` (the accessor is not a
+  member of `{Codec}Source`) and `E0277` (`T: {Codec}EnvelopeSource` is not satisfied): move every accessor other
+  than `body`, unchanged, into `impl {Codec}EnvelopeSource for T`, and keep `body` in `impl {Codec}Source for T`.
+  Nothing else in the impl changes.
+- **A call of an accessor by its trait's path names the envelope's trait**: `{Codec}Source::header(&v)` is
+  `{Codec}EnvelopeSource::header(&v)`. A method call `v.header()` on a value bounded by `{Codec}Source` compiles as
+  it did; on a value of a concrete type, bring `{Codec}EnvelopeSource` into scope where `{Codec}Source` was.
+- **`{Codec}EnvelopeParts`** holds the fields of `{Codec}Parts` other than `body`, in the same types, and implements
+  `{Codec}EnvelopeSource`: a ready-made envelope a caller fills from what it already has. It carries `<'a>` where a
+  field beside the arm borrows (text, bytes, a list or an embedded body), and none otherwise.
+- **Each arm has an entry on `{Codec}Wire`**, named by the arm's import alias, and the default arm's by `default`:
+  - `encode_{arm}(src, body, w)` writes a value whose fields beside the arm `src` presents (any
+    `{Codec}EnvelopeSource`) and whose arm is that one, with `body` any source of the arm's codec. It writes the bytes
+    `encode_source` writes for the value that holds that arm, and answers what it answers.
+  - `encode_default(src, tag, body, w)` takes the tag the default arm holds, a `{Codec}UnknownTag`.
+  - `count_{arm}` counts what the entry writes, with nothing written; `write_{arm}` is the entry without the guard
+    a parent has made, as `write_source` is, and `write_{arm}_in` takes the flags a parent sets, where
+    `write_source_in` exists.
+  - Each takes the flag inputs `encode_source` takes, and an arm under a build feature has its entries under the
+    same `#[cfg]`.
+- **A sender that knows its arm calls the arm's entry.** The entry reaches that arm's codec and no other, so an image
+  that calls the entries of the arms it sends holds the writers of those arms alone; it is generic, so an entry no one
+  calls is not compiled. Where the writes before the body are a function of their own (`write_envelope`,
+  ADR 0126), every entry calls that one function. A value that holds its arm as a run-time choice is written by
+  `encode_source`, as before.
+
+  ```rust
+  let envelope = CodecZenohRequestEnvelopeParts {
+      header: 0x1c,
+      rid: 7,
+      keyexpr: &key,
+      extensions: None,
+  };
+  CodecZenohRequestWire::encode_codec_zenoh_msg_put(&envelope, &put, &mut sink)?;
+  ```

@@ -31,7 +31,7 @@ use crate::forge::encode_plan::{
     EntryId, Guard, HandedFrom, Law, ListWrite, Measured, Narrow, Number, NumberInto, Offset,
     ParentTag, PresenceFlag, Value, Write,
 };
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::forge::shared_tables::{NotWrittenByTable, UnwrittenField};
@@ -116,19 +116,7 @@ pub(super) fn write_result(may_fail: bool, sink: &str) -> String {
 /// it cannot satisfy. `params` and `args` are the codec's flag inputs as
 /// declared and as passed on.
 pub(super) fn count_function(trait_name: &str, params: &str, args: &str, may_fail: bool) -> String {
-    let (ret, run, out) = if may_fail {
-        (
-            "Result<usize, CodecError>",
-            format!("Self::write_source(src, &mut _c{args})?;"),
-            "Ok(_c.len())",
-        )
-    } else {
-        (
-            "usize",
-            format!("let Ok(()) = Self::write_source(src, &mut _c{args});"),
-            "_c.len()",
-        )
-    };
+    let (ret, run, out) = counted(&format!("Self::write_source(src, &mut _c{args})"), may_fail);
     format!(
         "\x20   /// The bytes [`Self::write_source`] writes for `src`, counted with\n\
          \x20   /// nothing written.\n\
@@ -139,6 +127,22 @@ pub(super) fn count_function(trait_name: &str, params: &str, args: &str, may_fai
          \x20       {out}\n\
          \x20   }}\n"
     )
+}
+
+/// What a count of the bytes `write` writes into the counting sink `_c` returns,
+/// the statement that runs it and the answer, as [`count_function`] has them:
+/// `write` is the call of a writer with `&mut _c` for its sink, and a codec that
+/// can refuse passes the refusal on.
+fn counted(write: &str, may_fail: bool) -> (&'static str, String, &'static str) {
+    if may_fail {
+        (
+            "Result<usize, CodecError>",
+            format!("{write}?;"),
+            "Ok(_c.len())",
+        )
+    } else {
+        ("usize", format!("let Ok(()) = {write};"), "_c.len()")
+    }
 }
 
 /// The type the default arm of the codec `struct_name` holds its tag in, which
@@ -1610,6 +1614,11 @@ struct Child {
     type_name: String,
     /// The path of its source trait.
     trait_path: String,
+    /// The path of the trait its fields are read through by path: the trait
+    /// of its envelope (`{Codec}EnvelopeSource`) where it has a variant, whose
+    /// source trait then declares the arm alone (docs/adr/0171), and its
+    /// source trait otherwise.
+    fields_trait_path: String,
     /// The path of its overrides (`{Codec}Overrides`), which a chain of the
     /// codec's entries sets the end flag through.
     overrides_path: String,
@@ -1639,6 +1648,16 @@ struct Plan<'a> {
     /// they read, each of which is then a parameter of that function and not a
     /// read of the source. `None` while the source is read.
     envelope_reads: RefCell<Option<BTreeSet<String>>>,
+    /// While the entry of one arm of the variant is printed (`write_{arm}`,
+    /// docs/adr/0171), that arm, by its place among [`Plan::arms`]: each read
+    /// of which arm the value holds is then a fact of the entry, printed as
+    /// its value, and the arm's body is the entry's parameter `body`. `None`
+    /// while the arm is read off the source.
+    fixed_arm: Cell<Option<usize>>,
+    /// Whether the entry of the default arm printed while [`Plan::fixed_arm`]
+    /// is set read the tag it is handed (its parameter `tag`), so that one
+    /// that writes no tag of its own still takes it.
+    fixed_tag_read: Cell<bool>,
     /// The write of the codec by the runtime's one writer over its table,
     /// where the codec is read by one ([`Input::table`]) and its write
     /// lowers to it ([`Plan::lower_write`]); `None` where it is printed.
@@ -2011,13 +2030,20 @@ pub(crate) fn member_varies(field: &CodecField) -> bool {
 /// it holds text, bytes, a list, an embedded body or a variant, each of which it
 /// borrows from the caller. A codec of scalars alone holds everything by value.
 pub(crate) fn parts_has_lifetime(m: &CodecModel) -> bool {
-    m.variant.is_some()
-        || m.fields.iter().any(|f| {
-            f.is_repeat()
-                || f.is_tlv_chain()
-                || f.is_embed()
-                || matches!(f.sce_type, SceType::Bytes | SceType::String)
-        })
+    m.variant.is_some() || fields_borrow(m)
+}
+
+/// Whether the fields of a codec beside its variant are borrowed from the
+/// caller in its parts: text, bytes, a list or an embedded body. The parts of
+/// its envelope (`{Codec}EnvelopeParts`, docs/adr/0171), which hold those
+/// fields alone, carry a lifetime exactly then.
+fn fields_borrow(m: &CodecModel) -> bool {
+    m.fields.iter().any(|f| {
+        f.is_repeat()
+            || f.is_tlv_chain()
+            || f.is_embed()
+            || matches!(f.sce_type, SceType::Bytes | SceType::String)
+    })
 }
 
 /// Whether a codec's parts (`{Codec}Parts`) are made from any source of it by
@@ -2087,6 +2113,8 @@ impl<'a> Plan<'a> {
             encode: EncodePlan::of(input.m, input.imports),
             trait_name: format!("{}Source", input.struct_name),
             envelope_reads: RefCell::new(None),
+            fixed_arm: Cell::new(None),
+            fixed_tag_read: Cell::new(false),
             table_write: None,
             not_written: None,
         };
@@ -2156,6 +2184,16 @@ impl<'a> Plan<'a> {
                 wire_name(&import.type_name)
             ),
             trait_path: format!("super::{}::{}Source", import.namespace, import.type_name),
+            fields_trait_path: format!(
+                "super::{}::{}{}Source",
+                import.namespace,
+                import.type_name,
+                if import.codec_variant.is_some() {
+                    "Envelope"
+                } else {
+                    ""
+                }
+            ),
             overrides_path: format!("super::{}::{}Overrides", import.namespace, import.type_name),
             parts_type: format!(
                 "super::{}::{}Parts{}",
@@ -2309,7 +2347,7 @@ impl<'a> Plan<'a> {
                     .expect("an input is said by a field of the codec");
                 let present = format!(
                     "{}::{}({value}).is_some()",
-                    self.trait_name,
+                    self.fields_trait(),
                     self.accessor(field)
                 );
                 if *when_clear {
@@ -2337,7 +2375,7 @@ impl<'a> Plan<'a> {
                     "{}::input_{}({}::{}({value}))",
                     child.type_name,
                     filters::to_snake_case(input.clone()),
-                    self.trait_name,
+                    self.fields_trait(),
                     self.accessor(field)
                 )
             }
@@ -2349,12 +2387,21 @@ impl<'a> Plan<'a> {
                     .expect("an input a group says has its group");
                 let held = format!(
                     "{}::{}({value})",
-                    self.trait_name,
+                    self.fields_trait(),
                     self.group_accessor(group)
                 );
                 self.gate_value(group, 0, &held)
             }
             InputSource::EveryArm { arms } => {
+                // In the entry of an arm the arm is the entry's, and its body
+                // the entry's own (docs/adr/0171).
+                if let Some((_, arm)) = self.fixed() {
+                    return format!(
+                        "{}::input_{}(body)",
+                        arm.child.type_name,
+                        filters::to_snake_case(arms[&arm.alias].clone())
+                    );
+                }
                 let said: Vec<String> = self
                     .arms()
                     .iter()
@@ -2375,6 +2422,21 @@ impl<'a> Plan<'a> {
                 )
             }
             InputSource::SomeArms { arms } => {
+                if let Some((_, arm)) = self.fixed() {
+                    let Some(input) = arms.get(&arm.alias) else {
+                        return "None".to_string();
+                    };
+                    let read = format!(
+                        "{}::input_{}(body)",
+                        arm.child.type_name,
+                        filters::to_snake_case(input.clone())
+                    );
+                    return if self.child_says_input_partly(&arm.alias, input) {
+                        read
+                    } else {
+                        format!("Some({read})")
+                    };
+                }
                 let all_arms = self.arms();
                 let mut said: Vec<String> = all_arms
                     .iter()
@@ -2420,7 +2482,7 @@ impl<'a> Plan<'a> {
                     .iter()
                     .find(|f| &f.id == list)
                     .expect("an input is said by a list of the codec");
-                let read = format!("{}::{}({value})", self.trait_name, self.accessor(field));
+                let read = format!("{}::{}({value})", self.fields_trait(), self.accessor(field));
                 if *partly {
                     format!(
                         "{read}.map(|_l| {})",
@@ -2450,7 +2512,7 @@ impl<'a> Plan<'a> {
     ) -> String {
         let held = format!(
             "{}::{}({value})",
-            self.trait_name,
+            self.fields_trait(),
             self.group_accessor(group)
         );
         let said = |start: String| {
@@ -2653,6 +2715,37 @@ impl<'a> Plan<'a> {
         )
     }
 
+    /// The arm whose entry is printed ([`Plan::fixed_arm`]), by its place among
+    /// [`Self::arms`], and the arm; `None` while the arm is read off the source.
+    fn fixed(&self) -> Option<(usize, Arm)> {
+        let index = self.fixed_arm.get()?;
+        let arm = self
+            .arms()
+            .into_iter()
+            .nth(index)
+            .expect("the arm an entry writes is an arm of the variant");
+        Some((index, arm))
+    }
+
+    /// `{Codec}EnvelopeSource`: the trait of the fields of a codec with a
+    /// variant beside its arm, which an arm's entry reads them through
+    /// (docs/adr/0171).
+    fn envelope_trait(&self) -> String {
+        format!("{}EnvelopeSource", self.name())
+    }
+
+    /// The trait that declares the accessors of the codec's fields, which a
+    /// read of a field by the trait's path names: the envelope's
+    /// ([`Self::envelope_trait`]) where the codec has a variant, whose source
+    /// trait then declares the arm alone, and the source trait otherwise.
+    fn fields_trait(&self) -> String {
+        if self.m().variant.is_some() {
+            self.envelope_trait()
+        } else {
+            self.trait_name.clone()
+        }
+    }
+
     /// The pattern that binds `_b` to the body of `arm` in the value of the
     /// variant.
     fn arm_pattern(&self, arm: &Arm) -> String {
@@ -2739,6 +2832,15 @@ impl<'a> Plan<'a> {
         derived: &Derived,
         lines: &mut Vec<String>,
     ) {
+        // The entry of an arm checks what that arm says and nothing of an arm
+        // that holds no such input (docs/adr/0171).
+        let unheld = matches!(
+            (&check.site, self.fixed()),
+            (CheckSite::Arm { arms: held }, Some((index, _))) if !held.contains(&index)
+        );
+        if unheld {
+            return;
+        }
         let child = self.child_of_plan(&check.codec);
         // Whether `entry` says the input otherwise than `value`. A value that says
         // nothing of it disagrees with nothing (docs/adr/0065 §6 R4e).
@@ -2810,6 +2912,7 @@ impl<'a> Plan<'a> {
                     says_otherwise(&read, "_h")
                 }
             }
+            CheckSite::Arm { .. } if self.fixed().is_some() => says_otherwise("body", "_h"),
             CheckSite::Arm { arms: held } => {
                 let all = self.arms();
                 let mut arms: Vec<String> = held
@@ -2947,7 +3050,7 @@ impl<'a> Plan<'a> {
         let entry_trait = self
             .child(chain)
             .expect("a chain imports its entry codec")
-            .trait_path;
+            .fields_trait_path;
         let whole = |field: &str| {
             format!(
                 "u64::from({entry_trait}::{}({entry}))",
@@ -4412,6 +4515,9 @@ impl<'a> Plan<'a> {
             ));
         }
         let mut out = aliases;
+        // The fields beside the arm, which the parts of the envelope hold
+        // (docs/adr/0171): every member written before the arm's.
+        let envelope_end = members.len();
         if self.m().variant.is_some() {
             members.push_str(&format!(
                 "    /// The arm of the variant this value holds.\n    pub body: {}{},\n",
@@ -4456,7 +4562,40 @@ impl<'a> Plan<'a> {
             parts = self.parts_name(),
             lt = self.parts_lt(),
         ));
+        if self.m().variant.is_some() {
+            out.push_str(&format!(
+                "/// The fields of [`{parts}`] beside the arm of the variant, in the same\n\
+                 /// types: a source of what a value of `{name}` says beside its arm\n\
+                 /// ([`{envelope}`]), which the entry of an arm is handed with that\n\
+                 /// arm's body (docs/adr/0171).\n\
+                 #[allow(dead_code)]\n\
+                 #[derive(Debug, Clone, Copy)]\n\
+                 pub struct {envelope_parts}{lt} {{\n{envelope_members}}}\n\n",
+                envelope_members = &members[..envelope_end],
+                name = self.name(),
+                parts = self.parts_name(),
+                envelope = self.envelope_trait(),
+                envelope_parts = self.envelope_parts_name(),
+                lt = self.envelope_parts_lt(),
+            ));
+        }
         out
+    }
+
+    /// `{Codec}EnvelopeParts`: the parts of the fields of a codec with a variant
+    /// beside its arm (docs/adr/0171).
+    fn envelope_parts_name(&self) -> String {
+        format!("{}EnvelopeParts", self.name())
+    }
+
+    /// `<'a>` when the parts of the envelope borrow from the caller, otherwise
+    /// nothing: the parts' own lifetime, less what the variant alone borrows.
+    fn envelope_parts_lt(&self) -> &'static str {
+        if fields_borrow(self.m()) {
+            "<'a>"
+        } else {
+            ""
+        }
     }
 
     fn parts_impl(&self) -> String {
@@ -4506,11 +4645,24 @@ impl<'a> Plan<'a> {
                     ));
                 }
             }
-            items.push_str(&self.per_world("    ", |ty| {
+            let body = self.per_world("    ", |ty| {
                 format!(
                     "    fn body(&self) -> {ty} {{\n        match &self.body {{\n{arms}        }}\n    }}\n"
                 )
-            }));
+            });
+            // The fields read as the parts of the envelope hold them too, in
+            // the same types (docs/adr/0171).
+            return format!(
+                "impl{lt} {envelope} for {parts}{lt} {{\n{items}}}\n\n\
+                 impl{lt} {trait_name} for {parts}{lt} {{\n{body}}}\n\n\
+                 impl{elt} {envelope} for {envelope_parts}{elt} {{\n{items}}}\n\n",
+                lt = self.parts_lt(),
+                elt = self.envelope_parts_lt(),
+                envelope = self.envelope_trait(),
+                trait_name = self.trait_name,
+                parts = self.parts_name(),
+                envelope_parts = self.envelope_parts_name(),
+            );
         }
         let lt = self.parts_lt();
         format!(
@@ -4603,19 +4755,43 @@ impl<'a> Plan<'a> {
                 ty = self.group_accessor_type(group),
             ));
         }
-        if self.m().variant.is_some() {
-            items.push_str(&self.per_world("    ", |ty| {
-                format!("    /// The arm of the variant this value holds.\n    fn body(&self) -> {ty};\n")
-            }));
+        let head = "// ── Source (ADR 0058) ────────────────────────────────────────────────\n";
+        if self.m().variant.is_none() {
+            return format!(
+                "{head}\
+                 /// What a value of `{name}` says: its presented fields. A length, a count\n\
+                 /// or the flag a gated field is announced by is not among them; the\n\
+                 /// encode computes those from what is ([`{name}Wire::encode_source`]).\n\
+                 pub trait {trait_name} {{\n{items}}}\n\n",
+                name = self.name(),
+                trait_name = self.trait_name,
+            );
         }
+        // The fields beside the arm are a trait of their own, which an arm's
+        // entry reads a value's envelope through apart from the arm's body
+        // (docs/adr/0171).
+        let body = self.per_world("    ", |ty| {
+            format!(
+                "    /// The arm of the variant this value holds.\n    fn body(&self) -> {ty};\n"
+            )
+        });
         format!(
-            "// ── Source (ADR 0058) ────────────────────────────────────────────────\n\
-             /// What a value of `{name}` says: its presented fields. A length, a count\n\
-             /// or the flag a gated field is announced by is not among them; the\n\
-             /// encode computes those from what is ([`{name}Wire::encode_source`]).\n\
-             pub trait {trait_name} {{\n{items}}}\n\n",
+            "{head}\
+             /// What a value of `{name}` says beside the arm of its variant: its\n\
+             /// presented fields. A length, a count or the flag a gated field is\n\
+             /// announced by is not among them; the encode computes those from what\n\
+             /// is. The entry of an arm (`{name}Wire::encode_{{arm}}`) reads them here\n\
+             /// and the arm's body apart (docs/adr/0171).\n\
+             pub trait {envelope} {{\n{items}}}\n\n\
+             /// What a value of `{name}` says: its presented fields\n\
+             /// ([`{envelope}`]) and the arm of its variant it holds. A length, a\n\
+             /// count or the flag a gated field is announced by is not among them;\n\
+             /// the encode computes those from what is\n\
+             /// ([`{name}Wire::encode_source`]).\n\
+             pub trait {trait_name}: {envelope} {{\n{body}}}\n\n",
             name = self.name(),
             trait_name = self.trait_name,
+            envelope = self.envelope_trait(),
         )
     }
 
@@ -4640,14 +4816,20 @@ impl<'a> Plan<'a> {
                 ty = self.group_accessor_type(group),
             ));
         }
-        if self.m().variant.is_some() {
-            items.push_str(&self.per_world("    ", |ty| {
-                format!("    fn body(&self) -> {ty} {{\n        (**self).body()\n    }}\n")
-            }));
+        if self.m().variant.is_none() {
+            return format!(
+                "impl<T: {trait_name} + ?Sized> {trait_name} for &T {{\n{items}}}\n\n",
+                trait_name = self.trait_name,
+            );
         }
+        let body = self.per_world("    ", |ty| {
+            format!("    fn body(&self) -> {ty} {{\n        (**self).body()\n    }}\n")
+        });
         format!(
-            "impl<T: {trait_name} + ?Sized> {trait_name} for &T {{\n{items}}}\n\n",
+            "impl<T: {envelope} + ?Sized> {envelope} for &T {{\n{items}}}\n\n\
+             impl<T: {trait_name} + ?Sized> {trait_name} for &T {{\n{body}}}\n\n",
             trait_name = self.trait_name,
+            envelope = self.envelope_trait(),
         )
     }
 
@@ -4744,7 +4926,7 @@ impl<'a> Plan<'a> {
                 ty = self.accessor_type(field),
             ));
         }
-        if self.m().variant.is_some() {
+        let body = if self.m().variant.is_some() {
             // The arm the value holds, each body lent.
             let enum_name = self.body_enum();
             let variant = format!("{}{}", self.name(), form.variant_suffix());
@@ -4762,30 +4944,39 @@ impl<'a> Plan<'a> {
                     ));
                 }
             }
-            items.push_str(&self.per_world("    ", |ty| {
+            self.per_world("    ", |ty| {
                 format!(
                     "    fn body(&self) -> {ty} {{\n        match &self.body {{\n{arms}        }}\n    }}\n"
                 )
-            }));
-        }
-        let head = match form {
+            })
+        } else {
+            String::new()
+        };
+        let head = |trait_name: &str| match form {
             Form::Builder => format!(
-                "impl{lt} {} for {}{lt}",
-                self.trait_name,
+                "impl{lt} {trait_name} for {}{lt}",
                 self.name(),
                 lt = self.lt()
             ),
             Form::View => {
                 let lt = self.input.view_lifetime.unwrap_or_default();
-                format!("impl{lt} {} for {}View{lt}", self.trait_name, self.name())
+                format!("impl{lt} {trait_name} for {}View{lt}", self.name())
             }
             Form::Owned => format!(
-                "impl<S: {name}Storage> {} for {name}Owned<S>",
-                self.trait_name,
+                "impl<S: {name}Storage> {trait_name} for {name}Owned<S>",
                 name = self.name()
             ),
         };
-        format!("{head} {{\n{items}}}\n\n")
+        if self.m().variant.is_none() {
+            return format!("{} {{\n{items}}}\n\n", head(&self.trait_name));
+        }
+        // The fields in the envelope's impl and the arm in the source's
+        // (docs/adr/0171).
+        format!(
+            "{} {{\n{items}}}\n\n{} {{\n{body}}}\n\n",
+            head(&self.envelope_trait()),
+            head(&self.trait_name)
+        )
     }
 
     // ── the encode ───────────────────────────────────────────────────
@@ -4796,11 +4987,15 @@ impl<'a> Plan<'a> {
         // A codec written by the runtime's one writer over its table holds the
         // writer's call; the adapter the writer reads the value through is the
         // codec template's, with the table (docs/adr/0155 section 3).
-        let (body, envelope) = match (&self.table_write, self.envelope_at()) {
-            (Some(table), _) => (table.call.clone(), String::new()),
-            (None, Some(at)) => self.write_apart(at),
-            (None, None) => (self.write_body(), String::new()),
+        let (body, envelope, head) = match (&self.table_write, self.envelope_at()) {
+            (Some(table), _) => (table.call.clone(), String::new(), None),
+            (None, Some(at)) => {
+                let (body, function, call) = self.write_apart(at);
+                (body, function, Some(call))
+            }
+            (None, None) => (self.write_body(), String::new(), None),
         };
+        let entries = self.arm_entries(head.as_deref());
         let write = self.write_functions(&body);
         // A list or an embedded body is written by the codec it holds, which
         // can refuse a value after this codec has written bytes. The same write
@@ -4856,6 +5051,7 @@ impl<'a> Plan<'a> {
              {tag_of}\
              {write}{envelope}\n\
              {count}\
+             {entries}\
              }}\n\
              {measure}",
             wire = wire_name(self.name()),
@@ -5241,39 +5437,20 @@ impl<'a> Plan<'a> {
         } else {
             "#[inline(never)]"
         };
-        let write = |value: &str| format!("Self::write_parts_in(&{value}, w, over)");
         let lower = if self.m().variant.is_none() {
-            format!("\x20       {}\n", write(&format!("{parts}::of(src)")))
+            format!("\x20       Self::write_parts_in(&{parts}::of(src), w, over)\n")
         } else {
-            let fields: String = self
-                .m()
-                .fields
-                .iter()
-                .filter(|field| self.has_accessor(field))
-                .map(|field| {
-                    let accessor = self.accessor(field);
-                    format!("{accessor}: src.{accessor}(), ")
-                })
-                .collect();
             let enum_name = self.body_enum();
-            let parts_body = self.parts_body_name();
             let mut arms = String::new();
             for arm in self.arms() {
                 arms.push_str(&arm.cfg_line("            "));
-                let held = format!("&{}::of(_b)", arm.child.parts_path);
-                let (pattern, lowered) = match arm.value {
-                    Some(_) => (
-                        format!("{enum_name}::{}(_b)", arm.variant_name),
-                        format!("{parts_body}::{}({held})", arm.variant_name),
-                    ),
-                    None => (
-                        format!("{enum_name}::Default {{ tag, body: _b }}"),
-                        format!("{parts_body}::Default {{ tag, body: {held} }}"),
-                    ),
+                let pattern = match arm.value {
+                    Some(_) => format!("{enum_name}::{}(_b)", arm.variant_name),
+                    None => format!("{enum_name}::Default {{ tag, body: _b }}"),
                 };
                 arms.push_str(&format!(
                     "            {pattern} => {},\n",
-                    write(&format!("{parts} {{ {fields}body: {lowered} }}"))
+                    self.lowered_write(&arm, "_b")
                 ));
             }
             format!("\x20       match src.body() {{\n{arms}\x20       }}\n")
@@ -5301,6 +5478,35 @@ impl<'a> Plan<'a> {
              \x20   fn write_parts_in<K: SceSink>(src: &{parts}{parts_lt}, w: &mut K, over: &{overrides}) -> {result} {{\n\
              {body}\
              \x20   }}\n"
+        )
+    }
+
+    /// The write of a value that holds `arm`, whose body is `body`, by a codec
+    /// that lowers its source to its parts ([`Self::lowers_to_parts`]): the
+    /// fields read off `src` and the body read into its own parts, handed to
+    /// `write_parts_in`. A default arm's tag is the local `tag`. The arms of
+    /// `write_source_in` write the body each binds, and an arm's entry its own
+    /// (docs/adr/0171).
+    fn lowered_write(&self, arm: &Arm, body: &str) -> String {
+        let fields: String = self
+            .m()
+            .fields
+            .iter()
+            .filter(|field| self.has_accessor(field))
+            .map(|field| {
+                let accessor = self.accessor(field);
+                format!("{accessor}: src.{accessor}(), ")
+            })
+            .collect();
+        let parts_body = self.parts_body_name();
+        let held = format!("&{}::of({body})", arm.child.parts_path);
+        let lowered = match arm.value {
+            Some(_) => format!("{parts_body}::{}({held})", arm.variant_name),
+            None => format!("{parts_body}::Default {{ tag, body: {held} }}"),
+        };
+        format!(
+            "Self::write_parts_in(&{} {{ {fields}body: {lowered} }}, w, over)",
+            self.parts_name()
         )
     }
 
@@ -5391,7 +5597,10 @@ impl<'a> Plan<'a> {
     /// read takes a copy of it ([`Self::source_read`]). It costs a call and its
     /// arguments for each frame; inlined where the build asks every write
     /// inlined (`--inline-encode`), it costs nothing and shares nothing.
-    fn write_apart(&self, at: usize) -> (String, String) {
+    ///
+    /// Returns the statements, the function, and its call, which the entry of
+    /// each arm makes before that arm's body (docs/adr/0171).
+    fn write_apart(&self, at: usize) -> (String, String, String) {
         *self.envelope_reads.borrow_mut() = Some(BTreeSet::new());
         let mut head: Vec<String> = Vec::new();
         self.write_wire(&self.encode.program[..at], &mut head);
@@ -5427,9 +5636,8 @@ impl<'a> Plan<'a> {
             ("write_source", String::new(), "")
         };
         let input_args = self.input_args();
-        let mut lines = vec![format!(
-            "Self::write_envelope({args}w{input_args}{over_arg})?;"
-        )];
+        let call = format!("Self::write_envelope({args}w{input_args}{over_arg})?;");
+        let mut lines = vec![call.clone()];
         // Nothing an arm is handed is derived (`EncodePlan::envelope`), so the
         // body reads no local of the head.
         self.write_variant(&Derived::default(), &mut lines);
@@ -5462,11 +5670,22 @@ impl<'a> Plan<'a> {
              {body}\
              \x20   }}\n"
         );
-        (indent(&lines, 8), function)
+        (indent(&lines, 8), function, call)
     }
 
-    /// The suffix: the body of the arm the value holds.
+    /// The suffix: the body of the arm the value holds, or, in the entry of an
+    /// arm (docs/adr/0171), the entry's body, written by that arm's codec
+    /// alone.
     fn write_variant(&self, derived: &Derived, lines: &mut Vec<String>) {
+        if let Some((_, arm)) = self.fixed() {
+            lines.push(format!(
+                "{}::write_source(body, w{}){};",
+                arm.child.type_name,
+                self.thread_args(&arm.alias, derived),
+                self.child_write(&arm.alias, &arm.alias),
+            ));
+            return;
+        }
         lines.push("match src.body() {".to_string());
         for arm in self.arms() {
             let pattern = self.arm_pattern(&arm);
@@ -5484,6 +5703,168 @@ impl<'a> Plan<'a> {
             ));
         }
         lines.push("}".to_string());
+    }
+
+    /// The entries of the arms of the variant (docs/adr/0171): for each arm,
+    /// `encode_{arm}`, `write_{arm}` (with `write_{arm}_in` where a parent may
+    /// set a flag) and `count_{arm}`, which write a value whose arm the sender
+    /// knows: its fields beside the arm, read through `{Codec}EnvelopeSource`,
+    /// and the body of that arm. Each is the codec's encode with the arm fixed,
+    /// so it reaches no other arm's codec. `head` is the call of
+    /// `write_envelope` where the writes before the body are printed apart
+    /// ([`Self::write_apart`]): the head every entry and `write_source` share.
+    fn arm_entries(&self, head: Option<&str>) -> String {
+        self.arms()
+            .iter()
+            .enumerate()
+            .map(|(index, arm)| self.arm_entry(index, arm, head))
+            .collect()
+    }
+
+    /// The entry of the arm `arm`, at `index` among [`Self::arms`]
+    /// ([`Self::arm_entries`]). It is named by the arm's import alias, and the
+    /// default arm's by `default`; the default arm's entry is handed the tag
+    /// it writes. An arm under a build feature has its entry under it too
+    /// (docs/adr/0072).
+    fn arm_entry(&self, index: usize, arm: &Arm, head: Option<&str>) -> String {
+        let (name, which, tag_param, tag_arg) = match arm.value {
+            Some(_) => (
+                filters::to_snake_case(arm.alias.clone()),
+                format!("the arm `{}::{}`,", self.body_enum(), arm.variant_name),
+                String::new(),
+                "",
+            ),
+            None => (
+                "default".to_string(),
+                "the default arm, whose tag is `tag`,".to_string(),
+                format!(", tag: {}", self.unknown_tag_type()),
+                ", tag",
+            ),
+        };
+        let envelope = self.envelope_trait();
+        let child = &arm.child.trait_path;
+        let params = self.input_params();
+        let args = self.input_args();
+        let result = self.write_result("K");
+        let cfg = arm.cfg_line("    ");
+        let inline = write_attribute(self.input.inline_encode);
+        let generics = format!("<S: {envelope} + ?Sized, B: {child} + ?Sized, K: SceSink>");
+        let taken = format!("src: &S{tag_param}, body: &B");
+        let passed = format!("src{tag_arg}, body");
+        let overridden = !self.overridable().is_empty();
+        // The codec's encode with the arm fixed: its parts lowered with the
+        // arm's body, the head's call and the arm's body, or the whole program,
+        // in which every read of the arm is the arm's (docs/adr/0171).
+        let mut lines: Vec<String> = Vec::new();
+        self.fixed_tag_read.set(false);
+        if self.lowers_to_parts() {
+            // The parts hold a default arm's tag.
+            lines.push(self.lowered_write(arm, "body"));
+            self.fixed_tag_read.set(true);
+        } else {
+            self.fixed_arm.set(Some(index));
+            match head {
+                Some(call) => {
+                    lines.push(call.to_string());
+                    self.write_variant(&Derived::default(), &mut lines);
+                    lines.push("Ok(())".to_string());
+                }
+                None => self.write_wire(&self.encode.program, &mut lines),
+            }
+            self.fixed_arm.set(None);
+        }
+        // A parameter the arm's write reads nothing of is still taken, as an
+        // input the codec does not test is.
+        let mut statements: Vec<String> = Vec::new();
+        if !super::field_table::mentions(&lines.join("\n"), "src") {
+            statements.push("let _ = src;".to_string());
+        }
+        if arm.value.is_none() && !self.fixed_tag_read.get() {
+            statements.push("let _ = tag;".to_string());
+        }
+        statements.extend(lines);
+        let statements = indent(&statements, 8);
+        // clippy counts the parameters past seven.
+        let inputs = self.given_inputs().count() + usize::from(arm.value.is_none());
+        let allow = |arity: usize| {
+            if arity > 7 {
+                "\x20   #[allow(clippy::too_many_arguments)]\n"
+            } else {
+                ""
+            }
+        };
+        let guard = if self.children_can_refuse() {
+            format!("\x20       Self::count_{name}({passed}{args})?;\n")
+        } else {
+            String::new()
+        };
+        let write = if overridden {
+            format!(
+                "\x20   /// [`Self::encode_{name}`] without the guard a parent has already made.\n\
+                 \x20   #[doc(hidden)]\n\
+                 {inline}\
+                 {allow_write}\
+                 {cfg}\
+                 \x20   pub fn write_{name}{generics}({taken}, w: &mut K{params}) -> {result} {{\n\
+                 \x20       Self::write_{name}_in({passed}, w{args}, &{overrides}::default())\n\
+                 \x20   }}\n\n\
+                 \x20   /// [`Self::write_{name}`] with the flags a parent sets in place of the\n\
+                 \x20   /// ones `src` presents.\n\
+                 \x20   #[doc(hidden)]\n\
+                 {inline}\
+                 {allow_in}\
+                 {cfg}\
+                 \x20   pub fn write_{name}_in{generics}({taken}, w: &mut K{params}, over: &{overrides}) -> {result} {{\n\
+                 {statements}\
+                 \x20   }}\n",
+                allow_write = allow(3 + inputs),
+                allow_in = allow(4 + inputs),
+                overrides = self.overrides_name(),
+            )
+        } else {
+            format!(
+                "\x20   /// [`Self::encode_{name}`] without the guard a parent has already made.\n\
+                 \x20   #[doc(hidden)]\n\
+                 {inline}\
+                 {allow_write}\
+                 {cfg}\
+                 \x20   pub fn write_{name}{generics}({taken}, w: &mut K{params}) -> {result} {{\n\
+                 {statements}\
+                 \x20   }}\n",
+                allow_write = allow(3 + inputs),
+            )
+        };
+        let (ret, run, out) = counted(
+            &format!("Self::write_{name}({passed}, &mut _c{args})"),
+            self.may_fail(),
+        );
+        format!(
+            "\n\
+             \x20   /// Encode what `src` says beside the arm and `body`, the body of\n\
+             \x20   /// {which} into the caller-owned sink: the bytes\n\
+             \x20   /// [`Self::encode_source`] writes for a value that holds that arm,\n\
+             \x20   /// written by this arm's entry, which reaches no other arm's codec\n\
+             \x20   /// (docs/adr/0171).\n\
+             {allow_encode}\
+             {cfg}\
+             \x20   pub fn encode_{name}{generics}({taken}, w: &mut K{params}) -> {result} {{\n\
+             {guard}\
+             \x20       Self::write_{name}({passed}, w{args})\n\
+             \x20   }}\n\n\
+             {write}\n\
+             \x20   /// The bytes [`Self::write_{name}`] writes for `src` and `body`,\n\
+             \x20   /// counted with nothing written.\n\
+             \x20   #[doc(hidden)]\n\
+             {allow_count}\
+             {cfg}\
+             \x20   pub fn count_{name}<S: {envelope} + ?Sized, B: {child} + ?Sized>({taken}{params}) -> {ret} {{\n\
+             \x20       let mut _c = ::sce_forge_runtime::codec::CountSink::new();\n\
+             \x20       {run}\n\
+             \x20       {out}\n\
+             \x20   }}\n",
+            allow_encode = allow(3 + inputs),
+            allow_count = allow(2 + inputs),
+        )
     }
 
     /// The bits of a carrier that an embedded variant's active arm fills: the
@@ -5599,10 +5980,24 @@ impl<'a> Plan<'a> {
 
     /// The tag the active arm names, which the encode writes where the codec
     /// holds it. A default arm names none, so it presents the tag it holds.
+    ///
+    /// In the entry of an arm (docs/adr/0171) the tag is the arm's own: the
+    /// value the document gives a known arm, and the tag the default arm's
+    /// entry is handed.
     fn derive_variant_tag(&self, id: &ElementId, lines: &mut Vec<String>, derived: &mut Derived) {
         let ty = self.l().type_name(&self.tag_type()).to_string();
         let local = self.local("_d_", id);
-        lines.push(format!("let {local}: {ty} = src.body().tag();"));
+        let tag = match self.fixed() {
+            None => "src.body().tag()".to_string(),
+            Some((_, arm)) => match arm.value {
+                Some(value) => value.to_string(),
+                None => {
+                    self.fixed_tag_read.set(true);
+                    "tag.get()".to_string()
+                }
+            },
+        };
+        lines.push(format!("let {local}: {ty} = {tag};"));
         match id {
             ElementId::Field(name) => {
                 derived.fields.insert(name.clone(), local);
@@ -5675,9 +6070,9 @@ impl<'a> Plan<'a> {
         local: &str,
         derived: &Derived,
         lines: &mut Vec<String>,
-    ) -> Measure {
+    ) -> Option<Measure> {
         let number = format!("_n{local}_{}", measure.at);
-        match &measure.of {
+        Some(match &measure.of {
             Measured::Bytes { field, offset } => self.measure_bytes(field, *offset, number, lines),
             Measured::Entries { list } => Measure {
                 number: self.count_local(list),
@@ -5741,8 +6136,10 @@ impl<'a> Plan<'a> {
                     }
                 }
             }
-            Measured::ArmSays { arms } => self.measure_arms(arms, measure.gated, local, lines),
-        }
+            Measured::ArmSays { arms } => {
+                return self.measure_arms(arms, measure.gated, local, lines);
+            }
+        })
     }
 
     /// `usize::from` of the input `input` that `body`, a value of the codec
@@ -5759,13 +6156,29 @@ impl<'a> Plan<'a> {
     /// of `said` (docs/adr/0065 §6 R4a): one match says both whether an arm that
     /// says it is there and what it says. An arm under a build feature carries
     /// its `#[cfg]`, which an alternative of `matches!` cannot.
+    ///
+    /// In the entry of an arm (docs/adr/0171) the arm is known: one that says
+    /// the input measures it always, read off the entry's body, and one that
+    /// does not measures nothing, `None`.
     fn measure_arms(
         &self,
         said: &[ArmInput],
         gated: bool,
         local: &str,
         lines: &mut Vec<String>,
-    ) -> Measure {
+    ) -> Option<Measure> {
+        if let Some((index, _)) = self.fixed() {
+            let s = said.iter().find(|s| s.arm == index)?;
+            let number = format!("_n{local}_arm");
+            lines.push(format!(
+                "let {number}: usize = {};",
+                self.says(&s.codec, &s.input, "body")
+            ));
+            return Some(Measure {
+                number,
+                present: None,
+            });
+        }
         let arms = self.arms();
         let arm_lines = |wrap: &dyn Fn(String) -> String| -> Vec<String> {
             said.iter()
@@ -5787,20 +6200,20 @@ impl<'a> Plan<'a> {
                 "let {number}: usize = match src.body() {{\n{}\n}};",
                 arm_lines(&|v| v).join("\n")
             ));
-            Measure {
+            Some(Measure {
                 number,
                 present: None,
-            }
+            })
         } else {
             let said = format!("_o{local}_arm");
             lines.push(format!(
                 "let {said}: Option<usize> = match src.body() {{\n{}\n    _ => None,\n}};",
                 arm_lines(&|v| format!("Some({v})")).join("\n")
             ));
-            Measure {
+            Some(Measure {
                 number: format!("{said}.unwrap_or(0)"),
                 present: Some(format!("{said}.is_some()")),
-            }
+            })
         }
     }
 
@@ -5951,9 +6364,43 @@ impl<'a> Plan<'a> {
         let measures: Vec<Measure> = planned
             .measures
             .iter()
-            .map(|measure| self.measure(measure, &local, derived, lines))
+            .filter_map(|measure| self.measure(measure, &local, derived, lines))
             .collect();
+        // The entry of an arm that says none of what measures the number has
+        // none of it there (docs/adr/0171).
+        if measures.is_empty() && !planned.measures.is_empty() {
+            self.unmeasured(&local, &planned.into, lines, derived);
+            return;
+        }
         self.combine(id, &local, measures, &planned.into, lines, derived);
+    }
+
+    /// The number held in `local` where nothing that measures it is there,
+    /// which goes `into` a field or a flag: what the encode makes of a number
+    /// none of whose content is there, here known before the encode runs, in
+    /// the entry of an arm that says none of it (docs/adr/0171). A field holds
+    /// zero, or what its group or its source states on that side; a flag is
+    /// left as the source presents it.
+    fn unmeasured(
+        &self,
+        local: &str,
+        into: &NumberInto<'_>,
+        lines: &mut Vec<String>,
+        derived: &mut Derived,
+    ) {
+        let NumberInto::Field { field, absent, .. } = into else {
+            return;
+        };
+        let ty = self.l().type_name(&field.sce_type);
+        let value = match absent {
+            Absent::Never => unreachable!("the plan says what a free number's field holds"),
+            Absent::Zero => "0".to_string(),
+            Absent::Group | Absent::Stated => {
+                format!("{}.unwrap_or_default()", self.read_src(field))
+            }
+        };
+        lines.push(format!("let {local}: {ty} = {value};"));
+        derived.fields.insert(field.id.clone(), local.to_string());
     }
 
     /// The element `id`, held in `local`, holds the number the `measures` say,
