@@ -207,6 +207,18 @@ pub struct EmptyArm {
     pub document_name: String,
 }
 
+/// An arm of an imported variant codec and the document of its body: the codec
+/// an arm of the importer holds where the importer's tag names that arm
+/// (docs/adr/0100 §1.2, a dispatch inside the tag at a known arm). `value` is
+/// `None` for the `<sce:default>` arm.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArmDocument {
+    /// The tag the arm is chosen by; `None` for the default arm.
+    pub value: Option<u64>,
+    /// The name of the document of the arm's body codec.
+    pub document_name: String,
+}
+
 /// One `<sce:arm>` of an imported variant codec, as the codec that imports
 /// it reads it: to derive the bits of its own carrier from the arm a value
 /// holds, and to name the arm a decode takes when no tag is given.
@@ -531,6 +543,12 @@ pub struct ImportContext {
     pub codec_variant: Option<crate::forge::model::CodecVariant>,
     #[serde(skip)]
     pub codec_empty_arms: Vec<EmptyArm>,
+
+    /// docs/adr/0100 §1.2: each arm of this codec's variant, the default arm
+    /// among them, with the document of its body, which an importer's arm whose
+    /// tag names one of them holds. Empty for an import of no variant.
+    #[serde(skip)]
+    pub codec_arm_documents: Vec<ArmDocument>,
 
     /// RFC variant-default-uniformity Go `NewT()` contract: `true` when
     /// the imported codec emits a `NewT()` constructor — either because
@@ -1852,6 +1870,7 @@ fn resolve_single_import(
         codec_fields: Vec::new(),
         codec_variant: None,
         codec_empty_arms: Vec::new(),
+        codec_arm_documents: Vec::new(),
         codec_emits_default_ctor: false,
         codec_is_borrowed: false,
         codec_inline_holds: false,
@@ -17359,19 +17378,31 @@ fn render_codec(
         // entry serves every emitter, and named as the C11 printer names
         // them (`c11_source::arm_kind`, `arm_member`), so the struct and a
         // source of it hold the arm by one name.
+        // docs/adr/0100 §1.2: the codec each arm holds, as the plan says: its
+        // own import's, or for a known arm whose body's tag is the arm's own,
+        // the one inner arm's that tag names (`encode_plan::Arm::held`). Only
+        // the Rust backend prints such an arm.
+        let held_plan = matches!(lang, crate::generator::Language::Rust)
+            .then(|| crate::forge::encode_plan::EncodePlan::of(m, imports));
+        let held_alias = |arm: &crate::forge::model::VariantArm| -> String {
+            held_plan
+                .as_ref()
+                .and_then(|plan| plan.arms.iter().find(|a| a.tag == Some(arm.value)))
+                .map_or_else(|| arm.body_alias.clone(), |a| a.held().to_string())
+        };
         let arm_ctx: Vec<serde_json::Value> = v
             .arms
             .iter()
             .map(|arm| {
-                let body_type =
-                    resolve_variant_arm_body_type(&m.name, &arm.body_alias, imports, lang)?;
+                let held = held_alias(arm);
+                let body_type = resolve_variant_arm_body_type(&m.name, &held, imports, lang)?;
                 let variant_name = variant_arm_name(Some(&arm.body_alias));
                 let value_literal = format!("{}{}", arm.value, arm_value_suffix);
                 // The codec the arm holds, whose own name spells the symbols
                 // it declares, whatever alias the import gives it; the alias
                 // names only what the parent declares for the arm (its kind
                 // constant, its union member, its variant name).
-                let arm_import = held_codec_import(imports, &arm.body_alias);
+                let arm_import = held_codec_import(imports, &held);
                 let body_decoder = resolve_variant_arm_decoder(arm_import, lang);
                 let body_encoder = resolve_variant_arm_encoder(arm_import, lang);
                 let c_kind_constant = c11_source::arm_kind(&m.name, Some(&arm.body_alias));
@@ -17426,7 +17457,7 @@ fn render_codec(
                 // moves through unchanged.
                 if matches!(lang, crate::generator::Language::Rust) {
                     let (owned_body_type, owned_body_into, owned_body_into_origin) =
-                        if import_codec_borrowed(imports, &arm.body_alias) {
+                        if import_codec_borrowed(imports, &held) {
                             (
                                 format!("{body_type}Owned<{STORAGE_PARAM}>"),
                                 format!("_b.{OWNED_IN_FN}::<{STORAGE_PARAM}>()?"),
@@ -17448,10 +17479,9 @@ fn render_codec(
                     // arm's body in the destination, so a borrowed body
                     // projects into it via `(try_)as_borrowed_into`, a
                     // non-borrowed body is cloned.
-                    let as_borrowed_into_stmt = if !import_codec_borrowed(imports, &arm.body_alias)
-                    {
+                    let as_borrowed_into_stmt = if !import_codec_borrowed(imports, &held) {
                         "*_o = _b.clone();".to_string()
-                    } else if import_codec_as_borrowed_fallible(imports, &arm.body_alias) {
+                    } else if import_codec_as_borrowed_fallible(imports, &held) {
                         "_b.try_as_borrowed_into(_o)?;".to_string()
                     } else {
                         "_b.as_borrowed_into(_o);".to_string()
@@ -17466,16 +17496,12 @@ fn render_codec(
                     obj.insert("view_hook".into(), rust_view::hook_path(arm_import).into());
                     obj.insert(
                         "view_body_lifetime".into(),
-                        rust_view::view_lifetime(import_codec_view_borrowed(
-                            imports,
-                            &arm.body_alias,
-                        ))
-                        .into(),
+                        rust_view::view_lifetime(import_codec_view_borrowed(imports, &held)).into(),
                     );
                 }
                 obj.insert(
                     "stored_body".into(),
-                    stored_body(lang, imports, &arm.body_alias, &body_type).into(),
+                    stored_body(lang, imports, &held, &body_type).into(),
                 );
                 obj.insert("body_type".into(), body_type.into());
                 // Borrowed zero-copy: type-position `<'a>` suffix when
@@ -17484,7 +17510,7 @@ fn render_codec(
                 // `body_type::decode` / `::default` call sites stay bare.
                 obj.insert(
                     "body_lifetime".into(),
-                    rust_codec_body_lifetime(lang, imports, &arm.body_alias).into(),
+                    rust_codec_body_lifetime(lang, imports, &held).into(),
                 );
                 obj.insert("body_decoder".into(), body_decoder.into());
                 obj.insert("body_encoder".into(), body_encoder.into());
@@ -55060,6 +55086,7 @@ mod tests {
             codec_fields: Vec::new(),
             codec_variant: None,
             codec_empty_arms: Vec::new(),
+            codec_arm_documents: Vec::new(),
             codec_emits_default_ctor: false,
             codec_is_borrowed: false,
             codec_inline_holds: false,
@@ -56013,6 +56040,7 @@ mod tests {
                 codec_fields: Vec::new(),
                 codec_variant: None,
                 codec_empty_arms: Vec::new(),
+                codec_arm_documents: Vec::new(),
                 codec_emits_default_ctor: false,
                 codec_is_borrowed: false,
                 codec_inline_holds: false,
@@ -56095,6 +56123,7 @@ mod tests {
                 codec_fields: Vec::new(),
                 codec_variant: None,
                 codec_empty_arms: Vec::new(),
+                codec_arm_documents: Vec::new(),
                 codec_emits_default_ctor: false,
                 codec_is_borrowed: false,
                 codec_inline_holds: false,

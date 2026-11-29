@@ -705,6 +705,10 @@ pub(super) struct ChosenArm<'p> {
     pub(super) index: usize,
     /// The import alias of its codec.
     pub(super) codec: &'p str,
+    /// The import alias of the codec its body is a value of: `codec`, or the
+    /// one inner arm's codec a known arm holds where its body's tag is the
+    /// arm's own (docs/adr/0100 §1.2, [`encode_plan::Arm::held`]).
+    pub(super) held: String,
     /// For the default arm, the tag it holds; `None` for a known arm.
     pub(super) default_tag: Option<u64>,
 }
@@ -750,6 +754,7 @@ pub(super) fn variant_choice<'p, 's>(
     let chosen = ChosenArm {
         index,
         codec: plan.arms[index].codec,
+        held: plan.arms[index].held().to_string(),
         default_tag,
     };
     Ok((chosen, body))
@@ -767,7 +772,7 @@ fn variant_literal(
 ) -> Result<String, String> {
     let (arm, body) = variant_choice(plan, json)?;
     let enum_type = format!("{}::{}PartsBody", path.module, path.type_name);
-    let literal = held.read(arm.codec, &mut |plan, path, held| {
+    let literal = held.read(&arm.held, &mut |plan, path, held| {
         parts_literal(plan, path, body, held, bindings)
     })?;
     let name = bind(bindings, None, literal);
@@ -811,7 +816,7 @@ fn variant_equal(
         let (x, y) = (format!("a{fresh}"), format!("b{fresh}"));
         let same = {
             let (x, y) = (x.clone(), y.clone());
-            held.read(arm.codec, &mut |plan, path, held| {
+            held.read(arm.held(), &mut |plan, path, held| {
                 body_equal(plan, path, &x, &y, held, fresh)
             })?
         };
@@ -1734,8 +1739,12 @@ impl Form {
 
 /// One arm of a codec's variant.
 struct Arm {
-    /// The import alias of the codec that is its body.
+    /// The import alias of the arm, which names its entry and its variant.
     alias: String,
+    /// The import alias of the codec that is its body: the arm's own, or for a
+    /// known arm whose body's tag is the arm's own, the codec of the one arm of
+    /// the body that tag names (docs/adr/0100 §1.2).
+    held: String,
     /// The enum variant that holds it: the body codec's name, or `Default`.
     variant_name: String,
     /// The type parameter of `{Codec}Body` that is the source of its body.
@@ -4413,13 +4422,14 @@ impl<'a> Plan<'a> {
                 let known = arm.tag.is_some();
                 Arm {
                     alias: arm.codec.to_string(),
+                    held: arm.held().to_string(),
                     variant_name: variant_arm_name(arm.tag.map(|_| arm.codec)),
                     generic: if known {
                         format!("A{i}")
                     } else {
                         "D".to_string()
                     },
-                    child: self.child_of_plan(arm.codec),
+                    child: self.child_of_plan(arm.held()),
                     value: arm.tag,
                     feature: arm.feature.map(str::to_string),
                 }
@@ -5909,7 +5919,7 @@ impl<'a> Plan<'a> {
                 "{}::write_source(body, w{}){};",
                 arm.child.type_name,
                 self.thread_args(&arm.alias, derived),
-                self.child_write(&arm.alias, &arm.alias),
+                self.child_write(&arm.held, &arm.alias),
             ));
             return;
         }
@@ -5926,7 +5936,7 @@ impl<'a> Plan<'a> {
                 "    {pattern} => {}::write_source(_b, w{}){},",
                 arm.child.type_name,
                 self.thread_args(&arm.alias, derived),
-                self.child_write(&arm.alias, &arm.alias),
+                self.child_write(&arm.held, &arm.alias),
             ));
         }
         lines.push("}".to_string());

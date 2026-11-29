@@ -3912,9 +3912,27 @@ fn read_codec_file_as<R>(
         label.diagnostic_label,
     )
     .map_err(|err| loaded.positions.authored(err))?;
+    // docs/adr/0100 §1.2: the codec each known arm holds where its body's tag
+    // is the arm's own, imported beside the document's own imports.
+    let held = known_arm_imports(&model, &parsed.imports, &import_ctx, base_dir, language);
+    if !held.is_empty() {
+        let mut held_ctx = forge::generator::resolve_imports(&held, &language, options)
+            .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
+        validate_and_enrich_imports(
+            &mut held_ctx,
+            &held,
+            base_dir,
+            &language,
+            options,
+            label.diagnostic_label,
+        )
+        .map_err(|err| loaded.positions.authored(err))?;
+        import_ctx.extend(held_ctx);
+    }
     let imported: Vec<ImportedCodec> = parsed
         .imports
         .iter()
+        .chain(held.iter())
         .filter(|import| import.kind == forge::model::ForgeKind::Codec)
         .filter_map(|import| {
             let ctx = import_ctx.iter().find(|ctx| ctx.alias == import.alias)?;
@@ -5568,6 +5586,25 @@ pub fn compile_forge_from_parsed(
         options,
         label.diagnostic_label,
     )?;
+
+    // docs/adr/0100 §1.2: the codec each known arm holds where its body's tag
+    // is the arm's own, imported beside the document's own imports.
+    if let forge::model::ForgeDocument::Codec(model) = &parsed.document {
+        let held = known_arm_imports(model, &parsed.imports, &import_ctx, base_dir, language);
+        if !held.is_empty() {
+            let mut held_ctx = forge::generator::resolve_imports(&held, &language, options)
+                .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
+            validate_and_enrich_imports(
+                &mut held_ctx,
+                &held,
+                base_dir,
+                &language,
+                options,
+                label.diagnostic_label,
+            )?;
+            import_ctx.extend(held_ctx);
+        }
+    }
 
     // A view is read into its plan, with every view it imports, before the
     // import graph is walked: a cycle of views is refused as one
@@ -7901,6 +7938,143 @@ fn codec_empty_arms(
         .collect()
 }
 
+/// Each arm of the variant of `cm`, the default arm among them, with the name of
+/// the document of its body (docs/adr/0100 §1.2): the codec an arm of a codec
+/// that imports `cm` holds where its tag names that arm. An arm whose body
+/// cannot be read is left out.
+fn codec_arm_documents(
+    cm: &forge::model::CodecModel,
+    imports: &[forge::model::ForgeImport],
+    base_dir: &Path,
+    visited: &mut HashSet<PathBuf>,
+) -> Vec<forge::generator::ArmDocument> {
+    let Some(variant) = &cm.variant else {
+        return Vec::new();
+    };
+    variant
+        .arms
+        .iter()
+        .map(|arm| (Some(arm.value), &arm.body_alias))
+        .chain(
+            variant
+                .default_arm
+                .iter()
+                .map(|arm| (None, &arm.body_alias)),
+        )
+        .filter_map(|(value, alias)| {
+            with_resolved_import_codec(alias, imports, base_dir, visited, |body| {
+                Some(forge::generator::ArmDocument {
+                    value,
+                    document_name: body.model.name.clone(),
+                })
+            })
+        })
+        .collect()
+}
+
+/// docs/adr/0100 §1.2: the imports `model`, a codec imported by `imports` from
+/// `base_dir`, holds beside them, for the backend of `language` that prints a
+/// dispatch inside the tag: for each known arm whose body's tag is chosen by
+/// bits inside the variant's own tag, the codec of the one arm of the body that
+/// tag names, which the arm holds. Each is the body's own import of that codec,
+/// its path resolved from the body's document and its alias
+/// `<arm's alias>.<document>`, which no import the author writes can spell;
+/// one the codec already imports, by `import_ctx`'s document names, is not
+/// imported twice. The encode plan finds each by its document
+/// (`EncodePlan::arms`).
+fn known_arm_imports(
+    model: &forge::model::CodecModel,
+    imports: &[forge::model::ForgeImport],
+    import_ctx: &[forge::generator::ImportContext],
+    base_dir: &Path,
+    language: generator::Language,
+) -> Vec<forge::model::ForgeImport> {
+    use forge::codec_constraints::{DispatchBits, TagPartition, UseSite};
+    if !forge::generator::prints_identity_dispatch(language) {
+        return Vec::new();
+    }
+    let (Some(partition), Some(variant)) = (TagPartition::of(model), &model.variant) else {
+        return Vec::new();
+    };
+    let mut visited: HashSet<PathBuf> = HashSet::new();
+    let mut out: Vec<forge::model::ForgeImport> = Vec::new();
+    for arm in &variant.arms {
+        let Some(dispatch) = imports
+            .iter()
+            .find(|i| i.alias == arm.body_alias)
+            .and_then(|i| i.embed_dispatch.as_ref())
+        else {
+            continue;
+        };
+        let Some((carrier, flag)) = dispatch.flag_source.split_once('.') else {
+            continue;
+        };
+        let Some(flag) = model
+            .fields
+            .iter()
+            .find(|f| f.id == carrier.trim())
+            .and_then(|f| f.flags.iter().find(|d| d.name == flag.trim()))
+        else {
+            continue;
+        };
+        let site = UseSite::Arm { tag: arm.value };
+        let Some(DispatchBits::Known { value }) =
+            partition.dispatch_bits(&site, carrier.trim(), flag)
+        else {
+            continue;
+        };
+        let inner =
+            with_resolved_import_codec(&arm.body_alias, imports, base_dir, &mut visited, |body| {
+                let body_variant = body.model.variant.as_ref()?;
+                let inner_alias = body_variant
+                    .arms
+                    .iter()
+                    .find(|a| a.value == value)
+                    .or(body_variant.default_arm.as_ref())?
+                    .body_alias
+                    .clone();
+                let inner_import = body
+                    .imports
+                    .iter()
+                    .find(|i| i.alias == inner_alias)?
+                    .clone();
+                let path = forge::stdlib::resolve(body.base_dir, &inner_import.src);
+                let name = with_resolved_import_codec(
+                    &inner_alias,
+                    body.imports,
+                    body.base_dir,
+                    body.visited,
+                    |inner| Some(inner.model.name.clone()),
+                )?;
+                Some((inner_import, path, name))
+            });
+        let Some((inner_import, path, name)) = inner else {
+            continue;
+        };
+        let held = import_ctx.iter().any(|c| c.document_name == name)
+            || out
+                .iter()
+                .any(|i| forge::stdlib::resolve(base_dir, &i.src) == path);
+        if held {
+            continue;
+        }
+        let src = if inner_import.src.starts_with("sce:") {
+            inner_import.src.clone()
+        } else {
+            path.to_string_lossy().into_owned()
+        };
+        out.push(forge::model::ForgeImport {
+            src,
+            alias: format!("{}.{name}", arm.body_alias),
+            line: arm.line,
+            embed_dispatch: None,
+            flag_binds: Vec::new(),
+            ..inner_import
+        });
+    }
+    out
+}
+
 /// The imports of a codec read from its document: each codec import resolved
 /// and judged in turn, each enum, event-schema and union import read as the one
 /// type grammar reads it.
@@ -8546,6 +8720,10 @@ fn validate_and_enrich_imports(
                 arms_visited.insert(source.path.clone());
                 ctx.codec_empty_arms =
                     codec_empty_arms(cm, &parsed.imports, &inner_base, &mut arms_visited);
+                // docs/adr/0100 §1.2: the document of each arm's body, which an
+                // arm of the importer whose tag names that arm holds.
+                ctx.codec_arm_documents =
+                    codec_arm_documents(cm, &parsed.imports, &inner_base, &mut arms_visited);
                 // Variant-default uniformity (Go): the
                 // imported codec emits a `NewT()` constructor iff its
                 // own constructor gate fires — either any field declares a
