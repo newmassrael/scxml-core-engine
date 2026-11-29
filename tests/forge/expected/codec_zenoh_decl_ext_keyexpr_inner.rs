@@ -178,9 +178,9 @@ impl<S: CodecZenohDeclExtKeyexprInnerStorage> CodecZenohDeclExtKeyexprInnerIn<S>
 
     /// [`Self::read`], under the name every view reads with a chain hook
     /// (docs/adr/0130): `CodecZenohDeclExtKeyexprInner` is its own view and holds no chain,
-    /// so `_hook` is shown nothing.
+    /// so `_hook` is shown nothing and may be any hook.
     #[inline(always)]
-    pub fn read_with<'f, H: ::sce_forge_runtime::codec::ChainHook>(cursor: &mut SceReader<'f>, _hook: &mut H) -> Self where S: CodecZenohDeclExtKeyexprInnerFrom<'f> {
+    pub fn read_with<'f, H>(cursor: &mut SceReader<'f>, _hook: &mut H) -> Self where S: CodecZenohDeclExtKeyexprInnerFrom<'f> {
         Self::read(cursor)
     }
 
@@ -413,6 +413,15 @@ impl CodecZenohDeclExtKeyexprInnerWire {
 
 
 // ── View (ADR 0049) ──────────────────────────────────────────────────
+/// What a read of `CodecZenohDeclExtKeyexprInnerView` asks of the hook it shows each chain entry to
+/// (docs/adr/0171): a `ChainHook` of the entry of every chain the read reaches, this
+/// codec's and those of every codec it reads. Every type that is all of them is one,
+/// `()` among them.
+#[allow(dead_code)]
+pub trait CodecZenohDeclExtKeyexprInnerHook<'f> {}
+
+impl<'f, H: ?Sized> CodecZenohDeclExtKeyexprInnerHook<'f> for H {}
+
 /// How a list of `CodecZenohDeclExtKeyexprInner` reads its entries when it carries nothing from one
 /// entry to the next: one walk for every such list of every codec.
 #[allow(dead_code)]
@@ -422,11 +431,18 @@ impl ::sce_forge_runtime::codec::ListWalk<0> for CodecZenohDeclExtKeyexprInnerWa
     type Entry<'b> = CodecZenohDeclExtKeyexprInnerView<'b>;
 
     #[inline(always)]
-    fn read_with<'b, H: ::sce_forge_runtime::codec::ChainHook>(_r: &mut SceReader<'b>, _a: &[u8; 0], _h: &mut H) -> Self::Entry<'b> {
-        CodecZenohDeclExtKeyexprInnerView::read_with(_r, _h)
+    fn read<'b>(_r: &mut SceReader<'b>, _a: &[u8; 0]) -> Self::Entry<'b> {
+        CodecZenohDeclExtKeyexprInnerView::read_with(_r, &mut ())
     }
 
     fn advance(_e: &Self::Entry<'_>, _s: &mut [u8; 0]) {  }
+}
+
+impl<'f, H: CodecZenohDeclExtKeyexprInnerHook<'f>> ::sce_forge_runtime::codec::ListWalkWith<'f, H, 0> for CodecZenohDeclExtKeyexprInnerWalk {
+    #[inline(always)]
+    fn read_with(_r: &mut SceReader<'f>, _a: &[u8; 0], _h: &mut H) -> Self::Entry<'f> {
+        CodecZenohDeclExtKeyexprInnerView::read_with(_r, _h)
+    }
 }
 
 // `CodecZenohDeclExtKeyexprInner` holds no bounded list, embedded body or variant, so a

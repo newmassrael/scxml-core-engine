@@ -710,6 +710,15 @@ impl CodecZenohDeclarationWire {
 
 
 // ── View (ADR 0049) ──────────────────────────────────────────────────
+/// What a read of `CodecZenohDeclarationView` asks of the hook it shows each chain entry to
+/// (docs/adr/0171): a `ChainHook` of the entry of every chain the read reaches, this
+/// codec's and those of every codec it reads. Every type that is all of them is one,
+/// `()` among them.
+#[allow(dead_code)]
+pub trait CodecZenohDeclarationHook<'f>: super::codec_zenoh_decl_kexpr::CodecZenohDeclKexprHook<'f> + super::codec_zenoh_undecl_kexpr::CodecZenohUndeclKexprHook<'f> + super::codec_zenoh_decl_subscriber::CodecZenohDeclSubscriberHook<'f> + super::codec_zenoh_undecl_subscriber::CodecZenohUndeclSubscriberHook<'f> + super::codec_zenoh_decl_queryable::CodecZenohDeclQueryableHook<'f> + super::codec_zenoh_undecl_queryable::CodecZenohUndeclQueryableHook<'f> + super::codec_zenoh_decl_token::CodecZenohDeclTokenHook<'f> + super::codec_zenoh_undecl_token::CodecZenohUndeclTokenHook<'f> + super::codec_zenoh_decl_final::CodecZenohDeclFinalHook<'f> {}
+
+impl<'f, H: ?Sized> CodecZenohDeclarationHook<'f> for H where H: super::codec_zenoh_decl_kexpr::CodecZenohDeclKexprHook<'f> + super::codec_zenoh_undecl_kexpr::CodecZenohUndeclKexprHook<'f> + super::codec_zenoh_decl_subscriber::CodecZenohDeclSubscriberHook<'f> + super::codec_zenoh_undecl_subscriber::CodecZenohUndeclSubscriberHook<'f> + super::codec_zenoh_decl_queryable::CodecZenohDeclQueryableHook<'f> + super::codec_zenoh_undecl_queryable::CodecZenohUndeclQueryableHook<'f> + super::codec_zenoh_decl_token::CodecZenohDeclTokenHook<'f> + super::codec_zenoh_undecl_token::CodecZenohUndeclTokenHook<'f> + super::codec_zenoh_decl_final::CodecZenohDeclFinalHook<'f> {}
+
 /// How a list of `CodecZenohDeclaration` reads its entries when it carries nothing from one
 /// entry to the next: one walk for every such list of every codec.
 #[allow(dead_code)]
@@ -719,11 +728,18 @@ impl ::sce_forge_runtime::codec::ListWalk<0> for CodecZenohDeclarationWalk {
     type Entry<'b> = CodecZenohDeclarationView<'b>;
 
     #[inline(always)]
-    fn read_with<'b, H: ::sce_forge_runtime::codec::ChainHook>(_r: &mut SceReader<'b>, _a: &[u8; 0], _h: &mut H) -> Self::Entry<'b> {
-        CodecZenohDeclarationView::read_with(_r, _h)
+    fn read<'b>(_r: &mut SceReader<'b>, _a: &[u8; 0]) -> Self::Entry<'b> {
+        CodecZenohDeclarationView::read_with(_r, &mut ())
     }
 
     fn advance(_e: &Self::Entry<'_>, _s: &mut [u8; 0]) {  }
+}
+
+impl<'f, H: CodecZenohDeclarationHook<'f>> ::sce_forge_runtime::codec::ListWalkWith<'f, H, 0> for CodecZenohDeclarationWalk {
+    #[inline(always)]
+    fn read_with(_r: &mut SceReader<'f>, _a: &[u8; 0], _h: &mut H) -> Self::Entry<'f> {
+        CodecZenohDeclarationView::read_with(_r, _h)
+    }
 }
 
 // `CodecZenohDeclarationView` is what a decode of `CodecZenohDeclaration` learned, not a
@@ -806,7 +822,7 @@ impl<'a> CodecZenohDeclarationView<'a> {
     /// view that embeds, dispatches to or lists this one reads it through this
     /// one function, out of line where the set reads it from two sites or more
     /// so that no site holds a copy (docs/adr/0136, docs/adr/0137).
-    pub fn read_with<H: ::sce_forge_runtime::codec::ChainHook>(cursor: &mut SceReader<'a>, _hook: &mut H) -> Self {
+    pub fn read_with<H: CodecZenohDeclarationHook<'a>>(cursor: &mut SceReader<'a>, _hook: &mut H) -> Self {
         // Decode fixed prefix (RFC §synth-5-B variant primitive: fields
         // sit before the variant suffix on the wire).
         let raw = cursor.take_array::<1>();
@@ -841,7 +857,7 @@ impl<'a> CodecZenohDeclarationView<'a> {
     /// [`Self::decode_into`] with each chain entry shown to `hook`
     /// ([`Self::read_with`]); the frame's verdict is the first refusal, the
     /// hook's among them.
-    pub fn decode_with<H: ::sce_forge_runtime::codec::ChainHook>(cursor: &mut SceCursor<'a>, _out: &mut Self, hook: &mut H) -> Result<(), CodecError> {
+    pub fn decode_with<H: CodecZenohDeclarationHook<'a>>(cursor: &mut SceCursor<'a>, _out: &mut Self, hook: &mut H) -> Result<(), CodecError> {
         cursor.read_frame(|cursor| *_out = Self::read_with(cursor, hook))
     }
 

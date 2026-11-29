@@ -351,6 +351,15 @@ impl CodecZenohExtEnvelopeWire {
 
 
 // ── View (ADR 0049) ──────────────────────────────────────────────────
+/// What a read of `CodecZenohExtEnvelopeView` asks of the hook it shows each chain entry to
+/// (docs/adr/0171): a `ChainHook` of the entry of every chain the read reaches, this
+/// codec's and those of every codec it reads. Every type that is all of them is one,
+/// `()` among them.
+#[allow(dead_code)]
+pub trait CodecZenohExtEnvelopeHook<'f>: ::sce_forge_runtime::codec::ChainHook<'f, super::codec_zenoh_ext_entry::CodecZenohExtEntryView<'f>> + super::codec_zenoh_ext_entry::CodecZenohExtEntryHook<'f> {}
+
+impl<'f, H: ?Sized> CodecZenohExtEnvelopeHook<'f> for H where H: ::sce_forge_runtime::codec::ChainHook<'f, super::codec_zenoh_ext_entry::CodecZenohExtEntryView<'f>> + super::codec_zenoh_ext_entry::CodecZenohExtEntryHook<'f> {}
+
 /// How a list of `CodecZenohExtEnvelope` reads its entries when it carries nothing from one
 /// entry to the next: one walk for every such list of every codec.
 #[allow(dead_code)]
@@ -360,11 +369,18 @@ impl ::sce_forge_runtime::codec::ListWalk<0> for CodecZenohExtEnvelopeWalk {
     type Entry<'b> = CodecZenohExtEnvelopeView<'b>;
 
     #[inline(always)]
-    fn read_with<'b, H: ::sce_forge_runtime::codec::ChainHook>(_r: &mut SceReader<'b>, _a: &[u8; 0], _h: &mut H) -> Self::Entry<'b> {
-        CodecZenohExtEnvelopeView::read_with(_r, _h)
+    fn read<'b>(_r: &mut SceReader<'b>, _a: &[u8; 0]) -> Self::Entry<'b> {
+        CodecZenohExtEnvelopeView::read_with(_r, &mut ())
     }
 
     fn advance(_e: &Self::Entry<'_>, _s: &mut [u8; 0]) {  }
+}
+
+impl<'f, H: CodecZenohExtEnvelopeHook<'f>> ::sce_forge_runtime::codec::ListWalkWith<'f, H, 0> for CodecZenohExtEnvelopeWalk {
+    #[inline(always)]
+    fn read_with(_r: &mut SceReader<'f>, _a: &[u8; 0], _h: &mut H) -> Self::Entry<'f> {
+        CodecZenohExtEnvelopeView::read_with(_r, _h)
+    }
 }
 
 // `CodecZenohExtEnvelopeView` is what a decode of `CodecZenohExtEnvelope` learned, not a
@@ -382,6 +398,8 @@ impl ::sce_forge_runtime::codec::ListWalk<0> for CodecZenohExtEnvelopeWalk {
 pub type CodecZenohExtEnvelopeExtensionsWalk = super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk;
 
 impl<'b> ::sce_forge_runtime::codec::ChainScanRule<super::codec_zenoh_ext_entry::CodecZenohExtEntryView<'b>> for CodecZenohExtEnvelopeExtensionsChain {
+    const SITE: ::sce_forge_runtime::codec::ChainSite = ::sce_forge_runtime::codec::ChainSite { codec: "codec_zenoh_ext_envelope", field: "extensions" };
+
     fn follows(_e: &super::codec_zenoh_ext_entry::CodecZenohExtEntryView<'b>) -> bool {
         _e.z()
     }
@@ -434,7 +452,7 @@ impl<'a> CodecZenohExtEnvelopeView<'a> {
     /// view that embeds, dispatches to or lists this one reads it through this
     /// one function, out of line where the set reads it from two sites or more
     /// so that no site holds a copy (docs/adr/0136, docs/adr/0137).
-    pub fn read_with<H: ::sce_forge_runtime::codec::ChainHook>(cursor: &mut SceReader<'a>, _hook: &mut H) -> Self {
+    pub fn read_with<H: CodecZenohExtEnvelopeHook<'a>>(cursor: &mut SceReader<'a>, _hook: &mut H) -> Self {
         // Streaming decode (SSOT selection: `needs_streaming`).
         // The positional `raw[byte_off]` path is valid only when every
         // field's absolute offset is fixed at codegen time; this branch
@@ -455,10 +473,7 @@ impl<'a> CodecZenohExtEnvelopeView<'a> {
         let extensions: Bounded<::sce_forge_runtime::codec::NonEmptyListView<'a, super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk, 0>, { usize::MAX }, 1>;
         {
             let _rest = cursor.rest();
-            let _count = ::sce_forge_runtime::codec::walk_chain::<super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk, CodecZenohExtEnvelopeExtensionsChain, _, 0>(cursor, _hook, ::sce_forge_runtime::codec::ChainScan {
-                site: ::sce_forge_runtime::codec::ChainSite { codec: "codec_zenoh_ext_envelope", field: "extensions" },
-                args: [],
-            });
+            let _count = ::sce_forge_runtime::codec::walk_chain::<super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk, CodecZenohExtEnvelopeExtensionsChain, _, 0>(cursor, _hook, ::sce_forge_runtime::codec::ChainScan { args: [] });
             extensions = cursor.settle(::sce_forge_runtime::codec::NonEmptyListView::from_scan(ListView::new(_rest, _count, [])).ok_or(CodecError::NeedMoreBytes).and_then(|_l| Bounded::new(_l).ok_or(CodecError::TooManyElements)));
         }
         Self {
@@ -471,7 +486,7 @@ impl<'a> CodecZenohExtEnvelopeView<'a> {
     /// [`Self::decode_into`] with each chain entry shown to `hook`
     /// ([`Self::read_with`]); the frame's verdict is the first refusal, the
     /// hook's among them.
-    pub fn decode_with<H: ::sce_forge_runtime::codec::ChainHook>(cursor: &mut SceCursor<'a>, _out: &mut Self, hook: &mut H) -> Result<(), CodecError> {
+    pub fn decode_with<H: CodecZenohExtEnvelopeHook<'a>>(cursor: &mut SceCursor<'a>, _out: &mut Self, hook: &mut H) -> Result<(), CodecError> {
         cursor.read_frame(|cursor| *_out = Self::read_with(cursor, hook))
     }
 

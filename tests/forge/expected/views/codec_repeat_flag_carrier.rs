@@ -394,6 +394,15 @@ impl CodecRepeatFlagCarrierWire {
 
 
 // ── View (ADR 0049) ──────────────────────────────────────────────────
+/// What a read of `CodecRepeatFlagCarrierView` asks of the hook it shows each chain entry to
+/// (docs/adr/0171): a `ChainHook` of the entry of every chain the read reaches, this
+/// codec's and those of every codec it reads. Every type that is all of them is one,
+/// `()` among them.
+#[allow(dead_code)]
+pub trait CodecRepeatFlagCarrierHook<'f>: super::codec_chain_flag_entry::CodecChainFlagEntryHook<'f> {}
+
+impl<'f, H: ?Sized> CodecRepeatFlagCarrierHook<'f> for H where H: super::codec_chain_flag_entry::CodecChainFlagEntryHook<'f> {}
+
 /// How a list of `CodecRepeatFlagCarrier` reads its entries when it carries nothing from one
 /// entry to the next: one walk for every such list of every codec.
 #[allow(dead_code)]
@@ -403,11 +412,18 @@ impl ::sce_forge_runtime::codec::ListWalk<0> for CodecRepeatFlagCarrierWalk {
     type Entry<'b> = CodecRepeatFlagCarrierView<'b>;
 
     #[inline(always)]
-    fn read_with<'b, H: ::sce_forge_runtime::codec::ChainHook>(_r: &mut SceReader<'b>, _a: &[u8; 0], _h: &mut H) -> Self::Entry<'b> {
-        CodecRepeatFlagCarrierView::read_with(_r, _h)
+    fn read<'b>(_r: &mut SceReader<'b>, _a: &[u8; 0]) -> Self::Entry<'b> {
+        CodecRepeatFlagCarrierView::read_with(_r, &mut ())
     }
 
     fn advance(_e: &Self::Entry<'_>, _s: &mut [u8; 0]) {  }
+}
+
+impl<'f, H: CodecRepeatFlagCarrierHook<'f>> ::sce_forge_runtime::codec::ListWalkWith<'f, H, 0> for CodecRepeatFlagCarrierWalk {
+    #[inline(always)]
+    fn read_with(_r: &mut SceReader<'f>, _a: &[u8; 0], _h: &mut H) -> Self::Entry<'f> {
+        CodecRepeatFlagCarrierView::read_with(_r, _h)
+    }
 }
 
 // `CodecRepeatFlagCarrierView` is what a decode of `CodecRepeatFlagCarrier` learned, not a
@@ -472,7 +488,7 @@ impl<'a> CodecRepeatFlagCarrierView<'a> {
     /// view that embeds, dispatches to or lists this one reads it through this
     /// one function, out of line where the set reads it from two sites or more
     /// so that no site holds a copy (docs/adr/0136, docs/adr/0137).
-    pub fn read_with<H: ::sce_forge_runtime::codec::ChainHook>(cursor: &mut SceReader<'a>, _hook: &mut H) -> Self {
+    pub fn read_with<H: CodecRepeatFlagCarrierHook<'a>>(cursor: &mut SceReader<'a>, _hook: &mut H) -> Self {
         // Streaming decode (SSOT selection: `needs_streaming`).
         // The positional `raw[byte_off]` path is valid only when every
         // field's absolute offset is fixed at codegen time; this branch
@@ -524,7 +540,7 @@ impl<'a> CodecRepeatFlagCarrierView<'a> {
     /// [`Self::decode_into`] with each chain entry shown to `hook`
     /// ([`Self::read_with`]); the frame's verdict is the first refusal, the
     /// hook's among them.
-    pub fn decode_with<H: ::sce_forge_runtime::codec::ChainHook>(cursor: &mut SceCursor<'a>, _out: &mut Self, hook: &mut H) -> Result<(), CodecError> {
+    pub fn decode_with<H: CodecRepeatFlagCarrierHook<'a>>(cursor: &mut SceCursor<'a>, _out: &mut Self, hook: &mut H) -> Result<(), CodecError> {
         cursor.read_frame(|cursor| *_out = Self::read_with(cursor, hook))
     }
 

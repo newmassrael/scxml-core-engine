@@ -551,6 +551,15 @@ impl CodecZenohNetworkEnvelopeWire {
 
 
 // ── View (ADR 0049) ──────────────────────────────────────────────────
+/// What a read of `CodecZenohNetworkEnvelopeView` asks of the hook it shows each chain entry to
+/// (docs/adr/0171): a `ChainHook` of the entry of every chain the read reaches, this
+/// codec's and those of every codec it reads. Every type that is all of them is one,
+/// `()` among them.
+#[allow(dead_code)]
+pub trait CodecZenohNetworkEnvelopeHook<'f>: super::codec_zenoh_interest::CodecZenohInterestHook<'f> + super::codec_zenoh_response_final::CodecZenohResponseFinalHook<'f> + super::codec_zenoh_response::CodecZenohResponseHook<'f> + super::codec_zenoh_request::CodecZenohRequestHook<'f> + super::codec_zenoh_push::CodecZenohPushHook<'f> + super::codec_zenoh_declare::CodecZenohDeclareHook<'f> + super::codec_zenoh_oam::CodecZenohOamHook<'f> {}
+
+impl<'f, H: ?Sized> CodecZenohNetworkEnvelopeHook<'f> for H where H: super::codec_zenoh_interest::CodecZenohInterestHook<'f> + super::codec_zenoh_response_final::CodecZenohResponseFinalHook<'f> + super::codec_zenoh_response::CodecZenohResponseHook<'f> + super::codec_zenoh_request::CodecZenohRequestHook<'f> + super::codec_zenoh_push::CodecZenohPushHook<'f> + super::codec_zenoh_declare::CodecZenohDeclareHook<'f> + super::codec_zenoh_oam::CodecZenohOamHook<'f> {}
+
 /// How a list of `CodecZenohNetworkEnvelope` reads its entries when it carries nothing from one
 /// entry to the next: one walk for every such list of every codec.
 #[allow(dead_code)]
@@ -560,11 +569,18 @@ impl ::sce_forge_runtime::codec::ListWalk<0> for CodecZenohNetworkEnvelopeWalk {
     type Entry<'b> = CodecZenohNetworkEnvelopeView<'b>;
 
     #[inline(always)]
-    fn read_with<'b, H: ::sce_forge_runtime::codec::ChainHook>(_r: &mut SceReader<'b>, _a: &[u8; 0], _h: &mut H) -> Self::Entry<'b> {
-        CodecZenohNetworkEnvelopeView::read_with(_r, _h)
+    fn read<'b>(_r: &mut SceReader<'b>, _a: &[u8; 0]) -> Self::Entry<'b> {
+        CodecZenohNetworkEnvelopeView::read_with(_r, &mut ())
     }
 
     fn advance(_e: &Self::Entry<'_>, _s: &mut [u8; 0]) {  }
+}
+
+impl<'f, H: CodecZenohNetworkEnvelopeHook<'f>> ::sce_forge_runtime::codec::ListWalkWith<'f, H, 0> for CodecZenohNetworkEnvelopeWalk {
+    #[inline(always)]
+    fn read_with(_r: &mut SceReader<'f>, _a: &[u8; 0], _h: &mut H) -> Self::Entry<'f> {
+        CodecZenohNetworkEnvelopeView::read_with(_r, _h)
+    }
 }
 
 // `CodecZenohNetworkEnvelopeView` is what a decode of `CodecZenohNetworkEnvelope` learned, not a
@@ -644,7 +660,7 @@ impl<'a> CodecZenohNetworkEnvelopeView<'a> {
     /// view that embeds, dispatches to or lists this one reads it through this
     /// one function, out of line where the set reads it from two sites or more
     /// so that no site holds a copy (docs/adr/0136, docs/adr/0137).
-    pub fn read_with<H: ::sce_forge_runtime::codec::ChainHook>(cursor: &mut SceReader<'a>, _hook: &mut H) -> Self {
+    pub fn read_with<H: CodecZenohNetworkEnvelopeHook<'a>>(cursor: &mut SceReader<'a>, _hook: &mut H) -> Self {
         // RFC §synth-5-B peek-byte / streaming-prefix:
         // streaming prefix decode (variable-length fields supported via
         // per-field present_if/tlv-chain/embed/repeat helpers). Peek-byte
@@ -680,7 +696,7 @@ impl<'a> CodecZenohNetworkEnvelopeView<'a> {
     /// [`Self::decode_into`] with each chain entry shown to `hook`
     /// ([`Self::read_with`]); the frame's verdict is the first refusal, the
     /// hook's among them.
-    pub fn decode_with<H: ::sce_forge_runtime::codec::ChainHook>(cursor: &mut SceCursor<'a>, _out: &mut Self, hook: &mut H) -> Result<(), CodecError> {
+    pub fn decode_with<H: CodecZenohNetworkEnvelopeHook<'a>>(cursor: &mut SceCursor<'a>, _out: &mut Self, hook: &mut H) -> Result<(), CodecError> {
         cursor.read_frame(|cursor| *_out = Self::read_with(cursor, hook))
     }
 
@@ -794,7 +810,14 @@ impl ::sce_forge_runtime::codec::RecordRead for CodecZenohNetworkEnvelopeCodecZe
     type View<'f> = CodecZenohInterestView<'f>;
 
     #[inline]
-    fn read_with<'f, H: ::sce_forge_runtime::codec::ChainHook>(reader: &mut SceReader<'f>, hook: &mut H) -> Self::View<'f> {
+    fn read<'f>(reader: &mut SceReader<'f>) -> Self::View<'f> {
+        CodecZenohInterestView::read_with(reader, &mut ())
+    }
+}
+
+impl<'f, H: super::codec_zenoh_interest::CodecZenohInterestHook<'f>> ::sce_forge_runtime::codec::RecordReadWith<'f, H> for CodecZenohNetworkEnvelopeCodecZenohInterestRecord {
+    #[inline]
+    fn read_with(reader: &mut SceReader<'f>, hook: &mut H) -> Self::View<'f> {
         CodecZenohInterestView::read_with(reader, hook)
     }
 }
@@ -808,7 +831,14 @@ impl ::sce_forge_runtime::codec::RecordRead for CodecZenohNetworkEnvelopeCodecZe
     type View<'f> = CodecZenohResponseFinalView<'f>;
 
     #[inline]
-    fn read_with<'f, H: ::sce_forge_runtime::codec::ChainHook>(reader: &mut SceReader<'f>, hook: &mut H) -> Self::View<'f> {
+    fn read<'f>(reader: &mut SceReader<'f>) -> Self::View<'f> {
+        CodecZenohResponseFinalView::read_with(reader, &mut ())
+    }
+}
+
+impl<'f, H: super::codec_zenoh_response_final::CodecZenohResponseFinalHook<'f>> ::sce_forge_runtime::codec::RecordReadWith<'f, H> for CodecZenohNetworkEnvelopeCodecZenohResponseFinalRecord {
+    #[inline]
+    fn read_with(reader: &mut SceReader<'f>, hook: &mut H) -> Self::View<'f> {
         CodecZenohResponseFinalView::read_with(reader, hook)
     }
 }
@@ -822,7 +852,14 @@ impl ::sce_forge_runtime::codec::RecordRead for CodecZenohNetworkEnvelopeCodecZe
     type View<'f> = CodecZenohResponseView<'f>;
 
     #[inline]
-    fn read_with<'f, H: ::sce_forge_runtime::codec::ChainHook>(reader: &mut SceReader<'f>, hook: &mut H) -> Self::View<'f> {
+    fn read<'f>(reader: &mut SceReader<'f>) -> Self::View<'f> {
+        CodecZenohResponseView::read_with(reader, &mut ())
+    }
+}
+
+impl<'f, H: super::codec_zenoh_response::CodecZenohResponseHook<'f>> ::sce_forge_runtime::codec::RecordReadWith<'f, H> for CodecZenohNetworkEnvelopeCodecZenohResponseRecord {
+    #[inline]
+    fn read_with(reader: &mut SceReader<'f>, hook: &mut H) -> Self::View<'f> {
         CodecZenohResponseView::read_with(reader, hook)
     }
 }
@@ -836,7 +873,14 @@ impl ::sce_forge_runtime::codec::RecordRead for CodecZenohNetworkEnvelopeCodecZe
     type View<'f> = CodecZenohRequestView<'f>;
 
     #[inline]
-    fn read_with<'f, H: ::sce_forge_runtime::codec::ChainHook>(reader: &mut SceReader<'f>, hook: &mut H) -> Self::View<'f> {
+    fn read<'f>(reader: &mut SceReader<'f>) -> Self::View<'f> {
+        CodecZenohRequestView::read_with(reader, &mut ())
+    }
+}
+
+impl<'f, H: super::codec_zenoh_request::CodecZenohRequestHook<'f>> ::sce_forge_runtime::codec::RecordReadWith<'f, H> for CodecZenohNetworkEnvelopeCodecZenohRequestRecord {
+    #[inline]
+    fn read_with(reader: &mut SceReader<'f>, hook: &mut H) -> Self::View<'f> {
         CodecZenohRequestView::read_with(reader, hook)
     }
 }
@@ -850,7 +894,14 @@ impl ::sce_forge_runtime::codec::RecordRead for CodecZenohNetworkEnvelopeCodecZe
     type View<'f> = CodecZenohPushView;
 
     #[inline]
-    fn read_with<'f, H: ::sce_forge_runtime::codec::ChainHook>(reader: &mut SceReader<'f>, hook: &mut H) -> Self::View<'f> {
+    fn read<'f>(reader: &mut SceReader<'f>) -> Self::View<'f> {
+        CodecZenohPushView::read_with(reader, &mut ())
+    }
+}
+
+impl<'f, H: super::codec_zenoh_push::CodecZenohPushHook<'f>> ::sce_forge_runtime::codec::RecordReadWith<'f, H> for CodecZenohNetworkEnvelopeCodecZenohPushRecord {
+    #[inline]
+    fn read_with(reader: &mut SceReader<'f>, hook: &mut H) -> Self::View<'f> {
         CodecZenohPushView::read_with(reader, hook)
     }
 }
@@ -864,7 +915,14 @@ impl ::sce_forge_runtime::codec::RecordRead for CodecZenohNetworkEnvelopeCodecZe
     type View<'f> = CodecZenohDeclareView<'f>;
 
     #[inline]
-    fn read_with<'f, H: ::sce_forge_runtime::codec::ChainHook>(reader: &mut SceReader<'f>, hook: &mut H) -> Self::View<'f> {
+    fn read<'f>(reader: &mut SceReader<'f>) -> Self::View<'f> {
+        CodecZenohDeclareView::read_with(reader, &mut ())
+    }
+}
+
+impl<'f, H: super::codec_zenoh_declare::CodecZenohDeclareHook<'f>> ::sce_forge_runtime::codec::RecordReadWith<'f, H> for CodecZenohNetworkEnvelopeCodecZenohDeclareRecord {
+    #[inline]
+    fn read_with(reader: &mut SceReader<'f>, hook: &mut H) -> Self::View<'f> {
         CodecZenohDeclareView::read_with(reader, hook)
     }
 }
@@ -878,7 +936,14 @@ impl ::sce_forge_runtime::codec::RecordRead for CodecZenohNetworkEnvelopeCodecZe
     type View<'f> = CodecZenohOamView<'f>;
 
     #[inline]
-    fn read_with<'f, H: ::sce_forge_runtime::codec::ChainHook>(reader: &mut SceReader<'f>, hook: &mut H) -> Self::View<'f> {
+    fn read<'f>(reader: &mut SceReader<'f>) -> Self::View<'f> {
+        CodecZenohOamView::read_with(reader, &mut ())
+    }
+}
+
+impl<'f, H: super::codec_zenoh_oam::CodecZenohOamHook<'f>> ::sce_forge_runtime::codec::RecordReadWith<'f, H> for CodecZenohNetworkEnvelopeCodecZenohOamRecord {
+    #[inline]
+    fn read_with(reader: &mut SceReader<'f>, hook: &mut H) -> Self::View<'f> {
         CodecZenohOamView::read_with(reader, hook)
     }
 }

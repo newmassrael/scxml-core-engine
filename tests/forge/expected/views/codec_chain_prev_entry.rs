@@ -140,9 +140,9 @@ impl CodecChainPrevEntry {
 
     /// [`Self::read`], under the name every view reads with a chain hook
     /// (docs/adr/0130): `CodecChainPrevEntry` is its own view and holds no chain,
-    /// so `_hook` is shown nothing.
+    /// so `_hook` is shown nothing and may be any hook.
     #[inline(always)]
-    pub fn read_with<H: ::sce_forge_runtime::codec::ChainHook>(cursor: &mut SceReader<'_>, after_marker: u8, tagged: u8, _hook: &mut H) -> Self {
+    pub fn read_with<H>(cursor: &mut SceReader<'_>, after_marker: u8, tagged: u8, _hook: &mut H) -> Self {
         Self::read(cursor, after_marker, tagged)
     }
 
@@ -418,6 +418,15 @@ impl CodecChainPrevEntryWire {
 
 
 // ── View (ADR 0049) ──────────────────────────────────────────────────
+/// What a read of `CodecChainPrevEntryView` asks of the hook it shows each chain entry to
+/// (docs/adr/0171): a `ChainHook` of the entry of every chain the read reaches, this
+/// codec's and those of every codec it reads. Every type that is all of them is one,
+/// `()` among them.
+#[allow(dead_code)]
+pub trait CodecChainPrevEntryHook<'f> {}
+
+impl<'f, H: ?Sized> CodecChainPrevEntryHook<'f> for H {}
+
 /// How a list of `CodecChainPrevEntry` reads its entries when it carries nothing from one
 /// entry to the next: one walk for every such list of every codec.
 #[allow(dead_code)]
@@ -427,11 +436,18 @@ impl ::sce_forge_runtime::codec::ListWalk<2> for CodecChainPrevEntryWalk {
     type Entry<'b> = CodecChainPrevEntryView;
 
     #[inline(always)]
-    fn read_with<'b, H: ::sce_forge_runtime::codec::ChainHook>(_r: &mut SceReader<'b>, _a: &[u8; 2], _h: &mut H) -> Self::Entry<'b> {
-        CodecChainPrevEntryView::read_with(_r, _a[0], _a[1], _h)
+    fn read<'b>(_r: &mut SceReader<'b>, _a: &[u8; 2]) -> Self::Entry<'b> {
+        CodecChainPrevEntryView::read_with(_r, _a[0], _a[1], &mut ())
     }
 
     fn advance(_e: &Self::Entry<'_>, _s: &mut [u8; 2]) {  }
+}
+
+impl<'f, H: CodecChainPrevEntryHook<'f>> ::sce_forge_runtime::codec::ListWalkWith<'f, H, 2> for CodecChainPrevEntryWalk {
+    #[inline(always)]
+    fn read_with(_r: &mut SceReader<'f>, _a: &[u8; 2], _h: &mut H) -> Self::Entry<'f> {
+        CodecChainPrevEntryView::read_with(_r, _a[0], _a[1], _h)
+    }
 }
 
 // `CodecChainPrevEntry` holds no bounded list, embedded body or variant, so a

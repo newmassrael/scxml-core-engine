@@ -513,6 +513,15 @@ impl CodecZenohMsgPutWire {
 
 
 // ── View (ADR 0049) ──────────────────────────────────────────────────
+/// What a read of `CodecZenohMsgPutView` asks of the hook it shows each chain entry to
+/// (docs/adr/0171): a `ChainHook` of the entry of every chain the read reaches, this
+/// codec's and those of every codec it reads. Every type that is all of them is one,
+/// `()` among them.
+#[allow(dead_code)]
+pub trait CodecZenohMsgPutHook<'f>: ::sce_forge_runtime::codec::ChainHook<'f, super::codec_zenoh_ext_entry::CodecZenohExtEntryView<'f>> + super::codec_zenoh_timestamp::CodecZenohTimestampHook<'f> + super::codec_zenoh_encoding::CodecZenohEncodingHook<'f> + super::codec_zenoh_ext_entry::CodecZenohExtEntryHook<'f> {}
+
+impl<'f, H: ?Sized> CodecZenohMsgPutHook<'f> for H where H: ::sce_forge_runtime::codec::ChainHook<'f, super::codec_zenoh_ext_entry::CodecZenohExtEntryView<'f>> + super::codec_zenoh_timestamp::CodecZenohTimestampHook<'f> + super::codec_zenoh_encoding::CodecZenohEncodingHook<'f> + super::codec_zenoh_ext_entry::CodecZenohExtEntryHook<'f> {}
+
 /// How a list of `CodecZenohMsgPut` reads its entries when it carries nothing from one
 /// entry to the next: one walk for every such list of every codec.
 #[allow(dead_code)]
@@ -522,11 +531,18 @@ impl ::sce_forge_runtime::codec::ListWalk<0> for CodecZenohMsgPutWalk {
     type Entry<'b> = CodecZenohMsgPutView<'b>;
 
     #[inline(always)]
-    fn read_with<'b, H: ::sce_forge_runtime::codec::ChainHook>(_r: &mut SceReader<'b>, _a: &[u8; 0], _h: &mut H) -> Self::Entry<'b> {
-        CodecZenohMsgPutView::read_with(_r, _h)
+    fn read<'b>(_r: &mut SceReader<'b>, _a: &[u8; 0]) -> Self::Entry<'b> {
+        CodecZenohMsgPutView::read_with(_r, &mut ())
     }
 
     fn advance(_e: &Self::Entry<'_>, _s: &mut [u8; 0]) {  }
+}
+
+impl<'f, H: CodecZenohMsgPutHook<'f>> ::sce_forge_runtime::codec::ListWalkWith<'f, H, 0> for CodecZenohMsgPutWalk {
+    #[inline(always)]
+    fn read_with(_r: &mut SceReader<'f>, _a: &[u8; 0], _h: &mut H) -> Self::Entry<'f> {
+        CodecZenohMsgPutView::read_with(_r, _h)
+    }
 }
 
 // `CodecZenohMsgPutView` is what a decode of `CodecZenohMsgPut` learned, not a
@@ -544,6 +560,8 @@ impl ::sce_forge_runtime::codec::ListWalk<0> for CodecZenohMsgPutWalk {
 pub type CodecZenohMsgPutExtensionsWalk = super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk;
 
 impl<'b> ::sce_forge_runtime::codec::ChainScanRule<super::codec_zenoh_ext_entry::CodecZenohExtEntryView<'b>> for CodecZenohMsgPutExtensionsChain {
+    const SITE: ::sce_forge_runtime::codec::ChainSite = ::sce_forge_runtime::codec::ChainSite { codec: "codec_zenoh_msg_put", field: "extensions" };
+
     fn follows(_e: &super::codec_zenoh_ext_entry::CodecZenohExtEntryView<'b>) -> bool {
         _e.z()
     }
@@ -613,7 +631,7 @@ impl<'a> CodecZenohMsgPutView<'a> {
     /// view that embeds, dispatches to or lists this one reads it through this
     /// one function, out of line where the set reads it from two sites or more
     /// so that no site holds a copy (docs/adr/0136, docs/adr/0137).
-    pub fn read_with<H: ::sce_forge_runtime::codec::ChainHook>(cursor: &mut SceReader<'a>, _hook: &mut H) -> Self {
+    pub fn read_with<H: CodecZenohMsgPutHook<'a>>(cursor: &mut SceReader<'a>, _hook: &mut H) -> Self {
         // Streaming decode (SSOT selection: `needs_streaming`).
         // The positional `raw[byte_off]` path is valid only when every
         // field's absolute offset is fixed at codegen time; this branch
@@ -648,10 +666,7 @@ impl<'a> CodecZenohMsgPutView<'a> {
         let extensions: Option<Bounded<ListView<'a, super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk, 0>, { usize::MAX }, 1>>;
         if (header & 0x80u8) != 0 {
             let _rest = cursor.rest();
-            let _count = ::sce_forge_runtime::codec::walk_chain::<super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk, CodecZenohMsgPutExtensionsChain, _, 0>(cursor, _hook, ::sce_forge_runtime::codec::ChainScan {
-                site: ::sce_forge_runtime::codec::ChainSite { codec: "codec_zenoh_msg_put", field: "extensions" },
-                args: [],
-            });
+            let _count = ::sce_forge_runtime::codec::walk_chain::<super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk, CodecZenohMsgPutExtensionsChain, _, 0>(cursor, _hook, ::sce_forge_runtime::codec::ChainScan { args: [] });
             extensions = cursor.settle(Bounded::new(ListView::new(_rest, _count, [])).ok_or(CodecError::TooManyElements).map(Some));
         } else {
             extensions = None;
@@ -680,7 +695,7 @@ impl<'a> CodecZenohMsgPutView<'a> {
     /// [`Self::decode_into`] with each chain entry shown to `hook`
     /// ([`Self::read_with`]); the frame's verdict is the first refusal, the
     /// hook's among them.
-    pub fn decode_with<H: ::sce_forge_runtime::codec::ChainHook>(cursor: &mut SceCursor<'a>, _out: &mut Self, hook: &mut H) -> Result<(), CodecError> {
+    pub fn decode_with<H: CodecZenohMsgPutHook<'a>>(cursor: &mut SceCursor<'a>, _out: &mut Self, hook: &mut H) -> Result<(), CodecError> {
         cursor.read_frame(|cursor| *_out = Self::read_with(cursor, hook))
     }
 

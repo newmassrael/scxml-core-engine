@@ -351,6 +351,15 @@ impl CodecVariantPeekBasicWire {
 
 
 // ── View (ADR 0049) ──────────────────────────────────────────────────
+/// What a read of `CodecVariantPeekBasicView` asks of the hook it shows each chain entry to
+/// (docs/adr/0171): a `ChainHook` of the entry of every chain the read reaches, this
+/// codec's and those of every codec it reads. Every type that is all of them is one,
+/// `()` among them.
+#[allow(dead_code)]
+pub trait CodecVariantPeekBasicHook<'f>: super::codec_peek_arm_a::CodecPeekArmAHook<'f> + super::codec_peek_arm_b::CodecPeekArmBHook<'f> {}
+
+impl<'f, H: ?Sized> CodecVariantPeekBasicHook<'f> for H where H: super::codec_peek_arm_a::CodecPeekArmAHook<'f> + super::codec_peek_arm_b::CodecPeekArmBHook<'f> {}
+
 /// How a list of `CodecVariantPeekBasic` reads its entries when it carries nothing from one
 /// entry to the next: one walk for every such list of every codec.
 #[allow(dead_code)]
@@ -360,11 +369,18 @@ impl ::sce_forge_runtime::codec::ListWalk<0> for CodecVariantPeekBasicWalk {
     type Entry<'b> = CodecVariantPeekBasicView;
 
     #[inline(always)]
-    fn read_with<'b, H: ::sce_forge_runtime::codec::ChainHook>(_r: &mut SceReader<'b>, _a: &[u8; 0], _h: &mut H) -> Self::Entry<'b> {
-        CodecVariantPeekBasicView::read_with(_r, _h)
+    fn read<'b>(_r: &mut SceReader<'b>, _a: &[u8; 0]) -> Self::Entry<'b> {
+        CodecVariantPeekBasicView::read_with(_r, &mut ())
     }
 
     fn advance(_e: &Self::Entry<'_>, _s: &mut [u8; 0]) {  }
+}
+
+impl<'f, H: CodecVariantPeekBasicHook<'f>> ::sce_forge_runtime::codec::ListWalkWith<'f, H, 0> for CodecVariantPeekBasicWalk {
+    #[inline(always)]
+    fn read_with(_r: &mut SceReader<'f>, _a: &[u8; 0], _h: &mut H) -> Self::Entry<'f> {
+        CodecVariantPeekBasicView::read_with(_r, _h)
+    }
 }
 
 // `CodecVariantPeekBasicView` is what a decode of `CodecVariantPeekBasic` learned, not a
@@ -435,7 +451,7 @@ impl CodecVariantPeekBasicView {
     /// view that embeds, dispatches to or lists this one reads it through this
     /// one function, out of line where the set reads it from two sites or more
     /// so that no site holds a copy (docs/adr/0136, docs/adr/0137).
-    pub fn read_with<H: ::sce_forge_runtime::codec::ChainHook>(cursor: &mut SceReader<'_>, _hook: &mut H) -> Self {
+    pub fn read_with<'f, H: CodecVariantPeekBasicHook<'f>>(cursor: &mut SceReader<'f>, _hook: &mut H) -> Self {
         // RFC §synth-5-B peek-byte / streaming-prefix:
         // streaming prefix decode (variable-length fields supported via
         // per-field present_if/tlv-chain/embed/repeat helpers). Peek-byte
@@ -471,7 +487,7 @@ impl CodecVariantPeekBasicView {
     /// [`Self::decode_into`] with each chain entry shown to `hook`
     /// ([`Self::read_with`]); the frame's verdict is the first refusal, the
     /// hook's among them.
-    pub fn decode_with<H: ::sce_forge_runtime::codec::ChainHook>(cursor: &mut SceCursor<'_>, _out: &mut Self, hook: &mut H) -> Result<(), CodecError> {
+    pub fn decode_with<'f, H: CodecVariantPeekBasicHook<'f>>(cursor: &mut SceCursor<'f>, _out: &mut Self, hook: &mut H) -> Result<(), CodecError> {
         cursor.read_frame(|cursor| *_out = Self::read_with(cursor, hook))
     }
 
@@ -549,7 +565,14 @@ impl ::sce_forge_runtime::codec::RecordRead for CodecVariantPeekBasicCodecPeekAr
     type View<'f> = CodecPeekArmAView;
 
     #[inline]
-    fn read_with<'f, H: ::sce_forge_runtime::codec::ChainHook>(reader: &mut SceReader<'f>, hook: &mut H) -> Self::View<'f> {
+    fn read<'f>(reader: &mut SceReader<'f>) -> Self::View<'f> {
+        CodecPeekArmAView::read_with(reader, &mut ())
+    }
+}
+
+impl<'f, H: super::codec_peek_arm_a::CodecPeekArmAHook<'f>> ::sce_forge_runtime::codec::RecordReadWith<'f, H> for CodecVariantPeekBasicCodecPeekArmARecord {
+    #[inline]
+    fn read_with(reader: &mut SceReader<'f>, hook: &mut H) -> Self::View<'f> {
         CodecPeekArmAView::read_with(reader, hook)
     }
 }
@@ -563,7 +586,14 @@ impl ::sce_forge_runtime::codec::RecordRead for CodecVariantPeekBasicCodecPeekAr
     type View<'f> = CodecPeekArmBView;
 
     #[inline]
-    fn read_with<'f, H: ::sce_forge_runtime::codec::ChainHook>(reader: &mut SceReader<'f>, hook: &mut H) -> Self::View<'f> {
+    fn read<'f>(reader: &mut SceReader<'f>) -> Self::View<'f> {
+        CodecPeekArmBView::read_with(reader, &mut ())
+    }
+}
+
+impl<'f, H: super::codec_peek_arm_b::CodecPeekArmBHook<'f>> ::sce_forge_runtime::codec::RecordReadWith<'f, H> for CodecVariantPeekBasicCodecPeekArmBRecord {
+    #[inline]
+    fn read_with(reader: &mut SceReader<'f>, hook: &mut H) -> Self::View<'f> {
         CodecPeekArmBView::read_with(reader, hook)
     }
 }

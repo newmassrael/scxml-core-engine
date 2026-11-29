@@ -622,6 +622,15 @@ impl CodecChainHasTaggedWire {
 
 
 // ── View (ADR 0049) ──────────────────────────────────────────────────
+/// What a read of `CodecChainHasTaggedView` asks of the hook it shows each chain entry to
+/// (docs/adr/0171): a `ChainHook` of the entry of every chain the read reaches, this
+/// codec's and those of every codec it reads. Every type that is all of them is one,
+/// `()` among them.
+#[allow(dead_code)]
+pub trait CodecChainHasTaggedHook<'f>: ::sce_forge_runtime::codec::ChainHook<'f, super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryView> + super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryHook<'f> {}
+
+impl<'f, H: ?Sized> CodecChainHasTaggedHook<'f> for H where H: ::sce_forge_runtime::codec::ChainHook<'f, super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryView> + super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryHook<'f> {}
+
 /// How a list of `CodecChainHasTagged` reads its entries when it carries nothing from one
 /// entry to the next: one walk for every such list of every codec.
 #[allow(dead_code)]
@@ -631,11 +640,18 @@ impl ::sce_forge_runtime::codec::ListWalk<0> for CodecChainHasTaggedWalk {
     type Entry<'b> = CodecChainHasTaggedView<'b>;
 
     #[inline(always)]
-    fn read_with<'b, H: ::sce_forge_runtime::codec::ChainHook>(_r: &mut SceReader<'b>, _a: &[u8; 0], _h: &mut H) -> Self::Entry<'b> {
-        CodecChainHasTaggedView::read_with(_r, _h)
+    fn read<'b>(_r: &mut SceReader<'b>, _a: &[u8; 0]) -> Self::Entry<'b> {
+        CodecChainHasTaggedView::read_with(_r, &mut ())
     }
 
     fn advance(_e: &Self::Entry<'_>, _s: &mut [u8; 0]) {  }
+}
+
+impl<'f, H: CodecChainHasTaggedHook<'f>> ::sce_forge_runtime::codec::ListWalkWith<'f, H, 0> for CodecChainHasTaggedWalk {
+    #[inline(always)]
+    fn read_with(_r: &mut SceReader<'f>, _a: &[u8; 0], _h: &mut H) -> Self::Entry<'f> {
+        CodecChainHasTaggedView::read_with(_r, _h)
+    }
 }
 
 // `CodecChainHasTaggedView` is what a decode of `CodecChainHasTagged` learned, not a
@@ -653,6 +669,8 @@ impl ::sce_forge_runtime::codec::ListWalk<0> for CodecChainHasTaggedWalk {
 pub type CodecChainHasTaggedEntriesWalk = super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryWalk;
 
 impl ::sce_forge_runtime::codec::ChainScanRule<super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryView> for CodecChainHasTaggedEntriesChain {
+    const SITE: ::sce_forge_runtime::codec::ChainSite = ::sce_forge_runtime::codec::ChainSite { codec: "codec_chain_has_tagged", field: "entries" };
+
     fn follows(_e: &super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryView) -> bool {
         _e.more()
     }
@@ -709,7 +727,7 @@ impl<'a> CodecChainHasTaggedView<'a> {
     /// view that embeds, dispatches to or lists this one reads it through this
     /// one function, out of line where the set reads it from two sites or more
     /// so that no site holds a copy (docs/adr/0136, docs/adr/0137).
-    pub fn read_with<H: ::sce_forge_runtime::codec::ChainHook>(cursor: &mut SceReader<'a>, _hook: &mut H) -> Self {
+    pub fn read_with<H: CodecChainHasTaggedHook<'a>>(cursor: &mut SceReader<'a>, _hook: &mut H) -> Self {
         // Streaming decode (SSOT selection: `needs_streaming`).
         // The positional `raw[byte_off]` path is valid only when every
         // field's absolute offset is fixed at codegen time; this branch
@@ -730,10 +748,7 @@ impl<'a> CodecChainHasTaggedView<'a> {
         let entries: Bounded<::sce_forge_runtime::codec::NonEmptyListView<'a, super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryWalk, 0>, 3, 1>;
         {
             let _rest = cursor.rest();
-            let _count = ::sce_forge_runtime::codec::walk_chain::<super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryWalk, CodecChainHasTaggedEntriesChain, _, 0>(cursor, _hook, ::sce_forge_runtime::codec::ChainScan {
-                site: ::sce_forge_runtime::codec::ChainSite { codec: "codec_chain_has_tagged", field: "entries" },
-                args: [],
-            });
+            let _count = ::sce_forge_runtime::codec::walk_chain::<super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryWalk, CodecChainHasTaggedEntriesChain, _, 0>(cursor, _hook, ::sce_forge_runtime::codec::ChainScan { args: [] });
             entries = cursor.settle(::sce_forge_runtime::codec::NonEmptyListView::from_scan(ListView::new(_rest, _count, [])).ok_or(CodecError::NeedMoreBytes).and_then(|_l| Bounded::new(_l).ok_or(CodecError::TooManyElements)));
         }
         let _has_entries_7 = entries.iter().any(|_e| u64::from(_e.entry_type) == 7u64);
@@ -763,7 +778,7 @@ impl<'a> CodecChainHasTaggedView<'a> {
     /// [`Self::decode_into`] with each chain entry shown to `hook`
     /// ([`Self::read_with`]); the frame's verdict is the first refusal, the
     /// hook's among them.
-    pub fn decode_with<H: ::sce_forge_runtime::codec::ChainHook>(cursor: &mut SceCursor<'a>, _out: &mut Self, hook: &mut H) -> Result<(), CodecError> {
+    pub fn decode_with<H: CodecChainHasTaggedHook<'a>>(cursor: &mut SceCursor<'a>, _out: &mut Self, hook: &mut H) -> Result<(), CodecError> {
         cursor.read_frame(|cursor| *_out = Self::read_with(cursor, hook))
     }
 

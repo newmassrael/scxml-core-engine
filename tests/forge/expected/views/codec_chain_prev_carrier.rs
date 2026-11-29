@@ -426,6 +426,15 @@ impl CodecChainPrevCarrierWire {
 
 
 // ── View (ADR 0049) ──────────────────────────────────────────────────
+/// What a read of `CodecChainPrevCarrierView` asks of the hook it shows each chain entry to
+/// (docs/adr/0171): a `ChainHook` of the entry of every chain the read reaches, this
+/// codec's and those of every codec it reads. Every type that is all of them is one,
+/// `()` among them.
+#[allow(dead_code)]
+pub trait CodecChainPrevCarrierHook<'f>: ::sce_forge_runtime::codec::ChainHook<'f, super::codec_chain_prev_entry::CodecChainPrevEntryView> + super::codec_chain_prev_entry::CodecChainPrevEntryHook<'f> {}
+
+impl<'f, H: ?Sized> CodecChainPrevCarrierHook<'f> for H where H: ::sce_forge_runtime::codec::ChainHook<'f, super::codec_chain_prev_entry::CodecChainPrevEntryView> + super::codec_chain_prev_entry::CodecChainPrevEntryHook<'f> {}
+
 /// How a list of `CodecChainPrevCarrier` reads its entries when it carries nothing from one
 /// entry to the next: one walk for every such list of every codec.
 #[allow(dead_code)]
@@ -435,11 +444,18 @@ impl ::sce_forge_runtime::codec::ListWalk<0> for CodecChainPrevCarrierWalk {
     type Entry<'b> = CodecChainPrevCarrierView<'b>;
 
     #[inline(always)]
-    fn read_with<'b, H: ::sce_forge_runtime::codec::ChainHook>(_r: &mut SceReader<'b>, _a: &[u8; 0], _h: &mut H) -> Self::Entry<'b> {
-        CodecChainPrevCarrierView::read_with(_r, _h)
+    fn read<'b>(_r: &mut SceReader<'b>, _a: &[u8; 0]) -> Self::Entry<'b> {
+        CodecChainPrevCarrierView::read_with(_r, &mut ())
     }
 
     fn advance(_e: &Self::Entry<'_>, _s: &mut [u8; 0]) {  }
+}
+
+impl<'f, H: CodecChainPrevCarrierHook<'f>> ::sce_forge_runtime::codec::ListWalkWith<'f, H, 0> for CodecChainPrevCarrierWalk {
+    #[inline(always)]
+    fn read_with(_r: &mut SceReader<'f>, _a: &[u8; 0], _h: &mut H) -> Self::Entry<'f> {
+        CodecChainPrevCarrierView::read_with(_r, _h)
+    }
 }
 
 // `CodecChainPrevCarrierView` is what a decode of `CodecChainPrevCarrier` learned, not a
@@ -458,14 +474,23 @@ impl ::sce_forge_runtime::codec::ListWalk<2> for CodecChainPrevCarrierEntriesWal
     type Entry<'b> = CodecChainPrevEntryView;
 
     #[inline(always)]
-    fn read_with<'b, H: ::sce_forge_runtime::codec::ChainHook>(_r: &mut SceReader<'b>, _a: &[u8; 2], _h: &mut H) -> Self::Entry<'b> {
-        CodecChainPrevEntryView::read_with(_r, _a[0], _a[1], _h)
+    fn read<'b>(_r: &mut SceReader<'b>, _a: &[u8; 2]) -> Self::Entry<'b> {
+        CodecChainPrevEntryView::read_with(_r, _a[0], _a[1], &mut ())
     }
 
     fn advance(_e: &Self::Entry<'_>, _s: &mut [u8; 2]) { _s[0] = u8::from(u64::from(_e.ext_id()) == 4u64); }
 }
 
+impl<'f, H: super::codec_chain_prev_entry::CodecChainPrevEntryHook<'f>> ::sce_forge_runtime::codec::ListWalkWith<'f, H, 2> for CodecChainPrevCarrierEntriesWalk {
+    #[inline(always)]
+    fn read_with(_r: &mut SceReader<'f>, _a: &[u8; 2], _h: &mut H) -> Self::Entry<'f> {
+        CodecChainPrevEntryView::read_with(_r, _a[0], _a[1], _h)
+    }
+}
+
 impl ::sce_forge_runtime::codec::ChainScanRule<super::codec_chain_prev_entry::CodecChainPrevEntryView> for CodecChainPrevCarrierEntriesChain {
+    const SITE: ::sce_forge_runtime::codec::ChainSite = ::sce_forge_runtime::codec::ChainSite { codec: "codec_chain_prev_carrier", field: "entries" };
+
     fn follows(_e: &super::codec_chain_prev_entry::CodecChainPrevEntryView) -> bool {
         _e.z()
     }
@@ -518,7 +543,7 @@ impl<'a> CodecChainPrevCarrierView<'a> {
     /// view that embeds, dispatches to or lists this one reads it through this
     /// one function, out of line where the set reads it from two sites or more
     /// so that no site holds a copy (docs/adr/0136, docs/adr/0137).
-    pub fn read_with<H: ::sce_forge_runtime::codec::ChainHook>(cursor: &mut SceReader<'a>, _hook: &mut H) -> Self {
+    pub fn read_with<H: CodecChainPrevCarrierHook<'a>>(cursor: &mut SceReader<'a>, _hook: &mut H) -> Self {
         // Streaming decode (SSOT selection: `needs_streaming`).
         // The positional `raw[byte_off]` path is valid only when every
         // field's absolute offset is fixed at codegen time; this branch
@@ -539,10 +564,7 @@ impl<'a> CodecChainPrevCarrierView<'a> {
         let entries: ::sce_forge_runtime::codec::Lawful<Bounded<::sce_forge_runtime::codec::NonEmptyListView<'a, CodecChainPrevCarrierEntriesWalk, 2>, 4, 1>, CodecChainPrevCarrierEntriesLaw>;
         {
             let _rest = cursor.rest();
-            let _count = ::sce_forge_runtime::codec::walk_chain::<CodecChainPrevCarrierEntriesWalk, CodecChainPrevCarrierEntriesChain, _, 2>(cursor, _hook, ::sce_forge_runtime::codec::ChainScan {
-                site: ::sce_forge_runtime::codec::ChainSite { codec: "codec_chain_prev_carrier", field: "entries" },
-                args: [0, head & 0x1],
-            });
+            let _count = ::sce_forge_runtime::codec::walk_chain::<CodecChainPrevCarrierEntriesWalk, CodecChainPrevCarrierEntriesChain, _, 2>(cursor, _hook, ::sce_forge_runtime::codec::ChainScan { args: [0, head & 0x1] });
             entries = cursor.settle(::sce_forge_runtime::codec::NonEmptyListView::from_scan(ListView::new(_rest, _count, [0, head & 0x1])).ok_or(CodecError::NeedMoreBytes).and_then(|_l| Bounded::new(_l).ok_or(CodecError::TooManyElements)).and_then(|_l| ::sce_forge_runtime::codec::Lawful::new(((head & 0x1) != 0, (),), _l).ok_or(CodecError::PresentIfMismatch)));
         }
         Self {
@@ -555,7 +577,7 @@ impl<'a> CodecChainPrevCarrierView<'a> {
     /// [`Self::decode_into`] with each chain entry shown to `hook`
     /// ([`Self::read_with`]); the frame's verdict is the first refusal, the
     /// hook's among them.
-    pub fn decode_with<H: ::sce_forge_runtime::codec::ChainHook>(cursor: &mut SceCursor<'a>, _out: &mut Self, hook: &mut H) -> Result<(), CodecError> {
+    pub fn decode_with<H: CodecChainPrevCarrierHook<'a>>(cursor: &mut SceCursor<'a>, _out: &mut Self, hook: &mut H) -> Result<(), CodecError> {
         cursor.read_frame(|cursor| *_out = Self::read_with(cursor, hook))
     }
 

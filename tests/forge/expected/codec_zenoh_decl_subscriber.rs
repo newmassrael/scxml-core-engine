@@ -323,6 +323,15 @@ impl CodecZenohDeclSubscriberWire {
 
 
 // ── View (ADR 0049) ──────────────────────────────────────────────────
+/// What a read of `CodecZenohDeclSubscriberView` asks of the hook it shows each chain entry to
+/// (docs/adr/0171): a `ChainHook` of the entry of every chain the read reaches, this
+/// codec's and those of every codec it reads. Every type that is all of them is one,
+/// `()` among them.
+#[allow(dead_code)]
+pub trait CodecZenohDeclSubscriberHook<'f>: super::codec_zenoh_wireexpr::CodecZenohWireexprHook<'f> {}
+
+impl<'f, H: ?Sized> CodecZenohDeclSubscriberHook<'f> for H where H: super::codec_zenoh_wireexpr::CodecZenohWireexprHook<'f> {}
+
 /// How a list of `CodecZenohDeclSubscriber` reads its entries when it carries nothing from one
 /// entry to the next: one walk for every such list of every codec.
 #[allow(dead_code)]
@@ -332,11 +341,18 @@ impl ::sce_forge_runtime::codec::ListWalk<1> for CodecZenohDeclSubscriberWalk {
     type Entry<'b> = CodecZenohDeclSubscriberView<'b>;
 
     #[inline(always)]
-    fn read_with<'b, H: ::sce_forge_runtime::codec::ChainHook>(_r: &mut SceReader<'b>, _a: &[u8; 1], _h: &mut H) -> Self::Entry<'b> {
-        CodecZenohDeclSubscriberView::read_with(_r, _a[0], _h)
+    fn read<'b>(_r: &mut SceReader<'b>, _a: &[u8; 1]) -> Self::Entry<'b> {
+        CodecZenohDeclSubscriberView::read_with(_r, _a[0], &mut ())
     }
 
     fn advance(_e: &Self::Entry<'_>, _s: &mut [u8; 1]) {  }
+}
+
+impl<'f, H: CodecZenohDeclSubscriberHook<'f>> ::sce_forge_runtime::codec::ListWalkWith<'f, H, 1> for CodecZenohDeclSubscriberWalk {
+    #[inline(always)]
+    fn read_with(_r: &mut SceReader<'f>, _a: &[u8; 1], _h: &mut H) -> Self::Entry<'f> {
+        CodecZenohDeclSubscriberView::read_with(_r, _a[0], _h)
+    }
 }
 
 // `CodecZenohDeclSubscriberView` is what a decode of `CodecZenohDeclSubscriber` learned, not a
@@ -395,7 +411,7 @@ impl<'a> CodecZenohDeclSubscriberView<'a> {
     /// view that embeds, dispatches to or lists this one reads it through this
     /// one function, out of line where the set reads it from two sites or more
     /// so that no site holds a copy (docs/adr/0136, docs/adr/0137).
-    pub fn read_with<H: ::sce_forge_runtime::codec::ChainHook>(cursor: &mut SceReader<'a>, n: u8, _hook: &mut H) -> Self {
+    pub fn read_with<H: CodecZenohDeclSubscriberHook<'a>>(cursor: &mut SceReader<'a>, n: u8, _hook: &mut H) -> Self {
         // Declared-but-unconsumed flag inputs: defensive suppress per declared
         // `<sce:flag-input>` so codecs that haven't (yet) consumed an
         // input via `present-if` compile cleanly. The validator enforces
@@ -427,7 +443,7 @@ impl<'a> CodecZenohDeclSubscriberView<'a> {
     /// [`Self::decode_into`] with each chain entry shown to `hook`
     /// ([`Self::read_with`]); the frame's verdict is the first refusal, the
     /// hook's among them.
-    pub fn decode_with<H: ::sce_forge_runtime::codec::ChainHook>(cursor: &mut SceCursor<'a>, _out: &mut Self, n: u8, hook: &mut H) -> Result<(), CodecError> {
+    pub fn decode_with<H: CodecZenohDeclSubscriberHook<'a>>(cursor: &mut SceCursor<'a>, _out: &mut Self, n: u8, hook: &mut H) -> Result<(), CodecError> {
         cursor.read_frame(|cursor| *_out = Self::read_with(cursor, n, hook))
     }
 

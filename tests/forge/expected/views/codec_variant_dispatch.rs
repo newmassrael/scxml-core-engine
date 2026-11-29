@@ -409,6 +409,15 @@ impl CodecVariantDispatchWire {
 
 
 // ── View (ADR 0049) ──────────────────────────────────────────────────
+/// What a read of `CodecVariantDispatchView` asks of the hook it shows each chain entry to
+/// (docs/adr/0171): a `ChainHook` of the entry of every chain the read reaches, this
+/// codec's and those of every codec it reads. Every type that is all of them is one,
+/// `()` among them.
+#[allow(dead_code)]
+pub trait CodecVariantDispatchHook<'f>: super::codec_variant_session_open::CodecVariantSessionOpenHook<'f> + super::codec_variant_session_close::CodecVariantSessionCloseHook<'f> {}
+
+impl<'f, H: ?Sized> CodecVariantDispatchHook<'f> for H where H: super::codec_variant_session_open::CodecVariantSessionOpenHook<'f> + super::codec_variant_session_close::CodecVariantSessionCloseHook<'f> {}
+
 /// How a list of `CodecVariantDispatch` reads its entries when it carries nothing from one
 /// entry to the next: one walk for every such list of every codec.
 #[allow(dead_code)]
@@ -418,11 +427,18 @@ impl ::sce_forge_runtime::codec::ListWalk<0> for CodecVariantDispatchWalk {
     type Entry<'b> = CodecVariantDispatchView;
 
     #[inline(always)]
-    fn read_with<'b, H: ::sce_forge_runtime::codec::ChainHook>(_r: &mut SceReader<'b>, _a: &[u8; 0], _h: &mut H) -> Self::Entry<'b> {
-        CodecVariantDispatchView::read_with(_r, _h)
+    fn read<'b>(_r: &mut SceReader<'b>, _a: &[u8; 0]) -> Self::Entry<'b> {
+        CodecVariantDispatchView::read_with(_r, &mut ())
     }
 
     fn advance(_e: &Self::Entry<'_>, _s: &mut [u8; 0]) {  }
+}
+
+impl<'f, H: CodecVariantDispatchHook<'f>> ::sce_forge_runtime::codec::ListWalkWith<'f, H, 0> for CodecVariantDispatchWalk {
+    #[inline(always)]
+    fn read_with(_r: &mut SceReader<'f>, _a: &[u8; 0], _h: &mut H) -> Self::Entry<'f> {
+        CodecVariantDispatchView::read_with(_r, _h)
+    }
 }
 
 // `CodecVariantDispatchView` is what a decode of `CodecVariantDispatch` learned, not a
@@ -498,7 +514,7 @@ impl CodecVariantDispatchView {
     /// view that embeds, dispatches to or lists this one reads it through this
     /// one function, out of line where the set reads it from two sites or more
     /// so that no site holds a copy (docs/adr/0136, docs/adr/0137).
-    pub fn read_with<H: ::sce_forge_runtime::codec::ChainHook>(cursor: &mut SceReader<'_>, _hook: &mut H) -> Self {
+    pub fn read_with<'f, H: CodecVariantDispatchHook<'f>>(cursor: &mut SceReader<'f>, _hook: &mut H) -> Self {
         // Decode fixed prefix (RFC §synth-5-B variant primitive: fields
         // sit before the variant suffix on the wire).
         let raw = cursor.take_array::<1>();
@@ -526,7 +542,7 @@ impl CodecVariantDispatchView {
     /// [`Self::decode_into`] with each chain entry shown to `hook`
     /// ([`Self::read_with`]); the frame's verdict is the first refusal, the
     /// hook's among them.
-    pub fn decode_with<H: ::sce_forge_runtime::codec::ChainHook>(cursor: &mut SceCursor<'_>, _out: &mut Self, hook: &mut H) -> Result<(), CodecError> {
+    pub fn decode_with<'f, H: CodecVariantDispatchHook<'f>>(cursor: &mut SceCursor<'f>, _out: &mut Self, hook: &mut H) -> Result<(), CodecError> {
         cursor.read_frame(|cursor| *_out = Self::read_with(cursor, hook))
     }
 
