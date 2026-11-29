@@ -2147,17 +2147,24 @@ pub fn compile_scxml_lang_with_deploy(
         |model| {
             // The facts are dropped here: this entry compiles a model,
             // and has no manifest to report them on. The CLI is the
-            // caller that carries them.
-            apply_deploy_model_mutations(model, deploy_path, for_partition)
-                .map(|_facts| ())
-                .map_err(|e| {
-                    forge::error::Located::new(
-                        forge::error::ForgeError::from(e.source),
-                        deploy_path.display().to_string(),
-                        None,
-                        None,
-                    )
-                })
+            // caller that carries them. The entry reads its document with no
+            // include directory and no selection of features, and the
+            // documents of the deployment's other machines alike.
+            apply_deploy_model_mutations(
+                model,
+                deploy_path,
+                for_partition,
+                &DocumentReading::default(),
+            )
+            .map(|_facts| ())
+            .map_err(|e| {
+                forge::error::Located::new(
+                    forge::error::ForgeError::from(e.source),
+                    deploy_path.display().to_string(),
+                    None,
+                    None,
+                )
+            })
         },
         |_, _| Ok(()),
     )
@@ -7257,13 +7264,14 @@ fn compile_document_set(
             // `generate --deploy` applies them with and after the same steps.
             |model| match placement.filter(|deployment| deployment.places(scxml_path, &model.name))
             {
-                Some(deployment) => {
-                    apply_deploy_model_mutations(model, Path::new(deployment.file), None)
-                        .map(|_facts| ())
-                        .map_err(|refused| {
-                            set_machine_refusal(refused.source, deployment.file, path_str)
-                        })
-                }
+                Some(deployment) => apply_deploy_model_mutations(
+                    model,
+                    Path::new(deployment.file),
+                    None,
+                    &peer_reading,
+                )
+                .map(|_facts| ())
+                .map_err(|refused| set_machine_refusal(refused.source, deployment.file, path_str)),
                 None => Ok(()),
             },
             // Steps 4 to 7: the machine's transport, made from the model its
@@ -11402,8 +11410,9 @@ impl MeshResult {
 pub fn inject_partition_context_flag(
     model: &mut SCXMLModel,
     deploy_path: &Path,
+    reading: &DocumentReading<'_>,
 ) -> Result<bool, mesh::error::MeshError> {
-    inject_partition_context_for(model, deploy_path, None)
+    inject_partition_context_for(model, deploy_path, None, reading)
 }
 
 /// Which deploy-derived mutation failed, so a caller can keep reporting
@@ -11478,16 +11487,20 @@ pub struct DeployFacts {
     pub static_analyzer: Option<mesh::deploy::StaticAnalyzer>,
 }
 
+///
+/// `reading` is how the run reads the documents of the deployment's other
+/// machines, which the partition context reads ([`DocumentReading`]).
 pub fn apply_deploy_model_mutations(
     model: &mut SCXMLModel,
     deploy_path: &Path,
     for_partition: Option<&str>,
+    reading: &DocumentReading<'_>,
 ) -> Result<DeployFacts, DeployMutationError> {
     inject_server_model_mutations(model, deploy_path).map_err(|source| DeployMutationError {
         stage: DeployMutationStage::ServerModel,
         source,
     })?;
-    inject_partition_context_for(model, deploy_path, for_partition).map_err(|source| {
+    inject_partition_context_for(model, deploy_path, for_partition, reading).map_err(|source| {
         DeployMutationError {
             stage: DeployMutationStage::PartitionContext,
             source,
@@ -11562,10 +11575,15 @@ pub fn validate_child_sessions(
 /// `Some(<partition_name>)` to fill the per-`<parallel>` role map for
 /// that partition's codegen build; pass `None` to keep the role map
 /// empty (matching the pre-rule-12 scaffolding behaviour).
+///
+/// The documents of the deployment's other machines (the partition-listed
+/// ones, and every one scanned for the machines that invoke this one) are
+/// read as `reading` says the run reads a document ([`DocumentReading`]).
 pub fn inject_partition_context_for(
     model: &mut SCXMLModel,
     deploy_path: &Path,
     for_partition: Option<&str>,
+    reading: &DocumentReading<'_>,
 ) -> Result<bool, mesh::error::MeshError> {
     let deploy_cfg = mesh::deploy::parse_deploy(deploy_path)?;
     let deploy_dir = deploy_path.parent().unwrap_or(Path::new("."));
@@ -11573,7 +11591,7 @@ pub fn inject_partition_context_for(
     // partition-context injection so wire-21 role assignment sees the
     // post-merge plan instead of the author's (possibly violating)
     // original.
-    let resolved = mesh::resolve_deploy_config(deploy_dir, &deploy_cfg)?;
+    let resolved = mesh::resolve_deploy_config(deploy_dir, &deploy_cfg, reading)?;
     let resolved_name = deploy_cfg.machine_key_for(&model.name);
     let present = mesh::partitions::is_machine_partition_listed(&deploy_cfg, &resolved_name);
     model.partition_context_present = present;
@@ -11760,9 +11778,16 @@ pub fn inject_partition_context_for(
     }
 
     classify_remote_scxml_invokes(model, &deploy_cfg, &resolved_name);
-    collect_scxml_remote_peers(model, &deploy_cfg, &resolved_name, deploy_path);
-    validate_scxml_invoke_target_exclusivity(model, &deploy_cfg, &resolved_name, deploy_path)
-        .map_err(mesh::error::MeshError::from)?;
+    let siblings = deployed_siblings(&deploy_cfg, &resolved_name, deploy_dir, reading)?;
+    collect_scxml_remote_peers(model, &deploy_cfg, &resolved_name, &siblings);
+    validate_scxml_invoke_target_exclusivity(
+        model,
+        &deploy_cfg,
+        &resolved_name,
+        deploy_dir,
+        &siblings,
+    )
+    .map_err(mesh::error::MeshError::from)?;
     validate_scxml_invoke_transport(model, &deploy_cfg, &resolved_name)
         .map_err(mesh::error::MeshError::from)?;
 
@@ -11938,19 +11963,18 @@ fn device_name_for(deploy_cfg: &mesh::deploy::DeployConfig, machine: &str) -> Op
 /// Activates only when this machine already has at least one inbound
 /// mesh peer (`scxml_remote_inbound_peers` non-empty) — otherwise no
 /// mesh-shape constraint applies and the author may use the local-path
-/// shape freely. The sibling scan reads each other machine's SCXML text
-/// and matches any `<invoke>` tag whose `src=` is a non-hash path that
-/// canonicalizes to this machine's own SCXML source.
-///
-/// File-read or canonicalize failures fall through silently — mirroring
-/// [`collect_scxml_remote_peers`], which cannot distinguish "file not
-/// on disk yet" from "file unreadable" and opts for the safer
-/// under-report than to surface an IO error from a mesh-inference path.
+/// shape freely. Each other machine's model (`siblings`,
+/// [`deployed_siblings`]) is searched for an `<invoke>` its document writes
+/// ([`written_scxml_invokes`]) whose `src` is a non-hash path that,
+/// resolved against that document's directory, is this machine's own SCXML
+/// source. A path that does not canonicalize names no document there and is
+/// passed over.
 fn validate_scxml_invoke_target_exclusivity(
     model: &SCXMLModel,
     deploy_cfg: &mesh::deploy::DeployConfig,
     resolved_name: &str,
-    deploy_path: &Path,
+    deploy_dir: &Path,
+    siblings: &[DeployedSibling<'_>],
 ) -> Result<(), mesh::error::DeployError> {
     if model.scxml_remote_inbound_peers.is_empty() {
         return Ok(());
@@ -11973,81 +11997,128 @@ fn validate_scxml_invoke_target_exclusivity(
     // Both sides of the comparison are keyed by `confine::canonicalize`, so a
     // document the run holds in memory (its own, or the sibling's target)
     // compares as the file a writing run puts on disk.
-    let deploy_dir = deploy_path.parent().unwrap_or_else(|| Path::new("."));
     let Ok(own_canonical) = confine::canonicalize(&deploy_dir.join(&own_source)) else {
         return Ok(());
     };
 
-    // Same regex vocabulary as `collect_scxml_remote_peers`: tag open,
-    // src attr, type attr. The local-shape filter here is the negation
-    // of the mesh filter (`starts_with('#')` is the mesh shape).
-    let invoke_tag_re = regex::Regex::new(r##"<invoke\b[^>]*>"##).expect("valid regex");
-    let src_attr_re = regex::Regex::new(r##"\bsrc="([^"]*)""##).expect("valid regex");
-    let type_attr_re = regex::Regex::new(r##"\btype="([^"]*)""##).expect("valid regex");
-
-    for device in deploy_cfg.topology.values() {
-        for (peer_name, peer_cfg) in &device.machines {
-            if peer_name.as_str() == resolved_name {
+    for sibling in siblings {
+        // The sibling's own directory — the URI base for any relative `src=`
+        // it carries (§scxml-6.4.1), and the directory an in-line child it
+        // carries was written in.
+        let sibling_dir = sibling.document.parent().unwrap_or_else(|| Path::new("."));
+        for info in written_scxml_invokes(&sibling.model) {
+            let src_raw = info.src.as_str();
+            if src_raw.is_empty() || src_raw.starts_with('#') {
                 continue;
             }
-            // A child session names no document of its own to read.
-            let Some(peer_source) = peer_cfg.source_path() else {
+            let candidate = sibling_dir.join(src_raw);
+            let Ok(candidate_canonical) = confine::canonicalize(&candidate) else {
                 continue;
             };
-            // Read as `collect_scxml_remote_peers` reads a sibling, through
-            // `confine`: one the run itself wrote is read where it holds it.
-            let peer_scxml_path = deploy_dir.join(peer_source);
-            let content = match confine::read_to_string(&peer_scxml_path) {
-                Ok(c) => c,
-                Err(_) => continue,
-            };
-            // Sibling SCXML's own directory — the URI base for any
-            // relative `src=` it carries (§scxml-6.4.1).
-            let sibling_dir = peer_scxml_path.parent().unwrap_or_else(|| Path::new("."));
-            for tag in invoke_tag_re.find_iter(&content) {
-                let tag_text = tag.as_str();
-                let type_ok = match type_attr_re.captures(tag_text) {
-                    Some(c) => {
-                        let t = &c[1];
-                        t.is_empty() || t == "scxml" || t == "http://www.w3.org/TR/scxml/"
-                    }
-                    None => true,
-                };
-                if !type_ok {
-                    continue;
-                }
-                let Some(src_cap) = src_attr_re.captures(tag_text) else {
-                    continue;
-                };
-                let src_raw = &src_cap[1];
-                if src_raw.is_empty() || src_raw.starts_with('#') {
-                    continue;
-                }
-                let candidate = sibling_dir.join(src_raw);
-                let Ok(candidate_canonical) = confine::canonicalize(&candidate) else {
-                    continue;
-                };
-                if candidate_canonical == own_canonical {
-                    // Downcast the peer-binding vec to plain names — the
-                    // diagnostic only shows the peer names as context
-                    // hints ("invoked by foo, bar as a mesh peer") and
-                    // does not need the transport detail.
-                    let inbound_names: Vec<String> = model
-                        .scxml_remote_inbound_peers
-                        .iter()
-                        .map(|p| p.name.clone())
-                        .collect();
-                    return Err(mesh::error::DeployError::ScxmlInvokeTargetConflict {
-                        machine: resolved_name.to_string(),
-                        inbound_peers: inbound_names,
-                        local_invoker: peer_name.clone(),
-                        local_src: src_raw.to_string(),
-                    });
-                }
+            if candidate_canonical == own_canonical {
+                // Downcast the peer-binding vec to plain names — the
+                // diagnostic only shows the peer names as context
+                // hints ("invoked by foo, bar as a mesh peer") and
+                // does not need the transport detail.
+                let inbound_names: Vec<String> = model
+                    .scxml_remote_inbound_peers
+                    .iter()
+                    .map(|p| p.name.clone())
+                    .collect();
+                return Err(mesh::error::DeployError::ScxmlInvokeTargetConflict {
+                    machine: resolved_name.to_string(),
+                    inbound_peers: inbound_names,
+                    local_invoker: sibling.name.to_string(),
+                    local_src: src_raw.to_string(),
+                });
             }
         }
     }
     Ok(())
+}
+
+/// Another machine of the deployment, read for what its document says about
+/// the machine being built ([`deployed_siblings`]).
+struct DeployedSibling<'a> {
+    /// Its name in the deployment.
+    name: &'a str,
+    /// Its entry in the deployment.
+    config: &'a mesh::deploy::MachineConfig,
+    /// Its document, its `source:` resolved against the deploy file's
+    /// directory.
+    document: PathBuf,
+    /// Its document's model, read as the run reads a document.
+    model: SCXMLModel,
+}
+
+/// Every machine of the deployment but `resolved_name` that names a document
+/// of its own, with that document's model, read as the run reads its own
+/// documents (`reading`, through the one reader of another machine's
+/// document, [`mesh::topology::parse_machine_source`]). A machine whose
+/// document is not there is passed over: it is a document a later run writes
+/// (an in-line child a deployment places on a partition of its own), whose
+/// own build reads this machine's in turn. A document that is there and
+/// cannot be read or parsed is refused, as the receiver of a send is.
+fn deployed_siblings<'a>(
+    deploy_cfg: &'a mesh::deploy::DeployConfig,
+    resolved_name: &str,
+    deploy_dir: &Path,
+    reading: &DocumentReading<'_>,
+) -> Result<Vec<DeployedSibling<'a>>, mesh::error::TopologyError> {
+    let mut siblings = Vec::new();
+    for device in deploy_cfg.topology.values() {
+        for (name, config) in &device.machines {
+            if name.as_str() == resolved_name {
+                continue;
+            }
+            // A child session names no document of its own to read.
+            let Some(source) = config.source_path() else {
+                continue;
+            };
+            let model =
+                match mesh::topology::parse_machine_source(name, config, deploy_dir, reading) {
+                    Ok(Some(model)) => model,
+                    Ok(None) => continue,
+                    Err(mesh::error::TopologyError::ReceiverSourceRead {
+                        source: error, ..
+                    }) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                    Err(refused) => return Err(refused),
+                };
+            siblings.push(DeployedSibling {
+                name: name.as_str(),
+                config,
+                document: deploy_dir.join(source),
+                model,
+            });
+        }
+    }
+    Ok(siblings)
+}
+
+/// The `<invoke>`s of the SCXML type the document of `model` writes with a
+/// `src` of its own, those its in-line children write among them: what a
+/// reader of the document's text finds in an `<invoke src>`, its fragments
+/// expanded. An invoke that carries its child (`<content>`, or a standard
+/// statechart named by `src`) is not one of them, since the parse names its
+/// child by a synthesised `src` its author never wrote; the invokes of the
+/// child it carries are.
+fn written_scxml_invokes(model: &SCXMLModel) -> Vec<&model::ScxmlInvokeInfo> {
+    let mut written = Vec::new();
+    let mut documents = vec![model];
+    while let Some(document) = documents.pop() {
+        for state in document.states.values() {
+            for invoke in &state.invokes {
+                let model::Invoke::Scxml(info) = invoke else {
+                    continue;
+                };
+                match info.inline_child.as_deref() {
+                    Some(child) => documents.push(child),
+                    None => written.push(info),
+                }
+            }
+        }
+    }
+    written
 }
 
 /// SCE_MESH.md §9.6.2 wire-14/20 — build the two peer lists the transport
@@ -12056,24 +12127,21 @@ fn validate_scxml_invoke_target_exclusivity(
 /// * `scxml_remote_outbound_peers` — peer machines this machine invokes
 ///   (harvested directly from the just-classified `remote_mesh_target` field
 ///   on each local `Invoke::Scxml`).
-/// * `scxml_remote_inbound_peers` — peer machines whose SCXML invokes this
-///   machine as `<invoke type="scxml" src="#<this>">`. Requires a scan of
-///   every sibling deploy.yaml machine's SCXML source. We use a focused
-///   regex over the file text rather than a full reparse: the contract is
-///   narrow (find `<invoke type="scxml" src="#<name>">`), the scan runs once
-///   per per-partition codegen invocation, and the same source files go
-///   through the full parser independently when their own codegen runs, so
-///   malformed XML surfaces there with full diagnostics. A scan error
-///   (missing file, unreadable) is treated as "no invokes into this
-///   machine" — the machine's codegen proceeds without an inbound channel,
-///   which is the safe default (transport-absent local raise still fires
-///   via the classifier's per-invoke `remote_mesh_target` on the caller
-///   side).
+/// * `scxml_remote_inbound_peers` — peer machines whose document invokes this
+///   machine as `<invoke type="scxml" src="#<this>">`, read off the model of
+///   every other machine of the deployment (`siblings`,
+///   [`deployed_siblings`]): the document as the run reads it, so an invoke
+///   a fragment or an in-line child holds counts and one a selection of
+///   features removes does not ([`written_scxml_invokes`]). A machine whose
+///   document is not there yet invokes nothing here; the machine's codegen
+///   proceeds without an inbound channel from it, which is the safe default
+///   (transport-absent local raise still fires via the classifier's
+///   per-invoke `remote_mesh_target` on the caller side).
 fn collect_scxml_remote_peers(
     model: &mut SCXMLModel,
     deploy_cfg: &mesh::deploy::DeployConfig,
     resolved_name: &str,
-    deploy_path: &Path,
+    siblings: &[DeployedSibling<'_>],
 ) {
     // Outbound: walk the just-enriched local invokes. Each peer carries
     // the author-declared transport (or `None` for same-device implicit
@@ -12117,87 +12185,37 @@ fn collect_scxml_remote_peers(
         })
         .collect();
 
-    // Inbound: scan every sibling machine's SCXML for
-    // `<invoke type="scxml" src="#<this>">`. The deploy.yaml `source:` field
-    // is relative to the deploy.yaml's own directory, per the existing
-    // machine-source resolution convention. Each inbound entry records
-    // the peer-side transport for `#<this>` — the peer's
-    // `bindings["#<this>"].transport` is the authoritative value because
-    // the peer is the parent in the wire-14 sense, and deploy.yaml places
-    // the transport on the sender's binding (§9.6 L1393).
-    let deploy_dir = deploy_path.parent().unwrap_or_else(|| Path::new("."));
-    let self_marker = format!("#{resolved_name}");
+    // Inbound: every sibling whose document invokes this machine as
+    // `<invoke type="scxml" src="#<this>">`. Each inbound entry records the
+    // peer-side transport for `#<this>` — the peer's
+    // `bindings["#<this>"].transport` is the authoritative value because the
+    // peer is the parent in the wire-14 sense, and deploy.yaml places the
+    // transport on the sender's binding (§9.6 L1393). `None` means the peer
+    // did not declare an explicit binding (same-device implicit shm).
+    let self_binding_key = format!("#{resolved_name}");
     let mut inbound: std::collections::BTreeMap<String, Option<String>> =
         std::collections::BTreeMap::new();
-
-    // Regex matches a whole `<invoke ...>` / `<invoke .../>` open tag as one
-    // capture, then the same pattern's `src="#<name>"` capture locates the
-    // target machine name. We filter by checking the tag's `type=`
-    // attribute: absent, empty, "scxml", or the W3C default URI all pass;
-    // anything else (sce:mesh-rpc, custom URIs) is excluded. One regex
-    // traversal per file; no full XML parse.
-    let _ = self_marker; // reserved for future diagnostics; fast-scan below handles the inclusion check
-    let invoke_tag_re = regex::Regex::new(r##"<invoke\b[^>]*>"##).expect("valid regex");
-    let src_attr_re =
-        regex::Regex::new(r##"\bsrc="#([A-Za-z_][A-Za-z0-9_]*)""##).expect("valid regex");
-    let type_attr_re = regex::Regex::new(r##"\btype="([^"]*)""##).expect("valid regex");
-
-    let self_binding_key = format!("#{resolved_name}");
-
-    for device in deploy_cfg.topology.values() {
-        for (peer_name, peer_cfg) in &device.machines {
-            if peer_name.as_str() == resolved_name {
-                continue; // skip self — outbound list already covers it
-            }
-            // A child session names no document of its own to read.
-            let Some(peer_source) = peer_cfg.source_path() else {
-                continue;
-            };
-            // Through the one place every document is opened (`confine`): a
-            // sibling can be a document the run itself writes (an in-line
-            // child a deploy places on a partition of its own), which a run
-            // that holds its output in memory reads from there, as a run
-            // that writes reads the disk.
-            let peer_scxml_path = deploy_dir.join(peer_source);
-            let content = match confine::read_to_string(&peer_scxml_path) {
-                Ok(c) => c,
-                Err(_) => continue, // unreadable — fail-silent (see header)
-            };
-            for tag in invoke_tag_re.find_iter(&content) {
-                let tag_text = tag.as_str();
-                let type_ok = match type_attr_re.captures(tag_text) {
-                    Some(c) => {
-                        let t = &c[1];
-                        t.is_empty() || t == "scxml" || t == "http://www.w3.org/TR/scxml/"
-                    }
-                    None => true, // no type attr — W3C default "scxml"
-                };
-                if !type_ok {
-                    continue;
-                }
-                if let Some(cap) = src_attr_re.captures(tag_text) {
-                    if &cap[1] == resolved_name {
-                        // Read the peer-side transport declaration from
-                        // the peer machine's `bindings["#<this>"]` entry;
-                        // `None` means the peer did not declare an
-                        // explicit binding (same-device implicit shm).
-                        let peer_transport = peer_cfg
-                            .bindings
-                            .get(self_binding_key.as_str())
-                            .map(|b| b.transport.clone());
-                        inbound.entry(peer_name.clone()).or_insert(peer_transport);
-                    }
-                }
-            }
+    for sibling in siblings {
+        let invokes_this = written_scxml_invokes(&sibling.model)
+            .into_iter()
+            .any(|info| info.src.strip_prefix('#') == Some(resolved_name));
+        if invokes_this {
+            let peer_transport = sibling
+                .config
+                .bindings
+                .get(self_binding_key.as_str())
+                .map(|b| b.transport.clone());
+            inbound
+                .entry(sibling.name.to_string())
+                .or_insert(peer_transport);
         }
     }
 
     // SCE_MESH.md §9.6.6 rule 3 — synth-side inbound resolution.
     // The parser rewrites inline `<content>` invokes to
-    // `src="#<synth>"` in the **in-memory** model only; the parent's
-    // on-disk SCXML still carries inline `<content>` with no `src=`
-    // attribute, so the regex scan above cannot observe the rewrite
-    // when `resolved_name` *is* the synth. Invert via the reserved
+    // `src="#<synth>"`, a `src` the parent's author never wrote, which the
+    // scan above therefore passes over (`written_scxml_invokes`) when
+    // `resolved_name` *is* the synth. Invert via the reserved
     // `__sce_synth_invoke__` infix: the parent is the prefix, declared
     // as a topology machine by the rule-3 override, and must be on a
     // different partition for the remote-mesh shape to apply (matching
@@ -12498,7 +12516,7 @@ pub fn compile_mesh_transport(
     // per-partition codegen state and re-runs the resolver on its
     // own entry); the notice vectors below surface to the author
     // through [`MeshResult`].
-    let resolved_deploy = mesh::resolve_deploy_config(deploy_dir, &deploy_cfg)?;
+    let resolved_deploy = mesh::resolve_deploy_config(deploy_dir, &deploy_cfg, reading)?;
     let distributability_merge_notices = resolved_deploy.plan.merge_notices.clone();
     let distributability_snapshot_notices = resolved_deploy.plan.snapshot_notices.clone();
     drop(resolved_deploy);
@@ -15151,8 +15169,13 @@ topology:
             .parse_file(tmp.join("worker.scxml").to_str().unwrap())
             .expect("parse worker");
 
-        let err = inject_partition_context_for(&mut model, &tmp.join("deploy.yaml"), None)
-            .expect_err("must reject when worker is both mesh peer and local invoke target");
+        let err = inject_partition_context_for(
+            &mut model,
+            &tmp.join("deploy.yaml"),
+            None,
+            &DocumentReading::default(),
+        )
+        .expect_err("must reject when worker is both mesh peer and local invoke target");
         match err {
             mesh::error::MeshError::Deploy(boxed) => match *boxed {
                 mesh::error::DeployError::ScxmlInvokeTargetConflict {
@@ -15229,7 +15252,12 @@ topology:
             let mut worker = parser::SCXMLParser::new()
                 .parse_string(worker_text, "worker")
                 .expect("parse worker");
-            match inject_partition_context_for(&mut worker, &folder.join("deploy.yaml"), None) {
+            match inject_partition_context_for(
+                &mut worker,
+                &folder.join("deploy.yaml"),
+                None,
+                &DocumentReading::default(),
+            ) {
                 Ok(_) => None,
                 Err(mesh::error::MeshError::Deploy(boxed)) => match *boxed {
                     mesh::error::DeployError::ScxmlInvokeTargetConflict {
@@ -15328,8 +15356,13 @@ topology:
             .parse_file(tmp.join("worker.scxml").to_str().unwrap())
             .expect("parse worker");
 
-        let ctx = inject_partition_context_for(&mut model, &tmp.join("deploy.yaml"), None)
-            .expect("mesh-only worker must accept");
+        let ctx = inject_partition_context_for(
+            &mut model,
+            &tmp.join("deploy.yaml"),
+            None,
+            &DocumentReading::default(),
+        )
+        .expect("mesh-only worker must accept");
         // Partition context not required — single-device deploy.
         assert!(!ctx);
         assert_eq!(
@@ -15611,7 +15644,9 @@ partitions:
         let cfg = mesh::deploy::parse_deploy_str(deploy).expect("deploy must admit override");
 
         classify_remote_scxml_invokes(&mut parent_model, &cfg, "parent");
-        collect_scxml_remote_peers(&mut parent_model, &cfg, "parent", &deploy_path);
+        let siblings = deployed_siblings(&cfg, "parent", &tmp, &DocumentReading::default())
+            .expect("the siblings are read");
+        collect_scxml_remote_peers(&mut parent_model, &cfg, "parent", &siblings);
 
         assert_eq!(
             parent_model.scxml_remote_outbound_peers,
@@ -15633,11 +15668,18 @@ partitions:
         // infix inversion is what produces the correct inbound peer set.
 
         classify_remote_scxml_invokes(&mut synth_model, &cfg, "parent__sce_synth_invoke__inv0");
+        let siblings = deployed_siblings(
+            &cfg,
+            "parent__sce_synth_invoke__inv0",
+            &tmp,
+            &DocumentReading::default(),
+        )
+        .expect("the siblings are read");
         collect_scxml_remote_peers(
             &mut synth_model,
             &cfg,
             "parent__sce_synth_invoke__inv0",
-            &deploy_path,
+            &siblings,
         );
 
         assert!(
@@ -15734,11 +15776,18 @@ partitions:
         let cfg = mesh::deploy::parse_deploy_str(deploy).expect("deploy must parse");
 
         classify_remote_scxml_invokes(&mut synth_model, &cfg, "parent__sce_synth_invoke__inv0");
+        let siblings = deployed_siblings(
+            &cfg,
+            "parent__sce_synth_invoke__inv0",
+            &tmp,
+            &DocumentReading::default(),
+        )
+        .expect("the siblings are read");
         collect_scxml_remote_peers(
             &mut synth_model,
             &cfg,
             "parent__sce_synth_invoke__inv0",
-            &deploy_path,
+            &siblings,
         );
 
         assert!(
@@ -15781,7 +15830,6 @@ topology:
   <final id="done"/>
 </scxml>"##;
         let folder = Path::new("/held_by_the_run/deployment");
-        let deploy_path = folder.join("deploy.yaml");
         assert!(!folder.exists(), "the test's folder is on no disk");
 
         let cfg = mesh::deploy::parse_deploy_str(deploy).expect("deploy must parse");
@@ -15790,13 +15838,74 @@ topology:
             .expect("parse worker");
         let held = [(folder.join("caller.scxml"), caller_scxml.to_string())];
         crate::confine::with_documents(held, || {
-            collect_scxml_remote_peers(&mut worker, &cfg, "worker", &deploy_path)
+            let siblings = deployed_siblings(&cfg, "worker", folder, &DocumentReading::default())
+                .expect("the held sibling is read");
+            collect_scxml_remote_peers(&mut worker, &cfg, "worker", &siblings)
         });
 
         assert_eq!(
             worker.scxml_remote_inbound_peers,
             vec![model::ScxmlRemotePeerBinding::new("caller")],
             "the held sibling that invokes the worker is not its inbound peer",
+        );
+        assert!(worker.is_remote_invoke_target);
+    }
+
+    /// A sibling whose `<invoke src="#worker">` is written in a fragment it
+    /// includes by name, found only in a directory the run names, is an
+    /// inbound peer of the worker: the sibling is read as the run reads a
+    /// document, through its include directories, and not scanned as text,
+    /// where it writes no `<invoke>` at all. Red if the scan reads the
+    /// sibling's text, or parses it without the run's include directories,
+    /// where the fragment is found nowhere and the sibling is refused.
+    #[test]
+    fn a_sibling_s_invoke_in_a_fragment_makes_it_an_inbound_peer() {
+        let documents = tempfile::TempDir::new().unwrap();
+        let fragments = tempfile::TempDir::new().unwrap();
+        let deploy = r##"version: "1.0"
+topology:
+  ecu1:
+    machines:
+      caller:
+        source: caller.scxml
+      worker:
+        source: worker.scxml
+"##;
+        let caller_scxml = r##"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:xi="http://www.w3.org/2001/XInclude"
+       version="1.0" initial="s1" name="caller">
+  <state id="s1">
+    <xi:include href="remote_invoke.xml"/>
+  </state>
+</scxml>"##;
+        let remote_invoke = r##"<?xml version="1.0" encoding="UTF-8"?>
+<fragment><invoke xmlns="http://www.w3.org/2005/07/scxml" type="scxml" id="w" src="#worker"/></fragment>
+"##;
+        let worker_scxml = r##"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" initial="done" name="worker">
+  <final id="done"/>
+</scxml>"##;
+        let deploy_path = documents.path().join("deploy.yaml");
+        std::fs::write(&deploy_path, deploy).unwrap();
+        std::fs::write(documents.path().join("caller.scxml"), caller_scxml).unwrap();
+        std::fs::write(documents.path().join("worker.scxml"), worker_scxml).unwrap();
+        std::fs::write(fragments.path().join("remote_invoke.xml"), remote_invoke).unwrap();
+
+        let mut worker = parser::SCXMLParser::new()
+            .parse_file(documents.path().join("worker.scxml").to_str().unwrap())
+            .expect("parse worker");
+        let include_dirs = vec![fragments.path().to_path_buf()];
+        let reading = DocumentReading {
+            include_dirs: &include_dirs,
+            ..Default::default()
+        };
+        inject_partition_context_for(&mut worker, &deploy_path, None, &reading)
+            .unwrap_or_else(|refusal| panic!("the sibling is read: {refusal}"));
+
+        assert_eq!(
+            worker.scxml_remote_inbound_peers,
+            vec![model::ScxmlRemotePeerBinding::new("caller")],
+            "the sibling whose fragment invokes the worker is not its inbound peer",
         );
         assert!(worker.is_remote_invoke_target);
     }
@@ -15856,7 +15965,13 @@ topology:
             let mut model = parser::SCXMLParser::new()
                 .parse_file(tmp.join(file).to_str().unwrap())
                 .expect("parse");
-            inject_partition_context_for(&mut model, &deploy_path, None).expect("deploy context");
+            inject_partition_context_for(
+                &mut model,
+                &deploy_path,
+                None,
+                &DocumentReading::default(),
+            )
+            .expect("deploy context");
             let result = compile_mesh_transport(
                 &mut model,
                 &deploy_path,
@@ -16026,8 +16141,13 @@ topology:
         let mut model = parser::SCXMLParser::new()
             .parse_file(tmp.join("parent.scxml").to_str().unwrap())
             .expect("parse parent");
-        let err = inject_partition_context_for(&mut model, &deploy_path, None)
-            .expect_err("cross-device invoke without binding must reject");
+        let err = inject_partition_context_for(
+            &mut model,
+            &deploy_path,
+            None,
+            &DocumentReading::default(),
+        )
+        .expect_err("cross-device invoke without binding must reject");
         match err {
             mesh::error::MeshError::Deploy(boxed) => match *boxed {
                 mesh::error::DeployError::ScxmlInvokeCrossDeviceTransport(payload) => {
@@ -16069,8 +16189,13 @@ topology:
         let mut model = parser::SCXMLParser::new()
             .parse_file(tmp.join("parent.scxml").to_str().unwrap())
             .expect("parse parent");
-        let err = inject_partition_context_for(&mut model, &deploy_path, None)
-            .expect_err("cross-device invoke over shm must reject");
+        let err = inject_partition_context_for(
+            &mut model,
+            &deploy_path,
+            None,
+            &DocumentReading::default(),
+        )
+        .expect_err("cross-device invoke over shm must reject");
         match err {
             mesh::error::MeshError::Deploy(boxed) => match *boxed {
                 mesh::error::DeployError::ScxmlInvokeCrossDeviceTransport(payload) => {
@@ -16120,8 +16245,13 @@ topology:
         let mut model = parser::SCXMLParser::new()
             .parse_file(tmp.join("parent.scxml").to_str().unwrap())
             .expect("parse parent");
-        let err = inject_partition_context_for(&mut model, &deploy_path, None)
-            .expect_err("cross-device invoke over dds must reject — wire-14/20 not wired for dds");
+        let err = inject_partition_context_for(
+            &mut model,
+            &deploy_path,
+            None,
+            &DocumentReading::default(),
+        )
+        .expect_err("cross-device invoke over dds must reject — wire-14/20 not wired for dds");
         match err {
             mesh::error::MeshError::Deploy(boxed) => match *boxed {
                 mesh::error::DeployError::ScxmlInvokeCrossDeviceTransport(payload) => {
@@ -16232,7 +16362,7 @@ topology:
         let mut model = parser::SCXMLParser::new()
             .parse_file(tmp.join("parent.scxml").to_str().unwrap())
             .expect("parse parent");
-        inject_partition_context_for(&mut model, &deploy_path, None)
+        inject_partition_context_for(&mut model, &deploy_path, None, &DocumentReading::default())
             .expect("cross-device someip scxml-invoke must accept — §9.6 Session 4b wired");
         let _ = fs::remove_dir_all(&tmp);
     }
@@ -16253,7 +16383,7 @@ topology:
         let mut model = parser::SCXMLParser::new()
             .parse_file(tmp.join("parent.scxml").to_str().unwrap())
             .expect("parse parent");
-        inject_partition_context_for(&mut model, &deploy_path, None)
+        inject_partition_context_for(&mut model, &deploy_path, None, &DocumentReading::default())
             .expect("cross-device zenoh_keyexpr scxml-invoke must accept — §9.6 Session 5 wired");
         let _ = fs::remove_dir_all(&tmp);
     }
@@ -16275,7 +16405,7 @@ topology:
         let mut model = parser::SCXMLParser::new()
             .parse_file(tmp.join("parent.scxml").to_str().unwrap())
             .expect("parse parent");
-        inject_partition_context_for(&mut model, &deploy_path, None)
+        inject_partition_context_for(&mut model, &deploy_path, None, &DocumentReading::default())
             .expect("cross-device custom_tcp with listen on both devices must accept");
         let _ = fs::remove_dir_all(&tmp);
     }
@@ -16294,8 +16424,13 @@ topology:
         let mut model = parser::SCXMLParser::new()
             .parse_file(tmp.join("parent.scxml").to_str().unwrap())
             .expect("parse parent");
-        let err = inject_partition_context_for(&mut model, &deploy_path, None)
-            .expect_err("custom_tcp without peer listen must reject");
+        let err = inject_partition_context_for(
+            &mut model,
+            &deploy_path,
+            None,
+            &DocumentReading::default(),
+        )
+        .expect_err("custom_tcp without peer listen must reject");
         match err {
             mesh::error::MeshError::Deploy(boxed) => match *boxed {
                 mesh::error::DeployError::ScxmlInvokeCrossDeviceTransport(payload) => {
@@ -16340,8 +16475,13 @@ topology:
         let mut model = parser::SCXMLParser::new()
             .parse_file(tmp.join("parent.scxml").to_str().unwrap())
             .expect("parse parent");
-        let err = inject_partition_context_for(&mut model, &deploy_path, None)
-            .expect_err("custom_tcp without parent listen must reject");
+        let err = inject_partition_context_for(
+            &mut model,
+            &deploy_path,
+            None,
+            &DocumentReading::default(),
+        )
+        .expect_err("custom_tcp without parent listen must reject");
         match err {
             mesh::error::MeshError::Deploy(boxed) => match *boxed {
                 mesh::error::DeployError::ScxmlInvokeCrossDeviceTransport(payload) => {
@@ -20758,6 +20898,7 @@ void _start(void) {
             &mut model,
             &mesh_dir.join("deploy_zenoh_region_liveness.yaml"),
             Some("brake_left_part"),
+            &DocumentReading::default(),
         )
         .expect("brake_left_part is a declared partition");
         assert_eq!(

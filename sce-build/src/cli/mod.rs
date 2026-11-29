@@ -6099,6 +6099,9 @@ struct StatechartPreparation<'a> {
     source_hex: Option<String>,
     deploy_path: Option<&'a str>,
     for_partition: Option<&'a str>,
+    /// How the run reads the documents of the deployment's other machines,
+    /// which the deploy's mutations read: as it reads its own.
+    reading: crate::DocumentReading<'a>,
 }
 
 /// Why a variant could not be prepared, in the type each step refuses with.
@@ -6164,7 +6167,12 @@ impl StatechartPreparation<'_> {
     ) -> Result<Option<crate::DeployFacts>, crate::DeployMutationError> {
         self.deploy_path
             .map(|deploy| {
-                crate::apply_deploy_model_mutations(model, Path::new(deploy), self.for_partition)
+                crate::apply_deploy_model_mutations(
+                    model,
+                    Path::new(deploy),
+                    self.for_partition,
+                    &self.reading,
+                )
             })
             .transpose()
     }
@@ -7181,6 +7189,7 @@ fn cmd_check(args: CheckArgs, error_format: ErrorFormat) {
                 source_hex: None,
                 deploy_path: None,
                 for_partition: None,
+                reading: crate::DocumentReading::default(),
             };
 
             if strict_unresolved {
@@ -8601,6 +8610,14 @@ fn cmd_generate(
     //     genuinely route to `#_parent` (test191/338) flip it on their
     //     own, and `<donedata>`-only children (donedata_local_invoke) are
     //     started through `_init_invoked` under the parser-derived `false`.
+    // The document of another machine of the deployment is read as this run
+    // reads its own: through its include directories and in the variant its
+    // selection of features denotes.
+    let peer_reading = crate::DocumentReading {
+        include_dirs: &document_include_dirs,
+        features: features.as_deref(),
+        held: &[],
+    };
     let preparation = StatechartPreparation {
         scxml_path,
         parent_template: as_child && lang != Language::C11,
@@ -8609,6 +8626,7 @@ fn cmd_generate(
         source_hex: Some(drift_ctx.header.source_hex()),
         deploy_path,
         for_partition,
+        reading: peer_reading,
     };
     if let Err(refused) = preparation.analyzed(&mut model) {
         cli_exit(refused.into());
@@ -9359,14 +9377,6 @@ fn cmd_generate(
     // share the same entry point. Server-response injection ran above (pre-SM)
     // and is idempotent, so the re-run inside compile_mesh_transport is a no-op.
     if let Some(deploy_file) = deploy_path {
-        // The document of another machine of the deployment is read as this
-        // run reads its own: through its include directories and in the
-        // variant its selection of features denotes.
-        let peer_reading = crate::DocumentReading {
-            include_dirs: &document_include_dirs,
-            features: features.as_deref(),
-            held: &[],
-        };
         match crate::compile_mesh_transport(&mut model, Path::new(deploy_file), lang, &peer_reading)
         {
             Ok(result) => {

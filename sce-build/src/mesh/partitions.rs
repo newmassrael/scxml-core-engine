@@ -32,15 +32,14 @@
 // partitions later cannot quietly re-label a valid id as a collision.
 //
 // The filesystem-aware entry point is [`validate_partitions_against_scxml`],
-// which resolves each listed machine's `source:` field against the
-// deploy.yaml's parent directory and feeds the parsed models into the
-// pure [`validate_partitions_against_models`] helper. Tests exercise the
+// which reads each listed machine's document as the run reads its own
+// (`crate::mesh::topology::parse_machine_source`) and feeds the models into
+// the pure [`validate_partitions_against_models`] helper. Tests exercise the
 // pure form directly; production callers hit the filesystem wrapper.
 
 use crate::mesh::deploy::DeployConfig;
 use crate::mesh::error::{DeployError, MeshError};
 use crate::model::{Invoke, SCXMLModel};
-use crate::parser::SCXMLParser;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -473,6 +472,7 @@ pub fn validate_partitions_against_models(
 pub fn validate_partitions_against_scxml(
     deploy_dir: &Path,
     cfg: &DeployConfig,
+    reading: &crate::DocumentReading<'_>,
 ) -> Result<(), MeshError> {
     if cfg.partitions.is_none() {
         return Ok(());
@@ -482,60 +482,54 @@ pub fn validate_partitions_against_scxml(
         return Ok(());
     }
 
-    let models = load_partition_machine_models(deploy_dir, cfg, &listed)?;
+    let models = load_partition_machine_models(deploy_dir, cfg, &listed, reading)?;
     validate_partitions_against_models(cfg, &models)?;
     Ok(())
 }
 
-/// Shared helper: parse every SCXML source referenced by a partition-
-/// listed machine in `cfg.topology`. Used by
+/// Shared helper: the model of every machine a partition lists, each read
+/// from the document its `source:` names as the run reads its own
+/// documents (`reading`, [`crate::DocumentReading`]): the model the run
+/// holds of it when it holds one (a member of the set `orchestrate --deploy`
+/// compiles), else the document parsed by its path, its fragments resolved
+/// through the run's include directories, in the variant the run's selection
+/// of features denotes ([`crate::mesh::topology::parse_machine_source`], the
+/// one place another machine's document is read). Used by
 /// [`validate_partitions_against_scxml`] and the §mesh-16.3 distributability
 /// analyzer — both need the same model set to reason about partition
 /// coverage and region-level write/transition graphs.
 ///
-/// Returns an empty map (Ok) when `cfg.partitions` is absent or no
-/// partition-listed machines resolve — matching the "zero cost for
-/// monolithic deployments" invariant.
+/// Returns an empty map (Ok) when no partition-listed machine resolves —
+/// matching the "zero cost for monolithic deployments" invariant. A listed
+/// machine that is not declared in `topology:` has no document here: partition
+/// rule 9 (PartitionMachineNotListed) refuses one a `contains:` entry
+/// references, and a bare `machines:` entry that names an unknown machine
+/// falls to the rule-2 path (missing SCXML ⇒ no-default partial coverage).
 pub fn load_partition_machine_models(
     deploy_dir: &Path,
     cfg: &DeployConfig,
     listed: &BTreeSet<String>,
+    reading: &crate::DocumentReading<'_>,
 ) -> Result<BTreeMap<String, SCXMLModel>, MeshError> {
-    // Resolve each listed machine's SCXML path via the deploy.yaml
-    // machine table. Partition machines that are not declared in
-    // `topology:` would already have been rejected by partition rule 9
-    // (PartitionMachineNotListed) if referenced by any `contains:`
-    // entry, but a bare `machines:` entry that names an unknown
-    // machine has no earlier gate — fall back to the rule-2 path
-    // (missing SCXML ⇒ no-default partial coverage).
-    let mut machine_to_source: BTreeMap<String, String> = BTreeMap::new();
+    let mut models: BTreeMap<String, SCXMLModel> = BTreeMap::new();
     for device in cfg.topology.values() {
-        for (name, mc) in &device.machines {
+        for (machine, machine_cfg) in &device.machines {
+            if !listed.contains(machine) {
+                continue;
+            }
             // A child session is never listed: the deploy parse refuses a
             // partition that places one, so every listed machine names a
-            // document of its own.
-            if let (true, Some(source)) = (listed.contains(name), mc.source_path()) {
-                machine_to_source.insert(name.clone(), source.to_string());
+            // document of its own and is read here.
+            if let Some(model) = crate::mesh::topology::parse_machine_source(
+                machine,
+                machine_cfg,
+                deploy_dir,
+                reading,
+            )? {
+                models.insert(machine.clone(), model);
             }
         }
     }
-
-    let mut models: BTreeMap<String, SCXMLModel> = BTreeMap::new();
-    for (machine, source) in &machine_to_source {
-        let path = deploy_dir.join(source);
-        let mut parser = SCXMLParser::new();
-        let model = parser
-            .parse_file(&path.display().to_string())
-            .map_err(|e| MeshError::Io {
-                path: path.clone(),
-                source: std::io::Error::new(
-                    std::io::ErrorKind::InvalidData,
-                    format!("failed to parse SCXML for machine '{machine}': {}", e.error),
-                ),
-            })?;
-        models.insert(machine.clone(), model);
-    }
-
     Ok(models)
 }
 
@@ -543,6 +537,7 @@ pub fn load_partition_machine_models(
 mod tests {
     use super::*;
     use crate::mesh::deploy::parse_deploy_str;
+    use crate::parser::SCXMLParser;
 
     fn parse_scxml(name: &str, content: &str) -> SCXMLModel {
         SCXMLParser::new()
@@ -590,6 +585,144 @@ mod tests {
   </parallel>
 </scxml>
 "#;
+
+    /// One machine, `brake`, whose two regions are split across two
+    /// partitions, `brake_left` claiming the root.
+    const SPLIT_BRAKE_DEPLOY: &str = r#"
+topology:
+  ecu:
+    machines:
+      brake: { source: brake.scxml }
+partitions:
+  brake_left:
+    machines: [brake]
+    contains:
+      parallel_regions:
+        - { machine: brake, region: left }
+    hosts_parallel_roots:
+      - { machine: brake, parallel: root }
+  brake_right:
+    machines: [brake]
+    contains:
+      parallel_regions:
+        - { machine: brake, region: right }
+"#;
+
+    /// The enum the partitioned document imports from its own directory.
+    const SIDE_ENUM: &str = r#"<?xml version="1.0"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="enum" name="side" sce:underlying-type="uint8">
+  <datamodel>
+    <data id="variants">
+      <sce:variant name="left" value="0"/>
+      <sce:variant name="right" value="1"/>
+    </data>
+  </datamodel>
+</scxml>
+"#;
+
+    /// [`TWO_REGION_PARALLEL`], holding a value of the enum it imports, with
+    /// its `right` region written in a fragment it includes by name.
+    const BRAKE_WITH_FRAGMENT: &str = r#"<?xml version="1.0"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       xmlns:xi="http://www.w3.org/2001/XInclude"
+       name="brake" initial="root" version="1.0" datamodel="sce-static">
+  <sce:import kind="enum" src="side.scxml" as="Side"/>
+  <datamodel>
+    <data id="side" sce:type="enum:Side" expr="Side.left"/>
+  </datamodel>
+  <parallel id="root">
+    <state id="left"/>
+    <xi:include href="right_region.xml"/>
+  </parallel>
+</scxml>
+"#;
+
+    /// The `right` region of [`BRAKE_WITH_FRAGMENT`].
+    const RIGHT_REGION: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<fragment><state xmlns="http://www.w3.org/2005/07/scxml" id="right"/></fragment>
+"#;
+
+    /// A partitioned machine's document is read as the run reads its own
+    /// documents: by its path, so the enum it imports and uses resolves from
+    /// its own directory, and through the run's include directories, so the
+    /// region a fragment found only there holds is a region of the machine,
+    /// and the partitions cover it. Red if the partition loader parses the
+    /// document without the run's include directories (the bare
+    /// `SCXMLParser::new().parse_file` it used), where the fragment is found
+    /// nowhere; the control holds that a reading without them is refused.
+    #[test]
+    fn a_partitioned_document_is_read_through_the_run_s_include_directories() {
+        let documents = tempfile::TempDir::new().unwrap();
+        let fragments = tempfile::TempDir::new().unwrap();
+        std::fs::write(documents.path().join("brake.scxml"), BRAKE_WITH_FRAGMENT).unwrap();
+        std::fs::write(documents.path().join("side.scxml"), SIDE_ENUM).unwrap();
+        std::fs::write(fragments.path().join("right_region.xml"), RIGHT_REGION).unwrap();
+        let cfg = parse_deploy_str(SPLIT_BRAKE_DEPLOY).expect("deploy must parse");
+        let listed = partition_listed_machines(&cfg);
+        let include_dirs = vec![fragments.path().to_path_buf()];
+        let reading = crate::DocumentReading {
+            include_dirs: &include_dirs,
+            ..Default::default()
+        };
+
+        let models = load_partition_machine_models(documents.path(), &cfg, &listed, &reading)
+            .unwrap_or_else(|refusal| panic!("the partitioned document is read: {refusal}"));
+        let regions = models["brake"]
+            .parallel_regions
+            .get("root")
+            .expect("the document's parallel is read");
+        assert!(
+            regions.iter().any(|region| region == "right"),
+            "the region the fragment holds is a region of the machine: {regions:?}"
+        );
+        validate_partitions_against_scxml(documents.path(), &cfg, &reading)
+            .expect("the partitions cover both regions");
+
+        let unread = load_partition_machine_models(
+            documents.path(),
+            &cfg,
+            &listed,
+            &crate::DocumentReading::default(),
+        );
+        match unread {
+            Err(MeshError::Topology(refusal)) => assert!(
+                matches!(
+                    *refusal,
+                    crate::mesh::error::TopologyError::ReceiverSourceParse { .. }
+                ),
+                "refused as a document that cannot be parsed: {refusal}"
+            ),
+            Err(other) => panic!("refused otherwise: {other}"),
+            Ok(_) => panic!("the document was read without its fragment"),
+        }
+    }
+
+    /// A partitioned machine the run holds (a member of the set
+    /// `orchestrate --deploy` compiles) is the model it holds, and its file is
+    /// not parsed again: the file here is no document at all. Red if the
+    /// partition loader parses the file whatever the run holds.
+    #[test]
+    fn a_partitioned_machine_the_run_holds_is_the_model_it_holds() {
+        let documents = tempfile::TempDir::new().unwrap();
+        std::fs::write(documents.path().join("brake.scxml"), "<<<not-xml>>>").unwrap();
+        let cfg = parse_deploy_str(SPLIT_BRAKE_DEPLOY).expect("deploy must parse");
+        let listed = partition_listed_machines(&cfg);
+        let held = [(
+            documents.path().join("brake.scxml"),
+            parse_scxml("brake", TWO_REGION_PARALLEL),
+        )];
+        let reading = crate::DocumentReading {
+            held: &held,
+            ..Default::default()
+        };
+
+        let models = load_partition_machine_models(documents.path(), &cfg, &listed, &reading)
+            .unwrap_or_else(|refusal| panic!("the held machine is read: {refusal}"));
+        assert!(models["brake"].parallel_regions.contains_key("root"));
+        validate_partitions_against_scxml(documents.path(), &cfg, &reading)
+            .expect("the partitions cover the held machine's regions");
+    }
 
     #[test]
     fn happy_path_full_coverage_passes() {

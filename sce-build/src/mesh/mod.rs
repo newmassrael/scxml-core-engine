@@ -94,15 +94,18 @@ impl<'a> ResolvedDeployConfig<'a> {
 ///
 /// Called from both [`crate::inject_partition_context_for`] and
 /// [`crate::compile_mesh_transport`] so every codegen site sees the
-/// same post-merge partition map.
+/// same post-merge partition map. The documents of the partition-listed
+/// machines are read as `reading` says the run reads a document
+/// ([`partitions::load_partition_machine_models`]).
 pub fn resolve_deploy_config<'a>(
     deploy_dir: &Path,
     cfg: &'a deploy::DeployConfig,
+    reading: &crate::DocumentReading<'_>,
 ) -> Result<ResolvedDeployConfig<'a>, error::MeshError> {
     // Coverage rules first — a shape failure there makes R1/R2
     // analysis moot (the partition graph the analyzer would check is
     // already incoherent).
-    partitions::validate_partitions_against_scxml(deploy_dir, cfg)?;
+    partitions::validate_partitions_against_scxml(deploy_dir, cfg, reading)?;
 
     // §mesh-16.3 analyzer needs all partition-listed machines' models.
     // For non-partitioned deploys this is an empty set and the
@@ -111,7 +114,7 @@ pub fn resolve_deploy_config<'a>(
     let models = if listed.is_empty() || cfg.partitions.is_none() {
         std::collections::BTreeMap::new()
     } else {
-        partitions::load_partition_machine_models(deploy_dir, cfg, &listed)?
+        partitions::load_partition_machine_models(deploy_dir, cfg, &listed, reading)?
     };
 
     let plan = distributability::analyze_distributability(cfg, &models).map_err(|errs| {

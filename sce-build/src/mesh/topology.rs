@@ -4526,13 +4526,17 @@ pub fn load_receiver_models(
 /// directories, in the variant the run's selection of features denotes when
 /// it is written against a feature model (ADR 0057 §6).
 ///
-/// Shared by the event-coverage loader, the §mesh-7.7 cycle walk and the
-/// readers of a followed journal (docs/adr/0114, D4 and D5) so all of them
-/// reject an absolute `source:` the same way and surface the same read/parse
+/// Shared by every reader of another machine's document in a deployed run:
+/// the event-coverage loader, the §mesh-7.7 cycle walk, the readers of a
+/// followed journal (docs/adr/0114, D4 and D5), the partition coverage and
+/// distributability analysis (`crate::mesh::partitions`) and the scan for
+/// the machines that invoke this one remotely
+/// (`crate::inject_partition_context_for`), so all of them reject an
+/// absolute `source:` the same way and surface the same read/parse
 /// diagnostics. The caller supplies `machine_cfg` because they have
 /// different things to say when a machine is missing from the topology
 /// altogether.
-fn parse_machine_source(
+pub fn parse_machine_source(
     machine: &str,
     machine_cfg: &crate::mesh::deploy::MachineConfig,
     deploy_dir: &Path,
