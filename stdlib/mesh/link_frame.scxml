@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  sce:std/mesh/link_frame.scxml — one message of a link of version `framed`
+  of the WebSocket and HTTPS bindings (SCE_MESH.md sections 18.2 and 22.2),
+  as one CBOR map (SCE_FORGE.md §4.6.1): an envelope, and the member of a
+  group the node at the other end of the link forwards it to alone.
+
+  A group whose medium has no topic is realised by a relay: a node every
+  member dials by the group's name, which forwards what a member gives it to
+  the others and runs no machine (docs/adr/0085, section 3.2). A frame that
+  names no member is for every other member of the group, as a bare envelope
+  of version `bare` is. A frame that names one is for that member alone:
+  the relay forwards its envelope over that member's link and no other, and
+  the member reads it under the group's name, the name it dialled the relay
+  by. That is how the answer to a causal vector reaches the one member whose
+  vector asked (docs/adr/0085, section 3.4). A node that forwards nothing
+  takes the envelope of a frame that names no member or names itself, and
+  drops one that names another.
+
+  `version` comes first and is required, so a frame is read only by a
+  reader of its version: an envelope, whose key 0 is a byte string, is no
+  frame, and a frame, whose key 0 is a number, is no envelope.
+
+  `envelope` is the envelope's CBOR bytes as its author wrote them (§13),
+  which a relay forwards as they came and reads nothing of. Its bound,
+  2^25 bytes, is above the largest envelope envelope.scxml writes (about
+  18.9 million bytes), with room for the keys an envelope may gain.
+
+  `member` is a machine name, the `source` of the member's envelopes, bound
+  as `source` is.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="codec" sce:encoding="cbor" sce:codec-format="2" name="link_frame">
+  <sce:import kind="enum" src="link_version.scxml" as="LinkVersion"/>
+  <datamodel>
+    <data id="raw" sce:type="bytes" sce:direction="in"/>
+    <!-- The version of the binding the frame is written in: `framed`. -->
+    <data id="version" sce:type="enum:LinkVersion" sce:key="0" sce:direction="out"/>
+    <!-- The envelope's CBOR bytes, as its author wrote them. -->
+    <data id="envelope" sce:type="bytes[33554432]" sce:key="1" sce:direction="out"/>
+    <!-- The one member the envelope is for; absent, every other member. -->
+    <data id="member" sce:type="optional&lt;string[262144]&gt;" sce:key="2" sce:direction="out"/>
+  </datamodel>
+</scxml>
