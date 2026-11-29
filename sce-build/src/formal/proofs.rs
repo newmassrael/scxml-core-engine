@@ -464,6 +464,36 @@ fn run_verus(tool: &Path, file: &Path) -> Result<(i32, String), FormalError> {
     ))
 }
 
+/// Where the whole output of each Verus run is kept: `formal/verus` under the
+/// build's target directory, the one `CARGO_TARGET_DIR` names, or the work
+/// tree's `target` where it names none.
+pub fn log_dir(root: &Path, target: Option<&std::ffi::OsStr>) -> PathBuf {
+    target
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("target"))
+        .join("formal")
+        .join("verus")
+}
+
+/// The file the whole output of one run of `file`'s proof is kept in, at the
+/// proved file's path under `dir`: `<file>.log` for the proof as it stands,
+/// and `<file>-<n>.log` for its `n`th mutant, counted from 1.
+pub fn log_path(dir: &Path, file: &str, mutant: Option<usize>) -> PathBuf {
+    match mutant {
+        None => dir.join(format!("{file}.log")),
+        Some(n) => dir.join(format!("{file}-{n}.log")),
+    }
+}
+
+/// Write `output` whole to `path`, its directory made: a judgment is read
+/// from the evidence it was made on, not from the tail a report shows.
+pub fn keep(path: &Path, output: &str) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(path, output)
+}
+
 /// Lay out in `dir` what Verus reads of `proof`: the proved file, holding
 /// `text`, and each file it includes, copied from the work tree at `root`, each
 /// at the path it has in the work tree, so that every `#[path]` of the proved
@@ -553,6 +583,7 @@ pub fn check(
     let tool = toolchain::admitted_verus(&pin)?;
     let mut failures = Vec::new();
     let mut runs = 0usize;
+    let logs = log_dir(&root, std::env::var_os("CARGO_TARGET_DIR").as_deref());
     for proof in proofs_of(&manifest) {
         let source = root.join(&proof.file);
         let name = source
@@ -588,7 +619,7 @@ pub fn check(
             };
             attempts.push(attempt);
         }
-        for (breaks, text, changed) in attempts {
+        for (run, (breaks, text, changed)) in attempts.into_iter().enumerate() {
             runs += 1;
             let changed = changed
                 .as_ref()
@@ -605,6 +636,11 @@ pub fn check(
                     }
                 })?;
             let (status, output) = run_verus(&tool, &copy)?;
+            let kept = log_path(&logs, &proof.file, (run > 0).then_some(run));
+            keep(&kept, &output).map_err(|e| FormalError::ToolUnavailable {
+                tool: "a working directory".to_string(),
+                detail: format!("cannot keep the output of Verus in {}: {e}", kept.display()),
+            })?;
             let (what, wrong) = match &breaks {
                 None => (
                     format!("{name}: {} verified", proof.verified),
@@ -617,7 +653,11 @@ pub fn check(
                 Some(why) => {
                     (report.out)(&format!("FAIL {what}: {why}"));
                     let lines: Vec<&str> = output.lines().collect();
-                    (report.detail)(&lines[lines.len().saturating_sub(30)..].join("\n"));
+                    (report.detail)(&format!(
+                        "the whole output: {}\n{}",
+                        kept.display(),
+                        lines[lines.len().saturating_sub(30)..].join("\n")
+                    ));
                     failures.push(format!("{what}: {why}"));
                 }
             }
@@ -896,6 +936,30 @@ mod tests {
         )
         .is_some());
         assert!(judged("error[E0425]", 1, 11).is_some());
+    }
+
+    #[test]
+    fn the_whole_output_of_each_run_is_kept_where_the_report_names_it() {
+        let root = Path::new("/work");
+        let logs = log_dir(root, None);
+        assert_eq!(logs, PathBuf::from("/work/target/formal/verus"));
+        assert_eq!(
+            log_dir(root, Some(std::ffi::OsStr::new("/built"))),
+            PathBuf::from("/built/formal/verus")
+        );
+        assert_eq!(
+            log_path(&logs, "src/graph/core.rs", None),
+            PathBuf::from("/work/target/formal/verus/src/graph/core.rs.log")
+        );
+        assert_eq!(
+            log_path(&logs, "src/graph/core.rs", Some(3)),
+            PathBuf::from("/work/target/formal/verus/src/graph/core.rs-3.log")
+        );
+        let dir = WorkDir::new("test-proof-logs").expect("a working directory");
+        let kept = log_path(&log_dir(dir.path(), None), "src/core.rs", Some(1));
+        let output = (0..100).map(|n| format!("line {n}\n")).collect::<String>();
+        keep(&kept, &output).expect("kept");
+        assert_eq!(std::fs::read_to_string(&kept).expect("read back"), output);
     }
 
     #[test]
