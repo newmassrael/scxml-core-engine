@@ -619,6 +619,7 @@ mod tests {
 
     fn schema() -> PathBuf {
         find_schema_path()
+            .expect("the test's run names one schema set")
             .expect("schemas/sce-forge.xsd must be reachable from the tree the test runs in")
     }
 
