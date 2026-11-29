@@ -249,7 +249,9 @@ The proofs are `proofs.json`'s, judged by `sce-codegen formal proofs --manifest 
 `formal-proofs`): each file verified whole, nothing taken on trust, and each change that breaks what it promises refused.
 A file proved against a specification of its own (ADR 0165, D8) names the files it includes by `#[path]`, and its
 entry lists them (`includes`): Verus reads them with it, laid out as the work tree holds them, nothing in them is taken
-on trust either, and a commit that changes one is judged as a commit that changes a contract is.
+on trust either, and a commit that changes one is judged as a commit that changes a contract is. A change a proof must
+refuse may be made in one of those files, which the mutant names (`in`): a lemma of a specification shows it says
+something by a change of the specification it refuses, as a contract does by a change of the code.
 
 What a check says (a promise, a property, a contract, what a run must answer) is changed by a commit of its own with its
 reason; `sce-codegen formal isolation <base>..<head>` refuses another (ADR 0115 D11), in the gate `formal-isolation`,

@@ -20,6 +20,10 @@
 //!   holds them, and held to the same rule, nothing in it taken on trust. The
 //!   proved file is the crate root Verus reads, as it is of a file that
 //!   includes nothing.
+//! - A mutant is made in the proved file, or IN one of the files it includes,
+//!   which it names: a lemma of a specification is shown to say something by
+//!   a change of that specification it refuses, as a contract is by a change
+//!   of the code.
 //!
 //! The manifest is complete over its repository: every file that carries a
 //! contract is declared. Its paths are read from the root of the Git work tree
@@ -45,6 +49,8 @@ const PROOF_KEYS: &[&str] = &["file", "compiled_by", "decision", "verified", "mu
 /// What an entry may name besides: the specification files its file includes.
 const OPTIONAL_PROOF_KEYS: &[&str] = &["includes"];
 const MUTANT_KEYS: &[&str] = &["breaks", "from", "to"];
+/// What a mutant may name besides: the included file it is made in.
+const OPTIONAL_MUTANT_KEYS: &[&str] = &["in"];
 
 /// A proofs manifest, as `schemas/sce-formal-proofs.v1.schema.json` describes it.
 #[derive(Debug, Clone, Deserialize)]
@@ -68,12 +74,16 @@ pub struct Proof {
     pub includes: Vec<String>,
 }
 
-/// One change of a proved file that Verus must refuse.
+/// One change of a proved file, or of a file it includes, that Verus must
+/// refuse.
 #[derive(Debug, Clone)]
 pub struct Mutant {
     pub breaks: String,
     pub from: String,
     pub to: String,
+    /// The included file the change is made in, from the work tree's root;
+    /// None for the proved file.
+    pub within: Option<String>,
 }
 
 /// What makes Verus take something on trust.
@@ -96,6 +106,11 @@ static JOBSERVER: LazyLock<Regex> = LazyLock::new(|| {
 });
 /// The variables rustc looks for a jobserver in, in the order it reads them.
 const JOBSERVER_VARIABLES: &[&str] = &["CARGO_MAKEFLAGS", "MAKEFLAGS", "MFLAGS"];
+
+/// One run of a proof: the change a mutant makes (None for the proof as it
+/// stands), the proved file's text, and an included file's path and text where
+/// the change is made in it.
+type Attempt = (Option<String>, String, Option<(String, String)>);
 
 /// Read a manifest's text.
 pub fn parse(text: &str) -> Result<Manifest, String> {
@@ -278,21 +293,37 @@ pub fn declared(manifest: &Manifest, root: &Path, contracted: &[String]) -> Vec<
             ));
         }
         for mutant in &mutants {
-            let keys: Vec<String> = mutant
+            let mut keys: Vec<String> = mutant
                 .as_object()
                 .map(|o| o.keys().cloned().collect())
                 .unwrap_or_default();
-            let mut sorted_keys = keys.clone();
-            sorted_keys.sort();
-            let mut wanted: Vec<String> = MUTANT_KEYS.iter().map(|k| k.to_string()).collect();
-            wanted.sort();
-            if sorted_keys != wanted {
-                problems.push(format!("{name}: a mutant has the keys {sorted_keys:?}"));
+            keys.sort();
+            let whole = MUTANT_KEYS.iter().all(|key| keys.iter().any(|k| k == key))
+                && keys.iter().all(|k| {
+                    MUTANT_KEYS.contains(&k.as_str()) || OPTIONAL_MUTANT_KEYS.contains(&k.as_str())
+                });
+            if !whole {
+                problems.push(format!("{name}: a mutant has the keys {keys:?}"));
                 continue;
             }
             let field = |key: &str| mutant[key].as_str().unwrap_or("").to_string();
             let (breaks, from, to) = (field("breaks"), field("from"), field("to"));
-            let times = text.matches(from.as_str()).count();
+            let changed = match mutant.get("in") {
+                None => text.clone(),
+                Some(within) => {
+                    let Some(include) = within
+                        .as_str()
+                        .filter(|path| includes.iter().any(|i| i.as_str() == *path))
+                    else {
+                        problems.push(format!(
+                            "{name}: mutant \"{breaks}\": is made in {within}, which the entry does not include"
+                        ));
+                        continue;
+                    };
+                    std::fs::read_to_string(root.join(include)).unwrap_or_default()
+                }
+            };
+            let times = changed.matches(from.as_str()).count();
             if from.is_empty() || times != 1 {
                 problems.push(format!(
                     "{name}: mutant \"{breaks}\": its text is there {times} times"
@@ -438,6 +469,19 @@ fn run_verus(tool: &Path, file: &Path) -> Result<(i32, String), FormalError> {
 /// at the path it has in the work tree, so that every `#[path]` of the proved
 /// file reaches the file it names. Answers where the proved file is.
 pub fn staged(dir: &Path, root: &Path, proof: &Proof, text: &str) -> std::io::Result<PathBuf> {
+    staged_changed(dir, root, proof, text, None)
+}
+
+/// [`staged`], with the included file `changed` names holding the text it
+/// gives in place of what the work tree holds: the layout a mutant made in a
+/// specification is read in.
+pub fn staged_changed(
+    dir: &Path,
+    root: &Path,
+    proof: &Proof,
+    text: &str,
+    changed: Option<(&str, &str)>,
+) -> std::io::Result<PathBuf> {
     let put = |path: &str, text: &str| -> std::io::Result<PathBuf> {
         let target = dir.join(path);
         if let Some(parent) = target.parent() {
@@ -447,7 +491,10 @@ pub fn staged(dir: &Path, root: &Path, proof: &Proof, text: &str) -> std::io::Re
         Ok(target)
     };
     for include in &proof.includes {
-        put(include, &std::fs::read_to_string(root.join(include))?)?;
+        match changed {
+            Some((path, held)) if path == include => put(include, held)?,
+            _ => put(include, &std::fs::read_to_string(root.join(include))?)?,
+        };
     }
     put(&proof.file, text)
 }
@@ -468,6 +515,7 @@ fn proofs_of(manifest: &Manifest) -> Vec<Proof> {
                     breaks: m["breaks"].as_str().unwrap_or("").to_string(),
                     from: m["from"].as_str().unwrap_or("").to_string(),
                     to: m["to"].as_str().unwrap_or("").to_string(),
+                    within: m.get("in").and_then(Value::as_str).map(str::to_string),
                 })
                 .collect(),
             includes: includes_of(entry),
@@ -516,25 +564,46 @@ pub fn check(
             problems: vec![format!("{}: cannot be read: {e}", proof.file)],
         })?;
         let scratch = WorkDir::new("verus-proof")?;
-        let mut attempts: Vec<(Option<String>, String)> = vec![(None, body.clone())];
-        attempts.extend(
-            proof
-                .mutants
-                .iter()
-                .map(|m| (Some(m.breaks.clone()), body.replacen(&m.from, &m.to, 1))),
-        );
-        for (breaks, text) in attempts {
-            runs += 1;
-            let copy = staged(scratch.path(), &root, &proof, &text).map_err(|e| {
-                FormalError::ToolUnavailable {
-                    tool: "a working directory".to_string(),
-                    detail: format!(
-                        "cannot lay {} and what it includes out in {}: {e}",
-                        proof.file,
-                        scratch.path().display()
-                    ),
+        let mut attempts: Vec<Attempt> = vec![(None, body.clone(), None)];
+        for mutant in &proof.mutants {
+            let attempt = match &mutant.within {
+                None => (
+                    Some(mutant.breaks.clone()),
+                    body.replacen(&mutant.from, &mutant.to, 1),
+                    None,
+                ),
+                Some(include) => {
+                    let held = std::fs::read_to_string(root.join(include)).map_err(|e| {
+                        FormalError::Declaration {
+                            manifest: shown.clone(),
+                            problems: vec![format!("{include}: cannot be read: {e}")],
+                        }
+                    })?;
+                    (
+                        Some(mutant.breaks.clone()),
+                        body.clone(),
+                        Some((include.clone(), held.replacen(&mutant.from, &mutant.to, 1))),
+                    )
                 }
-            })?;
+            };
+            attempts.push(attempt);
+        }
+        for (breaks, text, changed) in attempts {
+            runs += 1;
+            let changed = changed
+                .as_ref()
+                .map(|(path, held)| (path.as_str(), held.as_str()));
+            let copy =
+                staged_changed(scratch.path(), &root, &proof, &text, changed).map_err(|e| {
+                    FormalError::ToolUnavailable {
+                        tool: "a working directory".to_string(),
+                        detail: format!(
+                            "cannot lay {} and what it includes out in {}: {e}",
+                            proof.file,
+                            scratch.path().display()
+                        ),
+                    }
+                })?;
             let (status, output) = run_verus(&tool, &copy)?;
             let (what, wrong) = match &breaks {
                 None => (
@@ -768,6 +837,26 @@ mod tests {
             &manifest,
             "includes spec/order.rs, and there is no such file"
         ));
+    }
+
+    #[test]
+    fn a_mutant_made_in_an_included_file_is_read_in_it() {
+        let f = Fixture::new();
+        let mut manifest = including(&f);
+        manifest["proofs"][0]["mutants"] = json!([{
+            "breaks": "the order is another", "in": "spec/order.rs",
+            "from": "pub fn order() {}", "to": "pub fn order() { }",
+        }]);
+        assert_eq!(
+            f.declared(&manifest, &["src/core.rs"]),
+            Vec::<String>::new()
+        );
+        manifest["proofs"][0]["mutants"][0]["from"] = json!("x + 1");
+        assert!(f.finds(&manifest, "its text is there 0 times"));
+        manifest["proofs"][0]["mutants"][0]["in"] = json!("spec/other.rs");
+        assert!(f.finds(&manifest, "which the entry does not include"));
+        manifest["proofs"][0]["mutants"][0]["within"] = json!("spec/order.rs");
+        assert!(f.finds(&manifest, "a mutant has the keys"));
     }
 
     #[test]
