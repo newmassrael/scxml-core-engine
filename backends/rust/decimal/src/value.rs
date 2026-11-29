@@ -32,38 +32,39 @@ mod sealed {
         fn held(coefficient: i128) -> Self;
     }
 
-    /// The integer a value's coefficient is stored in.
+    /// The integer a value's coefficient is stored in: its coefficient as an
+    /// `i128`, and the carrier holding a coefficient where it fits.
     pub trait Carrier: Copy {
-        fn widen(self) -> i128;
-        fn narrow(coefficient: i128) -> Option<Self>;
+        fn into_coefficient(self) -> i128;
+        fn holding(coefficient: i128) -> Option<Self>;
     }
 
     impl Carrier for i32 {
-        fn widen(self) -> i128 {
+        fn into_coefficient(self) -> i128 {
             i128::from(self)
         }
 
-        fn narrow(coefficient: i128) -> Option<Self> {
+        fn holding(coefficient: i128) -> Option<Self> {
             i32::try_from(coefficient).ok()
         }
     }
 
     impl Carrier for i64 {
-        fn widen(self) -> i128 {
+        fn into_coefficient(self) -> i128 {
             i128::from(self)
         }
 
-        fn narrow(coefficient: i128) -> Option<Self> {
+        fn holding(coefficient: i128) -> Option<Self> {
             i64::try_from(coefficient).ok()
         }
     }
 
     impl Carrier for i128 {
-        fn widen(self) -> i128 {
+        fn into_coefficient(self) -> i128 {
             self
         }
 
-        fn narrow(coefficient: i128) -> Option<Self> {
+        fn holding(coefficient: i128) -> Option<Self> {
             Some(coefficient)
         }
     }
@@ -113,7 +114,7 @@ macro_rules! decimal_carrier {
         impl<const P: u8, const S: u8> Held for $name<P, S> {
             fn held(coefficient: i128) -> Self {
                 let () = Self::PARAMETERS;
-                Self(<$carrier as Carrier>::narrow(coefficient).expect(
+                Self(<$carrier as Carrier>::holding(coefficient).expect(
                     "a coefficient held to the precision fits the carrier chosen for it",
                 ))
             }
@@ -124,7 +125,7 @@ macro_rules! decimal_carrier {
             const SCALE: u8 = S;
 
             fn coefficient(self) -> i128 {
-                self.0.widen()
+                Carrier::into_coefficient(self.0)
             }
 
             fn from_coefficient(coefficient: i128) -> Option<Self> {
