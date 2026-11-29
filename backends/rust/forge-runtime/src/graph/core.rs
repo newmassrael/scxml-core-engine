@@ -4585,6 +4585,11 @@ pub proof fn lemma_bfs_scans(
     let u = s0.vertex as int;
     let at = s0.at as int;
     lemma_start_rises(start, u + 1, start.len() - 1);
+    assert forall|w: int| 0 <= w < n implies #[trigger] rises_at(start, w) by {}
+    lemma_unscanned_bounds(start, m0, n);
+    assert(rest_of_row(s0) >= 1);
+    assert(s0.work.scanned as int + 1 <= tails.len());
+    assert(tails.len() <= u32::MAX);
     lemma_row(start, tails, heads, u, at);
     assert(g.tail[at] == u);
     let h = head_of(heads, s0);
@@ -4640,6 +4645,7 @@ pub proof fn lemma_bfs_queue_grows(
         bfs_queue(m0, h0, q0, s0),
         0 <= h < m0.len(),
         m0.len() <= u32::MAX,
+        h0.len() == m0.len(),
         m0[h] == UNSEEN,
         s0.settled >= 1,
         s0.settled <= s0.held,
@@ -4658,10 +4664,8 @@ pub proof fn lemma_bfs_queue_grows(
     let n = m0.len() as int;
     assert forall|k: int| 0 <= k < s0.held implies (#[trigger] q0[k]) as int != h by {}
     assert(bfs_base(h1, q1, s1) == bfs_base(h0, q0, s0));
-    let top = (h0[q0[s0.settled - 1] as int] + 1) as u32;
-    assert(top as int == bfs_base(h0, q0, s0) + 1);
     assert(q1[s0.held as int] as int == h);
-    assert(h1[h] == top);
+    assert(h1[h] as int == bfs_base(h0, q0, s0) + 1);
     assert forall|k: int| 0 <= k < s1.held implies (h1[(#[trigger] q1[k]) as int] as int) <= bfs_base(h1, q1, s1) + 1 by {
         if k < s0.held {
             assert(q1[k] == q0[k]);
@@ -6324,6 +6328,7 @@ fn shortest_paths_are_the_specification(
                 start@, tails@, heads@, weights@, ranks@, roots@, mark@, dist@, hops@, parent@, through@,
                 first@, heap@, pos@, search,
             );
+            assert(0 <= measure(s0, tails@.len() as int, n));
         }
         if !dijkstra_step(start, heads, weights, ranks, &mut *mark, &mut *dist, &mut *hops, &mut *parent, &mut *through, &mut *first, &mut *heap, &mut *pos, &mut search) {
             break;
@@ -6333,6 +6338,11 @@ fn shortest_paths_are_the_specification(
                 start@, tails@, heads@, weights@, ranks@, roots@, m0, d0, h0, p0, v0, f0, e0, o0, s0, mark@,
                 dist@, hops@, parent@, through@, first@, heap@, pos@, search,
             );
+            lemma_dijkstra_ready(
+                start@, tails@, heads@, weights@, ranks@, roots@, mark@, dist@, hops@, parent@, through@,
+                first@, heap@, pos@, search,
+            );
+            assert(0 <= measure(search, tails@.len() as int, n) < measure(s0, tails@.len() as int, n));
         }
     }
     proof {
