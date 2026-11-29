@@ -748,6 +748,103 @@ mod tests {
         assert_eq!(p.stable_cut().unwrap(), [replica(1).entry(1)]);
     }
 
+    /// What `known` holds of member `holder`'s vector: the number it gives
+    /// `author`, each of a view of at most 64 given one id as member and as
+    /// author.
+    fn known_of(holder: u64, author: u64, seq: u64) -> CausalKnownPayload {
+        CausalKnownPayload {
+            holder_hi: holder + 1,
+            holder_lo: 0xa5,
+            hi: author + 1,
+            lo: 0xa5,
+            seq,
+        }
+    }
+
+    /// The entry of the cut that gives `author` the number `seq`.
+    fn stable(author: u64, seq: u64) -> Entry {
+        Entry {
+            hi: author + 1,
+            lo: 0xa5,
+            seq,
+        }
+    }
+
+    /// The stable cut `causal_cut` answers for `members` and `known`.
+    fn cut_of(members: u32, known: &[CausalKnownPayload]) -> Vec<Entry> {
+        let mut cut: SceOwnedList<Entry, VECTOR_BOUND> = SceOwnedList::new();
+        assert!(
+            causal_cut(members, known, &mut cut).is_ok(),
+            "the cut of a view of at most 64 members fits its bound"
+        );
+        cut.as_slice().to_vec()
+    }
+
+    /// The cut of a full view: 64 members, each knowing all 64 authors but
+    /// the last, which names two, so `known` holds 4034 entries, judged once
+    /// for each of 64 rounds as a copy judges it at every change it takes in.
+    /// The two authors every member names are in the cut, at the least
+    /// number any member gives each, in the order `known` first names them;
+    /// every other author is left out. Red if an author some member does not
+    /// name is in the cut, if an author is judged at more than one entry, or
+    /// if the minimum becomes a maximum. A cut that walks `known` once per
+    /// member for every entry of an author left out takes about 1e9 steps a
+    /// round, where one walk per author takes about 1e6.
+    #[test]
+    fn the_cut_of_a_view_of_sixty_four_holds_each_author_every_member_names() {
+        const SIZE: u64 = 64;
+        let seq_of =
+            |holder: u64, author: u64, round: u64| 1 + (holder * 31 + author * 17 + round * 7) % 50;
+        for round in 0..SIZE {
+            let both = [round, (round + 32) % SIZE];
+            // Member `holder` names the authors from `holder + round + 1` on,
+            // so the first member names the later of the two first.
+            let order = |holder: u64| (0..SIZE).map(move |i| (holder + round + 1 + i) % SIZE);
+            let mut known = Vec::new();
+            for holder in 0..SIZE {
+                for author in order(holder) {
+                    if holder == SIZE - 1 && !both.contains(&author) {
+                        continue;
+                    }
+                    known.push(known_of(holder, author, seq_of(holder, author, round)));
+                }
+            }
+            let expected: Vec<Entry> = order(0)
+                .filter(|author| both.contains(author))
+                .map(|author| {
+                    let least = (0..SIZE)
+                        .map(|holder| seq_of(holder, author, round))
+                        .min()
+                        .expect("a view of 64 has members");
+                    stable(author, least)
+                })
+                .collect();
+            assert_eq!(cut_of(64, &known), expected, "round {round}");
+        }
+    }
+
+    /// A malformed vector. A member that names an author twice counts once,
+    /// at the lower of its two numbers, and an author a member gives 0 is
+    /// left out. Red if every entry that names an author counts as a member
+    /// (p's two entries of the first author then stand in for q), or if the
+    /// minimum becomes a maximum.
+    #[test]
+    fn a_member_that_names_an_author_twice_counts_once_at_its_lower_number() {
+        let known = [
+            known_of(0, 0, 3),
+            known_of(0, 0, 1),
+            known_of(1, 1, 2),
+            known_of(0, 1, 4),
+            known_of(0, 2, 5),
+            known_of(1, 2, 0),
+            known_of(1, 3, 6),
+            known_of(0, 3, 9),
+            known_of(1, 3, 2),
+        ];
+        assert_eq!(cut_of(2, &known), [stable(1, 2), stable(3, 2)]);
+        assert_eq!(cut_of(3, &known), Vec::<Entry>::new());
+    }
+
     /// The mark. Red if a received vector is not recorded as its member's
     /// latest: members that never wrote then never move the cut, and the
     /// log keeps the change.

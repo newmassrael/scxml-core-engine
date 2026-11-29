@@ -69,8 +69,8 @@ PY
 
 mutation_case "the cut is the maximum over the view, not the minimum" <<'PY'
 edit("stdlib/mesh/causal_cut.scxml",
-     r'''<sce:if cond="value &lt; low">''',
-     r'''<sce:if cond="value &gt; low">''')
+     r'''<sce:if cond="entry.seq &lt; low">''',
+     r'''<sce:if cond="entry.seq &gt; low">''')
 PY
 
 mutation_case "a member whose vector is unknown is left out of the cut" <<'PY'

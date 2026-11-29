@@ -72,12 +72,38 @@ PY
 
 mutation_case "the cut is the maximum over the view, not the minimum" <<'PY'
 edit("stdlib/mesh/causal_cut.scxml",
-     r'''<sce:if cond="value &lt; low">''',
-     r'''<sce:if cond="value &gt; low">''')
+     r'''<sce:if cond="entry.seq &lt; low">''',
+     r'''<sce:if cond="entry.seq &gt; low">''')
 PY
 
 mutation_case "a member whose vector is unknown is left out of the cut" <<'PY'
 edit("stdlib/mesh/causal_cut.scxml",
      r'''<sce:if cond="len(holders) &gt;= members">''',
      r'''<sce:if cond="true">''')
+PY
+
+# causal::tests::the_cut_of_a_view_of_sixty_four_holds_each_author_every_member_names:
+# the authors the last member does not name are then in the cut.
+mutation_case "an author some member does not name is in the cut" <<'PY'
+edit("stdlib/mesh/causal_cut.scxml",
+     r'''<sce:if cond="len(naming) === len(holders) &amp;&amp; low &gt; 0">''',
+     r'''<sce:if cond="low &gt; 0">''')
+PY
+
+# causal::tests::the_cut_of_a_view_of_sixty_four_holds_each_author_every_member_names:
+# each author is then judged at every entry that names it, and the cut
+# outgrows its bound.
+mutation_case "an author is judged at every entry that names it" <<'PY'
+edit("stdlib/mesh/causal_cut.scxml",
+     r'''<sce:if cond="seen.hi === author.hi &amp;&amp; seen.lo === author.lo">''',
+     r'''<sce:if cond="false">''')
+PY
+
+# causal::tests::a_member_that_names_an_author_twice_counts_once_at_its_lower_number:
+# a member's two entries of one author then stand in for a member that names
+# it nowhere.
+mutation_case "a member that names an author twice counts as two members" <<'PY'
+edit("stdlib/mesh/causal_cut.scxml",
+     r'''<sce:if cond="namer.hi === entry.holderHi &amp;&amp; namer.lo === entry.holderLo">''',
+     r'''<sce:if cond="false">''')
 PY

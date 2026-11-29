@@ -16,8 +16,25 @@
   the log drops it. The cut names authors in the order `known` first names
   them, and holds at most 64, the bound of a view.
 
+  An author is in the cut when every member known names it and the least
+  number any of them gives it is above 0. Only an author the first member of
+  `known` names can be, so the authors judged are that member's, at most 64,
+  a vector's bound. Each is judged once, at the entry that first names it, by
+  one walk of `known` that keeps its least number and the distinct members
+  that name it. Every list the body scans holds at most 64 members or authors,
+  so a call costs O(K * V) for K entries of `known` and a view of V members,
+  at most 64: linear in `known`. The body keeps no map, since an algorithm's
+  map is not lowered on every backend this rule is generated for
+  (SCE_FORGE.md §4.12).
+
+  A vector names each author once (causal_raise), and the cut does not rely
+  on it: a member that names an author twice counts once, at the lower of its
+  two numbers, so a malformed vector can hold the cut back but never move it
+  past what one of its entries says.
+
   members 2, known {p: a:3 b:1, q: a:2} → {a:2} · members 3 → {} ·
-  known {p: a:3, q: a:5} → {a:3}.
+  known {p: a:3, q: a:5} → {a:3} · known {p: a:3, q: a:0} → {} ·
+  known {p: a:3 a:1, q: b:2} → {} · known {p: a:4, q: a:6 a:2} → {a:2}.
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml"
        xmlns:sce="http://sce.dev/ext"
@@ -32,48 +49,92 @@
   </sce:signature>
   <sce:body>
     <sce:var name="holders" type="list&lt;record:Id&gt;[64]"/>
-    <sce:var name="counted" type="bool" init="false"/>
+    <sce:var name="named" type="list&lt;record:Id&gt;[64]"/>
+    <sce:var name="firstHi" type="uint64" init="0"/>
+    <sce:var name="firstLo" type="uint64" init="0"/>
+    <sce:var name="found" type="bool" init="false"/>
     <sce:foreach item="mark" in="known">
-      <sce:assign target="counted" expr="false"/>
+      <sce:assign target="found" expr="false"/>
       <sce:foreach item="holder" in="holders">
         <sce:if cond="holder.hi === mark.holderHi &amp;&amp; holder.lo === mark.holderLo">
-          <sce:assign target="counted" expr="true"/>
+          <sce:assign target="found" expr="true"/>
         </sce:if>
       </sce:foreach>
-      <sce:if cond="!counted">
+      <sce:if cond="!found">
+        <sce:if cond="len(holders) === 0">
+          <sce:assign target="firstHi" expr="mark.holderHi"/>
+          <sce:assign target="firstLo" expr="mark.holderLo"/>
+        </sce:if>
         <sce:var name="member" type="record:Id">
           <sce:set name="hi" expr="mark.holderHi"/>
           <sce:set name="lo" expr="mark.holderLo"/>
         </sce:var>
         <sce:append target="holders" expr="member"/>
       </sce:if>
+      <sce:if cond="mark.holderHi === firstHi &amp;&amp; mark.holderLo === firstLo">
+        <sce:assign target="found" expr="false"/>
+        <sce:foreach item="told" in="named">
+          <sce:if cond="told.hi === mark.hi &amp;&amp; told.lo === mark.lo">
+            <sce:assign target="found" expr="true"/>
+          </sce:if>
+        </sce:foreach>
+        <sce:if cond="!found">
+          <sce:var name="column" type="record:Id">
+            <sce:set name="hi" expr="mark.hi"/>
+            <sce:set name="lo" expr="mark.lo"/>
+          </sce:var>
+          <sce:append target="named" expr="column"/>
+        </sce:if>
+      </sce:if>
     </sce:foreach>
     <sce:var name="out" type="list&lt;record:Entry&gt;[64]"/>
     <sce:if cond="len(holders) &gt;= members">
-      <sce:var name="done" type="bool" init="false"/>
+      <sce:var name="listed" type="list&lt;record:Id&gt;[64]"/>
+      <sce:var name="fresh" type="bool" init="false"/>
       <sce:var name="low" type="uint64" init="0"/>
-      <sce:var name="value" type="uint64" init="0"/>
       <sce:foreach item="author" in="known">
-        <sce:assign target="done" expr="false"/>
-        <sce:foreach item="cut" in="out">
-          <sce:if cond="cut.hi === author.hi &amp;&amp; cut.lo === author.lo">
-            <sce:assign target="done" expr="true"/>
+        <sce:assign target="fresh" expr="false"/>
+        <sce:foreach item="candidate" in="named">
+          <sce:if cond="candidate.hi === author.hi &amp;&amp; candidate.lo === author.lo">
+            <sce:assign target="fresh" expr="true"/>
           </sce:if>
         </sce:foreach>
-        <sce:if cond="!done">
-          <sce:assign target="low" expr="author.seq"/>
-          <sce:foreach item="peer" in="holders">
-            <sce:assign target="value" expr="0"/>
-            <sce:foreach item="entry" in="known">
-              <sce:if cond="entry.holderHi === peer.hi &amp;&amp; entry.holderLo === peer.lo &amp;&amp; entry.hi === author.hi &amp;&amp; entry.lo === author.lo">
-                <sce:assign target="value" expr="entry.seq"/>
-              </sce:if>
-            </sce:foreach>
-            <sce:if cond="value &lt; low">
-              <sce:assign target="low" expr="value"/>
+        <sce:if cond="fresh">
+          <sce:foreach item="seen" in="listed">
+            <sce:if cond="seen.hi === author.hi &amp;&amp; seen.lo === author.lo">
+              <sce:assign target="fresh" expr="false"/>
             </sce:if>
           </sce:foreach>
-          <sce:if cond="low &gt; 0">
+        </sce:if>
+        <sce:if cond="fresh">
+          <sce:var name="judged" type="record:Id">
+            <sce:set name="hi" expr="author.hi"/>
+            <sce:set name="lo" expr="author.lo"/>
+          </sce:var>
+          <sce:append target="listed" expr="judged"/>
+          <sce:assign target="low" expr="author.seq"/>
+          <sce:var name="naming" type="list&lt;record:Id&gt;[64]"/>
+          <sce:foreach item="entry" in="known">
+            <sce:if cond="entry.hi === author.hi &amp;&amp; entry.lo === author.lo">
+              <sce:if cond="entry.seq &lt; low">
+                <sce:assign target="low" expr="entry.seq"/>
+              </sce:if>
+              <sce:assign target="found" expr="false"/>
+              <sce:foreach item="namer" in="naming">
+                <sce:if cond="namer.hi === entry.holderHi &amp;&amp; namer.lo === entry.holderLo">
+                  <sce:assign target="found" expr="true"/>
+                </sce:if>
+              </sce:foreach>
+              <sce:if cond="!found">
+                <sce:var name="signer" type="record:Id">
+                  <sce:set name="hi" expr="entry.holderHi"/>
+                  <sce:set name="lo" expr="entry.holderLo"/>
+                </sce:var>
+                <sce:append target="naming" expr="signer"/>
+              </sce:if>
+            </sce:if>
+          </sce:foreach>
+          <sce:if cond="len(naming) === len(holders) &amp;&amp; low &gt; 0">
             <sce:var name="stable" type="record:Entry">
               <sce:set name="hi" expr="author.hi"/>
               <sce:set name="lo" expr="author.lo"/>

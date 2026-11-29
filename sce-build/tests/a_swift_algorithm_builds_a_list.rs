@@ -97,11 +97,12 @@ fn an_algorithm_that_does_not_declare_may_fail_returns_its_list_without_throwing
 }
 
 #[test]
-fn two_lists_of_records_are_two_local_arrays_each_of_its_own_bound() {
-    // The stable cut of a causal route builds the members it has heard from in a
-    // working list and the cut in the list it returns (SCE_FORGE.md §4.12,
-    // byte-buffer-build v2): two arrays of two record types, each with the
-    // capacity its own declaration states reserved.
+fn lists_of_records_are_local_arrays_each_of_its_own_bound() {
+    // The stable cut of a causal route builds the members it has heard from,
+    // the authors the first of them names, the authors it has judged and the
+    // members that name one author in working lists, and the cut in the list
+    // it returns (SCE_FORGE.md §4.12, byte-buffer-build v2): arrays of two
+    // record types, each with the capacity its own declaration states reserved.
     let code = swift_of("stdlib/mesh/causal_cut.scxml");
     assert!(
         code.contains(
@@ -111,22 +112,40 @@ fn two_lists_of_records_are_two_local_arrays_each_of_its_own_bound() {
         "{code}"
     );
     assert!(!code.contains("throws"), "{code}");
-    assert!(
-        code.contains("var holders: [EnvelopeIdPayload] = []"),
-        "{code}"
-    );
-    assert!(code.contains("holders.reserveCapacity(64)"), "{code}");
+    for list in ["holders", "named", "listed", "naming"] {
+        assert!(
+            code.contains(&format!("var {list}: [EnvelopeIdPayload] = []")),
+            "{list}: {code}"
+        );
+        assert!(
+            code.contains(&format!("{list}.reserveCapacity(64)")),
+            "{list}: {code}"
+        );
+    }
     assert!(
         code.contains("var out: [CausalEntryPayload] = []"),
         "{code}"
     );
     assert!(code.contains("out.reserveCapacity(64)"), "{code}");
+    // A list declared inside a loop is a new array at each pass of it.
+    let walk = code
+        .find("for author in known {")
+        .expect("the walk of the authors");
+    let naming = code
+        .find("var naming: [EnvelopeIdPayload] = []")
+        .expect("the members that name one author");
+    assert!(walk < naming, "{code}");
     // Each list is walked by a loop that does not append to it, and appended to
     // after that loop.
     assert!(code.contains("for holder in holders {"), "{code}");
-    assert!(code.contains("for cut in out {"), "{code}");
-    assert!(code.contains("for peer in holders {"), "{code}");
+    assert!(code.contains("for told in named {"), "{code}");
+    assert!(code.contains("for candidate in named {"), "{code}");
+    assert!(code.contains("for seen in listed {"), "{code}");
+    assert!(code.contains("for namer in naming {"), "{code}");
     assert!(code.contains("holders.append(member)"), "{code}");
+    assert!(code.contains("named.append(column)"), "{code}");
+    assert!(code.contains("listed.append(judged)"), "{code}");
+    assert!(code.contains("naming.append(signer)"), "{code}");
     assert!(code.contains("out.append(stable)"), "{code}");
     assert!(code.contains("return out"), "{code}");
 }

@@ -60,8 +60,8 @@ PY
 
 mutation_case "the cut is the maximum over the view, so a copy forgets what another lacks" <<'PY'
 edit("stdlib/mesh/causal_cut.scxml",
-     r'''<sce:if cond="value &lt; low">''',
-     r'''<sce:if cond="value &gt; low">''')
+     r'''<sce:if cond="entry.seq &lt; low">''',
+     r'''<sce:if cond="entry.seq &gt; low">''')
 PY
 
 # ── The router the world is the host of ────────────────────────────
