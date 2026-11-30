@@ -1,6 +1,7 @@
 # ADR 0168 — Every static document an image ships is printed as its own transitions; the tables stay as the interpreter and the oracle
 
-- Status: Proposed (2026-11-29). Accepted per stage on the criteria of section "Acceptance", which are fixed here,
+- Status: Proposed (2026-11-29). Stage 1 accepted (2026-11-30) on its criteria: section "Stage 1: measurement and
+  verdict". Accepted per stage on the criteria of section "Acceptance", which are fixed here,
   before any measurement of this record. The owner's ruling of 2026-11-29 (relayed by the consumer) makes a stage
   that passes them accepted with no further acceptance step; a stage that fails one is followed first by the record
   that repairs that axis.
@@ -283,6 +284,43 @@ replace the hooks at about no net cost (-11 B measured for three machines).
 A stage whose measurement leaves this band is followed by a correction of the model, recorded beside this table. It
 does not change the verdict of the criteria.
 
+## Stage 1: measurement and verdict (2026-11-30)
+
+Measured by the consumer under the two amendments recorded above before the figures were taken: the baseline is the
+consumer's tree with SCE at the stage's merge base (`ba43409e42a`), the treatment the same tree with SCE at the
+stage's tip (`70a582c262d`) and every machine of the class named through its alias. Each side was fully regenerated
+from its own SCE, and each was measured in one run on one host.
+
+| criterion | figure | verdict |
+|---|---|---|
+| 1 size, client image (sum of every allocated section with contents) | 231,542 -> 224,142 B (-7,400); `.data` and the like 7,784 -> 6,512, `.bss` 5,896 = | met |
+| 1 size, API image | 710,976 -> 704,152 B (-6,824); `.data` and the like 15,264 -> 13,224, `.bss` 9,352 = | met |
+| 1 size, six bare-metal images (text / data / bss) | every text and data lower, every bss equal (client-fixed 139,660/8,372 -> 135,712/8,100) | met |
+| 2 receive, 64 B (inside the entry that takes a message) | 3,747 = 3,747 Ir | met |
+| 3 open (one handshake) | 35,271.8 -> 27,139.8 Ir; the machine's path 10,192 -> 2,586 | met |
+| 4 fragmented message, 3,072 B | 14,198 -> 9,334 Ir | met |
+| 5 MCU probe (SCE's gate) | one machine 203,245 -> 200,666 B, one more 952 -> 386 B, stack 496 -> 32 B, engine absent | met |
+| 6 stack bound, six bare-metal images | every bound equal or lower (client-fixed 2,928 -> 2,496) | met |
+
+Under criterion 3, three host functions on the open's path are higher on the treatment: the control read (+101.78),
+the record of the established instant (+65) and the handshake send (+18.46). Every line of decoding inside them is
+identical on both sides, so the host does the same work the same number of times. The differences sit in the host's
+own drive and critical-section lines, at fractional counts per open: a timed wait inside the open, which the open's
+whole figure, lower by 8,132, includes.
+
+**Prediction.** The band for stage 1 was -4,300 to -4,900 B of text, plus the three machines' tables. The client's
+text symbols fell by 4,938 B, 38 B past the band's larger end. The band was set from ADR 0159's prototype, before
+decision 2's one function per distinct exit chain and entry path; that is the model's correction. Read-only data and
+`.data` together fell by about 2,460 B, the tables the prediction named.
+
+**Defects of the stage found by the measurement, closed by stage 2.** The alias lacks two of the engine's entries:
+`raise_external_by_name`, which only a test of the consumer's calls, and `raise_external_typed` with `step`, which for
+the reactive class is `process_event`. Stage 2's compiled form is the engine itself, so both are the alias's by
+construction there.
+
+**For the consumer's move to this SCE:** each tree is regenerated whole. Generated schemas of an older SCE name
+`KeyFeed`, which this SCE no longer has.
+
 ## Alternatives considered
 
 - **Accept on a predicted saving** (ADR 0159's criterion 3). A prediction tests the model and can only reject a gain
@@ -312,7 +350,7 @@ does not change the verdict of the criteria.
 2. ADR 0159's prototype, by cherry-pick (stage 1's code).
 3. One function per distinct exit chain and entry path in the effect plan and the template.
 4. The footprint probe's compiled image and its figures (criterion 5's baseline, before the measurement).
-5. Stage 1 measured by the consumer on the criteria; the verdict recorded here.
+5. Stage 1 measured by the consumer on the criteria; the verdict recorded here (accepted 2026-11-30).
 6. Stage 2: the macrostep, eventless transitions, the internal queue, the static data model's content and guards,
    `<donedata>`, invokes; the proof over every reachable configuration; measured on the consumer's peer image.
 7. Stage 3: the bit-set configuration, the conflict relation and the history records; the proof; measured.
