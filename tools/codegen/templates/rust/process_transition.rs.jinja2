@@ -44,6 +44,14 @@
     rows hold no guard, and `guard_holds` is written over exactly the
     transitions that have one (docs/adr/0127, decision 2).
 
+    docs/adr/0175, D8: a dispatcher holds no content of its own. Rendered twice,
+    as entry_exit_actions.rs.jinja2 is: with `content_part` "dispatch", the hooks
+    above, `execute_transition_content` only matching the transition's number
+    and calling its function; with "bodies", in an inherent impl of the policy,
+    each transition's content as a function of its own,
+    `sce_transition_content_<n>` for written transition `n`, out of line in a
+    build with debug assertions.
+
     The Rust twin of C++ process_transition.jinja2.
 #}
 {%- import '_macros/sce_map_marker.jinja2' as sce_map %}
@@ -51,6 +59,8 @@
 
 {# The guard a transition is taken under: guard_macros.rs.jinja2. #}
 {% from 'guard_macros.rs.jinja2' import guard_expr %}
+{% set bodies = content_part == "bodies" %}
+{% if not bodies %}
 
 {% if model.needs_script_engine %}
     // §scxml-5.10: the event whose transitions are about to be selected is the
@@ -211,11 +221,17 @@
 {% endif %}
 {% if model.has_transition_actions %}
         match transition.0 {
+{% endif %}
+{% endif %}
+{% if model.has_transition_actions %}
 {% for state_id, state in model.states | dictsort %}
 {% for trans in state.transitions %}
 {% if trans.actions %}
-            // {{ state_id }}, transition {{ trans.transition_index }}
-            {{ tables.written[state_id][trans.transition_index] }} => {  {{- annot.annotation_comment(trans, "rust", "                ") }}
+{% if bodies %}
+    // {{ state_id }}, transition {{ trans.transition_index }}: its content, a
+    // function of its own (docs/adr/0175, D8).
+    #[cfg_attr(debug_assertions, inline(never))]
+    fn sce_transition_content_{{ tables.written[state_id][trans.transition_index] }}(&mut self, sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>, engine: &mut sce_rust_runtime::EngineState<Self>) {  {{- annot.annotation_comment(trans, "rust", "                ") }}
 {% if trans.source_location %}
                 {{ sce_map.source_marker(trans.source_location, "rust", stmt_level=true, symbol_state=trans.symbol_state_path, symbol_artifact=trans.symbol_artifact) | trim }}
 {% endif %}
@@ -259,10 +275,18 @@
 {% endfor %}
 {% endwith %}
                 }
-            }
+    }
+
+{% else %}
+            // {{ state_id }}, transition {{ trans.transition_index }}
+            {{ tables.written[state_id][trans.transition_index] }} => self.sce_transition_content_{{ tables.written[state_id][trans.transition_index] }}(sce_event_data, engine),
+{% endif %}
 {% endif %}
 {% endfor %}
 {% endfor %}
+{% endif %}
+{% if not bodies %}
+{% if model.has_transition_actions %}
             _ => {}
         }
 {% else %}
@@ -270,3 +294,4 @@
         let _ = (transition, engine);
 {% endif %}
     }
+{% endif %}

@@ -440,8 +440,11 @@ fn rust_template_hooks_match_on_the_numbers_the_tables_are_indexed_by() {
             // The hooks take the numbers.
             "fn execute_entry_actions(&mut self, state: ::sce_rust_runtime::StateId,",
             "fn execute_history_default_content(&mut self, history: ::sce_rust_runtime::HistoryId,",
-            // And match on them.
-            "HookNumbersState::ID_S0 => {",
+            // And match on them, each calling the state's content, a function
+            // of its own (docs/adr/0175, D8).
+            "HookNumbersState::ID_S0 => self.sce_on_entry_S0(sce_event_data, engine, is_default_entry),",
+            "HookNumbersState::ID_S0 => self.sce_on_exit_S0(sce_event_data, engine),",
+            "fn sce_on_entry_S0(&mut self,",
             "HookNumbersHistory::ID_H => {",
             // What enables a transition is rows of the same numbers
             // (docs/adr/0127): s0(0), p(1), s1(2); s0's `go` is row 0 and s1's

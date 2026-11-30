@@ -2638,9 +2638,11 @@ impl{{ policy_generics_decl }} StatePolicy for {{ machine_name }}Policy{{ policy
     // Instance methods - generated executable content
     // ======================================================================
 
+{% with content_part = "dispatch" %}
 {% include 'entry_exit_actions.rs.jinja2' %}
 
 {% include 'process_transition.rs.jinja2' %}
+{% endwith %}
 
 {% if model.needs_script_engine %}
     // W3C SCXML 5.2/5.3: Datamodel initialization with error.execution support,
@@ -3066,6 +3068,17 @@ impl{{ policy_generics_decl }} StatePolicy for {{ machine_name }}Policy{{ policy
         self.do_execute_finalize_for_child_event(event, engine);
     }
 {% endif %}
+}
+
+// docs/adr/0175, D8: what entering and exiting each state runs and each
+// transition's content, a function each, which the hooks above call by the
+// state's or the transition's number. A hook holds no content of its own, so
+// the stack a step needs is the content it runs.
+impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
+{% with content_part = "bodies" %}
+{% include 'entry_exit_actions.rs.jinja2' %}
+{% include 'process_transition.rs.jinja2' %}
+{% endwith %}
 }
 
 {% include 'compiled_machine.rs.jinja2' %}

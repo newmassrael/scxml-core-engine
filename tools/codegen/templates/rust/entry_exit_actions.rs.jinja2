@@ -37,11 +37,25 @@
     Ports from C++ entry_exit_actions.jinja2.
     Uses datamodel_macros.rs.jinja2 for Zero Duplication in late binding init.
 #}
+{#
+    docs/adr/0175, D8: a dispatcher holds no content of its own. Rendered twice:
+    with `content_part` "dispatch", inside the `StatePolicy` impl, as the hooks
+    the engine calls, each of which only matches the state's number and calls the
+    state's function; with "bodies", inside an inherent impl of the policy, as
+    those functions, one for what entering a state runs (`sce_on_entry_<State>`)
+    and one for its <onexit> blocks (`sce_on_exit_<State>`), each out of line in
+    a build with debug assertions, as `place::put` is. A debug build gives every
+    temporary of a function a slot of its own, so a hook that held every state's
+    content held all of their temporaries at once; now the stack a step needs is
+    the content it runs.
+#}
 {% from 'datamodel_macros.rs.jinja2' import initialize_variable, initialize_state_datamodel %}
 {% from 'invoke_macros.rs.jinja2' import store_invoke_idlocation %}
 {%- import '_macros/sce_map_marker.jinja2' as sce_map %}
 {%- import '_macros/sce_annotation_marker.jinja2' as annot %}
 
+{% set bodies = content_part == "bodies" %}
+{% if not bodies %}
     // W3C SCXML 3.7: Execute <onentry> actions for a state
     {# SCE Protocol-Synthesis RFC §synth-5-O — function-scope SCE-MAP marker
        above `execute_entry_actions`. `#[doc]` attaches to the function
@@ -55,9 +69,15 @@
 {% endif %}
 {% if model.has_entry_actions %}
         match state {
+{% endif %}
+{% endif %}
+{% if model.has_entry_actions %}
 {% for state_id, state in model.states | dictsort %}
 {% if state.on_entry_blocks or state.initial_transition_actions or (state.is_final and state.parent) or (state.is_final and state.donedata) or (state.datamodel and model.binding == 'late') or state.invokes | scxml or state.invokes | hybrid or state.invokes | unsupported %}
-            {{ machine_name }}State::ID_{{ state_id | to_state_variant }} => {  {{- annot.annotation_comment(state, "rust", "                ") }}
+{% if bodies %}
+    // W3C SCXML 3.7: what entering `{{ state_id }}` runs, a function of its own (docs/adr/0175, D8).
+    #[cfg_attr(debug_assertions, inline(never))]
+    fn sce_on_entry_{{ state_id | to_state_variant }}(&mut self, sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>, engine: &mut sce_rust_runtime::EngineState<Self>, is_default_entry: bool) {  {{- annot.annotation_comment(state, "rust", "                ") }}
 {% if state.source_location %}
                 {{ sce_map.source_marker(state.source_location, "rust", stmt_level=true, symbol_state=state_id, symbol_artifact=sce_artifact.state_body) | trim }}
 {% endif %}
@@ -372,9 +392,16 @@
 {% endif %}
 {% endif %}
 {% endif %}
-            }
+    }
+
+{% else %}
+            {{ machine_name }}State::ID_{{ state_id | to_state_variant }} => self.sce_on_entry_{{ state_id | to_state_variant }}(sce_event_data, engine, is_default_entry),
+{% endif %}
 {% endif %}
 {% endfor %}
+{% endif %}
+{% if not bodies %}
+{% if model.has_entry_actions %}
             _ => {}
         }
 {% endif %}
@@ -436,6 +463,7 @@
 {% if model.needs_script_engine and (model.has_parallel_states or model.uses_in_predicate) %}
         self.publish_in_predicate_states(engine);
 {% endif %}
+{% endif %}
 {# Every kind of invocation needs this exit chain: a pending one is dropped
    here when its state leaves before the macrostep ends (§scxml-6.4), and a
    host-run one is told to stop. `unsupported` covers the host-served kind
@@ -443,11 +471,18 @@
    used to emit no exit `match`, so the refused invoke was attempted after
    its state had left and raised a §scxml-6.4.1 error.execution. #}
 {% set has_invoke_exits = model.invokes | scxml or model.invokes | hybrid or model.invokes | unsupported %}
+{% if not bodies %}
 {% if model.has_exit_actions %}
         match state {
+{% endif %}
+{% endif %}
+{% if model.has_exit_actions %}
 {% for state_id, state in model.states | dictsort %}
 {% if state.on_exit_blocks %}
-            {{ machine_name }}State::ID_{{ state_id | to_state_variant }} => {  {{- annot.annotation_comment(state, "rust", "                ") }}
+{% if bodies %}
+    // W3C SCXML 3.8: the <onexit> blocks of `{{ state_id }}`, a function of its own (docs/adr/0175, D8).
+    #[cfg_attr(debug_assertions, inline(never))]
+    fn sce_on_exit_{{ state_id | to_state_variant }}(&mut self, sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>, engine: &mut sce_rust_runtime::EngineState<Self>) {  {{- annot.annotation_comment(state, "rust", "                ") }}
 {% if state.source_location %}
                 {{ sce_map.source_marker(state.source_location, "rust", stmt_level=true, symbol_state=state_id, symbol_artifact=sce_artifact.state_body) | trim }}
 {% endif %}
@@ -468,9 +503,16 @@
 {% endwith %}
                 }
 {% endfor %}
-            }
+    }
+
+{% else %}
+            {{ machine_name }}State::ID_{{ state_id | to_state_variant }} => self.sce_on_exit_{{ state_id | to_state_variant }}(sce_event_data, engine),
+{% endif %}
 {% endif %}
 {% endfor %}
+{% endif %}
+{% if not bodies %}
+{% if model.has_exit_actions %}
             _ => {}
         }
 {% endif %}
@@ -558,4 +600,5 @@
         }
 {% endif %}
     }
+{% endif %}
 

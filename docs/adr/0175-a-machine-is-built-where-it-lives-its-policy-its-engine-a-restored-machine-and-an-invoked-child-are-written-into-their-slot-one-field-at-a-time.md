@@ -11,6 +11,10 @@
   declared after it reads is held as a local of the constructor until the last is written, as every variable was
   before; every other is written where it lives. A generated policy now holds `unsafe` (the writes through each
   field's address), so a crate that includes a generated machine denies `unsafe_code` rather than forbidding it.
+  A saved collection is read into the field that stands and judged element by element (`SavedValue::read_into`,
+  `judge_saved`), so neither a restore nor a judge builds one beside it. D8 (2026-11-30): each state's entry and
+  exit content and each transition's content is a function of its own (`sce_on_entry_<State>`,
+  `sce_on_exit_<State>`, `sce_transition_content_<n>`), which the hooks call by number.
 - Amends: ADR 0070 (the engine's starting values are constants written where the engine lives), whose
   `Engine::new_in_place` this completes for the policy, a restore and a child session; ADR 0045 (save and restore, a
   child resumed where it stood); ADR 0112 (the keyed session pool restores into its slots).
@@ -94,6 +98,25 @@ A test replays every scenario of the record-list documents on a thread whose sta
 replays (`size_of::<Engine<_>>()` less one page): any step that holds a copy of the machine overflows it. It is a test
 binary of its own, because an overflow aborts the process it happens in.
 
+### D8. A dispatcher holds no content of its own
+
+The hooks the engine calls with a number (`execute_entry_actions`, `execute_exit_actions`,
+`execute_transition_content`) held every state's and every transition's executable content in one `match`. A debug
+build gives every temporary of a function a slot of its own, so such a hook's frame held the temporaries of all of
+them at once (measured in the scenario table's test binary, debug, 2026-11-30: 258,048 bytes for the record list's
+child, 237,568 for the record list, beside 155,648 for one of its content closures, called from inside it). That is
+the defect D2 removes from a constructor, one level down: the stack a step needs was the sum of every content of
+the document, and not the content the step runs.
+
+Each state's entry (its `<data>` bound late, its `<onentry>` blocks, its initial transition's content when entered
+by default, its invocations deferred, what a `<final>` evaluates and raises) and its `<onexit>` blocks, and each
+written transition's content, is a function of the policy of its own, out of line in a build with debug assertions
+as `place::put` is: `sce_on_entry_<State>`, `sce_on_exit_<State>`, named by the state's variant, and
+`sce_transition_content_<n>`, named by the transition's number in the tables. The hooks only match the number and
+call it; what a hook did beside the content (publishing the configuration `In()` reads, cancelling the invocations
+of an exited state) stays in the hook. Each body is rendered from the same template text as before, so its spec
+citations and its order are the arm's.
+
 ## Alternatives considered
 
 - **A larger stack for the table's thread.** It would hold the copies this record removes, the bound would move with
@@ -110,5 +133,6 @@ binary of its own, because an overflow aborts the process it happens in.
 1. This record, Proposed.
 2. The runtime: `place::{put, assign}`, `Engine::new_in_place_with`, `new_boxed_with`, `saved_state::enter_in_place`,
    `PersistentPolicy::restore_in_place`.
-3. The Rust templates: `build_in_place` from one field list, the `Persist` forms, children built in their box.
+3. The Rust templates: `build_in_place` from one field list, the `Persist` forms, children built in their box,
+   and each content a function the hooks call (D8).
 4. The scenario driver, the session pool, and D7's test.
