@@ -233,6 +233,7 @@ pub fn render(
     m: &CodecModel,
     imports: &[ImportContext],
     lang: Language,
+    options: &crate::ForgeCompileOptions,
 ) -> Result<String, ForgeError> {
     if let Some(why) = refusal(lang, m) {
         return Err(ForgeError::from(GenerateError::unsupported_at(
@@ -258,7 +259,7 @@ pub fn render(
     // 5.1): the entries by key and each record's fields by key.
     let plan = CborPlan::of(m, imports);
     match lang {
-        Language::Rust => render_rust(env, &plan, imports),
+        Language::Rust => render_rust(env, &plan, imports, options),
         Language::Kotlin => render_kotlin(env, &plan, imports),
         Language::Cpp => render_cpp(env, &plan, imports),
         Language::Go => render_go(env, &plan, imports),
@@ -1280,9 +1281,10 @@ fn render_rust(
     env: &minijinja::Environment,
     plan: &CborPlan<'_>,
     imports: &[ImportContext],
+    options: &crate::ForgeCompileOptions,
 ) -> Result<String, ForgeError> {
     let l = LangCtx::new(Language::Rust, imports);
-    render_in_key_order(&l, env, plan, rust_context(&l, plan, imports)?)
+    render_in_key_order(&l, env, plan, rust_context(&l, plan, imports, options)?)
 }
 
 /// The origin-aware projection of the Rust owned mirror, `try_into_owned_in_origin`
@@ -1298,13 +1300,14 @@ pub fn render_rust_owned_origin(
     env: &minijinja::Environment,
     m: &CodecModel,
     imports: &[ImportContext],
+    options: &crate::ForgeCompileOptions,
 ) -> Result<Option<String>, ForgeError> {
     if !rust_owned_mirror(m) {
         return Ok(None);
     }
     let l = LangCtx::new(Language::Rust, imports);
     let plan = CborPlan::of(m, imports);
-    let mut ctx = rust_context(&l, &plan, imports)?;
+    let mut ctx = rust_context(&l, &plan, imports, options)?;
     ctx.insert("owned_in_origin_fn".into(), OWNED_IN_ORIGIN_FN.into());
     ctx.insert("origin_param".into(), ORIGIN_PARAM.into());
     ctx.insert(
@@ -1334,6 +1337,7 @@ fn rust_context(
     l: &LangCtx,
     plan: &CborPlan<'_>,
     imports: &[ImportContext],
+    options: &crate::ForgeCompileOptions,
 ) -> Result<serde_json::Map<String, serde_json::Value>, ForgeError> {
     let m = plan.model;
     // A string or byte string is a view of the input, so the struct borrows
@@ -1352,13 +1356,23 @@ fn rust_context(
         crate::forge::generator::rust_cbor_composites(plan).into(),
     );
     // The documents those functions name that the codec does not import
-    // itself (an enum a record holds, a union's records), each a sibling
-    // module, brought in by the line an import of it writes.
-    let imported: Vec<&str> = imports.iter().map(|i| i.include_stmt.as_str()).collect();
+    // itself (an enum a record holds, a union's records), each brought in by
+    // the line the import identity writes for an import of it: the sibling
+    // module, or the module the build names for the document (docs/adr/0174,
+    // D1), so no line here spells a path of its own. A module one of the
+    // codec's own imports brings in under the same name is not brought in
+    // twice.
     let reached: Vec<String> = crate::forge::generator::rust_cbor_reached_modules(plan)
         .into_iter()
-        .map(|module| format!("use super::{module};"))
-        .filter(|line| !imported.contains(&line.as_str()))
+        .filter(|module| {
+            !imports
+                .iter()
+                .any(|i| !i.is_stateful && i.namespace == *module)
+        })
+        .map(|module| {
+            crate::forge::generator::forge_import_identity(&module, &Language::Rust, false, options)
+                .include_stmt
+        })
         .collect();
     ctx.insert("reached_uses".into(), reached.into());
     // docs/adr/0065: whether the encode can refuse a value, which decides what

@@ -5621,6 +5621,27 @@ pub fn compile_forge_from_parsed(
         label.diagnostic_label,
     )?;
 
+    // docs/adr/0174, D1: a unit of the test profile names what it imports
+    // through the importer's sibling module, not through the import identity,
+    // so a build that names one of its imports by its path is refused by name.
+    if parsed.document.kind().is_test_profile() {
+        if let Some(imp) = import_ctx
+            .iter()
+            .find(|imp| forge::extern_unit::path_of(&options.externs, &imp.document_name).is_some())
+        {
+            return Err(Located::new(
+                forge::extern_unit::test_profile_refused(
+                    parsed.document.kind(),
+                    &imp.document_name,
+                )
+                .into(),
+                label.diagnostic_label,
+                imp.line,
+                None,
+            ));
+        }
+    }
+
     // docs/adr/0100 §1.2: the codec each known arm holds where its body's tag
     // is the arm's own, imported beside the document's own imports. The
     // document names none of them, so each is kept where the imports it names
@@ -8551,6 +8572,7 @@ fn validate_and_enrich_imports(
                 ctx.include_stmt = id.include_stmt;
                 ctx.type_name = id.type_name;
                 ctx.namespace = id.namespace;
+                ctx.module = id.module;
                 ctx.member_type = id.member_type;
                 ctx.document_name = doc.name().to_string();
             }

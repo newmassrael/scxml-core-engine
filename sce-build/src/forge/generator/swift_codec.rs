@@ -1299,10 +1299,11 @@ pub(super) fn render(
     env: &minijinja::Environment,
     m: &CodecModel,
     imports: &[ImportContext],
+    options: &crate::ForgeCompileOptions,
 ) -> Result<String, ForgeError> {
     // A codec that writes one CBOR map has none of the positional codec's layout to render.
     if m.encoding == CodecEncoding::Cbor {
-        return crate::forge::cbor_codec::render(env, m, imports, Language::Swift);
+        return crate::forge::cbor_codec::render(env, m, imports, Language::Swift, options);
     }
     // So is a component of content lines (SCE_FORGE.md section 4.6.4), whose line grammar is the
     // runtime's.

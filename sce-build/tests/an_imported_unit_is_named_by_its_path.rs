@@ -196,3 +196,78 @@ fn a_path_rust_cannot_spell_is_refused() {
         "{refused:?}"
     );
 }
+
+/// A record whose field holds a value of the enum, and a CBOR codec whose map holds a list
+/// of the record: the codec imports the record alone and reaches the enum through it.
+const RECORD: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="tagged_entry"
+       sce:event-name="tagged.entry">
+  <sce:import kind="enum" src="what_am_i.scxml" as="Kind"/>
+  <datamodel>
+    <data id="seq" sce:type="uint64" sce:direction="in"/>
+    <data id="kind" sce:type="enum:Kind" sce:direction="in"/>
+  </datamodel>
+</scxml>
+"#;
+
+const CBOR_CODEC: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:encoding="cbor" sce:codec-format="2" name="tagged_list" version="1.0">
+  <sce:import kind="event-schema" src="tagged_entry.scxml" as="Entry"/>
+  <datamodel>
+    <data id="raw" sce:type="bytes" sce:direction="in"/>
+    <data id="seen" sce:type="list&lt;record:Entry&gt;[2]" sce:key="0" sce:direction="out"/>
+  </datamodel>
+</scxml>
+"#;
+
+/// The enum, the record over it and the CBOR codec over the record, written into `dir`;
+/// the codec's document.
+fn cbor_documents(dir: &Path) -> PathBuf {
+    documents(dir);
+    std::fs::write(dir.join("tagged_entry.scxml"), RECORD).expect("the record is written");
+    let codec = dir.join("tagged_list.scxml");
+    std::fs::write(&codec, CBOR_CODEC).expect("the codec is written");
+    codec
+}
+
+#[test]
+fn a_cbor_codec_names_an_enum_it_reaches_through_a_record_by_the_path_the_build_gives() {
+    let dir = TempDir::new().expect("a scratch directory");
+    let codec = cbor_documents(dir.path());
+    let text = generated(
+        &codec,
+        Language::Rust,
+        &naming("what_am_i", "::codecs::what_am_i"),
+    );
+    assert!(text.contains("use ::codecs::what_am_i;"), "{text}");
+    assert!(!text.contains("use super::what_am_i;"), "{text}");
+    // The record the codec imports itself is still its sibling.
+    assert!(text.contains("use super::tagged_entry;"), "{text}");
+
+    // With no mapping the enum is the sibling it was, so the line above is the mapping's.
+    let sibling = generated(&codec, Language::Rust, &ForgeCompileOptions::default());
+    assert!(sibling.contains("use super::what_am_i;"), "{sibling}");
+}
+
+#[test]
+fn a_unit_of_the_test_profile_refuses_a_mapping_of_what_it_imports() {
+    let template = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/test_profile/runtime/any_request.scxml");
+    let refused = refusal(
+        &template,
+        Language::Rust,
+        &naming("job_request", "::records::job_request"),
+    );
+    let GenerateError::UnsupportedFeature { detail, .. } = refused else {
+        panic!("a test template takes a mapping it cannot spell");
+    };
+    assert!(
+        detail.contains("'job_request'") && detail.contains("test profile"),
+        "{detail}"
+    );
+}

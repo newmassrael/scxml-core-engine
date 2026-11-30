@@ -379,6 +379,13 @@ pub struct ImportContext {
     pub member_type: String,
     /// Namespace/package for the imported kind (language-specific).
     pub namespace: String,
+    /// Rust only: the path of the module the imported unit is, which a line
+    /// that brings in another item of the unit names it through
+    /// (`use <module>::<Type>Owned;`): `super::<snake>`, or the module the
+    /// build names for the document (docs/adr/0174, D1). Written by
+    /// [`forge_import_identity`] beside the import line, so no line of the unit
+    /// spells the path itself. Empty on every other lane.
+    pub module: String,
     /// For stateless kinds: the qualified function call expression that replaces
     /// the alias in expressions. E.g., for C++ transform import:
     /// `"SCE::Generated::TransformTemperature::computeTemperature"`.
@@ -1535,6 +1542,8 @@ pub(crate) struct ImportIdentity {
     pub(crate) type_name: String,
     pub(crate) namespace: String,
     pub(crate) member_type: String,
+    /// [`ImportContext::module`].
+    pub(crate) module: String,
 }
 
 /// Single source of truth for the per-language cross-doc identity matrix.
@@ -1565,6 +1574,7 @@ pub(crate) fn forge_import_identity(
             type_name: pascal.clone(),
             namespace: pascal.clone(),
             member_type: pascal,
+            module: String::new(),
         },
         // RFC §synth-5-A: free function / struct in `namespace SCE::Generated::<Pascal>`.
         // A document whose unit the build names by its header (docs/adr/0174,
@@ -1574,6 +1584,7 @@ pub(crate) fn forge_import_identity(
             type_name: pascal.clone(),
             namespace: format!("SCE::Generated::{pascal}"),
             member_type: format!("::SCE::Generated::{pascal}::{pascal}"),
+            module: String::new(),
         },
         // Every imported kind lives in its own sibling package
         // (`com.sce.generated.<snake>`); the wildcard import brings the
@@ -1583,6 +1594,7 @@ pub(crate) fn forge_import_identity(
             type_name: pascal.clone(),
             namespace: pascal.clone(),
             member_type: pascal,
+            module: String::new(),
         },
         // Stateful kinds generate a Pascal-named struct (import the type
         // directly); stateless kinds emit free functions (import the
@@ -1592,17 +1604,23 @@ pub(crate) fn forge_import_identity(
         // A document whose unit the build names by its path (docs/adr/0174, D1)
         // is brought in from there, under the name every reference to it is
         // spelled by, and no sibling of it is written.
-        Language::Rust => ImportIdentity {
-            include_stmt: match crate::forge::extern_unit::path_of(&options.externs, canonical) {
-                Some(path) if is_stateful => format!("use {path}::{pascal};"),
-                Some(path) => rust_extern_use(path, &snake),
-                None if is_stateful => format!("use super::{snake}::{pascal};"),
-                None => format!("use super::{snake};"),
-            },
-            type_name: pascal.clone(),
-            namespace: snake,
-            member_type: pascal,
-        },
+        Language::Rust => {
+            let module = match crate::forge::extern_unit::path_of(&options.externs, canonical) {
+                Some(path) => path.to_string(),
+                None => format!("super::{snake}"),
+            };
+            ImportIdentity {
+                include_stmt: if is_stateful {
+                    format!("use {module}::{pascal};")
+                } else {
+                    rust_module_use(&module, &snake)
+                },
+                type_name: pascal.clone(),
+                namespace: snake,
+                member_type: pascal,
+                module,
+            }
+        }
         // `resolve_imports` validates `go_module_prefix` up front, so a
         // `None` here is an internal invariant violation — the explicit
         // message carries the bug's location.
@@ -1631,6 +1649,7 @@ pub(crate) fn forge_import_identity(
                 type_name: pascal.clone(),
                 namespace: qualifier.clone(),
                 member_type: format!("{qualifier}.{pascal}"),
+                module: String::new(),
             }
         }
         // Stateful kinds expose a dataclass (`from .snake import Pascal`);
@@ -1650,6 +1669,7 @@ pub(crate) fn forge_import_identity(
                 type_name: pascal.clone(),
                 namespace: qualifier,
                 member_type: pascal,
+                module: String::new(),
             }
         }
         // RFC §synth-5-J-1: C11 has no namespace concept — plain
@@ -1662,6 +1682,7 @@ pub(crate) fn forge_import_identity(
             type_name: pascal.clone(),
             namespace: snake.clone(),
             member_type: format!("{snake}_t"),
+            module: String::new(),
         },
     }
 }
@@ -1677,10 +1698,11 @@ fn c_family_include(options: &crate::ForgeCompileOptions, canonical: &str, snake
 }
 
 /// The Rust line that brings the module at `path`, the unit of an imported
-/// document the build names by its path (docs/adr/0174, D1), into scope as
-/// `snake`, the name every reference to the document's unit is qualified by:
-/// the module's own name when it is that, an alias otherwise.
-fn rust_extern_use(path: &str, snake: &str) -> String {
+/// document (its sibling `super::<snake>`, or the module the build names for
+/// it, docs/adr/0174, D1), into scope as `snake`, the name every reference to
+/// the document's unit is qualified by: the module's own name when it is that,
+/// an alias otherwise.
+fn rust_module_use(path: &str, snake: &str) -> String {
     if path.rsplit("::").next() == Some(snake) {
         format!("use {path};")
     } else {
@@ -1897,6 +1919,7 @@ fn resolve_single_import(
         member_name,
         member_type: id.member_type,
         namespace: id.namespace,
+        module: id.module,
         qualified_call: String::new(),
         param_types: Vec::new(),
         ret_type: None,
@@ -2591,6 +2614,7 @@ pub fn generate_cpp_with_imports_and_externs(
             CodecForms::default(),
             &crate::forge::shared_tables::SharedTables::default(),
             &mut None,
+            options,
         )?,
         ForgeDocument::Validator(m) => {
             render_validator(&env, m, imports, crate::generator::Language::Cpp)?
@@ -15014,6 +15038,10 @@ fn body_read_attribute(every: bool, sites: u32) -> &'static str {
 /// 4) hands back, where it is cold, the table its module prints or why it
 /// prints none in `cold`, for the set to read; every other backend passes
 /// the default and prints none.
+// The compile options reach the renderer for the import identity, which a
+// CBOR codec's lines of the documents it reaches are written by
+// (docs/adr/0174, D1); what is printed is chosen by `forms`.
+#[allow(clippy::too_many_arguments)]
 fn render_codec(
     env: &minijinja::Environment,
     m: &CodecModel,
@@ -15022,6 +15050,7 @@ fn render_codec(
     forms: CodecForms,
     set_tables: &crate::forge::shared_tables::SharedTables,
     cold: &mut Option<crate::forge::shared_tables::ColdCodec>,
+    options: &crate::ForgeCompileOptions,
 ) -> Result<String, ForgeError> {
     let CodecForms {
         owned_origin,
@@ -15088,7 +15117,7 @@ fn render_codec(
                 imports,
             )?;
         }
-        let mut text = crate::forge::cbor_codec::render(env, m, imports, lang)?;
+        let mut text = crate::forge::cbor_codec::render(env, m, imports, lang, options)?;
         // ADR 0058: the map's entries are what a value says, whatever holds them.
         if matches!(lang, crate::generator::Language::Rust) {
             let l = LangCtx::new(lang, imports);
@@ -15110,7 +15139,7 @@ fn render_codec(
             // prefix of the module with it (as for a positional codec). A map with no
             // mirror has none to add.
             let origin = if owned_origin {
-                crate::forge::cbor_codec::render_rust_owned_origin(env, m, imports)?
+                crate::forge::cbor_codec::render_rust_owned_origin(env, m, imports, options)?
             } else {
                 None
             };
@@ -18740,16 +18769,12 @@ fn render_codec(
                     .collect(),
             ),
         );
+        // Each named through the module the import identity reached the unit
+        // by (`ImportContext::module`), as its import line is.
         let owned_imports: Vec<serde_json::Value> = imports
             .iter()
             .filter(|i| i.kind == "codec" && i.codec_is_borrowed)
-            .map(|i| {
-                gated_use(
-                    &i.alias,
-                    format!("use super::{}::{}Owned;", i.namespace, i.type_name),
-                )
-                .into()
-            })
+            .map(|i| gated_use(&i.alias, format!("use {}::{}Owned;", i.module, i.type_name)).into())
             .collect();
         ctx.insert(
             "owned_imports".into(),
@@ -18862,11 +18887,7 @@ fn render_codec(
                 .iter()
                 .filter(|i| i.kind == "codec" && named_views.contains(i.alias.as_str()))
                 .map(|i| {
-                    gated_use(
-                        &i.alias,
-                        format!("use super::{}::{}View;", i.namespace, i.type_name),
-                    )
-                    .into()
+                    gated_use(&i.alias, format!("use {}::{}View;", i.module, i.type_name)).into()
                 })
                 .collect();
             ctx.insert(
@@ -31431,6 +31452,7 @@ pub fn generate_kotlin_with_imports(
             CodecForms::default(),
             &crate::forge::shared_tables::SharedTables::default(),
             &mut None,
+            options,
         )?,
         ForgeDocument::Validator(m) => {
             render_validator(&env, m, imports, crate::generator::Language::Kotlin)?
@@ -31707,6 +31729,7 @@ pub fn generate_rust_with_imports_and_externs(
             },
             &options.shared_tables,
             &mut cold_codec,
+            options,
         )?,
         ForgeDocument::Validator(m) => {
             render_validator(&env, m, imports, crate::generator::Language::Rust)?
@@ -36320,6 +36343,7 @@ pub fn generate_go_with_imports(
             CodecForms::default(),
             &crate::forge::shared_tables::SharedTables::default(),
             &mut None,
+            options,
         )?,
         ForgeDocument::Validator(m) => {
             render_validator(&env, m, imports, crate::generator::Language::Go)?
@@ -36633,6 +36657,7 @@ pub fn generate_python_with_imports(
             CodecForms::default(),
             &crate::forge::shared_tables::SharedTables::default(),
             &mut None,
+            options,
         )?,
         ForgeDocument::Validator(m) => {
             render_validator(&env, m, imports, crate::generator::Language::Python)?
@@ -37051,7 +37076,7 @@ pub fn generate_swift_with_imports(
             render_transform(&env, m, imports, Language::Swift, options)?
         }
         ForgeDocument::Validator(m) => render_validator(&env, m, imports, Language::Swift)?,
-        ForgeDocument::Codec(m) => swift_codec::render(&env, m, imports)?,
+        ForgeDocument::Codec(m) => swift_codec::render(&env, m, imports, options)?,
         ForgeDocument::Timer(m) => render_timer(&env, m, imports, Language::Swift)?,
         ForgeDocument::Observer(m) => render_observer(&env, m, imports, Language::Swift)?,
         ForgeDocument::Procedure(m) => render_procedure_swift(&env, m, imports)?,
@@ -37983,6 +38008,7 @@ pub fn generate_c11_with_imports_and_externs(
             CodecForms::default(),
             &crate::forge::shared_tables::SharedTables::default(),
             &mut None,
+            options,
         )?,
         ForgeDocument::Validator(m) => {
             render_validator(&env, m, imports, crate::generator::Language::C11)?
@@ -55706,6 +55732,7 @@ mod tests {
             member_name: String::new(),
             member_type: String::new(),
             namespace: String::new(),
+            module: String::new(),
             qualified_call: String::new(),
             param_types: Vec::new(),
             ret_type: None,
@@ -56661,6 +56688,7 @@ mod tests {
                 member_name: String::new(),
                 member_type: String::new(),
                 namespace: String::new(),
+                module: String::new(),
                 qualified_call: String::new(),
                 param_types: Vec::new(),
                 ret_type: None,
@@ -56745,6 +56773,7 @@ mod tests {
                 member_name: String::new(),
                 member_type: String::new(),
                 namespace: String::new(),
+                module: String::new(),
                 qualified_call: String::new(),
                 param_types: Vec::new(),
                 ret_type: None,

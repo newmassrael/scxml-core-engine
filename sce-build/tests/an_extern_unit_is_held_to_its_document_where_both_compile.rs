@@ -424,3 +424,70 @@ fn check_reaches_the_verdict_generate_reaches_under_the_flag() {
         "generate/extern-unused",
     );
 }
+
+/// A record whose field holds a value of the enum, and a CBOR codec whose map holds a list
+/// of the record, so the codec reaches the enum only through the record.
+const RECORD: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       sce:kind="event-schema"
+       name="tagged_entry"
+       sce:event-name="tagged.entry">
+  <sce:import kind="enum" src="what_am_i.scxml" as="Kind"/>
+  <datamodel>
+    <data id="seq" sce:type="uint64" sce:direction="in"/>
+    <data id="kind" sce:type="enum:Kind" sce:direction="in"/>
+  </datamodel>
+</scxml>
+"#;
+
+const CBOR_CODEC: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:encoding="cbor" sce:codec-format="2" name="tagged_list" version="1.0">
+  <sce:import kind="event-schema" src="tagged_entry.scxml" as="Entry"/>
+  <datamodel>
+    <data id="raw" sce:type="bytes" sce:direction="in"/>
+    <data id="seen" sce:type="list&lt;record:Entry&gt;[2]" sce:key="0" sce:direction="out"/>
+  </datamodel>
+</scxml>
+"#;
+
+#[test]
+fn a_cbor_codec_over_a_record_of_the_named_enum_names_its_path_and_writes_no_copy() {
+    let tmp = tempfile::tempdir().expect("a scratch directory");
+    documents(tmp.path());
+    std::fs::write(tmp.path().join("tagged_entry.scxml"), RECORD).expect("the record is written");
+    let codec = tmp.path().join("tagged_list.scxml");
+    std::fs::write(&codec, CBOR_CODEC).expect("the codec is written");
+    let out = tmp.path().join("out");
+    succeeded(
+        &generate(&codec, &out, &["--with-imports", "--extern", EXTERN]),
+        "the set of the codec, the record and the named enum",
+    );
+    assert!(
+        !out.join("what_am_i.rs").exists(),
+        "the set wrote a copy of the enum the build names by its path"
+    );
+    let read = |file: &str| {
+        std::fs::read_to_string(out.join(file)).unwrap_or_else(|e| panic!("{file} is written: {e}"))
+    };
+    let codec_unit = read("tagged_list.rs");
+    assert!(
+        codec_unit.contains("use ::codecs::what_am_i;"),
+        "{codec_unit}"
+    );
+    assert!(
+        !codec_unit.contains("use super::what_am_i;"),
+        "{codec_unit}"
+    );
+    let record_unit = read("tagged_entry.rs");
+    assert!(
+        record_unit.contains("use ::codecs::what_am_i;"),
+        "{record_unit}"
+    );
+    assert!(
+        record_unit.contains("::codecs::what_am_i::SCE_DOCUMENT_DIGEST =="),
+        "the record that imports the enum does not hold it to its document:\n{record_unit}"
+    );
+}

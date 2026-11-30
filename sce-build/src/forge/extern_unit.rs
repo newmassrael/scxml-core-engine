@@ -98,6 +98,17 @@ pub fn statechart_refused() -> GenerateError {
     ))
 }
 
+/// The refusal of a mapping that names a document a unit of the test profile
+/// imports: such a unit names what it imports through the importer's sibling
+/// module and not through the import identity, so the mapping is refused by
+/// name rather than left to write a path to a sibling the build does not write.
+pub fn test_profile_refused(kind: ForgeKind, document: &str) -> GenerateError {
+    GenerateError::unsupported(format!(
+        "--extern names where the unit of '{document}' lives, and a {kind} of the test \
+         profile does not name an imported unit by its path yet ({RECORD})"
+    ))
+}
+
 /// The mapping held to the lane it is given to, before any document is read: a lane that
 /// does not spell an extern path yet refuses it by name, and a path the lane cannot spell is
 /// refused where it is given.
@@ -528,6 +539,19 @@ mod tests {
         assert!(!written_elsewhere(&BTreeMap::new(), &units[1]));
         let chart = unit("what_am_i", UnitKind::Statechart, Role::Imported, true);
         assert!(!written_elsewhere(&named, &chart));
+    }
+
+    #[test]
+    fn a_unit_of_the_test_profile_refuses_a_mapping_by_name() {
+        let GenerateError::UnsupportedFeature { detail, .. } =
+            test_profile_refused(ForgeKind::TestTemplate, "job_request")
+        else {
+            panic!("a test template's refusal is no refusal of a feature");
+        };
+        assert!(
+            detail.contains("'job_request'") && detail.contains("test-template"),
+            "{detail}"
+        );
     }
 
     #[test]
