@@ -17,10 +17,12 @@
 // An operation the author names as wrapping or saturating (`wrappingSub(a, b)`,
 // `saturatingSub(a, b)`; docs/adr/0063) has a value on every input, in a
 // `may-fail` body or not, and is lowered to the `Wrapping` and `Saturating`
-// helpers, which take no failure record.
+// helpers, which take no failure record. So is `max(a, b)` or `min(a, b)`
+// (SCE_FORGE.md §3.4.2), lowered to the `Lattice` helpers.
 
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -572,6 +574,26 @@ template <typename T> constexpr T neg(T a) noexcept {
 }
 
 }  // namespace Saturating
+
+/// The lattice family (SCE_FORGE.md §3.4.2): the greater and the lesser of two
+/// values of `T`, which is always one of them, so it never leaves the type
+/// and needs no rule. `std::max` and `std::min` at the one type the
+/// generator names, so the comparison never crosses a conversion; a call
+/// evaluates each operand once, and the value is returned, not a reference to
+/// an operand that may be a temporary.
+namespace Lattice {
+
+template <typename T> constexpr T max(T a, T b) noexcept {
+    static_assert(Detail::kFixedWidthInteger<T>, "max is defined here for the fixed-width integer types");
+    return std::max<T>(a, b);
+}
+
+template <typename T> constexpr T min(T a, T b) noexcept {
+    static_assert(Detail::kFixedWidthInteger<T>, "min is defined here for the fixed-width integer types");
+    return std::min<T>(a, b);
+}
+
+}  // namespace Lattice
 
 // A shift (SCE_FORGE.md §3.4.1, "The width of a shift"): for a type `T` of
 // width W and a count n at least 0, the exact result reduced to W, which has a
