@@ -517,12 +517,23 @@ use {{ ft.path }} as {{ ft.name }};
         Row { read: {{ ft_read(row.read) }}, gate: {{ ft_gate(row.gate) }} },
 {% endfor %}
     ];
-{% if ft.derived %}
+{% if ft.derived or ft.bounds %}
     const DERIVED: &[Derive] = &[
 {% for d in ft.derived %}
         Derive { into: {{ ft_bits(d.into) }}, from: Derived::{{ d.from.kind }}({{ d.from.row }}) },
 {% endfor %}
     ];
+{% endif %}
+{# docs/adr/0173 decision 2: the bound of each byte string or text the encode
+   refuses a value past, which the runtime's bounded writer holds it to. #}
+{% if ft.bounds %}
+    const BOUNDS: &[BoundAt] = &[
+{% for b in ft.bounds %}
+        BoundAt { row: {{ b.row }}, bound: RowBound { min: {{ b.min }}, max: {{ b.max }} } },
+{% endfor %}
+    ];
+    FieldTable::with_bounds(ROWS, DERIVED, BOUNDS)
+{% elif ft.derived %}
     FieldTable::with_derived(ROWS, DERIVED)
 {% else %}
     FieldTable::new(ROWS)

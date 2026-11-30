@@ -23,6 +23,7 @@
 
 use crate::filters;
 use crate::forge::codec_roles::ElementId;
+use crate::forge::codec_totality::RefusalKind;
 use crate::forge::encode_plan::{self, Absent, EncodePlan, Measured, Narrow, NumberInto, Offset};
 use crate::forge::model::{
     BitSize, CodecEncoding, CodecField, CodecModel, Endian, PresentIfPredicate, PresentIfScope,
@@ -99,23 +100,31 @@ impl PrintedTable {
         self.rows.iter().any(|row| matches!(row.gate, Gate::Any(_)))
     }
 
-    /// What the table is, row for row: its rows and the numbers its write
-    /// derives (`derived`), with no name of the codec's. Two codecs of a set
-    /// whose tables are the same are one table (docs/adr/0155 section 4).
-    pub(super) fn rows_key(&self, derived: &[Derive]) -> String {
+    /// What the table is, row for row: its rows, the numbers its write
+    /// derives (`derived`) and the bounds it writes within (`bounds`), with no
+    /// name of the codec's. Two codecs of a set whose tables are the same are
+    /// one table (docs/adr/0155 section 4).
+    pub(super) fn rows_key(&self, derived: &[Derive], bounds: &[RowBound]) -> String {
         serde_json::json!({
             "rows": self.rows.iter().map(Row::context).collect::<Vec<_>>(),
             "derived": derived.iter().map(|derive| derive.context()).collect::<Vec<_>>(),
+            "bounds": bounds.iter().map(RowBound::context).collect::<Vec<_>>(),
         })
         .to_string()
     }
 
     /// What the codec template prints the table and the value's stores from
-    /// (`field_table`): the rows and the numbers the encode derives where the
-    /// codec is written by the runtime's one writer over its table
-    /// (`derived`, docs/adr/0155 section 3), where the `static` is
-    /// (`home`, section 4), and the stores by the index of each row.
-    pub(super) fn context(&self, derived: &[Derive], home: &TableHome) -> serde_json::Value {
+    /// (`field_table`): the rows, the numbers the encode derives and the
+    /// bounds it refuses a value past where the codec is written by the
+    /// runtime's one writer over its table (`derived`, docs/adr/0155 section 3;
+    /// `bounds`, docs/adr/0173 decision 2), where the `static` is (`home`,
+    /// section 4), and the stores by the index of each row.
+    pub(super) fn context(
+        &self,
+        derived: &[Derive],
+        bounds: &[RowBound],
+        home: &TableHome,
+    ) -> serde_json::Value {
         let (home, path) = match home {
             TableHome::Own => ("own", None),
             TableHome::Lent => ("lent", None),
@@ -127,6 +136,11 @@ impl PrintedTable {
         }
         if !derived.is_empty() {
             uses.extend(["Derive", "Derived"]);
+        } else if !bounds.is_empty() {
+            uses.push("Derive");
+        }
+        if !bounds.is_empty() {
+            uses.extend(["BoundAt", "RowBound"]);
         }
         uses.sort_unstable();
         serde_json::json!({
@@ -138,6 +152,7 @@ impl PrintedTable {
             "uses": uses.join(", "),
             "rows": self.rows.iter().map(Row::context).collect::<Vec<_>>(),
             "derived": derived.iter().map(|derive| derive.context()).collect::<Vec<_>>(),
+            "bounds": bounds.iter().map(RowBound::context).collect::<Vec<_>>(),
             "stores": self.stores,
         })
     }
@@ -848,9 +863,116 @@ impl Derive {
     }
 }
 
+/// The bound a byte string or a text row is written within, which the encode
+/// refuses a value past (docs/adr/0173 decision 2): the runtime's `BoundAt`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct RowBound {
+    /// The row of the byte string or the text.
+    pub(super) row: usize,
+    /// The fewest bytes.
+    pub(super) min: u64,
+    /// The most bytes.
+    pub(super) max: u64,
+    /// The element the totality analysis names the refusal at: the number that
+    /// counts the row, which holds no more than `max`.
+    pub(super) element: String,
+}
+
+impl RowBound {
+    /// The bound as the template prints a runtime `BoundAt` of it.
+    fn context(&self) -> serde_json::Value {
+        serde_json::json!({ "row": self.row, "min": self.min, "max": self.max })
+    }
+}
+
+/// The bounds the encode of `plan` refuses a value past, each of a byte string
+/// or a text row of `table` (docs/adr/0173 decision 2), or why the codec keeps
+/// its write printed: a refusal that is no row's bound
+/// ([`NotWrittenByTable::MayRefuse`]).
+///
+/// A row's bound is a `LengthOutOfRange` at the number that counts a counted
+/// row, the count of its bytes checked into the number's type: the printed
+/// encode refuses a count past the largest the type holds, before its first
+/// byte, and so does the runtime's bounded writer. Any other refusal (a gate the
+/// value may disagree with, two sources of one number, a codec it holds that
+/// refuses) is the printed encode's alone.
+pub(super) fn bounds(
+    plan: &EncodePlan<'_>,
+    table: &PrintedTable,
+) -> Result<Vec<RowBound>, NotWrittenByTable> {
+    let m = plan.model;
+    let mut bounds: Vec<RowBound> = Vec::new();
+    for refusal in plan.totality.refusals() {
+        let bound = if refusal.kind == RefusalKind::LengthOutOfRange {
+            plan.derivations
+                .iter()
+                .find_map(|planned| count_bound(m, table, planned, &refusal.element))
+        } else {
+            None
+        };
+        let bound = bound.ok_or(NotWrittenByTable::MayRefuse)?;
+        if !bounds.contains(&bound) {
+            bounds.push(bound);
+        }
+    }
+    bounds.sort_by_key(|bound| bound.row);
+    Ok(bounds)
+}
+
+/// The bound of the counted row the derivation `planned` counts, where it is
+/// the number `element` checked into its field's type: its one measure the
+/// bytes of a counted row the field counts, with no offset.
+fn count_bound(
+    m: &CodecModel,
+    table: &PrintedTable,
+    planned: &encode_plan::Derived<'_>,
+    element: &str,
+) -> Option<RowBound> {
+    let (ElementId::Field(_), encode_plan::Derive::Number(derived)) =
+        (&planned.element, &planned.by)
+    else {
+        return None;
+    };
+    if planned.element.to_string() != element {
+        return None;
+    }
+    let [measure] = derived.measures.as_slice() else {
+        return None;
+    };
+    let Measured::Bytes {
+        field: content,
+        offset: Offset::None,
+    } = &measure.of
+    else {
+        return None;
+    };
+    let NumberInto::Field {
+        field: into,
+        narrow: Narrow::Checked,
+        ..
+    } = &derived.into
+    else {
+        return None;
+    };
+    let count = m.fields.iter().position(|f| f.id == into.id)?;
+    let counted = m.fields.iter().position(|f| f.id == content.id)?;
+    if !matches!(table.rows.get(counted)?.kind, Kind::Counted { len, .. } if len == count) {
+        return None;
+    }
+    let (_, width) = unsigned(&m.fields[count].sce_type)?;
+    Some(RowBound {
+        row: counted,
+        min: 0,
+        max: u64::MAX >> (u64::BITS - width),
+        element: element.to_string(),
+    })
+}
+
 /// The numbers the encode of `plan` derives, each as a derive of a row of
 /// `table` the runtime's writer computes (docs/adr/0155 section 3), or why
-/// the codec keeps its write printed: a derivation no row states.
+/// the codec keeps its write printed: a derivation no row states. A count
+/// checked into its field's type is a derive where its row's bound is among
+/// `bounds` ([`bounds`]), which the writer holds the count to first.
 ///
 /// A flag set exactly where one field is present and the count of bytes of a
 /// byte string or a text a row counts are derives of rows; a count of a list's
@@ -862,15 +984,17 @@ impl Derive {
 pub(super) fn derives(
     plan: &EncodePlan<'_>,
     table: &PrintedTable,
+    bounds: &[RowBound],
 ) -> Result<Vec<Derive>, NotWrittenByTable> {
     let m = plan.model;
     let mut derives: Vec<Derive> = Vec::new();
     for planned in &plan.derivations {
         let element = planned.element.to_string();
-        let derive = derive_of(m, table, planned).map_err(|form| NotWrittenByTable::Derive {
-            element: element.clone(),
-            form,
-        })?;
+        let derive =
+            derive_of(m, table, planned, bounds).map_err(|form| NotWrittenByTable::Derive {
+                element: element.clone(),
+                form,
+            })?;
         let Some(derive) = derive else {
             continue;
         };
@@ -901,10 +1025,13 @@ pub(super) fn derives(
 
 /// The derive of a row the derivation `planned` is, `None` where it is no
 /// number of the codec's own (a chain's end flag), or what no row states of it.
+/// A count checked into its field's type is one where the counted row's bound
+/// is among `bounds`.
 fn derive_of(
     m: &CodecModel,
     table: &PrintedTable,
     planned: &encode_plan::Derived<'_>,
+    bounds: &[RowBound],
 ) -> Result<Option<Derive>, UnstatedDerive> {
     let row_of = |id: &str| {
         m.fields
@@ -961,9 +1088,6 @@ fn derive_of(
             else {
                 return Err(UnstatedDerive::IntoFlag);
             };
-            if *narrow == Narrow::Checked {
-                return Err(UnstatedDerive::Narrowed);
-            }
             if !matches!(absent, Absent::Never | Absent::Zero) {
                 return Err(UnstatedDerive::StatedWhereAbsent);
             }
@@ -972,6 +1096,11 @@ fn derive_of(
             let counted = row_of(&content.id)?;
             if !matches!(table.rows[counted].kind, Kind::Counted { len, .. } if len == count) {
                 return Err(UnstatedDerive::CountsOtherRow);
+            }
+            // A count its field's type may not hold is written where the
+            // counted row's bound holds it there (docs/adr/0173 decision 2).
+            if *narrow == Narrow::Checked && !bounds.iter().any(|bound| bound.row == counted) {
+                return Err(UnstatedDerive::Narrowed);
             }
             Derive {
                 into: Bits::whole(Place::Row(count)),
@@ -1089,7 +1218,7 @@ mod tests {
                 },
             ]
         );
-        let context = table.context(&[], &TableHome::Own);
+        let context = table.context(&[], &[], &TableHome::Own);
         let stores = &context["stores"];
         assert_eq!(
             stores["number"],
@@ -1201,7 +1330,7 @@ mod tests {
                 },
             ]
         );
-        let context = table.context(&[], &TableHome::Own);
+        let context = table.context(&[], &[], &TableHome::Own);
         let stores = &context["stores"];
         let binding = serde_json::json!({
             "binding": "let header: u8 = inputs.first().copied().unwrap_or(0) as u8;",
@@ -1284,7 +1413,7 @@ mod tests {
                 gate: Gate::Any(vec![Gate::Set(flag(0)), Gate::Set(flag(1))]),
             }
         );
-        let context = table.context(&[], &TableHome::Own);
+        let context = table.context(&[], &[], &TableHome::Own);
         assert_eq!(
             context["rows"][1]["gate"],
             serde_json::json!({
@@ -1405,7 +1534,7 @@ mod tests {
             !table.gates_by_disjunction(),
             "a table whose gates are each one bit says no disjunction"
         );
-        let context = table.context(&[], &TableHome::Own);
+        let context = table.context(&[], &[], &TableHome::Own);
         let stores = &context["stores"]["read"];
         assert_eq!(
             (&stores[0]["kinds"], &stores[1]["kinds"]),
@@ -1522,7 +1651,7 @@ mod tests {
             .unwrap_or_else(|why| panic!("not a table: {why}"));
         let plan = EncodePlan::of(&m, &[]);
         let derived =
-            derives(&plan, &table).unwrap_or_else(|why| panic!("no derive of rows: {why:?}"));
+            derives(&plan, &table, &[]).unwrap_or_else(|why| panic!("no derive of rows: {why:?}"));
         let flag = Derive {
             into: Bits {
                 from: Place::Row(0),
@@ -1538,7 +1667,7 @@ mod tests {
         assert_eq!(derived.len(), 2, "{derived:?}");
         assert!(derived.contains(&flag), "{derived:?}");
         assert!(derived.contains(&count), "{derived:?}");
-        let context = table.context(&derived, &TableHome::Own);
+        let context = table.context(&derived, &[], &TableHome::Own);
         assert_eq!(
             context["uses"],
             serde_json::json!("Bits, Derive, Derived, FieldTable, Gate, Read, Row, Source"),
@@ -1558,7 +1687,7 @@ mod tests {
             ]),
             "{context}"
         );
-        let read_only = table.context(&[], &TableHome::Own);
+        let read_only = table.context(&[], &[], &TableHome::Own);
         assert_eq!(
             (&read_only["derived"], &read_only["home"]),
             (&serde_json::json!([]), &serde_json::json!("own")),
@@ -1567,20 +1696,21 @@ mod tests {
         // docs/adr/0155 section 4: what the table is names no codec, so two
         // codecs of the same rows have one; the first lends its `static` to
         // the set, and a later one names it in place of one of its own.
-        let rows = table.rows_key(&derived);
+        let rows = table.rows_key(&derived, &[]);
         assert!(
             rows.contains("\"derived\"") && !rows.contains("PRESENT_IF_STRING"),
             "{rows}"
         );
         assert_ne!(
             rows,
-            table.rows_key(&[]),
+            table.rows_key(&[], &[]),
             "the derived numbers are no part of the rows"
         );
-        let lent = table.context(&derived, &TableHome::Lent);
+        let lent = table.context(&derived, &[], &TableHome::Lent);
         assert_eq!(lent["home"], serde_json::json!("lent"), "{lent}");
         let borrowed = table.context(
             &derived,
+            &[],
             &TableHome::Borrowed {
                 path: "super::codec_a::CODEC_A_FIELDS".to_string(),
                 rows,
@@ -1619,7 +1749,7 @@ mod tests {
             ]),
         ];
         let table = lowered(&m, &wire).unwrap_or_else(|why| panic!("not a table: {why}"));
-        let why = derives(&EncodePlan::of(&m, &[]), &table)
+        let why = derives(&EncodePlan::of(&m, &[]), &table, &[])
             .expect_err("a flag set where its field is absent is no derive");
         assert!(
             matches!(
@@ -1631,6 +1761,76 @@ mod tests {
             ),
             "{why:?}"
         );
+    }
+
+    /// A codec whose encode refuses nothing has no bound to write within, and
+    /// the bounds a table is written within are printed as the runtime's
+    /// `BoundAt`, part of what the table is (docs/adr/0173 decision 2).
+    #[test]
+    fn a_bound_is_printed_with_the_table_and_is_part_of_its_rows() {
+        let m = codec("codec_present_if_string");
+        let table = lowered(&m, &present_if_string_wire())
+            .unwrap_or_else(|why| panic!("not a table: {why}"));
+        let plan = EncodePlan::of(&m, &[]);
+        assert_eq!(bounds(&plan, &table), Ok(Vec::new()));
+        let derived =
+            derives(&plan, &table, &[]).unwrap_or_else(|why| panic!("no derive of rows: {why:?}"));
+        let bound = RowBound {
+            row: 2,
+            min: 0,
+            max: 255,
+            element: "text_len".to_string(),
+        };
+        let context = table.context(&derived, std::slice::from_ref(&bound), &TableHome::Own);
+        assert_eq!(
+            context["uses"],
+            serde_json::json!(
+                "Bits, BoundAt, Derive, Derived, FieldTable, Gate, Read, Row, RowBound, Source"
+            ),
+            "{context}"
+        );
+        assert_eq!(
+            context["bounds"],
+            serde_json::json!([{ "row": 2, "min": 0, "max": 255 }]),
+            "{context}"
+        );
+        assert_ne!(
+            table.rows_key(&derived, std::slice::from_ref(&bound)),
+            table.rows_key(&derived, &[]),
+            "two tables of the same rows and other bounds are two tables"
+        );
+    }
+
+    /// A refusal that is no row's bound keeps the codec's write printed, and
+    /// says so by name: two byte strings one count measures may disagree
+    /// about it, which no bound of a row states (docs/adr/0173 decision 2).
+    #[test]
+    fn a_refusal_that_is_no_rows_bound_keeps_the_write_printed() {
+        let m = codec("codec_length_shared");
+        let wire = [
+            context(&[
+                ("id", "span_len"),
+                (
+                    "present_if_decode_stmt",
+                    "let span_len = { let raw = cursor.take_array::<1>(); raw[0] };",
+                ),
+            ]),
+            context(&[
+                ("id", "alpha"),
+                ("present_if_decode_stmt", "let alpha = None;"),
+            ]),
+            context(&[
+                ("id", "beta"),
+                ("present_if_decode_stmt", "let beta = None;"),
+            ]),
+        ];
+        let table = lowered(&m, &wire).unwrap_or_else(|why| panic!("not a table: {why}"));
+        let plan = EncodePlan::of(&m, &[]);
+        assert!(
+            !plan.totality.is_total(),
+            "codec_length_shared refuses a value"
+        );
+        assert_eq!(bounds(&plan, &table), Err(NotWrittenByTable::MayRefuse));
     }
 
     /// A local is named where it stands alone, not as a member or a part of

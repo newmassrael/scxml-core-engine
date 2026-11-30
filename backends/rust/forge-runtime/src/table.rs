@@ -267,13 +267,55 @@ impl Derive {
     }
 }
 
+/// The lengths a byte string or a text is written within, `min..=max` bytes:
+/// the bound the encode refuses a value past, with `LengthOutOfRange` as the
+/// printed encode refuses it (docs/adr/0173, decision 2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RowBound {
+    /// The fewest bytes.
+    pub min: u64,
+    /// The most bytes.
+    pub max: u64,
+}
+
+impl RowBound {
+    /// Whether `count` bytes lie within the bound.
+    const fn holds(self, count: u64) -> bool {
+        count >= self.min && count <= self.max
+    }
+}
+
+/// The bound of the byte string or the text of the row `row`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BoundAt {
+    /// The row, a [`Read::Bytes`] or a [`Read::Text`].
+    pub row: u8,
+    /// Its bound.
+    pub bound: RowBound,
+}
+
+impl BoundAt {
+    /// Whether the bound is of a byte string or a text row of the `rows`, and
+    /// its fewest bytes are no more than its most.
+    const fn within(self, rows: &[Row]) -> bool {
+        let at = self.row as usize;
+        at < rows.len()
+            && matches!(rows[at].read, Read::Bytes { .. } | Read::Text { .. })
+            && self.bound.min <= self.bound.max
+    }
+}
+
 /// The fields of a cold codec in wire order, read by [`read_table`] and written
-/// by [`write_table`] (docs/adr/0155), and the numbers its encode derives. Made
-/// by [`FieldTable::new`] or [`FieldTable::with_derived`] only, which check it.
+/// by [`write_table`] (docs/adr/0155), the numbers its encode derives, and the
+/// bounds its encode refuses a value past, which [`write_table_bounded`] writes
+/// it within (docs/adr/0173, decision 2). Made by [`FieldTable::new`],
+/// [`FieldTable::with_derived`] or [`FieldTable::with_bounds`] only, which
+/// check it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FieldTable {
     rows: &'static [Row],
     derived: &'static [Derive],
+    bounds: &'static [BoundAt],
 }
 
 impl FieldTable {
@@ -289,6 +331,17 @@ impl FieldTable {
     /// checked to write into a row of the table and to be computed from rows of
     /// it.
     pub const fn with_derived(rows: &'static [Row], derived: &'static [Derive]) -> Self {
+        Self::with_bounds(rows, derived, &[])
+    }
+
+    /// [`Self::with_derived`] of a codec whose encode refuses a byte string or a
+    /// text past its bound, each of `bounds` checked to be of a byte string or
+    /// a text row of the table and to hold some length.
+    pub const fn with_bounds(
+        rows: &'static [Row],
+        derived: &'static [Derive],
+        bounds: &'static [BoundAt],
+    ) -> Self {
         assert!(
             rows.len() <= TABLE_ROWS,
             "a field table holds at most TABLE_ROWS rows"
@@ -313,12 +366,30 @@ impl FieldTable {
             );
             d += 1;
         }
-        Self { rows, derived }
+        let mut b = 0;
+        while b < bounds.len() {
+            assert!(
+                bounds[b].within(rows),
+                "a bound is of a byte string or a text row of the table, its least no more than its most"
+            );
+            b += 1;
+        }
+        Self {
+            rows,
+            derived,
+            bounds,
+        }
     }
 
     /// The rows, in wire order.
     pub const fn rows(&self) -> &'static [Row] {
         self.rows
+    }
+
+    /// The bounds the encode refuses a value past, which
+    /// [`write_table_bounded`] writes the table within.
+    pub const fn bounds(&self) -> &'static [BoundAt] {
+        self.bounds
     }
 }
 
@@ -588,10 +659,76 @@ impl<E: core::fmt::Debug> SceSink for DynSink<'_, E> {
     }
 }
 
+/// What [`write_table_bounded`] answers where it does not write: a bound of
+/// the table refused the value before the first byte, as the printed encode
+/// refuses it, or the sink refused a write (docs/adr/0173, decision 2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TableRefusal<E> {
+    /// A byte string or a text past its row's bound: `LengthOutOfRange`.
+    Bound(CodecError),
+    /// The sink's refusal.
+    Sink(E),
+}
+
+impl<E> From<TableRefusal<E>> for CodecError
+where
+    CodecError: From<E>,
+{
+    fn from(refused: TableRefusal<E>) -> Self {
+        match refused {
+            TableRefusal::Bound(error) => error,
+            TableRefusal::Sink(error) => CodecError::from(error),
+        }
+    }
+}
+
 /// Write the fields of `table` that `src` says into `sink`, the codec being
 /// handed `inputs`: the write of every cold codec whose encode refuses no
 /// value, one function for every table and sink error (docs/adr/0155 section
 /// 3).
+///
+/// The only error is the sink's (docs/adr/0065): a byte string or a text is
+/// held to its row's bound by its type in every codec whose encode refuses no
+/// value. A table whose encode refuses a value past a bound is written by
+/// [`write_table_bounded`]; both are the one walker `write_rows`.
+pub fn write_table<E: core::fmt::Debug>(
+    sink: &mut dyn SceSink<Error = E>,
+    table: &FieldTable,
+    inputs: &[u64],
+    src: &dyn TableSource<E>,
+) -> Result<(), E> {
+    debug_assert!(
+        table.bounds.is_empty(),
+        "a table with a bound is written by write_table_bounded"
+    );
+    write_rows(sink, table, inputs, src, &[]).map(|_| ())
+}
+
+/// Write the fields of `table` that `src` says into `sink` within the table's
+/// bounds (docs/adr/0173, decision 2): the write of a cold codec whose encode
+/// refuses a value past the bound of a byte string or a text, and nothing else.
+///
+/// Every bound of a row whose gate is open is checked before the first byte
+/// is written, so a refused value writes nothing, as the printed encode
+/// refuses it; the refusal is `TableRefusal::Bound(LengthOutOfRange)`, and a
+/// refusal of the sink is `TableRefusal::Sink`.
+pub fn write_table_bounded<E: core::fmt::Debug>(
+    sink: &mut dyn SceSink<Error = E>,
+    table: &FieldTable,
+    inputs: &[u64],
+    src: &dyn TableSource<E>,
+) -> Result<(), TableRefusal<E>> {
+    match write_rows(sink, table, inputs, src, table.bounds) {
+        Ok(None) => Ok(()),
+        Ok(Some(refused)) => Err(TableRefusal::Bound(refused)),
+        Err(error) => Err(TableRefusal::Sink(error)),
+    }
+}
+
+/// The one walker of [`write_table`] and [`write_table_bounded`]: the rows of
+/// `table` that `src` says, written into `sink` where each of `bounds` holds,
+/// answering the bound's refusal (`Some`) with nothing written where one does
+/// not.
 ///
 /// The number of each row is the value's, or the count of its bytes, with the
 /// bits each of the table's derives computes written over it; then each row is
@@ -599,16 +736,15 @@ impl<E: core::fmt::Debug> SceSink for DynSink<'_, E> {
 /// the one rule [`read_table`] reads it by, so a frame written is read back
 /// row for row. A body row's number is zero here: a table whose gate reads the
 /// kinds a chain's read answers is read by its table and written by its
-/// printed encode. The only error is the sink's (docs/adr/0065): a byte string or
-/// a text is held to its row's bound by its type in every codec whose encode
-/// refuses no value, which is the only codec a table is written for.
+/// printed encode.
 #[inline(never)]
-pub fn write_table<E: core::fmt::Debug>(
+fn write_rows<E: core::fmt::Debug>(
     sink: &mut dyn SceSink<Error = E>,
     table: &FieldTable,
     inputs: &[u64],
     src: &dyn TableSource<E>,
-) -> Result<(), E> {
+    bounds: &[BoundAt],
+) -> Result<Option<CodecError>, E> {
     let mut frame = [0u64; TABLE_ROWS];
     for ((at, row), slot) in table.rows.iter().enumerate().zip(frame.iter_mut()) {
         *slot = match row.read {
@@ -629,6 +765,16 @@ pub fn write_table<E: core::fmt::Debug>(
                 let bits = (value & derive.into.mask).checked_shl(shift).unwrap_or(0);
                 *slot = (*slot & !place) | bits;
             }
+        }
+    }
+    for held in bounds {
+        let at = usize::from(held.row);
+        let open = table
+            .rows
+            .get(at)
+            .is_some_and(|row| row.gate.open(&frame, inputs));
+        if open && !held.bound.holds(src.byte_count(at) as u64) {
+            return Ok(Some(CodecError::LengthOutOfRange));
         }
     }
     for (at, row) in table.rows.iter().enumerate() {
@@ -653,7 +799,7 @@ pub fn write_table<E: core::fmt::Debug>(
             }
         }
     }
-    Ok(())
+    Ok(None)
 }
 
 /// An unsigned integer of `bytes` bytes, 1 to 8, in its byte order.
@@ -872,7 +1018,7 @@ pub fn read_chain_table<'f>(
 mod tests {
     use super::*;
     use crate::bounded::{ByteRun, Entries, Gathered};
-    use crate::codec::SliceSink;
+    use crate::codec::{CountSink, SliceSink};
 
     /// What a test value's stores were handed, by row.
     #[derive(Debug, Default, PartialEq)]
@@ -1545,6 +1691,139 @@ mod tests {
             from: Derived::Present(0),
         }];
         let _ = FieldTable::with_derived(ROWS, &INTO_INPUT);
+    }
+
+    /// A byte string the codec's input 0 gates, counted by the byte before it,
+    /// which the encode derives, and written within 1 to 3 bytes.
+    const COUNTED_ROWS: &[Row] = &[
+        Row {
+            read: Read::Uint {
+                bytes: 1,
+                big: true,
+            },
+            gate: Gate::Set(Bits::range(Source::Input(0), 0, 1)),
+        },
+        Row {
+            read: Read::Bytes {
+                len: Bits::whole(Source::Row(0)),
+                max: 255,
+            },
+            gate: Gate::Set(Bits::range(Source::Input(0), 0, 1)),
+        },
+    ];
+
+    const COUNTED_DERIVED: &[Derive] = &[Derive {
+        into: Bits::whole(Source::Row(0)),
+        from: Derived::Count(1),
+    }];
+
+    const COUNTED_BOUNDS: &[BoundAt] = &[BoundAt {
+        row: 1,
+        bound: RowBound { min: 1, max: 3 },
+    }];
+
+    static COUNTED: FieldTable =
+        FieldTable::with_bounds(COUNTED_ROWS, COUNTED_DERIVED, COUNTED_BOUNDS);
+
+    /// The value of [`COUNTED`]: its byte string as a run of slices.
+    struct Run(Gathered<'static>);
+
+    impl<E: core::fmt::Debug> TableSource<E> for Run {
+        fn byte_count(&self, row: usize) -> usize {
+            assert_eq!(row, 1);
+            self.0.entry_count()
+        }
+
+        fn write_bytes(&self, row: usize, sink: &mut dyn SceSink<Error = E>) -> Result<(), E> {
+            assert_eq!(row, 1);
+            self.0.write_to(sink)
+        }
+    }
+
+    #[test]
+    fn a_bounded_table_writes_a_value_within_its_bound_as_the_unbounded_walker_would() {
+        const TWO: &[&[u8]] = &[&[0xAA], &[0xBB]];
+        let mut buf = [0u8; 8];
+        let mut sink = SliceSink::new(&mut buf);
+        assert_eq!(
+            write_table_bounded(&mut sink, &COUNTED, &[1], &Run(Gathered::new(TWO))),
+            Ok(())
+        );
+        let n = sink.position();
+        assert_eq!(&buf[..n], &[0x02, 0xAA, 0xBB]);
+        assert_eq!(COUNTED.bounds(), COUNTED_BOUNDS);
+    }
+
+    #[test]
+    fn a_value_past_a_bound_is_refused_before_the_first_byte_is_written() {
+        const FOUR: &[&[u8]] = &[&[1, 2], &[3, 4]];
+        const NONE: &[&[u8]] = &[];
+        for (pieces, said) in [(FOUR, "past its most"), (NONE, "below its least")] {
+            let mut buf = [0u8; 8];
+            let mut sink = SliceSink::new(&mut buf);
+            assert_eq!(
+                write_table_bounded(&mut sink, &COUNTED, &[1], &Run(Gathered::new(pieces))),
+                Err(TableRefusal::Bound(CodecError::LengthOutOfRange)),
+                "a byte string {said}"
+            );
+            assert_eq!(sink.position(), 0, "a byte string {said} wrote a byte");
+        }
+    }
+
+    #[test]
+    fn the_bound_of_a_row_its_gate_closes_is_not_asked() {
+        // Input 0 clear: neither row is written, and the four bytes the value
+        // holds are not held to the bound.
+        const FOUR: &[&[u8]] = &[&[1, 2, 3, 4]];
+        let mut buf = [0u8; 8];
+        let mut sink = SliceSink::new(&mut buf);
+        assert_eq!(
+            write_table_bounded(&mut sink, &COUNTED, &[0], &Run(Gathered::new(FOUR))),
+            Ok(())
+        );
+        assert_eq!(sink.position(), 0);
+    }
+
+    #[test]
+    fn a_refusal_of_the_sink_is_the_sinks_and_each_refusal_is_a_codec_error() {
+        const TWO: &[&[u8]] = &[&[0xAA, 0xBB]];
+        let mut buf = [0u8; 2];
+        let mut sink = SliceSink::new(&mut buf);
+        let refused = write_table_bounded(&mut sink, &COUNTED, &[1], &Run(Gathered::new(TWO)));
+        assert_eq!(refused, Err(TableRefusal::Sink(CodecError::BufferOverflow)));
+        assert_eq!(
+            refused.map_err(CodecError::from),
+            Err(CodecError::BufferOverflow)
+        );
+        // A sink that cannot refuse: the only refusal left is the bound's.
+        const FOUR: &[&[u8]] = &[&[1, 2, 3, 4]];
+        let mut count = CountSink::new();
+        let refused = write_table_bounded(&mut count, &COUNTED, &[1], &Run(Gathered::new(FOUR)));
+        assert_eq!(
+            refused.map_err(CodecError::from),
+            Err(CodecError::LengthOutOfRange)
+        );
+        assert!(count.is_empty());
+    }
+
+    #[test]
+    #[should_panic(expected = "a bound is of a byte string or a text row of the table")]
+    fn a_bound_of_a_number_row_is_refused() {
+        const OF_NUMBER: &[BoundAt] = &[BoundAt {
+            row: 0,
+            bound: RowBound { min: 0, max: 3 },
+        }];
+        let _ = FieldTable::with_bounds(COUNTED_ROWS, COUNTED_DERIVED, OF_NUMBER);
+    }
+
+    #[test]
+    #[should_panic(expected = "its least no more than its most")]
+    fn a_bound_that_holds_no_length_is_refused() {
+        const EMPTY: &[BoundAt] = &[BoundAt {
+            row: 1,
+            bound: RowBound { min: 4, max: 3 },
+        }];
+        let _ = FieldTable::with_bounds(COUNTED_ROWS, COUNTED_DERIVED, EMPTY);
     }
 
     /// An entry of one byte, and one more where its low bit is set; its high

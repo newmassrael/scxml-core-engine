@@ -67,7 +67,12 @@ fn declarations(code: &str) -> Vec<&str> {
 }
 
 /// The calls of the runtime's walkers, none of which a hot body makes.
-const WALKERS: [&str; 3] = ["read_table(", "write_table(", "read_chain_table("];
+const WALKERS: [&str; 4] = [
+    "read_table(",
+    "write_table(",
+    "write_table_bounded(",
+    "read_chain_table(",
+];
 
 /// Every codec of the request's set.
 const SET: [&str; 11] = [
@@ -394,6 +399,52 @@ const ROOT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 </scxml>
 "#;
 
+/// What the codec `name`, whose document is `text`, generates for Rust in a
+/// set of two whose one hot root is [`ROOT`], which reads no other codec, so
+/// the codec is cold.
+fn cold_output(name: &str, text: &str) -> sce_build::generator::GeneratedOutput {
+    let dir = std::env::temp_dir().join(format!("sce_{name}_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a directory for the set");
+    let file = format!("{name}.scxml");
+    let names = ["codec_cold_root.scxml", file.as_str()];
+    for (file, body) in names.iter().zip([ROOT, text]) {
+        std::fs::write(dir.join(file), body).expect("a document of the set");
+    }
+    let documents: Vec<String> = names
+        .iter()
+        .map(|file| dir.join(file).display().to_string())
+        .collect();
+    let sites = BodyReadSites::of_documents(&documents, &[], |_| false);
+    let hot = sites
+        .hot_codecs(["codec_cold_root"])
+        .unwrap_or_else(|e| panic!("codec_cold_root is a codec of the set: {e}"));
+    assert!(!hot.is_hot(name), "the root reads {name}");
+    let named = ForgeCompileOptions {
+        inline_decode: InlineDecode::Codecs(hot),
+        body_reads: sites,
+        ..ForgeCompileOptions::default()
+    };
+    let output = sce_build::compile_forge_with_imports(
+        text,
+        DocumentLabel::symmetric(name),
+        Language::Rust,
+        &dir,
+        &named,
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    output.unwrap_or_else(|e| panic!("{name} generates for Rust: {e}"))
+}
+
+/// Every file of `output`, joined.
+fn joined(output: sce_build::generator::GeneratedOutput) -> String {
+    output
+        .files
+        .into_iter()
+        .map(|(_, code)| code)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// A cold codec with a row a disjunction gates is read by its table, the row
 /// opened where any clause of the gate is, and keeps its write printed for
 /// that reason, said by name (docs/adr/0155 section 2): the flags of a
@@ -401,39 +452,7 @@ const ROOT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 /// opens a row by them.
 #[test]
 fn a_cold_codec_gated_by_a_disjunction_keeps_its_write_printed_and_says_why() {
-    let dir = std::env::temp_dir().join(format!("sce_cold_disjunction_{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("a directory for the set");
-    let names = ["codec_cold_root.scxml", "codec_cold_disjunction.scxml"];
-    for (name, text) in names.iter().zip([ROOT, DISJUNCTION]) {
-        std::fs::write(dir.join(name), text).expect("a document of the set");
-    }
-    let documents: Vec<String> = names
-        .iter()
-        .map(|name| dir.join(name).display().to_string())
-        .collect();
-    let sites = BodyReadSites::of_documents(&documents, &[], |_| false);
-    let hot = sites
-        .hot_codecs(["codec_cold_root"])
-        .unwrap_or_else(|e| panic!("codec_cold_root is a codec of the set: {e}"));
-    assert!(
-        !hot.is_hot("codec_cold_disjunction"),
-        "the root reads the disjunction"
-    );
-    let named = ForgeCompileOptions {
-        inline_decode: InlineDecode::Codecs(hot),
-        body_reads: sites,
-        ..ForgeCompileOptions::default()
-    };
-    let output = sce_build::compile_forge_with_imports(
-        DISJUNCTION,
-        DocumentLabel::symmetric("codec_cold_disjunction"),
-        Language::Rust,
-        &dir,
-        &named,
-    );
-    let _ = std::fs::remove_dir_all(&dir);
-    let output =
-        output.unwrap_or_else(|e| panic!("codec_cold_disjunction generates for Rust: {e}"));
+    let output = cold_output("codec_cold_disjunction", DISJUNCTION);
     assert!(
         matches!(
             output.cold_codecs.as_slice(),
@@ -445,12 +464,7 @@ fn a_cold_codec_gated_by_a_disjunction_keeps_its_write_printed_and_says_why() {
          disjunction keeps printed: {:?}",
         output.cold_codecs
     );
-    let code = output
-        .files
-        .into_iter()
-        .map(|(_, code)| code)
-        .collect::<Vec<_>>()
-        .join("\n");
+    let code = joined(output);
     for printed in [
         "::sce_forge_runtime::codec::read_table(cursor, &CODEC_COLD_DISJUNCTION_FIELDS, \
          &[], _out);",
@@ -463,8 +477,61 @@ fn a_cold_codec_gated_by_a_disjunction_keeps_its_write_printed_and_says_why() {
         );
     }
     assert!(
-        !code.contains("write_table(") && code.contains("FieldTable::new(ROWS)"),
+        !code.contains("write_table(")
+            && !code.contains("write_table_bounded(")
+            && code.contains("FieldTable::new(ROWS)"),
         "codec_cold_disjunction is written by the walker over a row a disjunction gates:\n{code}"
+    );
+}
+
+/// A document of a codec whose one count measures two byte strings, which may
+/// disagree about it: its encode refuses such a value (`InconsistentSource`),
+/// a refusal no bound of a row states, so it declares that it may fail.
+const SHARED_COUNT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:encode-may-fail="true" sce:default-endian="big"
+       name="codec_cold_shared_count">
+  <datamodel>
+    <sce:field id="span_len" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:field id="alpha" sce:type="bytes" sce:byte="1" sce:bit-size="length-ref"
+               sce:length-field="span_len"/>
+    <sce:field id="beta" sce:type="bytes" sce:byte="2" sce:bit-size="length-ref"
+               sce:length-field="span_len"/>
+  </datamodel>
+</scxml>
+"#;
+
+/// A cold codec read by its table whose encode refuses a value otherwise than
+/// past the bound of a byte string or a text keeps its write printed, and says
+/// so by name (docs/adr/0173 decision 2): neither writer over the table answers
+/// a refusal that is no row's bound.
+#[test]
+fn a_cold_codec_that_refuses_other_than_a_bound_keeps_its_write_printed_and_says_why() {
+    let output = cold_output("codec_cold_shared_count", SHARED_COUNT);
+    assert!(
+        matches!(
+            output.cold_codecs.as_slice(),
+            [ColdCodec::Table(table)]
+                if table.codec == "codec_cold_shared_count"
+                    && table.not_written == Some(NotWrittenByTable::MayRefuse)
+        ),
+        "the cold codec_cold_shared_count says other than a table whose write a refusal \
+         keeps printed: {:?}",
+        output.cold_codecs
+    );
+    let code = joined(output);
+    assert!(
+        code.contains(
+            "::sce_forge_runtime::codec::read_table(cursor, &CODEC_COLD_SHARED_COUNT_FIELDS, \
+             &[], _out);"
+        ),
+        "the cold codec_cold_shared_count is not read by one call of the walker:\n{code}"
+    );
+    assert!(
+        !code.contains("write_table(")
+            && !code.contains("write_table_bounded(")
+            && code.contains("FieldTable::new(ROWS)"),
+        "codec_cold_shared_count, whose refusal is no row's bound, is written by a walker:\n{code}"
     );
 }
 

@@ -90,6 +90,10 @@ pub(super) struct Rendered {
     /// table, where its write is the runtime's one writer over the table
     /// (docs/adr/0155 section 3); empty where it is not, or derives none.
     pub(super) derived: Vec<super::field_table::Derive>,
+    /// The bounds the encode refuses a value past, as bounds of the rows of the
+    /// codec's table, where its write is the runtime's bounded writer over the
+    /// table (docs/adr/0173 decision 2); empty where it is not, or refuses none.
+    pub(super) bounds: Vec<super::field_table::RowBound>,
     /// The adapter a source is read through by the runtime's one writer over
     /// the codec's table (`{Codec}Rows`, docs/adr/0155 section 3), as the codec
     /// template prints it; `None` where the write is printed.
@@ -1568,9 +1572,15 @@ pub(super) fn render(input: &Input<'_>) -> Result<Rendered, Unsupported> {
         .as_ref()
         .map(|write| write.derived.clone())
         .unwrap_or_default();
+    let bounds = plan
+        .table_write
+        .as_ref()
+        .map(|write| write.bounds.clone())
+        .unwrap_or_default();
     Ok(Rendered {
         text,
         derived,
+        bounds,
         table_source: plan.table_write.as_ref().map(|write| write.source.clone()),
         not_written: plan.not_written.clone(),
     })
@@ -1581,6 +1591,9 @@ pub(super) fn render(input: &Input<'_>) -> Result<Rendered, Unsupported> {
 struct TableWrite {
     /// The numbers the encode derives, as derives of the table's rows.
     derived: Vec<super::field_table::Derive>,
+    /// The bounds the encode refuses a value past, as bounds of the table's
+    /// rows (docs/adr/0173 decision 2).
+    bounds: Vec<super::field_table::RowBound>,
     /// The body of `write_source`: the one call of the writer.
     call: String,
     /// The adapter of a source the writer reads the rows through
@@ -5311,13 +5324,17 @@ impl<'a> Plan<'a> {
     /// writer opens a row by the flags of its gate, which for a disjunction do
     /// not say alone whether the field is present.
     ///
-    /// Only a codec whose encode refuses no value is written by the table: the
-    /// writer's one error is the sink's, so each byte string and text must be
-    /// held to its row's bound by its type, which is checked here, and no
-    /// refusal is left to the writer. Every number the encode derives is a
-    /// derive of a row ([`super::field_table::derives`]), a number the value
-    /// says is read off its accessor, and a body is written by the statement
-    /// the printed encode writes it by, handed the numbers its row hands.
+    /// Only a codec whose encode refuses no value but a byte string's or a
+    /// text's bound is written by the table (docs/adr/0173 decision 2): one
+    /// that refuses none by the writer whose one error is the sink's, one that
+    /// refuses a bound by the bounded writer, which holds each counted row to
+    /// its bound ([`super::field_table::bounds`]) before the first byte as the
+    /// printed encode does. Each byte string and text must be held to its read's
+    /// bound by its type, which is checked here. Every number the encode
+    /// derives is a derive of a row ([`super::field_table::derives`]), a number
+    /// the value says is read off its accessor, and a body is written by the
+    /// statement the printed encode writes it by, handed the numbers its row
+    /// hands.
     fn lower_write(
         &self,
         table: &super::field_table::PrintedTable,
@@ -5333,9 +5350,7 @@ impl<'a> Plan<'a> {
         if table.gates_by_disjunction() {
             return Err(NotWrittenByTable::Disjunction);
         }
-        if self.may_fail() {
-            return Err(NotWrittenByTable::MayRefuse);
-        }
+        let bounds = super::field_table::bounds(&self.encode, table)?;
         if table.reads_kinds() {
             return Err(NotWrittenByTable::ReadsKinds);
         }
@@ -5360,7 +5375,7 @@ impl<'a> Plan<'a> {
         {
             return Err(NotWrittenByTable::PositionalLayout);
         }
-        let derived = super::field_table::derives(&self.encode, table)?;
+        let derived = super::field_table::derives(&self.encode, table, &bounds)?;
         // A row whose number is derived whole is written as derived, and
         // read off no accessor.
         let whole: BTreeSet<usize> = derived
@@ -5493,12 +5508,26 @@ impl<'a> Plan<'a> {
             "bytes": bytes,
             "write": writes,
         });
-        let call = format!(
-            "\x20       {RUNTIME_CODEC}::write_table(w, &{}, &[{}], &{made})\n",
-            table.name, table.inputs
-        );
+        // A bound is refused by the bounded writer, which answers the refusal
+        // the printed encode would (docs/adr/0173 decision 2).
+        let call = if bounds.is_empty() {
+            format!(
+                "\x20       {RUNTIME_CODEC}::write_table(w, &{}, &[{}], &{made})\n",
+                table.name, table.inputs
+            )
+        } else {
+            for bound in &bounds {
+                self.refuse(RefusalKind::LengthOutOfRange, &bound.element);
+            }
+            format!(
+                "\x20       {RUNTIME_CODEC}::write_table_bounded(w, &{}, &[{}], &{made})\n\
+                 \x20           .map_err(CodecError::from)\n",
+                table.name, table.inputs
+            )
+        };
         Ok(TableWrite {
             derived,
+            bounds,
             call,
             source,
         })
