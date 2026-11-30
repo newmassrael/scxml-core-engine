@@ -229,6 +229,50 @@ mod tests {
         );
     }
 
+    /// docs/adr/0172, D1a: a count is read at the range each input it reads
+    /// declares, and not at its type's. The lease less the time since a receipt
+    /// is a time where the lease is declared within the largest delay, and is
+    /// none where the lease holds any `uint64`.
+    #[test]
+    fn a_count_is_read_at_the_range_its_inputs_declare() {
+        let uint64 = InferredType::Int {
+            signed: false,
+            bits: 64,
+        };
+        let mut ctx = ctx();
+        for name in ["heard", "now", "lease"] {
+            ctx.insert_var(name, uint64);
+        }
+        let rearm = "saturatingSub(lease, saturatingSub(now, heard)) + 'ms'";
+        let unranged = delay_count(rearm, &ctx).expect("a count joined to its unit");
+        assert_eq!(unranged.range, Some((0, i128::from(u64::MAX))));
+        assert!(
+            !unranged.always_a_time(),
+            "a uint64 lease can pass the largest delay"
+        );
+
+        ctx.insert_input_range("lease", (1, i128::from(i64::MAX)));
+        let ranged = delay_count(rearm, &ctx).expect("a count joined to its unit");
+        assert_eq!(ranged.range, Some((0, i128::from(i64::MAX))));
+        assert!(ranged.always_a_time(), "the declared lease is a time");
+        assert!(
+            !delay_count(
+                "saturatingSub(lease, saturatingSub(now, heard)) + 's'",
+                &ctx
+            )
+            .expect("a count joined to its unit")
+            .always_a_time(),
+            "the same count of seconds can pass the largest delay"
+        );
+
+        // A name declared again is a value of its type alone.
+        ctx.insert_var("lease", uint64);
+        assert_eq!(ctx.input_range("lease"), None);
+        assert!(!delay_count(rearm, &ctx)
+            .expect("a count joined to its unit")
+            .always_a_time());
+    }
+
     /// docs/adr/0134, decision 1: an integer joined to a unit is read as the
     /// count and its unit, the count as written and typed; anything else is
     /// read as the text it computes.

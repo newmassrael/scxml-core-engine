@@ -1783,6 +1783,17 @@ pub struct TypeCtx<'a> {
     /// ⚠ Empty everywhere but a caller of such an algorithm on a lane that
     /// hands one a seed, and emptiness keeps every other call as it was.
     pub seeded_calls: HashMap<&'a str, String>,
+    /// The range each name holds where it is declared narrower than its type
+    /// (docs/adr/0172, D1a): an input of a `sce-static` statechart that declares
+    /// `sce:range-min` or `sce:range-max`, the range its host's value lies in.
+    /// The interval analysis reads such a name at this range and not at its
+    /// type's ([`crate::forge::int_ranges`]). A later declaration of the name
+    /// ([`TypeCtx::insert_var`]) is a value of its type alone, and takes the
+    /// range away.
+    ///
+    /// ⚠ Empty everywhere but such a statechart, and emptiness keeps every other
+    /// name read at its type's range.
+    pub input_ranges: HashMap<&'a str, (i128, i128)>,
 }
 
 /// How a read of a map or a set an algorithm's body holds (`len`, `has`,
@@ -1979,6 +1990,7 @@ impl<'a> TypeCtx<'a> {
             map_units: MapUnits::default(),
             unit_held_names: std::collections::HashSet::new(),
             seeded_calls: HashMap::new(),
+            input_ranges: HashMap::new(),
         }
     }
 
@@ -2187,6 +2199,19 @@ impl<'a> TypeCtx<'a> {
     /// Insert a typed identifier. Convenience for builders.
     pub fn insert_var(&mut self, name: &'a str, ty: InferredType) {
         self.vars.insert(name, ty);
+        self.input_ranges.remove(name);
+    }
+
+    /// Declare the range the input `name` holds, `(least, most)`, narrower than
+    /// its type's (docs/adr/0172, D1a). See [`TypeCtx::input_ranges`].
+    pub fn insert_input_range(&mut self, name: &'a str, range: (i128, i128)) {
+        self.input_ranges.insert(name, range);
+    }
+
+    /// The range `name` is declared to hold, where it is declared narrower than
+    /// its type ([`TypeCtx::input_ranges`]); `None` for any other name.
+    pub fn input_range(&self, name: &str) -> Option<(i128, i128)> {
+        self.input_ranges.get(name).copied()
     }
 
     /// Insert a function signature. Convenience for builders.

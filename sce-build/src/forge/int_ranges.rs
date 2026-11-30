@@ -1723,7 +1723,8 @@ pub(crate) fn proven_range(tree: &TypedExpr, ctx: &TypeCtx<'_>) -> Option<(i128,
 
 /// The analysis a `sce-static` statechart's expression `tree` is judged by
 /// (docs/adr/0133), in `ctx`, and each name `tree` reads at the range its
-/// type holds: one setting for [`proven_operations`] and [`proven_range`].
+/// type holds, or an input at the range it declares (docs/adr/0172, D1a): one
+/// setting for [`proven_operations`] and [`proven_range`].
 fn statechart_analysis<'c, 'a>(tree: &TypedExpr, ctx: &'c TypeCtx<'a>) -> (Analysis<'c, 'a>, Env) {
     let analysis = Analysis {
         ctx,
@@ -1738,19 +1739,24 @@ fn statechart_analysis<'c, 'a>(tree: &TypedExpr, ctx: &'c TypeCtx<'a>) -> (Analy
         proven: Facts::none(),
     };
     let mut env = Env::default();
-    declared_ranges(tree, &mut env);
+    declared_ranges(tree, ctx, &mut env);
     (analysis, env)
 }
 
 /// Each name `node` reads, at the range its type holds, into `env`: the start
 /// a condition of the expression narrows from, as a parameter's declared range
-/// is an algorithm's.
-fn declared_ranges(node: &TypedExpr, env: &mut Env) {
+/// is an algorithm's. A name `ctx` declares a narrower range for, an input that
+/// declares one (docs/adr/0172, D1a, [`TypeCtx::input_range`]), is read at that
+/// range, held within its type's.
+fn declared_ranges(node: &TypedExpr, ctx: &TypeCtx<'_>, env: &mut Env) {
     if let (Some(key), Some(range)) = (name_of(node), type_range(node.ty)) {
-        env.vars.entry(key).or_insert(range);
+        let declared = ctx
+            .input_range(&key)
+            .map_or(range, |(lo, hi)| Interval { lo, hi }.clamp(range));
+        env.vars.entry(key).or_insert(declared);
     }
     for child in node.children() {
-        declared_ranges(child, env);
+        declared_ranges(child, ctx, env);
     }
 }
 
