@@ -67,6 +67,7 @@ use sce_rust_tests::integration::late_tick_honours_cancel::{
 use sce_rust_tests::integration::lease_keeper::{
     LeaseKeeperActions, LeaseKeeperMachine, LeaseKeeperPolicy, LeaseKeeperState, LEASE_KEEPER_FORM,
 };
+use sce_rust_tests::integration::lease_unproven::LEASE_UNPROVEN_FORM;
 use sce_rust_tests::integration::nested_lifecycle::{
     NestedLifecycleMachine, NestedLifecyclePolicy, NESTED_LIFECYCLE_FORM,
 };
@@ -407,6 +408,10 @@ fn the_documents_of_the_class_are_printed_as_their_own_transition_body() {
     assert_eq!(KEEP_ALIVE_FORM, MachineForm::Compiled);
     assert_eq!(SETTLE_TIMER_FORM, MachineForm::Compiled);
     assert_eq!(LATE_TICK_HONOURS_CANCEL_FORM, MachineForm::Compiled);
+    // A delay the build does not prove a time can raise `error.execution` on
+    // the internal queue, which the printed body does not run: the lease
+    // written over `uint64` values, whose count can pass the largest delay.
+    assert_eq!(LEASE_UNPROVEN_FORM, MachineForm::Tables);
     // Its eventless transitions keep a document out of the class.
     assert_eq!(EVENTLESS_MACROSTEP_IS_BOUNDED_FORM, MachineForm::Tables);
 }
@@ -826,13 +831,13 @@ enum LeaseCall {
     },
 }
 
-/// The lease's host: the instant its row says the lease runs out, which a
+/// The lease's host: the instant its row says the peer was last heard, which a
 /// receipt moves with no call into the machine, and the calls the machine made
 /// of it, the reads of the input among them (docs/adr/0172, D2: one read as
 /// each turn opens).
 #[derive(Debug, Default)]
 struct LeaseRow {
-    until: Cell<u64>,
+    heard: Cell<u64>,
     calls: RefCell<Vec<LeaseCall>>,
 }
 
@@ -845,8 +850,8 @@ impl LeaseKeeperActions for LeaseRow {
         self.calls.get_mut().push(LeaseCall::Expire);
     }
 
-    fn lease_until_ms(&self) -> u64 {
-        let word = self.until.get();
+    fn heard_ms(&self) -> u64 {
+        let word = self.heard.get();
         self.calls.borrow_mut().push(LeaseCall::Read(word));
         word
     }
@@ -874,7 +879,7 @@ fn a_compiled_lease_reads_its_input_and_instant_as_its_engine_does() {
         timed_tell!(Engine<Policy>, |machine, word| machine
             .policy()
             .actions()
-            .until
+            .heard
             .set(word)),
         |t| Some(clock_of!(t))
     );
@@ -887,11 +892,14 @@ fn a_compiled_lease_reads_its_input_and_instant_as_its_engine_does() {
         timed_tell!(LeaseKeeperMachine<LeaseRow>, |machine, word| machine
             .policy()
             .actions()
-            .until
+            .heard
             .set(word)),
         |t| Some(clock_of!(t))
     );
-    let inputs = timed_inputs(<Policy as StatePolicy>::EVENTS, &[0, 60, 500]);
+    // Receipts in the past, at the instant of a step and in the future, which
+    // the saturating elapsed time reads as none.
+    let mut inputs = timed_inputs(<Policy as StatePolicy>::EVENTS, &[0, 60, 500]);
+    inputs.push(Timed::Advance(100));
     let driven = drive("lease_keeper", &engine, &compiled, &inputs);
     // Every state was reached, the input was read and the host called, runs
     // ended, and checks that came due where nothing takes them were discarded.
@@ -900,55 +908,64 @@ fn a_compiled_lease_reads_its_input_and_instant_as_its_engine_does() {
     assert!(driven.ended >= 1, "{driven:?}");
     assert!(driven.discarded >= 1 && driven.unseen >= 1, "{driven:?}");
 
-    // One run, written out. The check is armed 40 ms after each turn that arms
-    // it opened; every turn reads the host's word once, as it opens; a word the
-    // host moves between turns is read by the next turn, and the lease expires
-    // at the first check whose turn opened at or after it.
+    // One run, written out. The check is armed for the time the lease has left
+    // from the turn's instant, so it comes due one lease after the last receipt
+    // however late the turn that armed it ran; every turn reads the host's word
+    // once, as it opens, and a word the host moves between turns is read by the
+    // next one.
     let names = <Policy as StatePolicy>::get_event_from_name;
     let heard = names("heard").expect("the machine numbers heard");
     let mut machine = on_manual_clock!(LeaseKeeperMachine::new(LeaseKeeperPolicy::new(
         LeaseRow::default()
     )));
-    machine.policy().actions().until.set(100);
     let Ok(()) = machine.initialize();
-    assert_eq!(machine.next_ready_at(), Some(40));
+    assert_eq!(machine.next_ready_at(), Some(100));
+    machine.advance_time_ms(60);
+    machine.policy().actions().heard.set(60);
     machine.advance_time_ms(40);
-    assert_eq!(machine.policy().checked_at(), 40);
+    assert_eq!(machine.policy().checked_at(), 100);
     assert!(
         !machine.policy().renewal_seen(),
         "no renewal was marked yet"
     );
-    assert_eq!(machine.next_ready_at(), Some(80));
-    machine.process_event(heard);
-    assert!(machine.policy().renewed());
-    machine.policy().actions().until.set(300);
-    machine.advance_time_ms(50);
     assert_eq!(
         machine.next_ready_at(),
-        Some(130),
-        "re-armed 40 ms after the turn's instant, 90, not after the deadline, 80"
+        Some(160),
+        "re-armed for one lease after the receipt at 60"
     );
-    assert_eq!(machine.time_until_next_scheduled_ms(), Some(40));
+    machine.process_event(heard);
+    assert!(machine.policy().renewed());
+    machine.advance_time_ms(50);
+    machine.policy().actions().heard.set(150);
+    machine.advance_time_ms(20);
+    assert_eq!(machine.policy().checked_at(), 170);
+    assert_eq!(
+        machine.next_ready_at(),
+        Some(250),
+        "re-armed for one lease after the receipt at 150, not after the turn's 170"
+    );
+    assert_eq!(machine.time_until_next_scheduled_ms(), Some(80));
     assert!(
         machine.policy().renewal_seen(),
         "the held check took the renewal"
     );
     assert!(!machine.policy().renewed());
-    machine.advance_time_ms(400);
+    machine.advance_time_ms(100);
     assert_eq!(machine.get_current_state(), LeaseKeeperState::Expired);
-    assert_eq!(machine.policy().checked_at(), 490);
-    assert!(!machine.policy().renewed());
+    assert_eq!(machine.policy().checked_at(), 270);
     assert_eq!(machine.next_ready_at(), None);
     assert_eq!(
         *machine.policy().actions().calls.borrow(),
         [
-            LeaseCall::Read(100),
-            LeaseCall::Read(100),
+            LeaseCall::Read(0),
+            LeaseCall::Read(0),
+            LeaseCall::Read(60),
             LeaseCall::NoteHeld,
-            LeaseCall::Read(100),
-            LeaseCall::Read(300),
+            LeaseCall::Read(60),
+            LeaseCall::Read(60),
+            LeaseCall::Read(150),
             LeaseCall::NoteHeld,
-            LeaseCall::Read(300),
+            LeaseCall::Read(150),
             LeaseCall::Expire,
         ]
     );
