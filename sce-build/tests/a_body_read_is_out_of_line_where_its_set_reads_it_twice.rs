@@ -1070,21 +1070,22 @@ fn a_list_names_its_entrys_one_walk_which_reads_by_the_entry_point_at_every_site
     }
     // The put's form held in place scans by the walk held in place, its entry
     // point by the one walk; the delete by the one walk, holding no form held
-    // in place.
+    // in place. The chain carries nothing, so each scan reads its rule as data
+    // (docs/adr/0173).
     let (_, held) = held_view_body_read("codec_zenoh_msg_put", &put);
     assert!(
-        held.contains(&format!("walk_chain::<{held_walk}, ")),
+        held.contains(&format!("walk_chain_with::<{held_walk}, ")),
         "the form held in place of codec_zenoh_msg_put does not scan its chain by the walk \
          held in place:\n{held}"
     );
     let (_, body) = view_body_read("codec_zenoh_msg_put", &put);
     assert!(
-        body.contains(&format!("walk_chain::<{walk}, ")) && held_calls(body).is_empty(),
+        body.contains(&format!("walk_chain_with::<{walk}, ")) && held_calls(body).is_empty(),
         "the view entry point of codec_zenoh_msg_put does not scan its chain by the one \
          walk:\n{body}"
     );
     assert!(
-        del.contains(&format!("walk_chain::<{walk}, ")) && !del.contains("_inline"),
+        del.contains(&format!("walk_chain_with::<{walk}, ")) && !del.contains("_inline"),
         "the cold codec_zenoh_msg_del scans its chain by a read held in place:\n{del}"
     );
 

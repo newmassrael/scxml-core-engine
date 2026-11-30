@@ -9,7 +9,10 @@
 //! the chain ends, what it carries, which kinds the gates ask for). The eager
 //! decode hands `read_chain_into` the list it fills and the inputs its first
 //! entry is read with, and prints no loop of its own; a view hands `walk_chain`
-//! its walk and its hook. No part of a rule reaches a routine as a function
+//! its walk and its hook, or `walk_chain_with` its walk, its hook and its rule
+//! as data where every part of the rule is a range of a carrier its entry
+//! answers (docs/adr/0173), which
+//! `a_chain_is_scanned_by_one_routine_over_its_rule_as_data.rs` holds. No part of a rule reaches a routine as a function
 //! pointer, so a bare-metal image's call graph has the callee of every call.
 //! What the routines do, frame by frame, is held by their unit tests in
 //! `backends/rust/forge-runtime/src/chain.rs` and by the round trips the
@@ -337,17 +340,29 @@ fn call_of<'b>(body: &'b str, routine: &str) -> &'b str {
     panic!("`{routine}`'s arguments close:\n{body}")
 }
 
-/// No part of a chain's rule reaches a routine as data: the call hands the
-/// routine no closure and no function, and the code holds no function pointer,
-/// so every call the routine makes has its callee, which the stack bound of a
-/// bare-metal image follows (docs/adr/0136).
+/// The routine a view's read scans its chain by: `walk_chain_with` where the
+/// chain's rule is data (docs/adr/0173), `walk_chain` where it is a type.
+fn scan_routine(body: &str) -> &'static str {
+    if body.contains("walk_chain_with::<") {
+        "walk_chain_with::<"
+    } else {
+        "walk_chain::<"
+    }
+}
+
+/// No part of a chain's rule reaches a routine as a function: the call hands
+/// the routine no closure and no function, and the code holds no function
+/// pointer, so every call the routine makes has its callee, which the stack
+/// bound of a bare-metal image follows (docs/adr/0136). A rule read as data is
+/// a `static` of numbers and names (docs/adr/0173).
 #[test]
 fn a_chain_hands_the_routine_no_function_as_data() {
     for name in ONE_CHAIN.into_iter().chain(["codec_chain_has_tagged"]) {
         let code = rust_of(name);
+        let view = view_read(name, &code);
         for (form, body, routine) in [
             ("eager read", eager_read(name, &code), "read_chain_into::<"),
-            ("view read", view_read(name, &code), "walk_chain::<"),
+            ("view read", view, scan_routine(view)),
         ] {
             let call = call_of(body, routine);
             for printed in ["|", "fn(", "ChainEnd::"] {
@@ -424,10 +439,12 @@ fn a_view_scans_a_chain_by_one_call_of_the_runtime_with_its_walk() {
     for name in ONE_CHAIN {
         let code = rust_of(name);
         let body = view_read(name, &code);
-        let call = format!("{RUNTIME}walk_chain::<");
+        let calls = body.matches(&format!("{RUNTIME}walk_chain::<")).count()
+            + body
+                .matches(&format!("{RUNTIME}walk_chain_with::<"))
+                .count();
         assert_eq!(
-            body.matches(&call).count(),
-            1,
+            calls, 1,
             "{name}'s view does not scan its chain by one call of the runtime:\n{body}"
         );
         for printed in [

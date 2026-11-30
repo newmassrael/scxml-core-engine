@@ -338,9 +338,11 @@ const CHAINS_SCANNED: [&str; 3] = [
 /// reaches: the gates a decode derives from the list's entries after the
 /// refusal would walk a list that disagrees with its count (docs/adr/0061 §3).
 /// A repeat's scan counts by that rule in its own lines; a chain's is the
-/// runtime's `walk_chain` (docs/adr/0136), which counts by the same rule
-/// (`chain::tests::a_scan_counts_an_entry_only_where_its_read_was_whole`), and
-/// prints no count of its own.
+/// runtime's `walk_chain` (docs/adr/0136), or `walk_chain_with` over its rule as
+/// data (docs/adr/0173), which count by the same rule
+/// (`chain::tests::a_scan_counts_an_entry_only_where_its_read_was_whole`,
+/// `chain::tests::a_scan_by_a_table_counts_an_entry_only_where_its_read_was_whole`),
+/// and prints no count of its own.
 #[test]
 fn a_scan_counts_the_entries_it_read_whole() {
     for name in SCANNED.into_iter().chain(CHAINS_SCANNED) {
@@ -357,7 +359,10 @@ fn a_scan_counts_the_entries_it_read_whole() {
         if CHAINS_SCANNED.contains(&name) {
             assert!(
                 counts.is_empty()
-                    && code.contains("let _count = ::sce_forge_runtime::codec::walk_chain::<"),
+                    && (code.contains("let _count = ::sce_forge_runtime::codec::walk_chain::<")
+                        || code.contains(
+                            "let _count = ::sce_forge_runtime::codec::walk_chain_with::<"
+                        )),
                 "{name}'s chain is not scanned by the runtime's count:\n{code}"
             );
             continue;

@@ -1069,7 +1069,7 @@ impl Span {
     }
 
     /// The range's value in `carrier`.
-    fn of(self, carrier: u64) -> u64 {
+    pub(crate) fn of(self, carrier: u64) -> u64 {
         carrier.checked_shr(u32::from(self.shift)).unwrap_or(0) & self.mask
     }
 }
@@ -1091,17 +1091,17 @@ pub struct Carry {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChainTable {
     /// How the chain ends.
-    end: ChainEnd,
+    pub(crate) end: ChainEnd,
     /// The most entries the chain holds, `None` where the protocol states no
     /// depth (docs/adr/0077 §7).
-    depth: Option<u32>,
+    pub(crate) depth: Option<u32>,
     /// The range of an entry's carrier that says another entry follows, read
     /// where the chain ends on a flag ([`ChainEnd::Flag`]).
     follows: Span,
     /// What the chain carries from each entry to the next.
     carry: &'static [Carry],
     /// How many inputs an entry is handed.
-    args: u8,
+    pub(crate) args: u8,
 }
 
 impl ChainTable {
@@ -1134,6 +1134,25 @@ impl ChainTable {
             follows,
             carry,
             args,
+        }
+    }
+
+    /// Whether the entry whose identifier carrier is `carrier` declares an
+    /// entry after it: the chain's range that says so is not zero in it. Read
+    /// where the chain ends on a flag; a chain that ends with its frame asks it
+    /// of no entry.
+    pub(crate) fn follows_after(&self, carrier: u64) -> bool {
+        self.follows.of(carrier) != 0
+    }
+
+    /// Rewrite in `args` the inputs the next entry is handed from `carrier`,
+    /// the identifier carrier of the entry just read: each [`Carry`] of the
+    /// chain, in the order it states them.
+    pub(crate) fn carry_from(&self, carrier: u64, args: &mut [u8]) {
+        for carry in self.carry {
+            if let Some(arg) = args.get_mut(usize::from(carry.arg)) {
+                *arg = carry.span.of(carrier) as u8;
+            }
         }
     }
 }
@@ -1221,13 +1240,9 @@ pub fn read_chain_table<'f>(
         }
         let carrier = entries.read_entry(reader, args, &mut full);
         if !with_frame {
-            more = chain.follows.of(carrier) != 0;
+            more = chain.follows_after(carrier);
         }
-        for carry in chain.carry {
-            if let Some(arg) = args.get_mut(usize::from(carry.arg)) {
-                *arg = carry.span.of(carrier) as u8;
-            }
-        }
+        chain.carry_from(carrier, args);
         if !with_frame && !more {
             break;
         }

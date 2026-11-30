@@ -1485,13 +1485,13 @@ fn derive_of(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::forge::model::ForgeDocument;
     use crate::DocumentLabel;
 
     /// The codec of the conformance resource `name`.
-    fn codec(name: &str) -> CodecModel {
+    pub(in crate::forge::generator) fn codec(name: &str) -> CodecModel {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../tests/forge/resources")
             .join(format!("{name}.scxml"));

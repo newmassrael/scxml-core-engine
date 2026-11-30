@@ -19,6 +19,14 @@
 //! a call graph every call of which has its callee, and its stack bound is one
 //! a tool can prove.
 //!
+//! A view's scan of a chain is one routine per entry walk and hook
+//! ([`walk_chain_with`], docs/adr/0173 decision 4): its rule is data, a
+//! [`ChainScanTable`] the generated codec holds in a `static`, whose ranges are
+//! bits of a number the entry answers ([`EntryCarriers`]). Every chain of one
+//! entry read with one hook is scanned by one instance of it, whatever its
+//! site, end, depth and flag. A chain whose rule is no such data is scanned by
+//! [`walk_chain`], instantiated at its rule as a type.
+//!
 //! Both read through the frame's reader (docs/adr/0128): every read is total
 //! and the first refusal sticks, so the loop tests the failure at its head and
 //! nowhere else, and records every refusal of the chain in the reader.
@@ -27,6 +35,7 @@ use crate::codec::{push_keeping, CodecError, EntryKinds};
 use crate::reader::SceReader;
 use crate::records::{show_entry, ChainHook, ChainSite};
 use crate::storage::HeldList;
+use crate::table::ChainTable;
 use crate::view::ListWalkWith;
 
 /// How a chain ends (`sce:terminate-on`).
@@ -222,34 +231,69 @@ where
     }
 }
 
-/// Scan the chain whose rule is `C` from `reader`, each entry read by the walk
-/// `W` and shown to `hook`, and answer how many entries a walk of it yields:
-/// the scan of every `<sce:tlv-chain>` of a view, one function instantiated at
-/// each chain's walk and rule (docs/adr/0136).
-///
-/// Each entry is shown to `hook` right after it is read and before the next
-/// is, as the walk decoded it and as the bytes it occupies, at the rule's site
-/// (docs/adr/0171), and what the hook refuses is the frame's refusal
-/// (docs/adr/0130); the entry's own body reads with the same hook. An
-/// entry is counted only where its read was whole: one whose read recorded a
-/// refusal is the zeros a total read returns, and the walk, which reads the
-/// span again from its first entry, stops at it, so a count that held it would
-/// be one the walk never reaches. The guards after the loop are
-/// [`read_chain_into`]'s.
-#[inline(never)]
-pub fn walk_chain<'f, W, C, H, const K: usize>(
+/// What an entry of a chain answers to a scan that reads its rule as data
+/// ([`walk_chain_with`], docs/adr/0173 decision 4): the number each of its
+/// carriers holds, the number the rule's ranges ([`crate::table::Span`]) are
+/// bits of. A generated view implements it for its own type, each carrier told
+/// by its place among the codec's fields, so every chain of that entry reads
+/// its carrier through the one implementation whatever the chain.
+pub trait EntryCarriers {
+    /// The number the carrier the entry's codec declares as its field at the
+    /// place `field` (in wire order, from 0) holds; 0 where that field is no
+    /// carrier, which no rule names.
+    fn carrier(&self, field: u8) -> u64;
+}
+
+/// The rule of a view's scan of one chain, as data (docs/adr/0173 decision 4):
+/// the site its entries are shown to a hook at (docs/adr/0171), compared by
+/// value; the chain's [`ChainTable`] (docs/adr/0155 section 5), which says how
+/// it ends, its depth, the range of the entry's carrier that says another entry
+/// follows and the ranges it carries to the next; and the place, among the
+/// entry codec's fields, of the carrier those ranges are bits of
+/// ([`EntryCarriers`]). A generated codec holds one per scanned chain in a
+/// `static`, made by [`ChainScanTable::new`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChainScanTable {
+    /// The chain each entry is shown to a hook as.
+    site: ChainSite,
+    /// How the chain ends, its depth, its flag and what it carries.
+    chain: ChainTable,
+    /// The place of the entry's identifier carrier among its codec's fields.
+    carrier: u8,
+}
+
+impl ChainScanTable {
+    /// The scan of the chain `site` by the rule `chain`, whose ranges are bits
+    /// of the entry's carrier at the place `carrier` among its codec's fields.
+    pub const fn new(site: ChainSite, chain: ChainTable, carrier: u8) -> Self {
+        Self {
+            site,
+            chain,
+            carrier,
+        }
+    }
+}
+
+/// The loop of a view's scan of a chain, which both scans share: each entry is
+/// read by the walk `W` with what the chain carried, handed to `step` with the
+/// mark it was read from and the inputs the next entry is read with, and
+/// counted where its read was whole; `step` shows it to the hook, carries what
+/// the chain carries and answers whether the entry declares another after it.
+/// The guards after the loop are [`read_chain_into`]'s.
+#[inline(always)]
+fn scan_chain<'f, W, H, const K: usize>(
     reader: &mut SceReader<'f>,
     hook: &mut H,
-    scan: ChainScan<K>,
+    mut args: [u8; K],
+    end: ChainEnd,
+    depth: Option<u32>,
+    mut step: impl FnMut(&mut SceReader<'f>, &mut H, &W::Entry<'f>, usize, &mut [u8; K]) -> bool,
 ) -> u32
 where
     W: ListWalkWith<'f, H, K>,
-    C: ChainScanRule<W::Entry<'f>>,
-    H: ChainHook<'f, W::Entry<'f>>,
 {
-    let mut args = scan.args;
-    let with_frame = C::END.with_frame();
-    let mut left = C::DEPTH;
+    let with_frame = end.with_frame();
+    let mut left = depth;
     let mut count: u32 = 0;
     let mut more = false;
     while take_one(&mut left) {
@@ -261,18 +305,104 @@ where
         }
         let at = reader.mark();
         let entry = W::read_with(reader, &args, hook);
-        show_entry(reader, hook, C::SITE, &entry, at);
+        let follows = step(reader, hook, &entry, at, &mut args);
         if !with_frame {
-            more = C::follows(&entry);
+            more = follows;
         }
-        W::advance(&entry, &mut args);
         count += u32::from(!reader.failed());
         if !with_frame && !more {
             break;
         }
     }
-    close_chain(reader, C::END, C::DEPTH, more);
+    close_chain(reader, end, depth, more);
     count
+}
+
+/// Scan the chain whose rule is the type `C` from `reader`, each entry read by
+/// the walk `W` and shown to `hook`, and answer how many entries a walk of it
+/// yields: the scan of a `<sce:tlv-chain>` of a view whose rule is no data
+/// [`walk_chain_with`] reads, one function instantiated at each chain's walk
+/// and rule (docs/adr/0136).
+///
+/// Each entry is shown to `hook` right after it is read and before the next
+/// is, as the walk decoded it and as the bytes it occupies, at the rule's site
+/// (docs/adr/0171), and what the hook refuses is the frame's refusal
+/// (docs/adr/0130); the entry's own body reads with the same hook. An
+/// entry is counted only where its read was whole: one whose read recorded a
+/// refusal is the zeros a total read returns, and the walk, which reads the
+/// span again from its first entry, stops at it, so a count that held it would
+/// be one the walk never reaches. The values the chain carries are rewritten by
+/// the walk's own `advance`, as every later walk of the list rewrites them. The
+/// guards after the loop are [`read_chain_into`]'s.
+#[inline(never)]
+pub fn walk_chain<'f, W, C, H, const K: usize>(
+    reader: &mut SceReader<'f>,
+    hook: &mut H,
+    scan: ChainScan<K>,
+) -> u32
+where
+    W: ListWalkWith<'f, H, K>,
+    C: ChainScanRule<W::Entry<'f>>,
+    H: ChainHook<'f, W::Entry<'f>>,
+{
+    scan_chain::<W, H, K>(
+        reader,
+        hook,
+        scan.args,
+        C::END,
+        C::DEPTH,
+        |reader, hook, entry, at, args| {
+            show_entry(reader, hook, C::SITE, entry, at);
+            W::advance(entry, args);
+            C::follows(entry)
+        },
+    )
+}
+
+/// Scan the chain whose rule is `rule` from `reader`, each entry read by the
+/// walk `W` and shown to `hook`, and answer how many entries a walk of it
+/// yields: the scan of every `<sce:tlv-chain>` of a view whose rule is data,
+/// one function for every chain of one entry walk and hook (docs/adr/0173
+/// decision 4).
+///
+/// It is [`walk_chain`] with the rule read off `rule`: each entry answers its
+/// identifier carrier ([`EntryCarriers`]), whose ranges the rule names say
+/// whether another entry follows and what the next entry is handed, and is
+/// shown to `hook` at the rule's site, compared by value as the typed rule's
+/// constant is. The walk `W` carries what the chain carries in every later
+/// walk of the list by its own `advance`, which is the rule's carry of the
+/// same ranges, so the scan counts the entries that walk yields.
+#[inline(never)]
+pub fn walk_chain_with<'f, W, H, const K: usize>(
+    reader: &mut SceReader<'f>,
+    rule: &'static ChainScanTable,
+    hook: &mut H,
+    scan: ChainScan<K>,
+) -> u32
+where
+    W: ListWalkWith<'f, H, K>,
+    W::Entry<'f>: EntryCarriers,
+    H: ChainHook<'f, W::Entry<'f>>,
+{
+    debug_assert_eq!(
+        usize::from(rule.chain.args),
+        K,
+        "a chain's rule hands its entries the inputs its walk reads them with"
+    );
+    let chain = &rule.chain;
+    scan_chain::<W, H, K>(
+        reader,
+        hook,
+        scan.args,
+        chain.end,
+        chain.depth,
+        |reader, hook, entry, at, args| {
+            let carrier = entry.carrier(rule.carrier);
+            show_entry(reader, hook, rule.site, entry, at);
+            chain.carry_from(carrier, args);
+            chain.follows_after(carrier)
+        },
+    )
 }
 
 #[cfg(test)]
@@ -833,5 +963,179 @@ mod tests {
         assert_eq!(spans, [&frame[0..1], &frame[1..3], &frame[3..5]]);
         // Every entry is shown at the site of the rule the walk is instantiated at.
         assert_eq!(hook.sites, [LENT_SITE; 3]);
+    }
+
+    /// The entry's head is its carrier at its first place, and the byte after
+    /// it, where there is one, its carrier at the second.
+    impl EntryCarriers for Entry {
+        fn carrier(&self, field: u8) -> u64 {
+            match field {
+                0 => u64::from(self.head),
+                1 => u64::from(self.extra.unwrap_or(0)),
+                _ => 0,
+            }
+        }
+    }
+
+    /// The rule of a scan of a chain of [`Entry`] at [`SITE`] that ends as
+    /// `end` at the depth `depth`, its flag the high bit of the head, carrying
+    /// `carry`: the table a generated codec holds for such a chain.
+    const fn scan_table(
+        end: ChainEnd,
+        depth: Option<u32>,
+        carry: &'static [crate::table::Carry],
+    ) -> ChainScanTable {
+        ChainScanTable::new(
+            SITE,
+            ChainTable::new(end, depth, crate::table::Span::range(7, 1), carry, 1),
+            0,
+        )
+    }
+
+    static FRAME_AT_4: ChainScanTable = scan_table(ChainEnd::Frame, Some(4), &[]);
+    static FRAME_AT_2: ChainScanTable = scan_table(ChainEnd::Frame, Some(2), &[]);
+    static FRAME_ANY: ChainScanTable = scan_table(ChainEnd::Frame, None, &[]);
+    static FLAG_AT_4: ChainScanTable = scan_table(ChainEnd::Flag, Some(4), &[]);
+    static FLAG_ANY: ChainScanTable = scan_table(ChainEnd::Flag, None, &[]);
+
+    /// The second bit of each entry's head, handed to the next entry: what
+    /// [`Walk`]'s `advance` carries.
+    const SECOND_BIT: &[crate::table::Carry] = &[crate::table::Carry {
+        arg: 0,
+        span: crate::table::Span::range(1, 1),
+    }];
+
+    static FRAME_CARRIED: ChainScanTable = scan_table(ChainEnd::Frame, None, SECOND_BIT);
+
+    /// A chain of [`Entry`] whose flag is the high bit of the byte after the
+    /// head, the entry's carrier at its second place.
+    static FLAG_OF_EXTRA: ChainScanTable = ChainScanTable::new(
+        SITE,
+        ChainTable::new(
+            ChainEnd::Flag,
+            None,
+            crate::table::Span::range(7, 1),
+            &[],
+            1,
+        ),
+        1,
+    );
+
+    /// Scan `bytes` by the rule `rule` with `hook`: the count and the
+    /// reader's verdict and what it left.
+    fn scan_by<H: for<'f> ChainHook<'f, Entry>>(
+        rule: &'static ChainScanTable,
+        bytes: &'static [u8],
+        hook: &mut H,
+    ) -> (u32, Result<(), CodecError>, usize) {
+        let mut r = SceReader::new(bytes);
+        let count = walk_chain_with::<Walk, _, 1>(&mut r, rule, hook, scan());
+        (count, r.verdict(), r.remaining())
+    }
+
+    #[test]
+    fn a_scan_by_a_table_counts_the_entries_a_walk_yields_and_judges_both_ends() {
+        assert_eq!(scan_by(&FRAME_AT_4, &[2, 3, 9, 4], &mut ()), (3, Ok(()), 0));
+        assert_eq!(
+            scan_by(&FRAME_ANY, &[0x02, 0x04, 0x06], &mut ()),
+            (3, Ok(()), 0)
+        );
+        assert_eq!(
+            scan_by(&FRAME_AT_2, &[2, 4, 6], &mut ()),
+            (2, Err(CodecError::TooManyElements), 0)
+        );
+        assert_eq!(
+            scan_by(&FLAG_AT_4, &[0x82, 0x04, 0x06], &mut ()),
+            (2, Ok(()), 1)
+        );
+        assert_eq!(
+            scan_by(&FLAG_ANY, &[0x82], &mut ()),
+            (1, Err(CodecError::NeedMoreBytes), 0)
+        );
+        assert_eq!(
+            scan_by(&FLAG_AT_4, &[], &mut ()),
+            (0, Err(CodecError::NeedMoreBytes), 0)
+        );
+    }
+
+    #[test]
+    fn a_scan_by_a_table_counts_an_entry_only_where_its_read_was_whole() {
+        assert_eq!(
+            scan_by(&FRAME_ANY, &[2, 3], &mut ()),
+            (1, Err(CodecError::NeedMoreBytes), 0)
+        );
+    }
+
+    #[test]
+    fn a_scan_by_a_table_shows_each_entry_at_its_site_and_the_hooks_refusal_is_the_frames() {
+        let mut hook = Below {
+            limit: 0xFF,
+            seen: heapless::Vec::new(),
+        };
+        assert_eq!(
+            scan_by(&FRAME_ANY, &[2, 3, 9, 4], &mut hook),
+            (3, Ok(()), 0)
+        );
+        assert_eq!(hook.seen, [2, 3, 4]);
+        let mut hook = Below {
+            limit: 3,
+            seen: heapless::Vec::new(),
+        };
+        // The refused entry is not counted, and no entry after it is read.
+        assert_eq!(
+            scan_by(&FRAME_ANY, &[2, 3, 9, 4], &mut hook),
+            (1, Err(CodecError::ChainEntryRefused), 0)
+        );
+        assert_eq!(hook.seen, [2, 3]);
+    }
+
+    /// Keeps the value the chain handed each entry it is shown.
+    struct Handed {
+        carried: heapless::Vec<u8, 4>,
+    }
+
+    impl<'f> ChainHook<'f, Entry> for Handed {
+        fn entry(
+            &mut self,
+            _site: ChainSite,
+            entry: &Entry,
+            _bytes: &'f [u8],
+        ) -> Result<(), EntryRefused> {
+            let _ = self.carried.push(entry.carried);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_scan_by_a_table_carries_its_ranges_as_a_walk_of_the_list_does() {
+        let frame: &'static [u8] = &[0x02, 0x00, 0x04];
+        let mut hook = Handed {
+            carried: heapless::Vec::new(),
+        };
+        assert_eq!(scan_by(&FRAME_CARRIED, frame, &mut hook), (3, Ok(()), 0));
+        // The first entry is handed the start, 0; then each entry's second bit.
+        assert_eq!(hook.carried, [0, 1, 0]);
+        // A walk of the list, which carries by its own advance, reads each entry
+        // with what the scan handed it.
+        let list: ListView<'_, Walk, 1> = ListView::new(frame, 3, [0]);
+        let walked: heapless::Vec<u8, 4> = list.iter().map(|e| e.carried).collect();
+        assert_eq!(walked, hook.carried);
+    }
+
+    #[test]
+    fn a_scan_by_a_table_reads_its_ranges_off_the_carrier_its_rule_names() {
+        // Each entry's head has its low bit set, so a byte follows it; the flag
+        // that ends the chain is that byte's high bit, set on the first entry
+        // and clear on the second.
+        assert_eq!(
+            scan_by(&FLAG_OF_EXTRA, &[0x01, 0x80, 0x01, 0x00], &mut ()),
+            (2, Ok(()), 0)
+        );
+        // Read off the head, whose high bit is clear, the chain is one entry.
+        static FLAG_OF_HEAD: ChainScanTable = scan_table(ChainEnd::Flag, None, &[]);
+        assert_eq!(
+            scan_by(&FLAG_OF_HEAD, &[0x01, 0x80, 0x01, 0x00], &mut ()),
+            (1, Ok(()), 2)
+        );
     }
 }

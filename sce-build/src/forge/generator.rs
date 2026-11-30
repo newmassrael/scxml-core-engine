@@ -16043,23 +16043,44 @@ fn render_codec(
                             if let Some(item) = scan.item {
                                 obj.insert("view_held_walk_item".into(), item.into());
                             }
-                            // The scan reads where the chain ends off the chain's
-                            // rule, of the entry as the walk reads it: its view; and
-                            // the site its entries are shown to a hook as.
-                            obj.insert(
-                                "view_chain_rule_item".into(),
-                                rust_view::chain_scan_rule_item(
-                                    &chain_rule,
-                                    &format!(
-                                        "super::{}::{}View",
-                                        entry_import.namespace, entry_import.type_name
-                                    ),
-                                    import_codec_view_borrowed(imports, alias),
-                                    rust_flag_acc.as_deref(),
-                                    (m.name.as_str(), f.id.as_str()),
-                                )
-                                .into(),
+                            // The scan reads the chain's rule as data where every
+                            // part of it is a bit range of a carrier its entry
+                            // answers (docs/adr/0173 decision 4): a `static` the
+                            // runtime's one scan reads. Elsewhere it reads where the
+                            // chain ends off the chain's rule, of the entry as the
+                            // walk reads it, its view, and the site its entries are
+                            // shown to a hook as; the rule says why.
+                            let scan_plan = rust_view::chain_scan_plan(
+                                f,
+                                &entry_import.codec_fields,
+                                entry_thread.inputs.len(),
                             );
+                            let scan_table = rust_view::chain_scan_name(&m.name, &f.id);
+                            match &scan_plan {
+                                Ok(plan) => {
+                                    obj.insert(
+                                        "view_chain_scan".into(),
+                                        plan.context(&scan_table, (m.name.as_str(), f.id.as_str())),
+                                    );
+                                }
+                                Err(why) => {
+                                    obj.insert(
+                                        "view_chain_rule_item".into(),
+                                        rust_view::chain_scan_rule_item(
+                                            &chain_rule,
+                                            &format!(
+                                                "super::{}::{}View",
+                                                entry_import.namespace, entry_import.type_name
+                                            ),
+                                            import_codec_view_borrowed(imports, alias),
+                                            rust_flag_acc.as_deref(),
+                                            (m.name.as_str(), f.id.as_str()),
+                                            *why,
+                                        )
+                                        .into(),
+                                    );
+                                }
+                            }
                             obj.insert(
                                 "view_rs_type".into(),
                                 rust_view::list_type(
@@ -16075,7 +16096,10 @@ fn render_codec(
                                 &view_list,
                                 &rust_view::ViewChain {
                                     walk: &scan.name,
-                                    rule: &chain_rule,
+                                    by: match scan_plan {
+                                        Ok(_) => rust_view::ScanBy::Table(&scan_table),
+                                        Err(_) => rust_view::ScanBy::Rule(&chain_rule),
+                                    },
                                 },
                             );
                             obj.insert(
@@ -18718,6 +18742,13 @@ fn render_codec(
                     )
                 }
                 .into(),
+            );
+            // docs/adr/0173 decision 4: the number each carrier of the codec
+            // holds, by its place among the fields, which the scan of a chain of
+            // it reads its rule's ranges off.
+            ctx.insert(
+                "view_entry_carriers".into(),
+                rust_view::entry_carriers_context(&m.fields),
             );
             ctx.insert(
                 "has_view_lists".into(),

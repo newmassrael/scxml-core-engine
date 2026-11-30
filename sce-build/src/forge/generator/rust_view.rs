@@ -875,10 +875,197 @@ pub(super) struct ViewChain<'a> {
     /// body (docs/adr/0140). Either carries from one entry to the next what a walk of
     /// the list carries.
     pub walk: &'a str,
-    /// The chain's rule (`rust_chain_rule_item`): where the chain ends, its
-    /// depth, and the flag that ends it read off the entry the walk reads
-    /// ([`chain_scan_rule_item`]).
-    pub rule: &'a str,
+    /// How the scan reads the chain's rule.
+    pub by: ScanBy<'a>,
+}
+
+/// How a view's scan of a chain reads the chain's rule (docs/adr/0173 decision 4).
+#[derive(Debug, Clone, Copy)]
+pub(super) enum ScanBy<'a> {
+    /// As data: the `static` of the chain's scan table ([`ChainScanPlan`]), read
+    /// by the runtime's `walk_chain_with`, one function for every chain of one
+    /// entry walk and hook.
+    Table(&'a str),
+    /// As a type: the chain's rule (`rust_chain_rule_item`), where it ends, its
+    /// depth and the flag that ends it read off the entry the walk reads
+    /// ([`chain_scan_rule_item`]), at which the runtime's `walk_chain` is
+    /// instantiated.
+    Rule(&'a str),
+}
+
+/// Why the scan of a view's chain reads its rule as a type and not as data
+/// (docs/adr/0173 decision 4): what of the chain is no bit range of a carrier
+/// its entry answers. Each is named on the rule the scan reads by
+/// ([`chain_scan_rule_item`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ChainScanByType {
+    /// The chain carries a value from one entry to the next
+    /// (`<sce:entry-flag-bind>`): whether the entry before had a given
+    /// identifier, a test of the identifier and no range of a carrier.
+    CarriesATest,
+    /// The flag that ends the chain is no flag of a carrier its entry answers:
+    /// an unsigned `<sce:flags>` field of the entry codec that no gate reads
+    /// ([`entry_carriers`]).
+    FlagOfNoCarrier,
+}
+
+#[cfg(test)]
+impl ChainScanByType {
+    /// Every reason, in the order they are judged.
+    pub(crate) const ALL: [Self; 2] = [Self::CarriesATest, Self::FlagOfNoCarrier];
+}
+
+impl std::fmt::Display for ChainScanByType {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::CarriesATest => {
+                "the chain carries a test of an entry's identifier to the next entry, \
+                 which is no bit range of a carrier"
+            }
+            Self::FlagOfNoCarrier => {
+                "the flag that ends the chain is no flag of an unsigned flags carrier \
+                 of its entry that no gate reads"
+            }
+        })
+    }
+}
+
+/// The carriers the entries of a codec whose fields are `fields` answer a scan by
+/// (`EntryCarriers`, docs/adr/0173 decision 4): each unsigned `<sce:flags>` carrier
+/// no gate reads, which every form of the codec holds as a number, with its place
+/// among the fields. The module of the codec prints its answer from them
+/// ([`entry_carriers_context`]), and a parent finds by them the carrier of the
+/// flag that ends a chain of the codec ([`chain_scan_plan`]), so the two name one
+/// carrier by one place.
+pub(super) fn entry_carriers(fields: &[CodecField]) -> Vec<(u8, &CodecField)> {
+    fields
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| {
+            f.is_flags_carrier()
+                && f.present_if.is_none()
+                && matches!(
+                    f.sce_type,
+                    SceType::Uint8 | SceType::Uint16 | SceType::Uint32 | SceType::Uint64
+                )
+        })
+        .filter_map(|(at, f)| u8::try_from(at).ok().map(|at| (at, f)))
+        .collect()
+}
+
+/// What the module of a codec with a view prints its entries' carriers by
+/// (`EntryCarriers`, docs/adr/0173 decision 4): each carrier's place among the
+/// fields and the view's field that holds it ([`entry_carriers`]).
+pub(super) fn entry_carriers_context(fields: &[CodecField]) -> serde_json::Value {
+    let arms: Vec<serde_json::Value> = entry_carriers(fields)
+        .into_iter()
+        .map(|(place, f)| {
+            serde_json::json!({
+                "place": place,
+                "id": codec_field_local_name(&f.id, crate::generator::Language::Rust),
+            })
+        })
+        .collect();
+    serde_json::json!({ "arms": arms })
+}
+
+/// The scan table of one chain of a view (docs/adr/0173 decision 4), as the
+/// codec's module prints its `static` ([`Self::context`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct ChainScanPlan {
+    /// Whether the chain ends on the flag of its entries, and not with its frame.
+    flag: bool,
+    /// The most entries the chain holds, `None` where the protocol states none.
+    depth: Option<u32>,
+    /// The lowest bit and the width of the flag that ends the chain in its
+    /// entry's carrier; a range of no bit for a chain that ends with its frame,
+    /// which asks it of no entry.
+    follows: (u32, u32),
+    /// The place of that carrier among the entry codec's fields.
+    carrier: u8,
+    /// How many inputs an entry is handed.
+    inputs: usize,
+}
+
+/// The scan table of the chain `chain` of a view, whose entries are of the codec
+/// whose fields are `entry` and are each handed `inputs` inputs, or why its scan
+/// reads its rule as a type (docs/adr/0173 decision 4).
+///
+/// A chain that carries a value from one entry to the next carries a test of the
+/// entry's identifier, no range of its carrier; such a chain reads by a walk of
+/// its own (`shared_entry_walk`), so its typed rule costs no instance a table
+/// would save. A chain that ends on an entry flag reads that flag off the
+/// carrier of the entry that declares it, one the entry answers
+/// ([`entry_carriers`]). A chain that ends with its frame reads no carrier.
+pub(super) fn chain_scan_plan(
+    chain: &CodecField,
+    entry: &[CodecField],
+    inputs: usize,
+) -> Result<ChainScanPlan, ChainScanByType> {
+    let BitSize::TlvChain {
+        max_depth,
+        terminate_on,
+        entry_binds,
+        ..
+    } = &chain.bit_size
+    else {
+        unreachable!("a chain's scan plan is asked of a chain");
+    };
+    if !entry_binds.is_empty() {
+        return Err(ChainScanByType::CarriesATest);
+    }
+    let (flag, follows, carrier) = match terminate_on {
+        crate::forge::model::TlvTerminateStrategy::ExhaustOrDepth => (false, (0, 0), 0),
+        crate::forge::model::TlvTerminateStrategy::EntryFlag { flag_name } => entry_carriers(entry)
+            .into_iter()
+            .find_map(|(place, f)| {
+                f.flags
+                    .iter()
+                    .find(|flag| flag.name == *flag_name)
+                    .map(|flag| (true, (flag.bit, flag.width), place))
+            })
+            .ok_or(ChainScanByType::FlagOfNoCarrier)?,
+    };
+    Ok(ChainScanPlan {
+        flag,
+        depth: *max_depth,
+        follows,
+        carrier,
+        inputs,
+    })
+}
+
+impl ChainScanPlan {
+    /// What the template prints the chain's `static` named `name` from, its
+    /// entries shown at the chain field `site.1` of the codec whose document
+    /// name is `site.0` (docs/adr/0130).
+    pub(super) fn context(&self, name: &str, site: (&str, &str)) -> serde_json::Value {
+        let end = if self.flag { "Flag" } else { "Frame" };
+        let depth = self
+            .depth
+            .map_or_else(|| "None".to_string(), |depth| format!("Some({depth})"));
+        serde_json::json!({
+            "name": name,
+            "codec": site.0,
+            "field": site.1,
+            "end": end,
+            "depth": depth,
+            "follows_shift": self.follows.0,
+            "follows_width": self.follows.1,
+            "carrier": self.carrier,
+            "inputs": self.inputs,
+        })
+    }
+}
+
+/// The name of the `static` scan table of the chain field `field` of codec
+/// `codec` ([`ChainScanPlan`]): `{CODEC}_{FIELD}_SCAN`.
+pub(super) fn chain_scan_name(codec: &str, field: &str) -> String {
+    format!(
+        "{}_{}_SCAN",
+        filters::to_upper_snake_case(codec.to_string()),
+        filters::to_upper_snake_case(field.to_string())
+    )
 }
 
 /// How a view's scan reads where the chain whose rule is `rule` ends, off the
@@ -892,13 +1079,15 @@ pub(super) struct ViewChain<'a> {
 /// The rule holds the site its entries are shown to a hook as, `SITE`: the
 /// chain field `site.1` of the codec whose document name is `site.0`
 /// (docs/adr/0130), a constant of the rule so a hook's comparison of it folds
-/// in each instance of the scan (docs/adr/0171).
+/// in each instance of the scan (docs/adr/0171). It is printed for a chain
+/// whose scan reads its rule as a type, and says why (`why`, docs/adr/0173).
 pub(super) fn chain_scan_rule_item(
     rule: &str,
     entry: &str,
     borrowed: bool,
     follows: Option<&str>,
     site: (&str, &str),
+    why: ChainScanByType,
 ) -> String {
     let (generics, entry) = if borrowed {
         ("<'b>", format!("{entry}<'b>"))
@@ -917,7 +1106,9 @@ pub(super) fn chain_scan_rule_item(
         None => String::new(),
     };
     format!(
-        "impl{generics} {RUNTIME_CODEC}::ChainScanRule<{entry}> for {rule} {{\n    \
+        "// The scan of `{field}` reads this rule as a type and not as data: {why}\n\
+         // (docs/adr/0173).\n\
+         impl{generics} {RUNTIME_CODEC}::ChainScanRule<{entry}> for {rule} {{\n    \
              const SITE: {RUNTIME_CODEC}::ChainSite = {RUNTIME_CODEC}::ChainSite {{ codec: \"{codec}\", field: \"{field}\" }};{follows}\n\
          }}\n"
     )
@@ -941,14 +1132,23 @@ pub(super) fn tlv_chain_decode_stmt(list: &ViewList, chain: &ViewChain) -> Strin
     use crate::generator::Language;
     let field = list.field;
     let id = list.id();
-    let ViewChain { walk, rule } = *chain;
+    let ViewChain { walk, by } = *chain;
     let value = list.value();
+    let inputs = list.inputs.len();
+    let call = match by {
+        ScanBy::Table(table) => format!(
+            "{RUNTIME_CODEC}::walk_chain_with::<{walk}, _, {inputs}>(cursor, &{table}, _hook, {RUNTIME_CODEC}::ChainScan {{ args: [{args}] }})",
+            args = list.start_args(),
+        ),
+        ScanBy::Rule(rule) => format!(
+            "{RUNTIME_CODEC}::walk_chain::<{walk}, {rule}, _, {inputs}>(cursor, _hook, {RUNTIME_CODEC}::ChainScan {{ args: [{args}] }})",
+            args = list.start_args(),
+        ),
+    };
     let scan = format!(
         "let _rest = cursor.rest();\n            \
-         let _count = {RUNTIME_CODEC}::walk_chain::<{walk}, {rule}, _, {inputs}>(cursor, _hook, {RUNTIME_CODEC}::ChainScan {{ args: [{args}] }});\n            \
-         _out.{id} = {value};",
-        inputs = list.inputs.len(),
-        args = list.start_args(),
+         let _count = {call};\n            \
+         _out.{id} = {value};"
     );
     match &field.present_if {
         None => format!("{{\n            {scan}\n        }}"),
@@ -1097,5 +1297,96 @@ pub(super) fn into_builder_member(
         format!("{src}.into_builder(&mut {dest})?;")
     } else {
         format!("{dest} = *{src};")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::forge::generator::field_table::tests::codec;
+
+    /// The field `id` of the codec of the conformance resource `name`.
+    fn field_of(name: &str, id: &str) -> CodecField {
+        codec(name)
+            .fields
+            .into_iter()
+            .find(|f| f.id == id)
+            .unwrap_or_else(|| panic!("{name} declares the field {id}"))
+    }
+
+    /// A chain that ends on the flag of its entries reads it off the carrier of
+    /// its entry that declares it, at that carrier's place among the entry's
+    /// fields, and a chain that ends with its frame reads no carrier.
+    #[test]
+    fn a_chain_that_carries_nothing_is_scanned_by_its_table() {
+        let chain = field_of("codec_zenoh_ext_envelope", "extensions");
+        let entry = codec("codec_zenoh_ext_entry");
+        assert_eq!(
+            chain_scan_plan(&chain, &entry.fields, 0),
+            Ok(ChainScanPlan {
+                flag: true,
+                depth: None,
+                follows: (7, 1),
+                carrier: 0,
+                inputs: 0,
+            })
+        );
+        let chain = field_of("codec_tlv_chain_basic", "extensions");
+        let entry = codec("codec_tlv_entry");
+        assert_eq!(
+            chain_scan_plan(&chain, &entry.fields, 0),
+            Ok(ChainScanPlan {
+                flag: false,
+                depth: Some(8),
+                follows: (0, 0),
+                carrier: 0,
+                inputs: 0,
+            })
+        );
+    }
+
+    /// A chain that carries a test of the entry before keeps its typed rule, and
+    /// so does one whose flag is of a carrier its entry does not answer.
+    #[test]
+    fn a_chain_whose_rule_is_no_range_of_a_carrier_keeps_its_typed_rule_and_says_why() {
+        let chain = field_of("codec_chain_prev_carrier", "entries");
+        let entry = codec("codec_chain_prev_entry");
+        assert_eq!(
+            chain_scan_plan(&chain, &entry.fields, 2),
+            Err(ChainScanByType::CarriesATest)
+        );
+        // The entry's carrier read as a signed number is no carrier it answers.
+        let chain = field_of("codec_zenoh_ext_envelope", "extensions");
+        let mut entry = codec("codec_zenoh_ext_entry");
+        entry.fields[0].sce_type = SceType::Int8;
+        assert_eq!(
+            chain_scan_plan(&chain, &entry.fields, 0),
+            Err(ChainScanByType::FlagOfNoCarrier)
+        );
+    }
+
+    /// Every reason a scan keeps its typed rule is named, each by its own words.
+    #[test]
+    fn every_reason_a_scan_keeps_its_typed_rule_is_named() {
+        let named: std::collections::BTreeSet<String> = ChainScanByType::ALL
+            .iter()
+            .map(|why| why.to_string())
+            .collect();
+        assert_eq!(named.len(), ChainScanByType::ALL.len());
+        assert!(named.iter().all(|why| !why.is_empty()));
+    }
+
+    /// The carriers an entry answers are its unsigned flags carriers, each by its
+    /// place among the fields and the field the view holds it in.
+    #[test]
+    fn an_entry_answers_each_unsigned_flags_carrier_by_its_place() {
+        assert_eq!(
+            entry_carriers_context(&codec("codec_zenoh_ext_entry").fields),
+            serde_json::json!({ "arms": [{ "place": 0, "id": "header" }] })
+        );
+        assert_eq!(
+            entry_carriers_context(&codec("codec_chain_prev_carrier").fields),
+            serde_json::json!({ "arms": [{ "place": 0, "id": "head" }] })
+        );
     }
 }

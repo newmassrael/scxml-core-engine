@@ -134,8 +134,9 @@ fn a_view_hands_its_hook_to_every_body_it_reads() {
 
 /// A chain's scan shows each entry to the hook right after it is read, named by
 /// the codec that declares the chain and the chain's field. The scan is the
-/// runtime's `walk_chain` (docs/adr/0136), handed the view's hook and the
-/// inputs; the site is a constant of the chain's rule (docs/adr/0171). That it
+/// runtime's `walk_chain_with` (docs/adr/0173), handed the chain's rule as data,
+/// the view's hook and the inputs; the site is a value of that rule
+/// (docs/adr/0171). That it
 /// shows each entry right after its read, before the next is read, as the walk
 /// decoded it and at the rule's site, is held by its unit tests
 /// (`chain::tests::a_scan_shows_each_entry_to_its_hook_as_it_is_read`,
@@ -144,27 +145,26 @@ fn a_view_hands_its_hook_to_every_body_it_reads() {
 fn a_chain_scan_shows_each_entry_to_the_hook_by_its_site() {
     let code = rust_of("codec_zenoh_oam");
     let flat = code.split_whitespace().collect::<Vec<_>>().join(" ");
-    let scanned = "::sce_forge_runtime::codec::walk_chain::<\
-                   super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk, \
-                   CodecZenohOamExtensionsChain, _, 0>(cursor, _hook, \
+    let scanned = "::sce_forge_runtime::codec::walk_chain_with::<\
+                   super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk, _, 0>(cursor, \
+                   &CODEC_ZENOH_OAM_EXTENSIONS_SCAN, _hook, \
                    ::sce_forge_runtime::codec::ChainScan { args: [] });";
     assert!(
         flat.contains(scanned),
         "the OAM chain is not scanned with the view's hook and its inputs alone:\n{code}"
     );
-    let site = "for CodecZenohOamExtensionsChain { \
-                const SITE: ::sce_forge_runtime::codec::ChainSite = \
+    let site = "static CODEC_ZENOH_OAM_EXTENSIONS_SCAN: \
+                ::sce_forge_runtime::codec::ChainScanTable = \
+                ::sce_forge_runtime::codec::ChainScanTable::new( \
                 ::sce_forge_runtime::codec::ChainSite { codec: \"codec_zenoh_oam\", \
-                field: \"extensions\" };";
-    assert!(
-        flat.contains(
-            "::sce_forge_runtime::codec::ChainScanRule<super::codec_zenoh_ext_entry::CodecZenohExtEntryView"
-        ),
-        "the OAM chain's rule is not a rule of the entry's view:\n{code}"
-    );
+                field: \"extensions\" },";
     assert!(
         flat.contains(site),
         "the OAM chain's rule does not hold its site:\n{code}"
+    );
+    assert!(
+        !flat.contains("ChainScanRule<"),
+        "the OAM chain's scan reads a rule as a type:\n{code}"
     );
     // The walk with a hook hands the entry the hook it is given, the scan's
     // while the scan reads it; it names no hook of the view's own.

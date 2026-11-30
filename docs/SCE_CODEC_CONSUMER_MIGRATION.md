@@ -4682,3 +4682,23 @@ Landing: the commits that add this section. No document that uses neither constr
 - **Two new codes**: `codec/variant-dispatch-arm-tag-unmatched` (a dispatch inside the tag whose bits name no arm
   of the body) and `codec/constraint-on-derived-element` (a chain that ends on a flag its entry's tag covers). Both
   are `validation` and carry no fix.
+
+## A Rust view scans a chain by one routine over its rule as data (ADR 0173, decision 4)
+
+Landing: the commits that add this section. The Rust golden of every codec generated with views changes; the bytes
+a decode reads, the frames it refuses and what a hook is shown do not.
+
+- **A chain whose rule is a bit range of its entry's carrier is scanned by `codec::walk_chain_with`**, generic over
+  the walk and the hook alone, handed `&{CODEC}_{FIELD}_SCAN`, a `static codec::ChainScanTable` the codec's module
+  holds: the site (`ChainSite`, compared by value as before), the chain's `ChainTable` (its end, its depth, the
+  bits of the entry's carrier that end it, what it carries) and the carrier's place among the entry's fields. Every
+  chain of one entry read with one hook is one instance of the routine. Such a chain's
+  `impl ChainScanRule<..> for {Codec}{Field}Chain` is no longer printed; its `ChainEnds` and `ChainRule`, which the
+  eager read is instantiated at, are.
+- **Every view implements `codec::EntryCarriers`**: `fn carrier(&self, field: u8) -> u64` answers the number each
+  unsigned `<sce:flags>` carrier no gate reads holds, by its place among the codec's fields.
+- **A chain that keeps its rule as a type says why**: a chain that carries a test of the entry before it
+  (`<sce:entry-flag-bind>`), or whose end flag is of no carrier its entry answers, is scanned by `walk_chain` as
+  before, and its `ChainScanRule` impl is printed under a comment that names the reason.
+- `ChainHook` and `{Codec}Hook` are unchanged: a hook written for the typed scan compiles and is shown the same
+  entries at the same sites.
