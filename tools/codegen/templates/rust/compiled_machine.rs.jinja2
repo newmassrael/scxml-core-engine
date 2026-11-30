@@ -206,15 +206,11 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
         match ::sce_rust_runtime::compiled::door::<{{ compiled_policy }}>(event, lent) {
             ::sce_rust_runtime::compiled::Door::Delivered(held) => {
                 let sce_event_data = <{{ compiled_policy }} as ::sce_rust_runtime::StatePolicy>::event_data(&held);
-                if !self.sce_select(event, sce_event_data) {
-                    self.run.discard(event);
-                }
+                self.sce_select(event, sce_event_data, ::sce_rust_runtime::compiled::Untaken::Discarded);
             }
             ::sce_rust_runtime::compiled::Door::InPlace(error, held) => {
                 let sce_event_data = <{{ compiled_policy }} as ::sce_rust_runtime::StatePolicy>::event_data(&held);
-                if !self.sce_select(error, sce_event_data) {
-                    self.run.unhandled(error);
-                }
+                self.sce_select(error, sce_event_data, ::sce_rust_runtime::compiled::Untaken::Unhandled);
             }
             ::sce_rust_runtime::compiled::Door::Refused => self.run.discard(event),
         }
@@ -222,8 +218,9 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
 
     /// The selection for `event`, whose data the guards read as
     /// `sce_event_data`: the first candidate of the state's cell for it whose
-    /// guard holds, and its effect. `false` when no transition takes it.
-    fn sce_select(&mut self, event: {{ machine_name }}Event, sce_event_data: {{ compiled_event_data }}) -> bool {
+    /// guard holds, and its effect; when no transition takes it, the event is
+    /// counted as `untaken` says, the constant its caller states.
+    fn sce_select(&mut self, event: {{ machine_name }}Event, sce_event_data: {{ compiled_event_data }}, untaken: ::sce_rust_runtime::compiled::Untaken) {
         match self.run.get_current_state() {
 {% for state in compiled.states %}
 {% if state.cells %}
@@ -235,12 +232,12 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
                     if self.policy.sce_guard_{{ candidate.transition }}(sce_event_data) {
                         self.run.observe({{ machine_name }}State::{{ candidate.source | to_state_variant }}, {{ candidate.index }});
                         self.sce_effect_{{ candidate.effect }}();
-                        return true;
+                        return;
                     }
 {% else %}
                     self.run.observe({{ machine_name }}State::{{ candidate.source | to_state_variant }}, {{ candidate.index }});
                     self.sce_effect_{{ candidate.effect }}();
-                    return true;
+                    return;
 {% endif %}
 {% endfor %}
                 }
@@ -251,7 +248,7 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
 {% endfor %}
             _ => {}
         }
-        false
+        self.run.untaken(event, untaken);
     }
 
     /// Stop the run: one that has not ended exits every active state, the

@@ -29,6 +29,18 @@
 
 use crate::policy::{CurrentEventData, StatePolicy};
 
+/// What an event no transition takes is counted as by a machine printed as its
+/// own transition body (`CompiledRun::untaken`). The printed body's.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Untaken {
+    /// A delivery: counted as discarded.
+    Discarded,
+    /// An `error.execution` the door took in a refused delivery's place: counted
+    /// as unhandled.
+    Unhandled,
+}
+
 /// The form a generated machine is printed in, which the generator writes
 /// beside it as a constant (docs/adr/0159).
 ///
@@ -242,6 +254,23 @@ impl<S: Copy, E: Copy> CompiledRun<S, E> {
     pub fn refuse(&mut self, event: E) {
         self.unseen_external_events = self.unseen_external_events.saturating_add(1);
         self.last_unseen_event = Some(event);
+    }
+
+    /// `event` took no transition, and `untaken` says what that makes it: a
+    /// delivery no transition takes is discarded, and an `error.execution` the
+    /// door took in a delivery's place is unhandled. The selection's own
+    /// fall-through, with the constant its caller states, so that the arms that
+    /// take a transition return nothing and share no tail with this one: a
+    /// selection that answered whether it took one had its arms' returns
+    /// merged into one tail per dispatch, 20 B more in one machine of the
+    /// consumer's (docs/adr/0168, stage 2, step 1). The printed body's.
+    #[doc(hidden)]
+    #[inline]
+    pub fn untaken(&mut self, event: E, untaken: Untaken) {
+        match untaken {
+            Untaken::Discarded => self.discard(event),
+            Untaken::Unhandled => self.unhandled(event),
+        }
     }
 
     /// `event` took no transition. The printed body's.
