@@ -26993,19 +26993,22 @@ fn lower_actions(
 /// spells ([`StaticTarget::computes_delay_ms`], docs/adr/0134): an integer joined
 /// to the unit it counts as that integer, lowered at its own type with checked
 /// arithmetic ([`crate::forge::delay_count`]), and any other delay as its text
-/// lent to the one reader. Whether it can fail is the lowered part's.
+/// lent to the one reader. Whether it can fail is the lowered part's; beside
+/// it, whether the delay is proven a time wherever the send runs: an integer
+/// joined to its unit, lowered with no operation that can fail, every value of
+/// which is a time ([`crate::forge::delay_count::DelayCount::always_a_time`]).
 fn lower_delay_ms(
     written: &str,
     ctx: &crate::forge::types::TypeCtx<'_>,
     renames: &HashMap<&str, &str>,
     rewrites: &Rewrites<'_>,
-) -> Result<Receiving, GenerateError> {
+) -> Result<(Receiving, bool), GenerateError> {
     let target = rewrites.target;
     let lang = target.name();
     let refused = |r: Refusal| {
         GenerateError::unsupported(format!("`{written}` has no {lang} lowering: {}", r.error))
     };
-    let (value, spelled) = match crate::forge::delay_count::delay_count(written, ctx) {
+    let (value, spelled, total) = match crate::forge::delay_count::delay_count(written, ctx) {
         Some(delay) => {
             let value = rewrites
                 .receiving(&delay.count, ctx, renames, delay.slot())
@@ -27014,12 +27017,14 @@ fn lower_delay_ms(
                 count: &value.text,
                 unit: delay.unit,
             });
-            (value, spelled)
+            let total = !value.can_fail && delay.always_a_time();
+            (value, spelled, total)
         }
         None => {
+            // A text is read as a time where the send runs, and can be none.
             let value = rewrites.lent_text(written, ctx, renames).map_err(refused)?;
             let spelled = target.delay_ms(DelayMs::Text(&value.text));
-            (value, spelled)
+            (value, spelled, false)
         }
     };
     let text = spelled.ok_or_else(|| {
@@ -27027,10 +27032,13 @@ fn lower_delay_ms(
             "a <send> with a delayexpr has no {lang} spelling of its milliseconds"
         ))
     })?;
-    Ok(Receiving {
-        text,
-        can_fail: value.can_fail,
-    })
+    Ok((
+        Receiving {
+            text,
+            can_fail: value.can_fail,
+        },
+        total,
+    ))
 }
 
 /// Lower one action and what it nests, in place. `true` when any expression
@@ -28764,7 +28772,7 @@ fn lower_action(
                 // count joined to its unit as the count and lends any other
                 // delay's text to the reader, so neither needs a heap.
                 if target.computes_delay_ms() {
-                    let value = lower_delay_ms(&action.delayexpr, ctx, renames, rewrites)?;
+                    let (value, total) = lower_delay_ms(&action.delayexpr, ctx, renames, rewrites)?;
                     rewrites.note(
                         &action.delayexpr,
                         action.spellings.get("delayexpr"),
@@ -28772,6 +28780,7 @@ fn lower_action(
                     );
                     action.native_delay_ms = value.text;
                     action.native_delay_ms_fails = value.can_fail;
+                    action.native_delay_ms_total = total;
                 } else {
                     let value = lower(&action.delayexpr, InferredType::Str)?;
                     rewrites.note(

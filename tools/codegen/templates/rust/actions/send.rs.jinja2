@@ -245,7 +245,7 @@
    `delayexpr` to the milliseconds it computes (`Action::native_delay_ms`,
    docs/adr/0134), so each is an argument like the others but needs no engine to
    be read. #}
-{% set send_prologue = (model.needs_script_engine and (action.eventexpr or action.targetexpr or action.typeexpr or action.delayexpr or has_namelist or action.idlocation)) or action.native_delay_ms or action.native_event or action.native_target or action.native_idlocation %}
+{% set send_prologue = (model.needs_script_engine and (action.eventexpr or action.targetexpr or action.typeexpr or action.delayexpr or has_namelist or action.idlocation)) or (action.native_delay_ms and not action.native_delay_ms_total) or action.native_event or action.native_target or action.native_idlocation %}
 {% if send_prologue %}
 {% if model.needs_script_engine %}
     self.assert_script_session();
@@ -383,7 +383,7 @@
         }
     }
 {% endif %}
-{% if action.native_delay_ms %}
+{% if action.native_delay_ms and not action.native_delay_ms_total %}
     // docs/adr/0134: the delay's milliseconds, computed from the machine's fields
     // now with no heap: an integer joined to its unit by checked arithmetic, any
     // other delay's text from a buffer on the stack, each answering as the one
@@ -414,7 +414,7 @@
     } else {
         0
     };
-{% elif action.delayexpr %}
+{% elif action.delayexpr and not action.native_delay_ms %}
     // The expression failing is the argument error, and so is a value that is
     // not the CSS2 time the clause names (ARCHITECTURE.md, "Durations"): the
     // message is not scheduled under some default wait.
@@ -867,7 +867,17 @@
 {# W3C SCXML 6.2: the wait, as a `Duration`, or none for an immediate send. A
    delay postpones a send and does not change where it goes, so each delivery
    arm below takes it rather than one arm taking every delayed send. #}
-{% if (action.delayexpr and model.needs_script_engine) or action.native_delay_ms %}
+{% if action.native_delay_ms_total %}
+    // docs/adr/0168, stage 2: the build proved the delay a time wherever the send
+    // runs (`Action::native_delay_ms_total`): a count computed by no operation
+    // that can fail, every value of which is a time, so it is no argument error
+    // and nothing is raised for it.
+    let _send_delay_ms: u64 = match {{ action.native_delay_ms | rust_in_predicate }} {
+        ::core::option::Option::Some(ms) => ms,
+        ::core::option::Option::None => unreachable!("the build proved this delay a time for every value its count can take"),
+    };
+{% set delay_rs = 'core::time::Duration::from_millis(_send_delay_ms)' %}
+{% elif (action.delayexpr and model.needs_script_engine) or action.native_delay_ms %}
 {% set delay_rs = 'core::time::Duration::from_millis(_send_delay_ms)' %}
 {% elif (action.delay_ms is defined and action.delay_ms is not none and action.delay_ms > 0) or (action.delay and action.delay != '0s' and action.delay != '0ms') %}
 {% set delay_rs = 'core::time::Duration::from_millis(' ~ (action.delay_ms | default(0, true)) ~ '_u64)' %}

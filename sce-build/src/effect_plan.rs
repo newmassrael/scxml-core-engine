@@ -176,13 +176,14 @@ pub enum OutsideClass {
     /// Executable content a printed body does not run: content that can fail,
     /// which raises `error.execution` on the internal queue; a `<raise>`, a
     /// `<foreach>`, a send at once, a send to another target, a send that
-    /// carries data or computes an argument; an `<sce:action>` call with
+    /// carries data or computes an argument that can fail, a delay not proven a
+    /// time among them; an `<sce:action>` call with
     /// arguments; or content that reads the payload of the event being taken.
     #[error(
         "state `{state}` has executable content a printed body does not run: content that can \
-         fail, a <raise>, a <foreach>, a <send> that is not delayed to the machine itself with \
-         no data and no computed argument, an <sce:action> call with arguments, or content \
-         that reads the event's payload"
+         fail, a <raise>, a <foreach>, a <send> that is not delayed to the machine itself by a \
+         delay always a time, with no data and no other computed argument, an <sce:action> \
+         call with arguments, or content that reads the event's payload"
     )]
     Content {
         /// The state the content is written in.
@@ -525,7 +526,8 @@ fn judge_model(model: &SCXMLModel) -> Result<(), OutsideClass> {
 /// - an `<if>` whose every condition the lowering proved total, of such
 ///   content;
 /// - a `<send>` of a named event to the machine itself after a written delay,
-///   carrying no data and computing no argument, armed on the machine's own
+///   or a `delayexpr` the lowering proved a time wherever it runs, carrying no
+///   data and computing no other argument, armed on the machine's own
 ///   delayed-send queue;
 /// - a `<cancel>` of a written id, or of one the lowering computes and proved
 ///   total, which drops what that queue holds under it.
@@ -557,13 +559,20 @@ fn admitted(action: &Action) -> bool {
 }
 
 /// Whether `action` is a `<send>` of a named event to the machine's own
-/// external queue after a written delay, carrying no data and computing none
-/// of its arguments: what the printed body arms on its delayed-send queue, as
-/// the engine arms it, and what cannot fail.
+/// external queue after a written delay or one proven a time, carrying no data
+/// and computing none of its other arguments: what the printed body arms on
+/// its delayed-send queue, as the engine arms it, and what cannot fail.
 fn delayed_to_itself(action: &Action) -> bool {
+    // A written delay, or a `delayexpr` the lowering proved a time wherever the
+    // send runs (`Action::native_delay_ms_total`): any other computed delay can
+    // be no time, which raises `error.execution` on the internal queue.
+    let delay_cannot_fail = if action.delayexpr.is_empty() {
+        !action.delay_is_native()
+    } else {
+        action.native_delay_ms_total && action.native_delay.is_empty()
+    };
     action.delays()
-        && action.delayexpr.is_empty()
-        && !action.delay_is_native()
+        && delay_cannot_fail
         && !action.delay_invalid
         && !action.event.is_empty()
         && action.eventexpr.is_empty()
@@ -875,6 +884,33 @@ mod tests {
             !plan_of(&model_of(NESTED)).expect("of the class").keeps_time,
             "a machine of host calls alone keeps no time"
         );
+    }
+
+    #[test]
+    fn a_computed_delay_is_of_the_class_only_where_it_is_proven_a_time() {
+        let mut model = model_of(
+            r#"<state id="idle">
+                <onentry><send event="beat" delay="25ms"/></onentry>
+                <transition event="beat" target="idle"/>
+            </state>"#,
+        );
+        // The delay as the static lowering writes a `delayexpr` of a count
+        // joined to its unit, which can be no time unless it is proven one.
+        let send = &mut model.states.get_mut("idle").expect("idle").on_entry_blocks[0][0];
+        send.delay.clear();
+        send.delay_ms = 0;
+        send.delayexpr = "wait + 'ms'".to_string();
+        send.native_delay_ms = "delay_of_count(self.wait, DelayUnit::Milliseconds)".to_string();
+        assert_eq!(
+            plan_of(&model).expect_err("a delay that can be no time"),
+            OutsideClass::Content {
+                state: "idle".to_string()
+            }
+        );
+        model.states.get_mut("idle").expect("idle").on_entry_blocks[0][0].native_delay_ms_total =
+            true;
+        let plan = plan_of(&model).expect("a delay proven a time is of the class");
+        assert!(plan.keeps_time);
     }
 
     #[test]

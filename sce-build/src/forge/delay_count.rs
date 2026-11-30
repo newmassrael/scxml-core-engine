@@ -58,6 +58,12 @@ impl DelayUnit {
     }
 }
 
+/// The most milliseconds a delay is: the largest signed 64-bit count, past
+/// which the one duration reader reads a time as none (`MAX_DELAY_MS` of the
+/// Rust runtime's `helpers::send`, whose `delay_of_count` answers `None` past
+/// it).
+pub const MAX_DELAY_MS: i128 = i64::MAX as i128;
+
 /// A `delayexpr` read as an integer and the unit it counts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DelayCount {
@@ -67,9 +73,27 @@ pub struct DelayCount {
     pub ty: InferredType,
     /// The unit the integer counts.
     pub unit: DelayUnit,
+    /// The values the integer can take when every value it reads holds any
+    /// value of its declared type, as the interval analysis proves them
+    /// ([`crate::forge::int_ranges::proven_range`]); `None` where it proves
+    /// none.
+    pub range: Option<(i128, i128)>,
 }
 
 impl DelayCount {
+    /// Whether every value the integer can take is a time: not negative, and
+    /// its milliseconds no more than [`MAX_DELAY_MS`]. With a count computed by
+    /// no operation that can fail, such a delay has no argument error, and the
+    /// send raises nothing for it (docs/adr/0168, stage 2).
+    pub fn always_a_time(&self) -> bool {
+        self.range.is_some_and(|(lo, hi)| {
+            lo >= 0
+                && hi
+                    .checked_mul(i128::from(self.unit.milliseconds()))
+                    .is_some_and(|ms| ms <= MAX_DELAY_MS)
+        })
+    }
+
     /// The type the count is lowered at: its own, or an `int64` for a literal
     /// no context typed, the widest an integer literal is written as.
     pub fn slot(&self) -> InferredType {
@@ -111,6 +135,7 @@ pub fn delay_count(written: &str, ctx: &TypeCtx<'_>) -> Option<DelayCount> {
         count: count.to_string(),
         ty: left.ty,
         unit,
+        range: crate::forge::int_ranges::proven_range(left, ctx),
     })
 }
 
@@ -168,10 +193,40 @@ mod tests {
                 bits: 8,
             },
         );
+        ctx.insert_var(
+            "since",
+            InferredType::Int {
+                signed: false,
+                bits: 64,
+            },
+        );
         ctx.insert_var("ratio", InferredType::Float { bits: 32 });
         ctx.insert_var("name", InferredType::Str);
         ctx.insert_string_capacity("name", 8);
         ctx
+    }
+
+    /// docs/adr/0168, stage 2: a count is always a time where every value its
+    /// type holds is one, at its unit; a count that can be negative, or whose
+    /// milliseconds can pass the largest delay, is not.
+    #[test]
+    fn a_count_is_always_a_time_only_where_its_every_value_is_one() {
+        let ctx = ctx();
+        let always = |written: &str| {
+            delay_count(written, &ctx)
+                .expect("a count joined to its unit")
+                .always_a_time()
+        };
+        assert!(always("wait + 'ms'"), "a uint32 of milliseconds");
+        assert!(
+            always("wait + 's'"),
+            "a uint32 of seconds stays below the bound"
+        );
+        assert!(!always("level + 'ms'"), "an int8 can be negative");
+        assert!(
+            !always("since + 'ms'"),
+            "a uint64 can pass the largest delay"
+        );
     }
 
     /// docs/adr/0134, decision 1: an integer joined to a unit is read as the
@@ -191,6 +246,7 @@ mod tests {
                 count: "wait".to_string(),
                 ty: uint32,
                 unit: DelayUnit::Milliseconds,
+                range: Some((0, i128::from(u32::MAX))),
             })
         );
         assert_eq!(
