@@ -952,6 +952,10 @@ pub enum DiagnosticCode {
     /// `enum:<alias>` (docs/adr/0172, D1).
     #[serde(rename = "validation/input-type")]
     ValidationInputType,
+    /// A range an input declares (`sce:range-min`, `sce:range-max`) that is no
+    /// range of it (docs/adr/0172, D1a).
+    #[serde(rename = "validation/input-range")]
+    ValidationInputRange,
     /// An input no expression of the document reads (docs/adr/0172, D2).
     #[serde(rename = "validation/input-unread")]
     ValidationInputUnread,
@@ -4405,6 +4409,7 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         ValidationInputAssigned,
         ValidationInputInitialized,
         ValidationInputType,
+        ValidationInputRange,
         ValidationInputUnread,
         ValidationJournalValueAssigned,
         // ADR 0116, D3 and D4: the record a person is read as, and a quote
@@ -5350,6 +5355,7 @@ impl DiagnosticCode {
             ValidationInputAssigned | ValidationInputInitialized | ValidationInputType => {
                 Some("ADR 0172 D1")
             }
+            ValidationInputRange => Some("ADR 0172 D1a"),
             ValidationInputUnread => Some("ADR 0172 D2"),
 
             // ── A value held to the journal's facts (docs/adr/0114, D1) ──
@@ -6390,6 +6396,7 @@ impl DiagnosticCode {
             | ValidationInputAssigned
             | ValidationInputInitialized
             | ValidationInputType
+            | ValidationInputRange
             | ValidationInputUnread
             | ValidationJournalValueAssigned
             | ValidationPrincipalRecord
@@ -7017,6 +7024,7 @@ impl DiagnosticCode {
             ValidationInputAssigned => "validation/input-assigned",
             ValidationInputInitialized => "validation/input-initialized",
             ValidationInputType => "validation/input-type",
+            ValidationInputRange => "validation/input-range",
             ValidationInputUnread => "validation/input-unread",
             ValidationJournalValueAssigned => "validation/journal-value-assigned",
             ValidationPrincipalRecord => "validation/principal-record",
@@ -9775,6 +9783,19 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
             actual: Some(written.clone()),
             fix: None,
             key_fragments: vec![input.clone(), written.clone()],
+        },
+        ValidationError::InputRange {
+            input,
+            attr,
+            written,
+            rule: _,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::ValidationInputRange,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(written.clone()),
+            fix: None,
+            key_fragments: vec![input.clone(), attr.clone(), written.clone()],
         },
         ValidationError::InputUnread { input } => DiagnosticPayload {
             code: DiagnosticCode::ValidationInputUnread,
@@ -16294,6 +16315,19 @@ mod tests {
                 }
                 .into(),
                 r#"{"v":1,"id":"fnv1a:8bbb00a6dfe60031","code":"validation/input-type","stage":"validation","spec":"ADR 0172 D1","message":"<data id=\"heard_ms\" sce:direction=\"in\">: sce:type 'string[8]' is no type of an input, which is a fixed-width integer (int8 to int64, uint8 to uint64), bool or enum:<alias>, a value its host hands at each turn (docs/adr/0172, D1)","actual":"string[8]"}"#,
+            ),
+            (
+                // A range whose most value is below its least (docs/adr/0172,
+                // D1a): the bound as written is `actual`.
+                "forge/input-range",
+                ValidationError::InputRange {
+                    input: "lease_ms".into(),
+                    attr: "sce:range-max".into(),
+                    written: "100".into(),
+                    rule: "a range's most value is at least its least, sce:range-min=\"200\"".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:72cabb4b52856588","code":"validation/input-range","stage":"validation","spec":"ADR 0172 D1a","message":"<data id=\"lease_ms\" sce:direction=\"in\">: sce:range-max=\"100\": a range's most value is at least its least, sce:range-min=\"200\" (docs/adr/0172, D1a)","actual":"100"}"#,
             ),
             (
                 // An input nothing reads (docs/adr/0172, D2): its id is `actual`.
@@ -23513,6 +23547,7 @@ mod tests {
             | ValidationInputAssigned
             | ValidationInputInitialized
             | ValidationInputType
+            | ValidationInputRange
             | ValidationInputUnread
             | ValidationJournalValueAssigned
             | ValidationPrincipalRecord
@@ -24637,7 +24672,8 @@ mod tests {
                 | ValidationMapKeyType | ValidationMapInWirePosition
                 | ValidationDeploymentValueAssigned
                 | ValidationInputAssigned | ValidationInputInitialized
-                | ValidationInputType | ValidationInputUnread
+                | ValidationInputType | ValidationInputRange
+                | ValidationInputUnread
                 | ValidationJournalValueAssigned
                 | ValidationPrincipalRecord
                 | ValidationQuoteRefused
@@ -25149,9 +25185,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            626,
+            627,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 626 distinct variants to match the DiagnosticCode \
+             expected 627 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -25814,6 +25850,7 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | ValidationInputAssigned
             | ValidationInputInitialized
             | ValidationInputType
+            | ValidationInputRange
             | ValidationInputUnread
             | ValidationJournalValueAssigned
             | ValidationPrincipalRecord

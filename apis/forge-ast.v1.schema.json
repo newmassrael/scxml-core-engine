@@ -5786,6 +5786,26 @@
       ],
       "type": "object"
     },
+    "InputRange": {
+      "description": "The range an input declares with `sce:range-min` and `sce:range-max` (docs/adr/0172, D1a), each end at the bound written or, where none is, at its type's own: the values its host can hand, which the analyses read the input over.",
+      "properties": {
+        "max": {
+          "description": "The most value the input holds.",
+          "format": "int128",
+          "type": "integer"
+        },
+        "min": {
+          "description": "The least value the input holds.",
+          "format": "int128",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "max",
+        "min"
+      ],
+      "type": "object"
+    },
     "InterpolationAxis": {
       "description": "Axis definition for interpolation (breakpoints for one dimension).",
       "properties": {
@@ -10249,6 +10269,17 @@
         },
         "id": {
           "type": "string"
+        },
+        "input_range": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/InputRange"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The range an input declares (docs/adr/0172, D1a): the values its host's method answers, which the analyses read the input over. `None` for an input that declares none, read over its whole type, and for every other variable."
         },
         "presence": {
           "description": "The condition under which this variable is present (ADR 0057 §7); see [`State::presence`].",

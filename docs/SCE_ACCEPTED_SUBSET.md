@@ -4391,6 +4391,9 @@ documents generate unchanged.
   input and `_x.now_ms` from the sample it takes as each turn opens, its native
   action host asked for each input by name, and a replay scenario states what the
   host holds (`inputs`, "A scenario of a static machine", below).
+- Amended by: ADR 0172 (D1a): an input declares its range with `sce:range-min` and
+  `sce:range-max`, which the analyses read it over and a Rust host answers it in
+  ("An input the host provides", below).
 
 §3.2 permits "other platform-defined values" of `datamodel`, and
 `sce-static` is the one SCE defines: a statically typed data model whose
@@ -7532,6 +7535,7 @@ the rules, and `a_deployment_value_is_no_line_of_the_saved_shape` the shape.
 **An input the host provides: `sce:direction="in"`** (docs/adr/0172, D1 and D2).
 
 - Amended by: ADR 0172 (D1 and D2, steps 2 and 3 of its order of work).
+- Amended by: ADR 0172 (D1a): an input's declared range.
 
 `<data id="heard_ms" sce:type="uint64" sce:direction="in"/>` declares an input: a value
 the host holds and the machine reads, a top-level variable of a fixed-width integer, `bool`
@@ -7581,6 +7585,15 @@ holds the rules,
 `backends/rust/tests/tests/a_lease_expires_one_lease_after_its_peer_was_last_heard.rs`
 runs a lease re-armed lazily on a manual clock, and `scenarios/static_lease.json` runs it
 on the Interpreter and on Rust alike, the clock moved in coarse steps.
+
+An input may declare its range with `sce:range-min` and `sce:range-max` (D1a), the
+attributes a validator's input field takes, either left out for an open end at the type's
+own: `<data id="lease_ms" sce:type="uint64" sce:direction="in" sce:range-min="1000"
+sce:range-max="3600000"/>`. The range is part of the input's type. A bound that is no
+integer of the input's type, a `sce:range-max` below the `sce:range-min`, and a range on
+an input of `bool` or an enum are `validation/input-range`, the bound as written its
+`actual`; on a variable that is no input the two attributes are read by nothing and
+refused as unread (`validation/sce-attribute-unread`).
 
 **The person behind an instance: `sce:principal`, `_x.principal` and `_x.quoted`**
 (docs/adr/0116, D3 and D4).
@@ -12006,7 +12019,7 @@ identity it knows (at most 64; `repeat` is `last`, the default, or `refuse`).
   and `codec/chain-known-id-outside-identity`; a malformed value is
   `validation/attribute-rule-violated` or `validation/invalid-attribute`.
 
-## Appendix — `DiagnosticCode` index (626 codes)
+## Appendix — `DiagnosticCode` index (627 codes)
 
 This appendix is the **drift-guarded coverage target** for the
 `acceptance_doc_covers_every_code` test. Every slash-path string in
@@ -12108,6 +12121,7 @@ Codes that the author can avoid by writing a better SCXML /
 | `validation/input-assigned` | Validation |
 | `validation/input-initialized` | Validation |
 | `validation/input-type` | Validation |
+| `validation/input-range` | Validation |
 | `validation/input-unread` | Validation |
 | `validation/journal-value-assigned` | Validation |
 | `validation/principal-record` | Validation |

@@ -1631,6 +1631,19 @@ pub const DEPLOYMENT_SOURCE: &str = "deployment";
 /// variable is a fold ([`Variable::from_journal`]).
 pub const JOURNAL_SOURCE: &str = "journal";
 
+/// The range an input declares with `sce:range-min` and `sce:range-max`
+/// (docs/adr/0172, D1a), each end at the bound written or, where none is, at its
+/// type's own: the values its host can hand, which the analyses read the input
+/// over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct InputRange {
+    /// The least value the input holds.
+    pub min: i128,
+    /// The most value the input holds.
+    pub max: i128,
+}
+
 /// §scxml-5.2: Datamodel variable
 #[derive(Debug, Clone, Serialize, Default)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -1691,6 +1704,12 @@ pub struct Variable {
     /// tool's input/output declaration and the model does not carry it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub direction: Option<crate::forge::model::Direction>,
+    /// The range an input declares (docs/adr/0172, D1a): the values its host's
+    /// method answers, which the analyses read the input over. `None` for an
+    /// input that declares none, read over its whole type, and for every other
+    /// variable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_range: Option<InputRange>,
     /// `sce:from="deployment"` under `datamodel="sce-static"`
     /// (docs/adr/0109, D12): the deployment supplies the value, which the
     /// machine reads when it starts and never writes. It has no initial value

@@ -6,8 +6,9 @@
 // instant"): `<data sce:direction="in">` declares a value the host holds, which the
 // machine reads and never writes, of a type the host hands by value, with no value of the
 // document's; one nothing reads is refused, and an initial value reads neither it nor
-// `_x.now_ms`, the instant the turn opened at. Each refusal is the well-formed document
-// with one thing changed, so the refusal is the change's and nothing else's.
+// `_x.now_ms`, the instant the turn opened at. An input may declare its range (D1a),
+// which is held where it is declared. Each refusal is the well-formed document with one
+// thing changed, so the refusal is the change's and nothing else's.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -191,6 +192,120 @@ fn an_input_is_of_a_type_its_host_hands_by_value() {
             "the refusal names the accepted types:\n{out}"
         );
     }
+}
+
+/// The input of [`lease`] with `extra` on its declaration, as the parser reads it.
+fn declared_range(extra: &str) -> Option<sce_build::model::InputRange> {
+    sce_build::parser::SCXMLParser::new()
+        .parse_string(&lease(extra, "1000", REARM), "probe")
+        .expect("the document parses")
+        .variables
+        .iter()
+        .find(|v| v.id == "heard_ms")
+        .expect("the input is a variable of the model")
+        .input_range
+}
+
+/// docs/adr/0172, D1a: an input declares its range with `sce:range-min` and
+/// `sce:range-max`, either left out for an open end at its type's own, and the judge
+/// takes it.
+#[test]
+fn an_input_declares_its_range() {
+    use sce_build::model::InputRange;
+    assert_eq!(
+        declared_range(""),
+        None,
+        "an input that declares none has none"
+    );
+    let to_the_largest_delay = r#" sce:range-min="1" sce:range-max="9223372036854775807""#;
+    assert_eq!(
+        declared_range(to_the_largest_delay),
+        Some(InputRange {
+            min: 1,
+            max: i128::from(i64::MAX),
+        })
+    );
+    assert_eq!(
+        declared_range(r#" sce:range-min="0x10""#),
+        Some(InputRange {
+            min: 16,
+            max: i128::from(u64::MAX),
+        }),
+        "an open most value is the type's"
+    );
+    assert_eq!(
+        declared_range(r#" sce:range-max="100""#),
+        Some(InputRange { min: 0, max: 100 }),
+        "an open least value is the type's"
+    );
+    assert_eq!(
+        declared_range(r#" sce:range-min="7" sce:range-max="7""#),
+        Some(InputRange { min: 7, max: 7 }),
+        "a range of one value"
+    );
+    let (ok, out) = run(&["check"], &lease_with(to_the_largest_delay));
+    assert!(ok, "the judge takes an input's range:\n{out}");
+}
+
+/// [`well_formed`] with `extra` on the input's declaration.
+fn lease_with(extra: &str) -> String {
+    lease(extra, "1000", REARM)
+}
+
+/// A bound is an integer of the input's type and the most value is at least the
+/// least: each is refused on the input's line, the bound as written the record's
+/// `actual`.
+#[test]
+fn a_range_that_is_no_range_of_the_input_is_refused() {
+    for (extra, actual) in [
+        (r#" sce:range-min="low""#, "low"),
+        (r#" sce:range-min="1.5""#, "1.5"),
+        (r#" sce:range-min="-1""#, "-1"),
+        (
+            r#" sce:range-max="18446744073709551616""#,
+            "18446744073709551616",
+        ),
+        (r#" sce:range-min="200" sce:range-max="100""#, "100"),
+    ] {
+        let out = refused_at(&lease_with(extra), "validation/input-range", INPUT_LINE);
+        assert!(
+            out.contains(&format!("\"actual\":\"{actual}\"")),
+            "the bound as written is the record's `actual`{extra}:\n{out}"
+        );
+    }
+    let out = refused_at(
+        &lease_with(r#" sce:range-min="200" sce:range-max="100""#),
+        "validation/input-range",
+        INPUT_LINE,
+    );
+    assert!(
+        out.contains("sce:range-max") && out.contains("sce:range-min=\\\"200\\\""),
+        "a crossed range names its most value and the least it is below:\n{out}"
+    );
+}
+
+/// Only an input of a fixed-width integer has a range: one on a `bool` input is
+/// refused, and on a variable that is no input the two attributes are read by nothing.
+#[test]
+fn a_range_bounds_an_integer_input_alone() {
+    let boolean = lease(
+        r#" sce:range-min="0""#,
+        "1000",
+        r#"      <log expr="heard_ms"/>"#,
+    )
+    .replace(
+        r#"sce:type="uint64" sce:direction="in""#,
+        r#"sce:type="bool" sce:direction="in""#,
+    )
+    .replace(
+        "_x.now_ms &lt; heard_ms + lease_ms",
+        "_x.now_ms &lt; lease_ms",
+    );
+    let out = refused_at(&boolean, "validation/input-range", INPUT_LINE);
+    assert!(out.contains("fixed-width integer"), "{out}");
+    let internal =
+        well_formed().replace(r#"expr="1000"/>"#, r#"expr="1000" sce:range-max="5000"/>"#);
+    refused_at(&internal, "validation/sce-attribute-unread", START_LINE);
 }
 
 /// A value has one source: an input names none but its host.

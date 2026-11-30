@@ -897,6 +897,89 @@ fn event_metadata_member(expression: &str) -> Option<String> {
     None
 }
 
+/// docs/adr/0172, D1a: the range the input `<data id="{id}">` declares with
+/// `sce:range-min` and `sce:range-max`, an end left out at its type's own;
+/// `None` where neither is written. A bound is an integer of the input's type,
+/// the most value is at least the least, and only an input of a fixed-width
+/// integer has a range: each is refused as `validation/input-range`, placed on
+/// the bound as written. `value_type` is the input's type, which
+/// [`enforce_static_datamodel`] has held to a fixed-width integer, `bool` or an
+/// enum.
+fn input_range(
+    data: &roxmltree::Node,
+    id: &str,
+    value_type: Option<&crate::forge::model::AlgorithmValueType>,
+    source_name: &str,
+) -> Result<
+    Option<crate::model::InputRange>,
+    crate::forge::error::Located<crate::forge::error::ForgeError>,
+> {
+    let written = |attr: &'static str| crate::sce_attr::read(data, attr).map(|text| (attr, text));
+    let min = written("range-min");
+    let max = written("range-max");
+    let Some((first_attr, first_text)) = min.or(max) else {
+        return Ok(None);
+    };
+    let refused = |attr: &str, text: &str, rule: String| {
+        crate::forge::parser::located(
+            data,
+            source_name,
+            crate::forge::error::ValidationError::InputRange {
+                input: id.to_string(),
+                attr: format!("sce:{attr}"),
+                written: text.to_string(),
+                rule,
+            },
+        )
+    };
+    let held = value_type.and_then(|ty| ty.scalar());
+    let Some((ty, (least, most))) =
+        held.and_then(|ty| ty.int_value_range().map(|values| (ty, values)))
+    else {
+        let declared = crate::sce_attr::read(data, "type").unwrap_or("").trim();
+        return Err(refused(
+            first_attr,
+            first_text,
+            format!(
+                "a range bounds an input of a fixed-width integer, and sce:type \
+                 '{declared}' is none"
+            ),
+        ));
+    };
+    let read = |attr: &'static str, text: &str| {
+        crate::forge::model::parse_int_literal(text.trim())
+            .filter(|value| (least..=most).contains(value))
+            .ok_or_else(|| {
+                refused(
+                    attr,
+                    text,
+                    format!(
+                        "a bound of an input's range is an integer in {least}..={most} ({})",
+                        ty.as_attr()
+                    ),
+                )
+            })
+    };
+    let lo = min.map(|(attr, text)| read(attr, text)).transpose()?;
+    let hi = max.map(|(attr, text)| read(attr, text)).transpose()?;
+    if let (Some(lo), Some(hi), Some((_, lo_text)), Some((hi_attr, hi_text))) = (lo, hi, min, max) {
+        if lo > hi {
+            return Err(refused(
+                hi_attr,
+                hi_text,
+                format!(
+                    "a range's most value is at least its least, \
+                     sce:range-min=\"{lo_text}\""
+                ),
+            ));
+        }
+    }
+    Ok(Some(crate::model::InputRange {
+        min: lo.unwrap_or(least),
+        max: hi.unwrap_or(most),
+    }))
+}
+
 /// Refuse what SCE's statically typed data model does not accept
 /// (docs/SCE_ACCEPTED_SUBSET.md §2.15).
 ///
@@ -4315,6 +4398,13 @@ impl SCXMLParser {
                  input/output declaration, which the model does not carry",
             );
         }
+        // docs/adr/0172, D1a: the range an input declares. On any other `<data>`
+        // the two attributes are read by nothing, and refused as unread.
+        let input_range = if direction == Some(crate::forge::model::Direction::In) {
+            input_range(data, &id, value_type.as_ref(), source_name)?
+        } else {
+            None
+        };
         // §2.10 annotations, read by the reader every other annotatable
         // node uses. A variable's initial value is where a guessed
         // threshold lives, and a marker written there used to be dropped.
@@ -4340,6 +4430,7 @@ impl SCXMLParser {
             value_type_spelling: AttributeSpelling::of(data, Some(SCE_NAMESPACE), "type"),
             record_fields,
             direction,
+            input_range,
             from_deployment,
             from_journal,
             // The analyzer names readers, once it knows which variables
