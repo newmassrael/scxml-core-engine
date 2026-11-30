@@ -11,8 +11,11 @@
    `guard_holds` (process_transition.rs.jinja2), which the engine asks, and
    the guard functions of a machine printed as its own transition body
    (compiled_machine.rs.jinja2, docs/adr/0159), so the two forms cannot take a
-   transition under two answers. The caller passes `model` because an
-   imported macro does not see the includer's context. #}
+   transition under two answers. A guard that reads the event's typed payload
+   reads it as `sce_event_data` (`StaticTarget::payload_guard`), the data of
+   the event being taken, which both places are handed under that name
+   (docs/adr/0124; docs/adr/0168, stage 2). The caller passes `model` because
+   an imported macro does not see the includer's context. #}
 {% macro guard_expr(trans, model) -%}
 {%- if trans.native_guard -%}{{ trans.native_guard | rust_in_predicate }}
 {%- elif trans.is_pure_in_predicate -%}{{ trans.cond_cpp | rust_in_predicate }}

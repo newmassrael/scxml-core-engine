@@ -12,7 +12,9 @@
 //! enters from a state is a fact of the pair. Nothing of the appendix is left
 //! to decide when the machine runs but the guards. Where every executable
 //! content is an `<sce:action>` call and every guard is one the machine's
-//! policy answers without an engine, the document is of the compiled class,
+//! policy answers without an engine, reading at most the typed payload of the
+//! event its transition takes (docs/adr/0168, stage 2), the document is of the
+//! compiled class,
 //! and its machine is printed as its own transition body: for each atomic state
 //! and each event, the candidates in the order the selection asks them, and
 //! for each its effect, which is the exits in exit order, the transition's
@@ -147,9 +149,6 @@ pub enum OutsideClass {
     /// The document is a test component.
     #[error("it is a test component")]
     TestComponent,
-    /// The document imports an event schema, whose payload a guard may read.
-    #[error("it imports an event schema, whose payload a guard may read")]
-    EventSchema,
     /// The document answers samples of a link.
     #[error("it answers the samples of a link")]
     Samples,
@@ -200,9 +199,12 @@ impl EffectPlan {
     /// element), and its model's part is the policy's (an internal queue proven
     /// empty, no invocation) and what a printed body can run with no engine:
     /// every executable content an `<sce:action>` call without arguments, and
-    /// every guard one that cannot fail and reads neither the configuration nor
-    /// an event's payload. A compiled machine asserts the runtime's answer as
-    /// it is built, so the two cannot part in silence.
+    /// every guard one that cannot fail, reads nothing of the configuration and
+    /// reads of an event's data only the typed payload of the event its
+    /// transition takes, which the printed body hands it as the engine hands
+    /// the policy's `guard_holds` (docs/adr/0168, stage 2). A compiled machine
+    /// asserts the runtime's answer as it is built, so the two cannot part in
+    /// silence.
     ///
     /// [`DocumentTables::reactive_class`]: sce_rust_runtime::helpers::tables::DocumentTables::reactive_class
     pub fn of(
@@ -413,9 +415,13 @@ fn judge_model(model: &SCXMLModel) -> Result<(), OutsideClass> {
     if model.test_component.is_some() {
         return Err(OutsideClass::TestComponent);
     }
-    if !model.entry_event_schemas().is_empty() {
-        return Err(OutsideClass::EventSchema);
-    }
+    // An imported event schema keeps no document out (docs/adr/0168, stage 2):
+    // a guard that reads the typed payload is lowered against the event its
+    // transition names (`Transition::payload_event`) and holds only for a
+    // delivery of that event that carried its payload, and the printed body
+    // hands every guard the data the door delivered, as the engine hands its
+    // `guard_holds`. Content that reads the payload is no call without
+    // arguments, and is refused below as content.
     if !model.on_sample_links.is_empty() {
         return Err(OutsideClass::Samples);
     }

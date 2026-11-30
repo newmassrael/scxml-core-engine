@@ -6135,6 +6135,16 @@ pub struct RustEventPayload {
     /// its bound (`LentBreach`) in one signature on every profile. `""` when no
     /// lendable field has a bound its type does not hold.
     pub admit: String,
+    /// The per-event lent entries of the machine printed as its own transition
+    /// body (docs/adr/0168, stage 2): one inherent method per injectable
+    /// payload event, `process_<event>_with`, named and typed as the entry the
+    /// inject trait gives `Engine<Policy>`, so the machine a host names answers
+    /// the same call in either form. Each pairs the event with its data and
+    /// calls the printed body's `process_event_with`. A document whose engine
+    /// also reads the data from the wire (a script engine, an autoforwarded
+    /// child) is outside the compiled class, so no entry here writes a wire.
+    /// `""` when no typed channel is active.
+    pub compiled_lends: String,
 }
 
 /// The struct the typed payload channel of the Rust machine `machine_name`
@@ -6211,6 +6221,7 @@ pub fn build_rust_event_payload(
         entries: String::new(),
         lift: String::new(),
         admit: String::new(),
+        compiled_lends: String::new(),
     };
     let enum_name = format!("{machine_name}Payload");
     // docs/adr/0124: the data of the event being processed as every reader
@@ -6279,6 +6290,9 @@ pub fn build_rust_event_payload(
     let mut variant_lines = String::new();
     let mut entry_fns = String::new();
     let mut trait_methods = String::new();
+    // docs/adr/0168, stage 2: the same lent entries on the machine printed as
+    // its own transition body.
+    let mut compiled_lends = String::new();
     // docs/adr/0124: the variants of `<Machine>EventData`, the arms that read
     // an owned payload as one, and whether any variant borrows.
     let mut data_variant_lines = String::new();
@@ -6485,6 +6499,18 @@ self.process_event_with_wire(\n            {machine_name}Event::{variant},\n    
             entry_fns.push_str(&format!(
                 "    fn {lend}(&mut self, event_data: {lent_type}) {{\n{lend_body}    }}\n"
             ));
+            // An event named `event` would print its entry under the name of the
+            // printed body's own `process_event_with`, which a method call on
+            // `Engine` resolves to as well: the generic entry serves it.
+            if lend != "process_event_with" {
+                compiled_lends.push_str(&format!(
+                "\n    /// `{event}` processed now with `event_data`, its data, lent for this\n    \
+/// call alone, as the engine's `{lend}` processes it (docs/adr/0124).\n    \
+pub fn {lend}(&mut self, event_data: {lent_type}) {{\n        \
+self.process_event_with({machine_name}Event::{variant}, {data_enum}::{variant}(event_data));\n    \
+}}\n"
+                ));
+            }
         }
     }
     // docs/adr/0124: the data of the event being processed as every reader
@@ -6575,6 +6601,7 @@ match event_data {{\n{admit_arms}            _ => {{}}\n        }}\n        Ok((
         entries,
         lift,
         admit,
+        compiled_lends,
     }
 }
 

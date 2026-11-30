@@ -18,6 +18,19 @@
     Each state's onentry, onexit and initial content, and each transition's
     guard and content, is one function of the policy, written from the same
     action templates and the same guard macro as the hooks `Engine` calls.
+    Each guard function is handed the data of the event being taken, as the
+    policy's `guard_holds` is, so a guard that reads the event's typed payload
+    reads it under the one name the guard macro spells (docs/adr/0168, stage
+    2).
+
+    An event reaches the printed body through the door `Engine` holds the same
+    delivery to (`sce_rust_runtime::compiled::door`, docs/adr/0086, section
+    4.2; docs/adr/0124, D2): with no data (`process_event`) or with data its
+    host lends for the call (`process_event_with` and, for each payload event,
+    `process_<event>_with`, the names `Engine` answers). A delivery the door
+    refuses takes no transition: the document's `error.execution` is taken in
+    its place, or, in a document that declares none, the delivery is counted
+    as discarded.
     Each distinct exit chain and entry path of those calls is one function of
     the machine (docs/adr/0168, decision 2), and an effect calls its exit
     chain, its content and its entry path. The effects share the functions, so
@@ -29,6 +42,8 @@
 #}
 {% from 'guard_macros.rs.jinja2' import guard_expr %}
 {% set form_ident = (machine_name | to_snake_case | upper) ~ "_FORM" %}
+{% set compiled_policy = machine_name ~ "Policy" ~ policy_generics_use %}
+{% set compiled_event_data = "<" ~ compiled_policy ~ " as ::sce_rust_runtime::StatePolicy>::EventData<'_>" %}
 
 // ======================================================================
 // The machine a host names (docs/adr/0159)
@@ -85,7 +100,7 @@ impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }}
 
 {% endfor %}
 {% for function in compiled.guards %}
-    fn sce_guard_{{ function.number }}(&mut self) -> bool {
+    fn sce_guard_{{ function.number }}(&mut self, sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>) -> bool {
         {{ guard_expr(model.states[function.source].transitions[function.index], model) }}
     }
 
@@ -96,13 +111,14 @@ impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }}
 /// and what its run keeps.
 ///
 /// Driven as `Engine` drives the same policy, and answering as it answers:
-/// `initialize`, `process_event` and `stop` run what the engine runs, in the
-/// order it runs it, and through `Deref` the machine answers its current
-/// state, whether its run ended in a top-level final, the counts of the events
-/// it discarded and of those it never looked at, and, with the runtime's
+/// `initialize`, `process_event`, `process_event_with` and `stop` run what the
+/// engine runs, in the order it runs it, and through `Deref` the machine
+/// answers its current state, whether its run ended in a top-level final, the
+/// counts of the events it discarded, of those it never looked at and of the
+/// error events no transition answered, and, with the runtime's
 /// `transition-observer` feature, each transition it takes, by the names
-/// `EngineState` answers them. It links none of the engine: one event is one
-/// `match` on the state and the event.
+/// `EngineState` answers them. It links none of the engine: one event is the
+/// door every delivery meets and one `match` on the state and the event.
 pub struct {{ machine_name }}Compiled{{ policy_generics_decl }} {
     policy: {{ machine_name }}Policy{{ policy_generics_use }},
     run: ::sce_rust_runtime::CompiledRun<{{ machine_name }}State, {{ machine_name }}Event>,
@@ -157,16 +173,57 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
         Ok(())
     }
 
-    /// Take `event`: the first candidate of the state's cell for it whose
-    /// guard holds, and its effect. An event no transition takes is counted
-    /// as discarded, and one told a machine that is not running as unseen,
-    /// as `Engine::process_event` counts them.
+    /// Take `event`, which carries no data, as `Engine::process_event` takes
+    /// it: through the door every delivery meets, then the first candidate of
+    /// the state's cell for it whose guard holds, and its effect. An event no
+    /// transition takes is counted as discarded, and one told a machine that
+    /// is not running as unseen, as `Engine::process_event` counts them.
     #[inline(never)]
     pub fn process_event(&mut self, event: {{ machine_name }}Event) {
+        self.sce_deliver(event, ::core::option::Option::None);
+    }
+
+    /// Take `event` with `event_data`, its data, lent for this call alone, as
+    /// `Engine::process_event_with` takes it (docs/adr/0124): data its door
+    /// refuses is answered as the engine answers it, and every guard that
+    /// reads `_event.data` reads it in place.
+    #[inline(never)]
+    pub fn process_event_with(&mut self, event: {{ machine_name }}Event, event_data: {{ compiled_event_data }}) {
+        self.sce_deliver(event, ::core::option::Option::Some(event_data));
+    }
+{{ event_payload_compiled_lends }}
+    /// The one body of `process_event` and `process_event_with`: the door
+    /// the engine holds the delivery to, then the selection for what it
+    /// delivers. A delivery it refuses takes no transition: the
+    /// `error.execution` taken in its place is selected for, and counted as
+    /// unhandled where nothing takes it, or, with none to take, the delivery
+    /// is counted as discarded, as the engine counts them.
+    fn sce_deliver(&mut self, event: {{ machine_name }}Event, lent: ::core::option::Option<{{ compiled_event_data }}>) {
         if !self.run.is_running() {
             self.run.refuse(event);
             return;
         }
+        match ::sce_rust_runtime::compiled::door::<{{ compiled_policy }}>(event, lent) {
+            ::sce_rust_runtime::compiled::Door::Delivered(held) => {
+                let sce_event_data = <{{ compiled_policy }} as ::sce_rust_runtime::StatePolicy>::event_data(&held);
+                if !self.sce_select(event, sce_event_data) {
+                    self.run.discard(event);
+                }
+            }
+            ::sce_rust_runtime::compiled::Door::InPlace(error, held) => {
+                let sce_event_data = <{{ compiled_policy }} as ::sce_rust_runtime::StatePolicy>::event_data(&held);
+                if !self.sce_select(error, sce_event_data) {
+                    self.run.unhandled(error);
+                }
+            }
+            ::sce_rust_runtime::compiled::Door::Refused => self.run.discard(event),
+        }
+    }
+
+    /// The selection for `event`, whose data the guards read as
+    /// `sce_event_data`: the first candidate of the state's cell for it whose
+    /// guard holds, and its effect. `false` when no transition takes it.
+    fn sce_select(&mut self, event: {{ machine_name }}Event, sce_event_data: {{ compiled_event_data }}) -> bool {
         match self.run.get_current_state() {
 {% for state in compiled.states %}
 {% if state.cells %}
@@ -175,15 +232,15 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
                 {{ machine_name }}Event::{{ cell.event | to_event_variant }} => {
 {% for candidate in cell.candidates %}
 {% if candidate.guarded %}
-                    if self.policy.sce_guard_{{ candidate.transition }}() {
+                    if self.policy.sce_guard_{{ candidate.transition }}(sce_event_data) {
                         self.run.observe({{ machine_name }}State::{{ candidate.source | to_state_variant }}, {{ candidate.index }});
                         self.sce_effect_{{ candidate.effect }}();
-                        return;
+                        return true;
                     }
 {% else %}
                     self.run.observe({{ machine_name }}State::{{ candidate.source | to_state_variant }}, {{ candidate.index }});
                     self.sce_effect_{{ candidate.effect }}();
-                    return;
+                    return true;
 {% endif %}
 {% endfor %}
                 }
@@ -194,7 +251,7 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
 {% endfor %}
             _ => {}
         }
-        self.run.discard(event);
+        false
     }
 
     /// Stop the run: one that has not ended exits every active state, the

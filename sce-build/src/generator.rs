@@ -3201,6 +3201,9 @@ fn rust_candidate_rows(
 /// distinct exit chain and entry path of those calls is one function of the
 /// machine (docs/adr/0168, decision 2): the lists of those functions say which
 /// are written, and an effect names only the ones that have something to run.
+/// A guard may read the typed payload of the event its transition takes
+/// (docs/adr/0168, stage 2): each guard function is handed the data the door
+/// delivered, as the policy's `guard_holds` is.
 /// A document with an input or a read of `_x.now_ms` is outside the class until
 /// ADR 0168's stage 2, whose compiled form keeps no sample of a turn yet
 /// (docs/adr/0172, D5, [`crate::effect_plan::OutsideClass::TurnSample`]).
@@ -4429,6 +4432,7 @@ fn render_rust(
         event_payload_entries => &payload.entries,
         event_payload_lift => &payload.lift,
         event_payload_admit => &payload.admit,
+        event_payload_compiled_lends => &payload.compiled_lends,
         host_invoker_interface => &host_invoker_interface,
         host_invoke_request_checks => &host_invoke_request_checks,
         answer_schemas => answer_schemas_context(model, Language::Rust),
