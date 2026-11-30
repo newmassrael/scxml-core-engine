@@ -1572,8 +1572,9 @@ fn a_compiled_eventless_loop_is_stopped_at_the_budget_its_engine_stops_it_at() {
     // One run, written out. The loop takes the thousand microsteps the budget
     // allows, which leave it where it began, and the next is refused and
     // counted. `spin` told inside the loop takes no transition, and the
-    // macrostep it begins walks the loop to the budget again; `reset` begins
-    // one of its own that leaves it.
+    // macrostep it begins walks the loop to the budget again; the null event
+    // told there takes the loop's transition; `reset` begins one of its own
+    // that leaves it.
     let names = <Policy as StatePolicy>::get_event_from_name;
     let event = |name: &str| names(name).expect("the machine numbers the event");
     let mut machine = EventlessBudgetMachine::new(EventlessBudgetPolicy::new());
@@ -1590,8 +1591,15 @@ fn a_compiled_eventless_loop_is_stopped_at_the_budget_its_engine_stops_it_at() {
     machine.process_event(event("spin"));
     assert_eq!(machine.discarded_external_events(), 1);
     assert_eq!(machine.truncated_macrosteps(), 2);
+    // The null event a host delivers selects the eventless transition, as the
+    // engine selects for it: one microstep of the delivery's own, then the
+    // budget's thousand, which leave the loop one state on.
+    machine.process_event(<Policy as StatePolicy>::null_event());
+    assert_eq!(machine.get_current_state(), EventlessBudgetState::SpinB);
+    assert_eq!(machine.discarded_external_events(), 1);
+    assert_eq!(machine.truncated_macrosteps(), 3);
     machine.process_event(event("reset"));
     assert_eq!(machine.get_current_state(), EventlessBudgetState::Idle);
     assert!(!machine.last_macrostep_truncated());
-    assert_eq!(machine.truncated_macrosteps(), 2);
+    assert_eq!(machine.truncated_macrosteps(), 3);
 }

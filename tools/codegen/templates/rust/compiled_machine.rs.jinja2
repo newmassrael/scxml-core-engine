@@ -377,7 +377,9 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
     /// The selection for `event`, whose data the guards read as
     /// `sce_event_data`: the first candidate of the state's cell for it whose
     /// guard holds, and its effect; when no transition takes it, the event is
-    /// counted as `untaken` says, the constant its caller states.
+    /// counted as `untaken` says, the constant its caller states. The null
+    /// event a host delivers selects the eventless transitions, as the engine
+    /// selects for it.
 {% if macrostep %}
     /// A transition taken spends one microstep of the macrostep's budget: an
     /// internal event's, as the engine counts it; an external event's is
@@ -390,7 +392,7 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
 {% if state.cells %}
             {{ machine_name }}State::{{ state.id | to_state_variant }} => match event {
 {% for cell in state.cells %}
-                {{ machine_name }}Event::{{ cell.event | to_event_variant }} => {
+                {{ machine_name }}Event::{% if cell.null %}Null{% else %}{{ cell.event | to_event_variant }}{% endif %} => {
 {% for candidate in cell.candidates %}
 {% if candidate.guarded %}
                     if self.policy.sce_guard_{{ candidate.transition }}(sce_event_data) {

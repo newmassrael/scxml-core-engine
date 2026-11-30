@@ -3212,8 +3212,9 @@ fn rust_candidate_rows(
 /// A machine that completes a macrostep (`macrostep`,
 /// [`EffectPlan::macrostep`](crate::effect_plan::EffectPlan::macrostep)) takes
 /// eventless transitions or raises events for itself (docs/adr/0168, stage 2):
-/// each state's cell of the null event is written apart from its cells of the
-/// events the machine numbers (`eventless`), and its run keeps the internal
+/// each state's cell of the null event is written apart (`eventless`), for the
+/// macrostep to ask, and among its cells, for a delivery of the null event
+/// itself (`null`), and its run keeps the internal
 /// queue and the macrostep's budget, which its content is handed as well.
 fn rust_compiled_machine(model: &SCXMLModel, lowered: &SCXMLModel) -> Option<serde_json::Value> {
     use crate::document_tables::{DocumentTables, TransitionOrigin};
@@ -3328,15 +3329,24 @@ fn rust_compiled_machine(model: &SCXMLModel, lowered: &SCXMLModel) -> Option<ser
         .states
         .iter()
         .map(|state| {
+            // The null event's cell among them: a host may deliver the null
+            // event itself, and the engine selects for it what it selects for
+            // no event, the eventless transitions (docs/adr/0168, stage 2).
             let cells: Vec<serde_json::Value> = state
                 .cells
                 .iter()
-                .filter(|cell| cell.event != null_event)
                 .map(|cell| {
-                    serde_json::json!({
-                        "event": events[usize::from(cell.event)],
-                        "candidates": candidates_of(cell),
-                    })
+                    if cell.event == null_event {
+                        serde_json::json!({
+                            "null": true,
+                            "candidates": candidates_of(cell),
+                        })
+                    } else {
+                        serde_json::json!({
+                            "event": events[usize::from(cell.event)],
+                            "candidates": candidates_of(cell),
+                        })
+                    }
                 })
                 .collect();
             // The cell of the null event: the eventless transitions the
