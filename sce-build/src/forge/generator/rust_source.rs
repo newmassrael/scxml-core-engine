@@ -36,7 +36,7 @@ use crate::forge::encode_plan::{
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::forge::shared_tables::{NotWrittenByTable, UnwrittenField};
+use crate::forge::shared_tables::{NotWrittenByTable, UnstatedDerive, UnwrittenField};
 
 pub(super) mod cbor;
 pub(super) mod content_line;
@@ -2216,6 +2216,25 @@ fn arm_condition(group: &GateGroup, values: &[bool]) -> String {
         })
         .collect::<Vec<_>>()
         .join(" and ")
+}
+
+/// Whether the gate group `group` of `m` is one a table reads and writes a
+/// member at a time (docs/adr/0173 decision 2): one arm the value holds or
+/// does not, no two lists of one count, and every member a number.
+pub(crate) fn numbers_group(m: &CodecModel, group: &GateGroup) -> bool {
+    !group.is_sum()
+        && group.absent.is_some()
+        && group.aligned.is_none()
+        && group.fields().into_iter().all(|id| {
+            m.fields.iter().find(|f| f.id == id).is_some_and(|f| {
+                !member_varies(f)
+                    && matches!(
+                        f.bit_size,
+                        crate::forge::model::BitSize::Fixed { .. }
+                            | crate::forge::model::BitSize::Vle { .. }
+                    )
+            })
+        })
 }
 
 /// Whether `field`'s type differs between the forms of a value, so that a
@@ -5348,10 +5367,30 @@ impl<'a> Plan<'a> {
         if !lent.is_empty() && self.lowers_to_parts() {
             return Err(NotWrittenByTable::LowersToParts);
         }
-        if !self.encode.said.is_empty() || self.encode.given.len() != self.m().flag_inputs.len() {
+        // docs/adr/0173 decision 2: an input the value says is handed the
+        // writer as the value says it. One it says only in part, or says in a
+        // codec with a variant, whose arm's entry reads the fields beside the
+        // arm alone, stays printed.
+        let partly = self
+            .encode
+            .said
+            .iter()
+            .any(|said| self.encode.roles.says_input_partly(&said.input.name));
+        if partly
+            || (!self.encode.said.is_empty() && self.m().variant.is_some())
+            || self.encode.said.len() + self.encode.given.len() != self.m().flag_inputs.len()
+        {
             return Err(NotWrittenByTable::SaysInput);
         }
-        if !self.encode.roles.groups.is_empty() {
+        // A group of numbers one gate decides is read off its accessor a member
+        // at a time; any other group stays printed.
+        if !self
+            .encode
+            .roles
+            .groups
+            .iter()
+            .all(|group| numbers_group(self.m(), group))
+        {
             return Err(NotWrittenByTable::Group);
         }
         // docs/adr/0173 decision 1: the body of each arm is written by its own
@@ -5432,6 +5471,18 @@ impl<'a> Plan<'a> {
                     if whole.contains(&at) {
                         continue;
                     }
+                    // A member of a group is read off the group, there while the
+                    // group is.
+                    if let Some(group) = self.encode.roles.group_of(&field.id) {
+                        numbers.push(serde_json::json!({
+                            "row": at,
+                            "accessor": group_accessor(group),
+                            "member": accessor,
+                            "optional": true,
+                            "overrides": overrides.remove(&at).unwrap_or_default(),
+                        }));
+                        continue;
+                    }
                     if !self.has_accessor(field) {
                         return Err(unwritten(field, UnwrittenField::NumberNotSaid));
                     }
@@ -5494,6 +5545,15 @@ impl<'a> Plan<'a> {
                 })
             })
             .collect();
+        // Each number the value says through a body it holds, by the place of
+        // its derivation (docs/adr/0173 decision 2).
+        let mut said = Vec::new();
+        for derive in &derived {
+            let DerivedFrom::Said(index) = derive.from else {
+                continue;
+            };
+            said.push(self.said_number(index)?);
+        }
         let rows = self.rows_name();
         // The flags a parent sets are the adapter's to set over its carrier.
         let (overrides, made) = if lent.is_empty() {
@@ -5518,6 +5578,7 @@ impl<'a> Plan<'a> {
             "present": present,
             "bytes": bytes,
             "write": writes,
+            "said": said,
         });
         // The arm the value holds, each written with the envelope by the one
         // call of the arm's entry (docs/adr/0173 decision 1).
@@ -5525,11 +5586,32 @@ impl<'a> Plan<'a> {
             Some(variant) => self.arm_writes(table, variant, &made)?,
             None => Vec::new(),
         };
+        // The codec's inputs: each it is handed, and each the value says,
+        // read off the source (docs/adr/0173 decision 2).
+        let inputs = self
+            .m()
+            .flag_inputs
+            .iter()
+            .map(|input| {
+                let snake = Self::input_name(input);
+                if self
+                    .encode
+                    .said
+                    .iter()
+                    .any(|said| said.input.name == input.name)
+                {
+                    format!("u64::from(Self::input_{snake}(src))")
+                } else {
+                    format!("u64::from({snake})")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
         let call = match &variant {
             Some(variant) => self.variant_write(table, variant, &made)?,
             None => format!(
-                "\x20       {RUNTIME_CODEC}::write_table(w, &{}, &[{}], &{made})\n",
-                table.name, table.inputs
+                "\x20       {RUNTIME_CODEC}::write_table(w, &{}, &[{inputs}], &{made})\n",
+                table.name
             ),
         };
         Ok(TableWrite {
@@ -5538,6 +5620,45 @@ impl<'a> Plan<'a> {
             entries,
             source,
         })
+    }
+
+    /// The number the derivation at `index` is, an input an embedded body
+    /// says, as the arm of the adapter's `said` the codec template prints: the
+    /// body's accessor, whether the value may hold none, and the function of
+    /// the body's codec that answers the input (docs/adr/0173 decision 2). An
+    /// input the body says only in part answers no number of every value, and
+    /// the write stays printed.
+    fn said_number(&self, index: usize) -> Result<serde_json::Value, NotWrittenByTable> {
+        let planned = &self.encode.derivations[index];
+        let unstated = || NotWrittenByTable::Derive {
+            element: planned.element.to_string(),
+            form: UnstatedDerive::UnstatedMeasure,
+        };
+        let encode_plan::Derive::Number(number) = &planned.by else {
+            return Err(unstated());
+        };
+        let [measure] = number.measures.as_slice() else {
+            return Err(unstated());
+        };
+        let encode_plan::Measured::Says { body, codec, input } = &measure.of else {
+            return Err(unstated());
+        };
+        let partly = self.input.imports.iter().any(|i| {
+            i.alias == *codec && i.codec_partly_says_inputs.iter().any(|said| said == input)
+        });
+        if partly {
+            return Err(unstated());
+        }
+        Ok(serde_json::json!({
+            "row": index,
+            "accessor": self.accessor(body),
+            "optional": self.encode.presence(body).optional(),
+            "call": format!(
+                "{}::input_{}",
+                self.child_of_plan(codec).type_name,
+                filters::to_snake_case(input.clone())
+            ),
+        }))
     }
 
     /// The call of the runtime's writer over `table` whose variant `variant`

@@ -13,8 +13,8 @@ use std::path::PathBuf;
 
 use sce_build::forge::body_reads::{BodyReadSites, ColdCodecs, InlineDecode};
 use sce_build::forge::shared_tables::{
-    ArmBody, CodecShape, ColdCodec, NotATable, NotWrittenByTable, RowsAdapter, SharedTables,
-    UnstatedField, VariantShape,
+    ArmBody, ColdCodec, NotATable, NotWrittenByTable, RowsAdapter, SharedTables, UnstatedField,
+    VariantShape,
 };
 use sce_build::generator::Language;
 use sce_build::{DocumentLabel, ForgeCompileOptions};
@@ -265,7 +265,7 @@ fn no_hot_body_calls_the_walker_and_a_cold_codec_of_rows_is_one_call_of_it() {
             "Row { read: Read::Zint { bits: 64 }, gate: Gate::Always },",
             "Row { read: Read::Zint { bits: 64 }, gate: \
              Gate::Set(Bits::range(Source::Input(0), 0, 1)) },",
-            "Row { read: Read::Text { len: Bits::whole(Source::Row(1)), max: 65535 }, gate: \
+            "Row { read: Read::Text { len: Bits::whole(Source::Row(1)), plus: 0, max: 65535 }, gate: \
              Gate::Set(Bits::range(Source::Input(0), 0, 1)) },",
             "::sce_forge_runtime::codec::TableOut<'f> for CodecZenohWireexprIn<S> {",
             "self.id = value;",
@@ -796,18 +796,15 @@ fn a_cold_variant_whose_arms_are_tables_is_a_table_and_says_why_another_is_not()
 }
 
 /// The bodies of the transport's init and open, the interest's body and the
-/// bodies of the declarations, read once per session or declaration: what each
-/// says of its table and its write. None of them can refuse a value: the
-/// length of the init's `zid` (one to sixteen bytes, its count less one in a
-/// nibble) and every other byte string is held to its bound by its type
-/// (docs/adr/0077 section 3), so each encode returns the sink's error alone and
-/// no write of them is kept printed because it may refuse. The init is no
-/// table, a gate group holding the fields its input `S` decides, and so is the
-/// queryable's declaration, whose `Z` decides its extension's two fields; the
-/// other declarations and the open are tables whose value says an input its embedded
-/// key expression or its gated fields derive, which the writer is not handed.
+/// bodies of the declarations, read once per session or declaration, are
+/// tables read and written by the walker (docs/adr/0173 decision 2): the
+/// inputs their values say are handed the writer as each value says them, the
+/// init's `zid` is counted by its nibble plus one, the fields its input `S`
+/// decides are held as one group a member at a time, and the interest's flag
+/// `N` is the input its key expression says. None of them can refuse a value,
+/// so each encode returns the sink's error alone.
 #[test]
-fn the_session_and_declaration_bodies_refuse_no_value_and_say_why_they_are_printed() {
+fn the_session_and_declaration_bodies_are_tables_read_and_written_by_the_walker() {
     const BODIES: [&str; 8] = [
         "codec_zenoh_init_body",
         "codec_zenoh_open_body",
@@ -833,6 +830,7 @@ fn the_session_and_declaration_bodies_refuse_no_value_and_say_why_they_are_print
         body_reads: sites,
         ..ForgeCompileOptions::default()
     };
+    let mut codes = std::collections::BTreeMap::new();
     for name in BODIES {
         let output = output_with(name, &named);
         let said = output.cold_codecs.clone();
@@ -843,34 +841,58 @@ fn the_session_and_declaration_bodies_refuse_no_value_and_say_why_they_are_print
             "the encode of {name} can refuse a value:\n{code}"
         );
         assert!(
-            !matches!(
+            matches!(
                 said.as_slice(),
-                [ColdCodec::Table(table)] if table.not_written == Some(NotWrittenByTable::MayRefuse)
+                [ColdCodec::Table(table)] if table.codec == name && table.not_written.is_none()
             ),
-            "{name} keeps its write printed as one that may refuse: {said:?}"
+            "{name} is no table the walker writes: {said:?}"
         );
-        match name {
-            // `S` gates `sn_res` and `batch_size`, and `Z` the queryable's
-            // `ext_type` and `ext_value`, each pair held as one group.
-            "codec_zenoh_init_body" | "codec_zenoh_decl_queryable" => assert_eq!(
-                said.as_slice(),
-                [ColdCodec::Printed {
-                    codec: name.to_string(),
-                    why: NotATable::Codec(CodecShape::GateGroup),
-                }],
-                "{name}"
-            ),
-            // The interest is kept printed for a reason other than a refusal,
-            // which the assertion above holds it to.
-            "codec_zenoh_interest_body" => {}
-            _ => assert!(
-                matches!(
-                    said.as_slice(),
-                    [ColdCodec::Table(table)]
-                        if table.not_written == Some(NotWrittenByTable::SaysInput)
-                ),
-                "{name} is no table whose value says an input: {said:?}"
-            ),
-        }
+        assert!(
+            code.matches("read_table(").count() == 1 && code.matches("write_table(").count() == 1,
+            "{name} is not read and written by one call of the walker each:\n{code}"
+        );
+        codes.insert(name, code);
+    }
+    for (name, printed) in [
+        // The count of `zid` is its nibble plus one, and the write derives
+        // the nibble from it.
+        (
+            "codec_zenoh_init_body",
+            "Row { read: Read::Bytes { len: Bits::range(Source::Row(1), 4, 4), plus: 1, \
+             max: u64::MAX }, gate: Gate::Always },",
+        ),
+        (
+            "codec_zenoh_init_body",
+            "Derive { into: Bits::range(Source::Row(1), 4, 4), from: Derived::Count(2) },",
+        ),
+        // The inputs the value says are handed the writer.
+        (
+            "codec_zenoh_init_body",
+            "::sce_forge_runtime::codec::write_table(w, &CODEC_ZENOH_INIT_BODY_FIELDS, \
+             &[u64::from(Self::input_s(src)), u64::from(Self::input_a(src))], \
+             &CodecZenohInitBodyRows(src))",
+        ),
+        // The fields `S` decides are stored in their group a member at a
+        // time, and the group is absent where `S` is clear.
+        ("codec_zenoh_init_body", "match &mut self.s {"),
+        ("codec_zenoh_init_body", "self.s = None;"),
+        (
+            "codec_zenoh_init_body",
+            "self.0.s().map_or(0, |_g| u64::from(_g.batch_size))",
+        ),
+        // The interest's `N` is the input its key expression says, where it
+        // holds one.
+        (
+            "codec_zenoh_interest_body",
+            "fn said(&self, row: usize) -> Option<u64> {",
+        ),
+        ("codec_zenoh_interest_body", "from: Derived::Said("),
+        ("codec_zenoh_decl_kexpr", "&[u64::from(Self::input_n(src))]"),
+    ] {
+        assert!(
+            codes[name].contains(printed),
+            "{name} has no `{printed}`:\n{}",
+            codes[name]
+        );
     }
 }

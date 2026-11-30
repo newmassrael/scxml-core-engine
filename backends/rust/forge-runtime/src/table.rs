@@ -170,18 +170,24 @@ pub enum Read {
         /// The width the ZInt is held to.
         bits: u8,
     },
-    /// The bytes whose count is `len`, at most `max`: a longer count is
-    /// `LengthOutOfRange`. The row keeps the count.
+    /// The bytes whose count is the number `len` plus `plus`
+    /// (`sce:length-arith`, docs/adr/0173 decision 2), at most `max`: a count
+    /// past `max`, or one the arithmetic takes below zero, is
+    /// `LengthOutOfRange`. The row keeps the number `len` reads.
     Bytes {
-        /// The count.
+        /// The number the count is read off.
         len: Bits,
+        /// What the count is beside that number: the bytes are `len + plus`.
+        plus: i8,
         /// The most bytes the field holds.
         max: u64,
     },
     /// [`Read::Bytes`] that are UTF-8, or `InvalidUtf8`.
     Text {
-        /// The count of bytes.
+        /// The number the count of bytes is read off.
         len: Bits,
+        /// What the count is beside that number.
+        plus: i8,
         /// The most bytes the field holds.
         max: u64,
     },
@@ -409,11 +415,17 @@ pub enum Derived {
     /// 1 where the field of this row is present, 0 where it is not.
     Present(u8),
     /// The count of bytes of the field of this row ([`Read::Bytes`],
-    /// [`Read::Text`]).
+    /// [`Read::Text`]), less what the row's count adds to the number it is
+    /// written as.
     Count(u8),
     /// The tag of the arm of the variant of this row ([`Read::Variant`]) the
     /// value holds (docs/adr/0173, decision 1).
     Tag(u8),
+    /// The number at this place among the numbers the value says through the
+    /// bodies it holds ([`TableSource::said`], docs/adr/0173 decision 2): an
+    /// input an embedded body says. Where the source says none, the bits keep
+    /// the number the value presents.
+    Said(u8),
 }
 
 /// A number the encode writes into a row's bits rather than reading it from the
@@ -438,6 +450,7 @@ impl Derive {
             Derived::Present(row) | Derived::Count(row) | Derived::Tag(row) => {
                 (row as usize) < rows
             }
+            Derived::Said(_) => true,
         };
         into && from
     }
@@ -612,21 +625,21 @@ fn read_row<'f>(
             out.number(at, value);
             value
         }
-        Read::Bytes { len, max } => {
-            let count = len.of(frame, inputs);
-            let bytes = take_counted(reader, count, max);
+        Read::Bytes { len, plus, max } => {
+            let number = len.of(frame, inputs);
+            let bytes = take_counted(reader, number, plus, max);
             let held = out.bytes(at, bytes);
             reader.hold(held);
-            count
+            number
         }
-        Read::Text { len, max } => {
-            let count = len.of(frame, inputs);
-            let bytes = take_counted(reader, count, max);
+        Read::Text { len, plus, max } => {
+            let number = len.of(frame, inputs);
+            let bytes = take_counted(reader, number, plus, max);
             let text =
                 reader.settle(core::str::from_utf8(bytes).map_err(|_| CodecError::InvalidUtf8));
             let held = out.text(at, text);
             reader.hold(held);
-            count
+            number
         }
         Read::Body { inputs: wanted } => {
             let handed = body_inputs(wanted, frame, inputs);
@@ -678,15 +691,44 @@ fn read_uint(reader: &mut SceReader<'_>, bytes: u8, big: bool) -> u64 {
     }
 }
 
-/// The next `count` bytes, consumed, `count` being at most `max`: a longer
-/// count is `LengthOutOfRange`, recorded before the bytes are asked for, as a
-/// printed read of a length-prefixed field records it.
-fn take_counted<'f>(reader: &mut SceReader<'f>, count: u64, max: u64) -> &'f [u8] {
-    if count > max {
-        reader.fail(CodecError::LengthOutOfRange);
-    }
+/// The next `number + plus` bytes, consumed, the count being at most `max`: a
+/// longer count, or one the arithmetic takes below zero, is `LengthOutOfRange`,
+/// recorded before the bytes are asked for, as a printed read of a
+/// length-prefixed field records it.
+fn take_counted<'f>(reader: &mut SceReader<'f>, number: u64, plus: i8, max: u64) -> &'f [u8] {
+    let count = if plus >= 0 {
+        number.checked_add(plus.unsigned_abs().into())
+    } else {
+        number.checked_sub(plus.unsigned_abs().into())
+    };
+    let count = match count {
+        Some(count) if count <= max => count,
+        _ => {
+            reader.fail(CodecError::LengthOutOfRange);
+            0
+        }
+    };
     let n = reader.settle(usize::try_from(count).map_err(|_| CodecError::NeedMoreBytes));
     reader.take_slice(n)
+}
+
+/// The number a count of `bytes` bytes is written as where the count is that
+/// number plus `plus` ([`Read::Bytes`]).
+fn count_number(bytes: u64, plus: i8) -> u64 {
+    if plus >= 0 {
+        bytes.saturating_sub(plus.unsigned_abs().into())
+    } else {
+        bytes.saturating_add(plus.unsigned_abs().into())
+    }
+}
+
+/// What the count of the byte string or the text of the row `row` of `table`
+/// is beside the number it is written as; zero for any other row.
+fn plus_of(table: &FieldTable, row: usize) -> i8 {
+    match table.rows.get(row).map(|row| row.read) {
+        Some(Read::Bytes { plus, .. } | Read::Text { plus, .. }) => plus,
+        _ => 0,
+    }
 }
 
 /// What a value written by a [`FieldTable`] says, by the index of each row: the
@@ -736,6 +778,15 @@ pub trait TableSource<E: core::fmt::Debug> {
     ) -> Result<(), E> {
         let _ = (row, sink, inputs);
         Ok(())
+    }
+
+    /// The number at `index` among those the value says through the bodies it
+    /// holds ([`Derived::Said`]): an input an embedded body says, where the
+    /// value holds the body; `None` where it does not, and the bits the number
+    /// derives keep what the value presents.
+    fn said(&self, index: usize) -> Option<u64> {
+        let _ = index;
+        None
     }
 
     /// The arm of the variant of the row `row` ([`Read::Variant`]) the value
@@ -843,9 +894,17 @@ pub fn write_table<E: core::fmt::Debug>(
     for derive in table.derived {
         let value = match derive.from {
             Derived::Present(row) => u64::from(src.present(usize::from(row))),
-            Derived::Count(row) => src.byte_count(usize::from(row)) as u64,
+            Derived::Count(row) => {
+                let at = usize::from(row);
+                count_number(src.byte_count(at) as u64, plus_of(table, at))
+            }
             // The tag the variant's row holds, of the arm the value holds.
             Derived::Tag(row) => frame.get(usize::from(row)).copied().unwrap_or(0),
+            // A number a body the value holds says, where it holds the body.
+            Derived::Said(index) => match src.said(usize::from(index)) {
+                Some(said) => said,
+                None => continue,
+            },
         };
         if let Source::Row(row) = derive.into.from {
             if let Some(slot) = frame.get_mut(usize::from(row)) {
@@ -954,6 +1013,10 @@ impl<E: core::fmt::Debug> TableSource<E> for ArmEntry<'_, E> {
         inputs: &[u64],
     ) -> Result<(), E> {
         self.envelope.write(row, sink, inputs)
+    }
+
+    fn said(&self, index: usize) -> Option<u64> {
+        self.envelope.said(index)
     }
 
     fn arm(&self, row: usize) -> Option<ArmSource<'_, E>> {
@@ -1252,6 +1315,7 @@ mod tests {
         Row {
             read: Read::Text {
                 len: Bits::whole(Source::Row(2)),
+                plus: 0,
                 max: 8,
             },
             gate: Gate::Set(Bits::range(Source::Input(0), 0, 1)),
@@ -1268,6 +1332,7 @@ mod tests {
         Row {
             read: Read::Bytes {
                 len: Bits::range(Source::Row(0), 0, 4),
+                plus: 0,
                 max: 4,
             },
             gate: Gate::Always,
@@ -2208,6 +2273,182 @@ mod tests {
             arms
         };
         let _ = VariantTable::new(&ARMS, VariantDefault::Refused);
+    }
+
+    /// A carrier whose high nibble is the count of a byte string less one
+    /// (`sce:length-arith="+1"`), and the byte string, of 1 to 16 bytes.
+    const LESS_ONE_ROWS: &[Row] = &[
+        Row {
+            read: Read::Uint {
+                bytes: 1,
+                big: true,
+            },
+            gate: Gate::Always,
+        },
+        Row {
+            read: Read::Bytes {
+                len: Bits::range(Source::Row(0), 4, 4),
+                plus: 1,
+                max: 16,
+            },
+            gate: Gate::Always,
+        },
+    ];
+
+    /// [`LESS_ONE_ROWS`] with the count its write derives into the nibble.
+    const LESS_ONE_DERIVED: &[Derive] = &[Derive {
+        into: Bits::range(Source::Row(0), 4, 4),
+        from: Derived::Count(1),
+    }];
+
+    static LESS_ONE: FieldTable = FieldTable::with_derived(LESS_ONE_ROWS, LESS_ONE_DERIVED);
+
+    /// What a test value of [`LESS_ONE`] stores: its carrier and its bytes.
+    #[derive(Debug, Default)]
+    struct Counted<'f> {
+        carrier: u64,
+        bytes: Option<&'f [u8]>,
+    }
+
+    impl<'f> TableOut<'f> for Counted<'f> {
+        fn number(&mut self, row: usize, value: u64) {
+            assert_eq!(row, 0);
+            self.carrier = value;
+        }
+
+        fn bytes(&mut self, row: usize, bytes: &'f [u8]) -> Result<(), CodecError> {
+            assert_eq!(row, 1);
+            self.bytes = Some(bytes);
+            Ok(())
+        }
+    }
+
+    /// The value of [`LESS_ONE`] a write reads: its carrier and its bytes.
+    struct LessOne(u8, &'static [u8]);
+
+    impl<E: core::fmt::Debug> TableSource<E> for LessOne {
+        fn number(&self, row: usize) -> u64 {
+            assert_eq!(row, 0);
+            u64::from(self.0)
+        }
+
+        fn byte_count(&self, row: usize) -> usize {
+            assert_eq!(row, 1);
+            self.1.len()
+        }
+
+        fn write_bytes(&self, row: usize, sink: &mut dyn SceSink<Error = E>) -> Result<(), E> {
+            assert_eq!(row, 1);
+            sink.write_bytes(self.1)
+        }
+    }
+
+    #[test]
+    fn a_count_with_arithmetic_reads_the_number_plus_its_offset_and_writes_it_back() {
+        // The nibble 2 says three bytes; the low nibble is the value's own.
+        let wire = [0x25, 0xAA, 0xBB, 0xCC];
+        let mut out = Counted::default();
+        let mut reader = SceReader::new(&wire);
+        read_table(&mut reader, &LESS_ONE, &[], &mut out);
+        assert_eq!((reader.verdict(), reader.remaining()), (Ok(()), 0));
+        assert_eq!(out.carrier, 0x25);
+        assert_eq!(out.bytes, Some(&wire[1..]));
+        // The write derives the nibble from the count less one.
+        let mut buf = [0u8; 8];
+        let mut sink = SliceSink::new(&mut buf);
+        let value = LessOne(0x05, &[0xAA, 0xBB, 0xCC]);
+        assert_eq!(write_table(&mut sink, &LESS_ONE, &[], &value), Ok(()));
+        let n = sink.position();
+        assert_eq!(&buf[..n], &wire);
+        // The nibble 15 says sixteen bytes, the most; a frame short of them is
+        // short.
+        let mut out = Counted::default();
+        let mut reader = SceReader::new(&[0xF0, 1, 2]);
+        read_table(&mut reader, &LESS_ONE, &[], &mut out);
+        assert_eq!(reader.verdict(), Err(CodecError::NeedMoreBytes));
+    }
+
+    #[test]
+    fn a_count_its_arithmetic_takes_past_its_bound_or_below_zero_is_out_of_range() {
+        const LESS_ROWS: &[Row] = &[
+            Row {
+                read: Read::Uint {
+                    bytes: 1,
+                    big: true,
+                },
+                gate: Gate::Always,
+            },
+            Row {
+                read: Read::Text {
+                    len: Bits::whole(Source::Row(0)),
+                    plus: -1,
+                    max: 2,
+                },
+                gate: Gate::Always,
+            },
+        ];
+        static LESS: FieldTable = FieldTable::new(LESS_ROWS);
+        let read = |wire: &'static [u8]| {
+            let mut reader = SceReader::new(wire);
+            read_table(&mut reader, &LESS, &[], &mut Discard);
+            reader.verdict()
+        };
+        // The number 3 says two bytes; 4 says three, past the most; 0 says
+        // fewer than none.
+        assert_eq!(read(&[3, b'o', b'k']), Ok(()));
+        assert_eq!(
+            read(&[4, b'o', b'k', b'!']),
+            Err(CodecError::LengthOutOfRange)
+        );
+        assert_eq!(read(&[0]), Err(CodecError::LengthOutOfRange));
+    }
+
+    /// A carrier whose bit 0 is the input a body the value holds says.
+    const SAID_ROWS: &[Row] = &[Row {
+        read: Read::Uint {
+            bytes: 1,
+            big: true,
+        },
+        gate: Gate::Always,
+    }];
+
+    const SAID_DERIVED: &[Derive] = &[Derive {
+        into: Bits::range(Source::Row(0), 0, 1),
+        from: Derived::Said(0),
+    }];
+
+    static SAID: FieldTable = FieldTable::with_derived(SAID_ROWS, SAID_DERIVED);
+
+    /// A carrier and the input the body the value holds says, `None` where
+    /// it holds no body.
+    struct Says(u8, Option<bool>);
+
+    impl<E: core::fmt::Debug> TableSource<E> for Says {
+        fn number(&self, row: usize) -> u64 {
+            assert_eq!(row, 0);
+            u64::from(self.0)
+        }
+
+        fn said(&self, index: usize) -> Option<u64> {
+            assert_eq!(index, 0);
+            self.1.map(u64::from)
+        }
+    }
+
+    #[test]
+    fn a_said_number_is_written_where_the_value_says_it_and_kept_where_it_does_not() {
+        let write = |says: Says| {
+            let mut buf = [0u8; 2];
+            let mut sink = SliceSink::new(&mut buf);
+            assert_eq!(write_table(&mut sink, &SAID, &[], &says), Ok(()));
+            assert_eq!(sink.position(), 1);
+            buf[0]
+        };
+        assert_eq!(write(Says(0x02, Some(true))), 0x03);
+        assert_eq!(write(Says(0x03, Some(false))), 0x02);
+        // No body says it: the bit the value presents is kept.
+        assert_eq!(write(Says(0x03, None)), 0x03);
+        assert_eq!(write(Says(0x02, None)), 0x02);
     }
 
     /// An entry of one byte, and one more where its low bit is set; its high

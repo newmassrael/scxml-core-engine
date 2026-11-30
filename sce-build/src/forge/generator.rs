@@ -14696,6 +14696,27 @@ fn cold_variant_arms(
     Ok(arms)
 }
 
+/// The groups of fields one gate decides of `m`, the codec `struct_name`, as
+/// the lowering of its table reads them (docs/adr/0173 decision 2): the member
+/// of the value each is, its type, its fields, and whether a table reads and
+/// writes it a member at a time.
+fn cold_groups(
+    m: &CodecModel,
+    imports: &[ImportContext],
+    struct_name: &str,
+) -> Vec<field_table::GroupInput> {
+    crate::forge::codec_roles::classify(m, imports)
+        .groups
+        .iter()
+        .map(|group| field_table::GroupInput {
+            accessor: rust_source::group_accessor(group),
+            type_name: rust_source::group_type(struct_name, group),
+            fields: group.fields().into_iter().map(str::to_string).collect(),
+            numbers: rust_source::numbers_group(m, group),
+        })
+        .collect()
+}
+
 /// The adapter the writer over a cold codec's table reads a source of `m`
 /// through (`{Codec}Rows`), as another module of the set makes it, read off
 /// the adapter's `source` context; `None` where `source` names none.
@@ -17001,6 +17022,7 @@ fn render_codec(
         let lowered = if needs_streaming_path {
             let struct_name = filters::to_pascal_case(m.name.clone());
             let arms = cold_variant_arms(m, imports, lang, set_tables)?;
+            let groups = cold_groups(m, imports, &struct_name);
             field_table::lower(&field_table::Input {
                 m,
                 stored: &stored,
@@ -17008,6 +17030,7 @@ fn render_codec(
                 struct_name: &struct_name,
                 owned: codec_self_borrowed(m, imports),
                 arms: &arms,
+                groups: &groups,
             })
         } else {
             Err(crate::forge::shared_tables::NotATable::Codec(

@@ -72,6 +72,20 @@ pub(super) struct ArmInput {
     pub(super) feature: bool,
 }
 
+/// A group of fields one gate decides, which the value holds as one value it
+/// may hold or not (docs/adr/0065 §6 R4b).
+pub(super) struct GroupInput {
+    /// The member of the value the group is.
+    pub(super) accessor: String,
+    /// The type the group is held as.
+    pub(super) type_name: String,
+    /// Its fields, by id.
+    pub(super) fields: Vec<String>,
+    /// Whether a table reads and writes it a member at a time
+    /// (docs/adr/0173 decision 2): one side, every member a number.
+    pub(super) numbers: bool,
+}
+
 /// What the generation of a codec says of it, which its table is lowered from.
 pub(super) struct Input<'a> {
     /// The codec.
@@ -88,6 +102,9 @@ pub(super) struct Input<'a> {
     /// The arms of the codec's variant, in the order the document declares
     /// them, then the default; empty for a codec with no variant.
     pub(super) arms: &'a [ArmInput],
+    /// The groups of fields one gate decides, which `stored` holds as one
+    /// entry each; empty for a codec with none.
+    pub(super) groups: &'a [GroupInput],
 }
 
 /// The table of a codec, as the generated module prints it.
@@ -368,11 +385,12 @@ pub(super) enum Kind {
     },
     /// A ZInt held to `bits`.
     Zint { bits: u32, ty: &'static str },
-    /// A byte string or a text counted by the row `len`, at most `max`
-    /// bytes.
+    /// A byte string or a text whose count is the number `len` plus `plus`
+    /// (`sce:length-arith`), at most `max` bytes.
     Counted {
         text: bool,
-        len: usize,
+        len: Bits,
+        plus: i8,
         max: Option<u64>,
     },
     /// A body the value reads itself, by the printed statement, handed
@@ -459,9 +477,15 @@ impl Row {
                 serde_json::json!({ "kind": "Uint", "bytes": bytes, "big": big })
             }
             Kind::Zint { bits, .. } => serde_json::json!({ "kind": "Zint", "bits": bits }),
-            Kind::Counted { text, len, max } => serde_json::json!({
+            Kind::Counted {
+                text,
+                len,
+                plus,
+                max,
+            } => serde_json::json!({
                 "kind": if *text { "Text" } else { "Bytes" },
-                "len": Bits::whole(Place::Row(*len)).context(),
+                "len": len.context(),
+                "plus": plus,
                 "max": max.map_or_else(|| "u64::MAX".to_string(), |max| max.to_string()),
             }),
             Kind::Body { handed, .. } => serde_json::json!({
@@ -672,7 +696,9 @@ fn number_row(m: &CodecModel, f: &CodecField, read: Option<&str>) -> Result<Kind
 }
 
 /// The row of a byte string or a text counted by an earlier number that the
-/// same gate decides.
+/// same gate decides: a whole number, or a flag of an earlier carrier
+/// (`<carrier>.<flag>`), the count that number plus the field's
+/// `sce:length-arith` (docs/adr/0173 decision 2).
 fn counted_row(m: &CodecModel, at: usize, rows: &[Row]) -> Result<Kind, UnstatedField> {
     let f = &m.fields[at];
     let text = match f.sce_type {
@@ -684,16 +710,31 @@ fn counted_row(m: &CodecModel, at: usize, rows: &[Row]) -> Result<Kind, Unstated
         .length_field
         .as_deref()
         .ok_or(UnstatedField::CountedByNoField)?;
-    let len = m.fields[..at]
+    let (carrier, flag) = match count.split_once('.') {
+        Some((carrier, flag)) => (carrier.trim(), Some(flag.trim())),
+        None => (count, None),
+    };
+    let row = m.fields[..at]
         .iter()
-        .position(|other| other.id == count)
+        .position(|other| other.id == carrier)
         .ok_or(UnstatedField::CountedByNoEarlierNumber)?;
-    if !matches!(rows[len].kind, Kind::Uint { .. } | Kind::Zint { .. }) {
+    if !matches!(rows[row].kind, Kind::Uint { .. } | Kind::Zint { .. }) {
         return Err(UnstatedField::CountedByNoEarlierNumber);
     }
-    if m.fields[len].present_if != f.present_if {
+    if m.fields[row].present_if != f.present_if {
         return Err(UnstatedField::GatedOtherwiseThanCount);
     }
+    let len = match flag {
+        Some(flag) => {
+            let def = m.fields[row]
+                .flags
+                .iter()
+                .find(|def| def.name == flag)
+                .ok_or(UnstatedField::CountedByNoEarlierNumber)?;
+            Bits::range(Place::Row(row), def.bit, def.width.max(1))
+        }
+        None => Bits::whole(Place::Row(row)),
+    };
     let bound = f
         .length_bound(&m.fields)
         .ok_or(UnstatedField::NoLengthBound)?;
@@ -701,10 +742,22 @@ fn counted_row(m: &CodecModel, at: usize, rows: &[Row]) -> Result<Kind, Unstated
     if least.is_some_and(|least| least > 0) {
         return Err(UnstatedField::LeastLength);
     }
+    // The count is the number plus the arithmetic, which a row holds in a
+    // byte; the bound the read holds the count to is the most the number may
+    // say, plus the arithmetic.
+    let plus = i8::try_from(f.length_arith.unwrap_or(0)).map_err(|_| UnstatedField::OwnForm)?;
+    let max = most.map(|most| {
+        if plus >= 0 {
+            most.saturating_add(plus.unsigned_abs().into())
+        } else {
+            most.saturating_sub(plus.unsigned_abs().into())
+        }
+    });
     Ok(Kind::Counted {
         text,
         len,
-        max: most,
+        plus,
+        max,
     })
 }
 
@@ -803,7 +856,13 @@ pub(super) fn lower(input: &Input<'_>) -> Result<PrintedTable, NotATable> {
     if m.fields.len() + usize::from(m.variant.is_some()) > TABLE_ROWS {
         return shape(CodecShape::TooManyFields);
     }
-    if input.wire.len() != m.fields.len() || input.stored.len() != m.fields.len() {
+    // A field a group holds is read as its own row where every group is of
+    // numbers, the value storing it in its group (docs/adr/0173 decision 2);
+    // a codec with any other group is printed.
+    let grouped = input.stored.len() != m.fields.len();
+    if input.wire.len() != m.fields.len()
+        || (grouped && (input.groups.is_empty() || !input.groups.iter().all(|g| g.numbers)))
+    {
         return shape(CodecShape::GateGroup);
     }
     let Some(said) = input
@@ -815,7 +874,14 @@ pub(super) fn lower(input: &Input<'_>) -> Result<PrintedTable, NotATable> {
         return shape(CodecShape::NoContext);
     };
     let mut rows: Vec<Row> = Vec::with_capacity(m.fields.len());
-    for (at, (f, stored)) in m.fields.iter().zip(input.stored).enumerate() {
+    for (at, f) in m.fields.iter().enumerate() {
+        // Where groups are held as one entry each, a field's own context is
+        // its wire's: a group's entry is no field's.
+        let stored = if grouped {
+            &input.wire[at]
+        } else {
+            &input.stored[at]
+        };
         let row = row_of(input, at, stored, &rows, &said).map_err(|form| NotATable::Field {
             field: f.id.clone(),
             form,
@@ -970,11 +1036,7 @@ fn row_of(
     if stored.get("assign_stmt").is_some() || stored.get("assign_expr").is_some() {
         return Err(UnstatedField::HeldByGateGroup);
     }
-    if f.dma_burst_align.is_some()
-        || f.length_arith.is_some()
-        || f.embed_length_from.is_some()
-        || f.quantity.is_some()
-    {
+    if f.dma_burst_align.is_some() || f.embed_length_from.is_some() || f.quantity.is_some() {
         return Err(UnstatedField::OwnForm);
     }
     let row = match f.bit_size {
@@ -1024,16 +1086,38 @@ fn print(input: &Input<'_>, rows: Vec<Row>, said: &[Said<'_>]) -> PrintedTable {
     let mut bodies = Vec::new();
     let mut absent = Vec::new();
     for (at, (row, f)) in rows.iter().zip(&m.fields).enumerate() {
+        // A field a group holds is stored in its group, which is absent where
+        // its gate is closed (docs/adr/0173 decision 2).
+        let group = input
+            .groups
+            .iter()
+            .find(|group| group.fields.iter().any(|id| *id == f.id));
         let ident = said[at].ident;
         let gated = !matches!(row.gate, Gate::Always);
         match &row.kind {
             Kind::Uint { ty, .. } | Kind::Zint { ty, .. } => {
-                numbers.push(serde_json::json!({
+                let mut store = serde_json::json!({
                     "row": at,
                     "ident": ident,
                     "cast": (*ty != "u64").then_some(*ty),
                     "gated": gated,
-                }));
+                });
+                if let Some(group) = group {
+                    let others: Vec<&str> = group
+                        .fields
+                        .iter()
+                        .filter(|id| **id != f.id)
+                        .filter_map(|id| m.fields.iter().position(|other| other.id == *id))
+                        .map(|other| said[other].ident)
+                        .collect();
+                    store["group"] = serde_json::json!({
+                        "accessor": group.accessor,
+                        "type": group.type_name,
+                        "member": ident,
+                        "others": others,
+                    });
+                }
+                numbers.push(store);
             }
             Kind::Counted { text, .. } => {
                 let arms = if *text {
@@ -1065,6 +1149,7 @@ fn print(input: &Input<'_>, rows: Vec<Row>, said: &[Said<'_>]) -> PrintedTable {
             Kind::Variant(_) => {}
         }
         if gated {
+            let ident = group.map_or(ident, |group| group.accessor.as_str());
             absent.push(serde_json::json!({ "row": at, "ident": ident }));
         }
     }
@@ -1180,6 +1265,10 @@ pub(super) enum DerivedFrom {
     /// The tag of the arm of the variant of this row the value holds
     /// (docs/adr/0173 decision 1).
     Tag(usize),
+    /// The number the derivation at this place among the plan's derivations
+    /// is: an input an embedded body says, which the writer is handed
+    /// (docs/adr/0173 decision 2).
+    Said(usize),
 }
 
 /// A number the encode writes into the bits `into` of a row, computed by the
@@ -1199,6 +1288,7 @@ impl Derive {
             DerivedFrom::Present(row) => ("Present", row),
             DerivedFrom::Count(row) => ("Count", row),
             DerivedFrom::Tag(row) => ("Tag", row),
+            DerivedFrom::Said(index) => ("Said", index),
         };
         serde_json::json!({
             "into": self.into.context(),
@@ -1225,12 +1315,13 @@ pub(super) fn derives(
 ) -> Result<Vec<Derive>, NotWrittenByTable> {
     let m = plan.model;
     let mut derives: Vec<Derive> = Vec::new();
-    for planned in &plan.derivations {
+    for (index, planned) in plan.derivations.iter().enumerate() {
         let element = planned.element.to_string();
-        let derive = derive_of(m, table, planned).map_err(|form| NotWrittenByTable::Derive {
-            element: element.clone(),
-            form,
-        })?;
+        let derive =
+            derive_of(m, table, index, planned).map_err(|form| NotWrittenByTable::Derive {
+                element: element.clone(),
+                form,
+            })?;
         let Some(derive) = derive else {
             continue;
         };
@@ -1245,7 +1336,7 @@ pub(super) fn derives(
     for (at, row) in table.rows.iter().enumerate() {
         if let Kind::Counted { len, .. } = row.kind {
             let counted = Derive {
-                into: Bits::whole(Place::Row(len)),
+                into: len,
                 from: DerivedFrom::Count(at),
             };
             if !derives.contains(&counted) {
@@ -1264,6 +1355,7 @@ pub(super) fn derives(
 fn derive_of(
     m: &CodecModel,
     table: &PrintedTable,
+    index: usize,
     planned: &encode_plan::Derived<'_>,
 ) -> Result<Option<Derive>, UnstatedDerive> {
     let row_of = |id: &str| {
@@ -1312,40 +1404,79 @@ fn derive_of(
                 from: DerivedFrom::Present(row_of(&gated.id)?),
             }
         }
-        (ElementId::Field(_), encode_plan::Derive::Number(derived)) => {
+        (ElementId::Field(_) | ElementId::Flag { .. }, encode_plan::Derive::Number(derived)) => {
             let [measure] = derived.measures.as_slice() else {
                 return Err(UnstatedDerive::SeveralMeasures);
             };
-            let Measured::Bytes {
-                field: content,
-                offset: Offset::None,
-            } = &measure.of
-            else {
-                return Err(UnstatedDerive::UnstatedMeasure);
+            // The bits a number goes into: a whole field, checked into its
+            // type nowhere, or a flag of its carrier.
+            let into = match &derived.into {
+                NumberInto::Field {
+                    field: into,
+                    narrow,
+                    absent,
+                } => {
+                    if *narrow == Narrow::Checked {
+                        return Err(UnstatedDerive::Narrowed);
+                    }
+                    if !matches!(absent, Absent::Never | Absent::Zero) {
+                        return Err(UnstatedDerive::StatedWhereAbsent);
+                    }
+                    let row = row_of(&into.id)?;
+                    number(row)?;
+                    Bits::whole(Place::Row(row))
+                }
+                NumberInto::Flag => {
+                    let ElementId::Flag { field, flag } = &planned.element else {
+                        return Err(UnstatedDerive::IntoFlag);
+                    };
+                    let carrier = row_of(field)?;
+                    number(carrier)?;
+                    let def = m.fields[carrier]
+                        .flags
+                        .iter()
+                        .find(|def| def.name == *flag)
+                        .ok_or(UnstatedDerive::NoFlag)?;
+                    Bits::range(Place::Row(carrier), def.bit, def.width.max(1))
+                }
             };
-            let NumberInto::Field {
-                field: into,
-                narrow,
-                absent,
-            } = &derived.into
-            else {
-                return Err(UnstatedDerive::IntoFlag);
-            };
-            if *narrow == Narrow::Checked {
-                return Err(UnstatedDerive::Narrowed);
-            }
-            if !matches!(absent, Absent::Never | Absent::Zero) {
-                return Err(UnstatedDerive::StatedWhereAbsent);
-            }
-            let count = row_of(&into.id)?;
-            number(count)?;
-            let counted = row_of(&content.id)?;
-            if !matches!(table.rows[counted].kind, Kind::Counted { len, .. } if len == count) {
-                return Err(UnstatedDerive::CountsOtherRow);
-            }
-            Derive {
-                into: Bits::whole(Place::Row(count)),
-                from: DerivedFrom::Count(counted),
+            match &measure.of {
+                // The count of a counted row, less what its count adds to the
+                // number it is written as, which the row states.
+                Measured::Bytes {
+                    field: content,
+                    offset,
+                } => {
+                    let plus = match offset {
+                        Offset::None => 0,
+                        Offset::Less { by, held: true } => i64::from(*by),
+                        Offset::More { by } => -i64::from(*by),
+                        Offset::Less { held: false, .. } => {
+                            return Err(UnstatedDerive::UnstatedMeasure);
+                        }
+                    };
+                    let counted = row_of(&content.id)?;
+                    if !matches!(
+                        table.rows[counted].kind,
+                        Kind::Counted { len, plus: row_plus, .. }
+                            if len == into && i64::from(row_plus) == plus
+                    ) {
+                        return Err(UnstatedDerive::CountsOtherRow);
+                    }
+                    Derive {
+                        into,
+                        from: DerivedFrom::Count(counted),
+                    }
+                }
+                // An input an embedded body says, where the value holds the
+                // body (docs/adr/0065 §6 R4a): a number the value says through
+                // the body, which the writer is handed (docs/adr/0173
+                // decision 2).
+                Measured::Says { .. } if matches!(derived.into, NumberInto::Flag) => Derive {
+                    into,
+                    from: DerivedFrom::Said(index),
+                },
+                _ => return Err(UnstatedDerive::UnstatedMeasure),
             }
         }
         _ => return Err(UnstatedDerive::NoRowNumber),
@@ -1398,6 +1529,7 @@ mod tests {
             struct_name: &crate::filters::to_pascal_case(m.name.clone()),
             owned: true,
             arms: &[],
+            groups: &[],
         })
     }
 
@@ -1454,7 +1586,8 @@ mod tests {
                 Row {
                     kind: Kind::Counted {
                         text: true,
-                        len: 1,
+                        len: Bits::whole(Place::Row(1)),
+                        plus: 0,
                         max: Some(65535),
                     },
                     gate: flag,
@@ -1506,6 +1639,7 @@ mod tests {
                 "read": {
                     "kind": "Text",
                     "len": { "source": "Row", "index": 1, "shift": 0, "width": null },
+                    "plus": 0,
                     "max": "65535",
                 },
                 "gate": {
@@ -1621,6 +1755,7 @@ mod tests {
             struct_name: &crate::filters::to_pascal_case(m.name.clone()),
             owned: true,
             arms,
+            groups: &[],
         })
     }
 

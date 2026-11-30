@@ -4894,6 +4894,162 @@ mod tests {
         .expect("a cold variant read by its table must read, refuse and write back its frames");
 }
 
+/// The session and declaration bodies of the request family's protocol, read
+/// once per session or declaration, are read and written by the walker over
+/// their tables (docs/adr/0173 decision 2): each frame decodes, handed the
+/// inputs its parent hands, to the value whose encode is the frame again, the
+/// inputs the value says written as it says them, the init's `zid` counted by
+/// its nibble plus one and the fields its input `S` decides held as one group,
+/// and the interest's flag `N` the input its key expression says, or the bit
+/// the value presents where it holds no key expression.
+#[test]
+fn the_session_and_declaration_bodies_read_by_their_tables_write_their_frames_back() {
+    const BODIES: [&str; 11] = [
+        "codec_zenoh_undecl_kexpr.scxml",
+        "codec_zenoh_wireexpr.scxml",
+        "codec_zenoh_init_body.scxml",
+        "codec_zenoh_open_body.scxml",
+        "codec_zenoh_interest_body.scxml",
+        "codec_zenoh_decl_kexpr.scxml",
+        "codec_zenoh_decl_subscriber.scxml",
+        "codec_zenoh_decl_token.scxml",
+        "codec_zenoh_decl_queryable.scxml",
+        "codec_zenoh_decl_ext_keyexpr_inner.scxml",
+        "codec_zenoh_decl_ext_keyexpr.scxml",
+    ];
+    const HARNESS: &str = r#"// Injected by the_session_and_declaration_bodies_read_by_their_tables_*.
+#[cfg(test)]
+mod tests {
+    use crate::codec_zenoh_decl_kexpr::CodecZenohDeclKexprIn;
+    use crate::codec_zenoh_decl_queryable::CodecZenohDeclQueryableIn;
+    use crate::codec_zenoh_decl_subscriber::CodecZenohDeclSubscriberIn;
+    use crate::codec_zenoh_decl_token::CodecZenohDeclTokenIn;
+    use crate::codec_zenoh_init_body::CodecZenohInitBodyIn;
+    use crate::codec_zenoh_interest_body::CodecZenohInterestBodyIn;
+    use crate::codec_zenoh_open_body::CodecZenohOpenBodyIn;
+    use ::sce_forge_runtime::codec::{CodecError, Heap, SceCursor};
+
+    type Init = CodecZenohInitBodyIn<Heap>;
+    type Open = CodecZenohOpenBodyIn<Heap>;
+    type Interest = CodecZenohInterestBodyIn<Heap>;
+    type DeclKexpr = CodecZenohDeclKexprIn<Heap>;
+    type DeclSubscriber = CodecZenohDeclSubscriberIn<Heap>;
+    type DeclToken = CodecZenohDeclTokenIn<Heap>;
+    type DeclQueryable = CodecZenohDeclQueryableIn<Heap>;
+
+    #[test]
+    fn an_init_body_read_by_its_table_writes_its_frame_back() {
+        // S and A set: the version, the cbyte (zid of three bytes), the zid,
+        // the sizes S decides, and the cookie A decides.
+        let both: &[u8] = &[0x05, 0x21, 0x01, 0x02, 0x03, 0x33, 0xFE, 0xCA, 0x04, 0xBA, 0xBE, 0x11, 0x22];
+        let init = Init::decode(&mut SceCursor::new(both), 1, 1).expect("decode");
+        assert!(init.s.is_some_and(|s| s.sn_res == 0x33 && s.batch_size == 0xCAFE), "{init:?}");
+        assert_eq!(init.encode_to_vec(), both.to_vec());
+        // Neither: the group and the cookie are absent.
+        let neither: &[u8] = &[0x05, 0x21, 0x01, 0x02, 0x03];
+        let init = Init::decode(&mut SceCursor::new(neither), 0, 0).expect("decode");
+        assert!(init.s.is_none() && init.cookie.is_none(), "{init:?}");
+        assert_eq!(init.encode_to_vec(), neither.to_vec());
+        // A zid of one byte, the nibble zero.
+        let one: &[u8] = &[0x05, 0x01, 0x09];
+        let init = Init::decode(&mut SceCursor::new(one), 0, 0).expect("decode");
+        assert_eq!(init.encode_to_vec(), one.to_vec());
+        let short = Init::decode(&mut SceCursor::new(&[0x05, 0x21, 0x01]), 0, 0).map(|_| ());
+        assert_eq!(short, Err(CodecError::NeedMoreBytes));
+    }
+
+    #[test]
+    fn an_open_body_read_by_its_table_writes_its_frame_back() {
+        let cookie: &[u8] = &[0x0A, 0x01, 0x02, 0xAA, 0xBB];
+        let open = Open::decode(&mut SceCursor::new(cookie), 0).expect("decode");
+        assert_eq!(open.encode_to_vec(), cookie.to_vec());
+        let none: &[u8] = &[0x0A, 0x01];
+        let open = Open::decode(&mut SceCursor::new(none), 1).expect("decode");
+        assert!(open.cookie.is_none(), "{open:?}");
+        assert_eq!(open.encode_to_vec(), none.to_vec());
+    }
+
+    #[test]
+    fn an_interest_body_writes_the_input_its_key_expression_says() {
+        for frame in [
+            &[0x01u8][..],
+            &[0x10, 0x05],
+            &[0x30, 0x05, 0x02, b'a', b'b'],
+            // N set where no key expression is: the bit the value presents.
+            &[0x21],
+        ] {
+            let interest = Interest::decode(&mut SceCursor::new(frame)).expect("decode");
+            assert_eq!(interest.encode_to_vec(), frame.to_vec(), "{frame:x?}");
+        }
+    }
+
+    #[test]
+    fn a_declaration_body_writes_the_input_its_key_expression_says() {
+        let plain: &[u8] = &[0x07, 0x05];
+        let suffixed: &[u8] = &[0x07, 0x05, 0x01, b'x'];
+        let kexpr = DeclKexpr::decode(&mut SceCursor::new(plain), 0).expect("decode");
+        assert_eq!(kexpr.encode_to_vec(), plain.to_vec());
+        let kexpr = DeclKexpr::decode(&mut SceCursor::new(suffixed), 1).expect("decode");
+        assert_eq!(kexpr.encode_to_vec(), suffixed.to_vec());
+        let subscriber = DeclSubscriber::decode(&mut SceCursor::new(suffixed), 1).expect("decode");
+        assert_eq!(subscriber.encode_to_vec(), suffixed.to_vec());
+        let token = DeclToken::decode(&mut SceCursor::new(plain), 0).expect("decode");
+        assert_eq!(token.encode_to_vec(), plain.to_vec());
+        // Z set: the extension's type and value, held as one group.
+        let extended: &[u8] = &[0x03, 0x05, 0x02, 0x07];
+        let queryable = DeclQueryable::decode(&mut SceCursor::new(extended), 0, 1).expect("decode");
+        assert_eq!(queryable.encode_to_vec(), extended.to_vec());
+        let bare: &[u8] = &[0x03, 0x05];
+        let queryable = DeclQueryable::decode(&mut SceCursor::new(bare), 0, 0).expect("decode");
+        assert_eq!(queryable.encode_to_vec(), bare.to_vec());
+    }
+}
+"#;
+    use sce_build::forge::body_reads::{BodyReadSites, InlineDecode};
+    use sce_build::forge::shared_tables::SharedTables;
+    let documents: Vec<String> = BODIES
+        .iter()
+        .map(|name| resource_dir().join(name).display().to_string())
+        .collect();
+    let sites = BodyReadSites::of_documents(&documents, &[], |_| false);
+    let hot = sites
+        .hot_codecs(["codec_zenoh_undecl_kexpr"])
+        .unwrap_or_else(|e| panic!("codec_zenoh_undecl_kexpr is a codec of the set: {e}"));
+    let mut opts = golden_options(sce_build::generator::Language::Rust);
+    opts.inline_decode = InlineDecode::Codecs(hot);
+    opts.body_reads = sites;
+    opts.shared_tables = SharedTables::of_documents(&documents, &opts);
+    let mut files = generate_files_for_codec_set_with(
+        &resource_dir(),
+        &BODIES,
+        sce_build::generator::Language::Rust,
+        opts,
+    )
+    .unwrap_or_else(|e| panic!("the set generates: {e}"));
+    for module in [
+        "codec_zenoh_init_body",
+        "codec_zenoh_open_body",
+        "codec_zenoh_interest_body",
+        "codec_zenoh_decl_kexpr",
+        "codec_zenoh_decl_queryable",
+    ] {
+        let code = files
+            .iter()
+            .filter(|(name, _)| name.starts_with(module))
+            .map(|(_, code)| code.clone())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            code.contains("::read_table(cursor, &") && code.contains("::write_table(w, &"),
+            "{module} is not read and written by its table:\n{code}"
+        );
+    }
+    files.push(("session_bodies.rs".to_string(), HARNESS.to_string()));
+    rustc_run_generated_set(files, "session_bodies_rust", "test", RustcProfile::Alloc).expect(
+        "the session and declaration bodies must read and write back their frames by their tables",
+    );
+}
+
 /// The declarations of the public face of a generated module, in order: each
 /// line that declares a `pub` struct, enum, union, trait or type alias, or a
 /// `pub` field, as written. An item visible to the modules of the set alone

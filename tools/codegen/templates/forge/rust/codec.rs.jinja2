@@ -427,8 +427,8 @@ impl{{ struct_lifetime }} Default for {{ struct_name }}{{ struct_lifetime }} {
    borrow of a value made by a call. Every path is written whole, `p` the
    runtime's codec module. #}
 {% macro ft_variant(r, p) %}{{ p }}VariantTable::new(&[{% for a in r.arms %}{{ p }}VariantArm { tag: {{ a.tag }}, table: &{{ a.table }}, inputs: {{ ft_inputs(a.inputs, p) }} }{% if not loop.last %}, {% endif %}{% endfor %}], {% if r.default %}{{ p }}VariantDefault::Table { table: &{{ r.default.table }}, inputs: {{ ft_inputs(r.default.inputs, p) }} }{% else %}{{ p }}VariantDefault::Refused{% endif %}){% endmacro %}
-{% macro ft_read(r, v) %}{% if r.kind == "Uint" %}Read::Uint { bytes: {{ r.bytes }}, big: {{ r.big }} }{% elif r.kind == "Zint" %}Read::Zint { bits: {{ r.bits }} }{% elif r.kind == "Body" %}Read::Body { inputs: &[{% for b in r.inputs %}{{ ft_bits(b) }}{% if not loop.last %}, {% endif %}{% endfor %}] }{% elif r.kind == "Variant" %}Read::Variant { tag: {{ ft_bits(r.tag) }}, table: &{{ v.name }} }{% else %}Read::{{ r.kind }} { len: {{ ft_bits(r.len) }}, max: {{ r.max }} }{% endif %}{% endmacro %}
-{% macro ft_src_number(a) %}{% if a.optional %}self.0.{{ a.accessor }}().map_or(0, u64::from){% else %}u64::from(self.0.{{ a.accessor }}()){% endif %}{% endmacro %}
+{% macro ft_read(r, v) %}{% if r.kind == "Uint" %}Read::Uint { bytes: {{ r.bytes }}, big: {{ r.big }} }{% elif r.kind == "Zint" %}Read::Zint { bits: {{ r.bits }} }{% elif r.kind == "Body" %}Read::Body { inputs: &[{% for b in r.inputs %}{{ ft_bits(b) }}{% if not loop.last %}, {% endif %}{% endfor %}] }{% elif r.kind == "Variant" %}Read::Variant { tag: {{ ft_bits(r.tag) }}, table: &{{ v.name }} }{% else %}Read::{{ r.kind }} { len: {{ ft_bits(r.len) }}, plus: {{ r.plus }}, max: {{ r.max }} }{% endif %}{% endmacro %}
+{% macro ft_src_number(a) %}{% if a.member is defined %}self.0.{{ a.accessor }}().map_or(0, |_g| u64::from(_g.{{ a.member }})){% elif a.optional %}self.0.{{ a.accessor }}().map_or(0, u64::from){% else %}u64::from(self.0.{{ a.accessor }}()){% endif %}{% endmacro %}
 {% macro ft_src_byte_count(a) %}{% if a.optional %}self.0.{{ a.accessor }}().map_or(0, |_v| _v.len()){% else %}self.0.{{ a.accessor }}().len(){% endif %}{% endmacro %}
 {# A byte string is written as the run its source presents, one write for each
    slice (docs/adr/0171, decision 7); a text as its UTF-8 bytes. #}
@@ -436,7 +436,20 @@ impl{{ struct_lifetime }} Default for {{ struct_name }}{{ struct_lifetime }} {
 {% macro ft_kept(kinds) %}{% for k in kinds %}{% if not loop.first %} | {% endif %}{% if loop.index0 %}(u64::from({{ k }}) << {{ loop.index0 }}){% else %}u64::from({{ k }}){% endif %}{% else %}0{% endfor %}{% endmacro %}
 {% macro ft_gate(g) %}{% if g.kind == "Always" %}Gate::Always{% elif g.kind == "Any" %}Gate::Any(&[{% for c in g.clauses %}Gate::{{ c.kind }}({{ ft_bits(c.bits) }}){% if not loop.last %}, {% endif %}{% endfor %}]){% else %}Gate::{{ g.kind }}({{ ft_bits(g.bits) }}){% endif %}{% endmacro %}
 {% macro ft_arm(kind, a) %}
-{% if kind == "number" %}
+{% if kind == "number" and a.group is defined %}
+                let _v = value{% if a.cast %} as {{ a.cast }}{% endif %};
+                match &mut self.{{ a.group.accessor }} {
+                    Some(_g) => _g.{{ a.group.member }} = _v,
+                    None => {
+                        self.{{ a.group.accessor }} = Some({{ a.group.type }} {
+                            {{ a.group.member }}: _v,
+{% for o in a.group.others %}
+                            {{ o }}: Default::default(),
+{% endfor %}
+                        });
+                    }
+                }
+{% elif kind == "number" %}
                 self.{{ a.ident }} = {% if a.gated %}Some({% endif %}value{% if a.cast %} as {{ a.cast }}{% endif %}{% if a.gated %}){% endif %};
 {% elif kind == "bytes" or kind == "text" %}
 {% if a.bounded %}
@@ -474,6 +487,10 @@ impl{{ struct_lifetime }} Default for {{ struct_name }}{{ struct_lifetime }} {
                 _n
 {% elif kind == "src_number" %}
                 {{ ft_src_number(a) }}
+{% elif kind == "src_said" and a.optional %}
+                self.0.{{ a.accessor }}().map(|_b| u64::from({{ a.call }}(_b)))
+{% elif kind == "src_said" %}
+                Some(u64::from({{ a.call }}(self.0.{{ a.accessor }}())))
 {% elif kind == "src_present" %}
                 self.0.{{ a.accessor }}().is_some()
 {% elif kind == "src_byte_count" %}
@@ -648,6 +665,11 @@ impl<S: {{ src.trait_name }} + ?Sized, E: ::core::fmt::Debug> {{ runtime_codec }
 
     fn present(&self, row: usize) -> bool {
 {{ ft_dispatch("src_present", src.present, "true") }}    }
+{% endif %}
+{% if src.said %}
+
+    fn said(&self, row: usize) -> Option<u64> {
+{{ ft_dispatch("src_said", src.said, "None") }}    }
 {% endif %}
 {% if src.bytes %}
 
