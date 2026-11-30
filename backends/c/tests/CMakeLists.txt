@@ -2866,6 +2866,14 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
             STAGE_ALSO schema_day.scxml
         )
     endforeach()
+    # A record whose schema holds a list, filled from a typed payload a field at a
+    # time, the list taken whole (docs/adr/0086, section 6.1), so the staging
+    # carries the schema of the record and of its event beside the machine.
+    sce_generate_static_integration_c_test(static_record_list_fields
+        "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        SCXML_FILE "${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/static_datamodel/static_record_list_fields.scxml"
+        STAGE_ALSO schema_shipment.scxml
+    )
     # A record with a 64-bit real field, replaced field by field from a typed
     # payload that carries the real.
     sce_generate_static_integration_c_test(static_record_real
@@ -3445,6 +3453,7 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         ${INTEGRATION_C_TEST_static_list_call_SOURCES}
         ${_STATE_ALGORITHM_HEADERS}
         ${INTEGRATION_C_TEST_static_record_fields_SOURCES}
+        ${INTEGRATION_C_TEST_static_record_list_fields_SOURCES}
         ${INTEGRATION_C_TEST_static_record_real_SOURCES}
         ${INTEGRATION_C_TEST_static_record_real32_SOURCES}
         ${INTEGRATION_C_TEST_static_record_string_SOURCES}

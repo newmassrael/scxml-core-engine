@@ -79,6 +79,7 @@ import com.sce.integration.static_datamodel.static_record_call.StaticRecordCallS
 import com.sce.integration.static_datamodel.static_record_fields.StaticRecordFieldsStateMachine
 import com.sce.integration.static_datamodel.static_record_enum.StaticRecordEnumStateMachine
 import com.sce.integration.static_datamodel.static_record_list.StaticRecordListStateMachine
+import com.sce.integration.static_datamodel.static_record_list_fields.StaticRecordListFieldsStateMachine
 import com.sce.integration.static_datamodel.static_record_list_index.StaticRecordListIndexStateMachine
 import com.sce.integration.static_datamodel.static_record_real.StaticRecordRealStateMachine
 import com.sce.integration.static_datamodel.static_record_real32.StaticRecordReal32StateMachine
@@ -599,6 +600,25 @@ class StaticScenarioTest {
         try {
             replay(
                 scenario("static_record_fields"),
+                send = { name, data -> sm.sendEventByName(name, EventMetadata(data = data)) },
+                tick = { sm.tick() },
+                save = { sm.save() },
+                ended = { sm.isInFinalState },
+            )
+        } finally {
+            sm.cleanup()
+        }
+    }
+
+    // A record whose schema holds a list is filled from a typed payload a field at a
+    // time, the list among them, each written through the record the machine holds.
+    @Test
+    fun staticRecordListFieldsFillsARecordWhoseSchemaHoldsAListAFieldAtATime() {
+        val sm = StaticRecordListFieldsStateMachine()
+        sm.initialize()
+        try {
+            replay(
+                scenario("static_record_list_fields"),
                 send = { name, data -> sm.sendEventByName(name, EventMetadata(data = data)) },
                 tick = { sm.tick() },
                 save = { sm.save() },

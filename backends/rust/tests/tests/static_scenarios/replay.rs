@@ -77,6 +77,9 @@ use tree::static_record_bytes_sm::{StaticRecordBytesPersist, StaticRecordBytesPo
 use tree::static_record_call_sm::{StaticRecordCallPersist, StaticRecordCallPolicy};
 use tree::static_record_enum_sm::{StaticRecordEnumPersist, StaticRecordEnumPolicy};
 use tree::static_record_fields_sm::{StaticRecordFieldsPersist, StaticRecordFieldsPolicy};
+use tree::static_record_list_fields_sm::{
+    StaticRecordListFieldsPersist, StaticRecordListFieldsPolicy,
+};
 use tree::static_record_list_index_sm::{
     StaticRecordListIndexPersist, StaticRecordListIndexPolicy,
 };
@@ -474,6 +477,21 @@ fn static_record_fields_updates_a_record_a_field_at_a_time() {
             |engine| engine.save().expect("saves"),
             include_str!(
                 "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_record_fields.json"
+            ),
+        );
+    });
+}
+
+// A record whose schema holds a list is filled from a typed payload a field at a
+// time, the list among them, each written through the record the machine holds.
+#[test]
+fn static_record_list_fields_fills_a_record_whose_schema_holds_a_list_a_field_at_a_time() {
+    on_a_stack_the_machine_fits(|| {
+        replay(
+            Engine::new(StaticRecordListFieldsPolicy::new()),
+            |engine| engine.save().expect("saves"),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_record_list_fields.json"
             ),
         );
     });

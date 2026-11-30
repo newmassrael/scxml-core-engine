@@ -664,6 +664,29 @@ private func recordFields() -> Machine {
     )
 }
 
+// A shipment as a scenario writes it: the byte string as its byte-exact Latin-1 text, the list of
+// texts as its elements, and the 64-bit number, held in a record, as the text of its digits or
+// `null`.
+private func recordListFields() -> Machine {
+    let policy = StaticRecordListFieldsPolicy()
+    let shipment = { (s: StaticRecordListFieldsShipmentRecord) -> JSONValue in
+        .object([
+            (key: "code", value: bytesText(s.code)),
+            (key: "label", value: .text(s.label)),
+            (key: "tags", value: .array(s.tags.map { .text($0) })),
+            (key: "weight", value: integer(s.weight)),
+            (key: "due", value: s.due.map { .text(String($0)) } ?? .null),
+        ])
+    }
+    return drive(
+        policy,
+        variables: [
+            "last": { shipment(policy.last) },
+            "weighed": { integer(policy.weighed) },
+        ]
+    )
+}
+
 private func record() -> Machine {
     let policy = StaticRecordPolicy()
     return drive(
@@ -1368,6 +1391,12 @@ private func recordBytes() -> Machine {
 // assignment, and written a field at a time.
 @Test func aRecordIsBuiltWholeAndReadAndWrittenAFieldAtATime() {
     replay("static_record_fields", recordFields())
+}
+
+// A record whose schema holds a list is filled from a typed payload a field at a time, the list
+// among them, each written through the record the machine holds.
+@Test func aRecordWhoseSchemaHoldsAListIsFilledAFieldAtATime() {
+    replay("static_record_list_fields", recordListFields())
 }
 
 // A guard calls an imported algorithm with a record's fields, and the bound it answers

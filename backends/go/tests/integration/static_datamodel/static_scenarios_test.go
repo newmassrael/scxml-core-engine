@@ -89,6 +89,7 @@ import (
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_record_enum"
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_record_fields"
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_record_list"
+	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_record_list_fields"
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_record_list_index"
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_record_real"
 	"github.com/newmassrael/sce-go-tests/integration/static_datamodel/static_record_real32"
@@ -1806,6 +1807,62 @@ func savedVariable(t *testing.T, saved *sce.SavedState, err error, id string) an
 		t.Fatalf("the saved `%s` is no JSON: %v", id, err)
 	}
 	return read
+}
+
+// A record whose schema holds a list is filled from a typed payload a field at a
+// time, the list among them, each written through the record the machine holds.
+// The record is the machine's own struct, which no host reader answers, so each
+// variable is read from the saved state: the record is written by its type there.
+func TestARecordWhoseSchemaHoldsAListIsFilledAFieldAtATime(t *testing.T) {
+	type state = static_record_list_fields.StaticRecordListFieldsState
+	type event = static_record_list_fields.StaticRecordListFieldsEvent
+	policy := static_record_list_fields.NewStaticRecordListFieldsPolicy()
+	policy.SessionID = sce.GenerateSessionID()
+	engine := sce.NewEngine[state, event](&policy)
+	engine.SetClock(sce.NewManualClock(0))
+	if err := engine.Initialize(); err != nil {
+		t.Fatal(err)
+	}
+	variables := map[string]func() any{}
+	for _, id := range []string{"last", "weighed"} {
+		variables[id] = func() any {
+			saved, err := static_record_list_fields.StaticRecordListFieldsSaveAt(engine, savedAtMs)
+			return savedVariable(t, saved, err, id)
+		}
+	}
+	replay(t, "static_record_list_fields", machine{
+		send: func(name, data string) {
+			engine.RaiseExternalByName(name, data)
+			settleComposed(&policy, engine.Step, engine.Tick)
+		},
+		resolves: func(name string) bool {
+			_, ok := engine.ResolveEventByName(name)
+			return ok
+		},
+		advance: engine.AdvanceTimeMs,
+		state: func() string {
+			var atomic []string
+			for _, active := range engine.GetActiveStates() {
+				if !policy.IsCompoundState(active) {
+					atomic = append(atomic, active.String())
+				}
+			}
+			if len(atomic) != 1 {
+				return fmt.Sprintf("<%d active atomic states>", len(atomic))
+			}
+			return atomic[0]
+		},
+		configuration: func() []string {
+			var ids []string
+			for _, active := range engine.GetActiveStates() {
+				ids = append(ids, active.String())
+			}
+			return ids
+		},
+		ended:     func() bool { return engine.IsInFinalState() },
+		donedata:  func() string { return engine.DonedataAtFinal() },
+		variables: variables,
+	})
 }
 
 // A text read into a record that holds a list of records, or its refusal kept, at

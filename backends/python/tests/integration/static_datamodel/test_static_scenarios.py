@@ -717,6 +717,12 @@ def test_a_record_is_built_whole_and_updated_a_field_at_a_time() -> None:
     replay("static_record_fields")
 
 
+# A record whose schema holds a list is filled from a typed payload a field at a
+# time, the list among them, each written through the record the machine holds.
+def test_a_record_whose_schema_holds_a_list_is_filled_a_field_at_a_time() -> None:
+    replay("static_record_list_fields")
+
+
 # A record with a 64-bit real field is built whole, written a field at a time,
 # and replaced from a typed payload without losing a bit of the real it carried.
 def test_a_record_holds_a_real_field_to_the_bit() -> None:

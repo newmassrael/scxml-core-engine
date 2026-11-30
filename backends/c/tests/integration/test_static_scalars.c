@@ -73,6 +73,10 @@
 //     its schema's fields, built whole from its `<sce:set>`s, read field by field
 //     in a guard and an assignment, and updated a field at a time; an assignment
 //     that fails leaves the record as it was.
+//   * `static_record_list_fields`: a record whose schema holds a list is filled
+//     from a typed payload a field at a time, the list taken whole, each field
+//     written into the machine's own record; it is read out of the machine's
+//     saved state.
 //   * `static_record_list`: a list of records copies the record it is appended
 //     to, a loop reads its record item typed and appends it whole to another
 //     list, and a whole record is assigned from a record by name.
@@ -232,6 +236,8 @@
 #include "static_record_call_sm.h"
 #include "static_record_enum_sm.h"
 #include "static_record_fields_sm.h"
+#include "static_record_list_fields_saved.h"
+#include "static_record_list_fields_sm.h"
 #include "static_record_list_index_sm.h"
 #include "static_record_list_sm.h"
 #include "static_record_real32_sm.h"
@@ -3166,6 +3172,41 @@ STATIC_SCENARIO_CORE_SAVED(static_list_text, list_text_states, list_text_variabl
                            NULL, NULL, NULL, REQUIRE_STARTED(static_list_text_init(&sm), STATIC_LIST_TEXT_START_OK),
                            NULL, NULL, NULL, NULL, NULL, NULL, NULL, static_list_text_saved)
 
+// static_record_list_fields: a record whose schema holds a list, filled from a typed payload a field
+// at a time, the list taken whole (docs/adr/0086, section 6.1). The record holds its text, its byte
+// string and its list of texts in the buffers of their bounds, which no reader of this file walks,
+// so `last` is read out of the machine's saved state, the text every backend writes it by its type
+// in.
+VARIABLE_READER(static_record_list_fields, weighed)
+
+// Saved with no delayed send to carry, so the wall clock it is saved at changes nothing it holds.
+#define RECORD_LIST_FIELDS_SAVED_AT_MS INT64_C(1700000000000)
+
+// The machine's saved text, ended by its terminator, or NULL for one it could not save.
+static const char *static_record_list_fields_saved(void *sm) {
+    static char text[16384];
+    size_t len = 0u;
+    sce_saved_error_t err;
+    if (!static_record_list_fields_save((const static_record_list_fields_t *)sm, RECORD_LIST_FIELDS_SAVED_AT_MS, text,
+                                        sizeof(text) - 1u, &len, &err)) {
+        (void)fprintf(stderr, "static_record_list_fields: the machine was not saved: %s\n", err.message);
+        return NULL;
+    }
+    text[len] = '\0';
+    return text;
+}
+
+static const name_value_t record_list_fields_states[] = {
+    {"waiting", STATIC_RECORD_LIST_FIELDS_STATE_WAITING},
+};
+static const variable_t record_list_fields_variables[] = {
+    {"weighed", static_record_list_fields_read_weighed},
+};
+STATIC_SCENARIO_CORE_SAVED(static_record_list_fields, record_list_fields_states, record_list_fields_variables, NULL,
+                           no_lists, no_records, NULL, NULL, NULL, NULL,
+                           REQUIRE_STARTED(static_record_list_fields_init(&sm), STATIC_RECORD_LIST_FIELDS_START_OK),
+                           NULL, NULL, NULL, NULL, NULL, NULL, NULL, static_record_list_fields_saved)
+
 // static_union: a payload that holds a union, read by testing its tag (docs/adr/0092, sections 4
 // and 6.1), a union variable built where it is declared and one put in whole, a text lifted into a
 // union or why it is none, and the machine saved and restored, every union read back by its tag. A
@@ -3986,6 +4027,7 @@ int main(void) {
     bad |= static_lift_scenario("static_lift", 37);
     bad |= static_lift_list_scenario("static_lift_list", 25);
     bad |= static_list_text_scenario("static_list_text", 19);
+    bad |= static_record_list_fields_scenario("static_record_list_fields", 3);
     bad |= static_union_scenario("static_union", 47);
     bad |= static_map_scenario("static_map", 14);
     bad |= static_map_full_scenario("static_map_full", 9);
