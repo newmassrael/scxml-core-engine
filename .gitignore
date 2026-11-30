@@ -2,6 +2,9 @@
 **/build/
 # Rust (Cargo) build output
 target/
+# The root one may be a SYMLINK to a build cache (target -> ~/.buildcache/...),
+# which target/ does not match: only a directory does.
+/target
 build_debug/
 build_python/
 build_wasm/
