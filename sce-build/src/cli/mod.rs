@@ -2307,8 +2307,11 @@ struct GenerateArgs {
     /// where no `--deploy` places it (docs/adr/0086, section 16.3): `mcu`,
     /// whose Rust machine keeps every collection it holds in itself
     /// (`Inline`), as a machine generated with no class does, or `ap`, whose
-    /// Rust machine grows each to its bound (`Heap`). A deployment states the
-    /// class of the machine it places, so the two are not given together.
+    /// Rust machine grows each to its bound (`Heap`). On `mcu` a `segmented`
+    /// queue is refused (`queue/segmented-needs-alloc`), as it is on a machine
+    /// a deployment places on that class, so `check --platform-class` is told
+    /// the class too. A deployment states the class of the machine it places,
+    /// so the two are not given together.
     #[arg(long, value_parser = parse_platform_class, conflicts_with = "deploy")]
     platform_class: Option<crate::mesh::deploy::PlatformClass>,
     /// Generate the variant of the document these features denote (ADR 0057
@@ -2940,6 +2943,25 @@ struct CheckArgs {
     /// to render, so the flag has no producer to agree with there.
     #[arg(long, conflicts_with_all = ["scxml_set", "forge", "document", "deploy"])]
     no_std: bool,
+    /// The `platform.class` of the machine the document is generated for,
+    /// mirroring `generate --platform-class` (docs/adr/0086, section 16.3):
+    /// `mcu` or `ap`.
+    ///
+    /// It moves a verdict: a `segmented` queue is refused on `mcu`
+    /// (`queue/segmented-needs-alloc`) and lowered on `ap`, so one document is
+    /// accepted under one class and refused under the other, and `check` has
+    /// to be told the class the build is given.
+    ///
+    /// Single-document runs only: a deployment states the class of each
+    /// machine it places, and `orchestrate`, the producer the document-set
+    /// route mirrors, takes no class of its own, so the flag has no producer
+    /// to agree with there.
+    #[arg(
+        long,
+        value_parser = parse_platform_class,
+        conflicts_with_all = ["scxml_set", "forge", "document", "deploy"]
+    )]
+    platform_class: Option<crate::mesh::deploy::PlatformClass>,
     /// Check the variant of the document these features denote, mirroring
     /// `generate --features` (ADR 0057 §6). Without it `check` judges the
     /// document as written, with every variant held to its references.
@@ -6825,6 +6847,9 @@ fn cmd_check_document_set(args: CheckArgs, error_format: ErrorFormat) {
         go_module_prefix,
         const_fold_budget,
         no_std: _,
+        // Refused on this route by its conflicts: a deployment states the
+        // class of each machine it places.
+        platform_class: _,
         features,
         host_processor,
         host_invoker,
@@ -7044,6 +7069,7 @@ fn cmd_check(args: CheckArgs, error_format: ErrorFormat) {
         go_module_prefix,
         const_fold_budget,
         no_std,
+        platform_class,
         features,
         host_processor,
         host_invoker,
@@ -7156,9 +7182,12 @@ fn cmd_check(args: CheckArgs, error_format: ErrorFormat) {
             });
 
             for lang in &langs {
+                // The class `generate --platform-class` compiles the document
+                // for, which refuses a segmented queue on `mcu`.
                 let forge_opts = crate::ForgeCompileOptions {
                     go_module_prefix: go_module_prefix.clone(),
                     const_fold_budget,
+                    platform_class,
                     ..Default::default()
                 };
                 let outcome = crate::compile_forge_from_parsed(
@@ -7405,13 +7434,17 @@ fn cmd_check(args: CheckArgs, error_format: ErrorFormat) {
                         Err(refusal) => error_format.emit_and_exit(&refusal, ""),
                     };
                 let template_dir = template_dir_for(*lang);
+                // The class `generate --platform-class` renders the machine
+                // and the forge declarations it carries for.
                 let forge_options = crate::ForgeCompileOptions {
                     go_module_prefix: go_module_prefix.clone(),
                     const_fold_budget,
+                    platform_class,
                     ..Default::default()
                 };
                 let codegen_options = crate::generator::StatechartCodegenOptions {
                     no_std,
+                    platform_class,
                     ..Default::default()
                 };
                 let emit_options = crate::ModelEmitOptions {
