@@ -20,7 +20,8 @@
 //   * the external queue takes events in the order they arrived: a post made
 //     while a macrostep runs is applied before an event that macrostep puts on
 //     the queue after it, whether a `<send>` to itself or a host-run invocation's
-//     `done.invoke`, and a delayed send the scheduler fires is one such post;
+//     `done.invoke`; a delayed send the scheduler fires while a turn runs is no
+//     such post, and is taken by the next turn (docs/adr/0172, D3);
 //   * a host-run invocation's ending posted from another thread raises what a
 //     direct one raises, and is refused by the same token check;
 //   * what is held when the run ends is applied as a direct call would be then,
@@ -487,14 +488,18 @@ TEST_F(WhatAnotherThreadPostsEntersThroughTheInterpretersInbox,
 }
 
 // A delayed `<send>` comes due on the scheduler's thread while the macrostep that
-// armed it is held open on the thread that started the machine, and is posted.
-// The hold is released with a completion, whose `done.invoke.hold` the macrostep
-// then puts on the external queue itself. `tick` arrived first, so it is applied
-// before that event joins the queue and is taken first, not left for the
-// macrostep's boundary behind it. Relies on timing only to let the 10 ms delay
-// pass while the hold waits, up to five seconds, for the scheduler to fire it.
+// armed it is held open on the thread that started the machine. The hold is
+// released with a completion, whose `done.invoke.hold` the macrostep then puts on
+// the external queue itself. `tick` came due after the reading the start's turn
+// opened with, so that turn does not take it: a generated engine's turn takes only
+// what was due at its reading (Rust's `Engine::tick_in_turn`), and `tick` is held
+// and delivered by the next turn, which the machine opens when the start's drive
+// ends (docs/adr/0172, D3, which amends docs/adr/0084, D2 as amended at step 9 and
+// D8, where this case held `tick` first as one more post). Relies on timing only to
+// let the 10 ms delay pass while the hold waits, up to five seconds, for the
+// scheduler to fire it.
 TEST_F(WhatAnotherThreadPostsEntersThroughTheInterpretersInbox,
-       ADelayedSendTheSchedulerFiresDuringAMacrostepIsTakenBeforeWhatTheMacrostepQueuesAfter) {
+       ADelayedSendTheSchedulerFiresDuringAMacrostepIsTakenByTheNextTurn) {
     auto sm = prepareText(R"scxml(<?xml version="1.0" encoding="UTF-8"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" datamodel="ecmascript"
        initial="holding" name="inbox_delayed_send">
@@ -529,8 +534,8 @@ TEST_F(WhatAnotherThreadPostsEntersThroughTheInterpretersInbox,
     ASSERT_TRUE(sm->start());
 
     ASSERT_TRUE(firedWhileHeld) << "the scheduler did not fire `tick` while the macrostep was held";
-    EXPECT_EQ(taken(*sm), "tick;done;")
-        << "the macrostep's own done.invoke overtook the scheduler's event that arrived before it";
+    EXPECT_EQ(taken(*sm), "done;tick;")
+        << "a delayed send that came due while the start's turn ran was taken by that turn, not the next";
     EXPECT_EQ(sm->refusedInboxPosts(), 0u);
 }
 

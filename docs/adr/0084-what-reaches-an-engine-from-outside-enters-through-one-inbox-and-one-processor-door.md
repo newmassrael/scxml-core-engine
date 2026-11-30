@@ -44,6 +44,14 @@
   `machines.<m>.inbox.capacity`, a declared large bound over grown storage on an `ap` machine, and a post past it is
   refused as `full` (ADR 0147 D1); the hosted lanes' inbox is served by the locked ring until an LSCQ held to the
   capacity is promoted (section 16.7).
+- Amended by: ADR 0172 (D3, step 4 of its order of work, 2026-11-30): D2 as amended at step 9 and D8 counted a
+  delayed send the Interpreter's scheduler releases while a macrostep runs as one more post, applied before an
+  event the macrostep queues after it. A turn now takes only what was due at the reading it opened with, as the
+  generated engines' turns do (Rust's `Engine::tick_in_turn` judges due against the turn's reading): a delayed
+  send, to whichever target, that comes due while a turn of the session that armed it runs is held at that session
+  (`EventRaiserImpl::holdUntilItsTurn`) and delivered by its next turn, which the machine opens when the drive
+  ends, so the macrostep's own later event comes first. The arrival-order rule of D2 is unchanged for every input
+  that does arrive while a macrostep runs.
 - Number: written as 0083 on its branch, and given 0084 when ADR 0083 (a host records what a change made) reached
   `main` first.
 - Amends:

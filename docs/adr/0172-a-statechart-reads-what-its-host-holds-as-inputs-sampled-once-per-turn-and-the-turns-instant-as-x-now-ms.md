@@ -19,7 +19,9 @@
   - `docs/SCE_ACCEPTED_SUBSET.md` §2.15, where it lists the platform's variables under `_x` (`_x.limits`,
     `_x.principal`): `_x.now_ms` (D3);
   - ADR 0168, decision 2 and "Order of the changes" step 6: stage 2's compiled form reads inputs and the instant as
-    the table form does, and keeps the table form's host interface for time (D5, D6).
+    the table form does, and keeps the table form's host interface for time (D5, D6);
+  - ADR 0084, D2 as amended at step 9 and D8: a delayed send the Interpreter's scheduler releases while a turn
+    runs is no post of that turn; it is held and delivered by the next turn whose reading is past it (D3).
 - Related: ADR 0109 D12 (a value the deployment supplies, read when the machine starts), ADR 0050 (`_x.limits`),
   ADR 0116 D3 (`_x.principal`), ADR 0108 D10 (a lane refuses by name what it does not yet lower), ADR 0156
   (the model generator), W3C SCXML §5.10 (system variables) and §6.2 (delayed delivery).
