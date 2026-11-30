@@ -90,6 +90,37 @@ pub enum SceClock {
 }
 
 impl SceClock {
+    /// One reading of this clock, in milliseconds since its origin. `hal_now`
+    /// is what the machine's HAL answers for [`SceClock::Hal`], the one part of
+    /// the reading that is the machine's own.
+    ///
+    /// The one reading both forms of a machine take: `Engine`'s turn
+    /// (`EngineCore`) and a machine printed as its own transition body
+    /// ([`CompiledClock`](crate::compiled::CompiledClock)), so the two cannot
+    /// read one clock two ways.
+    #[inline]
+    pub(crate) fn read(self, hal_now: fn() -> u64) -> u64 {
+        match self {
+            SceClock::Hal => hal_now(),
+            SceClock::Manual(now) => now,
+            SceClock::Source(read) => read(),
+        }
+    }
+
+    /// What time it is for a machine whose open turn latched `turn_now`: that
+    /// reading inside a turn, and a live one ([`read`](Self::read)) between
+    /// turns, where `turn_now` is `None`. Why "now" belongs to the turn is on
+    /// `Engine::begin_turn`.
+    #[inline]
+    pub(crate) fn now_in_turn(self, turn_now: Option<u64>, hal_now: fn() -> u64) -> u64 {
+        match turn_now {
+            Some(latched) => latched,
+            None => self.read(hal_now),
+        }
+    }
+}
+
+impl SceClock {
     /// The clock an engine starts on, given whether its platform has an
     /// operating-system clock for [`StdHal`](crate::StdHal) to read.
     ///
