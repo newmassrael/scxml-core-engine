@@ -151,8 +151,32 @@ PY
 # starts a microstep that raises again, and the depth is an undercount.
 mutation_case "a transition on an internal event is not refused" <<'PY'
 edit("sce-build/src/internal_queue_bound.rs",
-     r'''        self.no_transition_takes_an_internal_event()?;''',
-     r'''        let _ = self.no_transition_takes_an_internal_event();''')
+     r'''        self.internal_events_settle()?;''',
+     r'''        let _ = self.internal_events_settle();''')
+PY
+
+# The microstep a transition on a raised event starts is taken to enqueue
+# nothing, so one whose entry raises again is given a depth.
+mutation_case "the microstep an internal event starts is not judged" <<'PY'
+edit("sce-build/src/internal_queue_bound.rs",
+     r'''                if self.microstep_raises(id, transition)? {''',
+     r'''                if self.microstep_raises(id, transition)? && false {''')
+PY
+
+# An eventless transition that raises, which can follow the microstep of an
+# internal event, is not looked for.
+mutation_case "an eventless transition after an internal event is not judged" <<'PY'
+edit("sce-build/src/internal_queue_bound.rs",
+     r'''                if self.microstep_raises(id, eventless)? {''',
+     r'''                if self.microstep_raises(id, eventless)? && false {''')
+PY
+
+# Only the transition's own content is judged: the states below its domain,
+# which it exits and enters, are not.
+mutation_case "the states a microstep exits and enters are not judged" <<'PY'
+edit("sce-build/src/internal_queue_bound.rs",
+     r'''        let below = tree.below(domain);''',
+     r'''        let below: Vec<&str> = Vec::new();''')
 PY
 
 # The error events a counted site raises are not held, so a transition on

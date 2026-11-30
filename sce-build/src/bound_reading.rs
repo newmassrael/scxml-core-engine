@@ -65,6 +65,57 @@ impl<'m> Tree<'m> {
             .and_then(|common| self.model.states.get(*common))
             .is_some_and(|common| common.is_parallel)
     }
+
+    /// The state below which a microstep that takes a transition written in
+    /// `source` to `targets` exits and enters, or one above it; `None` for
+    /// the `<scxml>` element. It is Appendix D's transition domain, the
+    /// nearest state above `source` that is not a `<parallel>` and holds
+    /// every target strictly below it, a `<history>` target standing for its
+    /// parent's subtree. A transition of `type="internal"` whose targets all
+    /// lie below its source takes the source as its domain, which is below
+    /// this one, so what lies below this one holds what it exits and enters
+    /// too. A target that names nothing of the document is held by no state,
+    /// and the answer is the `<scxml>` element.
+    pub(crate) fn transition_domain(&self, source: &str, targets: &[String]) -> Option<&'m str> {
+        let model = self.model;
+        let mut above = model.states.get(source)?.parent.as_deref();
+        // A parent chain that loops is cut after as many steps as there are
+        // states, as `up_from` cuts it.
+        for _ in 0..model.states.len() {
+            let id = above?;
+            let state = model.states.get(id)?;
+            if !state.is_parallel && targets.iter().all(|target| self.holds_below(id, target)) {
+                return Some(id);
+            }
+            above = state.parent.as_deref();
+        }
+        None
+    }
+
+    /// Whether `target`, a state or a `<history>`, lies below `ancestor`: a
+    /// state strictly below it, and a `<history>` whose parent is `ancestor`
+    /// or below it, since the history stands for its parent's subtree.
+    fn holds_below(&self, ancestor: &str, target: &str) -> bool {
+        match self.model.history_states.get(target) {
+            Some(history) => self.up_from(&history.parent).contains(&ancestor),
+            None => target != ancestor && self.up_from(target).contains(&ancestor),
+        }
+    }
+
+    /// Every state strictly below `domain`, or every state of the document
+    /// when `domain` is `None`, the `<scxml>` element: what a microstep
+    /// whose transition domain is `domain` can exit or enter.
+    pub(crate) fn below(&self, domain: Option<&str>) -> Vec<&'m str> {
+        let model = self.model;
+        model
+            .states
+            .keys()
+            .map(String::as_str)
+            .filter(|id| {
+                domain.is_none_or(|domain| *id != domain && self.up_from(id).contains(&domain))
+            })
+            .collect()
+    }
 }
 
 /// Each name that holds a value where a walk of executable content stands,

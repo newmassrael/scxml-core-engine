@@ -26,14 +26,25 @@
 //! rather than once is an overcount, never an undercount). Then:
 //!
 //! - `R == 0`: nothing reaches the internal queue, and its depth is `0`;
-//! - when no transition's event descriptor matches an event the internal queue
-//!   can hold, a dequeued internal event takes no microstep; when, besides,
-//!   every eventless transition has a target, reads no `_event` in its
-//!   condition and no chain of them can return to itself, at most `1 + D`
+//! - when a dequeued internal event puts nothing more on the queue, and,
+//!   besides, every eventless transition has a target, reads no `_event` in
+//!   its condition and no chain of them can return to itself, at most `1 + D`
 //!   microsteps run before the first internal dequeue, `D` being the most
 //!   eventless transitions one chain of microsteps can take, and the bound is
 //!   `R x (1 + D)`;
 //! - otherwise nothing is proven.
+//!
+//! A dequeued internal event puts nothing more on the queue in two cases.
+//! When no transition's event descriptor matches an event the internal queue
+//! can hold, it takes no microstep. When every transition that matches one
+//! starts a microstep that enqueues nothing, no eventless microstep, which
+//! can follow it, enqueues anything, and no guard of a transition with an
+//! event can fail, its microstep and the eventless ones after it add nothing.
+//! A microstep is judged by the content it can run: the transition's own, and
+//! the `<onexit>`, `<onentry>`, `<initial>` and `<history>` default content,
+//! the `done.state` events and the `<donedata>` errors of every state below
+//! the transition's domain, whether that microstep exits or enters it or not,
+//! which can only overcount.
 //!
 //! Two eventless transitions follow one another when the source of the second
 //! can be in the configuration with a target of the first: an ancestor or a
@@ -108,9 +119,9 @@
 //!   raises `error.execution` each time a selection evaluates it. A guard of an
 //!   eventless transition is evaluated again after every internal dequeue, so
 //!   one that can fail is not proven; a guard of a transition with an event is
-//!   evaluated only for the event that starts a macrostep (no transition takes
-//!   an internal event), at most once for each atomic state of the
-//!   configuration, and is counted that many times.
+//!   evaluated only for the event that starts a macrostep (where a transition
+//!   takes an internal event, none of these guards can fail), at most once for
+//!   each atomic state of the configuration, and is counted that many times.
 //! - `datamodel_macros.rs.jinja2`, `scriptengine_helpers.rs.jinja2` and the
 //!   script-engine arms of the statements above: std only. A document a script
 //!   engine evaluates is not proven: any expression can fail, in its data
@@ -381,7 +392,7 @@ impl<'m> Analysis<'m> {
                 case: ProvenCase::NothingRaises,
             });
         }
-        self.no_transition_takes_an_internal_event()?;
+        self.internal_events_settle()?;
         let eventless_depth = self.eventless_depth()?;
         let bound = per_microstep
             .checked_mul(eventless_depth.saturating_add(1))
@@ -768,33 +779,125 @@ impl<'m> Analysis<'m> {
         fallible.saturating_mul(MicrostepBounds::of(self.model).enabled)
     }
 
-    /// No transition takes an event the internal queue can hold, so a dequeued
-    /// internal event starts no microstep.
-    fn no_transition_takes_an_internal_event(&self) -> Result<(), String> {
+    /// A dequeued internal event puts nothing more on the queue: no transition
+    /// takes an event the internal queue can hold, so a dequeued one starts no
+    /// microstep; or every transition that takes one starts a microstep that
+    /// enqueues nothing ([`microstep_raises`](Self::microstep_raises)), no
+    /// eventless microstep, which can follow it, enqueues anything, and no
+    /// guard asked for it can fail. Either way the queue holds at most what the
+    /// microsteps before the first dequeue put on it.
+    fn internal_events_settle(&mut self) -> Result<(), String> {
         let model = self.model;
         let errors = ERROR_EVENTS
             .iter()
             .filter(|name| self.may_raise_error && model.events.contains(**name))
             .map(|name| (*name).to_string());
         let held: Vec<String> = self.held.iter().cloned().chain(errors).collect();
+        // Each transition that takes an event the queue can hold, in words.
+        let mut taking: Vec<String> = Vec::new();
         for (id, state) in &model.states {
             for transition in &state.transitions {
                 if transition.event.is_empty() {
                     continue;
                 }
-                if let Some(name) = held.iter().find(|name| {
+                let Some(name) = held.iter().find(|name| {
                     transition.matches_any_event || attribute_matches(&transition.event, name)
-                }) {
+                }) else {
+                    continue;
+                };
+                let takes = format!(
+                    "the transition of `{id}` on `{}` takes `{name}`, an event the internal \
+                     queue can hold",
+                    transition.event
+                );
+                if self.microstep_raises(id, transition)? {
                     return Err(format!(
-                        "the transition of `{id}` on `{}` takes `{name}`, an event the internal \
-                         queue can hold, so an internal event can start a microstep that \
-                         raises more",
-                        transition.event
+                        "{takes}, so an internal event can start a microstep that raises more"
+                    ));
+                }
+                taking.push(takes);
+            }
+        }
+        let Some(takes) = taking.first() else {
+            return Ok(());
+        };
+        for (id, state) in &model.states {
+            for eventless in state.transitions.iter().filter(|t| t.event.is_empty()) {
+                if self.microstep_raises(id, eventless)? {
+                    return Err(format!(
+                        "{takes}, and the eventless transition of `{id}` can follow the \
+                         microstep it starts and raise more"
                     ));
                 }
             }
         }
+        if self.selection_errors() > 0 {
+            return Err(format!(
+                "{takes}, and a guard of a transition with an event can fail, which raises \
+                 error.execution each time an internal event is taken"
+            ));
+        }
         Ok(())
+    }
+
+    /// Whether a microstep that takes `transition`, written in `source`, can
+    /// put an event on the internal queue: its content, the `<onexit>`,
+    /// `<onentry>` and `<initial>` content of every state below its domain
+    /// ([`Tree::transition_domain`]), which it can exit or enter, the default
+    /// content of a `<history>` of one of them or of the domain, and the
+    /// `done.state` event and the `<donedata>` errors of a `<final>` among
+    /// them. Every state below the domain is counted, entered or not, so the
+    /// answer can only overcount. A transition with no target exits and enters
+    /// nothing.
+    fn microstep_raises(
+        &mut self,
+        source: &str,
+        transition: &crate::model::Transition,
+    ) -> Result<bool, String> {
+        if self.transition(transition)? > 0 {
+            return Ok(true);
+        }
+        if transition.targets.is_empty() {
+            return Ok(false);
+        }
+        let model = self.model;
+        let tree = Tree::of(model);
+        let domain = tree.transition_domain(source, &transition.targets);
+        let below = tree.below(domain);
+        for id in &below {
+            let Some(state) = model.states.get(*id) else {
+                continue;
+            };
+            for block in state.on_entry_blocks.iter().chain(&state.on_exit_blocks) {
+                if self.block(block)? > 0 {
+                    return Ok(true);
+                }
+            }
+            if self.block(&state.initial_transition_actions)? > 0 {
+                return Ok(true);
+            }
+            if state.is_final {
+                // A `<final>` below a state raises `done.state` for it as it
+                // is entered.
+                if state.parent.is_some() {
+                    return Ok(true);
+                }
+                if let Some(data) = &state.donedata {
+                    if self.donedata(data) > 0 {
+                        return Ok(true);
+                    }
+                }
+            }
+        }
+        for history in model.history_states.values() {
+            let parent = history.parent.as_str();
+            if (domain == Some(parent) || below.contains(&parent))
+                && self.block(&history.default_actions)? > 0
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// `D`: the most eventless transitions one chain of microsteps can take.
@@ -1228,6 +1331,104 @@ mod tests {
             .entry("a", vec![raise("note")])
             .transition("a", on("error.execution", "b", Vec::new()));
         assert_eq!(doc.bound(), chain(1, 0));
+    }
+
+    /// A transition on a raised event whose microstep enqueues nothing, the
+    /// states below its domain included: what the events raised before the
+    /// first dequeue start adds nothing, so the queue holds what the first
+    /// microstep raised, in the order it raised it.
+    #[test]
+    fn a_raised_event_answered_by_a_microstep_that_raises_nothing_is_proven() {
+        let doc = Doc::new()
+            .state("a", None)
+            .state("b", None)
+            .state("c", None)
+            .transition("a", on("go", "b", vec![raise("x"), raise("y")]))
+            .transition("b", on("x", "c", Vec::new()))
+            .transition("c", on("y", "a", Vec::new()));
+        assert_eq!(doc.bound(), chain(2, 0));
+    }
+
+    /// The same, with a transition on the raised event that has no target:
+    /// it exits and enters nothing, so only its own content is judged, and an
+    /// eventless transition that raises nothing may follow it.
+    #[test]
+    fn a_targetless_answer_and_a_quiet_eventless_transition_are_proven() {
+        let doc = Doc::new()
+            .state("a", None)
+            .state("b", None)
+            .state("c", None)
+            .entry("c", vec![bare_native_action("arrived")])
+            .transition("a", on("go", "b", vec![raise("x")]))
+            .transition("b", on("x", "", vec![bare_native_action("noted")]))
+            .transition("b", eventless("c"));
+        assert_eq!(doc.bound(), chain(1, 1));
+    }
+
+    /// A state below the domain of a transition on a raised event raises on
+    /// entry: the microstep can enqueue again, and nothing bounds the chain.
+    #[test]
+    fn a_raised_event_whose_microstep_can_raise_again_is_not_proven() {
+        let doc = Doc::new()
+            .state("a", None)
+            .state("b", None)
+            .entry("b", vec![raise("x")])
+            .transition("a", on("x", "b", Vec::new()))
+            .transition("b", on("x", "a", Vec::new()));
+        not_proven_because(&doc.bound(), "raises more");
+    }
+
+    /// A state outside the domain of the transition on the raised event may
+    /// raise: the microstep neither exits nor enters it.
+    #[test]
+    fn a_raising_state_outside_the_domain_keeps_the_bound() {
+        let doc = Doc::new()
+            .state("a", None)
+            .state("p", None)
+            .state("p1", Some("p"))
+            .state("p2", Some("p"))
+            .entry("a", vec![raise("x")])
+            .transition("a", on("go", "p1", Vec::new()))
+            .transition("p1", on("x", "p2", Vec::new()));
+        assert_eq!(doc.bound(), chain(1, 0));
+        // Its domain is `p`, so it exits `p1` and enters `p2` and nothing
+        // above them. One on the same event that leaves `p` for `a` enters
+        // `a`, whose entry raises.
+        let leaving = doc.transition("p2", on("x", "a", Vec::new()));
+        not_proven_because(&leaving.bound(), "raises more");
+    }
+
+    /// An eventless transition can follow the microstep a raised event starts,
+    /// and one that raises keeps the chain going.
+    #[test]
+    fn a_raising_eventless_transition_beside_an_answered_event_is_not_proven() {
+        let doc = Doc::new()
+            .state("a", None)
+            .state("b", None)
+            .state("c", None)
+            .transition("a", on("go", "b", vec![raise("x")]))
+            .transition("b", on("x", "", Vec::new()))
+            .transition("b", on("", "c", vec![raise("note")]));
+        not_proven_because(&doc.bound(), "eventless transition of `b`");
+    }
+
+    /// A guard that can fail is asked again for each internal event taken, and
+    /// raises each time.
+    #[test]
+    fn a_fallible_guard_beside_an_answered_event_is_not_proven() {
+        let mut fallible = on("go", "b", Vec::new());
+        fallible.native_guard_fails = true;
+        let doc = Doc::new()
+            .names("error.execution")
+            .state("a", None)
+            .state("b", None)
+            .transition("a", on("start", "", vec![raise("x")]))
+            .transition("a", on("x", "", Vec::new()))
+            .transition("a", fallible);
+        not_proven_because(
+            &doc.bound(),
+            "a guard of a transition with an event can fail",
+        );
     }
 
     #[test]
