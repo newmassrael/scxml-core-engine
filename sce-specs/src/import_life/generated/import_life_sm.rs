@@ -880,7 +880,7 @@ impl ImportLifePersist for Engine<ImportLifePolicy> {
             saved,
             Self::HISTORIES,
         )?;
-        let _: ImportLifeVerdictEnum = ::sce_rust_runtime::saved_state::SavedValue::from_saved(
+        <ImportLifeVerdictEnum as ::sce_rust_runtime::saved_state::SavedValue>::judge_saved(
             saved.variable("verdict")?,
             "verdict",
         )?;
@@ -918,14 +918,10 @@ impl ImportLifePersist for Engine<ImportLifePolicy> {
                     policy,
                     init,
                     |policy| -> Result<(), ::sce_rust_runtime::saved_state::StateRefusal> {
-                        ::sce_rust_runtime::place::try_assign(
+                        ::sce_rust_runtime::saved_state::SavedValue::read_into(
                             &mut policy.verdict,
-                            || -> Result<_, ::sce_rust_runtime::saved_state::StateRefusal> {
-                                Ok(::sce_rust_runtime::saved_state::SavedValue::from_saved(
-                                    saved.variable("verdict")?,
-                                    "verdict",
-                                )?)
-                            },
+                            saved.variable("verdict")?,
+                            "verdict",
                         )?;
                         Ok(())
                     },

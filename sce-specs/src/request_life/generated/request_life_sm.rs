@@ -1408,25 +1408,17 @@ impl RequestLifePersist for Engine<RequestLifePolicy> {
             saved,
             Self::HISTORIES,
         )?;
-        let _: ::sce_rust_runtime::portable::SceString<64, SceStorage> =
-            ::sce_rust_runtime::saved_state::SavedValue::from_saved(
-                saved.variable("holder")?,
-                "holder",
-            )?;
-        let _: u32 = ::sce_rust_runtime::saved_state::SavedValue::from_saved(
+        <::sce_rust_runtime::portable::SceString<64, SceStorage> as ::sce_rust_runtime::saved_state::SavedValue>::judge_saved(saved.variable("holder")?, "holder")?;
+        <u32 as ::sce_rust_runtime::saved_state::SavedValue>::judge_saved(
             saved.variable("attempt")?,
             "attempt",
         )?;
-        let _: u64 = ::sce_rust_runtime::saved_state::SavedValue::from_saved(
+        <u64 as ::sce_rust_runtime::saved_state::SavedValue>::judge_saved(
             saved.variable("expiresAt")?,
             "expiresAt",
         )?;
-        let _: ::sce_rust_runtime::portable::SceString<64, SceStorage> =
-            ::sce_rust_runtime::saved_state::SavedValue::from_saved(
-                saved.variable("outcome")?,
-                "outcome",
-            )?;
-        let _: RequestLifeVerdictEnum = ::sce_rust_runtime::saved_state::SavedValue::from_saved(
+        <::sce_rust_runtime::portable::SceString<64, SceStorage> as ::sce_rust_runtime::saved_state::SavedValue>::judge_saved(saved.variable("outcome")?, "outcome")?;
+        <RequestLifeVerdictEnum as ::sce_rust_runtime::saved_state::SavedValue>::judge_saved(
             saved.variable("verdict")?,
             "verdict",
         )?;
@@ -1464,50 +1456,30 @@ impl RequestLifePersist for Engine<RequestLifePolicy> {
                     policy,
                     init,
                     |policy| -> Result<(), ::sce_rust_runtime::saved_state::StateRefusal> {
-                        ::sce_rust_runtime::place::try_assign(
+                        ::sce_rust_runtime::saved_state::SavedValue::read_into(
                             &mut policy.holder,
-                            || -> Result<_, ::sce_rust_runtime::saved_state::StateRefusal> {
-                                Ok(::sce_rust_runtime::saved_state::SavedValue::from_saved(
-                                    saved.variable("holder")?,
-                                    "holder",
-                                )?)
-                            },
+                            saved.variable("holder")?,
+                            "holder",
                         )?;
-                        ::sce_rust_runtime::place::try_assign(
+                        ::sce_rust_runtime::saved_state::SavedValue::read_into(
                             &mut policy.attempt,
-                            || -> Result<_, ::sce_rust_runtime::saved_state::StateRefusal> {
-                                Ok(::sce_rust_runtime::saved_state::SavedValue::from_saved(
-                                    saved.variable("attempt")?,
-                                    "attempt",
-                                )?)
-                            },
+                            saved.variable("attempt")?,
+                            "attempt",
                         )?;
-                        ::sce_rust_runtime::place::try_assign(
+                        ::sce_rust_runtime::saved_state::SavedValue::read_into(
                             &mut policy.expires_at,
-                            || -> Result<_, ::sce_rust_runtime::saved_state::StateRefusal> {
-                                Ok(::sce_rust_runtime::saved_state::SavedValue::from_saved(
-                                    saved.variable("expiresAt")?,
-                                    "expiresAt",
-                                )?)
-                            },
+                            saved.variable("expiresAt")?,
+                            "expiresAt",
                         )?;
-                        ::sce_rust_runtime::place::try_assign(
+                        ::sce_rust_runtime::saved_state::SavedValue::read_into(
                             &mut policy.outcome,
-                            || -> Result<_, ::sce_rust_runtime::saved_state::StateRefusal> {
-                                Ok(::sce_rust_runtime::saved_state::SavedValue::from_saved(
-                                    saved.variable("outcome")?,
-                                    "outcome",
-                                )?)
-                            },
+                            saved.variable("outcome")?,
+                            "outcome",
                         )?;
-                        ::sce_rust_runtime::place::try_assign(
+                        ::sce_rust_runtime::saved_state::SavedValue::read_into(
                             &mut policy.verdict,
-                            || -> Result<_, ::sce_rust_runtime::saved_state::StateRefusal> {
-                                Ok(::sce_rust_runtime::saved_state::SavedValue::from_saved(
-                                    saved.variable("verdict")?,
-                                    "verdict",
-                                )?)
-                            },
+                            saved.variable("verdict")?,
+                            "verdict",
                         )?;
                         Ok(())
                     },
