@@ -13,8 +13,8 @@ use std::path::PathBuf;
 
 use sce_build::forge::body_reads::{BodyReadSites, ColdCodecs, InlineDecode};
 use sce_build::forge::shared_tables::{
-    ArmBody, ColdCodec, NotATable, NotWrittenByTable, RowsAdapter, SharedTables, UnstatedField,
-    VariantShape,
+    ArmBody, CodecShape, ColdCodec, NotATable, NotWrittenByTable, RowsAdapter, SharedTables,
+    UnstatedField, VariantShape,
 };
 use sce_build::generator::Language;
 use sce_build::{DocumentLabel, ForgeCompileOptions};
@@ -70,10 +70,9 @@ fn declarations(code: &str) -> Vec<&str> {
 }
 
 /// The calls of the runtime's walkers, none of which a hot body makes.
-const WALKERS: [&str; 5] = [
+const WALKERS: [&str; 4] = [
     "read_table(",
     "write_table(",
-    "write_table_bounded(",
     "write_table_arm(",
     "read_chain_table(",
 ];
@@ -482,61 +481,8 @@ fn a_cold_codec_gated_by_a_disjunction_keeps_its_write_printed_and_says_why() {
         );
     }
     assert!(
-        !code.contains("write_table(")
-            && !code.contains("write_table_bounded(")
-            && code.contains("FieldTable::new(ROWS)"),
+        !code.contains("write_table(") && code.contains("FieldTable::new(ROWS)"),
         "codec_cold_disjunction is written by the walker over a row a disjunction gates:\n{code}"
-    );
-}
-
-/// A document of a codec whose one count measures two byte strings, which may
-/// disagree about it: its encode refuses such a value (`InconsistentSource`),
-/// a refusal no bound of a row states, so it declares that it may fail.
-const SHARED_COUNT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
-<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
-       sce:kind="codec" sce:encode-may-fail="true" sce:default-endian="big"
-       name="codec_cold_shared_count">
-  <datamodel>
-    <sce:field id="span_len" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
-    <sce:field id="alpha" sce:type="bytes" sce:byte="1" sce:bit-size="length-ref"
-               sce:length-field="span_len"/>
-    <sce:field id="beta" sce:type="bytes" sce:byte="2" sce:bit-size="length-ref"
-               sce:length-field="span_len"/>
-  </datamodel>
-</scxml>
-"#;
-
-/// A cold codec read by its table whose encode refuses a value otherwise than
-/// past the bound of a byte string or a text keeps its write printed, and says
-/// so by name (docs/adr/0173 decision 2): neither writer over the table answers
-/// a refusal that is no row's bound.
-#[test]
-fn a_cold_codec_that_refuses_other_than_a_bound_keeps_its_write_printed_and_says_why() {
-    let output = cold_output("codec_cold_shared_count", SHARED_COUNT);
-    assert!(
-        matches!(
-            output.cold_codecs.as_slice(),
-            [ColdCodec::Table(table)]
-                if table.codec == "codec_cold_shared_count"
-                    && table.not_written == Some(NotWrittenByTable::MayRefuse)
-        ),
-        "the cold codec_cold_shared_count says other than a table whose write a refusal \
-         keeps printed: {:?}",
-        output.cold_codecs
-    );
-    let code = joined(output);
-    assert!(
-        code.contains(
-            "::sce_forge_runtime::codec::read_table(cursor, &CODEC_COLD_SHARED_COUNT_FIELDS, \
-             &[], _out);"
-        ),
-        "the cold codec_cold_shared_count is not read by one call of the walker:\n{code}"
-    );
-    assert!(
-        !code.contains("write_table(")
-            && !code.contains("write_table_bounded(")
-            && code.contains("FieldTable::new(ROWS)"),
-        "codec_cold_shared_count, whose refusal is no row's bound, is written by a walker:\n{code}"
     );
 }
 
@@ -851,12 +797,12 @@ fn a_cold_variant_whose_arms_are_tables_is_a_table_and_says_why_another_is_not()
 
 /// The bodies of the transport's init and open, the interest's body and the
 /// bodies of the declarations, read once per session or declaration: what each
-/// says of its table and its write (docs/adr/0173 decision 2). None of them can
-/// refuse a value: the length of the init's `zid` (one to sixteen bytes, its
-/// count less one in a nibble) and every other byte string is held to its bound
-/// by its type (docs/adr/0077 section 3), so each encode returns the sink's
-/// error alone and no write of them is kept printed because it may refuse. The
-/// init is no table, its `zid` counted with an offset no row states; the
+/// says of its table and its write. None of them can refuse a value: the
+/// length of the init's `zid` (one to sixteen bytes, its count less one in a
+/// nibble) and every other byte string is held to its bound by its type
+/// (docs/adr/0077 section 3), so each encode returns the sink's error alone and
+/// no write of them is kept printed because it may refuse. The init is no
+/// table, a gate group holding the fields its input `S` decides; the
 /// declarations and the open are tables whose value says an input its embedded
 /// key expression or its gated fields derive, which the writer is not handed.
 #[test]
@@ -903,16 +849,12 @@ fn the_session_and_declaration_bodies_refuse_no_value_and_say_why_they_are_print
             "{name} keeps its write printed as one that may refuse: {said:?}"
         );
         match name {
-            // The count of `zid` is its nibble plus one, an offset no row
-            // states, so the init's read is printed too.
+            // `S` gates `sn_res` and `batch_size`, held as one group.
             "codec_zenoh_init_body" => assert_eq!(
                 said.as_slice(),
                 [ColdCodec::Printed {
                     codec: name.to_string(),
-                    why: NotATable::Field {
-                        field: "zid".to_string(),
-                        form: UnstatedField::OwnForm,
-                    },
+                    why: NotATable::Codec(CodecShape::GateGroup),
                 }],
                 "{name}"
             ),

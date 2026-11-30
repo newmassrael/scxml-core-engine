@@ -18495,9 +18495,9 @@ fn render_codec(
             // written where the set says: in the module of an earlier codec
             // whose table is the same rows, or in its own (section 4).
             if let Some(table) = &cold_table {
-                let rows = table.rows_key(&rendered.derived, &rendered.bounds);
+                let rows = table.rows_key(&rendered.derived);
                 let home = set_tables.home(&m.name, &rows);
-                let mut context = table.context(&rendered.derived, &rendered.bounds, &home);
+                let mut context = table.context(&rendered.derived, &home);
                 // The adapter the writer reads a source through, where the
                 // codec is written by the table, printed with it: seen by the
                 // set's modules where a variant's arm writes this codec's body

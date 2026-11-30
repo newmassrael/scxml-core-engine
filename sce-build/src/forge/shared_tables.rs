@@ -358,9 +358,8 @@ pub enum NotWrittenByTable {
     /// its plan says, and which the writer, opening the row by the flags,
     /// would write as a zero.
     Disjunction,
-    /// Its encode can refuse a value otherwise than past the bound of a byte
-    /// string or a text (docs/adr/0173 decision 2): the writers refuse only
-    /// what the sink refuses and what a row's bound holds out.
+    /// Its encode can refuse a value, and the writer's one error is the
+    /// sink's.
     MayRefuse,
     /// A gate or a body reads the kinds of a chain's entries, which the read
     /// of the chain answers and no source of the value says.
