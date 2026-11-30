@@ -16984,6 +16984,16 @@ fn render_codec(
         insert_c_codec_symbols(&mut ctx, &m.name);
     }
     ctx.insert("min_bytes".into(), m.min_frame_bytes().into());
+    // The fixed head a Rust body takes as one array (a variant's fixed prefix,
+    // a frame of fixed fields), taken as a fixed field at its entry points'
+    // site is: one byte of a body outside the hot closure by the runtime's
+    // read out of line (docs/adr/0173 decision 3).
+    if matches!(lang, crate::generator::Language::Rust) {
+        ctx.insert(
+            "head_take".into(),
+            entry_site.rust_take_array(m.min_frame_bytes()).into(),
+        );
+    }
     // RFC §synth-5-B variant primitive (item B1): the parent codec's worst-case
     // encoded size is `prefix + max(arm_body_max)` because exactly one
     // arm fires per frame. Without this adjustment the C11 emit would

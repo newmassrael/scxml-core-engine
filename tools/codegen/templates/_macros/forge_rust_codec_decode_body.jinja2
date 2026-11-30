@@ -181,7 +181,7 @@
 {% if fields %}
         // Decode fixed prefix (RFC §synth-5-B variant primitive: fields
         // sit before the variant suffix on the wire).
-        let raw = cursor.take_array::<{{ min_bytes }}>();
+        let raw = {{ head_take }};
 {% for field in fields %}
 {{ decode_field(field, view_decode) }}
 {% endfor %}
@@ -391,8 +391,10 @@
    its type, so no read `raw[k]` below keeps a bounds check, nor a panic site
    naming this codec's file that would keep two decodes of one body apart. Past
    the frame's end the array is zeros and the reader holds the refusal
-   (docs/adr/0128). #}
-        let raw = cursor.take_array::<{{ min_bytes }}>();
+   (docs/adr/0128). The head is taken as the body's site takes a fixed field
+   (`head_take`): one byte of a cold body by the runtime's read out of line,
+   an array of one (docs/adr/0173 decision 3). #}
+        let raw = {{ head_take }};
 {% for field in fields %}
 {{ decode_field(field, view_decode) }}
 {% endfor %}
