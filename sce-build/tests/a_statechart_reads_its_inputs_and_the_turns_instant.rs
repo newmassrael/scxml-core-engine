@@ -589,12 +589,15 @@ fn the_interpreters_lowering_reads_the_turns_sample() {
     assert!(!read.contains("SceTurn"), "{read}");
 }
 
-/// docs/adr/0172, D5: a machine that reads an input is outside the compiled class, which
-/// keeps no sample of a turn yet, where the same machine reading a variable of its own
-/// is of it.
+/// docs/adr/0168, stage 2, step 2, and docs/adr/0172, D5: a turn's sample keeps no
+/// machine out of the compiled class. A machine whose guards read an input or
+/// `_x.now_ms` is printed as its own transition body, as one reading a variable of its
+/// own is; one that reads them through content the class still refuses, a computed delay
+/// not proven a time, is printed over its tables, and the same delay over an input whose
+/// declared range keeps it a time is of the class (D1a).
 #[test]
-fn a_machine_that_samples_a_turn_is_outside_the_compiled_class() {
-    let machine = |data: &str, read: &str| {
+fn a_machine_whose_guards_read_a_turns_sample_is_of_the_compiled_class() {
+    let machine = |data: &str, read: &str, entry: &str| {
         format!(
             r#"<?xml version="1.0"?>
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
@@ -602,38 +605,52 @@ fn a_machine_that_samples_a_turn_is_outside_the_compiled_class() {
   <datamodel>
     {data}
   </datamodel>
-  <state id="a"><transition event="go" cond="{read}" target="b"/></state>
+  <state id="a">{entry}<transition event="go" cond="{read}" target="b"/></state>
   <state id="b"><transition event="back" target="a"/></state>
 </scxml>
 "#
         )
     };
-    let compiled = "MachineForm::Compiled";
-    let own = machine(
-        r#"<data id="ready" sce:type="bool" expr="false"/>"#,
-        "ready",
-    );
-    let (ok, out, rust) = generate("rust", &own);
-    assert!(ok, "{out}");
-    assert!(
-        rust.contains(compiled),
-        "a variable of its own keeps the class:\n{rust}"
-    );
-    for (data, read) in [
-        (
-            r#"<data id="ready" sce:type="bool" sce:direction="in"/>"#,
-            "ready",
-        ),
-        (
-            r#"<data id="ready" sce:type="bool" expr="false"/>"#,
-            "ready || _x.now_ms === 0",
-        ),
-    ] {
-        let (ok, out, rust) = generate("rust", &machine(data, read));
+    let form = |doc: &str| {
+        let (ok, out, rust) = generate("rust", doc);
         assert!(ok, "{out}");
-        assert!(
-            !rust.contains(compiled),
-            "`{read}` takes the machine out of the class:\n{rust}"
+        if rust.contains("MachineForm::Compiled") {
+            "compiled"
+        } else if rust.contains("MachineForm::Tables") {
+            "tables"
+        } else {
+            panic!("the machine names no form:\n{rust}")
+        }
+    };
+    let own = r#"<data id="ready" sce:type="bool" expr="false"/>"#;
+    let input = r#"<data id="ready" sce:type="bool" sce:direction="in"/>"#;
+    for (data, read) in [
+        (own, "ready"),
+        (input, "ready"),
+        (own, "ready || _x.now_ms === 0"),
+    ] {
+        assert_eq!(
+            form(&machine(data, read, "")),
+            "compiled",
+            "a guard that reads `{read}` keeps the class"
         );
     }
+    let rearm = r#"<onentry><send event="back" delayexpr="saturatingSub(heard_ms, _x.now_ms) + 'ms'"/></onentry>"#;
+    let heard = |extra: &str| {
+        format!(r#"<data id="heard_ms" sce:type="uint64" sce:direction="in"{extra}/>"#)
+    };
+    assert_eq!(
+        form(&machine(&heard(""), "heard_ms &gt; 0", rearm)),
+        "tables",
+        "a delay of any uint64 can pass the largest delay, so it is not proven a time"
+    );
+    assert_eq!(
+        form(&machine(
+            &heard(r#" sce:range-max="60000""#),
+            "heard_ms &gt; 0",
+            rearm
+        )),
+        "compiled",
+        "over the declared range the delay is proven a time"
+    );
 }
