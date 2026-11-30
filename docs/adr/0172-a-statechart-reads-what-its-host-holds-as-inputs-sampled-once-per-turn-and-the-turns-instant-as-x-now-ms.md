@@ -9,9 +9,12 @@
   (`StatePolicy::open_turn`); and the Interpreter, whose lowering reads `_x.now_ms` and each input from the sample
   the engine takes as each turn opens (`ActionExecutorImpl::openTurn`, the host asked by name through
   `INativeActionHost::inputValue`), with the scenario member `inputs` (a scenario's, as the machine starts, and a
-  step's, from that step on). `scenarios/static_lease.json` holds the Interpreter and Rust to one answer. Steps 5
-  to 7 are not built.
+  step's, from that step on). `scenarios/static_lease.json` holds the Interpreter and Rust to one answer. Step 6's
+  reading is decided (D6, amended 2026-11-30), and the model generator names an input and `_x.now_ms` in its refusal
+  of a `sce-static` document; their translation comes after ADR 0156's order steps 2a to 2c. Steps 5 and 7 are not
+  built.
 - Amended 2026-11-30: D1a, an input's declared range, at the consumer's request.
+- Amended 2026-11-30: D6, the values the model chooses an input and `_x.now_ms` from, and what is refused.
 - Date: 2026-11-30
 - Amends (each gains an "Amended by: ADR 0172" line in the landing that moves it):
   - `docs/SCE_ACCEPTED_SUBSET.md` §2.15 (the `sce-static` data model): `sce:direction="in"` on a statechart's
@@ -146,6 +149,33 @@ The static checker and the interval analysis read an input as the whole range of
 whole range of `uint64`. The model generator (ADR 0156) gives each input a value of its type chosen anew at every
 turn, and `_x.now_ms` a value chosen at every turn that is not lower than the last.
 
+**Amended 2026-11-30: the values the model chooses from.** The model holds an input as ADR 0156 D17 holds every value
+of its kind, and chooses it as ADR 0115 D7 and D15 have the environment choose a value it gives: when a turn opens (the
+start, and an event's arrival or a delayed send's coming due to a settled machine, ADR 0115 D15's `Settled`; an
+arrival to a machine not settled joins the turn under way, as a post does), one value every read of the turn sees
+(D2), from the values the exploration names for the input. Each must lie in the input's range (D1a), or its type's
+where none is declared, and one outside it is refused, as D17 refuses a field's value its type does not hold; a
+`bool` or an enum the exploration names nothing for takes every value, which cuts nothing; an integer input it names
+nothing for is refused by name for TLC, as `Construct::HostAnswer` refuses an answer the exploration does not name,
+and is read over its whole range by Apalache (`CutToTLC` false). Values that are the whole range cut nothing, and any
+other is a bound reached by the input's name (ADR 0115 D15, "A bound is not an assumption"), so D1a's range is how an
+author has an input explored whole, and an input with no range is not refused: the rule the model already keeps
+refuses no integer of a declared width, it bounds what TLC explores and names the bound. `_x.now_ms` is ADR 0115 D15's
+time, a variable of the model that advances (Abadi and Lamport 1994), read as the turn opens in integer milliseconds
+as the `SceClock` counts them: the digital-clock reading of Henzinger, Manna and Pnueli (1992), which approximates
+nothing here, since the clock every lane reads is itself discrete. A turn takes any moment the exploration names that
+is not below the last turn's, and a delayed send comes due against the same variable (D3: one clock); the
+exploration's last moment is a bound, reached by name where a behaviour comes to it, so a model whose time ends there
+is told apart from a machine that stops time. Rejected: the region abstraction of Alur and Dill (1994), exact for
+clocks compared with constants, since a document compares `_x.now_ms` with its data (`heard_ms + lease_ms`), a
+parametric constraint for which no finite quotient is given (Alur, Henzinger and Vardi 1993: the emptiness of
+parametric timed automata is undecidable); and the refusal of an input with no range, which would make D1a a
+condition of checking a document rather than a part of its type. The second encoding (ADR 0119 D2) writes the choice
+as the environment's edges, one per value, as it writes an arrival, and refuses a `uint64` input and `_x.now_ms` by
+the name of the kind, as D17 refuses every `uint64` there. The translation comes after ADR 0156's order steps 2a to
+2c, which precede every step that reads a model of a `sce-static` document; until then the generator names an input
+and `_x.now_ms` in its refusal of such a document (`INPUT` and `INSTANT`, `sce-build/src/formal/document_model.rs`).
+
 ### D7. Lanes
 
 Rust (the table form, then the compiled form) and the Interpreter first; C11 next; every other lane refuses an input
@@ -180,5 +210,5 @@ each lane refuse a map.
    reading; a scenario driving a lease re-armed lazily under a manual clock.
 4. The Interpreter, and the scenario step of D4, run against Rust's on the same scenarios.
 5. Rust, the compiled form, in ADR 0168's stage 2, under its differential test.
-6. The model generator (D6).
+6. The model generator (D6, as amended), after ADR 0156's order steps 2a to 2c.
 7. C11; then each other lane, each removing its refusal.
