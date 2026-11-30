@@ -2542,6 +2542,11 @@ fn static_statechart<'a>(
                 .map_or(InferredType::Unknown, InferredType::from_sce_type),
         };
         ctx.insert_var(var.id.as_str(), ty);
+        // docs/adr/0172, D1a: an input that declares its range holds a value of
+        // it alone, which its host cannot hand past it, and is read at it.
+        if let Some(range) = var.input_range {
+            ctx.insert_input_range(var.id.as_str(), (range.min, range.max));
+        }
         // The bound a string is held to is what a value that joins it is sized
         // from, on a target that stores a string in a buffer of its own.
         if let (InferredType::Str, Some(capacity)) = (ty, var.capacity()) {
