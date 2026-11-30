@@ -2578,6 +2578,56 @@ fn forge_codec_variant_dispatch_at_arm_rust() {
     );
 }
 
+// The bodies the ADR 0100 §1.1 and §1.2 fixtures hold, whose items their
+// goldens name.
+#[test]
+fn forge_codec_variant_tag_except_unit_rust() {
+    assert_standalone_forge_rust(
+        "codec_variant_tag_except_unit",
+        "codec_variant_tag_except_unit.rs",
+    );
+}
+
+// The bodies the ADR 0100 §1.1 and §1.2 fixtures hold, whose items their
+// goldens name.
+#[test]
+fn forge_codec_variant_tag_except_qos_rust() {
+    assert_standalone_forge_rust(
+        "codec_variant_tag_except_qos",
+        "codec_variant_tag_except_qos.rs",
+    );
+}
+
+// The bodies the ADR 0100 §1.1 and §1.2 fixtures hold, whose items their
+// goldens name.
+#[test]
+fn forge_codec_variant_tag_except_node_id_rust() {
+    assert_standalone_forge_rust(
+        "codec_variant_tag_except_node_id",
+        "codec_variant_tag_except_node_id.rs",
+    );
+}
+
+// The bodies the ADR 0100 §1.1 and §1.2 fixtures hold, whose items their
+// goldens name.
+#[test]
+fn forge_codec_variant_tag_except_timestamp_rust() {
+    assert_standalone_forge_rust(
+        "codec_variant_tag_except_timestamp",
+        "codec_variant_tag_except_timestamp.rs",
+    );
+}
+
+// The bodies the ADR 0100 §1.1 and §1.2 fixtures hold, whose items their
+// goldens name.
+#[test]
+fn forge_codec_variant_tag_except_by_enc_rust() {
+    assert_standalone_forge_rust(
+        "codec_variant_tag_except_by_enc",
+        "codec_variant_tag_except_by_enc.rs",
+    );
+}
+
 #[test]
 fn forge_codec_zenoh_ext_envelope_rust() {
     assert_standalone_forge_rust("codec_zenoh_ext_envelope", "codec_zenoh_ext_envelope.rs");
