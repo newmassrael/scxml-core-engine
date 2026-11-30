@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 74584e5067202b4ad4ef094abb5a4b0511625b650c5e665b083635914c959026
+// source-hash: b16c58ba00a5d352731efd43e8ca03805528aeaecb08347ef3e34ee6061117ff
 // source: ./
 
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
@@ -12905,6 +12905,215 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         let decoded = try CodecVariantSessionOpen.decode(&cursor)
         #expect(cursor.remaining == 0, "codec_variant_session_open source 0: the decode left bytes of the frame unread")
         #expect(decoded.version == value.version, "codec_variant_session_open source 0: the decode presents another version")
+    }
+
+
+}
+
+// MARK: - codec: codec_variant_tag_except_unit
+
+@Test func codecVariantTagExceptUnitMatchesReference() throws {
+
+    // Compile-only probe: the oracle holds no case this fixture's field shape can express.
+    _ = CodecVariantTagExceptUnit.frameLength
+
+    do {
+        let value = CodecVariantTagExceptUnit()
+        var sink = BytesSink()
+        try CodecVariantTagExceptUnit.encodeSource(value, into: &sink)
+        let expected: [UInt8] = []
+        #expect(sink.bytes == expected, "codec_variant_tag_except_unit source 0: an extension of the unit encoding: nothing")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecVariantTagExceptUnit.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_variant_tag_except_unit source 0: the decode left bytes of the frame unread")
+        _ = decoded
+    }
+
+
+}
+
+// MARK: - codec: codec_variant_tag_except_qos
+
+@Test func codecVariantTagExceptQosMatchesReference() throws {
+
+    // Compile-only probe: the oracle holds no case this fixture's field shape can express.
+    _ = CodecVariantTagExceptQos.frameLength
+
+    do {
+        let value = CodecVariantTagExceptQos(value: 0)
+        var sink = BytesSink()
+        try CodecVariantTagExceptQos.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [0]
+        #expect(sink.bytes == expected, "codec_variant_tag_except_qos source 0: zero, one VLE byte")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecVariantTagExceptQos.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_variant_tag_except_qos source 0: the decode left bytes of the frame unread")
+        #expect(decoded.value == value.value, "codec_variant_tag_except_qos source 0: the decode presents another value")
+    }
+    do {
+        let value = CodecVariantTagExceptQos(value: 128)
+        var sink = BytesSink()
+        try CodecVariantTagExceptQos.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [128, 1]
+        #expect(sink.bytes == expected, "codec_variant_tag_except_qos source 1: two VLE bytes")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecVariantTagExceptQos.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_variant_tag_except_qos source 1: the decode left bytes of the frame unread")
+        #expect(decoded.value == value.value, "codec_variant_tag_except_qos source 0: the decode presents another value")
+    }
+
+
+}
+
+// MARK: - codec: codec_variant_tag_except_node_id
+
+@Test func codecVariantTagExceptNodeIdMatchesReference() throws {
+
+    // Compile-only probe: the oracle holds no case this fixture's field shape can express.
+    _ = CodecVariantTagExceptNodeId.frameLength
+
+    do {
+        let value = CodecVariantTagExceptNodeId(value: 7)
+        var sink = BytesSink()
+        try CodecVariantTagExceptNodeId.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [7]
+        #expect(sink.bytes == expected, "codec_variant_tag_except_node_id source 0: one VLE byte")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecVariantTagExceptNodeId.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_variant_tag_except_node_id source 0: the decode left bytes of the frame unread")
+        #expect(decoded.value == value.value, "codec_variant_tag_except_node_id source 0: the decode presents another value")
+    }
+    do {
+        let value = CodecVariantTagExceptNodeId(value: 16384)
+        var sink = BytesSink()
+        try CodecVariantTagExceptNodeId.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [128, 128, 1]
+        #expect(sink.bytes == expected, "codec_variant_tag_except_node_id source 1: three VLE bytes")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecVariantTagExceptNodeId.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_variant_tag_except_node_id source 1: the decode left bytes of the frame unread")
+        #expect(decoded.value == value.value, "codec_variant_tag_except_node_id source 0: the decode presents another value")
+    }
+
+
+}
+
+// MARK: - codec: codec_variant_tag_except_timestamp
+
+@Test func codecVariantTagExceptTimestampMatchesReference() throws {
+
+    // Compile-only probe: the oracle holds no case this fixture's field shape can express.
+    _ = CodecVariantTagExceptTimestamp.frameLength
+
+    do {
+        let bound0 = try #require(BoundedBytes<CodecVariantTagExceptTimestamp.ValueBound>([]))
+        let value = CodecVariantTagExceptTimestamp(value: bound0)
+        var sink = BytesSink()
+        try CodecVariantTagExceptTimestamp.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [0]
+        #expect(sink.bytes == expected, "codec_variant_tag_except_timestamp source 0: no bytes: the length alone")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecVariantTagExceptTimestamp.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_variant_tag_except_timestamp source 0: the decode left bytes of the frame unread")
+        #expect(decoded.value == value.value, "codec_variant_tag_except_timestamp source 0: the decode presents another value")
+    }
+    do {
+        let bound0 = try #require(BoundedBytes<CodecVariantTagExceptTimestamp.ValueBound>([1, 2, 3]))
+        let value = CodecVariantTagExceptTimestamp(value: bound0)
+        var sink = BytesSink()
+        try CodecVariantTagExceptTimestamp.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [3, 1, 2, 3]
+        #expect(sink.bytes == expected, "codec_variant_tag_except_timestamp source 1: three bytes after their VLE length")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecVariantTagExceptTimestamp.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_variant_tag_except_timestamp source 1: the decode left bytes of the frame unread")
+        #expect(decoded.value == value.value, "codec_variant_tag_except_timestamp source 0: the decode presents another value")
+    }
+    do {
+        let bound0 = try #require(BoundedBytes<CodecVariantTagExceptTimestamp.ValueBound>([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]))
+        let value = CodecVariantTagExceptTimestamp(value: bound0)
+        var sink = BytesSink()
+        try CodecVariantTagExceptTimestamp.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [16, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+        #expect(sink.bytes == expected, "codec_variant_tag_except_timestamp source 2: sixteen bytes, the bound")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecVariantTagExceptTimestamp.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_variant_tag_except_timestamp source 2: the decode left bytes of the frame unread")
+        #expect(decoded.value == value.value, "codec_variant_tag_except_timestamp source 0: the decode presents another value")
+    }
+
+
+}
+
+// MARK: - codec: codec_variant_tag_except_by_enc
+
+@Test func codecVariantTagExceptByEncMatchesReference() throws {
+
+    // Compile-only probe: the oracle holds no case this fixture's field shape can express.
+    _ = CodecVariantTagExceptByEnc.frameLength
+
+    do {
+        let value = CodecVariantTagExceptByEnc(body: .codecVariantTagExceptUnit(CodecVariantTagExceptUnit()))
+        var sink = BytesSink()
+        try CodecVariantTagExceptByEnc.encodeSource(value, into: &sink)
+        let expected: [UInt8] = []
+        #expect(sink.bytes == expected, "codec_variant_tag_except_by_enc source 0: encoding 0, unit: no bytes")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecVariantTagExceptByEnc.decode(&cursor, tag: 0)
+        #expect(cursor.remaining == 0, "codec_variant_tag_except_by_enc source 0: the decode left bytes of the frame unread")
+        #expect(decoded.body == value.body, "codec_variant_tag_except_by_enc source 0: the decode presents another body")
+        #expect(decoded.body.tag == 0 && value.body.tag == 0, "codec_variant_tag_except_by_enc source 1: the decode presents another caller tag")
+    }
+    do {
+        let value = CodecVariantTagExceptByEnc(body: .codecVariantTagExceptQos(CodecVariantTagExceptQos(value: 5)))
+        var sink = BytesSink()
+        try CodecVariantTagExceptByEnc.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [5]
+        #expect(sink.bytes == expected, "codec_variant_tag_except_by_enc source 1: encoding 1, z64")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecVariantTagExceptByEnc.decode(&cursor, tag: 1)
+        #expect(cursor.remaining == 0, "codec_variant_tag_except_by_enc source 1: the decode left bytes of the frame unread")
+        #expect(decoded.body == value.body, "codec_variant_tag_except_by_enc source 0: the decode presents another body")
+        #expect(decoded.body.tag == 1 && value.body.tag == 1, "codec_variant_tag_except_by_enc source 1: the decode presents another caller tag")
+    }
+    do {
+        let bound0 = try #require(BoundedBytes<CodecVariantTagExceptTimestamp.ValueBound>([9, 8]))
+        let value = CodecVariantTagExceptByEnc(body: .codecVariantTagExceptTimestamp(CodecVariantTagExceptTimestamp(value: bound0)))
+        var sink = BytesSink()
+        try CodecVariantTagExceptByEnc.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [2, 9, 8]
+        #expect(sink.bytes == expected, "codec_variant_tag_except_by_enc source 2: encoding 2, zbuf")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecVariantTagExceptByEnc.decode(&cursor, tag: 2)
+        #expect(cursor.remaining == 0, "codec_variant_tag_except_by_enc source 2: the decode left bytes of the frame unread")
+        #expect(decoded.body == value.body, "codec_variant_tag_except_by_enc source 0: the decode presents another body")
+        #expect(decoded.body.tag == 2 && value.body.tag == 2, "codec_variant_tag_except_by_enc source 1: the decode presents another caller tag")
+    }
+    do {
+        let bound0 = try #require(CodecVariantTagExceptByEncUnknownTag(0x3))
+        let value = CodecVariantTagExceptByEnc(body: .default(tag: bound0, body: CodecVariantTagExceptUnit()))
+        var sink = BytesSink()
+        try CodecVariantTagExceptByEnc.encodeSource(value, into: &sink)
+        let expected: [UInt8] = []
+        #expect(sink.bytes == expected, "codec_variant_tag_except_by_enc source 3: encoding 3, which no arm names: the default arm")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecVariantTagExceptByEnc.decode(&cursor, tag: 3)
+        #expect(cursor.remaining == 0, "codec_variant_tag_except_by_enc source 3: the decode left bytes of the frame unread")
+        #expect(decoded.body == value.body, "codec_variant_tag_except_by_enc source 0: the decode presents another body")
+        #expect(decoded.body.tag == 3 && value.body.tag == 3, "codec_variant_tag_except_by_enc source 1: the decode presents another caller tag")
+    }
+    do {
+        let bound0 = try #require(CodecVariantTagExceptByEncUnknownTag(0xFF))
+        let value = CodecVariantTagExceptByEnc(body: .default(tag: bound0, body: CodecVariantTagExceptUnit()))
+        var sink = BytesSink()
+        try CodecVariantTagExceptByEnc.encodeSource(value, into: &sink)
+        let expected: [UInt8] = []
+        #expect(sink.bytes == expected, "codec_variant_tag_except_by_enc source 4: the largest tag the caller can hand")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecVariantTagExceptByEnc.decode(&cursor, tag: 255)
+        #expect(cursor.remaining == 0, "codec_variant_tag_except_by_enc source 4: the decode left bytes of the frame unread")
+        #expect(decoded.body == value.body, "codec_variant_tag_except_by_enc source 0: the decode presents another body")
+        #expect(decoded.body.tag == 255 && value.body.tag == 255, "codec_variant_tag_except_by_enc source 1: the decode presents another caller tag")
     }
 
 
