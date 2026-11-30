@@ -780,7 +780,14 @@ IMAGE_BYTES_COMPILED_TABLES=203245
 MACHINE_BYTES_COMPILED_TABLES=952
 STACK_ROOTS_COMPILED_TABLES='Engine<sce_nostd_compiled_machine::ReactiveSessionPolicy<sce_nostd_footprint_probe::compiled_documents::ProbeHost>>>::initialize Engine<sce_nostd_compiled_machine::ReactiveSessionPolicy<sce_nostd_footprint_probe::compiled_documents::ProbeHost>>>::process_event'
 STACK_BYTES_COMPILED_TABLES=496
-IMAGE_BYTES_COMPILED_FORM=200666
+# 200666 -> 200326 (2026-11-30, docs/adr/0168 stage 2, payload guards): a delivery meets the
+# door the engine holds it to and then one selection that answers whether a transition took it,
+# so the selection inlines into `process_event` with each effect, and the effects' common call
+# tails merge behind one jump table on the state. The nine effects that were functions of their
+# own (336 B, mostly their own prologues and epilogues) are in `process_event`, which stays 354
+# B. Checked on the disassembly: every host operation of the session's effects is still called,
+# three of them through a merged call site.
+IMAGE_BYTES_COMPILED_FORM=200326
 MACHINE_BYTES_COMPILED_FORM=386
 STACK_ROOTS_COMPILED_FORM='ReactiveSessionCompiled<sce_nostd_footprint_probe::compiled_documents::ProbeHost>>::initialize ReactiveSessionCompiled<sce_nostd_footprint_probe::compiled_documents::ProbeHost>>::process_event'
 STACK_BYTES_COMPILED_FORM=32
