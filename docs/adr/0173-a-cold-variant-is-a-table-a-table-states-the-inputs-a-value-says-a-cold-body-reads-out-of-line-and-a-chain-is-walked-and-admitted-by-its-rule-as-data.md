@@ -1,13 +1,11 @@
-# ADR 0173 — A cold variant is a table whose arm is a row, a table refuses a bounded row, a cold body reads its fields out of line, a chain is walked by one routine over its rule as data, and the document says which entries a chain admits
+# ADR 0173 — A cold variant is a table whose arm is a row, a table states the inputs a value says, a cold body reads its fields out of line, a chain is walked by one routine over its rule as data, and the document says which entries a chain admits
 
 - Status: Proposed (2026-11-30). Accepted per decision on the criteria of section "Acceptance", which are fixed here,
   before any measurement of this record, in the form of ADR 0171: a decision whose step passes them is accepted with no
   further acceptance step; a step that fails one is followed first by the record that repairs that axis.
 - Date: 2026-11-30
 - Amends: ADR 0155 (a cold codec is a table): a codec that dispatches a variant is a table whose variant is a row
-  (decision 1), and a codec whose encode can refuse only a field's bound is written by the table (decision 2). ADR 0065
-  section 4 (what an encode can refuse): a bound is refused by the table's writer as it is by the printed encode
-  (decision 2). ADR 0140 section 1 and ADR 0138 (forms held in place only on the hot path; one function out of line where
+  (decision 1), and a table states the flag inputs a value says, a count with an offset and a gate group (decision 2). ADR 0140 section 1 and ADR 0138 (forms held in place only on the hot path; one function out of line where
   a copy bought nothing): a cold body printed as an entry point reads and writes each field through one function of the
   runtime (decision 3). ADR 0136 section 1 and ADR 0171 decision 5 (a chain is read by one routine per rule; the rule
   names its site): the scan of a view's chain is one routine per entry walk and hook, its rule data (decision 4). ADR
@@ -31,9 +29,9 @@ codecs. Five shapes keep them:
 - **A cold codec that dispatches a variant is printed** (`NotATable::Codec(CodecShape::Variant)`), however cold it
   is: the declaration (nine kinds), the interest, the OAM, the transport's init, open, close, keep-alive and join, and
   the scouting messages. With them their arm entries (ADR 0171 decision 2) are printed bodies.
-- **A cold codec whose encode can refuse keeps its write printed** (`NotWrittenByTable::MayRefuse`), since the
-  writer's one error is the sink's. The refusal of most of them is a byte string's or a text's bound alone (ADR 0065
-  section 4): the declaration and undeclaration bodies, the interest body, the init and open bodies.
+- **The session and declaration bodies keep their writes printed** (the declaration and undeclaration bodies, the
+  interest body, the init and open bodies). The request read the reason as a bound their encodes refuse; decision 2
+  records what it is.
 - **A cold body printed as an entry point holds the runtime's field forms in place.** A cold codec ADR 0155 does not
   make a table (a view of its own type, a gate that reads a chain's kinds, a disjunction) is printed in the forms ADR
   0140 holds in place for the hot path: `take_array::<1>` and the inline VLE fast path at each field. Of the 11,994 B
@@ -53,10 +51,13 @@ codecs. Five shapes keep them:
 A cold codec (ADR 0155 section 1) that dispatches a variant is a table when its envelope's fields are rows ADR 0155
 section 2 states and every arm's body is itself a table. Its table gains a row `Read::Variant` that names the tag as a
 bit range of an earlier row (with the excepted bits of a masked tag cleared, ADR 0100 section 1.1) and a static
-`VariantTable`: the arms as `(tag, &'static FieldTable)` in ascending tag order, at most sixteen, and the default.
+`VariantTable`: the arms in ascending tag order, at most sixteen, each its tag, its body's table and the inputs the
+envelope binds into it (`VariantArm { tag, table, inputs }`: a declaration's arms take the envelope's flags), and the
+default.
 `read_table` reads the tag, finds the arm by a search over the arms, tells the value which arm it holds
 (`TableOut::arm(row, index)`, a store like the others) and reads the arm's table into the value's arm; a tag no arm
-names is the default's, read as the default's table or held as the bytes left, as the printed read does.
+names is the default's, read as the default's table, or refused as the printed read refuses it where the variant has no
+default.
 `write_table` writes the envelope's rows and the arm's rows, the arm the source names. An arm's entry of a cold codec
 (ADR 0171 decision 2) is one call of the runtime's `write_table_arm(sink, envelope_table, envelope_rows, arm, arm_rows)`.
 
@@ -65,16 +66,27 @@ body's, `NotATable::Arm { arm, reason }`), where an arm or the default imports a
 tag (ADR 0100 section 1.2, whose default is held as a checked pair the walker does not build), and where the variant's
 tag is no bit range of an earlier row. A view of its own type stays printed (ADR 0155 section 2).
 
-### 2. A table writes a bounded row and refuses it (SR2)
+### 2. A table states the inputs a value says, a count with an offset and a gate group (SR2)
 
-A row of a byte string or a text carries its bound (`RowBound { min, max }`), the one ADR 0065 section 4 makes the
-encode refuse. A table with a bound is written by `write_table_bounded`, which checks each bound before the row's
-bytes are written and answers `TableRefusal<E> { Bound(CodecError), Sink(E) }` (`From` into `CodecError`), the bound's
-refusal `CodecError::LengthOutOfRange` as the printed encode's. A table with no bound is written by `write_table`,
-whose error is the sink's alone, as today; the two are one walker in the runtime. The generated `encode_source` keeps
-its count-first guard, so a refused value writes nothing. `NotWrittenByTable::MayRefuse` names what is left: an encode
-that can refuse anything else than a row's bound. A disjunction-gated codec stays printed
-(`NotWrittenByTable::Disjunction`).
+Corrected 2026-11-30, before any code of it landed. The request read that the session and declaration bodies keep
+their writes printed because an encode can refuse a byte string's or a text's bound (`NotWrittenByTable::MayRefuse`).
+Neither the conformance set's bodies nor the consumer's generated tree hold such an encode: every one is total
+(`encode_source` answers the sink's error), since a bound the wire states is held by the field's type (ADR 0077
+section 3) and a value past it cannot be made. A writer that checks bounds would be reached by no document, and is not
+built. What keeps those bodies printed is read from the generator's reasons:
+
+- **the value says a flag input** (`NotWrittenByTable::SaysInput`): the open body and the declaration and
+  undeclaration bodies, whose embedded key expression or gated fields say the flag their parent writes;
+- **a row is derived from such an input** (`NotWrittenByTable::Derive`): the interest body's `header.N`;
+- **a gate group** (`CodecShape::GateGroup`): the init body, whose `S` gates two fields held as one;
+- **a count with an offset** (`UnstatedField::OwnForm` for `sce:length-arith`): the init body's identifier, whose
+  count is a nibble plus one.
+
+Decided: the table states each of them. The writer is handed the inputs the value says (`TableSource` answers them,
+and a derive row takes one as it takes a row); a row's count states its arithmetic, applied by the read and inverted
+by the derive of the write; the rows a gate group holds share its gate, and the value's store holds the group. A form
+of these that a table cannot state soundly keeps its codec printed, by name. A codec whose encode can refuse stays
+printed as `MayRefuse`, as ADR 0155 section 3 has it.
 
 ### 3. A cold body printed as an entry point reads and writes its fields out of line (SR3)
 
@@ -124,7 +136,7 @@ backend refuses a document that states admission, by name, until it prints a hoo
 - Decisions 1 to 3 move no golden of a set that names no hot root. Decision 4 moves the Rust goldens of every view
   whose chain is scanned (the rule becomes a static); decision 5 adds a grammar element and moves no golden whose
   document does not use it.
-- The runtime gains `VariantTable`, `RowBound`, `TableRefusal`, `write_table_bounded`, `write_table_arm`, the `cold`
+- The runtime gains `VariantTable`, `write_table_arm`, the `cold`
   module, `walk_chain_with`, `ChainScanTable` and `ChainAdmit`, each with unit tests over tables written by hand.
 - A cold read costs a call per field and the walker's dispatch; a hot read costs what it costs.
 
@@ -133,8 +145,8 @@ backend refuses a document that states admission, by name, until it prints a hoo
 - **Compare a hook's sites by the address of the rule's static** (the request's form). Rust does not promise that two
   statics of equal content keep distinct addresses under every optimisation, and the hook's signature would change for
   no gain over comparing a two-pointer value. Refused: the site stays a value.
-- **One writer whose error always carries a bound's refusal.** A total codec (ADR 0065: a total encode returns its
-  bytes) would answer an error it cannot produce. Refused: the bounded writer is the bounded table's.
+- **A writer that checks a row's bound** (the request's form of decision 2). No document's encode refuses a bound,
+  since the field's type holds it; such a writer would be reached by nothing. Refused.
 - **Judge admission in the eager decode too.** The observer that reads a capture must still see a mandatory extension
   no one implements; the decode reads what the peer sent and the participant's seam judges it, which is the hook.
 - **Hold a variant's default dispatched by its caller's tag in a table.** The default is a checked pair (ADR 0100
@@ -149,7 +161,7 @@ Each decision is accepted on all of these, at its landing:
   compile and round-trip;
 - a conformance set with hot roots named compiles with and without views, its codec vectors and round trips hold, and
   its public declarations are the same text as with no tables;
-- no hot body calls `read_table`, `write_table`, `write_table_bounded`, `write_table_arm`, `walk_chain_with` or a
+- no hot body calls `read_table`, `write_table`, `write_table_arm`, `walk_chain_with` or a
   `cold::` function;
 - the generator's list of codecs that are tables and why the others are not names every new reason;
 - the consumer measures its codec job and its client on the landing's SHA, its wire tests (the C differential, the
@@ -160,6 +172,6 @@ Each decision is accepted on all of these, at its landing:
 1. This ADR.
 2. Decision 4 (SR4), then decision 5 (SR5) on it: both are the chain's.
 3. Decision 3 (SR3).
-4. Decision 2 (SR2), then decision 1 (SR1) on it: both are the table's.
+4. Decision 1 (SR1), then decision 2 (SR2) on it: both are the table's.
 
 The three lines are independent and land as each is ready, one SHA each to the consumer.
