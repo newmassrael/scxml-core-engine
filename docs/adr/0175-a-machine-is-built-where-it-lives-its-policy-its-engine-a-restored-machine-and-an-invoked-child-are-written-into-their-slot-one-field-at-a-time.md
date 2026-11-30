@@ -1,0 +1,106 @@
+# ADR 0175 — A machine is built where it lives: its policy, its engine, a restored machine and an invoked child are written into their slot one field at a time
+
+- Status: Proposed (2026-11-30) under the owner's standing rule (the most long-term correct, textbook structure, cost
+  ignored; decided, not asked), by the session that holds ADR 0168.
+- Date: 2026-11-30
+- Amends: ADR 0070 (the engine's starting values are constants written where the engine lives), whose
+  `Engine::new_in_place` this completes for the policy, a restore and a child session; ADR 0045 (save and restore, a
+  child resumed where it stood); ADR 0112 (the keyed session pool restores into its slots).
+- Related: ADR 0086, section 16.3 (a machine generated with no deployment keeps every collection `Inline`, its
+  bound reserved in the machine).
+
+## Context
+
+A machine generated with no deployment holds each collection at its bound inside itself (ADR 0086, section 16.3), so
+a document with large bounds is a large value. `stdlib/shared/record_list.scxml` declares lists of 1024, 512 and 64
+records; its policy is 410,592 bytes and its engine 411,200 (`-Zprint-type-sizes`, 2026-11-30).
+
+Every path that builds such a machine moves it by value. `<Machine>Policy::build` binds each variable's initial value
+as a local and then the struct; `new_with_session_id` wraps it in a `Result`; `Engine::new` writes it into a local
+`MaybeUninit` and returns it; `saved_state::enter` takes the policy, builds an engine and returns it in a `Result`;
+the generated restore writes each saved variable into the policy it was handed; a parent builds its child's policy, then
+its engine, then boxes it. A debug build gives every local of a function a slot of its own, so each move is a copy of
+the whole machine on the stack. Measured in the scenario table's test binary (debug, `objdump`, 2026-11-30): a row's
+frame 1.23 MB, its restore closure 0.82 MB, `restore_with` 0.82 MB, `saved_state::enter` 1.24 MB, the parent's
+`execute_pending_invokes` 1.23 MB and `resume_child` 2.05 MB. A step that restores needs about 4.5 MB of stack, and
+the table's test thread (2 MiB) overflows. Running each row out of line (4521e1ce205) removed the sum over rows and
+left this.
+
+The engine already says what is right: `Engine::new_in_place` writes each of its fields to the slot "and keeps no copy
+of the engine, in a debug build as in an optimized one". It stops at the policy, which it takes by value, and the
+policy is where a datamodel's collections are. A restore and a child session have no in-place form at all.
+
+## Decision
+
+### D1. A policy is written into its slot
+
+The generator gives each policy `build_in_place(slot: &mut MaybeUninit<Self>, <the parameters build takes>) -> &mut
+Self`, the one body every constructor that runs at run time reaches. It writes each field of the policy through its
+own address and checks, as `Engine::new_in_place` does, by a destructuring that names every field once, that no field
+is left unwritten (a field added to the struct and not to the list is a compile error). The by-value constructors
+(`new`, `new_with_session_id`, their `_simulated` and `_checked` twins, `for_child`) stay, each built through
+`build_in_place` into a local slot, as `Engine::new` is built through `new_in_place`. `new_const` stays a constant
+expression. The list of fields and their starting values is written once in the template and read by both the
+constant form and the in-place form, as `engine_initial_fields!` is for the engine.
+
+### D2. No frame holds more of a machine than one field
+
+A debug build gives every local and every temporary of a function a slot of its own, so a body that writes forty
+fields holds forty values at once. Each field is therefore written by `sce_rust_runtime::place::put(dst, make)`, out
+of line, which calls `make` and writes what it returns to `dst`: the value is in that call's frame, which ends before
+the next field's begins, so the most a construction holds on the stack is its largest field. A field written after
+the machine stands (a restore writing each saved variable, a parent seeding its child) goes through
+`place::assign(dst: &mut T, make)` for the same reason. In an optimized build both inline to the write they make.
+
+### D3. The engine takes a policy initializer
+
+`Engine::new_in_place_with(slot, init)`, where `init` writes the policy into the engine's own policy field
+(`FnOnce(&mut MaybeUninit<P>) -> Result<&mut P, E>`), and with `alloc`, `Engine::new_boxed_with(init) -> Result<Box<Self>,
+E>`, the engine built in a heap slot (`Box::new_uninit`). `new_in_place(slot, policy)` and `new(policy)` stay, through
+it.
+
+### D4. A restore is written into its slot
+
+`saved_state::enter_in_place(slot, init, saved, clock, wall_now_ms)` builds the engine in `slot` with
+`new_in_place_with` and then does what `enter` does to it. The generated `<Machine>Persist` gains
+`restore_in_place(slot, init, saved, clock, wall_now_ms) -> Result<&mut Engine<P>, StateRefusal>` and, with `alloc`,
+`restore_boxed`; `PersistentPolicy` the same. Each saved variable is written into the standing policy through
+`place::assign`. `restore_with` and `enter` stay, through the in-place forms.
+
+### D5. A child session is built in its box
+
+A parent that starts or resumes a child builds the child's engine with `Engine::new_boxed_with` (a resume:
+`restore_boxed`), and the initializer builds the child's policy with `for_child_in_place`, links it to the parent and
+seeds it with the invoke's arguments before the engine exists, where today `child_policy` is a local. The slot the
+parent keeps it in is unchanged (`Option<Box<Engine<_>>>`).
+
+### D6. A host in this repository that keeps a machine in a heap slot builds it there
+
+The scenario table's driver holds each row's machine as `Box<Engine<P>>` built by `new_boxed_with` and its restorer
+returns one built by `restore_boxed`; the keyed session pool (`sce_rust_mesh::served`) builds and restores into its
+slot the same way. A bare-metal program keeps `new_const` and `new_in_place` into a `static`.
+
+### D7. Held by a test
+
+A test replays every scenario of the record-list documents on a thread whose stack is smaller than the machine it
+replays (`size_of::<Engine<_>>()` less one page): any step that holds a copy of the machine overflows it. It is a test
+binary of its own, because an overflow aborts the process it happens in.
+
+## Alternatives considered
+
+- **A larger stack for the table's thread.** It would hold the copies this record removes, the bound would move with
+  every document, and a parent's `resume_child` copying its child is product code that every host runs. Refused.
+- **The scenario machines generated for an application processor (`Heap`).** The table replays the machines as they
+  are generated with no deployment, which is the form every target holds. Refused.
+- **One in-place body writing every field.** In a debug build its frame holds every field at once, the policy again
+  (D2). Refused.
+- **An optimized profile for the test crates.** The copies are the program's, and an optimizer that removes some of them
+  is no statement that it removes all. Refused.
+
+## Order of work
+
+1. This record, Proposed.
+2. The runtime: `place::{put, assign}`, `Engine::new_in_place_with`, `new_boxed_with`, `saved_state::enter_in_place`,
+   `PersistentPolicy::restore_in_place`.
+3. The Rust templates: `build_in_place` from one field list, the `Persist` forms, children built in their box.
+4. The scenario driver, the session pool, and D7's test.
