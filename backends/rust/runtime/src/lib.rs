@@ -601,8 +601,9 @@ pub mod transition_observer;
 pub use action_realization::ActionRealization;
 pub use clock::SceClock;
 /// docs/adr/0159: what a machine printed as its own transition body keeps
-/// beside its policy, and the form the generator printed a machine in.
-pub use compiled::{CompiledRun, MachineForm};
+/// beside its policy, and the form the generator printed a machine in; and
+/// what its run keeps of time (docs/adr/0168, stage 2).
+pub use compiled::{CompiledClock, CompiledRun, MachineForm, Untimed};
 pub use donedata_storage::{DoneDataStorage, NoDoneData};
 pub use engine::PullScheduler;
 /// §scxml-6.2.4: why [`Engine::initialize_as_root`] refused a start.

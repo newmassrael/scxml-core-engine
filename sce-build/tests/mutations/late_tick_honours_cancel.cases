@@ -119,10 +119,7 @@ PY
 
 mutation_case "the engine reads its clock per statement instead of once per turn" <<'PY'
 edit("backends/rust/runtime/src/engine.rs",
-     """        match self.turn_now {
-            Some(latched) => latched,
-            None => self.clock_read(hal_now),
-        }""",
+     """        self.clock.now_in_turn(self.turn_now, hal_now)""",
      """        self.clock_read(hal_now)""")
 PY
 

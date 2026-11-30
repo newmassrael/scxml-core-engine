@@ -4922,6 +4922,20 @@ impl<P: StatePolicy> EngineState<P> {
         self.scheduler.has_ready_events_at(self.sched_now())
     }
 
+    /// The instant, on this machine's [`clock`](Self::clock), the earliest
+    /// delayed send waiting in its queue comes due, whether or not it is due
+    /// yet; `None` when nothing waits.
+    ///
+    /// The absolute twin of
+    /// [`time_until_next_scheduled_ms`](Engine::time_until_next_scheduled_ms),
+    /// for a host that keeps the next deadline of each of its machines in one
+    /// word and so stores an instant rather than a wait (docs/adr/0172, D5). It
+    /// answers from this machine's own queue: a child session's deadline is in
+    /// the relative answer and not here.
+    pub fn next_ready_at(&self) -> Option<SchedTimePoint> {
+        self.scheduler.next_ready_at()
+    }
+
     // ════════════════════════════════════════
     // Clock (§scxml-6.2.2)
     // ════════════════════════════════════════
@@ -6614,11 +6628,7 @@ impl EngineCore {
     /// is the exception that has to be spelled.
     #[inline]
     fn clock_read(&self, hal_now: fn() -> SchedTimePoint) -> SchedTimePoint {
-        match self.clock {
-            SceClock::Hal => hal_now(),
-            SceClock::Manual(now) => now,
-            SceClock::Source(read) => read(),
-        }
+        self.clock.read(hal_now)
     }
 
     /// What time it is for the turn the engine is in: the latched reading
@@ -6626,10 +6636,7 @@ impl EngineCore {
     /// is on `EngineState::sched_now`, which every machine reaches this through.
     #[inline(never)]
     pub(crate) fn sched_now(&self, hal_now: fn() -> SchedTimePoint) -> SchedTimePoint {
-        match self.turn_now {
-            Some(latched) => latched,
-            None => self.clock_read(hal_now),
-        }
+        self.clock.now_in_turn(self.turn_now, hal_now)
     }
 
     /// Open a turn: latch the single [`clock`](Self::clock) reading that
