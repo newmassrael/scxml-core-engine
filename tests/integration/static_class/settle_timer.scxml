@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A settle timer of the compiled class that keeps time (docs/adr/0168, stage
+  2), where a cancel races a due event. Entering `waiting` arms `settle`
+  (50 ms) and `give_up` (80 ms). `settle` cancels `give_up` as it settles; a
+  `signal` cancels `settle`, so `give_up` ends the run.
+
+  A host that wakes after both deadlines holds two due events. They are taken
+  one at a time, earliest first, so the transition `settle` takes cancels
+  `give_up` before it is taken: `settled` answers a late `give_up` with a host
+  call only a delivery of a cancelled event could make, and none is made.
+
+  Held by backends/rust/tests/tests/a_compiled_machine_runs_as_its_engine_does.rs,
+  which drives the printed body and Engine<P> side by side on one manual clock
+  with the same events, advances and host answers, by
+  sce-build/tests/the_effect_plan_does_what_the_class_walker_does.rs and by
+  sce-build/tests/the_class_walker_runs_as_the_general_interpreter_does.rs.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       name="settle_timer"
+       initial="waiting"
+       datamodel="sce-static">
+  <state id="waiting">
+    <onentry>
+      <send event="settle" id="settle" delay="50ms"/>
+      <send event="give_up" id="give_up" delay="80ms"/>
+    </onentry>
+    <transition event="settle" target="settled">
+      <cancel sendid="give_up"/>
+      <sce:action name="note_settled" effect="notice"/>
+    </transition>
+    <transition event="signal" type="internal">
+      <cancel sendid="settle"/>
+      <sce:action name="note_signal" effect="notice"/>
+    </transition>
+    <transition event="give_up" target="gave_up">
+      <sce:action name="note_gave_up" effect="notice"/>
+    </transition>
+  </state>
+  <state id="settled">
+    <transition event="give_up" target="gave_up">
+      <sce:action name="note_late_give_up" effect="notice"/>
+    </transition>
+    <transition event="reset" target="waiting"/>
+  </state>
+  <final id="gave_up"/>
+</scxml>

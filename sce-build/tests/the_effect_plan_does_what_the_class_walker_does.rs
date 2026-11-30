@@ -194,6 +194,9 @@ fn the_plan_of_every_document_of_the_class_does_what_the_class_walker_does() {
     // docs/adr/0168, stage 2: documents of the class a guard of which reads
     // the typed payload of the event its transition takes.
     let mut payload_guarded = 0usize;
+    // docs/adr/0168, stage 2: documents of the class that keep time, whose
+    // content arms or cancels a delayed send or which sample a turn.
+    let mut timed = 0usize;
     let (mut taken, mut contents, mut by_default, mut ended) = (0usize, 0usize, 0usize, 0usize);
     for path in &corpus {
         let Some(model) = runtime_tables::generatable(path) else {
@@ -308,6 +311,7 @@ fn the_plan_of_every_document_of_the_class_does_what_the_class_walker_does() {
         {
             payload_guarded += 1;
         }
+        timed += usize::from(plan.keeps_time);
     }
     // The plan was held over real documents: the consumer-shaped document of
     // the class among them, and transitions taken, content run, states entered
@@ -322,6 +326,11 @@ fn the_plan_of_every_document_of_the_class_does_what_the_class_walker_does() {
         payload_guarded >= 2,
         "{payload_guarded} documents of the class read a payload in a guard"
     );
+    // It may keep time: the keep-alive and the settle timer of
+    // tests/integration/static_class arm and cancel delayed sends. (The lease
+    // beside them is of the class once its <assign>s are lowered, which the
+    // generator does and this test's models are not.)
+    assert!(timed >= 2, "{timed} documents of the class keep time");
     assert!(
         documents >= 3,
         "{documents} documents of the compiled class were held"

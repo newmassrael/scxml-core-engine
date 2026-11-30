@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A keep-alive of the compiled class that keeps time (docs/adr/0168, stage 2):
+  while `beating`, the machine sends a keep-alive on entry and arms `beat`
+  25 ms later, and each `beat` is an external self-transition that exits the
+  state, which cancels the beat (none waits by then), and enters it again,
+  which sends and re-arms. Outbound `traffic` is a targetless transition that
+  cancels the waiting beat and arms it anew, so a keep-alive is sent only on a
+  quiet link. Leaving `beating` cancels the beat on exit.
+
+  A host that advances its clock past several periods at once is answered with
+  one beat: the re-arm is measured from the turn's one reading, so it is not
+  due in the turn that armed it.
+
+  Held by backends/rust/tests/tests/a_compiled_machine_runs_as_its_engine_does.rs,
+  which drives the printed body and Engine<P> side by side on one manual clock
+  with the same events, advances and host answers, by
+  sce-build/tests/the_effect_plan_does_what_the_class_walker_does.rs and by
+  sce-build/tests/the_class_walker_runs_as_the_general_interpreter_does.rs.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       name="keep_alive"
+       initial="idle"
+       datamodel="sce-static">
+  <state id="idle">
+    <transition event="start" target="beating"/>
+    <transition event="close" target="closed"/>
+  </state>
+  <state id="beating">
+    <onentry>
+      <sce:action name="send_keepalive" effect="notice"/>
+      <send event="beat" id="beat" delay="25ms"/>
+    </onentry>
+    <onexit>
+      <cancel sendid="beat"/>
+    </onexit>
+    <transition event="beat" target="beating"/>
+    <transition event="traffic" type="internal">
+      <cancel sendid="beat"/>
+      <send event="beat" id="beat" delay="25ms"/>
+    </transition>
+    <transition event="pause" target="idle"/>
+    <transition event="close" target="closed"/>
+  </state>
+  <final id="closed"/>
+</scxml>
