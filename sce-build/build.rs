@@ -122,7 +122,20 @@ fn copy_into_out_dir(source: &Path, relative: &str) -> String {
         .join(relative);
     let dir = dest.parent().expect("a copied file has a directory");
     std::fs::create_dir_all(dir).unwrap_or_else(|e| panic!("Cannot create {}: {e}", dir.display()));
-    std::fs::copy(source, &dest).unwrap_or_else(|e| {
+    // The copy is the file's content and nothing else of it. `fs::copy` carries the
+    // source's permissions, so a checkout whose files are read-only (a worktree whose
+    // files are links into a shared store) left read-only copies, and the next run of
+    // this script could not write over them. A copy left read-only by such a run is
+    // removed first, which its directory permits whatever its own mode; the content is
+    // then written as a new file, with the mode a file this script creates has.
+    match std::fs::remove_file(&dest) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => panic!("Cannot remove the earlier copy {}: {e}", dest.display()),
+    }
+    let content =
+        std::fs::read(source).unwrap_or_else(|e| panic!("Cannot read {}: {e}", source.display()));
+    std::fs::write(&dest, content).unwrap_or_else(|e| {
         panic!(
             "Cannot copy {} to {}: {e}",
             source.display(),
