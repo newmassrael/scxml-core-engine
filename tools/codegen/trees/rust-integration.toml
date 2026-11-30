@@ -80,15 +80,19 @@ arguments = ["generate", "tests/integration/{document}.scxml", "-l", "rust", "-o
 place = "backends/rust/tests/src/integration/{document}"
 keep = ["*.rs"]
 
-# The session machine of the compiled class (docs/adr/0159): the generator
-# prints its machine as its own transition body beside `Engine<P>`, and
+# The machines of the compiled class (docs/adr/0159, docs/adr/0168): the
+# generator prints each as its own transition body beside `Engine<P>`, and
 # tests/a_compiled_machine_runs_as_its_engine_does.rs drives the two side by
-# side. Only the Rust backend prints that body, so the document is no stem of
-# the seven channels; it sits with the other documents of its class in
+# side. The session's every effect is a host call; the two scouting machines'
+# guards read the typed payload of the event their transition takes, one with
+# an `error.execution` to take in a refused delivery's place and one without.
+# Only the Rust backend prints that body, so no document here is a stem of the
+# seven channels; they sit with the other documents of their class in
 # tests/integration/static_class.
 [[generation]]
-arguments = ["generate", "tests/integration/static_class/reactive_session.scxml", "-l", "rust", "-o", "{out}", "--children"]
-place = "backends/rust/tests/src/integration/reactive_session"
+each = { list = ["reactive_session", "payload_scout", "payload_scout_answered"], as = "document" }
+arguments = ["generate", "tests/integration/static_class/{document}.scxml", "-l", "rust", "-o", "{out}", "--children"]
+place = "backends/rust/tests/src/integration/{document}"
 keep = ["*.rs"]
 
 # The AI supervision loop example, for a host serving `x-sce-host`. It is an

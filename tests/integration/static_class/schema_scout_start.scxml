@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  The payload of `scout.start`, the event the scouting machines of the
+  compiled class (payload_scout.scxml, payload_scout_answered.scxml) take with
+  data: whether the scout ends at the first peer it finds, and the peer it
+  looks for. The peer is a text of at most eight bytes, so data a host lends
+  past that bound is refused at the door (docs/adr/0124, D2).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       name="scout_start_schema"
+       sce:kind="event-schema"
+       sce:event-name="scout.start">
+  <datamodel>
+    <data id="exit_on_first" sce:type="uint8" sce:direction="in"/>
+    <data id="peer" sce:type="string[8]" sce:direction="in"/>
+  </datamodel>
+</scxml>

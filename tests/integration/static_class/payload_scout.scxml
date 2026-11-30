@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A scouting machine of the compiled class whose guards read the typed payload
+  of the event their transition takes (docs/adr/0168, stage 2), shaped as a
+  bare-metal consumer's scouting machine is: every effect is an <sce:action>
+  call, no transition is eventless, nothing is raised, sent or invoked, and the
+  one <final> is a child of the <scxml> element. The generator prints its
+  machine as its own transition body beside Engine<P>.
+
+  It reaches every rule a payload guard takes:
+  - two transitions on one event whose guards read one field of its payload
+    and split on it (`exit_on_first` in idle);
+  - a guard that reads a text of the payload (`peer` in sweep), followed by a
+    transition of the same event with no guard, which the selection takes
+    when the guard is false;
+  - a guarded transition of a child of a compound state whose own
+    transitions answer other events (`scout.start` in once, within
+    scouting), so an event the child's guard declines is discarded.
+  It declares no `error.execution`, so a delivery the door refuses (data past
+  its bound, or `scout.start` with no data at all) takes nothing in its place
+  and is counted as discarded: the unguarded transition in sweep is never
+  taken for it, which tells a refusal at the door from guards that are false.
+
+  Held by backends/rust/tests/tests/a_compiled_machine_runs_as_its_engine_does.rs,
+  which drives the printed body and Engine<P> side by side with the same
+  events and data, by
+  sce-build/tests/the_effect_plan_does_what_the_class_walker_does.rs and by
+  sce-build/tests/the_class_walker_runs_as_the_general_interpreter_does.rs.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       name="payload_scout"
+       initial="idle"
+       datamodel="sce-static">
+  <sce:import kind="event-schema" src="schema_scout_start.scxml" as="ScoutStart"/>
+  <state id="idle">
+    <onentry>
+      <sce:action name="note_idle" effect="notice"/>
+    </onentry>
+    <transition event="scout.start" cond="_event.data.exit_on_first !== 0" target="once">
+      <sce:action name="start_once" effect="notice"/>
+    </transition>
+    <transition event="scout.start" cond="_event.data.exit_on_first === 0" target="sweep">
+      <sce:action name="start_sweep" effect="notice"/>
+    </transition>
+    <transition event="shutdown" target="gone"/>
+  </state>
+  <state id="scouting" initial="sweep">
+    <onexit>
+      <sce:action name="stop_scouting" effect="notice"/>
+    </onexit>
+    <transition event="found" target="idle"/>
+    <transition event="shutdown" target="gone"/>
+    <state id="sweep">
+      <transition event="scout.start" cond="_event.data.peer === 'home'" target="once">
+        <sce:action name="narrow" effect="notice"/>
+      </transition>
+      <transition event="scout.start">
+        <sce:action name="note_restart" effect="notice"/>
+      </transition>
+    </state>
+    <state id="once">
+      <onentry>
+        <sce:action name="probe_once" effect="notice"/>
+      </onentry>
+      <transition event="scout.start" cond="_event.data.exit_on_first === 0" target="sweep"/>
+    </state>
+  </state>
+  <final id="gone">
+    <onentry>
+      <sce:action name="released" effect="notice"/>
+    </onentry>
+  </final>
+</scxml>

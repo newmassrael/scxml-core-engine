@@ -16,11 +16,19 @@
 // (docs/adr/0089).
 //
 // The documents: the consumer-shaped session of the class, whose every effect
-// is a host call, and the flat and nested lifecycles of integration_resources,
-// which reach the selection rules with no content at all. One document outside
-// the class is held to be printed over its tables alone.
+// is a host call, the flat and nested lifecycles of integration_resources,
+// which reach the selection rules with no content at all, and two scouting
+// machines whose guards read the typed payload of the event their transition
+// takes (docs/adr/0168, stage 2). Those two are told their events with no data
+// and with data lent for the call, within its bound and past it, so the door
+// a delivery meets (docs/adr/0086, section 4.2; docs/adr/0124, D2) is held to
+// the engine's in both of its answers: nothing taken in a refused delivery's
+// place, and the document's `error.execution` taken there, answered or
+// counted as unhandled. One document outside the class is held to be printed
+// over its tables alone.
 //
-// Fixtures: tests/integration/static_class/reactive_session.scxml and
+// Fixtures: tests/integration/static_class/{reactive_session,payload_scout,
+// payload_scout_answered}.scxml and
 // integration_resources/{flat_lifecycle,nested_lifecycle}/*.scxml.
 //
 // Regeneration: none by hand. The crate's build script (build.rs) writes the
@@ -36,6 +44,16 @@ use sce_rust_tests::integration::flat_lifecycle::{
 };
 use sce_rust_tests::integration::nested_lifecycle::{
     NestedLifecycleMachine, NestedLifecyclePolicy, NESTED_LIFECYCLE_FORM,
+};
+use sce_rust_tests::integration::payload_scout::{
+    PayloadScoutActionsCall, PayloadScoutEventData, PayloadScoutInject, PayloadScoutMachine,
+    PayloadScoutPolicy, PayloadScoutScoutStartRef, PayloadScoutState, RecordingPayloadScoutActions,
+    PAYLOAD_SCOUT_FORM,
+};
+use sce_rust_tests::integration::payload_scout_answered::{
+    PayloadScoutAnsweredActionsCall, PayloadScoutAnsweredEventData, PayloadScoutAnsweredInject,
+    PayloadScoutAnsweredMachine, PayloadScoutAnsweredPolicy, PayloadScoutAnsweredScoutStartRef,
+    PayloadScoutAnsweredState, RecordingPayloadScoutAnsweredActions, PAYLOAD_SCOUT_ANSWERED_FORM,
 };
 use sce_rust_tests::integration::reactive_session::{
     ReactiveSessionActionsCall, ReactiveSessionMachine, ReactiveSessionPolicy,
@@ -61,29 +79,39 @@ struct Seen<S, E, C> {
     last_discarded: Option<E>,
     unseen: u32,
     last_unseen: Option<E>,
+    unhandled: u32,
+    last_unhandled: Option<E>,
 }
 
-/// How one form of one document is built, driven and read.
-struct Form<M, S, E, C> {
+/// How one form of one document is built, driven and read. `I` is what a
+/// host hands it: an event, or an event with data.
+struct Form<M, S, E, C, I> {
     build: fn() -> M,
     initialize: fn(&mut M),
-    tell: fn(&mut M, E),
+    tell: fn(&mut M, I),
     stop: fn(&mut M),
     seen: fn(&M) -> Seen<S, E, C>,
     observe: fn(&mut M, Log<S>),
 }
 
 /// The `Form` of a machine of type `$machine` built by `$build`, whose host
-/// calls so far `$calls` reads from `$m`. One spelling for both forms: each
-/// call resolves on the type it is made on, `Engine` or the printed body.
+/// calls so far `$calls` reads from `$m`, and which is told what a host hands
+/// it by `$tell`, or, without one, told an event with no data. One spelling for
+/// both forms: each call resolves on the type it is made on, `Engine` or the
+/// printed body.
 macro_rules! form {
     ($machine:ty, $build:expr, |$m:ident| $calls:expr) => {
-        Form::<$machine, _, _, _> {
+        form!($machine, $build, |$m| $calls, |machine, event| {
+            machine.process_event(event)
+        })
+    };
+    ($machine:ty, $build:expr, |$m:ident| $calls:expr, $tell:expr) => {
+        Form::<$machine, _, _, _, _> {
             build: || $build,
             initialize: |machine| {
                 let Ok(()) = machine.initialize();
             },
-            tell: |machine, event| machine.process_event(event),
+            tell: $tell,
             stop: |machine| machine.stop(),
             seen: |$m| Seen {
                 calls: $calls,
@@ -93,6 +121,8 @@ macro_rules! form {
                 last_discarded: $m.last_discarded_event(),
                 unseen: $m.unseen_external_events(),
                 last_unseen: $m.last_unseen_event(),
+                unhandled: $m.unhandled_error_events(),
+                last_unhandled: $m.last_unhandled_error(),
             },
             observe: |machine, log| {
                 machine.set_transition_observer(move |taken| {
@@ -117,9 +147,9 @@ impl Rng {
 }
 
 /// The two forms of one document, built alike and driven alike.
-struct Pair<'f, M1, M2, S, E, C> {
-    engine_form: &'f Form<M1, S, E, C>,
-    compiled_form: &'f Form<M2, S, E, C>,
+struct Pair<'f, M1, M2, S, E, C, I> {
+    engine_form: &'f Form<M1, S, E, C, I>,
+    compiled_form: &'f Form<M2, S, E, C, I>,
     engine: M1,
     compiled: M2,
     engine_log: Log<S>,
@@ -127,13 +157,14 @@ struct Pair<'f, M1, M2, S, E, C> {
     calls: usize,
 }
 
-impl<'f, M1, M2, S, E, C> Pair<'f, M1, M2, S, E, C>
+impl<'f, M1, M2, S, E, C, I> Pair<'f, M1, M2, S, E, C, I>
 where
     S: Copy + PartialEq + Debug + Send + 'static,
     E: Copy + PartialEq + Debug,
     C: Clone + PartialEq + Debug,
+    I: Copy + Debug,
 {
-    fn new(engine_form: &'f Form<M1, S, E, C>, compiled_form: &'f Form<M2, S, E, C>) -> Self {
+    fn new(engine_form: &'f Form<M1, S, E, C, I>, compiled_form: &'f Form<M2, S, E, C, I>) -> Self {
         let mut engine = (engine_form.build)();
         let mut compiled = (compiled_form.build)();
         let engine_log: Log<S> = Arc::default();
@@ -182,10 +213,10 @@ where
         self.agree(&|| format!("{}, started", what()))
     }
 
-    fn tell(&mut self, event: E, what: &dyn Fn() -> String) -> Seen<S, E, C> {
-        (self.engine_form.tell)(&mut self.engine, event);
-        (self.compiled_form.tell)(&mut self.compiled, event);
-        self.agree(&|| format!("{}, told {event:?}", what()))
+    fn tell(&mut self, input: I, what: &dyn Fn() -> String) -> Seen<S, E, C> {
+        (self.engine_form.tell)(&mut self.engine, input);
+        (self.compiled_form.tell)(&mut self.compiled, input);
+        self.agree(&|| format!("{}, told {input:?}", what()))
     }
 
     fn stop(&mut self, what: &dyn Fn() -> String) -> Seen<S, E, C> {
@@ -204,6 +235,7 @@ struct Driven {
     ended: usize,
     discarded: u32,
     unseen: u32,
+    unhandled: u32,
 }
 
 impl Driven {
@@ -214,27 +246,29 @@ impl Driven {
         self.ended += usize::from(seen.ended);
         self.discarded = self.discarded.max(seen.discarded);
         self.unseen = self.unseen.max(seen.unseen);
+        self.unhandled = self.unhandled.max(seen.unhandled);
     }
 }
 
-/// Drive the two forms of `name` over `events`: every reachable pair of a
-/// state and an event, then the seeded runs.
-fn drive<M1, M2, S, E, C>(
+/// Drive the two forms of `name` over `events`, what a host hands them:
+/// every reachable pair of a state and an input, then the seeded runs.
+fn drive<M1, M2, S, E, C, I>(
     name: &str,
-    engine_form: &Form<M1, S, E, C>,
-    compiled_form: &Form<M2, S, E, C>,
-    events: &[E],
+    engine_form: &Form<M1, S, E, C, I>,
+    compiled_form: &Form<M2, S, E, C, I>,
+    events: &[I],
 ) -> Driven
 where
     S: Copy + PartialEq + Debug + Send + 'static,
     E: Copy + PartialEq + Debug,
     C: Clone + PartialEq + Debug,
+    I: Copy + Debug,
 {
     let mut driven = Driven::default();
 
     // Every state the run reaches, with whether it ended there, each by its
     // shortest path of events from the start.
-    let mut reached: Vec<(S, bool, Vec<E>)> = Vec::new();
+    let mut reached: Vec<(S, bool, Vec<I>)> = Vec::new();
     {
         let mut pair = Pair::new(engine_form, compiled_form);
         // An event told a machine that has not started is unseen by both.
@@ -297,6 +331,10 @@ fn the_documents_of_the_class_are_printed_as_their_own_transition_body() {
     assert_eq!(REACTIVE_SESSION_FORM, MachineForm::Compiled);
     assert_eq!(FLAT_LIFECYCLE_FORM, MachineForm::Compiled);
     assert_eq!(NESTED_LIFECYCLE_FORM, MachineForm::Compiled);
+    // Guards that read the typed payload of the event their transition takes
+    // keep no document out (docs/adr/0168, stage 2).
+    assert_eq!(PAYLOAD_SCOUT_FORM, MachineForm::Compiled);
+    assert_eq!(PAYLOAD_SCOUT_ANSWERED_FORM, MachineForm::Compiled);
     // Its eventless transitions keep a document out of the class.
     assert_eq!(EVENTLESS_MACROSTEP_IS_BOUNDED_FORM, MachineForm::Tables);
 }
@@ -384,4 +422,267 @@ fn a_compiled_lifecycle_takes_the_transitions_its_engine_takes() {
     let nested = drive("nested_lifecycle", &engine, &compiled, events);
     assert!(nested.pairs >= 6 * 8, "{nested:?}");
     assert!(nested.ended >= 1, "{nested:?}");
+}
+
+/// What a host hands a scouting machine: an event with no data, or
+/// `scout.start` with its data lent for the call, through the event's own
+/// entry (`process_scout_start_with`) or the generic one
+/// (`process_event_with`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Scout<E> {
+    /// The event, with no data.
+    Bare(E),
+    /// `scout.start` through its own entry: whether the scout ends at the
+    /// first peer, and the peer it looks for.
+    Start {
+        exit_on_first: u8,
+        peer: &'static str,
+    },
+    /// `scout.start` through `process_event_with`.
+    StartWith {
+        exit_on_first: u8,
+        peer: &'static str,
+    },
+}
+
+/// What a scouting machine is told: each event it numbers with no data,
+/// `scout.start` among them, and `scout.start` with data that each guard
+/// answers both ways, and with a peer past the eight bytes its type declares,
+/// which the door refuses (docs/adr/0124, D2).
+fn scout_inputs<E: Copy>(events: &[E]) -> Vec<Scout<E>> {
+    let mut inputs: Vec<Scout<E>> = events.iter().map(|&event| Scout::Bare(event)).collect();
+    inputs.extend([
+        Scout::Start {
+            exit_on_first: 0,
+            peer: "home",
+        },
+        Scout::Start {
+            exit_on_first: 1,
+            peer: "home",
+        },
+        Scout::Start {
+            exit_on_first: 0,
+            peer: "away",
+        },
+        Scout::Start {
+            exit_on_first: 7,
+            peer: "away",
+        },
+        Scout::Start {
+            exit_on_first: 0,
+            peer: "far-away-peer",
+        },
+        Scout::StartWith {
+            exit_on_first: 1,
+            peer: "home",
+        },
+        Scout::StartWith {
+            exit_on_first: 0,
+            peer: "ninebytes",
+        },
+    ]);
+    inputs
+}
+
+#[test]
+fn a_compiled_scout_reads_the_payload_its_engine_reads() {
+    type Host = RecordingPayloadScoutActions;
+    type Input = Scout<<PayloadScoutPolicy<Host> as StatePolicy>::Event>;
+    let engine = form!(
+        Engine<PayloadScoutPolicy<Host>>,
+        Engine::new(PayloadScoutPolicy::new(Host::default())),
+        |m| m.policy().actions().calls().to_vec(),
+        |machine: &mut Engine<PayloadScoutPolicy<Host>>, input: Input| match input {
+            Scout::Bare(event) => machine.process_event(event),
+            Scout::Start {
+                exit_on_first,
+                peer,
+            } => machine.process_scout_start_with(PayloadScoutScoutStartRef {
+                exit_on_first,
+                peer,
+            }),
+            Scout::StartWith {
+                exit_on_first,
+                peer,
+            } => machine.process_event_with(
+                <PayloadScoutPolicy<Host> as StatePolicy>::get_event_from_name("scout.start")
+                    .expect("the machine numbers scout.start"),
+                PayloadScoutEventData::ScoutStart(PayloadScoutScoutStartRef {
+                    exit_on_first,
+                    peer,
+                }),
+            ),
+        }
+    );
+    let compiled = form!(
+        PayloadScoutMachine<Host>,
+        PayloadScoutMachine::new(PayloadScoutPolicy::new(Host::default())),
+        |m| m.policy().actions().calls().to_vec(),
+        |machine: &mut PayloadScoutMachine<Host>, input: Input| match input {
+            Scout::Bare(event) => machine.process_event(event),
+            Scout::Start {
+                exit_on_first,
+                peer,
+            } => machine.process_scout_start_with(PayloadScoutScoutStartRef {
+                exit_on_first,
+                peer,
+            }),
+            Scout::StartWith {
+                exit_on_first,
+                peer,
+            } => machine.process_event_with(
+                <PayloadScoutPolicy<Host> as StatePolicy>::get_event_from_name("scout.start")
+                    .expect("the machine numbers scout.start"),
+                PayloadScoutEventData::ScoutStart(PayloadScoutScoutStartRef {
+                    exit_on_first,
+                    peer,
+                }),
+            ),
+        }
+    );
+    let inputs = scout_inputs(<PayloadScoutPolicy<Host> as StatePolicy>::EVENTS);
+    let driven = drive("payload_scout", &engine, &compiled, &inputs);
+    // Every state was reached, each guard answered both ways and the host was
+    // called, runs ended, and deliveries the door refused were discarded.
+    assert!(driven.pairs >= 4 * inputs.len(), "{driven:?}");
+    assert!(driven.host_calls >= 5, "{driven:?}");
+    assert!(driven.ended >= 1, "{driven:?}");
+    assert!(driven.discarded >= 1 && driven.unseen >= 1, "{driven:?}");
+    assert_eq!(driven.unhandled, 0, "{driven:?}");
+
+    // One run, written out. A guard that reads the payload splits on it; a
+    // delivery the door refuses, with no data or with a peer past its bound,
+    // takes no transition, the unguarded one of `sweep` included, and is
+    // counted as discarded, since the document declares no `error.execution`.
+    let names = <PayloadScoutPolicy<Host> as StatePolicy>::get_event_from_name;
+    let start = names("scout.start").expect("the machine numbers scout.start");
+    let mut machine = PayloadScoutMachine::new(PayloadScoutPolicy::new(Host::default()));
+    let Ok(()) = machine.initialize();
+    let away = PayloadScoutScoutStartRef {
+        exit_on_first: 0,
+        peer: "away",
+    };
+    machine.process_scout_start_with(away);
+    machine.process_scout_start_with(away);
+    machine.process_event(start);
+    machine.process_scout_start_with(PayloadScoutScoutStartRef {
+        exit_on_first: 0,
+        peer: "far-away-peer",
+    });
+    machine.process_scout_start_with(PayloadScoutScoutStartRef {
+        exit_on_first: 0,
+        peer: "home",
+    });
+    use PayloadScoutActionsCall as Call;
+    assert_eq!(
+        machine.policy().actions().calls(),
+        [
+            Call::NoteIdle,
+            Call::StartSweep,
+            Call::NoteRestart,
+            Call::Narrow,
+            Call::ProbeOnce,
+        ]
+    );
+    assert_eq!(machine.get_current_state(), PayloadScoutState::Once);
+    assert_eq!(machine.discarded_external_events(), 2);
+    assert_eq!(machine.last_discarded_event(), Some(start));
+    assert_eq!(machine.unhandled_error_events(), 0);
+}
+
+#[test]
+fn a_compiled_scout_answers_a_refused_delivery_as_its_engine_does() {
+    type Host = RecordingPayloadScoutAnsweredActions;
+    type Input = Scout<<PayloadScoutAnsweredPolicy<Host> as StatePolicy>::Event>;
+    let engine = form!(
+        Engine<PayloadScoutAnsweredPolicy<Host>>,
+        Engine::new(PayloadScoutAnsweredPolicy::new(Host::default())),
+        |m| m.policy().actions().calls().to_vec(),
+        |machine: &mut Engine<PayloadScoutAnsweredPolicy<Host>>, input: Input| match input {
+            Scout::Bare(event) => machine.process_event(event),
+            Scout::Start {
+                exit_on_first,
+                peer,
+            } => machine.process_scout_start_with(PayloadScoutAnsweredScoutStartRef {
+                exit_on_first,
+                peer,
+            }),
+            Scout::StartWith {
+                exit_on_first,
+                peer,
+            } => machine.process_event_with(
+                <PayloadScoutAnsweredPolicy<Host> as StatePolicy>::get_event_from_name(
+                    "scout.start",
+                )
+                .expect("the machine numbers scout.start"),
+                PayloadScoutAnsweredEventData::ScoutStart(PayloadScoutAnsweredScoutStartRef {
+                    exit_on_first,
+                    peer,
+                }),
+            ),
+        }
+    );
+    let compiled = form!(
+        PayloadScoutAnsweredMachine<Host>,
+        PayloadScoutAnsweredMachine::new(PayloadScoutAnsweredPolicy::new(Host::default())),
+        |m| m.policy().actions().calls().to_vec(),
+        |machine: &mut PayloadScoutAnsweredMachine<Host>, input: Input| match input {
+            Scout::Bare(event) => machine.process_event(event),
+            Scout::Start {
+                exit_on_first,
+                peer,
+            } => machine.process_scout_start_with(PayloadScoutAnsweredScoutStartRef {
+                exit_on_first,
+                peer,
+            }),
+            Scout::StartWith {
+                exit_on_first,
+                peer,
+            } => machine.process_event_with(
+                <PayloadScoutAnsweredPolicy<Host> as StatePolicy>::get_event_from_name(
+                    "scout.start",
+                )
+                .expect("the machine numbers scout.start"),
+                PayloadScoutAnsweredEventData::ScoutStart(PayloadScoutAnsweredScoutStartRef {
+                    exit_on_first,
+                    peer,
+                }),
+            ),
+        }
+    );
+    let inputs = scout_inputs(<PayloadScoutAnsweredPolicy<Host> as StatePolicy>::EVENTS);
+    let driven = drive("payload_scout_answered", &engine, &compiled, &inputs);
+    // Every state was reached, and a refused delivery's error was answered
+    // where a transition takes it and counted as unhandled where none does.
+    assert!(driven.pairs >= 3 * inputs.len(), "{driven:?}");
+    assert!(driven.host_calls >= 2, "{driven:?}");
+    assert!(driven.unhandled >= 1, "{driven:?}");
+
+    // One run, written out: in `idle` the error taken in the place of a
+    // delivery with no data is answered by its targetless transition; in
+    // `once`, which answers none, it is counted as unhandled and named.
+    let names = <PayloadScoutAnsweredPolicy<Host> as StatePolicy>::get_event_from_name;
+    let start = names("scout.start").expect("the machine numbers scout.start");
+    let error = names("error.execution").expect("the machine numbers error.execution");
+    let mut machine =
+        PayloadScoutAnsweredMachine::new(PayloadScoutAnsweredPolicy::new(Host::default()));
+    let Ok(()) = machine.initialize();
+    machine.process_event(start);
+    machine.process_scout_start_with(PayloadScoutAnsweredScoutStartRef {
+        exit_on_first: 1,
+        peer: "home",
+    });
+    machine.process_scout_start_with(PayloadScoutAnsweredScoutStartRef {
+        exit_on_first: 1,
+        peer: "far-away-peer",
+    });
+    use PayloadScoutAnsweredActionsCall as Call;
+    assert_eq!(
+        machine.policy().actions().calls(),
+        [Call::NoteRefused, Call::StartOnce]
+    );
+    assert_eq!(machine.get_current_state(), PayloadScoutAnsweredState::Once);
+    assert_eq!(machine.discarded_external_events(), 0);
+    assert_eq!(machine.unhandled_error_events(), 1);
+    assert_eq!(machine.last_unhandled_error(), Some(error));
 }

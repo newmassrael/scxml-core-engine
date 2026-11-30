@@ -61,6 +61,11 @@
 //! nothing to hold in the other channels. It lives with the other documents of
 //! its class at `tests/integration/static_class/reactive_session.scxml`, and
 //! `tests/a_compiled_machine_runs_as_its_engine_does.rs` drives the two forms.
+//! `payload_scout` and `payload_scout_answered` are the eighth and ninth, for
+//! the same reason: documents of the compiled class whose guards read the typed
+//! payload of the event their transition takes (docs/adr/0168, stage 2), at
+//! `tests/integration/static_class/<stem>.scxml`, driven in both forms by the
+//! same test.
 
 // One module per directory the trees placed under src/integration, each read
 // from its `mod.rs` in OUT_DIR: `#[path]` cannot take `env!("OUT_DIR")`, so

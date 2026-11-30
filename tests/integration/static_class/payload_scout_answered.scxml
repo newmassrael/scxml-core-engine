@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A scouting machine of the compiled class whose guards read the typed payload
+  of the event their transition takes (docs/adr/0168, stage 2), and which
+  declares `error.execution`: a delivery the door refuses (data past its
+  bound, or `scout.start` with no data at all) is refused whole, and the
+  `error.execution` that carries the refusal is taken in its place
+  (docs/adr/0086, section 4.2). Idle answers it with a targetless transition,
+  sweep with one that leaves, and once answers none, where it is counted as an
+  error event no transition answered.
+
+  Every effect is an <sce:action> call, no transition is eventless and nothing
+  is raised, sent or invoked, so the generator prints its machine as its own
+  transition body beside Engine<P>.
+
+  Held by backends/rust/tests/tests/a_compiled_machine_runs_as_its_engine_does.rs,
+  which drives the printed body and Engine<P> side by side with the same
+  events and data, by
+  sce-build/tests/the_effect_plan_does_what_the_class_walker_does.rs and by
+  sce-build/tests/the_class_walker_runs_as_the_general_interpreter_does.rs.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       name="payload_scout_answered"
+       initial="idle"
+       datamodel="sce-static">
+  <sce:import kind="event-schema" src="schema_scout_start.scxml" as="ScoutStart"/>
+  <state id="idle">
+    <transition event="scout.start" cond="_event.data.exit_on_first !== 0" target="once">
+      <sce:action name="start_once" effect="notice"/>
+    </transition>
+    <transition event="scout.start" target="sweep">
+      <sce:action name="start_sweep" effect="notice"/>
+    </transition>
+    <transition event="error.execution">
+      <sce:action name="note_refused" effect="notice"/>
+    </transition>
+  </state>
+  <state id="sweep">
+    <transition event="reset" target="idle"/>
+    <transition event="error.execution" target="idle">
+      <sce:action name="note_refused" effect="notice"/>
+    </transition>
+  </state>
+  <state id="once">
+    <transition event="reset" target="idle"/>
+  </state>
+</scxml>

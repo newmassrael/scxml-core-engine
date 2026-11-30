@@ -191,6 +191,9 @@ fn planned(
 fn the_plan_of_every_document_of_the_class_does_what_the_class_walker_does() {
     let corpus = common::repository::files_git_tracks(&["*.scxml"]);
     let (mut documents, mut consumer_shaped, mut pairs) = (0usize, 0usize, 0usize);
+    // docs/adr/0168, stage 2: documents of the class a guard of which reads
+    // the typed payload of the event its transition takes.
+    let mut payload_guarded = 0usize;
     let (mut taken, mut contents, mut by_default, mut ended) = (0usize, 0usize, 0usize, 0usize);
     for path in &corpus {
         let Some(model) = runtime_tables::generatable(path) else {
@@ -296,6 +299,15 @@ fn the_plan_of_every_document_of_the_class_does_what_the_class_walker_does() {
         if name.contains("tests/integration/static_class/") {
             consumer_shaped += 1;
         }
+        if !model.entry_event_schemas().is_empty()
+            && model
+                .states
+                .values()
+                .flat_map(|state| &state.transitions)
+                .any(|transition| transition.cond.contains("_event.data"))
+        {
+            payload_guarded += 1;
+        }
     }
     // The plan was held over real documents: the consumer-shaped document of
     // the class among them, and transitions taken, content run, states entered
@@ -303,6 +315,12 @@ fn the_plan_of_every_document_of_the_class_does_what_the_class_walker_does() {
     assert!(
         consumer_shaped >= 1,
         "a document of tests/integration/static_class is of the class"
+    );
+    // Its guards may read the typed payload of the event their transition
+    // takes: the two scouting machines of tests/integration/static_class.
+    assert!(
+        payload_guarded >= 2,
+        "{payload_guarded} documents of the class read a payload in a guard"
     );
     assert!(
         documents >= 3,
