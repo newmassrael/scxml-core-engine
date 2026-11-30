@@ -3,6 +3,14 @@
 - Status: Proposed (2026-11-30) under the owner's standing rule (the most long-term correct, textbook structure, cost
   ignored; decided, not asked), by the session that holds ADR 0168.
 - Date: 2026-11-30
+- Landed: steps 2 to 4 of "Order of work" (2026-11-30). The runtime's `place` module, `Engine::new_in_place_with`
+  and `new_boxed_with`, `saved_state::enter_in_place` and `PersistentPolicy::restore_in_place`; every Rust policy's
+  `build_in_place` and `_in_place` constructors, `<Machine>Persist::restore_in_place` and `restore_boxed`, and a
+  child started and resumed in its box; the scenario driver's rows and restorer in boxes, the session pool's
+  `SessionHost::build_policy`, and D7's test (`backends/rust/scenarios/tests/`). A variable an initial value
+  declared after it reads is held as a local of the constructor until the last is written, as every variable was
+  before; every other is written where it lives. A generated policy now holds `unsafe` (the writes through each
+  field's address), so a crate that includes a generated machine denies `unsafe_code` rather than forbidding it.
 - Amends: ADR 0070 (the engine's starting values are constants written where the engine lives), whose
   `Engine::new_in_place` this completes for the policy, a restore and a child session; ADR 0045 (save and restore, a
   child resumed where it stood); ADR 0112 (the keyed session pool restores into its slots).

@@ -4726,3 +4726,28 @@ decision 4 changes it: its model, its `--emit-ast` and its bytes are as they wer
 - **Four new codes**, each `validation` with no fix: `codec/chain-admission-incomplete`,
   `codec/chain-known-id-duplicate`, `codec/chain-mandatory-flag-not-carrier-bit` and
   `codec/chain-known-id-outside-identity`.
+
+## A Rust machine is built where it lives: its policy, a restore and a child (ADR 0175)
+
+Landing: the commits that add this section. Every generated Rust machine changes, so a consumer regenerates; what
+a machine does, saves and restores does not change.
+
+- **Every generated policy has an `_in_place` form of each constructor**: `new_in_place(slot, ..)`,
+  `new_with_session_id_in_place(slot, id, ..)`, `new_with_checked_session_id_in_place(slot, id, ..)` and their
+  `_simulated` twins, each writing the policy into `slot: &mut MaybeUninit<Policy>` and returning it. The by-value
+  constructors are unchanged. A host that keeps a machine in a box builds it there with
+  `Engine::new_boxed_with(|slot| Policy::new_with_session_id_in_place(slot, id))`, or in a slot of its own with
+  `Engine::new_in_place_with`; `Engine::new` and `Engine::new_in_place` are unchanged.
+- **A generated machine now holds `unsafe`**: its policy is written one field at a time through each field's address.
+  A crate that includes a generated machine and writes `#![forbid(unsafe_code)]` does not compile; it writes
+  `#![deny(unsafe_code)]` and allows `unsafe_code` on the module that holds the machine.
+- **`<Machine>Persist` gains `restore_in_place` and `restore_boxed`**, which take an initializer that writes the
+  policy (`|slot| Ok(Policy::new_in_place(slot))`) in place of the policy; `restore_with` and `restore` are
+  unchanged. **`PersistentPolicy`** requires `restore_in_place` and provides `restore_with` and `restore_boxed`
+  from it: a policy that implements the trait by hand implements `restore_in_place`, and a generated tree written
+  before this landing is regenerated.
+- **`sce_rust_mesh::served::SessionHost::policy(key)` is `build_policy(key, slot)`**: the host writes the policy into
+  the slot it is handed (`Ok(Policy::new_in_place(slot))`) and returns it, and the session's engine, built and
+  restored in its box, is kept there.
+- **`sce_rust_scenarios::replay_with_hosts` takes `Box<Engine<P>>`**, and `Hosts::restorer` a closure that returns
+  one; `replay` and `replay_with_host` still take the engine by value.
