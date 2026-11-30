@@ -2067,7 +2067,9 @@ impl ImportLifeCompiled {
     /// The selection for `event`, whose data the guards read as
     /// `sce_event_data`: the first candidate of the state's cell for it whose
     /// guard holds, and its effect; when no transition takes it, the event is
-    /// counted as `untaken` says, the constant its caller states.
+    /// counted as `untaken` says, the constant its caller states. The null
+    /// event a host delivers selects the eventless transitions, as the engine
+    /// selects for it.
     fn sce_select(
         &mut self,
         event: ImportLifeEvent,
