@@ -88,15 +88,17 @@ keep = ["*.rs"]
 # an `error.execution` to take in a refused delivery's place and one without;
 # the lease, the keep-alive and the settle timer keep time, arming and
 # cancelling delayed sends to themselves, and the lease reads an input and the
-# turn's instant. Only the Rust backend prints that body, so no document here is
-# a stem of the seven channels; they sit with the other documents of their class
-# in tests/integration/static_class.
+# turn's instant; the lease written with a delay the build does not prove a
+# time is printed over its tables. Only the Rust backend prints that body, so
+# no document here is a stem of the seven channels; they sit with the other
+# documents of their class in tests/integration/static_class.
 [[generation]]
 each = { list = [
     "reactive_session",
     "payload_scout",
     "payload_scout_answered",
     "lease_keeper",
+    "lease_unproven",
     "keep_alive",
     "settle_timer",
 ], as = "document" }

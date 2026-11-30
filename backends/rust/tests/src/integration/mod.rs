@@ -67,7 +67,8 @@
 //! `tests/integration/static_class/<stem>.scxml`, driven in both forms by the
 //! same test. `lease_keeper`, `keep_alive` and `settle_timer` are the tenth to
 //! twelfth, documents of the class that keep time (docs/adr/0168, stage 2),
-//! there and driven there too.
+//! there and driven there too; `lease_unproven`, the thirteenth, is the lease
+//! whose delay the build does not prove a time, held there outside the class.
 
 // One module per directory the trees placed under src/integration, each read
 // from its `mod.rs` in OUT_DIR: `#[path]` cannot take `env!("OUT_DIR")`, so
