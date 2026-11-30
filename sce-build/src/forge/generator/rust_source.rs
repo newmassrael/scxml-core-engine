@@ -74,6 +74,11 @@ pub(super) struct Input<'a> {
     /// its write is lowered over where every number its encode derives is a
     /// derive of the table's rows; `None` for a codec read as printed.
     pub(super) table: Option<&'a super::field_table::PrintedTable>,
+    /// Where the codec's entry points stand ([`ReadSite::Entry`] or
+    /// [`ReadSite::Cold`]), which its printed write stands at too: a cold body
+    /// writes each field through the runtime's field forms out of line, as it
+    /// reads each (docs/adr/0173 decision 3).
+    pub(super) site: ReadSite,
 }
 
 /// The source interface of a codec, and what the generation of its table
@@ -5791,12 +5796,13 @@ impl<'a> Plan<'a> {
                 Write::Tail { field, pad } => {
                     if *pad {
                         lines.push(format!(
-                            "while w.position() < {} {{\n    w.write_u8(0)?;\n}}",
-                            field.byte_offset
+                            "while w.position() < {} {{\n    {}\n}}",
+                            field.byte_offset,
+                            self.put_u8("0")
                         ));
                     }
                     let value = self.read(field, &derived);
-                    lines.push(self.bytes_write(field, &value));
+                    lines.extend(self.bytes_write(field, &value));
                 }
                 Write::Streamed { field, guard, list } => {
                     self.streamed(field, *guard, list.as_ref(), &derived, lines)
@@ -7043,9 +7049,9 @@ impl<'a> Plan<'a> {
             })
             .collect();
         if parts.is_empty() {
-            lines.push("w.write_u8(0)?;".to_string());
+            lines.push(self.put_u8("0"));
         } else {
-            lines.push(format!("w.write_u8({})?;", parts.join(" | ")));
+            lines.push(self.put_u8(&parts.join(" | ")));
         }
     }
 
@@ -7057,10 +7063,7 @@ impl<'a> Plan<'a> {
             .expect("a whole write is of a fixed field");
         let carrier = IntCarrier::held(self.l().codec_int_carrier(&field.sce_type), span.bytes);
         if span.bytes == 1 {
-            lines.push(format!(
-                "w.write_u8({})?;",
-                rust_byte_written(&value, carrier)
-            ));
+            lines.push(self.put_u8(&rust_byte_written(&value, carrier)));
             return;
         }
         for e in encode_multibyte_unified(
@@ -7070,7 +7073,7 @@ impl<'a> Plan<'a> {
             crate::generator::Language::Rust,
             carrier,
         ) {
-            lines.push(format!("w.write_u8({e})?;"));
+            lines.push(self.put_u8(&e));
         }
     }
 
@@ -7100,10 +7103,7 @@ impl<'a> Plan<'a> {
                 let source = self.carrier(field, &value);
                 let carrier = IntCarrier::held(self.l().codec_int_carrier(&field.sce_type), n);
                 if n == 1 {
-                    body.push(format!(
-                        "w.write_u8({})?;",
-                        rust_byte_written(&source, carrier)
-                    ));
+                    body.push(self.put_u8(&rust_byte_written(&source, carrier)));
                 } else {
                     for e in encode_multibyte_unified(
                         &source,
@@ -7112,15 +7112,15 @@ impl<'a> Plan<'a> {
                         crate::generator::Language::Rust,
                         carrier,
                     ) {
-                        body.push(format!("w.write_u8({e})?;"));
+                        body.push(self.put_u8(&e));
                     }
                 }
             }
             BitSize::Tail | BitSize::LengthRef => {
-                body.push(self.bytes_write(field, &value));
+                body.extend(self.bytes_write(field, &value));
             }
             BitSize::Vle { width_bits } => {
-                body.push(format!("w.write_vle_u{width_bits}({value})?;"));
+                body.push(self.put_vle(&value, *width_bits));
             }
             BitSize::Repeat { .. } | BitSize::TlvChain { .. } => {
                 let list = list.expect("the plan walks a list it writes");
@@ -7289,16 +7289,53 @@ impl<'a> Plan<'a> {
         self.read(field, derived)
     }
 
-    /// The statement that writes a bytes or text value, its bounds having been
+    /// The statements that write a bytes or text value, its bounds having been
     /// the source's to keep (docs/adr/0077 §3): a text as the UTF-8 bytes of the
     /// `str` its `Text` holds, in one write; a byte string as the run of slices
     /// its source presents, one write for each slice (docs/adr/0171, decision
-    /// 7), which is one write for the one slice a `Bytes` holds.
-    fn bytes_write(&self, field: &CodecField, value: &str) -> String {
-        if field.is_string() {
-            format!("w.write_bytes({value}.into_inner().as_bytes())?;")
-        } else {
-            format!("{value}.write_to(w)?;")
+    /// 7), which is one write for the one slice a `Bytes` holds. A cold body
+    /// writes each slice through the runtime's write out of line
+    /// (docs/adr/0173 decision 3).
+    fn bytes_write(&self, field: &CodecField, value: &str) -> Vec<String> {
+        match (field.is_string(), self.input.site) {
+            (true, ReadSite::Cold) => vec![format!(
+                "{RUNTIME_COLD}::put_slice(w, {value}.into_inner().as_bytes())?;"
+            )],
+            (true, ReadSite::Entry | ReadSite::Hot) => {
+                vec![format!("w.write_bytes({value}.into_inner().as_bytes())?;")]
+            }
+            (false, ReadSite::Cold) => vec![
+                format!("for _s in {RUNTIME_CODEC}::ByteRun::slices({value}.inner()) {{"),
+                format!("    {RUNTIME_COLD}::put_slice(w, _s)?;"),
+                "}".to_string(),
+            ],
+            (false, ReadSite::Entry | ReadSite::Hot) => vec![format!("{value}.write_to(w)?;")],
+        }
+    }
+
+    /// The statement that writes the byte `byte` into the sink `w`: through the
+    /// runtime's write out of line in a cold body (docs/adr/0173 decision 3),
+    /// and by the sink's own write at every other.
+    fn put_u8(&self, byte: &str) -> String {
+        match self.input.site {
+            ReadSite::Cold => format!("{RUNTIME_COLD}::put_u8(w, {byte})?;"),
+            ReadSite::Entry | ReadSite::Hot => format!("w.write_u8({byte})?;"),
+        }
+    }
+
+    /// The statement that writes `value`, a `vle_u<width_bits>` field, into the
+    /// sink `w`: through the runtime's write out of line in a cold body, at the
+    /// field's width (docs/adr/0173 decision 3), and by the sink's own write of
+    /// that width at every other.
+    fn put_vle(&self, value: &str, width_bits: u32) -> String {
+        match self.input.site {
+            ReadSite::Cold if width_bits == 64 => {
+                format!("{RUNTIME_COLD}::put_vle(w, {value}, 64)?;")
+            }
+            ReadSite::Cold => {
+                format!("{RUNTIME_COLD}::put_vle(w, u64::from({value}), {width_bits})?;")
+            }
+            ReadSite::Entry | ReadSite::Hot => format!("w.write_vle_u{width_bits}({value})?;"),
         }
     }
 }

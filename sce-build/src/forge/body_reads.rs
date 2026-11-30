@@ -445,6 +445,14 @@ pub struct BodyReadForms {
     /// fields allow it the body is read by the runtime's one walker over a
     /// table of its fields (docs/adr/0155). Never set with [`Self::hot`].
     pub cold: bool,
+    /// Whether the build names its hot roots and the body is not read on its
+    /// hot path, whatever the build asks of tables ([`ColdCodecs`]): each field
+    /// a body of the codec that is printed reads or writes goes through the
+    /// runtime's field forms out of line (`sce_forge_runtime::cold`,
+    /// docs/adr/0173 decision 3), and the forms ADR 0140 holds in place are the
+    /// hot closure's. Never set with [`Self::hot`]; [`Self::cold`] is it where
+    /// the build asks for tables.
+    pub cold_fields: bool,
     /// Whether every entry point is asked inlined (`--inline-decode`,
     /// [`InlineDecode::Every`]).
     pub every: bool,
@@ -459,7 +467,8 @@ impl BodyReadForms {
     /// The forms of a body a build that names its hot roots generates its cold
     /// codecs by `cold` (docs/adr/0155 section 1): a body that is not read on
     /// the hot path is read by the walker over its table only where the build
-    /// asks for tables.
+    /// asks for tables. Its fields are read out of line either way
+    /// ([`Self::cold_fields`]).
     pub fn with_cold_codecs(self, cold: ColdCodecs) -> Self {
         Self {
             cold: self.cold && cold == ColdCodecs::Tables,
@@ -479,8 +488,10 @@ pub enum ColdCodecs {
     #[default]
     Tables,
     /// Each cold codec is printed as a build that names its hot roots prints
-    /// it with no table (docs/adr/0140): the build the tables are measured
-    /// against, whose public declarations are the same text.
+    /// it with no table (docs/adr/0140), its fields read and written out of
+    /// line as every cold printed body's are (docs/adr/0173 decision 3): the
+    /// build the tables are measured against, whose public declarations are
+    /// the same text.
     Printed,
 }
 
@@ -535,6 +546,7 @@ impl InlineDecode {
             Self::Codecs(hot) => BodyReadForms {
                 hot: hot.is_hot(codec),
                 cold: !hot.is_hot(codec),
+                cold_fields: !hot.is_hot(codec),
                 every: false,
                 entry: all.but(hot.sites_of(codec)),
             },

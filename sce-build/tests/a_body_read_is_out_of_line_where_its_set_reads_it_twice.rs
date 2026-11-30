@@ -70,6 +70,101 @@ fn rust_with(name: &str, options: &ForgeCompileOptions) -> String {
     .join("\n")
 }
 
+/// The path every field form out of line is called by, which a body outside the
+/// hot closure reads and writes its fields through (docs/adr/0173 decision 3).
+const COLD: &str = "::sce_forge_runtime::cold::";
+
+/// `code` with each field form out of line put back as the form an entry point
+/// holds with no codec named (docs/adr/0140): the take of one byte, the ZInt
+/// reads, the take of a byte string, and the writes of a byte, a ZInt, a text
+/// and a byte string's run. A form it does not know is left as it is, and
+/// refused.
+fn in_place(code: &str) -> String {
+    const RUN: &str = "for _s in ::sce_forge_runtime::codec::ByteRun::slices(";
+    let mut out: Vec<String> = Vec::new();
+    let mut lines = code.lines();
+    while let Some(line) = lines.next() {
+        let trimmed = line.trim_start();
+        let indent = &line[..line.len() - trimmed.len()];
+        // A byte string written slice by slice is written by its run's own write.
+        if let Some(run) = trimmed
+            .strip_prefix(RUN)
+            .and_then(|rest| rest.strip_suffix(".inner()) {"))
+        {
+            assert_eq!(
+                (lines.next().map(str::trim), lines.next().map(str::trim)),
+                (
+                    Some("::sce_forge_runtime::cold::put_slice(w, _s)?;"),
+                    Some("}")
+                ),
+                "a run written slice by slice is written otherwise than by the cold slice \
+                 write:\n{code}"
+            );
+            out.push(format!("{indent}{run}.write_to(w)?;"));
+            continue;
+        }
+        out.push(vle_write_in_place(line));
+    }
+    let mut text = out.join("\n");
+    for (cold, held) in [
+        (
+            "[::sce_forge_runtime::cold::read_u8(cursor)]",
+            "cursor.take_array::<1>()",
+        ),
+        (
+            "::sce_forge_runtime::cold::read_vle_u16(cursor)",
+            "cursor.read_vle_u16()",
+        ),
+        (
+            "::sce_forge_runtime::cold::read_vle_u32(cursor)",
+            "cursor.read_vle_u32()",
+        ),
+        (
+            "::sce_forge_runtime::cold::read_vle_u64(cursor)",
+            "cursor.read_vle_u64()",
+        ),
+        (
+            "::sce_forge_runtime::cold::take_slice(cursor, ",
+            "cursor.take_slice(",
+        ),
+        ("::sce_forge_runtime::cold::put_u8(w, ", "w.write_u8("),
+        ("::sce_forge_runtime::cold::put_slice(w, ", "w.write_bytes("),
+    ] {
+        text = text.replace(cold, held);
+    }
+    assert!(
+        !text.contains(COLD),
+        "a field form out of line is none this test knows:\n{text}"
+    );
+    text
+}
+
+/// `line` with the cold write of a ZInt it holds put back as the sink's write of
+/// the field's width: `cold::put_vle(w, VALUE, BITS)?;`, a narrower value
+/// widened by `u64::from`, is `w.write_vle_uBITS(VALUE)?;`.
+fn vle_write_in_place(line: &str) -> String {
+    const PUT: &str = "::sce_forge_runtime::cold::put_vle(w, ";
+    let Some(at) = line.find(PUT) else {
+        return line.to_string();
+    };
+    let rest = &line[at + PUT.len()..];
+    let end = rest
+        .find(")?;")
+        .unwrap_or_else(|| panic!("a cold ZInt write ends otherwise than `)?;`: {line}"));
+    let (value, bits) = rest[..end]
+        .rsplit_once(", ")
+        .unwrap_or_else(|| panic!("a cold ZInt write names no width: {line}"));
+    let value = value
+        .strip_prefix("u64::from(")
+        .and_then(|widened| widened.strip_suffix(')'))
+        .unwrap_or(value);
+    format!(
+        "{}w.write_vle_u{bits}({value}){}",
+        &line[..at],
+        &rest[end + 1..]
+    )
+}
+
 /// Each method `name` the code declares: the line before its signature,
 /// trimmed, and its body.
 fn methods<'c>(code: &'c str, name: &str) -> Vec<(&'c str, &'c str)> {
@@ -442,8 +537,9 @@ fn a_hot_body_is_held_in_place_and_its_entry_points_keep_the_rule_of_its_cold_si
 }
 
 /// A codec the build does not name and no hot body reads keeps the rule of its
-/// sites, and prints what it prints with no codec named: a hot codec makes the
-/// codecs it reads hot, never the codecs that read it (docs/adr/0137,
+/// sites, and prints what it prints with no codec named but for its fields,
+/// which it reads and writes out of line (docs/adr/0173 decision 3): a hot codec
+/// makes the codecs it reads hot, never the codecs that read it (docs/adr/0137,
 /// docs/adr/0140).
 #[test]
 fn a_codec_no_hot_body_reads_keeps_the_rule_of_its_sites() {
@@ -468,11 +564,22 @@ fn a_codec_no_hot_body_reads_keeps_the_rule_of_its_sites() {
         "codec_zenoh_ext_entry is not hot and its view, read from two sites, is not \
          out of line:\n{body}"
     );
+    assert!(
+        code.contains("let raw = [::sce_forge_runtime::cold::read_u8(cursor)];")
+            && code.contains("::sce_forge_runtime::cold::put_u8(w, _c_header)?;"),
+        "codec_zenoh_ext_entry, which no hot body reads, does not read and write its header \
+         out of line:\n{code}"
+    );
+    let plain = rust_with("codec_zenoh_ext_entry", &cold);
+    assert!(
+        !plain.contains(COLD),
+        "codec_zenoh_ext_entry with no codec named reads a field out of line:\n{plain}"
+    );
     assert_eq!(
-        code,
-        rust_with("codec_zenoh_ext_entry", &cold),
+        in_place(&code),
+        in_place(&plain),
         "codec_zenoh_ext_entry, which no hot body reads, prints otherwise than with no \
-         codec named"
+         codec named, its fields aside"
     );
 
     // The ZInt extension is cold and read by the walker over its table
@@ -697,8 +804,9 @@ fn the_hot_closure_is_transitive_and_a_hot_site_calls_no_entry_point() {
 }
 
 /// A hot body's form held in place reads its ZInts by the frame reader's reads
-/// held in place, and its entry point, as any other body, by the reader's one
-/// read out of line (docs/adr/0140).
+/// held in place, and its entry point by the reader's one read out of line
+/// (docs/adr/0140); a body outside the hot closure reads each by the runtime's
+/// read out of line (docs/adr/0173 decision 3).
 #[test]
 fn a_hot_body_reads_its_zints_held_in_place() {
     let sites = sites_of(&["codec_zenoh_oam.scxml"], false);
@@ -727,11 +835,19 @@ fn a_hot_body_reads_its_zints_held_in_place() {
         "codec_zenoh_ext_zint with no codec named does not call the reader's one ZInt \
          read:\n{code}"
     );
-    // The frame, not hot, reads its own ZInt by the call.
+    // The frame, not hot, reads its own ZInt by the runtime's read out of
+    // line, and writes it by the runtime's write.
     let code = rust_with("codec_zenoh_oam", &hot);
     assert!(
-        code.contains("cursor.read_vle_u16()") && !code.contains("read_vle_u16_inline"),
-        "the cold codec_zenoh_oam does not call the reader's ZInt read:\n{code}"
+        code.contains("let id = ::sce_forge_runtime::cold::read_vle_u16(cursor);")
+            && !code.contains("cursor.read_vle_u16")
+            && !code.contains("read_vle_u16_inline"),
+        "the cold codec_zenoh_oam does not call the runtime's ZInt read:\n{code}"
+    );
+    assert!(
+        code.contains("::sce_forge_runtime::cold::put_vle(w, u64::from(src.id()), 16)?;")
+            && !code.contains("w.write_vle_u16("),
+        "the cold codec_zenoh_oam does not call the runtime's ZInt write:\n{code}"
     );
 }
 
@@ -806,8 +922,9 @@ fn a_body_within_a_length_is_read_held_in_place_at_a_hot_site() {
 }
 
 /// A codec outside the hot closure prints what it prints with no codec named,
-/// with its view and without: the forms held in place are printed for hot
-/// bodies alone, a cold scan of a hot entry's chain reads by the list's one
+/// with its view and without, but for its fields, which it reads and writes out
+/// of line (docs/adr/0173 decision 3): the forms held in place are printed for
+/// hot bodies alone, a cold scan of a hot entry's chain reads by the list's one
 /// walk, and no golden of a build that names none moves (docs/adr/0140). A cold
 /// codec read by the walker over the table of its fields declares what it
 /// declares with no codec named, and only its read differs (docs/adr/0155).
@@ -843,10 +960,16 @@ fn a_codec_outside_the_hot_closure_prints_what_it_printed() {
                      codec named (views: {views})"
                 );
             } else {
+                assert!(
+                    code.contains(COLD) && !plain.contains(COLD),
+                    "{name}, outside the hot closure, reads its fields otherwise than out of \
+                     line, or does with no codec named (views: {views}):\n{code}"
+                );
                 assert_eq!(
-                    code, plain,
-                    "{name}, outside the hot closure, prints otherwise than with no codec named \
-                     (views: {views})"
+                    in_place(&code),
+                    in_place(&plain),
+                    "{name}, outside the hot closure, prints otherwise than with no codec named, \
+                     its fields aside (views: {views})"
                 );
             }
         }

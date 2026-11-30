@@ -12300,6 +12300,10 @@ const STORAGE_PARAM: &str = "S";
 /// through — cursor, sink, storage policy and projectors alike.
 const RUNTIME_CODEC: &str = "::sce_forge_runtime::codec";
 
+/// Module path of the field forms a body outside a build's hot closure reads
+/// and writes each field through (docs/adr/0173 decision 3).
+const RUNTIME_COLD: &str = "::sce_forge_runtime::cold";
+
 /// Borrowed→owned projection at an explicit storage profile. Named after the
 /// standard library's allocator parameterisation (`Box::new_in`,
 /// `Vec::with_capacity_in`): the plain `try_into_owned` is the same
@@ -14692,9 +14696,22 @@ struct CodecForms {
 /// each of its reads, which calls the forms held in place where they are called
 /// (`read_into_inline`, `read_vle_u16_inline`, ...). So a cold read of a hot
 /// body expands no hot body, and a hot read calls nothing out of line.
+///
+/// The entry points of a body outside the hot closure of a build that names
+/// its hot roots are a cold site too, and read and write each byte, ZInt and
+/// byte string through the runtime's field forms out of line
+/// (`sce_forge_runtime::cold`, docs/adr/0173 decision 3); every other entry
+/// point keeps the field forms of ADR 0140. Which one a codec's entry points
+/// are is the one fact its fields are printed by, read and write alike.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ReadSite {
+    /// An entry point of a body on the build's hot path, or of any body of a
+    /// build that names no hot root.
+    Entry,
+    /// An entry point of a body outside the hot closure of a build that names
+    /// its hot roots ([`crate::forge::body_reads::BodyReadForms::cold_fields`]).
     Cold,
+    /// A form held in place of a body on the build's hot path.
     Hot,
 }
 
@@ -14705,8 +14722,42 @@ impl ReadSite {
     /// the suffix of [`Self::Hot`].
     const fn suffix(self) -> &'static str {
         match self {
-            Self::Cold => "",
+            Self::Entry | Self::Cold => "",
             Self::Hot => "_inline",
+        }
+    }
+
+    /// The Rust expression a body at this site takes the `n` bytes of a
+    /// fixed-width field from the reader `cursor` by, which the field's value
+    /// is read off by constant indexes (`raw[k]`): an array of them. One byte
+    /// of a cold body is the runtime's read out of line; every other take is
+    /// the reader's own, whose count is in its type (docs/adr/0128).
+    fn rust_take_array(self, n: u32) -> String {
+        match (self, n) {
+            (Self::Cold, 1) => format!("[{RUNTIME_COLD}::read_u8(cursor)]"),
+            _ => format!("cursor.take_array::<{n}>()"),
+        }
+    }
+
+    /// The Rust expression a body at this site takes the `len` bytes of a byte
+    /// string or a text from the reader `cursor` by.
+    fn rust_take_slice(self, len: &str) -> String {
+        match self {
+            Self::Cold => format!("{RUNTIME_COLD}::take_slice(cursor, {len})"),
+            Self::Entry | Self::Hot => format!("cursor.take_slice({len})"),
+        }
+    }
+
+    /// The Rust expression a body at this site reads a ZInt of `width_bits`
+    /// from the reader `cursor` by: the runtime's read out of line in a cold
+    /// body, the reader's one read out of line at any other entry point, and
+    /// the reader's read held in place at a hot site (docs/adr/0140).
+    fn rust_read_vle(self, width_bits: u32) -> String {
+        match self {
+            Self::Cold => format!("{RUNTIME_COLD}::read_vle_u{width_bits}(cursor)"),
+            Self::Entry | Self::Hot => {
+                format!("cursor.read_vle_u{width_bits}{}()", self.suffix())
+            }
         }
     }
 }
@@ -14780,6 +14831,15 @@ fn render_codec(
         inline_encode,
         body_read,
     } = forms;
+    // docs/adr/0173 decision 3: the entry points of a Rust body outside the hot
+    // closure of a build that names its hot roots read and write each field out
+    // of line; every other entry point holds the field forms of ADR 0140. The
+    // one fact both the read and the write of every field are printed by.
+    let entry_site = if matches!(lang, crate::generator::Language::Rust) && body_read.cold_fields {
+        ReadSite::Cold
+    } else {
+        ReadSite::Entry
+    };
     if matches!(lang, crate::generator::Language::C11) {
         c11_refuse_a_field_it_cannot_hold(m)?;
     }
@@ -16704,7 +16764,7 @@ fn render_codec(
             })
             .collect::<Result<Vec<_>, _>>()
     };
-    let fields = fields_read_at(ReadSite::Cold)?;
+    let fields = fields_read_at(entry_site)?;
     // A body read on the build's hot path is printed a second time, in its
     // forms held in place, from the same fields read at hot sites.
     let held_fields = if body_read.hot {
@@ -18312,6 +18372,7 @@ fn render_codec(
                 owned: self_borrowed,
                 inline_encode,
                 table: cold_table.as_ref(),
+                site: entry_site,
             })
             .map_err(|rust_source::Unsupported(why)| {
                 ForgeError::from(GenerateError::unsupported_at(
@@ -24430,8 +24491,9 @@ fn codec_field_decode_local(id: &str, lang: crate::generator::Language) -> Strin
 ///
 /// `derived` names the numbers a C11 value holds no member of: the decode
 /// reads each into a local of its own and reads a length off it
-/// (docs/adr/0081 §3). `site` is where the body the field is read in reads
-/// its ZInts (docs/adr/0140).
+/// (docs/adr/0081 §3). `site` is where the body the field is read in stands
+/// (docs/adr/0140, docs/adr/0173 decision 3), which says how a Rust body reads
+/// its bytes, ZInts and byte strings.
 fn present_if_streaming_decode_stmt(
     l: &LangCtx,
     field: &CodecField,
@@ -24443,10 +24505,10 @@ fn present_if_streaming_decode_stmt(
     let lang = l.lang;
     match &field.bit_size {
         BitSize::Fixed { bits } => {
-            present_if_decode_fixed(l, field, fields, default_endian, *bits, derived)
+            present_if_decode_fixed(l, field, fields, default_endian, *bits, derived, site)
         }
-        BitSize::Tail => present_if_decode_tail(field, fields, lang, derived),
-        BitSize::LengthRef => present_if_decode_length_ref(field, fields, lang, derived),
+        BitSize::Tail => present_if_decode_tail(field, fields, lang, derived, site),
+        BitSize::LengthRef => present_if_decode_length_ref(field, fields, lang, derived, site),
         BitSize::Vle { width_bits } => {
             present_if_decode_vle(field, fields, lang, *width_bits, derived, site)
         }
@@ -24548,6 +24610,7 @@ fn present_if_decode_fixed(
     default_endian: Endian,
     bits: u32,
     derived: &c11_source::Derived,
+    site: ReadSite,
 ) -> String {
     use crate::generator::Language;
     let lang = l.lang;
@@ -24585,6 +24648,7 @@ fn present_if_decode_fixed(
     // (`python_field_local`).
     let id_owned = codec_field_decode_local(&field.id, lang);
     let id = id_owned.as_str();
+    let take = site.rust_take_array(n);
     match (lang, &field.present_if) {
         (Language::Swift, _) => no_swift_emitter("present_if_decode_fixed"),
         // Rust takes the field's bytes as an array (`SceReader::take_array`):
@@ -24592,10 +24656,12 @@ fn present_if_decode_fixed(
         // read no panic site naming the codec's file. With one, two codecs whose
         // decodes are the same body differ by that site alone, and are not
         // merged into one function. The take is total (docs/adr/0128): past the
-        // frame's end it is zeros and the reader holds the refusal.
+        // frame's end it is zeros and the reader holds the refusal. A byte of a
+        // cold body is the runtime's read out of line, as an array of one, which
+        // the same body indexes (docs/adr/0173 decision 3).
         (Language::Rust, None) => format!(
             "let {id} = {{\n            \
-                 let raw = cursor.take_array::<{n}>();\n            \
+                 let raw = {take};\n            \
                  {conv12}{body12}\n        \
              }};"
         ),
@@ -24603,7 +24669,7 @@ fn present_if_decode_fixed(
             let test = present_if_test_literal(fields, p, lang);
             format!(
                 "let {id} = if {test} {{\n            \
-                     let raw = cursor.take_array::<{n}>();\n            \
+                     let raw = {take};\n            \
                      {conv12}Some({body12})\n        \
                  }} else {{\n            \
                      None\n        \
@@ -24827,6 +24893,7 @@ fn present_if_decode_tail(
     fields: &[CodecField],
     lang: crate::generator::Language,
     derived: &c11_source::Derived,
+    site: ReadSite,
 ) -> String {
     use crate::generator::Language;
     let id_owned = codec_field_decode_local(&field.id, lang);
@@ -24835,12 +24902,14 @@ fn present_if_decode_tail(
     // a frame of the document (docs/adr/0077 §2).
     let indent = length_block_indent(lang, field.present_if.is_some());
     let guard = tail_bound_stmt(field, fields, "_n", lang, indent);
+    // The bytes a Rust body takes, as the site it stands at takes them.
+    let take = site.rust_take_slice("_n");
     match (lang, &field.present_if) {
         (Language::Swift, _) => no_swift_emitter("present_if_decode_tail"),
         (Language::Rust, None) => format!(
             "let {id} = {{\n            \
                  let _n = cursor.remaining();\n            {guard}\
-                 cursor.take_slice(_n)\n        \
+                 {take}\n        \
              }};"
         ),
         (Language::Rust, Some(p)) => {
@@ -24848,7 +24917,7 @@ fn present_if_decode_tail(
             format!(
                 "let {id} = if {test} {{\n            \
                      let _n = cursor.remaining();\n            {guard}\
-                     Some(cursor.take_slice(_n))\n        \
+                     Some({take})\n        \
                  }} else {{\n            \
                      None\n        \
                  }};"
@@ -25080,6 +25149,7 @@ fn present_if_decode_length_ref(
     fields: &[CodecField],
     lang: crate::generator::Language,
     derived: &c11_source::Derived,
+    site: ReadSite,
 ) -> String {
     use crate::generator::Language;
     let id_owned = codec_field_decode_local(&field.id, lang);
@@ -25104,9 +25174,9 @@ fn present_if_decode_length_ref(
             fields,
             len_field,
             sibling_gated,
-            arith,
             lang,
             derived,
+            site,
         );
     }
     // Per-language sibling value expression (inside the gated if-branch
@@ -25132,13 +25202,15 @@ fn present_if_decode_length_ref(
     // has no number for it (docs/adr/0077 §7).
     let c11_hold =
         |dst: &str, len: &str| c11_hold_bytes(field, fields, dst, len, "raw", "        ");
+    // The bytes a Rust body takes, as the site it stands at takes them.
+    let take = site.rust_take_slice("_n");
     match (lang, &field.present_if) {
         (Language::Swift, _) => no_swift_emitter("present_if_decode_length_ref"),
         (Language::Rust, None) => {
             format!(
                 "let {id} = {{\n            \
                      {count}\n            \
-                     cursor.take_slice(_n)\n        \
+                     {take}\n        \
                  }};"
             )
         }
@@ -25148,7 +25220,7 @@ fn present_if_decode_length_ref(
             format!(
                 "let {id} = {head} {{\n            \
                      {count}\n            \
-                     Some(cursor.take_slice(_n))\n        \
+                     Some({take})\n        \
                  }} else {{\n            \
                      None\n        \
                  }};"
@@ -25338,14 +25410,15 @@ fn present_if_decode_string_length_ref(
     fields: &[CodecField],
     len_field: &str,
     sibling_gated: bool,
-    arith: i32,
     lang: crate::generator::Language,
     derived: &c11_source::Derived,
+    site: ReadSite,
 ) -> String {
     use crate::generator::Language;
     let id_owned = codec_field_decode_local(&field.id, lang);
     let id = id_owned.as_str();
-    let _ = arith;
+    // The bytes a Rust body takes, as the site it stands at takes them.
+    let take = site.rust_take_slice("_n");
     // The length, checked against the field's bound and narrowed
     // (docs/adr/0077 §2), as the bytes form reads it.
     let count = length_count_stmts(
@@ -25363,7 +25436,7 @@ fn present_if_decode_string_length_ref(
             format!(
                 "let {id} = {{\n            \
                      {count}\n            \
-                     let raw = cursor.take_slice(_n);\n            \
+                     let raw = {take};\n            \
                      cursor.settle(core::str::from_utf8(raw).map_err(|_| CodecError::InvalidUtf8))\n        \
                  }};"
             )
@@ -25374,7 +25447,7 @@ fn present_if_decode_string_length_ref(
             format!(
                 "let {id} = {head} {{\n            \
                      {count}\n            \
-                     let raw = cursor.take_slice(_n);\n            \
+                     let raw = {take};\n            \
                      Some(cursor.settle(core::str::from_utf8(raw).map_err(|_| CodecError::InvalidUtf8)))\n        \
                  }} else {{\n            \
                      None\n        \
@@ -28596,8 +28669,10 @@ fn with_chain_has_decls(
 /// cursor, propagating `NeedMoreBytes` / `VleWidthOverflow` per the
 /// language's idiom (Result `?`, a `Decoded` answered as the decode's own,
 /// error pair, raise). A Rust body at a hot site reads it by the frame reader's
-/// read held in place, any other by the reader's one read out of line
-/// (docs/adr/0140); every other language has the one read.
+/// read held in place, a cold body by the runtime's read out of line, and any
+/// other by the reader's one read out of line (docs/adr/0140, docs/adr/0173
+/// decision 3: [`ReadSite::rust_read_vle`]); every other language has the one
+/// read.
 fn vle_decode_stmt(
     field_id: &str,
     width_bits: u32,
@@ -28605,14 +28680,10 @@ fn vle_decode_stmt(
     site: ReadSite,
 ) -> String {
     use crate::generator::Language;
-    let held = site.suffix();
     match (lang, width_bits) {
-        (Language::Rust, 16) =>
-            format!("let {field_id} = cursor.read_vle_u16{held}();"),
-        (Language::Rust, 32) =>
-            format!("let {field_id} = cursor.read_vle_u32{held}();"),
-        (Language::Rust, 64) =>
-            format!("let {field_id} = cursor.read_vle_u64{held}();"),
+        (Language::Rust, 16 | 32 | 64) => {
+            format!("let {field_id} = {};", site.rust_read_vle(width_bits))
+        }
         (Language::Cpp, n) => format!(
             "auto {field_id}_read = cursor.read_vle_u{n}();\n        \
              if (!{field_id}_read.has_value()) return {field_id}_read.error();\n        \

@@ -407,13 +407,13 @@ pub(super) fn list_walk(list: &WalkedList<'_>) -> ListWalkOf {
 }
 
 /// The walk the scan of the chain `list` reads its entries by in a body read at `site`
-/// (docs/adr/0140). At a cold site it is the list's walk ([`list_walk`]), which reads each
-/// entry by its entry point. At a hot one it reads each entry by its form held in place, as
-/// every read of a hot body does: the walk held in place the entry's module writes
-/// ([`entry_held_walk_name`]) where the list shares its entry's walk, the entry of a hot body
-/// being hot; and where the list has a walk of its own, one the parent's module writes beside
-/// it ([`held_walk_name`]), which carries from one entry to the next what the list's walk
-/// carries, by that walk's own `advance`.
+/// (docs/adr/0140). At a cold site, an entry point's, it is the list's walk
+/// ([`list_walk`]), which reads each entry by its entry point. At a hot one it reads each
+/// entry by its form held in place, as every read of a hot body does: the walk held in place
+/// the entry's module writes ([`entry_held_walk_name`]) where the list shares its entry's
+/// walk, the entry of a hot body being hot; and where the list has a walk of its own, one the
+/// parent's module writes beside it ([`held_walk_name`]), which carries from one entry to the
+/// next what the list's walk carries, by that walk's own `advance`.
 pub(super) fn scan_walk(list: &WalkedList<'_>, site: ReadSite) -> ScanWalk {
     let WalkedList {
         codec,
@@ -426,7 +426,7 @@ pub(super) fn scan_walk(list: &WalkedList<'_>, site: ReadSite) -> ScanWalk {
         ..
     } = *list;
     match (site, shared) {
-        (ReadSite::Cold, _) => ScanWalk {
+        (ReadSite::Entry | ReadSite::Cold, _) => ScanWalk {
             name: list_walk(list).ty,
             item: None,
         },
