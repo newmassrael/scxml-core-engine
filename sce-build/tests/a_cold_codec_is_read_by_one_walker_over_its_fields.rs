@@ -177,9 +177,9 @@ fn no_hot_body_calls_the_walker_and_a_cold_codec_of_rows_is_one_call_of_it() {
         }
         // docs/adr/0155 section 3: a cold table codec whose encode refuses no
         // value is written by one call of the runtime's writer over the same
-        // table, made with the numbers its encode derives; the key expression,
-        // whose suffix is gated by an input its encode holds the value to, can
-        // refuse a value and keeps its write printed.
+        // table, made with the numbers its encode derives; the key expression's
+        // input, which its value says by holding its suffix, is handed the
+        // writer as the value says it (docs/adr/0173 decision 2).
         for (name, call, derives) in [
             (
                 "codec_zenoh_msg_del",
@@ -200,6 +200,12 @@ fn no_hot_body_calls_the_walker_and_a_cold_codec_of_rows_is_one_call_of_it() {
                     "Derive { into: Bits::range(Source::Row(0), 7, 1), from: Derived::Present(4) },",
                     "Derive { into: Bits::whole(Source::Row(2)), from: Derived::Count(3) },",
                 ][..],
+            ),
+            (
+                "codec_zenoh_wireexpr",
+                "::sce_forge_runtime::codec::write_table(w, &CODEC_ZENOH_WIREEXPR_FIELDS, \
+                 &[u64::from(Self::input_n(src))], &CodecZenohWireexprRows(src))",
+                &["Derive { into: Bits::whole(Source::Row(1)), from: Derived::Count(2) },"][..],
             ),
         ] {
             let code = rust_with(name, &named);
@@ -287,11 +293,6 @@ fn no_hot_body_calls_the_walker_and_a_cold_codec_of_rows_is_one_call_of_it() {
             "a refusal of the bound of codec_zenoh_wireexpr's suffix returns before the field is \
              reset (views: {views}):\n{wireexpr}"
         );
-        assert!(
-            !wireexpr.contains("write_table(") && wireexpr.contains("FieldTable::new(ROWS)"),
-            "codec_zenoh_wireexpr can refuse a value and is written by the walker \
-             (views: {views}):\n{wireexpr}"
-        );
         assert_eq!(
             rust_with("codec_zenoh_request", &named),
             rust_with("codec_zenoh_request", &printed),
@@ -338,13 +339,13 @@ fn every_cold_codec_says_its_table_or_why_it_has_none() {
             "the cold {name} says something of a table with its cold codecs printed"
         );
     }
-    // The delete and the query are written by the one writer over their
-    // tables; the key expression's encode can refuse a value, and it says why
-    // its write stays printed.
+    // The delete, the query and the key expression are written by the one
+    // writer over their tables, the key expression handed the input its value
+    // says (docs/adr/0173 decision 2).
     for (name, written) in [
         ("codec_zenoh_msg_del", true),
         ("codec_zenoh_query", true),
-        ("codec_zenoh_wireexpr", false),
+        ("codec_zenoh_wireexpr", true),
     ] {
         assert!(
             matches!(

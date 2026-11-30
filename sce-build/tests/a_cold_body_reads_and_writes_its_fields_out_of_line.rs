@@ -73,9 +73,9 @@ const SET: [&str; 11] = [
 
 /// With the put named hot, no codec of its closure calls a cold form, and the
 /// put keeps its fields in place; every cold codec printed with no table calls
-/// them, and so do the cold request, which dispatches a variant and is no
-/// table, and the printed write of the key expression's table, with views and
-/// without.
+/// them, and so does the cold request, which dispatches a variant and is no
+/// table, with views and without. The key expression's table is written by
+/// the walker (docs/adr/0173 decision 2), which calls no cold form.
 #[test]
 fn a_cold_printed_body_calls_the_cold_forms_and_no_hot_body_does() {
     for views in [false, true] {
@@ -148,20 +148,14 @@ fn a_cold_printed_body_calls_the_cold_forms_and_no_hot_body_does() {
                 "the cold codec_zenoh_request holds `{held}` in place (views: {views}):\n{request}"
             );
         }
-        // The key expression is read by its table and its write, which can
-        // refuse a value, stays printed: that write is out of line, its text
-        // by one write of its UTF-8 bytes.
+        // The key expression is read and written by its table, handed the
+        // input its value says: neither calls a cold form.
         let wireexpr = rust_with("codec_zenoh_wireexpr", &tables);
-        for cold in [
-            "::sce_forge_runtime::cold::put_vle(w, src.id(), 64)?;",
-            "::sce_forge_runtime::cold::put_slice(w, _v.into_inner().as_bytes())?;",
-        ] {
-            assert!(
-                wireexpr.contains(cold),
-                "the printed write of codec_zenoh_wireexpr has no `{cold}` \
-                 (views: {views}):\n{wireexpr}"
-            );
-        }
+        assert!(
+            wireexpr.contains("::sce_forge_runtime::codec::write_table(w, ")
+                && !wireexpr.contains("::sce_forge_runtime::cold::put_"),
+            "codec_zenoh_wireexpr is not written by its table (views: {views}):\n{wireexpr}"
+        );
         // Printed with no table, the key expression takes its text out of line
         // and the query writes its parameters, a run of slices, one slice at a
         // time by the cold write.
@@ -189,6 +183,112 @@ fn a_cold_printed_body_calls_the_cold_forms_and_no_hot_body_does() {
             "the printed codec_zenoh_query writes its parameters by the run's own write \
              (views: {views}):\n{query}"
         );
+    }
+}
+
+/// A cold codec whose row a disjunction gates (`a || b`), which its table reads,
+/// and whose write stays printed for that reason (docs/adr/0155 section 2): a
+/// flags byte, a byte the first flag gates, a ZInt either flag opens, and a text
+/// a byte counts.
+const DISJUNCTION: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:encode-may-fail="true" sce:default-endian="big"
+       name="codec_cold_out_of_line">
+  <datamodel>
+    <sce:flags id="flags" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="wants_a" bit="0"/>
+      <sce:flag name="wants_b" bit="1"/>
+    </sce:flags>
+    <sce:field id="extra" sce:type="uint8" sce:byte="1" sce:bit-size="8"
+               sce:present-if="flags.wants_a"/>
+    <sce:field id="seq" sce:type="uint64" sce:byte="2" sce:bit-size="vle"
+               sce:present-if="flags.wants_a || flags.wants_b"/>
+    <sce:field id="name_len" sce:type="uint8" sce:byte="3" sce:bit-size="8"/>
+    <sce:field id="name" sce:type="string" sce:byte="4" sce:bit-size="length-ref"
+               sce:length-field="name_len" sce:max-size="32"/>
+  </datamodel>
+</scxml>
+"#;
+
+/// A hot root of the set the disjunction is generated in, which reads no
+/// other codec, so the disjunction is cold.
+const ROOT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_cold_out_of_line_root">
+  <datamodel>
+    <sce:field id="value" sce:type="uint64" sce:byte="0" sce:bit-size="vle"/>
+  </datamodel>
+</scxml>
+"#;
+
+/// A cold table whose write stays printed, for a disjunction its flags do
+/// not say alone, writes each byte, ZInt and text through the cold forms, with
+/// views and without.
+#[test]
+fn a_cold_tables_printed_write_calls_the_cold_forms() {
+    for views in [false, true] {
+        let dir = std::env::temp_dir().join(format!(
+            "sce_cold_out_of_line_{}_{views}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("a directory for the set");
+        let names = ["codec_cold_out_of_line_root", "codec_cold_out_of_line"];
+        for (name, text) in names.iter().zip([ROOT, DISJUNCTION]) {
+            std::fs::write(dir.join(format!("{name}.scxml")), text).expect("a document of the set");
+        }
+        let documents: Vec<String> = names
+            .iter()
+            .map(|name| dir.join(format!("{name}.scxml")).display().to_string())
+            .collect();
+        let sites = BodyReadSites::of_documents(&documents, &[], |_| views);
+        let hot = sites
+            .hot_codecs(["codec_cold_out_of_line_root"])
+            .unwrap_or_else(|e| panic!("codec_cold_out_of_line_root is a codec of the set: {e}"));
+        let tables = ForgeCompileOptions {
+            views,
+            inline_decode: InlineDecode::Codecs(hot),
+            body_reads: sites,
+            ..ForgeCompileOptions::default()
+        };
+        let output = sce_build::compile_forge_with_imports(
+            DISJUNCTION,
+            DocumentLabel::symmetric("codec_cold_out_of_line"),
+            Language::Rust,
+            &dir,
+            &tables,
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        let code = output
+            .unwrap_or_else(|e| panic!("codec_cold_out_of_line generates for Rust: {e}"))
+            .files
+            .into_iter()
+            .map(|(_, code)| code)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            code.contains("::read_table(cursor, &CODEC_COLD_OUT_OF_LINE_FIELDS, ")
+                && !code.contains("write_table("),
+            "codec_cold_out_of_line is not read by its table, or is written by it \
+             (views: {views}):\n{code}"
+        );
+        for cold in [
+            "::sce_forge_runtime::cold::put_u8(w, ",
+            "::sce_forge_runtime::cold::put_vle(w, ",
+            "::sce_forge_runtime::cold::put_slice(w, ",
+        ] {
+            assert!(
+                code.contains(cold),
+                "the printed write of codec_cold_out_of_line has no `{cold}` \
+                 (views: {views}):\n{code}"
+            );
+        }
+        for held in ["w.write_u8(", "w.write_vle_u64("] {
+            assert!(
+                !code.contains(held),
+                "the printed write of codec_cold_out_of_line holds `{held}` in place \
+                 (views: {views}):\n{code}"
+            );
+        }
     }
 }
 
