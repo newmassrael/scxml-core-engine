@@ -5653,6 +5653,25 @@ pub fn compile_forge_from_parsed(
             .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
     }
 
+    // docs/adr/0100 §1.1, §1.2: a document that imports a codec the backend
+    // refuses for a construct of identity dispatch is refused for it, since
+    // the unit its member names is not written. A codec is refused where it is
+    // rendered, after its own validators, in the same sentence
+    // (`identity_dispatch_refusal`).
+    if !matches!(parsed.document, forge::model::ForgeDocument::Codec(_)) {
+        if let Some(why) = forge::generator::imported_identity_dispatch_refusal(
+            language,
+            &parsed.document.kind().to_string(),
+            parsed.document.name(),
+            &import_ctx,
+        ) {
+            return Err(Located::in_file(
+                forge::error::ForgeError::from(forge::error::GenerateError::unsupported(why)),
+                label.diagnostic_label,
+            ));
+        }
+    }
+
     // A codec states whether its encode can refuse a value (docs/adr/0065):
     // the statement is held to the refusals the encode has, once, before any
     // language is rendered, for the reason the checks above give.
@@ -8564,6 +8583,21 @@ fn validate_and_enrich_imports(
                     &inner_base,
                     &mut view_visited,
                 );
+                // docs/adr/0100 §1.1, §1.2: whether the backend refuses the
+                // import for a construct of identity dispatch it does not
+                // print, and with what sentence, so the document that imports
+                // it is refused for it too. Read as the import is generated,
+                // its own imports resolved, which carries the refusal of a
+                // codec it holds at any depth.
+                if !forge::generator::prints_identity_dispatch(*language) {
+                    ctx.identity_dispatch_refused = codec_identity_dispatch_refusal_file(
+                        &source.path,
+                        &[],
+                        options,
+                        *language,
+                    )?
+                    .flatten();
+                }
                 // docs/adr/0081 step 4: whether the C++ backend prints the
                 // import from its plan, so a parent, a procedure or a
                 // validator reads its elements through accessors, reads a

@@ -369,3 +369,120 @@ fn a_chain_does_not_end_on_a_flag_its_entry_tag_covers() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The tree's fixtures, where the chain of tag-except entries is.
+fn resources() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/resources")
+}
+
+/// Every backend but Rust, each with the options its generation names: Go
+/// qualifies every import by its module.
+fn non_rust() -> Vec<(
+    sce_build::generator::Language,
+    sce_build::ForgeCompileOptions,
+)> {
+    use sce_build::generator::Language;
+    [
+        Language::Cpp,
+        Language::C11,
+        Language::Go,
+        Language::Kotlin,
+        Language::Python,
+        Language::Swift,
+    ]
+    .into_iter()
+    .map(|lang| {
+        let options = sce_build::ForgeCompileOptions {
+            go_module_prefix: matches!(lang, Language::Go)
+                .then(|| "example.com/generated".to_string()),
+            ..Default::default()
+        };
+        (lang, options)
+    })
+    .collect()
+}
+
+/// The sentence of a refusal by name, `generate/unsupported-feature`.
+fn unsupported(error: ForgeError) -> String {
+    match error {
+        ForgeError::Generate(boxed) => match *boxed {
+            sce_build::forge::error::GenerateError::UnsupportedFeature { detail, .. } => detail,
+            other => panic!("expected generate/unsupported-feature, got {other:?}"),
+        },
+        other => panic!("expected generate/unsupported-feature, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_codec_that_holds_a_tag_except_codec_is_refused_where_that_codec_is() {
+    let chain = resources().join("codec_variant_tag_except_chain.scxml");
+    for (lang, options) in non_rust() {
+        let refused = sce_build::compile_forge_file(&chain, lang, &[], &options)
+            .err()
+            .unwrap_or_else(|| panic!("{lang:?} wrote a chain of entries it does not write"));
+        let detail = unsupported(refused.error);
+        assert!(
+            detail.starts_with(&format!(
+                "codec 'codec_variant_tag_except_chain': the codec \
+                 `codec_variant_tag_except_plain` it imports is one the {lang:?} backend refuses ("
+            )),
+            "{lang:?}: {detail}"
+        );
+        assert!(detail.contains("tag-except"), "{lang:?}: {detail}");
+        // The conformance schedule reads the same sentence, so no lane runs a
+        // case of the chain where its backend refuses it.
+        let scheduled =
+            sce_build::codec_identity_dispatch_refusal_file(&chain, &[], &options, lang)
+                .expect("the chain reads")
+                .expect("the chain is a codec");
+        assert_eq!(scheduled.as_deref(), Some(detail.as_str()), "{lang:?}");
+    }
+    // Rust prints the construct, and so the chain that holds it.
+    let rust = sce_build::generator::Language::Rust;
+    let options = sce_build::ForgeCompileOptions::default();
+    if let Err(refused) = sce_build::compile_forge_file(&chain, rust, &[], &options) {
+        panic!(
+            "Rust prints the chain of tag-except entries: {:?}",
+            refused.error
+        );
+    }
+    assert_eq!(
+        sce_build::codec_identity_dispatch_refusal_file(&chain, &[], &options, rust)
+            .expect("the chain reads"),
+        Some(None)
+    );
+}
+
+#[test]
+fn a_document_that_imports_a_tag_except_codec_is_refused_where_that_codec_is() {
+    let validator = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="validator" version="1.0">
+  <sce:import src="codec_variant_tag_except_plain.scxml" kind="codec" as="frame"/>
+  <datamodel>
+    <data id="msgId" sce:type="uint8" sce:direction="in"
+          sce:range-min="0" sce:range-max="255"/>
+    <data id="valid" sce:type="bool" sce:direction="out"
+          sce:plausibility="msgId &lt;= 255"/>
+  </datamodel>
+</scxml>"#;
+    for (lang, options) in non_rust() {
+        let refused = sce_build::compile_forge_with_imports(
+            validator,
+            sce_build::DocumentLabel::symmetric("tag_except_validator"),
+            lang,
+            &resources(),
+            &options,
+        )
+        .err()
+        .unwrap_or_else(|| panic!("{lang:?} wrote a validator over a codec it does not write"));
+        let detail = unsupported(refused.error);
+        assert!(
+            detail.contains(&format!(
+                ": the codec `frame` it imports is one the {lang:?} backend refuses (codec \
+                 'codec_variant_tag_except_plain': "
+            )),
+            "{lang:?}: {detail}"
+        );
+    }
+}
