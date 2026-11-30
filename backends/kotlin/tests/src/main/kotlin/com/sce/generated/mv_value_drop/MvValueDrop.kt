@@ -19,6 +19,9 @@ package com.sce.generated.mv_value_drop
 
 import com.sce.generated.mv_value.*
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0x3877ca531470def5uL
+
 fun mvValueDrop(values: List<MvValuePayload>, gone: MvValuePayload): com.sce.forge.runtime.AlgorithmResult<List<MvValuePayload>> {
     // SCE_FORGE.md §3.4.1: a checked operation throws its failure, and this
     // boundary hands it to the caller as a value — never as an exception.

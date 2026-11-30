@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum CivilFromDays {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x337e511d4dd8a8ad
+
     public static func civilFromDays(_ days: Int64) throws(AlgorithmError) -> CivilDatePayload {
         let z: Int64 = (try Checked.add(days, 719468))
         let era: Int64 = (try Checked.div(z >= 0 ? z : (try Checked.sub(z, 146096)), 146097))

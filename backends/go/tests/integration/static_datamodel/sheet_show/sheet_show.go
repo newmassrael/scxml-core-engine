@@ -19,6 +19,10 @@ import (
 	sce_sheet_shown "github.com/newmassrael/sce-go-tests/integration/static_datamodel/sheet_shown"
 )
 
+// SceDocumentDigest is the digest of the document this unit is generated from
+// (docs/adr/0174): a unit that names this one by its path is held to it.
+const SceDocumentDigest uint64 = 0x1df72b4a2f6818b4
+
 func SheetShow(cells []sce_lww_cell.LwwCellPayload, trail []int64) (sceValue []sce_sheet_shown.SheetShownPayload, sceErr error) {
     // SCE_FORGE.md §3.4.1: each checked operation records a failure here, and
     // the statement around it returns it before the next statement runs.

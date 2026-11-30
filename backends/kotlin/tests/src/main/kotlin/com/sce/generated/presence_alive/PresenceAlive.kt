@@ -10,6 +10,9 @@
 
 package com.sce.generated.presence_alive
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0x83ee43d94e0d3254uL
+
 /** The event this schema types (`sce:event-name`), as a host names it. */
 const val EVENT_NAME: String = "presence.alive"
 

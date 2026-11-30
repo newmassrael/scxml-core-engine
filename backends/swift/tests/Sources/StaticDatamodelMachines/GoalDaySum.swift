@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum GoalDaySum {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0xb16744d0912b7100
+
     public static func goalDaySum(_ goals: [SchemaGoalPayload], _ instead: Int64) throws(AlgorithmError) -> Int64 {
         var sum: Int64 = 0
         for g in goals {

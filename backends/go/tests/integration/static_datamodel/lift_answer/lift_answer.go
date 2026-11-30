@@ -14,6 +14,10 @@ import (
 	sce_enum_lift_kind "github.com/newmassrael/sce-go-tests/integration/static_datamodel/enum_lift_kind"
 )
 
+// SceDocumentDigest is the digest of the document this unit is generated from
+// (docs/adr/0174): a unit that names this one by its path is held to it.
+const SceDocumentDigest uint64 = 0x62baaaee532ce056
+
 // EventName is the event this schema types (`sce:event-name`), as a host names it.
 const EventName string = "lift.answer"
 

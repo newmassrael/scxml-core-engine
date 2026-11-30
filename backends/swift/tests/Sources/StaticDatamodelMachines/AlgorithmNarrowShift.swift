@@ -14,6 +14,10 @@
 // cannot hide as it would hide a free function of the same name.
 
 public enum AlgorithmNarrowShift {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x770bd3897d32ee4f
+
     public static func algorithmNarrowShift(_ x: UInt8, _ h: Int16, _ n: UInt8, _ op: UInt8) -> Int64 {
         var r: Int64 = 0
         if op == 0 {

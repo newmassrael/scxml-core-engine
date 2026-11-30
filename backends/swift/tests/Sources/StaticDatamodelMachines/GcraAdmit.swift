@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum GcraAdmit {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x9cd05c4ff1bc721d
+
     public static func gcraAdmit(_ tat: Int64, _ now: Int64, _ cost: UInt32, _ interval: Int64, _ burst: UInt32) throws(AlgorithmError) -> GcraDecisionPayload {
         if !(cost >= 1 && interval >= 1 && burst >= 1 && cost <= burst) {
             throw AlgorithmError.precondition

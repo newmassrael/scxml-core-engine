@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum DayRepeat {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x6aa22236ff646cb0
+
     public static func dayRepeat(_ value: UInt8, _ count: UInt8) throws(AlgorithmError) -> [UInt8] {
         var out: [UInt8] = []
         out.reserveCapacity(4)

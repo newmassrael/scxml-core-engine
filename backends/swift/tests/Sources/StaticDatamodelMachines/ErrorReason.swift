@@ -160,3 +160,9 @@ public enum ErrorReason: UInt8, CaseIterable, Sendable {
         }
     }
 }
+
+extension ErrorReason {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x0897edfe9375a54d
+}

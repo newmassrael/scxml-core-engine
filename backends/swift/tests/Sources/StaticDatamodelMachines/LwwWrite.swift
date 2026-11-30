@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum LwwWrite {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x0fbddaacb0929e8a
+
     public static func lwwWrite(_ cells: [LwwCellPayload], _ write: LwwCellPayload) throws(AlgorithmError) -> [LwwCellPayload] {
         var out: [LwwCellPayload] = []
         out.reserveCapacity(256)

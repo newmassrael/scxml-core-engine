@@ -14,6 +14,10 @@
 // cannot hide as it would hide a free function of the same name.
 
 public enum PolicyScalarLayer {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x2be8f39c87217f11
+
     public static func policyScalarLayer(_ base: PolicyScalarSettingsPayload, _ over: PolicyScalarSettingsPayload, _ mask: UInt64) -> PolicyScalarSettingsPayload {
         let out: PolicyScalarSettingsPayload = PolicyScalarSettingsPayload(strict: over.strict || base.strict, limitDays: mask & 1 != 0 ? over.limitDays : base.limitDays, burst: mask & 2 != 0 ? over.burst : base.burst, locked: mask & 4 != 0 ? over.locked : base.locked)
         return out

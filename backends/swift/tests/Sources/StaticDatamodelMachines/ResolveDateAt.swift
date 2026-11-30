@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum ResolveDateAt {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x16f3a724053df912
+
     public static func resolveDateAt(_ today: Int64, _ expressions: [DateExpression], _ at: UInt32) throws(AlgorithmError) -> Int64? {
         let picked: DateExpression = (try Checked.at(expressions, at))
         return (try ResolveDate.resolveDate(today, picked))

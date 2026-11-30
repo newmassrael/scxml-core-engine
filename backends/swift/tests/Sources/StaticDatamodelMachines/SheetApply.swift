@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum SheetApply {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0xc256a2f7d424bb75
+
     public static func sheetApply(_ op: UInt8, _ a: Int64, _ b: Int64) throws(AlgorithmError) -> SheetValuePayload {
         let top: Int64 = 9223372036854775807
         let bottom: Int64 = (try Checked.sub(try Checked.neg(top), 1))

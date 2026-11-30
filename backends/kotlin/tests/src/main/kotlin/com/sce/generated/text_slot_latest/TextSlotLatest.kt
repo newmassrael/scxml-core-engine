@@ -19,6 +19,9 @@ package com.sce.generated.text_slot_latest
 
 import com.sce.generated.text_slot.*
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0xffaa190a07e30df2uL
+
 fun textSlotLatest(a: TextSlotPayload, b: TextSlotPayload): TextSlotPayload {
     var out = TextSlotPayload(slot = a.slot, version = a.version, text = a.text)
     if (b.version > a.version) {

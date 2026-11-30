@@ -9,6 +9,9 @@
 
 package com.sce.generated.payload_codec
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0xcf8902a992935abbuL
+
 @OptIn(ExperimentalUnsignedTypes::class)
 enum class PayloadCodec(val raw: UByte) {
     NONE(0u.toUByte()),

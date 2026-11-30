@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum CausalAdmit {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x2f8adebf1d7b3f79
+
     public static func causalAdmit(_ delivered: [CausalEntryPayload], _ dot: CausalEntryPayload, _ context: [CausalEntryPayload]) throws(AlgorithmError) -> CausalAdmission {
         var seen: UInt64 = 0
         for mine in delivered {

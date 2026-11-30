@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum UndoSetReadds {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0xca826033e63ba3fd
+
     public static func undoSetReadds(_ batchTombstones: [OrsetEntryPayload], _ live: [OrsetEntryPayload]) throws(AlgorithmError) -> [UInt64] {
         if !(batchTombstones.count <= 256) {
             throw AlgorithmError.precondition

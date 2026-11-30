@@ -11,6 +11,9 @@
 package com.sce.generated.event_shapes
 import com.sce.generated.union_shape.*
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0xa2a41f9c114721c6uL
+
 /** The event this schema types (`sce:event-name`), as a host names it. */
 const val EVENT_NAME: String = "shapes.sent"
 

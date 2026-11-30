@@ -21,6 +21,9 @@ import com.sce.generated.lww_cell.*
 import com.sce.generated.hlc_timestamp.*
 import com.sce.generated.hlc_compare.*
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0x0fbddaacb0929e8auL
+
 fun lwwWrite(cells: List<LwwCellPayload>, write: LwwCellPayload): com.sce.forge.runtime.AlgorithmResult<List<LwwCellPayload>> {
     // SCE_FORGE.md §3.4.1: a checked operation throws its failure, and this
     // boundary hands it to the caller as a value — never as an exception.

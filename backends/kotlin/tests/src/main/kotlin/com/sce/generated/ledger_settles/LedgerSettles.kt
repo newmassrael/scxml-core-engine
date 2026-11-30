@@ -19,6 +19,9 @@ package com.sce.generated.ledger_settles
 
 import com.sce.generated.enum_item_status.*
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0xda008e408cd55b29uL
+
 fun ledgerSettles(status: EnumItemStatus, amount: Int): Boolean {
     return status == EnumItemStatus.DONE && amount > 0
 }

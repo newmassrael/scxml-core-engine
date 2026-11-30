@@ -8,6 +8,11 @@
 // Runtime: none
 // Do not edit — regenerate from the source SCXML file.
 
+/// The digest of the document this unit is generated from (docs/adr/0174): a unit
+/// that names this one by its path is held to it where the two are compiled.
+#[allow(dead_code)]
+pub const SCE_DOCUMENT_DIGEST: u64 = 0x6e3fa3ae1d1df10d;
+
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CausalAdmission {

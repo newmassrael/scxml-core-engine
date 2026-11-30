@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum TextSlotRetitled {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x8efa6e5bdb979d7a
+
     public static func textSlotRetitled(_ slots: [TextSlotPayload]) throws(AlgorithmError) -> [TextSlotPayload] {
         var out: [TextSlotPayload] = []
         out.reserveCapacity(16)

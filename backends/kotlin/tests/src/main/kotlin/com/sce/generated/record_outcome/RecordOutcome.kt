@@ -9,6 +9,9 @@
 
 package com.sce.generated.record_outcome
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0xba163df4f9edf81auL
+
 @OptIn(ExperimentalUnsignedTypes::class)
 enum class RecordOutcome(val raw: UByte) {
     NONE(0u.toUByte()),

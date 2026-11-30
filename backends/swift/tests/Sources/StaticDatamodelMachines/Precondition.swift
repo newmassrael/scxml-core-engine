@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum Precondition {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x19461e3b36deb3f9
+
     public static func precondition(_ exists: Bool, _ readOnly: Bool, _ ifMatch: UInt8, _ ifUnmodifiedSince: UInt8, _ ifNoneMatch: UInt8, _ ifModifiedSince: UInt8) throws(AlgorithmError) -> UInt16 {
         if !(ifMatch <= 3 && ifUnmodifiedSince <= 2 && ifNoneMatch <= 3 && ifModifiedSince <= 2) {
             throw AlgorithmError.precondition

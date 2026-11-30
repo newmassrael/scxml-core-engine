@@ -17,6 +17,9 @@
 
 package com.sce.generated.retry_jittered
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0x3797620416941e87uL
+
 fun retryJittered(baseMs: Long, jitterPct: Long, draw: Long): com.sce.forge.runtime.AlgorithmResult<Long> {
     // SCE_FORGE.md §3.4.1: a checked operation throws its failure, and this
     // boundary hands it to the caller as a value — never as an exception.

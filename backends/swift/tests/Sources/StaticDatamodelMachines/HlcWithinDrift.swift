@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum HlcWithinDrift {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0xb2cf10fca5e63646
+
     public static func hlcWithinDrift(_ wallTime: Int64, _ now: Int64, _ maxDrift: Int64) throws(AlgorithmError) -> Bool {
         if !(maxDrift >= 0) {
             throw AlgorithmError.precondition

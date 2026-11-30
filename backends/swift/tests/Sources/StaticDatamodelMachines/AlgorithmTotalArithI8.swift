@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum AlgorithmTotalArithI8 {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0xf60781cedece9e40
+
     public static func algorithmTotalArithI8(_ a: Int32, _ b: Int32, _ op: UInt8) -> Int32 {
         var r: Int8 = 0
         if a >= -128 && a <= 127 && b >= -128 && b <= 127 {

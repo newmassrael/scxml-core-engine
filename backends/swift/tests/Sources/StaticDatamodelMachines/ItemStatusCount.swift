@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum ItemStatusCount {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x7a884975aff1e186
+
     public static func itemStatusCount(_ items: [SchemaItemPayload], _ status: EnumItemStatus) throws(AlgorithmError) -> UInt32 {
         var count: UInt32 = 0
         for e in items {

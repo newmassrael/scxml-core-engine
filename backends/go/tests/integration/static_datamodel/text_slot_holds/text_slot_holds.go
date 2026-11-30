@@ -17,6 +17,10 @@ import (
 	sce_text_slot "github.com/newmassrael/sce-go-tests/integration/static_datamodel/text_slot"
 )
 
+// SceDocumentDigest is the digest of the document this unit is generated from
+// (docs/adr/0174): a unit that names this one by its path is held to it.
+const SceDocumentDigest uint64 = 0x62e099c55c3af43d
+
 func TextSlotHolds(slots []sce_text_slot.TextSlotPayload, probe sce_text_slot.TextSlotPayload) bool {
     var found bool = false
     for _, s := range slots {

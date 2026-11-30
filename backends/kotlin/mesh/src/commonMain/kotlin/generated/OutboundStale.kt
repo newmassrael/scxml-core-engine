@@ -17,6 +17,9 @@
 
 package com.sce.generated.outbound_stale
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0xf2dc9b546278dd4fuL
+
 fun outboundStale(enqueuedAtMs: Long, now: Long, maxAgeMs: Long): com.sce.forge.runtime.AlgorithmResult<Boolean> {
     // SCE_FORGE.md §3.4.1: a checked operation throws its failure, and this
     // boundary hands it to the caller as a value — never as an exception.

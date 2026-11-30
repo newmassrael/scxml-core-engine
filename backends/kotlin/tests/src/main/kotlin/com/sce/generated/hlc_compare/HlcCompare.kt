@@ -19,6 +19,9 @@ package com.sce.generated.hlc_compare
 
 import com.sce.generated.hlc_timestamp.*
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0x436eea8c8d015040uL
+
 fun hlcCompare(a: HlcTimestampPayload, b: HlcTimestampPayload): Int {
     if (a.wallTime != b.wallTime) {
         return if (a.wallTime < b.wallTime) -1 else 1

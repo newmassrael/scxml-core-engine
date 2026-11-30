@@ -17,6 +17,10 @@ import (
 	sce_schema_entry "github.com/newmassrael/sce-go-tests/integration/static_datamodel/schema_entry"
 )
 
+// SceDocumentDigest is the digest of the document this unit is generated from
+// (docs/adr/0174): a unit that names this one by its path is held to it.
+const SceDocumentDigest uint64 = 0xa4d51341b4c2faa9
+
 func LedgerLine(id uint32, amount int32) sce_schema_entry.SchemaEntryPayload {
     out := sce_schema_entry.SchemaEntryPayload{Id: id, Amount: amount}
     return out

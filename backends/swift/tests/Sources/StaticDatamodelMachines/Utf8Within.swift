@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum Utf8Within {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x1cda66b192590ab8
+
     public static func utf8Within(_ data: [UInt8], _ limit: UInt32) throws(AlgorithmError) -> Bool {
         return (try Utf8Length.utf8Length(data)) <= limit
     }

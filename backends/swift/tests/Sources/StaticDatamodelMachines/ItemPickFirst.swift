@@ -14,6 +14,10 @@
 // cannot hide as it would hide a free function of the same name.
 
 public enum ItemPickFirst {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x201c2cab5ec09a03
+
     public static func itemPickFirst(_ items: [SchemaItemPickPayload], _ least: Int32) -> SchemaItemPickPayload? {
         var found: SchemaItemPickPayload? = nil
         for it in items {

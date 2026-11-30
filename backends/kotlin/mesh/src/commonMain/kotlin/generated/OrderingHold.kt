@@ -19,6 +19,9 @@ package com.sce.generated.ordering_hold
 
 import com.sce.generated.ordering_slot.*
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0x8e245fa2a03ee328uL
+
 fun orderingHold(pending: List<OrderingSlotPayload>, seq: ULong, now: Long): List<OrderingSlotPayload> {
     var arrived = OrderingSlotPayload(seq = seq, arrivedAtMs = now)
     val out = ArrayList<OrderingSlotPayload>(256)

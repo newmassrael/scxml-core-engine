@@ -14,6 +14,11 @@
 
 use super::ordering_slot;
 
+/// The digest of the document this unit is generated from (docs/adr/0174): a unit
+/// that names this one by its path is held to it where the two are compiled.
+#[allow(dead_code)]
+pub const SCE_DOCUMENT_DIGEST: u64 = 0x6be628dc74cbb60a;
+
 #[allow(clippy::all)]
 #[allow(unused_assignments)]
 #[inline]

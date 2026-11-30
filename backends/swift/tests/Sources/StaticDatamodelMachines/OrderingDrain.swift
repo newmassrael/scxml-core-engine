@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum OrderingDrain {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0xfa2a47710643a158
+
     public static func orderingDrain(_ pending: [OrderingSlotPayload], _ start: UInt64) throws(AlgorithmError) -> UInt64 {
         var next: UInt64 = start
         for slot in pending {

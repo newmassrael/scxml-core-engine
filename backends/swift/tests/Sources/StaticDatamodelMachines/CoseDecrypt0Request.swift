@@ -13,6 +13,10 @@ import SceForgeRuntime
 /// The event this schema types and its revision, as a host names them. A caseless
 /// enum of the module, as an algorithm's is, so two schemas never share a constant.
 public enum CoseDecrypt0Request {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0xa5747d44d5348d47
+
     /// The event this schema types (`sce:event-name`).
     public static let eventName: String = "host.cose.decrypt0.request"
 

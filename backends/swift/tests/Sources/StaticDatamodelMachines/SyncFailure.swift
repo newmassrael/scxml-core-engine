@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum SyncFailure {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0xf3af64041ca98225
+
     public static func syncFailure(_ kind: UInt8, _ status: Int32) throws(AlgorithmError) -> UInt8 {
         if !(kind >= 1 && kind <= 9) {
             throw AlgorithmError.precondition

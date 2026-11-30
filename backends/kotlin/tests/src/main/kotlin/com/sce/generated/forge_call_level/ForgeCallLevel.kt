@@ -9,6 +9,9 @@
 
 package com.sce.generated.forge_call_level
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0x4b0c923a497c951duL
+
 @OptIn(ExperimentalUnsignedTypes::class)
 enum class ForgeCallLevel(val raw: UByte) {
     LIGHT(10u.toUByte()),

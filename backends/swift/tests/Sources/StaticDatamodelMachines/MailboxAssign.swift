@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum MailboxAssign {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0xbb7857d7d1f4365f
+
     public static func mailboxAssign(_ queue: [MailboxSlotPayload], _ counter: Int64, _ hi: UInt64, _ lo: UInt64) throws(AlgorithmError) -> Int64 {
         if !(counter >= 0 && counter < 9223372036854775807) {
             throw AlgorithmError.precondition

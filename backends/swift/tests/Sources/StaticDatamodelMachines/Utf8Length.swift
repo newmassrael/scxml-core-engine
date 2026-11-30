@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum Utf8Length {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x98d83726c9ba130c
+
     public static func utf8Length(_ data: [UInt8]) throws(AlgorithmError) -> UInt32 {
         let n: UInt32 = UInt32(truncatingIfNeeded: data.count)
         var i: UInt32 = 0

@@ -11,6 +11,10 @@
 from enum import IntEnum
 from typing import Optional
 
+# The digest of the document this unit is generated from (docs/adr/0174): a unit
+# that names this one by its path is held to it.
+SCE_DOCUMENT_DIGEST: int = 0x23b734cba3b99db6
+
 
 class ErrorReason(IntEnum):
     EXPRESSION_FAILED = 1

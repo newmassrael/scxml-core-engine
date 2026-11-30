@@ -10,6 +10,9 @@
 
 package com.sce.generated.kv_next_key_request
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0x381fc3ff26f6dafduL
+
 /** The event this schema types (`sce:event-name`), as a host names it. */
 const val EVENT_NAME: String = "host.kv.next_key.request"
 

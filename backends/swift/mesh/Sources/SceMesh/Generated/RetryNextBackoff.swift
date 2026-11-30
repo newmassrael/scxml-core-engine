@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum RetryNextBackoff {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x2e0fe61249733536
+
     public static func retryNextBackoff(_ prevMs: Int64, _ multiplier: Double, _ maxMs: Int64) throws(AlgorithmError) -> Int64 {
         if !(multiplier >= 1.0 && prevMs > 0 && maxMs >= prevMs) {
             throw AlgorithmError.precondition

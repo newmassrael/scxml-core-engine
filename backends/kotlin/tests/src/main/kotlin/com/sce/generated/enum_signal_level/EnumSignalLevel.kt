@@ -9,6 +9,9 @@
 
 package com.sce.generated.enum_signal_level
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0x1892885437474185uL
+
 @OptIn(ExperimentalUnsignedTypes::class)
 enum class EnumSignalLevel(val raw: UByte) {
     LOW(0u.toUByte()),

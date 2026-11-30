@@ -19,6 +19,9 @@ package com.sce.generated.orset_live
 
 import com.sce.generated.orset_entry.*
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0x1e710ad1353cf753uL
+
 fun orsetLive(adds: List<OrsetEntryPayload>, tombstones: List<OrsetEntryPayload>): com.sce.forge.runtime.AlgorithmResult<List<OrsetEntryPayload>> {
     // SCE_FORGE.md §3.4.1: a checked operation throws its failure, and this
     // boundary hands it to the caller as a value — never as an exception.

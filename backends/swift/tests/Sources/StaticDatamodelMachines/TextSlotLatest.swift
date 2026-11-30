@@ -14,6 +14,10 @@
 // cannot hide as it would hide a free function of the same name.
 
 public enum TextSlotLatest {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0xffaa190a07e30df2
+
     public static func textSlotLatest(_ a: TextSlotPayload, _ b: TextSlotPayload) -> TextSlotPayload {
         var out: TextSlotPayload = TextSlotPayload(slot: a.slot, version: a.version, text: a.text)
         if b.version > a.version {

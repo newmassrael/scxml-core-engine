@@ -18,6 +18,10 @@ import (
 	sce_schema_item_pick "github.com/newmassrael/sce-go-tests/integration/static_datamodel/schema_item_pick"
 )
 
+// SceDocumentDigest is the digest of the document this unit is generated from
+// (docs/adr/0174): a unit that names this one by its path is held to it.
+const SceDocumentDigest uint64 = 0x201c2cab5ec09a03
+
 func ItemPickFirst(items []sce_schema_item_pick.SchemaItemPickPayload, least int32) optional.Of[sce_schema_item_pick.SchemaItemPickPayload] {
     var found optional.Of[sce_schema_item_pick.SchemaItemPickPayload] = optional.None[sce_schema_item_pick.SchemaItemPickPayload]()
     for _, it := range items {

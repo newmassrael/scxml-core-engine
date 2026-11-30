@@ -11,6 +11,10 @@
 #ifndef SCE_FORGE_PAYLOAD_CODEC_H
 #define SCE_FORGE_PAYLOAD_CODEC_H
 
+// The digest of the document this unit is generated from (docs/adr/0174): a unit
+// that names this header by its path is held to it where the two are compiled.
+#define SCE_DOCUMENT_DIGEST_PAYLOAD_CODEC 0xcf8902a992935abbULL
+
 #include <cstdint>
 #include <optional>
 

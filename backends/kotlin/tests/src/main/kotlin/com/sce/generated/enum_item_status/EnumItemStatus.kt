@@ -9,6 +9,9 @@
 
 package com.sce.generated.enum_item_status
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0xdb65972817bb345fuL
+
 @OptIn(ExperimentalUnsignedTypes::class)
 enum class EnumItemStatus(val raw: UByte) {
     OPEN(2u.toUByte()),

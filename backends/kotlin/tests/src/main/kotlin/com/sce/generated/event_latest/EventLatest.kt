@@ -20,6 +20,9 @@ package com.sce.generated.event_latest
 import com.sce.generated.mv_value.*
 import com.sce.generated.event_later.*
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0x0e353a5de660b6bauL
+
 fun eventLatest(values: List<MvValuePayload>, id: ULong, field: ULong, none: Long): Long {
     var found: Boolean = false
     var bestWall: Long = 0

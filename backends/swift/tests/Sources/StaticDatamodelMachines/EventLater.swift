@@ -14,6 +14,10 @@
 // cannot hide as it would hide a free function of the same name.
 
 public enum EventLater {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0xe6bd93133d153d27
+
     public static func eventLater(_ wall: Int64, _ counter: UInt32, _ node: UInt64, _ bestWall: Int64, _ bestCounter: UInt32, _ bestNode: UInt64) -> Bool {
         return wall > bestWall || wall == bestWall && (counter > bestCounter || counter == bestCounter && node > bestNode)
     }

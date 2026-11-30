@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum ResolveDate {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x3b969841dc85b1fb
+
     public static func resolveDate(_ today: Int64, _ expression: DateExpression) throws(AlgorithmError) -> Int64? {
         if expression.kind == DateKind.none {
             return nil

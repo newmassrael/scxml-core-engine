@@ -46,3 +46,9 @@ public enum EnumLiftKind: UInt8, CaseIterable, Sendable {
         }
     }
 }
+
+extension EnumLiftKind {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x257fc4ff0ee49e83
+}

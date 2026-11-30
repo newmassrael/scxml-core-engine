@@ -13,6 +13,10 @@
 
 package month_length
 
+// SceDocumentDigest is the digest of the document this unit is generated from
+// (docs/adr/0174): a unit that names this one by its path is held to it.
+const SceDocumentDigest uint64 = 0x853a493bff741d2f
+
 func MonthLength(year uint16, month uint8) uint8 {
     var days uint8 = 31
     if (month == 4 || month == 6 || month == 9 || month == 11) {

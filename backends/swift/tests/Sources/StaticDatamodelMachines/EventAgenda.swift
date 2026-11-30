@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum EventAgenda {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0xea50e41aa70e5755
+
     public static func eventAgenda(_ s: EventSchedulePayload, _ values: [MvValuePayload], _ id: UInt64, _ windowStart: Int64, _ windowEnd: Int64, _ skip: UInt32) throws(AlgorithmError) -> [EventOccurrencePayload] {
         var out: [EventOccurrencePayload] = []
         out.reserveCapacity(64)

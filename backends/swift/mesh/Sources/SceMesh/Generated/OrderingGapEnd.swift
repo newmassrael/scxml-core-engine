@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum OrderingGapEnd {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x31071edc0f3a3c41
+
     public static func orderingGapEnd(_ pending: [OrderingSlotPayload], _ next: UInt64, _ now: Int64, _ timeoutMs: Int64) throws(AlgorithmError) -> UInt64 {
         var resume: UInt64 = next
         var first: Bool = true

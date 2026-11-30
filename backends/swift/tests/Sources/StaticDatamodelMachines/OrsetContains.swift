@@ -14,6 +14,10 @@
 // cannot hide as it would hide a free function of the same name.
 
 public enum OrsetContains {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x08b6e0b9422b7735
+
     public static func orsetContains(_ live: [OrsetEntryPayload], _ element: UInt64) -> Bool {
         var found: Bool = false
         for x in live {

@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum DaysFromCivil {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x19369e1857eb891e
+
     public static func daysFromCivil(_ year: Int32, _ month: UInt8, _ day: UInt8) throws(AlgorithmError) -> Int64 {
         if !(month >= 1 && month <= 12) {
             throw AlgorithmError.precondition

@@ -13,6 +13,10 @@ import SceForgeRuntime
 /// The event this schema types and its revision, as a host names them. A caseless
 /// enum of the module, as an algorithm's is, so two schemas never share a constant.
 public enum KeyRetireRequest {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x7f23516a8ed60500
+
     /// The event this schema types (`sce:event-name`).
     public static let eventName: String = "host.key.retire.request"
 

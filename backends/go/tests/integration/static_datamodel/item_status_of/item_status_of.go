@@ -18,6 +18,10 @@ import (
 	sce_enum_item_status "github.com/newmassrael/sce-go-tests/integration/static_datamodel/enum_item_status"
 )
 
+// SceDocumentDigest is the digest of the document this unit is generated from
+// (docs/adr/0174): a unit that names this one by its path is held to it.
+const SceDocumentDigest uint64 = 0x0efed258a6aba904
+
 func ItemStatusOf(items []sce_schema_item.SchemaItemPayload, id uint32) sce_enum_item_status.EnumItemStatus {
     var found sce_enum_item_status.EnumItemStatus = sce_enum_item_status.EnumItemStatusOpen
     for _, e := range items {

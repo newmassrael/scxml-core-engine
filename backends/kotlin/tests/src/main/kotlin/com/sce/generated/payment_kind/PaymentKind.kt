@@ -9,6 +9,9 @@
 
 package com.sce.generated.payment_kind
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0xc5adbeaab86f399euL
+
 @OptIn(ExperimentalUnsignedTypes::class)
 enum class PaymentKind(val raw: UByte) {
     CARD(0u.toUByte()),

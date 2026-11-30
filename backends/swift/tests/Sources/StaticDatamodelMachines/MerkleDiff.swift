@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum MerkleDiff {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x2bb0efdf4c49cba1
+
     public static func merkleDiff(_ a: [MerkleNodePayload], _ b: [MerkleNodePayload]) throws(AlgorithmError) -> MerkleDivergencePayload {
         var rootA: UInt32 = 0
         for rootOfA in a {

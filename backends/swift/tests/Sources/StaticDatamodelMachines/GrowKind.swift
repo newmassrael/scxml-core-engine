@@ -46,3 +46,9 @@ public enum GrowKind: UInt8, CaseIterable, Sendable {
         }
     }
 }
+
+extension GrowKind {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0xbe25ee8255a32c7e
+}

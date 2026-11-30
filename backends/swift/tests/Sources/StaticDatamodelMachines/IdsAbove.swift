@@ -14,6 +14,10 @@
 // cannot hide as it would hide a free function of the same name.
 
 public enum IdsAbove {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x78a4af41fcfe4b9f
+
     public static func idsAbove(_ ids: [UInt32], _ floor: UInt32) -> Bool {
         var above: Bool = false
         for id in ids {

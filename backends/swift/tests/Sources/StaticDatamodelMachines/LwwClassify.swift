@@ -14,6 +14,10 @@
 // cannot hide as it would hide a free function of the same name.
 
 public enum LwwClassify {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x533d8f78a8cbc427
+
     public static func lwwClassify(_ logged: [HlcTimestampPayload], _ msg: HlcTimestampPayload) -> UInt8 {
         var duplicate: Bool = false
         var later: Bool = false

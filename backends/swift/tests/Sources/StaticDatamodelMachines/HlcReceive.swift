@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum HlcReceive {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x481975b2c243262c
+
     public static func hlcReceive(_ prev: HlcTimestampPayload, _ msg: HlcTimestampPayload, _ now: Int64, _ node: UInt64) throws(AlgorithmError) -> HlcTimestampPayload {
         let seen: Int64 = prev.wallTime > msg.wallTime ? prev.wallTime : msg.wallTime
         var next: HlcTimestampPayload = HlcTimestampPayload(wallTime: now > seen ? now : seen, counter: 0, nodeId: node)

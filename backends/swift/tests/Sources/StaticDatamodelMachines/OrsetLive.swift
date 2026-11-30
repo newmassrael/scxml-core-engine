@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum OrsetLive {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x1e710ad1353cf753
+
     public static func orsetLive(_ adds: [OrsetEntryPayload], _ tombstones: [OrsetEntryPayload]) throws(AlgorithmError) -> [OrsetEntryPayload] {
         var out: [OrsetEntryPayload] = []
         out.reserveCapacity(1024)

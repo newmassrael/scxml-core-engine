@@ -11,6 +11,10 @@ package shape_kind
 
 import "github.com/newmassrael/sce-forge-runtime/optional"
 
+// SceDocumentDigest is the digest of the document this unit is generated from
+// (docs/adr/0174): a unit that names this one by its path is held to it.
+const SceDocumentDigest uint64 = 0xc8dbd7025e6276c1
+
 type ShapeKind uint8
 
 const (

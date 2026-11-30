@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum GoalEarliest {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x05ecd0407c7c206a
+
     public static func goalEarliest(_ goals: [SchemaGoalPayload]) -> Int64? {
         var best: Int64? = nil
         for g in goals {

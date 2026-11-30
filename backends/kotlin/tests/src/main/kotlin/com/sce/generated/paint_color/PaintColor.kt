@@ -9,6 +9,9 @@
 
 package com.sce.generated.paint_color
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0x7973737417cb8ea4uL
+
 @OptIn(ExperimentalUnsignedTypes::class)
 enum class PaintColor(val raw: UByte) {
     RED(0u.toUByte()),

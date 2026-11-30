@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum RetryExhausted {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0xa036ff2dfb58b674
+
     public static func retryExhausted(_ attempts: UInt32, _ maxRetries: UInt32, _ retryable: Bool) throws(AlgorithmError) -> Bool {
         if !(maxRetries > 0) {
             throw AlgorithmError.precondition

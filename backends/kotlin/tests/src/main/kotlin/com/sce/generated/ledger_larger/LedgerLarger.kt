@@ -19,6 +19,9 @@ package com.sce.generated.ledger_larger
 
 import com.sce.generated.schema_entry.*
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0x32f3d7c11ac80be2uL
+
 fun ledgerLarger(a: SchemaEntryPayload, b: SchemaEntryPayload): SchemaEntryPayload {
     var out = SchemaEntryPayload(id = a.id, amount = a.amount)
     if (b.amount > a.amount) {

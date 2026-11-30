@@ -14,6 +14,10 @@
 // cannot hide as it would hide a free function of the same name.
 
 public enum AlgorithmLiteralShift {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x05c9c5105f4f5374
+
     public static func algorithmLiteralShift(_ prev: UInt64, _ m: UInt8, _ op: UInt8) -> UInt64 {
         var r: UInt64 = prev
         if op == 0 {

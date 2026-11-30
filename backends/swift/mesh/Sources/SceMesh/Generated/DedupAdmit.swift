@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum DedupAdmit {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x6a36d2762ffe9f8e
+
     public static func dedupAdmit(_ window: [EnvelopeIdPayload], _ id: EnvelopeIdPayload, _ capacity: UInt32) throws(AlgorithmError) -> [EnvelopeIdPayload] {
         if !(capacity > 0 && UInt32(truncatingIfNeeded: window.count) <= capacity) {
             throw AlgorithmError.precondition

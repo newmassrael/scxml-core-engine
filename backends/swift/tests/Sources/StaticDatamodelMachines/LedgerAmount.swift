@@ -14,6 +14,10 @@
 // cannot hide as it would hide a free function of the same name.
 
 public enum LedgerAmount {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x14cea5259d0ee46f
+
     public static func ledgerAmount(_ line: SchemaEntryPayload) -> Int32 {
         return line.amount
     }

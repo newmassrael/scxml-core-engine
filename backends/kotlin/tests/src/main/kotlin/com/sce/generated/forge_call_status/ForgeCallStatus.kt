@@ -9,6 +9,9 @@
 
 package com.sce.generated.forge_call_status
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0x218c5210fb10888euL
+
 @OptIn(ExperimentalUnsignedTypes::class)
 enum class ForgeCallStatus(val raw: UByte) {
     OPEN(1u.toUByte()),

@@ -19,6 +19,9 @@ package com.sce.generated.goal_day_sum
 
 import com.sce.generated.schema_goal.*
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0xb16744d0912b7100uL
+
 fun goalDaySum(goals: List<SchemaGoalPayload>, instead: Long): com.sce.forge.runtime.AlgorithmResult<Long> {
     // SCE_FORGE.md §3.4.1: a checked operation throws its failure, and this
     // boundary hands it to the caller as a value — never as an exception.

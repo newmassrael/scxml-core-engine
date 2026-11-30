@@ -14,6 +14,10 @@
 // cannot hide as it would hide a free function of the same name.
 
 public enum AlgorithmCrc16 {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x1ef1af3401347a00
+
     public static func algorithmCrc16(_ data: [UInt8]) -> UInt16 {
         var crc: UInt16 = 0xFFFF
         for b in data {

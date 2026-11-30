@@ -17,6 +17,9 @@
 
 package com.sce.generated.text_filled
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0x20f48a3b336c719euL
+
 fun textFilled(text: String): Boolean {
     return text != ""
 }

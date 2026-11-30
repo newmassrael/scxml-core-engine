@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum OutboundStale {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x985a6d4930b4e050
+
     public static func outboundStale(_ enqueuedAtMs: Int64, _ now: Int64, _ maxAgeMs: Int64) throws(AlgorithmError) -> Bool {
         var stale: Bool = false
         if maxAgeMs > 0 {

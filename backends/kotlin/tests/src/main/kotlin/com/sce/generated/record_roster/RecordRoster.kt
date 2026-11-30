@@ -19,6 +19,9 @@ package com.sce.generated.record_roster
 
 import com.sce.generated.record_member.*
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0xc708339acb338a1buL
+
 fun recordRoster(roster: List<RecordMemberPayload>, node: ULong, role: UByte): com.sce.forge.runtime.AlgorithmResult<List<RecordMemberPayload>> {
     // SCE_FORGE.md §3.4.1: a checked operation throws its failure, and this
     // boundary hands it to the caller as a value — never as an exception.

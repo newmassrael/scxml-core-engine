@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum StablePoint {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x61656e86d01d1e5e
+
     public static func stablePoint(_ cursors: [UInt64], _ lastSeen: [Int64], _ now: Int64, _ maxIdle: Int64) throws(AlgorithmError) -> UInt64 {
         if !(cursors.count == lastSeen.count) {
             throw AlgorithmError.precondition

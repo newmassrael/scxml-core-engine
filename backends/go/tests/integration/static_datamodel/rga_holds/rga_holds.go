@@ -17,6 +17,10 @@ import (
 	sce_rga_node "github.com/newmassrael/sce-go-tests/integration/static_datamodel/rga_node"
 )
 
+// SceDocumentDigest is the digest of the document this unit is generated from
+// (docs/adr/0174): a unit that names this one by its path is held to it.
+const SceDocumentDigest uint64 = 0x838c899db5708c0e
+
 func RgaHolds(nodes []sce_rga_node.RgaNodePayload, key uint64) bool {
     var found bool = false
     for _, n := range nodes {

@@ -15,6 +15,10 @@ import (
 	sce_record_refusal "github.com/newmassrael/sce-go-tests/integration/static_datamodel/record_refusal"
 )
 
+// SceDocumentDigest is the digest of the document this unit is generated from
+// (docs/adr/0174): a unit that names this one by its path is held to it.
+const SceDocumentDigest uint64 = 0x8ce4d52c27692625
+
 // EventName is the event this schema types (`sce:event-name`), as a host names it.
 const EventName string = "record_list.verdict"
 

@@ -18,6 +18,10 @@ import (
 	sce_schema_goal "github.com/newmassrael/sce-go-tests/integration/static_datamodel/schema_goal"
 )
 
+// SceDocumentDigest is the digest of the document this unit is generated from
+// (docs/adr/0174): a unit that names this one by its path is held to it.
+const SceDocumentDigest uint64 = 0x05ecd0407c7c206a
+
 func GoalEarliest(goals []sce_schema_goal.SchemaGoalPayload) optional.Of[int64] {
     var best optional.Of[int64] = optional.None[int64]()
     for _, g := range goals {

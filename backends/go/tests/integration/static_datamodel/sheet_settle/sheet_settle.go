@@ -22,6 +22,10 @@ import (
 	sce_sheet_apply "github.com/newmassrael/sce-go-tests/integration/static_datamodel/sheet_apply"
 )
 
+// SceDocumentDigest is the digest of the document this unit is generated from
+// (docs/adr/0174): a unit that names this one by its path is held to it.
+const SceDocumentDigest uint64 = 0xbc976fb2e5b6e7ee
+
 func SheetSettle(cells []sce_lww_cell.LwwCellPayload, rows []sce_rga_node.RgaNodePayload, gone []sce_rga_gone.RgaGonePayload, cols []sce_rga_node.RgaNodePayload, goneCols []sce_rga_gone.RgaGonePayload) (sceValue []int64, sceErr error) {
     // SCE_FORGE.md §3.4.1: each checked operation records a failure here, and
     // the statement around it returns it before the next statement runs.

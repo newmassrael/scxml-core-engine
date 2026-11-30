@@ -9,6 +9,9 @@
 
 package com.sce.generated.record_refusal
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0x19a127f54c9deebduL
+
 @OptIn(ExperimentalUnsignedTypes::class)
 enum class RecordRefusal(val raw: UByte) {
     NOT_WRITER(1u.toUByte()),

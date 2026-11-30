@@ -9,6 +9,10 @@
 // Event name: rate.gcra_decision
 // Do not edit — regenerate from the source SCXML file.
 
+/// The digest of the document this unit is generated from (docs/adr/0174): a unit
+/// that names this one by its path is held to it where the two are compiled.
+#[allow(dead_code)]
+pub const SCE_DOCUMENT_DIGEST: u64 = 0xf1869895a0ab2854;
 /// The event this schema types (`sce:event-name`), as a host names it.
 #[allow(dead_code)]
 pub const EVENT_NAME: &str = "rate.gcra_decision";

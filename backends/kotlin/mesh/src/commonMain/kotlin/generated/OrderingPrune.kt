@@ -19,6 +19,9 @@ package com.sce.generated.ordering_prune
 
 import com.sce.generated.ordering_slot.*
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0x84ff81b033009528uL
+
 fun orderingPrune(pending: List<OrderingSlotPayload>, next: ULong): List<OrderingSlotPayload> {
     val out = ArrayList<OrderingSlotPayload>(256)
     for (slot in pending) {

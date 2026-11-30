@@ -9,6 +9,9 @@
 
 package com.sce.generated.enum_harness_code
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0x353caeaf3425ab98uL
+
 @OptIn(ExperimentalUnsignedTypes::class)
 enum class EnumHarnessCode(val raw: UByte) {
     NOT_JSON(1u.toUByte()),

@@ -18,6 +18,10 @@ import (
 	sce_rga_node "github.com/newmassrael/sce-go-tests/integration/static_datamodel/rga_node"
 )
 
+// SceDocumentDigest is the digest of the document this unit is generated from
+// (docs/adr/0174): a unit that names this one by its path is held to it.
+const SceDocumentDigest uint64 = 0x607b51c541cf6449
+
 func RgaInsert(nodes []sce_rga_node.RgaNodePayload, node sce_rga_node.RgaNodePayload) (sceValue []sce_rga_node.RgaNodePayload, sceErr error) {
     // SCE_FORGE.md §3.4.1: each checked operation records a failure here, and
     // the statement around it returns it before the next statement runs.

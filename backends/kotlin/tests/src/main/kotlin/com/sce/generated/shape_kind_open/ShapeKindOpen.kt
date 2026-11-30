@@ -9,6 +9,9 @@
 
 package com.sce.generated.shape_kind_open
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0x597b137df5249c29uL
+
 @JvmInline
 @OptIn(ExperimentalUnsignedTypes::class)
 value class ShapeKindOpen(val raw: UByte) {

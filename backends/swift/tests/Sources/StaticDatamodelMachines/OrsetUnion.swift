@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum OrsetUnion {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x24dcea9de13c4f3b
+
     public static func orsetUnion(_ a: [OrsetEntryPayload], _ b: [OrsetEntryPayload]) throws(AlgorithmError) -> [OrsetEntryPayload] {
         var out: [OrsetEntryPayload] = []
         out.reserveCapacity(1024)

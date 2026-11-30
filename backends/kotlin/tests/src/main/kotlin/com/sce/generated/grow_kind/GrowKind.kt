@@ -9,6 +9,9 @@
 
 package com.sce.generated.grow_kind
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0xbe25ee8255a32c7euL
+
 @OptIn(ExperimentalUnsignedTypes::class)
 enum class GrowKind(val raw: UByte) {
     SINGLE(1u.toUByte()),

@@ -20,6 +20,9 @@ package com.sce.generated.item_status_of
 import com.sce.generated.schema_item.*
 import com.sce.generated.enum_item_status.*
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0x0efed258a6aba904uL
+
 fun itemStatusOf(items: List<SchemaItemPayload>, id: UInt): EnumItemStatus {
     var found: EnumItemStatus = EnumItemStatus.OPEN
     for (e in items) {

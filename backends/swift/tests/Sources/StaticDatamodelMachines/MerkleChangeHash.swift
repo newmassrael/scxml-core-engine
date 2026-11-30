@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum MerkleChangeHash {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0xfcc1583697a07d5a
+
     public static func merkleChangeHash(_ change: OrsetEntryPayload, _ kind: UInt8) throws(AlgorithmError) -> UInt32 {
         if !(change.wallTime >= 0) {
             throw AlgorithmError.precondition

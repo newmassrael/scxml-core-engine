@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum ChangesApply {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x9bcc4672236482a9
+
     public static func changesApply(_ state: [ItemVersionPayload], _ log: [ChangeEntryPayload]) throws(AlgorithmError) -> [ItemVersionPayload] {
         var prevItem: UInt64 = 0
         var first: Bool = true

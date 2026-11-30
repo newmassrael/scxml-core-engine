@@ -18,6 +18,10 @@ import (
 	sce_mv_value "github.com/newmassrael/sce-go-tests/integration/static_datamodel/mv_value"
 )
 
+// SceDocumentDigest is the digest of the document this unit is generated from
+// (docs/adr/0174): a unit that names this one by its path is held to it.
+const SceDocumentDigest uint64 = 0x8a6652fee47941d9
+
 func MvValueKeep(values []sce_mv_value.MvValuePayload, held sce_mv_value.MvValuePayload) (sceValue []sce_mv_value.MvValuePayload, sceErr error) {
     // SCE_FORGE.md §3.4.1: each checked operation records a failure here, and
     // the statement around it returns it before the next statement runs.

@@ -17,6 +17,10 @@ import (
 	sce_mv_value "github.com/newmassrael/sce-go-tests/integration/static_datamodel/mv_value"
 )
 
+// SceDocumentDigest is the digest of the document this unit is generated from
+// (docs/adr/0174): a unit that names this one by its path is held to it.
+const SceDocumentDigest uint64 = 0x22ed7322149e57b4
+
 func EventConflict(values []sce_mv_value.MvValuePayload, id uint64) bool {
     var twice bool = false
     for _, a := range values {

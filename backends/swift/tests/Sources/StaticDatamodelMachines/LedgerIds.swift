@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum LedgerIds {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x6a327a9ee376f39f
+
     public static func ledgerIds(_ ids: [UInt32]) throws(AlgorithmError) -> UInt32 {
         var sum: UInt32 = 0
         for id in ids {

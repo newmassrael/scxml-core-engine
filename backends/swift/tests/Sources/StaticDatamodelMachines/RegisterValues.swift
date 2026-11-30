@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum RegisterValues {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0xc049f9e40916e16b
+
     public static func registerValues(_ values: [MvValuePayload], _ id: UInt64, _ field: UInt64) throws(AlgorithmError) -> [MvValuePayload] {
         var out: [MvValuePayload] = []
         out.reserveCapacity(512)

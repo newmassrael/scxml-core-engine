@@ -49,3 +49,9 @@ public enum EnumTaskPhase: UInt8, CaseIterable, Sendable {
         }
     }
 }
+
+extension EnumTaskPhase {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0xfb1c8d41d456cf8b
+}

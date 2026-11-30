@@ -9,6 +9,9 @@
 
 package com.sce.generated.link_version
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0x7fcc11b5111f5772uL
+
 @OptIn(ExperimentalUnsignedTypes::class)
 enum class LinkVersion(val raw: UByte) {
     BARE(1u.toUByte()),

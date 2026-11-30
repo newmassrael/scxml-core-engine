@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum RetryJittered {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x13deb0acefb3b70f
+
     public static func retryJittered(_ baseMs: Int64, _ jitterPct: Int64, _ draw: Int64) throws(AlgorithmError) -> Int64 {
         if !(baseMs > 0 && jitterPct >= 0 && jitterPct <= 100 && draw >= 0) {
             throw AlgorithmError.precondition

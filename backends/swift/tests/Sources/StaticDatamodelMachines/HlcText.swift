@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum HlcText {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x566f8126a0c3fb30
+
     public static func hlcText(_ ts: HlcTimestampPayload) throws(AlgorithmError) -> [UInt8] {
         if !(ts.wallTime >= 0 && ts.wallTime <= 253402300799999 && ts.counter <= 65535) {
             throw AlgorithmError.precondition

@@ -23,6 +23,9 @@ import com.sce.generated.rga_gone.*
 import com.sce.generated.sheet_value.*
 import com.sce.generated.sheet_apply.*
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0xbc976fb2e5b6e7eeuL
+
 import com.sce.forge.runtime.SceListBuf
 
 fun sheetSettle(cells: List<LwwCellPayload>, rows: List<RgaNodePayload>, gone: List<RgaGonePayload>, cols: List<RgaNodePayload>, goneCols: List<RgaGonePayload>): com.sce.forge.runtime.AlgorithmResult<LongArray> {

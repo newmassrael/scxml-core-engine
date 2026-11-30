@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum MailboxResume {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0xfbf6d74eed288a95
+
     public static func mailboxResume(_ restored: Int64, _ held: [Int64], _ cursors: [Int64]) throws(AlgorithmError) -> Int64 {
         if !(restored >= 0) {
             throw AlgorithmError.precondition

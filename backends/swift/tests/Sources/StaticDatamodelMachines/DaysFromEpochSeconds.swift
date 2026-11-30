@@ -14,6 +14,10 @@
 // cannot hide as it would hide a free function of the same name.
 
 public enum DaysFromEpochSeconds {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x169d4442cbfe5ca3
+
     public static func daysFromEpochSeconds(_ seconds: Int64) -> Int64 {
         let q: Int64 = seconds / 86400
         let r: Int64 = seconds % 86400

@@ -9,6 +9,9 @@
 
 package com.sce.generated.record_command
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0xd33807f273908bcfuL
+
 @OptIn(ExperimentalUnsignedTypes::class)
 enum class RecordCommand(val raw: UByte) {
     EDIT(0u.toUByte()),

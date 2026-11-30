@@ -19,6 +19,9 @@ package com.sce.generated.event_roster
 
 import com.sce.generated.event_member.*
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0x3cddce7af437606cuL
+
 fun eventRoster(roster: List<EventMemberPayload>, node: ULong, role: UByte): com.sce.forge.runtime.AlgorithmResult<List<EventMemberPayload>> {
     // SCE_FORGE.md §3.4.1: a checked operation throws its failure, and this
     // boundary hands it to the caller as a value — never as an exception.

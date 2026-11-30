@@ -10,6 +10,9 @@
 
 package com.sce.generated.schema_goal
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0x35c6cc44151d8eeeuL
+
 /** The event this schema types (`sce:event-name`), as a host names it. */
 const val EVENT_NAME: String = "goal.added"
 

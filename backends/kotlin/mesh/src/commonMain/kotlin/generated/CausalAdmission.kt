@@ -9,6 +9,9 @@
 
 package com.sce.generated.causal_admission
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0x6e3fa3ae1d1df10duL
+
 @OptIn(ExperimentalUnsignedTypes::class)
 enum class CausalAdmission(val raw: UByte) {
     DROP(0u.toUByte()),

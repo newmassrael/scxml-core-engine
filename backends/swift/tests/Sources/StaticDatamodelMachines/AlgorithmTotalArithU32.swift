@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum AlgorithmTotalArithU32 {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x9745185f36d37097
+
     public static func algorithmTotalArithU32(_ a: UInt32, _ b: UInt32, _ op: UInt8) -> UInt32 {
         var r: UInt32 = 0
         if op == 0 {

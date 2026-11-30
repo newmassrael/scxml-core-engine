@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum EventSelects {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0xe743506eb4592670
+
     public static func eventSelects(_ s: EventSchedulePayload, _ d: Int64, _ startDay: Int64) throws(AlgorithmError) -> Bool {
         let freq: Int64 = s.freq
         var ok: Bool = true

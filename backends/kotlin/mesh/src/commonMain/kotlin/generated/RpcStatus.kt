@@ -9,6 +9,9 @@
 
 package com.sce.generated.rpc_status
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0x85f4ad9a236dfd42uL
+
 @OptIn(ExperimentalUnsignedTypes::class)
 enum class RpcStatus(val raw: UByte) {
     OK(0u.toUByte()),

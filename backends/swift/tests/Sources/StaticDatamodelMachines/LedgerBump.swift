@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum LedgerBump {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x38a66500e6cc7097
+
     public static func ledgerBump(_ total: SchemaTotalPayload, _ delta: Int32) throws(AlgorithmError) -> SchemaTotalPayload {
         let next: SchemaTotalPayload = SchemaTotalPayload(count: (try Checked.add(total.count, 1)), sum: (try Checked.add(total.sum, delta)))
         return next

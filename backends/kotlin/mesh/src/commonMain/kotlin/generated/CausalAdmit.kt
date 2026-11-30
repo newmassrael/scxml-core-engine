@@ -20,6 +20,9 @@ package com.sce.generated.causal_admit
 import com.sce.generated.causal_entry.*
 import com.sce.generated.causal_admission.*
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0x2f8adebf1d7b3f79uL
+
 fun causalAdmit(delivered: List<CausalEntryPayload>, dot: CausalEntryPayload, context: List<CausalEntryPayload>): com.sce.forge.runtime.AlgorithmResult<CausalAdmission> {
     // SCE_FORGE.md §3.4.1: a checked operation throws its failure, and this
     // boundary hands it to the caller as a value — never as an exception.

@@ -19,6 +19,9 @@ package com.sce.generated.dedup_admit
 
 import com.sce.generated.envelope_id.*
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0x6a36d2762ffe9f8euL
+
 fun dedupAdmit(window: List<EnvelopeIdPayload>, id: EnvelopeIdPayload, capacity: UInt): com.sce.forge.runtime.AlgorithmResult<List<EnvelopeIdPayload>> {
     // SCE_FORGE.md §3.4.1: a checked operation throws its failure, and this
     // boundary hands it to the caller as a value — never as an exception.

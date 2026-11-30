@@ -19,6 +19,9 @@ package com.sce.generated.causal_partner
 
 import com.sce.generated.envelope_id.*
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0x430ef1ae7a6901deuL
+
 fun causalPartner(members: List<EnvelopeIdPayload>, own: EnvelopeIdPayload, last: EnvelopeIdPayload): List<EnvelopeIdPayload> {
     var hasAfter: Boolean = false
     var afterHi: ULong = 0.toULong()

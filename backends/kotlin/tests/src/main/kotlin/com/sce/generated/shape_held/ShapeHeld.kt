@@ -11,6 +11,9 @@
 package com.sce.generated.shape_held
 import com.sce.generated.union_shape.*
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0x5fb8e90ce5eb6076uL
+
 /** The event this schema types (`sce:event-name`), as a host names it. */
 const val EVENT_NAME: String = "shape.holder"
 

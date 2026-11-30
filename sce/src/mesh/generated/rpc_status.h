@@ -11,6 +11,10 @@
 #ifndef SCE_FORGE_RPC_STATUS_H
 #define SCE_FORGE_RPC_STATUS_H
 
+// The digest of the document this unit is generated from (docs/adr/0174): a unit
+// that names this header by its path is held to it where the two are compiled.
+#define SCE_DOCUMENT_DIGEST_RPC_STATUS 0x85f4ad9a236dfd42ULL
+
 #include <cstdint>
 #include <optional>
 

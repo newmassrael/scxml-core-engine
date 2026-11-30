@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum SheetSettle {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0xbc976fb2e5b6e7ee
+
     public static func sheetSettle(_ cells: [LwwCellPayload], _ rows: [RgaNodePayload], _ gone: [RgaGonePayload], _ cols: [RgaNodePayload], _ goneCols: [RgaGonePayload]) throws(AlgorithmError) -> [Int64] {
         var trail: [Int64] = []
         trail.reserveCapacity(768)

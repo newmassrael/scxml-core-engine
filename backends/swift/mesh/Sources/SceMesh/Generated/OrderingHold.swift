@@ -14,6 +14,10 @@
 // cannot hide as it would hide a free function of the same name.
 
 public enum OrderingHold {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x8e245fa2a03ee328
+
     public static func orderingHold(_ pending: [OrderingSlotPayload], _ seq: UInt64, _ now: Int64) -> [OrderingSlotPayload] {
         let arrived: OrderingSlotPayload = OrderingSlotPayload(seq: seq, arrivedAtMs: now)
         var out: [OrderingSlotPayload] = []

@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum RecordRoster {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0xc708339acb338a1b
+
     public static func recordRoster(_ roster: [RecordMemberPayload], _ node: UInt64, _ role: UInt8) throws(AlgorithmError) -> [RecordMemberPayload] {
         var out: [RecordMemberPayload] = []
         out.reserveCapacity(64)

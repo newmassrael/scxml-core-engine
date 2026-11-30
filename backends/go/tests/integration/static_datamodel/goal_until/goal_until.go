@@ -18,6 +18,10 @@ import (
 	"github.com/newmassrael/sce-forge-runtime/optional"
 )
 
+// SceDocumentDigest is the digest of the document this unit is generated from
+// (docs/adr/0174): a unit that names this one by its path is held to it.
+const SceDocumentDigest uint64 = 0x6d11eebd31ae951e
+
 func GoalUntil(today int64, day optional.Of[int64]) (sceValue optional.Of[int64], sceErr error) {
     // SCE_FORGE.md §3.4.1: each checked operation records a failure here, and
     // the statement around it returns it before the next statement runs.

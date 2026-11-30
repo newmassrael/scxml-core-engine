@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum UndoFieldPlan {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x696333930378ae1b
+
     public static func undoFieldPlan(_ versions: [FieldVersionPayload], _ batch: UInt64, _ floor: UInt64) throws(AlgorithmError) -> [UndoStepPayload] {
         if !(batch != 0) {
             throw AlgorithmError.precondition

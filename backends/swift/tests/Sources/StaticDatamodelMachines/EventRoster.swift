@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum EventRoster {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x3cddce7af437606c
+
     public static func eventRoster(_ roster: [EventMemberPayload], _ node: UInt64, _ role: UInt8) throws(AlgorithmError) -> [EventMemberPayload] {
         var out: [EventMemberPayload] = []
         out.reserveCapacity(64)

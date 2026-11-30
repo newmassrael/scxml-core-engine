@@ -14,6 +14,10 @@
 // cannot hide as it would hide a free function of the same name.
 
 public enum DedupHolds {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x55b8b6461c4ad851
+
     public static func dedupHolds(_ window: [EnvelopeIdPayload], _ id: EnvelopeIdPayload) -> Bool {
         var held: Bool = false
         for x in window {

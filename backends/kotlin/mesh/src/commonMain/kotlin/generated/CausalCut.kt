@@ -21,6 +21,9 @@ import com.sce.generated.causal_entry.*
 import com.sce.generated.causal_known.*
 import com.sce.generated.envelope_id.*
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0x07efdaec87010b32uL
+
 fun causalCut(members: UInt, known: List<CausalKnownPayload>): List<CausalEntryPayload> {
     val holders = ArrayList<EnvelopeIdPayload>(64)
     val named = ArrayList<EnvelopeIdPayload>(64)

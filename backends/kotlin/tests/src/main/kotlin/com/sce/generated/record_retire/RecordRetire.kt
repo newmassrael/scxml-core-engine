@@ -10,6 +10,9 @@
 
 package com.sce.generated.record_retire
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0xc080d52d131e94d6uL
+
 /** The event this schema types (`sce:event-name`), as a host names it. */
 const val EVENT_NAME: String = "record_list.retire"
 

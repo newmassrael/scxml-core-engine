@@ -17,6 +17,10 @@ import (
 	sce_schema_entry "github.com/newmassrael/sce-go-tests/integration/static_datamodel/schema_entry"
 )
 
+// SceDocumentDigest is the digest of the document this unit is generated from
+// (docs/adr/0174): a unit that names this one by its path is held to it.
+const SceDocumentDigest uint64 = 0x03769a5d9a6225f1
+
 func LedgerHas(entries []sce_schema_entry.SchemaEntryPayload, id uint32) bool {
     var found bool = false
     for _, e := range entries {

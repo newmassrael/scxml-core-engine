@@ -18,6 +18,9 @@
 
 package com.sce.generated.day_repeat
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0x6aa22236ff646cb0uL
+
 import com.sce.forge.runtime.SceListBuf
 
 fun dayRepeat(value: UByte, count: UByte): com.sce.forge.runtime.AlgorithmResult<UByteArray> {

@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum AlgorithmCheckedIndex {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x80c4b34a67af4885
+
     public static func algorithmCheckedIndex(_ data: [UInt8], _ i: Int32, _ u: UInt32) throws(AlgorithmError) -> UInt8 {
         return (try Checked.at(data, i)) ^ (try Checked.at(data, u))
     }

@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum MvValueKeep {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x8a6652fee47941d9
+
     public static func mvValueKeep(_ values: [MvValuePayload], _ held: MvValuePayload) throws(AlgorithmError) -> [MvValuePayload] {
         var out: [MvValuePayload] = []
         out.reserveCapacity(512)

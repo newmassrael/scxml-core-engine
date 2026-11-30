@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum AclMembership {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0xaece439f98546df1
+
     public static func aclMembership(_ edges: [AclEdgePayload], _ user: UInt32) throws(AlgorithmError) -> [UInt32] {
         var found: [UInt32] = []
         found.reserveCapacity(256)

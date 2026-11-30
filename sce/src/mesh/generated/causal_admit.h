@@ -15,6 +15,10 @@
 #ifndef SCE_FORGE_CAUSAL_ADMIT_H
 #define SCE_FORGE_CAUSAL_ADMIT_H
 
+// The digest of the document this unit is generated from (docs/adr/0174): a unit
+// that names this header by its path is held to it where the two are compiled.
+#define SCE_DOCUMENT_DIGEST_CAUSAL_ADMIT 0x2f8adebf1d7b3f79ULL
+
 #include "causal_admission.h"
 #include "causal_entry.h"
 #include <cstddef>

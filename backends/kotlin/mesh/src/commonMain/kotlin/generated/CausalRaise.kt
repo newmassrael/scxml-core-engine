@@ -19,6 +19,9 @@ package com.sce.generated.causal_raise
 
 import com.sce.generated.causal_entry.*
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0xccc8e0fafb229cb2uL
+
 fun causalRaise(vector: List<CausalEntryPayload>, other: List<CausalEntryPayload>): List<CausalEntryPayload> {
     val out = ArrayList<CausalEntryPayload>(64)
     var top: ULong = 0.toULong()

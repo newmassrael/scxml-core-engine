@@ -19,6 +19,9 @@ package com.sce.generated.causal_lacks
 
 import com.sce.generated.causal_entry.*
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0xd3495fb62176332auL
+
 fun causalLacks(vector: List<CausalEntryPayload>, dot: CausalEntryPayload): Boolean {
     var seen: ULong = 0.toULong()
     for (entry in vector) {

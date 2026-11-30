@@ -14,6 +14,10 @@
 // cannot hide as it would hide a free function of the same name.
 
 public enum IsLeapYear {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x54497e2f3acb2ee4
+
     public static func isLeapYear(_ year: Int32) -> Bool {
         return year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
     }

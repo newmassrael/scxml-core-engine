@@ -17,6 +17,10 @@ import (
 	sce_hlc_timestamp "github.com/newmassrael/sce-go-tests/integration/static_datamodel/hlc_timestamp"
 )
 
+// SceDocumentDigest is the digest of the document this unit is generated from
+// (docs/adr/0174): a unit that names this one by its path is held to it.
+const SceDocumentDigest uint64 = 0x436eea8c8d015040
+
 func HlcCompare(a sce_hlc_timestamp.HlcTimestampPayload, b sce_hlc_timestamp.HlcTimestampPayload) int32 {
     if (a.WallTime != b.WallTime) {
         return func() int32 { if a.WallTime < b.WallTime { return -1 }; return 1 }()

@@ -18,6 +18,10 @@ import (
 	sce_event_later "github.com/newmassrael/sce-go-tests/integration/static_datamodel/event_later"
 )
 
+// SceDocumentDigest is the digest of the document this unit is generated from
+// (docs/adr/0174): a unit that names this one by its path is held to it.
+const SceDocumentDigest uint64 = 0x0e353a5de660b6ba
+
 func EventLatest(values []sce_mv_value.MvValuePayload, id uint64, field uint64, none int64) int64 {
     var found bool = false
     var bestWall int64 = 0

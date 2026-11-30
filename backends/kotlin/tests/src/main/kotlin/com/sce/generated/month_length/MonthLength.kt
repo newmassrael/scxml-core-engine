@@ -17,6 +17,9 @@
 
 package com.sce.generated.month_length
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0x853a493bff741d2fuL
+
 fun monthLength(year: UShort, month: UByte): UByte {
     var days: UByte = 31.toUByte()
     if (month == 4.toUByte() || month == 6.toUByte() || month == 9.toUByte() || month == 11.toUByte()) {

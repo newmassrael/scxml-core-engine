@@ -11,6 +11,10 @@
 #ifndef SCE_FORGE_PATTERN_KIND_H
 #define SCE_FORGE_PATTERN_KIND_H
 
+// The digest of the document this unit is generated from (docs/adr/0174): a unit
+// that names this header by its path is held to it where the two are compiled.
+#define SCE_DOCUMENT_DIGEST_PATTERN_KIND 0x877621f37229feccULL
+
 #include <cstdint>
 #include <optional>
 

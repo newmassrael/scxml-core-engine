@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum AclGranted {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0xa2ffbeaa13a7cdba
+
     public static func aclGranted(_ tree: [AclPrivilegePayload], _ acl: [AclAcePayload], _ user: UInt32, _ groups: [UInt32], _ owner: UInt32) throws(AlgorithmError) -> [UInt32] {
         var out: [UInt32] = []
         out.reserveCapacity(256)

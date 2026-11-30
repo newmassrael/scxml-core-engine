@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum RgaRemove {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0xe2bf212dfcacc07a
+
     public static func rgaRemove(_ gone: [RgaGonePayload], _ removal: RgaGonePayload) throws(AlgorithmError) -> [RgaGonePayload] {
         var out: [RgaGonePayload] = []
         out.reserveCapacity(256)

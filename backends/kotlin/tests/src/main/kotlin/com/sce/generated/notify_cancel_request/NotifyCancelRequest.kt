@@ -10,6 +10,9 @@
 
 package com.sce.generated.notify_cancel_request
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0x73a21c828eb9e901uL
+
 /** The event this schema types (`sce:event-name`), as a host names it. */
 const val EVENT_NAME: String = "host.notify.cancel.request"
 

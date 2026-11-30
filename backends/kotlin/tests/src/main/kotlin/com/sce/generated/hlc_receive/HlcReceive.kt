@@ -19,6 +19,9 @@ package com.sce.generated.hlc_receive
 
 import com.sce.generated.hlc_timestamp.*
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0x481975b2c243262cuL
+
 fun hlcReceive(prev: HlcTimestampPayload, msg: HlcTimestampPayload, now: Long, node: ULong): com.sce.forge.runtime.AlgorithmResult<HlcTimestampPayload> {
     // SCE_FORGE.md §3.4.1: a checked operation throws its failure, and this
     // boundary hands it to the caller as a value — never as an exception.

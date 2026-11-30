@@ -14,6 +14,10 @@
 // cannot hide as it would hide a free function of the same name.
 
 public enum AlgorithmSingleSum {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0xbae37ee4f46e8ab6
+
     public static func algorithmSingleSum(_ level: Float, _ step: Float) -> Float {
         var total: Float = 0.0
         total = level + step

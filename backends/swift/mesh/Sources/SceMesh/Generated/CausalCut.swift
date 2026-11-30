@@ -14,6 +14,10 @@
 // cannot hide as it would hide a free function of the same name.
 
 public enum CausalCut {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x07efdaec87010b32
+
     public static func causalCut(_ members: UInt32, _ known: [CausalKnownPayload]) -> [CausalEntryPayload] {
         var holders: [EnvelopeIdPayload] = []
         holders.reserveCapacity(64)

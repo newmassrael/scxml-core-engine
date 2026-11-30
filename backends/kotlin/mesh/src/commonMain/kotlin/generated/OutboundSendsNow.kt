@@ -17,6 +17,9 @@
 
 package com.sce.generated.outbound_sends_now
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0x4c8c90edc2cc4c25uL
+
 fun outboundSendsNow(ready: Boolean, depth: UInt): Boolean {
     return ready && depth == 0.toUInt()
 }

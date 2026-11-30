@@ -19,6 +19,9 @@ package com.sce.generated.slot_titled
 
 import com.sce.generated.text_slot.*
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0xbb79893ae8ff05aauL
+
 fun slotTitled(title: String, slots: List<TextSlotPayload>): Boolean {
     var found: Boolean = false
     for (s in slots) {

@@ -18,6 +18,10 @@ import (
 	sce_record_member "github.com/newmassrael/sce-go-tests/integration/static_datamodel/record_member"
 )
 
+// SceDocumentDigest is the digest of the document this unit is generated from
+// (docs/adr/0174): a unit that names this one by its path is held to it.
+const SceDocumentDigest uint64 = 0xc708339acb338a1b
+
 func RecordRoster(roster []sce_record_member.RecordMemberPayload, node uint64, role uint8) (sceValue []sce_record_member.RecordMemberPayload, sceErr error) {
     // SCE_FORGE.md §3.4.1: each checked operation records a failure here, and
     // the statement around it returns it before the next statement runs.

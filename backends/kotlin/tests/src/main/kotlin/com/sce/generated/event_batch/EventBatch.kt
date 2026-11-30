@@ -12,6 +12,9 @@ package com.sce.generated.event_batch
 import com.sce.generated.enum_signal_level.*
 import com.sce.generated.event_batch_item.*
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0x6bb2728794ee589auL
+
 /** The event this schema types (`sce:event-name`), as a host names it. */
 const val EVENT_NAME: String = "batch.sent"
 

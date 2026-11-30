@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum AlgorithmCheckedNarrow {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x87d3e94bc2f405de
+
     public static func algorithmCheckedNarrow(_ x: Int64, _ y: UInt32) throws(AlgorithmError) -> Int32 {
         let small: UInt8 = (try Checked.narrow(y, to: UInt8.self))
         let wide: Int64 = (try Checked.add(x, Int64(small)))

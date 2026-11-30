@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum LedgerAdd {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0xa6185feec05e1693
+
     public static func ledgerAdd(_ entries: [SchemaEntryPayload], _ id: UInt32, _ amount: Int32) throws(AlgorithmError) -> [SchemaEntryPayload] {
         let fresh: SchemaEntryPayload = SchemaEntryPayload(id: id, amount: amount)
         var out: [SchemaEntryPayload] = []

@@ -15,6 +15,10 @@
 #ifndef SCE_FORGE_CAUSAL_CUT_H
 #define SCE_FORGE_CAUSAL_CUT_H
 
+// The digest of the document this unit is generated from (docs/adr/0174): a unit
+// that names this header by its path is held to it where the two are compiled.
+#define SCE_DOCUMENT_DIGEST_CAUSAL_CUT 0x07efdaec87010b32ULL
+
 #include "causal_entry.h"
 #include "causal_known.h"
 #include "envelope_id.h"

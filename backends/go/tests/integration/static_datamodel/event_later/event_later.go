@@ -13,6 +13,10 @@
 
 package event_later
 
+// SceDocumentDigest is the digest of the document this unit is generated from
+// (docs/adr/0174): a unit that names this one by its path is held to it.
+const SceDocumentDigest uint64 = 0xe6bd93133d153d27
+
 func EventLater(wall int64, counter uint32, node uint64, bestWall int64, bestCounter uint32, bestNode uint64) bool {
     return wall > bestWall || wall == bestWall && (counter > bestCounter || counter == bestCounter && node > bestNode)
 }

@@ -17,6 +17,9 @@
 
 package com.sce.generated.sync_upload_outcome
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0x05ba5d6948f2bec7uL
+
 fun syncUploadOutcome(create: Boolean, status: Int, davError: Boolean): com.sce.forge.runtime.AlgorithmResult<UByte> {
     // SCE_FORGE.md §3.4.1: a checked operation throws its failure, and this
     // boundary hands it to the caller as a value — never as an exception.

@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum LedgerTotal {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x34b50366cccdc1a1
+
     public static func ledgerTotal(_ entries: [SchemaEntryPayload]) throws(AlgorithmError) -> SchemaTotalPayload {
         var t: SchemaTotalPayload = SchemaTotalPayload(count: 0, sum: 0)
         for e in entries {

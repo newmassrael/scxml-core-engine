@@ -14,6 +14,10 @@
 // cannot hide as it would hide a free function of the same name.
 
 public enum EventConflict {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x22ed7322149e57b4
+
     public static func eventConflict(_ values: [MvValuePayload], _ id: UInt64) -> Bool {
         var twice: Bool = false
         for a in values {

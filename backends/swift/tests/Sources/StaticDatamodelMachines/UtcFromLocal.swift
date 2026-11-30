@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum UtcFromLocal {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0xe0c69daf65eb90d0
+
     public static func utcFromLocal(_ starts: [Int64], _ offsets: [Int32], _ local: Int64) throws(AlgorithmError) -> Int64 {
         if !(starts.count == offsets.count && starts.count > 0) {
             throw AlgorithmError.precondition

@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum SyncDeleteOutcome {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x14e606f3cf1e7812
+
     public static func syncDeleteOutcome(_ kind: UInt8, _ status: Int32) throws(AlgorithmError) -> UInt8 {
         if !(kind >= 1 && kind <= 9) {
             throw AlgorithmError.precondition

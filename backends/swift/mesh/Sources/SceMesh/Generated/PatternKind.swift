@@ -97,3 +97,9 @@ public enum PatternKind: UInt16, CaseIterable, Sendable {
         }
     }
 }
+
+extension PatternKind {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x877621f37229fecc
+}

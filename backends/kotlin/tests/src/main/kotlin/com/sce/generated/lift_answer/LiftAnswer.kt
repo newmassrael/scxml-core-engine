@@ -11,6 +11,9 @@
 package com.sce.generated.lift_answer
 import com.sce.generated.enum_lift_kind.*
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0x62baaaee532ce056uL
+
 /** The event this schema types (`sce:event-name`), as a host names it. */
 const val EVENT_NAME: String = "lift.answer"
 

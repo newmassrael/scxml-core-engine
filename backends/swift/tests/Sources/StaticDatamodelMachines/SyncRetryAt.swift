@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum SyncRetryAt {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x6fbf22b3bb44f16d
+
     public static func syncRetryAt(_ previous: Int64, _ kind: UInt8, _ status: Int32, _ now: Int64, _ retryAfter: Int64) throws(AlgorithmError) -> Int64 {
         if !(kind >= 1 && kind <= 9) {
             throw AlgorithmError.precondition

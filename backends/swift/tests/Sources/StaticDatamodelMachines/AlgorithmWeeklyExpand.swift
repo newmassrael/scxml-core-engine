@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum AlgorithmWeeklyExpand {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0xe62fbc0741313107
+
     public static func algorithmWeeklyExpand(_ dtstart: Int64, _ mask: UInt8, _ interval: Int64, _ window_start: Int64, _ window_end: Int64) throws(AlgorithmError) -> [Int64] {
         var out: [Int64] = []
         out.reserveCapacity(366)

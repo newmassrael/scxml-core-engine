@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum AlgorithmLiteralArith {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x10b81d4a2624d4ee
+
     public static func algorithmLiteralArith(_ prev: UInt64, _ m: UInt8, _ op: UInt8) throws(AlgorithmError) -> UInt64 {
         var r: UInt64 = prev
         if op == 0 {

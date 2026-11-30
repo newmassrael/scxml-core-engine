@@ -49,3 +49,9 @@ public enum PaintColor: UInt8, CaseIterable, Sendable {
         }
     }
 }
+
+extension PaintColor {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x7973737417cb8ea4
+}

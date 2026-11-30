@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum SheetShow {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x1df72b4a2f6818b4
+
     public static func sheetShow(_ cells: [LwwCellPayload], _ trail: [Int64]) throws(AlgorithmError) -> [SheetShownPayload] {
         var out: [SheetShownPayload] = []
         out.reserveCapacity(256)

@@ -14,6 +14,10 @@
 // cannot hide as it would hide a free function of the same name.
 
 public enum WeekdayFromDays {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x1851b8cdcc209194
+
     public static func weekdayFromDays(_ days: Int64) -> UInt8 {
         let w: Int64 = (days % 7 + 11) % 7
         return UInt8(truncatingIfNeeded: w)

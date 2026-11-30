@@ -11,6 +11,9 @@
 package com.sce.generated.schema_due_sent
 import com.sce.generated.enum_item_status.*
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0xb23e463ea4883c36uL
+
 /** The event this schema types (`sce:event-name`), as a host names it. */
 const val EVENT_NAME: String = "due.sent"
 

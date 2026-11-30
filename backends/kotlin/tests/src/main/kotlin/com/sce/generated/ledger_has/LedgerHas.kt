@@ -19,6 +19,9 @@ package com.sce.generated.ledger_has
 
 import com.sce.generated.schema_entry.*
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0x03769a5d9a6225f1uL
+
 fun ledgerHas(entries: List<SchemaEntryPayload>, id: UInt): Boolean {
     var found: Boolean = false
     for (e in entries) {

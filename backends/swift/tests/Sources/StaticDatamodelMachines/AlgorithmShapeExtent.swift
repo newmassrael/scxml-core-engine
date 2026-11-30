@@ -14,6 +14,10 @@
 // cannot hide as it would hide a free function of the same name.
 
 public enum AlgorithmShapeExtent {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x4e43dd4e8624aaf0
+
     public static func algorithmShapeExtent(_ shape: UnionShapeMinimal) -> UInt16 {
         if shape.kind == ShapeKind.dot {
             return 0

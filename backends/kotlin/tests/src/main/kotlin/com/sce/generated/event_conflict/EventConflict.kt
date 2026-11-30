@@ -19,6 +19,9 @@ package com.sce.generated.event_conflict
 
 import com.sce.generated.mv_value.*
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0x22ed7322149e57b4uL
+
 fun eventConflict(values: List<MvValuePayload>, id: ULong): Boolean {
     var twice: Boolean = false
     for (a in values) {

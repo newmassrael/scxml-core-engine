@@ -14,6 +14,10 @@
 // cannot hide as it would hide a free function of the same name.
 
 public enum MailboxAck {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x5a1aa51ca5a8db70
+
     public static func mailboxAck(_ queue: [MailboxSlotPayload], _ acked: [EnvelopeIdPayload]) -> [MailboxSlotPayload] {
         var out: [MailboxSlotPayload] = []
         out.reserveCapacity(256)

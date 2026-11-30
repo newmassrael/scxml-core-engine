@@ -9,6 +9,9 @@
 
 package com.sce.generated.enum_lift_kind
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0x257fc4ff0ee49e83uL
+
 @OptIn(ExperimentalUnsignedTypes::class)
 enum class EnumLiftKind(val raw: UByte) {
     MEETING(0u.toUByte()),

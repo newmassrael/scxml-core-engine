@@ -11,6 +11,10 @@
 #ifndef SCE_FORGE_ERROR_REASON_H
 #define SCE_FORGE_ERROR_REASON_H
 
+/* The digest of the document this unit is generated from (docs/adr/0174): a unit
+ * that names this header by its path is held to it where the two are compiled. */
+#define SCE_DOCUMENT_DIGEST_ERROR_REASON 0x23b734cba3b99db6ULL
+
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>

@@ -14,6 +14,10 @@
 // cannot hide as it would hide a free function of the same name.
 
 public enum MonthLength {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x853a493bff741d2f
+
     public static func monthLength(_ year: UInt16, _ month: UInt8) -> UInt8 {
         var days: UInt8 = 31
         if month == 4 || month == 6 || month == 9 || month == 11 {

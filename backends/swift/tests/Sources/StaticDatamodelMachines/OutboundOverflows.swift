@@ -14,6 +14,10 @@
 // cannot hide as it would hide a free function of the same name.
 
 public enum OutboundOverflows {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0xbcf82297b7781df2
+
     public static func outboundOverflows(_ depth: UInt32, _ maxPending: UInt32) -> Bool {
         return depth >= maxPending
     }

@@ -11,6 +11,9 @@
 package com.sce.generated.schema_view_relayed
 import com.sce.generated.enum_view_mode.*
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0x43e9bed050cab8d7uL
+
 /** The event this schema types (`sce:event-name`), as a host names it. */
 const val EVENT_NAME: String = "view.relayed"
 

@@ -12,6 +12,10 @@
 #ifndef SCE_FORGE_CAUSAL_ENTRY_H
 #define SCE_FORGE_CAUSAL_ENTRY_H
 
+// The digest of the document this unit is generated from (docs/adr/0174): a unit
+// that names this header by its path is held to it where the two are compiled.
+#define SCE_DOCUMENT_DIGEST_CAUSAL_ENTRY 0xccb7b4d091d923e2ULL
+
 #include <cstdint>
 #include <string>
 #include <vector>

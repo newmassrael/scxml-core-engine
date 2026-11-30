@@ -14,6 +14,10 @@
 // cannot hide as it would hide a free function of the same name.
 
 public enum OrderingPrune {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x828c981ef176c004
+
     public static func orderingPrune(_ pending: [OrderingSlotPayload], _ next: UInt64) -> [OrderingSlotPayload] {
         var out: [OrderingSlotPayload] = []
         out.reserveCapacity(256)

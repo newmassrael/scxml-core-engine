@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum AlgorithmTickElapsed {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0xd472db5624c3c9d6
+
     public static func algorithmTickElapsed(_ now: UInt32, _ last: UInt32, _ timeout: UInt32) -> Bool {
         return Wrapping.sub(now, last) >= timeout
     }

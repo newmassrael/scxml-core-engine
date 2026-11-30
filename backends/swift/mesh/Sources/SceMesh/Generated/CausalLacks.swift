@@ -14,6 +14,10 @@
 // cannot hide as it would hide a free function of the same name.
 
 public enum CausalLacks {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0xd3495fb62176332a
+
     public static func causalLacks(_ vector: [CausalEntryPayload], _ dot: CausalEntryPayload) -> Bool {
         var seen: UInt64 = 0
         for entry in vector {

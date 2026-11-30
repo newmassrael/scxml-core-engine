@@ -16,6 +16,10 @@
 import SceForgeRuntime
 
 public enum SyncUploadOutcome {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x05ba5d6948f2bec7
+
     public static func syncUploadOutcome(_ create: Bool, _ status: Int32, _ davError: Bool) throws(AlgorithmError) -> UInt8 {
         if !(status >= 200 && status <= 599) {
             throw AlgorithmError.precondition

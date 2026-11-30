@@ -16,6 +16,10 @@
 // cannot hide as it would hide a free function of the same name.
 
 public enum AlgorithmBcIterMinimal {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0x7dfcfbf77165cdd4
+
     public static func algorithmBcIterMinimal(_ target: UInt32, _ subs: LocalSubTable) -> UInt16 {
         for sceSlotIdx in 0..<LocalSubTable.capacity {
             guard let entry = subs.getBySlot(UInt32(sceSlotIdx)) else { continue }

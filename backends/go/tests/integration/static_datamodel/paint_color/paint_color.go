@@ -11,6 +11,10 @@ package paint_color
 
 import "github.com/newmassrael/sce-forge-runtime/optional"
 
+// SceDocumentDigest is the digest of the document this unit is generated from
+// (docs/adr/0174): a unit that names this one by its path is held to it.
+const SceDocumentDigest uint64 = 0x7973737417cb8ea4
+
 type PaintColor uint8
 
 const (

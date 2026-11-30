@@ -12,6 +12,10 @@
 #ifndef SCE_FORGE_ENVELOPE_ID_H
 #define SCE_FORGE_ENVELOPE_ID_H
 
+// The digest of the document this unit is generated from (docs/adr/0174): a unit
+// that names this header by its path is held to it where the two are compiled.
+#define SCE_DOCUMENT_DIGEST_ENVELOPE_ID 0x4fe6a258f369c3a0ULL
+
 #include <cstdint>
 #include <string>
 #include <vector>

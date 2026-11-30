@@ -14,6 +14,10 @@
 // cannot hide as it would hide a free function of the same name.
 
 public enum MvValueHolds {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0xd139efb45351acfb
+
     public static func mvValueHolds(_ values: [MvValuePayload], _ probe: MvValuePayload) -> Bool {
         var found: Bool = false
         for v in values {

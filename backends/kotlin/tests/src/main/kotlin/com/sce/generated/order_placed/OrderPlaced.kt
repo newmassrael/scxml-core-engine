@@ -13,6 +13,9 @@ import com.sce.generated.order_line.*
 import com.sce.generated.order_customer.*
 import com.sce.generated.order_payment.*
 
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = 0xb612e0e5f22e2e50uL
+
 /** The event this schema types (`sce:event-name`), as a host names it. */
 const val EVENT_NAME: String = "order.placed"
 

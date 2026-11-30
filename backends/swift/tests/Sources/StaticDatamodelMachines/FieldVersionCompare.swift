@@ -14,6 +14,10 @@
 // cannot hide as it would hide a free function of the same name.
 
 public enum FieldVersionCompare {
+    /// The digest of the document this unit is generated from (docs/adr/0174): a unit
+    /// that names this one by its path is held to it.
+    public static let sceDocumentDigest: UInt64 = 0xb913697542bae061
+
     public static func fieldVersionCompare(_ a: FieldVersionPayload, _ b: FieldVersionPayload) -> Int32 {
         let stampA: HlcTimestampPayload = HlcTimestampPayload(wallTime: a.wallTime, counter: a.counter, nodeId: a.nodeId)
         let stampB: HlcTimestampPayload = HlcTimestampPayload(wallTime: b.wallTime, counter: b.counter, nodeId: b.nodeId)
