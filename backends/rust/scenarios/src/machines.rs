@@ -105,6 +105,22 @@ macro_rules! replay_row {
     };
 }
 
+/// Runs one row of the table in a frame of its own, which ends before [`run`]
+/// returns.
+///
+/// A row holds its machine by value, and a machine that keeps its collections
+/// in itself (`Inline`, docs/adr/0086, section 16.3) is as large as its bounds.
+/// Built in `run`'s own frame, each row's machine, the policy it is built from
+/// and the machine its restore builds would be slots of that one frame wherever
+/// the compiler does not overlap them, so the stack every replay starts on would
+/// grow with each row the table gains, whichever row runs. Kept out of line, a
+/// row's slots are its own frame's: the stack a replay needs is what its own
+/// machine needs, the same for a row of a table of any length.
+#[inline(never)]
+fn in_a_frame_of_its_own(row: impl FnOnce()) {
+    row();
+}
+
 /// One row per scenario: the file it is read from, and the machine that replays
 /// it. A machine may serve several scenarios (`static_counter_bound` replays the
 /// machine `static_counter` does), which is why this is a table and not a rule on
@@ -158,7 +174,7 @@ macro_rules! scenarios {
         /// holds it to; and for a name that is not a scenario of this table.
         pub fn run(name: &str) {
             match name {
-                $($name => {
+                $($name => in_a_frame_of_its_own(|| {
                     use crate::integration::static_datamodel::$module::{$persist, $policy $(, $host)? $(, $shost)?};
                     #[allow(unused_variables)]
                     let book = ChildHosts::default();
@@ -185,7 +201,7 @@ macro_rules! scenarios {
                         $(, children book $builder)?
                         $(, inputs $inputs)?
                     );
-                })*
+                }),)*
                 other => panic!("`{other}` is not a scenario of this table"),
             }
         }
