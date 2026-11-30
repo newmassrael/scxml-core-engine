@@ -31,6 +31,9 @@ name: sce-rust-runtime no_std MCU target build
 # (`backends/rust/forge-runtime/src/queue/mod.rs`), which thumbv7em cannot show, and a consumer that
 # builds the runtime for ARMv6-M found a module that was not.
 #
+# The footprint probe's compiled image builds the compiled class's machines from
+# `tests/integration/static_class/` (docs/adr/0168), so those documents trigger it.
+#
 # It also reads the stack frame of four codecs' lent `decode_into`, and of a
 # reply's encode, on thumbv7em (`backends/rust/probes/nostd-codec-frame`,
 # `scripts/codec_frame_probe.sh`): the committed goldens it reads, the runtime
@@ -51,6 +54,7 @@ on:
       - 'backends/rust/probes/feature-unification/**'
       - 'backends/rust/probes/nostd-queue-size/**'
       - 'backends/rust/probes/nostd-footprint/**'
+      - 'tests/integration/static_class/**'
       - 'backends/rust/probes/nostd-composed/**'
       - 'backends/rust/probes/nostd-delay/**'
       - 'backends/rust/probes/nostd-codec-frame/**'
@@ -106,6 +110,7 @@ on:
       - 'backends/rust/probes/feature-unification/**'
       - 'backends/rust/probes/nostd-queue-size/**'
       - 'backends/rust/probes/nostd-footprint/**'
+      - 'tests/integration/static_class/**'
       - 'backends/rust/probes/nostd-composed/**'
       - 'backends/rust/probes/nostd-delay/**'
       - 'backends/rust/probes/nostd-codec-frame/**'
