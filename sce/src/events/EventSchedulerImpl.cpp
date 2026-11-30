@@ -97,15 +97,20 @@ std::future<std::string> EventSchedulerImpl::scheduleEvent(const EventDescriptor
     // later logical deadline, and the older one would not be released when its time came.
     const bool manual = mode_.load(std::memory_order_acquire) == SchedulerMode::MANUAL;
     const auto currentLogicalTime = std::chrono::milliseconds(logicalTime_.load(std::memory_order_acquire));
-    const auto executeAt =
-        manual ? logicalTimePoint(currentLogicalTime + delay) : std::chrono::steady_clock::now() + delay;
+    // docs/adr/0172, D3: a send whose sender counted its delay from an instant of its
+    // own names the moment it comes due on this clock (`now()`), which is its deadline
+    // whatever time has passed since that instant; any other is due `delay` from now.
+    const auto logicalDue = event.dueAt ? *event.dueAt : currentLogicalTime + delay;
+    const auto executeAt = manual        ? logicalTimePoint(logicalDue)
+                           : event.dueAt ? std::chrono::steady_clock::time_point{} + *event.dueAt
+                                         : std::chrono::steady_clock::now() + delay;
     uint64_t sequenceNum = eventSequenceCounter_.fetch_add(1, std::memory_order_relaxed);
 
     auto scheduledEvent =
         std::make_shared<ScheduledEvent>(event, executeAt, delay, target, actualSendId, sessionId, sequenceNum);
 
     if (manual) {
-        scheduledEvent->logicalExecuteTime = currentLogicalTime + delay;
+        scheduledEvent->logicalExecuteTime = logicalDue;
         SCE_LOG_DEBUG("EventSchedulerImpl: Scheduled event '{}' at logical time {}ms (current: {}ms, delay: {}ms)",
                       event.eventName, scheduledEvent->logicalExecuteTime.count(), currentLogicalTime.count(),
                       delay.count());

@@ -152,22 +152,28 @@ public:
     void readTurnSampleDeclaration();
 
     /**
-     * @brief A turn of the machine opened: take its sample (docs/adr/0172, D2 and D3)
+     * @brief A turn of the machine opened: read its clock once, and take its sample
+     *        (docs/adr/0172, D2 and D3)
      *
      * Called by the call of the host that opens a turn, before anything of the
-     * turn runs, and paired with `closeTurn`. The one that opens the turn writes
-     * the global `SceTurn`, `{now_ms, inputs}`: the reading of the clock every
-     * delay of the turn is counted from, and what the native action host answers
-     * for each input the document declares, asked by name once
+     * turn runs, and paired with `closeTurn`. The one that opens the turn reads
+     * the clock delays are armed on, once: every `<send delay>` of the turn is
+     * counted from that reading (`dueInTurn`), so time the host spends
+     * between two statements of the turn reaches no deadline, and two sends of
+     * one `<onentry>` come due in the order of their delays however the host is
+     * scheduled. For a document that takes a sample it writes the global
+     * `SceTurn`, `{now_ms, inputs}`: that reading, and what the native action
+     * host answers for each input the document declares, asked by name once
      * (`INativeActionHost::inputValue`), an input it answers none for left out.
      * Every read of the turn reads that sample, so an action the turn performs
      * does not change what the turn reads. A call made inside a running turn
-     * finds the sample taken.
+     * finds the reading and the sample taken.
      */
     void openTurn();
 
     /**
-     * @brief The call that opened a turn (`openTurn`) has ended
+     * @brief The call that opened a turn (`openTurn`) has ended, and with it the
+     *        turn's reading of the clock
      */
     void closeTurn();
 
@@ -197,6 +203,22 @@ private:
     /// How many calls that open a turn are running (`openTurn`, `closeTurn`): the
     /// first takes the sample, and one inside it finds it taken.
     unsigned turnsOpen_ = 0;
+    /// The reading of the delay clock the turn running now opened at, in
+    /// milliseconds since that clock's origin, and the scheduler it was read off;
+    /// none between turns, or with no scheduler to read (`openTurn`).
+    std::optional<int64_t> turnNowMs_;
+    std::shared_ptr<IEventScheduler> turnClock_;
+
+    /**
+     * @brief The moment a `<send>` of the turn running now that waits `delay`
+     *        comes due on `scheduler`'s clock: the turn's reading plus `delay`
+     *        (docs/adr/0172, D3)
+     *
+     * None between turns, and for a scheduler other than the one the turn's
+     * reading was taken off, which counts the delay from the moment it arms it.
+     */
+    std::optional<std::chrono::milliseconds> dueInTurn(std::chrono::milliseconds delay,
+                                                       const std::shared_ptr<IEventScheduler> &scheduler) const;
 
     /**
      * @brief The scheduler a delay of this machine is armed on, and so the clock

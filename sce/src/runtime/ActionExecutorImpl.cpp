@@ -1168,6 +1168,17 @@ bool ActionExecutorImpl::executeSendAction(const SendAction &action) {
                              sessionId_, eventName, target, eventData);
             }
 
+            // A delayed send comes due the delay after the instant the turn opened
+            // at, not after this statement (docs/adr/0172, D3): the time the host
+            // took to reach it reaches no deadline, so two sends of one turn come
+            // due in the order of their delays. Named on the clock of the scheduler
+            // the dispatcher arms it on, the one the turn's reading was taken off.
+            if (delay.count() > 0) {
+                if (const auto dispatcher = std::dynamic_pointer_cast<EventDispatcherImpl>(eventDispatcher_)) {
+                    event.dueAt = dueInTurn(delay, dispatcher->getScheduler());
+                }
+            }
+
             // Send via dispatcher (handles both immediate and delayed events)
             auto resultFuture = eventDispatcher_->sendEvent(event);
 
@@ -1344,6 +1355,9 @@ bool ActionExecutorImpl::performHostServedSend(const HostSendRequest &request, s
     entry.sessionId = sessionId_;
     entry.delay = delay;
     entry.params = request.params;
+    // Due the delay after the instant the turn opened at, as every delayed send of
+    // the turn is (docs/adr/0172, D3).
+    entry.dueAt = dueInTurn(delay, scheduler);
     auto target = std::make_shared<DueActionTarget>("host-processor", [perform, request] { perform(request); });
     try {
         (void)scheduler->scheduleEvent(entry, delay, target, request.sendId, sessionId_).get();
@@ -1410,19 +1424,37 @@ void ActionExecutorImpl::readTurnSampleDeclaration() {
     turnInputs_ = std::move(inputs);
 }
 
+std::optional<std::chrono::milliseconds>
+ActionExecutorImpl::dueInTurn(std::chrono::milliseconds delay,
+                              const std::shared_ptr<IEventScheduler> &scheduler) const {
+    if (!turnNowMs_ || !scheduler || scheduler != turnClock_) {
+        return std::nullopt;
+    }
+    return std::chrono::milliseconds(*turnNowMs_) + delay;
+}
+
 void ActionExecutorImpl::openTurn() {
-    // docs/adr/0172, D2: a turn is sampled once, by the call that opens it.
-    if (turnsOpen_++ > 0 || !turnInputs_) {
+    // docs/adr/0172, D2 and D3: a turn reads its clock once, and is sampled once,
+    // by the call that opens it.
+    if (turnsOpen_++ > 0) {
         return;
     }
-    // D3: the instant is the reading of the clock every delay of the turn is
-    // counted from; with no scheduler no delay can be armed, and the reading is the
-    // clock's epoch.
-    int64_t nowMs = 0;
-    if (const auto scheduler = delayScheduler()) {
-        const auto reading = scheduler->now().count();
-        nowMs = reading > 0 ? static_cast<int64_t>(reading) : 0;
+    // The reading every delay of the turn is counted from (`dueInTurn`), as a
+    // generated engine's turn reads its clock once: read per statement, a host
+    // descheduled between two `<send delay>`s of one `<onentry>` gave the later
+    // send the earlier deadline, and they came due in the order the host's
+    // scheduler made rather than the order the document wrote.
+    turnClock_ = delayScheduler();
+    if (turnClock_) {
+        const auto reading = turnClock_->now().count();
+        turnNowMs_ = reading > 0 ? static_cast<int64_t>(reading) : 0;
     }
+    if (!turnInputs_) {
+        return;
+    }
+    // D3: the instant is that reading; with no scheduler no delay can be armed, and
+    // the reading is the clock's epoch.
+    const int64_t nowMs = turnNowMs_.value_or(0);
     // D2 and D4: what the host holds for each input, asked by name once. One it
     // answers none for is left out of the sample, so a read of it fails.
     auto inputs = std::make_shared<ScriptObject>();
@@ -1449,8 +1481,9 @@ void ActionExecutorImpl::openTurn() {
 }
 
 void ActionExecutorImpl::closeTurn() {
-    if (turnsOpen_ > 0) {
-        --turnsOpen_;
+    if (turnsOpen_ > 0 && --turnsOpen_ == 0) {
+        turnNowMs_.reset();
+        turnClock_.reset();
     }
 }
 

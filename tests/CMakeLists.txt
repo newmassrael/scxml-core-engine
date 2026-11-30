@@ -2531,6 +2531,9 @@ add_executable(integration_tests
     integration/ExternalChainIsBoundedAotTest.cpp
     integration/LateTickHonoursCancelTest.cpp
     integration/LateTickHonoursCancelAotTest.cpp
+    # docs/adr/0172, D3: every delay of an Interpreter turn is counted from the one
+    # reading of the clock the turn opened at, on the wall clock and a manual one.
+    integration/ADelayIsCountedFromItsTurnTest.cpp
     integration/NestedFinalNotTerminalTest.cpp
     integration/NestedFinalNotTerminalAotTest.cpp
     integration/ParallelRegionsTakeOwnTransitionsTest.cpp
