@@ -3204,9 +3204,11 @@ fn rust_candidate_rows(
 /// A guard may read the typed payload of the event its transition takes
 /// (docs/adr/0168, stage 2): each guard function is handed the data the door
 /// delivered, as the policy's `guard_holds` is.
-/// A document with an input or a read of `_x.now_ms` is outside the class until
-/// ADR 0168's stage 2, whose compiled form keeps no sample of a turn yet
-/// (docs/adr/0172, D5, [`crate::effect_plan::OutsideClass::TurnSample`]).
+/// A machine that keeps time (`timed`,
+/// [`EffectPlan::keeps_time`](crate::effect_plan::EffectPlan::keeps_time)) arms or
+/// cancels a delayed send, or samples a turn (docs/adr/0172, D5): its run keeps
+/// a clock and the delayed-send queue, and each of the policy's content
+/// functions is handed it as the engine's hooks are handed the engine.
 fn rust_compiled_machine(model: &SCXMLModel, lowered: &SCXMLModel) -> Option<serde_json::Value> {
     use crate::document_tables::{DocumentTables, TransitionOrigin};
     use crate::effect_plan::{Effect, EffectPlan};
@@ -3370,6 +3372,7 @@ fn rust_compiled_machine(model: &SCXMLModel, lowered: &SCXMLModel) -> Option<ser
         }
     }
     Some(serde_json::json!({
+        "timed": plan.keeps_time,
         "states": states,
         "effects": effects,
         "initial_effect": initial_effect,

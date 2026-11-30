@@ -7558,9 +7558,10 @@ saved-state shape, and a restored machine reads the host's current value at its 
 A Rust machine's host interface, `<Machine>Actions`, has one method per input, named as the
 input is and answering a value of its type (`fn heard_ms(&self) -> u64`), which the
 policy asks once per turn in `StatePolicy::open_turn`; an input whose name a host action
-of the machine also takes is refused as `validation/colliding-code-identifier`. A machine
-that has an input or reads `_x.now_ms` is outside the compiled class (docs/adr/0159) until
-ADR 0168's stage 2 gives the compiled form a sample of its own (docs/adr/0172, D5). The
+of the machine also takes is refused as `validation/colliding-code-identifier`. An input
+and `_x.now_ms` keep no machine out of the compiled class (docs/adr/0159): the printed body
+opens each turn where the engine does, from one reading of the same clock, and the policy
+takes the turn's sample there (docs/adr/0168, stage 2; docs/adr/0172, D5). The
 Interpreter takes the sample as each turn opens, before anything of the turn runs: its
 native action host answers each input the document declares, asked by name once
 (`INativeActionHost::inputValue`, an integer as `int64_t`, one past `INT64_MAX` as the
