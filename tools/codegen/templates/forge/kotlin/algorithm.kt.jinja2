@@ -27,6 +27,11 @@ package {{ package | kotlin_forge_package }}
 {% endfor %}
 {% endif %}
 
+{% if document_digest %}
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = {{ document_digest }}uL
+
+{% endif %}
 {{ consts_prelude }}fun {{ primary_symbol }}({{ params_str }}){% if has_return %}: {{ return_type }}{% endif %} {
 {% if may_fail %}
     // SCE_FORGE.md §3.4.1: a checked operation throws its failure, and this

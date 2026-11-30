@@ -13,6 +13,12 @@
 #ifndef {{ guard }}
 #define {{ guard }}
 
+{% if document_digest %}
+// The digest of the document this unit is generated from (docs/adr/0174): a unit
+// that names this header by its path is held to it where the two are compiled.
+#define {{ document_digest_macro }} {{ document_digest }}ULL
+
+{% endif %}
 #include <cstdint>
 {% if needs_optional %}
 #include <optional>

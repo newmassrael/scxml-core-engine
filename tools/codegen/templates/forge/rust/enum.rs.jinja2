@@ -8,6 +8,13 @@
 // Runtime: {{ runtime_dep }}
 // Do not edit — regenerate from the source SCXML file.
 
+{% if document_digest %}
+/// The digest of the document this unit is generated from (docs/adr/0174): a unit
+/// that names this one by its path is held to it where the two are compiled.
+#[allow(dead_code)]
+pub const SCE_DOCUMENT_DIGEST: u64 = {{ document_digest }};
+
+{% endif %}
 {% if is_open %}
 {# `sce:strict-variants="false"`: a value no variant declares is legal, and a
    Rust enum cannot hold one — an undeclared discriminant is undefined

@@ -41,5 +41,12 @@ from typing import Optional
 {% endfor %}
 {% endif %}
 
+{% if document_digest %}
+# The digest of the document this unit is generated from (docs/adr/0174): a unit
+# that names this one by its path is held to it.
+SCE_DOCUMENT_DIGEST: int = {{ document_digest }}
+
+
+{% endif %}
 {{ consts_prelude }}def {{ primary_symbol }}({{ params_str }}){% if has_return %} -> {{ return_type }}{% endif %}:
 {{ body }}

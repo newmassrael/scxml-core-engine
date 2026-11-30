@@ -41,6 +41,7 @@ pub mod declared_names;
 pub mod delay_count;
 pub mod deployment;
 pub mod diagnostic;
+pub mod document_digest;
 pub mod drift;
 pub mod encode_failure;
 pub mod encode_plan;

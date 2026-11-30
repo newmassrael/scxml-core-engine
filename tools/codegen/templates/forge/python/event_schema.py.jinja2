@@ -15,6 +15,11 @@ from typing import Final{{ ", Optional" if needs_optional else "" }}
 {{ imp }}
 {% endfor %}
 
+{% if document_digest %}
+# The digest of the document this unit is generated from (docs/adr/0174): a unit
+# that names this one by its path is held to it.
+SCE_DOCUMENT_DIGEST: Final[int] = {{ document_digest }}
+{% endif %}
 # The event this schema types (`sce:event-name`), as a host names it.
 EVENT_NAME: Final[str] = {{ event_name_literal }}
 # The revision of the schema (`sce:revision`, 1 when the document declares none).

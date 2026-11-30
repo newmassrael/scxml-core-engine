@@ -2422,6 +2422,27 @@ fn inject_source_location_global(env: &mut minijinja::Environment, doc: &ForgeDo
     env.add_global("source_location", value);
 }
 
+/// The digest of the document a unit is generated from (docs/adr/0174, D2), as
+/// the template of an importable kind writes it: `document_digest`, the
+/// literal every lane spells it by, absent when the compile has none
+/// ([`crate::ForgeCompileOptions::document_digest`]); and
+/// `document_digest_macro`, the name a C or C++ header defines it under.
+fn inject_document_digest_global(
+    env: &mut minijinja::Environment,
+    doc: &ForgeDocument,
+    options: &crate::ForgeCompileOptions,
+) {
+    let digest = match options.document_digest {
+        Some(digest) => minijinja::Value::from(crate::forge::document_digest::literal(digest)),
+        None => minijinja::Value::from(()),
+    };
+    env.add_global("document_digest", digest);
+    env.add_global(
+        "document_digest_macro",
+        crate::forge::document_digest::c_macro(doc.name()),
+    );
+}
+
 /// The same template scope from disk or the embedded registry.
 fn load_forge_templates(
     env: &mut minijinja::Environment<'_>,
@@ -2508,6 +2529,7 @@ pub fn generate_cpp_with_imports_and_externs(
     )?;
     inject_runtime_dep_global(&mut env, doc);
     inject_source_location_global(&mut env, doc);
+    inject_document_digest_global(&mut env, doc, options);
 
     let code = match doc {
         // Statechart documents flow through the SCXML pipeline
@@ -31336,6 +31358,7 @@ pub fn generate_kotlin_with_imports(
     )?;
     inject_runtime_dep_global(&mut env, doc);
     inject_source_location_global(&mut env, doc);
+    inject_document_digest_global(&mut env, doc, options);
 
     let code = match doc {
         // Statechart documents flow through the SCXML pipeline
@@ -31608,6 +31631,7 @@ pub fn generate_rust_with_imports_and_externs(
     )?;
     inject_runtime_dep_global(&mut env, doc);
     inject_source_location_global(&mut env, doc);
+    inject_document_digest_global(&mut env, doc, options);
 
     // docs/adr/0155 section 4: the table a cold codec's module prints, which
     // the set reads to find the codecs whose tables are one.
@@ -36235,6 +36259,7 @@ pub fn generate_go_with_imports(
     )?;
     inject_runtime_dep_global(&mut env, doc);
     inject_source_location_global(&mut env, doc);
+    inject_document_digest_global(&mut env, doc, options);
 
     let code = match doc {
         // Statechart documents flow through the SCXML pipeline
@@ -36535,6 +36560,7 @@ pub fn generate_python_with_imports(
     )?;
     inject_runtime_dep_global(&mut env, doc);
     inject_source_location_global(&mut env, doc);
+    inject_document_digest_global(&mut env, doc, options);
 
     let code = match doc {
         // Statechart documents flow through the SCXML pipeline
@@ -36974,6 +37000,7 @@ pub fn generate_swift_with_imports(
     load_forge_templates(&mut env, &forge_dir, Language::Swift, options)?;
     inject_runtime_dep_global(&mut env, doc);
     inject_source_location_global(&mut env, doc);
+    inject_document_digest_global(&mut env, doc, options);
     env.add_filter("swift_case", |pascal: String| swift_procedure_case(&pascal));
     let code = match doc {
         ForgeDocument::Algorithm(m) => {
@@ -37891,6 +37918,7 @@ pub fn generate_c11_with_imports_and_externs(
     )?;
     inject_runtime_dep_global(&mut env, doc);
     inject_source_location_global(&mut env, doc);
+    inject_document_digest_global(&mut env, doc, options);
 
     // docs/adr/0111 D4: the header of a lending form, written beside the
     // document's own (`<pool>_over.h`, `<link>_over.h`), so that only a

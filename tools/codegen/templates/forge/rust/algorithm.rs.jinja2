@@ -18,6 +18,13 @@
 {% endfor %}
 {% endif %}
 
+{% if document_digest %}
+/// The digest of the document this unit is generated from (docs/adr/0174): a unit
+/// that names this one by its path is held to it where the two are compiled.
+#[allow(dead_code)]
+pub const SCE_DOCUMENT_DIGEST: u64 = {{ document_digest }};
+
+{% endif %}
 {# `#[inline]` is the hint C11's `static inline` and C++'s `inline` give the
    same function, and only a hint: it lets a caller in another crate inline the
    function, and leaves whether to the compiler. Without it a `pub fn` is

@@ -10,6 +10,11 @@
 
 package {{ package | kotlin_forge_package }}
 
+{% if document_digest %}
+/** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
+const val SCE_DOCUMENT_DIGEST: ULong = {{ document_digest }}uL
+
+{% endif %}
 {% if is_open %}
 {# `sce:strict-variants="false"`: a value no variant declares is legal, and a
    Kotlin enum class cannot hold one. The type therefore carries the value
