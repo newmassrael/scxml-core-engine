@@ -6,6 +6,7 @@
   stores one word in the host's row and touches neither the machine nor a timer, and the timer event, when it comes
   due, reads that word and either re-arms for the time left or expires.
 - Landed: nothing. No step of "Order of work" is built.
+- Amended 2026-11-30: D1a, an input's declared range, at the consumer's request.
 - Date: 2026-11-30
 - Amends (each gains an "Amended by: ADR 0172" line in the landing that moves it):
   - `docs/SCE_ACCEPTED_SUBSET.md` §2.15 (the `sce-static` data model): `sce:direction="in"` on a statechart's
@@ -62,6 +63,25 @@ for a statechart as well.
   consumer needs one.
 - **It is part of the machine's interface, not of its state.** The manifest lists each input with its type. A saved
   state holds no value of it, a snapshot shows none, and a restore reads the host's current value at its first turn.
+
+### D1a. An input may declare its range, and a value outside it cannot be handed over (amended 2026-11-30)
+
+`<data id="lease_ms" sce:type="uint64" sce:direction="in" sce:range-min="1000" sce:range-max="3600000"/>` declares
+the range of an input's values with the vocabulary a validator's input field already uses (`sce:range-min`,
+`sce:range-max`; either may be left out, for an open end). The range is part of the input's type:
+
+- **The analyses read the input over its range** (D6): the interval analysis that proves a computed delay a time
+  (ADR 0168, stage 2) proves `saturatingSub(lease_ms, saturatingSub(_x.now_ms, heard_ms))` one when the range's
+  upper bound fits a delay, where the same input over its whole type could not be.
+- **A value outside the range cannot be handed over.** The host's method for the input returns the runtime's ranged
+  type (Rust: `Ranged<u64, 1000, 3600000>`), whose only constructors are a checked one that answers no value for a
+  number outside the range and a `const` one for a literal, which fails to compile outside it. A host whose own
+  configuration is out of range finds that where it reads its configuration. The machine has no error path for it,
+  so a document with ranged inputs keeps the compiled class.
+- **The range is held where it is declared.** A minimum above the maximum, a bound outside the input's type, or a
+  range on a `bool` or an enum is refused (`validation/input-range`).
+- Asked for by the consumer: a protocol's lease is per-session configuration, so a literal bound would be wrong,
+  and an unbounded `uint64` makes the lease re-arm unprovable.
 
 ### D2. An input is sampled once per turn, when the turn opens
 
