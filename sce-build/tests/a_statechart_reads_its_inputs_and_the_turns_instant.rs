@@ -364,8 +364,8 @@ fn a_rust_machine_holds_only_the_sample_it_reads() {
     }
 }
 
-/// docs/adr/0172, D7: every lane but Rust, and the Interpreter's lowering, refuses an
-/// input and a read of the instant by name, naming the record.
+/// docs/adr/0172, D7: every generated lane but Rust refuses an input and a read of the
+/// instant by name, naming the record.
 #[test]
 fn every_other_lane_refuses_an_input_and_the_instant_by_name() {
     for (doc, named) in [(input_only(), "heard_ms"), (instant_only(), "_x.now_ms")] {
@@ -383,14 +383,69 @@ fn every_other_lane_refuses_an_input_and_the_instant_by_name() {
                 "{lane}:\n{out}"
             );
         }
-        let refusal = sce_build::forge::static_js::lower_source(&doc, "probe")
-            .expect_err("the Interpreter's lowering holds no sample of a turn yet");
-        let text = format!("{refusal:?}");
-        assert!(
-            text.contains("UnsupportedFeature") && text.contains("docs/adr/0172"),
-            "{text}"
-        );
     }
+}
+
+/// `text` with the entities an XML attribute value is written with read back, so an
+/// expression of the lowered document is matched as the Interpreter reads it.
+fn attribute_text(text: &str) -> String {
+    text.replace("&apos;", "'")
+        .replace("&quot;", "\"")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+}
+
+/// docs/adr/0172, D2 to D4: the Interpreter's lowering reads the instant and each input
+/// from the sample the Interpreter takes as each turn opens, `SceTurn`, an input held
+/// to its type by the library's `input`; the `<data>` that installs the library
+/// declares the document's inputs, `SceTurnInputs`, and an input's own `<data>` is no
+/// variable of the lowered document.
+#[test]
+fn the_interpreters_lowering_reads_the_turns_sample() {
+    let lowered = sce_build::forge::static_js::lower_source(&well_formed(), "probe")
+        .unwrap_or_else(|e| panic!("the Interpreter lowers an input and the instant: {e:?}"));
+    let read = attribute_text(&lowered);
+    for held in [
+        "SceTurn.now_ms",
+        "SceStatic.input(SceTurn.inputs, 'heard_ms', 'uint64')",
+        "globalThis.SceTurnInputs = [\"heard_ms\"];",
+    ] {
+        assert!(read.contains(held), "no `{held}` in:\n{read}");
+    }
+    assert!(
+        !lowered.contains(r#"<data id="heard_ms""#) && !read.contains("_x.now_ms"),
+        "the input is no variable and the instant is read from the sample:\n{read}"
+    );
+
+    // A document that reads the instant alone takes a sample of no input, and one
+    // that reads an input alone reads no instant.
+    let read = attribute_text(
+        &sce_build::forge::static_js::lower_source(&instant_only(), "probe")
+            .unwrap_or_else(|e| panic!("the instant alone lowers: {e:?}")),
+    );
+    assert!(
+        read.contains("globalThis.SceTurnInputs = [];") && read.contains("SceTurn.now_ms"),
+        "{read}"
+    );
+    assert!(!read.contains("SceStatic.input("), "{read}");
+    let read = attribute_text(
+        &sce_build::forge::static_js::lower_source(&input_only(), "probe")
+            .unwrap_or_else(|e| panic!("an input alone lowers: {e:?}")),
+    );
+    assert!(
+        read.contains("globalThis.SceTurnInputs = [\"heard_ms\"];")
+            && !read.contains("SceTurn.now_ms"),
+        "{read}"
+    );
+
+    // A document that takes no sample declares none, so the Interpreter takes none.
+    let neither = instant_only().replace("_x.now_ms &lt; lease_ms", "lease_ms &gt; 0");
+    let read = attribute_text(
+        &sce_build::forge::static_js::lower_source(&neither, "probe")
+            .unwrap_or_else(|e| panic!("a document that samples nothing lowers: {e:?}")),
+    );
+    assert!(!read.contains("SceTurn"), "{read}");
 }
 
 /// docs/adr/0172, D5: a machine that reads an input is outside the compiled class, which

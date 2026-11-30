@@ -256,7 +256,9 @@ pub struct StaticInput {
     /// The field of the sample that holds it, as the target names a variable's.
     pub name: String,
     /// The method of the host interface that answers it, named as the input is
-    /// ([`crate::forge::native_action::input_method_name`]).
+    /// ([`crate::forge::native_action::input_method_name`]); the input's id on a
+    /// target with no host interface to generate, the Interpreter, whose host is
+    /// asked for an input by its name (docs/adr/0172, D4).
     pub method: String,
     /// The type it is held in: a fixed-width integer's, `bool`'s or the machine's
     /// own type for its enum.
@@ -2690,6 +2692,25 @@ pub trait StaticTarget {
     /// `None` for a target whose machine takes none yet, which refuses a document that
     /// declares an input or reads the instant by its name ([`refuse_turn_sample`]).
     fn turn_sample(&self) -> Option<TurnSamplePlaces> {
+        None
+    }
+    /// What an expression reads the input `var` as (docs/adr/0172, D2): the field of its
+    /// name of the turn's sample held at `inputs` ([`TurnSamplePlaces::inputs`]), by
+    /// default. A target whose sample holds what the host answered with no type holds
+    /// the answer to the input's type here, an enum's by its variants in `scope`, the
+    /// scope the statechart names its types in.
+    fn input_read(
+        &self,
+        inputs: &str,
+        var: &crate::model::Variable,
+        _scope: &crate::forge::value_type::TypeScope,
+    ) -> String {
+        format!("{inputs}.{}", self.field_name(&var.id))
+    }
+    /// A target that rewrites the document itself: the element that replaces the
+    /// `<data>` declaring the input `id` (docs/adr/0172, D1), which is no variable of
+    /// the machine. `None` for a target that declares no field for it.
+    fn input_element(&self, _id: &str) -> Option<String> {
         None
     }
     /// The expression that reads the person the event being processed was said for into an
@@ -8316,7 +8337,7 @@ fn names(scope: &StaticScope, target: &dyn StaticTarget) -> Vec<(String, String)
             // An input is read from the turn's sample, never from a field of its own
             // (docs/adr/0172, D2); a target with no sample refused it before the walk.
             let read = match target.turn_sample().filter(|_| v.is_input()) {
-                Some(places) => format!("{}.{}", places.inputs, target.field_name(&v.id)),
+                Some(places) => target.input_read(places.inputs, v, &scope.type_scope),
                 None => target.variable_ref(v, target.field_ref(&target.field_name(&v.id))),
             };
             (v.id.clone(), read)
@@ -9588,18 +9609,16 @@ fn static_input(
         SceType::Bool => (target.scalar_type(held), "false".to_string()),
         _ => (target.scalar_type(held), "0".to_string()),
     };
-    // The host interface is a generated backend's; the Interpreter's lowering holds
-    // no sample and was refused before the walk.
-    let language = target.expr_target().language().ok_or_else(|| {
-        GenerateError::unsupported(format!(
-            "{what}: {} has no host interface to ask an input of (docs/adr/0172, D7)",
-            target.name()
-        ))
-    })?;
+    // A generated backend's host interface answers an input by a method named as the
+    // input is; the Interpreter's host is asked for it by its name (docs/adr/0172, D4).
+    let method = match target.expr_target().language() {
+        Some(language) => crate::forge::native_action::input_method_name(language, &var.id),
+        None => var.id.clone(),
+    };
     Ok(StaticInput {
         id: var.id.clone(),
         name: target.field_name(&var.id),
-        method: crate::forge::native_action::input_method_name(language, &var.id),
+        method,
         ty,
         unsampled,
     })
@@ -10473,6 +10492,11 @@ pub fn lower(
             // which the host fills as each turn opens (docs/adr/0172, D1 and D2).
             if var.is_input() {
                 inputs.push(static_input(var, &mut declarations)?);
+                // A target that rewrites the document takes the input's `<data>` out
+                // of it ([`StaticTarget::input_element`]).
+                if let Some(element) = target.input_element(&var.id) {
+                    rewrites.note_element(var.value_type_spelling.as_ref(), &element);
+                }
                 continue;
             }
             let published = var.direction == Some(crate::forge::model::Direction::Out);

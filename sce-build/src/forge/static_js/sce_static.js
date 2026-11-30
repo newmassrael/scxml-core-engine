@@ -636,6 +636,20 @@
     return readValue(value, type, name, pointer);
   }
 
+  /* An input the host provides (docs/adr/0172, D1 and D2), read from the sample
+     the Interpreter took as the turn opened: inputs holds what the host answered
+     for each input, by its name, and an input it answered no value of fails
+     precondition, so the expression that reads it fails and raises
+     error.execution where a generated machine's host must answer every input.
+     The answer is held to the input's type as a field of an event's data is
+     (readValue()), so a value outside it is refused the same way. */
+  function input(inputs, name, type) {
+    if (inputs === undefined || inputs === null || !Object.prototype.hasOwnProperty.call(inputs, name)) {
+      fail('the host answered no value of the input ' + name, 'precondition');
+    }
+    return readValue(inputs[name], type, name, pointerBelow('', name));
+  }
+
   /* The data of an event whose schema holds a composed value (docs/adr/0086,
      section 6), read whole as type, the record of its schema, describes: each
      field as field() reads it, and a field a later revision added as its
@@ -1204,6 +1218,7 @@
     U64: integer(false, 64),
     field: field,
     payload: payload,
+    input: input,
     door: function (name, type, composed) {
       doors[name] = { type: type, composed: composed === true };
       globalThis.__sceDequeued = dequeued;

@@ -180,6 +180,22 @@
 //! written by an `<assign>` of the whole variable with that field changed, a
 //! `<sce:lift>` reads a text into one whole, and a statechart hands an
 //! algorithm the very object the algorithm reads, with no adapter between.
+//!
+//! # A turn's sample
+//!
+//! An input the host provides and the turn's instant, `_x.now_ms` (docs/adr/0172,
+//! D1 to D4), are read from the sample the Interpreter takes as each turn opens:
+//! the global [`TURN_SAMPLE`], `{now_ms, inputs}`, which the machine writes before
+//! anything of the turn runs, holding the reading of the clock every delay of the
+//! turn is counted from and what its native action host answered for each input,
+//! asked by the input's name. A document says it takes one by the names of its
+//! inputs, [`TURN_INPUTS`], which the `<data>` that installs the library writes,
+//! an empty list for a document that reads the instant alone; the Interpreter takes
+//! no sample of a document that writes none. `_x.now_ms` reads the sample's
+//! `now_ms`, and an input is read through the library's `input`, which holds what
+//! the host answered to the input's type and fails for an input it answered no
+//! value of. An input is no variable of the data model, so its `<data>` is taken
+//! out of the lowered document ([`JsTarget::input_element`]).
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -197,7 +213,7 @@ use crate::forge::static_js_algorithm;
 use crate::forge::static_lowering::{
     lower, Callee, CalleeImport, InPlaceCall, LiftStatement, Lifted, LoweredElement, LoweredSite,
     MapEntry, MapOp, MapPathStep, MapWrite, NestedWalk, NestedWrite, RenderCall, ReturnedMap,
-    StaticTarget, WalkOpening,
+    StaticTarget, TurnSamplePlaces, WalkOpening,
 };
 use crate::forge::type_ctx::{StateArg, StaticCallee, StaticScope};
 use crate::forge::types::InferredType;
@@ -218,6 +234,28 @@ pub(crate) const RUNTIME_GLOBAL: &str = "SceStatic";
 /// The id of the `<data>` that installs the library — the document's first, so
 /// it runs before any other `<data>` and before every expression.
 pub(crate) const RUNTIME_DATA_ID: &str = "SceStaticInstalled";
+
+/// The global the Interpreter writes a turn's sample into as each turn opens
+/// (docs/adr/0172, D2 and D3): `{now_ms, inputs}`, the instant the turn opened at
+/// and what the native action host answered for each input, by the input's name.
+/// The engine spells it the same (`ActionExecutorImpl::openTurn`).
+pub(crate) const TURN_SAMPLE: &str = "SceTurn";
+
+/// The global the `<data>` that installs the library writes the names of the
+/// document's inputs into, which says that the document takes a turn's sample: an
+/// empty list for a document that reads the instant alone. The Interpreter reads it
+/// once, when the data model has been initialised
+/// (`ActionExecutorImpl::readTurnSampleDeclaration`), and takes no sample of a
+/// document that writes none.
+pub(crate) const TURN_INPUTS: &str = "SceTurnInputs";
+
+/// What `_x.now_ms` reads ([`TurnSamplePlaces::instant`]): the instant of
+/// [`TURN_SAMPLE`].
+const TURN_INSTANT_READ: &str = "SceTurn.now_ms";
+
+/// Where an input is read from ([`TurnSamplePlaces::inputs`]): what the host
+/// answered, in [`TURN_SAMPLE`], each input under its name.
+const TURN_INPUTS_READ: &str = "SceTurn.inputs";
 
 /// What `_event.data` is read through: the Interpreter's own name for the data
 /// of the event being processed. The expression lowerer spells a field of it
@@ -276,15 +314,21 @@ fn without_block_comments(source: &str) -> String {
 /// `SceStatic.algorithms.<symbol>`: they are written in the same attribute, so
 /// the function a guard calls exists before the first guard is evaluated.
 pub(crate) fn runtime_expression(algorithms: &[LoweredAlgorithm]) -> String {
-    installation_expression(algorithms, &[])
+    installation_expression(algorithms, &[], None)
 }
 
 /// [`runtime_expression`] with the door of each event in `doors` installed
 /// after the algorithms: `SceStatic.door(<event>, <record>)`, which the
 /// Interpreter asks when it takes an event, before it selects a transition, and
 /// on whose refusal it takes an `error.execution` in the delivery's place
-/// (docs/adr/0086, sections 4.2 and 4.4).
-fn installation_expression(algorithms: &[LoweredAlgorithm], doors: &[DoorRecord]) -> String {
+/// (docs/adr/0086, sections 4.2 and 4.4). A document that takes a turn's sample
+/// declares the names of its inputs last, `turn_inputs`, as [`TURN_INPUTS`]
+/// (docs/adr/0172, D2 and D3).
+fn installation_expression(
+    algorithms: &[LoweredAlgorithm],
+    doors: &[DoorRecord],
+    turn_inputs: Option<&[String]>,
+) -> String {
     let library = without_block_comments(RUNTIME_SOURCE)
         .lines()
         .map(str::trim)
@@ -311,8 +355,17 @@ fn installation_expression(algorithms: &[LoweredAlgorithm], doors: &[DoorRecord]
             )
         })
         .collect();
+    let turn = turn_inputs
+        .map(|inputs| {
+            let names: Vec<String> = inputs
+                .iter()
+                .map(|name| serde_json::Value::String(name.clone()).to_string())
+                .collect();
+            format!(" globalThis.{TURN_INPUTS} = [{}];", names.join(", "))
+        })
+        .unwrap_or_default();
     format!(
-        "(function () {{ globalThis.{RUNTIME_GLOBAL} = {library};{installed}{doors} return true; }})()"
+        "(function () {{ globalThis.{RUNTIME_GLOBAL} = {library};{installed}{doors}{turn} return true; }})()"
     )
 }
 
@@ -707,6 +760,36 @@ fn field_kind(ty: &SceType, variants: &[&str]) -> Option<String> {
     })
 }
 
+/// The type the library's `input` holds the input `var` to ([`field_kind`]): an
+/// enum's by the names its variants declare in `scope`, the scope the statechart
+/// names its types in, and every other type by its name. An input is of a
+/// fixed-width integer, `bool` or an enum (`validation/input-type`, docs/adr/0172,
+/// D1), each of which the library reads; an enum `scope` does not hold is held to
+/// no variant, so every answer of the host is refused rather than taken unread.
+fn input_kind(var: &Variable, scope: &crate::forge::value_type::TypeScope) -> String {
+    let ty = var
+        .value_type
+        .as_ref()
+        .and_then(crate::forge::model::AlgorithmValueType::scalar)
+        .expect("an input is of a scalar type (validation/input-type)");
+    let variants: Vec<&str> = match ty {
+        SceType::Enum(reference) => scope
+            .enums
+            .get(&reference.alias)
+            .map(|declared| {
+                declared
+                    .variants
+                    .iter()
+                    .map(|variant| variant.name.as_str())
+                    .collect()
+            })
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    field_kind(ty, &variants)
+        .expect("an input is of a type the library reads (validation/input-type)")
+}
+
 /// [`field_kind`] of a field of an event schema whose present value is of `ty`
 /// and whose bound, for a text or a byte string, is `max`: the text and the byte
 /// string written with their bound (`{string: 8}`, `{bytes: 4}`), which the
@@ -791,6 +874,36 @@ pub(crate) fn enum_number_symbols(variants: &[(String, i128)]) -> (String, Strin
 impl StaticTarget for JsTarget {
     fn name(&self) -> &'static str {
         LOWERED_DATAMODEL
+    }
+    // docs/adr/0172, D2 and D3: the Interpreter writes the turn's sample as each turn
+    // opens, the instant and what the host answered for each input
+    // ([`TURN_SAMPLE`]).
+    fn turn_sample(&self) -> Option<TurnSamplePlaces> {
+        Some(TurnSamplePlaces {
+            instant: TURN_INSTANT_READ,
+            inputs: TURN_INPUTS_READ,
+        })
+    }
+    // The script engine holds what the host answered and no type, so a read of an
+    // input holds the answer to the input's type through the library's `input`,
+    // which fails for an input the host answered no value of (docs/adr/0172, D4).
+    fn input_read(
+        &self,
+        inputs: &str,
+        var: &Variable,
+        scope: &crate::forge::value_type::TypeScope,
+    ) -> String {
+        format!(
+            "{RUNTIME_GLOBAL}.input({inputs}, '{}', {})",
+            var.id,
+            input_kind(var, scope)
+        )
+    }
+    // An input is no variable of the data model: its `<data>` goes, and the
+    // `<data>` that installs the library declares it to the Interpreter instead
+    // ([`TURN_INPUTS`]).
+    fn input_element(&self, _id: &str) -> Option<String> {
+        Some(String::new())
     }
     // The Interpreter performs `<sce:action>` through the host installed on the
     // machine (`INativeActionHost`), with the arguments its engine computes.
@@ -2162,11 +2275,14 @@ fn composed_read_events(
 /// The edits that turn the document into an ECMAScript one: its data model,
 /// and — when an expression calls the library — the `<data>` that installs it,
 /// placed first so every other `<data>` and every later expression finds it.
+/// `turn_inputs` are the inputs of a document that takes a turn's sample, which
+/// the same `<data>` declares ([`installation_expression`]).
 fn document_edits(
     text: &str,
     needs_library: bool,
     algorithms: &[LoweredAlgorithm],
     doors: &[DoorRecord],
+    turn_inputs: Option<&[String]>,
 ) -> Result<Vec<Edit>, GenerateError> {
     let document = roxmltree::Document::parse(text).map_err(|e| {
         GenerateError::unsupported(format!(
@@ -2203,7 +2319,7 @@ fn document_edits(
             text: format!(
                 "<{} id=\"{RUNTIME_DATA_ID}\" expr=\"{}\"/>\n    ",
                 ScxmlElements::of(&document).name("data"),
-                xml_attribute_value(&installation_expression(algorithms, doors))
+                xml_attribute_value(&installation_expression(algorithms, doors, turn_inputs))
             ),
         });
     }
@@ -2273,7 +2389,7 @@ fn install_doors(text: &str, model: &SCXMLModel) -> Result<String, GenerateError
     let install = format!(
         "<{} id=\"{RUNTIME_DATA_ID}\" expr=\"{}\"/>",
         elements.name("data"),
-        xml_attribute_value(&installation_expression(&[], &doors))
+        xml_attribute_value(&installation_expression(&[], &doors, None))
     );
     let datamodel_element = elements.name("datamodel");
     // The library is installed by the first `<data>` of the document, so it is
@@ -2378,11 +2494,13 @@ fn lower_parsed(
     if let Some(variable) = StaticScope::of(model)
         .into_iter()
         .flat_map(|scope| scope.variables)
-        .find(|v| v.id == RUNTIME_GLOBAL || v.id == RUNTIME_DATA_ID)
+        .find(|v| {
+            [RUNTIME_GLOBAL, RUNTIME_DATA_ID, TURN_SAMPLE, TURN_INPUTS].contains(&v.id.as_str())
+        })
     {
         return Err(refuse(GenerateError::unsupported(format!(
             "<data id=\"{}\"> takes a name the ecmascript lowering keeps for its runtime \
-             library; rename the variable",
+             library and the turn's sample; rename the variable",
             variable.id
         ))));
     }
@@ -2410,7 +2528,15 @@ fn lower_parsed(
     read.extend(composed_read_events(&lowered, &target));
     let doors = door_records(&lowered, &read, &target.payloads).map_err(refuse)?;
     let library_call = format!("{RUNTIME_GLOBAL}.");
+    // docs/adr/0172, D2 and D3: the inputs of a document that takes a turn's sample,
+    // which the `<data>` that installs the library declares, so the library is
+    // installed for a document that reads the instant alone too.
+    let turn_inputs: Option<Vec<String>> = lowering
+        .turn_sample
+        .as_ref()
+        .map(|sample| sample.inputs.iter().map(|input| input.id.clone()).collect());
     let needs_library = !doors.is_empty()
+        || turn_inputs.is_some()
         || lowering
             .sites
             .iter()
@@ -2419,7 +2545,16 @@ fn lower_parsed(
             .chain(whole_sends.iter().map(|e| e.text.as_str()))
             .any(|text| text.contains(&library_call));
     edits.extend(whole_sends);
-    edits.extend(document_edits(text, needs_library, &installed, &doors).map_err(refuse)?);
+    edits.extend(
+        document_edits(
+            text,
+            needs_library,
+            &installed,
+            &doors,
+            turn_inputs.as_deref(),
+        )
+        .map_err(refuse)?,
+    );
     edits.extend(child_edits(model, label, base_dir)?);
     edits.extend(src_edits(model).map_err(refuse)?);
     apply(text, edits).map_err(refuse)
@@ -3077,6 +3212,9 @@ mod tests {
             // A map or a set (docs/adr/0108): the text of a key, the reads the
             // expression lowering writes and the statements `map_write` writes.
             "keyText: keyText",
+            // An input the host provides (docs/adr/0172, D4), read from the turn's
+            // sample (`JsTarget::input_read`).
+            "input: input",
             "mapHas: function",
             "mapGet: function",
             "mapPut: mapPut",
@@ -3403,9 +3541,37 @@ mod tests {
         assert!(refusal(&with_script).contains("<script>"));
     }
 
+    /// docs/adr/0172, D2 and D3: `_x.now_ms` and an input are read from the one
+    /// global the Interpreter writes a turn's sample into, and the `<data>` that
+    /// installs the library declares the document's inputs last, by their names, an
+    /// empty list for a document that reads the instant alone; a document that takes
+    /// no sample declares none.
+    #[test]
+    fn the_turns_sample_is_one_global_and_its_inputs_are_declared_with_the_library() {
+        for read in [TURN_INSTANT_READ, TURN_INPUTS_READ] {
+            assert!(read.starts_with(&format!("{TURN_SAMPLE}.")), "{read}");
+        }
+        let inputs = ["heard_ms".to_string(), "seen".to_string()];
+        let declared = installation_expression(&[], &[], Some(&inputs));
+        assert!(
+            declared.ends_with(&format!(
+                " globalThis.{TURN_INPUTS} = [\"heard_ms\", \"seen\"]; return true; }})()"
+            )),
+            "{declared}"
+        );
+        let instant_alone = installation_expression(&[], &[], Some(&[]));
+        assert!(
+            instant_alone.ends_with(&format!(
+                " globalThis.{TURN_INPUTS} = []; return true; }})()"
+            )),
+            "{instant_alone}"
+        );
+        assert!(!runtime_expression(&[]).contains(TURN_INPUTS));
+    }
+
     #[test]
     fn a_variable_may_not_take_the_libraries_names() {
-        for name in [RUNTIME_GLOBAL, RUNTIME_DATA_ID] {
+        for name in [RUNTIME_GLOBAL, RUNTIME_DATA_ID, TURN_SAMPLE, TURN_INPUTS] {
             let clash = COUNTER.replace(
                 r#"<data id="refusals" sce:type="uint8" expr="0"/>"#,
                 &format!(
@@ -4300,7 +4466,7 @@ mod tests {
                 composed: true,
             },
         ];
-        let installed = installation_expression(&[], &doors);
+        let installed = installation_expression(&[], &doors, None);
         assert!(
             installed.contains(" SceStatic.door(\"tick\", {record: {'n': 'uint8'}});"),
             "{installed}"
