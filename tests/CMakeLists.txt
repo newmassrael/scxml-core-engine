@@ -676,6 +676,7 @@ sce_add_static_scenario_suite(
     NOT_YET_LOWERED static_map static_map_full static_map_record static_map_composite_key static_set
                     static_map_order static_map_take static_map_returned static_map_nested
                     static_map_list static_map_record_list linkstate_interest static_list_text
+                    static_lease
 )
 # The machines of the target's other tests that no scenario replays: a BasicHTTP
 # send, whose request a scenario has no word for; the hybrid invokes held to which

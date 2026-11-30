@@ -1,0 +1,32 @@
+{
+  "machine": "static_lease",
+  "about": "A lease re-armed lazily (docs/adr/0172, D1 to D4). The host keeps `heard_ms`, the instant its peer was last heard, in its own row and writes it on a receipt with no call into the machine; the machine reads it, and the instant the turn opened at, `_x.now_ms`, as each turn opens. The start arms `lease.check` one lease (100ms) after the host's word; when it comes due, a peer heard since is given the time left, re-armed for one lease after the receipt whatever the lateness of the turn that re-arms it, and a peer not heard since expires the lease. The clock moves in coarse steps: the lease that came due at 100 is taken at 120, 20 late, and re-armed for 140, not for 120 plus the time left; it has not come due at 139 and expires at 140, one lease after the receipt at 40 exactly. A probe reads the input, has the host perform `hear`, and reads it again, both reads the turn's one sample. Expected values are derived from the document, not observed from a backend.",
+  "inputs": { "heard_ms": 0 },
+  "steps": [
+    { "note": "started at 0, the peer last heard at 0: the lease is armed for 100 and nothing was read yet",
+      "expect": { "state": "open", "variables": { "lease_ms": 100, "rearmed": 0, "before": 0, "after": 0 } } },
+
+    { "note": "the host holds 10 from this step on: a probe reads it before and after the host's act, both the turn's sample",
+      "inputs": { "heard_ms": 10 },
+      "event": "probe",
+      "expect": { "state": "open", "variables": { "before": 10, "after": 10, "rearmed": 0 },
+                  "host_calls": [ { "action": "hear", "args": [] } ] } },
+
+    { "note": "40: the peer is heard; the host writes its row and calls nothing of the machine",
+      "inputs": { "heard_ms": 40 },
+      "advance_ms": 40,
+      "expect": { "state": "open", "variables": { "rearmed": 0 }, "host_calls": [] } },
+
+    { "note": "120: the lease that came due at 100 is taken 20 late, finds the peer heard at 40 and is re-armed for 140",
+      "advance_ms": 80,
+      "expect": { "state": "open", "variables": { "rearmed": 1 } } },
+
+    { "note": "139: one millisecond short of one lease after the receipt, the lease has not come due again",
+      "advance_ms": 19,
+      "expect": { "state": "open", "variables": { "rearmed": 1 } } },
+
+    { "note": "140: one lease after the receipt exactly, the lease comes due, finds no receipt since, and expires",
+      "advance_ms": 1,
+      "expect": { "ended": true } }
+  ]
+}

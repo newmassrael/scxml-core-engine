@@ -13,13 +13,16 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace SCE {
 
 // Forward declarations
 class IEventDispatcher;
+class IEventScheduler;
 class IActionNode;
 class INativeActionHost;
 
@@ -136,6 +139,38 @@ public:
      */
     void setHostEventProcessors(std::shared_ptr<const TreeEventProcessors> processors);
 
+    /**
+     * @brief Read whether the document takes a turn's sample (docs/adr/0172, D2 and D3)
+     *
+     * A document lowered from `sce-static` that declares an input or reads the
+     * turn's instant writes, with the library its expressions call, the names of
+     * its inputs as the global `SceTurnInputs` (an empty list for one that reads
+     * the instant alone; sce-build/src/forge/static_js.rs, `TURN_INPUTS`). Read
+     * once, after the data model is initialised; a document that writes none takes
+     * no sample, and no turn of it writes one.
+     */
+    void readTurnSampleDeclaration();
+
+    /**
+     * @brief A turn of the machine opened: take its sample (docs/adr/0172, D2 and D3)
+     *
+     * Called by the call of the host that opens a turn, before anything of the
+     * turn runs, and paired with `closeTurn`. The one that opens the turn writes
+     * the global `SceTurn`, `{now_ms, inputs}`: the reading of the clock every
+     * delay of the turn is counted from, and what the native action host answers
+     * for each input the document declares, asked by name once
+     * (`INativeActionHost::inputValue`), an input it answers none for left out.
+     * Every read of the turn reads that sample, so an action the turn performs
+     * does not change what the turn reads. A call made inside a running turn
+     * finds the sample taken.
+     */
+    void openTurn();
+
+    /**
+     * @brief The call that opened a turn (`openTurn`) has ended
+     */
+    void closeTurn();
+
 private:
     IScriptEngine &scriptEngine_;
     /// §scxml-B-2-8-1: which rung the last bound payload got — see
@@ -155,6 +190,20 @@ private:
     std::shared_ptr<IEventRaiser> eventRaiser_;
     std::shared_ptr<INativeActionHost> nativeActionHost_;
     std::shared_ptr<const TreeEventProcessors> hostEventProcessors_;
+    /// docs/adr/0172, D2: the inputs of a document that takes a turn's sample,
+    /// in the order it declares them; none for a document that takes none
+    /// (`readTurnSampleDeclaration`).
+    std::optional<std::vector<std::string>> turnInputs_;
+    /// How many calls that open a turn are running (`openTurn`, `closeTurn`): the
+    /// first takes the sample, and one inside it finds it taken.
+    unsigned turnsOpen_ = 0;
+
+    /**
+     * @brief The scheduler a delay of this machine is armed on, and so the clock
+     *        the delay is counted from: the dispatcher's, else the raiser's, or
+     *        none
+     */
+    std::shared_ptr<IEventScheduler> delayScheduler() const;
 
     /**
      * @brief Perform a host-served `<send>`: now, or when its delay elapses

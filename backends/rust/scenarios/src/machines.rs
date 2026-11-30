@@ -77,6 +77,20 @@ macro_rules! replay_row {
             $text,
         )
     }};
+    // ... and that gives its host the values of the machine's inputs the scenario
+    // states (docs/adr/0172, D4).
+    ($engine:ident, $restore:expr, $text:expr, calls $calls:ident, inputs $inputs:ident) => {{
+        let mut seen = 0usize;
+        replay_with_hosts(
+            $engine,
+            |engine| engine.save_at(0).expect("saves"),
+            Hosts::none()
+                .host_calls(|engine| hosts::$calls(engine, &mut seen))
+                .inputs(hosts::$inputs)
+                .restorer($restore),
+            $text,
+        )
+    }};
     // The builder is named by the row so that the repetition that carries the book
     // is the one that carries it; the policy was built with it already.
     ($engine:ident, $restore:expr, $text:expr, children $book:ident $builder:ident) => {
@@ -115,10 +129,14 @@ macro_rules! replay_row {
 /// policy takes the host `hosts::<builder>` makes of the book the row replays with,
 /// and the scenario's `child_hosts` are read from that book.
 ///
+/// A row marked `< <writer>` is a machine with inputs (docs/adr/0172, D4), whose host
+/// is a `+` row's: `hosts::<writer>` gives that host the value of each input the
+/// scenario states, which the machine reads from the next turn it opens on.
+///
 /// What a machine sends its Mesh peers needs no mark: the replay records it for
 /// every machine, and a scenario's `sent` is held to what was recorded.
 macro_rules! scenarios {
-    ($($name:literal => $module:ident::{$policy:ident, $persist:ident} $(@ $manual:ident)? $(+ $host:ident => $calls:ident)? $(~ $shost:ident => $scalls:ident)? $(& $builder:ident)?;)*) => {
+    ($($name:literal => $module:ident::{$policy:ident, $persist:ident} $(@ $manual:ident)? $(+ $host:ident => $calls:ident)? $(~ $shost:ident => $scalls:ident)? $(& $builder:ident)? $(< $inputs:ident)?;)*) => {
         /// The scenarios this crate can replay, by file name.
         pub const NAMES: &[&str] = &[$($name),*];
 
@@ -165,6 +183,7 @@ macro_rules! scenarios {
                         $(, calls $calls)?
                         $(, calls $scalls)?
                         $(, children book $builder)?
+                        $(, inputs $inputs)?
                     );
                 })*
                 other => panic!("`{other}` is not a scenario of this table"),
@@ -236,6 +255,7 @@ scenarios! {
     "static_invoke_params" => static_invoke_params_sm::{StaticInvokeParamsPolicy, StaticInvokeParamsPersist};
     "static_invoke_string" => static_invoke_string_sm::{StaticInvokeStringPolicy, StaticInvokeStringPersist};
     "static_invoke_tree" => static_invoke_tree_sm::{StaticInvokeTreePolicy, StaticInvokeTreePersist} @ Manual;
+    "static_lease" => static_lease_sm::{StaticLeasePolicy, StaticLeasePersist} @ Manual + RecordingStaticLeaseActions => static_lease < static_lease_input;
     "static_lift" => static_lift_sm::{StaticLiftPolicy, StaticLiftPersist};
     "static_lift_list" => static_lift_list_sm::{StaticLiftListPolicy, StaticLiftListPersist};
     "static_map" => static_map_sm::{StaticMapPolicy, StaticMapPersist};

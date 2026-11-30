@@ -69,6 +69,6 @@ PY
 # makes: an <onentry> action performed during start() has no host.
 mutation_case "the host installed before start never reaches the executor" <<'PY'
 edit("sce/src/runtime/StateMachine.cpp",
-     "    if (nativeActionHost_ && cachedExecutorImpl_) {\n        cachedExecutorImpl_->setNativeActionHost(nativeActionHost_);\n    }\n\n    // Pass EventRaiser to ActionExecutor if available",
-     "    // Pass EventRaiser to ActionExecutor if available")
+     "    if (nativeActionHost_ && cachedExecutorImpl_) {\n        cachedExecutorImpl_->setNativeActionHost(nativeActionHost_);\n    }\n\n    // docs/adr/0172, D2 and D3: whether the document takes a turn's sample",
+     "    // docs/adr/0172, D2 and D3: whether the document takes a turn's sample")
 PY

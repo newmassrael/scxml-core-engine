@@ -1331,13 +1331,7 @@ bool ActionExecutorImpl::performHostServedSend(const HostSendRequest &request, s
     // Armed on the scheduler `<cancel>` asks (the dispatcher's), under the send's
     // id and this session, so a `<cancel>` of the id reaches it as it reaches any
     // delayed send, and the session's end discards it.
-    std::shared_ptr<IEventScheduler> scheduler;
-    if (const auto dispatcher = std::dynamic_pointer_cast<EventDispatcherImpl>(eventDispatcher_)) {
-        scheduler = dispatcher->getScheduler();
-    }
-    if (!scheduler && raiser) {
-        scheduler = raiser->getScheduler();
-    }
+    const std::shared_ptr<IEventScheduler> scheduler = delayScheduler();
     if (!scheduler) {
         SCE_LOG_ERROR("ActionExecutorImpl: <send type='{}' delay> has no scheduler to wait on", request.processorType);
         return false;
@@ -1359,6 +1353,105 @@ bool ActionExecutorImpl::performHostServedSend(const HostSendRequest &request, s
         return false;
     }
     return true;
+}
+
+std::shared_ptr<IEventScheduler> ActionExecutorImpl::delayScheduler() const {
+    std::shared_ptr<IEventScheduler> scheduler;
+    if (const auto dispatcher = std::dynamic_pointer_cast<EventDispatcherImpl>(eventDispatcher_)) {
+        scheduler = dispatcher->getScheduler();
+    }
+    if (!scheduler && eventRaiser_) {
+        scheduler = eventRaiser_->getScheduler();
+    }
+    return scheduler;
+}
+
+namespace {
+
+/// docs/adr/0172, D2 and D3: the global a turn's sample is written into, and the one
+/// a document that takes a sample declares its inputs in. The lowering spells them
+/// the same (sce-build/src/forge/static_js.rs, `TURN_SAMPLE` and `TURN_INPUTS`).
+constexpr const char *TURN_SAMPLE = "SceTurn";
+constexpr const char *TURN_INPUTS = "SceTurnInputs";
+
+}  // namespace
+
+void ActionExecutorImpl::readTurnSampleDeclaration() {
+    turnInputs_.reset();
+    // A document that declares no sample has no such global, which is the answer
+    // for every document but a lowered one that reads an input or the instant.
+    const auto declared = scriptEngine_.getVariable(sessionId_, TURN_INPUTS).get();
+    if (!declared.isSuccess()) {
+        return;
+    }
+    const ScriptValue &value = declared.getInternalValue();
+    if (std::holds_alternative<ScriptUndefined>(value) || std::holds_alternative<ScriptNull>(value)) {
+        return;
+    }
+    const auto names = declared.getArray();
+    if (!names) {
+        SCE_LOG_ERROR("ActionExecutorImpl: {} of session '{}' is not the list of the document's inputs: it "
+                      "takes no turn's sample",
+                      TURN_INPUTS, sessionId_);
+        return;
+    }
+    std::vector<std::string> inputs;
+    inputs.reserve(names->elements.size());
+    for (const auto &name : names->elements) {
+        const auto *text = std::get_if<std::string>(&name);
+        if (!text) {
+            SCE_LOG_ERROR("ActionExecutorImpl: {} of session '{}' names an input by no text: it takes no turn's "
+                          "sample",
+                          TURN_INPUTS, sessionId_);
+            return;
+        }
+        inputs.push_back(*text);
+    }
+    turnInputs_ = std::move(inputs);
+}
+
+void ActionExecutorImpl::openTurn() {
+    // docs/adr/0172, D2: a turn is sampled once, by the call that opens it.
+    if (turnsOpen_++ > 0 || !turnInputs_) {
+        return;
+    }
+    // D3: the instant is the reading of the clock every delay of the turn is
+    // counted from; with no scheduler no delay can be armed, and the reading is the
+    // clock's epoch.
+    int64_t nowMs = 0;
+    if (const auto scheduler = delayScheduler()) {
+        const auto reading = scheduler->now().count();
+        nowMs = reading > 0 ? static_cast<int64_t>(reading) : 0;
+    }
+    // D2 and D4: what the host holds for each input, asked by name once. One it
+    // answers none for is left out of the sample, so a read of it fails.
+    auto inputs = std::make_shared<ScriptObject>();
+    for (const auto &name : *turnInputs_) {
+        std::optional<ScriptValue> answer;
+        if (nativeActionHost_) {
+            answer = nativeActionHost_->inputValue(name);
+        }
+        if (answer) {
+            inputs->properties[name] = *answer;
+        } else {
+            SCE_LOG_DEBUG("ActionExecutorImpl: the host of session '{}' holds no value of the input '{}'", sessionId_,
+                          name);
+        }
+    }
+    auto sample = std::make_shared<ScriptObject>();
+    sample->properties["now_ms"] = ScriptValue{nowMs};
+    sample->properties["inputs"] = ScriptValue{inputs};
+    const auto written = scriptEngine_.setVariable(sessionId_, TURN_SAMPLE, ScriptValue{sample}).get();
+    if (!written.isSuccess()) {
+        SCE_LOG_ERROR("ActionExecutorImpl: the turn's sample of session '{}' was not written: {}", sessionId_,
+                      written.getErrorMessage());
+    }
+}
+
+void ActionExecutorImpl::closeTurn() {
+    if (turnsOpen_ > 0) {
+        --turnsOpen_;
+    }
 }
 
 bool ActionExecutorImpl::executeNativeAction(const NativeAction &action) {

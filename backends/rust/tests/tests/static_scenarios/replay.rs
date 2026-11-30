@@ -992,6 +992,38 @@ fn static_host_duty_gives_its_host_the_duty_and_its_release() {
     });
 }
 
+// A lease re-armed lazily (docs/adr/0172, D1 to D4): the host writes the instant its
+// peer was last heard into its own row, `heard_ms`, which the machine reads as each
+// turn opens, and the lease's event reads it and the turn's instant, `_x.now_ms`, and
+// either re-arms for the time left or expires. The scenario moves the clock in coarse
+// steps and the lease expires one lease after the last receipt exactly, held to the
+// same answer as the Interpreter, which replays the same file. The machine is the
+// replay crate's own copy, whose recording host the scenario gives the input through
+// a shared borrow, as a host writes its row.
+#[test]
+fn static_lease_expires_one_lease_after_its_peer_was_last_heard() {
+    on_a_stack_the_machine_fits(|| {
+        use scenarios_tree::static_lease_sm::{
+            RecordingStaticLeaseActions, StaticLeasePersist, StaticLeasePolicy,
+        };
+        let mut engine = Engine::new(StaticLeasePolicy::new(
+            RecordingStaticLeaseActions::default(),
+        ));
+        engine.set_clock(SceClock::Manual(0));
+        let mut seen = 0usize;
+        replay_with_hosts(
+            engine,
+            |engine| engine.save().expect("saves"),
+            Hosts::none()
+                .host_calls(|engine| hosts::static_lease(engine, &mut seen))
+                .inputs(hosts::static_lease_input),
+            include_str!(
+                "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_lease.json"
+            ),
+        );
+    });
+}
+
 // A child that declares `<sce:action>`s is built with the host its parent's host
 // answers for it, and what the child asked of it is what the scenario's
 // `child_hosts` holds. The parent's recording host takes the function that answers

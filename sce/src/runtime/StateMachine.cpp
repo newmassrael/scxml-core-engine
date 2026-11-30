@@ -166,9 +166,20 @@ StateMachine::MacrostepScope::MacrostepScope(StateMachine &machine) : machine_(m
     if (machine_.eventRaiser_) {
         machine_.eventRaiser_->setImmediateMode(false);
     }
+    // docs/adr/0172, D2 and D3: a scope is built where a call of the host opens a turn
+    // of this machine (the start, an event, a posted input, an ending a host reports,
+    // a stop), before anything of the turn runs, so the turn's sample is taken here:
+    // the instant the turn opened at and what the host holds for each input. A scope
+    // built inside a running turn finds the sample taken.
+    if (machine_.cachedExecutorImpl_) {
+        machine_.cachedExecutorImpl_->openTurn();
+    }
 }
 
 StateMachine::MacrostepScope::~MacrostepScope() {
+    if (machine_.cachedExecutorImpl_) {
+        machine_.cachedExecutorImpl_->closeTurn();
+    }
     if (machine_.eventRaiser_) {
         machine_.eventRaiser_->setImmediateMode(machine_.autoProcessQueuedEvents_);
     }
@@ -2241,6 +2252,13 @@ bool StateMachine::setupJSEnvironment() {
     // The host of the machine's `<sce:action>`s, if one was installed before start
     if (nativeActionHost_ && cachedExecutorImpl_) {
         cachedExecutorImpl_->setNativeActionHost(nativeActionHost_);
+    }
+
+    // docs/adr/0172, D2 and D3: whether the document takes a turn's sample, which a
+    // lowered document declares as its data model is initialised (above); each turn
+    // that opens from here on takes it (`MacrostepScope`).
+    if (cachedExecutorImpl_) {
+        cachedExecutorImpl_->readTurnSampleDeclaration();
     }
 
     // Pass EventRaiser to ActionExecutor if available

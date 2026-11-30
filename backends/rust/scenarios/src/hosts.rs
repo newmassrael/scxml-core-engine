@@ -29,6 +29,9 @@ use crate::integration::static_datamodel::static_host_duty_sm::{
 };
 use crate::integration::static_datamodel::static_hosted_first_sm::StaticHostedFirstActions;
 use crate::integration::static_datamodel::static_hosted_second_sm::StaticHostedSecondActions;
+use crate::integration::static_datamodel::static_lease_sm::{
+    RecordingStaticLeaseActions, StaticLeaseActionsCall, StaticLeasePolicy,
+};
 use sce_rust_runtime::Engine;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
@@ -78,6 +81,40 @@ pub fn static_host_duty(
         .collect();
     *seen = calls.len();
     fresh
+}
+
+/// The calls `static_lease` made of its host since `seen` of them were read.
+pub fn static_lease(
+    engine: &Engine<StaticLeasePolicy<RecordingStaticLeaseActions>>,
+    seen: &mut usize,
+) -> Vec<Value> {
+    let calls = engine.policy().actions().calls();
+    let fresh = calls[*seen..]
+        .iter()
+        .map(|call| match call {
+            StaticLeaseActionsCall::Hear => json!({"action": "hear", "args": []}),
+        })
+        .collect();
+    *seen = calls.len();
+    fresh
+}
+
+/// What `static_lease`'s host holds for its input `name` from the next turn on
+/// (docs/adr/0172, D4): `heard_ms`, the instant its peer was last heard, which the
+/// host writes into its own row with no call into the machine.
+pub fn static_lease_input(
+    engine: &Engine<StaticLeasePolicy<RecordingStaticLeaseActions>>,
+    name: &str,
+    value: &Value,
+) {
+    match name {
+        "heard_ms" => engine.policy().actions().set_heard_ms(
+            value
+                .as_u64()
+                .unwrap_or_else(|| panic!("the input `heard_ms` is a uint64, not {value}")),
+        ),
+        other => panic!("`static_lease` declares no input `{other}`"),
+    }
 }
 
 /// One child host the machine's host was asked for.

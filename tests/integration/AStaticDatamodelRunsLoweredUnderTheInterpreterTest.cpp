@@ -48,10 +48,12 @@
 #include <fstream>
 #include <functional>
 #include <gtest/gtest.h>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <nlohmann/json.hpp>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <string>
@@ -440,6 +442,25 @@ public:
         return taken;
     }
 
+    /// docs/adr/0172, D4: the value this host holds for the input `name` from now
+    /// on, which the machine reads from the next turn it opens on: a scenario's
+    /// `inputs`, as the start finds them and as a step changes them.
+    void holdInput(const std::string &name, ScriptValue value) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        inputs_[name] = std::move(value);
+    }
+
+    /// What the machine reads as the input `name` when a turn opens: the value a
+    /// scenario gave last, or none for an input it gave none, which a read fails on.
+    std::optional<ScriptValue> inputValue(const std::string &name) override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        const auto held = inputs_.find(name);
+        if (held == inputs_.end()) {
+            return std::nullopt;
+        }
+        return held->second;
+    }
+
     /// A child the invocation started is given a host of its own, a recording one
     /// like this, and this keeps it, with the invoke that started the child, how many
     /// children that invoke had started, and the stem of the document the invoke
@@ -504,7 +525,37 @@ private:
     std::vector<std::pair<std::string, nlohmann::json>> calls_;
     std::size_t taken_ = 0;
     std::vector<Child> children_;
+    std::map<std::string, ScriptValue> inputs_;
 };
+
+/// The value a scenario states for an input (docs/adr/0172, D4) as a host answers
+/// it: an integer as `int64_t`, one past `INT64_MAX` as the text of its digits, a
+/// truth value as `bool` and an enum's variant by its name. Anything else is no
+/// value of an input, which the vocabulary refuses before a driver reads it.
+ScriptValue inputValueOf(const nlohmann::json &value) {
+    if (value.is_boolean()) {
+        return value.get<bool>();
+    }
+    if (value.is_number_unsigned() &&
+        value.get<std::uint64_t>() > static_cast<std::uint64_t>(std::numeric_limits<int64_t>::max())) {
+        return std::to_string(value.get<std::uint64_t>());
+    }
+    if (value.is_number_integer()) {
+        return value.get<int64_t>();
+    }
+    if (value.is_string()) {
+        return value.get<std::string>();
+    }
+    ADD_FAILURE() << "no value of an input: " << value.dump();
+    return ScriptNull{};
+}
+
+/// Hand `host` the value of each input `inputs` names, a scenario's or a step's.
+void holdInputs(RecordingHost &host, const nlohmann::json &inputs) {
+    for (const auto &[name, value] : inputs.items()) {
+        host.holdInput(name, inputValueOf(value));
+    }
+}
 
 }  // namespace
 
@@ -642,6 +693,11 @@ protected:
         const auto scheduler = makeScheduler(SchedulerMode::MANUAL);
         const auto eventRaiser = wire(*machine, routed ? sentToPeers : std::shared_ptr<SentToPeers>(), scheduler);
         ASSERT_TRUE(machine->loadSCXML(document.string())) << "the Interpreter does not load the lowered document";
+        // docs/adr/0172, D4: what the host holds for each input as the machine starts,
+        // which the start's turn reads.
+        if (scenario.contains("inputs")) {
+            holdInputs(*host, scenario.at("inputs"));
+        }
         ASSERT_TRUE(machine->start());
         eventRaiser->processQueuedEvents();
 
@@ -651,6 +707,11 @@ protected:
             const auto &step = steps[n];
             const std::string note = step.value("note", std::string{});
             SCOPED_TRACE("step " + std::to_string(n) + (note.empty() ? "" : " (" + note + ")"));
+            // docs/adr/0172, D4: what the host holds for an input from this step on, set
+            // before the step's time or event, so the turns the step opens read it.
+            if (step.contains("inputs")) {
+                holdInputs(*host, step.at("inputs"));
+            }
             // A step that moves the machine's time on, for a scenario of a delayed
             // send: the scheduler's logical clock moves on by exactly that much and
             // what fell due in the span is delivered, in the order of its deadlines.
@@ -910,6 +971,12 @@ TEST_F(AStaticDatamodelRunsLoweredUnderTheInterpreterTest, TheInterpreterDoesWha
     // scan above would let pass does not stand for its lowering.
     EXPECT_NE(std::find(replayed.begin(), replayed.end(), "static_render"), replayed.end())
         << "static_render was not replayed: <sce:render> has no lowering for the Interpreter";
+    // ... and the lease re-armed lazily (docs/adr/0172, D1 to D4), which reads the input its
+    // host holds and the instant each turn opened at from the sample the Interpreter takes
+    // as the turn opens, and expires one lease after the last receipt under the coarse
+    // steps the Rust lane replays the same file with.
+    EXPECT_NE(std::find(replayed.begin(), replayed.end(), "static_lease"), replayed.end())
+        << "static_lease was not replayed: an input and the turn's instant have no lowering for the Interpreter";
     // ... and the copies of the list of who is online, whose entries are let go by the
     // machine's own delayed send, which the Interpreter's scheduler releases as the
     // scenario moves its logical clock on.

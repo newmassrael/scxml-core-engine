@@ -15,8 +15,9 @@
   reads the input again: both reads see the sample the turn opened with (D2).
 
   Rust samples the input and the instant as each turn opens
-  (backends/rust/tests/tests/a_lease_expires_one_lease_after_its_peer_was_last_heard.rs);
-  every other backend, and the Interpreter's lowering, refuses the input by name.
+  (backends/rust/tests/tests/a_lease_expires_one_lease_after_its_peer_was_last_heard.rs),
+  and so does the Interpreter, through its lowering: both replay scenarios/static_lease.json,
+  which moves the clock in coarse steps. Every other backend refuses the input by name.
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        version="1.0" initial="open" datamodel="sce-static" name="static_lease">
