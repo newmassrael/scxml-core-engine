@@ -28,6 +28,31 @@ pub fn inputs(model: &SCXMLModel) -> impl Iterator<Item = &Variable> {
     model.variables.iter().filter(|v| v.is_input())
 }
 
+/// The Rust type a host answers `input` in where it declares a range
+/// (docs/adr/0172, D1a and D4): the runtime's ranged integer of its width, with
+/// the range as the type's parameters, so a value outside it cannot be handed
+/// over. `None` for an input that declares no range, answered in the type it
+/// is held in.
+pub fn rust_ranged_type(input: &Variable) -> Option<String> {
+    use crate::forge::model::SceType;
+    let range = input.input_range?;
+    let width = match input.value_type.as_ref()?.scalar()? {
+        SceType::Uint8 => "RangedU8",
+        SceType::Uint16 => "RangedU16",
+        SceType::Uint32 => "RangedU32",
+        SceType::Uint64 => "RangedU64",
+        SceType::Int8 => "RangedI8",
+        SceType::Int16 => "RangedI16",
+        SceType::Int32 => "RangedI32",
+        SceType::Int64 => "RangedI64",
+        _ => return None,
+    };
+    Some(format!(
+        "::sce_rust_runtime::{width}<{}, {}>",
+        range.min, range.max
+    ))
+}
+
 /// Whether an expression of `model` reads `_x.now_ms`.
 pub fn reads_instant(model: &SCXMLModel) -> bool {
     first_instant_read(model).is_some()
@@ -187,6 +212,42 @@ mod tests {
             assert!(reads_instant(&model), "{body}");
             assert!(samples(&model), "{body}");
         }
+    }
+
+    /// docs/adr/0172, D1a: an input that declares a range is answered in the
+    /// ranged integer of its width, an open end at its type's own; one that
+    /// declares none is answered in the type it is held in.
+    #[test]
+    fn a_ranged_input_is_answered_in_the_ranged_integer_of_its_width() {
+        let answered = |written: &str| {
+            let model = crate::parser::SCXMLParser::new()
+                .parse_string(
+                    &format!(
+                        r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                                 version="1.0" datamodel="sce-static" initial="a">
+                             <datamodel><data id="x" {written} sce:direction="in"/></datamodel>
+                             <state id="a"><transition event="go" cond="x &gt; 0"/></state>
+                           </scxml>"#
+                    ),
+                    "t",
+                )
+                .expect("the document parses");
+            rust_ranged_type(inputs(&model).next().expect("the input"))
+        };
+        assert_eq!(
+            answered(r#"sce:type="uint64" sce:range-min="1" sce:range-max="9223372036854775807""#)
+                .as_deref(),
+            Some("::sce_rust_runtime::RangedU64<1, 9223372036854775807>")
+        );
+        assert_eq!(
+            answered(r#"sce:type="int32" sce:range-min="-5""#).as_deref(),
+            Some("::sce_rust_runtime::RangedI32<-5, 2147483647>")
+        );
+        assert_eq!(
+            answered(r#"sce:type="uint8" sce:range-max="9""#).as_deref(),
+            Some("::sce_rust_runtime::RangedU8<0, 9>")
+        );
+        assert_eq!(answered(r#"sce:type="uint64""#), None);
     }
 
     /// A document that reads no instant reads none, and samples only for its

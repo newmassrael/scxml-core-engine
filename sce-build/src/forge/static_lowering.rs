@@ -267,6 +267,10 @@ pub struct StaticInput {
     /// nothing reads: no initial value of a variable reads an input, so every read
     /// of one is in a turn, after its sample.
     pub unsampled: String,
+    /// Whether it declares a range (docs/adr/0172, D1a), which its host answers in
+    /// the runtime's ranged integer of [`Self::ty`]'s width: the sample holds the
+    /// number that value carries, already in the range.
+    pub ranged: bool,
 }
 
 /// What a machine samples when a turn opens (docs/adr/0172, D2 and D3); `None` on
@@ -9621,6 +9625,7 @@ fn static_input(
         method,
         ty,
         unsampled,
+        ranged: var.input_range.is_some(),
     })
 }
 

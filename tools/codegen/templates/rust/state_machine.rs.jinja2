@@ -2943,7 +2943,9 @@ impl{{ policy_generics_decl }} StatePolicy for {{ machine_name }}Policy{{ policy
 
     // docs/adr/0172, D2 and D3: the turn's sample, taken once as the engine opens
     // the turn, from the clock reading every deadline of the turn is judged against:
-    // the instant, and each input as the host holds it now.
+    // the instant, and each input as the host holds it now; an input that declares a
+    // range is answered in the runtime's ranged integer, and the sample holds its
+    // number (docs/adr/0172, D1a).
     fn open_turn(&mut self, {% if turn_sample.reads_instant %}now_ms{% else %}_now_ms{% endif %}: u64) {
 {% if turn_sample.reads_instant %}
         self.sce_now_ms = now_ms;
@@ -2951,7 +2953,7 @@ impl{{ policy_generics_decl }} StatePolicy for {{ machine_name }}Policy{{ policy
 {% if turn_sample.inputs %}
         self.sce_inputs = {{ machine_name }}Inputs {
 {% for input in turn_sample.inputs %}
-            {{ input.name }}: self.actions.{{ input.method }}(),
+            {{ input.name }}: self.actions.{{ input.method }}(){% if input.ranged %}.get(){% endif %},
 {% endfor %}
         };
 {% endif %}

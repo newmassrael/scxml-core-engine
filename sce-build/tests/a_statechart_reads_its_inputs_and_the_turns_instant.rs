@@ -454,6 +454,32 @@ fn a_rust_machine_samples_its_inputs_and_the_instant_as_a_turn_opens() {
     }
 }
 
+/// docs/adr/0172, D1a and D4: the host of an input that declares a range answers it in
+/// the runtime's ranged integer of its width, the recording host is given one, and the
+/// sample holds the number it carries; an input that declares none is answered in its
+/// own type.
+#[test]
+fn a_rust_host_answers_a_ranged_input_in_its_ranged_integer() {
+    let ranged = lease_with(r#" sce:range-min="1" sce:range-max="9223372036854775807""#);
+    let (ok, out, rust) = generate("rust", &ranged);
+    assert!(ok, "Rust generates the machine:\n{out}");
+    let ty = "::sce_rust_runtime::RangedU64<1, 9223372036854775807>";
+    for held in [
+        format!("fn heard_ms(&self) -> {ty};"),
+        format!("pub fn set_heard_ms(&mut self, value: {ty})"),
+        "heard_ms: self.actions.heard_ms().get(),".to_string(),
+        "heard_ms: u64,".to_string(),
+    ] {
+        assert!(rust.contains(&held), "no `{held}` in:\n{rust}");
+    }
+    let (ok, out, rust) = generate("rust", &well_formed());
+    assert!(ok, "Rust generates the machine:\n{out}");
+    assert!(
+        rust.contains("heard_ms: self.actions.heard_ms(),") && !rust.contains("Ranged"),
+        "an input that declares no range is answered in its own type:\n{rust}"
+    );
+}
+
 /// A machine that reads no instant holds none, and one with no input asks its host for
 /// none; a machine with neither takes no sample and keeps the default `open_turn`.
 #[test]
