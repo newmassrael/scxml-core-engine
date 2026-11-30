@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  lease_ranged.scxml with the range of its lease taken away (docs/adr/0172,
+  D1a): `lease_ms` is any `uint64` its host hands, so the lease less the
+  saturating time since the receipt can pass the largest delay, where it is no
+  time and the send can raise `error.execution` on the internal queue. The
+  build does not prove the delay a time, so the document stays outside the
+  compiled class (docs/adr/0168, stage 2) and its machine is `Engine` over its
+  tables.
+
+  Held by backends/rust/tests/tests/a_compiled_machine_runs_as_its_engine_does.rs,
+  which holds its form to the tables, and by
+  sce-build/tests/the_class_walker_runs_as_the_general_interpreter_does.rs.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       name="lease_unranged"
+       initial="open"
+       datamodel="sce-static">
+  <datamodel>
+    <data id="heard_ms" sce:type="uint64" sce:direction="in"/>
+    <data id="lease_ms" sce:type="uint64" sce:direction="in"/>
+  </datamodel>
+  <state id="open">
+    <onentry>
+      <send event="lease.check" id="lease" delayexpr="saturatingSub(lease_ms, saturatingSub(_x.now_ms, heard_ms)) + 'ms'"/>
+    </onentry>
+    <transition event="lease.check" cond="saturatingSub(_x.now_ms, heard_ms) &lt; lease_ms" type="internal">
+      <sce:action name="note_held" effect="notice"/>
+      <send event="lease.check" id="lease" delayexpr="saturatingSub(lease_ms, saturatingSub(_x.now_ms, heard_ms)) + 'ms'"/>
+    </transition>
+    <transition event="lease.check" target="expired"/>
+    <transition event="close" target="closed"/>
+  </state>
+  <state id="expired">
+    <onentry>
+      <sce:action name="expire" effect="notice"/>
+    </onentry>
+    <transition event="close" target="closed"/>
+  </state>
+  <final id="closed"/>
+</scxml>
