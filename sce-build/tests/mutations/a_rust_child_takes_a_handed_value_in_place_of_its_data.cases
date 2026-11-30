@@ -138,10 +138,7 @@ PY
 
 mutation_case "a static child writes a handed value over its declared variable" <<'PY'
 edit("tools/codegen/templates/rust/state_machine.rs.jinja2",
-     """{{ static_field_declarations(static_fields, static_enums, 'handed') }}
-{% for field in static_fields %}
-        self.{{ field.name }} = {{ field.name }};
-{% endfor %}""",
+     """{{ static_field_redeclarations(static_fields, static_enums) }}""",
      """{% for field in static_fields %}
 {% if field.seeded and field.saved_kind == 'optional' %}
         if handed.{{ field.name }}.is_some() {

@@ -151,6 +151,30 @@ pub fn register_filters(env: &mut minijinja::Environment, scope: &Arc<DocumentSc
     env.add_filter("slice_from", filter_slice_from);
     env.add_filter("extern_callback_path", filter_extern_callback_path);
     env.add_filter("callback_lang", filter_callback_lang);
+    env.add_filter("reads_name", reads_name);
+}
+
+/// Whether the Rust expression `text` reads the local `name`: the name as a
+/// whole word, and not a field, a method or a path segment of something else.
+///
+/// An initial value of the static datamodel reads a variable declared before it
+/// by the variable's field name (`StaticTarget::initial_field_ref`), and the
+/// Rust template asks this of each later initial value to learn which
+/// variables its constructor holds as locals until the last is written; every
+/// other variable is written where it lives (docs/adr/0175, D1). A word of a
+/// literal that spells the name answers true, which costs the constructor one
+/// local and changes nothing it builds.
+fn reads_name(text: String, name: String) -> bool {
+    if name.is_empty() {
+        return false;
+    }
+    let in_word = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    let bytes = text.as_bytes();
+    text.match_indices(name.as_str()).any(|(at, _)| {
+        let before = at.checked_sub(1).map(|i| bytes[i]);
+        let after = bytes.get(at + name.len()).copied();
+        !before.is_some_and(|b| in_word(b) || b == b'.' || b == b':') && !after.is_some_and(in_word)
+    })
 }
 
 /// The ECMAScript→Lua seam, in the four backends that run the datamodel
@@ -3570,5 +3594,32 @@ mod member_spelling {
         ] {
             assert_eq!(to_python_const(name.to_string()), spelled, "{name}");
         }
+    }
+}
+
+#[cfg(test)]
+mod reads_name_tests {
+    use super::reads_name;
+
+    #[test]
+    fn a_name_read_as_a_whole_word_is_read() {
+        for text in ["a", "a + 1", "a.clone()", "(a)", "f(x, a)", "a.count + 2"] {
+            assert!(reads_name(text.to_string(), "a".to_string()), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_name_inside_another_word_a_field_or_a_path_is_not_read() {
+        for text in [
+            "None",
+            "Some(one_more)",
+            "x.one",
+            "Foo::one",
+            "phone + 1",
+            "",
+        ] {
+            assert!(!reads_name(text.to_string(), "one".to_string()), "{text}");
+        }
+        assert!(!reads_name("a".to_string(), String::new()));
     }
 }

@@ -1600,30 +1600,95 @@ fn a_no_std_machine_is_built_only_under_a_session_id_its_host_gives() {
 fn a_session_id_proven_to_be_an_nmtoken_builds_the_machine_without_a_check() {
     // docs/adr/0073: the constructor that takes a `SessionId` has nothing to
     // refuse, so it neither returns a `Result` nor calls the run-time check;
-    // a program whose machines are all built this way does not link it.
+    // a program whose machines are all built this way does not link it. Its
+    // `_in_place` form builds the policy where it lives (docs/adr/0175), and the
+    // by-value form is that call into a slot of its own.
     for no_std in [true, false] {
         let model = parse(PLAIN_FSM, "plain_checked_session_id");
         let code = generate(&model, &template_dir(), no_std).expect("template render must succeed");
-        let start = code
-            .find("pub fn new_with_checked_session_id(")
-            .unwrap_or_else(|| panic!("no_std={no_std}: the constructor is emitted:\n{code}"));
-        let body = &code[start..start + code[start..].find("\n    }").expect("its body ends")];
+        let body_of = |signature: &str| -> String {
+            let start = code
+                .find(signature)
+                .unwrap_or_else(|| panic!("no_std={no_std}: `{signature}` is emitted:\n{code}"));
+            code[start..start + code[start..].find("\n    }").expect("its body ends")].to_string()
+        };
+        let by_value = body_of("pub fn new_with_checked_session_id(");
         assert!(
-            body.contains("session_id: ::sce_rust_runtime::helpers::session_id::SessionId")
-                && body.contains(") -> Self {"),
-            "no_std={no_std}: it takes a SessionId and cannot fail:\n{body}"
+            by_value.contains("session_id: ::sce_rust_runtime::helpers::session_id::SessionId")
+                && by_value.contains(") -> Self {")
+                && by_value.contains("Self::new_with_checked_session_id_in_place(slot, session_id"),
+            "no_std={no_std}: it takes a SessionId, cannot fail, and is its in-place form:\n{by_value}"
         );
+        let in_place = body_of("pub fn new_with_checked_session_id_in_place<'s>(");
+        for body in [&by_value, &in_place] {
+            assert!(
+                !body.contains("session_id::checked") && !body.contains("session_id::given"),
+                "no_std={no_std}: it does not check the id again:\n{body}"
+            );
+        }
         assert!(
-            !body.contains("session_id::checked") && !body.contains("session_id::given"),
-            "no_std={no_std}: it does not check the id again:\n{body}"
+            in_place.contains(") -> &'s mut Self {")
+                && in_place.contains(if no_std {
+                    "Self::build_in_place(slot, session_id.as_str()"
+                } else {
+                    "Self::build_in_place(slot, session_id.as_str().to_string()"
+                }),
+            "no_std={no_std}: the policy holds the proven text:\n{in_place}"
         );
+    }
+}
+
+/// A static-datamodel machine whose second variable's initial value reads its first.
+const READS_AN_EARLIER_VARIABLE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="s0" datamodel="sce-static" name="reads_earlier">
+  <datamodel>
+    <data id="base" sce:type="uint32" expr="3" sce:direction="out"/>
+    <data id="copied" sce:type="uint32" expr="base" sce:direction="out"/>
+    <data id="items" sce:type="list&lt;uint32&gt;[16]" sce:direction="out"/>
+  </datamodel>
+  <state id="s0">
+    <transition event="go" target="s1">
+      <assign location="base" expr="copied"/>
+    </transition>
+  </state>
+  <state id="s1"/>
+</scxml>
+"#;
+
+#[test]
+fn a_policy_is_written_into_its_slot_one_field_at_a_time() {
+    // docs/adr/0175, D1 and D2: every constructor reaches `build_in_place`, which
+    // writes each field through its own address in a call of its own and checks
+    // by a destructuring that it named every field. A variable a later initial
+    // value reads is a local until the last write, as every variable was; every
+    // other is written where it lives, so no frame holds it.
+    let model = parse(READS_AN_EARLIER_VARIABLE, "reads_earlier");
+    let code = generate(&model, &template_dir(), false).expect("template render must succeed");
+    let write_of = |field: &str| {
+        format!(
+            "::sce_rust_runtime::place::put(::core::ptr::addr_of_mut!((*sce_policy).{field}), ||"
+        )
+    };
+    for expected in [
+        "fn build_in_place<'s>(sce_slot: &'s mut ::core::mem::MaybeUninit<Self>".to_string(),
+        "let _every_field_is_listed".to_string(),
+        "let base: ".to_string(),
+        format!("{} base);", write_of("base")),
+        write_of("copied"),
+        write_of("items"),
+        write_of("session_id"),
+    ] {
         assert!(
-            body.contains(if no_std {
-                "Self::build(session_id.as_str()"
-            } else {
-                "Self::build(session_id.as_str().to_string()"
-            }),
-            "no_std={no_std}: the policy holds the proven text:\n{body}"
+            code.contains(&expected),
+            "the policy's build carries `{expected}`:\n{code}"
+        );
+    }
+    for absent in ["let copied: ", "let items: ", "    fn build("] {
+        assert!(
+            !code.contains(absent),
+            "a variable no later initial value reads is written where it lives, and a std \
+             machine has no by-value build, so `{absent}` is not emitted:\n{code}"
         );
     }
 }

@@ -805,20 +805,51 @@ pub trait {{ machine_name }}Persist: Sized {
         saved: &::sce_rust_runtime::saved_state::SavedState,
     ) -> Result<(), ::sce_rust_runtime::saved_state::StateRefusal>;
 
-    /// A machine of `policy` standing where `saved` left one, measuring time
-    /// by `clock` and told by `wall_now_ms` what time it is on the wall clock
-    /// the saved `due`s were written against: a waiting send comes due when
-    /// its saved moment does, and one already due comes due now. No
-    /// `<onentry>` runs and no `<data>` is evaluated: the saved run already
-    /// did both. The session carries on under its saved id, and each running
-    /// child a format-2 state holds is resumed where it stood; a format-1
-    /// state's children start again from their beginning.
+    /// A machine built in `slot` around the policy `init` writes (the
+    /// constructor's `_in_place` form a host builds it with for
+    /// `initialize`) or refuses with the reason, standing where `saved` left
+    /// one, measuring time by `clock` and told by `wall_now_ms` what time it is
+    /// on the wall clock the saved `due`s were written against: a waiting send
+    /// comes due when its saved moment does, and one already due comes due now. No `<onentry>`
+    /// runs and no `<data>` is evaluated: the saved run already did both. The
+    /// session carries on under its saved id, and each running child a
+    /// format-2 state holds is resumed where it stood; a format-1 state's
+    /// children start again from their beginning.
+    ///
+    /// Each saved variable is written into the policy where it stands, one at a
+    /// time, and no copy of the machine is made on any stack (docs/adr/0175,
+    /// D4). A refusal leaves the slot holding nothing.
+    fn restore_in_place<'s>(
+        slot: &'s mut ::core::mem::MaybeUninit<Self>,
+        init: impl FnOnce(&mut ::core::mem::MaybeUninit<Self::Policy>) -> Result<&mut Self::Policy, ::sce_rust_runtime::saved_state::StateRefusal>,
+        saved: &::sce_rust_runtime::saved_state::SavedState,
+        clock: ::sce_rust_runtime::SceClock,
+        wall_now_ms: u64,
+    ) -> Result<&'s mut Self, ::sce_rust_runtime::saved_state::StateRefusal>;
+
+    /// [`restore_in_place`](Self::restore_in_place) into a heap slot: the
+    /// machine a host keeps in a box, and the child a parent resumes in its own.
+    fn restore_boxed(
+        init: impl FnOnce(&mut ::core::mem::MaybeUninit<Self::Policy>) -> Result<&mut Self::Policy, ::sce_rust_runtime::saved_state::StateRefusal>,
+        saved: &::sce_rust_runtime::saved_state::SavedState,
+        clock: ::sce_rust_runtime::SceClock,
+        wall_now_ms: u64,
+    ) -> Result<Box<Self>, ::sce_rust_runtime::saved_state::StateRefusal> {
+        ::sce_rust_runtime::place::try_boxed(|slot| Self::restore_in_place(slot, init, saved, clock, wall_now_ms))
+    }
+
+    /// [`restore_in_place`](Self::restore_in_place) around `policy`, the
+    /// machine handed back by value.
     fn restore_with(
         policy: Self::Policy,
         saved: &::sce_rust_runtime::saved_state::SavedState,
         clock: ::sce_rust_runtime::SceClock,
         wall_now_ms: u64,
-    ) -> Result<Self, ::sce_rust_runtime::saved_state::StateRefusal>;
+    ) -> Result<Self, ::sce_rust_runtime::saved_state::StateRefusal> {
+        ::sce_rust_runtime::place::try_by_value(|slot| {
+            Self::restore_in_place(slot, |place| Ok(place.write(policy)), saved, clock, wall_now_ms)
+        })
+    }
 
     /// [`restore_with`](Self::restore_with) on the engine's own clock, at the
     /// host's wall clock now.
@@ -1026,16 +1057,13 @@ impl{{ policy_generics_decl }} {{ machine_name }}Persist for Engine<{{ machine_n
         ::sce_rust_runtime::saved_state::judge::<{{ machine_name }}Policy{{ policy_generics_use }}>(saved)
     }
 
-    fn restore_with(
-{% if static_fields or model.invokes | scxml_family %}
-        mut policy: {{ machine_name }}Policy{{ policy_generics_use }},
-{% else %}
-        policy: {{ machine_name }}Policy{{ policy_generics_use }},
-{% endif %}
+    fn restore_in_place<'s>(
+        slot: &'s mut ::core::mem::MaybeUninit<Self>,
+        init: impl FnOnce(&mut ::core::mem::MaybeUninit<Self::Policy>) -> Result<&mut Self::Policy, ::sce_rust_runtime::saved_state::StateRefusal>,
         saved: &::sce_rust_runtime::saved_state::SavedState,
         clock: ::sce_rust_runtime::SceClock,
         wall_now_ms: u64,
-    ) -> Result<Self, ::sce_rust_runtime::saved_state::StateRefusal> {
+    ) -> Result<&'s mut Self, ::sce_rust_runtime::saved_state::StateRefusal> {
         // The shape, the revision of each record schema, and each record of an
         // earlier revision grown by the defaults of the fields added since, so
         // what is read below is a state of this machine.
@@ -1048,25 +1076,46 @@ impl{{ policy_generics_decl }} {{ machine_name }}Persist for Engine<{{ machine_n
 {% else %}
         ::sce_rust_runtime::saved_state::restore_history::<{{ machine_name }}Policy{{ policy_generics_use }}>(saved, Self::HISTORIES)?;
 {% endif %}
+{% if static_fields or model.invokes | scxml_family %}
+        // docs/adr/0175, D4: the policy the host builds, then each saved
+        // variable written into it where it stands, one at a time; a variable
+        // that cannot be read drops the policy and refuses the restore.
+        let engine = ::sce_rust_runtime::saved_state::enter_in_place(
+            slot,
+            |policy| {
+                ::sce_rust_runtime::place::write_then(
+                    policy,
+                    init,
+                    |policy| -> Result<(), ::sce_rust_runtime::saved_state::StateRefusal> {
 {% for field in static_fields %}
-        policy.{{ field.name }} = {{ saved_read(field) }};
+                        ::sce_rust_runtime::place::try_assign(&mut policy.{{ field.name }}, || -> Result<_, ::sce_rust_runtime::saved_state::StateRefusal> {
+                            Ok({{ saved_read(field) }})
+                        })?;
 {% endfor %}
 {% for invoke_info in model.invokes | scxml_family %}
-        // A start after the restore is numbered on from the saved count.
-        policy.invoke_starts_{{ invoke_info.field_suffix }} = saved.invoke_start("{{ invoke_info.invoke_id | escape_rust }}");
+                        // A start after the restore is numbered on from the saved count.
+                        policy.invoke_starts_{{ invoke_info.field_suffix }} = saved.invoke_start("{{ invoke_info.invoke_id | escape_rust }}");
 {% endfor %}
+                        Ok(())
+                    },
+                )
+            },
+            saved,
+            clock,
+            wall_now_ms,
+        )?;
+{% else %}
+        let engine = ::sce_rust_runtime::saved_state::enter_in_place(slot, init, saved, clock, wall_now_ms)?;
+{% endif %}
 {% if model.history_states %}
-        let mut engine = ::sce_rust_runtime::saved_state::enter(policy, saved, clock, wall_now_ms)?;
         // What each history recorded is the engine's (docs/adr/0064), so it is
         // put back once the engine stands. Entering takes no transition, so
         // nothing has read a history before this.
         for (recorded, states) in history {
             engine.set_history_value(recorded, &states);
         }
-        Ok(engine)
-{% else %}
-        ::sce_rust_runtime::saved_state::enter(policy, saved, clock, wall_now_ms)
 {% endif %}
+        Ok(engine)
     }
 }
 
@@ -1088,13 +1137,14 @@ impl{{ policy_generics_decl }} ::sce_rust_runtime::saved_state::PersistentPolicy
         <Engine<Self> as {{ machine_name }}Persist>::judge(saved)
     }
 
-    fn restore_with(
-        policy: Self,
+    fn restore_in_place<'s>(
+        slot: &'s mut ::core::mem::MaybeUninit<Engine<Self>>,
+        init: impl FnOnce(&mut ::core::mem::MaybeUninit<Self>) -> Result<&mut Self, ::sce_rust_runtime::saved_state::StateRefusal>,
         saved: &::sce_rust_runtime::saved_state::SavedState,
         clock: ::sce_rust_runtime::SceClock,
         wall_now_ms: u64,
-    ) -> Result<Engine<Self>, ::sce_rust_runtime::saved_state::StateRefusal> {
-        <Engine<Self> as {{ machine_name }}Persist>::restore_with(policy, saved, clock, wall_now_ms)
+    ) -> Result<&'s mut Engine<Self>, ::sce_rust_runtime::saved_state::StateRefusal> {
+        <Engine<Self> as {{ machine_name }}Persist>::restore_in_place(slot, init, saved, clock, wall_now_ms)
     }
 }
 
@@ -1470,6 +1520,185 @@ Default::default()
    variable at its declared initial value, neither of which this decides is a
    constant, so a machine with either is built by `new_with_session_id`. #}
 {% set const_buildable = no_std and event_payload_type == '()' and not static_fields and not static_seeds_algorithms %}
+{#
+    docs/adr/0175, D1: what a variable of the static datamodel starts at where the
+    machine is built: the value its component fills for a module parameter, its
+    initial value for every other.
+#}
+{% macro static_start(field, enums) -%}
+{% if field.module_parameter %}{{ module_parameter_start(field, enums) }}{% else %}{{ field.init }}{% endif %}
+{%- endmacro %}
+{#
+    docs/adr/0175, D1: the variables an initial value declared after them reads
+    (SCE Accepted Subset §2.15), by field name. Such a variable is held as a local
+    of the constructor until the last of them is written, as every variable was;
+    every other is written where it lives as it is declared, and no frame holds it.
+#}
+{% set ns_read = namespace(later=[]) %}
+{% for field in static_fields %}
+{% set declared_at = loop.index0 %}
+{% for other in static_fields %}
+{% if loop.index0 > declared_at and field.name not in ns_read.later and other.init | reads_name(field.name) %}
+{% set ns_read.later = ns_read.later + [field.name] %}
+{% endif %}
+{% endfor %}
+{% endfor %}
+{#
+    `accept_params` declares every variable again in declaration order, each
+    handed value in place of its variable's initial value
+    (`static_field_declarations` with `handed`), written into the machine where
+    it stands (docs/adr/0175, D2): a variable a later initial value reads is
+    held as a local until the last is written, as `build_in_place` holds it;
+    every other is written over its field in a call of its own
+    (`place::assign`), and a module parameter keeps what its component filled.
+#}
+{% macro static_field_redeclarations(fields, enums) %}
+{% for field in fields %}
+{% if field.name in ns_read.later %}
+{{ static_field_declarations([field], enums, 'handed') }}
+{% elif field.module_parameter %}
+{% elif field.seeded and field.saved_kind == 'optional' %}
+        self.{{ field.name }} = if handed.{{ field.name }}.is_some() { handed.{{ field.name }} } else { {{ field.init }} };
+{% elif field.seeded %}
+        self.{{ field.name }} = match handed.{{ field.name }} { Some(value) => value, None => {{ field.init }} };
+{% elif field.saved_kind in ["map", "set"] %}
+        ::sce_rust_runtime::place::assign_with(&mut self.{{ field.name }}, |held| held.empty_like());
+{% else %}
+        ::sce_rust_runtime::place::assign(&mut self.{{ field.name }}, || {{ field.init }});
+{% endif %}
+{% endfor %}
+{% for field in fields %}
+{% if field.name in ns_read.later %}
+        self.{{ field.name }} = {{ field.name }};
+{% endif %}
+{% endfor %}
+{% endmacro %}
+{#
+    docs/adr/0175, D1: one field of the policy and the value it starts at, as
+    `form` renders it: `literal`, a field of a struct literal; `place`, a write
+    through the field's own address (`place::put`, in a frame of its own); and
+    `names`, the field in the destructuring that checks the list names every
+    field once.
+#}
+{% macro policy_field(form, name, value) %}
+{% if form == "place" %}
+            ::sce_rust_runtime::place::put(::core::ptr::addr_of_mut!((*sce_policy).{{ name }}), || {{ value }});
+{% elif form == "names" %}
+                {{ name }}: _,
+{% else %}
+            {{ name }}: {{ value }},
+{% endif %}
+{% endmacro %}
+{#
+    docs/adr/0175, D1: every field of the policy with the value it starts at, the
+    one list the constant `build` and `build_in_place` read, as
+    `engine_initial_fields!` is the engine's: a field added to the struct and not
+    here is a compile error of the destructuring in `build_in_place`. The values
+    are the constructor's parameters, constants, and the locals it declares
+    before the list: the values its deployment supplies and the seeds of its
+    maps. The static datamodel's variables are written by `build_in_place` in
+    declaration order before this list (an initial value may read a variable
+    declared before it, and a map's seed is drawn in that order), so in `place`
+    form the list writes only those held as locals until now.
+#}
+{% macro policy_fields(form) %}
+{% if has_native_actions %}
+{{ policy_field(form, "actions", "actions") }}
+{% endif %}
+{% if model.needs_script_engine %}
+{{ policy_field(form, "script_engine", "script_engine") }}
+{% endif %}
+{% if model.needs_event_name %}
+{{ policy_field(form, "pending_event_name", "::sce_rust_runtime::SceString::new()") }}
+{% endif %}
+{% if model.needs_event_name and model.needs_script_engine %}
+{{ policy_field(form, "pending_event_arrival_name", "::sce_rust_runtime::SceString::new()") }}
+{% endif %}
+{% if model.needs_event_data and model.needs_script_engine %}
+{{ policy_field(form, "pending_event_data", "::sce_rust_runtime::SceString::new()") }}
+{% endif %}
+{% if event_payload_type != '()' and model.test_component %}
+{{ policy_field(form, "taken_message", event_payload_type ~ "::default()") }}
+{% endif %}
+{% if model.needs_event_type %}
+{{ policy_field(form, "pending_event_type", "::sce_rust_runtime::SceString::new()") }}
+{% endif %}
+{% if model.needs_event_sendid %}
+{{ policy_field(form, "pending_event_sendid", "::sce_rust_runtime::SceString::new()") }}
+{% endif %}
+{% if model.needs_event_origin or model.needs_event_origintype %}
+{{ policy_field(form, "pending_event_origin", "None") }}
+{% endif %}
+{% if model.needs_event_invokeid %}
+{{ policy_field(form, "pending_event_invokeid", "::sce_rust_runtime::SceString::new()") }}
+{% endif %}
+{% if static_principal %}
+{{ policy_field(form, "pending_event_principal", "None") }}
+{{ policy_field(form, "pending_event_quoted", "None") }}
+{% endif %}
+{% for field in static_fields %}
+{% if form != "place" or field.name in ns_read.later %}
+{{ policy_field(form, field.name, field.name) }}
+{% endif %}
+{% endfor %}
+{% if deployment %}
+{% for value in deployment["values"] %}
+{{ policy_field(form, value.name, value.name) }}
+{% endfor %}
+{% endif %}
+{# docs/adr/0172, D2 and D3: no turn has opened yet, and nothing reads the
+   sample before one does (no initial value reads it). #}
+{% if turn_sample and turn_sample.reads_instant %}
+{{ policy_field(form, "sce_now_ms", "0") }}
+{% endif %}
+{% if turn_sample and turn_sample.inputs %}
+{% set inputs_start %}{{ machine_name }}Inputs { {% for input in turn_sample.inputs %}{{ input.name }}: {{ input.unsampled }}, {% endfor %}}{% endset %}
+{{ policy_field(form, "sce_inputs", inputs_start) }}
+{% endif %}
+{% if static_seeds_algorithms %}
+{{ policy_field(form, "sce_algorithm_seed", "sce_map_seeds.draw()") }}
+{% endif %}
+{{ policy_field(form, "session_id", "session_id" if no_std else "Some(session_id)") }}
+{% if model.needs_script_engine %}
+{{ policy_field(form, "script_engine_initialized", "false") }}
+{{ policy_field(form, "handed_values", "sce_rust_runtime::helpers::invoke_processing::HandedValues::default()") }}
+{{ policy_field(form, "basic_http_access_uri", "String::new()") }}
+{% if model.has_parallel_states or model.uses_in_predicate %}
+{{ policy_field(form, "in_predicate_states", "None") }}
+{% endif %}
+{% endif %}
+{% if model.invokes | scxml or model.invokes | hybrid or model.invokes | unsupported %}
+{{ policy_field(form, "pending_invokes", "Vec::new()") }}
+{{ policy_field(form, "active_invokes", "std::collections::HashMap::new()") }}
+{% endif %}
+{% for invoke_info in model.invokes | scxml %}
+{{ policy_field(form, "child_" ~ invoke_info.field_suffix, "None") }}
+{{ policy_field(form, "pending_done_invoke_" ~ invoke_info.field_suffix, "false") }}
+{% endfor %}
+{% for invoke_info in model.invokes | hybrid %}
+{% if invoke_info.candidates %}
+{% for candidate in invoke_info.candidates %}
+{{ policy_field(form, "child_" ~ (invoke_info.field_suffix | candidate_identifier(candidate.stem)), "None") }}
+{% endfor %}
+{{ policy_field(form, "pending_done_invoke_" ~ invoke_info.field_suffix, "false") }}
+{% else %}
+{{ policy_field(form, "child_" ~ invoke_info.field_suffix, "None") }}
+{{ policy_field(form, "pending_done_invoke_" ~ invoke_info.field_suffix, "false") }}
+{% endif %}
+{% endfor %}
+{% for invoke_info in model.invokes | scxml_family %}
+{{ policy_field(form, "invoke_starts_" ~ invoke_info.field_suffix, "0") }}
+{% endfor %}
+{% if not no_std %}
+{{ policy_field(form, "parent_external_queue", "None") }}
+{{ policy_field(form, "invoke_id", "String::new()") }}
+{{ policy_field(form, "child_session_id", "String::new()") }}
+{{ policy_field(form, "parent_session_id", "String::new()") }}
+{% endif %}
+{% if model.test_component %}
+{{ policy_field(form, "test_context", "None") }}
+{% endif %}
+{% endmacro %}
 impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
 {% if model.needs_script_engine %}
 {# Looked up rather than spelled as a ternary chain: a chain's last arm is a
@@ -1508,20 +1737,28 @@ impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }}
         self.basic_http_access_uri = access_uri.into();
     }
 
-{# The one body every constructor reaches (`new`, `new_with_session_id`, their
-   `_simulated` twins for a machine that states a duty, and `for_child`), given
-   the session id each of them bound (docs/adr/0045). #}
-    fn build(session_id: {{ session_id_param_type }}{{ ctor_rest_params }}) -> Self {
-        Self {
-{% if has_native_actions %}
-            actions,
 {% endif %}
-            script_engine,
-{% else %}
-    {{ 'const ' if const_buildable else '' }}fn build(session_id: {{ session_id_param_type }}{{ ctor_rest_params }}) -> Self {
+
+{# docs/adr/0175, D1: the policy built in `slot`, the one body every constructor
+   that runs at run time reaches (`new`, `new_with_session_id`, their
+   `_simulated` twins for a machine that states a duty, and `for_child`, each
+   with an `_in_place` form), given the session id each of them bound
+   (docs/adr/0045). Each field is written through its own address in a call of
+   its own (`place::put`), so no frame holds more of the machine than one
+   field: a machine that keeps its collections in itself is as large as its
+   bounds (docs/adr/0086, section 16.3). #}
+{% if const_buildable %}
+    const fn build(session_id: {{ session_id_param_type }}{{ ctor_rest_params }}) -> Self {
+        Self {
+{{ policy_fields("literal") }}
+        }
+    }
+
+{% endif %}
+    fn build_in_place<'s>(sce_slot: &'s mut ::core::mem::MaybeUninit<Self>, session_id: {{ session_id_param_type }}{{ ctor_rest_params }}) -> &'s mut Self {
 {# SCE Accepted Subset §2.15: each sce-static variable's initial value, in
-   declaration order (`static_field_declarations`), after the values the
-   deployment supplies (docs/adr/0109, D12). #}
+   declaration order, after the values the deployment supplies (docs/adr/0109,
+   D12). #}
 {% if deployment %}
 {{ deployment_declarations(deployment["values"], "deployment") }}
 {% endif %}
@@ -1530,110 +1767,28 @@ impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }}
         // one drawn for each from the seed {% if map_seed_given %}the host gave{% else %}drawn from the operating system{% endif %}.
         let mut sce_map_seeds = ::sce_rust_runtime::MapSeeds::new({% if map_seed_given %}map_seed{% else %}::sce_rust_runtime::map_seed(){% endif %});
 {% endif %}
-{% if static_fields %}
-{{ static_field_declarations(static_fields, static_enums, none) }}
-{% endif %}
-        Self {
-{% if has_native_actions %}
-            actions,
-{% endif %}
-{% endif %}
-{% if model.needs_event_name %}
-            pending_event_name: ::sce_rust_runtime::SceString::new(),
-{% endif %}
-{% if model.needs_event_name and model.needs_script_engine %}
-            pending_event_arrival_name: ::sce_rust_runtime::SceString::new(),
-{% endif %}
-{% if model.needs_event_data and model.needs_script_engine %}
-            pending_event_data: ::sce_rust_runtime::SceString::new(),
-{% endif %}
-{% if event_payload_type != '()' and model.test_component %}
-            taken_message: {{ event_payload_type }}::default(),
-{% endif %}
-{% if model.needs_event_type %}
-            pending_event_type: ::sce_rust_runtime::SceString::new(),
-{% endif %}
-{% if model.needs_event_sendid %}
-            pending_event_sendid: ::sce_rust_runtime::SceString::new(),
-{% endif %}
-{% if model.needs_event_origin or model.needs_event_origintype %}
-            pending_event_origin: None,
-{% endif %}
-{% if model.needs_event_invokeid %}
-            pending_event_invokeid: ::sce_rust_runtime::SceString::new(),
-{% endif %}
-{% if static_principal %}
-            pending_event_principal: None,
-            pending_event_quoted: None,
-{% endif %}
+        let sce_policy = sce_slot.as_mut_ptr();
+        // SAFETY: `sce_policy` is the slot's address, which is valid for writes of the
+        // policy and aligned for it; each field is written exactly once, through
+        // its own address, so no reference to memory not yet written is formed.
+        unsafe {
 {% for field in static_fields %}
-            {{ field.name }},
-{% endfor %}
-{% if deployment %}
-{% for value in deployment["values"] %}
-            {{ value.name }},
-{% endfor %}
-{% endif %}
-{# docs/adr/0172, D2 and D3: no turn has opened yet, and nothing reads the
-   sample before one does (no initial value reads it). #}
-{% if turn_sample and turn_sample.reads_instant %}
-            sce_now_ms: 0,
-{% endif %}
-{% if turn_sample and turn_sample.inputs %}
-            sce_inputs: {{ machine_name }}Inputs {
-{% for input in turn_sample.inputs %}
-                {{ input.name }}: {{ input.unsampled }},
-{% endfor %}
-            },
-{% endif %}
-{% if static_seeds_algorithms %}
-            sce_algorithm_seed: sce_map_seeds.draw(),
-{% endif %}
-{% if no_std %}
-            session_id,
+{% if field.name in ns_read.later %}
+{{ static_field_declarations([field], static_enums, none) }}
 {% else %}
-            session_id: Some(session_id),
-{% endif %}
-{% if model.needs_script_engine %}
-            script_engine_initialized: false,
-            handed_values: sce_rust_runtime::helpers::invoke_processing::HandedValues::default(),
-            basic_http_access_uri: String::new(),
-{% if model.has_parallel_states or model.uses_in_predicate %}
-            in_predicate_states: None,
-{% endif %}
-{% endif %}
-{% if model.invokes | scxml or model.invokes | hybrid or model.invokes | unsupported %}
-            pending_invokes: Vec::new(),
-            active_invokes: std::collections::HashMap::new(),
-{% endif %}
-{% for invoke_info in model.invokes | scxml %}
-            child_{{ invoke_info.field_suffix }}: None,
-            pending_done_invoke_{{ invoke_info.field_suffix }}: false,
-{% endfor %}
-{% for invoke_info in model.invokes | hybrid %}
-{% if invoke_info.candidates %}
-{% for candidate in invoke_info.candidates %}
-            child_{{ invoke_info.field_suffix | candidate_identifier(candidate.stem) }}: None,
-{% endfor %}
-            pending_done_invoke_{{ invoke_info.field_suffix }}: false,
-{% else %}
-            child_{{ invoke_info.field_suffix }}: None,
-            pending_done_invoke_{{ invoke_info.field_suffix }}: false,
+            ::sce_rust_runtime::place::put(::core::ptr::addr_of_mut!((*sce_policy).{{ field.name }}), || {{ static_start(field, static_enums) }});
 {% endif %}
 {% endfor %}
-{% for invoke_info in model.invokes | scxml_family %}
-            invoke_starts_{{ invoke_info.field_suffix }}: 0,
-{% endfor %}
-{% if not no_std %}
-            parent_external_queue: None,
-            invoke_id: String::new(),
-            child_session_id: String::new(),
-            parent_session_id: String::new(),
-{% endif %}
-{% if model.test_component %}
-            test_context: None,
-{% endif %}
+{{ policy_fields("place") }}
         }
+        let _every_field_is_listed = |sce_policy: &Self| {
+            let Self {
+{{ policy_fields("names") }}
+            } = sce_policy;
+        };
+        // SAFETY: every field was written above, and the check beside the writes
+        // makes that a property of the source.
+        unsafe { sce_slot.assume_init_mut() }
     }
 {% if has_native_duties %}
 
@@ -1672,10 +1827,18 @@ impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }}
     /// [`new_with_session_id`](Self::new_with_session_id).
     {{ draws_cfg }}
     pub fn new({{ ctor_params }}) -> Self {
+        ::sce_rust_runtime::place::by_value(|slot| Self::new_in_place(slot{{ ctor_rest_args }}))
+    }
+
+    /// [`new`](Self::new), built in `slot` with no copy of it on any stack
+    /// (docs/adr/0175): the policy an engine is built around in its own slot
+    /// (`Engine::new_in_place_with`, `Engine::new_boxed_with`).
+    {{ draws_cfg }}
+    pub fn new_in_place<'s>(slot: &'s mut ::core::mem::MaybeUninit<Self>{{ ctor_rest_params }}) -> &'s mut Self {
 {% if has_native_duties %}
         let () = Self::HOST_PERFORMS_DUTIES;
 {% endif %}
-        Self::build(::sce_rust_runtime::helpers::session_id::drawn(){{ ctor_rest_args }})
+        Self::build_in_place(slot, ::sce_rust_runtime::helpers::session_id::drawn(){{ ctor_rest_args }})
     }
 {% if has_native_duties %}
 
@@ -1683,7 +1846,13 @@ impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }}
     /// recorder, a test double — as the caller's statement that it means to.
     {{ draws_cfg }}
     pub fn new_simulated({{ ctor_params }}) -> Self {
-        Self::build(::sce_rust_runtime::helpers::session_id::drawn(){{ ctor_rest_args }})
+        ::sce_rust_runtime::place::by_value(|slot| Self::new_simulated_in_place(slot{{ ctor_rest_args }}))
+    }
+
+    /// [`new_simulated`](Self::new_simulated), built in `slot`.
+    {{ draws_cfg }}
+    pub fn new_simulated_in_place<'s>(slot: &'s mut ::core::mem::MaybeUninit<Self>{{ ctor_rest_params }}) -> &'s mut Self {
+        Self::build_in_place(slot, ::sce_rust_runtime::helpers::session_id::drawn(){{ ctor_rest_args }})
     }
 {% endif %}
 {% endif %}
@@ -1722,10 +1891,23 @@ impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }}
     /// An id that is not an XML Nmtoken (the empty text, a space, a `#`) is
     /// refused with the reason, and no machine is built.
     pub fn new_with_session_id(session_id: {{ given_param_type }}{{ ctor_rest_params }}) -> Result<Self, ::sce_rust_runtime::helpers::session_id::SessionIdRefusal> {
+        ::sce_rust_runtime::place::try_by_value(|slot| Self::new_with_session_id_in_place(slot, session_id{{ ctor_rest_args }}))
+    }
+
+    /// [`new_with_session_id`](Self::new_with_session_id), built in `slot` with
+    /// no copy of it on any stack (docs/adr/0175): the policy an engine is built
+    /// around in its own slot (`Engine::new_in_place_with`,
+    /// `Engine::new_boxed_with`).
+    ///
+    /// # Errors
+    ///
+    /// As [`new_with_session_id`](Self::new_with_session_id): the id is judged
+    /// before anything is written, and a refused one leaves the slot as it was.
+    pub fn new_with_session_id_in_place<'s>(slot: &'s mut ::core::mem::MaybeUninit<Self>, session_id: {{ given_param_type }}{{ ctor_rest_params }}) -> Result<&'s mut Self, ::sce_rust_runtime::helpers::session_id::SessionIdRefusal> {
 {% if has_native_duties %}
         let () = Self::HOST_PERFORMS_DUTIES;
 {% endif %}
-        Ok(Self::build({{ given_session_id }}{{ ctor_rest_args }}))
+        Ok(Self::build_in_place(slot, {{ given_session_id }}{{ ctor_rest_args }}))
     }
 {% if has_native_duties %}
 
@@ -1737,7 +1919,17 @@ impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }}
     ///
     /// As [`new_with_session_id`](Self::new_with_session_id).
     pub fn new_simulated_with_session_id(session_id: {{ given_param_type }}{{ ctor_rest_params }}) -> Result<Self, ::sce_rust_runtime::helpers::session_id::SessionIdRefusal> {
-        Ok(Self::build({{ given_session_id }}{{ ctor_rest_args }}))
+        ::sce_rust_runtime::place::try_by_value(|slot| Self::new_simulated_with_session_id_in_place(slot, session_id{{ ctor_rest_args }}))
+    }
+
+    /// [`new_simulated_with_session_id`](Self::new_simulated_with_session_id),
+    /// built in `slot`.
+    ///
+    /// # Errors
+    ///
+    /// As [`new_with_session_id`](Self::new_with_session_id).
+    pub fn new_simulated_with_session_id_in_place<'s>(slot: &'s mut ::core::mem::MaybeUninit<Self>, session_id: {{ given_param_type }}{{ ctor_rest_params }}) -> Result<&'s mut Self, ::sce_rust_runtime::helpers::session_id::SessionIdRefusal> {
+        Ok(Self::build_in_place(slot, {{ given_session_id }}{{ ctor_rest_args }}))
     }
 {% endif %}
 
@@ -1749,10 +1941,16 @@ impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }}
     /// A host whose `REALIZATION` is `Simulates` does not compile here.
 {% endif %}
     pub fn new_with_checked_session_id(session_id: ::sce_rust_runtime::helpers::session_id::SessionId{{ ctor_rest_params }}) -> Self {
+        ::sce_rust_runtime::place::by_value(|slot| Self::new_with_checked_session_id_in_place(slot, session_id{{ ctor_rest_args }}))
+    }
+
+    /// [`new_with_checked_session_id`](Self::new_with_checked_session_id), built
+    /// in `slot` with no copy of it on any stack (docs/adr/0175).
+    pub fn new_with_checked_session_id_in_place<'s>(slot: &'s mut ::core::mem::MaybeUninit<Self>, session_id: ::sce_rust_runtime::helpers::session_id::SessionId{{ ctor_rest_params }}) -> &'s mut Self {
 {% if has_native_duties %}
         let () = Self::HOST_PERFORMS_DUTIES;
 {% endif %}
-        Self::build({{ proven_session_id }}{{ ctor_rest_args }})
+        Self::build_in_place(slot, {{ proven_session_id }}{{ ctor_rest_args }})
     }
 {% if has_native_duties %}
 
@@ -1760,7 +1958,13 @@ impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }}
     /// host that only simulates its duties — a recorder, a test double — as the
     /// caller's statement that it means to.
     pub fn new_simulated_with_checked_session_id(session_id: ::sce_rust_runtime::helpers::session_id::SessionId{{ ctor_rest_params }}) -> Self {
-        Self::build({{ proven_session_id }}{{ ctor_rest_args }})
+        ::sce_rust_runtime::place::by_value(|slot| Self::new_simulated_with_checked_session_id_in_place(slot, session_id{{ ctor_rest_args }}))
+    }
+
+    /// [`new_simulated_with_checked_session_id`](Self::new_simulated_with_checked_session_id),
+    /// built in `slot`.
+    pub fn new_simulated_with_checked_session_id_in_place<'s>(slot: &'s mut ::core::mem::MaybeUninit<Self>, session_id: ::sce_rust_runtime::helpers::session_id::SessionId{{ ctor_rest_params }}) -> &'s mut Self {
+        Self::build_in_place(slot, {{ proven_session_id }}{{ ctor_rest_args }})
     }
 {% endif %}
 {% if const_buildable %}
@@ -1800,10 +2004,16 @@ impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }}
     /// id and the invoke id, both held to the rule already, so it is not
     /// judged again.
     pub(crate) fn for_child(session_id: String{{ ctor_rest_params }}) -> Self {
+        ::sce_rust_runtime::place::by_value(|slot| Self::for_child_in_place(slot, session_id{{ ctor_rest_args }}))
+    }
+
+    /// [`for_child`](Self::for_child), built in `slot`: the policy of a child
+    /// its parent builds in the child's own box (docs/adr/0175, D5).
+    pub(crate) fn for_child_in_place<'s>(slot: &'s mut ::core::mem::MaybeUninit<Self>, session_id: String{{ ctor_rest_params }}) -> &'s mut Self {
 {% if has_native_duties %}
         let () = Self::HOST_PERFORMS_DUTIES;
 {% endif %}
-        Self::build(session_id{{ ctor_rest_args }})
+        Self::build_in_place(slot, session_id{{ ctor_rest_args }})
     }
 {% endif %}
 {% if has_native_actions %}
@@ -1858,10 +2068,7 @@ impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }}
 {% if deployment %}
 {{ deployment_declarations(deployment["values"], "self") }}
 {% endif %}
-{{ static_field_declarations(static_fields, static_enums, 'handed') }}
-{% for field in static_fields %}
-        self.{{ field.name }} = {{ field.name }};
-{% endfor %}
+{{ static_field_redeclarations(static_fields, static_enums) }}
     }
 {% endif %}
 {% for field in static_published %}

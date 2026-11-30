@@ -260,6 +260,18 @@
 {{ seed_static_child(invoke_info.child_name, invoke_info.params, [], model, machine_name) }}
 {% endmacro %}
 {#
+    W3C SCXML 6.5: the session id of the child the invocation started under
+    `started_under` (an expression: the start's `pending.invoke_id`, or the id a
+    saved state carries), `<this session>.<started under>`. Binds
+    `child_session_id`, which `build_child_policy` and `track_child` read.
+#}
+{% macro child_session_id_of(started_under) %}
+                // W3C SCXML 6.5: Generate child session ID for finalize origin matching
+                let child_session_id = format!("{}.{}",
+                    self.session_id.as_deref().unwrap_or(""),
+                    {{ started_under }});
+{% endmacro %}
+{#
     W3C SCXML 6.4 + docs/adr/0045: build the policy of the child session that
     `child` describes — the invoke itself for a static child, the chosen
     candidate for a hybrid one — and link it to this session. One body for the
@@ -267,17 +279,13 @@
     resuming it where it stood (`do_resume_child`).
 
     The child takes the host its parent's host answers for it, the buffer its
-    `#_parent` events wait in, the id it is started under (`started_under`, an
-    expression: the start's `pending.invoke_id`, or the id a saved state
-    carries) and its session id, `<this session>.<started under>`. Binds
-    `child_policy` and `child_session_id`.
+    `#_parent` events wait in, the id it is started under (`started_under`) and
+    its session id (`child_session_id_of`). Written into `child_slot`, the
+    policy field of the box the child's engine is built in (docs/adr/0175, D5):
+    the body of the initializer `Engine::new_boxed_with` or a `restore_boxed`
+    is handed, which binds `child_policy` to the policy it wrote.
 #}
 {% macro build_child_policy(child, child_mod, child_policy_type, started_under) %}
-                // W3C SCXML 6.5: Generate child session ID for finalize origin matching
-                let child_session_id = format!("{}.{}",
-                    self.session_id.as_deref().unwrap_or(""),
-                    {{ started_under }});
-
                 // W3C SCXML 6.4: Create child state machine
                 // Engine DI Parity RFC: forward parent's script engine to child when the
                 // child Policy was generated with `model.needs_script_engine = true`.
@@ -292,9 +300,9 @@
                 // exactly what C.1 requires of them. A child's id comes from the
                 // tree alone, and nothing is drawn for it (docs/adr/0045).
 {% if child.child_needs_script_engine %}
-                let mut child_policy = super::{{ child_mod }}::{{ child_policy_type }}Policy::for_child(child_session_id.clone(), {% if child.child_host_call %}{{ child.child_host_call }}, {% endif %}self.script_engine.clone());
+                let child_policy = super::{{ child_mod }}::{{ child_policy_type }}Policy::for_child_in_place(child_slot, child_session_id.clone(), {% if child.child_host_call %}{{ child.child_host_call }}, {% endif %}self.script_engine.clone());
 {% else %}
-                let mut child_policy = super::{{ child_mod }}::{{ child_policy_type }}Policy::for_child(child_session_id.clone(){% if child.child_host_call %}, {{ child.child_host_call }}{% endif %});
+                let child_policy = super::{{ child_mod }}::{{ child_policy_type }}Policy::for_child_in_place(child_slot, child_session_id.clone(){% if child.child_host_call %}, {{ child.child_host_call }}{% endif %});
 {% endif %}
                 // W3C SCXML 6.4: Pass parent session info to child for #_parent routing
                 child_policy.parent_external_queue = Some(engine.get_external_queue_handle());
@@ -355,14 +363,19 @@
 #}
 {% macro resume_child_arm(invoke_info, child, stem, host_type, slot, finalize, keyed_by_started_id) %}
             ("{{ invoke_info.invoke_id | escape_rust }}", "{{ stem | escape_rust }}") => {
+{{ child_session_id_of("child.invoke_id") }}
+                // docs/adr/0175, D5: restored in its own box, its policy built and
+                // linked there before its engine exists.
+                let mut child_engine = <{{ child_engine_type(stem, host_type) }} as {{ child_persist_trait(stem) }}>::restore_boxed(
+                    |child_slot| {
 {{ build_child_policy(child, stem ~ "_sm", stem | to_machine_name, "child.invoke_id") }}
-{{ track_child(invoke_info, "child.invoke_id", finalize, keyed_by_started_id) }}
-                let mut child_engine = <{{ child_engine_type(stem, host_type) }} as {{ child_persist_trait(stem) }}>::restore_with(
-                    child_policy,
+                        Ok(child_policy)
+                    },
                     &child.session,
                     engine.clock(),
                     wall_now_ms,
                 )?;
+{{ track_child(invoke_info, "child.invoke_id", finalize, keyed_by_started_id) }}
                 child_engine.set_completion_callback(|| {});
                 // Child sessions in Mesh (SCE_MESH.md; docs/adr/0043): the
                 // router of the resumed child is owed, not asked here. This
@@ -377,7 +390,7 @@
                 // ARCHITECTURE.md "Engine Threading", item 3: the child's inbox
                 // enters the tree's directory before its first drive.
                 engine.share_tree_inboxes_with(&mut child_engine);
-                self.{{ slot }} = Some(Box::new(child_engine));
+                self.{{ slot }} = Some(child_engine);
                 Ok(())
             }
 {% endmacro %}
@@ -436,17 +449,25 @@
 {# The host the child performs its acts through is asked of the parent's own host
    here, where the invocation starts, so a state invoked again is given a fresh
    one (docs/adr/0005, decision 6). It leads the policy's parameters. #}
+{{ child_session_id_of("pending.invoke_id") }}
+
+                // docs/adr/0175, D5: the child is built in its own box, its policy
+                // built, linked and handed its arguments there before its engine
+                // exists.
+                let mut child_engine = sce_rust_runtime::Engine::new_boxed_with(|child_slot| {
 {{ build_child_policy(child, child_mod, child_policy_type, "pending.invoke_id") }}
 
 {{ invoke_seed_child(invoke_info, child, model, machine_name) }}
 {% if child.seeds or child.unkept %}
 {{ seed_static_child(child.stem, child.seeds, child.unkept, model, machine_name) }}
 {% endif %}
+                    Ok::<_, ::core::convert::Infallible>(child_policy)
+                })
+                .unwrap_or_else(|never| match never {});
 
                 // W3C SCXML 6.4.1: Track active invoke session
 {{ track_child(invoke_info, "pending.invoke_id", "String::new()", false) }}
 
-                let mut child_engine = sce_rust_runtime::Engine::new(child_policy);
                 // §scxml-6.4: the child's delayed sends are measured against
                 // the same clock as ours. A child reading its own would start
                 // its origin at construction time, so `<send delay="100ms">`
@@ -469,7 +490,7 @@
                 engine.share_tree_inboxes_with(&mut child_engine);
 {{ start_child_or_refuse(invoke_info, "pending.invoke_id", false, model, machine_name) }}
 
-                self.{{ slot }} = Some(Box::new(child_engine));
+                self.{{ slot }} = Some(child_engine);
 
                 // W3C SCXML 6.4: what the child sent as it initialized, and an
                 // ending during initialize, settled as after any drive.
@@ -517,17 +538,25 @@
 {% for invoke_info in state.invokes | scxml %}
             if pending.document_id == "{{ invoke_info.invoke_id }}" {
 {{ invoke_namelist_guard(invoke_info, model, machine_name) }}
+{{ child_session_id_of("pending.invoke_id") }}
+
+                // docs/adr/0175, D5: the child is built in its own box, its policy
+                // built, linked and handed its arguments there before its engine
+                // exists.
+                let mut child_engine = sce_rust_runtime::Engine::new_boxed_with(|child_slot| {
 {{ build_child_policy(invoke_info, invoke_info.child_name ~ "_sm", invoke_info.child_name | to_machine_name, "pending.invoke_id") }}
 
 {{ invoke_seed_child(invoke_info, invoke_info, model, machine_name) }}
 {% if static_fields %}
 {{ invoke_seed_static_child(invoke_info, model, machine_name) }}
 {% endif %}
+                    Ok::<_, ::core::convert::Infallible>(child_policy)
+                })
+                .unwrap_or_else(|never| match never {});
 
                 // W3C SCXML 6.4.1: Track active invoke session BEFORE initialize
 {{ track_child(invoke_info, "pending.invoke_id", static_finalize(invoke_info), invoke_info.idlocation) }}
 
-                let mut child_engine = sce_rust_runtime::Engine::new(child_policy);
                 // §scxml-6.4: the child's delayed sends are measured against
                 // the same clock as ours. A child reading its own would start
                 // its origin at construction time, so `<send delay="100ms">`
@@ -553,7 +582,7 @@
 {{ start_child_or_refuse(invoke_info, "pending.invoke_id", invoke_info.idlocation, model, machine_name) }}
 
                 // W3C SCXML 6.4: Store child BEFORE draining events so autoforward can find it
-                self.child_{{ invoke_info.field_suffix }} = Some(Box::new(child_engine));
+                self.child_{{ invoke_info.field_suffix }} = Some(child_engine);
 
                 // W3C SCXML 6.4: what the child sent as it initialized, and an
                 // ending during initialize (test 236), settled as after any drive.
