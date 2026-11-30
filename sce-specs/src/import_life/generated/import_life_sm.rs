@@ -736,20 +736,65 @@ pub trait ImportLifePersist: Sized {
         saved: &::sce_rust_runtime::saved_state::SavedState,
     ) -> Result<(), ::sce_rust_runtime::saved_state::StateRefusal>;
 
-    /// A machine of `policy` standing where `saved` left one, measuring time
-    /// by `clock` and told by `wall_now_ms` what time it is on the wall clock
-    /// the saved `due`s were written against: a waiting send comes due when
-    /// its saved moment does, and one already due comes due now. No
-    /// `<onentry>` runs and no `<data>` is evaluated: the saved run already
-    /// did both. The session carries on under its saved id, and each running
-    /// child a format-2 state holds is resumed where it stood; a format-1
-    /// state's children start again from their beginning.
+    /// A machine built in `slot` around the policy `init` writes (the
+    /// constructor's `_in_place` form a host builds it with for
+    /// `initialize`) or refuses with the reason, standing where `saved` left
+    /// one, measuring time by `clock` and told by `wall_now_ms` what time it is
+    /// on the wall clock the saved `due`s were written against: a waiting send
+    /// comes due when its saved moment does, and one already due comes due now. No `<onentry>`
+    /// runs and no `<data>` is evaluated: the saved run already did both. The
+    /// session carries on under its saved id, and each running child a
+    /// format-2 state holds is resumed where it stood; a format-1 state's
+    /// children start again from their beginning.
+    ///
+    /// Each saved variable is written into the policy where it stands, one at a
+    /// time, and no copy of the machine is made on any stack (docs/adr/0175,
+    /// D4). A refusal leaves the slot holding nothing.
+    fn restore_in_place<'s>(
+        slot: &'s mut ::core::mem::MaybeUninit<Self>,
+        init: impl FnOnce(
+            &mut ::core::mem::MaybeUninit<Self::Policy>,
+        )
+            -> Result<&mut Self::Policy, ::sce_rust_runtime::saved_state::StateRefusal>,
+        saved: &::sce_rust_runtime::saved_state::SavedState,
+        clock: ::sce_rust_runtime::SceClock,
+        wall_now_ms: u64,
+    ) -> Result<&'s mut Self, ::sce_rust_runtime::saved_state::StateRefusal>;
+
+    /// [`restore_in_place`](Self::restore_in_place) into a heap slot: the
+    /// machine a host keeps in a box, and the child a parent resumes in its own.
+    fn restore_boxed(
+        init: impl FnOnce(
+            &mut ::core::mem::MaybeUninit<Self::Policy>,
+        )
+            -> Result<&mut Self::Policy, ::sce_rust_runtime::saved_state::StateRefusal>,
+        saved: &::sce_rust_runtime::saved_state::SavedState,
+        clock: ::sce_rust_runtime::SceClock,
+        wall_now_ms: u64,
+    ) -> Result<Box<Self>, ::sce_rust_runtime::saved_state::StateRefusal> {
+        ::sce_rust_runtime::place::try_boxed(|slot| {
+            Self::restore_in_place(slot, init, saved, clock, wall_now_ms)
+        })
+    }
+
+    /// [`restore_in_place`](Self::restore_in_place) around `policy`, the
+    /// machine handed back by value.
     fn restore_with(
         policy: Self::Policy,
         saved: &::sce_rust_runtime::saved_state::SavedState,
         clock: ::sce_rust_runtime::SceClock,
         wall_now_ms: u64,
-    ) -> Result<Self, ::sce_rust_runtime::saved_state::StateRefusal>;
+    ) -> Result<Self, ::sce_rust_runtime::saved_state::StateRefusal> {
+        ::sce_rust_runtime::place::try_by_value(|slot| {
+            Self::restore_in_place(
+                slot,
+                |place| Ok(place.write(policy)),
+                saved,
+                clock,
+                wall_now_ms,
+            )
+        })
+    }
 
     /// [`restore_with`](Self::restore_with) on the engine's own clock, at the
     /// host's wall clock now.
@@ -842,12 +887,16 @@ impl ImportLifePersist for Engine<ImportLifePolicy> {
         ::sce_rust_runtime::saved_state::judge::<ImportLifePolicy>(saved)
     }
 
-    fn restore_with(
-        mut policy: ImportLifePolicy,
+    fn restore_in_place<'s>(
+        slot: &'s mut ::core::mem::MaybeUninit<Self>,
+        init: impl FnOnce(
+            &mut ::core::mem::MaybeUninit<Self::Policy>,
+        )
+            -> Result<&mut Self::Policy, ::sce_rust_runtime::saved_state::StateRefusal>,
         saved: &::sce_rust_runtime::saved_state::SavedState,
         clock: ::sce_rust_runtime::SceClock,
         wall_now_ms: u64,
-    ) -> Result<Self, ::sce_rust_runtime::saved_state::StateRefusal> {
+    ) -> Result<&'s mut Self, ::sce_rust_runtime::saved_state::StateRefusal> {
         // The shape, the revision of each record schema, and each record of an
         // earlier revision grown by the defaults of the fields added since, so
         // what is read below is a state of this machine.
@@ -859,11 +908,34 @@ impl ImportLifePersist for Engine<ImportLifePolicy> {
             saved,
             Self::HISTORIES,
         )?;
-        policy.verdict = ::sce_rust_runtime::saved_state::SavedValue::from_saved(
-            saved.variable("verdict")?,
-            "verdict",
+        // docs/adr/0175, D4: the policy the host builds, then each saved
+        // variable written into it where it stands, one at a time; a variable
+        // that cannot be read drops the policy and refuses the restore.
+        let engine = ::sce_rust_runtime::saved_state::enter_in_place(
+            slot,
+            |policy| {
+                ::sce_rust_runtime::place::write_then(
+                    policy,
+                    init,
+                    |policy| -> Result<(), ::sce_rust_runtime::saved_state::StateRefusal> {
+                        ::sce_rust_runtime::place::try_assign(
+                            &mut policy.verdict,
+                            || -> Result<_, ::sce_rust_runtime::saved_state::StateRefusal> {
+                                Ok(::sce_rust_runtime::saved_state::SavedValue::from_saved(
+                                    saved.variable("verdict")?,
+                                    "verdict",
+                                )?)
+                            },
+                        )?;
+                        Ok(())
+                    },
+                )
+            },
+            saved,
+            clock,
+            wall_now_ms,
         )?;
-        ::sce_rust_runtime::saved_state::enter(policy, saved, clock, wall_now_ms)
+        Ok(engine)
     }
 }
 
@@ -887,13 +959,16 @@ impl ::sce_rust_runtime::saved_state::PersistentPolicy for ImportLifePolicy {
         <Engine<Self> as ImportLifePersist>::judge(saved)
     }
 
-    fn restore_with(
-        policy: Self,
+    fn restore_in_place<'s>(
+        slot: &'s mut ::core::mem::MaybeUninit<Engine<Self>>,
+        init: impl FnOnce(
+            &mut ::core::mem::MaybeUninit<Self>,
+        ) -> Result<&mut Self, ::sce_rust_runtime::saved_state::StateRefusal>,
         saved: &::sce_rust_runtime::saved_state::SavedState,
         clock: ::sce_rust_runtime::SceClock,
         wall_now_ms: u64,
-    ) -> Result<Engine<Self>, ::sce_rust_runtime::saved_state::StateRefusal> {
-        <Engine<Self> as ImportLifePersist>::restore_with(policy, saved, clock, wall_now_ms)
+    ) -> Result<&'s mut Engine<Self>, ::sce_rust_runtime::saved_state::StateRefusal> {
+        <Engine<Self> as ImportLifePersist>::restore_in_place(slot, init, saved, clock, wall_now_ms)
     }
 }
 
@@ -928,17 +1003,62 @@ pub struct ImportLifePolicy {
 }
 
 impl ImportLifePolicy {
-    fn build(session_id: String) -> Self {
-        let verdict: ImportLifeVerdictEnum = ImportLifeVerdictEnum::Unanswered;
+    fn build_in_place<'s>(
+        sce_slot: &'s mut ::core::mem::MaybeUninit<Self>,
+        session_id: String,
+    ) -> &'s mut Self {
+        let sce_policy = sce_slot.as_mut_ptr();
+        // SAFETY: `sce_policy` is the slot's address, which is valid for writes of the
+        // policy and aligned for it; each field is written exactly once, through
+        // its own address, so no reference to memory not yet written is formed.
+        unsafe {
+            ::sce_rust_runtime::place::put(
+                ::core::ptr::addr_of_mut!((*sce_policy).verdict),
+                || ImportLifeVerdictEnum::Unanswered,
+            );
+            ::sce_rust_runtime::place::put(
+                ::core::ptr::addr_of_mut!((*sce_policy).session_id),
+                || Some(session_id),
+            );
 
-        Self {
-            verdict,
-            session_id: Some(session_id),
-            parent_external_queue: None,
-            invoke_id: String::new(),
-            child_session_id: String::new(),
-            parent_session_id: String::new(),
+            ::sce_rust_runtime::place::put(
+                ::core::ptr::addr_of_mut!((*sce_policy).parent_external_queue),
+                || None,
+            );
+
+            ::sce_rust_runtime::place::put(
+                ::core::ptr::addr_of_mut!((*sce_policy).invoke_id),
+                || String::new(),
+            );
+
+            ::sce_rust_runtime::place::put(
+                ::core::ptr::addr_of_mut!((*sce_policy).child_session_id),
+                || String::new(),
+            );
+
+            ::sce_rust_runtime::place::put(
+                ::core::ptr::addr_of_mut!((*sce_policy).parent_session_id),
+                || String::new(),
+            );
         }
+        let _every_field_is_listed = |sce_policy: &Self| {
+            let Self {
+                verdict: _,
+
+                session_id: _,
+
+                parent_external_queue: _,
+
+                invoke_id: _,
+
+                child_session_id: _,
+
+                parent_session_id: _,
+            } = sce_policy;
+        };
+        // SAFETY: every field was written above, and the check beside the writes
+        // makes that a property of the source.
+        unsafe { sce_slot.assume_init_mut() }
     }
 
     /// Build the machine under a session id drawn from the operating system's
@@ -949,7 +1069,15 @@ impl ImportLifePolicy {
     /// [`new_with_session_id`](Self::new_with_session_id).
     #[cfg(not(any(target_os = "none", all(target_arch = "wasm32", target_os = "unknown"))))]
     pub fn new() -> Self {
-        Self::build(::sce_rust_runtime::helpers::session_id::drawn())
+        ::sce_rust_runtime::place::by_value(|slot| Self::new_in_place(slot))
+    }
+
+    /// [`new`](Self::new), built in `slot` with no copy of it on any stack
+    /// (docs/adr/0175): the policy an engine is built around in its own slot
+    /// (`Engine::new_in_place_with`, `Engine::new_boxed_with`).
+    #[cfg(not(any(target_os = "none", all(target_arch = "wasm32", target_os = "unknown"))))]
+    pub fn new_in_place<'s>(slot: &'s mut ::core::mem::MaybeUninit<Self>) -> &'s mut Self {
+        Self::build_in_place(slot, ::sce_rust_runtime::helpers::session_id::drawn())
     }
 
     /// Build the machine under the session id its host gives: the host's own
@@ -969,9 +1097,28 @@ impl ImportLifePolicy {
     pub fn new_with_session_id(
         session_id: &str,
     ) -> Result<Self, ::sce_rust_runtime::helpers::session_id::SessionIdRefusal> {
-        Ok(Self::build(::sce_rust_runtime::helpers::session_id::given(
-            session_id,
-        )?))
+        ::sce_rust_runtime::place::try_by_value(|slot| {
+            Self::new_with_session_id_in_place(slot, session_id)
+        })
+    }
+
+    /// [`new_with_session_id`](Self::new_with_session_id), built in `slot` with
+    /// no copy of it on any stack (docs/adr/0175): the policy an engine is built
+    /// around in its own slot (`Engine::new_in_place_with`,
+    /// `Engine::new_boxed_with`).
+    ///
+    /// # Errors
+    ///
+    /// As [`new_with_session_id`](Self::new_with_session_id): the id is judged
+    /// before anything is written, and a refused one leaves the slot as it was.
+    pub fn new_with_session_id_in_place<'s>(
+        slot: &'s mut ::core::mem::MaybeUninit<Self>,
+        session_id: &str,
+    ) -> Result<&'s mut Self, ::sce_rust_runtime::helpers::session_id::SessionIdRefusal> {
+        Ok(Self::build_in_place(
+            slot,
+            ::sce_rust_runtime::helpers::session_id::given(session_id)?,
+        ))
     }
 
     /// [`new_with_session_id`](Self::new_with_session_id) under an id already
@@ -981,7 +1128,18 @@ impl ImportLifePolicy {
     pub fn new_with_checked_session_id(
         session_id: ::sce_rust_runtime::helpers::session_id::SessionId,
     ) -> Self {
-        Self::build(session_id.as_str().to_string())
+        ::sce_rust_runtime::place::by_value(|slot| {
+            Self::new_with_checked_session_id_in_place(slot, session_id)
+        })
+    }
+
+    /// [`new_with_checked_session_id`](Self::new_with_checked_session_id), built
+    /// in `slot` with no copy of it on any stack (docs/adr/0175).
+    pub fn new_with_checked_session_id_in_place<'s>(
+        slot: &'s mut ::core::mem::MaybeUninit<Self>,
+        session_id: ::sce_rust_runtime::helpers::session_id::SessionId,
+    ) -> &'s mut Self {
+        Self::build_in_place(slot, session_id.as_str().to_string())
     }
 
     /// The policy of a child its parent invokes, under the id the tree gives it,
@@ -989,7 +1147,16 @@ impl ImportLifePolicy {
     /// id and the invoke id, both held to the rule already, so it is not
     /// judged again.
     pub(crate) fn for_child(session_id: String) -> Self {
-        Self::build(session_id)
+        ::sce_rust_runtime::place::by_value(|slot| Self::for_child_in_place(slot, session_id))
+    }
+
+    /// [`for_child`](Self::for_child), built in `slot`: the policy of a child
+    /// its parent builds in the child's own box (docs/adr/0175, D5).
+    pub(crate) fn for_child_in_place<'s>(
+        slot: &'s mut ::core::mem::MaybeUninit<Self>,
+        session_id: String,
+    ) -> &'s mut Self {
+        Self::build_in_place(slot, session_id)
     }
 
     /// W3C SCXML 5.2: what the published `verdict` datamodel variable
