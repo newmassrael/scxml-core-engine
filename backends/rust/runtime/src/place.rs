@@ -21,8 +21,8 @@
 //!
 //! [`try_init`] and [`write_then`] hand a slot to the code that writes it and
 //! take back what it wrote; [`by_value`] builds a value in a slot of its own
-//! for a caller that wants it by value, and [`try_boxed`] in a heap slot, with
-//! the `std` profile.
+//! for a caller that wants it by value, and `try_boxed` in a heap slot, with
+//! the `std` profile, where alone it exists.
 
 use core::mem::MaybeUninit;
 
