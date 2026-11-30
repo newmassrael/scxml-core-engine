@@ -1532,10 +1532,15 @@ fn host_inputs(model: &SCXMLModel, machine_name: &str, lang: Language) -> Vec<Ho
     crate::forge::turn_sample::inputs(model)
         .filter_map(|input| {
             let held = input.value_type.as_ref()?.scalar()?;
-            let ty = match held {
-                SceType::Enum(reference) => crate::forge::static_lowering::target_for(lang)?
-                    .enum_type(machine_name, &reference.alias)?,
-                other => crate::forge::generator::rust_type(other).to_string(),
+            // docs/adr/0172, D1a: an input that declares a range is answered in the
+            // runtime's ranged integer, so the host cannot hand a value past it.
+            let ty = match crate::forge::turn_sample::rust_ranged_type(input) {
+                Some(ranged) => ranged,
+                None => match held {
+                    SceType::Enum(reference) => crate::forge::static_lowering::target_for(lang)?
+                        .enum_type(machine_name, &reference.alias)?,
+                    other => crate::forge::generator::rust_type(other).to_string(),
+                },
             };
             Some(HostInput {
                 id: input.id.clone(),
