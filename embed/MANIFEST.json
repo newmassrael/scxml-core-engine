@@ -1,9 +1,9 @@
 {
   "clang_version": "Ubuntu clang version 19.1.1 (1ubuntu1~24.04.2)",
-  "embed_version": "3dc9875",
+  "embed_version": "e6b576c",
   "non_self_contained_headers": [],
   "schema": "sce-embed-manifest.v1",
-  "symbol_count": 828,
+  "symbol_count": 826,
   "symbols": [
     {
       "header": "GuardUtils.h",
@@ -2147,6 +2147,7 @@
         "field std::chrono::milliseconds logicalExecuteTime",
         "field std::map<std::string, std::vector<ScriptValue>> typedParams",
         "field std::map<std::string, std::vector<std::string>> params",
+        "field std::optional<std::chrono::milliseconds> dueAt",
         "field std::string content",
         "field std::string data",
         "field std::string delayExpr",
@@ -2815,6 +2816,26 @@
       "header": "runtime/StateSnapshot.h",
       "kind": "struct",
       "members": [
+        "field bool held",
+        "field int64_t dueAtMs",
+        "field int64_t timestampNs",
+        "field std::string data",
+        "field std::string heldTarget",
+        "field std::string invokeid",
+        "field std::string name",
+        "field std::string origin",
+        "field std::string origintype",
+        "field std::string sendid",
+        "method void () EventSnapshot",
+        "method void (const std::string &, const std::string &) EventSnapshot",
+        "method void (const std::string &, const std::string &, const std::string &, const std::string &, const std::string &, const std::string &, int64_t) EventSnapshot"
+      ],
+      "name": "SCE::EventSnapshot"
+    },
+    {
+      "header": "runtime/StateSnapshot.h",
+      "kind": "struct",
+      "members": [
         "field bool running",
         "field int stepNumber",
         "field int64_t schedulerLogicalTimeMs",
@@ -2856,23 +2877,6 @@
         "method void (const std::string &, const std::string &, int64_t, int64_t, const std::string &, const std::string &, const std::string &, const std::string &, const std::string &, const std::map<std::string, std::string> &) ScheduledEventSnapshot"
       ],
       "name": "SCE::ScheduledEventSnapshot"
-    },
-    {
-      "header": "runtime/StateSnapshot.h",
-      "kind": "struct",
-      "members": [
-        "field int64_t timestampNs",
-        "field std::string data",
-        "field std::string invokeid",
-        "field std::string name",
-        "field std::string origin",
-        "field std::string origintype",
-        "field std::string sendid",
-        "method void () EventSnapshot",
-        "method void (const std::string &, const std::string &) EventSnapshot",
-        "method void (const std::string &, const std::string &, const std::string &, const std::string &, const std::string &, const std::string &, int64_t) EventSnapshot"
-      ],
-      "name": "SCE::EventSnapshot"
     },
     {
       "header": "runtime/TransitionDescriptorString.h",
@@ -4247,18 +4251,6 @@
       "kind": "function",
       "name": "SCE::Forge::Detail::toRing<T>",
       "signature": "Ring<T> SCE::Forge::Detail::toRing<T>(T) noexcept"
-    },
-    {
-      "header": "sce/forge/algorithm.h",
-      "kind": "function",
-      "name": "SCE::Forge::Lattice::max<T>",
-      "signature": "T SCE::Forge::Lattice::max<T>(T, T) noexcept"
-    },
-    {
-      "header": "sce/forge/algorithm.h",
-      "kind": "function",
-      "name": "SCE::Forge::Lattice::min<T>",
-      "signature": "T SCE::Forge::Lattice::min<T>(T, T) noexcept"
     },
     {
       "header": "sce/forge/algorithm.h",

@@ -34,6 +34,15 @@ struct EventSnapshot {
     // Stores nanoseconds since epoch for precise queue order restoration
     int64_t timestampNs;
 
+    // docs/adr/0172, D3: a delayed send of this session's that came due while a turn
+    // ran, held for the next turn: not in the queue yet, and arriving. `dueAtMs` is the
+    // moment it came due on the session's scheduler clock, and `heldTarget` where it
+    // goes: empty for this session's own external queue, `#_internal` for its
+    // internal one, the target as the send wrote it otherwise.
+    bool held = false;
+    int64_t dueAtMs = 0;
+    std::string heldTarget;
+
     EventSnapshot() : timestampNs(0) {}
 
     EventSnapshot(const std::string &n, const std::string &d = "")

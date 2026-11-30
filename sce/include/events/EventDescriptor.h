@@ -44,6 +44,15 @@ struct EventDescriptor {
     std::string targetExpr;  // Dynamic target expression
     std::string delayExpr;   // Dynamic delay expression
 
+    // docs/adr/0172, D3: the moment a delayed send comes due, on the clock of the
+    // scheduler that arms it (`IEventScheduler::now`), for a sender that counts the
+    // delay from an instant of its own and not from the moment the send is armed:
+    // the Interpreter's turn, which reads that clock once as it opens, so two sends
+    // of one turn come due in the order of their delays however late the host
+    // reached the second. A moment already passed comes due at once, still ordered
+    // by it. Empty for a delay counted from the moment it is armed.
+    std::optional<std::chrono::milliseconds> dueAt;
+
     /**
      * @brief Check if this is an internal event
      * @return true if target indicates internal delivery
