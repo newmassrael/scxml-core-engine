@@ -69,6 +69,13 @@ What the model reads so far, and refuses by name past it:
   of that flag (R5) whose arm where it holds holds both, each stated by its
   id and of one length, a list held to a law (below) as such a list is;
   other lists of one count are not read yet;
+* which entries a chain admits (`unknown-mandatory="refuse"` with its
+  `mandatory-flag` and `<sce:known>` children, docs/adr/0173 decision 5): it
+  says nothing of the wire, which the decode reads whole, as an observer of the
+  traffic reads it; a case of a codec that holds such a chain says beside its
+  frame what a participant's read shows of each (`participant`, by the chain's
+  id): the places of the entries its hook is shown and the place of the entry
+  that refuses the frame, `null` where none does;
 * a field of an enum the codec imports (`sce:type="enum:<alias>"`,
   `<sce:import kind="enum">`), written as the enum's carrier (its
   `sce:underlying-type`) and stated by the name of the variant it holds; an
@@ -226,6 +233,8 @@ READ_ATTRIBUTES = {
         "entry-flag-name",
         "entry-id",
         "entry-id-except",
+        "unknown-mandatory",
+        "mandatory-flag",
         f"{SCE}present-if",
     },
     "variant": {"tag", "tag-except"},
@@ -525,6 +534,14 @@ class Field:
     #: Of a chain: each input its entries take as whether the entry before is
     #: of a kind (`<sce:entry-flag-bind previous-entry-id>`), the first clear.
     after_key: dict[str, int] = field(default_factory=dict)
+    #: Of a chain that states which entries it admits (docs/adr/0173 decision
+    #: 5): the one-bit flag of its kind's carrier that marks an entry
+    #: mandatory, and each kind it knows with what a second entry of it does
+    #: (`last` or `refuse`). It says nothing of the wire: the frame is the
+    #: one the peer sent, which the decode reads whole; it is what a
+    #: participant's read shows of it ([`Field.participant`]).
+    mandatory: tuple[str, str] | None = None
+    known: dict[int, str] = field(default_factory=dict)
     #: Of a field aligned to a DMA burst: the byte it starts at, up to which
     #: the encode writes zeros and which the decode skips to unread.
     aligned_at: int | None = None
@@ -565,6 +582,38 @@ class Field:
                 handed[name] = int(i > 0 and self.kind_of(entries[i - 1]) == key)
             out.append(handed)
         return out
+
+    def participant(self, entries: list[dict]) -> dict:
+        """What a participant's read of this chain's `entries` shows its hook
+        (docs/adr/0173 decision 5): the place of each entry it is shown, and
+        the place of the entry that refuses the frame, or `None`. An entry's
+        identity is its kind with the mandatory flag clear. An entry of a kind
+        the chain knows is shown, and refuses the frame where it repeats a
+        kind whose repeat is `refuse`; one of a kind it does not know refuses
+        the frame where the flag marks it mandatory and is read past unshown
+        where it does not. Nothing is read past a refusal."""
+        carrier, flag = self.mandatory
+        mark = self.child.flag(carrier, flag)
+        # A kind that is a whole carrier holds the mark, which an identity has
+        # clear; a kind that is one flag of it does not.
+        whole = not self.entry_id.partition(".")[2]
+        shown: list[int] = []
+        seen: set[int] = set()
+        for place, entry in enumerate(entries):
+            identity = self.kind_of(entry)
+            if whole:
+                identity &= ~(1 << mark.bit)
+            mandatory = (entry[carrier] >> mark.bit) & 1
+            repeat = self.known.get(identity)
+            if repeat is None:
+                if mandatory:
+                    return {"shown": shown, "refused": place}
+                continue
+            if identity in seen and repeat == "refuse":
+                return {"shown": shown, "refused": place}
+            seen.add(identity)
+            shown.append(place)
+        return {"shown": shown, "refused": None}
 
     def kind_of(self, entry: dict) -> int:
         """The kind of an entry of this chain, as the entry's value states the
@@ -1270,10 +1319,18 @@ def read_held(
     flag its import dispatches it by (`<sce:variant-dispatch>`)."""
     id = node.get("id")
     after_key: dict[str, int] = {}
+    known: dict[int, str] = {}
     for child_node in node:
         if (kind == "tlv-chain" and child_node.tag == f"{SCE}entry-flag-bind"
                 and set(child_node.attrib) == {"input", "previous-entry-id"}):
             after_key[child_node.get("input")] = int(child_node.get("previous-entry-id"), 0)
+        elif (kind == "tlv-chain" and child_node.tag == f"{SCE}known"
+                and set(child_node.attrib) <= {"id", "repeat"}):
+            identity = int(child_node.get("id"), 0)
+            repeat = child_node.get("repeat", "last")
+            if repeat not in ("last", "refuse") or identity in known:
+                raise Unread(f"{stem}: `{id}` knows the kind {identity} as {repeat!r}")
+            known[identity] = repeat
         else:
             raise Unread(f"{stem}: `{id}` holds <{child_node.tag}>, which is not read yet")
     alias = node.get("type")
@@ -1336,6 +1393,21 @@ def read_held(
         raise Unread(f"{stem}: `{id}` leaves a flag out of a kind it does not declare")
     if after_key and entry_id is None:
         raise Unread(f"{stem}: `{id}` hands an input by the entry before's kind, and has none")
+    # Which entries the chain admits (docs/adr/0173 decision 5): one statement
+    # headed by `unknown-mandatory="refuse"`, its mark a one-bit flag of the
+    # carrier its kind is read from.
+    mandatory = None
+    if node.get("unknown-mandatory") is not None:
+        mark = node.get("mandatory-flag", "")
+        mark_carrier, _, mark_flag = mark.partition(".")
+        if (node.get("unknown-mandatory") != "refuse" or entry_id is None
+                or mark_carrier != entry_id.partition(".")[0]
+                or child.flag(mark_carrier, mark_flag).width != 1):
+            raise Unread(f"{stem}: `{id}` admits by `{mark}`, which is no one-bit flag of the "
+                         "carrier its kind is read from")
+        mandatory = (mark_carrier, mark_flag)
+    elif known or node.get("mandatory-flag") is not None:
+        raise Unread(f"{stem}: `{id}` states a part of an admission and not its head")
     return Field(
         id=id,
         sce_type=kind,
@@ -1354,6 +1426,8 @@ def read_held(
         entry_id=entry_id,
         entry_except=entry_except,
         after_key=after_key,
+        mandatory=mandatory,
+        known=known,
     )
 
 
@@ -2590,6 +2664,13 @@ def write(stem: str, sources: list[tuple], refused: list[tuple] | None = None) -
         again = decode(codec, frame, inputs, case.get("tag"))
         if again != source:
             raise AssertionError(f"{stem}: {source} reads back as {again}")
+        # The decode reads the frame whole, the observer's read; a chain that
+        # states which entries it admits says beside it what a participant's
+        # read shows of each of its chains (docs/adr/0173 decision 5).
+        admitted = {f.id: f.participant(entries_of(source.get(f.id)))
+                    for f in codec.fields if f.mandatory is not None}
+        if admitted:
+            case["participant"] = admitted
         out.append(case | {"encoded": list(frame), "note": note})
     refusals = []
     if refused and not codec.may_fail:
@@ -3610,6 +3691,42 @@ FIXTURES = {
              {"wide": 1}),
         ],
         "a flag input both of whose sides hold a field is a group of two arms.",
+    ),
+    "codec_chain_admit_entry": Fixture(
+        [
+            ({"header": 0x01, "value": 5}, "the kind 1, unmarked"),
+            ({"header": 0x93, "value": 0xFF}, "the kind 3 marked mandatory, Z set"),
+        ],
+        "an extension: its kind, the mark of a mandatory one and the flag that ends a chain "
+        "of it share one header.",
+    ),
+    "codec_chain_admit": Fixture(
+        [
+            ({"kind": 7, "extensions": [{"header": 0x81, "value": 5},
+                                        {"header": 0x02, "value": 6}], "trailer": 9},
+             "two kinds the chain knows: both shown"),
+            ({"kind": 7, "extensions": [{"header": 0x81, "value": 1},
+                                        {"header": 0x83, "value": 2},
+                                        {"header": 0x02, "value": 3}], "trailer": 9},
+             "a kind the chain does not know, unmarked: read past and not shown"),
+            ({"kind": 7, "extensions": [{"header": 0x81, "value": 1},
+                                        {"header": 0x93, "value": 2},
+                                        {"header": 0x02, "value": 3}], "trailer": 9},
+             "a kind the chain does not know, marked mandatory: the participant refuses the "
+             "frame there"),
+            ({"kind": 7, "extensions": [{"header": 0x11, "value": 4}], "trailer": 9},
+             "a known kind marked mandatory is shown"),
+            ({"kind": 7, "extensions": [{"header": 0x82, "value": 1},
+                                        {"header": 0x81, "value": 2},
+                                        {"header": 0x02, "value": 3}], "trailer": 9},
+             "a second entry of the kind 2, whose repeat is refused: the participant refuses "
+             "the frame there"),
+            ({"kind": 7, "extensions": [{"header": 0x81, "value": 1},
+                                        {"header": 0x01, "value": 2}], "trailer": 9},
+             "a second entry of the kind 1, whose repeat is the last: both shown"),
+        ],
+        "a chain that states which entries it admits: the decode reads every frame whole, "
+        "and each case says what a participant's read shows of it.",
     ),
     "codec_chain_prev_entry": Fixture(
         [

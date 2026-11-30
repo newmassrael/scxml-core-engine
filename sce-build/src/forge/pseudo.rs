@@ -279,6 +279,8 @@
 //!       endian <e> / max-size <n> / length-field <f> / length-arith <i>
 //!       max-count <n> / repeat-body <a> / tlv-body <a> / embed-body <a>
 //!       entry-id <f>[.<flag>] / entry-id-except <f>.<flag> (one per flag)
+//!       admit unknown-mandatory refuse mandatory-flag <carrier>.<flag>
+//!       known <id> repeat <last|refuse> (one per identity, after admit)
 //!       embed-length-from <f> / dma-align <n> / quantity <s> <o> <u>
 //!       present-if [not] (local|input):<field>.<flag> [or ...]
 //!       flag <name> bit <n> width <n> [value <v>]
@@ -344,8 +346,8 @@ use crate::forge::model::{
     LinkClass, LinkModel, LookupModel, MissPolicy, ObserverModel, OutOfBounds, OverflowPolicy,
     PoolSharing, PresentIfPredicate, PresentIfScope, ProcedureHelper, ProcedureModel,
     ProcedureState, ProcedureTransition, QueueCardinality, QueueModel, QueueProgress, QueueStorage,
-    SceType, TestVector, TestVectorValue, TextTemplateModel, TimerModel, TlvTerminateStrategy,
-    TransformModel, ValidatorModel, WorkerModel,
+    SceType, TestVector, TestVectorValue, TextTemplateModel, TimerModel, TlvRepeat,
+    TlvTerminateStrategy, TransformModel, ValidatorModel, WorkerModel,
 };
 use crate::forge::model::{ExplorationModel, PropertiesModel, Property, PropertyForm};
 use crate::forge::model::{HoleKind, InductiveModel, MemberBody, TemplatePart, UnionModel};
@@ -4199,16 +4201,17 @@ fn bit_size_words(b: &BitSize) -> String {
             CountRef::LengthField(f) => format!("repeat length-field {}", text(f)),
             CountRef::UntilEof => "repeat until-eof".to_string(),
         },
-        // The entry identifier and the flag-inputs the chain supplies entry by
-        // entry are clause lines of their own (`entry-id …`,
-        // `entry-flag-bind …`; `render_codec_field`), not words here: the
-        // words after `size` are read back by position, and an optional word
-        // in the middle would make every later one ambiguous.
+        // The entry identifier, the flag-inputs the chain supplies entry by
+        // entry and its admission are clause lines of their own (`entry-id …`,
+        // `entry-flag-bind …`, `admit …`; `render_codec_field`), not words here:
+        // the words after `size` are read back by position, and an optional
+        // word in the middle would make every later one ambiguous.
         BitSize::TlvChain {
             max_depth,
             terminate_on,
             entry_id: _,
             entry_binds: _,
+            admission: _,
         } => {
             let terminate = match terminate_on {
                 TlvTerminateStrategy::ExhaustOrDepth => "exhaust-or-depth".to_string(),
@@ -4460,6 +4463,30 @@ fn render_codec_field(f: &CodecField, out: &mut Out<'_>) {
                         &bind.previous_entry_id_text,
                         bind.previous_entry_id
                     )
+                ));
+            }
+        }
+        // Which entries the chain admits (docs/adr/0173 decision 5), after the
+        // identifier it reads: its head on one line, then one line per identity
+        // it knows, in the order the author wrote them, each as written.
+        if let BitSize::TlvChain {
+            admission: Some(admission),
+            ..
+        } = &f.bit_size
+        {
+            out.line(&format!(
+                "admit unknown-mandatory refuse mandatory-flag {}.{}",
+                text(&admission.mandatory_carrier),
+                text(&admission.mandatory_flag)
+            ));
+            for known in &admission.known {
+                out.line(&format!(
+                    "known {} repeat {}",
+                    crate::source_literal::as_written(&known.id_text, known.id),
+                    match known.repeat {
+                        TlvRepeat::Last => "last",
+                        TlvRepeat::Refuse => "refuse",
+                    }
                 ));
             }
         }

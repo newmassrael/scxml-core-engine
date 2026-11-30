@@ -850,15 +850,17 @@ pub struct ImportContext {
     pub codec_tag_partition: Option<crate::forge::codec_constraints::TagPartition>,
 
     /// For a codec import, when the generation is for a backend that does not
-    /// print the constructs of identity dispatch (docs/adr/0100 §1.1, §1.2,
-    /// [`prints_identity_dispatch`]): the sentence the backend refuses the
-    /// imported codec with ([`identity_dispatch_refusal`]), read as the codec is
-    /// generated, its own imports resolved, so a codec it holds that is refused
-    /// refuses it too. `None` for a codec the backend writes, on a backend that
-    /// prints the constructs, and for non-codec imports. The document that
-    /// imports it is refused for it ([`imported_identity_dispatch_refusal`]).
+    /// print every construct some backend prints alone
+    /// ([`prints_every_codec_construct`]: identity dispatch, docs/adr/0100
+    /// §1.1, §1.2, and a chain's admission, docs/adr/0173 decision 5): the
+    /// sentence the backend refuses the imported codec with
+    /// ([`codec_construct_refusal`]), read as the codec is generated, its own
+    /// imports resolved, so a codec it holds that is refused refuses it too.
+    /// `None` for a codec the backend writes, on a backend that prints every
+    /// construct, and for non-codec imports. The document that imports it is
+    /// refused for it ([`imported_construct_refusal`]).
     #[serde(skip)]
-    pub identity_dispatch_refused: Option<String>,
+    pub construct_refused: Option<String>,
 
     /// RFC flag inversion: for codec imports whose model declares
     /// `<sce:flag-inputs>`, the imported leaf's declared input list.
@@ -1912,7 +1914,7 @@ fn resolve_single_import(
         codec_variant_has_catch_all: false,
         codec_variant_is_caller_tag: false,
         codec_tag_partition: None,
-        identity_dispatch_refused: None,
+        construct_refused: None,
         codec_flag_inputs: Vec::new(),
         flag_binds: imp.flag_binds.clone(),
         // Populated by the enum-import enrichment in `lib.rs`, which is
@@ -15155,10 +15157,12 @@ fn render_codec(
 
     // docs/adr/0100 §1.1, §1.2: a tag with flags left out, and an arm or the
     // default arm whose import carries a dispatch or whose body takes its
-    // caller's tag, are printed only where `prints_identity_dispatch` says.
-    // Elsewhere each is refused by name, after every validator has judged the
-    // document, in the sentence the conformance schedule reads too.
-    if let Some(why) = identity_dispatch_refusal(lang, m, imports) {
+    // caller's tag, are printed only where `prints_identity_dispatch` says;
+    // docs/adr/0173 decision 5: a chain that states which entries it admits,
+    // only where `prints_chain_admission` says. Elsewhere each is refused by
+    // name, after every validator has judged the document, in the sentence the
+    // conformance schedule reads too.
+    if let Some(why) = codec_construct_refusal(lang, m, imports) {
         return Err(ForgeError::from(GenerateError::unsupported_at(
             why,
             m.source_location.clone(),
@@ -16056,6 +16060,23 @@ fn render_codec(
                                 entry_thread.inputs.len(),
                             );
                             let scan_table = rust_view::chain_scan_name(&m.name, &f.id);
+                            // docs/adr/0173 decision 5: the Rust backend judges
+                            // a chain's admission by its scan table, so a chain
+                            // that states one and whose scan is no table is
+                            // refused by name, never scanned unjudged.
+                            if let (Err(why), BitSize::TlvChain { admission: Some(_), .. }) =
+                                (&scan_plan, &f.bit_size)
+                            {
+                                return Err(ForgeError::from(GenerateError::unsupported_at(
+                                    format!(
+                                        "codec '{}': the <sce:tlv-chain id='{}'> states which \
+                                         entries it admits, which the Rust backend judges by \
+                                         the chain's scan table, and its scan is no table: {why}",
+                                        m.name, f.id
+                                    ),
+                                    m.source_location.clone(),
+                                )));
+                            }
                             match &scan_plan {
                                 Ok(plan) => {
                                     obj.insert(
@@ -19216,6 +19237,7 @@ pub(crate) fn validate_cross_codec_chain_entry_id(
             entry_id: Some(identifier),
             terminate_on,
             entry_binds,
+            admission,
             ..
         } = &chain.bit_size
         else {
@@ -19244,8 +19266,12 @@ pub(crate) fn validate_cross_codec_chain_entry_id(
 
         // (4) Nothing follows a chain that ends only with the wire, so there
         // is no field for a '.has(…)' predicate to gate — unless an
-        // entry-flag-bind reads the identifier, which needs no field after.
-        if matches!(terminate_on, TlvTerminateStrategy::ExhaustOrDepth) && entry_binds.is_empty() {
+        // entry-flag-bind or the chain's admission reads the identifier, which
+        // needs no field after.
+        if matches!(terminate_on, TlvTerminateStrategy::ExhaustOrDepth)
+            && entry_binds.is_empty()
+            && admission.is_none()
+        {
             return Err(refuse(format!(
                 "the chain '{}' ends only when the frame does (terminate-on is not \
                  \"entry-flag\"), so no field follows it for a '.has(…)' predicate \
@@ -19370,8 +19396,191 @@ pub(crate) fn validate_cross_codec_chain_entry_id(
                 ));
             }
         }
+
+        // (6) Which entries the chain admits (docs/adr/0173 decision 5): the
+        // mark is a one-bit flag of the carrier the identity is read from, and
+        // every identity the chain knows is one an entry can have.
+        if let Some(admission) = admission {
+            match resolve_chain_admission(identifier, admission, &entry_codec.codec_fields) {
+                Ok(_) => {}
+                Err(AdmissionRefusal::MandatoryFlag {
+                    carrier,
+                    candidates,
+                }) => {
+                    return Err(ForgeError::Validation(Box::new(
+                        ValidationError::CodecChainMandatoryFlagNotCarrierBit {
+                            codec: parent.name.clone(),
+                            chain: chain.id.clone(),
+                            flag: format!(
+                                "{}.{}",
+                                admission.mandatory_carrier, admission.mandatory_flag
+                            ),
+                            carrier,
+                            entry: entry_codec.document_name.clone(),
+                            candidates,
+                        },
+                    ))
+                    .at_line(admission.line));
+                }
+                Err(AdmissionRefusal::KnownId {
+                    id,
+                    why,
+                    mask,
+                    line,
+                }) => {
+                    return Err(ForgeError::Validation(Box::new(
+                        ValidationError::CodecChainKnownIdOutsideIdentity {
+                            codec: parent.name.clone(),
+                            chain: chain.id.clone(),
+                            id,
+                            why,
+                            mask,
+                        },
+                    ))
+                    .at_line(line));
+                }
+            }
+        }
     }
     Ok(())
+}
+
+/// Where a chain's admission reads an entry (docs/adr/0173 decision 5), once
+/// the entry codec it reads is known: the carrier its `entry-id` reads, the
+/// bits of it that are an entry's identity with the mandatory flag cleared,
+/// and that flag's bit. The one reading the validator judges the admission by
+/// and the Rust generator prints the chain's `ChainAdmit` from
+/// ([`resolve_chain_admission`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AdmissionSpans {
+    /// The entry codec's field the identity and the mark are read from.
+    pub(crate) carrier: String,
+    /// The lowest bit of the identity in the carrier.
+    pub(crate) id_shift: u32,
+    /// The identity's bits once shifted down, the mandatory flag cleared.
+    pub(crate) id_mask: u64,
+    /// The bit of the carrier that marks an entry mandatory.
+    pub(crate) mandatory: u32,
+    /// The identities the chain knows, ascending, each with whether a second
+    /// entry of it refuses the frame.
+    pub(crate) known: Vec<(u64, bool)>,
+}
+
+/// Why a chain's admission reads no entry of its entry codec.
+pub(crate) enum AdmissionRefusal {
+    /// `mandatory-flag` names no one-bit flag of `carrier`, the carrier the
+    /// chain's `entry-id` reads, whose one-bit flags are `candidates`.
+    MandatoryFlag {
+        carrier: String,
+        candidates: Vec<String>,
+    },
+    /// The identity `id` (as written, on the row `line`) is one no entry
+    /// has, for the reason `why`; `mask` is the bits an identity may set.
+    KnownId {
+        id: String,
+        why: String,
+        mask: u64,
+        line: Option<u32>,
+    },
+}
+
+/// The [`AdmissionSpans`] of the chain whose identifier is `identifier` and
+/// whose admission is `admission`, its entry codec's fields being
+/// `entry_fields`, or why it reads no entry of them.
+///
+/// The identity is the identifier `entry-id` names: a multi-bit flag of a
+/// flags carrier (`<carrier>.<flag>`), read shifted down from the flag's bit,
+/// or a whole field with the flags `entry-id-except` leaves out cleared. The
+/// mark is a one-bit flag of that same carrier; where it lies inside the
+/// identity it is cleared from it, so an identity is the value with the mark
+/// clear. Read after `entry-id` is resolved
+/// (`validate_cross_codec_chain_entry_id`), which refuses an identifier its
+/// entry codec does not hold; one that does not resolve reads no bits here.
+pub(crate) fn resolve_chain_admission(
+    identifier: &TlvEntryId,
+    admission: &TlvAdmission,
+    entry_fields: &[CodecField],
+) -> Result<AdmissionSpans, AdmissionRefusal> {
+    let carrier_name = identifier.carrier.as_deref().unwrap_or(&identifier.name);
+    let Some(carrier) = entry_fields.iter().find(|f| f.id == carrier_name) else {
+        return Err(AdmissionRefusal::MandatoryFlag {
+            carrier: carrier_name.to_string(),
+            candidates: Vec::new(),
+        });
+    };
+    let Some(mandatory) = carrier
+        .flags
+        .iter()
+        .filter(|flag| flag.width == 1 && admission.mandatory_carrier == carrier.id)
+        .find(|flag| flag.name == admission.mandatory_flag)
+    else {
+        return Err(AdmissionRefusal::MandatoryFlag {
+            carrier: carrier.id.clone(),
+            candidates: carrier
+                .flags
+                .iter()
+                .filter(|flag| flag.width == 1)
+                .map(|flag| format!("{}.{}", carrier.id, flag.name))
+                .collect(),
+        });
+    };
+    let width = carrier.sce_type.int_bit_width().unwrap_or(64);
+    let whole = crate::forge::codec_constraints::flag_bits(0, width);
+    // The identity's bits in the carrier, and the bit they are read down from.
+    let (shift, in_carrier) = match &identifier.carrier {
+        Some(_) => carrier
+            .flags
+            .iter()
+            .find(|flag| flag.name == identifier.name)
+            .map_or((0, 0), |flag| {
+                (
+                    flag.bit,
+                    crate::forge::codec_constraints::flag_bits(flag.bit, flag.width),
+                )
+            }),
+        None if identifier.except.is_empty() => (0, whole),
+        None => {
+            crate::forge::codec_constraints::resolve_excepted(carrier, width, &identifier.except)
+                .map_or((0, 0), |excepted| (0, excepted.mask))
+        }
+    };
+    let mark = crate::forge::codec_constraints::flag_bits(mandatory.bit, 1);
+    let id_mask = (in_carrier & !mark).checked_shr(shift).unwrap_or(0);
+    let mark_in_id = if in_carrier & mark != 0 {
+        mark.checked_shr(shift).unwrap_or(0)
+    } else {
+        0
+    };
+    let mut known: Vec<(u64, bool)> = Vec::new();
+    for entry in &admission.known {
+        let why = if entry.id & mark_in_id != 0 {
+            Some(format!(
+                "sets the mandatory flag '{}.{}'",
+                carrier.id, mandatory.name
+            ))
+        } else if entry.id & !id_mask != 0 {
+            Some("sets a bit outside the identity the chain's entry-id reads".to_string())
+        } else {
+            None
+        };
+        if let Some(why) = why {
+            return Err(AdmissionRefusal::KnownId {
+                id: crate::source_literal::as_written(&entry.id_text, format!("{:#x}", entry.id)),
+                why,
+                mask: id_mask,
+                line: entry.line,
+            });
+        }
+        known.push((entry.id, entry.repeat == TlvRepeat::Refuse));
+    }
+    known.sort_unstable();
+    Ok(AdmissionSpans {
+        carrier: carrier.id.clone(),
+        id_shift: shift,
+        id_mask,
+        mandatory: mandatory.bit,
+        known,
+    })
 }
 
 /// Why `<sce:tlv-chain entry-id="…" entry-id-except="…">` was refused, and
@@ -29600,29 +29809,72 @@ pub(crate) fn prints_identity_dispatch(lang: crate::generator::Language) -> bool
     matches!(lang, crate::generator::Language::Rust)
 }
 
-/// docs/adr/0100 §1.1, §1.2: the sentence `generate` refuses the codec `m`
-/// with on `lang` for a construct of identity dispatch its backend does not
-/// print ([`prints_identity_dispatch`]), or `None` where `m` holds none or
-/// the backend prints them: a `<sce:variant tag-except>`, and an arm or the
-/// `<sce:default>` arm whose import carries a `<sce:variant-dispatch>` or whose
-/// body is a variant whose tag its caller supplies; and any of these in a codec
-/// it imports, at any depth ([`imported_identity_dispatch_refusal`]). Each is
-/// refused by name and never generated wrong; the conformance schedule reads this same sentence
-/// ([`crate::codec_identity_dispatch_refusal_file`]), so no lane runs a case
+/// Whether the backend of `lang` prints a chain that states which entries it
+/// admits (docs/adr/0173 decision 5): only a backend that shows a chain's
+/// entries to a hook (docs/adr/0130) has a participant's read to judge them
+/// in. The Rust printer prints it, as the chain's scan table judges it; every
+/// other backend refuses a codec that states one by name until it prints a
+/// hook.
+pub(crate) fn prints_chain_admission(lang: crate::generator::Language) -> bool {
+    matches!(lang, crate::generator::Language::Rust)
+}
+
+/// Whether the backend of `lang` prints every construct of a codec some
+/// backend prints alone: identity dispatch ([`prints_identity_dispatch`]) and
+/// a chain's admission ([`prints_chain_admission`]). A backend that does not
+/// is asked of each codec whether it refuses it ([`codec_construct_refusal`]).
+pub(crate) fn prints_every_codec_construct(lang: crate::generator::Language) -> bool {
+    prints_identity_dispatch(lang) && prints_chain_admission(lang)
+}
+
+/// The sentence `generate` refuses the codec `m` with on `lang` for a
+/// construct its backend does not print, or `None` where `m` holds none or
+/// the backend prints them: a construct of identity dispatch (docs/adr/0100
+/// §1.1, §1.2, [`prints_identity_dispatch`]), a `<sce:variant tag-except>`,
+/// or an arm or the `<sce:default>` arm whose import carries a
+/// `<sce:variant-dispatch>` or whose body is a variant whose tag its caller
+/// supplies; a chain that states which entries it admits (docs/adr/0173
+/// decision 5, [`prints_chain_admission`]); and any of these in a codec it
+/// imports, at any depth ([`imported_construct_refusal`]). Each is refused by
+/// name and never generated wrong; the conformance schedule reads this same
+/// sentence ([`crate::codec_construct_refusal_file`]), so no lane runs a case
 /// its backend refuses.
-pub(crate) fn identity_dispatch_refusal(
+pub(crate) fn codec_construct_refusal(
     lang: crate::generator::Language,
     m: &CodecModel,
     imports: &[ImportContext],
 ) -> Option<String> {
-    if prints_identity_dispatch(lang) {
+    if prints_every_codec_construct(lang) {
         return None;
     }
-    own_identity_dispatch_refusal(lang, m, imports)
-        .or_else(|| imported_identity_dispatch_refusal(lang, "codec", &m.name, imports))
+    (!prints_identity_dispatch(lang))
+        .then(|| own_identity_dispatch_refusal(lang, m, imports))
+        .flatten()
+        .or_else(|| {
+            (!prints_chain_admission(lang))
+                .then(|| own_chain_admission_refusal(lang, m))
+                .flatten()
+        })
+        .or_else(|| imported_construct_refusal(lang, "codec", &m.name, imports))
 }
 
-/// [`identity_dispatch_refusal`] of the constructs `m` holds itself.
+/// [`codec_construct_refusal`] of a chain of `m` that states which entries it
+/// admits (docs/adr/0173 decision 5), the first in wire order.
+fn own_chain_admission_refusal(lang: crate::generator::Language, m: &CodecModel) -> Option<String> {
+    m.fields.iter().find_map(|f| match &f.bit_size {
+        BitSize::TlvChain {
+            admission: Some(_), ..
+        } => Some(format!(
+            "codec '{}': the <sce:tlv-chain id='{}' unknown-mandatory=\"refuse\">, which \
+             states which entries the chain admits, has no {lang:?} lowering yet",
+            m.name, f.id
+        )),
+        _ => None,
+    })
+}
+
+/// [`codec_construct_refusal`] of the constructs of identity dispatch `m`
+/// holds itself.
 fn own_identity_dispatch_refusal(
     lang: crate::generator::Language,
     m: &CodecModel,
@@ -29678,24 +29930,25 @@ fn own_identity_dispatch_refusal(
 }
 
 /// The refusal of the document `kind` `name` on `lang` for a codec it imports
-/// that the backend refuses for a construct of identity dispatch (docs/adr/0100
-/// §1.1, §1.2): the unit its member, its field, its arm or its list's entry
-/// names is not written, so neither is the document. Each import carries the
-/// imported codec's own answer, its imports read in turn
-/// ([`ImportContext::identity_dispatch_refused`]), so a codec held at any
+/// that the backend refuses for a construct it does not print
+/// ([`codec_construct_refusal`]: identity dispatch, docs/adr/0100 §1.1, §1.2,
+/// or a chain's admission, docs/adr/0173 decision 5): the unit its member, its
+/// field, its arm or its list's entry names is not written, so neither is the
+/// document. Each import carries the imported codec's own answer, its imports
+/// read in turn ([`ImportContext::construct_refused`]), so a codec held at any
 /// depth refuses every codec and document above it, in one sentence. `None`
-/// where no import is refused, and on a backend that prints the constructs.
-pub(crate) fn imported_identity_dispatch_refusal(
+/// where no import is refused, and on a backend that prints every construct.
+pub(crate) fn imported_construct_refusal(
     lang: crate::generator::Language,
     kind: &str,
     name: &str,
     imports: &[ImportContext],
 ) -> Option<String> {
-    if prints_identity_dispatch(lang) {
+    if prints_every_codec_construct(lang) {
         return None;
     }
     imports.iter().find_map(|import| {
-        import.identity_dispatch_refused.as_deref().map(|why| {
+        import.construct_refused.as_deref().map(|why| {
             format!(
                 "{kind} '{name}': the codec `{}` it imports is one the {lang:?} backend \
                  refuses ({why})",
@@ -29750,7 +30003,7 @@ pub(crate) struct ParentTagDerivation {
 impl ParentTagDerivation {
     /// The embedded field the derivation is of. A backend that prints from
     /// its template asks it only of a codec it renders, and it refuses a
-    /// dispatch at an arm before it renders ([`identity_dispatch_refusal`]);
+    /// dispatch at an arm before it renders ([`codec_construct_refusal`]);
     /// the Rust backend, which prints one, reads the plan and not this.
     pub(crate) fn embed_field(&self) -> &str {
         match &self.site {
@@ -29758,7 +30011,7 @@ impl ParentTagDerivation {
             crate::forge::codec_constraints::UseSite::Arm { .. }
             | crate::forge::codec_constraints::UseSite::Default => unreachable!(
                 "a dispatch at an arm is refused before a template backend renders the codec \
-                 (identity_dispatch_refusal)"
+                 (codec_construct_refusal)"
             ),
         }
     }
@@ -36585,10 +36838,11 @@ pub fn generate_swift_with_imports(
         // The unit of an entry codec of a list, read where the import is resolved, through
         // the lists it holds in turn. A CBOR map and a content-line component are refused in
         // their encoding's one shared sentence, which the conformance schedule reads too.
-        // A construct of identity dispatch (docs/adr/0100) is refused by the one
-        // sentence every backend gives, before what is Swift's own.
+        // A construct of identity dispatch (docs/adr/0100) or a chain's admission
+        // (docs/adr/0173) is refused by the one sentence every backend gives,
+        // before what is Swift's own.
         ForgeDocument::Codec(m) => {
-            identity_dispatch_refusal(Language::Swift, m, imports).or_else(|| {
+            codec_construct_refusal(Language::Swift, m, imports).or_else(|| {
                 swift_codec::document_refusal(m, &|alias| {
                     imports
                         .iter()
@@ -55413,7 +55667,7 @@ mod tests {
             codec_variant_has_catch_all: false,
             codec_variant_is_caller_tag: false,
             codec_tag_partition: None,
-            identity_dispatch_refused: None,
+            construct_refused: None,
             codec_flag_inputs: Vec::new(),
             flag_binds: Vec::new(),
             enum_qualified_type: qualified.to_string(),
@@ -56368,7 +56622,7 @@ mod tests {
                 codec_variant_has_catch_all: false,
                 codec_variant_is_caller_tag: false,
                 codec_tag_partition: None,
-                identity_dispatch_refused: None,
+                construct_refused: None,
                 codec_flag_inputs: Vec::new(),
                 flag_binds: Vec::new(),
                 enum_qualified_type: String::new(),
@@ -56452,7 +56706,7 @@ mod tests {
                 codec_variant_has_catch_all: false,
                 codec_variant_is_caller_tag: false,
                 codec_tag_partition: None,
-                identity_dispatch_refused: None,
+                construct_refused: None,
                 codec_flag_inputs: Vec::new(),
                 flag_binds: Vec::new(),
                 enum_qualified_type: String::new(),

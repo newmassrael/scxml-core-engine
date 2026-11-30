@@ -907,12 +907,25 @@ pub(crate) enum ChainScanByType {
     /// an unsigned `<sce:flags>` field of the entry codec that no gate reads
     /// ([`entry_carriers`]).
     FlagOfNoCarrier,
+    /// The chain states which entries it admits (docs/adr/0173 decision 5),
+    /// and the carrier its identity and mark are read from is none its entry
+    /// answers.
+    AdmissionOfNoCarrier,
+    /// The chain states which entries it admits, and the flag that ends it is
+    /// of another carrier of its entry than the one its identity and mark are
+    /// read from: the scan reads one carrier of each entry.
+    AdmissionOfAnotherCarrier,
 }
 
 #[cfg(test)]
 impl ChainScanByType {
     /// Every reason, in the order they are judged.
-    pub(crate) const ALL: [Self; 2] = [Self::CarriesATest, Self::FlagOfNoCarrier];
+    pub(crate) const ALL: [Self; 4] = [
+        Self::CarriesATest,
+        Self::FlagOfNoCarrier,
+        Self::AdmissionOfNoCarrier,
+        Self::AdmissionOfAnotherCarrier,
+    ];
 }
 
 impl std::fmt::Display for ChainScanByType {
@@ -925,6 +938,14 @@ impl std::fmt::Display for ChainScanByType {
             Self::FlagOfNoCarrier => {
                 "the flag that ends the chain is no flag of an unsigned flags carrier \
                  of its entry that no gate reads"
+            }
+            Self::AdmissionOfNoCarrier => {
+                "the chain's admission reads its entry's identity off no unsigned flags \
+                 carrier of its entry that no gate reads"
+            }
+            Self::AdmissionOfAnotherCarrier => {
+                "the chain's admission reads its entry's identity off another carrier \
+                 than the flag that ends the chain is of"
             }
         })
     }
@@ -985,6 +1006,9 @@ pub(super) struct ChainScanPlan {
     carrier: u8,
     /// How many inputs an entry is handed.
     inputs: usize,
+    /// What the chain admits, read off the same carrier, where its document
+    /// states it (docs/adr/0173 decision 5).
+    admit: Option<AdmissionSpans>,
 }
 
 /// The scan table of the chain `chain` of a view, whose entries are of the codec
@@ -1006,7 +1030,8 @@ pub(super) fn chain_scan_plan(
         max_depth,
         terminate_on,
         entry_binds,
-        ..
+        entry_id,
+        admission,
     } = &chain.bit_size
     else {
         unreachable!("a chain's scan plan is asked of a chain");
@@ -1014,17 +1039,42 @@ pub(super) fn chain_scan_plan(
     if !entry_binds.is_empty() {
         return Err(ChainScanByType::CarriesATest);
     }
-    let (flag, follows, carrier) = match terminate_on {
-        crate::forge::model::TlvTerminateStrategy::ExhaustOrDepth => (false, (0, 0), 0),
-        crate::forge::model::TlvTerminateStrategy::EntryFlag { flag_name } => entry_carriers(entry)
-            .into_iter()
-            .find_map(|(place, f)| {
+    let carriers = entry_carriers(entry);
+    let (flag, follows, end_carrier) = match terminate_on {
+        crate::forge::model::TlvTerminateStrategy::ExhaustOrDepth => (false, (0, 0), None),
+        crate::forge::model::TlvTerminateStrategy::EntryFlag { flag_name } => carriers
+            .iter()
+            .find_map(|&(place, f)| {
                 f.flags
                     .iter()
                     .find(|flag| flag.name == *flag_name)
-                    .map(|flag| (true, (flag.bit, flag.width), place))
+                    .map(|flag| (true, (flag.bit, flag.width), Some(place)))
             })
             .ok_or(ChainScanByType::FlagOfNoCarrier)?,
+    };
+    // A chain's admission reads the identity and the mark off the carrier its
+    // `entry-id` reads, which the parser requires of it; the scan reads one
+    // carrier of each entry, so the flag that ends the chain is of it too.
+    let admit = match (admission, entry_id) {
+        (Some(admission), Some(identifier)) => Some(
+            super::resolve_chain_admission(identifier, admission, entry)
+                .map_err(|_| ChainScanByType::AdmissionOfNoCarrier)?,
+        ),
+        _ => None,
+    };
+    let carrier = match &admit {
+        Some(spans) => {
+            let place = carriers
+                .iter()
+                .find(|(_, f)| f.id == spans.carrier)
+                .map(|&(place, _)| place)
+                .ok_or(ChainScanByType::AdmissionOfNoCarrier)?;
+            if end_carrier.is_some_and(|end| end != place) {
+                return Err(ChainScanByType::AdmissionOfAnotherCarrier);
+            }
+            place
+        }
+        None => end_carrier.unwrap_or(0),
     };
     Ok(ChainScanPlan {
         flag,
@@ -1032,6 +1082,7 @@ pub(super) fn chain_scan_plan(
         follows,
         carrier,
         inputs,
+        admit,
     })
 }
 
@@ -1044,6 +1095,25 @@ impl ChainScanPlan {
         let depth = self
             .depth
             .map_or_else(|| "None".to_string(), |depth| format!("Some({depth})"));
+        // What the chain admits, its known identities ascending as the
+        // runtime's search over them asks, each by the repeat rule it states.
+        let admit = self.admit.as_ref().map(|spans| {
+            let known: Vec<serde_json::Value> = spans
+                .known
+                .iter()
+                .map(|&(id, refuse)| {
+                    let repeat = if refuse { "Refuse" } else { "Last" };
+                    serde_json::json!({ "id": format!("{id:#x}"), "repeat": repeat })
+                })
+                .collect();
+            serde_json::json!({
+                "name": format!("{}_ADMIT", name.trim_end_matches("_SCAN")),
+                "known": known,
+                "id_shift": spans.id_shift,
+                "id_mask": format!("{:#x}", spans.id_mask),
+                "mandatory": spans.mandatory,
+            })
+        });
         serde_json::json!({
             "name": name,
             "codec": site.0,
@@ -1054,6 +1124,7 @@ impl ChainScanPlan {
             "follows_width": self.follows.1,
             "carrier": self.carrier,
             "inputs": self.inputs,
+            "admit": admit,
         })
     }
 }
@@ -1329,6 +1400,7 @@ mod tests {
                 follows: (7, 1),
                 carrier: 0,
                 inputs: 0,
+                admit: None,
             })
         );
         let chain = field_of("codec_tlv_chain_basic", "extensions");
@@ -1341,6 +1413,7 @@ mod tests {
                 follows: (0, 0),
                 carrier: 0,
                 inputs: 0,
+                admit: None,
             })
         );
     }
@@ -1362,6 +1435,56 @@ mod tests {
         assert_eq!(
             chain_scan_plan(&chain, &entry.fields, 0),
             Err(ChainScanByType::FlagOfNoCarrier)
+        );
+    }
+
+    /// A chain that states which entries it admits reads them off the carrier
+    /// its flag is of: the identity, the header with the flag that ends the
+    /// chain and the mark cleared, its known identities ascending.
+    #[test]
+    fn a_chains_admission_is_read_off_the_carrier_its_flag_is_of() {
+        let chain = field_of("codec_chain_admit", "extensions");
+        let entry = codec("codec_chain_admit_entry");
+        assert_eq!(
+            chain_scan_plan(&chain, &entry.fields, 0),
+            Ok(ChainScanPlan {
+                flag: true,
+                depth: Some(4),
+                follows: (7, 1),
+                carrier: 0,
+                inputs: 0,
+                admit: Some(AdmissionSpans {
+                    carrier: "header".to_string(),
+                    id_shift: 0,
+                    id_mask: 0x6f,
+                    mandatory: 4,
+                    known: vec![(1, false), (2, true)],
+                }),
+            })
+        );
+        // Ended by a flag of another carrier, the chain's scan is no table, and
+        // the Rust backend refuses an admission it cannot judge.
+        let mut chain = chain;
+        if let BitSize::TlvChain { terminate_on, .. } = &mut chain.bit_size {
+            *terminate_on = crate::forge::model::TlvTerminateStrategy::EntryFlag {
+                flag_name: "W".to_string(),
+            };
+        }
+        let mut entry = codec("codec_chain_admit_entry");
+        let mut other = entry.fields[0].clone();
+        other.id = "more".to_string();
+        other.flags = vec![FlagDef {
+            name: "W".to_string(),
+            bit: 0,
+            width: 1,
+            value: None,
+            value_text: String::new(),
+            line: None,
+        }];
+        entry.fields.push(other);
+        assert_eq!(
+            chain_scan_plan(&chain, &entry.fields, 0),
+            Err(ChainScanByType::AdmissionOfAnotherCarrier)
         );
     }
 

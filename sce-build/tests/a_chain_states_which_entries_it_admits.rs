@@ -1,0 +1,328 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+//! docs/adr/0173 decision 5: a `<sce:tlv-chain>` states which entries it
+//! admits. Admission is one statement headed by `unknown-mandatory="refuse"`,
+//! with the `mandatory-flag` it reads, the `entry-id` its known identities are
+//! values of, and one `<sce:known>` per identity; each part without the head,
+//! and the head without a part, is refused, as is an identity known twice, a
+//! mark that is no one-bit flag of the carrier the identity is read from, and
+//! an identity no entry has. The Rust backend prints the admission into the
+//! chain's scan table; every other backend refuses the codec by name, and so
+//! does the conformance schedule. What a participant's read does with it, frame
+//! by frame, is held by `chain::tests` in the runtime and by
+//! `backends/rust/forge-conformance/tests/forge_chain_admission.rs` over the
+//! corpus.
+
+use sce_build::forge::error::{ForgeError, GenerateError, ValidationError};
+use sce_build::forge::model::{BitSize, ForgeDocument, TlvRepeat};
+use sce_build::generator::Language;
+use sce_build::{DocumentLabel, ForgeCompileOptions};
+
+/// The tree's fixtures, where the entry codec `codec_chain_admit_entry` is.
+fn resources() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/resources")
+}
+
+/// A codec of a chain of `codec_chain_admit_entry` whose `<sce:tlv-chain>`
+/// carries `attrs` and holds `children`.
+fn chain(attrs: &str, children: &str) -> String {
+    format!(
+        r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="push_message">
+  <sce:import src="codec_chain_admit_entry.scxml" kind="codec" as="codec_chain_admit_entry"/>
+  <datamodel>
+    <sce:field id="kind" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:tlv-chain id="exts" type="codec_chain_admit_entry" sce:byte="1"
+                   terminate-on="entry-flag" entry-flag-name="Z" {attrs}>
+      {children}
+    </sce:tlv-chain>
+  </datamodel>
+</scxml>"#
+    )
+}
+
+/// The identity the admitted chains read: the header less the flag that ends
+/// the chain.
+const IDENTITY: &str = r#"entry-id="header" entry-id-except="header.Z""#;
+
+const ADMITS: &str = r#"unknown-mandatory="refuse" mandatory-flag="header.M""#;
+
+/// The refusal `xml` is generated to for Rust, its imports read from the
+/// tree's fixtures.
+fn refused(xml: &str) -> ForgeError {
+    match sce_build::compile_forge_with_imports(
+        xml,
+        DocumentLabel::symmetric("push_message"),
+        Language::Rust,
+        &resources(),
+        &ForgeCompileOptions {
+            views: true,
+            ..ForgeCompileOptions::default()
+        },
+    ) {
+        Err(located) => located.error,
+        Ok(_) => panic!("expected a refusal, the document generated:\n{xml}"),
+    }
+}
+
+/// The validation refusal `xml` is generated to.
+fn validation(xml: &str) -> ValidationError {
+    match refused(xml) {
+        ForgeError::Validation(boxed) => *boxed,
+        other => panic!("expected a validation refusal, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_chain_reads_its_admission_as_its_document_states_it() {
+    let xml = chain(
+        &format!("{IDENTITY} {ADMITS}"),
+        r#"<sce:known id="0x1"/><sce:known id="0x2" repeat="refuse"/>"#,
+    );
+    let model =
+        match sce_build::forge::parser::parse_forge(&xml, DocumentLabel::symmetric("push_message"))
+        {
+            Ok(Some(ForgeDocument::Codec(m))) => m,
+            Ok(_) => panic!("the chain is a codec"),
+            Err(located) => panic!("the chain parses: {:?}", located.error),
+        };
+    let exts = model
+        .fields
+        .iter()
+        .find(|f| f.id == "exts")
+        .expect("the codec holds the chain");
+    let BitSize::TlvChain {
+        admission: Some(admission),
+        ..
+    } = &exts.bit_size
+    else {
+        panic!("the chain states its admission: {:?}", exts.bit_size);
+    };
+    assert_eq!(admission.mandatory_carrier, "header");
+    assert_eq!(admission.mandatory_flag, "M");
+    let known: Vec<(u64, TlvRepeat)> = admission.known.iter().map(|k| (k.id, k.repeat)).collect();
+    assert_eq!(known, vec![(1, TlvRepeat::Last), (2, TlvRepeat::Refuse)]);
+}
+
+#[test]
+fn a_part_of_an_admission_without_its_head_or_the_head_without_a_part_is_refused() {
+    for (attrs, children, stated, missing) in [
+        (
+            format!(r#"{IDENTITY} unknown-mandatory="refuse""#),
+            "",
+            r#"unknown-mandatory="refuse""#,
+            "mandatory-flag",
+        ),
+        (
+            ADMITS.to_string(),
+            "",
+            r#"unknown-mandatory="refuse""#,
+            "entry-id",
+        ),
+        (
+            format!(r#"{IDENTITY} mandatory-flag="header.M""#),
+            "",
+            r#"mandatory-flag="header.M""#,
+            r#"unknown-mandatory="refuse""#,
+        ),
+        (
+            IDENTITY.to_string(),
+            r#"<sce:known id="0x1"/>"#,
+            "<sce:known>",
+            r#"unknown-mandatory="refuse""#,
+        ),
+    ] {
+        match validation(&chain(&attrs, children)) {
+            ValidationError::CodecChainAdmissionIncomplete {
+                codec,
+                chain,
+                stated: said,
+                missing: needed,
+            } => {
+                assert_eq!((codec.as_str(), chain.as_str()), ("push_message", "exts"));
+                assert_eq!(
+                    (said.as_str(), needed.as_str()),
+                    (stated, missing),
+                    "{attrs}"
+                );
+            }
+            other => panic!("expected codec/chain-admission-incomplete, got {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn an_identity_known_twice_is_refused() {
+    let xml = chain(
+        &format!("{IDENTITY} {ADMITS}"),
+        r#"<sce:known id="0x2"/><sce:known id="2" repeat="refuse"/>"#,
+    );
+    match validation(&xml) {
+        ValidationError::CodecChainKnownIdDuplicate { chain, id, .. } => {
+            assert_eq!((chain.as_str(), id.as_str()), ("exts", "2"));
+        }
+        other => panic!("expected codec/chain-known-id-duplicate, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_mark_that_is_no_one_bit_flag_of_the_identitys_carrier_is_refused() {
+    let xml = chain(
+        &format!(r#"{IDENTITY} unknown-mandatory="refuse" mandatory-flag="header.ext_id""#),
+        r#"<sce:known id="0x1"/>"#,
+    );
+    match validation(&xml) {
+        ValidationError::CodecChainMandatoryFlagNotCarrierBit {
+            flag,
+            carrier,
+            entry,
+            candidates,
+            ..
+        } => {
+            assert_eq!(flag, "header.ext_id");
+            assert_eq!(carrier, "header");
+            assert_eq!(entry, "codec_chain_admit_entry");
+            assert_eq!(
+                candidates,
+                vec!["header.M".to_string(), "header.Z".to_string()]
+            );
+        }
+        other => panic!("expected codec/chain-mandatory-flag-not-carrier-bit, got {other:?}"),
+    }
+}
+
+#[test]
+fn an_identity_no_entry_has_is_refused() {
+    for (id, why) in [
+        ("0x11", "sets the mandatory flag 'header.M'"),
+        (
+            "0x80",
+            "sets a bit outside the identity the chain's entry-id reads",
+        ),
+    ] {
+        let xml = chain(
+            &format!("{IDENTITY} {ADMITS}"),
+            &format!(r#"<sce:known id="0x1"/><sce:known id="{id}"/>"#),
+        );
+        match validation(&xml) {
+            ValidationError::CodecChainKnownIdOutsideIdentity {
+                id: known,
+                why: said,
+                mask,
+                ..
+            } => {
+                assert_eq!((known.as_str(), said.as_str()), (id, why));
+                // The header less Z and M.
+                assert_eq!(mask, 0x6f);
+            }
+            other => panic!("expected codec/chain-known-id-outside-identity, got {other:?}"),
+        }
+    }
+}
+
+/// The Rust the admitted chain of the tree generates with its views, its
+/// whitespace read as one space.
+fn rust_of_admitted_chain() -> String {
+    let path = resources().join("codec_chain_admit.scxml");
+    let source = std::fs::read_to_string(&path).expect("the fixture is readable");
+    let code = sce_build::compile_forge_with_imports(
+        &source,
+        DocumentLabel::symmetric("codec_chain_admit"),
+        Language::Rust,
+        &resources(),
+        &ForgeCompileOptions {
+            views: true,
+            ..ForgeCompileOptions::default()
+        },
+    )
+    .unwrap_or_else(|e| panic!("codec_chain_admit generates for Rust: {e}"))
+    .files
+    .into_iter()
+    .map(|(_, code)| code)
+    .collect::<Vec<_>>()
+    .join("\n");
+    code.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[test]
+fn the_rust_scan_table_of_a_chain_holds_its_admission() {
+    let code = rust_of_admitted_chain();
+    let runtime = "::sce_forge_runtime::codec::";
+    for said in [
+        format!(
+            "static CODEC_CHAIN_ADMIT_EXTENSIONS_ADMIT: {runtime}ChainAdmit = \
+             {runtime}ChainAdmit::new( &[(0x1, {runtime}Repeat::Last), \
+             (0x2, {runtime}Repeat::Refuse)], {runtime}Span {{ shift: 0, mask: 0x6f }}, \
+             {runtime}Span::range(4, 1), );"
+        ),
+        ".admitting(&CODEC_CHAIN_ADMIT_EXTENSIONS_ADMIT);".to_string(),
+        format!(
+            "{runtime}walk_chain_with::<super::codec_chain_admit_entry::CodecChainAdmitEntryWalk, \
+             _, 0>(cursor, &CODEC_CHAIN_ADMIT_EXTENSIONS_SCAN, _hook,"
+        ),
+    ] {
+        assert!(
+            code.contains(&said),
+            "codec_chain_admit does not print `{said}`:\n{code}"
+        );
+    }
+}
+
+/// Every backend but Rust, each with the options its generation names: Go
+/// qualifies every import by its module.
+fn non_rust() -> Vec<(Language, ForgeCompileOptions)> {
+    [
+        Language::Cpp,
+        Language::C11,
+        Language::Go,
+        Language::Kotlin,
+        Language::Python,
+        Language::Swift,
+    ]
+    .into_iter()
+    .map(|lang| {
+        let options = ForgeCompileOptions {
+            go_module_prefix: matches!(lang, Language::Go)
+                .then(|| "example.com/generated".to_string()),
+            ..Default::default()
+        };
+        (lang, options)
+    })
+    .collect()
+}
+
+#[test]
+fn every_backend_but_rust_refuses_an_admission_by_name_and_the_schedule_reads_it() {
+    let admitted = resources().join("codec_chain_admit.scxml");
+    for (lang, options) in non_rust() {
+        let refused = sce_build::compile_forge_file(&admitted, lang, &[], &options)
+            .err()
+            .unwrap_or_else(|| panic!("{lang:?} wrote a chain's admission it does not judge"));
+        let detail = match refused.error {
+            ForgeError::Generate(boxed) => match *boxed {
+                GenerateError::UnsupportedFeature { detail, .. } => detail,
+                other => panic!("expected generate/unsupported-feature, got {other:?}"),
+            },
+            other => panic!("expected generate/unsupported-feature, got {other:?}"),
+        };
+        assert_eq!(
+            detail,
+            format!(
+                "codec 'codec_chain_admit': the <sce:tlv-chain id='extensions' \
+                 unknown-mandatory=\"refuse\">, which states which entries the chain admits, \
+                 has no {lang:?} lowering yet"
+            ),
+        );
+        let scheduled = sce_build::codec_construct_refusal_file(&admitted, &[], &options, lang)
+            .expect("the chain reads")
+            .expect("the chain is a codec");
+        assert_eq!(scheduled.as_deref(), Some(detail.as_str()), "{lang:?}");
+    }
+    let rust = ForgeCompileOptions::default();
+    assert_eq!(
+        sce_build::codec_construct_refusal_file(&admitted, &[], &rust, Language::Rust)
+            .expect("the chain reads"),
+        Some(None)
+    );
+}

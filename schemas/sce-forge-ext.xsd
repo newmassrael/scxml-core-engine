@@ -2108,12 +2108,15 @@
 
   <xs:element name="tlv-chain">
     <xs:complexType>
-      <xs:sequence>
+      <xs:choice minOccurs="0" maxOccurs="unbounded">
         <!-- Entry-by-entry flag-input binds: a flag-input of the entry codec
              whose value is not one value for the whole chain but depends on
              the entry decoded just before. See `entry-flag-bind`. -->
-        <xs:element ref="sce:entry-flag-bind" minOccurs="0" maxOccurs="unbounded"/>
-      </xs:sequence>
+        <xs:element ref="sce:entry-flag-bind"/>
+        <!-- An identity the chain knows, part of its admission
+             (`unknown-mandatory`, docs/adr/0173 decision 5). See `known`. -->
+        <xs:element ref="sce:known"/>
+      </xs:choice>
       <xs:attribute name="id" type="xs:string" use="required"/>
       <!-- Imported entry codec alias (matches an `<sce:import as=...>`
            in the same document); resolved at codegen time. Mirrors
@@ -2156,6 +2159,20 @@
            flags exist and that a value a predicate looks for has none of
            those bits set. -->
       <xs:attribute name="entry-id-except" type="xs:string"/>
+      <!-- Which entries the chain admits (docs/adr/0173 decision 5), one
+           statement headed by `unknown-mandatory="refuse"`: an entry of an
+           identity the chain does not know (no `<sce:known>` names it) is
+           refused where `mandatory-flag` marks it mandatory and read past where
+           it does not, and a second entry of a known identity whose `repeat` is
+           `refuse` is refused. `mandatory-flag="<carrier>.<flag>"` names a
+           one-bit flag of the carrier the chain's `entry-id` reads. The head
+           states `mandatory-flag` and `entry-id`, and `mandatory-flag` and
+           `<sce:known>` state the head (`codec/chain-admission-incomplete`).
+           A participant's read judges each entry so before its hook is shown
+           it; the eager decode reads what the peer sent. Only the Rust backend
+           prints it; every other refuses the document by name. -->
+      <xs:attribute name="unknown-mandatory" type="sce:tlvUnknownMandatoryType"/>
+      <xs:attribute name="mandatory-flag" type="xs:string"/>
       <!-- RFC §synth-5-B — `<sce:tlv-chain sce:present-if="P">`
            gates the entire chain on a flag predicate (mirrors the
            repeat-with-present-if lift). When the predicate is
@@ -2186,6 +2203,38 @@
        The chain must declare `entry-id`; sce-build checks that the entry codec
        declares the input, that it is one bit wide, that nothing else binds it,
        and that `V` is a value the identifier can hold. -->
+  <!-- What a chain does with an entry of an identity it does not know that is
+       marked mandatory: `refuse` refuses the frame (docs/adr/0173). -->
+  <xs:simpleType name="tlvUnknownMandatoryType">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="refuse"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <!-- What a chain does with a second entry of an identity it knows:
+       `last` (the default) shows every occurrence in chain order, so a hook
+       that keeps by identity holds the last; `refuse` refuses the frame. -->
+  <xs:simpleType name="tlvRepeatType">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="last"/>
+      <xs:enumeration value="refuse"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <!-- `<sce:known id="V" repeat="last|refuse"/>`, a child of
+       `<sce:tlv-chain unknown-mandatory="refuse">`: an identity the chain
+       knows, the value of its `entry-id` with the mandatory flag clear
+       (decimal, 0x or 0b). At most 64 per chain, each named once
+       (`codec/chain-known-id-duplicate`); sce-build checks where the import
+       is resolved that the value is one an entry can have
+       (`codec/chain-known-id-outside-identity`). -->
+  <xs:element name="known">
+    <xs:complexType>
+      <xs:attribute name="id" type="xs:string" use="required"/>
+      <xs:attribute name="repeat" type="sce:tlvRepeatType"/>
+    </xs:complexType>
+  </xs:element>
+
   <xs:element name="entry-flag-bind">
     <xs:complexType>
       <xs:attribute name="input" type="xs:NCName" use="required"/>

@@ -47910,6 +47910,26 @@
         {"source": {"header": 167, "body": {"tag": 7, "body": {"body": {"arm": "codec_variant_tag_except_timestamp", "body": {"value": []}}}}}, "encoded": [167, 0], "note": "the default arm with kind 7, more set: enc 2 from its body's zbuf arm"},
         {"source": {"header": 52, "body": {"tag": 4, "body": {"body": {"tag": 3, "body": {}}}}}, "encoded": [52], "note": "the default arm with kind 4: enc 3 from its body's default arm"}
       ]
+    },
+    "codec_chain_admit_entry": {
+      "fixture": "CodecChainAdmitEntry",
+      "description": "docs/adr/0081 \u00a75: each source states the value as the codec's interface presents it, and its frame is written by tests/forge/conformance/binary_model.py, an independent reading of the page, which holds each to itself before writing it. an extension: its kind, the mark of a mandatory one and the flag that ends a chain of it share one header.",
+      "sources": [
+        {"source": {"header": 1, "value": 5}, "encoded": [1, 5], "note": "the kind 1, unmarked"},
+        {"source": {"header": 147, "value": 255}, "encoded": [147, 255], "note": "the kind 3 marked mandatory, Z set"}
+      ]
+    },
+    "codec_chain_admit": {
+      "fixture": "CodecChainAdmit",
+      "description": "docs/adr/0081 \u00a75: each source states the value as the codec's interface presents it, and its frame is written by tests/forge/conformance/binary_model.py, an independent reading of the page, which holds each to itself before writing it. a chain that states which entries it admits: the decode reads every frame whole, and each case says what a participant's read shows of it.",
+      "sources": [
+        {"source": {"kind": 7, "extensions": [{"header": 129, "value": 5}, {"header": 2, "value": 6}], "trailer": 9}, "participant": {"extensions": {"shown": [0, 1], "refused": null}}, "encoded": [7, 129, 5, 2, 6, 9], "note": "two kinds the chain knows: both shown"},
+        {"source": {"kind": 7, "extensions": [{"header": 129, "value": 1}, {"header": 131, "value": 2}, {"header": 2, "value": 3}], "trailer": 9}, "participant": {"extensions": {"shown": [0, 2], "refused": null}}, "encoded": [7, 129, 1, 131, 2, 2, 3, 9], "note": "a kind the chain does not know, unmarked: read past and not shown"},
+        {"source": {"kind": 7, "extensions": [{"header": 129, "value": 1}, {"header": 147, "value": 2}, {"header": 2, "value": 3}], "trailer": 9}, "participant": {"extensions": {"shown": [0], "refused": 1}}, "encoded": [7, 129, 1, 147, 2, 2, 3, 9], "note": "a kind the chain does not know, marked mandatory: the participant refuses the frame there"},
+        {"source": {"kind": 7, "extensions": [{"header": 17, "value": 4}], "trailer": 9}, "participant": {"extensions": {"shown": [0], "refused": null}}, "encoded": [7, 17, 4, 9], "note": "a known kind marked mandatory is shown"},
+        {"source": {"kind": 7, "extensions": [{"header": 130, "value": 1}, {"header": 129, "value": 2}, {"header": 2, "value": 3}], "trailer": 9}, "participant": {"extensions": {"shown": [0, 1], "refused": 2}}, "encoded": [7, 130, 1, 129, 2, 2, 3, 9], "note": "a second entry of the kind 2, whose repeat is refused: the participant refuses the frame there"},
+        {"source": {"kind": 7, "extensions": [{"header": 129, "value": 1}, {"header": 1, "value": 2}], "trailer": 9}, "participant": {"extensions": {"shown": [0, 1], "refused": null}}, "encoded": [7, 129, 1, 1, 2, 9], "note": "a second entry of the kind 1, whose repeat is the last: both shown"}
+      ]
     }
   },
   "string_lookups": {

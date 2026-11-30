@@ -2656,6 +2656,58 @@ pub struct TlvEntryFlagBind {
     pub line: Option<u32>,
 }
 
+/// Which entries a chain admits (docs/adr/0173 decision 5): `<sce:tlv-chain
+/// unknown-mandatory="refuse" mandatory-flag="<carrier>.<flag>">` with one `<sce:known>` per
+/// identity it knows. An entry of an identity it does not know is refused where the flag marks it
+/// mandatory and read past where it does not, and a second entry of a known identity whose repeat
+/// is `refuse` is refused; a participant's read judges each entry so before it is shown to the
+/// hook.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct TlvAdmission {
+    /// The flags carrier of the entry codec `mandatory-flag` names: the carrier the chain's
+    /// `entry-id` reads.
+    pub mandatory_carrier: String,
+    /// The one-bit flag of that carrier that marks an entry mandatory.
+    pub mandatory_flag: String,
+    /// The identities the chain knows, in the order the author wrote them.
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub known: Vec<TlvKnown>,
+    /// 1-based row of the `<sce:tlv-chain>` that states it, so a refusal of it names the row.
+    /// Skipped from serialization, as every `line` on this model is.
+    #[serde(skip)]
+    pub line: Option<u32>,
+}
+
+/// One identity a chain knows (`<sce:known id="..." repeat="...">`, docs/adr/0173 decision 5).
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct TlvKnown {
+    /// The identity: the value of the chain's `entry-id` with the mandatory flag clear.
+    pub id: u64,
+    /// How the author spelled [`Self::id`] — see [`crate::source_literal`]. Empty when no source
+    /// document is where it came from.
+    #[serde(skip, default)]
+    pub id_text: String,
+    /// What a second entry of this identity does.
+    pub repeat: TlvRepeat,
+    /// 1-based row of the `<sce:known>` element. Skipped from serialization, as every `line` on
+    /// this model is.
+    #[serde(skip)]
+    pub line: Option<u32>,
+}
+
+/// What a chain does with a second entry of an identity it knows: `last` (the default) shows every
+/// occurrence in chain order, so a hook that keeps by identity holds the last; `refuse` refuses the
+/// frame at the second occurrence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum TlvRepeat {
+    Last,
+    Refuse,
+}
+
 /// Bit size specification for codec fields.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -2719,6 +2771,11 @@ pub enum BitSize {
         /// its AST.
         #[serde(skip_serializing_if = "Vec::is_empty", default)]
         entry_binds: Vec<TlvEntryFlagBind>,
+        /// Which entries the chain admits ([`TlvAdmission`], docs/adr/0173 decision 5), where the
+        /// document states it. Needs `entry_id`, whose values its known identities are. Absent from
+        /// the serialized form when `None`, so a document that does not use it keeps its AST.
+        #[serde(skip_serializing_if = "Option::is_none", default)]
+        admission: Option<TlvAdmission>,
     },
     /// RFC §synth-5-B embed primitive — single imported-codec field embedded inline.
     /// The host language emits a nested struct of the imported codec's

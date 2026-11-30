@@ -35,7 +35,7 @@ use crate::codec::{push_keeping, CodecError, EntryKinds};
 use crate::reader::SceReader;
 use crate::records::{show_entry, ChainHook, ChainSite};
 use crate::storage::HeldList;
-use crate::table::ChainTable;
+use crate::table::{ChainTable, Span};
 use crate::view::ListWalkWith;
 
 /// How a chain ends (`sce:terminate-on`).
@@ -260,16 +260,119 @@ pub struct ChainScanTable {
     chain: ChainTable,
     /// The place of the entry's identifier carrier among its codec's fields.
     carrier: u8,
+    /// What the chain admits of the entries it reads, where its document
+    /// states it (docs/adr/0173 decision 5).
+    admit: Option<&'static ChainAdmit>,
 }
 
 impl ChainScanTable {
     /// The scan of the chain `site` by the rule `chain`, whose ranges are bits
-    /// of the entry's carrier at the place `carrier` among its codec's fields.
+    /// of the entry's carrier at the place `carrier` among its codec's fields,
+    /// admitting every entry it reads.
     pub const fn new(site: ChainSite, chain: ChainTable, carrier: u8) -> Self {
         Self {
             site,
             chain,
             carrier,
+            admit: None,
+        }
+    }
+
+    /// This scan, judging each entry by `admit` before a hook that reads as a
+    /// participant is shown it ([`ChainHook::ADMITS`]).
+    pub const fn admitting(self, admit: &'static ChainAdmit) -> Self {
+        Self {
+            admit: Some(admit),
+            ..self
+        }
+    }
+}
+
+/// What a chain does with a second entry of an identity it knows
+/// (`<sce:known repeat="...">`, docs/adr/0173 decision 5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Repeat {
+    /// Every occurrence is shown in chain order, so a hook that keeps by
+    /// identity holds the last.
+    Last,
+    /// A second occurrence refuses the frame.
+    Refuse,
+}
+
+/// The most identities a chain's admission knows: the width of the set the
+/// scan notes which of them it has read in.
+pub const KNOWN_IDENTITIES: usize = 64;
+
+/// What a chain admits of the entries it reads, as its document states it
+/// (docs/adr/0173 decision 5): the identities it knows, each with what a
+/// second entry of it does, in ascending order; the bits of the entry's
+/// identifier carrier that are its identity, the flag that marks it mandatory
+/// cleared; and that flag. Made by [`ChainAdmit::new`] only, which checks it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChainAdmit {
+    /// The identities the chain knows, ascending, with their repeat rule.
+    known: &'static [(u64, Repeat)],
+    /// The range of the carrier an entry's identity is.
+    id: Span,
+    /// The bit of the carrier that marks an entry mandatory.
+    mandatory: Span,
+}
+
+/// How the scan judged one entry by a chain's admission.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Admission {
+    /// The entry is shown to the hook.
+    Shown,
+    /// The entry is read past and not shown: an identity the chain does not
+    /// know, not marked mandatory.
+    Skipped,
+    /// The entry refuses the frame.
+    Refused,
+}
+
+impl ChainAdmit {
+    /// The admission that knows `known` (ascending, distinct, at most
+    /// [`KNOWN_IDENTITIES`]), reads an entry's identity as the range `id` of
+    /// its carrier and its mark as the range `mandatory`. Made in the `static`
+    /// that holds it, so an admission that breaks one of these does not
+    /// compile.
+    pub const fn new(known: &'static [(u64, Repeat)], id: Span, mandatory: Span) -> Self {
+        assert!(
+            known.len() <= KNOWN_IDENTITIES,
+            "a chain knows at most KNOWN_IDENTITIES identities"
+        );
+        let mut at = 1;
+        while at < known.len() {
+            assert!(
+                known[at - 1].0 < known[at].0,
+                "a chain's known identities are ascending and distinct"
+            );
+            at += 1;
+        }
+        Self {
+            known,
+            id,
+            mandatory,
+        }
+    }
+
+    /// Judge the entry whose identifier carrier is `carrier`, `seen` holding
+    /// the known identities the chain has read before it, which this notes.
+    fn judge(&self, carrier: u64, seen: &mut u64) -> Admission {
+        let id = self.id.of(carrier);
+        match self.known.binary_search_by_key(&id, |&(known, _)| known) {
+            Ok(at) => {
+                let bit = 1u64 << at;
+                let again = *seen & bit != 0;
+                *seen |= bit;
+                if again && self.known[at].1 == Repeat::Refuse {
+                    Admission::Refused
+                } else {
+                    Admission::Shown
+                }
+            }
+            Err(_) if self.mandatory.of(carrier) != 0 => Admission::Refused,
+            Err(_) => Admission::Skipped,
         }
     }
 }
@@ -372,6 +475,16 @@ where
 /// constant is. The walk `W` carries what the chain carries in every later
 /// walk of the list by its own `advance`, which is the rule's carry of the
 /// same ranges, so the scan counts the entries that walk yields.
+///
+/// A rule that states the chain's admission ([`ChainScanTable::admitting`])
+/// judges each entry before a hook that reads as a participant
+/// ([`ChainHook::ADMITS`]) is shown it (docs/adr/0173 decision 5): an entry of
+/// an identity the chain does not know and marked mandatory, or a second entry
+/// of a known identity whose repeat it refuses, is the frame's refusal,
+/// `CodecError::ChainEntryRefused` recorded in the reader (docs/adr/0128), and
+/// is not counted; an entry of an identity it does not know and not marked
+/// mandatory is read past, carried and counted as the walk of the list yields
+/// it, and not shown. A hook that reads as an observer is shown every entry.
 #[inline(never)]
 pub fn walk_chain_with<'f, W, H, const K: usize>(
     reader: &mut SceReader<'f>,
@@ -390,6 +503,14 @@ where
         "a chain's rule hands its entries the inputs its walk reads them with"
     );
     let chain = &rule.chain;
+    // The admission is the participant's rule: a hook that reads for an
+    // observer is shown every entry (docs/adr/0173 decision 5).
+    let admit = if <H as ChainHook<'f, W::Entry<'f>>>::ADMITS {
+        rule.admit
+    } else {
+        None
+    };
+    let mut seen: u64 = 0;
     scan_chain::<W, H, K>(
         reader,
         hook,
@@ -398,7 +519,15 @@ where
         chain.depth,
         |reader, hook, entry, at, args| {
             let carrier = entry.carrier(rule.carrier);
-            show_entry(reader, hook, rule.site, entry, at);
+            let judged = match admit {
+                Some(admit) if !reader.failed() => admit.judge(carrier, &mut seen),
+                _ => Admission::Shown,
+            };
+            match judged {
+                Admission::Shown => show_entry(reader, hook, rule.site, entry, at),
+                Admission::Skipped => {}
+                Admission::Refused => reader.fail(CodecError::ChainEntryRefused),
+            }
             chain.carry_from(carrier, args);
             chain.follows_after(carrier)
         },
@@ -1136,6 +1265,123 @@ mod tests {
         assert_eq!(
             scan_by(&FLAG_OF_HEAD, &[0x01, 0x80, 0x01, 0x00], &mut ()),
             (1, Ok(()), 2)
+        );
+    }
+    /// The identities 1 and 2 of [`Entry`], read from bits 2 and 3 of the
+    /// head, the second refused when it repeats; bit 4 marks an entry
+    /// mandatory.
+    static ADMIT: ChainAdmit = ChainAdmit::new(
+        &[(1, Repeat::Last), (2, Repeat::Refuse)],
+        crate::table::Span::range(2, 2),
+        crate::table::Span::range(4, 1),
+    );
+
+    /// [`FRAME_ANY`], admitting by [`ADMIT`].
+    static FRAME_ADMITTING: ChainScanTable =
+        scan_table(ChainEnd::Frame, None, &[]).admitting(&ADMIT);
+
+    /// Shown every entry, whatever the chain admits: it reads for an observer
+    /// of the traffic.
+    struct Observer {
+        seen: heapless::Vec<u8, 8>,
+    }
+
+    impl<'f> ChainHook<'f, Entry> for Observer {
+        const ADMITS: bool = false;
+
+        fn entry(
+            &mut self,
+            _site: ChainSite,
+            entry: &Entry,
+            _bytes: &'f [u8],
+        ) -> Result<(), EntryRefused> {
+            let _ = self.seen.push(entry.head);
+            Ok(())
+        }
+    }
+
+    fn below_all() -> Below {
+        Below {
+            limit: 0xFF,
+            seen: heapless::Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_scan_shows_the_entries_its_chain_knows() {
+        // Identities 1 and 2, the first marked mandatory: each is known.
+        let mut hook = below_all();
+        assert_eq!(
+            scan_by(&FRAME_ADMITTING, &[0x14, 0x08], &mut hook),
+            (2, Ok(()), 0)
+        );
+        assert_eq!(hook.seen, [0x14, 0x08]);
+        // A repeat the chain keeps the last of is shown each time.
+        let mut hook = below_all();
+        assert_eq!(
+            scan_by(&FRAME_ADMITTING, &[0x04, 0x04], &mut hook),
+            (2, Ok(()), 0)
+        );
+        assert_eq!(hook.seen, [0x04, 0x04]);
+    }
+
+    #[test]
+    fn an_unknown_entry_not_marked_mandatory_is_read_past_and_counted_unshown() {
+        let frame: &'static [u8] = &[0x04, 0x0C, 0x08];
+        let mut hook = below_all();
+        assert_eq!(scan_by(&FRAME_ADMITTING, frame, &mut hook), (3, Ok(()), 0));
+        assert_eq!(hook.seen, [0x04, 0x08]);
+        // The walk of the list yields every entry the scan counted, the one
+        // not shown among them.
+        let list: ListView<'_, Walk, 1> = ListView::new(frame, 3, [0]);
+        let walked: heapless::Vec<u8, 4> = list.iter().map(|e| e.head).collect();
+        assert_eq!(walked, [0x04, 0x0C, 0x08]);
+    }
+
+    #[test]
+    fn an_unknown_entry_marked_mandatory_refuses_the_frame_before_the_hook_sees_it() {
+        let mut hook = below_all();
+        assert_eq!(
+            scan_by(&FRAME_ADMITTING, &[0x04, 0x1C, 0x08], &mut hook),
+            (1, Err(CodecError::ChainEntryRefused), 0)
+        );
+        assert_eq!(hook.seen, [0x04]);
+        // A read with no hook reads as a participant too.
+        assert_eq!(
+            scan_by(&FRAME_ADMITTING, &[0x1C], &mut ()),
+            (0, Err(CodecError::ChainEntryRefused), 0)
+        );
+    }
+
+    #[test]
+    fn a_second_entry_of_an_identity_whose_repeat_is_refused_refuses_the_frame() {
+        let mut hook = below_all();
+        assert_eq!(
+            scan_by(&FRAME_ADMITTING, &[0x08, 0x04, 0x08], &mut hook),
+            (2, Err(CodecError::ChainEntryRefused), 0)
+        );
+        assert_eq!(hook.seen, [0x08, 0x04]);
+    }
+
+    #[test]
+    fn an_observer_is_shown_every_entry_whatever_the_chain_admits() {
+        let mut hook = Observer {
+            seen: heapless::Vec::new(),
+        };
+        assert_eq!(
+            scan_by(&FRAME_ADMITTING, &[0x04, 0x1C, 0x0C, 0x08, 0x08], &mut hook),
+            (5, Ok(()), 0)
+        );
+        assert_eq!(hook.seen, [0x04, 0x1C, 0x0C, 0x08, 0x08]);
+    }
+
+    #[test]
+    #[should_panic(expected = "a chain's known identities are ascending and distinct")]
+    fn an_admission_whose_identities_are_not_ascending_is_refused() {
+        let _ = ChainAdmit::new(
+            &[(2, Repeat::Last), (1, Repeat::Last)],
+            crate::table::Span::range(2, 2),
+            crate::table::Span::range(4, 1),
         );
     }
 }

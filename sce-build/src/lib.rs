@@ -3595,13 +3595,14 @@ pub fn swift_codec_printed_file(
 }
 
 /// The sentence the generator of `language` refuses the codec at `path` with
-/// for a construct of identity dispatch its backend does not print
-/// (docs/adr/0100 §1.1, §1.2), or `None` where it holds none or the backend
-/// prints them: the one answer `generate` and the conformance schedule read, so
-/// a lane runs a case exactly where its backend prints the fixture. Read as
-/// `compile_forge_file` reads it, its imports resolved. `Ok(None)` for a
-/// document that is not a codec.
-pub fn codec_identity_dispatch_refusal_file(
+/// for a construct its backend does not print, identity dispatch
+/// (docs/adr/0100 §1.1, §1.2) or a chain's admission (docs/adr/0173 decision
+/// 5), or `None` where it holds none or the backend prints them: the one
+/// answer `generate` and the conformance schedule read, so a lane runs a case
+/// exactly where its backend prints the fixture. Read as `compile_forge_file`
+/// reads it, its imports resolved. `Ok(None)` for a document that is not a
+/// codec.
+pub fn codec_construct_refusal_file(
     path: &Path,
     include_dirs: &[PathBuf],
     options: &ForgeCompileOptions,
@@ -3612,7 +3613,7 @@ pub fn codec_identity_dispatch_refusal_file(
         include_dirs,
         options,
         language,
-        |model, imports, _| forge::generator::identity_dispatch_refusal(language, &model, imports),
+        |model, imports, _| forge::generator::codec_construct_refusal(language, &model, imports),
     )
 }
 
@@ -5657,13 +5658,13 @@ pub fn compile_forge_from_parsed(
             .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
     }
 
-    // docs/adr/0100 §1.1, §1.2: a document that imports a codec the backend
-    // refuses for a construct of identity dispatch is refused for it, since
-    // the unit its member names is not written. A codec is refused where it is
-    // rendered, after its own validators, in the same sentence
-    // (`identity_dispatch_refusal`).
+    // docs/adr/0100 §1.1, §1.2, docs/adr/0173 decision 5: a document that
+    // imports a codec the backend refuses for a construct it does not print is
+    // refused for it, since the unit its member names is not written. A codec
+    // is refused where it is rendered, after its own validators, in the same
+    // sentence (`codec_construct_refusal`).
     if !matches!(parsed.document, forge::model::ForgeDocument::Codec(_)) {
-        if let Some(why) = forge::generator::imported_identity_dispatch_refusal(
+        if let Some(why) = forge::generator::imported_construct_refusal(
             language,
             &parsed.document.kind().to_string(),
             parsed.document.name(),
@@ -8587,20 +8588,16 @@ fn validate_and_enrich_imports(
                     &inner_base,
                     &mut view_visited,
                 );
-                // docs/adr/0100 §1.1, §1.2: whether the backend refuses the
-                // import for a construct of identity dispatch it does not
+                // docs/adr/0100 §1.1, §1.2, docs/adr/0173 decision 5: whether
+                // the backend refuses the import for a construct it does not
                 // print, and with what sentence, so the document that imports
                 // it is refused for it too. Read as the import is generated,
                 // its own imports resolved, which carries the refusal of a
                 // codec it holds at any depth.
-                if !forge::generator::prints_identity_dispatch(*language) {
-                    ctx.identity_dispatch_refused = codec_identity_dispatch_refusal_file(
-                        &source.path,
-                        &[],
-                        options,
-                        *language,
-                    )?
-                    .flatten();
+                if !forge::generator::prints_every_codec_construct(*language) {
+                    ctx.construct_refused =
+                        codec_construct_refusal_file(&source.path, &[], options, *language)?
+                            .flatten();
                 }
                 // docs/adr/0081 step 4: whether the C++ backend prints the
                 // import from its plan, so a parent, a procedure or a

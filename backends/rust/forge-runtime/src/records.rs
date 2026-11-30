@@ -60,7 +60,21 @@ impl From<EntryRefused> for CodecError {
 /// A hook is a hook of each entry type it is shown: a read that reaches the
 /// chains of several entry types asks for one impl of each. `()` admits every
 /// entry of every type, and a read with `()` is the read without a hook.
+///
+/// A chain whose document states which entries it admits (docs/adr/0173
+/// decision 5) is judged by the scan before its hook is shown an entry: an
+/// entry of an identity it does not know and marked mandatory, or a second
+/// entry of an identity whose repeat it refuses, is the frame's refusal, and
+/// one it does not know and not marked mandatory is read past and not shown.
+/// That is the rule of a participant of the traffic, which a hook reads as by
+/// default ([`Self::ADMITS`]); a hook that reads for an observer of it sets
+/// `ADMITS` false and is shown every entry, as a chain that states nothing.
 pub trait ChainHook<'f, E: ?Sized> {
+    /// Whether the scan judges the entries of a chain that states its
+    /// admission before this hook is shown them (docs/adr/0173 decision 5):
+    /// true for a participant of the traffic, false for an observer of it.
+    const ADMITS: bool = true;
+
     /// Admit or refuse one entry of the chain `site`.
     fn entry(&mut self, site: ChainSite, entry: &E, bytes: &'f [u8]) -> Result<(), EntryRefused>;
 }

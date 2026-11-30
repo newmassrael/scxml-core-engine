@@ -4702,3 +4702,27 @@ a decode reads, the frames it refuses and what a hook is shown do not.
   before, and its `ChainScanRule` impl is printed under a comment that names the reason.
 - `ChainHook` and `{Codec}Hook` are unchanged: a hook written for the typed scan compiles and is shown the same
   entries at the same sites.
+
+## A chain states which entries it admits, and a participant's read judges them (ADR 0173, decision 5)
+
+Landing: the commits that add this section. A document that does not use the construct changes no further than
+decision 4 changes it: its model, its `--emit-ast` and its bytes are as they were.
+
+- **`<sce:tlv-chain unknown-mandatory="refuse" mandatory-flag="<carrier>.<flag>">`** with one
+  `<sce:known id="..." repeat="last|refuse"/>` per identity the chain knows (SCE_FORGE.md §4.6.5). The forge AST
+  carries it as `admission` on the chain (`mandatory_carrier`, `mandatory_flag`, `known`: `id` and `repeat`), absent
+  when the attribute is.
+- **`codec::ChainHook` gains `const ADMITS: bool = true`.** A hook written before is a participant's: a view's read
+  with it, or with no hook, refuses a frame whose chain holds an unknown entry marked mandatory or a refused repeat
+  (`CodecError::ChainEntryRefused`), and skips an unknown entry not marked mandatory without showing it. A hook
+  that reads for an observer (an analyzer) sets `const ADMITS: bool = false;` in its impl and is shown every entry.
+  The eager decode reads every entry, as before. Only a chain whose document states admission is judged.
+- **The runtime gains `codec::ChainAdmit`, `codec::Repeat` and `ChainScanTable::admitting`**, which the generated
+  scan table of such a chain holds.
+- **Every backend but Rust refuses the construct by name**, and every document that imports a codec that states
+  it (`generate/unsupported-feature`). The library function that answers the sentence the conformance schedule
+  reads is `codec_construct_refusal_file` (it was `codec_identity_dispatch_refusal_file`): it answers a construct
+  of identity dispatch (ADR 0100) and a chain's admission alike.
+- **Four new codes**, each `validation` with no fix: `codec/chain-admission-incomplete`,
+  `codec/chain-known-id-duplicate`, `codec/chain-mandatory-flag-not-carrier-bit` and
+  `codec/chain-known-id-outside-identity`.

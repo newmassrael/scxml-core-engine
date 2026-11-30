@@ -8948,6 +8948,187 @@ fn parse_codec_repeat_from_node(
     })
 }
 
+/// Which entries the `<sce:tlv-chain>` `node`, the chain `chain` of the
+/// document `doc_name`, admits (docs/adr/0173 decision 5), or `None` where it
+/// states nothing of it.
+///
+/// Admission is one statement, headed by `unknown-mandatory="refuse"`: the
+/// entry of an identity the chain does not know is refused where it is marked
+/// mandatory. It reads the identity off the chain's `entry-id` and the mark
+/// off `mandatory-flag="<carrier>.<flag>"`, so it states both, and each
+/// `<sce:known id="..." repeat="last|refuse">` names one identity the chain
+/// knows (`repeat` defaults to `last`). `mandatory-flag` or a `<sce:known>`
+/// with no `unknown-mandatory` states a part of the admission and not its head,
+/// and is refused as one that states the head and not its parts is
+/// (`codec/chain-admission-incomplete`); an identity known twice is
+/// `codec/chain-known-id-duplicate`. What the flag and the identities are in
+/// the entry codec is judged where the import is resolved
+/// (`validate_cross_codec_chain_admission`).
+fn parse_tlv_admission(
+    node: &roxmltree::Node,
+    doc_name: &str,
+    chain: &str,
+    has_entry_id: bool,
+) -> Result<Option<TlvAdmission>, Located<ForgeError>> {
+    let element = format!("<sce:tlv-chain id='{chain}'>");
+    let codec = node
+        .document()
+        .root_element()
+        .attribute("name")
+        .unwrap_or_default()
+        .to_string();
+    let unknown_mandatory = node.attribute("unknown-mandatory");
+    let mandatory_flag = node.attribute("mandatory-flag");
+    let known_nodes: Vec<roxmltree::Node> = sce_children(node, "known").collect();
+    let incomplete = |stated: &str, missing: &str| {
+        located(
+            node,
+            doc_name,
+            ValidationError::CodecChainAdmissionIncomplete {
+                codec: codec.clone(),
+                chain: chain.to_string(),
+                stated: stated.to_string(),
+                missing: missing.to_string(),
+            },
+        )
+    };
+    match unknown_mandatory {
+        None => {
+            if let Some(flag) = mandatory_flag {
+                return Err(incomplete(
+                    &format!("mandatory-flag=\"{flag}\""),
+                    "unknown-mandatory=\"refuse\"",
+                ));
+            }
+            if !known_nodes.is_empty() {
+                return Err(incomplete("<sce:known>", "unknown-mandatory=\"refuse\""));
+            }
+            return Ok(None);
+        }
+        Some("refuse") => {}
+        Some(other) => {
+            return Err(located(
+                node,
+                doc_name,
+                ValidationError::InvalidAttribute {
+                    element,
+                    attr: "unknown-mandatory".into(),
+                    value: other.to_string(),
+                    allowed: vec!["refuse".into()],
+                },
+            ));
+        }
+    }
+    let Some(flag) = mandatory_flag else {
+        return Err(incomplete("unknown-mandatory=\"refuse\"", "mandatory-flag"));
+    };
+    if !has_entry_id {
+        return Err(incomplete("unknown-mandatory=\"refuse\"", "entry-id"));
+    }
+    let is_ident = crate::scxml_identifier::is_code_identifier;
+    let Some((mandatory_carrier, mandatory_flag)) = flag
+        .trim()
+        .split_once('.')
+        .map(|(carrier, flag)| (carrier.trim(), flag.trim()))
+        .filter(|(carrier, flag)| is_ident(carrier) && is_ident(flag))
+    else {
+        return Err(located(
+            node,
+            doc_name,
+            ValidationError::AttributeRuleViolated {
+                element,
+                attr: "mandatory-flag".into(),
+                value: flag.to_string(),
+                rule: "'<carrier>.<flag>' naming a one-bit flag of the carrier the chain's \
+                       entry-id reads; each part is a non-empty identifier"
+                    .into(),
+            },
+        ));
+    };
+    if known_nodes.len() > KNOWN_IDENTITIES {
+        return Err(located(
+            node,
+            doc_name,
+            ValidationError::AttributeRuleViolated {
+                element,
+                attr: "unknown-mandatory".into(),
+                value: "refuse".into(),
+                rule: format!(
+                    "a chain knows at most {KNOWN_IDENTITIES} identities, and this one names {}",
+                    known_nodes.len()
+                ),
+            },
+        ));
+    }
+    let mut known: Vec<TlvKnown> = Vec::new();
+    for child in &known_nodes {
+        let raw = child.attribute("id").unwrap_or_default();
+        let refuse_known = |attr: &str, value: &str, rule: &str| {
+            located(
+                child,
+                doc_name,
+                ValidationError::AttributeRuleViolated {
+                    element: format!("<sce:known id='{}'>", raw.trim()),
+                    attr: attr.into(),
+                    value: value.to_string(),
+                    rule: rule.into(),
+                },
+            )
+        };
+        let Some(id) = parse_int_u64(raw) else {
+            return Err(refuse_known(
+                "id",
+                raw,
+                "an unsigned integer (decimal, 0x or 0b): an identity the chain's entry-id \
+                 holds, with the mandatory flag clear",
+            ));
+        };
+        let repeat = match child.attribute("repeat").map(str::trim) {
+            None | Some("last") => TlvRepeat::Last,
+            Some("refuse") => TlvRepeat::Refuse,
+            Some(other) => {
+                return Err(located(
+                    child,
+                    doc_name,
+                    ValidationError::InvalidAttribute {
+                        element: format!("<sce:known id='{}'>", raw.trim()),
+                        attr: "repeat".into(),
+                        value: other.to_string(),
+                        allowed: vec!["last".into(), "refuse".into()],
+                    },
+                ));
+            }
+        };
+        if known.iter().any(|seen| seen.id == id) {
+            return Err(located(
+                child,
+                doc_name,
+                ValidationError::CodecChainKnownIdDuplicate {
+                    codec: codec.clone(),
+                    chain: chain.to_string(),
+                    id: raw.trim().to_string(),
+                },
+            ));
+        }
+        known.push(TlvKnown {
+            id,
+            id_text: raw.trim().to_string(),
+            repeat,
+            line: Some(row_of(child)),
+        });
+    }
+    Ok(Some(TlvAdmission {
+        mandatory_carrier: mandatory_carrier.to_string(),
+        mandatory_flag: mandatory_flag.to_string(),
+        known,
+        line: Some(row_of(node)),
+    }))
+}
+
+/// The most identities one chain's admission knows: the width of the set its
+/// scan notes which of them it has read in (`sce_forge_runtime::codec::KNOWN_IDENTITIES`).
+const KNOWN_IDENTITIES: usize = 64;
+
 /// RFC §synth-5-B B3 TLV chain primitive — parse `<sce:tlv-chain id="..."
 /// sce:type="<imported_alias>" sce:byte="N" max-depth="N"
 /// [on-overflow="reject|truncate"]/>`.
@@ -9261,6 +9442,8 @@ fn parse_codec_tlv_chain_from_node(
         });
     }
 
+    let admission = parse_tlv_admission(node, doc_name, &id, entry_id.is_some())?;
+
     Ok(CodecField {
         id,
         line: Some(row_of(node)),
@@ -9272,6 +9455,7 @@ fn parse_codec_tlv_chain_from_node(
             terminate_on,
             entry_id,
             entry_binds,
+            admission,
         },
         endian: None,
         max_size: None,

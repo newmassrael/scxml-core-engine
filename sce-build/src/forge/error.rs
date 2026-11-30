@@ -2694,6 +2694,77 @@ pub enum ValidationError {
         derived_by: String,
     },
 
+    /// docs/adr/0173 decision 5: a `<sce:tlv-chain>` states a part of its
+    /// admission and not the statement it belongs to. Admission is one
+    /// statement headed by `unknown-mandatory="refuse"`, which reads the
+    /// identity off `entry-id` and the mark off `mandatory-flag`, and whose
+    /// `<sce:known>` children name the identities the chain knows: the head
+    /// states both of those, and a part states the head. `stated` is what the
+    /// chain states, `missing` what it needs beside it.
+    #[error(
+        "codec '{codec}': <sce:tlv-chain id='{chain}'> states {stated} without {missing}; a \
+         chain's admission is unknown-mandatory=\"refuse\" with the mandatory-flag it reads \
+         and the entry-id its known identities are values of, and mandatory-flag and \
+         <sce:known> are parts of it"
+    )]
+    CodecChainAdmissionIncomplete {
+        codec: String,
+        chain: String,
+        stated: String,
+        missing: String,
+    },
+
+    /// docs/adr/0173 decision 5: a chain's admission knows one identity
+    /// twice; each `<sce:known>` names one identity and its repeat rule.
+    /// `id` is the identity as the second `<sce:known>` spells it.
+    #[error(
+        "codec '{codec}': <sce:tlv-chain id='{chain}'> knows the identity {id} more than \
+         once; each identity is named by one <sce:known>, which says its repeat rule"
+    )]
+    CodecChainKnownIdDuplicate {
+        codec: String,
+        chain: String,
+        id: String,
+    },
+
+    /// docs/adr/0173 decision 5: a chain's `mandatory-flag` names no one-bit
+    /// flag of the carrier its `entry-id` reads in the entry codec `entry`.
+    /// The mark is one bit of the carrier the identity is read from, so the
+    /// scan reads both off one number. `flag` is the flag as written,
+    /// `carrier` the carrier `entry-id` reads, `candidates` its one-bit
+    /// flags.
+    #[error(
+        "codec '{codec}': <sce:tlv-chain id='{chain}'> mandatory-flag=\"{flag}\" names no \
+         one-bit flag of '{carrier}', the carrier of '{entry}' its entry-id reads; the flag \
+         that marks an entry mandatory is one bit of the carrier its identity is read from"
+    )]
+    CodecChainMandatoryFlagNotCarrierBit {
+        codec: String,
+        chain: String,
+        flag: String,
+        carrier: String,
+        entry: String,
+        candidates: Vec<String>,
+    },
+
+    /// docs/adr/0173 decision 5: a chain knows an identity no entry has:
+    /// one with a bit outside the identity its `entry-id` reads, or with the
+    /// flag that marks an entry mandatory set, which an identity has clear.
+    /// `id` is the identity as written, `why` which of the two, and `mask`
+    /// the bits an identity may set.
+    #[error(
+        "codec '{codec}': <sce:tlv-chain id='{chain}'> knows the identity {id}, which {why}; \
+         a known identity is a value of the chain's entry-id with the mandatory flag clear, \
+         within the bits {mask:#x}"
+    )]
+    CodecChainKnownIdOutsideIdentity {
+        codec: String,
+        chain: String,
+        id: String,
+        why: String,
+        mask: u64,
+    },
+
     /// Variant default-arm uniformity rule: the
     /// `<sce:variant>` declares no `<sce:arm default="true"/>` —
     /// every variant must name a deliberate default arm so the

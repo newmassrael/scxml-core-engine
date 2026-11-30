@@ -3038,6 +3038,20 @@
       "fields": []
     },
     {
+      "name": "codec_chain_admit_entry",
+      "kind": "codec",
+      "ref_section": "codecs",
+      "oracle_eligible": false,
+      "fields": []
+    },
+    {
+      "name": "codec_chain_admit",
+      "kind": "codec",
+      "ref_section": "codecs",
+      "oracle_eligible": false,
+      "fields": []
+    },
+    {
       "name": "codec_zenoh_value_slice",
       "kind": "codec",
       "ref_section": "codecs",

@@ -431,10 +431,9 @@ fn a_codec_that_holds_a_tag_except_codec_is_refused_where_that_codec_is() {
         assert!(detail.contains("tag-except"), "{lang:?}: {detail}");
         // The conformance schedule reads the same sentence, so no lane runs a
         // case of the chain where its backend refuses it.
-        let scheduled =
-            sce_build::codec_identity_dispatch_refusal_file(&chain, &[], &options, lang)
-                .expect("the chain reads")
-                .expect("the chain is a codec");
+        let scheduled = sce_build::codec_construct_refusal_file(&chain, &[], &options, lang)
+            .expect("the chain reads")
+            .expect("the chain is a codec");
         assert_eq!(scheduled.as_deref(), Some(detail.as_str()), "{lang:?}");
     }
     // Rust prints the construct, and so the chain that holds it.
@@ -447,7 +446,7 @@ fn a_codec_that_holds_a_tag_except_codec_is_refused_where_that_codec_is() {
         );
     }
     assert_eq!(
-        sce_build::codec_identity_dispatch_refusal_file(&chain, &[], &options, rust)
+        sce_build::codec_construct_refusal_file(&chain, &[], &options, rust)
             .expect("the chain reads"),
         Some(None)
     );

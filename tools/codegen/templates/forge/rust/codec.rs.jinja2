@@ -1117,6 +1117,18 @@ impl{{ view_variant_lifetime }} Default for {{ struct_name }}ViewVariant{{ view_
 /// How a view scans the chain `{{ s.field }}` (docs/adr/0173): where it ends,
 /// its depth, the bits of its entry's carrier that end it and the site its
 /// entries are shown to a hook at, as data the runtime's one scan reads.
+{% if s.admit %}
+/// What the chain `{{ s.field }}` admits of the entries it reads (docs/adr/0173):
+/// the identities it knows, ascending, each with what a second entry of it does;
+/// the bits of the entry's carrier an identity is; and the flag that marks an
+/// entry mandatory. A participant's read judges each entry by it before its
+/// hook is shown the entry.
+static {{ s.admit.name }}: {{ runtime_codec }}::ChainAdmit = {{ runtime_codec }}::ChainAdmit::new(
+    &[{% for k in s.admit.known %}({{ k.id }}, {{ runtime_codec }}::Repeat::{{ k.repeat }}){% if not loop.last %}, {% endif %}{% endfor %}],
+    {{ runtime_codec }}::Span { shift: {{ s.admit.id_shift }}, mask: {{ s.admit.id_mask }} },
+    {{ runtime_codec }}::Span::range({{ s.admit.mandatory }}, 1),
+);
+{% endif %}
 static {{ s.name }}: {{ runtime_codec }}::ChainScanTable = {{ runtime_codec }}::ChainScanTable::new(
     {{ runtime_codec }}::ChainSite { codec: "{{ s.codec }}", field: "{{ s.field }}" },
     {{ runtime_codec }}::ChainTable::new(
@@ -1127,7 +1139,8 @@ static {{ s.name }}: {{ runtime_codec }}::ChainScanTable = {{ runtime_codec }}::
         {{ s.inputs }},
     ),
     {{ s.carrier }},
-);
+){% if s.admit %}
+.admitting(&{{ s.admit.name }}){% endif %};
 {% endif %}
 {% endfor %}
 {# The walk the form held in place of a hot body scans a chain with a walk of

@@ -2528,11 +2528,12 @@ pub fn lang_supports_fixture(
             {
                 return Ok(false);
             }
-            // A construct of identity dispatch (docs/adr/0100 §1.1, §1.2), in
-            // the codec or in a codec it imports at any depth: scheduled
-            // exactly where the generator's refusal of it admits the codec, its
-            // imports resolved as the generator resolves them.
-            if !crate::forge::generator::prints_identity_dispatch(language) {
+            // A construct of identity dispatch (docs/adr/0100 §1.1, §1.2) or a
+            // chain's admission (docs/adr/0173 decision 5), in the codec or in
+            // a codec it imports at any depth: scheduled exactly where the
+            // generator's refusal of it admits the codec, its imports resolved
+            // as the generator resolves them.
+            if !crate::forge::generator::prints_every_codec_construct(language) {
                 // Go qualifies every import by its module, as the harness's
                 // own reads of a Go codec name it.
                 let options = crate::ForgeCompileOptions {
@@ -2540,13 +2541,9 @@ pub fn lang_supports_fixture(
                         .then(|| GO_CONFORMANCE_MODULE_PREFIX.to_string()),
                     ..crate::ForgeCompileOptions::default()
                 };
-                let refused = crate::codec_identity_dispatch_refusal_file(
-                    &scxml_path,
-                    &[],
-                    &options,
-                    language,
-                )
-                .map_err(|e| format!("fixture {}: {}", fixture.name, e.error))?;
+                let refused =
+                    crate::codec_construct_refusal_file(&scxml_path, &[], &options, language)
+                        .map_err(|e| format!("fixture {}: {}", fixture.name, e.error))?;
                 if refused.flatten().is_some() {
                     return Ok(false);
                 }

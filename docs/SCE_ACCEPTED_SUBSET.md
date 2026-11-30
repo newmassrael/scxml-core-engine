@@ -11948,7 +11948,27 @@ assertions is held to.
 
 ---
 
-## Appendix — `DiagnosticCode` index (619 codes)
+### §2.24 Which entries a chain admits — `unknown-mandatory` (ADR 0173)
+
+A `<sce:tlv-chain>` may state which entries it admits (SCE_FORGE.md §4.6.5):
+`unknown-mandatory="refuse"` with `mandatory-flag="<carrier>.<flag>"`, a one-bit
+flag of the carrier its `entry-id` reads, and one `<sce:known id repeat>` per
+identity it knows (at most 64; `repeat` is `last`, the default, or `refuse`).
+
+- **Accepted** on the Rust backend, which judges each entry in a view's read
+  before the chain's hook is shown it; the eager decode reads every entry.
+- **Refused by name** on every other backend, and in every document that
+  imports such a codec: `generate/unsupported-feature`. On Rust, a chain that
+  states admission and whose scan is no table (it carries a test of the entry
+  before it, or ends on a flag of another carrier than its identity) is refused
+  the same way.
+- **Validation**: `codec/chain-admission-incomplete` (a part without the head,
+  or the head without `mandatory-flag` or `entry-id`),
+  `codec/chain-known-id-duplicate`, `codec/chain-mandatory-flag-not-carrier-bit`
+  and `codec/chain-known-id-outside-identity`; a malformed value is
+  `validation/attribute-rule-violated` or `validation/invalid-attribute`.
+
+## Appendix — `DiagnosticCode` index (623 codes)
 
 This appendix is the **drift-guarded coverage target** for the
 `acceptance_doc_covers_every_code` test. Every slash-path string in
@@ -12161,6 +12181,10 @@ Codes that the author can avoid by writing a better SCXML /
 | `codec/variant-arm-inner-mid-undeclared` | Validation |
 | `codec/variant-dispatch-arm-tag-unmatched` | Validation |
 | `codec/constraint-on-derived-element` | Validation |
+| `codec/chain-admission-incomplete` | Validation |
+| `codec/chain-known-id-duplicate` | Validation |
+| `codec/chain-mandatory-flag-not-carrier-bit` | Validation |
+| `codec/chain-known-id-outside-identity` | Validation |
 | `codec/variant-no-default-arm` | Validation |
 | `codec/variant-feature-on-required-arm` | Validation |
 | `codec/variant-default-overlay-arm-not-declared` | Validation |

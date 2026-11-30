@@ -2020,6 +2020,20 @@ pub enum DiagnosticCode {
     #[serde(rename = "codec/constraint-on-derived-element")]
     CodecConstraintOnDerivedElement,
 
+    // ── docs/adr/0173 decision 5: a chain states which entries it admits.
+    //    A part of the statement stated without its head or the head without
+    //    a part, an identity known twice, a mark that is no one-bit flag of the
+    //    carrier the identity is read from, and an identity no entry has.
+    //    Stage = Validation. ──
+    #[serde(rename = "codec/chain-admission-incomplete")]
+    CodecChainAdmissionIncomplete,
+    #[serde(rename = "codec/chain-known-id-duplicate")]
+    CodecChainKnownIdDuplicate,
+    #[serde(rename = "codec/chain-mandatory-flag-not-carrier-bit")]
+    CodecChainMandatoryFlagNotCarrierBit,
+    #[serde(rename = "codec/chain-known-id-outside-identity")]
+    CodecChainKnownIdOutsideIdentity,
+
     // ── RFC variant-default-overlay: deploy.yaml
     //    `variant_defaults:` names a codec + arm value, but the codec
     //    has no <sce:variant> or its declared arms do not include the
@@ -4650,6 +4664,11 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         // a derived element
         CodecVariantDispatchArmTagUnmatched,
         CodecConstraintOnDerivedElement,
+        // docs/adr/0173 decision 5 — a chain's admission
+        CodecChainAdmissionIncomplete,
+        CodecChainKnownIdDuplicate,
+        CodecChainMandatoryFlagNotCarrierBit,
+        CodecChainKnownIdOutsideIdentity,
         // RFC variant-default-uniformity — every variant must mark a default arm
         CodecVariantNoDefaultArm,
         // docs/adr/0072 — an arm a build may leave out
@@ -5538,6 +5557,11 @@ impl DiagnosticCode {
             // ── A tag with flags left out, and a dispatch at every use of an
             //    import (SCE_FORGE.md §4.6, docs/adr/0100) ──
             CodecConstraintOnDerivedElement => Some("SCE Forge §4.6 + ADR 0100 §1.1"),
+            // ── Which entries a chain admits (SCE_FORGE.md §4.6.5, docs/adr/0173) ──
+            CodecChainAdmissionIncomplete
+            | CodecChainKnownIdDuplicate
+            | CodecChainMandatoryFlagNotCarrierBit
+            | CodecChainKnownIdOutsideIdentity => Some("SCE Forge §4.6.5 + ADR 0173 decision 5"),
             CodecVariantDispatchArmTagUnmatched => Some("SCE Forge §4.6 + ADR 0100 §1.2"),
             CodecUndeclaredEncodeRefusal
             | CodecEncodeMayFailWithoutRefusal
@@ -6546,6 +6570,10 @@ impl DiagnosticCode {
             | CodecVariantArmInnerMidUndeclared
             | CodecVariantDispatchArmTagUnmatched
             | CodecConstraintOnDerivedElement
+            | CodecChainAdmissionIncomplete
+            | CodecChainKnownIdDuplicate
+            | CodecChainMandatoryFlagNotCarrierBit
+            | CodecChainKnownIdOutsideIdentity
             | CodecVariantNoDefaultArm
             | CodecVariantFeatureOnRequiredArm
             | CodecVariantDefaultOverlayArmNotDeclared
@@ -7154,6 +7182,10 @@ impl DiagnosticCode {
             CodecVariantArmInnerMidUndeclared => "codec/variant-arm-inner-mid-undeclared",
             CodecVariantDispatchArmTagUnmatched => "codec/variant-dispatch-arm-tag-unmatched",
             CodecConstraintOnDerivedElement => "codec/constraint-on-derived-element",
+            CodecChainAdmissionIncomplete => "codec/chain-admission-incomplete",
+            CodecChainKnownIdDuplicate => "codec/chain-known-id-duplicate",
+            CodecChainMandatoryFlagNotCarrierBit => "codec/chain-mandatory-flag-not-carrier-bit",
+            CodecChainKnownIdOutsideIdentity => "codec/chain-known-id-outside-identity",
             CodecVariantNoDefaultArm => "codec/variant-no-default-arm",
             CodecVariantFeatureOnRequiredArm => "codec/variant-feature-on-required-arm",
             CodecVariantDefaultOverlayArmNotDeclared => {
@@ -10798,6 +10830,63 @@ fn validation_fields(e: &ValidationError) -> DiagnosticPayload {
             actual: Some(element.clone()),
             fix: None,
             key_fragments: vec![codec.clone(), element.clone(), declaration.clone()],
+        },
+        // docs/adr/0173 decision 5. What the chain needs beside what it states
+        // rides `expected`; whether to add it or drop what is stated is the
+        // author's, so no fix.
+        ValidationError::CodecChainAdmissionIncomplete {
+            codec,
+            chain,
+            stated,
+            missing,
+        } => DiagnosticPayload {
+            code: DiagnosticCode::CodecChainAdmissionIncomplete,
+            stage: Stage::Validation,
+            expected: Some(vec![missing.clone()]),
+            actual: Some(stated.clone()),
+            fix: None,
+            key_fragments: vec![codec.clone(), chain.clone(), stated.clone()],
+        },
+        // Which of the two the author keeps, and with which repeat rule, is
+        // theirs.
+        ValidationError::CodecChainKnownIdDuplicate { codec, chain, id } => DiagnosticPayload {
+            code: DiagnosticCode::CodecChainKnownIdDuplicate,
+            stage: Stage::Validation,
+            expected: None,
+            actual: Some(id.clone()),
+            fix: None,
+            key_fragments: vec![codec.clone(), chain.clone(), id.clone()],
+        },
+        // The one-bit flags of the carrier ride `expected`; which of them marks
+        // an entry mandatory is the protocol's, so no fix.
+        ValidationError::CodecChainMandatoryFlagNotCarrierBit {
+            codec,
+            chain,
+            flag,
+            candidates,
+            ..
+        } => DiagnosticPayload {
+            code: DiagnosticCode::CodecChainMandatoryFlagNotCarrierBit,
+            stage: Stage::Validation,
+            expected: (!candidates.is_empty()).then(|| candidates.clone()),
+            actual: Some(flag.clone()),
+            fix: None,
+            key_fragments: vec![codec.clone(), chain.clone(), flag.clone()],
+        },
+        // The bits an identity may set ride `expected`.
+        ValidationError::CodecChainKnownIdOutsideIdentity {
+            codec,
+            chain,
+            id,
+            mask,
+            ..
+        } => DiagnosticPayload {
+            code: DiagnosticCode::CodecChainKnownIdOutsideIdentity,
+            stage: Stage::Validation,
+            expected: Some(vec![format!("{mask:#x}")]),
+            actual: Some(id.clone()),
+            fix: None,
+            key_fragments: vec![codec.clone(), chain.clone(), id.clone()],
         },
         ValidationError::CodecRepeatCountRefsLaterField {
             codec,
@@ -19461,6 +19550,53 @@ mod tests {
                 .into(),
                 r#"{"v":1,"id":"fnv1a:b013936089198fb1","code":"codec/constraint-on-derived-element","stage":"validation","spec":"SCE Forge §4.6 + ADR 0100 §1.1","message":"codec 'push_message': <sce:tlv-chain id='exts' entry-flag-name=\"Z\"> states the flag 'header.Z' of 'push_ext_entry', and the tag of the variant of 'push_ext_entry' derives it; an element one declaration derives is stated by no other, so remove one of the two","expected":["the tag of the variant of 'push_ext_entry'"],"actual":"the flag 'header.Z' of 'push_ext_entry'"}"#,
             ),
+            // ── docs/adr/0173 decision 5 — which entries a chain admits ─
+            (
+                "forge/codec-chain-admission-incomplete",
+                ValidationError::CodecChainAdmissionIncomplete {
+                    codec: "push_message".into(),
+                    chain: "exts".into(),
+                    stated: "unknown-mandatory=\"refuse\"".into(),
+                    missing: "mandatory-flag".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:02de5fc24af90f95","code":"codec/chain-admission-incomplete","stage":"validation","spec":"SCE Forge §4.6.5 + ADR 0173 decision 5","message":"codec 'push_message': <sce:tlv-chain id='exts'> states unknown-mandatory=\"refuse\" without mandatory-flag; a chain's admission is unknown-mandatory=\"refuse\" with the mandatory-flag it reads and the entry-id its known identities are values of, and mandatory-flag and <sce:known> are parts of it","expected":["mandatory-flag"],"actual":"unknown-mandatory=\"refuse\""}"#,
+            ),
+            (
+                "forge/codec-chain-known-id-duplicate",
+                ValidationError::CodecChainKnownIdDuplicate {
+                    codec: "push_message".into(),
+                    chain: "exts".into(),
+                    id: "0x2".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:9b79bc79705f8127","code":"codec/chain-known-id-duplicate","stage":"validation","spec":"SCE Forge §4.6.5 + ADR 0173 decision 5","message":"codec 'push_message': <sce:tlv-chain id='exts'> knows the identity 0x2 more than once; each identity is named by one <sce:known>, which says its repeat rule","actual":"0x2"}"#,
+            ),
+            (
+                "forge/codec-chain-mandatory-flag-not-carrier-bit",
+                ValidationError::CodecChainMandatoryFlagNotCarrierBit {
+                    codec: "push_message".into(),
+                    chain: "exts".into(),
+                    flag: "header.enc".into(),
+                    carrier: "header".into(),
+                    entry: "push_ext_entry".into(),
+                    candidates: vec!["header.M".into(), "header.Z".into()],
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:81466fd1f995a520","code":"codec/chain-mandatory-flag-not-carrier-bit","stage":"validation","spec":"SCE Forge §4.6.5 + ADR 0173 decision 5","message":"codec 'push_message': <sce:tlv-chain id='exts'> mandatory-flag=\"header.enc\" names no one-bit flag of 'header', the carrier of 'push_ext_entry' its entry-id reads; the flag that marks an entry mandatory is one bit of the carrier its identity is read from","expected":["header.M","header.Z"],"actual":"header.enc"}"#,
+            ),
+            (
+                "forge/codec-chain-known-id-outside-identity",
+                ValidationError::CodecChainKnownIdOutsideIdentity {
+                    codec: "push_message".into(),
+                    chain: "exts".into(),
+                    id: "0x14".into(),
+                    why: "sets the mandatory flag 'header.M'".into(),
+                    mask: 0x6f,
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:91850e82de0c70ad","code":"codec/chain-known-id-outside-identity","stage":"validation","spec":"SCE Forge §4.6.5 + ADR 0173 decision 5","message":"codec 'push_message': <sce:tlv-chain id='exts'> knows the identity 0x14, which sets the mandatory flag 'header.M'; a known identity is a value of the chain's entry-id with the mandatory flag clear, within the bits 0x6f","expected":["0x6f"],"actual":"0x14"}"#,
+            ),
             // ── RFC variant-default-uniformity — no default arm declared ─
             (
                 "forge/codec-variant-no-default-arm",
@@ -23123,6 +23259,10 @@ mod tests {
             | CodecVariantArmInnerMidUndeclared
             | CodecVariantDispatchArmTagUnmatched
             | CodecConstraintOnDerivedElement
+            | CodecChainAdmissionIncomplete
+            | CodecChainKnownIdDuplicate
+            | CodecChainMandatoryFlagNotCarrierBit
+            | CodecChainKnownIdOutsideIdentity
             | CodecVariantDispatchBitWidthMismatch
             | CodecVariantDispatchArmsNotDistinguishableWithoutDefault
             | CodecVariantDispatchCarrierAfterEmbed
@@ -24550,6 +24690,10 @@ mod tests {
                 | CodecVariantArmInnerMidUndeclared
                 | CodecVariantDispatchArmTagUnmatched
                 | CodecConstraintOnDerivedElement
+                | CodecChainAdmissionIncomplete
+                | CodecChainKnownIdDuplicate
+                | CodecChainMandatoryFlagNotCarrierBit
+                | CodecChainKnownIdOutsideIdentity
                 | CodecVariantNoDefaultArm
                 | CodecVariantFeatureOnRequiredArm
                 | CodecVariantDefaultOverlayArmNotDeclared
@@ -24900,9 +25044,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            619,
+            623,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 619 distinct variants to match the DiagnosticCode \
+             expected 623 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -25730,6 +25874,10 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | CodecVariantArmInnerMidUndeclared
             | CodecVariantDispatchArmTagUnmatched
             | CodecConstraintOnDerivedElement
+            | CodecChainAdmissionIncomplete
+            | CodecChainKnownIdDuplicate
+            | CodecChainMandatoryFlagNotCarrierBit
+            | CodecChainKnownIdOutsideIdentity
             | CodecVariantNoDefaultArm
             | CodecVariantFeatureOnRequiredArm
             | CodecVariantDefaultOverlayArmNotDeclared

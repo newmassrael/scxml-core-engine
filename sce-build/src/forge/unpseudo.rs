@@ -45,8 +45,8 @@ use crate::forge::model::{
     DecodedField, DecodedFieldValue, DecodedValue, Endian, FlagDef, FlagInput, FoldBody,
     PeekByteSpec, PoolSharing, PresentIfPredicate, PresentIfScope, ProcedureAssign,
     ProcedureDoneParam, ProcedureHelper, ProcedureModel, ProcedureSendAction, ProcedureState,
-    ProcedureTransition, TestVector, TestVectorValue, TlvEntryFlagBind, TlvEntryId,
-    TlvTerminateStrategy, VariantArm,
+    ProcedureTransition, TestVector, TestVectorValue, TlvAdmission, TlvEntryFlagBind, TlvEntryId,
+    TlvKnown, TlvRepeat, TlvTerminateStrategy, VariantArm,
 };
 use crate::forge::model::{
     CapacitySource, CollectionOrdering, ConcurrencyMode, ConditionModel, Direction, EntryType,
@@ -2510,11 +2510,12 @@ fn parse_bit_size(w: &[&str], line: usize) -> Result<BitSize, ParseError> {
                     })
                 }
             },
-            // The identifier and the binds are clause lines of their own
-            // (`entry-id …`, `entry-flag-bind …`), filled in by
-            // `parse_codec_field`.
+            // The identifier, the binds and the admission are clause lines of
+            // their own (`entry-id …`, `entry-flag-bind …`, `admit …`), filled
+            // in by `parse_codec_field`.
             entry_id: None,
             entry_binds: Vec::new(),
+            admission: None,
         },
         other => {
             return Err(ParseError {
@@ -2961,6 +2962,83 @@ fn parse_codec_field(line: &Line<'_>, kids: &[&Line<'_>]) -> Result<CodecField, 
                     input: undo(input, k.number)?,
                     previous_entry_id,
                     previous_entry_id_text: (*value).to_string(),
+                    // A pseudocode line is not a row of the SCXML document.
+                    line: None,
+                });
+            }
+            // Which entries the chain admits (docs/adr/0173 decision 5): its
+            // head, then one identity it knows per line.
+            Some("admit") => {
+                let BitSize::TlvChain { admission, .. } = &mut f.bit_size else {
+                    return Err(ParseError {
+                        line: k.number,
+                        why: "`admit` belongs to a tlv-chain field".to_string(),
+                    });
+                };
+                let (
+                    Some("unknown-mandatory"),
+                    Some("refuse"),
+                    Some("mandatory-flag"),
+                    Some((carrier, flag)),
+                ) = (
+                    kw.get(1).copied(),
+                    kw.get(2).copied(),
+                    kw.get(3).copied(),
+                    kw.get(4).and_then(|spelled| spelled.split_once('.')),
+                )
+                else {
+                    return Err(ParseError {
+                        line: k.number,
+                        why: "`admit` needs `unknown-mandatory refuse mandatory-flag \
+                              <carrier>.<flag>`"
+                            .to_string(),
+                    });
+                };
+                *admission = Some(TlvAdmission {
+                    mandatory_carrier: undo(carrier, k.number)?,
+                    mandatory_flag: undo(flag, k.number)?,
+                    known: Vec::new(),
+                    // A pseudocode line is not a row of the SCXML document.
+                    line: None,
+                });
+            }
+            Some("known") => {
+                let BitSize::TlvChain {
+                    admission: Some(admission),
+                    ..
+                } = &mut f.bit_size
+                else {
+                    return Err(ParseError {
+                        line: k.number,
+                        why: "`known` follows the `admit` clause of a tlv-chain field".to_string(),
+                    });
+                };
+                let (Some(value), Some("repeat"), Some(repeat)) =
+                    (kw.get(1), kw.get(2).copied(), kw.get(3).copied())
+                else {
+                    return Err(ParseError {
+                        line: k.number,
+                        why: "`known` needs `<id> repeat <last|refuse>`".to_string(),
+                    });
+                };
+                let id = crate::source_literal::read_unsigned(value).ok_or_else(|| ParseError {
+                    line: k.number,
+                    why: format!("`{value}` is not an unsigned number"),
+                })?;
+                let repeat = match repeat {
+                    "last" => TlvRepeat::Last,
+                    "refuse" => TlvRepeat::Refuse,
+                    other => {
+                        return Err(ParseError {
+                            line: k.number,
+                            why: format!("`{other}` is not `last` or `refuse`"),
+                        })
+                    }
+                };
+                admission.known.push(TlvKnown {
+                    id,
+                    id_text: (*value).to_string(),
+                    repeat,
                     // A pseudocode line is not a row of the SCXML document.
                     line: None,
                 });

@@ -25,8 +25,8 @@ use sce_build::forge::model::{
     PresentIfScope, ProcedureAssign, ProcedureDoneParam, ProcedureHelper, ProcedureModel,
     ProcedureSendAction, ProcedureState, ProcedureTransition, RangeRule, RateOfChangeRule,
     ReassemblyConfig, SceType, TestVector, TestVectorValue, ThresholdMonitor, TimerModel,
-    TlvEntryFlagBind, TlvEntryId, TlvTerminateStrategy, TransformModel, ValidatorModel,
-    ValidatorRules, VariantArm, WorkerModel,
+    TlvAdmission, TlvEntryFlagBind, TlvEntryId, TlvKnown, TlvRepeat, TlvTerminateStrategy,
+    TransformModel, ValidatorModel, ValidatorRules, VariantArm, WorkerModel,
 };
 use sce_build::forge::pseudo::{render, Unsupported};
 use sce_build::forge::value_type::{Bound, ValueType};
@@ -986,6 +986,7 @@ fn a_codec_renders_every_field_it_can_carry() {
                     line: None,
                 },
             ],
+            admission: None,
         },
         endian: Some(Endian::Little),
         max_size: Some(64),
@@ -1142,9 +1143,11 @@ terminate entry-flag more
 /// A chain identifier that leaves flags out of its field: the field on the
 /// `entry-id` line, then one `entry-id-except` line per flag in the order the
 /// author listed them. The other shape of identifier — a single flag — is the
-/// whole-output case above, and carries no such line.
+/// whole-output case above, and carries no such line. The chain's admission
+/// (docs/adr/0173 decision 5) follows the identifier it reads: its head on one
+/// line, then one line per identity it knows, each as the author wrote it.
 #[test]
-fn a_chain_identifier_that_leaves_flags_out_renders_one_line_per_flag() {
+fn a_chain_identifier_that_leaves_flags_out_and_its_admission_render_one_line_each() {
     let chain = CodecField {
         id: "ext".to_string(),
         line: None,
@@ -1162,6 +1165,25 @@ fn a_chain_identifier_that_leaves_flags_out_renders_one_line_per_flag() {
                 except: vec!["Z".to_string(), "M".to_string()],
             }),
             entry_binds: Vec::new(),
+            admission: Some(TlvAdmission {
+                mandatory_carrier: "header".to_string(),
+                mandatory_flag: "M".to_string(),
+                known: vec![
+                    TlvKnown {
+                        id: 1,
+                        id_text: "0x1".to_string(),
+                        repeat: TlvRepeat::Last,
+                        line: None,
+                    },
+                    TlvKnown {
+                        id: 34,
+                        id_text: String::new(),
+                        repeat: TlvRepeat::Refuse,
+                        line: None,
+                    },
+                ],
+                line: None,
+            }),
         },
         endian: None,
         max_size: None,
@@ -1202,6 +1224,9 @@ terminate entry-flag Z
     entry-id header
     entry-id-except header.Z
     entry-id-except header.M
+    admit unknown-mandatory refuse mandatory-flag header.M
+    known 0x1 repeat last
+    known 34 repeat refuse
 "
     );
 }

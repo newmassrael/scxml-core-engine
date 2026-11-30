@@ -1666,8 +1666,8 @@ and may hold none (docs/adr/0065 §6 R7).
 
 A chain that ends only when the frame does (`terminate-on` not `entry-flag`)
 leaves nothing after it to gate, so `entry-id` on one is refused — unless it has
-an `<sce:entry-flag-bind>` (§4.6.3), which reads the identifier and needs no field
-after the chain.
+an `<sce:entry-flag-bind>` (§4.6.3) or states which entries it admits (§4.6.5),
+each of which reads the identifier and needs no field after the chain.
 
 #### 4.6.3 An entry codec that takes a flag
 
@@ -1996,6 +1996,58 @@ harness's schedule read one answer (`content_line_codec::refusal`). The vectors
 every backend is held to (`codec_content_line_event` in
 `numerical_reference.json`) are written by an independent model of this page
 (`tests/forge/conformance/content_line_model.py`).
+
+#### 4.6.5 Which entries a chain admits — `unknown-mandatory`
+
+A protocol's extension chain often says, per entry, whether its reader must
+understand it: an entry its reader does not know is skipped where it is not so
+marked, and refuses the whole message where it is. The chain states that rule
+once, as data (docs/adr/0173 decision 5):
+
+```xml
+<sce:tlv-chain id="extensions" type="entry" sce:byte="1" max-depth="4"
+               terminate-on="entry-flag" entry-flag-name="Z"
+               entry-id="header" entry-id-except="header.Z"
+               unknown-mandatory="refuse" mandatory-flag="header.M">
+  <sce:known id="0x1"/>
+  <sce:known id="0x2" repeat="refuse"/>
+</sce:tlv-chain>
+```
+
+An entry's identity is its `entry-id` (§4.6.2) with the mandatory flag clear.
+`mandatory-flag="<carrier>.<flag>"` names a one-bit flag of the carrier
+`entry-id` reads, the bit that marks an entry mandatory. Each `<sce:known>`
+names an identity the chain knows (decimal, `0x` or `0b`, at most 64), with
+what a second entry of it does: `repeat="last"` (the default) shows every
+occurrence in chain order, so a hook that keeps by identity holds the last;
+`repeat="refuse"` refuses the frame at the second occurrence. An entry of an
+identity the chain does not know is refused where it is marked mandatory and
+read past where it is not.
+
+**One statement.** `unknown-mandatory="refuse"` is the head; it states
+`mandatory-flag` and `entry-id`, and `mandatory-flag` and `<sce:known>` are its
+parts, stated with it or not at all (`codec/chain-admission-incomplete`). An
+identity named twice is `codec/chain-known-id-duplicate`. Where the import is
+resolved: a `mandatory-flag` that is no one-bit flag of the identity's carrier
+is `codec/chain-mandatory-flag-not-carrier-bit`, and a known identity with a
+bit outside the identity, or with the mandatory flag set, is
+`codec/chain-known-id-outside-identity`. A chain that ends with the frame may
+declare `entry-id` for its admission alone.
+
+**Who judges it.** The rule is a participant's of the traffic. A Rust view's
+read judges each entry before its chain hook is shown it (docs/adr/0130), in
+the chain's scan table (`ChainAdmit` beside the `ChainScanTable`): an unknown
+mandatory entry or a refused repeat is the frame's verdict,
+`CodecError::ChainEntryRefused`; an unknown entry not marked mandatory is read
+past, counted in the list as the walk yields it, and not shown. A hook that
+reads for an observer of the traffic says so (`ChainHook::ADMITS = false`) and
+is shown every entry; a read with no hook reads as a participant. The eager
+decode reads what the peer sent, every entry, as an observer does. Only the
+Rust backend shows a chain's entries to a hook, so every other backend refuses
+a codec that states admission, and every document that imports one, by name
+(`generate/unsupported-feature`). The Rust backend refuses one whose scan reads
+no table (a chain that carries a test of the entry before it, or whose end flag
+is of another carrier than its identity) by name as well.
 
 ### 4.7 validator
 
