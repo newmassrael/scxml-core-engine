@@ -10238,7 +10238,7 @@
               "type": "null"
             }
           ],
-          "description": "`sce:direction` under `datamodel=\"sce-static\"`: `out` publishes the variable — the host reads it and the snapshot carries it — and `internal`, the default, keeps it the machine's own. `None` under any other data model, where the attribute is the authoring tool's input/output declaration and the model does not carry it."
+          "description": "`sce:direction` under `datamodel=\"sce-static\"`: `out` publishes the variable — the host reads it and the snapshot carries it — and `internal`, the default, keeps it the machine's own. `in` declares an input (docs/adr/0172, D1): a value the host holds and the machine reads, sampled once when each turn opens (D2), with no value of the document's, written by no statement and held by no saved state ([`Self::is_input`]). `None` under any other data model, where the attribute is the authoring tool's input/output declaration and the model does not carry it."
         },
         "expr": {
           "type": "string"
