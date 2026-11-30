@@ -4387,6 +4387,10 @@ documents generate unchanged.
 - Amended by: ADR 0172 (D3, steps 2 and 3 of its order of work): `_x.now_ms`, the
   instant a turn opened at, is the platform's variable under `_x` beside
   `_x.limits` and `_x.principal` ("The turn's instant", below).
+- Amended by: ADR 0172 (D4, step 4 of its order of work): the Interpreter reads an
+  input and `_x.now_ms` from the sample it takes as each turn opens, its native
+  action host asked for each input by name, and a replay scenario states what the
+  host holds (`inputs`, "A scenario of a static machine", below).
 
 §3.2 permits "other platform-defined values" of `datamodel`, and
 `sce-static` is the one SCE defines: a statically typed data model whose
@@ -7475,9 +7479,11 @@ that comes due at the instant `t` however late the turn ran. A variable's initia
 does not read it: the machine is built before any turn opens, and such a read is refused
 at the expression (`scxml/static-datamodel-rule`). A Rust machine reads it from its
 policy, which the engine hands the turn's reading as the turn opens
-(`StatePolicy::open_turn`). Every other backend, and the Interpreter's lowering, refuses
-a document that reads it by name (`generate/unsupported-feature`, naming docs/adr/0172)
-until its own step of that record's order of work.
+(`StatePolicy::open_turn`). The Interpreter reads it from the sample it takes as each
+turn opens, the reading of the scheduler's clock every delay of the turn is counted from
+("An input the host provides", below). Every other backend refuses a document that reads
+it by name (`generate/unsupported-feature`, naming docs/adr/0172) until its own step of
+that record's order of work.
 
 **A value the deployment supplies: `sce:from="deployment"`** (docs/adr/0109, D12).
 `<data id="limits" sce:type="record:ServerLimits" sce:from="deployment"/>` declares a
@@ -7554,13 +7560,26 @@ input is and answering a value of its type (`fn heard_ms(&self) -> u64`), which 
 policy asks once per turn in `StatePolicy::open_turn`; an input whose name a host action
 of the machine also takes is refused as `validation/colliding-code-identifier`. A machine
 that has an input or reads `_x.now_ms` is outside the compiled class (docs/adr/0159) until
-ADR 0168's stage 2 gives the compiled form a sample of its own (docs/adr/0172, D5). Every
-other backend, and the Interpreter's lowering, refuses an input by name
+ADR 0168's stage 2 gives the compiled form a sample of its own (docs/adr/0172, D5). The
+Interpreter takes the sample as each turn opens, before anything of the turn runs: its
+native action host answers each input the document declares, asked by name once
+(`INativeActionHost::inputValue`, an integer as `int64_t`, one past `INT64_MAX` as the
+text of its digits, a `bool` and an enum's variant by its name), and the engine writes
+the answers and the turn's instant into the script engine's global `SceTurn`. The
+lowering reads `_x.now_ms` as `SceTurn.now_ms` and an input through the library's
+`input`, which holds the host's answer to the input's type and fails, as an expression
+that cannot be evaluated, for an input the host answered no value of; the `<data>` that
+installs the library declares the document's inputs (`SceTurnInputs`, an empty list for a
+document that reads the instant alone), and an input's own `<data>` is no variable of the
+lowered document. A turn is a call of the host into the machine (the start, an event, a
+posted input, an ending a host reports, a stop), and a call made inside a running turn
+finds the sample taken. Every other backend refuses an input by name
 (`generate/unsupported-feature`, naming docs/adr/0172) until its own step of that record's
 order of work. `sce-build/tests/a_statechart_reads_its_inputs_and_the_turns_instant.rs`
-holds the rules, and
+holds the rules,
 `backends/rust/tests/tests/a_lease_expires_one_lease_after_its_peer_was_last_heard.rs`
-runs a lease re-armed lazily on a manual clock.
+runs a lease re-armed lazily on a manual clock, and `scenarios/static_lease.json` runs it
+on the Interpreter and on Rust alike, the clock moved in coarse steps.
 
 **The person behind an instance: `sce:principal`, `_x.principal` and `_x.quoted`**
 (docs/adr/0116, D3 and D4).
@@ -9429,6 +9448,7 @@ first three of the six steps of
 | `machine` | scenario | the fixture the scenario drives, by its stem, or a statechart of the standard library, by its library name without `.scxml` (`sce:std/shared/record_list`), whose machine is generated under the last segment of it; several scenarios may drive one (`static_timers_stop` drives `static_timers`), so a scenario is told by its file name |
 | `about` | scenario | prose for the reader; no driver reads it |
 | `router` | scenario | `false` for a machine whose host attached no link (docs/adr/0046): its driver registers no Mesh router and no factory for its children, so every send to a peer is refused where it is made, as `error.execution`; such a scenario states no `sent` and no step's `invoke`, and a driver that records sends refuses it. Absent or `true` is the recording router every other scenario has |
+| `inputs` | scenario | what the machine's host holds for each of its inputs as the machine starts (docs/adr/0172, D4), by the input's name: a whole number, `true` or `false`, or an enum's variant by its declared name; the start's turn reads it. A name the machine declares no input of is refused. Rust and the Interpreter give their host these values; a driver that gives none refuses the scenario |
 | `steps` | scenario | the steps, in order; a scenario with none judges nothing |
 | `note` | step | prose, shown when the step fails |
 | `event` | step | an external event, by the name the document gives it; a name no event of the machine matches (W3C SCXML 3.12.1) fails the step unless `dropped` is true |
@@ -9436,6 +9456,7 @@ first three of the six steps of
 | `data` | step | the event's payload as JSON, from which the machine lifts the typed fields its schema names; `null` is an absent value, and stands only for a field the schema declares `optional<T>` |
 | `dropped` | step | `true` when the step expects the machine to drop the event because none of its events matches the name |
 | `advance_ms` | step | moves the machine's manual clock on by that many milliseconds and runs what came due |
+| `inputs` | step | what the machine's host holds for each input it names from this step on, as the scenario's `inputs` writes it, set before the step's event or time, so every turn the step opens reads it and every later one until a step sets another (docs/adr/0172, D4); it goes with an event, with time or with neither |
 | `restore` | step | `true`: before the step's event or time, the driver saves the machine, discards it, and restores it from the text on a machine built as the first was, with the driver's own registrations made on it again (docs/adr/0045). A restore is meant to change nothing a scenario can see, so every expected value is the one a run without it holds. The Rust driver runs it; a scenario that holds one drives a machine only Rust lowers until each other backend's format-2 step, and the Interpreter, which does not save, skips such a scenario and counts it |
 | `expect` | step | what the machine holds after the step, below; every step has one |
 | `state` | expect | the atomic state the machine is in |
@@ -10250,7 +10271,8 @@ statechart the scenario names by its library name, which is read from the librar
 the names are held to the document too: the machine's stem, each event the scenario
 sends the machine itself (one no event the document writes, and no transition's
 descriptor, matches is dropped by every engine, so it is refused unless the step
-says `"dropped": true`), and each state and variable it expects. A scenario of the
+says `"dropped": true`), each state and variable it expects, and each input it gives
+the machine's host a value of (`unknown-input`). A scenario of the
 standard host features (`tests/host_features/scenarios`, docs/SCE_HOST_FEATURES.md)
 is its own dialect, `host-features`: its steps give the reference host directives
 (`host`) and expect what the host was asked and holds (`host_invokes`, `host_state`),

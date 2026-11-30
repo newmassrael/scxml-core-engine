@@ -5,7 +5,12 @@
   downstream bare-metal consumer whose merged transport chart re-arms a lease and a keep-alive lazily: a receipt
   stores one word in the host's row and touches neither the machine nor a timer, and the timer event, when it comes
   due, reads that word and either re-arms for the time left or expires.
-- Landed: nothing. No step of "Order of work" is built.
+- Landed: steps 2 to 4 of "Order of work". The parser, the checks and the manifest's list; Rust's table form
+  (`StatePolicy::open_turn`); and the Interpreter, whose lowering reads `_x.now_ms` and each input from the sample
+  the engine takes as each turn opens (`ActionExecutorImpl::openTurn`, the host asked by name through
+  `INativeActionHost::inputValue`), with the scenario member `inputs` (a scenario's, as the machine starts, and a
+  step's, from that step on). `scenarios/static_lease.json` holds the Interpreter and Rust to one answer. Steps 5
+  to 7 are not built.
 - Amended 2026-11-30: D1a, an input's declared range, at the consumer's request.
 - Date: 2026-11-30
 - Amends (each gains an "Amended by: ADR 0172" line in the landing that moves it):
