@@ -560,6 +560,8 @@ pub mod payload_reading;
 pub mod place;
 pub mod policy;
 // Documented by the module's own `//!`; see `payload_reading` above for why no `///` here.
+pub mod ranged;
+// Documented by the module's own `//!`; see `payload_reading` above for why no `///` here.
 #[cfg(feature = "record-cbor")]
 pub mod record_cbor;
 /// A `datamodel="sce-static"` machine's whole state, saved and restored as
@@ -708,6 +710,12 @@ pub use log;
 /// spelled from the module that defines it rather than added to that list.
 pub use payload_reading::PayloadReading;
 pub use policy::{CurrentEventData, LentBreach, StatePolicy};
+// docs/adr/0172, D1a: the integer a host hands for an input that declares a
+// range, named at the crate root because every generated host interface of such
+// an input spells it.
+pub use ranged::{
+    RangedI16, RangedI32, RangedI64, RangedI8, RangedU16, RangedU32, RangedU64, RangedU8,
+};
 pub use sched_send_id::{ElidedSendId, ScheduledSendIdLike};
 pub use scheduler_storage::{NoDelayedSends, SchedulerStorage};
 /// docs/adr/0096: why a machine's script session could not be established,
