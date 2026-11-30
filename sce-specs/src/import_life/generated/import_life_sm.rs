@@ -1826,9 +1826,10 @@ pub type ImportLifeMachine = ImportLifeCompiled;
 // guard and content, as one function of the policy that the effects below
 // call (docs/adr/0159). A block of content is one labelled block, as the
 // engine's hooks write it (rust/entry_exit_actions.rs.jinja2), and `block_flow`
-// is what the block knows of its own end. A machine that keeps time hands
-// each content function its run's clock and delayed-send queue as `engine`
-// (docs/adr/0168, stage 2).
+// is what the block knows of its own end. A machine that keeps time or
+// completes a macrostep hands each content function its run as `engine`,
+// which arms and cancels on its delayed-send queue and raises on its internal
+// queue (docs/adr/0168, stage 2).
 impl ImportLifePolicy {
     fn sce_content_0(&mut self) {
         'action_block: {
@@ -1951,7 +1952,7 @@ impl ImportLifeCompiled {
     /// the reactive turn (docs/adr/0148), which the runtime answers from the
     /// tables and the policy, so the generator's class and the runtime's
     /// cannot part in silence.
-    const REACTIVE: () = assert!(
+    const CLASS: () = assert!(
         <ImportLifePolicy as ::sce_rust_runtime::StatePolicy>::REACTIVE_TURN,
         "the document of a compiled machine takes the reactive turn (docs/adr/0148)"
     );
@@ -1959,7 +1960,7 @@ impl ImportLifeCompiled {
     /// A machine over `policy` that has not started, as `Engine::new` builds
     /// one. A `const fn`, so a bare-metal program can place one in a `static`.
     pub const fn new(policy: ImportLifePolicy) -> Self {
-        let () = Self::REACTIVE;
+        let () = Self::CLASS;
         Self {
             policy,
             run: ::sce_rust_runtime::CompiledRun::new(ImportLifeState::Pending),
