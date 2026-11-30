@@ -36,6 +36,7 @@ namespace {
 
 namespace Wrapping = ::SCE::Forge::Wrapping;
 namespace Saturating = ::SCE::Forge::Saturating;
+namespace Lattice = ::SCE::Forge::Lattice;
 
 int failures = 0;
 
@@ -97,6 +98,17 @@ static_assert(SCE::Forge::Saturating::sub<std::uint32_t>(5, kElapsed) == 0);
 static_assert(SCE::Forge::Wrapping::mul<std::uint16_t>(65535, 65535) == 1);
 static_assert(SCE::Forge::Saturating::mul<std::int64_t>(kMin<std::int64_t>, -1) == kMax<std::int64_t>);
 static_assert(SCE::Forge::Wrapping::neg<std::int8_t>(-128) == -128);
+
+// The lattice family (SCE_FORGE.md §3.4.2) returns its own type, a value and
+// not a reference, and is `noexcept` and `constexpr` as the others are. The
+// shape the generator writes for the consumer's floor of a remaining time,
+// `max(saturatingSub(timeout, spent), 1)`, evaluated at compile time.
+static_assert(std::is_same_v<decltype(Lattice::max<std::uint8_t>(0, 0)), std::uint8_t> &&
+              std::is_same_v<decltype(Lattice::min<std::int64_t>(0, 0)), std::int64_t>);
+static_assert(noexcept(Lattice::max<std::uint32_t>(0, 0)) && noexcept(Lattice::min<std::int16_t>(0, 0)));
+static_assert(SCE::Forge::Lattice::max<std::uint32_t>(SCE::Forge::Saturating::sub<std::uint32_t>(100, 250), 1) == 1);
+static_assert(SCE::Forge::Lattice::max<std::uint32_t>(SCE::Forge::Saturating::sub<std::uint32_t>(250, 100), 1) == 150);
+static_assert(SCE::Forge::Lattice::min<std::int64_t>(kMin<std::int64_t>, kMax<std::int64_t>) == kMin<std::int64_t>);
 
 // ---------------------------------------------------------------------------
 // The definition, computed by another route
@@ -504,6 +516,37 @@ void aShiftIsItsExactResultReducedToItsWidth() {
     EXPECT(f.error() == SCE::Forge::AlgorithmError::OutOfRange, true);
 }
 
+// max and min (SCE_FORGE.md §3.4.2): the greater and the lesser of two values,
+// over every pair of 8-bit values against the order of `int`, and at the
+// bounds of every wider type, where a comparison made across a signedness or a
+// narrowing would answer the other operand.
+void maxAndMinAreTheGreaterAndTheLesserOperand() {
+    for (int a = 0; a < 256; ++a) {
+        for (int b = 0; b < 256; ++b) {
+            const auto ua = static_cast<std::uint8_t>(a);
+            const auto ub = static_cast<std::uint8_t>(b);
+            const auto sa = static_cast<std::int8_t>(a - 128);
+            const auto sb = static_cast<std::int8_t>(b - 128);
+            gridCase("Lattice::max", "uint8", a, b, Lattice::max<std::uint8_t>(ua, ub), a < b ? b : a);
+            gridCase("Lattice::min", "uint8", a, b, Lattice::min<std::uint8_t>(ua, ub), b < a ? b : a);
+            gridCase("Lattice::max", "int8", sa, sb, Lattice::max<std::int8_t>(sa, sb), a < b ? b - 128 : a - 128);
+            gridCase("Lattice::min", "int8", sa, sb, Lattice::min<std::int8_t>(sa, sb), b < a ? b - 128 : a - 128);
+        }
+    }
+    EXPECT(Lattice::max<std::uint16_t>(kMax<std::uint16_t>, 0), kMax<std::uint16_t>);
+    EXPECT(Lattice::min<std::uint32_t>(kMax<std::uint32_t>, 1u), 1u);
+    EXPECT(Lattice::max<std::uint64_t>(kMax<std::uint64_t>, kMax<std::uint64_t> - 1), kMax<std::uint64_t>);
+    EXPECT(Lattice::min<std::uint64_t>(kMax<std::uint64_t>, kMax<std::uint64_t> - 1), kMax<std::uint64_t> - 1);
+    EXPECT(Lattice::max<std::int16_t>(kMin<std::int16_t>, -1), -1);
+    EXPECT(Lattice::max<std::int32_t>(kMin<std::int32_t>, 0), 0);
+    EXPECT(Lattice::min<std::int32_t>(-1, 1), -1);
+    EXPECT(Lattice::max<std::int64_t>(kMin<std::int64_t>, kMax<std::int64_t>), kMax<std::int64_t>);
+    EXPECT(Lattice::max<std::int64_t>(-5, -5), -5);
+    std::uint32_t n = 3;
+    EXPECT(Lattice::max<std::uint32_t>(n++, 0u), 3u);
+    EXPECT(n, 4u);
+}
+
 }  // namespace
 
 int main() {
@@ -513,6 +556,7 @@ int main() {
     theSignedWidthsWrapAndSaturateAtTheirBounds();
     aCheckedUint32ProductPastInt64IsReported();
     aShiftIsItsExactResultReducedToItsWidth();
+    maxAndMinAreTheGreaterAndTheLesserOperand();
     if (failures != 0) {
         std::fprintf(stderr, "%d failure(s)\n", failures);
         return 1;
