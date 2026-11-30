@@ -37,6 +37,21 @@
     a block that several effects run is written once and the compiler decides
     where a copy of it is the smaller.
 
+    A document that keeps time (`compiled.timed`: its content arms or cancels
+    a delayed send to the machine itself, or it samples a turn, an input its
+    host provides or the turn's instant) runs each host call as one turn, as
+    the engine does (docs/adr/0168, stage 2; docs/adr/0172, D2, D3 and D5): the
+    turn opens with one reading of the machine's clock, latched for everything
+    it arms and judges, and the policy's sample taken from that reading; the
+    content arms and cancels on the run's delayed-send queue, which each of the
+    policy's content functions is handed as `engine`, the name the action
+    templates call it by; `tick` takes the due events earliest first and one
+    at a time through the same door and selection; and the run answers the
+    engine's names for time (`set_clock`, `now_ms`, `next_ready_at`,
+    `time_until_next_scheduled_ms`, `advance_time_ms`). Every block of
+    content is one labelled block, as the engine's hooks write it, so the
+    action templates end it where they end the engine's.
+
     A host names the machine by the alias, whichever form it is, and the
     constant beside it says which.
 #}
@@ -44,6 +59,10 @@
 {% set form_ident = (machine_name | to_snake_case | upper) ~ "_FORM" %}
 {% set compiled_policy = machine_name ~ "Policy" ~ policy_generics_use %}
 {% set compiled_event_data = "<" ~ compiled_policy ~ " as ::sce_rust_runtime::StatePolicy>::EventData<'_>" %}
+{% set timed = compiled and compiled.timed %}
+{% set compiled_run = "::sce_rust_runtime::CompiledRun<" ~ machine_name ~ "State, " ~ machine_name ~ "Event" ~ (", ::sce_rust_runtime::CompiledClock<" ~ compiled_policy ~ ">" if timed else "") ~ ">" %}
+{% set engine_param = (", engine: &mut ::sce_rust_runtime::CompiledClock<Self>" if timed else "") %}
+{% set engine_arg = ("self.run.clock_mut()" if timed else "") %}
 
 // ======================================================================
 // The machine a host names (docs/adr/0159)
@@ -61,41 +80,73 @@ pub type {{ machine_name }}Machine{{ policy_generics_use }} = {{ machine_name }}
 
 // Each state's onentry, onexit and initial content, and each transition's
 // guard and content, as one function of the policy that the effects below
-// call (docs/adr/0159).
+// call (docs/adr/0159). A block of content is one labelled block, as the
+// engine's hooks write it (rust/entry_exit_actions.rs.jinja2), and `block_flow`
+// is what the block knows of its own end. A machine that keeps time hands
+// each content function its run's clock and delayed-send queue as `engine`
+// (docs/adr/0168, stage 2).
 impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }} {
 {% for function in compiled.enter %}
-    fn sce_enter_{{ function.number }}(&mut self) {
+    fn sce_enter_{{ function.number }}(&mut self{{ engine_param }}) {
 {% for block in model.states[function.id].on_entry_blocks %}
+        'action_block: {
+{% with block_flow = namespace(ended=false) %}
 {% for action in block %}
-{% include 'actions/' ~ action.type ~ '.rs.jinja2' %}
+{% if not block_flow.ended %}
+            {% with in_action_block=true %}{% include 'actions/' ~ action.type ~ '.rs.jinja2' %}{% endwith %}
+
+{% endif %}
 {% endfor %}
+{% endwith %}
+        }
 {% endfor %}
     }
 
 {% endfor %}
 {% for function in compiled.initial %}
-    fn sce_initial_{{ function.number }}(&mut self) {
+    fn sce_initial_{{ function.number }}(&mut self{{ engine_param }}) {
+        'action_block: {
+{% with block_flow = namespace(ended=false) %}
 {% for action in model.states[function.id].initial_transition_actions %}
-{% include 'actions/' ~ action.type ~ '.rs.jinja2' %}
+{% if not block_flow.ended %}
+            {% with in_action_block=true %}{% include 'actions/' ~ action.type ~ '.rs.jinja2' %}{% endwith %}
+
+{% endif %}
 {% endfor %}
+{% endwith %}
+        }
     }
 
 {% endfor %}
 {% for function in compiled.exit %}
-    fn sce_exit_{{ function.number }}(&mut self) {
+    fn sce_exit_{{ function.number }}(&mut self{{ engine_param }}) {
 {% for block in model.states[function.id].on_exit_blocks %}
+        'action_block: {
+{% with block_flow = namespace(ended=false) %}
 {% for action in block %}
-{% include 'actions/' ~ action.type ~ '.rs.jinja2' %}
+{% if not block_flow.ended %}
+            {% with in_action_block=true %}{% include 'actions/' ~ action.type ~ '.rs.jinja2' %}{% endwith %}
+
+{% endif %}
 {% endfor %}
+{% endwith %}
+        }
 {% endfor %}
     }
 
 {% endfor %}
 {% for function in compiled.contents %}
-    fn sce_content_{{ function.number }}(&mut self) {
+    fn sce_content_{{ function.number }}(&mut self{{ engine_param }}) {
+        'action_block: {
+{% with block_flow = namespace(ended=false) %}
 {% for action in model.states[function.source].transitions[function.index].actions %}
-{% include 'actions/' ~ action.type ~ '.rs.jinja2' %}
+{% if not block_flow.ended %}
+            {% with in_action_block=true %}{% include 'actions/' ~ action.type ~ '.rs.jinja2' %}{% endwith %}
+
+{% endif %}
 {% endfor %}
+{% endwith %}
+        }
     }
 
 {% endfor %}
@@ -119,9 +170,18 @@ impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }}
 /// `transition-observer` feature, each transition it takes, by the names
 /// `EngineState` answers them. It links none of the engine: one event is the
 /// door every delivery meets and one `match` on the state and the event.
+{% if timed %}
+///
+/// Its document keeps time (docs/adr/0168, stage 2): each host call is one
+/// turn, as the engine's, opened with one reading of the clock and the
+/// policy's sample of the turn, and `tick` and `advance_time_ms` take the
+/// delayed events that have come due as `Engine` takes them. Through `Deref`
+/// it answers `set_clock`, `now_ms`, `next_ready_at` and
+/// `time_until_next_scheduled_ms` as `Engine` answers them.
+{% endif %}
 pub struct {{ machine_name }}Compiled{{ policy_generics_decl }} {
     policy: {{ machine_name }}Policy{{ policy_generics_use }},
-    run: ::sce_rust_runtime::CompiledRun<{{ machine_name }}State, {{ machine_name }}Event>,
+    run: {{ compiled_run }},
 }
 
 impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use }} {
@@ -167,9 +227,19 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
     /// document's initial transition enters are entered in entry order. A run
     /// whose entry reaches a top-level final ends at once. Its start cannot be
     /// refused: the document needs no script engine.
+{% if timed %}
+    /// The entry is one turn, as `Engine::initialize`'s, and nothing an
+    /// earlier run armed waits for the new one.
+{% endif %}
     pub fn initialize(&mut self) -> Result<(), ::core::convert::Infallible> {
+{% if timed %}
+        self.sce_open_turn();
+{% endif %}
         self.run.start();
         self.sce_effect_{{ compiled.initial_effect }}();
+{% if timed %}
+        self.sce_close_turn();
+{% endif %}
         Ok(())
     }
 
@@ -203,6 +273,20 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
             self.run.refuse(event);
             return;
         }
+{% if timed %}
+        self.sce_open_turn();
+        self.run.clock_mut().note_step();
+        self.sce_take(event, lent);
+        self.sce_close_turn();
+    }
+
+    /// What the machine does with `event` and the data `lent` with it inside
+    /// an open turn: the door the engine holds the delivery to, then the
+    /// selection for what it delivers. One body for the deliveries a host
+    /// makes and the delayed events a tick takes, which the engine takes
+    /// through its external queue, the door and the selection alike.
+    fn sce_take(&mut self, event: {{ machine_name }}Event, lent: ::core::option::Option<{{ compiled_event_data }}>) {
+{% endif %}
         match ::sce_rust_runtime::compiled::door::<{{ compiled_policy }}>(event, lent) {
             ::sce_rust_runtime::compiled::Door::Delivered(held) => {
                 let sce_event_data = <{{ compiled_policy }} as ::sce_rust_runtime::StatePolicy>::event_data(&held);
@@ -267,6 +351,58 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
         }
         self.run.exit();
     }
+{% if timed %}
+
+    /// Take the delayed events that have come due, as `Engine::tick` takes
+    /// them: one turn, opened with one reading of the clock and the policy's
+    /// sample of the turn; each event due at that reading taken earliest
+    /// deadline first and one at a time, through the door every delivery
+    /// meets and the selection, so a transition one takes may cancel a later
+    /// one before it is taken; until none is due, the run ends, or the budget
+    /// of events due at the reading itself is spent. A tick of a machine that
+    /// is not running opens its turn and takes nothing.
+    pub fn tick(&mut self) {
+        self.sce_open_turn();
+        self.run.clock_mut().note_tick();
+        if self.run.is_running() {
+            let mut sce_due_now: u32 = 0;
+            while let ::core::option::Option::Some(event) = self.run.clock_mut().pop_due(&mut sce_due_now) {
+                self.sce_take(event, ::core::option::Option::None);
+                if !self.run.is_running() {
+                    break;
+                }
+            }
+        }
+        self.sce_close_turn();
+    }
+
+    /// Move the machine's host-owned clock forward by `ms` and take what that
+    /// made due, as `Engine::advance_time_ms` does.
+    ///
+    /// # Panics
+    ///
+    /// If the machine's clock is not `SceClock::Manual`: the caller believes
+    /// it owns time and it does not.
+    pub fn advance_time_ms(&mut self, ms: u64) {
+        self.run.advance_clock(ms);
+        self.tick();
+    }
+
+    /// Open a turn, as `Engine` opens one: one reading of the clock, latched
+    /// for everything the turn arms and judges, and the policy's sample of the
+    /// turn taken from it (docs/adr/0172, D2 and D3).
+    #[inline]
+    fn sce_open_turn(&mut self) {
+        let now_ms = self.run.clock_mut().open_turn();
+        <{{ compiled_policy }} as ::sce_rust_runtime::StatePolicy>::open_turn(&mut self.policy, now_ms);
+    }
+
+    /// Close the turn `sce_open_turn` opened.
+    #[inline]
+    fn sce_close_turn(&mut self) {
+        self.run.clock_mut().close_turn();
+    }
+{% endif %}
 {% for effect in compiled.effects %}
 
     fn sce_effect_{{ loop.index0 }}(&mut self) {
@@ -274,7 +410,7 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
         self.sce_exits_{{ effect.exits }}();
 {% endif %}
 {% if effect.content is not none %}
-        self.policy.sce_content_{{ effect.content }}();
+        self.policy.sce_content_{{ effect.content }}({{ engine_arg }});
 {% endif %}
 {% if effect.entries is not none %}
         self.sce_entries_{{ effect.entries }}();
@@ -293,7 +429,7 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
 
     fn sce_exits_{{ loop.index0 }}(&mut self) {
 {% for exit in chain %}
-        self.policy.sce_exit_{{ exit }}();
+        self.policy.sce_exit_{{ exit }}({{ engine_arg }});
 {% endfor %}
     }
 {% endfor %}
@@ -302,10 +438,10 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
     fn sce_entries_{{ loop.index0 }}(&mut self) {
 {% for entry in path %}
 {% if entry.enter %}
-        self.policy.sce_enter_{{ entry.state }}();
+        self.policy.sce_enter_{{ entry.state }}({{ engine_arg }});
 {% endif %}
 {% if entry.initial %}
-        self.policy.sce_initial_{{ entry.state }}();
+        self.policy.sce_initial_{{ entry.state }}({{ engine_arg }});
 {% endif %}
 {% endfor %}
     }
@@ -313,7 +449,7 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
 }
 
 impl{{ policy_generics_decl }} ::core::ops::Deref for {{ machine_name }}Compiled{{ policy_generics_use }} {
-    type Target = ::sce_rust_runtime::CompiledRun<{{ machine_name }}State, {{ machine_name }}Event>;
+    type Target = {{ compiled_run }};
 
     fn deref(&self) -> &Self::Target {
         &self.run
