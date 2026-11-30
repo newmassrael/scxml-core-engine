@@ -748,6 +748,55 @@ fn forge_c11_algorithm_tick_until_due() {
     );
 }
 
+// ── SCE_FORGE.md §3.4.2: max and min ──
+// `algorithm_remaining_wait` holds what remains of a timeout at least 1,
+// `max(saturatingSub(timeout, spent), 1)`: a plain value on every backend,
+// `max` written as each lowers it (Rust's `Ord`, Go's and Python's builtin,
+// Kotlin's `maxOf`, the C and C++ runtimes' lattice helpers, whose header the
+// file then includes), and the literal at the operation's type.
+
+#[test]
+fn forge_rust_algorithm_remaining_wait() {
+    assert_standalone_forge_rust("algorithm_remaining_wait", "algorithm_remaining_wait.rs");
+}
+
+#[test]
+fn forge_kotlin_algorithm_remaining_wait() {
+    assert_standalone_forge_kotlin("algorithm_remaining_wait", "AlgorithmRemainingWait.kt");
+}
+
+#[test]
+fn forge_cpp_algorithm_remaining_wait() {
+    assert_standalone_forge("algorithm_remaining_wait", "algorithm_remaining_wait.h");
+}
+
+#[test]
+fn forge_go_algorithm_remaining_wait() {
+    assert_standalone_forge_lang(
+        "algorithm_remaining_wait",
+        "algorithm_remaining_wait.go",
+        sce_build::generator::Language::Go,
+    );
+}
+
+#[test]
+fn forge_python_algorithm_remaining_wait() {
+    assert_standalone_forge_lang(
+        "algorithm_remaining_wait",
+        "algorithm_remaining_wait.py",
+        sce_build::generator::Language::Python,
+    );
+}
+
+#[test]
+fn forge_c11_algorithm_remaining_wait() {
+    assert_standalone_forge_lang(
+        "algorithm_remaining_wait",
+        "algorithm_remaining_wait.c.h",
+        sce_build::generator::Language::C11,
+    );
+}
+
 // `algorithm_lcg_table` folds a table from wrapping operations at code
 // generation time, so each backend holds the same sixteen literals, and its
 // body reads one entry of that table. Held as text so the read is the one each

@@ -3182,6 +3182,28 @@ mod tests {
         }
     }
 
+    /// `max` and `min` (SCE_FORGE.md §3.4.2) are members of every width the
+    /// library builds, which the lowering names (`SceStatic.U32.max`), and each
+    /// reads its operands exactly, so a 64-bit BigInt is compared as one.
+    #[test]
+    fn the_library_holds_max_and_min_at_every_width() {
+        let code = without_block_comments(RUNTIME_SOURCE);
+        for member in [
+            "max: function (a, b) { return greater(a, b); },",
+            "min: function (a, b) { return lesser(a, b); },",
+        ] {
+            assert!(code.contains(member), "no `{member}` in sce_static.js");
+        }
+        // Each reads its operands through `exact`, a BigInt, so a 64-bit
+        // value past the safe integers is compared as the integer it is.
+        for helper in [
+            "function greater(a, b) {\n      var x = exact(a);\n      var y = exact(b);",
+            "function lesser(a, b) {\n      var x = exact(a);\n      var y = exact(b);",
+        ] {
+            assert!(code.contains(helper), "no `{helper}` in sce_static.js");
+        }
+    }
+
     /// A caller that compares this engine with a generated backend reads the
     /// failure's name, so each name a backend reports (SCE_FORGE.md 3.4.1) has
     /// a place in the library that throws it, and the one the Interpreter adds

@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  SCE_FORGE.md §3.4.2 — how long to wait for what remains of `timeout`
+  once `spent` of it has passed.
+
+  The remainder is the timeout less what was spent, held at 0 once the
+  timeout is over by the saturating subtraction; `max` then holds the
+  wait at 1, so an overdue timeout is waited out once more rather than
+  armed with 0, which a timer reads as no wait at all. Neither operation
+  fails, so the algorithm returns a plain uint32 on every backend.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+       xsi:schemaLocation="http://sce.dev/ext sce-forge.xsd"
+       sce:kind="algorithm"
+       version="1.0">
+  <sce:signature>
+    <sce:param name="timeout" type="uint32"/>
+    <sce:param name="spent" type="uint32"/>
+    <sce:return type="uint32"/>
+  </sce:signature>
+  <sce:body>
+    <sce:return expr="max(saturatingSub(timeout, spent), 1)"/>
+  </sce:body>
+</scxml>

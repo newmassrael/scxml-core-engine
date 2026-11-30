@@ -376,6 +376,37 @@ def tick_until_due(now: int, last: int, period: int):
     return ("ok", max(0, period - (now - last) % 2**32))
 
 
+def remaining_wait(timeout: int, spent: int):
+    """algorithm_remaining_wait: what remains of `timeout` once `spent` of it
+    has passed, held at 0 once it is over and then at least 1."""
+    return ("ok", max(max(0, timeout - spent), 1))
+
+
+# ── max and min (SCE_FORGE.md 3.4.2) ───────────────────────────────────────
+#
+# The greater and the lesser of two values of one integer type: one of the two,
+# so the model is Python's own order on exact integers, which shares no reading
+# of a width or a signedness with any backend.
+
+
+def lattice(signed: bool, bits: int, guarded: bool):
+    """algorithm_lattice_<type>: op 0 max, 1 min, any other op 0. A `guarded`
+    document takes its operands as int32 and answers 0 for one its type does
+    not hold."""
+    lo, hi = ring_range(signed, bits)
+
+    def model(a: int, b: int, op: int):
+        if guarded and not (fits(a, lo, hi) and fits(b, lo, hi)):
+            return ("ok", 0)
+        if op == 0:
+            return ("ok", max(a, b))
+        if op == 1:
+            return ("ok", min(a, b))
+        return ("ok", 0)
+
+    return model
+
+
 def lcg_table(n: int):
     """algorithm_lcg_table: the (n mod 16)-th state of x' = 1664525 x +
     1013904223 (mod 2^32) from 12345."""
@@ -1033,6 +1064,48 @@ def tick_args(rng: SplitMix64):
     else:
         now = rng.pick(TICK_EDGES) if rng.below(2) else rng.between(0, U32_MAX)
     return [now, last, bound]
+
+
+def remaining_wait_args(rng: SplitMix64):
+    """A timeout and the time spent of it: half the time a few ticks either
+    side of the timeout, where the remainder reaches 0 and the floor of 1
+    starts to hold; the rest any readings at all."""
+    timeout = rng.pick(TICK_EDGES) if rng.below(2) else rng.between(0, U32_MAX)
+    if rng.below(2):
+        spent = max(0, min(U32_MAX, timeout + rng.between(-3, 3)))
+    else:
+        spent = rng.pick(TICK_EDGES) if rng.below(2) else rng.between(0, U32_MAX)
+    return [timeout, spent]
+
+
+def lattice_args(signed: bool, bits: int, guarded: bool):
+    """Arguments for one `algorithm_lattice_<type>`: mostly the type's bounds,
+    their neighbours, 0 and 1, and the values whose order turns over when read
+    at the other signedness (-1 and -2 for a signed type, 2^(W-1) - 1 and
+    2^(W-1) for an unsigned one); sometimes any value of the type, an op the
+    document does not define, or, for a guarded document, an operand its type
+    does not hold."""
+    lo, hi = ring_range(signed, bits)
+    half = 2 ** (bits - 1)
+    edges = {lo, lo + 1, hi - 1, hi, 0, 1}
+    edges |= {-1, -2} if signed else {half - 1, half}
+    edges = sorted(e for e in edges if fits(e, lo, hi))
+
+    def value(rng: SplitMix64) -> int:
+        return rng.pick(edges) if rng.below(2) else rng.between(lo, hi)
+
+    def generate(rng: SplitMix64):
+        op = rng.between(0, 1) if rng.below(10) else rng.pick([2, 9, 200, U8_MAX])
+        a, b = value(rng), value(rng)
+        if guarded and rng.below(8) == 0:
+            outside = rng.pick([lo - 1, hi + 1, I32_MIN, I32_MAX])
+            if rng.below(2):
+                a = outside
+            else:
+                b = outside
+        return [a, b, op]
+
+    return generate
 
 
 def lcg_args(rng: SplitMix64):
@@ -4849,6 +4922,30 @@ FIXTURES = {
     "algorithm_tick_elapsed": (lambda args: tick_elapsed(*args), tick_args, 300, 0xE110_006B),
     "algorithm_tick_until_due": (lambda args: tick_until_due(*args), tick_args, 300, 0xE110_006C),
     "algorithm_lcg_table": (lambda args: lcg_table(*args), lcg_args, 100, 0xE110_006D),
+    **{
+        f"algorithm_lattice_{'i' if signed else 'u'}{bits}": (
+            (lambda model: lambda args: model(*args))(lattice(signed, bits, bits < 32 and signed)),
+            lattice_args(signed, bits, bits < 32 and signed),
+            200,
+            seed,
+        )
+        for signed, bits, seed in [
+            (False, 8, 0xE110_0078),
+            (False, 16, 0xE110_0079),
+            (False, 32, 0xE110_007A),
+            (False, 64, 0xE110_007B),
+            (True, 8, 0xE110_007C),
+            (True, 16, 0xE110_007D),
+            (True, 32, 0xE110_007E),
+            (True, 64, 0xE110_007F),
+        ]
+    },
+    "algorithm_remaining_wait": (
+        lambda args: remaining_wait(*args),
+        remaining_wait_args,
+        300,
+        0xE110_0080,
+    ),
     "algorithm_literal_shift": (
         lambda args: literal_shift(*args),
         literal_width_args(6, literal_shift_edges),
