@@ -1531,125 +1531,29 @@ impl StatePolicy for ImportLifePolicy {
     ) {
         match transition.0 {
             // accepted, transition 0
-            10 => {
-                // SCE-MAP: import_life.scxml:72 :: accepted :: _transition_0
-                // W3C SCXML 3.13: Transition 0 actions
-                // W3C SCXML 4.9: a transition's content is one block; an error ends it.
-                'action_block: {
-                    // W3C SCXML 5.3: <assign location="verdict">
-                    self.verdict = ImportLifeVerdictEnum::Ok;
-                }
-            }
+            10 => self.sce_transition_content_10(sce_event_data, engine),
             // ended, transition 0
-            6 => {
-                // SCE-MAP: import_life.scxml:58 :: ended :: _transition_0
-                // W3C SCXML 3.13: Transition 0 actions
-                // W3C SCXML 4.9: a transition's content is one block; an error ends it.
-                'action_block: {
-                    // W3C SCXML 5.3: <assign location="verdict">
-                    self.verdict = ImportLifeVerdictEnum::Ended;
-                }
-            }
+            6 => self.sce_transition_content_6(sce_event_data, engine),
             // ended, transition 1
-            7 => {
-                // SCE-MAP: import_life.scxml:61 :: ended :: _transition_1
-                // W3C SCXML 3.13: Transition 1 actions
-                // W3C SCXML 4.9: a transition's content is one block; an error ends it.
-                'action_block: {
-                    // W3C SCXML 5.3: <assign location="verdict">
-                    self.verdict = ImportLifeVerdictEnum::Ended;
-                }
-            }
+            7 => self.sce_transition_content_7(sce_event_data, engine),
             // ended, transition 2
-            8 => {
-                // SCE-MAP: import_life.scxml:64 :: ended :: _transition_2
-                // W3C SCXML 3.13: Transition 2 actions
-                // W3C SCXML 4.9: a transition's content is one block; an error ends it.
-                'action_block: {
-                    // W3C SCXML 5.3: <assign location="verdict">
-                    self.verdict = ImportLifeVerdictEnum::Ended;
-                }
-            }
+            8 => self.sce_transition_content_8(sce_event_data, engine),
             // ended, transition 3
-            9 => {
-                // SCE-MAP: import_life.scxml:67 :: ended :: _transition_3
-                // W3C SCXML 3.13: Transition 3 actions
-                // W3C SCXML 4.9: a transition's content is one block; an error ends it.
-                'action_block: {
-                    // W3C SCXML 5.3: <assign location="verdict">
-                    self.verdict = ImportLifeVerdictEnum::Nothing;
-                }
-            }
+            9 => self.sce_transition_content_9(sce_event_data, engine),
             // pending, transition 0
-            0 => {
-                // SCE-MAP: import_life.scxml:35 :: pending :: _transition_0
-                // W3C SCXML 3.13: Transition 0 actions
-                // W3C SCXML 4.9: a transition's content is one block; an error ends it.
-                'action_block: {
-                    // W3C SCXML 5.3: <assign location="verdict">
-                    self.verdict = ImportLifeVerdictEnum::Moved;
-                }
-            }
+            0 => self.sce_transition_content_0(sce_event_data, engine),
             // pending, transition 1
-            1 => {
-                // SCE-MAP: import_life.scxml:38 :: pending :: _transition_1
-                // W3C SCXML 3.13: Transition 1 actions
-                // W3C SCXML 4.9: a transition's content is one block; an error ends it.
-                'action_block: {
-                    // W3C SCXML 5.3: <assign location="verdict">
-                    self.verdict = ImportLifeVerdictEnum::Undecided;
-                }
-            }
+            1 => self.sce_transition_content_1(sce_event_data, engine),
             // pending, transition 2
-            2 => {
-                // SCE-MAP: import_life.scxml:41 :: pending :: _transition_2
-                // W3C SCXML 3.13: Transition 2 actions
-                // W3C SCXML 4.9: a transition's content is one block; an error ends it.
-                'action_block: {
-                    // W3C SCXML 5.3: <assign location="verdict">
-                    self.verdict = ImportLifeVerdictEnum::Ok;
-                }
-            }
+            2 => self.sce_transition_content_2(sce_event_data, engine),
             // pending, transition 3
-            3 => {
-                // SCE-MAP: import_life.scxml:45 :: pending :: _transition_3
-                // W3C SCXML 3.13: Transition 3 actions
-                // W3C SCXML 4.9: a transition's content is one block; an error ends it.
-                'action_block: {
-                    // W3C SCXML 5.3: <assign location="verdict">
-                    self.verdict = ImportLifeVerdictEnum::Ok;
-                }
-            }
+            3 => self.sce_transition_content_3(sce_event_data, engine),
             // pending, transition 4
-            4 => {
-                // SCE-MAP: import_life.scxml:48 :: pending :: _transition_4
-                // W3C SCXML 3.13: Transition 4 actions
-                // W3C SCXML 4.9: a transition's content is one block; an error ends it.
-                'action_block: {
-                    // W3C SCXML 5.3: <assign location="verdict">
-                    self.verdict = ImportLifeVerdictEnum::Ok;
-                }
-            }
+            4 => self.sce_transition_content_4(sce_event_data, engine),
             // pending, transition 5
-            5 => {
-                // SCE-MAP: import_life.scxml:51 :: pending :: _transition_5
-                // W3C SCXML 3.13: Transition 5 actions
-                // W3C SCXML 4.9: a transition's content is one block; an error ends it.
-                'action_block: {
-                    // W3C SCXML 5.3: <assign location="verdict">
-                    self.verdict = ImportLifeVerdictEnum::Ok;
-                }
-            }
+            5 => self.sce_transition_content_5(sce_event_data, engine),
             // rejected, transition 0
-            11 => {
-                // SCE-MAP: import_life.scxml:77 :: rejected :: _transition_0
-                // W3C SCXML 3.13: Transition 0 actions
-                // W3C SCXML 4.9: a transition's content is one block; an error ends it.
-                'action_block: {
-                    // W3C SCXML 5.3: <assign location="verdict">
-                    self.verdict = ImportLifeVerdictEnum::Ok;
-                }
-            }
+            11 => self.sce_transition_content_11(sce_event_data, engine),
             _ => {}
         }
     }
@@ -1691,6 +1595,216 @@ impl StatePolicy for ImportLifePolicy {
     // docs/adr/0045: a restored session carries on under its saved id.
     fn bind_session_id(&mut self, session_id: &str) {
         self.session_id = Some(session_id.to_string());
+    }
+}
+
+// docs/adr/0175, D8: what entering and exiting each state runs and each
+// transition's content, a function each, which the hooks above call by the
+// state's or the transition's number. A hook holds no content of its own, so
+// the stack a step needs is the content it runs.
+impl ImportLifePolicy {
+    // accepted, transition 0: its content, a
+    // function of its own (docs/adr/0175, D8).
+    #[cfg_attr(debug_assertions, inline(never))]
+    fn sce_transition_content_10(
+        &mut self,
+        sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        engine: &mut sce_rust_runtime::EngineState<Self>,
+    ) {
+        // SCE-MAP: import_life.scxml:72 :: accepted :: _transition_0
+        // W3C SCXML 3.13: Transition 0 actions
+        // W3C SCXML 4.9: a transition's content is one block; an error ends it.
+        'action_block: {
+            // W3C SCXML 5.3: <assign location="verdict">
+            self.verdict = ImportLifeVerdictEnum::Ok;
+        }
+    }
+
+    // ended, transition 0: its content, a
+    // function of its own (docs/adr/0175, D8).
+    #[cfg_attr(debug_assertions, inline(never))]
+    fn sce_transition_content_6(
+        &mut self,
+        sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        engine: &mut sce_rust_runtime::EngineState<Self>,
+    ) {
+        // SCE-MAP: import_life.scxml:58 :: ended :: _transition_0
+        // W3C SCXML 3.13: Transition 0 actions
+        // W3C SCXML 4.9: a transition's content is one block; an error ends it.
+        'action_block: {
+            // W3C SCXML 5.3: <assign location="verdict">
+            self.verdict = ImportLifeVerdictEnum::Ended;
+        }
+    }
+
+    // ended, transition 1: its content, a
+    // function of its own (docs/adr/0175, D8).
+    #[cfg_attr(debug_assertions, inline(never))]
+    fn sce_transition_content_7(
+        &mut self,
+        sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        engine: &mut sce_rust_runtime::EngineState<Self>,
+    ) {
+        // SCE-MAP: import_life.scxml:61 :: ended :: _transition_1
+        // W3C SCXML 3.13: Transition 1 actions
+        // W3C SCXML 4.9: a transition's content is one block; an error ends it.
+        'action_block: {
+            // W3C SCXML 5.3: <assign location="verdict">
+            self.verdict = ImportLifeVerdictEnum::Ended;
+        }
+    }
+
+    // ended, transition 2: its content, a
+    // function of its own (docs/adr/0175, D8).
+    #[cfg_attr(debug_assertions, inline(never))]
+    fn sce_transition_content_8(
+        &mut self,
+        sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        engine: &mut sce_rust_runtime::EngineState<Self>,
+    ) {
+        // SCE-MAP: import_life.scxml:64 :: ended :: _transition_2
+        // W3C SCXML 3.13: Transition 2 actions
+        // W3C SCXML 4.9: a transition's content is one block; an error ends it.
+        'action_block: {
+            // W3C SCXML 5.3: <assign location="verdict">
+            self.verdict = ImportLifeVerdictEnum::Ended;
+        }
+    }
+
+    // ended, transition 3: its content, a
+    // function of its own (docs/adr/0175, D8).
+    #[cfg_attr(debug_assertions, inline(never))]
+    fn sce_transition_content_9(
+        &mut self,
+        sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        engine: &mut sce_rust_runtime::EngineState<Self>,
+    ) {
+        // SCE-MAP: import_life.scxml:67 :: ended :: _transition_3
+        // W3C SCXML 3.13: Transition 3 actions
+        // W3C SCXML 4.9: a transition's content is one block; an error ends it.
+        'action_block: {
+            // W3C SCXML 5.3: <assign location="verdict">
+            self.verdict = ImportLifeVerdictEnum::Nothing;
+        }
+    }
+
+    // pending, transition 0: its content, a
+    // function of its own (docs/adr/0175, D8).
+    #[cfg_attr(debug_assertions, inline(never))]
+    fn sce_transition_content_0(
+        &mut self,
+        sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        engine: &mut sce_rust_runtime::EngineState<Self>,
+    ) {
+        // SCE-MAP: import_life.scxml:35 :: pending :: _transition_0
+        // W3C SCXML 3.13: Transition 0 actions
+        // W3C SCXML 4.9: a transition's content is one block; an error ends it.
+        'action_block: {
+            // W3C SCXML 5.3: <assign location="verdict">
+            self.verdict = ImportLifeVerdictEnum::Moved;
+        }
+    }
+
+    // pending, transition 1: its content, a
+    // function of its own (docs/adr/0175, D8).
+    #[cfg_attr(debug_assertions, inline(never))]
+    fn sce_transition_content_1(
+        &mut self,
+        sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        engine: &mut sce_rust_runtime::EngineState<Self>,
+    ) {
+        // SCE-MAP: import_life.scxml:38 :: pending :: _transition_1
+        // W3C SCXML 3.13: Transition 1 actions
+        // W3C SCXML 4.9: a transition's content is one block; an error ends it.
+        'action_block: {
+            // W3C SCXML 5.3: <assign location="verdict">
+            self.verdict = ImportLifeVerdictEnum::Undecided;
+        }
+    }
+
+    // pending, transition 2: its content, a
+    // function of its own (docs/adr/0175, D8).
+    #[cfg_attr(debug_assertions, inline(never))]
+    fn sce_transition_content_2(
+        &mut self,
+        sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        engine: &mut sce_rust_runtime::EngineState<Self>,
+    ) {
+        // SCE-MAP: import_life.scxml:41 :: pending :: _transition_2
+        // W3C SCXML 3.13: Transition 2 actions
+        // W3C SCXML 4.9: a transition's content is one block; an error ends it.
+        'action_block: {
+            // W3C SCXML 5.3: <assign location="verdict">
+            self.verdict = ImportLifeVerdictEnum::Ok;
+        }
+    }
+
+    // pending, transition 3: its content, a
+    // function of its own (docs/adr/0175, D8).
+    #[cfg_attr(debug_assertions, inline(never))]
+    fn sce_transition_content_3(
+        &mut self,
+        sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        engine: &mut sce_rust_runtime::EngineState<Self>,
+    ) {
+        // SCE-MAP: import_life.scxml:45 :: pending :: _transition_3
+        // W3C SCXML 3.13: Transition 3 actions
+        // W3C SCXML 4.9: a transition's content is one block; an error ends it.
+        'action_block: {
+            // W3C SCXML 5.3: <assign location="verdict">
+            self.verdict = ImportLifeVerdictEnum::Ok;
+        }
+    }
+
+    // pending, transition 4: its content, a
+    // function of its own (docs/adr/0175, D8).
+    #[cfg_attr(debug_assertions, inline(never))]
+    fn sce_transition_content_4(
+        &mut self,
+        sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        engine: &mut sce_rust_runtime::EngineState<Self>,
+    ) {
+        // SCE-MAP: import_life.scxml:48 :: pending :: _transition_4
+        // W3C SCXML 3.13: Transition 4 actions
+        // W3C SCXML 4.9: a transition's content is one block; an error ends it.
+        'action_block: {
+            // W3C SCXML 5.3: <assign location="verdict">
+            self.verdict = ImportLifeVerdictEnum::Ok;
+        }
+    }
+
+    // pending, transition 5: its content, a
+    // function of its own (docs/adr/0175, D8).
+    #[cfg_attr(debug_assertions, inline(never))]
+    fn sce_transition_content_5(
+        &mut self,
+        sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        engine: &mut sce_rust_runtime::EngineState<Self>,
+    ) {
+        // SCE-MAP: import_life.scxml:51 :: pending :: _transition_5
+        // W3C SCXML 3.13: Transition 5 actions
+        // W3C SCXML 4.9: a transition's content is one block; an error ends it.
+        'action_block: {
+            // W3C SCXML 5.3: <assign location="verdict">
+            self.verdict = ImportLifeVerdictEnum::Ok;
+        }
+    }
+
+    // rejected, transition 0: its content, a
+    // function of its own (docs/adr/0175, D8).
+    #[cfg_attr(debug_assertions, inline(never))]
+    fn sce_transition_content_11(
+        &mut self,
+        sce_event_data: <Self as ::sce_rust_runtime::StatePolicy>::EventData<'_>,
+        engine: &mut sce_rust_runtime::EngineState<Self>,
+    ) {
+        // SCE-MAP: import_life.scxml:77 :: rejected :: _transition_0
+        // W3C SCXML 3.13: Transition 0 actions
+        // W3C SCXML 4.9: a transition's content is one block; an error ends it.
+        'action_block: {
+            // W3C SCXML 5.3: <assign location="verdict">
+            self.verdict = ImportLifeVerdictEnum::Ok;
+        }
     }
 }
 
