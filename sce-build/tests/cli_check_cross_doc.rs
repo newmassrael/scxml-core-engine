@@ -831,10 +831,11 @@ fn needs_script_engine_is_the_union_over_the_document_set() {
 ///
 /// `-I` and `--no-std` have no counterpart in the multi-doc compile entry
 /// point: includes resolve relative to each document with no search path,
-/// and there is no `no_std` variant to render. Accepting them here and
-/// quietly dropping them would let a caller believe a constraint was checked
-/// when nothing consulted it — the failure mode a silent no-op flag always
-/// has.
+/// and there is no `no_std` variant to render. `--platform-class` has none
+/// either: a deployment states the class of each machine it places.
+/// Accepting them here and quietly dropping them would let a caller believe a
+/// constraint was checked when nothing consulted it — the failure mode a
+/// silent no-op flag always has.
 ///
 /// ⚠ `--strict-unresolved` was on this list and is not any more: the route
 /// honours it (every member is held to it, and `orchestrate` takes it too),
@@ -856,6 +857,7 @@ fn document_set_flags_the_route_cannot_honour_are_refused() {
         vec!["check", scxml, "-I", "."],
         vec!["check", scxml, "--strict-unresolved"],
         vec!["check", scxml, "--no-std", "-l", "rust"],
+        vec!["check", scxml, "--platform-class", "mcu"],
     ] {
         let (verdict, _) = run(&single_doc, &cwd);
         assert_eq!(
@@ -866,15 +868,19 @@ fn document_set_flags_the_route_cannot_honour_are_refused() {
     }
 
     // Each of the three arguments that select the document-set route
-    // must refuse each of the two flags, so a route reached by an
-    // untested spelling cannot slip past.
+    // must refuse each of the flags, so a route reached by an untested
+    // spelling cannot slip past.
     let routes = [
         vec!["--scxml", scxml],
         vec!["--forge", forge],
         vec!["--deploy", deploy],
     ];
     for route in &routes {
-        for flag in [vec!["-I", "."], vec!["--no-std"]] {
+        for flag in [
+            vec!["-I", "."],
+            vec!["--no-std"],
+            vec!["--platform-class", "mcu"],
+        ] {
             let mut args = vec!["check", scxml];
             args.extend_from_slice(route);
             args.extend_from_slice(&flag);

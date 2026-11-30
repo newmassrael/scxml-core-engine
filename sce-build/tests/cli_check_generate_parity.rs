@@ -536,6 +536,17 @@ const GENERATE_FLAGS: &[FlagFacts] = &[
          needs no counterpart",
     ),
     f(
+        "--platform-class",
+        Reach::Verdict,
+        None,
+        "rust",
+        "names the `platform.class` of the machine the document is generated \
+         for where no deployment places it, and a `segmented` queue is refused \
+         on `mcu` (`queue/segmented-needs-alloc`) and lowered on `ap`, so the \
+         same document is accepted by one class and refused by the other — \
+         measured by `check_and_generate_agree_about_a_platform_class`",
+    ),
+    f(
         "--plan-requires",
         Reach::Emission,
         Some(&["--plan", "--plan-requires"]),
@@ -1110,4 +1121,101 @@ fn count_backends_with_registry() -> usize {
                 == 0
         })
         .count()
+}
+
+/// A queue whose segments come from an allocator: the storage a machine of
+/// `platform.class` `mcu`, which has none, is refused. The Go conformance
+/// tree generates it alone with a module prefix (its `generate.sh`), so the
+/// run with no class is known to pass on Go.
+const SEGMENTED_QUEUE: &str = "tests/forge/resources/queue_conformance_segmented.scxml";
+const GO_MODULE_PREFIX: &str = "example.com/generated";
+
+/// `--platform-class` moves a verdict, so `check` carries it: a `segmented`
+/// queue is refused on `mcu` and lowered on `ap` and with no class. Each
+/// backend that writes a queue is asked by both commands under each class, and
+/// they must exit alike and refuse alike, on `mcu` by
+/// `queue/segmented-needs-alloc`.
+#[test]
+fn check_and_generate_agree_about_a_platform_class() {
+    let mut go_accepted: Vec<Option<&str>> = Vec::new();
+    for backend in emitting(ForgeKind::Queue).map(|language| language.canonical_name()) {
+        for class in [None, Some("ap"), Some("mcu")] {
+            let out = ScratchDir::new("platform-class");
+            let dir = out.path();
+            let mut gen: Vec<&str> = vec![
+                "generate",
+                SEGMENTED_QUEUE,
+                "-l",
+                backend,
+                "-o",
+                &dir,
+                "--go-module-prefix",
+                GO_MODULE_PREFIX,
+                "--error-format",
+                "json",
+            ];
+            let mut chk: Vec<&str> = vec![
+                "check",
+                SEGMENTED_QUEUE,
+                "-l",
+                backend,
+                "--go-module-prefix",
+                GO_MODULE_PREFIX,
+                "--error-format",
+                "json",
+            ];
+            if let Some(class) = class {
+                for a in ["--platform-class", class] {
+                    gen.push(a);
+                    chk.push(a);
+                }
+            }
+            let g = run(&gen);
+            let c = run(&chk);
+            let asked = format!(
+                "-l {backend} --platform-class {}",
+                class.unwrap_or("(none)")
+            );
+
+            assert_eq!(
+                c.code, g.code,
+                "`check {asked}` exits {} where `generate` exits {}: the two \
+                 commands judge the document for different classes.\ncheck: \
+                 {}\ngenerate: {}",
+                c.code, g.code, c.stderr, g.stderr,
+            );
+            if g.code != 0 {
+                assert_eq!(
+                    c.stderr.trim(),
+                    g.stderr.trim(),
+                    "both refused `{asked}` but with different diagnostics",
+                );
+            }
+            if class == Some("mcu") {
+                assert!(
+                    g.code != 0
+                        && g.stderr
+                            .contains("\"code\":\"queue/segmented-needs-alloc\""),
+                    "`generate {asked}` must refuse the segmented queue as \
+                     `queue/segmented-needs-alloc`, exit {}: {}",
+                    g.code,
+                    g.stderr,
+                );
+            } else if backend == "go" {
+                assert_eq!(
+                    g.code, 0,
+                    "`generate {asked}` refuses the queue, so the refusal on \
+                     `mcu` is not shown to be the class's doing: {}",
+                    g.stderr,
+                );
+                go_accepted.push(class);
+            }
+        }
+    }
+    assert_eq!(
+        go_accepted,
+        [None, Some("ap")],
+        "Go writes no queue any more, so no backend shows the document \
+         accepted under the classes that do not refuse it",
+    );
 }

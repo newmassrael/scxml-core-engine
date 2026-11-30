@@ -187,10 +187,12 @@ fn orchestrate_carries_every_flag_check_takes_on_the_document_set_route() {
     //
     // The lexicon names are read from the registry the flag is validated
     // against, so a lexicon added to it is a candidate without anyone
-    // listing it here.
+    // listing it here. `mcu` is a `platform.class`, the one value
+    // `--platform-class` takes that no other candidate spells.
     // `--extern` takes `<document>=<path>` and nothing else (docs/adr/0174).
     let mut values: Vec<&str> = vec!["1", "rust", "human", "what_am_i=::codecs::what_am_i"];
     values.extend(sce_build::forge::page::lexicon_names());
+    values.push("mcu");
     let mut document_set: Vec<String> = Vec::new();
     let mut single_document_only: Vec<String> = Vec::new();
     let mut unclassified: Vec<String> = Vec::new();
