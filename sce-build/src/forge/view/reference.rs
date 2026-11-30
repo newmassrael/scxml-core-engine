@@ -18,7 +18,7 @@
 
 use std::collections::BTreeMap;
 
-use sce_view_reference::expr::{BinaryOp, Expr, RingOp, ShiftOp, UnaryOp};
+use sce_view_reference::expr::{BinaryOp, Expr, LatticeOp, RingOp, ShiftOp, UnaryOp};
 use sce_view_reference::float::Format;
 use sce_view_reference::plan as reference;
 use sce_view_reference::types::{Records, Type};
@@ -32,7 +32,7 @@ use crate::forge::expr::{self, BinOp, CheckedOp, ExprKind, TypedExpr};
 use crate::forge::model::{
     parse_int_literal, RelationRewrite, RewriteCombine, RewriteTerm, ViewJoinKind,
 };
-use crate::forge::ring_ops::{self, OverflowRule};
+use crate::forge::ring_ops::{self, OverflowRule, TotalOp};
 use crate::forge::types::InferredType;
 use crate::forge::value_type::TypeScope;
 
@@ -133,8 +133,7 @@ fn node(tree: &TypedExpr, types: &TypeScope) -> Result<Expr, String> {
             alternate: boxed(alternate)?,
         }),
         ExprKind::Total {
-            op,
-            rule,
+            op: TotalOp::Ring(op, rule),
             left,
             right,
         } => {
@@ -146,6 +145,25 @@ fn node(tree: &TypedExpr, types: &TypeScope) -> Result<Expr, String> {
                 bits,
                 left: boxed(left)?,
                 right: right.as_deref().map(boxed).transpose()?,
+            })
+        }
+        // The greater or the lesser of two integers of one type, which is one
+        // of them: no width to carry.
+        ExprKind::Total {
+            op: TotalOp::Lattice(op),
+            left,
+            right,
+        } => {
+            let right = right
+                .as_deref()
+                .ok_or_else(|| format!("the operation {} has one operand", op.helper()))?;
+            Ok(Expr::Lattice {
+                op: match op {
+                    ring_ops::LatticeOp::Max => LatticeOp::Max,
+                    ring_ops::LatticeOp::Min => LatticeOp::Min,
+                },
+                left: boxed(left)?,
+                right: boxed(right)?,
             })
         }
         ExprKind::Checked {

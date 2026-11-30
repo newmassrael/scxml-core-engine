@@ -60,7 +60,7 @@
 
 use crate::forge::error::{ExprError, Spanned};
 use crate::forge::regexp_literal;
-use crate::forge::ring_ops::{self, OverflowRule, RingOp};
+use crate::forge::ring_ops::{self, TotalOp};
 use crate::forge::rust_optional;
 use crate::forge::types::{
     join_arith, join_int, join_shift, CallReading, InferredType, OptionalElem, ShiftCount, TypeCtx,
@@ -4341,7 +4341,7 @@ fn shape_name(kind: &ExprKind) -> &'static str {
         ExprKind::Call { .. } => "call expression",
         ExprKind::BytesView { .. } => "bytes-view projection",
         ExprKind::Checked { .. } => "checked integer operation",
-        ExprKind::Total { .. } => "wrapping or saturating integer operation",
+        ExprKind::Total { .. } => "wrapping, saturating, max or min integer operation",
     }
 }
 
@@ -4602,7 +4602,9 @@ pub(crate) enum ExprKind {
     /// A ring operation the author wrote under a rule that makes it total —
     /// `wrappingSub(now, last)`, `saturatingAdd(level, 3)` (docs/adr/0063):
     /// the exact result reduced into the node's type, the type both operands
-    /// share, modulo 2^W or held to the type's bounds. It never fails, in a
+    /// share, modulo 2^W or held to the type's bounds; or a lattice operation,
+    /// `max(a, b)` or `min(a, b)`, the greater or the lesser of two values of
+    /// that type, which is always one of them. It never fails, in a
     /// `may-fail` body or anywhere else.
     ///
     /// The parser builds it from a call of a vocabulary name
@@ -4612,8 +4614,7 @@ pub(crate) enum ExprKind {
     /// the author's operators just before emission, it is in the tree from
     /// the first pass. `right` is `None` for a negation.
     Total {
-        op: RingOp,
-        rule: OverflowRule,
+        op: TotalOp,
         left: Box<TypedExpr>,
         right: Option<Box<TypedExpr>>,
     },
@@ -5155,26 +5156,26 @@ fn settled_shift_width(expr: &TypedExpr) -> Result<(bool, u8), ExprError> {
 }
 
 /// `call` as the operation it names when its callee is a name of the
-/// vocabulary's total arithmetic (docs/adr/0063, section 2), and `call`
-/// unchanged otherwise. The operation takes its own number of operands, so a
-/// call with another number is refused here, at the callee, where the call
-/// is read.
+/// vocabulary's total arithmetic (docs/adr/0063, section 2; `max` and `min`,
+/// SCE_FORGE.md §3.4.2), and `call` unchanged otherwise. The operation takes
+/// its own number of operands, so a call with another number is refused here,
+/// at the callee, where the call is read.
 fn total_operation(call: TypedExpr) -> Result<TypedExpr, Refusal> {
     let named = match &call.kind {
         ExprKind::Call { callee, args, .. } => match &callee.kind {
             ExprKind::Ident(name) => {
-                ring_ops::lookup(name).map(|(op, rule)| (op, rule, args.len(), callee.span.clone()))
+                ring_ops::lookup(name).map(|op| (op, args.len(), callee.span.clone()))
             }
             _ => None,
         },
         _ => None,
     };
-    let Some((op, rule, count, at)) = named else {
+    let Some((op, count, at)) = named else {
         return Ok(call);
     };
     if count != op.arity() {
         return Err(ExprError::ArgumentCount {
-            callee: ring_ops::name(op, rule).to_string(),
+            callee: ring_ops::name(op).to_string(),
             expected: op.arity(),
             actual: count,
         }
@@ -5195,7 +5196,6 @@ fn total_operation(call: TypedExpr) -> Result<TypedExpr, Refusal> {
     Ok(TypedExpr {
         kind: ExprKind::Total {
             op,
-            rule,
             left,
             right: operands.next(),
         },
@@ -5207,25 +5207,29 @@ fn total_operation(call: TypedExpr) -> Result<TypedExpr, Refusal> {
 /// The refusal of a total operation by an emitter that does not lower it yet:
 /// named as the author wrote it, so a document that uses it is refused by
 /// that backend rather than generated wrong.
-fn total_unlowered(op: RingOp, rule: OverflowRule, backend: &str) -> ExprError {
+fn total_unlowered(op: TotalOp, backend: &str) -> ExprError {
     ExprError::UnsupportedConstruct {
         construct: format!(
             "{} on the {backend} backend (docs/adr/0063)",
-            ring_ops::name(op, rule)
+            ring_ops::name(op)
         ),
         observed: None,
     }
 }
 
-/// The runtime helper of `op` under `rule` in the spelling of a runtime whose
-/// members are camelCase: `wrappingSub`, `saturatingAdd` (the Interpreter's
-/// library). The other runtimes join the two names in their own case.
-fn camel_helper(op: RingOp, rule: OverflowRule) -> String {
-    format!(
-        "{}{}",
-        rule.helper(),
-        crate::filters::capitalize_first(op.helper())
-    )
+/// The runtime helper of `op` in the spelling of a runtime whose members are
+/// camelCase: `wrappingSub`, `saturatingAdd`, `max` (the Interpreter's
+/// library). The other runtimes join a ring operation's two names in their own
+/// case.
+fn camel_helper(op: TotalOp) -> String {
+    match op {
+        TotalOp::Ring(op, rule) => format!(
+            "{}{}",
+            rule.helper(),
+            crate::filters::capitalize_first(op.helper())
+        ),
+        TotalOp::Lattice(op) => op.helper().to_string(),
+    }
 }
 
 /// A total operation's width and its operands, each spelled by `emit` at the
@@ -5241,17 +5245,11 @@ fn total_parts<T, E>(
 where
     E: From<ExprError>,
 {
-    let ExprKind::Total {
-        op,
-        rule,
-        left,
-        right,
-    } = &expr.kind
-    else {
+    let ExprKind::Total { op, left, right } = &expr.kind else {
         unreachable!("total_parts is called on a total operation");
     };
     let InferredType::Int { signed, bits } = expr.ty else {
-        return Err(total_unlowered(*op, *rule, backend).into());
+        return Err(total_unlowered(*op, backend).into());
     };
     let mut operands = vec![emit(left, expr.ty)?];
     if let Some(right) = right {
@@ -5275,11 +5273,11 @@ fn total_operand_type(left: InferredType, right: Option<InferredType>) -> Option
 }
 
 /// Refuse every total operation of `ast` that has no type, or whose type
-/// does not admit it (docs/adr/0063, section 3): an operand that is not an
-/// integer, two declared operands of different types, operands that are
-/// literals alone, and the saturating negation of an unsigned value. Each
-/// refusal names the operation as the author spelled it and stands at the
-/// operand it is about.
+/// does not admit it (docs/adr/0063, section 3; SCE_FORGE.md §3.4.2 for `max`
+/// and `min`): an operand that is not an integer, two declared operands of
+/// different types, operands that are literals alone, and the saturating
+/// negation of an unsigned value. Each refusal names the operation as the
+/// author spelled it and stands at the operand it is about.
 pub(crate) fn reject_ill_typed_total_operations(
     ast: &TypedExpr,
     source: &str,
@@ -5287,16 +5285,10 @@ pub(crate) fn reject_ill_typed_total_operations(
     for child in ast.children() {
         reject_ill_typed_total_operations(child, source)?;
     }
-    let ExprKind::Total {
-        op,
-        rule,
-        left,
-        right,
-    } = &ast.kind
-    else {
+    let ExprKind::Total { op, left, right } = &ast.kind else {
         return Ok(());
     };
-    let name = ring_ops::name(*op, *rule);
+    let name = ring_ops::name(*op);
     let refused = |expected: String, operand: &TypedExpr| {
         ExprError::TypeMismatch {
             expected,
@@ -5323,15 +5315,22 @@ pub(crate) fn reject_ill_typed_total_operations(
                 right,
             ),
             _ => refused(
-                format!(
-                    "an operand of {name} of a declared integer type, whose width is the modulus"
-                ),
+                match op {
+                    TotalOp::Ring(..) => format!(
+                        "an operand of {name} of a declared integer type, whose width is the \
+                         modulus"
+                    ),
+                    TotalOp::Lattice(_) => format!(
+                        "an operand of {name} of a declared integer type, which is the type \
+                         of its value"
+                    ),
+                },
                 left,
             ),
         });
     };
     let (lo, _) = ty.int_bounds().expect("the operation's type is an integer");
-    if !ring_ops::admits(*op, *rule, lo) {
+    if !op.admits(lo) {
         return Err(refused(
             format!("a signed integer ({name} of an unsigned value is always 0)"),
             left,
@@ -9425,16 +9424,16 @@ fn real_to_int_builtin(callee: &TypedExpr, args: &[TypedExpr]) -> Option<RealToI
 /// other callable reaches a forge expression by being REGISTERED — a stateless
 /// cross-file import, an `<sce:helper>` declaration, or a stateful import's
 /// method — so `ctx.funcs` is the rest of the vocabulary. The eight wrapping
-/// and saturating operations (docs/adr/0063) are the vocabulary too, but are
-/// never calls past the parser ([`total_operation`]).
+/// and saturating operations (docs/adr/0063) and `max` and `min` are the
+/// vocabulary too, but are never calls past the parser ([`total_operation`]).
 const EXPR_BUILTINS: [&str; 6] = ["len", "eq", "round", "floor", "matches", "search"];
 
 /// Every name the forge expression vocabulary provides without the document
-/// declaring it (docs/SCE_ACCEPTED_SUBSET.md §3.4.1): the six builtins and
-/// the eight wrapping and saturating operations. A call of one of them is the
-/// vocabulary's, whatever the document declares, so a callable the document
-/// declares under one of these names could never be called, and is refused
-/// where it is declared ([`crate::forge::namespace`]).
+/// declaring it (docs/SCE_ACCEPTED_SUBSET.md §3.4.1): the six builtins, the
+/// eight wrapping and saturating operations, and `max` and `min`. A call of
+/// one of them is the vocabulary's, whatever the document declares, so a
+/// callable the document declares under one of these names could never be
+/// called, and is refused where it is declared ([`crate::forge::namespace`]).
 pub(crate) fn vocabulary_names() -> impl Iterator<Item = &'static str> {
     EXPR_BUILTINS
         .into_iter()
@@ -10913,13 +10912,24 @@ fn cpp_emit_node(expr: &TypedExpr) -> Result<CppExpr, ExprError> {
         // docs/adr/0063: the runtime's function for the operation's own
         // width. The width is explicit, as the checked one's is, so an operand
         // converts to it rather than choosing the instantiation.
-        ExprKind::Total { op, rule, .. } => {
+        //
+        // `max` and `min` are the runtime's `Lattice` family, which is
+        // `std::max` and `std::min` at the operation's type: a call of the
+        // runtime is what the render door reads the include off
+        // (`std_imports::cpp_uses_forge_algorithm`), and every template that
+        // holds an expression lists that include, where `<algorithm>` would be
+        // listed by one.
+        ExprKind::Total { op, .. } => {
             let (signed, bits, operands) = total_parts(expr, "C++", emit_cpp)?;
+            let (family, helper) = match op {
+                TotalOp::Ring(op, rule) => (rule.helper(), op.helper()),
+                TotalOp::Lattice(op) => ("lattice", op.helper()),
+            };
             CppExpr::path_call(
                 format!(
                     "SCE::Forge::{}::{}<{}>",
-                    crate::filters::capitalize_first(rule.helper()),
-                    op.helper(),
+                    crate::filters::capitalize_first(family),
+                    helper,
                     cpp_int_type(signed, bits),
                 ),
                 operands,
@@ -11630,14 +11640,21 @@ fn kotlin_emit_node(expr: &TypedExpr) -> Result<KotlinExpr, ExprError> {
         // each operand spelled at that width so the overload resolves, as the
         // checked one's are. `Byte`, `Short`, `UByte` and `UShort` arithmetic
         // is made in `Int`, so the runtime truncates it back.
-        ExprKind::Total { op, rule, .. } => {
+        //
+        // `max` and `min` are the standard library's `maxOf` and `minOf`,
+        // which have an overload for every integer type and return it; fully
+        // qualified, under a root no author's local takes.
+        ExprKind::Total { op, .. } => {
             let (_, _, operands) = total_parts(expr, "Kotlin", kotlin_expr)?;
             KotlinExpr::path_call(
-                format!(
-                    "com.sce.forge.runtime.Sce{}.{}",
-                    crate::filters::capitalize_first(rule.helper()),
-                    op.helper()
-                ),
+                match op {
+                    TotalOp::Ring(op, rule) => format!(
+                        "com.sce.forge.runtime.Sce{}.{}",
+                        crate::filters::capitalize_first(rule.helper()),
+                        op.helper()
+                    ),
+                    TotalOp::Lattice(op) => format!("kotlin.comparisons.{}Of", op.helper()),
+                },
                 operands,
             )
         }
@@ -12899,15 +12916,18 @@ fn rust_emit_value(expr: &TypedExpr) -> Result<RustExpr, Refusal> {
         // type, a `const fn` that never panics. Fully qualified, so a literal
         // left operand takes the type too, where a method call on the literal
         // would leave it ambiguous.
-        ExprKind::Total { op, rule, .. } => {
+        // `max` and `min` are `Ord::max` and `Ord::min` at the node's type
+        // (`u32::max(a, b)`): a call, so the panic-free lints read no operator.
+        ExprKind::Total { op, .. } => {
             let (signed, bits, operands) = total_parts(expr, "Rust", emit_rust)?;
+            let ty = rust_int_type(signed, bits);
             RustExpr::path_call(
-                format!(
-                    "{}::{}_{}",
-                    rust_int_type(signed, bits),
-                    rule.helper(),
-                    op.helper()
-                ),
+                match op {
+                    TotalOp::Ring(op, rule) => {
+                        format!("{ty}::{}_{}", rule.helper(), op.helper())
+                    }
+                    TotalOp::Lattice(op) => format!("{ty}::{}", op.helper()),
+                },
                 operands,
             )
         }
@@ -13577,15 +13597,22 @@ fn go_emit_node(expr: &TypedExpr) -> Result<GoExpr, Refusal> {
         // Go defines the wrap of a typed operation, but folds an expression of
         // two constants at compile time and refuses one that overflows, so
         // the operation is a call, as the checked one is.
-        ExprKind::Total { op, rule, .. } => {
+        //
+        // `max` and `min` are Go's own (go1.21, below every module's `go`
+        // line): their operands are of the operation's one type, and a local
+        // of either name is spelled off them (`go_local_spelling`).
+        ExprKind::Total { op, .. } => {
             let (signed, bits, operands) = total_parts(expr, "Go", go_expr)?;
             GoExpr::path_call(
-                format!(
-                    "scealgorithm.{}{}{}{bits}",
-                    crate::filters::capitalize_first(rule.helper()),
-                    crate::filters::capitalize_first(op.helper()),
-                    if signed { "Int" } else { "Uint" },
-                ),
+                match op {
+                    TotalOp::Ring(op, rule) => format!(
+                        "scealgorithm.{}{}{}{bits}",
+                        crate::filters::capitalize_first(rule.helper()),
+                        crate::filters::capitalize_first(op.helper()),
+                        if signed { "Int" } else { "Uint" },
+                    ),
+                    TotalOp::Lattice(op) => op.helper().to_string(),
+                },
                 operands,
             )
         }
@@ -14297,15 +14324,22 @@ fn python_emit_node(expr: &TypedExpr) -> Result<PyExpr, ExprError> {
         // docs/adr/0063: the runtime's method for the operation's own width,
         // which computes exactly and reduces the result: Python's integers
         // never overflow, so this is where its `uint32` wraps.
-        ExprKind::Total { op, rule, .. } => {
+        //
+        // `max` and `min` are Python's own: the value is one of the operands,
+        // which lie in the type, so there is nothing to reduce. A local of
+        // either name is spelled off them (`PYTHON_GENERATED_NAMES`).
+        ExprKind::Total { op, .. } => {
             let (signed, bits, operands) = total_parts(expr, "Python", emit_python)?;
             PyExpr::path_call(
-                format!(
-                    "sce_algorithm.{}{bits}.{}_{}",
-                    if signed { "I" } else { "U" },
-                    rule.helper(),
-                    op.helper()
-                ),
+                match op {
+                    TotalOp::Ring(op, rule) => format!(
+                        "sce_algorithm.{}{bits}.{}_{}",
+                        if signed { "I" } else { "U" },
+                        rule.helper(),
+                        op.helper()
+                    ),
+                    TotalOp::Lattice(op) => op.helper().to_string(),
+                },
                 operands,
             )
         }
@@ -15014,16 +15048,20 @@ fn emit_js(expr: &TypedExpr, expected: InferredType) -> Result<JsExpr, ExprError
         // docs/adr/0063: the library's method for the operation's own width,
         // which computes exactly and reduces the result into the width, so it
         // never throws.
-        ExprKind::Total { op, rule, .. } => {
+        //
+        // `max` and `min` are the library's too: a 64-bit value past the
+        // safe integers is a BigInt, which `Math.max` refuses, and the
+        // library's method compares either exactly.
+        ExprKind::Total { op, .. } => {
             let (signed, bits, operands) = total_parts(expr, "Interpreter", emit_js)?;
             if !INTEGER_WIDTHS.contains(&bits) {
-                return Err(total_unlowered(*op, *rule, "Interpreter"));
+                return Err(total_unlowered(*op, "Interpreter"));
             }
             JsExpr::path_call(
                 format!(
                     "{RUNTIME_GLOBAL}.{}{bits}.{}",
                     if signed { "I" } else { "U" },
-                    camel_helper(*op, *rule)
+                    camel_helper(*op)
                 ),
                 operands,
             )
@@ -15608,13 +15646,19 @@ fn c_emit_node(expr: &TypedExpr) -> Result<CExpr, ExprError> {
         // and leaves a signed overflow undefined; the helper computes in the
         // unsigned type of the width. C has no overloading, so the width is
         // in the name.
-        ExprKind::Total { op, rule, .. } => {
+        //
+        // `max` and `min` are the helpers of the `lattice` family: C has no
+        // expression that evaluates each operand once and names the greater,
+        // and a macro would evaluate the one it chooses twice.
+        ExprKind::Total { op, .. } => {
             let (signed, bits, operands) = total_parts(expr, "C11", emit_c)?;
+            let (family, helper) = match op {
+                TotalOp::Ring(op, rule) => (rule.helper(), op.helper()),
+                TotalOp::Lattice(op) => ("lattice", op.helper()),
+            };
             CExpr::path_call(
                 format!(
-                    "sce_forge_{}_{}_{}{bits}",
-                    rule.helper(),
-                    op.helper(),
+                    "sce_forge_{family}_{helper}_{}{bits}",
                     if signed { "i" } else { "u" },
                 ),
                 operands,
@@ -16227,6 +16271,7 @@ mod string_literal_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::forge::ring_ops::{LatticeOp, OverflowRule, RingOp};
     use crate::forge::types::{FuncSig, InferredType, RecordShape};
 
     /// An element read whole is read through each list on the way down
@@ -19905,6 +19950,7 @@ mod tests {
         ctx.insert_var("last", int(false, 32));
         ctx.insert_var("small", int(false, 8));
         ctx.insert_var("delta", int(true, 32));
+        ctx.insert_var("bias", int(true, 32));
         ctx.insert_var("ratio", float(64));
         ctx.insert_var("ready", InferredType::Bool);
         ctx
@@ -19928,8 +19974,7 @@ mod tests {
         assert!(matches!(
             ast.kind,
             ExprKind::Total {
-                op: RingOp::Sub,
-                rule: OverflowRule::Wrapping,
+                op: TotalOp::Ring(RingOp::Sub, OverflowRule::Wrapping),
                 right: Some(_),
                 ..
             }
@@ -19938,12 +19983,31 @@ mod tests {
         assert!(matches!(
             ast.kind,
             ExprKind::Total {
-                op: RingOp::Neg,
-                rule: OverflowRule::Saturating,
+                op: TotalOp::Ring(RingOp::Neg, OverflowRule::Saturating),
                 right: None,
                 ..
             }
         ));
+        let ast = parse_to_ast("max(now, last)").unwrap();
+        assert!(matches!(
+            ast.kind,
+            ExprKind::Total {
+                op: TotalOp::Lattice(LatticeOp::Max),
+                right: Some(_),
+                ..
+            }
+        ));
+        let ast = parse_to_ast("min(now, last)").unwrap();
+        assert!(matches!(
+            ast.kind,
+            ExprKind::Total {
+                op: TotalOp::Lattice(LatticeOp::Min),
+                ..
+            }
+        ));
+        // A member of another object is not the vocabulary's.
+        let ast = parse_to_ast("Math.max(now, last)").unwrap();
+        assert!(matches!(ast.kind, ExprKind::Call { .. }));
         // Any other name is still a call.
         let ast = parse_to_ast("wrappingDiv(now, last)").unwrap();
         assert!(matches!(ast.kind, ExprKind::Call { .. }));
@@ -19966,6 +20030,20 @@ mod tests {
                 ..
             }
         ));
+        let refusal = parse_to_ast("max(now)").unwrap_err();
+        assert!(matches!(
+            refusal.error,
+            ExprError::ArgumentCount { ref callee, expected: 2, actual: 1 } if callee == "max"
+        ));
+        assert_eq!(refusal.span, Some(0..3));
+        assert!(matches!(
+            parse_to_ast("min(now, last, 1)").unwrap_err().error,
+            ExprError::ArgumentCount {
+                expected: 2,
+                actual: 3,
+                ..
+            }
+        ));
     }
 
     /// The operation's type is its operands' one type; a literal takes it.
@@ -19975,6 +20053,12 @@ mod tests {
         infer_types(&mut ctx_ast, &total_ctx());
         assert_eq!(ctx_ast.ty, int(false, 32));
         let mut ast = parse_to_ast("saturatingAdd(7, delta)").unwrap();
+        infer_types(&mut ast, &total_ctx());
+        assert_eq!(ast.ty, int(true, 32));
+        let mut ast = parse_to_ast("max(small, 1)").unwrap();
+        infer_types(&mut ast, &total_ctx());
+        assert_eq!(ast.ty, int(false, 8));
+        let mut ast = parse_to_ast("min(delta, bias)").unwrap();
         infer_types(&mut ast, &total_ctx());
         assert_eq!(ast.ty, int(true, 32));
     }
@@ -20001,6 +20085,74 @@ mod tests {
             total("saturatingMul(delta, -3)", ExprTarget::Rust).unwrap(),
             "i32::saturating_mul(delta, -3)"
         );
+    }
+
+    /// `max` and `min` are `Ord`'s at the operation's type, a call the
+    /// panic-free lints read no operator in; a literal takes the type.
+    #[test]
+    fn rust_lowers_max_and_min_to_ord_at_the_operations_type() {
+        assert_eq!(
+            total("max(saturatingSub(now, last), 1)", ExprTarget::Rust).unwrap(),
+            "u32::max(u32::saturating_sub(now, last), 1)"
+        );
+        assert_eq!(
+            total("min(small, 200)", ExprTarget::Rust).unwrap(),
+            "u8::min(small, 200)"
+        );
+        assert_eq!(
+            total("max(delta, -3)", ExprTarget::Rust).unwrap(),
+            "i32::max(delta, -3)"
+        );
+    }
+
+    /// Each backend spells `max` and `min` as its own lowering names them
+    /// (SCE_FORGE.md §3.4.2): the language's own where it has one of one
+    /// type, the runtime's `Lattice` family in C and C++, and the
+    /// Interpreter's library, which compares a 64-bit BigInt exactly.
+    #[test]
+    fn every_backend_spells_max_and_min_as_its_lowering() {
+        let cases = [
+            (
+                ExprTarget::Cpp,
+                "SCE::Forge::Lattice::max<std::uint32_t>(now, last)",
+                "SCE::Forge::Lattice::min<std::int32_t>(delta, bias)",
+            ),
+            (
+                ExprTarget::C,
+                "sce_forge_lattice_max_u32(now, last)",
+                "sce_forge_lattice_min_i32(delta, bias)",
+            ),
+            (ExprTarget::Go, "max(now, last)", "min(delta, bias)"),
+            (
+                ExprTarget::Kotlin,
+                "kotlin.comparisons.maxOf(now, last)",
+                "kotlin.comparisons.minOf(delta, bias)",
+            ),
+            (ExprTarget::Python, "max(now, last)", "min(delta, bias)"),
+            (
+                ExprTarget::Swift,
+                "Swift.max(now, last)",
+                "Swift.min(delta, bias)",
+            ),
+            (
+                ExprTarget::Js,
+                "SceStatic.U32.max(now, last)",
+                "SceStatic.I32.min(delta, bias)",
+            ),
+            (
+                ExprTarget::Rust,
+                "u32::max(now, last)",
+                "i32::min(delta, bias)",
+            ),
+        ];
+        for (target, max, min) in cases {
+            assert_eq!(total("max(now, last)", target).unwrap(), max, "{target:?}");
+            assert_eq!(
+                total("min(delta, bias)", target).unwrap(),
+                min,
+                "{target:?}"
+            );
+        }
     }
 
     /// Each backend calls the row of its runtime named beside the checked one
@@ -20083,6 +20235,49 @@ mod tests {
             "{expected}"
         );
         assert_eq!(observed.as_deref(), Some("small"));
+    }
+
+    /// `max` and `min` take one type as the ring operations do: two
+    /// declared types are refused naming both, an operand that is not an
+    /// integer is refused, and literals alone have no type to compare in.
+    #[test]
+    fn max_and_min_of_anything_but_one_integer_type_are_refused() {
+        let ExprError::TypeMismatch {
+            expected,
+            got,
+            observed,
+        } = refused("max(now, small)")
+        else {
+            panic!("not a type mismatch");
+        };
+        assert_eq!(got, "uint8");
+        assert!(
+            expected.contains("uint32") && expected.contains("max"),
+            "{expected}"
+        );
+        assert_eq!(observed.as_deref(), Some("small"));
+        assert!(matches!(
+            refused("min(now, delta)"),
+            ExprError::TypeMismatch { ref got, .. } if got == "int32"
+        ));
+        for (expr, got) in [("max(ratio, 1)", "float64"), ("min(ready, 1)", "bool")] {
+            assert!(
+                matches!(refused(expr), ExprError::TypeMismatch { got: ref g, .. } if g == got),
+                "{expr}"
+            );
+        }
+        let ExprError::TypeMismatch { expected, got, .. } = refused("max(200, 100)") else {
+            panic!("not a type mismatch");
+        };
+        assert_eq!(got, "integer literal");
+        assert!(
+            expected.contains("max") && expected.contains("the type of its value"),
+            "{expected}"
+        );
+        assert!(matches!(
+            refused("min(small, 300)"),
+            ExprError::LiteralOutOfRange { ref literal, ref ty, .. } if literal == "300" && ty == "uint8"
+        ));
     }
 
     #[test]

@@ -7,7 +7,8 @@
 //! The build hands each expression of a plan as this tree beside its text, so
 //! the evaluator reads no text and types nothing: a literal is a value of its
 //! type, an enum's variant its declared number, and a shift and a ring
-//! operation carry the width of their type. A name is a path over the row in
+//! operation carry the width of their type; `max` and `min` need none, since
+//! their value is one of their operands. A name is a path over the row in
 //! scope: an alias's `key` and `row` and a record's fields through them
 //! before a projection, a column after it; a name of an absent value, the
 //! right side of a left join that met no row, is absent.
@@ -84,6 +85,13 @@ pub enum Expr {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         right: Option<Box<Expr>>,
     },
+    /// The greater or the lesser of two integers of one type (`SCE_FORGE.md`
+    /// section 3.4.2), which is always one of them.
+    Lattice {
+        op: LatticeOp,
+        left: Box<Expr>,
+        right: Box<Expr>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -133,6 +141,13 @@ pub enum RingOp {
     Sub,
     Mul,
     Neg,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LatticeOp {
+    Max,
+    Min,
 }
 
 impl Expr {
@@ -223,6 +238,14 @@ impl Expr {
                     None => 0,
                 };
                 Ok(Value::Int(ring(*op, *saturating, *signed, *bits, a, b)))
+            }
+            Self::Lattice { op, left, right } => {
+                let a = integer(&left.eval(env)?)?;
+                let b = integer(&right.eval(env)?)?;
+                Ok(Value::Int(match op {
+                    LatticeOp::Max => a.max(b),
+                    LatticeOp::Min => a.min(b),
+                }))
             }
         }
     }
@@ -485,5 +508,28 @@ mod tests {
         );
         assert_eq!(shift(ShiftOp::Shl, false, 8, 0x81, 1), Ok(2));
         assert_eq!(shift(ShiftOp::UShr, true, 8, -1, 4), Ok(15));
+    }
+
+    #[test]
+    fn a_lattice_operation_is_the_greater_or_the_lesser_operand() {
+        let env = Env::new();
+        let of = |op| Expr::Lattice {
+            op,
+            left: lit(Value::Int(-3)),
+            right: lit(Value::Int(7)),
+        };
+        assert_eq!(of(LatticeOp::Max).eval(&env), Ok(Value::Int(7)));
+        assert_eq!(of(LatticeOp::Min).eval(&env), Ok(Value::Int(-3)));
+        // Its form in a plan is tagged as every other node is.
+        let named = Expr::Lattice {
+            op: LatticeOp::Min,
+            left: Box::new(Expr::name("a")),
+            right: Box::new(Expr::name("b")),
+        };
+        let form = serde_json::to_value(&named).expect("serialises");
+        assert_eq!(form["expr"], "lattice");
+        assert_eq!(form["op"], "min");
+        let back: Expr = serde_json::from_value(form).expect("reads back");
+        assert_eq!(back, named);
     }
 }

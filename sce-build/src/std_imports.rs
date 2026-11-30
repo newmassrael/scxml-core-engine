@@ -227,8 +227,9 @@ pub fn cpp_used_in(source: &str) -> Vec<&'static str> {
 }
 
 /// The forge runtime's integer header, which declares the checked operations
-/// of a `may-fail` body (SCE_FORGE.md §3.4.1), the wrapping and saturating
-/// operations any body may name (§3.4.2, docs/adr/0063), the failure type
+/// of a `may-fail` body (SCE_FORGE.md §3.4.1), the wrapping, saturating and
+/// lattice (`max`, `min`) operations any body may name (§3.4.2,
+/// docs/adr/0063), the failure type
 /// they share, and, in C11, a real made an integer (`round`, `floor`), which
 /// calls nothing from `<math.h>` (docs/adr/0110, D1): `<sce/forge/algorithm.h>` in C++, `"sce/forge/algorithm.h"` in
 /// C11.
@@ -240,6 +241,7 @@ const CPP_FORGE_ALGORITHM_NAMES: &[&str] = &[
     "Checked",
     "Wrapping",
     "Saturating",
+    "Lattice",
     "AlgorithmResult",
     "AlgorithmFailure",
     "AlgorithmError",
@@ -251,6 +253,7 @@ const C_FORGE_ALGORITHM_PREFIXES: &[&str] = &[
     "sce_forge_checked_",
     "sce_forge_wrapping_",
     "sce_forge_saturating_",
+    "sce_forge_lattice_",
     "sce_forge_algorithm_",
     "sce_forge_real_",
 ];
@@ -639,6 +642,14 @@ mod tests {
         assert!(c_uses_forge_algorithm("sce_forge_algorithm_failure_t f;"));
         // A real made an integer (docs/adr/0110, D1): no `<math.h>`, the header.
         assert!(c_uses_forge_algorithm("return sce_forge_real_round(x);"));
+        // `max` and `min` (SCE_FORGE.md §3.4.2) are the header's `Lattice`
+        // family, so a body that names no other operation still includes it.
+        assert!(cpp_uses_forge_algorithm(
+            "return SCE::Forge::Lattice::max<std::uint32_t>(a, 1);"
+        ));
+        assert!(c_uses_forge_algorithm(
+            "return sce_forge_lattice_min_i8(x, y);"
+        ));
     }
 
     #[test]

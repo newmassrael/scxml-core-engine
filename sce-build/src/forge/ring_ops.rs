@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 
 //! The ring operations of the integers, `+ − ×` and negation, and the rules
-//! that bring their exact result into a fixed width (docs/adr/0063).
+//! that bring their exact result into a fixed width (docs/adr/0063); and the
+//! lattice operations `max` and `min` of an integer type, which need no rule.
 //!
 //! ℤ is closed under these four, so each has an exact result `e` on every
 //! input. An integer type `T` of width `W` holds `[m, M]`, and an operation
@@ -17,10 +18,13 @@
 //! - **saturating**: `max(m, min(M, e))`.
 //!
 //! The last two are total, and an author names them in an expression with
-//! the eight names of [`VOCABULARY`]. This module is the one definition the
-//! parser, the build-time fold ([`crate::forge::const_fold`]) and the
-//! interval analysis ([`crate::forge::int_ranges`]) read; each backend's
-//! runtime implements the same definition for its own types.
+//! eight names of [`VOCABULARY`]. Every integer type is totally ordered, so
+//! the greater and the lesser of two of its values ([`LatticeOp`]) are total
+//! too, and are always one of the two: they never leave the type, and the
+//! last two names of the vocabulary name them. This module is the one
+//! definition the parser, the build-time fold ([`crate::forge::const_fold`])
+//! and the interval analysis ([`crate::forge::int_ranges`]) read; each
+//! backend's runtime implements the same definition for its own types.
 //!
 //! Every value here is an `i128`. The bounds of every type SCE declares and
 //! the exact sum or difference of two of its values fit; the exact product of
@@ -77,44 +81,150 @@ impl OverflowRule {
     }
 }
 
-/// The eight names of the expression vocabulary, each one operation under one
-/// rule. A saturating negation of an unsigned value is 0 for every input, so
+/// A lattice operation of an integer type: the greater or the lesser of two of
+/// its values. The order of an integer type is total, so each is defined on
+/// every pair and its value is one of its operands: it never leaves the type
+/// and is brought into it by no rule.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LatticeOp {
+    Max,
+    Min,
+}
+
+impl LatticeOp {
+    /// The operation's name in every runtime's helper families (`max`,
+    /// `min`), the one its vocabulary name spells too.
+    pub(crate) fn helper(self) -> &'static str {
+        match self {
+            Self::Max => "max",
+            Self::Min => "min",
+        }
+    }
+
+    /// The greater or the lesser of `a` and `b`.
+    pub(crate) fn apply(self, a: i128, b: i128) -> i128 {
+        match self {
+            Self::Max => a.max(b),
+            Self::Min => a.min(b),
+        }
+    }
+
+    /// The values the operation takes over the operand ranges `l` and `r`.
+    /// Each operation is monotone in each operand, so the image of a box of
+    /// operands is the operation of its two least corners up to the operation
+    /// of its two greatest, and every value between is taken.
+    pub(crate) fn image(self, l: (i128, i128), r: (i128, i128)) -> (i128, i128) {
+        (self.apply(l.0, r.0), self.apply(l.1, r.1))
+    }
+}
+
+/// An operation of the expression vocabulary that never fails: a ring
+/// operation under the rule the author names, or a lattice operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TotalOp {
+    Ring(RingOp, OverflowRule),
+    Lattice(LatticeOp),
+}
+
+impl TotalOp {
+    /// How many operands the operation takes.
+    pub(crate) fn arity(self) -> usize {
+        match self {
+            Self::Ring(op, _) => op.arity(),
+            Self::Lattice(_) => 2,
+        }
+    }
+
+    /// Whether the operation is one of a type that holds `[lo, hi]`: every
+    /// one is but the saturating negation of an unsigned type, whose value
+    /// does not depend on its operand.
+    pub(crate) fn admits(self, lo: i128) -> bool {
+        !(self == Self::Ring(RingOp::Neg, OverflowRule::Saturating) && lo >= 0)
+    }
+
+    /// The operation of `a` and `b` (`b` unread for a negation) in the type
+    /// `[lo, hi]`. `a` and `b` lie in the type.
+    pub(crate) fn apply(self, bounds: (i128, i128), a: i128, b: i128) -> i128 {
+        match self {
+            Self::Ring(op, rule) => apply(op, rule, bounds, a, b),
+            Self::Lattice(op) => op.apply(a, b),
+        }
+    }
+
+    /// The values the operation takes over the operand ranges `l` and `r`
+    /// (`r` unread for a negation), in the type `[lo, hi]`: the exact image
+    /// the interval analysis's transfer is.
+    pub(crate) fn image(
+        self,
+        bounds: (i128, i128),
+        l: (i128, i128),
+        r: (i128, i128),
+    ) -> (i128, i128) {
+        match self {
+            Self::Ring(op, rule) => image(op, rule, bounds, l, r),
+            Self::Lattice(op) => op.image(l, r),
+        }
+    }
+}
+
+/// The names of the expression vocabulary that never fail: eight ring
+/// operations, each under one rule, and the two lattice operations. A
+/// saturating negation of an unsigned value is 0 for every input, so
 /// `saturatingNeg` is refused for an unsigned type where it is written
-/// ([`admits`]) rather than missing from the table.
-pub(crate) const VOCABULARY: [(&str, RingOp, OverflowRule); 8] = [
-    ("wrappingAdd", RingOp::Add, OverflowRule::Wrapping),
-    ("wrappingSub", RingOp::Sub, OverflowRule::Wrapping),
-    ("wrappingMul", RingOp::Mul, OverflowRule::Wrapping),
-    ("wrappingNeg", RingOp::Neg, OverflowRule::Wrapping),
-    ("saturatingAdd", RingOp::Add, OverflowRule::Saturating),
-    ("saturatingSub", RingOp::Sub, OverflowRule::Saturating),
-    ("saturatingMul", RingOp::Mul, OverflowRule::Saturating),
-    ("saturatingNeg", RingOp::Neg, OverflowRule::Saturating),
+/// ([`TotalOp::admits`]) rather than missing from the table.
+pub(crate) const VOCABULARY: [(&str, TotalOp); 10] = [
+    (
+        "wrappingAdd",
+        TotalOp::Ring(RingOp::Add, OverflowRule::Wrapping),
+    ),
+    (
+        "wrappingSub",
+        TotalOp::Ring(RingOp::Sub, OverflowRule::Wrapping),
+    ),
+    (
+        "wrappingMul",
+        TotalOp::Ring(RingOp::Mul, OverflowRule::Wrapping),
+    ),
+    (
+        "wrappingNeg",
+        TotalOp::Ring(RingOp::Neg, OverflowRule::Wrapping),
+    ),
+    (
+        "saturatingAdd",
+        TotalOp::Ring(RingOp::Add, OverflowRule::Saturating),
+    ),
+    (
+        "saturatingSub",
+        TotalOp::Ring(RingOp::Sub, OverflowRule::Saturating),
+    ),
+    (
+        "saturatingMul",
+        TotalOp::Ring(RingOp::Mul, OverflowRule::Saturating),
+    ),
+    (
+        "saturatingNeg",
+        TotalOp::Ring(RingOp::Neg, OverflowRule::Saturating),
+    ),
+    ("max", TotalOp::Lattice(LatticeOp::Max)),
+    ("min", TotalOp::Lattice(LatticeOp::Min)),
 ];
 
-/// The operation and rule a vocabulary name stands for.
-pub(crate) fn lookup(name: &str) -> Option<(RingOp, OverflowRule)> {
+/// The operation a vocabulary name stands for.
+pub(crate) fn lookup(name: &str) -> Option<TotalOp> {
     VOCABULARY
         .iter()
-        .find(|(spelled, ..)| *spelled == name)
-        .map(|&(_, op, rule)| (op, rule))
+        .find(|(spelled, _)| *spelled == name)
+        .map(|&(_, op)| op)
 }
 
-/// The vocabulary name of `op` under `rule`, as the author writes it and a
-/// refusal quotes it.
-pub(crate) fn name(op: RingOp, rule: OverflowRule) -> &'static str {
+/// The vocabulary name of `op`, as the author writes it and a refusal quotes
+/// it.
+pub(crate) fn name(op: TotalOp) -> &'static str {
     VOCABULARY
         .iter()
-        .find(|&&(_, o, r)| o == op && r == rule)
-        .map(|&(spelled, ..)| spelled)
-        .expect("every operation has a name under every rule")
-}
-
-/// Whether `op` under `rule` is an operation of a type that holds `[lo, hi]`:
-/// every one is but the saturating negation of an unsigned type, whose value
-/// does not depend on its operand.
-pub(crate) fn admits(op: RingOp, rule: OverflowRule, lo: i128) -> bool {
-    !(op == RingOp::Neg && rule == OverflowRule::Saturating && lo >= 0)
+        .find(|&&(_, o)| o == op)
+        .map(|&(spelled, _)| spelled)
+        .expect("every ring operation has a name under every rule, and every lattice one a name")
 }
 
 /// `op` of `a` and `b` (`b` unread for a negation) in the type `[lo, hi]`,
@@ -237,11 +347,19 @@ mod tests {
 
     #[test]
     fn every_name_is_one_operation_under_one_rule() {
-        for (spelled, op, rule) in VOCABULARY {
-            assert_eq!(lookup(spelled), Some((op, rule)));
-            assert_eq!(name(op, rule), spelled);
+        for (spelled, op) in VOCABULARY {
+            assert_eq!(lookup(spelled), Some(op));
+            assert_eq!(name(op), spelled);
         }
+        for op in [RingOp::Add, RingOp::Sub, RingOp::Mul, RingOp::Neg] {
+            for rule in [OverflowRule::Wrapping, OverflowRule::Saturating] {
+                assert!(lookup(name(TotalOp::Ring(op, rule))).is_some());
+            }
+        }
+        assert_eq!(lookup("max"), Some(TotalOp::Lattice(LatticeOp::Max)));
+        assert_eq!(lookup("min"), Some(TotalOp::Lattice(LatticeOp::Min)));
         assert_eq!(lookup("wrappingDiv"), None);
+        assert_eq!(lookup("clamp"), None);
     }
 
     #[test]
@@ -289,9 +407,41 @@ mod tests {
 
     #[test]
     fn only_the_unsigned_saturating_negation_is_refused() {
-        assert!(!admits(RingOp::Neg, OverflowRule::Saturating, 0));
-        assert!(admits(RingOp::Neg, OverflowRule::Saturating, -128));
-        assert!(admits(RingOp::Neg, OverflowRule::Wrapping, 0));
+        let neg = |rule| TotalOp::Ring(RingOp::Neg, rule);
+        assert!(!neg(OverflowRule::Saturating).admits(0));
+        assert!(neg(OverflowRule::Saturating).admits(-128));
+        assert!(neg(OverflowRule::Wrapping).admits(0));
+        assert!(TotalOp::Lattice(LatticeOp::Max).admits(0));
+        assert!(TotalOp::Lattice(LatticeOp::Min).admits(0));
+    }
+
+    #[test]
+    fn a_lattice_operation_is_one_of_its_operands() {
+        let max = TotalOp::Lattice(LatticeOp::Max);
+        let min = TotalOp::Lattice(LatticeOp::Min);
+        assert_eq!(max.apply(U8, 3, 200), 200);
+        assert_eq!(min.apply(U8, 3, 200), 3);
+        assert_eq!(max.apply(I8, -128, 127), 127);
+        assert_eq!(min.apply(I8, -128, 127), -128);
+        assert_eq!(max.apply(I8, -5, -5), -5);
+        let top = u64::MAX as i128;
+        assert_eq!(max.apply(U64, top, 0), top);
+        assert_eq!(min.apply(I64, i64::MIN as i128, 0), i64::MIN as i128);
+        // A ring operation reached through the same door is the one above.
+        let wrapping_sub = TotalOp::Ring(RingOp::Sub, OverflowRule::Wrapping);
+        assert_eq!(wrapping_sub.apply(U8, 0, 1), 255);
+    }
+
+    #[test]
+    fn a_lattice_range_is_the_operation_of_its_corners() {
+        let max = TotalOp::Lattice(LatticeOp::Max);
+        let min = TotalOp::Lattice(LatticeOp::Min);
+        // The consumer's floor: a remaining time of 0 or more, held at least 1.
+        assert_eq!(max.image(U64, (0, 1000), (1, 1)), (1, 1000));
+        assert_eq!(min.image(U8, (10, 200), (50, 60)), (10, 60));
+        // Disjoint ranges: the greater range wins whole.
+        assert_eq!(max.image(I8, (-128, -1), (0, 5)), (0, 5));
+        assert_eq!(min.image(I8, (-128, -1), (0, 5)), (-128, -1));
     }
 
     #[test]

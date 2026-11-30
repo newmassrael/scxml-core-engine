@@ -530,6 +530,21 @@
       return canonical(value < min ? min : value > max ? max : value);
     }
 
+    /* SCE_FORGE.md 3.4.2: the greater and the lesser of two values of the
+       type, which is one of them. Compared exactly, as a 64-bit value past
+       the safe integers is a BigInt, which Math.max refuses. */
+    function greater(a, b) {
+      var x = exact(a);
+      var y = exact(b);
+      return canonical(x < y ? y : x);
+    }
+
+    function lesser(a, b) {
+      var x = exact(a);
+      var y = exact(b);
+      return canonical(y < x ? y : x);
+    }
+
     function count(value) {
       var n = exact(value);
       if (n < ZERO) {
@@ -571,6 +586,8 @@
       saturatingSub: function (a, b) { return clamp(exact(a) - exact(b)); },
       saturatingMul: function (a, b) { return clamp(exact(a) * exact(b)); },
       saturatingNeg: function (a) { return clamp(-exact(a)); },
+      max: function (a, b) { return greater(a, b); },
+      min: function (a, b) { return lesser(a, b); },
       and: function (a, b) { return wrap(exact(a) & exact(b)); },
       or: function (a, b) { return wrap(exact(a) | exact(b)); },
       xor: function (a, b) { return wrap(exact(a) ^ exact(b)); },

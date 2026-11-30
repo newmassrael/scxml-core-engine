@@ -1116,13 +1116,9 @@ impl Analysis<'_, '_> {
             // A wrapping or saturating operation never fails (docs/adr/0063,
             // section 5): its value is the image of its operands' ranges
             // under the reduction it names, and only its operands can hold a
-            // hazard.
-            ExprKind::Total {
-                op,
-                rule,
-                left,
-                right,
-            } => {
+            // hazard. `max` and `min` never fail either: theirs is the
+            // greater or the lesser of the operands' ranges, corner by corner.
+            ExprKind::Total { op, left, right } => {
                 let l = self.eval(left, expr, spelling, env);
                 let r = right
                     .as_deref()
@@ -1133,8 +1129,7 @@ impl Analysis<'_, '_> {
                     Some(r) => r.unwrap_or(own),
                     None => Interval::point(0),
                 };
-                let (lo, hi) =
-                    ring_ops::image(*op, *rule, (own.lo, own.hi), (l.lo, l.hi), (r.lo, r.hi));
+                let (lo, hi) = op.image((own.lo, own.hi), (l.lo, l.hi), (r.lo, r.hi));
                 Some(Interval { lo, hi })
             }
             // Each argument lands in its parameter's type, as a value lands
@@ -2458,6 +2453,34 @@ mod tests {
         // saturatingSub(x, 200) is 0..=55: adding 200 stays in uint8.
         let clamped = [ret("saturatingSub(x, 200) + 200")];
         assert!(analyse(&[("x", SceType::Uint8)], &[], &clamped).is_empty());
+    }
+
+    /// `max` and `min` take the greater or the lesser of their operands'
+    /// ranges, corner by corner: a remaining time held at least 1 is at least
+    /// 1, so 1 less than it is proven.
+    #[test]
+    fn a_lattice_operation_keeps_the_range_of_its_operands() {
+        let params = [("timeout", SceType::Uint32), ("spent", SceType::Uint32)];
+        assert!(analyse(
+            &params,
+            &[],
+            &[ret("max(saturatingSub(timeout, spent), 1) - 1")]
+        )
+        .is_empty());
+        // Without the floor, 0 - 1 can fail.
+        assert_eq!(
+            analyse(&params, &[], &[ret("saturatingSub(timeout, spent) - 1")]),
+            vec![(
+                "saturatingSub(timeout, spent) - 1".to_string(),
+                HazardKind::Overflow
+            )]
+        );
+        // min(x, 200) is 0..=200 on a uint8: 55 more stays in it, 56 does not.
+        assert!(analyse(&[("x", SceType::Uint8)], &[], &[ret("min(x, 200) + 55")]).is_empty());
+        assert_eq!(
+            analyse(&[("x", SceType::Uint8)], &[], &[ret("min(x, 200) + 56")]),
+            vec![("min(x, 200) + 56".to_string(), HazardKind::Overflow)]
+        );
     }
 
     /// The exact range of a product of two `uint64` values passes `i128`; the

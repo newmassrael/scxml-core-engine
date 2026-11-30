@@ -261,8 +261,8 @@ fn declarations(parsed: &ParsedForge) -> Vec<(&str, Declared)> {
 /// declares under a name of the expression vocabulary.
 ///
 /// The vocabulary (`len`, `eq`, `round`, `floor`, the tests `matches` and
-/// `search` of docs/adr/0149, and the eight wrapping and saturating
-/// operations, docs/adr/0063) is declared before any document: a
+/// `search` of docs/adr/0149, the eight wrapping and saturating operations
+/// of docs/adr/0063, and `max` and `min`) is declared before any document: a
 /// call of one of its names is the vocabulary's whatever the document says,
 /// so an import alias or a helper of that name would be shadowed without a
 /// word, and is one name declared twice. A value of that name is not: no
@@ -384,7 +384,7 @@ mod tests {
     /// declared, for the old names as for the new.
     #[test]
     fn an_import_named_like_a_vocabulary_name_is_refused() {
-        for alias in ["wrappingSub", "saturatingAdd", "round", "len"] {
+        for alias in ["wrappingSub", "saturatingAdd", "round", "len", "max", "min"] {
             let e = refusal(&format!(
                 r#"{HEAD} sce:kind="algorithm" name="a">
                      <sce:import src="other.scxml" kind="algorithm" as="{alias}"/>

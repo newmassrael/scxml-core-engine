@@ -47,7 +47,6 @@ use crate::forge::error::{ExprError, GenerateError};
 use crate::forge::expr::{self, BinOp, ExprKind, TypedExpr, UnaryOp};
 use crate::forge::int_ranges::HazardKind;
 use crate::forge::model::{AlgorithmStmt, FoldBody, SceType};
-use crate::forge::ring_ops;
 use crate::forge::types::{InferredType, TypeCtx};
 
 // ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -1002,13 +1001,9 @@ fn eval_node(node: &TypedExpr, scope: &Scope, text: &str) -> Result<EvalValue, C
         )),
         // A wrapping or saturating operation is its exact result reduced
         // into its type (docs/adr/0063, section 6), computed as written: it
-        // never fails, and a saturating one is never reassociated.
-        ExprKind::Total {
-            op,
-            rule,
-            left,
-            right,
-        } => {
+        // never fails, and a saturating one is never reassociated. `max` and
+        // `min` are the greater and the lesser of their operands.
+        ExprKind::Total { op, left, right } => {
             let bounds = node
                 .ty
                 .int_bounds()
@@ -1030,7 +1025,7 @@ fn eval_node(node: &TypedExpr, scope: &Scope, text: &str) -> Result<EvalValue, C
                 Some(right) => operand(right)?,
                 None => 0,
             };
-            Ok(EvalValue::Int(ring_ops::apply(*op, *rule, bounds, a, b)))
+            Ok(EvalValue::Int(op.apply(bounds, a, b)))
         }
     }
 }
@@ -1807,11 +1802,42 @@ mod tests {
         );
     }
 
+    /// `max` and `min` fold to the greater and the lesser of their operands,
+    /// at the operation's type (SCE_FORGE.md §3.4.2).
+    #[test]
+    fn a_lattice_operation_folds_to_one_of_its_operands() {
+        let out = evaluate_fold(
+            &fold_of(SceType::Uint8, 4, "max(i, 2)"),
+            &mut Budget::default(),
+            TEST_SITE,
+        )
+        .unwrap();
+        assert_eq!(
+            out,
+            vec![
+                ConstValue::U8(2),
+                ConstValue::U8(2),
+                ConstValue::U8(2),
+                ConstValue::U8(3)
+            ]
+        );
+        let out = evaluate_fold(
+            &fold_of(SceType::Int8, 3, "min(i, 1)"),
+            &mut Budget::default(),
+            TEST_SITE,
+        )
+        .unwrap();
+        assert_eq!(
+            out,
+            vec![ConstValue::I8(0), ConstValue::I8(1), ConstValue::I8(1)]
+        );
+    }
+
     /// The typing rules hold in a fold as everywhere: an operation of two
     /// widths, or of literals alone, is refused rather than folded.
     #[test]
     fn an_ill_typed_total_operation_is_not_folded() {
-        for init in ["wrappingAdd(200, 100)", "saturatingNeg(i)"] {
+        for init in ["wrappingAdd(200, 100)", "saturatingNeg(i)", "max(200, 100)"] {
             match evaluate_fold(
                 &fold_of(SceType::Uint8, 1, init),
                 &mut Budget::default(),

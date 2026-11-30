@@ -50310,6 +50310,8 @@ pub const PYTHON_GENERATED_NAMES: &[&str] = &[
     "len",
     "linear",
     "lookup",
+    "max",
+    "min",
     "sce_algorithm",
     "str",
     "super",

@@ -337,14 +337,21 @@ fn emit_node(expr: &TypedExpr) -> Result<SwiftExpr, Refusal> {
         // docs/adr/0063: the runtime's helper of the operation, generic in the
         // width. Typing refuses an operation of literals alone, so a declared
         // operand gives the helper its type.
-        ExprKind::Total { op, rule, .. } => {
+        //
+        // `max` and `min` are the standard library's, generic over
+        // `Comparable` and so of the operands' one type; qualified by the
+        // module, which a local is never spelled as.
+        ExprKind::Total { op, .. } => {
             let (_, _, operands) = total_parts(expr, "Swift", emit)?;
             SwiftExpr::path_call(
-                format!(
-                    "{}.{}",
-                    crate::filters::capitalize_first(rule.helper()),
-                    op.helper()
-                ),
+                match op {
+                    TotalOp::Ring(op, rule) => format!(
+                        "{}.{}",
+                        crate::filters::capitalize_first(rule.helper()),
+                        op.helper()
+                    ),
+                    TotalOp::Lattice(op) => format!("Swift.{}", op.helper()),
+                },
                 operands,
             )
         }
