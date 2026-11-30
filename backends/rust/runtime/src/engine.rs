@@ -4336,21 +4336,33 @@ impl<P: StatePolicy> EngineState<P> {
                 return;
             }
         }
+        // No drain of the inbox here, unlike `enqueue_external` (docs/adr/0084,
+        // D2): the internal queue is the running macrostep's own, and arrival
+        // order is a property of the external queue.
+        Self::enqueue_internal(&mut self.internal_queue, event);
+    }
+
+    /// Put `event`, which the machine raises for itself, on `queue`, its
+    /// internal queue: the one body behind [`raise`](Self::raise) and the
+    /// raise of a machine printed as its own transition body
+    /// (`CompiledRun::raise`, docs/adr/0168, stage 2), so both forms queue an
+    /// internal event alike.
+    pub(crate) fn enqueue_internal(
+        queue: &mut P::InternalQueue,
+        event: EventWithMetadata<P::Event, P::Payload>,
+    ) {
         // docs/adr/0076: a proven depth is a claim about every run; a test build
         // checks it on each raise, where a std queue would grow past it silently.
         #[cfg(debug_assertions)]
         if let Some(bound) = P::INTERNAL_QUEUE_BOUND {
             assert!(
-                self.internal_queue.queued().count() < bound,
+                queue.queued().count() < bound,
                 "the internal queue would hold more events than the bound the generator proved \
                  for this document ({bound}): the analysis undercounts, or a host raised an \
                  event here that belongs on the external queue (docs/adr/0076)"
             );
         }
-        // No drain of the inbox here, unlike `enqueue_external` (docs/adr/0084,
-        // D2): the internal queue is the running macrostep's own, and arrival
-        // order is a property of the external queue.
-        Self::enqueue(&mut self.internal_queue, event, crate::event::NoPrincipal);
+        Self::enqueue(queue, event, crate::event::NoPrincipal);
     }
 
     /// §scxml-C-1 / 6.2: Raise an external event a host posts, with optional

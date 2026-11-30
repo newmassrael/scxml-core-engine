@@ -29,6 +29,14 @@
 //! of the policy's own type, and answers the engine's names for them. Every
 //! other document's run holds [`Untimed`], which is of no size.
 //!
+//! A document that takes eventless transitions or raises events for itself
+//! completes Appendix D's macrostep after each microstep (docs/adr/0168,
+//! stage 2): the printed body takes the eventless transitions enabled, then
+//! the internal queue's events, until neither is left, and the run holds a
+//! [`CompiledQueue`], the internal queue of the policy's own type and the
+//! macrostep's budget the engine keeps. Every other document's run holds
+//! [`Unqueued`], which is of no size.
+//!
 //! The generated machine derefs to a [`CompiledRun`], as an `Engine` derefs
 //! to its [`EngineState`], so a host reads both by the same names. The methods
 //! marked hidden are the printed body's own and are not a host's to call.
@@ -40,8 +48,12 @@ use core::time::Duration;
 use crate::clock::SceClock;
 #[cfg(feature = "std")]
 use crate::engine::ScheduledAct;
-use crate::engine::{SchedTimePoint, MAX_EXTERNAL_EVENTS_PER_CALL};
+use crate::engine::{
+    EngineState, SchedTimePoint, MAX_EXTERNAL_EVENTS_PER_CALL, MAX_MACROSTEP_MICROSTEPS,
+};
+use crate::event::EventWithMetadata;
 use crate::hal::Hal;
+use crate::helpers::event_queue::EventQueueStorage;
 use crate::policy::{CurrentEventData, StatePolicy};
 use crate::scheduler_storage::sealed::SchedulerOps;
 
@@ -55,6 +67,10 @@ pub enum Untaken {
     /// An `error.execution` the door took in a refused delivery's place: counted
     /// as unhandled.
     Unhandled,
+    /// An event the machine raised for itself, taken off its internal queue:
+    /// counted as nothing, as the engine counts an internal event no
+    /// transition takes (docs/adr/0168, stage 2).
+    Internal,
 }
 
 /// The form a generated machine is printed in, which the generator writes
@@ -72,13 +88,16 @@ pub enum MachineForm {
 }
 
 /// What the run of a machine printed as its own transition body keeps: the
-/// part of [`EngineState`](crate::EngineState) such a machine has, read by the
+/// part of [`EngineState`] such a machine has, read by the
 /// same names.
 ///
 /// `S` and `E` are the machine's own state and event types. `T` is what the
 /// run keeps of time: [`Untimed`], of no size, for a document that arms no
 /// delayed send and samples no turn, and [`CompiledClock`] for one that does.
-pub struct CompiledRun<S, E, T = Untimed> {
+/// `Q` is what it keeps of the macrostep: [`Unqueued`], of no size, for a
+/// document of the reactive class (docs/adr/0148), and [`CompiledQueue`] for
+/// one that takes eventless transitions or raises events for itself.
+pub struct CompiledRun<S, E, T = Untimed, Q = Unqueued> {
     /// The atomic state the machine is in: the default state before it starts,
     /// and the top-level `<final>` it ended in once it has ended.
     current: S,
@@ -100,9 +119,11 @@ pub struct CompiledRun<S, E, T = Untimed> {
     transition_observer: Option<crate::transition_observer::Observer<S>>,
     /// What the run keeps of time.
     time: T,
+    /// What the run keeps of the macrostep.
+    macrostep: Q,
 }
 
-impl<S: Copy, E: Copy, T: RunClock> CompiledRun<S, E, T> {
+impl<S: Copy, E: Copy, T: RunClock, Q: RunQueue> CompiledRun<S, E, T, Q> {
     /// A run that has not started, naming `default_state` as its state, as an
     /// engine that has not started names its tables' default state.
     pub const fn new(default_state: S) -> Self {
@@ -121,6 +142,7 @@ impl<S: Copy, E: Copy, T: RunClock> CompiledRun<S, E, T> {
             #[cfg(feature = "transition-observer")]
             transition_observer: None,
             time: T::NEW,
+            macrostep: Q::NEW,
         }
     }
 
@@ -294,6 +316,7 @@ impl<S: Copy, E: Copy, T: RunClock> CompiledRun<S, E, T> {
         match untaken {
             Untaken::Discarded => self.discard(event),
             Untaken::Unhandled => self.unhandled(event),
+            Untaken::Internal => {}
         }
     }
 
@@ -354,10 +377,12 @@ pub trait RunClock: sealed::Sealed {
     fn restart(&mut self);
 }
 
-/// The seal of [`RunClock`]: no type of another crate implements it.
+/// The seal of [`RunClock`] and [`RunQueue`]: no type of another crate
+/// implements either.
 mod sealed {
-    /// Implemented by [`Untimed`](super::Untimed) and
-    /// [`CompiledClock`](super::CompiledClock) alone.
+    /// Implemented by [`Untimed`](super::Untimed),
+    /// [`CompiledClock`](super::CompiledClock), [`Unqueued`](super::Unqueued)
+    /// and [`CompiledQueue`](super::CompiledQueue) alone.
     pub trait Sealed {}
 }
 
@@ -556,7 +581,7 @@ impl<P: StatePolicy> CompiledClock<P> {
     }
 }
 
-impl<S, E, P: StatePolicy> CompiledRun<S, E, CompiledClock<P>> {
+impl<S, E, P: StatePolicy, Q> CompiledRun<S, E, CompiledClock<P>, Q> {
     /// Where this machine reads "now" from, as
     /// [`EngineState::clock`](crate::EngineState::clock) answers.
     pub fn clock(&self) -> SceClock {
@@ -622,13 +647,38 @@ impl<S, E, P: StatePolicy> CompiledRun<S, E, CompiledClock<P>> {
         self.time.scheduler.high_water()
     }
 
-    /// What the run keeps of time, for the printed body's content to arm and
-    /// cancel delayed sends on and its turns to open and close. The printed
-    /// body's.
+    /// What the run keeps of time, for the printed body's turns to open and
+    /// close and its ticks to take what came due. The printed body's.
     #[doc(hidden)]
     #[inline]
     pub fn clock_mut(&mut self) -> &mut CompiledClock<P> {
         &mut self.time
+    }
+
+    /// Arm `event` as [`CompiledClock::schedule_event_as`] arms it: the call a
+    /// printed `<send>` to the machine itself after a delay makes, whose
+    /// content is handed the run as the engine it calls. The printed body's.
+    #[doc(hidden)]
+    #[inline]
+    pub fn schedule_event_as(
+        &mut self,
+        event: P::Event,
+        delay: Duration,
+        send_id: &str,
+        event_data: &str,
+        sender: &str,
+    ) {
+        self.time
+            .schedule_event_as(event, delay, send_id, event_data, sender);
+    }
+
+    /// Drop every waiting send armed under `send_id`, as
+    /// [`CompiledClock::cancel_event`] drops it; whether one was. The call a
+    /// printed `<cancel>` makes. The printed body's.
+    #[doc(hidden)]
+    #[inline]
+    pub fn cancel_event(&mut self, send_id: &str) -> bool {
+        self.time.cancel_event(send_id)
     }
 
     /// Move a host-owned clock forward by `ms`, the first half of
@@ -649,6 +699,180 @@ impl<S, E, P: StatePolicy> CompiledRun<S, E, CompiledClock<P>> {
             );
         };
         self.time.clock = SceClock::Manual(now.saturating_add(ms));
+    }
+}
+
+/// What the run of a machine whose document completes no macrostep keeps of
+/// one: nothing. Its document is of the reactive class (docs/adr/0148): it
+/// takes no eventless transition and raises nothing for itself, so each
+/// external event is one microstep, and its run holds no internal queue and no
+/// budget, and is no larger for the macrostep a document of the same form may
+/// complete (docs/adr/0168, stage 2).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Unqueued;
+
+/// What a [`CompiledRun`] keeps of Appendix D's macrostep: [`Unqueued`] or
+/// [`CompiledQueue`], the only two types that implement it. The printed body's.
+#[doc(hidden)]
+pub trait RunQueue: sealed::Sealed {
+    /// What a run that has not started keeps, as a constant: a bare-metal
+    /// program places a machine in a `static`.
+    const NEW: Self;
+}
+
+impl sealed::Sealed for Unqueued {}
+
+impl RunQueue for Unqueued {
+    const NEW: Self = Unqueued;
+}
+
+/// What the run of a machine printed as its own transition body keeps of
+/// Appendix D's macrostep, when its document completes one (docs/adr/0168,
+/// stage 2): the internal queue, and the macrostep's budget of microsteps.
+///
+/// The queue is the policy's [`InternalQueue`](StatePolicy::InternalQueue),
+/// so it is the type and the depth `Engine` over the same policy keeps, the
+/// depth the generator proved from the document (docs/adr/0076), and an event
+/// is put on it by the function `Engine::raise` puts one by. The budget is
+/// the engine's, as its main loop keeps it: one count of the microsteps the
+/// eventless and the internal branch of the macrostep took, cleared where a
+/// macrostep begins, which is where an external event is taken, and a
+/// macrostep stopped at it stays stopped until then. Neither is emptied when a
+/// run starts, as `Engine::initialize` empties neither.
+pub struct CompiledQueue<P: StatePolicy> {
+    /// The events the machine raised for itself and has not taken yet.
+    queue: P::InternalQueue,
+    /// The microsteps the macrostep now running took, against
+    /// `MAX_MACROSTEP_MICROSTEPS`.
+    microsteps_taken: usize,
+    /// Whether the macrostep now running was stopped at that budget.
+    truncated: bool,
+    /// The macrosteps stopped at the budget.
+    #[cfg(feature = "macrostep-diagnostics")]
+    truncated_macrosteps: u32,
+    /// The state the machine stood in when one was last stopped.
+    #[cfg(feature = "macrostep-diagnostics")]
+    last_truncated_macrostep_state: Option<P::State>,
+}
+
+impl<P: StatePolicy> sealed::Sealed for CompiledQueue<P> {}
+
+impl<P: StatePolicy> RunQueue for CompiledQueue<P> {
+    const NEW: Self = Self {
+        queue: <P::InternalQueue as EventQueueStorage<P::Payload>>::EMPTY,
+        microsteps_taken: 0,
+        truncated: false,
+        #[cfg(feature = "macrostep-diagnostics")]
+        truncated_macrosteps: 0,
+        #[cfg(feature = "macrostep-diagnostics")]
+        last_truncated_macrostep_state: None,
+    };
+}
+
+impl<S: Copy, E: Copy, T, P> CompiledRun<S, E, T, CompiledQueue<P>>
+where
+    P: StatePolicy<State = S, Event = E>,
+{
+    /// Whether the macrostep the last host call drove was stopped at the
+    /// microstep ceiling rather than reaching a stable configuration, as
+    /// [`EngineState::last_macrostep_truncated`] answers.
+    pub fn last_macrostep_truncated(&self) -> bool {
+        self.macrostep.truncated
+    }
+
+    /// How many macrosteps were stopped at the microstep ceiling, as
+    /// [`EngineState::truncated_macrosteps`] counts them.
+    #[cfg(feature = "macrostep-diagnostics")]
+    pub fn truncated_macrosteps(&self) -> u32 {
+        self.macrostep.truncated_macrosteps
+    }
+
+    /// The state the machine stood in when it last stopped a macrostep at the
+    /// ceiling, or `None` while none was, as
+    /// [`EngineState::last_truncated_macrostep_state`] answers.
+    #[cfg(feature = "macrostep-diagnostics")]
+    pub fn last_truncated_macrostep_state(&self) -> Option<S> {
+        self.macrostep.last_truncated_macrostep_state
+    }
+
+    /// Put `event`, which the machine raises for itself, on its
+    /// internal queue, by the function [`EngineState::raise`] queues it by: the
+    /// call a printed `<raise>` and a printed `<send>` to `#_internal` make,
+    /// whose content is handed the run as the engine it calls. The engine's
+    /// refusal of an error raised by a failing error handler has nothing to
+    /// refuse here: the document of a compiled machine raises no error event.
+    /// The printed body's.
+    #[doc(hidden)]
+    pub fn raise(&mut self, event: EventWithMetadata<E, P::Payload>) {
+        EngineState::<P>::enqueue_internal(&mut self.macrostep.queue, event);
+    }
+
+    /// Whether the macrostep now running was stopped at the budget: the inner
+    /// loop takes nothing more until an external event begins the next one.
+    /// The printed body's.
+    #[doc(hidden)]
+    #[inline]
+    pub fn macrostep_stopped(&self) -> bool {
+        self.macrostep.truncated
+    }
+
+    /// With the macrostep's budget of `MAX_MACROSTEP_MICROSTEPS` spent, stop
+    /// it, say so, and answer `true`: the microstep the inner loop was about
+    /// to take is refused, as `Engine` refuses it, from either branch. The
+    /// printed body's.
+    #[doc(hidden)]
+    pub fn refuse_spent_macrostep(&mut self) -> bool {
+        if self.macrostep.microsteps_taken < MAX_MACROSTEP_MICROSTEPS {
+            return false;
+        }
+        self.macrostep.truncated = true;
+        #[cfg(feature = "macrostep-diagnostics")]
+        {
+            self.macrostep.truncated_macrosteps =
+                self.macrostep.truncated_macrosteps.saturating_add(1);
+            self.macrostep.last_truncated_macrostep_state = Some(self.current);
+            crate::sce_log_error!(
+                "CompiledRun: macrostep still going after {} microsteps; stopped",
+                MAX_MACROSTEP_MICROSTEPS
+            );
+        }
+        true
+    }
+
+    /// The selection took a transition: one microstep of the macrostep's
+    /// budget is spent. The printed body's.
+    #[doc(hidden)]
+    #[inline]
+    pub fn count_microstep(&mut self) {
+        self.macrostep.microsteps_taken += 1;
+    }
+
+    /// An external event was taken, which begins a macrostep: its budget is
+    /// whole again and nothing of it is stopped, as `Engine` clears both where
+    /// it takes an external event. Called once that event's microstep is
+    /// taken, which reads neither. The printed body's.
+    #[doc(hidden)]
+    #[inline]
+    pub fn begin_macrostep(&mut self) {
+        self.macrostep.microsteps_taken = 0;
+        self.macrostep.truncated = false;
+    }
+
+    /// The next event the inner loop of Appendix D's main event loop takes off
+    /// the internal queue, or `None` when the queue is empty or the macrostep's
+    /// budget is spent, which stops the macrostep and leaves the event queued
+    /// for the next one ([`refuse_spent_macrostep`](Self::refuse_spent_macrostep)).
+    /// What it carries is taken off with it. The printed body's.
+    #[doc(hidden)]
+    pub fn take_internal(&mut self) -> Option<E> {
+        if !self.macrostep.queue.has_events() || self.refuse_spent_macrostep() {
+            return None;
+        }
+        let queued = self.macrostep.queue.events().pop()?;
+        if core::mem::size_of::<P::Payload>() != 0 {
+            let _ = self.macrostep.queue.pop_carried();
+        }
+        Some(P::event_of(queued.event))
     }
 }
 
