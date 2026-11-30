@@ -796,13 +796,15 @@ fn a_cold_variant_whose_arms_are_tables_is_a_table_and_says_why_another_is_not()
     let variant = set["codec_cold_variant"].1.as_str();
     for printed in [
         "::sce_forge_runtime::codec::read_table(cursor, &CODEC_COLD_VARIANT_FIELDS, &[], _out);",
+        "static CODEC_COLD_VARIANT_VARIANT: ::sce_forge_runtime::codec::VariantTable = \
+         ::sce_forge_runtime::codec::VariantTable::new(&[::sce_forge_runtime::codec::VariantArm { \
+         tag: 1, table: &super::codec_cold_arm_number::CODEC_COLD_ARM_NUMBER_FIELDS, inputs: &[] }, \
+         ::sce_forge_runtime::codec::VariantArm { tag: 2, table: \
+         &super::codec_cold_arm_pair::CODEC_COLD_ARM_PAIR_FIELDS, inputs: &[] }], \
+         ::sce_forge_runtime::codec::VariantDefault::Table { table: \
+         &super::codec_cold_arm_number::CODEC_COLD_ARM_NUMBER_FIELDS, inputs: &[] });",
         "Row { read: Read::Variant { tag: Bits::range(Source::Row(0), 0, 4), table: \
-         &VariantTable::new(&[VariantArm { tag: 1, table: \
-         &super::codec_cold_arm_number::CODEC_COLD_ARM_NUMBER_FIELDS, inputs: &[] }, \
-         VariantArm { tag: 2, table: &super::codec_cold_arm_pair::CODEC_COLD_ARM_PAIR_FIELDS, \
-         inputs: &[] }], VariantDefault::Table { table: \
-         &super::codec_cold_arm_number::CODEC_COLD_ARM_NUMBER_FIELDS, inputs: &[] }) }, \
-         gate: Gate::Always },",
+         &CODEC_COLD_VARIANT_VARIANT }, gate: Gate::Always },",
         "Derive { into: Bits::range(Source::Row(0), 0, 4), from: Derived::Tag(2) },",
         "fn arm(&mut self, row: usize, arm: usize, tag: u64)",
         "::sce_forge_runtime::codec::write_table_arm(w, &CODEC_COLD_VARIANT_FIELDS, &[], \
@@ -845,4 +847,86 @@ fn a_cold_variant_whose_arms_are_tables_is_a_table_and_says_why_another_is_not()
         !unread["codec_cold_variant"].1.contains("read_table("),
         "codec_cold_variant is read by a table its arms' tables are not stated for"
     );
+}
+
+/// The bodies of the transport's init and open, the interest's body and the
+/// bodies of the declarations, read once per session or declaration: what each
+/// says of its table and its write (docs/adr/0173 decision 2). None of them can
+/// refuse a value: the length of the init's `zid` (one to sixteen bytes, its
+/// count less one in a nibble) and every other byte string is held to its bound
+/// by its type (docs/adr/0077 section 3), so each encode returns the sink's
+/// error alone and no write of them is kept printed because it may refuse. The
+/// init is no table, its `zid` counted with an offset no row states; the
+/// declarations and the open are tables whose value says an input its embedded
+/// key expression or its gated fields derive, which the writer is not handed.
+#[test]
+fn the_session_and_declaration_bodies_refuse_no_value_and_say_why_they_are_printed() {
+    const BODIES: [&str; 8] = [
+        "codec_zenoh_init_body",
+        "codec_zenoh_open_body",
+        "codec_zenoh_interest_body",
+        "codec_zenoh_decl_kexpr",
+        "codec_zenoh_decl_subscriber",
+        "codec_zenoh_decl_token",
+        "codec_zenoh_decl_queryable",
+        "codec_zenoh_undecl_subscriber",
+    ];
+    let documents: Vec<String> = BODIES
+        .iter()
+        .chain(["codec_zenoh_undecl_kexpr"].iter())
+        .map(|name| format!("{name}.scxml"))
+        .collect();
+    let documents: Vec<&str> = documents.iter().map(String::as_str).collect();
+    let sites = sites_of(&documents, false);
+    let hot = sites
+        .hot_codecs(["codec_zenoh_undecl_kexpr"])
+        .unwrap_or_else(|e| panic!("codec_zenoh_undecl_kexpr is a codec of the set: {e}"));
+    let named = ForgeCompileOptions {
+        inline_decode: InlineDecode::Codecs(hot),
+        body_reads: sites,
+        ..ForgeCompileOptions::default()
+    };
+    for name in BODIES {
+        let output = output_with(name, &named);
+        let said = output.cold_codecs.clone();
+        let code = joined(output);
+        assert!(
+            code.contains("-> Result<(), K::Error> {")
+                && !code.contains("Result<(), CodecError> where CodecError: From<K::Error>"),
+            "the encode of {name} can refuse a value:\n{code}"
+        );
+        assert!(
+            !matches!(
+                said.as_slice(),
+                [ColdCodec::Table(table)] if table.not_written == Some(NotWrittenByTable::MayRefuse)
+            ),
+            "{name} keeps its write printed as one that may refuse: {said:?}"
+        );
+        match name {
+            // The count of `zid` is its nibble plus one, an offset no row
+            // states, so the init's read is printed too.
+            "codec_zenoh_init_body" => assert_eq!(
+                said.as_slice(),
+                [ColdCodec::Printed {
+                    codec: name.to_string(),
+                    why: NotATable::Field {
+                        field: "zid".to_string(),
+                        form: UnstatedField::OwnForm,
+                    },
+                }],
+                "{name}"
+            ),
+            // The interest is kept printed for a reason other than a refusal,
+            // which the assertion above holds it to.
+            "codec_zenoh_interest_body" => {}
+            _ => assert!(
+                matches!(
+                    said.as_slice(),
+                    [ColdCodec::Table(table)]
+                        if table.not_written == Some(NotWrittenByTable::SaysInput)
+                ),
+                "{name} is no table whose value says an input: {said:?}"
+            ),
+        }
+    }
 }

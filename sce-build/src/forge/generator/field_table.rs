@@ -104,6 +104,9 @@ pub(super) struct PrintedTable {
     pub(super) rows: Vec<Row>,
     /// The type name of the codec's value.
     struct_name: String,
+    /// The name of the `static` that holds the arms of the codec's variant,
+    /// which the variant's row names (docs/adr/0173 decision 1).
+    variant_static: String,
     /// The value's `TableOut`, its stores by the index of each row, as the
     /// template prints them.
     stores: serde_json::Value,
@@ -134,15 +137,11 @@ impl PrintedTable {
             .iter()
             .enumerate()
             .find_map(|(at, row)| match &row.kind {
-                Kind::Variant {
-                    tag,
-                    arms,
-                    otherwise,
-                } => Some(VariantOf {
+                Kind::Variant(variant) => Some(VariantOf {
                     at,
-                    tag: *tag,
-                    arms,
-                    otherwise: otherwise.as_ref(),
+                    tag: variant.tag,
+                    arms: &variant.arms,
+                    otherwise: variant.otherwise.as_ref(),
                 }),
                 _ => None,
             })
@@ -205,12 +204,6 @@ impl PrintedTable {
         if !derived.is_empty() || self.rows.iter().any(Row::names_bits) {
             uses.extend(["Bits", "Source"]);
         }
-        if let Some(variant) = self.variant() {
-            uses.extend(["VariantDefault", "VariantTable"]);
-            if !variant.arms.is_empty() {
-                uses.push("VariantArm");
-            }
-        }
         if !derived.is_empty() {
             uses.extend(["Derive", "Derived"]);
         } else if !bounds.is_empty() {
@@ -231,6 +224,9 @@ impl PrintedTable {
             "derived": derived.iter().map(|derive| derive.context()).collect::<Vec<_>>(),
             "bounds": bounds.iter().map(RowBound::context).collect::<Vec<_>>(),
             "stores": self.stores,
+            // docs/adr/0173 decision 1: the variant's arms are a `static` of
+            // their own, which the variant's row names.
+            "variant": self.variant().map(|_| serde_json::json!({ "name": self.variant_static })),
         })
     }
 }
@@ -400,14 +396,19 @@ pub(super) enum Kind {
         statement: String,
         handed: Vec<Handed>,
     },
-    /// The variant (docs/adr/0173 decision 1): the arm the range `tag` names
-    /// among `arms`, in ascending tag order, or the default `otherwise`,
-    /// each body read by its own table.
-    Variant {
-        tag: Bits,
-        arms: Vec<VariantRow>,
-        otherwise: Option<VariantRow>,
-    },
+    /// The variant (docs/adr/0173 decision 1), boxed as the largest kind of
+    /// row.
+    Variant(Box<VariantKind>),
+}
+
+/// The variant row of a table: the arm the range `tag` names among `arms`,
+/// in ascending tag order, or the default `otherwise`, each body read by its
+/// own table (docs/adr/0173 decision 1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct VariantKind {
+    tag: Bits,
+    arms: Vec<VariantRow>,
+    otherwise: Option<VariantRow>,
 }
 
 /// The variant row of a table ([`PrintedTable::variant`]).
@@ -485,15 +486,11 @@ impl Row {
                     .map(|h| h.bits().context())
                     .collect::<Vec<_>>(),
             }),
-            Kind::Variant {
-                tag,
-                arms,
-                otherwise,
-            } => serde_json::json!({
+            Kind::Variant(variant) => serde_json::json!({
                 "kind": "Variant",
-                "tag": tag.context(),
-                "arms": arms.iter().map(VariantRow::context).collect::<Vec<_>>(),
-                "default": otherwise.as_ref().map(VariantRow::context),
+                "tag": variant.tag.context(),
+                "arms": variant.arms.iter().map(VariantRow::context).collect::<Vec<_>>(),
+                "default": variant.otherwise.as_ref().map(VariantRow::context),
             }),
         };
         serde_json::json!({ "read": read, "gate": self.gate.context() })
@@ -502,7 +499,7 @@ impl Row {
     /// Whether the row's print names a `Bits`.
     fn names_bits(&self) -> bool {
         !matches!(self.gate, Gate::Always)
-            || matches!(&self.kind, Kind::Counted { .. } | Kind::Variant { .. })
+            || matches!(&self.kind, Kind::Counted { .. } | Kind::Variant(_))
             || matches!(&self.kind, Kind::Body { handed, .. } if !handed.is_empty())
     }
 }
@@ -933,11 +930,11 @@ fn variant_row(input: &Input<'_>, variant: &CodecVariant, rows: &[Row]) -> Resul
     }
     arms.sort_by_key(|arm| arm.tag);
     Ok(Row {
-        kind: Kind::Variant {
+        kind: Kind::Variant(Box::new(VariantKind {
             tag,
             arms,
             otherwise,
-        },
+        })),
         gate: Gate::Always,
     })
 }
@@ -1080,7 +1077,7 @@ fn print(input: &Input<'_>, rows: Vec<Row>, said: &[Said<'_>]) -> PrintedTable {
                 }));
             }
             // The variant is the row after the fields, and no field's.
-            Kind::Variant { .. } => {}
+            Kind::Variant(_) => {}
         }
         if gated {
             absent.push(serde_json::json!({ "row": at, "ident": ident }));
@@ -1088,14 +1085,13 @@ fn print(input: &Input<'_>, rows: Vec<Row>, said: &[Said<'_>]) -> PrintedTable {
     }
     // The value's arm by its place among the variant's arms, which the walker
     // tells it (docs/adr/0173 decision 1).
-    let arm = match rows
-        .iter()
-        .map(|row| &row.kind)
-        .find(|kind| matches!(kind, Kind::Variant { .. }))
-    {
-        Some(Kind::Variant {
-            arms, otherwise, ..
-        }) => {
+    let variant = rows.iter().find_map(|row| match &row.kind {
+        Kind::Variant(variant) => Some(variant),
+        _ => None,
+    });
+    let arm = match variant {
+        Some(variant) => {
+            let (arms, otherwise) = (&variant.arms, &variant.otherwise);
             let enum_name = if input.owned {
                 format!("{struct_name}VariantIn")
             } else {
@@ -1156,6 +1152,7 @@ fn print(input: &Input<'_>, rows: Vec<Row>, said: &[Said<'_>]) -> PrintedTable {
         inputs,
         rows,
         struct_name: struct_name.to_string(),
+        variant_static: format!("{}_VARIANT", to_upper_snake(&m.name)),
         stores: serde_json::json!({
             "impl_generics": impl_generics,
             "value_type": value_type,
@@ -1937,9 +1934,13 @@ mod tests {
         );
         assert_eq!(
             context["uses"],
-            serde_json::json!(
-                "Bits, FieldTable, Gate, Read, Row, Source, VariantArm, VariantDefault, VariantTable"
-            ),
+            serde_json::json!("Bits, FieldTable, Gate, Read, Row, Source"),
+            "{context}"
+        );
+        // The arms are a `static` of their own, which the row names.
+        assert_eq!(
+            context["variant"],
+            serde_json::json!({ "name": "CODEC_ZENOH_OAM_VARIANT" }),
             "{context}"
         );
         assert_eq!(

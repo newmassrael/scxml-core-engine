@@ -18511,7 +18511,7 @@ fn render_codec(
                     .table_source
                     .as_ref()
                     .and_then(|source| rows_adapter(m, source));
-                *cold = Some(crate::forge::shared_tables::ColdCodec::Table(
+                *cold = Some(crate::forge::shared_tables::ColdCodec::Table(Box::new(
                     crate::forge::shared_tables::SetTable {
                         codec: m.name.clone(),
                         module: filters::to_snake_case(m.name.clone()),
@@ -18529,7 +18529,7 @@ fn render_codec(
                         arms: table.arm_codecs(),
                         adapter,
                     },
-                ));
+                )));
             }
             ctx.insert("source_block".into(), rendered.text.into());
         }

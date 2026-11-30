@@ -5487,7 +5487,7 @@ impl<'a> Plan<'a> {
                     }));
                 }
                 // The variant is the row after the fields, and no field's.
-                Kind::Variant { .. } => {}
+                Kind::Variant(_) => {}
             }
         }
         let mut present: Vec<usize> = Vec::new();

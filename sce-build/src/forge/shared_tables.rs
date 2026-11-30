@@ -91,8 +91,9 @@ impl RowsAdapter {
 /// printed, as the printers of docs/adr/0081 answer the forms they lower.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ColdCodec {
-    /// The codec is read by the runtime's one walker over this table.
-    Table(SetTable),
+    /// The codec is read by the runtime's one walker over this table, held
+    /// boxed as the larger of the two answers.
+    Table(Box<SetTable>),
     /// The codec is printed, for the reason `why`.
     Printed {
         /// The codec.
@@ -532,7 +533,11 @@ impl SharedTables {
     /// those rows lends its own. A codec printed twice (a document of the set
     /// that another imports) is read where it is first.
     pub fn of(tables: &[SetTable]) -> Self {
-        let cold: Vec<ColdCodec> = tables.iter().cloned().map(ColdCodec::Table).collect();
+        let cold: Vec<ColdCodec> = tables
+            .iter()
+            .cloned()
+            .map(|table| ColdCodec::Table(Box::new(table)))
+            .collect();
         Self::of_cold(&cold)
     }
 
@@ -548,7 +553,7 @@ impl SharedTables {
         let mut named_by_arms = BTreeSet::new();
         for codec in cold {
             let table = match codec {
-                ColdCodec::Table(table) => table,
+                ColdCodec::Table(table) => &**table,
                 ColdCodec::Printed { codec, why } => {
                     stated
                         .entry(codec.clone())
@@ -833,8 +838,8 @@ mod tests {
             overrides: None,
         });
         let shared = SharedTables::of_cold(&[
-            ColdCodec::Table(variant),
-            ColdCodec::Table(arm),
+            ColdCodec::Table(Box::new(variant)),
+            ColdCodec::Table(Box::new(arm)),
             ColdCodec::Printed {
                 codec: "p".to_string(),
                 why: NotATable::Codec(CodecShape::NoField),
