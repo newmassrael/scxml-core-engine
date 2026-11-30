@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A chain of eventless transitions in the compiled class (docs/adr/0168,
+  stage 2). The start takes `boot`'s eventless transition before
+  `initialize` returns. `go` enters `first`, whose eventless transition
+  enters `second` by default into `inner`, and the eventless transition of
+  `second`, an ancestor of the atomic state, leaves it for `rest`: one host
+  call, three microsteps after the event's, each host call in entry and exit
+  order.
+
+  Held by backends/rust/tests/tests/a_compiled_machine_runs_as_its_engine_does.rs,
+  which drives the printed body and Engine<P> side by side, by
+  sce-build/tests/the_effect_plan_does_what_the_class_walker_does.rs and by
+  sce-build/tests/the_class_walker_runs_as_the_general_interpreter_does.rs.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       name="eventless_chain"
+       initial="boot"
+       datamodel="sce-static">
+  <state id="boot">
+    <transition target="idle">
+      <sce:action name="booted" effect="notice"/>
+    </transition>
+  </state>
+  <state id="idle">
+    <transition event="go" target="first">
+      <sce:action name="note_go" effect="notice"/>
+    </transition>
+  </state>
+  <state id="first">
+    <onentry>
+      <sce:action name="enter_first" effect="notice"/>
+    </onentry>
+    <transition target="second"/>
+  </state>
+  <state id="second" initial="inner">
+    <onentry>
+      <sce:action name="enter_second" effect="notice"/>
+    </onentry>
+    <onexit>
+      <sce:action name="leave_second" effect="notice"/>
+    </onexit>
+    <transition target="rest"/>
+    <state id="inner"/>
+  </state>
+  <state id="rest">
+    <onentry>
+      <sce:action name="enter_rest" effect="notice"/>
+    </onentry>
+    <transition event="again" target="first"/>
+    <transition event="stop" target="done"/>
+  </state>
+  <final id="done"/>
+</scxml>

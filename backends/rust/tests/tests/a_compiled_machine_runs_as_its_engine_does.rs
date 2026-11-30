@@ -43,8 +43,18 @@
 // delay (docs/adr/0172, D1a): its host answers it in the runtime's ranged integer,
 // and the two forms are held alike over it as over the lease above.
 //
+// Five documents of the class complete Appendix D's macrostep (docs/adr/0168,
+// stage 2): an eventless chain, events raised and answered in the turn that
+// raised them, in the order raised, a raise inside an eventless transition, an
+// eventless transition a raised event's content enables, and an eventless loop
+// the macrostep's budget stops, whose two forms must also show the same
+// answers about the macrosteps stopped at the budget. One document whose
+// internal queue has no proven depth is held to be printed over its tables.
+//
 // Fixtures: tests/integration/static_class/{reactive_session,payload_scout,
-// payload_scout_answered,lease_keeper,lease_ranged,keep_alive,settle_timer}.scxml and
+// payload_scout_answered,lease_keeper,lease_ranged,keep_alive,settle_timer,
+// eventless_chain,raise_in_turn,eventless_raise,eventless_after_raise,
+// eventless_budget,raise_unproven}.scxml and
 // integration_resources/{flat_lifecycle,nested_lifecycle,
 // late_tick_honours_cancel}/*.scxml.
 //
@@ -56,7 +66,22 @@ use std::fmt::Debug;
 use std::sync::{Arc, Mutex};
 
 use sce_rust_runtime::{Engine, MachineForm, RangedU64, SceClock, StatePolicy, TransitionTaken};
+use sce_rust_tests::integration::eventless_after_raise::{
+    EventlessAfterRaiseActionsCall, EventlessAfterRaiseMachine, EventlessAfterRaisePolicy,
+    EventlessAfterRaiseState, RecordingEventlessAfterRaiseActions, EVENTLESS_AFTER_RAISE_FORM,
+};
+use sce_rust_tests::integration::eventless_budget::{
+    EventlessBudgetMachine, EventlessBudgetPolicy, EventlessBudgetState, EVENTLESS_BUDGET_FORM,
+};
+use sce_rust_tests::integration::eventless_chain::{
+    EventlessChainActionsCall, EventlessChainMachine, EventlessChainPolicy, EventlessChainState,
+    RecordingEventlessChainActions, EVENTLESS_CHAIN_FORM,
+};
 use sce_rust_tests::integration::eventless_macrostep_is_bounded::EVENTLESS_MACROSTEP_IS_BOUNDED_FORM;
+use sce_rust_tests::integration::eventless_raise::{
+    EventlessRaiseActionsCall, EventlessRaiseMachine, EventlessRaisePolicy, EventlessRaiseState,
+    RecordingEventlessRaiseActions, EVENTLESS_RAISE_FORM,
+};
 use sce_rust_tests::integration::flat_lifecycle::{
     FlatLifecycleMachine, FlatLifecyclePolicy, FLAT_LIFECYCLE_FORM,
 };
@@ -89,6 +114,11 @@ use sce_rust_tests::integration::payload_scout_answered::{
     PayloadScoutAnsweredMachine, PayloadScoutAnsweredPolicy, PayloadScoutAnsweredScoutStartRef,
     PayloadScoutAnsweredState, RecordingPayloadScoutAnsweredActions, PAYLOAD_SCOUT_ANSWERED_FORM,
 };
+use sce_rust_tests::integration::raise_in_turn::{
+    RaiseInTurnActionsCall, RaiseInTurnMachine, RaiseInTurnPolicy, RaiseInTurnState,
+    RecordingRaiseInTurnActions, RAISE_IN_TURN_FORM,
+};
+use sce_rust_tests::integration::raise_unproven::RAISE_UNPROVEN_FORM;
 use sce_rust_tests::integration::reactive_session::{
     ReactiveSessionActionsCall, ReactiveSessionMachine, ReactiveSessionPolicy,
     RecordingReactiveSessionActions, REACTIVE_SESSION_FORM,
@@ -424,7 +454,19 @@ fn the_documents_of_the_class_are_printed_as_their_own_transition_body() {
     // (docs/adr/0172, D1a); the same lease over the whole `uint64` does not.
     assert_eq!(LEASE_RANGED_FORM, MachineForm::Compiled);
     assert_eq!(LEASE_UNRANGED_FORM, MachineForm::Tables);
-    // Its eventless transitions keep a document out of the class.
+    // Eventless transitions, and events a document raises for itself where
+    // its internal queue has a proven depth, keep no document out: the
+    // printed body completes Appendix D's macrostep (docs/adr/0168, stage 2).
+    assert_eq!(EVENTLESS_CHAIN_FORM, MachineForm::Compiled);
+    assert_eq!(RAISE_IN_TURN_FORM, MachineForm::Compiled);
+    assert_eq!(EVENTLESS_RAISE_FORM, MachineForm::Compiled);
+    assert_eq!(EVENTLESS_AFTER_RAISE_FORM, MachineForm::Compiled);
+    assert_eq!(EVENTLESS_BUDGET_FORM, MachineForm::Compiled);
+    // A raised event whose microstep can raise again leaves the internal
+    // queue's depth unproven (docs/adr/0076).
+    assert_eq!(RAISE_UNPROVEN_FORM, MachineForm::Tables);
+    // A script engine keeps a document out of the class, eventless
+    // transitions and all.
     assert_eq!(EVENTLESS_MACROSTEP_IS_BOUNDED_FORM, MachineForm::Tables);
 }
 
@@ -1290,4 +1332,266 @@ fn a_compiled_late_tick_honours_the_cancel_its_engine_honours() {
         machine.terminal_state(),
         Some(LateTickHonoursCancelState::Pass)
     );
+}
+
+#[test]
+fn a_compiled_eventless_chain_runs_to_its_rest_as_its_engine_does() {
+    type Host = RecordingEventlessChainActions;
+    type Policy = EventlessChainPolicy<Host>;
+    let engine = form!(
+        Engine<Policy>,
+        Engine::new(EventlessChainPolicy::new(Host::default())),
+        |m| m.policy().actions().calls().to_vec()
+    );
+    let compiled = form!(
+        EventlessChainMachine<Host>,
+        EventlessChainMachine::new(EventlessChainPolicy::new(Host::default())),
+        |m| m.policy().actions().calls().to_vec()
+    );
+    let events = <Policy as StatePolicy>::EVENTS;
+    let driven = drive("eventless_chain", &engine, &compiled, events);
+    // Every state was reached, the host was called, runs ended, discarded
+    // events and were told events they never looked at.
+    assert!(driven.pairs >= 2 * events.len(), "{driven:?}");
+    assert!(driven.host_calls >= 6, "{driven:?}");
+    assert!(driven.ended >= 1, "{driven:?}");
+    assert!(driven.discarded >= 1 && driven.unseen >= 1, "{driven:?}");
+
+    // One run, written out. The start takes `boot`'s eventless transition
+    // before `initialize` returns; `go` is followed in the same call by the
+    // eventless transitions of `first` and of `second`, an ancestor of the
+    // atomic state, each microstep's exits and entries in order.
+    let names = <Policy as StatePolicy>::get_event_from_name;
+    let event = |name: &str| names(name).expect("the machine numbers the event");
+    let mut machine = EventlessChainMachine::new(EventlessChainPolicy::new(Host::default()));
+    let Ok(()) = machine.initialize();
+    assert_eq!(machine.get_current_state(), EventlessChainState::Idle);
+    machine.process_event(event("go"));
+    assert_eq!(machine.get_current_state(), EventlessChainState::Rest);
+    assert!(!machine.last_macrostep_truncated());
+    use EventlessChainActionsCall as Call;
+    assert_eq!(
+        machine.policy().actions().calls(),
+        [
+            Call::Booted,
+            Call::NoteGo,
+            Call::EnterFirst,
+            Call::EnterSecond,
+            Call::LeaveSecond,
+            Call::EnterRest,
+        ]
+    );
+}
+
+#[test]
+fn a_compiled_machine_takes_the_events_it_raised_in_the_order_its_engine_does() {
+    type Host = RecordingRaiseInTurnActions;
+    type Policy = RaiseInTurnPolicy<Host>;
+    let engine = form!(
+        Engine<Policy>,
+        Engine::new(RaiseInTurnPolicy::new(Host::default())),
+        |m| m.policy().actions().calls().to_vec()
+    );
+    let compiled = form!(
+        RaiseInTurnMachine<Host>,
+        RaiseInTurnMachine::new(RaiseInTurnPolicy::new(Host::default())),
+        |m| m.policy().actions().calls().to_vec()
+    );
+    let events = <Policy as StatePolicy>::EVENTS;
+    let driven = drive("raise_in_turn", &engine, &compiled, events);
+    assert!(driven.pairs >= 2 * events.len(), "{driven:?}");
+    assert!(driven.host_calls >= 3, "{driven:?}");
+    assert!(driven.ended >= 1, "{driven:?}");
+    assert!(driven.discarded >= 1 && driven.unseen >= 1, "{driven:?}");
+
+    // One run, written out. `go` raises `first` and sends `second` to
+    // `#_internal`; both are taken in the call that raised them, in the order
+    // raised, and the machine is `idle` again when it returns.
+    let names = <Policy as StatePolicy>::get_event_from_name;
+    let event = |name: &str| names(name).expect("the machine numbers the event");
+    let mut machine = RaiseInTurnMachine::new(RaiseInTurnPolicy::new(Host::default()));
+    let Ok(()) = machine.initialize();
+    machine.process_event(event("go"));
+    assert_eq!(machine.get_current_state(), RaiseInTurnState::Idle);
+    machine.process_event(event("go"));
+    assert_eq!(machine.get_current_state(), RaiseInTurnState::Idle);
+    assert_eq!(machine.discarded_external_events(), 0);
+    use RaiseInTurnActionsCall as Call;
+    assert_eq!(
+        machine.policy().actions().calls(),
+        [
+            Call::RaisedBoth,
+            Call::TookFirst,
+            Call::TookSecond,
+            Call::RaisedBoth,
+            Call::TookFirst,
+            Call::TookSecond,
+        ]
+    );
+}
+
+#[test]
+fn a_compiled_eventless_transition_raises_as_its_engine_does() {
+    type Host = RecordingEventlessRaiseActions;
+    type Policy = EventlessRaisePolicy<Host>;
+    let engine = form!(
+        Engine<Policy>,
+        Engine::new(EventlessRaisePolicy::new(Host::default())),
+        |m| m.policy().actions().calls().to_vec()
+    );
+    let compiled = form!(
+        EventlessRaiseMachine<Host>,
+        EventlessRaiseMachine::new(EventlessRaisePolicy::new(Host::default())),
+        |m| m.policy().actions().calls().to_vec()
+    );
+    let events = <Policy as StatePolicy>::EVENTS;
+    let driven = drive("eventless_raise", &engine, &compiled, events);
+    assert!(driven.pairs >= 2 * events.len(), "{driven:?}");
+    assert!(driven.host_calls >= 3, "{driven:?}");
+    assert!(driven.ended >= 1, "{driven:?}");
+    assert!(driven.discarded >= 1 && driven.unseen >= 1, "{driven:?}");
+
+    // One run, written out. `busy`'s eventless transition raises `note`,
+    // which no transition takes: it is taken off the internal queue and moves
+    // nothing, and counts as no discarded external event.
+    let names = <Policy as StatePolicy>::get_event_from_name;
+    let event = |name: &str| names(name).expect("the machine numbers the event");
+    let mut machine = EventlessRaiseMachine::new(EventlessRaisePolicy::new(Host::default()));
+    let Ok(()) = machine.initialize();
+    machine.process_event(event("go"));
+    assert_eq!(machine.get_current_state(), EventlessRaiseState::Settled);
+    assert_eq!(machine.discarded_external_events(), 0);
+    use EventlessRaiseActionsCall as Call;
+    assert_eq!(
+        machine.policy().actions().calls(),
+        [Call::EnterBusy, Call::RaisedNote, Call::EnterSettled]
+    );
+}
+
+#[test]
+fn a_compiled_eventless_guard_reads_what_a_raised_event_wrote_as_its_engine_does() {
+    type Host = RecordingEventlessAfterRaiseActions;
+    type Policy = EventlessAfterRaisePolicy<Host>;
+    let engine = form!(
+        Engine<Policy>,
+        Engine::new(EventlessAfterRaisePolicy::new(Host::default())),
+        |m| m.policy().actions().calls().to_vec()
+    );
+    let compiled = form!(
+        EventlessAfterRaiseMachine<Host>,
+        EventlessAfterRaiseMachine::new(EventlessAfterRaisePolicy::new(Host::default())),
+        |m| m.policy().actions().calls().to_vec()
+    );
+    let events = <Policy as StatePolicy>::EVENTS;
+    let driven = drive("eventless_after_raise", &engine, &compiled, events);
+    assert!(driven.pairs >= 2 * events.len(), "{driven:?}");
+    assert!(driven.host_calls >= 3, "{driven:?}");
+    assert!(driven.ended >= 1, "{driven:?}");
+    assert!(driven.discarded >= 1 && driven.unseen >= 1, "{driven:?}");
+
+    // One run, written out. `go` enters `waiting` with `arm` raised; no
+    // eventless transition is enabled until `arm`'s content sets `ready`, and
+    // the one it enables is taken in the same call. Entered again by `go`
+    // from `primed`, `waiting` waits, and an `arm` its host sends does the
+    // same as the raised one.
+    let names = <Policy as StatePolicy>::get_event_from_name;
+    let event = |name: &str| names(name).expect("the machine numbers the event");
+    let mut machine =
+        EventlessAfterRaiseMachine::new(EventlessAfterRaisePolicy::new(Host::default()));
+    let Ok(()) = machine.initialize();
+    machine.process_event(event("go"));
+    assert_eq!(
+        machine.get_current_state(),
+        EventlessAfterRaiseState::Primed
+    );
+    machine.process_event(event("go"));
+    assert_eq!(
+        machine.get_current_state(),
+        EventlessAfterRaiseState::Waiting
+    );
+    machine.process_event(event("arm"));
+    assert_eq!(
+        machine.get_current_state(),
+        EventlessAfterRaiseState::Primed
+    );
+    use EventlessAfterRaiseActionsCall as Call;
+    assert_eq!(
+        machine.policy().actions().calls(),
+        [
+            Call::EnterWaiting,
+            Call::Armed,
+            Call::EnterPrimed,
+            Call::EnterWaiting,
+            Call::Armed,
+            Call::EnterPrimed,
+        ]
+    );
+}
+
+/// What a machine that completes a macrostep shows a host of its budget:
+/// whether its last macrostep was stopped at the ceiling of microsteps, how
+/// many were, and the state it stood in when one last was.
+#[derive(Debug, Clone, PartialEq)]
+struct Budget<S> {
+    truncated: bool,
+    count: u32,
+    last: Option<S>,
+}
+
+/// The `Budget` of `$m`, as the one host call a run shows, read by the same
+/// names in both forms.
+macro_rules! budget_of {
+    ($m:expr) => {
+        vec![Budget {
+            truncated: $m.last_macrostep_truncated(),
+            count: $m.truncated_macrosteps(),
+            last: $m.last_truncated_macrostep_state(),
+        }]
+    };
+}
+
+#[test]
+fn a_compiled_eventless_loop_is_stopped_at_the_budget_its_engine_stops_it_at() {
+    type Policy = EventlessBudgetPolicy;
+    let engine = form!(
+        Engine<Policy>,
+        Engine::new(EventlessBudgetPolicy::new()),
+        |m| budget_of!(m)
+    );
+    let compiled = form!(
+        EventlessBudgetMachine,
+        EventlessBudgetMachine::new(EventlessBudgetPolicy::new()),
+        |m| budget_of!(m)
+    );
+    let events = <Policy as StatePolicy>::EVENTS;
+    let driven = drive("eventless_budget", &engine, &compiled, events);
+    assert!(driven.pairs >= 2 * events.len(), "{driven:?}");
+    assert!(driven.ended >= 1, "{driven:?}");
+    assert!(driven.discarded >= 1 && driven.unseen >= 1, "{driven:?}");
+
+    // One run, written out. The loop takes the thousand microsteps the budget
+    // allows, which leave it where it began, and the next is refused and
+    // counted. `spin` told inside the loop takes no transition, and the
+    // macrostep it begins walks the loop to the budget again; `reset` begins
+    // one of its own that leaves it.
+    let names = <Policy as StatePolicy>::get_event_from_name;
+    let event = |name: &str| names(name).expect("the machine numbers the event");
+    let mut machine = EventlessBudgetMachine::new(EventlessBudgetPolicy::new());
+    let Ok(()) = machine.initialize();
+    assert!(!machine.last_macrostep_truncated());
+    machine.process_event(event("spin"));
+    assert_eq!(machine.get_current_state(), EventlessBudgetState::SpinA);
+    assert!(machine.last_macrostep_truncated());
+    assert_eq!(machine.truncated_macrosteps(), 1);
+    assert_eq!(
+        machine.last_truncated_macrostep_state(),
+        Some(EventlessBudgetState::SpinA)
+    );
+    machine.process_event(event("spin"));
+    assert_eq!(machine.discarded_external_events(), 1);
+    assert_eq!(machine.truncated_macrosteps(), 2);
+    machine.process_event(event("reset"));
+    assert_eq!(machine.get_current_state(), EventlessBudgetState::Idle);
+    assert!(!machine.last_macrostep_truncated());
+    assert_eq!(machine.truncated_macrosteps(), 2);
 }

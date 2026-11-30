@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  Events a machine raises for itself whose internal queue has no proven depth,
+  so it stays outside the compiled class (docs/adr/0168, stage 2) and its
+  machine is Engine over its tables. `go` raises `next`, which `armed`
+  takes into `announced`, whose entry raises `announce`: a microstep a raised
+  event starts can raise again, and the analysis proves no depth for that
+  (docs/adr/0076), though no transition takes `announce`.
+
+  Held by backends/rust/tests/tests/a_compiled_machine_runs_as_its_engine_does.rs,
+  which holds its form to the tables, and by
+  sce-build/tests/the_class_walker_runs_as_the_general_interpreter_does.rs.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       name="raise_unproven"
+       initial="idle"
+       datamodel="sce-static">
+  <state id="idle">
+    <transition event="go" target="armed">
+      <raise event="next"/>
+    </transition>
+  </state>
+  <state id="armed">
+    <transition event="next" target="announced"/>
+  </state>
+  <state id="announced">
+    <onentry>
+      <raise event="announce"/>
+    </onentry>
+    <transition event="reset" target="idle"/>
+  </state>
+</scxml>
