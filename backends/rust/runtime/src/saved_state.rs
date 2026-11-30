@@ -88,16 +88,51 @@ pub trait PersistentPolicy: StatePolicy {
     /// document could restore it, building nothing.
     fn judge(saved: &SavedState) -> Result<(), StateRefusal>;
 
-    /// `<Machine>Persist::restore_with`: a machine of `policy` standing where
-    /// `saved` left one, carried by the migration the document declares when
-    /// an earlier version saved it (docs/adr/0109, D11), measuring time by
-    /// `clock` and told by `wall_now_ms` what time it is.
+    /// `<Machine>Persist::restore_in_place`: a machine built in `slot` around
+    /// the policy `init` writes (or refuses), standing where `saved` left one,
+    /// carried by the migration the document declares when an earlier version
+    /// saved it (docs/adr/0109, D11), measuring time by `clock` and told by
+    /// `wall_now_ms` what time it is (docs/adr/0175, D4). A refusal leaves the
+    /// slot holding nothing.
+    fn restore_in_place<'s>(
+        slot: &'s mut core::mem::MaybeUninit<Engine<Self>>,
+        init: impl FnOnce(&mut core::mem::MaybeUninit<Self>) -> Result<&mut Self, StateRefusal>,
+        saved: &SavedState,
+        clock: SceClock,
+        wall_now_ms: u64,
+    ) -> Result<&'s mut Engine<Self>, StateRefusal>;
+
+    /// [`restore_in_place`](Self::restore_in_place) into a heap slot: the
+    /// machine a host keeps in a box, of which no copy is made on any stack.
+    fn restore_boxed(
+        init: impl FnOnce(&mut core::mem::MaybeUninit<Self>) -> Result<&mut Self, StateRefusal>,
+        saved: &SavedState,
+        clock: SceClock,
+        wall_now_ms: u64,
+    ) -> Result<Box<Engine<Self>>, StateRefusal> {
+        crate::place::try_boxed(|slot| {
+            Self::restore_in_place(slot, init, saved, clock, wall_now_ms)
+        })
+    }
+
+    /// `<Machine>Persist::restore_with`: [`restore_in_place`](Self::restore_in_place)
+    /// around `policy`, handed back by value.
     fn restore_with(
         policy: Self,
         saved: &SavedState,
         clock: SceClock,
         wall_now_ms: u64,
-    ) -> Result<Engine<Self>, StateRefusal>;
+    ) -> Result<Engine<Self>, StateRefusal> {
+        crate::place::try_by_value(|slot| {
+            Self::restore_in_place(
+                slot,
+                |place| Ok(place.write(policy)),
+                saved,
+                clock,
+                wall_now_ms,
+            )
+        })
+    }
 }
 
 /// The format of a saved state that names each running child by its id alone
@@ -3642,8 +3677,29 @@ fn grow_record(
 }
 
 /// A machine of `policy`, whose variables already hold what `saved` holds,
-/// standing at the configuration `saved` names — the machine a host drives in
-/// place of one it would [`initialize`](Engine::initialize).
+/// standing at the configuration `saved` names: [`enter_in_place`] into a
+/// slot of its own, handed back by value.
+pub fn enter<P: StatePolicy>(
+    policy: P,
+    saved: &SavedState,
+    clock: SceClock,
+    wall_now_ms: u64,
+) -> Result<Engine<P>, StateRefusal> {
+    crate::place::try_by_value(|slot| {
+        enter_in_place(
+            slot,
+            |place| Ok(place.write(policy)),
+            saved,
+            clock,
+            wall_now_ms,
+        )
+    })
+}
+
+/// A machine built in `slot` around the policy `init` writes, whose variables
+/// already hold what `saved` holds, standing at the configuration `saved` names
+/// — the machine a host drives in place of one it would
+/// [`initialize`](Engine::initialize) (docs/adr/0175, D4).
 ///
 /// No `<onentry>` runs and no `<data>` is evaluated ([`Engine::enter_at`]): the
 /// run being resumed already did both, and the host calls it caused cannot be
@@ -3662,20 +3718,52 @@ fn grow_record(
 /// already waiting. A tree's are judged with the rest before anything
 /// is built ([`judge`]), and resumed, each where it stood, once this session
 /// stands where it did ([`StatePolicy::resume_child`]).
-pub fn enter<P: StatePolicy>(
-    policy: P,
+///
+/// `init` writes the policy into the engine's own policy field
+/// ([`Engine::new_in_place_with`]) after `saved` is judged, and may refuse (a
+/// generated restore refuses a variable it cannot read); a refusal, of `init`
+/// or of any step after it, leaves the slot holding nothing.
+pub fn enter_in_place<'s, P: StatePolicy>(
+    slot: &'s mut core::mem::MaybeUninit<Engine<P>>,
+    init: impl FnOnce(&mut core::mem::MaybeUninit<P>) -> Result<&mut P, StateRefusal>,
     saved: &SavedState,
     clock: SceClock,
     wall_now_ms: u64,
-) -> Result<Engine<P>, StateRefusal> {
+) -> Result<&'s mut Engine<P>, StateRefusal> {
     let judged = judge_session::<P>(saved)?;
-    // The session carries on under the id it was saved with; a format-1 state
-    // holds none, and the machine keeps the one it was created with.
-    let mut policy = policy;
-    if let Some(id) = saved.bound_session_id() {
-        policy.bind_session_id(id);
+    let engine = Engine::new_in_place_with(slot, |policy| {
+        init(policy).map(|policy| {
+            // The session carries on under the id it was saved with; a format-1
+            // state holds none, and the machine keeps the one it was created
+            // with.
+            if let Some(id) = saved.bound_session_id() {
+                policy.bind_session_id(id);
+            }
+            policy
+        })
+    })?;
+    match stand(engine, judged, saved, clock, wall_now_ms) {
+        Ok(()) => Ok(engine),
+        Err(refusal) => {
+            // SAFETY: `engine` is the slot's value, which `new_in_place_with`
+            // wrote and which nothing else refers to; dropped here, the slot
+            // holds nothing, which is what a refusal hands back.
+            unsafe { core::ptr::drop_in_place(engine) };
+            Err(refusal)
+        }
     }
-    let mut engine = Engine::new(policy);
+}
+
+/// What [`enter_in_place`] does to the engine it built: the clock, the
+/// configuration, the queue, the waiting sends, the host-run invocations, the
+/// counts and the children, in that order.
+fn stand<P: StatePolicy>(
+    engine: &mut Engine<P>,
+    judged: Judged<'_, P>,
+    saved: &SavedState,
+    clock: SceClock,
+    wall_now_ms: u64,
+) -> Result<(), StateRefusal> {
     engine.set_clock(clock);
     engine
         .enter_at(&judged.configuration, judged.current)
@@ -3683,8 +3771,8 @@ pub fn enter<P: StatePolicy>(
     for queued in judged.external {
         engine.raise_external_with_meta(queued);
     }
-    arm_pending(&mut engine, judged.pending, wall_now_ms);
-    rearm_host_invokes(&mut engine, &saved.host_invokes, wall_now_ms);
+    arm_pending(engine, judged.pending, wall_now_ms);
+    rearm_host_invokes(engine, &saved.host_invokes, wall_now_ms);
     engine.set_host_invoke_starts(&saved.host_invoke_starts);
     engine.set_next_host_invoke_token(saved.host_invoke_token);
     engine.set_auto_send_seq(saved.auto_send_seq);
@@ -3694,7 +3782,7 @@ pub fn enter<P: StatePolicy>(
         SavedInvokes::Restarted(_) => engine.restart_invokes(&judged.restarts),
         SavedInvokes::Resumed(children) => engine.resume_children(children, wall_now_ms)?,
     }
-    Ok(engine)
+    Ok(())
 }
 
 /// A saved session read against the document of `P`, before anything is built.

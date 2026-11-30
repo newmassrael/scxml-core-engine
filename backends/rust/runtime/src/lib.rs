@@ -556,6 +556,8 @@ pub mod journal;
 // resolved from the crate root, where `Engine` already resolves, so the explicit
 // `crate::Engine` target inside would be flagged by `redundant_explicit_links`.
 pub mod payload_reading;
+// Documented by the module's own `//!`; see `payload_reading` above for why no `///` here.
+pub mod place;
 pub mod policy;
 // Documented by the module's own `//!`; see `payload_reading` above for why no `///` here.
 #[cfg(feature = "record-cbor")]

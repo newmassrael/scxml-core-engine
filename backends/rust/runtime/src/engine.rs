@@ -1312,10 +1312,10 @@ pub struct EngineState<P: StatePolicy> {
 /// the value it starts at, handed to `$consumer!` as `policy: value;` and a list
 /// of `field: value,` (attributes kept).
 ///
-/// The one list the two constructors share, [`Engine::new_in_place`] (which writes
-/// each field to a slot) and `Engine::new_const` (which builds the engine in a
-/// constant expression), so a field added to the struct is given its starting
-/// value once. Every starting value is a constant but the policy's: the empty
+/// The one list the two constructors share, [`Engine::new_in_place_with`] (which
+/// writes each field to a slot) and `Engine::new_const` (which builds the engine
+/// in a constant expression), so a field added to the struct is given its
+/// starting value once. Every starting value is a constant but the policy's: the empty
 /// queues are their storage type's constant and the state the engine names
 /// before it initialises is a number in the tables (docs/adr/0070), so the two
 /// differ only in how they place the fields.
@@ -1380,12 +1380,12 @@ impl<P: StatePolicy> Engine<P> {
     /// The initial state is set to `P::initial_state()`. The engine is not yet
     /// running — call [`initialize`](Self::initialize) to enter the initial
     /// configuration and begin processing events.
+    ///
+    /// [`new_in_place`](Self::new_in_place) into a slot of its own, handed back
+    /// by value: a caller that keeps the engine in a `static`, a pool's slot or
+    /// a box builds it there instead (docs/adr/0175).
     pub fn new(policy: P) -> Self {
-        let mut slot = core::mem::MaybeUninit::<Self>::uninit();
-        Self::new_in_place(&mut slot, policy);
-        // SAFETY: `new_in_place` wrote every field of the engine (its field list
-        // is checked against the struct at compile time) before it returned.
-        unsafe { slot.assume_init() }
+        crate::place::by_value(|slot| Self::new_in_place(slot, policy))
     }
 
     /// Construct a new engine with the given policy instance, inside `slot`.
@@ -1397,34 +1397,76 @@ impl<P: StatePolicy> Engine<P> {
     /// its policy's queues and scheduler, and for a machine that carries
     /// delayed sends that is kilobytes. This writes each field to the slot and
     /// keeps no copy of the engine, in a debug build as in an optimized one.
+    /// The policy is the caller's value, moved in; one built where it lives is
+    /// written by [`new_in_place_with`](Self::new_in_place_with).
     ///
     /// Returns the engine, now initialised, for the caller to use through the
     /// reference. The slot may be uninitialised, and anything it held is
     /// overwritten without being dropped.
+    #[inline]
+    pub fn new_in_place(slot: &mut core::mem::MaybeUninit<Self>, policy: P) -> &mut Self {
+        match Self::new_in_place_with(slot, |place| {
+            Ok::<_, core::convert::Infallible>(place.write(policy))
+        }) {
+            Ok(engine) => engine,
+            Err(never) => match never {},
+        }
+    }
+
+    /// Construct a new engine inside `slot`, its policy written by `init` into
+    /// the engine's own policy field (docs/adr/0175, D3).
+    ///
+    /// The engine [`new_in_place`](Self::new_in_place) builds, with no copy of
+    /// the policy either: `init` is handed the field the policy lives in and
+    /// writes it there (a generated policy's `<constructor>_in_place`), and
+    /// returns a reference to what it wrote. The rest of the engine is written
+    /// after it, one field at a time (`place::put`), so no frame holds more of
+    /// the engine than its largest field.
+    ///
+    /// An `init` that refuses has its refusal handed back and leaves the slot
+    /// as it found it: nothing of the engine is written, and nothing is dropped,
+    /// so what `init` wrote before it refused and did not drop is never dropped.
     ///
     /// Out of line, so a program that builds a machine in more than one place
     /// carries its constructor once: every starting value but the policy is a
     /// constant written where it lives (docs/adr/0070), so the call costs no
     /// temporary on any stack.
+    ///
+    /// # Panics
+    ///
+    /// When the reference `init` returns is not to the policy field it was
+    /// handed ([`place::try_init`](crate::place::try_init)).
     #[inline(never)]
-    pub fn new_in_place(slot: &mut core::mem::MaybeUninit<Self>, policy: P) -> &mut Self {
+    pub fn new_in_place_with<E>(
+        slot: &mut core::mem::MaybeUninit<Self>,
+        init: impl FnOnce(&mut core::mem::MaybeUninit<P>) -> Result<&mut P, E>,
+    ) -> Result<&mut Self, E> {
         let engine = slot.as_mut_ptr();
         // One list is both the writes and the compile-time check that no field
         // is missing: the closure destructures the engine naming every field
         // once, so a field added to the struct and not listed below is a
         // compile error and not a slot left uninitialised.
         macro_rules! write_fields {
-            (policy: $policy:expr; $($(#[$attr:meta])* $field:ident : $value:expr,)*) => {
+            (policy: $init:expr; $($(#[$attr:meta])* $field:ident : $value:expr,)*) => {
                 // SAFETY: `engine` is the slot's address, which is valid for
-                // writes of an `Engine<P>` and aligned for it; the policy and
-                // each field of the state are written exactly once, through
-                // their own addresses, so no reference to uninitialised memory
-                // is formed.
+                // writes of an `Engine<P>` and aligned for it, so the address of
+                // its policy field is valid and aligned for a `P`, the layout of
+                // a `MaybeUninit<P>`; the reference is the only one to that
+                // field while it lives, and none is formed to the rest.
+                let policy = unsafe {
+                    &mut *core::ptr::addr_of_mut!((*engine).policy)
+                        .cast::<core::mem::MaybeUninit<P>>()
+                };
+                // The policy first, so an initializer that refuses leaves the
+                // slot as it found it.
+                crate::place::try_init(policy, $init)?;
+                // SAFETY: as above for each field of the state, which is written
+                // exactly once, through its own address, so no reference to
+                // uninitialised memory is formed.
                 unsafe {
-                    core::ptr::addr_of_mut!((*engine).policy).write($policy);
                     $(
                         $(#[$attr])*
-                        core::ptr::addr_of_mut!((*engine).state.$field).write($value);
+                        crate::place::put(core::ptr::addr_of_mut!((*engine).state.$field), || $value);
                     )*
                 }
                 let _every_field_is_listed = |engine: &Self| {
@@ -1437,11 +1479,28 @@ impl<P: StatePolicy> Engine<P> {
         }
         engine_initial_fields! {
             write_fields;
-            policy: policy,
+            policy: init,
         }
-        // SAFETY: the list above wrote every field, and the check beside it makes
-        // that a property of the source.
-        unsafe { slot.assume_init_mut() }
+        // SAFETY: the policy and every field of the state were written above,
+        // and the check beside them makes that a property of the source.
+        let engine = unsafe { slot.assume_init_mut() };
+        Ok(engine)
+    }
+
+    /// Construct a new engine in a heap slot, its policy written by `init` as
+    /// [`new_in_place_with`](Self::new_in_place_with) writes it: the engine a
+    /// host keeps in a box, of which no copy is made on any stack
+    /// (docs/adr/0175, D3). A refusal of `init` frees the slot and is handed
+    /// back.
+    ///
+    /// # Panics
+    ///
+    /// As [`new_in_place_with`](Self::new_in_place_with).
+    #[cfg(feature = "std")]
+    pub fn new_boxed_with<E>(
+        init: impl FnOnce(&mut core::mem::MaybeUninit<P>) -> Result<&mut P, E>,
+    ) -> Result<Box<Self>, E> {
+        crate::place::try_boxed(|slot| Self::new_in_place_with(slot, init))
     }
 
     /// Construct a new engine in a constant expression, for a `static` or a

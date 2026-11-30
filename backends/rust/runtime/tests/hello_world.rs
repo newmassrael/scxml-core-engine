@@ -274,6 +274,41 @@ fn an_engine_built_in_its_slot_runs_as_one_built_by_value() {
     unsafe { slot.assume_init_drop() };
 }
 
+// docs/adr/0175, D3: the policy written into the engine's own field by an
+// initializer, and the engine built in a box, run as one built by value.
+#[test]
+fn an_engine_whose_policy_is_written_in_its_slot_runs_as_one_built_by_value() {
+    let mut slot = std::mem::MaybeUninit::<Engine<HwPolicy>>::uninit();
+    let engine = Engine::new_in_place_with(&mut slot, |policy| {
+        Ok::<_, ()>(policy.write(HwPolicy::new()))
+    })
+    .expect("the initializer writes the policy");
+    let Ok(()) = engine.initialize();
+    engine.process_event(HwEvent::Play);
+    assert_eq!(engine.get_current_state(), HwState::Running);
+    // SAFETY: `new_in_place_with` initialised the slot, and the engine in it is
+    // not used again.
+    unsafe { slot.assume_init_drop() };
+}
+
+#[test]
+fn an_initializer_that_refuses_is_answered_with_its_refusal() {
+    let mut slot = std::mem::MaybeUninit::<Engine<HwPolicy>>::uninit();
+    let refused = Engine::new_in_place_with(&mut slot, |_| Err::<&mut HwPolicy, _>("no policy"));
+    assert_eq!(refused.err(), Some("no policy"));
+}
+
+#[test]
+fn an_engine_built_in_its_box_runs_as_one_built_by_value() {
+    let mut engine = Engine::new_boxed_with(|policy| Ok::<_, ()>(policy.write(HwPolicy::new())))
+        .expect("the initializer writes the policy");
+    let Ok(()) = engine.initialize();
+    engine.process_event(HwEvent::Play);
+    engine.process_event(HwEvent::End);
+    assert_eq!(engine.terminal_state(), Some(HwState::Done));
+    assert!(engine.is_in_final_state());
+}
+
 #[test]
 fn initialize_enters_initial_state() {
     let mut engine = Engine::<HwPolicy>::new(HwPolicy::new());
