@@ -2869,19 +2869,22 @@ fn rust_recording_host(
         ));
     }
     // docs/adr/0172, D4: each input answers the value the test gave it last; a turn
-    // that reads one the test gave none is a test that forgot it, and says so.
+    // that reads one the test gave none is a test that forgot it, and says so. The
+    // value is the host's own word, which it writes while the machine holds the host
+    // and with no call into it, so it is set through a shared borrow
+    // (`engine.policy().actions()`), as a host keeps its row in a cell.
     let mut setters = String::new();
     for input in inputs {
         let HostInput { id, method, ty } = input;
         let field = format!("input_{method}");
-        fields.push_str(&format!("    {field}: Option<{ty}>,\n"));
-        ctor_fields.push(format!("{field}: None"));
+        fields.push_str(&format!("    {field}: ::core::cell::Cell<Option<{ty}>>,\n"));
+        ctor_fields.push(format!("{field}: ::core::cell::Cell::new(None)"));
         setters.push_str(&format!(
             "    /// The value the machine reads as the input `{id}` from the next turn on.\n    \
-             pub fn set_{method}(&mut self, value: {ty}) {{\n        self.{field} = Some(value);\n    }}\n\n"
+             pub fn set_{method}(&self, value: {ty}) {{\n        self.{field}.set(Some(value));\n    }}\n\n"
         ));
         methods.push_str(&format!(
-            "    fn {method}(&self) -> {ty} {{\n        self.{field}.expect(\"Recording{interface_name} \
+            "    fn {method}(&self) -> {ty} {{\n        self.{field}.get().expect(\"Recording{interface_name} \
              was given no value of the input `{id}` (set_{method}) before a turn that reads it\")\n    }}\n"
         ));
     }
@@ -3275,6 +3278,27 @@ mod tests {
             let member = realization_member(lang);
             assert!(with.contains(member.trim_end()), "{lang:?}:\n{with}");
             assert!(!without.contains("ealization"), "{lang:?}:\n{without}");
+        }
+    }
+
+    /// docs/adr/0172, D4: the recorder answers each input the value a test gave it last,
+    /// written through a shared borrow, as a host writes its own row while the machine
+    /// holds the host, and says so where a turn reads an input it was given none of.
+    #[test]
+    fn a_recorder_answers_an_input_a_test_writes_through_a_shared_borrow() {
+        let inputs = [HostInput {
+            id: "heard_ms".to_string(),
+            method: "heard_ms".to_string(),
+            ty: "u64".to_string(),
+        }];
+        let out = rust_recording_host("MActions", &BTreeMap::new(), &[], false, &inputs);
+        for needle in [
+            "    input_heard_ms: ::core::cell::Cell<Option<u64>>,\n",
+            "pub fn set_heard_ms(&self, value: u64) {\n        self.input_heard_ms.set(Some(value));",
+            "fn heard_ms(&self) -> u64 {\n        self.input_heard_ms.get().expect(",
+            "(set_heard_ms) before a turn that reads it",
+        ] {
+            assert!(out.contains(needle), "`{needle}` in:\n{out}");
         }
     }
 

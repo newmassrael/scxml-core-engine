@@ -47,16 +47,21 @@ use serde_json::{Map, Value};
 /// Mesh router and no factory for the machine's children, so every send to a peer is
 /// refused where it is made (`error.execution`): what a machine does on a device with
 /// no link (docs/adr/0046, section 4). Absent or `true` is the router that records.
-pub const TOP: &[&str] = &["machine", "about", "router", "steps"];
+/// `inputs` is what the machine's host holds for each of its inputs as the machine
+/// starts, by the input's name (docs/adr/0172, D4), which the start's turn reads.
+pub const TOP: &[&str] = &["machine", "about", "router", "inputs", "steps"];
 
 /// The members of a step. `invoke` sends the step's `event` to the running
 /// child session of that invoke, through the Mesh router the child was given,
 /// as a peer's event: a path of invoke ids joined by `/` for a child's child.
 /// `restore` saves the machine and restores it from the text before the step's
-/// event or time (docs/adr/0045).
+/// event or time (docs/adr/0045). `inputs` is what the machine's host holds for
+/// each input it names from the step on, set before the step's event or time, so
+/// every turn the step opens reads it (docs/adr/0172, D4).
 pub const STEP: &[&str] = &[
     "note",
     "restore",
+    "inputs",
     "event",
     "data",
     "dropped",
@@ -223,6 +228,7 @@ pub const PROBLEM_CODES: &[&str] = &[
     "dropped-event-matches",
     "unknown-state",
     "unknown-variable",
+    "unknown-input",
     "null-not-optional",
 ];
 
@@ -334,6 +340,7 @@ pub fn problems(scenario: &Value) -> Vec<Problem> {
         "`true` or `false`, whether the driver gives the machine one",
         Value::is_boolean,
     );
+    input_values(&mut found, top, "");
     // A scenario of the standard host features carries no `router` (found above as
     // a member its drivers do not read), so only the machine's dialect runs without one.
     let routed =
@@ -427,6 +434,7 @@ fn step_problems(found: &mut Found, step: &Value, path: &str, dialect: Dialect) 
         }
     }
     found.typed(step, "note", path, "text", Value::is_string);
+    input_values(found, step, path);
     // A step that does not restore leaves the member out: `false` would read as a
     // choice a driver has to make, and a driver that skipped the member would
     // make it by accident.
@@ -489,6 +497,27 @@ fn step_problems(found: &mut Found, step: &Value, path: &str, dialect: Dialect) 
         ),
         Some(expect) => expect_problems(found, expect, &format!("{path}/expect"), dialect),
     }
+}
+
+/// The `inputs` of a scenario or a step, under `path`, when it states some: an
+/// object of each input's value by the input's name (docs/adr/0172, D4). An input is
+/// a fixed-width integer, a `bool` or an enum, so a value is a whole number, a truth
+/// value or a variant's declared name, and never absent.
+fn input_values(found: &mut Found, holder: &Map<String, Value>, path: &str) {
+    found.typed(
+        holder,
+        "inputs",
+        path,
+        "an object of each input's value, a whole number, `true` or `false`, or a \
+         variant's name, by the input's name",
+        |inputs| {
+            inputs.as_object().is_some_and(|values| {
+                values.values().all(|value| {
+                    value.is_u64() || value.is_i64() || value.is_boolean() || value.is_string()
+                })
+            })
+        },
+    );
 }
 
 fn expect_problems(found: &mut Found, expect: &Value, path: &str, dialect: Dialect) {
@@ -1090,6 +1119,10 @@ pub struct MachineFacts {
     /// Every variable the document declares, top-level and per state, with what
     /// it holds: what a saved state writes and a step's `variables` reads.
     pub variables: BTreeMap<String, Holds>,
+    /// Every input the document declares (`<data sce:direction="in">`,
+    /// docs/adr/0172, D1): the names a scenario's and a step's `inputs` give the
+    /// machine's host a value of.
+    pub inputs: BTreeSet<String>,
     /// Every event name the document writes — what a generated machine's table of
     /// its events holds.
     pub names: BTreeSet<String>,
@@ -1159,6 +1192,9 @@ impl MachineFacts {
             name: name.to_string(),
             states: model.states.keys().cloned().collect(),
             variables,
+            inputs: crate::forge::turn_sample::inputs(model)
+                .map(|input| input.id.clone())
+                .collect(),
             names: model
                 .events
                 .iter()
@@ -1242,8 +1278,10 @@ pub fn machine_problems(scenario: &Value, machine: &MachineFacts) -> Vec<Problem
         .and_then(Value::as_array)
         .map(Vec::as_slice)
         .unwrap_or_default();
+    unknown_inputs(&mut found, scenario, "", machine);
     for (n, step) in steps.iter().enumerate() {
         let path = format!("/steps/{n}");
+        unknown_inputs(&mut found, step, &path, machine);
         if let Some(event) = step.get("event").and_then(Value::as_str) {
             // An event a step hands a child is the child's, not the machine's.
             if step.get("invoke").is_none() {
@@ -1307,6 +1345,28 @@ pub fn machine_problems(scenario: &Value, machine: &MachineFacts) -> Vec<Problem
         }
     }
     found.0
+}
+
+/// Each input the `inputs` of `holder`, a scenario or a step at `path`, names that
+/// `machine` does not declare (docs/adr/0172, D1): a value its host would hold for
+/// nothing the machine reads.
+fn unknown_inputs(found: &mut Found, holder: &Value, path: &str, machine: &MachineFacts) {
+    let Some(inputs) = holder.get("inputs").and_then(Value::as_object) else {
+        return;
+    };
+    for name in inputs.keys() {
+        if !machine.inputs.contains(name) {
+            found.push(
+                &format!("{path}/inputs/{}", pointer_token(name)),
+                "unknown-input",
+                format!(
+                    "`{}` declares no input `{name}` (<data sce:direction=\"in\">), so its host \
+                     holds no value of one",
+                    machine.name
+                ),
+            );
+        }
+    }
 }
 
 /// Every `null` a step states where `machine` declares no optional value
@@ -1907,6 +1967,7 @@ mod tests {
             json!({"machine": "m", "steps": [{"expect": {"state": "busy"}}]}),
             json!({"machine": "m", "steps": [{"expect": {"variables": {"total": 1}}}]}),
             json!({"machine": "m", "steps": [{"expect": {"variables": {"count": null}}}]}),
+            json!({"machine": "m", "inputs": {"heard": 1}, "steps": [{"expect": {}}]}),
         ];
         let made: BTreeSet<&str> = inputs
             .iter()
@@ -1920,6 +1981,53 @@ mod tests {
             .collect();
         for code in PROBLEM_CODES {
             assert!(made.contains(code), "no input makes `{code}`");
+        }
+    }
+
+    /// docs/adr/0172, D4: what the host holds for each input is stated by the input's
+    /// name, as the start finds it and as a step changes it, and a value is one an
+    /// input's type holds; a name the machine declares no input of is refused at its
+    /// place, in the scenario and in a step alike.
+    #[test]
+    fn the_inputs_a_scenario_gives_are_the_machines_and_of_an_inputs_type() {
+        let machine = MachineFacts {
+            name: "lease".to_string(),
+            states: ["open".to_string()].into(),
+            inputs: ["heard_ms".to_string()].into(),
+            names: ["probe".to_string()].into(),
+            events: vec!["probe".to_string()],
+            ..MachineFacts::default()
+        };
+        let fits = json!({"machine": "lease", "inputs": {"heard_ms": 0}, "steps": [
+            {"inputs": {"heard_ms": 40}, "advance_ms": 40, "expect": {"state": "open"}},
+            {"inputs": {"heard_ms": 50}, "event": "probe", "expect": {}}
+        ]});
+        assert_eq!(problems(&fits), Vec::new());
+        assert_eq!(machine_problems(&fits, &machine), Vec::new());
+
+        let unknown = json!({"machine": "lease", "inputs": {"heard": 0}, "steps": [
+            {"inputs": {"seen_ms": 1}, "expect": {}}
+        ]});
+        let found: Vec<(String, &str)> = machine_problems(&unknown, &machine)
+            .into_iter()
+            .map(|p| (p.path, p.code))
+            .collect();
+        assert_eq!(
+            found,
+            vec![
+                ("/inputs/heard".to_string(), "unknown-input"),
+                ("/steps/0/inputs/seen_ms".to_string(), "unknown-input"),
+            ]
+        );
+
+        for wrong in [
+            json!([1]),
+            json!({"heard_ms": null}),
+            json!({"heard_ms": [1]}),
+        ] {
+            let scenario = json!({"machine": "lease", "steps": [{"inputs": wrong, "expect": {}}]});
+            let codes: Vec<&str> = problems(&scenario).into_iter().map(|p| p.code).collect();
+            assert_eq!(codes, vec!["wrong-type"], "{scenario}");
         }
     }
 

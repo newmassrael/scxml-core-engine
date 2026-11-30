@@ -9,8 +9,10 @@
 //! machine must hold after it runs to quiescence — its current state, the set of
 //! its active states (`configuration`), any of its variables, what it asked of
 //! its host (`host_calls`), what each child session was given as its host and
-//! asked of it (`child_hosts`) and what it sent its Mesh peers (`sent`). What the
-//! machine holds is read from its saved state, the text
+//! asked of it (`child_hosts`) and what it sent its Mesh peers (`sent`). A
+//! scenario and a step may say what the machine's host holds for each of its
+//! inputs (`inputs`, docs/adr/0172, D4), which the machine reads from the next
+//! turn it opens on. What the machine holds is read from its saved state, the text
 //! every backend saves byte for byte, so one scenario judges every backend by the
 //! same answer and needs no per-type glue.
 
@@ -102,6 +104,7 @@ pub fn replay_with_hosts<P: StatePolicy>(
 pub struct Hosts<'a, P: StatePolicy> {
     host_calls: Option<HostCallsReader<'a, P>>,
     child_hosts: Option<ChildHostsReader<'a>>,
+    inputs: Option<InputWriter<'a, P>>,
     restore: Option<Restorer<'a, P>>,
 }
 
@@ -114,12 +117,17 @@ type ChildHostsReader<'a> = Box<dyn FnMut() -> Vec<Value> + 'a>;
 /// Builds the machine again from a saved state, as its driver built it first.
 type Restorer<'a, P> = Box<dyn FnMut(&SavedState) -> Engine<P> + 'a>;
 
+/// Writes what the machine's host holds for the input of a name, the value as the
+/// scenario states it (docs/adr/0172, D4).
+type InputWriter<'a, P> = Box<dyn FnMut(&Engine<P>, &str, &Value) + 'a>;
+
 impl<'a, P: StatePolicy> Hosts<'a, P> {
     /// A machine whose hosts record nothing.
     pub fn none() -> Self {
         Self {
             host_calls: None,
             child_hosts: None,
+            inputs: None,
             restore: None,
         }
     }
@@ -146,6 +154,36 @@ impl<'a, P: StatePolicy> Hosts<'a, P> {
     pub fn child_hosts(mut self, read: impl FnMut() -> Vec<Value> + 'a) -> Self {
         self.child_hosts = Some(Box::new(read));
         self
+    }
+
+    /// What the machine's host holds for each of its inputs (docs/adr/0172, D4): the
+    /// host's own word, which it writes while the machine holds it and with no call
+    /// into the machine, and which the machine reads from the next turn it opens on.
+    /// A scenario states the values as the start finds them and as a step changes
+    /// them, each by the input's name.
+    pub fn inputs(mut self, write: impl FnMut(&Engine<P>, &str, &Value) + 'a) -> Self {
+        self.inputs = Some(Box::new(write));
+        self
+    }
+}
+
+/// Hand the machine's host the value of each input `inputs` names, `at` saying
+/// where the scenario states them. A driver that gives its host no inputs fails
+/// here: a scenario that sets one describes a machine the driver would not run.
+fn give_inputs<P: StatePolicy>(
+    hosts: &mut Hosts<'_, P>,
+    engine: &Engine<P>,
+    inputs: &Value,
+    at: &str,
+) {
+    let inputs = inputs
+        .as_object()
+        .unwrap_or_else(|| panic!("{at}: `inputs` is an object of each input's value"));
+    let write = hosts.inputs.as_mut().unwrap_or_else(|| {
+        panic!("{at}: this driver gives its machine's host no inputs, so it cannot replay a scenario that sets one")
+    });
+    for (name, value) in inputs {
+        write(engine, name.as_str(), value);
     }
 }
 
@@ -211,6 +249,11 @@ fn replay_recording<P: StatePolicy>(
     let sent: Sent = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let children = child_mesh::Children::new(std::sync::Arc::clone(&sent));
     register(&mut engine, &sent, &children, routed);
+    // docs/adr/0172, D4: what the host holds for each input as the machine starts,
+    // which the start's turn reads.
+    if let Some(inputs) = scenario.get("inputs") {
+        give_inputs(&mut hosts, &engine, inputs, "the scenario");
+    }
     engine.initialize().expect("the machine starts");
     // A machine that starts a child session in its first state has that child
     // running, and maybe ended, before any event arrives; it is read as the
@@ -228,8 +271,9 @@ fn replay_recording<P: StatePolicy>(
             // of the first host's record would read the wrong one, so a machine
             // read through its hosts is not restored here, and says so.
             assert!(
-                hosts.host_calls.is_none() && hosts.child_hosts.is_none(),
-                "step {n}: a machine whose hosts' records a step reads is not restored by this driver"
+                hosts.host_calls.is_none() && hosts.child_hosts.is_none() && hosts.inputs.is_none(),
+                "step {n}: a machine whose hosts' records a step reads, or whose host a step gives \
+                 inputs, is not restored by this driver"
             );
             let restore = hosts.restore.as_mut().unwrap_or_else(|| {
                 panic!("step {n}: this driver cannot restore its machine, so it cannot replay a step that restores")
@@ -241,6 +285,11 @@ fn replay_recording<P: StatePolicy>(
             // The factory is asked for the resumed children's routers as it is
             // registered: those are the sessions that were running, not starts.
             children.resuming(|| register(&mut engine, &sent, &children, routed));
+        }
+        // docs/adr/0172, D4: what the host holds for an input from this step on, set
+        // before the step's time or event, so the turns the step opens read it.
+        if let Some(inputs) = step.get("inputs") {
+            give_inputs(&mut hosts, &engine, inputs, &format!("step {n}"));
         }
         // A step that moves the machine's time on, for a scenario of a delayed
         // send: the engine is handed a manual clock by its caller, so the wait
