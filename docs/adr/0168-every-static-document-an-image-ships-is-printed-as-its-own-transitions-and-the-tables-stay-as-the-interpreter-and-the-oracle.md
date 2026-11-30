@@ -163,6 +163,41 @@ in "Why the shell is shared".
   content of the data model, `<raise>`, `<send>` (delayed or not) and `<cancel>` included. It also has eventless
   transitions, `<donedata>` and invokes, whose children are compiled in their own right.
 
+##### What the first printed step measured, and the step it leads to (2026-11-30)
+
+The first printed step was the row walk unrolled: each candidate's guard, the exit range, the content and each entry
+asked through `dyn Behaviour`, with the rows it consumed left out of the shipped tables. On the footprint probe, built
+for both forms from one commit each (the stage's base, and the printed step), the shared core fell by 630 to 1,076 B,
+because the row walk left the image. But each machine cost more printed than as rows:
+
+| configuration | one more machine, rows | printed | shared core, rows | printed |
+|---|---|---|---|---|
+| a `<parallel>` and `<history>` machine beside a flat one | 1,736 B | 1,354 B | 8,758 B | 8,128 B |
+| flat documents only | 948 B | 1,234 B | 2,664 B | 1,588 B |
+
+The flat machine's symbols, one image against the other: the printed functions add 254 B of code, and the read-only
+data is the same to within a few bytes (283 against 280). A small flat document's rows are a few dozen bytes, and most
+of its tables are the states and transitions the shell keeps. So removing the rows saves about nothing per machine,
+and the unrolled walk is code where the rows were data. Criterion 5 ("each machine figure not higher in the compiled
+form") would fail on the flat configuration.
+
+The measurement shows what this step had left uninterpreted. Each entry and exit it printed still asks the policy for
+the state's content through a hook that matches on the state's number (`execute_entry_actions`,
+`execute_exit_actions`, `execute_transition_content`, `guard_holds`). That dispatch is interpretation on a value the
+generator knows. Stage 1's bodies call each state's and transition's content function by name, which is why the
+reactive class came out smaller per machine. So the printed step is amended before its next measurement:
+
+- **It calls the content functions directly**: each exit, the content, each entry and each guard of a transition, by
+  the function the policy has for that state or transition, through the concrete host (`EngineHost<P>`, statically
+  dispatched), and not through a hook that matches on a number. The bookkeeping the hooks do around the content (the
+  configuration, the trace port, the event's data) is one small function of the shell each.
+- **The dispatching hooks are then reached by the walker alone**, so an image whose every machine is printed links
+  none of them. That is the per-machine saving the rows could not give.
+- **Each distinct exit range and entry path is one function**, called from every transition that has it, as decision 2
+  has for stage 1.
+- The criteria are not changed. This is the design measured next. If its machines still cost more printed than as
+  rows, the record says so and stage 2 is not accepted on that configuration.
+
 ##### Why the shell is shared
 
 Partial evaluation removes what depends on the program, and the residual program calls what does not. The table
