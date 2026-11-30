@@ -1540,8 +1540,11 @@ fn rust_template_emits_parent_external_queue_field_under_default_std() {
         code.contains("pub parent_external_queue:"),
         "default (std) codegen must emit the parent_external_queue field"
     );
+    // The policy is written into its slot a field at a time (docs/adr/0175, D1).
     assert!(
-        code.contains("parent_external_queue: None"),
+        code.contains(
+            "::sce_rust_runtime::place::put(::core::ptr::addr_of_mut!((*sce_policy).parent_external_queue), || None);"
+        ),
         "default (std) codegen must initialize parent_external_queue to None"
     );
 }

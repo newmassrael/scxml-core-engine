@@ -2062,6 +2062,38 @@ pub trait SavedValue: Sized {
     /// The value read back from saved-state JSON; `what` names it in a
     /// refusal.
     fn from_saved(value: &Value, what: &str) -> Result<Self, StateRefusal>;
+
+    /// [`from_saved`](Self::from_saved) read into `self`, a value of this type
+    /// that stands where it lives: what a restore writes each saved variable
+    /// with (docs/adr/0175, D4). It reads what `from_saved` reads and refuses
+    /// what it refuses. A value read whole is written over `self`; a list, a
+    /// map and a set are emptied and given each element as it is read, and a
+    /// record each field, so no value of a collection is built beside the one
+    /// that stands. A refusal leaves `self` a value of its type, which the
+    /// restore that asked drops.
+    fn read_into(&mut self, value: &Value, what: &str) -> Result<(), StateRefusal> {
+        *self = Self::from_saved(value, what)?;
+        Ok(())
+    }
+
+    /// Refuse `value` unless [`from_saved`](Self::from_saved) reads it, keeping
+    /// nothing of what it reads: what a judge of a saved state asks of each
+    /// variable before anything is built (docs/adr/0045, section 3, step 1). A
+    /// list judges its count and then each element in turn, so no value of it is
+    /// built (docs/adr/0175, D4).
+    fn judge_saved(value: &Value, what: &str) -> Result<(), StateRefusal> {
+        Self::from_saved(value, what).map(drop)
+    }
+}
+
+/// Refuse what `read` reads, keeping nothing of it, in a call of its own: what a
+/// judge of a saved state asks of a variable read by a function of its own (a
+/// map, a byte string held to its bound), so that the value it builds is held
+/// in this call's frame alone and not beside every other variable in the
+/// judge's (docs/adr/0175, D2).
+#[cfg_attr(debug_assertions, inline(never))]
+pub fn judged<T>(read: impl FnOnce() -> Result<T, StateRefusal>) -> Result<(), StateRefusal> {
+    read().map(drop)
 }
 
 /// The refusal of `value`, saved for `what`, which is not `kind` (`a number`,
@@ -2218,6 +2250,27 @@ impl<T: SavedValue> SavedValue for Option<T> {
     fn from_saved(value: &Value, what: &str) -> Result<Self, StateRefusal> {
         optional(value, |present| T::from_saved(present, what))
     }
+    /// A present value is read into the one that stands, where there is one; an
+    /// absent one before it is read whole.
+    fn read_into(&mut self, value: &Value, what: &str) -> Result<(), StateRefusal> {
+        match (value, self.as_mut()) {
+            (Value::Null, _) => {
+                *self = None;
+                Ok(())
+            }
+            (present, Some(held)) => held.read_into(present, what),
+            (present, None) => {
+                *self = Some(T::from_saved(present, what)?);
+                Ok(())
+            }
+        }
+    }
+    fn judge_saved(value: &Value, what: &str) -> Result<(), StateRefusal> {
+        match value {
+            Value::Null => Ok(()),
+            present => T::judge_saved(present, what),
+        }
+    }
 }
 
 /// A saved value that may be absent, read back: absent from `null`, and
@@ -2336,26 +2389,58 @@ pub fn bounded_within<T, const N: usize, S: crate::ListStorage>(
     value: &Value,
     what: &str,
     least: usize,
-    mut element: impl FnMut(&Value, &str) -> Result<T, StateRefusal>,
+    element: impl FnMut(&Value, &str) -> Result<T, StateRefusal>,
 ) -> Result<crate::BoundedList<T, N, S>, StateRefusal> {
+    let mut list = crate::BoundedList::new();
+    bounded_within_into(&mut list, value, what, least, element)?;
+    Ok(list)
+}
+
+/// [`bounded_within`] read into `list`, which stands where it lives: emptied, and
+/// given each element as it is read, so no other list is built (docs/adr/0175,
+/// D4). It refuses what `bounded_within` refuses, and a refusal leaves `list`
+/// holding the elements read before it.
+pub fn bounded_within_into<T, const N: usize, S: crate::ListStorage>(
+    list: &mut crate::BoundedList<T, N, S>,
+    value: &Value,
+    what: &str,
+    least: usize,
+    mut element: impl FnMut(&Value, &str) -> Result<T, StateRefusal>,
+) -> Result<(), StateRefusal> {
+    list.clear();
+    each_within(value, what, least, N, |item, at| {
+        list.push(element(item, at)?)
+            .map_err(|_| StateRefusal::new(format!("'{what}' is past the {N} it is bounded by")))
+    })
+}
+
+/// Each element of the saved list `value`, handed to `each` at the name of its
+/// index, once its count is judged: refused unless `value` is an array of at
+/// least `least` and no more than `bound` elements. The one walk of a saved
+/// list, which [`bounded_within_into`] reads and a list's judge judges.
+fn each_within(
+    value: &Value,
+    what: &str,
+    least: usize,
+    bound: usize,
+    mut each: impl FnMut(&Value, &str) -> Result<(), StateRefusal>,
+) -> Result<(), StateRefusal> {
     let Value::Array(items) = value else {
         return Err(not_a(value, what, "an array"));
     };
-    if items.len() > N {
+    if items.len() > bound {
         return Err(StateRefusal::new(format!(
-            "'{what}' holds {} elements, past the {N} it is bounded by",
+            "'{what}' holds {} elements, past the {bound} it is bounded by",
             items.len()
         )));
     }
     if let Err(short) = crate::event_payload::check_count(what, items.len(), least) {
         return Err(StateRefusal::new(short));
     }
-    let mut list = crate::BoundedList::new();
     for (i, item) in items.iter().enumerate() {
-        list.push(element(item, &format!("{what}[{i}]"))?)
-            .map_err(|_| StateRefusal::new(format!("'{what}' is past the {N} it is bounded by")))?;
+        each(item, &format!("{what}[{i}]"))?;
     }
-    Ok(list)
+    Ok(())
 }
 
 /// A list a machine holds (docs/adr/0086, section 7.4), written as the array
@@ -2368,6 +2453,12 @@ impl<T: SavedValue, const N: usize, S: crate::ListStorage> SavedValue
     }
     fn from_saved(value: &Value, what: &str) -> Result<Self, StateRefusal> {
         bounded(value, what)
+    }
+    fn read_into(&mut self, value: &Value, what: &str) -> Result<(), StateRefusal> {
+        bounded_within_into(self, value, what, 0, T::from_saved)
+    }
+    fn judge_saved(value: &Value, what: &str) -> Result<(), StateRefusal> {
+        each_within(value, what, 0, N, T::judge_saved)
     }
 }
 
@@ -2447,10 +2538,27 @@ pub fn map_to_saved<K, V, const N: usize, S: crate::MapStorage>(
 pub fn map_from_saved<K: crate::MapKey, V, const N: usize, S: crate::MapStorage<Owned = S>>(
     saved: &Value,
     what: &str,
-    mut key: impl FnMut(&Value, &str) -> Result<K, StateRefusal>,
-    mut value: impl FnMut(&Value, &str) -> Result<V, StateRefusal>,
+    key: impl FnMut(&Value, &str) -> Result<K, StateRefusal>,
+    value: impl FnMut(&Value, &str) -> Result<V, StateRefusal>,
 ) -> Result<crate::BoundedMap<K, V, N, S>, StateRefusal> {
     let mut map = crate::BoundedMap::with_seed(crate::map_seed());
+    map_read_into(&mut map, saved, what, key, value)?;
+    Ok(map)
+}
+
+/// [`map_from_saved`] read into `map`, which stands where it lives, in any
+/// storage: emptied, and given each entry as it is read, so no other map is built
+/// (docs/adr/0175, D4). The map keeps the seed it was built with, which nothing
+/// it holds depends on. It refuses what `map_from_saved` refuses, and a refusal
+/// leaves `map` holding the entries read before it.
+pub fn map_read_into<K: crate::MapKey, V, const N: usize, S: crate::MapStorage>(
+    map: &mut crate::BoundedMap<K, V, N, S>,
+    saved: &Value,
+    what: &str,
+    mut key: impl FnMut(&Value, &str) -> Result<K, StateRefusal>,
+    mut value: impl FnMut(&Value, &str) -> Result<V, StateRefusal>,
+) -> Result<(), StateRefusal> {
+    map.clear();
     keyed_entries(
         saved,
         what,
@@ -2471,8 +2579,7 @@ pub fn map_from_saved<K: crate::MapKey, V, const N: usize, S: crate::MapStorage<
             ))
         },
         |(k, v)| map.put(k, v),
-    )?;
-    Ok(map)
+    )
 }
 
 /// A set a machine holds, written as the array of its keys in its order, each
@@ -2492,8 +2599,20 @@ pub fn set_from_saved<K: crate::MapKey, const N: usize, S: crate::MapStorage<Own
     key: impl FnMut(&Value, &str) -> Result<K, StateRefusal>,
 ) -> Result<crate::BoundedSet<K, N, S>, StateRefusal> {
     let mut set = crate::BoundedSet::with_seed(crate::map_seed());
-    keyed_entries(saved, what, N, key, |k| set.put(k))?;
+    set_read_into(&mut set, saved, what, key)?;
     Ok(set)
+}
+
+/// [`set_from_saved`] read into `set`, which stands where it lives, as
+/// [`map_read_into`] reads a map.
+pub fn set_read_into<K: crate::MapKey, const N: usize, S: crate::MapStorage>(
+    set: &mut crate::BoundedSet<K, N, S>,
+    saved: &Value,
+    what: &str,
+    key: impl FnMut(&Value, &str) -> Result<K, StateRefusal>,
+) -> Result<(), StateRefusal> {
+    set.clear();
+    keyed_entries(saved, what, N, key, |k| set.put(k))
 }
 
 /// A map whose keys and values each write themselves ([`map_to_saved`] by
@@ -2513,6 +2632,9 @@ impl<
     fn from_saved(value: &Value, what: &str) -> Result<Self, StateRefusal> {
         map_from_saved(value, what, K::from_saved, V::from_saved)
     }
+    fn read_into(&mut self, value: &Value, what: &str) -> Result<(), StateRefusal> {
+        map_read_into(self, value, what, K::from_saved, V::from_saved)
+    }
 }
 
 /// A set whose keys each write themselves ([`set_to_saved`]), in storage that
@@ -2525,6 +2647,9 @@ impl<K: SavedValue + crate::MapKey, const N: usize, S: crate::MapStorage<Owned =
     }
     fn from_saved(value: &Value, what: &str) -> Result<Self, StateRefusal> {
         set_from_saved(value, what, K::from_saved)
+    }
+    fn read_into(&mut self, value: &Value, what: &str) -> Result<(), StateRefusal> {
+        set_read_into(self, value, what, K::from_saved)
     }
 }
 
@@ -4338,6 +4463,50 @@ mod tests {
     /// The saved list of the numbers `items`.
     fn numbers(items: &[u8]) -> Value {
         Value::Array(items.iter().map(SavedValue::to_saved).collect())
+    }
+
+    /// docs/adr/0175, D4: a saved list read into the list that stands is emptied
+    /// and given each element, reads what `from_saved` reads and refuses what it
+    /// refuses; a list's judge refuses the same and keeps nothing.
+    #[test]
+    fn a_saved_list_is_read_into_the_list_that_stands_and_judged_as_it_is_read() {
+        type List = crate::BoundedList<u8, 2, crate::portable::Inline>;
+        let mut held = List::from_slice(&[9]).expect("one element fits");
+        assert_eq!(held.read_into(&numbers(&[1, 2]), "items"), Ok(()));
+        assert_eq!(held.as_slice(), &[1, 2]);
+        for refused in [numbers(&[1, 2, 3]), Value::Bool(true)] {
+            let by_value = List::from_saved(&refused, "items").err();
+            assert!(by_value.is_some());
+            assert_eq!(held.read_into(&refused, "items").err(), by_value);
+            assert_eq!(List::judge_saved(&refused, "items").err(), by_value);
+        }
+        assert_eq!(List::judge_saved(&numbers(&[4]), "items"), Ok(()));
+        // An element that is no number is refused by the judge as by the read.
+        let bad = Value::Array(vec![Value::Text("x".to_string())]);
+        assert_eq!(
+            List::judge_saved(&bad, "items").err(),
+            List::from_saved(&bad, "items").err()
+        );
+    }
+
+    /// An optional value is read into the present one that stands, and an absent
+    /// one is written absent.
+    #[test]
+    fn an_optional_value_is_read_into_the_one_that_stands() {
+        let mut held: Option<crate::BoundedList<u8, 2, crate::portable::Inline>> = None;
+        assert_eq!(held.read_into(&numbers(&[3]), "maybe"), Ok(()));
+        assert_eq!(
+            held.as_ref().map(|list| list.as_slice().to_vec()),
+            Some(vec![3])
+        );
+        assert_eq!(held.read_into(&numbers(&[5, 6]), "maybe"), Ok(()));
+        assert_eq!(
+            held.as_ref().map(|list| list.as_slice().to_vec()),
+            Some(vec![5, 6])
+        );
+        assert_eq!(held.read_into(&Value::Null, "maybe"), Ok(()));
+        assert!(held.is_none());
+        assert_eq!(Option::<u8>::judge_saved(&Value::Null, "maybe"), Ok(()));
     }
 
     /// A list of a type that states a lower count (docs/adr/0086, section 15)

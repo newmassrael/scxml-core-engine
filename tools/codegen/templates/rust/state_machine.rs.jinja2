@@ -664,8 +664,9 @@ impl ::sce_rust_runtime::saved_state::SavedValue for {{ enum.ty }} {
 {% macro saved_keyed_writer(held, parts) -%}
 {% if parts.of_set %}::sce_rust_runtime::saved_state::set_to_saved({{ held }}, {{ saved_part_writer(parts.key_bytes, parts.key_crossing) }}){% else %}::sce_rust_runtime::saved_state::map_to_saved({{ held }}, {{ saved_part_writer(parts.key_bytes, parts.key_crossing) }}, {% if parts.value_parts %}|part| {{ saved_keyed_writer("part", parts.value_parts) }}{% else %}{{ saved_part_writer(parts.value_bytes, parts.value_crossing) }}{% endif %}){% endif %}
 {%- endmacro %}
-{% macro saved_keyed_reader(saved, what, parts) -%}
-{% if parts.of_set %}::sce_rust_runtime::saved_state::set_from_saved({{ saved }}, {{ what }}, {{ saved_part_reader(parts.key_bytes, parts.key_crossing) }}){% else %}::sce_rust_runtime::saved_state::map_from_saved({{ saved }}, {{ what }}, {{ saved_part_reader(parts.key_bytes, parts.key_crossing) }}, {% if parts.value_parts %}|saved, what| {{ saved_keyed_reader("saved", "what", parts.value_parts) }}{% else %}{{ saved_part_reader(parts.value_bytes, parts.value_crossing) }}{% endif %}){% endif %}
+{% macro saved_keyed_reader(saved, what, parts, place=none) -%}
+{% set read = ("_read_into(" ~ place ~ ", ") if place else "_from_saved(" %}
+{%- if parts.of_set %}::sce_rust_runtime::saved_state::set{{ read }}{{ saved }}, {{ what }}, {{ saved_part_reader(parts.key_bytes, parts.key_crossing) }}){% else %}::sce_rust_runtime::saved_state::map{{ read }}{{ saved }}, {{ what }}, {{ saved_part_reader(parts.key_bytes, parts.key_crossing) }}, {% if parts.value_parts %}|saved, what| {{ saved_keyed_reader("saved", "what", parts.value_parts) }}{% else %}{{ saved_part_reader(parts.value_bytes, parts.value_crossing) }}{% endif %}){% endif %}
 {%- endmacro %}
 {% macro saved_read(field) -%}
 {% if field.saved_map -%}
@@ -676,6 +677,25 @@ impl ::sce_rust_runtime::saved_state::SavedValue for {{ enum.ty }} {
 ::sce_rust_runtime::saved_state::bounded_bytes(saved.variable("{{ field.id }}")?, "{{ field.id }}")?
 {%- else -%}
 ::sce_rust_runtime::saved_state::SavedValue::from_saved(saved.variable("{{ field.id }}")?, "{{ field.id }}")?
+{%- endif %}
+{%- endmacro %}
+{# docs/adr/0175, D4: the saved variable `field` as a restore and a judge read it,
+   by the read `saved_read` spells. `into` writes it into the policy's field where
+   it stands (`policy`, the restore's), a list, a map, a set and a record emptied
+   and given each element as it is read (`SavedValue::read_into`); `judge` refuses
+   what the read refuses and keeps nothing, a list judged element by element
+   (`SavedValue::judge_saved`). A byte string held to its bound is read whole, in
+   a call of its own (`place::try_assign`, `saved_state::judged`), and so is a map
+   or a set a judge reads, whose keys are told apart by the map it is read into. #}
+{% macro saved_field(field, form) -%}
+{% if field.saved_map and form == "into" -%}
+{{ saved_keyed_reader('saved.variable("' ~ field.id ~ '")?', '"' ~ field.id ~ '"', field.saved_map, "&mut policy." ~ field.name) }}?;
+{%- elif field.saved_map or (field.bound is not none and field.saved_type == "bytes") -%}
+{% if form == "into" %}::sce_rust_runtime::place::try_assign(&mut policy.{{ field.name }}, || -> Result<_, ::sce_rust_runtime::saved_state::StateRefusal> { Ok({{ saved_read(field) }}) })?;{% else %}::sce_rust_runtime::saved_state::judged(|| -> Result<{{ field.ty }}, ::sce_rust_runtime::saved_state::StateRefusal> { Ok({{ saved_read(field) }}) })?;{% endif %}
+{%- elif form == "into" -%}
+::sce_rust_runtime::saved_state::SavedValue::read_into(&mut policy.{{ field.name }}, saved.variable("{{ field.id }}")?, "{{ field.id }}")?;
+{%- else -%}
+<{{ field.ty }} as ::sce_rust_runtime::saved_state::SavedValue>::judge_saved(saved.variable("{{ field.id }}")?, "{{ field.id }}")?;
 {%- endif %}
 {%- endmacro %}
 {% for record in static_records %}
@@ -715,6 +735,27 @@ impl ::sce_rust_runtime::saved_state::SavedValue for {{ record.ty }} {
 {% endif %}
 {% endfor %}
         })
+    }
+
+    // docs/adr/0175, D4: each field read into the one that stands, so a list a
+    // record holds is given its elements where it lives.
+    fn read_into(
+        &mut self,
+        value: &::sce_rust_runtime::json::Value,
+        what: &str,
+    ) -> Result<(), ::sce_rust_runtime::saved_state::StateRefusal> {
+{% for field in record.fields %}
+{% if field.reader is not none %}
+        self.{{ field.name }} = {{ field.reader }}?;
+{% elif field.optional and field.bound is not none and field.saved_type == "bytes" %}
+        self.{{ field.name }} = ::sce_rust_runtime::saved_state::optional(::sce_rust_runtime::saved_state::record_member(value, what, "{{ field.id }}")?, |present| ::sce_rust_runtime::saved_state::bounded_bytes(present, &format!("{what}.{{ field.id }}")))?;
+{% elif field.bound is not none and field.saved_type == "bytes" %}
+        self.{{ field.name }} = ::sce_rust_runtime::saved_state::record_bounded_bytes(value, what, "{{ field.id }}")?;
+{% else %}
+        ::sce_rust_runtime::saved_state::SavedValue::read_into(&mut self.{{ field.name }}, ::sce_rust_runtime::saved_state::record_member(value, what, "{{ field.id }}")?, &format!("{what}.{{ field.id }}"))?;
+{% endif %}
+{% endfor %}
+        Ok(())
     }
 }
 {% endfor %}
@@ -1052,7 +1093,7 @@ impl{{ policy_generics_decl }} {{ machine_name }}Persist for Engine<{{ machine_n
         let saved = &::sce_rust_runtime::saved_state::upgrade(saved, &Self::SHAPE)?;
         ::sce_rust_runtime::saved_state::restore_history::<{{ machine_name }}Policy{{ policy_generics_use }}>(saved, Self::HISTORIES)?;
 {% for field in static_fields %}
-        let _: {{ field.ty }} = {{ saved_read(field) }};
+        {{ saved_field(field, "judge") }}
 {% endfor %}
         ::sce_rust_runtime::saved_state::judge::<{{ machine_name }}Policy{{ policy_generics_use }}>(saved)
     }
@@ -1088,9 +1129,7 @@ impl{{ policy_generics_decl }} {{ machine_name }}Persist for Engine<{{ machine_n
                     init,
                     |policy| -> Result<(), ::sce_rust_runtime::saved_state::StateRefusal> {
 {% for field in static_fields %}
-                        ::sce_rust_runtime::place::try_assign(&mut policy.{{ field.name }}, || -> Result<_, ::sce_rust_runtime::saved_state::StateRefusal> {
-                            Ok({{ saved_read(field) }})
-                        })?;
+                        {{ saved_field(field, "into") }}
 {% endfor %}
 {% for invoke_info in model.invokes | scxml_family %}
                         // A start after the restore is numbered on from the saved count.
