@@ -7138,6 +7138,21 @@ fn bound_relation_message(
     )
 }
 
+/// The message of [`GenerateError::ExternUnused`]: the name as given, and the
+/// documents the build imports, which are the names a mapping can give.
+fn extern_unused_message(document: &str, imported: &[String]) -> String {
+    let held = if imported.is_empty() {
+        "it imports no document".to_string()
+    } else {
+        format!("the documents it imports are {}", imported.join(", "))
+    };
+    format!(
+        "the build names where the unit of '{document}' lives (--extern), and no document of \
+         the build imports '{document}': {held}; remove the mapping or name a document the \
+         build imports (docs/adr/0174, D3)"
+    )
+}
+
 /// The message of [`GenerateError::CodegenInlineDecodeCodecNotInSet`]: the
 /// name as given, and the codecs the set holds, which are the names a build can
 /// give.
@@ -7473,6 +7488,48 @@ pub enum GenerateError {
         child: String,
         event: String,
         at: Option<SourceLocation>,
+    },
+
+    /// docs/adr/0174, D3: a build names where the unit of a document lives
+    /// (`generate --extern`, a tree's `[extern]`, `ForgeCompileOptions::externs`)
+    /// and the document is of a kind no importer refers to by its unit's path:
+    /// only an enum, an event schema and an algorithm are
+    /// ([`crate::forge::extern_unit::importable`]). `document` is the name as
+    /// the build gives it, `kind` the document's kind.
+    #[error(
+        "the build names where the unit of '{document}' lives (--extern), and '{document}' is of \
+         kind {kind}, whose unit no importer names by its path: only an enum, an event schema \
+         and an algorithm are named so (docs/adr/0174, D3)"
+    )]
+    ExternNotImportable { document: String, kind: String },
+
+    /// docs/adr/0174, D3: a build names where the unit of a document lives and
+    /// no document of the build imports it, so the mapping would do nothing and
+    /// a stale one would go unseen. Producer:
+    /// [`crate::forge::extern_unit::check_set`], before any document is
+    /// generated. `document` is the name as given; `imported` every document
+    /// the build imports, by name, in order. No document holds the name, so the
+    /// record carries no location.
+    #[error("{}", extern_unused_message(.document, .imported))]
+    ExternUnused {
+        document: String,
+        imported: Vec<String>,
+    },
+
+    /// docs/adr/0174, D3: a build names, as where the unit of a document lives,
+    /// a path the lane cannot spell: a Rust path that does not parse as one, a
+    /// header that is not a relative path. Refused where it is given
+    /// ([`crate::forge::extern_unit::check`]). `why` says what is wrong with
+    /// `path`; `language` is the lane's wire name.
+    #[error(
+        "the build names '{path}' as where the unit of '{document}' lives (--extern), which \
+         the {language} lane cannot name a unit by: {why} (docs/adr/0174, D3)"
+    )]
+    ExternPathMalformed {
+        document: String,
+        path: String,
+        language: String,
+        why: String,
     },
 
     /// SCE Protocol-Synthesis RFC §synth-5-J-4: an MCU-class kind (link / worker /

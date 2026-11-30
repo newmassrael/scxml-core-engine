@@ -5033,6 +5033,23 @@ pub struct ForgeCompileOptions {
     /// may give it; `None` (the default) writes no digest, and an importer
     /// that names the unit by its path then does not compile against it.
     pub document_digest: Option<u64>,
+    /// Where the unit of each document named lives already, in the language
+    /// generated, by document name (docs/adr/0174, D1): `generate --extern
+    /// <document>=<path>`, and a tree's `[extern]` table.
+    ///
+    /// The import identity ([`forge::generator::forge_import_identity`]) is
+    /// the one reader: every import line of a document named here names its
+    /// path in place of the sibling a build would otherwise write, and the
+    /// importer asserts the unit there is generated from the document it read
+    /// ([`forge::extern_unit::guarded`]). A lane that cannot spell a path yet
+    /// refuses a mapping by name ([`forge::extern_unit::check`]).
+    ///
+    /// ⚠ Like [`Self::body_reads`] it is a property of a SET of documents:
+    /// whether some document of the build imports each name is the set's
+    /// question, which the compile of one document cannot answer
+    /// ([`forge::extern_unit::check_set`]). Empty (the default) names none, and
+    /// every import names its sibling as before.
+    pub externs: std::collections::BTreeMap<String, String>,
     /// RFC §synth-5-E C5 cache-maintenance platform info. Populated by
     /// [`compile_forge_with_deploy`] from the resolved
     /// [`mesh::deploy::PlatformConfig`]; left `None` by deploy-unaware
@@ -8529,6 +8546,36 @@ fn validate_and_enrich_imports(
                 ctx.namespace = id.namespace;
                 ctx.member_type = id.member_type;
                 ctx.document_name = doc.name().to_string();
+            }
+            // docs/adr/0174, D2 and D3: a document whose unit the build names
+            // by its path is of a kind imported so, and the importer holds the
+            // unit there to the document read here, by its digest.
+            if let Some(path) = forge::extern_unit::path_of(&options.externs, doc.name()) {
+                if !forge::extern_unit::importable(doc.kind()) {
+                    return Err(Located::new(
+                        forge::extern_unit::not_importable(doc.name(), &doc.kind().to_string())
+                            .into(),
+                        importing_doc,
+                        imp.line,
+                        None,
+                    ));
+                }
+                let digest = forge::document_digest::of(&source.path, &options.include_dirs)
+                    .map_err(|e| {
+                        Located::new(
+                            forge::document_digest::unreadable(&source.path, e),
+                            &src_label,
+                            None,
+                            None,
+                        )
+                    })?;
+                ctx.include_stmt = forge::extern_unit::guarded(
+                    &ctx.include_stmt,
+                    *language,
+                    doc.name(),
+                    path,
+                    digest,
+                );
             }
             // RFC §synth-5-B variant primitive + recursive max-bytes enrichment:
             // codec imports carry their *full recursive* max_frame_bytes

@@ -1669,6 +1669,21 @@ pub enum DiagnosticCode {
     /// journal, which no host core takes (docs/adr/0114, D1).
     #[serde(rename = "generate/journal-facts-in-child")]
     GenerateJournalFactsInChild,
+    /// A build names where the unit of a document lives, and the document is
+    /// of a kind no importer names by its unit's path (docs/adr/0174, D3) —
+    /// see [`GenerateError::ExternNotImportable`].
+    #[serde(rename = "generate/extern-not-importable")]
+    GenerateExternNotImportable,
+    /// A build names where the unit of a document lives, and no document of
+    /// the build imports it (docs/adr/0174, D3) — see
+    /// [`GenerateError::ExternUnused`].
+    #[serde(rename = "generate/extern-unused")]
+    GenerateExternUnused,
+    /// A build names, as where the unit of a document lives, a path the lane
+    /// cannot spell (docs/adr/0174, D3) — see
+    /// [`GenerateError::ExternPathMalformed`].
+    #[serde(rename = "generate/extern-path-malformed")]
+    GenerateExternPathMalformed,
 
     // ── Codegen matrix invariants (SCE Protocol-Synthesis RFC §synth-5-J-4 / §synth-5-J-5).
     //    The variants shipped first as shells (item A1) so downstream
@@ -4580,6 +4595,10 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         GenerateInlineChildUnreturnable,
         // ADR 0114, D1: a local child that says facts no host core takes
         GenerateJournalFactsInChild,
+        // ADR 0174, D3: where a build says an imported document's unit lives
+        GenerateExternNotImportable,
+        GenerateExternUnused,
+        GenerateExternPathMalformed,
         // Codegen matrix shells (SCE Protocol-Synthesis RFC §synth-5-J-4 / §synth-5-J-5)
         CodegenMcuClassKindOnNonMcuLanguage,
         CodegenGenericKindBackendEmitMissing,
@@ -5356,6 +5375,11 @@ impl DiagnosticCode {
             // ── The codecs a build names hot (docs/adr/0139) ──
             CodegenInlineDecodeCodecNotInSet => Some("ADR 0139"),
             CodegenInlineDecodeCodecAmbiguous => Some("ADR 0140"),
+
+            // ── Where a build says an imported document's unit lives (docs/adr/0174) ──
+            GenerateExternNotImportable | GenerateExternUnused | GenerateExternPathMalformed => {
+                Some("ADR 0174 D3")
+            }
 
             // ── A size past what the build counts (docs/adr/0101, section 4.4) ──
             ValidationEncodedSizeOverflow => Some("ADR 0101 §4.4"),
@@ -6527,6 +6551,9 @@ impl DiagnosticCode {
             | CodegenStandardHostBoundRelation
             | CodegenInlineDecodeCodecNotInSet
             | CodegenInlineDecodeCodecAmbiguous
+            | GenerateExternNotImportable
+            | GenerateExternUnused
+            | GenerateExternPathMalformed
             | QueueStorageNotExactlyOne
             | QueueAllocatorProgressMissing
             | QueueProgressUnreachable
@@ -7159,6 +7186,9 @@ impl DiagnosticCode {
             GenerateSourceHashUnavailable => "generate/source-hash-unavailable",
             GenerateInlineChildUnreturnable => "generate/inline-child-unreturnable",
             GenerateJournalFactsInChild => "generate/journal-facts-in-child",
+            GenerateExternNotImportable => "generate/extern-not-importable",
+            GenerateExternUnused => "generate/extern-unused",
+            GenerateExternPathMalformed => "generate/extern-path-malformed",
             CodegenMcuClassKindOnNonMcuLanguage => "codegen/mcu-class-kind-on-non-mcu-language",
             CodegenGenericKindBackendEmitMissing => "codegen/generic-kind-backend-emit-missing",
             CodegenFeatureSelectionRequired => "codegen/feature-selection-required",
@@ -13616,6 +13646,38 @@ fn generate_fields(e: &GenerateError) -> DiagnosticPayload {
             fix: None,
             key_fragments: vec![child.clone(), event.clone()],
         },
+        // docs/adr/0174, D3: the mapping is a build's argument, in no document,
+        // so it is no `actual` (SCE_ERROR_CONTRACT §3.1.1), and its repair is a
+        // change of that argument, which no `Fix` of a document spells. The
+        // document named keys the record; the kind, the documents the build
+        // imports and the path's fault are in the message and do not, so a
+        // build that gains an import keeps the id.
+        GenerateError::ExternNotImportable { document, .. } => DiagnosticPayload {
+            code: DiagnosticCode::GenerateExternNotImportable,
+            stage: Stage::Generate,
+            expected: None,
+            actual: None,
+            fix: None,
+            key_fragments: vec![document.clone()],
+        },
+        GenerateError::ExternUnused { document, .. } => DiagnosticPayload {
+            code: DiagnosticCode::GenerateExternUnused,
+            stage: Stage::Generate,
+            expected: None,
+            actual: None,
+            fix: None,
+            key_fragments: vec![document.clone()],
+        },
+        GenerateError::ExternPathMalformed {
+            document, language, ..
+        } => DiagnosticPayload {
+            code: DiagnosticCode::GenerateExternPathMalformed,
+            stage: Stage::Generate,
+            expected: None,
+            actual: None,
+            fix: None,
+            key_fragments: vec![document.clone(), language.clone()],
+        },
         GenerateError::CodegenMcuClassKindOnNonMcuLanguage { kind, language } => {
             DiagnosticPayload {
                 code: DiagnosticCode::CodegenMcuClassKindOnNonMcuLanguage,
@@ -18522,6 +18584,40 @@ mod tests {
                 }
                 .into(),
                 r##"{"v":1,"id":"fnv1a:5b41f73a6eae1559","code":"generate/journal-facts-in-child","stage":"generate","spec":"ADR 0114 D1","message":"the child `kid` says the fact `room.booked` into an event journal (<send type=\"sce:journal\">), and a child's entries are its own engine's, which no host core's write takes: only the session of a keyed pool says facts, so send the fact to the parent and say it there (docs/adr/0114, D1)"}"##,
+            ),
+            (
+                // A build names a codec as an extern unit (docs/adr/0174, D3).
+                "forge/generate-extern-not-importable",
+                GenerateError::ExternNotImportable {
+                    document: "frame".into(),
+                    kind: "codec".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:352bba48df0919ee","code":"generate/extern-not-importable","stage":"generate","spec":"ADR 0174 D3","message":"the build names where the unit of 'frame' lives (--extern), and 'frame' is of kind codec, whose unit no importer names by its path: only an enum, an event schema and an algorithm are named so (docs/adr/0174, D3)"}"#,
+            ),
+            (
+                // A build names an extern unit no document of it imports
+                // (docs/adr/0174, D3).
+                "forge/generate-extern-unused",
+                GenerateError::ExternUnused {
+                    document: "what_am_i".into(),
+                    imported: vec!["frame_kind".into(), "ledger".into()],
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:0ba0f12b61168dd5","code":"generate/extern-unused","stage":"generate","spec":"ADR 0174 D3","message":"the build names where the unit of 'what_am_i' lives (--extern), and no document of the build imports 'what_am_i': the documents it imports are frame_kind, ledger; remove the mapping or name a document the build imports (docs/adr/0174, D3)"}"#,
+            ),
+            (
+                // A build names a header where a Rust module is asked for
+                // (docs/adr/0174, D3).
+                "forge/generate-extern-path-malformed",
+                GenerateError::ExternPathMalformed {
+                    document: "what_am_i".into(),
+                    path: "codecs/what_am_i".into(),
+                    language: "rust".into(),
+                    why: "a segment is not a Rust identifier".into(),
+                }
+                .into(),
+                r#"{"v":1,"id":"fnv1a:0321f12dad3c0cff","code":"generate/extern-path-malformed","stage":"generate","spec":"ADR 0174 D3","message":"the build names 'codecs/what_am_i' as where the unit of 'what_am_i' lives (--extern), which the rust lane cannot name a unit by: a segment is not a Rust identifier (docs/adr/0174, D3)"}"#,
             ),
             (
                 "forge/io-filesystem",
@@ -23730,6 +23826,12 @@ mod tests {
             // ADR 0140: the same, and the message names the codecs the name
             // names.
             | CodegenInlineDecodeCodecAmbiguous
+            // ADR 0174, D3: the repair is a build's mapping, which no document
+            // holds, so no `Fix` of a document spells it; the message names the
+            // documents the build imports or what the path lacks.
+            | GenerateExternNotImportable
+            | GenerateExternUnused
+            | GenerateExternPathMalformed
             // Queue (RFC §synth-5-P) document-level checks: the repair is
             // the author's choice among documents the selection table
             // allows (a storage element, an allocator's progress, a
@@ -24675,6 +24777,9 @@ mod tests {
                 | CodegenStandardHostBoundRelation
                 | CodegenInlineDecodeCodecNotInSet
                 | CodegenInlineDecodeCodecAmbiguous
+                | GenerateExternNotImportable
+                | GenerateExternUnused
+                | GenerateExternPathMalformed
                 | CodegenNoStdScriptNotSupported
                 | CodegenNoStdHttpNotSupported
                 | CodegenNoStdFsLoadNotSupported
@@ -25859,6 +25964,12 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             | CodegenInlineDecodeCodecNotInSet
             // The same, for a name of two codecs (docs/adr/0140).
             | CodegenInlineDecodeCodecAmbiguous
+            // Raised over a build's mapping of extern units, before any
+            // document is generated or at the import that names one, and no
+            // scenario generates with a mapping (docs/adr/0174).
+            | GenerateExternNotImportable
+            | GenerateExternUnused
+            | GenerateExternPathMalformed
             // Raised by the Rust generator under `--no-std`, after the static
             // lowering, and located on the delayed `<send>` the proof cannot
             // bound through `locate_codegen_error`; the scenarios generate

@@ -57,6 +57,15 @@ pub struct TreeManifest {
     pub index: Vec<IndexRule>,
     #[serde(default)]
     pub format: Vec<FormatRule>,
+    /// Where the unit of each document named lives already, by document name
+    /// (docs/adr/0174, D1): `[extern]` with `what_am_i = "::codecs::what_am_i"`,
+    /// handed to every generation of the tree as `--extern <document>=<path>`,
+    /// so a tree names its mapping once. Every generation of a tree that names
+    /// one is a `generate`, the command that takes it, and each is held to it
+    /// as a run of its own is: a name no document a generation reaches imports
+    /// is refused (`generate/extern-unused`).
+    #[serde(default, rename = "extern")]
+    pub externs: BTreeMap<String, String>,
 }
 
 /// The name of a tree and the directories it owns, relative to the root,
@@ -539,6 +548,19 @@ impl TreeManifest {
                 };
                 let mut arguments: Vec<String> = rule.arguments.iter().map(|a| fill(a)).collect();
                 arguments.extend(set.iter().cloned());
+                if !self.externs.is_empty() {
+                    if arguments.first().map(String::as_str) != Some(EXTERN_COMMAND) {
+                        return Err(invalid(format!(
+                            "`{}` is no `{EXTERN_COMMAND}`, and only `{EXTERN_COMMAND}` takes \
+                             the tree's [extern] table (docs/adr/0174)",
+                            arguments.join(" ")
+                        )));
+                    }
+                    for (document, path) in &self.externs {
+                        arguments.push(EXTERN_ARGUMENT.to_string());
+                        arguments.push(format!("{document}={path}"));
+                    }
+                }
                 if !arguments.iter().any(|a| a.contains(OUTPUT_PLACEHOLDER)) {
                     return Err(invalid(format!(
                         "`{}` writes to no `{OUTPUT_PLACEHOLDER}`",
@@ -568,6 +590,11 @@ impl TreeManifest {
         })
     }
 }
+
+/// The command a tree's `[extern]` table is handed to, and the argument it is
+/// handed as, once per document (docs/adr/0174, D1).
+const EXTERN_COMMAND: &str = "generate";
+const EXTERN_ARGUMENT: &str = "--extern";
 
 /// The argument by which a generation chooses the language its machines hand
 /// their script engine (`generate --script-engine`, `generate-w3c
@@ -1088,6 +1115,43 @@ mod tests {
             .unwrap();
             assert!(manifest.expand(tmp.path()).is_err(), "{each}");
         }
+    }
+
+    /// docs/adr/0174, D1: a tree's `[extern]` table is handed to every
+    /// generation of it, after its own arguments, once per document in byte
+    /// order; a tree whose generation is no `generate` cannot take it.
+    #[test]
+    fn a_trees_extern_table_is_handed_to_every_generation() {
+        let tmp = tempfile::tempdir().unwrap();
+        let manifest = |command: &str| -> TreeManifest {
+            toml::from_str(&format!(
+                r#"
+                [tree]
+                name = "t"
+                roots = ["out"]
+
+                [[generation]]
+                arguments = ["{command}", "in/is_first.scxml", "-l", "rust", "-o", "{{out}}"]
+                place = "out"
+
+                [extern]
+                what_am_i = "::codecs::what_am_i"
+                frame_kind = "::codecs::frame_kind"
+                "#
+            ))
+            .unwrap()
+        };
+        let tree = manifest("generate").expand(tmp.path()).unwrap();
+        assert_eq!(
+            tree.generations[0].generation.arguments[6..],
+            [
+                "--extern",
+                "frame_kind=::codecs::frame_kind",
+                "--extern",
+                "what_am_i=::codecs::what_am_i",
+            ]
+        );
+        assert!(manifest("orchestrate").expand(tmp.path()).is_err());
     }
 
     #[test]

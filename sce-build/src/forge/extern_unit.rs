@@ -1,0 +1,518 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+//! Where an imported document's unit lives, when a build names it (docs/adr/0174).
+//!
+//! `generate --extern <document>=<path>` (repeatable), the `[extern]` table of a tree's
+//! manifest and [`crate::ForgeCompileOptions::externs`] each name, for a document some
+//! generated document imports, the place its generated unit already lives in the language
+//! being generated: a Rust module (`what_am_i=::codecs::what_am_i`). The import identity
+//! ([`crate::forge::generator::forge_import_identity`]) is the one reader: every import line
+//! of that document names the path in place of the sibling the build would otherwise write,
+//! and no copy of the unit is written.
+//!
+//! A path alone could name a unit generated from another revision of the document, so the
+//! importer asserts, where the compiler meets both units, that the unit's
+//! `SCE_DOCUMENT_DIGEST` is the digest of the document it was generated against
+//! ([`guarded`], [`super::document_digest`]).
+//!
+//! What may be named (D3): an enum, an event schema or an algorithm, which are imported by
+//! their unit's path ([`importable`], `generate/extern-not-importable`); a document some
+//! document of the build imports (`generate/extern-unused`); and a path the lane can spell
+//! (`generate/extern-path-malformed`). A lane whose import line cannot name a path yet refuses
+//! the mapping by name (`generate/unsupported-feature`).
+
+use std::collections::BTreeMap;
+
+use crate::forge::error::GenerateError;
+use crate::forge::model::ForgeKind;
+use crate::generator::Language;
+use crate::import_closure::{Role, Unit, UnitKind};
+
+/// The record every refusal of this module names.
+pub const RECORD: &str = "docs/adr/0174";
+
+/// The lanes whose import line names an extern unit by its path. Every other lane refuses a
+/// mapping ([`check`]) until its landing gives its own spelling: a Kotlin package, a Go
+/// import path, a Python module and a Swift module each have one of their own.
+pub const LANES: &[Language] = &[Language::Rust];
+
+/// One `--extern <document>=<path>`, split at its first `=`.
+pub fn parse_flag(text: &str) -> Result<(String, String), String> {
+    let Some((document, path)) = text.split_once('=') else {
+        return Err(format!(
+            "`{text}` names no path: write <document>=<path> ({RECORD})"
+        ));
+    };
+    if document.is_empty() {
+        return Err(format!("`{text}` names no document ({RECORD})"));
+    }
+    if path.is_empty() {
+        return Err(format!("`{text}` names no path ({RECORD})"));
+    }
+    Ok((document.to_string(), path.to_string()))
+}
+
+/// Whether `a` and `b` name one document: a document is named by its name as its own
+/// generation names its unit, in snake case, so `WhatAmI` and `what_am_i` are one.
+fn same_document(a: &str, b: &str) -> bool {
+    crate::filters::to_snake_case(a.to_string()) == crate::filters::to_snake_case(b.to_string())
+}
+
+/// The path `externs` names for the document `document`, if it names one.
+pub fn path_of<'a>(externs: &'a BTreeMap<String, String>, document: &str) -> Option<&'a str> {
+    externs
+        .iter()
+        .find(|(name, _)| same_document(name, document))
+        .map(|(_, path)| path.as_str())
+}
+
+/// Whether a document of `kind` is imported by its unit's path: an enum, an event schema
+/// (its record) and a stateless algorithm. A statechart is never imported by type, and a
+/// kind an importer holds an instance of is generated with the importer that holds it.
+pub fn importable(kind: ForgeKind) -> bool {
+    matches!(
+        kind,
+        ForgeKind::Enum | ForgeKind::EventSchema | ForgeKind::Algorithm
+    )
+}
+
+/// The refusal of a mapping that names a document of `kind`, which is not imported by its
+/// unit's path.
+pub fn not_importable(document: &str, kind: &str) -> GenerateError {
+    GenerateError::ExternNotImportable {
+        document: document.to_string(),
+        kind: kind.to_string(),
+    }
+}
+
+/// The refusal of a mapping given to the generation of a statechart: a
+/// statechart's import lines are written by the static lowering, which does not
+/// name a unit by its path yet, so the mapping is refused by name rather than
+/// left to write a sibling the run no longer generates.
+pub fn statechart_refused() -> GenerateError {
+    GenerateError::unsupported(format!(
+        "--extern names where an imported document's unit lives, and a statechart's \
+         imports do not name a unit by its path yet ({RECORD})"
+    ))
+}
+
+/// The mapping held to the lane it is given to, before any document is read: a lane that
+/// does not spell an extern path yet refuses it by name, and a path the lane cannot spell is
+/// refused where it is given.
+pub fn check(externs: &BTreeMap<String, String>, lang: Language) -> Result<(), GenerateError> {
+    if externs.is_empty() {
+        return Ok(());
+    }
+    if !LANES.contains(&lang) {
+        let lanes: Vec<&str> = LANES
+            .iter()
+            .map(|lane| crate::forge::codegen_matrix::language_wire_name(*lane))
+            .collect();
+        return Err(GenerateError::unsupported(format!(
+            "--extern names where an imported document's unit lives, which the {} lane does \
+             not spell yet ({RECORD}); the lanes that do are {}",
+            crate::forge::codegen_matrix::language_wire_name(lang),
+            lanes.join(", ")
+        )));
+    }
+    for (document, path) in externs {
+        if let Some(why) = path_fault(lang, path) {
+            return Err(GenerateError::ExternPathMalformed {
+                document: document.clone(),
+                path: path.clone(),
+                language: crate::forge::codegen_matrix::language_wire_name(lang).to_string(),
+                why: why.to_string(),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// The documents of a build's set held to the mapping: each document named is one an
+/// `<sce:import>` of a document of the set imports, and none is a statechart. `units` is
+/// the walk of the build's documents ([`crate::import_closure::walk`]), which reaches every
+/// document they import, at any depth: a tree names its mapping once for all its generations,
+/// and a document imported only below the one generated is still one the build imports.
+///
+/// The kind of a forge document is judged where its importer reads it
+/// ([`crate::validate_and_enrich_imports`]): this asks only what the walk knows.
+pub fn check_set(externs: &BTreeMap<String, String>, units: &[Unit]) -> Result<(), GenerateError> {
+    for document in externs.keys() {
+        let imported: Vec<&Unit> = units
+            .iter()
+            .filter(|unit| unit.imported && same_document(&unit.name, document))
+            .collect();
+        if imported
+            .iter()
+            .any(|unit| matches!(unit.kind, UnitKind::Statechart))
+        {
+            return Err(not_importable(document, "statechart"));
+        }
+        if imported.is_empty() {
+            let mut names: Vec<String> = units
+                .iter()
+                .filter(|unit| unit.imported)
+                .map(|unit| unit.name.clone())
+                .collect();
+            names.sort();
+            names.dedup();
+            return Err(GenerateError::ExternUnused {
+                document: document.clone(),
+                imported: names,
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Whether the build writes no unit of `unit`: a forge document an import of the set reaches,
+/// whose unit the mapping names. A document the caller named is generated as asked.
+pub fn written_elsewhere(externs: &BTreeMap<String, String>, unit: &Unit) -> bool {
+    matches!(unit.role, Role::Imported)
+        && matches!(unit.kind, UnitKind::Forge)
+        && path_of(externs, &unit.name).is_some()
+}
+
+/// The import line `statement` of the document `document`, whose unit is the one at `path`,
+/// with the assertion that holds the unit there to the document this one was generated
+/// against: its digest, `digest`, is the constant the unit carries. A unit generated from
+/// another revision of the document does not compile against this one, and the message names
+/// the document, the path and the digest expected.
+pub fn guarded(statement: &str, lang: Language, document: &str, path: &str, digest: u64) -> String {
+    let expected = super::document_digest::literal(digest);
+    match lang {
+        Language::Rust => format!(
+            "{statement}\nconst _: () = assert!(\n    {path}::SCE_DOCUMENT_DIGEST == {expected},\n    \
+             \"{path} is not the unit of {document} this unit was generated against: its \
+             SCE_DOCUMENT_DIGEST is not {expected}; generate both from one revision of \
+             {document} ({RECORD})\"\n);"
+        ),
+        Language::C11 | Language::Cpp => {
+            let name = super::document_digest::c_macro(document);
+            let assertion = if matches!(lang, Language::C11) {
+                "_Static_assert"
+            } else {
+                "static_assert"
+            };
+            format!(
+                "{statement}\n{assertion}({name} == {expected}ULL, \"{path} is not the unit of \
+                 {document} this unit was generated against: its {name} is not {expected}; \
+                 generate both from one revision of {document} ({RECORD})\");"
+            )
+        }
+        Language::Go | Language::Kotlin | Language::Python | Language::Swift => statement.to_string(),
+    }
+}
+
+/// Why `path` is no path `lang` can name a unit by, or `None` when it is one.
+fn path_fault(lang: Language, path: &str) -> Option<&'static str> {
+    match lang {
+        Language::Rust => rust_path_fault(path),
+        Language::C11 | Language::Cpp => header_fault(path),
+        Language::Go | Language::Kotlin | Language::Python | Language::Swift => None,
+    }
+}
+
+/// The words Rust reserves, which no segment of a path may be but the ones a path may start
+/// with (`crate`, `self`, `super`), and `Self`, which names a type.
+const RUST_KEYWORDS: &[&str] = &[
+    "Self", "abstract", "as", "async", "await", "become", "box", "break", "const", "continue",
+    "do", "dyn", "else", "enum", "extern", "false", "final", "fn", "for", "gen", "if", "impl",
+    "in", "let", "loop", "macro", "match", "mod", "move", "mut", "override", "priv", "pub", "ref",
+    "return", "static", "struct", "trait", "true", "try", "type", "typeof", "unsafe", "unsized",
+    "use", "virtual", "where", "while", "yield",
+];
+
+/// Why `path` is not a path to a Rust module: segments of identifiers between `::`, after an
+/// optional leading `::` (a crate), with `crate` and `self` only first and `super` only
+/// before every other segment.
+fn rust_path_fault(path: &str) -> Option<&'static str> {
+    let (rooted, body) = match path.strip_prefix("::") {
+        Some(rest) => (true, rest),
+        None => (false, path),
+    };
+    if body.is_empty() {
+        return Some("it names no module");
+    }
+    let mut leading = true;
+    for (index, segment) in body.split("::").enumerate() {
+        if segment.is_empty() {
+            return Some("a segment between `::` is empty");
+        }
+        let mut chars = segment.chars();
+        let first = chars.next().unwrap_or('0');
+        let identifier = (first.is_ascii_alphabetic() || first == '_')
+            && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+            && segment != "_";
+        if !identifier {
+            return Some("a segment is not a Rust identifier");
+        }
+        match segment {
+            "crate" | "self" => {
+                if index > 0 || rooted {
+                    return Some("`crate` and `self` may only begin a path");
+                }
+                // `self::super::` climbs as `super::` does; `crate::super::` does not.
+                leading = segment == "self";
+            }
+            "super" => {
+                if !leading || rooted {
+                    return Some("`super` may only come before every other segment");
+                }
+            }
+            word if RUST_KEYWORDS.contains(&word) => {
+                return Some("a segment is a word Rust reserves");
+            }
+            _ => leading = false,
+        }
+    }
+    None
+}
+
+/// Why `path` is not a header an `#include "..."` names: a relative path of components
+/// separated by `/`, none empty, holding no character the directive cannot hold.
+fn header_fault(path: &str) -> Option<&'static str> {
+    if path.is_empty() {
+        return Some("it names no header");
+    }
+    let bytes = path.as_bytes();
+    let drive = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
+    if path.starts_with('/') || drive {
+        return Some("it is not a relative path: a header is named relative to the include path");
+    }
+    if path
+        .chars()
+        .any(|c| c == '"' || c == '\\' || c.is_control())
+    {
+        return Some("it holds a character an #include \"...\" cannot hold");
+    }
+    if path.split('/').any(str::is_empty) {
+        return Some("a component between `/` is empty");
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn externs(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+        pairs
+            .iter()
+            .map(|(document, path)| (document.to_string(), path.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn a_flag_is_a_document_and_a_path() {
+        assert_eq!(
+            parse_flag("what_am_i=::codecs::what_am_i"),
+            Ok(("what_am_i".to_string(), "::codecs::what_am_i".to_string()))
+        );
+        assert!(parse_flag("what_am_i").is_err());
+        assert!(parse_flag("=::codecs").is_err());
+        assert!(parse_flag("what_am_i=").is_err());
+    }
+
+    #[test]
+    fn a_document_is_named_by_its_name_in_any_case() {
+        let named = externs(&[("WhatAmI", "::codecs::what_am_i")]);
+        assert_eq!(path_of(&named, "what_am_i"), Some("::codecs::what_am_i"));
+        assert_eq!(path_of(&named, "who_am_i"), None);
+    }
+
+    #[test]
+    fn only_an_enum_an_event_schema_and_an_algorithm_are_imported_by_path() {
+        assert!(importable(ForgeKind::Enum));
+        assert!(importable(ForgeKind::EventSchema));
+        assert!(importable(ForgeKind::Algorithm));
+        assert!(!importable(ForgeKind::Codec));
+        assert!(!importable(ForgeKind::Statechart));
+        assert!(!importable(ForgeKind::Union));
+    }
+
+    #[test]
+    fn a_rust_path_is_identifiers_between_double_colons() {
+        for good in [
+            "::codecs::what_am_i",
+            "crate::codecs::what_am_i",
+            "super::super::what_am_i",
+            "self::what_am_i",
+            "codecs",
+        ] {
+            assert_eq!(rust_path_fault(good), None, "{good}");
+        }
+        for bad in [
+            "",
+            "::",
+            "codecs::",
+            "codecs:::what_am_i",
+            "codecs::what-am-i",
+            "codecs::1st",
+            "codecs::crate",
+            "::crate::x",
+            "codecs::super::x",
+            "codecs::type",
+            "codecs/what_am_i",
+        ] {
+            assert!(rust_path_fault(bad).is_some(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_header_is_a_relative_path() {
+        for good in ["codecs/what_am_i.h", "what_am_i.h", "../shared/what_am_i.h"] {
+            assert_eq!(header_fault(good), None, "{good}");
+        }
+        for bad in [
+            "",
+            "/usr/include/what_am_i.h",
+            "C:/x.h",
+            "a\"b.h",
+            "a\\b.h",
+            "a//b.h",
+            "a/",
+        ] {
+            assert!(header_fault(bad).is_some(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_lane_that_spells_no_path_refuses_the_mapping_by_name() {
+        let named = externs(&[("what_am_i", "::codecs::what_am_i")]);
+        for lang in [
+            Language::Go,
+            Language::Kotlin,
+            Language::Python,
+            Language::Swift,
+        ] {
+            let Err(GenerateError::UnsupportedFeature { detail, .. }) = check(&named, lang) else {
+                panic!("the {lang:?} lane takes a mapping it cannot spell");
+            };
+            assert!(detail.contains(RECORD), "{detail}");
+        }
+        assert!(check(&named, Language::Rust).is_ok());
+        assert!(check(&BTreeMap::new(), Language::Go).is_ok());
+    }
+
+    #[test]
+    fn a_path_the_lane_cannot_spell_is_refused_where_it_is_given() {
+        let named = externs(&[("what_am_i", "codecs/what_am_i")]);
+        let Err(GenerateError::ExternPathMalformed {
+            document, language, ..
+        }) = check(&named, Language::Rust)
+        else {
+            panic!("a header path is taken as a Rust module");
+        };
+        assert_eq!(
+            (document.as_str(), language.as_str()),
+            ("what_am_i", "rust")
+        );
+    }
+
+    fn unit(name: &str, kind: UnitKind, role: Role, imported: bool) -> Unit {
+        Unit {
+            document: format!("{name}.scxml"),
+            identity: format!("{name}.scxml"),
+            name: name.to_string(),
+            kind,
+            role,
+            reached_from: Vec::new(),
+            reads: Vec::new(),
+            imported,
+            callable: false,
+        }
+    }
+
+    /// A walk of `is_first`, which imports `what_am_i`.
+    fn walked() -> Vec<Unit> {
+        vec![
+            unit("is_first", UnitKind::Forge, Role::Named, false),
+            unit("what_am_i", UnitKind::Forge, Role::Imported, true),
+        ]
+    }
+
+    #[test]
+    fn a_name_the_set_imports_is_taken() {
+        let named = externs(&[("what_am_i", "::codecs::what_am_i")]);
+        assert!(check_set(&named, &walked()).is_ok());
+    }
+
+    #[test]
+    fn a_name_no_document_of_the_set_imports_is_refused() {
+        let named = externs(&[("who_am_i", "::codecs::who_am_i")]);
+        let Err(GenerateError::ExternUnused { document, imported }) = check_set(&named, &walked())
+        else {
+            panic!("a name nothing imports is taken");
+        };
+        assert_eq!(document, "who_am_i");
+        assert_eq!(imported, vec!["what_am_i".to_string()]);
+        // The document generated is no import of the set, so it is not one either.
+        let named = externs(&[("is_first", "::codecs::is_first")]);
+        assert!(matches!(
+            check_set(&named, &walked()),
+            Err(GenerateError::ExternUnused { .. })
+        ));
+    }
+
+    #[test]
+    fn a_statechart_is_never_named_by_its_path() {
+        let units = vec![
+            unit("host", UnitKind::Forge, Role::Named, false),
+            unit("door", UnitKind::Statechart, Role::Imported, true),
+        ];
+        let named = externs(&[("door", "::machines::door")]);
+        let Err(GenerateError::ExternNotImportable { document, kind }) = check_set(&named, &units)
+        else {
+            panic!("a statechart is taken as an extern unit");
+        };
+        assert_eq!((document.as_str(), kind.as_str()), ("door", "statechart"));
+    }
+
+    #[test]
+    fn only_an_imported_forge_unit_the_mapping_names_is_left_to_its_path() {
+        let named = externs(&[
+            ("what_am_i", "::codecs::what_am_i"),
+            ("is_first", "::x::is_first"),
+        ]);
+        let units = walked();
+        assert!(written_elsewhere(&named, &units[1]));
+        // Named by the caller: generated as asked.
+        assert!(!written_elsewhere(&named, &units[0]));
+        assert!(!written_elsewhere(&BTreeMap::new(), &units[1]));
+        let chart = unit("what_am_i", UnitKind::Statechart, Role::Imported, true);
+        assert!(!written_elsewhere(&named, &chart));
+    }
+
+    #[test]
+    fn a_statechart_refuses_a_mapping_by_name() {
+        let GenerateError::UnsupportedFeature { detail, .. } = statechart_refused() else {
+            panic!("a statechart's refusal is no refusal of a feature");
+        };
+        assert!(
+            detail.contains("statechart") && detail.contains(RECORD),
+            "{detail}"
+        );
+    }
+
+    #[test]
+    fn a_rust_import_is_held_to_the_digest_of_its_document() {
+        let line = guarded(
+            "use ::codecs::what_am_i;",
+            Language::Rust,
+            "what_am_i",
+            "::codecs::what_am_i",
+            0xab,
+        );
+        assert!(line.starts_with("use ::codecs::what_am_i;\n"), "{line}");
+        assert!(
+            line.contains("::codecs::what_am_i::SCE_DOCUMENT_DIGEST == 0x00000000000000ab"),
+            "{line}"
+        );
+        assert!(
+            line.contains("generate both from one revision of what_am_i"),
+            "{line}"
+        );
+    }
+}

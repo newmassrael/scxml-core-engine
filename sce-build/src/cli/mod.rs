@@ -2156,6 +2156,23 @@ struct GenerateArgs {
     /// for any Go crossfile fixture; ignored for other languages.
     #[arg(long)]
     go_module_prefix: Option<String>,
+    /// Where the unit of a document the generated documents import lives
+    /// already, in the language generated (docs/adr/0174): `<document>=<path>`,
+    /// given once per document, a Rust module path such as
+    /// `what_am_i=::codecs::what_am_i`. Every import line of the document
+    /// names the path in place of a sibling, no copy of its unit is written
+    /// (with `--with-imports`, it is not generated), and the importer asserts,
+    /// where the compiler meets both units, that the unit there was generated
+    /// from the document it read (its `SCE_DOCUMENT_DIGEST`). Only an enum, an
+    /// event schema or an algorithm is named so, and only one a document of
+    /// the run imports, at any depth; a lane that cannot name a unit by a path
+    /// yet refuses the flag by name, and so does a statechart.
+    #[arg(
+        long = "extern",
+        value_name = "DOCUMENT=PATH",
+        value_parser = crate::forge::extern_unit::parse_flag
+    )]
+    externs: Vec<(String, String)>,
     /// Rust only: also generate the origin-aware owned projection of each
     /// codec, `try_into_owned_in_origin`. It takes a storage profile that
     /// implements `OriginStorage` and the origin its decoded bytes came from,
@@ -2929,6 +2946,20 @@ struct CheckArgs {
     /// check any Go crossfile document; ignored for other backends.
     #[arg(long)]
     go_module_prefix: Option<String>,
+    /// Where the unit of a document the checked document imports lives
+    /// already, mirroring `generate --extern` (docs/adr/0174):
+    /// `<document>=<path>`, given once per document. A backend that cannot
+    /// name a unit by its path refuses it by name, as `generate` does.
+    ///
+    /// Single-document runs only: `orchestrate`, the document-set route's
+    /// producer, takes no mapping.
+    #[arg(
+        long = "extern",
+        value_name = "DOCUMENT=PATH",
+        value_parser = crate::forge::extern_unit::parse_flag,
+        conflicts_with_all = ["scxml_set", "forge", "document", "deploy"]
+    )]
+    externs: Vec<(String, String)>,
     /// Build-time const-fold iteration budget. Mirrors `generate`.
     #[arg(long)]
     const_fold_budget: Option<u64>,
@@ -6825,6 +6856,8 @@ fn cmd_check_document_set(args: CheckArgs, error_format: ErrorFormat) {
         go_module_prefix,
         const_fold_budget,
         no_std: _,
+        // Single-document only, refused with the route's arguments by clap.
+        externs: _,
         features,
         host_processor,
         host_invoker,
@@ -7044,6 +7077,7 @@ fn cmd_check(args: CheckArgs, error_format: ErrorFormat) {
         go_module_prefix,
         const_fold_budget,
         no_std,
+        externs,
         features,
         host_processor,
         host_invoker,
@@ -7051,6 +7085,7 @@ fn cmd_check(args: CheckArgs, error_format: ErrorFormat) {
         // on this route before dispatch.
         with_imports: _,
     } = args;
+    let externs: BTreeMap<String, String> = externs.into_iter().collect();
     let features = selected_features(features);
     let lexicon = check_lexicon(&lexicon);
     // The router above leaves only the single-document shape here, and
@@ -7080,6 +7115,32 @@ fn cmd_check(args: CheckArgs, error_format: ErrorFormat) {
         ..GenerateReport::default()
     };
     let mut verdicts: Vec<LanguageVerdict> = Vec::new();
+
+    // docs/adr/0174: the mapping held to what the document reaches, as
+    // `generate` holds it before any backend is asked; a backend that cannot
+    // name a unit by its path refuses it where its imports are resolved.
+    if !externs.is_empty() {
+        let units = reach_named_documents(
+            &[scxml_path.to_string()],
+            &include_dir.iter().map(PathBuf::from).collect::<Vec<_>>(),
+            None,
+            error_format,
+        );
+        if let Err(refusal) = crate::forge::extern_unit::check_set(&externs, &units) {
+            error_format.emit_and_exit(&ForgeError::from(refusal), "Forge codegen error: ");
+        }
+        if matches!(
+            crate::classify_document(&scxml_content),
+            crate::Pipeline::Scxml
+        ) {
+            error_format.emit_forge_and_exit(&crate::forge::error::Located::new(
+                ForgeError::from(crate::forge::extern_unit::statechart_refused()),
+                scxml_path,
+                None,
+                None,
+            ));
+        }
+    }
 
     match crate::classify_document(&scxml_content) {
         crate::Pipeline::Forge => {
@@ -7159,6 +7220,7 @@ fn cmd_check(args: CheckArgs, error_format: ErrorFormat) {
                 let forge_opts = crate::ForgeCompileOptions {
                     go_module_prefix: go_module_prefix.clone(),
                     const_fold_budget,
+                    externs: externs.clone(),
                     ..Default::default()
                 };
                 let outcome = crate::compile_forge_from_parsed(
@@ -7504,6 +7566,21 @@ fn run_generate(args: GenerateArgs, error_format: ErrorFormat) {
                 args.scxml.len()
             ),
         });
+    }
+    // docs/adr/0174: the units the run names by their path, held to the lane
+    // and to what the document reaches before anything is generated.
+    if !args.externs.is_empty() {
+        let units = reach_named_documents(
+            &args.scxml,
+            &args
+                .include_dir
+                .iter()
+                .map(PathBuf::from)
+                .collect::<Vec<_>>(),
+            args.input_root.as_deref(),
+            error_format,
+        );
+        check_extern_units(&args, &units, error_format);
     }
     if args.children {
         if output_mode() == OutputMode::Plan {
@@ -7964,6 +8041,10 @@ fn cmd_generate_with_imports(args: GenerateArgs, error_format: ErrorFormat) {
         args.input_root.as_deref(),
         error_format,
     );
+    // docs/adr/0174: the units the run names by their path, held to the lane
+    // and to the set before any document of it is generated.
+    check_extern_units(&args, &units, error_format);
+    let externs: BTreeMap<String, String> = args.externs.iter().cloned().collect();
     // ADR 0057 §6: the selection is the set's. Each document written against
     // a feature model is generated as the variant it denotes, and every other,
     // the feature model itself among them, as written; a selection no
@@ -8054,6 +8135,11 @@ fn cmd_generate_with_imports(args: GenerateArgs, error_format: ErrorFormat) {
     // generated once.
     let mut generated: BTreeSet<(String, PathBuf)> = BTreeSet::new();
     for (unit, selection) in units.iter().zip(selections) {
+        // docs/adr/0174, D1: a document whose unit the run names by its path
+        // lives there already, and no copy of it is written.
+        if crate::forge::extern_unit::written_elsewhere(&externs, unit) {
+            continue;
+        }
         let directory = root.join(unit.directory(lang, args.kotlin_package_prefix.as_deref()));
         if !generated.insert((unit.identity.clone(), directory.clone())) {
             continue;
@@ -8127,6 +8213,41 @@ struct SetBodyReads {
     /// (SCE_FORGE.md §4.12): read from the walk that found the set, for a
     /// Rust set, and none for a document generated alone.
     calls: SetCalls,
+}
+
+/// The units a run names by their path (`--extern`, docs/adr/0174), held to
+/// the run before any document of it is generated: a lane whose import line
+/// cannot name a unit by a path yet refuses the mapping by name, a path the
+/// lane cannot spell is refused, and so is a name no document of the run
+/// imports, at any depth, or one that names a statechart. `units` is the walk
+/// of the run's documents ([`reach_named_documents`]).
+fn check_extern_units(
+    args: &GenerateArgs,
+    units: &[crate::import_closure::Unit],
+    error_format: ErrorFormat,
+) {
+    if args.externs.is_empty() {
+        return;
+    }
+    let lang = parse_served_language(LanguageRoute::Generate, &args.language);
+    let externs: BTreeMap<String, String> = args.externs.iter().cloned().collect();
+    // Every statechart of the run is generated with the mapping, which its
+    // import lines cannot honour yet.
+    let generates_a_statechart = units
+        .iter()
+        .any(|unit| matches!(unit.kind, crate::import_closure::UnitKind::Statechart));
+    let checked = crate::forge::extern_unit::check(&externs, lang)
+        .and_then(|()| crate::forge::extern_unit::check_set(&externs, units))
+        .and_then(|()| {
+            if generates_a_statechart {
+                Err(crate::forge::extern_unit::statechart_refused())
+            } else {
+                Ok(())
+            }
+        });
+    if let Err(refusal) = checked {
+        error_format.emit_and_exit(&ForgeError::from(refusal), "Forge codegen error: ");
+    }
 }
 
 /// The arguments of the generation of `unit`, one document of the set a
@@ -8203,6 +8324,9 @@ fn forge_compile_options(
         body_reads: set.sites.clone(),
         shared_tables: set.tables.clone(),
         set_calls: set.calls.clone(),
+        // docs/adr/0174, D1: the units the run names by their path, the same
+        // for every document of its set.
+        externs: args.externs.iter().cloned().collect(),
         // The digest every file of this run is headed by, which a schema
         // unit's payload schema names (docs/adr/0087, section 1.1).
         source_hash: Some(source_hash),
@@ -8261,6 +8385,7 @@ fn cmd_generate(
         lint,
         profile: profile_path,
         include_dir,
+        externs,
         // Decided by `run_generate`, which calls this once per document.
         with_imports: _,
         children: _,
@@ -8559,6 +8684,18 @@ fn cmd_generate(
                 }
                 Err(e) => error_format.emit_forge_and_exit(&positions.authored(e)),
             }
+        }
+        // docs/adr/0174: a statechart's import lines are written by the static
+        // lowering, which does not name a unit by its path yet, so a mapping
+        // given to one is refused by name rather than left to write a sibling
+        // the run no longer generates.
+        crate::Pipeline::Scxml if !externs.is_empty() => {
+            error_format.emit_forge_and_exit(&crate::forge::error::Located::new(
+                ForgeError::from(crate::forge::extern_unit::statechart_refused()),
+                scxml_path,
+                None,
+                None,
+            ));
         }
         crate::Pipeline::Scxml => {}
     }

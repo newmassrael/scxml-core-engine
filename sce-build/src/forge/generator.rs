@@ -1586,11 +1586,16 @@ pub(crate) fn forge_import_identity(
         // directly); stateless kinds emit free functions (import the
         // module path so `build_qualified_call`'s `snake::func(...)`
         // resolves).
+        //
+        // A document whose unit the build names by its path (docs/adr/0174, D1)
+        // is brought in from there, under the name every reference to it is
+        // spelled by, and no sibling of it is written.
         Language::Rust => ImportIdentity {
-            include_stmt: if is_stateful {
-                format!("use super::{snake}::{pascal};")
-            } else {
-                format!("use super::{snake};")
+            include_stmt: match crate::forge::extern_unit::path_of(&options.externs, canonical) {
+                Some(path) if is_stateful => format!("use {path}::{pascal};"),
+                Some(path) => rust_extern_use(path, &snake),
+                None if is_stateful => format!("use super::{snake}::{pascal};"),
+                None => format!("use super::{snake};"),
             },
             type_name: pascal.clone(),
             namespace: snake,
@@ -1656,6 +1661,18 @@ pub(crate) fn forge_import_identity(
             namespace: snake.clone(),
             member_type: format!("{snake}_t"),
         },
+    }
+}
+
+/// The Rust line that brings the module at `path`, the unit of an imported
+/// document the build names by its path (docs/adr/0174, D1), into scope as
+/// `snake`, the name every reference to the document's unit is qualified by:
+/// the module's own name when it is that, an alias otherwise.
+fn rust_extern_use(path: &str, snake: &str) -> String {
+    if path.rsplit("::").next() == Some(snake) {
+        format!("use {path};")
+    } else {
+        format!("use {path} as {snake};")
     }
 }
 
@@ -1744,6 +1761,9 @@ fn validate_options(
     if matches!(lang, crate::generator::Language::Go) && !imports.is_empty() {
         go_import_root(options.go_module_prefix.as_deref())?;
     }
+    // docs/adr/0174, D1 and D3: a mapping of extern units the lane cannot
+    // spell, or whose path it cannot, is refused before any import is read.
+    crate::forge::extern_unit::check(&options.externs, *lang)?;
     Ok(())
 }
 

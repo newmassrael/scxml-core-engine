@@ -51,6 +51,7 @@ pub mod event_schema_check;
 pub mod expr;
 pub mod expression_site;
 pub mod extern_emit;
+pub mod extern_unit;
 pub mod extern_validator;
 pub mod generator;
 pub mod host_invoker_interface;

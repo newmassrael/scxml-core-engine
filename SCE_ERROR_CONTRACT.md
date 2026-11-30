@@ -878,6 +878,9 @@ references against a real document and drift silently.
 | `extern/signature-mismatch` | `validation` | `replace_with` | SCE Protocol-Synthesis RFC §5.I |
 | `extern/symbol-not-in-whitelist` | `validation` | `replace_one_of` | SCE Protocol-Synthesis RFC §5.I |
 | `extern/target-plugin-symbol-conflict` | `validation` | no | SCE Protocol-Synthesis RFC §5.I |
+| `generate/extern-not-importable` | `generate` | no | ADR 0174 D3 |
+| `generate/extern-path-malformed` | `generate` | no | ADR 0174 D3 |
+| `generate/extern-unused` | `generate` | no | ADR 0174 D3 |
 | `generate/inline-child-unreturnable` | `generate` | no |  |
 | `generate/invalid-config` | `generate` | no |  |
 | `generate/journal-facts-in-child` | `generate` | no | ADR 0114 D1 |
