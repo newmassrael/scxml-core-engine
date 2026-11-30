@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A lease kept lazily by a machine of the compiled class that keeps time
+  (docs/adr/0168, stage 2; docs/adr/0172, D1 to D3). `lease_until_ms` is an
+  input: the instant the host's row says the lease runs out, which the host
+  moves on every receipt with no call into the machine. `lease.check` comes
+  due every 40 ms; when it does, the machine reads the host's word as the turn
+  opened and the turn's instant `_x.now_ms`, and either holds the lease, which
+  re-arms the check, or lets it expire. `heard` marks a renewal, which the next
+  held check takes and records in `renewal_seen`.
+
+  Its content is the static data model's and cannot fail: an <assign> of the
+  turn's instant and of a bool, an <if>/<else> over a bool, a <log>, host
+  calls, and a delayed <send> to the machine itself. Its transitions include
+  targetless ones with content. A close while the lease is held leaves the
+  armed check waiting in the queue of a run that has ended.
+
+  Held by backends/rust/tests/tests/a_compiled_machine_runs_as_its_engine_does.rs,
+  which drives the printed body and Engine<P> side by side on one manual clock
+  with the same events, advances and host answers, by
+  sce-build/tests/the_effect_plan_does_what_the_class_walker_does.rs and by
+  sce-build/tests/the_class_walker_runs_as_the_general_interpreter_does.rs.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       name="lease_keeper"
+       initial="open"
+       datamodel="sce-static">
+  <datamodel>
+    <data id="lease_until_ms" sce:type="uint64" sce:direction="in"/>
+    <data id="checked_at" sce:type="uint64" expr="0" sce:direction="out"/>
+    <data id="renewed" sce:type="bool" expr="false" sce:direction="out"/>
+    <data id="renewal_seen" sce:type="bool" expr="false" sce:direction="out"/>
+  </datamodel>
+  <state id="open">
+    <onentry>
+      <send event="lease.check" id="lease" delay="40ms"/>
+    </onentry>
+    <transition event="lease.check" cond="_x.now_ms &lt; lease_until_ms" type="internal">
+      <assign location="checked_at" expr="_x.now_ms"/>
+      <if cond="renewed">
+        <assign location="renewal_seen" expr="true"/>
+        <assign location="renewed" expr="false"/>
+      <else/>
+        <assign location="renewal_seen" expr="false"/>
+      </if>
+      <sce:action name="note_held" effect="notice"/>
+      <send event="lease.check" id="lease" delay="40ms"/>
+    </transition>
+    <transition event="lease.check" target="expired">
+      <assign location="checked_at" expr="_x.now_ms"/>
+      <log label="lease expired"/>
+    </transition>
+    <transition event="heard" type="internal">
+      <assign location="renewed" expr="true"/>
+    </transition>
+    <transition event="close" target="closed"/>
+  </state>
+  <state id="expired">
+    <onentry>
+      <sce:action name="expire" effect="notice"/>
+    </onentry>
+    <transition event="close" target="closed"/>
+  </state>
+  <final id="closed"/>
+</scxml>

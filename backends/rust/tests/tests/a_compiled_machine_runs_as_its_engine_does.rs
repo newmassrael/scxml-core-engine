@@ -27,20 +27,45 @@
 // counted as unhandled. One document outside the class is held to be printed
 // over its tables alone.
 //
+// Three documents of the class keep time (docs/adr/0168, stage 2): a lease
+// re-armed lazily from an input and the turn's instant (docs/adr/0172), a
+// keep-alive that re-arms itself and is cancelled on exit, and a settle timer
+// whose cancel races a due event, and the settle timer of integration_resources
+// that holds every channel's scheduler to the same race. Both forms run on a
+// manual clock from 0 and
+// are told the same events, ticks, advances of the clock and words of the
+// host's row, and after every call they must show, besides the above, the same
+// instant, the same next deadline and wait for it, and the same count of steps
+// taken before any tick; the reads of the host's input are host calls, so the
+// turns that read it are compared too.
+//
 // Fixtures: tests/integration/static_class/{reactive_session,payload_scout,
-// payload_scout_answered}.scxml and
-// integration_resources/{flat_lifecycle,nested_lifecycle}/*.scxml.
+// payload_scout_answered,lease_keeper,keep_alive,settle_timer}.scxml and
+// integration_resources/{flat_lifecycle,nested_lifecycle,
+// late_tick_honours_cancel}/*.scxml.
 //
 // Regeneration: none by hand. The crate's build script (build.rs) writes the
 //   `rust-integration` tree into OUT_DIR again when a fixture or template changes.
 
+use std::cell::{Cell, RefCell};
 use std::fmt::Debug;
 use std::sync::{Arc, Mutex};
 
-use sce_rust_runtime::{Engine, MachineForm, StatePolicy, TransitionTaken};
+use sce_rust_runtime::{Engine, MachineForm, SceClock, StatePolicy, TransitionTaken};
 use sce_rust_tests::integration::eventless_macrostep_is_bounded::EVENTLESS_MACROSTEP_IS_BOUNDED_FORM;
 use sce_rust_tests::integration::flat_lifecycle::{
     FlatLifecycleMachine, FlatLifecyclePolicy, FLAT_LIFECYCLE_FORM,
+};
+use sce_rust_tests::integration::keep_alive::{
+    KeepAliveActionsCall, KeepAliveMachine, KeepAlivePolicy, KeepAliveState,
+    RecordingKeepAliveActions, KEEP_ALIVE_FORM,
+};
+use sce_rust_tests::integration::late_tick_honours_cancel::{
+    LateTickHonoursCancelMachine, LateTickHonoursCancelPolicy, LateTickHonoursCancelState,
+    LATE_TICK_HONOURS_CANCEL_FORM,
+};
+use sce_rust_tests::integration::lease_keeper::{
+    LeaseKeeperActions, LeaseKeeperMachine, LeaseKeeperPolicy, LeaseKeeperState, LEASE_KEEPER_FORM,
 };
 use sce_rust_tests::integration::nested_lifecycle::{
     NestedLifecycleMachine, NestedLifecyclePolicy, NESTED_LIFECYCLE_FORM,
@@ -58,6 +83,10 @@ use sce_rust_tests::integration::payload_scout_answered::{
 use sce_rust_tests::integration::reactive_session::{
     ReactiveSessionActionsCall, ReactiveSessionMachine, ReactiveSessionPolicy,
     RecordingReactiveSessionActions, REACTIVE_SESSION_FORM,
+};
+use sce_rust_tests::integration::settle_timer::{
+    RecordingSettleTimerActions, SettleTimerActionsCall, SettleTimerMachine, SettleTimerPolicy,
+    SettleTimerState, SETTLE_TIMER_FORM,
 };
 
 /// The seeds each document is driven with.
@@ -81,6 +110,34 @@ struct Seen<S, E, C> {
     last_unseen: Option<E>,
     unhandled: u32,
     last_unhandled: Option<E>,
+    /// What a machine that keeps time shows of it; `None` for one that keeps
+    /// none.
+    time: Option<Clock>,
+}
+
+/// What a machine that keeps time shows a host of it: its instant, when its
+/// earliest delayed event comes due and how long until then, and how many
+/// events it was told before any tick (docs/adr/0168, stage 2; docs/adr/0172,
+/// D5).
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Clock {
+    now_ms: u64,
+    next_ready_at: Option<u64>,
+    until_next: Option<u64>,
+    unattended: u32,
+}
+
+/// The `Clock` of `$m`, a machine that keeps time: one spelling for both
+/// forms, each call resolving on the type it is made on.
+macro_rules! clock_of {
+    ($m:expr) => {
+        Clock {
+            now_ms: $m.now_ms(),
+            next_ready_at: $m.next_ready_at(),
+            until_next: $m.time_until_next_scheduled_ms(),
+            unattended: $m.unattended_scheduler_steps(),
+        }
+    };
 }
 
 /// How one form of one document is built, driven and read. `I` is what a
@@ -96,7 +153,8 @@ struct Form<M, S, E, C, I> {
 
 /// The `Form` of a machine of type `$machine` built by `$build`, whose host
 /// calls so far `$calls` reads from `$m`, and which is told what a host hands
-/// it by `$tell`, or, without one, told an event with no data. One spelling for
+/// it by `$tell`, or, without one, told an event with no data; for a machine
+/// that keeps time, `$time` reads its `Clock` from `$t`. One spelling for
 /// both forms: each call resolves on the type it is made on, `Engine` or the
 /// printed body.
 macro_rules! form {
@@ -106,6 +164,9 @@ macro_rules! form {
         })
     };
     ($machine:ty, $build:expr, |$m:ident| $calls:expr, $tell:expr) => {
+        form!($machine, $build, |$m| $calls, $tell, |_untimed| None)
+    };
+    ($machine:ty, $build:expr, |$m:ident| $calls:expr, $tell:expr, |$t:ident| $time:expr) => {
         Form::<$machine, _, _, _, _> {
             build: || $build,
             initialize: |machine| {
@@ -123,6 +184,10 @@ macro_rules! form {
                 last_unseen: $m.last_unseen_event(),
                 unhandled: $m.unhandled_error_events(),
                 last_unhandled: $m.last_unhandled_error(),
+                time: {
+                    let $t = $m;
+                    $time
+                },
             },
             observe: |machine, log| {
                 machine.set_transition_observer(move |taken| {
@@ -335,6 +400,13 @@ fn the_documents_of_the_class_are_printed_as_their_own_transition_body() {
     // keep no document out (docs/adr/0168, stage 2).
     assert_eq!(PAYLOAD_SCOUT_FORM, MachineForm::Compiled);
     assert_eq!(PAYLOAD_SCOUT_ANSWERED_FORM, MachineForm::Compiled);
+    // Content of the static data model, delayed sends to the machine itself,
+    // their cancels and a turn's sample keep no document out (docs/adr/0168,
+    // stage 2; docs/adr/0172, D5).
+    assert_eq!(LEASE_KEEPER_FORM, MachineForm::Compiled);
+    assert_eq!(KEEP_ALIVE_FORM, MachineForm::Compiled);
+    assert_eq!(SETTLE_TIMER_FORM, MachineForm::Compiled);
+    assert_eq!(LATE_TICK_HONOURS_CANCEL_FORM, MachineForm::Compiled);
     // Its eventless transitions keep a document out of the class.
     assert_eq!(EVENTLESS_MACROSTEP_IS_BOUNDED_FORM, MachineForm::Tables);
 }
@@ -685,4 +757,359 @@ fn a_compiled_scout_answers_a_refused_delivery_as_its_engine_does() {
     assert_eq!(machine.discarded_external_events(), 0);
     assert_eq!(machine.unhandled_error_events(), 1);
     assert_eq!(machine.last_unhandled_error(), Some(error));
+}
+
+/// What a host does to a machine that keeps time: tell it an event, tick it,
+/// move its manual clock forward (which ticks it), or move the word its row
+/// holds for an input, which calls nothing of the machine.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Timed<E> {
+    Event(E),
+    Tick,
+    Advance(u64),
+    Hold(u64),
+}
+
+/// What a machine that keeps time is told: each event it numbers, a tick, the
+/// clock moved short of every deadline, onto one and past several at once, and
+/// each of `holds`, the words its row may hold for its input.
+fn timed_inputs<E: Copy>(events: &[E], holds: &[u64]) -> Vec<Timed<E>> {
+    let mut inputs: Vec<Timed<E>> = events.iter().map(|&event| Timed::Event(event)).collect();
+    inputs.extend([
+        Timed::Tick,
+        Timed::Advance(10),
+        Timed::Advance(25),
+        Timed::Advance(40),
+        Timed::Advance(130),
+    ]);
+    inputs.extend(holds.iter().map(|&word| Timed::Hold(word)));
+    inputs
+}
+
+/// How a machine of type `$machine` that keeps time is told a `Timed` step,
+/// `$hold` being what a word `$word` of its row does. One spelling for both
+/// forms.
+macro_rules! timed_tell {
+    ($machine:ty, |$m:ident, $word:ident| $hold:expr) => {
+        |$m: &mut $machine, step: Timed<_>| match step {
+            Timed::Event(event) => $m.process_event(event),
+            Timed::Tick => $m.tick(),
+            Timed::Advance(ms) => $m.advance_time_ms(ms),
+            Timed::Hold($word) => $hold,
+        }
+    };
+}
+
+/// `$build`, a machine of either form, on a manual clock at 0, as a host that
+/// owns time builds it before it starts it.
+macro_rules! on_manual_clock {
+    ($build:expr) => {{
+        let mut machine = $build;
+        machine.set_clock(SceClock::Manual(0));
+        machine
+    }};
+}
+
+/// One call the lease's machine made of its host: a read of its input, with
+/// the word it read, or an act. `Fields` is no call: what the machine's
+/// published variables hold after the call, read beside the calls so that the
+/// two forms are held to the same data.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum LeaseCall {
+    Read(u64),
+    NoteHeld,
+    Expire,
+    Fields {
+        checked_at: u64,
+        renewed: bool,
+        renewal_seen: bool,
+    },
+}
+
+/// The lease's host: the instant its row says the lease runs out, which a
+/// receipt moves with no call into the machine, and the calls the machine made
+/// of it, the reads of the input among them (docs/adr/0172, D2: one read as
+/// each turn opens).
+#[derive(Debug, Default)]
+struct LeaseRow {
+    until: Cell<u64>,
+    calls: RefCell<Vec<LeaseCall>>,
+}
+
+impl LeaseKeeperActions for LeaseRow {
+    fn note_held(&mut self) {
+        self.calls.get_mut().push(LeaseCall::NoteHeld);
+    }
+
+    fn expire(&mut self) {
+        self.calls.get_mut().push(LeaseCall::Expire);
+    }
+
+    fn lease_until_ms(&self) -> u64 {
+        let word = self.until.get();
+        self.calls.borrow_mut().push(LeaseCall::Read(word));
+        word
+    }
+}
+
+/// What the lease's machine shows of its host and its data: the calls it made
+/// and what its published variables hold.
+fn lease_seen(policy: &LeaseKeeperPolicy<LeaseRow>) -> Vec<LeaseCall> {
+    let mut seen = policy.actions().calls.borrow().clone();
+    seen.push(LeaseCall::Fields {
+        checked_at: policy.checked_at(),
+        renewed: policy.renewed(),
+        renewal_seen: policy.renewal_seen(),
+    });
+    seen
+}
+
+#[test]
+fn a_compiled_lease_reads_its_input_and_instant_as_its_engine_does() {
+    type Policy = LeaseKeeperPolicy<LeaseRow>;
+    let engine = form!(
+        Engine<Policy>,
+        on_manual_clock!(Engine::new(LeaseKeeperPolicy::new(LeaseRow::default()))),
+        |m| lease_seen(m.policy()),
+        timed_tell!(Engine<Policy>, |machine, word| machine
+            .policy()
+            .actions()
+            .until
+            .set(word)),
+        |t| Some(clock_of!(t))
+    );
+    let compiled = form!(
+        LeaseKeeperMachine<LeaseRow>,
+        on_manual_clock!(LeaseKeeperMachine::new(LeaseKeeperPolicy::new(
+            LeaseRow::default()
+        ))),
+        |m| lease_seen(m.policy()),
+        timed_tell!(LeaseKeeperMachine<LeaseRow>, |machine, word| machine
+            .policy()
+            .actions()
+            .until
+            .set(word)),
+        |t| Some(clock_of!(t))
+    );
+    let inputs = timed_inputs(<Policy as StatePolicy>::EVENTS, &[0, 60, 500]);
+    let driven = drive("lease_keeper", &engine, &compiled, &inputs);
+    // Every state was reached, the input was read and the host called, runs
+    // ended, and checks that came due where nothing takes them were discarded.
+    assert!(driven.pairs >= 3 * inputs.len(), "{driven:?}");
+    assert!(driven.host_calls >= 6, "{driven:?}");
+    assert!(driven.ended >= 1, "{driven:?}");
+    assert!(driven.discarded >= 1 && driven.unseen >= 1, "{driven:?}");
+
+    // One run, written out. The check is armed 40 ms after each turn that arms
+    // it opened; every turn reads the host's word once, as it opens; a word the
+    // host moves between turns is read by the next turn, and the lease expires
+    // at the first check whose turn opened at or after it.
+    let names = <Policy as StatePolicy>::get_event_from_name;
+    let heard = names("heard").expect("the machine numbers heard");
+    let mut machine = on_manual_clock!(LeaseKeeperMachine::new(LeaseKeeperPolicy::new(
+        LeaseRow::default()
+    )));
+    machine.policy().actions().until.set(100);
+    let Ok(()) = machine.initialize();
+    assert_eq!(machine.next_ready_at(), Some(40));
+    machine.advance_time_ms(40);
+    assert_eq!(machine.policy().checked_at(), 40);
+    assert!(
+        !machine.policy().renewal_seen(),
+        "no renewal was marked yet"
+    );
+    assert_eq!(machine.next_ready_at(), Some(80));
+    machine.process_event(heard);
+    assert!(machine.policy().renewed());
+    machine.policy().actions().until.set(300);
+    machine.advance_time_ms(50);
+    assert_eq!(
+        machine.next_ready_at(),
+        Some(130),
+        "re-armed 40 ms after the turn's instant, 90, not after the deadline, 80"
+    );
+    assert_eq!(machine.time_until_next_scheduled_ms(), Some(40));
+    assert!(
+        machine.policy().renewal_seen(),
+        "the held check took the renewal"
+    );
+    assert!(!machine.policy().renewed());
+    machine.advance_time_ms(400);
+    assert_eq!(machine.get_current_state(), LeaseKeeperState::Expired);
+    assert_eq!(machine.policy().checked_at(), 490);
+    assert!(!machine.policy().renewed());
+    assert_eq!(machine.next_ready_at(), None);
+    assert_eq!(
+        *machine.policy().actions().calls.borrow(),
+        [
+            LeaseCall::Read(100),
+            LeaseCall::Read(100),
+            LeaseCall::NoteHeld,
+            LeaseCall::Read(100),
+            LeaseCall::Read(300),
+            LeaseCall::NoteHeld,
+            LeaseCall::Read(300),
+            LeaseCall::Expire,
+        ]
+    );
+}
+
+#[test]
+fn a_compiled_keep_alive_beats_as_its_engine_does() {
+    type Host = RecordingKeepAliveActions;
+    type Policy = KeepAlivePolicy<Host>;
+    let engine = form!(
+        Engine<Policy>,
+        on_manual_clock!(Engine::new(KeepAlivePolicy::new(Host::default()))),
+        |m| m.policy().actions().calls().to_vec(),
+        timed_tell!(Engine<Policy>, |machine, _word| {}),
+        |t| Some(clock_of!(t))
+    );
+    let compiled = form!(
+        KeepAliveMachine<Host>,
+        on_manual_clock!(KeepAliveMachine::new(KeepAlivePolicy::new(Host::default()))),
+        |m| m.policy().actions().calls().to_vec(),
+        timed_tell!(KeepAliveMachine<Host>, |machine, _word| {}),
+        |t| Some(clock_of!(t))
+    );
+    let inputs = timed_inputs(<Policy as StatePolicy>::EVENTS, &[]);
+    let driven = drive("keep_alive", &engine, &compiled, &inputs);
+    assert!(driven.pairs >= 3 * inputs.len(), "{driven:?}");
+    assert!(driven.host_calls >= 3, "{driven:?}");
+    assert!(driven.ended >= 1, "{driven:?}");
+    assert!(driven.discarded >= 1 && driven.unseen >= 1, "{driven:?}");
+
+    // One run, written out. A host that wakes three periods late is answered
+    // with one beat, re-armed from the turn's instant; traffic re-arms the beat
+    // and sends nothing; leaving the state cancels it. The event told before
+    // any tick is counted as told to a machine its host does not tick.
+    let names = <Policy as StatePolicy>::get_event_from_name;
+    let event = |name: &str| names(name).expect("the machine numbers the event");
+    let mut machine =
+        on_manual_clock!(KeepAliveMachine::new(KeepAlivePolicy::new(Host::default())));
+    let Ok(()) = machine.initialize();
+    machine.process_event(event("start"));
+    assert_eq!(machine.unattended_scheduler_steps(), 1);
+    assert_eq!(machine.next_ready_at(), Some(25));
+    machine.advance_time_ms(25);
+    assert_eq!(machine.next_ready_at(), Some(50));
+    machine.advance_time_ms(100);
+    assert_eq!(machine.now_ms(), 125);
+    assert_eq!(machine.next_ready_at(), Some(150));
+    machine.advance_time_ms(10);
+    machine.process_event(event("traffic"));
+    assert_eq!(machine.next_ready_at(), Some(160));
+    machine.process_event(event("pause"));
+    assert_eq!(machine.get_current_state(), KeepAliveState::Idle);
+    assert_eq!(machine.next_ready_at(), None);
+    assert_eq!(machine.unattended_scheduler_steps(), 1);
+    use KeepAliveActionsCall as Call;
+    assert_eq!(
+        machine.policy().actions().calls(),
+        [
+            Call::SendKeepalive,
+            Call::SendKeepalive,
+            Call::SendKeepalive
+        ]
+    );
+}
+
+#[test]
+fn a_compiled_settle_timer_lets_a_cancel_win_the_race_its_engine_lets_win() {
+    type Host = RecordingSettleTimerActions;
+    type Policy = SettleTimerPolicy<Host>;
+    let engine = form!(
+        Engine<Policy>,
+        on_manual_clock!(Engine::new(SettleTimerPolicy::new(Host::default()))),
+        |m| m.policy().actions().calls().to_vec(),
+        timed_tell!(Engine<Policy>, |machine, _word| {}),
+        |t| Some(clock_of!(t))
+    );
+    let compiled = form!(
+        SettleTimerMachine<Host>,
+        on_manual_clock!(SettleTimerMachine::new(SettleTimerPolicy::new(
+            Host::default()
+        ))),
+        |m| m.policy().actions().calls().to_vec(),
+        timed_tell!(SettleTimerMachine<Host>, |machine, _word| {}),
+        |t| Some(clock_of!(t))
+    );
+    let inputs = timed_inputs(<Policy as StatePolicy>::EVENTS, &[]);
+    let driven = drive("settle_timer", &engine, &compiled, &inputs);
+    assert!(driven.pairs >= 3 * inputs.len(), "{driven:?}");
+    assert!(driven.host_calls >= 2, "{driven:?}");
+    assert!(driven.ended >= 1, "{driven:?}");
+    assert!(driven.discarded >= 1 && driven.unseen >= 1, "{driven:?}");
+
+    // One run, written out. A host that wakes after both deadlines holds two
+    // due events: `settle`, due first, is taken first, and its transition
+    // cancels `give_up` before `give_up` is taken, so `settled` never answers
+    // it. After a reset, a `signal` cancels `settle` and `give_up` ends the run.
+    let names = <Policy as StatePolicy>::get_event_from_name;
+    let event = |name: &str| names(name).expect("the machine numbers the event");
+    let mut machine = on_manual_clock!(SettleTimerMachine::new(SettleTimerPolicy::new(
+        Host::default()
+    )));
+    let Ok(()) = machine.initialize();
+    assert_eq!(machine.next_ready_at(), Some(50));
+    machine.advance_time_ms(100);
+    assert_eq!(machine.get_current_state(), SettleTimerState::Settled);
+    assert_eq!(machine.next_ready_at(), None);
+    machine.process_event(event("reset"));
+    assert_eq!(machine.next_ready_at(), Some(150));
+    machine.process_event(event("signal"));
+    assert_eq!(machine.next_ready_at(), Some(180));
+    machine.advance_time_ms(100);
+    assert!(machine.is_in_final_state());
+    assert_eq!(machine.next_ready_at(), None);
+    use SettleTimerActionsCall as Call;
+    assert_eq!(
+        machine.policy().actions().calls(),
+        [Call::NoteSettled, Call::NoteSignal, Call::NoteGaveUp]
+    );
+}
+
+#[test]
+fn a_compiled_late_tick_honours_the_cancel_its_engine_honours() {
+    type Policy = LateTickHonoursCancelPolicy;
+    let engine = form!(
+        Engine<Policy>,
+        on_manual_clock!(Engine::new(LateTickHonoursCancelPolicy::new())),
+        |m| Vec::<()>::new(),
+        timed_tell!(Engine<Policy>, |machine, _word| {}),
+        |t| Some(clock_of!(t))
+    );
+    let compiled = form!(
+        LateTickHonoursCancelMachine,
+        on_manual_clock!(LateTickHonoursCancelMachine::new(
+            LateTickHonoursCancelPolicy::new()
+        )),
+        |m| Vec::<()>::new(),
+        timed_tell!(LateTickHonoursCancelMachine, |machine, _word| {}),
+        |t| Some(clock_of!(t))
+    );
+    // A host that wakes after both of the waiting state's deadlines.
+    let mut inputs = timed_inputs(<Policy as StatePolicy>::EVENTS, &[]);
+    inputs.push(Timed::Advance(250));
+    let driven = drive("late_tick_honours_cancel", &engine, &compiled, &inputs);
+    assert!(driven.pairs >= 3 * inputs.len(), "{driven:?}");
+    assert!(driven.ended >= 1, "{driven:?}");
+
+    // One run, written out: woken after both deadlines, the machine takes
+    // `poke` first, whose entry cancels `settle`, so the run passes.
+    let mut machine = on_manual_clock!(LateTickHonoursCancelMachine::new(
+        LateTickHonoursCancelPolicy::new()
+    ));
+    let Ok(()) = machine.initialize();
+    machine.advance_time_ms(250);
+    assert_eq!(
+        machine.get_current_state(),
+        LateTickHonoursCancelState::Active
+    );
+    assert_eq!(machine.next_ready_at(), Some(350));
+    machine.advance_time_ms(100);
+    assert_eq!(
+        machine.terminal_state(),
+        Some(LateTickHonoursCancelState::Pass)
+    );
 }
