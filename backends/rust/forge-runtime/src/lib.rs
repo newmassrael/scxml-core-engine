@@ -53,6 +53,10 @@ pub mod cbor;
 /// (docs/adr/0136), re-exported from [`codec`].
 pub mod chain;
 pub mod codec;
+/// The field forms a body outside a build's hot closure reads and writes each
+/// field through, one function out of line for every such field
+/// (docs/adr/0173 decision 3).
+pub mod cold;
 pub mod content_line;
 pub mod filter;
 /// The library of the graph statements (docs/adr/0165): searches over vertex
