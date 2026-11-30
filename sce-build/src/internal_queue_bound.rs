@@ -628,7 +628,9 @@ impl<'m> Analysis<'m> {
             || !(to_internal || to_own_external)
             || computed_event
             || computed_target
-            || action.delay_is_native();
+            // A delay proven a time wherever the send runs is no argument
+            // error (`Action::native_delay_ms_total`).
+            || (action.delay_is_native() && !action.native_delay_ms_total);
         let error = if can_fail { self.send_error() } else { 0 };
 
         let delivered = if refused {
@@ -1766,6 +1768,37 @@ mod tests {
         };
         let doc = Doc::new().state("a", None).entry("a", vec![send]);
         not_proven_because(&doc.bound(), "delayed");
+    }
+
+    /// A delay computed when a send to this session's own queue runs can be no
+    /// time, which raises `error.execution`, unless the lowering proved it a
+    /// time wherever the send runs (`Action::native_delay_ms_total`).
+    #[test]
+    fn a_computed_delay_counts_its_error_unless_it_is_proven_a_time() {
+        let send = |total: bool| Action {
+            action_type: "send".to_string(),
+            event: "tick".to_string(),
+            delayexpr: "wait + 'ms'".to_string(),
+            native_delay_ms: "delay_of_count(self.wait, DelayUnit::Milliseconds)".to_string(),
+            native_delay_ms_total: total,
+            ..Action::default()
+        };
+        let unproven = Doc::new()
+            .names("error.execution")
+            .state("a", None)
+            .entry("a", vec![send(false)]);
+        assert_eq!(unproven.bound(), chain(1, 0));
+        let proven = Doc::new()
+            .names("error.execution")
+            .state("a", None)
+            .entry("a", vec![send(true)]);
+        assert_eq!(
+            proven.bound(),
+            InternalQueueBound::Proven {
+                bound: 0,
+                case: ProvenCase::NothingRaises
+            }
+        );
     }
 
     #[test]

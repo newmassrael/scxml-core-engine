@@ -1690,20 +1690,7 @@ impl ProvenOperations {
 /// an index can always miss, and a narrowing is judged by the types alone
 /// where the expression is lowered.
 pub(crate) fn proven_operations(tree: &TypedExpr, ctx: &TypeCtx<'_>) -> ProvenOperations {
-    let mut analysis = Analysis {
-        ctx,
-        ret: None,
-        collections: Vec::new(),
-        arrays: BTreeMap::new(),
-        found: Vec::new(),
-        safe: BTreeSet::new(),
-        shifts: ShiftCounts::new(),
-        recording: true,
-        untyped: std::cell::Cell::new(false),
-        proven: Facts::none(),
-    };
-    let mut env = Env::default();
-    declared_ranges(tree, &mut env);
+    let (mut analysis, env) = statechart_analysis(tree, ctx);
     analysis.eval(tree, "", None, &env);
     let failing = analysis
         .found
@@ -1720,6 +1707,39 @@ pub(crate) fn proven_operations(tree: &TypedExpr, ctx: &TypeCtx<'_>) -> ProvenOp
         safe: analysis.safe,
         failing,
     }
+}
+
+/// The values `tree`, an integer expression of a `sce-static` statechart, can
+/// take when every value it reads holds any value of its declared type: the
+/// range the rule of [`proven_operations`] judges it at, an operation that
+/// wraps or saturates kept to the image its operands' ranges have under it.
+/// `None` for a tree that is no integer, or one with an expression the typed
+/// pipeline refuses, which is not judged.
+pub(crate) fn proven_range(tree: &TypedExpr, ctx: &TypeCtx<'_>) -> Option<(i128, i128)> {
+    let (mut analysis, env) = statechart_analysis(tree, ctx);
+    let range = analysis.eval(tree, "", None, &env)?;
+    (!analysis.untyped.get()).then_some((range.lo, range.hi))
+}
+
+/// The analysis a `sce-static` statechart's expression `tree` is judged by
+/// (docs/adr/0133), in `ctx`, and each name `tree` reads at the range its
+/// type holds: one setting for [`proven_operations`] and [`proven_range`].
+fn statechart_analysis<'c, 'a>(tree: &TypedExpr, ctx: &'c TypeCtx<'a>) -> (Analysis<'c, 'a>, Env) {
+    let analysis = Analysis {
+        ctx,
+        ret: None,
+        collections: Vec::new(),
+        arrays: BTreeMap::new(),
+        found: Vec::new(),
+        safe: BTreeSet::new(),
+        shifts: ShiftCounts::new(),
+        recording: true,
+        untyped: std::cell::Cell::new(false),
+        proven: Facts::none(),
+    };
+    let mut env = Env::default();
+    declared_ranges(tree, &mut env);
+    (analysis, env)
 }
 
 /// Each name `node` reads, at the range its type holds, into `env`: the start

@@ -737,6 +737,17 @@ pub struct Action {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[cfg_attr(test, schemars(skip))]
     pub native_delay_ms_fails: bool,
+    /// Codegen-internal: whether [`Self::native_delay_ms`] is proven a time
+    /// wherever the send runs: an integer joined to the unit it counts, computed
+    /// with no operation that can fail, whose every value the interval analysis
+    /// proves not negative and within the largest delay
+    /// ([`crate::forge::delay_count::DelayCount::always_a_time`]). Such a delay
+    /// is no argument that cannot be evaluated, so the send raises nothing for
+    /// it (docs/adr/0168, stage 2). `false` for every other delay. Transient and
+    /// outside the AST contract, as [`Self::native_code`] is.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(test, schemars(skip))]
+    pub native_delay_ms_total: bool,
     /// Codegen-internal: the `eventexpr` of a `<send>` in a `sce-static`
     /// document, as an owned string expression in the backend's own language,
     /// read from the machine's fields when the send runs — the name of the event
