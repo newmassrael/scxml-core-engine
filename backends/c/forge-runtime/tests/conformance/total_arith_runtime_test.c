@@ -76,6 +76,20 @@ _Static_assert(_Generic(sce_forge_saturating_neg_i16(0), int16_t: 1, default: 0)
 _Static_assert(_Generic(sce_forge_saturating_neg_i32(0), int32_t: 1, default: 0), "saturating neg i32");
 _Static_assert(_Generic(sce_forge_saturating_neg_i64(0), int64_t: 1, default: 0), "saturating neg i64");
 
+/* The lattice family (SCE_FORGE.md §3.4.2) returns its own type too. */
+#define LATTICE_RETURNS_ITS_TYPE(SUFFIX, T)                                                                            \
+    _Static_assert(_Generic(sce_forge_lattice_max_##SUFFIX(0, 0), T: 1, default: 0), "lattice max " #SUFFIX);          \
+    _Static_assert(_Generic(sce_forge_lattice_min_##SUFFIX(0, 0), T: 1, default: 0), "lattice min " #SUFFIX)
+
+LATTICE_RETURNS_ITS_TYPE(u8, uint8_t);
+LATTICE_RETURNS_ITS_TYPE(u16, uint16_t);
+LATTICE_RETURNS_ITS_TYPE(u32, uint32_t);
+LATTICE_RETURNS_ITS_TYPE(u64, uint64_t);
+LATTICE_RETURNS_ITS_TYPE(i8, int8_t);
+LATTICE_RETURNS_ITS_TYPE(i16, int16_t);
+LATTICE_RETURNS_ITS_TYPE(i32, int32_t);
+LATTICE_RETURNS_ITS_TYPE(i64, int64_t);
+
 /* ------------------------------------------------------------------------- */
 /* The definition, computed by another route                                 */
 /* ------------------------------------------------------------------------- */
@@ -525,6 +539,49 @@ static void a_shift_is_its_exact_result_reduced_to_its_width(void) {
     EXPECT_U(g.error == SCE_FORGE_ALGORITHM_OUT_OF_RANGE, true);
 }
 
+/*
+ * max and min (SCE_FORGE.md §3.4.2): the greater and the lesser of two values,
+ * over every pair of 8-bit values against the order of `int`, and at the
+ * bounds of every wider type, where a comparison made across a signedness or
+ * a narrowing would answer the other operand. Each operand is evaluated once:
+ * a helper given `n++` moves `n` by one.
+ */
+static void max_and_min_are_the_greater_and_the_lesser_operand(void) {
+    int a;
+    int b;
+    for (a = 0; a < 256; ++a) {
+        for (b = 0; b < 256; ++b) {
+            grid_case("lattice max u8", a, b, sce_forge_lattice_max_u8((uint8_t)a, (uint8_t)b), a < b ? b : a);
+            grid_case("lattice min u8", a, b, sce_forge_lattice_min_u8((uint8_t)a, (uint8_t)b), b < a ? b : a);
+            grid_case("lattice max i8", a - 128, b - 128,
+                      sce_forge_lattice_max_i8((int8_t)(a - 128), (int8_t)(b - 128)), a < b ? b - 128 : a - 128);
+            grid_case("lattice min i8", a - 128, b - 128,
+                      sce_forge_lattice_min_i8((int8_t)(a - 128), (int8_t)(b - 128)), b < a ? b - 128 : a - 128);
+        }
+    }
+    EXPECT_U(sce_forge_lattice_max_u16(UINT16_MAX, 0), UINT16_MAX);
+    EXPECT_U(sce_forge_lattice_min_u16(UINT16_MAX, 0), 0);
+    EXPECT_U(sce_forge_lattice_max_u32(UINT32_MAX, 1), UINT32_MAX);
+    EXPECT_U(sce_forge_lattice_min_u32(UINT32_MAX, 1), 1);
+    EXPECT_U(sce_forge_lattice_max_u64(UINT64_MAX, UINT64_MAX - 1), UINT64_MAX);
+    EXPECT_U(sce_forge_lattice_min_u64(UINT64_MAX, UINT64_MAX - 1), UINT64_MAX - 1);
+    EXPECT_I(sce_forge_lattice_max_i16(INT16_MIN, -1), -1);
+    EXPECT_I(sce_forge_lattice_min_i16(INT16_MIN, INT16_MAX), INT16_MIN);
+    EXPECT_I(sce_forge_lattice_max_i32(INT32_MIN, 0), 0);
+    EXPECT_I(sce_forge_lattice_min_i32(-1, 1), -1);
+    EXPECT_I(sce_forge_lattice_max_i64(INT64_MIN, INT64_MAX), INT64_MAX);
+    EXPECT_I(sce_forge_lattice_min_i64(INT64_MIN, INT64_MAX), INT64_MIN);
+    EXPECT_I(sce_forge_lattice_max_i64(-5, -5), -5);
+    /* The consumer's floor: a remaining time held at least 1. */
+    EXPECT_U(sce_forge_lattice_max_u32(sce_forge_saturating_sub_u32(100, 250), 1), 1);
+    EXPECT_U(sce_forge_lattice_max_u32(sce_forge_saturating_sub_u32(250, 100), 1), 150);
+    {
+        uint32_t n = 3;
+        EXPECT_U(sce_forge_lattice_max_u32(n++, 0), 3);
+        EXPECT_U(n, 4);
+    }
+}
+
 int main(void) {
     every_8_bit_pair_meets_the_definition();
     the_bounds_of_16_and_32_bits_meet_the_definition();
@@ -533,6 +590,7 @@ int main(void) {
     a_tick_counter_that_wraps_is_read_across_the_wrap();
     a_checked_uint32_product_past_int64_is_reported();
     a_shift_is_its_exact_result_reduced_to_its_width();
+    max_and_min_are_the_greater_and_the_lesser_operand();
     if (failures != 0) {
         fprintf(stderr, "%d failure(s)\n", failures);
         return 1;

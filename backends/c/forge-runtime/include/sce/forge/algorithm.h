@@ -19,7 +19,9 @@
  * `saturatingSub(a, b)`; docs/adr/0063) has a value on every input, in a
  * `may-fail` body or not, and is lowered to one of the
  * `sce_forge_wrapping_<op>_<width>` and `sce_forge_saturating_<op>_<width>`
- * helpers, which take no failure record.
+ * helpers, which take no failure record. So is `max(a, b)` or `min(a, b)`
+ * (SCE_FORGE.md §3.4.2), lowered to `sce_forge_lattice_max_<width>` or
+ * `sce_forge_lattice_min_<width>`.
  *
  * A real made an integer (`round(x)`, `floor(x)`) is lowered to
  * `sce_forge_real_round` and `sce_forge_real_floor`, which have a value on
@@ -614,6 +616,34 @@ SCE_FORGE_SATURATING_SIGNED(i32, int32_t, INT32_MIN, INT32_MAX)
 SCE_FORGE_SATURATING_SIGNED(i64, int64_t, INT64_MIN, INT64_MAX)
 
 #undef SCE_FORGE_SATURATING_SIGNED
+
+/*
+ * The lattice family (SCE_FORGE.md §3.4.2): the greater and the lesser of two
+ * values of one type, which is always one of them, so it never leaves the type
+ * and needs no rule. A function rather than a macro, so a call evaluates each
+ * operand once, where `((a) < (b) ? (b) : (a))` would evaluate the one it
+ * chooses twice. Both operands are of the helper's type, so the comparison
+ * never crosses a signedness; a narrow operand is promoted to `int` for it,
+ * which holds every value of the type, and the result is the operand itself.
+ */
+#define SCE_FORGE_LATTICE(SUFFIX, T)                                                                                   \
+    static inline T sce_forge_lattice_max_##SUFFIX(T a, T b) {                                                         \
+        return (T)(a < b ? b : a);                                                                                     \
+    }                                                                                                                  \
+    static inline T sce_forge_lattice_min_##SUFFIX(T a, T b) {                                                         \
+        return (T)(b < a ? b : a);                                                                                     \
+    }
+
+SCE_FORGE_LATTICE(u8, uint8_t)
+SCE_FORGE_LATTICE(u16, uint16_t)
+SCE_FORGE_LATTICE(u32, uint32_t)
+SCE_FORGE_LATTICE(u64, uint64_t)
+SCE_FORGE_LATTICE(i8, int8_t)
+SCE_FORGE_LATTICE(i16, int16_t)
+SCE_FORGE_LATTICE(i32, int32_t)
+SCE_FORGE_LATTICE(i64, int64_t)
+
+#undef SCE_FORGE_LATTICE
 
 /*
  * A value stored where a narrower integer type is declared: the same value,
