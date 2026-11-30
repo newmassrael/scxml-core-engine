@@ -198,6 +198,40 @@ reactive class came out smaller per machine. So the printed step is amended befo
 - The criteria are not changed. This is the design measured next. If its machines still cost more printed than as
   rows, the record says so and stage 2 is not accepted on that configuration.
 
+##### The second printed step measured, and the form stage 2 takes instead (2026-11-30)
+
+The amended step called each state's and transition's content by its own function, through the concrete host, with
+each distinct exit range and entry path one function. The probe's flat machine came out 1,168 B against 878 B as rows
+(+290): the printed functions are about 280 B, and the dispatch and the hook wrappers they made dead were about 80 B,
+since a small machine has little content to dispatch. Criterion 5 fails again, and the symbols say why it must. Both
+forms carry the same per-machine host, the monomorphised `Engine<P>` (its construction, `initialize`,
+`process_event`, `run_turn`, `step` and the loop's hooks, about 540 B on the probe), so the transition function
+alone decides the per-machine figure, and rows are a denser encoding of a transition function than code is. A
+printed step inside the engine cannot beat rows per machine. It only pays once, in the walker it removes.
+
+The compiled form that has beaten rows per machine is stage 1's, 386 B against 952 B, and the symbols say why: its
+host is `CompiledRun`, and its printed body is the whole turn, so it drops the engine's per-machine host as well as
+the walker. That is the first Futamura projection done whole: the interpreter specialised to the document is its loop
+specialised too, carrying only the parts of the loop the document uses. Stage 2 therefore takes that form:
+
+- **The compiled form of a document of stage 2's class is stage 1's host with the whole turn printed.** The generator
+  prints each document's macrostep with the parts it needs and no others: payload guards, the data model's content,
+  delayed sends over the runtime's scheduler type, internal events over the runtime's queue type, eventless
+  transitions, `<donedata>`, invokes. The state those parts keep (the queues, the scheduler, the clock) is held in
+  the runtime's own types. Its host interface is the engine's names, as stage 1's alias already answers them.
+- **This is not a second implementation of the loop.** No loop is written twice by hand. The printed macrostep is the
+  generator's specialisation of Appendix D's loop to one document, printed from one producer and held to the
+  interpreter over every reachable configuration by decision 6's oracle. That is how stage 1's body already stands
+  beside the engine. "Why the shell is shared", below, holds for the engine-hosted step it was written for, which
+  the measurement has now rejected.
+- **The class grows one feature at a time, each step measured on the six criteria**: payload guards first (the
+  consumer's scouting machine), then the data model's content and delayed sends (its transport chart), then internal
+  events and eventless transitions, then `<donedata>` and invokes.
+- **The engine-hosted printed step is not continued.** Parts of it serve the new form and are taken by cherry-pick
+  where they do: content called by name, the shipped tables without the walker's rows beside the oracle's, and the
+  MCU gate's checks of which walk an image links. The rest is abandoned on the record.
+- The criteria are not changed.
+
 ##### Why the shell is shared
 
 Partial evaluation removes what depends on the program, and the residual program calls what does not. The table
