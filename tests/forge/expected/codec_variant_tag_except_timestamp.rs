@@ -1,0 +1,427 @@
+#![doc = "SCE-MAP: codec_variant_tag_except_timestamp:6 :: _forge_body"]
+// SCE-MAP: codec_variant_tag_except_timestamp:6 :: _forge_body
+
+// SCE Forge: Auto-generated from Extended SCXML (sce:kind="codec")
+// Runtime: none
+// Do not edit — regenerate from the source SCXML file.
+
+use sce_forge_runtime::codec::{CodecError, SceCursor, SceReader, SceSink};
+// RFC §synth-5-B: `VecSink` and the heap-backed `encode_to_vec` facade
+// are gated on the `alloc` feature (see
+// `backends/rust/forge-runtime/src/codec.rs`). MCU / `no_std` consumers see
+// only the sink-based primary `encode` + `SliceSink` paths.
+#[cfg(feature = "alloc")]
+extern crate alloc;
+#[cfg(feature = "alloc")]
+use alloc::vec::Vec;
+#[cfg(feature = "alloc")]
+use sce_forge_runtime::codec::VecSink;
+
+// pub API: codecs are intended for cross-crate consumption (SCE_FORGE.md
+// §6 codec). The kind-agnostic conformance harness only references a
+// subset of fixtures, so unused-but-pub fields/methods would otherwise
+// trigger dead_code on every codec build.
+/// The field `value` of `CodecVariantTagExceptTimestamp`, which a storage profile
+/// answers for by this type.
+#[allow(dead_code)]
+pub struct CodecVariantTagExceptTimestampValueField;
+
+impl ::sce_forge_runtime::codec::HoldsBytes<CodecVariantTagExceptTimestampValueField> for ::sce_forge_runtime::codec::Inline {
+    type Bytes = ::sce_forge_runtime::codec::SceBytes<16, ::sce_forge_runtime::portable::Inline>;
+}
+
+/// What `CodecVariantTagExceptTimestampIn` and the codecs it holds ask of a storage profile.
+#[allow(dead_code)]
+pub trait CodecVariantTagExceptTimestampStorage: ::core::fmt::Debug + Clone + PartialEq + ::sce_forge_runtime::codec::HoldsBytes<CodecVariantTagExceptTimestampValueField> {}
+
+impl<S: ::core::fmt::Debug + Clone + PartialEq + ::sce_forge_runtime::codec::HoldsBytes<CodecVariantTagExceptTimestampValueField>> CodecVariantTagExceptTimestampStorage for S {}
+
+/// What `CodecVariantTagExceptTimestampIn<Lent<'a, D>>` asks of the profile `D`: how it holds
+/// the lists of `CodecVariantTagExceptTimestamp` and of the codecs it holds, since the lent
+/// form borrows every byte string and text from the frame (docs/adr/0077 §7).
+#[allow(dead_code)]
+pub trait CodecVariantTagExceptTimestampLentStorage: ::core::fmt::Debug + Clone + PartialEq {}
+
+impl<D: ::core::fmt::Debug + Clone + PartialEq> CodecVariantTagExceptTimestampLentStorage for D {}
+
+/// What a decode of a frame of the lifetime `'f` asks of a storage profile
+/// beside CodecVariantTagExceptTimestampStorage: how it stores each field of that frame.
+#[allow(dead_code)]
+pub trait CodecVariantTagExceptTimestampFrom<'f>: CodecVariantTagExceptTimestampStorage + ::sce_forge_runtime::codec::StoresBytes<'f, CodecVariantTagExceptTimestampValueField> {}
+
+impl<'f, S: CodecVariantTagExceptTimestampStorage + ::sce_forge_runtime::codec::StoresBytes<'f, CodecVariantTagExceptTimestampValueField>> CodecVariantTagExceptTimestampFrom<'f> for S {}
+
+// `CodecVariantTagExceptTimestampIn<S>` is the one value this codec has, at the storage
+// profile `S` (docs/adr/0077 §7). `CodecVariantTagExceptTimestamp<'a>` is it on `Lent`, which
+// borrows bytes and text from the frame, and `CodecVariantTagExceptTimestampOwned<S>` names it
+// at a profile that holds them.
+#[allow(dead_code)]
+#[derive(Debug, Clone, PartialEq)]
+pub struct CodecVariantTagExceptTimestampIn<S: CodecVariantTagExceptTimestampStorage> {
+    pub value_len: u64,
+    pub value: ::sce_forge_runtime::codec::Bounded<<S as ::sce_forge_runtime::codec::HoldsBytes<CodecVariantTagExceptTimestampValueField>>::Bytes, 16>,
+}
+
+/// The eager form: bytes and text borrowed from the frame, lists held inline.
+#[allow(dead_code)]
+pub type CodecVariantTagExceptTimestamp<'a> = CodecVariantTagExceptTimestampIn<::sce_forge_runtime::codec::Lent<'a>>;
+
+/// The value at a profile that holds its bytes and text.
+#[allow(dead_code)]
+pub type CodecVariantTagExceptTimestampOwned<S = ::sce_forge_runtime::codec::DefaultStorage> = CodecVariantTagExceptTimestampIn<S>;
+
+impl<S: CodecVariantTagExceptTimestampStorage> Default for CodecVariantTagExceptTimestampIn<S> {
+    fn default() -> Self {
+        Self {
+            value_len: Default::default(),
+            value: Default::default(),
+        }
+    }
+}
+
+#[allow(dead_code)]
+impl<S: CodecVariantTagExceptTimestampStorage> CodecVariantTagExceptTimestampIn<S> {
+    /// Construct an instance with every field at its own type's
+    /// [`Default`]. Generated procedure_l2 code stores codec instances
+    /// as owned members and needs an infallible constructor to
+    /// initialize them before any `encode()` or `decode()` call. An
+    /// enum-typed field starts at the first variant its document
+    /// declares, not at the carrier's zero: a closed set does not hold
+    /// a value it never declared.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Decode the next frame from `cursor`. On success the cursor advances
+    /// past the consumed bytes; on a refusal it does not move, so a caller that
+    /// receives `NeedMoreBytes` reads the frame again from the same place once
+    /// more bytes have arrived (RFC §synth-5-B L494-519, docs/adr/0128).
+    pub fn decode<'f>(cursor: &mut SceCursor<'f>) -> Result<Self, CodecError> where S: CodecVariantTagExceptTimestampFrom<'f> {
+        let mut _out = Self::default();
+        Self::decode_into(cursor, &mut _out)?;
+        Ok(_out)
+    }
+
+    /// Decode the next frame from `cursor` into `_out`: the bytes, the bounds
+    /// and the errors of [`Self::decode`], with each bounded list and embedded
+    /// body built in the field where it will live.
+    ///
+    /// `decode` returns its value, and a `heapless::Vec` moves by copying its
+    /// whole declared capacity, so every hop a decoded list takes on the way
+    /// up (the struct literal, `Ok(..)`, a variant wrapper, the caller's own
+    /// binding) copies the declared maximum however few entries the wire held.
+    /// A caller on a path where that shows decodes into a destination it owns.
+    ///
+    /// A field past what the profile holds is read on and not held, and the
+    /// frame is refused with `CapacityExceeded` only once it is read whole and
+    /// every refusal of its own has had its turn (docs/adr/0077 §7), so this
+    /// node and one that holds more refuse a malformed frame alike. On `Err`,
+    /// `_out` holds the fields decoded so far and is not to be read; each of
+    /// them holds what its type says.
+    pub fn decode_into<'f>(cursor: &mut SceCursor<'f>, _out: &mut Self) -> Result<(), CodecError> where S: CodecVariantTagExceptTimestampFrom<'f> {
+        cursor.read_frame(|cursor| Self::read_into(cursor, _out))
+    }
+
+    /// Read the frame through `cursor`, the frame's reader, into `_out`: every
+    /// read total, each refusal recorded in the reader and the first of them
+    /// the frame's verdict, which the reader says once the frame is read
+    /// (docs/adr/0128). A codec that embeds or dispatches to this one reads it
+    /// through its own reader, so one frame has one verdict, and through this
+    /// one function, out of line where the set reads it from two sites or more
+    /// so that no site holds a copy (docs/adr/0136, docs/adr/0137).
+    #[inline(never)]
+    pub fn read_into<'f>(cursor: &mut SceReader<'f>, _out: &mut Self) where S: CodecVariantTagExceptTimestampFrom<'f> {
+        // Streaming decode (SSOT selection: `needs_streaming`).
+        // The positional `raw[byte_off]` path is valid only when every
+        // field's absolute offset is fixed at codegen time; this branch
+        // handles every codec where it is not — present-if-gated fields
+        // (runtime presence), VLE / repeat / TLV-chain / embed fields
+        // (runtime width), string fields (UTF-8 decode), and a fixed field
+        // after a variable-length payload (offset depends on the payload
+        // length). Each field reads its own bytes from the reader and
+        // consumes exactly what it read. Per-field `is_repeat` /
+        // `is_tlv_chain` / `is_embed` route to their dedicated helpers;
+        // every other field flows through `present_if_decode_stmt`, whose
+        // non-gated arm covers plain fixed / tail / length-ref / VLE reads.
+        let value_len = cursor.read_vle_u64();
+        let value = {
+            let _len = value_len;
+            if _len > 16 {
+                cursor.fail(CodecError::LengthOutOfRange);
+            }
+            let _n = _len as usize;
+            cursor.take_slice(_n)
+        };
+        let value = cursor.settle(::sce_forge_runtime::codec::Bounded::new(value).ok_or(CodecError::LengthOutOfRange));
+        let value = cursor.hold(value.store::<S, CodecVariantTagExceptTimestampValueField>());
+        _out.value_len = value_len;
+        _out.value = value;
+
+    }
+
+    /// [`Self::read_into`] of a value of its own: a list's entry, which the
+    /// list then holds.
+    pub fn read<'f>(cursor: &mut SceReader<'f>) -> Self where S: CodecVariantTagExceptTimestampFrom<'f> {
+        let mut _out = Self::default();
+        Self::read_into(cursor, &mut _out);
+        _out
+    }
+
+    /// Worst-case encoded byte count for this codec — the upper bound
+    /// against which `VecSink::new` reserves capacity in the
+    /// `encode_to_vec` facade, and the natural reserve hint for
+    /// caller-owned `SliceSink` allocations.
+    pub const MAX_ENCODED_BYTES: usize = 25;
+
+    /// Encode `self` into the caller-owned sink. Every value has a frame
+    /// (docs/adr/0065), so the only error is the sink's own:
+    /// `CodecError::BufferOverflow` from a bounded sink when the destination
+    /// has insufficient remaining capacity, and none from a sink that cannot
+    /// refuse (`VecSink`, `CountSink`).
+    pub fn encode<K: SceSink>(&self, w: &mut K) -> Result<(), K::Error> {
+        CodecVariantTagExceptTimestampWire::encode_source(self, w)
+    }
+
+    /// Heap-backed convenience facade. Pre-reserves
+    /// `MAX_ENCODED_BYTES` so the worst-case write path performs at
+    /// most one allocation, then delegates to `encode` over a
+    /// `VecSink`, and returns the freshly-encoded bytes: the encode refuses
+    /// no value and the vector cannot run out of room. Callers targeting
+    /// zero-alloc hot paths should call `encode` directly against a
+    /// caller-owned sink.
+    ///
+    /// Gated on the `alloc` feature — `VecSink` lives behind the
+    /// same gate (see `backends/rust/forge-runtime/src/codec.rs`). MCU /
+    /// `no_std` builds without `alloc` only see the sink-based
+    /// primary `encode`.
+    #[cfg(feature = "alloc")]
+    pub fn encode_to_vec(&self) -> Vec<u8> {
+        let mut _sce_v: Vec<u8> = Vec::with_capacity(Self::MAX_ENCODED_BYTES);
+        let Ok(()) = self.encode(&mut VecSink::new(&mut _sce_v));
+        _sce_v
+    }
+}
+
+// ── Source (ADR 0058) ────────────────────────────────────────────────
+/// What a value of `CodecVariantTagExceptTimestamp` says: its presented fields. A length, a count
+/// or the flag a gated field is announced by is not among them; the
+/// encode computes those from what is ([`CodecVariantTagExceptTimestampWire::encode_source`]).
+pub trait CodecVariantTagExceptTimestampSource {
+    /// The `value` field.
+    fn value(&self) -> ::sce_forge_runtime::codec::Bytes<'_, 16>;
+}
+
+impl<T: CodecVariantTagExceptTimestampSource + ?Sized> CodecVariantTagExceptTimestampSource for &T {
+    fn value(&self) -> ::sce_forge_runtime::codec::Bytes<'_, 16> {
+        (**self).value()
+    }
+}
+
+/// A value of `CodecVariantTagExceptTimestamp` held in the types a caller already has: a source
+/// ([`CodecVariantTagExceptTimestampSource`]) whose lists are slices within their bounds and whose
+/// bodies are references.
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy)]
+pub struct CodecVariantTagExceptTimestampParts<'a> {
+    /// The `value` field.
+    pub value: ::sce_forge_runtime::codec::Bytes<'a, 16>,
+}
+
+impl<'a> CodecVariantTagExceptTimestampSource for CodecVariantTagExceptTimestampParts<'a> {
+    fn value(&self) -> ::sce_forge_runtime::codec::Bytes<'_, 16> {
+        self.value
+    }
+}
+
+#[allow(dead_code)]
+impl<'a> CodecVariantTagExceptTimestampParts<'a> {
+    /// The parts of what `src` says, each accessor of [`CodecVariantTagExceptTimestampSource`] read
+    /// once: the one form a codec that holds this one writes it from,
+    /// whatever form the value it is handed is in (docs/adr/0058).
+    #[doc(hidden)]
+    pub fn of<S: CodecVariantTagExceptTimestampSource + ?Sized>(src: &'a S) -> Self {
+        Self {
+            value: src.value(),
+        }
+    }
+}
+
+impl<S: CodecVariantTagExceptTimestampStorage> CodecVariantTagExceptTimestampSource for CodecVariantTagExceptTimestampOwned<S> {
+    fn value(&self) -> ::sce_forge_runtime::codec::Bytes<'_, 16> {
+        self.value.as_bytes()
+    }
+}
+
+/// The codec `CodecVariantTagExceptTimestamp` itself: what writes a value read through
+/// [`CodecVariantTagExceptTimestampSource`], holding no value and naming no storage profile. Every
+/// form of the value, a parent and a view write through it, so a profile
+/// that cannot hold some field is never asked for here (docs/adr/0077 §7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct CodecVariantTagExceptTimestampWire;
+
+#[allow(dead_code)]
+impl CodecVariantTagExceptTimestampWire {
+    /// Encode what `src` says into the caller-owned sink: the bytes
+    /// `CodecVariantTagExceptTimestamp::encode` writes for the value it holds, read through
+    /// [`CodecVariantTagExceptTimestampSource`]. A length, a count or a gate flag is computed from what
+    /// `src` presents. Every value `src` can present has a frame, so the
+    /// only error is the sink's (docs/adr/0065).
+    pub fn encode_source<S: CodecVariantTagExceptTimestampSource + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
+        Self::write_source(src, w)
+    }
+
+    /// [`Self::encode_source`] without the guard a parent has already made.
+    #[doc(hidden)]
+    pub fn write_source<S: CodecVariantTagExceptTimestampSource + ?Sized, K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> {
+        let _n_d_value_len_0: usize = src.value().len();
+        let _d_value_len: u64 = ::sce_forge_runtime::codec::widen_usize(_n_d_value_len_0);
+        w.write_vle_u64(_d_value_len)?;
+        src.value().write_to(w)?;
+        Ok(())
+    }
+
+    /// The bytes [`Self::write_source`] writes for `src`, counted with
+    /// nothing written.
+    #[doc(hidden)]
+    pub fn count_source<S: CodecVariantTagExceptTimestampSource + ?Sized>(src: &S) -> usize {
+        let mut _c = ::sce_forge_runtime::codec::CountSink::new();
+        let Ok(()) = Self::write_source(src, &mut _c);
+        _c.len()
+    }
+}
+
+impl<S: CodecVariantTagExceptTimestampSource + ?Sized> ::sce_forge_runtime::codec::SourceWrite<S> for CodecVariantTagExceptTimestampWire {
+    type Error<E> = E;
+
+    fn write<K: SceSink>(src: &S, w: &mut K) -> Result<(), K::Error> where CodecError: From<K::Error> {
+        Self::write_source(src, w)
+    }
+}
+
+#[allow(dead_code)]
+impl CodecVariantTagExceptTimestampWire {
+    /// The size of the frame [`Self::encode_source`] writes for `src`, found
+    /// with nothing written: the encode refuses no value, so neither does
+    /// this. The result writes the frame into a window of exactly that size
+    /// and cannot fail.
+    pub fn measure<S: CodecVariantTagExceptTimestampSource + ?Sized>(src: &S) -> ::sce_forge_runtime::codec::Measured<'_, Self, S> {
+        let Ok(measured) = ::sce_forge_runtime::codec::measure(src);
+        measured
+    }
+
+    /// Write `src` into `window` in one pass and return the bytes it is, for a
+    /// window as large as the caller can spare. On an error the window holds a
+    /// prefix to discard; see [`::sce_forge_runtime::codec::write_window`].
+    pub fn write_window<S: CodecVariantTagExceptTimestampSource + ?Sized>(src: &S, window: &mut [u8]) -> Result<usize, CodecError> {
+        let mut sink = ::sce_forge_runtime::codec::SliceSink::new(window);
+        Self::write_source(src, &mut sink)?;
+        Ok(sink.position())
+    }
+}
+
+
+// ── Owned projection (storage-parameterised native form) ─────────────
+// `CodecVariantTagExceptTimestamp<'a>` above is a zero-copy view borrowing the decode
+// buffer. Consumers that persist a decoded value beyond the buffer's
+// lifetime — including the self-contained bounded-collection that stores
+// elements by value — call `.try_into_owned()` for this lifetime-free
+// `CodecVariantTagExceptTimestampOwned`. The rkyv-style Archived(borrowed) ↔ native
+// (owned) split, both generated from the one SCXML source (SSOT).
+//
+// The owned form is parameterised by a storage profile rather than fixed at
+// build-configuration time: `CodecVariantTagExceptTimestampOwned<Heap>` holds growable
+// containers with the declared capacities advisory, `CodecVariantTagExceptTimestampOwned<Inline>`
+// holds every field inline at its declared capacity and never allocates, and
+// both exist in the same binary. `CodecVariantTagExceptTimestampOwned` alone is the build's
+// default profile. Because the non-allocating profile is a *type*, this mirror
+// carries no `alloc` gate at all — a list- or embed-bearing codec has an owned
+// form on the heap-free tier too, and a heap-capable consumer can still pin a
+// value to storage that is guaranteed not to allocate.
+//
+// `try_into_owned` is the fallible direction (one `?` per profile: on the
+// growable profile the copy cannot fail, on the inline profile it enforces
+// each declared bound); `as_borrowed` re-borrows any profile back
+// into the single borrowed view that owns `encode`; `transcode_in` moves a
+// value between profiles as a checked projection rather than a re-decode.
+//
+// Decoding picks the profile from the call (`try_into_owned_in::<Inline>()`).
+// Hand-assembling one instead names it on the value or its binding —
+// `let v: CodecVariantTagExceptTimestampOwned = CodecVariantTagExceptTimestampOwned { .. };`
+// — because the fields reach the profile through its associated container
+// types, which cannot be run backwards to recover the profile from a value.
+// Naming it once is also what lets each field's container infer, so no call
+// site repeats a capacity. A capacity is not in this file at all except as
+// what `Inline` holds: a deployment answers for the same tags from its own.
+
+// The lent value at any profile `D` that holds its lists: what a decode of a
+// frame gives where bytes and text borrow it, `CodecVariantTagExceptTimestamp<'a>` being it
+// at `Inline` (docs/adr/0077 §7).
+#[allow(dead_code)]
+impl<'a, D> CodecVariantTagExceptTimestampIn<::sce_forge_runtime::codec::Lent<'a, D>> where D: CodecVariantTagExceptTimestampLentStorage {
+    /// Deep-copy this borrowed zero-copy view into an owned, lifetime-free
+    /// [`CodecVariantTagExceptTimestampOwned`] held in the given storage profile. Call at
+    /// a decode boundary when the decoded value must outlive the input
+    /// buffer — stored in a long-lived enum, moved across an async task, or
+    /// inserted by value into a bounded-collection.
+    ///
+    /// Fallible for profile uniformity. Every value of this type is within
+    /// each declared bound, since its lists, bytes and text hold their bounds
+    /// in their types (docs/adr/0077 §3), and the inline and growable profiles
+    /// hold each field at its bound, so the projection does not fail on them.
+    /// A profile whose capacity is below a bound raises
+    /// `CodecError::CapacityExceeded` for a value it cannot hold.
+    pub fn try_into_owned_in<S: CodecVariantTagExceptTimestampFrom<'a>>(self) -> Result<CodecVariantTagExceptTimestampOwned<S>, CodecError> {
+        Ok(CodecVariantTagExceptTimestampOwned {
+            value_len: self.value_len,
+            value: self.value.store::<S, CodecVariantTagExceptTimestampValueField>()?,
+        })
+    }
+
+    /// The same projection at the build's default storage profile — growable
+    /// where an allocator exists, inline on the heap-free tier.
+    pub fn try_into_owned(self) -> Result<CodecVariantTagExceptTimestampOwned, CodecError> {
+        self.try_into_owned_in()
+    }
+}
+
+#[allow(dead_code)]
+impl<S: CodecVariantTagExceptTimestampStorage> CodecVariantTagExceptTimestampOwned<S> {
+    /// Re-borrow this owned value back into the zero-copy borrowed view —
+    /// the inverse of `try_into_owned_in`. `encode` lives only on the
+    /// borrowed view (the owned form is read-only), so an owned consumer
+    /// reaches it via `as_borrowed` then `encode` / `encode_to_vec`.
+    /// Each field is projected by reference — a cheap re-borrow, not a copy.
+    pub fn as_borrowed(&self) -> CodecVariantTagExceptTimestampIn<::sce_forge_runtime::codec::Lent<'_, S>> {
+        let mut _out = Default::default();
+        self.as_borrowed_into(&mut _out);
+        _out
+    }
+
+    /// [`Self::as_borrowed`] into a destination the caller owns, each
+    /// bounded list and embedded body projected in the field where it sits.
+    ///
+    /// A bounded list moves by copying its whole declared capacity, so a
+    /// projection that returns one copies the declared maximum at every layer
+    /// it passes through (the optional wrapper, the borrowed struct, the
+    /// variant, the caller's binding), however few entries the list holds. A
+    /// caller on a path where that shows projects into a destination it owns,
+    /// then encodes from it. On `Err`, `_out` holds what was projected so far
+    /// and is not to be read.
+    pub fn as_borrowed_into<'o>(&'o self, _out: &mut CodecVariantTagExceptTimestampIn<::sce_forge_runtime::codec::Lent<'o, S>>) {
+        _out.value_len = self.value_len;
+        _out.value = self.value.as_bytes();
+        
+    }
+
+    /// Move this value to a different storage profile — growable to inline
+    /// when handing it to a path that must not allocate, or inline to
+    /// growable when it is leaving that path.
+    ///
+    /// A checked projection through the borrowed view, not a re-decode: the
+    /// bytes are copied once and every destination capacity is enforced, so
+    /// a value that cannot fit the target profile is rejected here rather
+    /// than truncated.
+    pub fn transcode_in<D: for<'x> CodecVariantTagExceptTimestampFrom<'x>>(&self) -> Result<CodecVariantTagExceptTimestampOwned<D>, CodecError> {
+        self.as_borrowed().try_into_owned_in::<D>()
+    }
+}
