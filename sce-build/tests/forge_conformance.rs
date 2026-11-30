@@ -4742,6 +4742,158 @@ mod tests {
         .expect("a cold codec gated by a disjunction must read, refuse and write back its frames");
 }
 
+/// A cold codec with a variant whose arms' bodies are tables of its set is
+/// read by the walker over its table, the variant a row of it (docs/adr/0173
+/// decision 1), and written by the entry of the arm its value holds: each frame
+/// decodes to the value whose encode is the frame again, a tag no arm names is
+/// the default's, a short frame is refused, and the entry of an arm writes the
+/// frame of a value that holds it.
+#[test]
+fn a_cold_variant_read_by_its_table_decodes_and_writes_back_its_frames() {
+    const ARM_NUMBER: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_cold_arm_number">
+  <datamodel>
+    <sce:field id="value" sce:type="uint64" sce:byte="0" sce:bit-size="vle"/>
+  </datamodel>
+</scxml>
+"#;
+    const ARM_PAIR: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_cold_arm_pair">
+  <datamodel>
+    <sce:field id="first" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:field id="second" sce:type="uint16" sce:byte="1" sce:bit-size="vle"/>
+  </datamodel>
+</scxml>
+"#;
+    const VARIANT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_cold_variant">
+  <sce:import src="codec_cold_arm_number.scxml" kind="codec" as="codec_cold_arm_number"/>
+  <sce:import src="codec_cold_arm_pair.scxml" kind="codec" as="codec_cold_arm_pair"/>
+  <datamodel>
+    <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="kind" bit="0" width="4"/>
+    </sce:flags>
+    <sce:field id="id" sce:type="uint16" sce:byte="1" sce:bit-size="vle"/>
+    <sce:variant tag="header.kind">
+      <sce:arm value="0x02" type="codec_cold_arm_pair"/>
+      <sce:arm value="0x01" type="codec_cold_arm_number" default="true"/>
+      <sce:default type="codec_cold_arm_number"/>
+    </sce:variant>
+  </datamodel>
+</scxml>
+"#;
+    const ROOT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_cold_root">
+  <datamodel>
+    <sce:field id="value" sce:type="uint64" sce:byte="0" sce:bit-size="vle"/>
+  </datamodel>
+</scxml>
+"#;
+    const HARNESS: &str = r#"// Injected by a_cold_variant_read_by_its_table_*.
+#[cfg(test)]
+mod tests {
+    use crate::codec_cold_arm_number::CodecColdArmNumber;
+    use crate::codec_cold_arm_pair::CodecColdArmPair;
+    use crate::codec_cold_variant::{CodecColdVariant, CodecColdVariantVariant, CodecColdVariantWire};
+    use ::sce_forge_runtime::codec::{CodecError, SceCursor, VecSink};
+
+    /// The bytes of an encode, whether it can refuse a value or not.
+    trait Written {
+        fn written(self) -> Vec<u8>;
+    }
+
+    impl Written for Vec<u8> {
+        fn written(self) -> Vec<u8> {
+            self
+        }
+    }
+
+    impl<E: core::fmt::Debug> Written for Result<Vec<u8>, E> {
+        fn written(self) -> Vec<u8> {
+            self.expect("the value encodes")
+        }
+    }
+
+    #[test]
+    fn a_variant_read_by_its_table_writes_its_frame_back() {
+        let frames: [&[u8]; 4] = [&[0x01, 0x05, 0x2A], &[0x52, 0x07, 0x09, 0xAC, 0x02], &[0x0F, 0x01, 0x03], &[0xF1, 0x00, 0x00]];
+        for frame in frames {
+            let read = CodecColdVariant::decode(&mut SceCursor::new(frame)).expect("decode");
+            assert_eq!(read.encode_to_vec().written(), frame.to_vec(), "{frame:x?}");
+        }
+        let pair = CodecColdVariant::decode(&mut SceCursor::new(&[0x52, 0x07, 0x09, 0xAC, 0x02])).expect("decode");
+        assert_eq!((pair.header, pair.id), (0x52, 7));
+        assert_eq!(pair.body, CodecColdVariantVariant::CodecColdArmPair(CodecColdArmPair { first: 9, second: 300 }));
+        let other = CodecColdVariant::decode(&mut SceCursor::new(&[0x0F, 0x01, 0x03])).expect("decode");
+        assert!(
+            matches!(other.body, CodecColdVariantVariant::Default { tag, body: CodecColdArmNumber { value: 3 } } if tag.get() == 15),
+            "{other:?}"
+        );
+        let short = CodecColdVariant::decode(&mut SceCursor::new(&[0x02, 0x07, 0x09])).map(|_| ());
+        assert_eq!(short, Err(CodecError::NeedMoreBytes));
+    }
+
+    #[test]
+    fn an_arms_entry_writes_the_frame_of_a_value_that_holds_the_arm() {
+        let frame: &[u8] = &[0x52, 0x07, 0x09, 0xAC, 0x02];
+        let value = CodecColdVariant::decode(&mut SceCursor::new(frame)).expect("decode");
+        let pair = CodecColdArmPair { first: 9, second: 300 };
+        let mut bytes = Vec::new();
+        let Ok(()) = CodecColdVariantWire::encode_codec_cold_arm_pair(&value, &pair, &mut VecSink::new(&mut bytes));
+        assert_eq!(bytes, frame.to_vec());
+    }
+}
+"#;
+    use sce_build::forge::body_reads::{BodyReadSites, InlineDecode};
+    use sce_build::forge::shared_tables::SharedTables;
+    let dir = std::env::temp_dir().join(format!("sce_cold_variant_rt_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a directory for the set");
+    let names = [
+        "codec_cold_root.scxml",
+        "codec_cold_arm_number.scxml",
+        "codec_cold_arm_pair.scxml",
+        "codec_cold_variant.scxml",
+    ];
+    for (name, text) in names.iter().zip([ROOT, ARM_NUMBER, ARM_PAIR, VARIANT]) {
+        std::fs::write(dir.join(name), text).expect("a document of the set");
+    }
+    let documents: Vec<String> = names
+        .iter()
+        .map(|name| dir.join(name).display().to_string())
+        .collect();
+    let sites = BodyReadSites::of_documents(&documents, &[], |_| false);
+    let hot = sites
+        .hot_codecs(["codec_cold_root"])
+        .unwrap_or_else(|e| panic!("codec_cold_root is a codec of the set: {e}"));
+    let mut opts = golden_options(sce_build::generator::Language::Rust);
+    opts.inline_decode = InlineDecode::Codecs(hot);
+    opts.body_reads = sites;
+    opts.shared_tables = SharedTables::of_documents(&documents, &opts);
+    let files =
+        generate_files_for_codec_set_with(&dir, &names, sce_build::generator::Language::Rust, opts);
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut files = files.unwrap_or_else(|e| panic!("the set generates: {e}"));
+    let code = files
+        .iter()
+        .filter(|(name, _)| name.starts_with("codec_cold_variant"))
+        .map(|(_, code)| code.clone())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        code.contains("::read_table(cursor, &CODEC_COLD_VARIANT_FIELDS, ")
+            && code.contains("read: Read::Variant {")
+            && code.contains("::write_table_arm(w, &CODEC_COLD_VARIANT_FIELDS, "),
+        "codec_cold_variant is not read and written by its table:\n{code}"
+    );
+    files.push(("cold_variant.rs".to_string(), HARNESS.to_string()));
+    rustc_run_generated_set(files, "cold_variant_rust", "test", RustcProfile::Alloc)
+        .expect("a cold variant read by its table must read, refuse and write back its frames");
+}
+
 /// The declarations of the public face of a generated module, in order: each
 /// line that declares a `pub` struct, enum, union, trait or type alias, or a
 /// `pub` field, as written. An item visible to the modules of the set alone

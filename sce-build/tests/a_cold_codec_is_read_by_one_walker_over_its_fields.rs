@@ -12,7 +12,10 @@
 use std::path::PathBuf;
 
 use sce_build::forge::body_reads::{BodyReadSites, ColdCodecs, InlineDecode};
-use sce_build::forge::shared_tables::{CodecShape, ColdCodec, NotATable, NotWrittenByTable};
+use sce_build::forge::shared_tables::{
+    ArmBody, ColdCodec, NotATable, NotWrittenByTable, RowsAdapter, SharedTables, UnstatedField,
+    VariantShape,
+};
 use sce_build::generator::Language;
 use sce_build::{DocumentLabel, ForgeCompileOptions};
 
@@ -67,10 +70,11 @@ fn declarations(code: &str) -> Vec<&str> {
 }
 
 /// The calls of the runtime's walkers, none of which a hot body makes.
-const WALKERS: [&str; 4] = [
+const WALKERS: [&str; 5] = [
     "read_table(",
     "write_table(",
     "write_table_bounded(",
+    "write_table_arm(",
     "read_chain_table(",
 ];
 
@@ -301,7 +305,8 @@ fn no_hot_body_calls_the_walker_and_a_cold_codec_of_rows_is_one_call_of_it() {
 /// The generation of each cold codec of the set answers the table it prints or
 /// why it prints none (docs/adr/0155 section 2), and a hot codec answers
 /// nothing: with the put named hot, the delete, the query and the key
-/// expression are tables, and the request, which dispatches a variant, is not.
+/// expression are tables, and the request, whose variant's tag is peeked from
+/// its body's first byte, is not (docs/adr/0173 decision 1).
 #[test]
 fn every_cold_codec_says_its_table_or_why_it_has_none() {
     let sites = sites_of(&["codec_zenoh_request.scxml"], false);
@@ -355,7 +360,7 @@ fn every_cold_codec_says_its_table_or_why_it_has_none() {
         said.get("codec_zenoh_request"),
         Some(&ColdCodec::Printed {
             codec: "codec_zenoh_request".to_string(),
-            why: NotATable::Codec(CodecShape::Variant),
+            why: NotATable::Variant(VariantShape::TagNotEarlierRow),
         }),
         "{said:?}"
     );
@@ -590,4 +595,254 @@ fn a_cold_view_of_its_own_type_is_printed_and_says_why() {
             );
         }
     }
+}
+
+/// A cold codec of one ZInt, an arm of [`VARIANT`].
+const ARM_NUMBER: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_cold_arm_number">
+  <datamodel>
+    <sce:field id="value" sce:type="uint64" sce:byte="0" sce:bit-size="vle"/>
+  </datamodel>
+</scxml>
+"#;
+
+/// A cold codec of a byte and a ZInt, an arm of [`VARIANT`].
+const ARM_PAIR: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_cold_arm_pair">
+  <datamodel>
+    <sce:field id="first" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:field id="second" sce:type="uint16" sce:byte="1" sce:bit-size="vle"/>
+  </datamodel>
+</scxml>
+"#;
+
+/// A cold codec of a signed number, which no row states, and a ZInt, an arm
+/// of [`VARIANT_SIGNED`].
+const ARM_SIGNED: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_cold_arm_signed">
+  <datamodel>
+    <sce:field id="delta" sce:type="int16" sce:byte="0" sce:bit-size="16"/>
+    <sce:field id="count" sce:type="uint64" sce:byte="2" sce:bit-size="vle"/>
+  </datamodel>
+</scxml>
+"#;
+
+/// A cold codec whose header's low nibble is the tag of a variant of two
+/// arms and a default, each of which is a table of the set.
+const VARIANT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_cold_variant">
+  <sce:import src="codec_cold_arm_number.scxml" kind="codec" as="codec_cold_arm_number"/>
+  <sce:import src="codec_cold_arm_pair.scxml" kind="codec" as="codec_cold_arm_pair"/>
+  <datamodel>
+    <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="kind" bit="0" width="4"/>
+    </sce:flags>
+    <sce:field id="id" sce:type="uint16" sce:byte="1" sce:bit-size="vle"/>
+    <sce:variant tag="header.kind">
+      <sce:arm value="0x02" type="codec_cold_arm_pair"/>
+      <sce:arm value="0x01" type="codec_cold_arm_number" default="true"/>
+      <sce:default type="codec_cold_arm_number"/>
+    </sce:variant>
+  </datamodel>
+</scxml>
+"#;
+
+/// [`VARIANT`] with an arm whose body no table states.
+const VARIANT_SIGNED: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_cold_variant_signed">
+  <sce:import src="codec_cold_arm_number.scxml" kind="codec" as="codec_cold_arm_number"/>
+  <sce:import src="codec_cold_arm_signed.scxml" kind="codec" as="codec_cold_arm_signed"/>
+  <datamodel>
+    <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="kind" bit="0" width="4"/>
+    </sce:flags>
+    <sce:field id="id" sce:type="uint16" sce:byte="1" sce:bit-size="vle"/>
+    <sce:variant tag="header.kind">
+      <sce:arm value="0x01" type="codec_cold_arm_number" default="true"/>
+      <sce:arm value="0x02" type="codec_cold_arm_signed"/>
+      <sce:default type="codec_cold_arm_number"/>
+    </sce:variant>
+  </datamodel>
+</scxml>
+"#;
+
+/// The documents of the set of cold variants, by name, beside [`ROOT`].
+const VARIANT_SET: [(&str, &str); 6] = [
+    ("codec_cold_root", ROOT),
+    ("codec_cold_arm_number", ARM_NUMBER),
+    ("codec_cold_arm_pair", ARM_PAIR),
+    ("codec_cold_arm_signed", ARM_SIGNED),
+    ("codec_cold_variant", VARIANT),
+    ("codec_cold_variant_signed", VARIANT_SIGNED),
+];
+
+/// What each codec of [`VARIANT_SET`] generates for Rust with its root named
+/// hot, by name, the set's tables read where `stated`: what it says of its
+/// table and its code.
+fn variant_set(stated: bool) -> std::collections::BTreeMap<String, (Vec<ColdCodec>, String)> {
+    let dir =
+        std::env::temp_dir().join(format!("sce_cold_variants_{}_{stated}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a directory for the set");
+    for (name, text) in VARIANT_SET {
+        std::fs::write(dir.join(format!("{name}.scxml")), text).expect("a document of the set");
+    }
+    let documents: Vec<String> = VARIANT_SET
+        .iter()
+        .map(|(name, _)| dir.join(format!("{name}.scxml")).display().to_string())
+        .collect();
+    let sites = BodyReadSites::of_documents(&documents, &[], |_| false);
+    let hot = sites
+        .hot_codecs(["codec_cold_root"])
+        .unwrap_or_else(|e| panic!("codec_cold_root is a codec of the set: {e}"));
+    let mut named = ForgeCompileOptions {
+        inline_decode: InlineDecode::Codecs(hot),
+        body_reads: sites,
+        ..ForgeCompileOptions::default()
+    };
+    if stated {
+        named.shared_tables = SharedTables::of_documents(&documents, &named);
+    }
+    let outputs = VARIANT_SET
+        .iter()
+        .map(|(name, text)| {
+            let output = sce_build::compile_forge_with_imports(
+                text,
+                DocumentLabel::symmetric(name),
+                Language::Rust,
+                &dir,
+                &named,
+            )
+            .map(|output| (output.cold_codecs.clone(), joined(output)));
+            (name.to_string(), output)
+        })
+        .collect::<Vec<_>>();
+    let _ = std::fs::remove_dir_all(&dir);
+    outputs
+        .into_iter()
+        .map(|(name, output)| {
+            let output = output.unwrap_or_else(|e| panic!("{name} generates for Rust: {e}"));
+            (name, output)
+        })
+        .collect()
+}
+
+/// The cold codecs of a set with variants say which variants are tables and
+/// why the others are not (docs/adr/0173 decision 1): a variant whose arms'
+/// bodies are tables of the set is a table whose variant is a row, naming the
+/// tables of its arms, which the set lends it, and written by the entry of the
+/// arm the value holds; a variant one of whose arms holds a body no table
+/// states is printed, naming the arm and the body's own reason; and with the
+/// set's tables unread, no arm's table is stated.
+#[test]
+fn a_cold_variant_whose_arms_are_tables_is_a_table_and_says_why_another_is_not() {
+    let set = variant_set(true);
+    assert!(
+        set["codec_cold_root"].0.is_empty(),
+        "the hot root says {:?}",
+        set["codec_cold_root"].0
+    );
+    assert!(
+        matches!(
+            set["codec_cold_variant"].0.as_slice(),
+            [ColdCodec::Table(table)]
+                if table.not_written.is_none()
+                    && table.arms
+                        == ["codec_cold_arm_number", "codec_cold_arm_pair", "codec_cold_arm_number"]
+        ),
+        "codec_cold_variant is no table written by its arms' entries: {:?}",
+        set["codec_cold_variant"].0
+    );
+    let signed = NotATable::Field {
+        field: "delta".to_string(),
+        form: UnstatedField::NotUnsigned,
+    };
+    assert_eq!(
+        set["codec_cold_arm_signed"].0.as_slice(),
+        [ColdCodec::Printed {
+            codec: "codec_cold_arm_signed".to_string(),
+            why: signed.clone(),
+        }]
+    );
+    assert_eq!(
+        set["codec_cold_variant_signed"].0.as_slice(),
+        [ColdCodec::Printed {
+            codec: "codec_cold_variant_signed".to_string(),
+            why: NotATable::Arm {
+                arm: "codec_cold_arm_signed".to_string(),
+                reason: ArmBody::Printed(Box::new(signed)),
+            },
+        }]
+    );
+    assert!(
+        matches!(
+            set["codec_cold_arm_number"].0.as_slice(),
+            [ColdCodec::Table(table)]
+                if table.adapter
+                    == Some(RowsAdapter {
+                        module: "codec_cold_arm_number".to_string(),
+                        name: "CodecColdArmNumberRows".to_string(),
+                        overrides: None,
+                    })
+        ),
+        "an arm's codec written by its table names no adapter: {:?}",
+        set["codec_cold_arm_number"].0
+    );
+    // The variant's row, its arms ascending, and the entry of each arm.
+    let variant = set["codec_cold_variant"].1.as_str();
+    for printed in [
+        "::sce_forge_runtime::codec::read_table(cursor, &CODEC_COLD_VARIANT_FIELDS, &[], _out);",
+        "Row { read: Read::Variant { tag: Bits::range(Source::Row(0), 0, 4), table: \
+         &VariantTable::new(&[VariantArm { tag: 1, table: \
+         &super::codec_cold_arm_number::CODEC_COLD_ARM_NUMBER_FIELDS, inputs: &[] }, \
+         VariantArm { tag: 2, table: &super::codec_cold_arm_pair::CODEC_COLD_ARM_PAIR_FIELDS, \
+         inputs: &[] }], VariantDefault::Table { table: \
+         &super::codec_cold_arm_number::CODEC_COLD_ARM_NUMBER_FIELDS, inputs: &[] }) }, \
+         gate: Gate::Always },",
+        "Derive { into: Bits::range(Source::Row(0), 0, 4), from: Derived::Tag(2) },",
+        "fn arm(&mut self, row: usize, arm: usize, tag: u64)",
+        "::sce_forge_runtime::codec::write_table_arm(w, &CODEC_COLD_VARIANT_FIELDS, &[], \
+         &CodecColdVariantRows(src), ::sce_forge_runtime::codec::ArmAt { index: 1, tag: 2 }, \
+         &super::codec_cold_arm_pair::CodecColdArmPairRows(body))",
+    ] {
+        assert!(
+            variant.contains(printed),
+            "codec_cold_variant has no `{printed}`:\n{variant}"
+        );
+    }
+    assert!(
+        !variant.contains("fn write_envelope"),
+        "codec_cold_variant prints its envelope's write:\n{variant}"
+    );
+    // The tables and the adapters the arms name are seen by the set's modules.
+    let number = set["codec_cold_arm_number"].1.as_str();
+    for printed in [
+        "pub(super) static CODEC_COLD_ARM_NUMBER_FIELDS: ::sce_forge_runtime::codec::FieldTable",
+        "pub(super) struct CodecColdArmNumberRows<'s, S: ?Sized>(pub(super) &'s S);",
+    ] {
+        assert!(
+            number.contains(printed),
+            "codec_cold_arm_number has no `{printed}`:\n{number}"
+        );
+    }
+    // With the set's tables unread, the first arm's table is not stated.
+    let unread = variant_set(false);
+    assert_eq!(
+        unread["codec_cold_variant"].0.as_slice(),
+        [ColdCodec::Printed {
+            codec: "codec_cold_variant".to_string(),
+            why: NotATable::Arm {
+                arm: "codec_cold_arm_pair".to_string(),
+                reason: ArmBody::Unstated,
+            },
+        }]
+    );
+    assert!(
+        !unread["codec_cold_variant"].1.contains("read_table("),
+        "codec_cold_variant is read by a table its arms' tables are not stated for"
+    );
 }

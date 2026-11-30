@@ -1594,8 +1594,13 @@ struct TableWrite {
     /// The bounds the encode refuses a value past, as bounds of the table's
     /// rows (docs/adr/0173 decision 2).
     bounds: Vec<super::field_table::RowBound>,
-    /// The body of `write_source`: the one call of the writer.
+    /// The body of `write_source`: the one call of the writer, or of the
+    /// entry of the arm the value holds.
     call: String,
+    /// The body of the entry of each arm of the variant, in the order of
+    /// [`Plan::arms`]: the one call of the writer with that arm
+    /// (docs/adr/0173 decision 1); empty for a codec with no variant.
+    entries: Vec<String>,
     /// The adapter of a source the writer reads the rows through
     /// (`{Codec}Rows`) and its `TableSource`, as the codec template prints
     /// them: the arms of each method by the index of each row.
@@ -5361,17 +5366,36 @@ impl<'a> Plan<'a> {
         if !self.encode.said.is_empty() || self.encode.given.len() != self.m().flag_inputs.len() {
             return Err(NotWrittenByTable::SaysInput);
         }
-        if !self.encode.roles.groups.is_empty() || self.m().variant.is_some() {
-            return Err(NotWrittenByTable::GroupOrVariant);
+        if !self.encode.roles.groups.is_empty() {
+            return Err(NotWrittenByTable::Group);
         }
-        if table.rows.len() != self.m().fields.len() {
+        // docs/adr/0173 decision 1: the body of each arm is written by its own
+        // table, through the adapter of its codec, and the writer over a
+        // variant writes within no bound.
+        let variant = table.variant();
+        if let Some(variant) = &variant {
+            if !bounds.is_empty() {
+                return Err(NotWrittenByTable::MayRefuse);
+            }
+            if let Some(arm) = variant
+                .arms
+                .iter()
+                .chain(variant.otherwise)
+                .find(|arm| arm.adapter.is_none())
+            {
+                return Err(NotWrittenByTable::ArmPrinted {
+                    arm: arm.alias.clone(),
+                });
+            }
+        }
+        if table.rows.len() != self.m().fields.len() + usize::from(variant.is_some()) {
             return Err(NotWrittenByTable::RowNotField);
         }
         if !self
             .encode
             .program
             .iter()
-            .all(|write| matches!(write, Write::Streamed { .. }))
+            .all(|write| matches!(write, Write::Streamed { .. } | Write::Variant))
         {
             return Err(NotWrittenByTable::PositionalLayout);
         }
@@ -5401,12 +5425,9 @@ impl<'a> Plan<'a> {
                 .iter()
                 .position(|f| f.id == carrier.id)
                 .ok_or_else(refused)?;
-            let derived_there = derived.iter().any(|derive| {
-                derive.into.from == Place::Row(row)
-                    && derive.into.width.is_none_or(|width| {
-                        def.bit >= derive.into.shift && def.bit < derive.into.shift + width
-                    })
-            });
+            let derived_there = derived
+                .iter()
+                .any(|derive| derive.into.from == Place::Row(row) && derive.into.covers(def.bit));
             if derived_there
                 || whole.contains(&row)
                 || !matches!(table.rows[row].kind, Kind::Uint { .. } | Kind::Zint { .. })
@@ -5465,6 +5486,8 @@ impl<'a> Plan<'a> {
                         "statement": statement,
                     }));
                 }
+                // The variant is the row after the fields, and no field's.
+                Kind::Variant { .. } => {}
             }
         }
         let mut present: Vec<usize> = Vec::new();
@@ -5497,20 +5520,35 @@ impl<'a> Plan<'a> {
         } else {
             (Some(self.overrides_name()), format!("{rows}(src, over)"))
         };
+        // The fields beside the arm are read through the envelope's trait, which
+        // the entry of an arm is handed (docs/adr/0171).
+        let trait_name = if variant.is_some() {
+            self.envelope_trait()
+        } else {
+            self.trait_name.clone()
+        };
         let source = serde_json::json!({
             "rows": rows,
             "name": self.name(),
             "table": table.name,
-            "trait_name": self.trait_name,
+            "trait_name": trait_name,
             "overrides": overrides,
             "number": numbers,
             "present": present,
             "bytes": bytes,
             "write": writes,
         });
-        // A bound is refused by the bounded writer, which answers the refusal
-        // the printed encode would (docs/adr/0173 decision 2).
-        let call = if bounds.is_empty() {
+        // The arm the value holds, each written with the envelope by the one
+        // call of the arm's entry (docs/adr/0173 decision 1); a bound is
+        // refused by the bounded writer, which answers the refusal the printed
+        // encode would (decision 2).
+        let entries = match &variant {
+            Some(variant) => self.arm_writes(table, variant, &made)?,
+            None => Vec::new(),
+        };
+        let call = if let Some(variant) = &variant {
+            self.variant_write(table, variant, &made)?
+        } else if bounds.is_empty() {
             format!(
                 "\x20       {RUNTIME_CODEC}::write_table(w, &{}, &[{}], &{made})\n",
                 table.name, table.inputs
@@ -5529,8 +5567,88 @@ impl<'a> Plan<'a> {
             derived,
             bounds,
             call,
+            entries,
             source,
         })
+    }
+
+    /// The call of the runtime's writer over `table` whose variant `variant`
+    /// holds the arm `arm` (docs/adr/0173 decision 1): the fields beside the
+    /// arm read through `made`, the adapter of the codec's source, and the
+    /// arm's body, `body`, through the adapter of the arm's codec; a default
+    /// arm's tag is `tag`. An arm whose codec is written by its printed encode
+    /// has no adapter, and the variant's write stays printed.
+    fn arm_call(
+        &self,
+        table: &super::field_table::PrintedTable,
+        variant: &super::field_table::VariantOf<'_>,
+        arm: &Arm,
+        made: &str,
+        body: &str,
+        tag: &str,
+    ) -> Result<String, NotWrittenByTable> {
+        let printed = || NotWrittenByTable::ArmPrinted {
+            arm: arm.alias.clone(),
+        };
+        let (index, row, tag) = match arm.value {
+            Some(value) => {
+                let index = variant
+                    .arms
+                    .iter()
+                    .position(|row| row.tag == Some(value))
+                    .ok_or_else(printed)?;
+                (index, &variant.arms[index], value.to_string())
+            }
+            None => (
+                variant.arms.len(),
+                variant.otherwise.ok_or_else(printed)?,
+                format!("{RUNTIME_CODEC}::UnknownTag::widened({tag})"),
+            ),
+        };
+        let adapter = row.adapter.as_ref().ok_or_else(printed)?.made(body);
+        Ok(format!(
+            "{RUNTIME_CODEC}::write_table_arm(w, &{}, &[{}], &{made}, \
+             {RUNTIME_CODEC}::ArmAt {{ index: {index}, tag: {tag} }}, &{adapter})",
+            table.name, table.inputs
+        ))
+    }
+
+    /// The body of `write_source` of a codec with a variant written over its
+    /// table (docs/adr/0173 decision 1): the call of the writer with the arm
+    /// the value holds.
+    fn variant_write(
+        &self,
+        table: &super::field_table::PrintedTable,
+        variant: &super::field_table::VariantOf<'_>,
+        made: &str,
+    ) -> Result<String, NotWrittenByTable> {
+        let enum_name = self.body_enum();
+        let mut lines = vec!["\x20       match src.body() {".to_string()];
+        for arm in self.arms() {
+            let pattern = match arm.value {
+                Some(_) => format!("{enum_name}::{}(_b)", arm.variant_name),
+                None => self.default_of(&enum_name, "tag, body: _b"),
+            };
+            let call = self.arm_call(table, variant, &arm, made, "_b", "tag")?;
+            lines.push(format!("\x20           {pattern} => {call},"));
+        }
+        lines.push("\x20       }".to_string());
+        Ok(format!("{}\n", lines.join("\n")))
+    }
+
+    /// The body of the entry of each arm of a codec with a variant written
+    /// over its table, in the order of [`Self::arms`] (docs/adr/0173 decision
+    /// 1, docs/adr/0171 decision 2): the one call of the writer with that arm.
+    fn arm_writes(
+        &self,
+        table: &super::field_table::PrintedTable,
+        variant: &super::field_table::VariantOf<'_>,
+        made: &str,
+    ) -> Result<Vec<String>, NotWrittenByTable> {
+        self.arms()
+            .iter()
+            .map(|arm| self.arm_call(table, variant, arm, made, "body", "tag"))
+            .collect()
     }
 
     /// The write of the body `field`, a row of a table handed `handed`, as
@@ -6073,7 +6191,17 @@ impl<'a> Plan<'a> {
         // in which every read of the arm is the arm's (docs/adr/0171).
         let mut lines: Vec<String> = Vec::new();
         self.fixed_tag_read.set(false);
-        if self.lowers_to_parts() {
+        if let Some(entry) = self
+            .table_write
+            .as_ref()
+            .and_then(|write| write.entries.get(index))
+        {
+            // docs/adr/0173 decision 1: the entry is the one call of the
+            // writer over the codec's table with this arm, which reads the
+            // default arm's tag.
+            lines.push(entry.clone());
+            self.fixed_tag_read.set(true);
+        } else if self.lowers_to_parts() {
             // The parts hold a default arm's tag.
             lines.push(self.lowered_write(arm, "body"));
             self.fixed_tag_read.set(true);

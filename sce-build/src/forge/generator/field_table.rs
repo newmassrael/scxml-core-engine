@@ -22,16 +22,17 @@
 //! do not lower.
 
 use crate::filters;
+use crate::forge::codec_constraints::TagPartition;
 use crate::forge::codec_roles::ElementId;
 use crate::forge::codec_totality::RefusalKind;
 use crate::forge::encode_plan::{self, Absent, EncodePlan, Measured, Narrow, NumberInto, Offset};
 use crate::forge::model::{
-    BitSize, CodecEncoding, CodecField, CodecModel, Endian, PresentIfPredicate, PresentIfScope,
-    SceType,
+    BitSize, CodecEncoding, CodecField, CodecModel, CodecVariant, Endian, FlagBindSource,
+    PresentIfPredicate, PresentIfScope, SceType,
 };
 use crate::forge::shared_tables::{
-    CodecShape, NotATable, NotWrittenByTable, TableHome, UnstatedDerive, UnstatedField,
-    UnwrittenField,
+    ArmBody, ArmTable, CodecShape, NotATable, NotWrittenByTable, RowsAdapter, TableHome,
+    UnstatedDerive, UnstatedField, UnwrittenField, VariantShape,
 };
 
 use super::{rust_storage_tag, to_upper_snake, RUNTIME_CODEC, STORAGE_PARAM};
@@ -41,6 +42,36 @@ const TABLE_ROWS: usize = 32;
 
 /// The most numbers a body's read is handed, the runtime's `ROW_INPUTS`.
 const ROW_INPUTS: usize = 4;
+
+/// The most arms a variant row names, the runtime's `VARIANT_ARMS`.
+const VARIANT_ARMS: usize = 16;
+
+/// What the generation says of one arm of a codec's variant, which the
+/// variant's row is lowered from (docs/adr/0173 decision 1).
+pub(super) struct ArmInput {
+    /// The import alias of the arm's codec, which names the arm; `default` for
+    /// the default arm.
+    pub(super) alias: String,
+    /// The name of the arm's codec, which the set states its table by.
+    pub(super) codec: String,
+    /// The tag that names the arm; `None` for the default.
+    pub(super) tag: Option<u64>,
+    /// The arm's name in the enum the value holds its arm in.
+    pub(super) variant_name: String,
+    /// The type the value holds the arm's body as, which `::default()` follows.
+    pub(super) stored_body: String,
+    /// The table of the arm's body as the set states it, or why it has none.
+    pub(super) table: Result<ArmTable, ArmBody>,
+    /// What binds each input the arm's codec takes, in the order the codec
+    /// declares them; `None` for one nothing binds.
+    pub(super) binds: Vec<Option<FlagBindSource>>,
+    /// Whether the arm holds a body dispatched by its caller's tag
+    /// (docs/adr/0100 section 1.2): a body whose own variant is, the one inner
+    /// arm a known arm's tag names, or the default held as a checked pair.
+    pub(super) caller_tag: bool,
+    /// Whether the arm is compiled under a build feature (docs/adr/0072).
+    pub(super) feature: bool,
+}
 
 /// What the generation of a codec says of it, which its table is lowered from.
 pub(super) struct Input<'a> {
@@ -55,6 +86,9 @@ pub(super) struct Input<'a> {
     pub(super) struct_name: &'a str,
     /// Whether the value is generic over a storage profile (`{Codec}In<S>`).
     pub(super) owned: bool,
+    /// The arms of the codec's variant, in the order the document declares
+    /// them, then the default; empty for a codec with no variant.
+    pub(super) arms: &'a [ArmInput],
 }
 
 /// The table of a codec, as the generated module prints it.
@@ -91,6 +125,43 @@ impl PrintedTable {
             };
             hands || row.gate.reads(&body)
         })
+    }
+
+    /// The row of the codec's variant, its place and what it names, where the
+    /// codec has one (docs/adr/0173 decision 1).
+    pub(super) fn variant(&self) -> Option<VariantOf<'_>> {
+        self.rows
+            .iter()
+            .enumerate()
+            .find_map(|(at, row)| match &row.kind {
+                Kind::Variant {
+                    tag,
+                    arms,
+                    otherwise,
+                } => Some(VariantOf {
+                    at,
+                    tag: *tag,
+                    arms,
+                    otherwise: otherwise.as_ref(),
+                }),
+                _ => None,
+            })
+    }
+
+    /// The codecs whose tables the arms of the codec's variant name, which the
+    /// set lends the codec's module (docs/adr/0173 decision 1); empty for a
+    /// codec with no variant.
+    pub(super) fn arm_codecs(&self) -> Vec<String> {
+        self.variant()
+            .map(|variant| {
+                variant
+                    .arms
+                    .iter()
+                    .chain(variant.otherwise)
+                    .map(|arm| arm.codec.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     /// Whether a row is gated by a disjunction (`a || b`): its flags do not
@@ -134,6 +205,12 @@ impl PrintedTable {
         if !derived.is_empty() || self.rows.iter().any(Row::names_bits) {
             uses.extend(["Bits", "Source"]);
         }
+        if let Some(variant) = self.variant() {
+            uses.extend(["VariantDefault", "VariantTable"]);
+            if !variant.arms.is_empty() {
+                uses.push("VariantArm");
+            }
+        }
         if !derived.is_empty() {
             uses.extend(["Derive", "Derived"]);
         } else if !bounds.is_empty() {
@@ -167,12 +244,15 @@ pub(super) enum Place {
     Input(usize),
 }
 
-/// A bit range of a number: the whole number where `width` is `None`.
+/// A bit range of a number: the whole number where `width` is `None`, with
+/// the bits `except` of it cleared, which a masked tag leaves out
+/// (docs/adr/0100 section 1.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Bits {
     pub(super) from: Place,
     pub(super) shift: u32,
     pub(super) width: Option<u32>,
+    pub(super) except: u64,
 }
 
 impl Bits {
@@ -181,21 +261,53 @@ impl Bits {
             from,
             shift: 0,
             width: None,
+            except: 0,
         }
     }
 
-    /// The range as the template prints a runtime `Bits` of it.
+    /// The `width` bits of the number at `from` from its bit `shift`.
+    fn range(from: Place, shift: u32, width: u32) -> Self {
+        Self {
+            from,
+            shift,
+            width: Some(width),
+            except: 0,
+        }
+    }
+
+    /// The range's bits once shifted down, the excepted ones cleared.
+    fn mask(self) -> u64 {
+        let range = match self.width {
+            Some(width) if width < u64::BITS => (1u64 << width) - 1,
+            _ => u64::MAX,
+        };
+        range & !self.except
+    }
+
+    /// Whether the bit `bit` of the number is a bit of the range.
+    pub(super) fn covers(self, bit: u32) -> bool {
+        bit >= self.shift
+            && self.width.is_none_or(|width| bit - self.shift < width)
+            && (self.mask() >> (bit - self.shift).min(u64::BITS - 1)) & 1 == 1
+    }
+
+    /// The range as the template prints a runtime `Bits` of it: its mask
+    /// printed where bits of it are excepted.
     fn context(self) -> serde_json::Value {
         let (source, index) = match self.from {
             Place::Row(row) => ("Row", row),
             Place::Input(input) => ("Input", input),
         };
-        serde_json::json!({
+        let mut bits = serde_json::json!({
             "source": source,
             "index": index,
             "shift": self.shift,
             "width": self.width,
-        })
+        });
+        if self.except != 0 {
+            bits["mask"] = serde_json::json!(format!("0x{:X}", self.mask()));
+        }
+        bits
     }
 }
 
@@ -257,6 +369,7 @@ impl Handed {
                 from: self.from,
                 shift: bit,
                 width: Some(1),
+                except: 0,
             },
             None => Bits::whole(self.from),
         }
@@ -287,6 +400,60 @@ pub(super) enum Kind {
         statement: String,
         handed: Vec<Handed>,
     },
+    /// The variant (docs/adr/0173 decision 1): the arm the range `tag` names
+    /// among `arms`, in ascending tag order, or the default `otherwise`,
+    /// each body read by its own table.
+    Variant {
+        tag: Bits,
+        arms: Vec<VariantRow>,
+        otherwise: Option<VariantRow>,
+    },
+}
+
+/// The variant row of a table ([`PrintedTable::variant`]).
+pub(super) struct VariantOf<'t> {
+    /// The row's place.
+    pub(super) at: usize,
+    /// The range of an earlier row the tag is.
+    pub(super) tag: Bits,
+    /// The arms, in ascending tag order.
+    pub(super) arms: &'t [VariantRow],
+    /// The default.
+    pub(super) otherwise: Option<&'t VariantRow>,
+}
+
+/// One arm of a variant row: its body's table and what the body is handed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct VariantRow {
+    /// The import alias of the arm's codec, or `default`.
+    pub(super) alias: String,
+    /// The name of the arm's codec, whose table the row names.
+    pub(super) codec: String,
+    /// The tag that names it; `None` for the default.
+    pub(super) tag: Option<u64>,
+    /// The path of the `static` of its body's table in the set.
+    pub(super) table: String,
+    /// What its body is handed, in the order its codec declares its inputs.
+    pub(super) inputs: Vec<Bits>,
+    /// The adapter the writer over its body's table reads a source of the
+    /// body through, where its codec is written by the table.
+    pub(super) adapter: Option<RowsAdapter>,
+    /// Its name in the enum the value holds its arm in.
+    variant_name: String,
+    /// The type the value holds its body as.
+    stored_body: String,
+}
+
+impl VariantRow {
+    /// The arm as the template prints a runtime `VariantArm` of it, or the
+    /// table and inputs of a `VariantDefault::Table`.
+    fn context(&self) -> serde_json::Value {
+        serde_json::json!({
+            "tag": self.tag,
+            "table": self.table,
+            "inputs": self.inputs.iter().map(|bits| bits.context()).collect::<Vec<_>>(),
+        })
+    }
 }
 
 /// One row of a table.
@@ -318,6 +485,16 @@ impl Row {
                     .map(|h| h.bits().context())
                     .collect::<Vec<_>>(),
             }),
+            Kind::Variant {
+                tag,
+                arms,
+                otherwise,
+            } => serde_json::json!({
+                "kind": "Variant",
+                "tag": tag.context(),
+                "arms": arms.iter().map(VariantRow::context).collect::<Vec<_>>(),
+                "default": otherwise.as_ref().map(VariantRow::context),
+            }),
         };
         serde_json::json!({ "read": read, "gate": self.gate.context() })
     }
@@ -325,7 +502,7 @@ impl Row {
     /// Whether the row's print names a `Bits`.
     fn names_bits(&self) -> bool {
         !matches!(self.gate, Gate::Always)
-            || matches!(&self.kind, Kind::Counted { .. })
+            || matches!(&self.kind, Kind::Counted { .. } | Kind::Variant { .. })
             || matches!(&self.kind, Kind::Body { handed, .. } if !handed.is_empty())
     }
 }
@@ -429,6 +606,7 @@ fn clause_of(m: &CodecModel, at: usize, gate: &PresentIfPredicate) -> Result<Gat
                 from: Place::Row(carrier),
                 shift: flag.bit,
                 width: Some(flag.width),
+                except: 0,
             }
         }
         PresentIfScope::Input => {
@@ -441,6 +619,7 @@ fn clause_of(m: &CodecModel, at: usize, gate: &PresentIfPredicate) -> Result<Gat
                 from: Place::Input(input),
                 shift: 0,
                 width: Some(m.flag_inputs[input].width),
+                except: 0,
             }
         }
         PresentIfScope::Chain => {
@@ -463,6 +642,7 @@ fn clause_of(m: &CodecModel, at: usize, gate: &PresentIfPredicate) -> Result<Gat
                 from: Place::Row(chain),
                 shift: bit,
                 width: Some(1),
+                except: 0,
             }
         }
     };
@@ -634,13 +814,11 @@ pub(super) fn lower(input: &Input<'_>) -> Result<PrintedTable, NotATable> {
     if m.encoding != CodecEncoding::Positional {
         return shape(CodecShape::NotPositional);
     }
-    if m.variant.is_some() {
-        return shape(CodecShape::Variant);
-    }
     if m.fields.is_empty() {
         return shape(CodecShape::NoField);
     }
-    if m.fields.len() > TABLE_ROWS {
+    // A variant is one row after the fields (docs/adr/0173 decision 1).
+    if m.fields.len() + usize::from(m.variant.is_some()) > TABLE_ROWS {
         return shape(CodecShape::TooManyFields);
     }
     if input.wire.len() != m.fields.len() || input.stored.len() != m.fields.len() {
@@ -662,7 +840,138 @@ pub(super) fn lower(input: &Input<'_>) -> Result<PrintedTable, NotATable> {
         })?;
         rows.push(row);
     }
+    if let Some(variant) = &m.variant {
+        let row = variant_row(input, variant, &rows)?;
+        rows.push(row);
+    }
     Ok(print(input, rows, &said))
+}
+
+/// Whether the row at `at` of `rows` is a number no gate decides: a carrier
+/// a tag or an arm's input is a range of.
+fn ungated_number(rows: &[Row], at: usize) -> bool {
+    rows.get(at).is_some_and(|row| {
+        matches!(row.kind, Kind::Uint { .. } | Kind::Zint { .. }) && row.gate == Gate::Always
+    })
+}
+
+/// The row of the variant `variant` of the codec, after the rows `rows` of
+/// its fields (docs/adr/0173 decision 1), or why it is no row: the tag a range
+/// of an earlier row, at most [`VARIANT_ARMS`] arms, each arm's body a table
+/// the set states, handed ranges of earlier rows and inputs of the codec.
+fn variant_row(input: &Input<'_>, variant: &CodecVariant, rows: &[Row]) -> Result<Row, NotATable> {
+    let m = input.m;
+    let shape = |shape: VariantShape| -> Result<Row, NotATable> { Err(NotATable::Variant(shape)) };
+    // A peeked tag is the body's first byte, and a caller's tag no row of
+    // this codec's.
+    if variant.peek_byte.is_some() {
+        return shape(VariantShape::TagNotEarlierRow);
+    }
+    let Some(carrier) = variant
+        .tag_field
+        .as_ref()
+        .and_then(|id| m.fields.iter().position(|f| &f.id == id))
+        .filter(|&carrier| ungated_number(rows, carrier))
+    else {
+        return shape(VariantShape::TagNotEarlierRow);
+    };
+    let tag = match &variant.tag_flag {
+        Some(flag) => {
+            let Some(def) = m.fields[carrier].flags.iter().find(|def| &def.name == flag) else {
+                return shape(VariantShape::TagNotEarlierRow);
+            };
+            Bits::range(Place::Row(carrier), def.bit, def.width.max(1))
+        }
+        // docs/adr/0100 section 1.1: a tag that leaves flags out is the
+        // carrier with their bits cleared.
+        None => match TagPartition::of(m).filter(TagPartition::is_masked) {
+            Some(partition) => Bits {
+                from: Place::Row(carrier),
+                shift: 0,
+                width: Some(partition.width),
+                except: partition.excepted_bits(),
+            },
+            None => Bits::whole(Place::Row(carrier)),
+        },
+    };
+    if input.arms.iter().filter(|arm| arm.tag.is_some()).count() > VARIANT_ARMS {
+        return shape(VariantShape::TooManyArms);
+    }
+    let mut arms: Vec<VariantRow> = Vec::new();
+    let mut otherwise = None;
+    for arm in input.arms {
+        if arm.feature {
+            return shape(VariantShape::FeatureArm {
+                arm: arm.alias.clone(),
+            });
+        }
+        if arm.caller_tag {
+            return shape(VariantShape::CallerTagBody {
+                arm: arm.alias.clone(),
+            });
+        }
+        let not_a_table = |reason: ArmBody| NotATable::Arm {
+            arm: arm.alias.clone(),
+            reason,
+        };
+        let table = arm.table.clone().map_err(not_a_table)?;
+        let inputs = arm_inputs(m, rows, &arm.binds).ok_or_else(|| not_a_table(ArmBody::Inputs))?;
+        let row = VariantRow {
+            alias: arm.alias.clone(),
+            codec: arm.codec.clone(),
+            tag: arm.tag,
+            table: table.path,
+            inputs,
+            adapter: table.adapter,
+            variant_name: arm.variant_name.clone(),
+            stored_body: arm.stored_body.clone(),
+        };
+        match arm.tag {
+            Some(_) => arms.push(row),
+            None => otherwise = Some(row),
+        }
+    }
+    arms.sort_by_key(|arm| arm.tag);
+    Ok(Row {
+        kind: Kind::Variant {
+            tag,
+            arms,
+            otherwise,
+        },
+        gate: Gate::Always,
+    })
+}
+
+/// What an arm's body is handed, each input its codec takes as the range its
+/// bind names: a flag of a carrier the rows `rows` read no gate deciding, or
+/// an input of the codec. `None` where an input is bound by nothing else, or
+/// there are more than a row hands.
+fn arm_inputs(m: &CodecModel, rows: &[Row], binds: &[Option<FlagBindSource>]) -> Option<Vec<Bits>> {
+    if binds.len() > ROW_INPUTS {
+        return None;
+    }
+    binds
+        .iter()
+        .map(|bind| match bind.as_ref()? {
+            FlagBindSource::Carrier { carrier, flag } => {
+                let row = m
+                    .fields
+                    .iter()
+                    .position(|f| &f.id == carrier)
+                    .filter(|&row| ungated_number(rows, row))?;
+                let def = m.fields[row].flags.iter().find(|def| &def.name == flag)?;
+                Some(Bits::range(Place::Row(row), def.bit, def.width.max(1)))
+            }
+            FlagBindSource::Input { name } => {
+                let input = m.flag_inputs.iter().position(|input| &input.name == name)?;
+                Some(Bits::range(
+                    Place::Input(input),
+                    0,
+                    m.flag_inputs[input].width,
+                ))
+            }
+        })
+        .collect()
 }
 
 /// The row of the field at `at`, held as `stored` says, after the rows
@@ -770,11 +1079,59 @@ fn print(input: &Input<'_>, rows: Vec<Row>, said: &[Said<'_>]) -> PrintedTable {
                     "kinds": chain_kinds(m, at),
                 }));
             }
+            // The variant is the row after the fields, and no field's.
+            Kind::Variant { .. } => {}
         }
         if gated {
             absent.push(serde_json::json!({ "row": at, "ident": ident }));
         }
     }
+    // The value's arm by its place among the variant's arms, which the walker
+    // tells it (docs/adr/0173 decision 1).
+    let arm = match rows
+        .iter()
+        .map(|row| &row.kind)
+        .find(|kind| matches!(kind, Kind::Variant { .. }))
+    {
+        Some(Kind::Variant {
+            arms, otherwise, ..
+        }) => {
+            let enum_name = if input.owned {
+                format!("{struct_name}VariantIn")
+            } else {
+                format!("{struct_name}Variant")
+            };
+            let tag_type =
+                unsigned(&crate::forge::codec_totality::tag_type(m)).map_or("u64", |(ty, _)| ty);
+            // The tag the walker hands, as the type the default arm holds it in.
+            let tag = if tag_type == "u64" {
+                "tag".to_string()
+            } else {
+                format!("tag as {tag_type}")
+            };
+            serde_json::json!({
+                "row": rows.len() - 1,
+                "enum": enum_name,
+                "single": arms.len() + usize::from(otherwise.is_some()) == 1,
+                "arms": arms
+                    .iter()
+                    .enumerate()
+                    .map(|(index, arm)| serde_json::json!({
+                        "index": index,
+                        "variant_name": arm.variant_name,
+                        "stored_body": arm.stored_body,
+                    }))
+                    .collect::<Vec<_>>(),
+                "default": otherwise.as_ref().map(|arm| serde_json::json!({
+                    "index": arms.len(),
+                    "stored_body": arm.stored_body,
+                    "unknown_tag": super::rust_source::unknown_tag_type(struct_name),
+                    "tag": tag,
+                })),
+            })
+        }
+        _ => serde_json::Value::Null,
+    };
     let (impl_generics, value_type) = if input.owned {
         (
             format!("<'f, {STORAGE_PARAM}: {struct_name}From<'f>>"),
@@ -807,6 +1164,7 @@ fn print(input: &Input<'_>, rows: Vec<Row>, said: &[Said<'_>]) -> PrintedTable {
             "text": counted.1,
             "read": bodies,
             "absent": absent,
+            "arm": arm,
         }),
     }
 }
@@ -837,6 +1195,9 @@ pub(super) enum DerivedFrom {
     Present(usize),
     /// The count of bytes of the byte string or text of this row.
     Count(usize),
+    /// The tag of the arm of the variant of this row the value holds
+    /// (docs/adr/0173 decision 1).
+    Tag(usize),
 }
 
 /// A number the encode writes into the bits `into` of a row, computed by the
@@ -855,6 +1216,7 @@ impl Derive {
         let (kind, row) = match self.from {
             DerivedFrom::Present(row) => ("Present", row),
             DerivedFrom::Count(row) => ("Count", row),
+            DerivedFrom::Tag(row) => ("Tag", row),
         };
         serde_json::json!({
             "into": self.into.context(),
@@ -1046,6 +1408,15 @@ fn derive_of(
     };
     let derive = match (&planned.element, &planned.by) {
         (_, encode_plan::Derive::ChainContinuation) => return Ok(None),
+        // The tag of the arm the value holds, written into the range the
+        // variant's row reads it from (docs/adr/0173 decision 1).
+        (_, encode_plan::Derive::VariantTag) => {
+            let variant = table.variant().ok_or(UnstatedDerive::NoRow)?;
+            Derive {
+                into: variant.tag,
+                from: DerivedFrom::Tag(variant.at),
+            }
+        }
         (ElementId::Flag { field, flag }, encode_plan::Derive::Presence(presence)) => {
             let [(gated, when_clear)] = presence.of.as_slice() else {
                 return Err(UnstatedDerive::SeveralFields);
@@ -1065,6 +1436,7 @@ fn derive_of(
                     from: Place::Row(carrier),
                     shift: def.bit,
                     width: Some(def.width),
+                    except: 0,
                 },
                 from: DerivedFrom::Present(row_of(&gated.id)?),
             }
@@ -1156,6 +1528,7 @@ mod tests {
             wire,
             struct_name: &crate::filters::to_pascal_case(m.name.clone()),
             owned: true,
+            arms: &[],
         })
     }
 
@@ -1190,6 +1563,7 @@ mod tests {
             from: Place::Input(0),
             shift: 0,
             width: Some(1),
+            except: 0,
         });
         assert_eq!(
             table.rows,
@@ -1365,12 +1739,332 @@ mod tests {
         );
     }
 
-    /// A codec that dispatches a variant is printed, and says why.
+    /// [`lower`] of `m`, each field read by `wire`, its variant's arms `arms`.
+    fn lowered_with(
+        m: &CodecModel,
+        wire: &[serde_json::Value],
+        arms: &[ArmInput],
+    ) -> Result<PrintedTable, NotATable> {
+        lower(&Input {
+            m,
+            stored: wire,
+            wire,
+            struct_name: &crate::filters::to_pascal_case(m.name.clone()),
+            owned: true,
+            arms,
+        })
+    }
+
+    /// An arm of a variant whose body is the table of `codec` in the set,
+    /// named by `tag`, or the default where it is `None`.
+    fn arm_input(codec: &str, tag: Option<u64>) -> ArmInput {
+        let body = crate::filters::to_pascal_case(codec.to_string());
+        ArmInput {
+            alias: tag.map_or_else(|| "default".to_string(), |_| codec.to_string()),
+            codec: codec.to_string(),
+            tag,
+            variant_name: tag.map_or_else(|| "Default".to_string(), |_| body.clone()),
+            stored_body: body,
+            table: Ok(ArmTable {
+                path: format!("super::{codec}::{}_FIELDS", codec.to_uppercase()),
+                adapter: None,
+            }),
+            binds: Vec::new(),
+            caller_tag: false,
+            feature: false,
+        }
+    }
+
+    /// The context of each field of `codec_zenoh_oam`: a header, a ZInt and a
+    /// chain the header's bit 7 gates; its variant is on the header's bits 5
+    /// and 6.
+    fn oam_wire() -> [serde_json::Value; 3] {
+        [
+            context(&[
+                ("id", "header"),
+                (
+                    "present_if_decode_stmt",
+                    "let header = { let raw = cursor.take_array::<1>(); raw[0] };",
+                ),
+            ]),
+            context(&[
+                ("id", "id"),
+                ("present_if_decode_stmt", "let id = cursor.read_vle_u16();"),
+            ]),
+            context(&[
+                ("id", "extensions"),
+                (
+                    "tlv_chain_decode_stmt",
+                    "if (header & 0x80u8) != 0 { _out.extensions = None; } else { \
+                     _out.extensions = None; }",
+                ),
+            ]),
+        ]
+    }
+
+    /// The arms of `codec_zenoh_oam`, each a table of the set.
+    fn oam_arms() -> Vec<ArmInput> {
+        vec![
+            arm_input("codec_zenoh_ext_unit", Some(0)),
+            arm_input("codec_zenoh_ext_zint", Some(1)),
+            arm_input("codec_zenoh_ext_zbuf", Some(2)),
+            arm_input("codec_zenoh_ext_unit", None),
+        ]
+    }
+
+    /// A codec whose variant's tag is peeked from the body's first byte is
+    /// printed, and says why: no row of its own reads the tag
+    /// (docs/adr/0173 decision 1).
     #[test]
-    fn a_variant_is_no_table() {
+    fn a_variant_whose_tag_is_peeked_is_no_table() {
         let m = codec("codec_zenoh_request");
-        let why = lowered(&m, &[]).expect_err("a variant is no table");
-        assert_eq!(why, NotATable::Codec(CodecShape::Variant), "{why}");
+        let wire = [
+            context(&[
+                ("id", "header"),
+                (
+                    "present_if_decode_stmt",
+                    "let header = { let raw = cursor.take_array::<1>(); raw[0] };",
+                ),
+            ]),
+            context(&[
+                ("id", "rid"),
+                ("present_if_decode_stmt", "let rid = cursor.read_vle_u64();"),
+            ]),
+            context(&[
+                ("id", "keyexpr"),
+                (
+                    "embed_decode_stmt",
+                    "CodecZenohWireexprOwned::<S>::read_into(cursor, &mut _out.keyexpr, \
+                     (header >> 5) & 0x1);",
+                ),
+            ]),
+            context(&[
+                ("id", "extensions"),
+                (
+                    "tlv_chain_decode_stmt",
+                    "if (header & 0x80u8) != 0 { _out.extensions = None; } else { \
+                     _out.extensions = None; }",
+                ),
+            ]),
+        ];
+        let arms = [
+            arm_input("codec_zenoh_msg_put", Some(1)),
+            arm_input("codec_zenoh_msg_del", Some(2)),
+            arm_input("codec_zenoh_query", Some(3)),
+            arm_input("codec_zenoh_query", None),
+        ];
+        let why = lowered_with(&m, &wire, &arms).expect_err("a peeked tag is no row's");
+        assert_eq!(
+            why,
+            NotATable::Variant(VariantShape::TagNotEarlierRow),
+            "{why}"
+        );
+    }
+
+    /// A variant whose tag is a flag of an earlier carrier and whose arms are
+    /// each a table of the set is the row after the fields: the tag the flag's
+    /// bits, the arms ascending with the default apart, and the value's stores
+    /// of its arm by the place of each (docs/adr/0173 decision 1).
+    #[test]
+    fn a_variant_of_tables_is_the_row_after_the_fields() {
+        let m = codec("codec_zenoh_oam");
+        let mut arms = oam_arms();
+        // The arm at tag 2 is handed the header's bit 7.
+        arms[2].binds = vec![Some(FlagBindSource::Carrier {
+            carrier: "header".to_string(),
+            flag: "Z".to_string(),
+        })];
+        let table =
+            lowered_with(&m, &oam_wire(), &arms).unwrap_or_else(|why| panic!("not a table: {why}"));
+        assert_eq!(table.rows.len(), 4, "{:?}", table.rows);
+        let variant = table.variant().expect("the table has a variant row");
+        assert_eq!(variant.at, 3);
+        assert_eq!(variant.tag, Bits::range(Place::Row(0), 5, 2));
+        assert_eq!(
+            variant.arms.iter().map(|arm| arm.tag).collect::<Vec<_>>(),
+            vec![Some(0), Some(1), Some(2)]
+        );
+        assert_eq!(
+            variant.arms[2].inputs,
+            vec![Bits::range(Place::Row(0), 7, 1)]
+        );
+        assert_eq!(
+            variant.otherwise.map(|arm| arm.table.as_str()),
+            Some("super::codec_zenoh_ext_unit::CODEC_ZENOH_EXT_UNIT_FIELDS")
+        );
+        assert_eq!(
+            table.arm_codecs(),
+            vec![
+                "codec_zenoh_ext_unit",
+                "codec_zenoh_ext_zint",
+                "codec_zenoh_ext_zbuf",
+                "codec_zenoh_ext_unit"
+            ]
+        );
+        let context = table.context(&[], &[], &TableHome::Own);
+        assert_eq!(
+            context["rows"][3],
+            serde_json::json!({
+                "read": {
+                    "kind": "Variant",
+                    "tag": { "source": "Row", "index": 0, "shift": 5, "width": 2 },
+                    "arms": [
+                        {
+                            "tag": 0,
+                            "table": "super::codec_zenoh_ext_unit::CODEC_ZENOH_EXT_UNIT_FIELDS",
+                            "inputs": [],
+                        },
+                        {
+                            "tag": 1,
+                            "table": "super::codec_zenoh_ext_zint::CODEC_ZENOH_EXT_ZINT_FIELDS",
+                            "inputs": [],
+                        },
+                        {
+                            "tag": 2,
+                            "table": "super::codec_zenoh_ext_zbuf::CODEC_ZENOH_EXT_ZBUF_FIELDS",
+                            "inputs": [{ "source": "Row", "index": 0, "shift": 7, "width": 1 }],
+                        },
+                    ],
+                    "default": {
+                        "tag": null,
+                        "table": "super::codec_zenoh_ext_unit::CODEC_ZENOH_EXT_UNIT_FIELDS",
+                        "inputs": [],
+                    },
+                },
+                "gate": { "kind": "Always", "bits": null },
+            }),
+            "{context}"
+        );
+        assert_eq!(
+            context["uses"],
+            serde_json::json!(
+                "Bits, FieldTable, Gate, Read, Row, Source, VariantArm, VariantDefault, VariantTable"
+            ),
+            "{context}"
+        );
+        assert_eq!(
+            context["stores"]["arm"],
+            serde_json::json!({
+                "row": 3,
+                "enum": "CodecZenohOamVariantIn",
+                "single": false,
+                "arms": [
+                    { "index": 0, "variant_name": "CodecZenohExtUnit", "stored_body": "CodecZenohExtUnit" },
+                    { "index": 1, "variant_name": "CodecZenohExtZint", "stored_body": "CodecZenohExtZint" },
+                    { "index": 2, "variant_name": "CodecZenohExtZbuf", "stored_body": "CodecZenohExtZbuf" },
+                ],
+                "default": {
+                    "index": 3,
+                    "stored_body": "CodecZenohExtUnit",
+                    "unknown_tag": "CodecZenohOamUnknownTag",
+                    "tag": "tag as u8",
+                },
+            }),
+            "{context}"
+        );
+    }
+
+    /// A tag that leaves flags out is the carrier with their bits cleared, and
+    /// the arms are ascending whatever order the document names them in
+    /// (docs/adr/0100 section 1.1, docs/adr/0173 decision 1).
+    #[test]
+    fn a_masked_tag_is_its_carrier_with_the_excepted_bits_cleared() {
+        let m = codec("codec_variant_tag_except");
+        let wire = [context(&[
+            ("id", "header"),
+            (
+                "present_if_decode_stmt",
+                "let header = { let raw = cursor.take_array::<1>(); raw[0] };",
+            ),
+        ])];
+        let arms = [
+            arm_input("codec_variant_tag_except_qos", Some(0x21)),
+            arm_input("codec_variant_tag_except_timestamp", Some(0x42)),
+            arm_input("codec_variant_tag_except_node_id", Some(0x33)),
+            arm_input("codec_variant_tag_except_by_enc", Some(0x04)),
+            arm_input("codec_variant_tag_except_by_enc", None),
+        ];
+        let table =
+            lowered_with(&m, &wire, &arms).unwrap_or_else(|why| panic!("not a table: {why}"));
+        let variant = table.variant().expect("the table has a variant row");
+        assert_eq!(
+            variant.tag,
+            Bits {
+                from: Place::Row(0),
+                shift: 0,
+                width: Some(8),
+                except: 0x80,
+            }
+        );
+        assert_eq!(
+            variant.tag.context(),
+            serde_json::json!({ "source": "Row", "index": 0, "shift": 0, "width": 8, "mask": "0x7F" })
+        );
+        assert!(variant.tag.covers(5) && !variant.tag.covers(7));
+        assert_eq!(
+            variant.arms.iter().map(|arm| arm.tag).collect::<Vec<_>>(),
+            vec![Some(0x04), Some(0x21), Some(0x33), Some(0x42)]
+        );
+    }
+
+    /// Each shape of a variant no row states keeps the codec printed, and says
+    /// which by name (docs/adr/0173 decision 1).
+    #[test]
+    fn a_variant_no_row_states_says_why() {
+        let m = codec("codec_zenoh_oam");
+        let why = |change: &dyn Fn(&mut Vec<ArmInput>)| {
+            let mut arms = oam_arms();
+            change(&mut arms);
+            lowered_with(&m, &oam_wire(), &arms).expect_err("the variant is no row")
+        };
+        assert_eq!(
+            why(
+                &|arms| arms[0].table = Err(ArmBody::Printed(Box::new(NotATable::Codec(
+                    CodecShape::NoField
+                ))))
+            ),
+            NotATable::Arm {
+                arm: "codec_zenoh_ext_unit".to_string(),
+                reason: ArmBody::Printed(Box::new(NotATable::Codec(CodecShape::NoField))),
+            }
+        );
+        assert_eq!(
+            why(&|arms| arms[1].table = Err(ArmBody::Unstated)),
+            NotATable::Arm {
+                arm: "codec_zenoh_ext_zint".to_string(),
+                reason: ArmBody::Unstated,
+            }
+        );
+        assert_eq!(
+            why(&|arms| arms[2].feature = true),
+            NotATable::Variant(VariantShape::FeatureArm {
+                arm: "codec_zenoh_ext_zbuf".to_string(),
+            })
+        );
+        assert_eq!(
+            why(&|arms| arms[3].caller_tag = true),
+            NotATable::Variant(VariantShape::CallerTagBody {
+                arm: "default".to_string(),
+            })
+        );
+        assert_eq!(
+            why(&|arms| {
+                arms[1].binds = vec![Some(FlagBindSource::Carrier {
+                    carrier: "header".to_string(),
+                    flag: "no_such_flag".to_string(),
+                })];
+            }),
+            NotATable::Arm {
+                arm: "codec_zenoh_ext_zint".to_string(),
+                reason: ArmBody::Inputs,
+            }
+        );
+        assert_eq!(
+            why(&|arms| {
+                arms.extend((3..=16).map(|tag| arm_input("codec_zenoh_ext_zint", Some(tag))));
+            }),
+            NotATable::Variant(VariantShape::TooManyArms)
+        );
     }
 
     /// A field gated by several flags (`a || b`) is a row whose gate is the
@@ -1401,6 +2095,7 @@ mod tests {
             from: Place::Row(0),
             shift: bit,
             width: Some(1),
+            except: 0,
         };
         assert_eq!(
             table.rows[1],
@@ -1496,6 +2191,7 @@ mod tests {
             from: Place::Row(1),
             shift: 0,
             width: Some(1),
+            except: 0,
         };
         assert_eq!(
             table
@@ -1657,6 +2353,7 @@ mod tests {
                 from: Place::Row(0),
                 shift: 0,
                 width: Some(1),
+                except: 0,
             },
             from: DerivedFrom::Present(2),
         };

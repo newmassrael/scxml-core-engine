@@ -194,6 +194,17 @@ pub enum Read {
         /// What the read is handed, at most [`ROW_INPUTS`].
         inputs: &'static [Bits],
     },
+    /// The arm of a variant (docs/adr/0173, decision 1): the tag is the range
+    /// `tag` of a row before it, the arm the one of `table` the tag names, or
+    /// the default, and the arm's body is read by its own table into the
+    /// value's arm ([`TableOut::arm`]). The row keeps the tag.
+    Variant {
+        /// The tag: a bit range of a row before it, the excepted bits of a
+        /// masked tag cleared by its mask (docs/adr/0100 section 1.1).
+        tag: Bits,
+        /// The arms and the default.
+        table: &'static VariantTable,
+    },
 }
 
 impl Read {
@@ -217,8 +228,168 @@ impl Read {
                 }
                 true
             }
+            Read::Variant { tag, table } => tag.before(at) && table.before(at),
         }
     }
+}
+
+/// The most arms a [`VariantTable`] holds: a variant of more arms is printed
+/// (docs/adr/0173, decision 1).
+pub const VARIANT_ARMS: usize = 16;
+
+/// One arm of a variant a table reads ([`Read::Variant`]): the tag that names
+/// it, the table of its body and the numbers its body is handed, the inputs of
+/// the arm's codec as ranges of rows before the variant or of the codec's own
+/// inputs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VariantArm {
+    /// The tag that names the arm.
+    pub tag: u64,
+    /// The table of the arm's body.
+    pub table: &'static FieldTable,
+    /// What the arm's body is handed, at most [`ROW_INPUTS`].
+    pub inputs: &'static [Bits],
+}
+
+/// What a variant reads where its tag names no arm.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VariantDefault {
+    /// No default arm: the tag is refused with `UndeclaredEnumValue`, as the
+    /// printed read refuses a tag no arm takes, and no body is read.
+    Refused,
+    /// The default arm, whose body is read by `table`, handed `inputs`.
+    Table {
+        /// The table of the default arm's body.
+        table: &'static FieldTable,
+        /// What the default arm's body is handed, at most [`ROW_INPUTS`].
+        inputs: &'static [Bits],
+    },
+}
+
+/// The arms of a variant a table reads, in ascending tag order, and its
+/// default (docs/adr/0173, decision 1). Made by [`VariantTable::new`] only,
+/// which checks it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VariantTable {
+    arms: &'static [VariantArm],
+    otherwise: VariantDefault,
+}
+
+impl VariantTable {
+    /// The variant of `arms` and the default `otherwise`, checked: at most
+    /// [`VARIANT_ARMS`] arms in ascending tag order, each tag once, and no body
+    /// handed more than [`ROW_INPUTS`] numbers. Made where the table that
+    /// holds it is, so a variant that breaks one of these does not compile.
+    pub const fn new(arms: &'static [VariantArm], otherwise: VariantDefault) -> Self {
+        assert!(
+            arms.len() <= VARIANT_ARMS,
+            "a variant table holds at most VARIANT_ARMS arms"
+        );
+        let mut a = 0;
+        while a < arms.len() {
+            assert!(
+                arms[a].inputs.len() <= ROW_INPUTS,
+                "a variant's arm is handed at most ROW_INPUTS numbers"
+            );
+            assert!(
+                a == 0 || arms[a - 1].tag < arms[a].tag,
+                "a variant table's arms are in ascending tag order, each tag once"
+            );
+            a += 1;
+        }
+        if let VariantDefault::Table { inputs, .. } = otherwise {
+            assert!(
+                inputs.len() <= ROW_INPUTS,
+                "a variant's arm is handed at most ROW_INPUTS numbers"
+            );
+        }
+        Self { arms, otherwise }
+    }
+
+    /// The arms, in ascending tag order.
+    pub const fn arms(&self) -> &'static [VariantArm] {
+        self.arms
+    }
+
+    /// What the variant reads where its tag names no arm.
+    pub const fn otherwise(&self) -> VariantDefault {
+        self.otherwise
+    }
+
+    /// Whether every number an arm is handed is of a row before the row at
+    /// `at`, or an input.
+    const fn before(&self, at: usize) -> bool {
+        let mut a = 0;
+        while a < self.arms.len() {
+            let inputs = self.arms[a].inputs;
+            let mut i = 0;
+            while i < inputs.len() {
+                if !inputs[i].before(at) {
+                    return false;
+                }
+                i += 1;
+            }
+            a += 1;
+        }
+        if let VariantDefault::Table { inputs, .. } = self.otherwise {
+            let mut i = 0;
+            while i < inputs.len() {
+                if !inputs[i].before(at) {
+                    return false;
+                }
+                i += 1;
+            }
+        }
+        true
+    }
+
+    /// The place of the arm `tag` names, by a search over the arms; the count
+    /// of the arms, the default's place, where it names none.
+    fn place(&self, tag: u64) -> usize {
+        self.arms
+            .binary_search_by_key(&tag, |arm| arm.tag)
+            .unwrap_or(self.arms.len())
+    }
+
+    /// The tag of the arm `at` names: its own for a known arm, and the one it
+    /// holds for the default.
+    fn tag_of(&self, at: ArmAt) -> u64 {
+        self.arms.get(at.index).map_or(at.tag, |arm| arm.tag)
+    }
+
+    /// The table of the body of the arm at `place` and the numbers it is
+    /// handed: a known arm's, or the default's at the count of the arms;
+    /// `None` where there is no such arm.
+    fn body(&self, place: usize) -> Option<(&'static FieldTable, &'static [Bits])> {
+        match self.arms.get(place) {
+            Some(arm) => Some((arm.table, arm.inputs)),
+            None if place == self.arms.len() => match self.otherwise {
+                VariantDefault::Table { table, inputs } => Some((table, inputs)),
+                VariantDefault::Refused => None,
+            },
+            None => None,
+        }
+    }
+}
+
+/// The arm of a variant a value holds: its place among the variant's arms, the
+/// default's being their count, and its tag, which a default arm holds and a
+/// known arm's table states.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ArmAt {
+    /// The arm's place.
+    pub index: usize,
+    /// The arm's tag.
+    pub tag: u64,
+}
+
+/// The arm of the variant of a row a source says the value holds, and the
+/// source of the arm's body ([`TableSource::arm`]).
+pub struct ArmSource<'s, E: core::fmt::Debug> {
+    /// The arm.
+    pub at: ArmAt,
+    /// The source of its body, read by the arm's table.
+    pub rows: &'s dyn TableSource<E>,
 }
 
 /// One field of a [`FieldTable`]: how it is read and what gates it. Its place
@@ -240,6 +411,9 @@ pub enum Derived {
     /// The count of bytes of the field of this row ([`Read::Bytes`],
     /// [`Read::Text`]).
     Count(u8),
+    /// The tag of the arm of the variant of this row ([`Read::Variant`]) the
+    /// value holds (docs/adr/0173, decision 1).
+    Tag(u8),
 }
 
 /// A number the encode writes into a row's bits rather than reading it from the
@@ -261,7 +435,9 @@ impl Derive {
             Source::Input(_) => false,
         };
         let from = match self.from {
-            Derived::Present(row) | Derived::Count(row) => (row as usize) < rows,
+            Derived::Present(row) | Derived::Count(row) | Derived::Tag(row) => {
+                (row as usize) < rows
+            }
         };
         into && from
     }
@@ -434,7 +610,24 @@ pub trait TableOut<'f> {
     fn absent(&mut self, row: usize) {
         let _ = row;
     }
+
+    /// The value holds the arm at `arm` of the variant of the row `row`
+    /// ([`Read::Variant`]), whose tag is `tag`: the default's at the count of
+    /// the variant's arms, which holds the tag. The answer is the stores of the
+    /// arm's body, which its table is read into, the arm installed where the
+    /// value held another; `None` stores nothing of it, and the body is read
+    /// past.
+    fn arm(&mut self, row: usize, arm: usize, tag: u64) -> Option<&mut dyn TableOut<'f>> {
+        let _ = (row, arm, tag);
+        None
+    }
 }
+
+/// The stores of a value that stores nothing: a body a value holds no arm
+/// for, read past ([`TableOut::arm`]).
+struct Discard;
+
+impl TableOut<'_> for Discard {}
 
 /// Read the fields of `table` from `reader` into `out`, the codec being handed
 /// `inputs`: the read of every cold codec, one function for every table
@@ -510,6 +703,25 @@ fn read_row<'f>(
             let handed = body_inputs(wanted, frame, inputs);
             let count = wanted.len().min(ROW_INPUTS);
             out.read(at, reader, &handed[..count])
+        }
+        Read::Variant {
+            tag,
+            table: variant,
+        } => {
+            let tag = tag.of(frame, inputs);
+            let place = variant.place(tag);
+            match variant.body(place) {
+                Some((body, wanted)) => {
+                    let handed = body_inputs(wanted, frame, inputs);
+                    let count = wanted.len().min(ROW_INPUTS);
+                    match out.arm(at, place, tag) {
+                        Some(stores) => read_table(reader, body, &handed[..count], stores),
+                        None => read_table(reader, body, &handed[..count], &mut Discard),
+                    }
+                }
+                None => reader.fail(CodecError::UndeclaredEnumValue),
+            }
+            tag
         }
     }
 }
@@ -595,6 +807,14 @@ pub trait TableSource<E: core::fmt::Debug> {
     ) -> Result<(), E> {
         let _ = (row, sink, inputs);
         Ok(())
+    }
+
+    /// The arm of the variant of the row `row` ([`Read::Variant`]) the value
+    /// holds, and the source of its body, which the arm's table writes;
+    /// `None` says no arm, and the variant writes no body and a tag of zero.
+    fn arm(&self, row: usize) -> Option<ArmSource<'_, E>> {
+        let _ = row;
+        None
     }
 }
 
@@ -751,12 +971,17 @@ fn write_rows<E: core::fmt::Debug>(
             Read::Uint { .. } | Read::Zint { .. } => src.number(at),
             Read::Bytes { .. } | Read::Text { .. } => src.byte_count(at) as u64,
             Read::Body { .. } => 0,
+            Read::Variant { table: variant, .. } => {
+                src.arm(at).map_or(0, |arm| variant.tag_of(arm.at))
+            }
         };
     }
     for derive in table.derived {
         let value = match derive.from {
             Derived::Present(row) => u64::from(src.present(usize::from(row))),
             Derived::Count(row) => src.byte_count(usize::from(row)) as u64,
+            // The tag the variant's row holds, of the arm the value holds.
+            Derived::Tag(row) => frame.get(usize::from(row)).copied().unwrap_or(0),
         };
         if let Source::Row(row) = derive.into.from {
             if let Some(slot) = frame.get_mut(usize::from(row)) {
@@ -797,9 +1022,94 @@ fn write_rows<E: core::fmt::Debug>(
                 let count = wanted.len().min(ROW_INPUTS);
                 src.write(at, sink, &handed[..count])?;
             }
+            Read::Variant { table: variant, .. } => {
+                // The body of the arm the value holds, written by the arm's
+                // table, which holds no bound: a codec whose arm can refuse a
+                // value is written by its printed encode.
+                if let Some(arm) = src.arm(at) {
+                    if let Some((body, wanted)) = variant.body(arm.at.index) {
+                        let handed = body_inputs(wanted, &frame, inputs);
+                        let count = wanted.len().min(ROW_INPUTS);
+                        write_rows(sink, body, &handed[..count], arm.rows, &[])?;
+                    }
+                }
+            }
         }
     }
     Ok(None)
+}
+
+/// Write the fields of `table` that `envelope` says into `sink`, the codec
+/// being handed `inputs`, its variant holding the arm `arm`, whose body
+/// `body` says (docs/adr/0173, decision 1): the write of a cold codec with a
+/// variant whose value holds that arm, and the one call of the entry of an arm
+/// (docs/adr/0171, decision 2).
+///
+/// It is [`write_table`] over a source that says the envelope's rows as
+/// `envelope` says them and the arm as `arm` and `body` say it: the tag the
+/// table derives is the arm's, and the arm's body is written by the arm's
+/// table. The only error is the sink's, as [`write_table`]'s.
+pub fn write_table_arm<E: core::fmt::Debug>(
+    sink: &mut dyn SceSink<Error = E>,
+    table: &FieldTable,
+    inputs: &[u64],
+    envelope: &dyn TableSource<E>,
+    arm: ArmAt,
+    body: &dyn TableSource<E>,
+) -> Result<(), E> {
+    write_table(
+        sink,
+        table,
+        inputs,
+        &ArmEntry {
+            envelope,
+            arm,
+            body,
+        },
+    )
+}
+
+/// A source of a value whose variant holds the arm `arm`, whose body `body`
+/// says, and whose every other row `envelope` says ([`write_table_arm`]).
+struct ArmEntry<'s, E: core::fmt::Debug> {
+    envelope: &'s dyn TableSource<E>,
+    arm: ArmAt,
+    body: &'s dyn TableSource<E>,
+}
+
+impl<E: core::fmt::Debug> TableSource<E> for ArmEntry<'_, E> {
+    fn number(&self, row: usize) -> u64 {
+        self.envelope.number(row)
+    }
+
+    fn present(&self, row: usize) -> bool {
+        self.envelope.present(row)
+    }
+
+    fn byte_count(&self, row: usize) -> usize {
+        self.envelope.byte_count(row)
+    }
+
+    fn write_bytes(&self, row: usize, sink: &mut dyn SceSink<Error = E>) -> Result<(), E> {
+        self.envelope.write_bytes(row, sink)
+    }
+
+    fn write(
+        &self,
+        row: usize,
+        sink: &mut dyn SceSink<Error = E>,
+        inputs: &[u64],
+    ) -> Result<(), E> {
+        self.envelope.write(row, sink, inputs)
+    }
+
+    fn arm(&self, row: usize) -> Option<ArmSource<'_, E>> {
+        let _ = row;
+        Some(ArmSource {
+            at: self.arm,
+            rows: self.body,
+        })
+    }
 }
 
 /// An unsigned integer of `bytes` bytes, 1 to 8, in its byte order.
@@ -1824,6 +2134,360 @@ mod tests {
             bound: RowBound { min: 4, max: 3 },
         }];
         let _ = FieldTable::with_bounds(COUNTED_ROWS, COUNTED_DERIVED, EMPTY);
+    }
+
+    /// The body of the arm at tag 1 of [`VARIANT`] and of its default: one
+    /// byte.
+    const BYTE_ROWS: &[Row] = &[Row {
+        read: Read::Uint {
+            bytes: 1,
+            big: true,
+        },
+        gate: Gate::Always,
+    }];
+
+    static BYTE: FieldTable = FieldTable::new(BYTE_ROWS);
+
+    /// The body of the arm at tag 3 of [`VARIANT`]: a `vle_u16` read where its
+    /// input 0, the envelope's bit 7, is set.
+    const NUMBER_ROWS: &[Row] = &[Row {
+        read: Read::Zint { bits: 16 },
+        gate: Gate::Set(Bits::range(Source::Input(0), 0, 1)),
+    }];
+
+    static NUMBER: FieldTable = FieldTable::new(NUMBER_ROWS);
+
+    /// The arms at tags 1 and 3, and a default of one byte.
+    static VARIANT: VariantTable = VariantTable::new(
+        &[
+            VariantArm {
+                tag: 1,
+                table: &BYTE,
+                inputs: &[],
+            },
+            VariantArm {
+                tag: 3,
+                table: &NUMBER,
+                inputs: &[Bits::range(Source::Row(0), 7, 1)],
+            },
+        ],
+        VariantDefault::Table {
+            table: &BYTE,
+            inputs: &[],
+        },
+    );
+
+    /// A header whose bits 0 to 3 are the tag, but bit 2, which the tag leaves
+    /// out (docs/adr/0100 section 1.1), and the variant on it.
+    const ENVELOPE_ROWS: &[Row] = &[
+        Row {
+            read: Read::Uint {
+                bytes: 1,
+                big: true,
+            },
+            gate: Gate::Always,
+        },
+        Row {
+            read: Read::Variant {
+                tag: Bits {
+                    from: Source::Row(0),
+                    shift: 0,
+                    mask: 0x0B,
+                },
+                table: &VARIANT,
+            },
+            gate: Gate::Always,
+        },
+    ];
+
+    /// [`ENVELOPE_ROWS`] with the tag its write derives from the arm.
+    const ENVELOPE_DERIVED: &[Derive] = &[Derive {
+        into: Bits {
+            from: Source::Row(0),
+            shift: 0,
+            mask: 0x0B,
+        },
+        from: Derived::Tag(1),
+    }];
+
+    static ENVELOPE: FieldTable = FieldTable::with_derived(ENVELOPE_ROWS, ENVELOPE_DERIVED);
+
+    /// The value of an arm's body: the number its one row read.
+    #[derive(Debug, Default, Clone, Copy, PartialEq)]
+    struct Arm {
+        number: Option<u64>,
+    }
+
+    impl TableOut<'_> for Arm {
+        fn number(&mut self, row: usize, value: u64) {
+            assert_eq!(row, 0);
+            self.number = Some(value);
+        }
+
+        fn absent(&mut self, row: usize) {
+            assert_eq!(row, 0);
+            self.number = None;
+        }
+    }
+
+    impl<E: core::fmt::Debug> TableSource<E> for Arm {
+        fn number(&self, row: usize) -> u64 {
+            assert_eq!(row, 0);
+            self.number.unwrap_or(0)
+        }
+    }
+
+    /// The arm a test envelope holds.
+    #[derive(Debug, Default, Clone, Copy, PartialEq)]
+    enum Held {
+        #[default]
+        None,
+        One(Arm),
+        Three(Arm),
+        Default {
+            tag: u64,
+            body: Arm,
+        },
+    }
+
+    /// A test envelope: its header and the arm it holds, or none where it
+    /// stores no arm.
+    #[derive(Debug, Default, Clone, Copy, PartialEq)]
+    struct Envelope {
+        header: u64,
+        held: Held,
+        /// Whether it stores no arm, and its arm's body is read past.
+        stores_none: bool,
+    }
+
+    impl<'f> TableOut<'f> for Envelope {
+        fn number(&mut self, row: usize, value: u64) {
+            assert_eq!(row, 0);
+            self.header = value;
+        }
+
+        fn arm(&mut self, row: usize, arm: usize, tag: u64) -> Option<&mut dyn TableOut<'f>> {
+            assert_eq!(row, 1);
+            if self.stores_none {
+                return None;
+            }
+            self.held = match arm {
+                0 => Held::One(Arm::default()),
+                1 => Held::Three(Arm::default()),
+                _ => Held::Default {
+                    tag,
+                    body: Arm::default(),
+                },
+            };
+            match &mut self.held {
+                Held::One(body) | Held::Three(body) | Held::Default { body, .. } => Some(body),
+                Held::None => None,
+            }
+        }
+    }
+
+    fn read_envelope(bytes: &[u8], stores_none: bool) -> (Envelope, Result<(), CodecError>, usize) {
+        let mut out = Envelope {
+            stores_none,
+            ..Envelope::default()
+        };
+        let mut reader = SceReader::new(bytes);
+        read_table(&mut reader, &ENVELOPE, &[], &mut out);
+        let left = reader.remaining();
+        (out, reader.verdict(), left)
+    }
+
+    #[test]
+    fn a_variant_row_reads_the_arm_its_tag_names_by_the_arms_table() {
+        let (out, verdict, left) = read_envelope(&[0x01, 0x42], false);
+        assert_eq!((verdict, left), (Ok(()), 0));
+        assert_eq!(out.held, Held::One(Arm { number: Some(0x42) }));
+        // Tag 3, its body handed the header's bit 7: set, so its number is
+        // read, and clear, so it is not.
+        let (out, verdict, left) = read_envelope(&[0x83, 0xAC, 0x02], false);
+        assert_eq!((verdict, left), (Ok(()), 0));
+        assert_eq!(out.held, Held::Three(Arm { number: Some(300) }));
+        let (out, verdict, left) = read_envelope(&[0x03, 0xAC], false);
+        assert_eq!((verdict, left), (Ok(()), 1));
+        assert_eq!(out.held, Held::Three(Arm { number: None }));
+    }
+
+    #[test]
+    fn a_masked_tag_clears_its_excepted_bits_before_it_names_an_arm() {
+        // Bit 2 is no bit of the tag: 0x07 is tag 3, and 0x05 tag 1.
+        let (out, _, _) = read_envelope(&[0x07], false);
+        assert_eq!(out.held, Held::Three(Arm { number: None }));
+        let (out, verdict, _) = read_envelope(&[0x05, 0x09], false);
+        assert_eq!(verdict, Ok(()));
+        assert_eq!(out.held, Held::One(Arm { number: Some(9) }));
+    }
+
+    #[test]
+    fn a_tag_no_arm_names_is_the_defaults_and_its_table_reads_the_body() {
+        let (out, verdict, left) = read_envelope(&[0x08, 0x7F], false);
+        assert_eq!((verdict, left), (Ok(()), 0));
+        assert_eq!(
+            out.held,
+            Held::Default {
+                tag: 8,
+                body: Arm { number: Some(0x7F) },
+            }
+        );
+    }
+
+    #[test]
+    fn a_variant_with_no_default_refuses_a_tag_no_arm_names() {
+        static NO_DEFAULT: VariantTable = VariantTable::new(
+            &[VariantArm {
+                tag: 1,
+                table: &BYTE,
+                inputs: &[],
+            }],
+            VariantDefault::Refused,
+        );
+        const ROWS: &[Row] = &[
+            Row {
+                read: Read::Uint {
+                    bytes: 1,
+                    big: true,
+                },
+                gate: Gate::Always,
+            },
+            Row {
+                read: Read::Variant {
+                    tag: Bits::range(Source::Row(0), 0, 4),
+                    table: &NO_DEFAULT,
+                },
+                gate: Gate::Always,
+            },
+        ];
+        static TABLE: FieldTable = FieldTable::new(ROWS);
+        let mut out = Envelope::default();
+        let mut reader = SceReader::new(&[0x02, 0x55]);
+        read_table(&mut reader, &TABLE, &[], &mut out);
+        assert_eq!(reader.verdict(), Err(CodecError::UndeclaredEnumValue));
+        assert_eq!(out.held, Held::None);
+        assert_eq!(NO_DEFAULT.otherwise(), VariantDefault::Refused);
+        assert_eq!(NO_DEFAULT.arms().len(), 1);
+    }
+
+    #[test]
+    fn an_arm_a_value_stores_nothing_of_is_read_past() {
+        let (out, verdict, left) = read_envelope(&[0x01, 0x42], true);
+        assert_eq!((verdict, left), (Ok(()), 0));
+        assert_eq!(out.held, Held::None);
+    }
+
+    /// The arm `held` of an envelope whose header holds `header`, written by
+    /// the entry of that arm.
+    fn write_arm(header: u8, held: Held) -> ([u8; 8], usize) {
+        /// The envelope's rows as a source says them: its header.
+        struct Header(u8);
+        impl<E: core::fmt::Debug> TableSource<E> for Header {
+            fn number(&self, row: usize) -> u64 {
+                assert_eq!(row, 0);
+                u64::from(self.0)
+            }
+        }
+        let (at, body) = match held {
+            Held::One(body) => (ArmAt { index: 0, tag: 1 }, body),
+            Held::Three(body) => (ArmAt { index: 1, tag: 3 }, body),
+            Held::Default { tag, body } => (ArmAt { index: 2, tag }, body),
+            Held::None => panic!("an entry writes an arm"),
+        };
+        let mut buf = [0u8; 8];
+        let mut sink = SliceSink::new(&mut buf);
+        assert_eq!(
+            write_table_arm(&mut sink, &ENVELOPE, &[], &Header(header), at, &body),
+            Ok(())
+        );
+        let n = sink.position();
+        (buf, n)
+    }
+
+    #[test]
+    fn an_arms_entry_writes_the_arms_tag_and_its_body_and_reads_back() {
+        // The header's own bits beside the tag are kept, its excepted bit 2
+        // among them; the tag's bits are the arm's.
+        let cases: [(u8, Held, &[u8]); 4] = [
+            (
+                0x84,
+                Held::Three(Arm { number: Some(300) }),
+                &[0x87, 0xAC, 0x02],
+            ),
+            (0x00, Held::Three(Arm { number: None }), &[0x03]),
+            (0x0F, Held::One(Arm { number: Some(9) }), &[0x05, 0x09]),
+            (
+                0x00,
+                Held::Default {
+                    tag: 8,
+                    body: Arm { number: Some(0x7F) },
+                },
+                &[0x08, 0x7F],
+            ),
+        ];
+        for (header, held, wire) in cases {
+            let (buf, n) = write_arm(header, held);
+            let written = &buf[..n];
+            assert_eq!(written, wire, "{held:?}");
+            let (out, verdict, left) = read_envelope(written, false);
+            assert_eq!((verdict, left), (Ok(()), 0), "{held:?}");
+            assert_eq!(out.held, held, "{held:?}");
+        }
+    }
+
+    #[test]
+    fn a_source_that_names_no_arm_writes_no_body() {
+        struct Header;
+        impl<E: core::fmt::Debug> TableSource<E> for Header {
+            fn number(&self, row: usize) -> u64 {
+                assert_eq!(row, 0);
+                0xF0
+            }
+        }
+        let mut buf = [0u8; 4];
+        let mut sink = SliceSink::new(&mut buf);
+        assert_eq!(write_table(&mut sink, &ENVELOPE, &[], &Header), Ok(()));
+        let n = sink.position();
+        // The tag is zero, and no arm's body is written.
+        assert_eq!(&buf[..n], &[0xF0]);
+    }
+
+    #[test]
+    #[should_panic(expected = "in ascending tag order")]
+    fn a_variant_whose_arms_are_out_of_order_is_refused() {
+        static ARMS: [VariantArm; 2] = [
+            VariantArm {
+                tag: 3,
+                table: &BYTE,
+                inputs: &[],
+            },
+            VariantArm {
+                tag: 1,
+                table: &BYTE,
+                inputs: &[],
+            },
+        ];
+        let _ = VariantTable::new(&ARMS, VariantDefault::Refused);
+    }
+
+    #[test]
+    #[should_panic(expected = "at most VARIANT_ARMS arms")]
+    fn a_variant_of_more_arms_than_a_table_holds_is_refused() {
+        static ARMS: [VariantArm; VARIANT_ARMS + 1] = {
+            let mut arms = [VariantArm {
+                tag: 0,
+                table: &BYTE,
+                inputs: &[],
+            }; VARIANT_ARMS + 1];
+            let mut a = 0;
+            while a < arms.len() {
+                arms[a].tag = a as u64;
+                a += 1;
+            }
+            arms
+        };
+        let _ = VariantTable::new(&ARMS, VariantDefault::Refused);
     }
 
     /// An entry of one byte, and one more where its low bit is set; its high
