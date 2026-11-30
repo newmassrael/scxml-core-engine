@@ -849,6 +849,17 @@ pub struct ImportContext {
     #[serde(skip)]
     pub codec_tag_partition: Option<crate::forge::codec_constraints::TagPartition>,
 
+    /// For a codec import, when the generation is for a backend that does not
+    /// print the constructs of identity dispatch (docs/adr/0100 §1.1, §1.2,
+    /// [`prints_identity_dispatch`]): the sentence the backend refuses the
+    /// imported codec with ([`identity_dispatch_refusal`]), read as the codec is
+    /// generated, its own imports resolved, so a codec it holds that is refused
+    /// refuses it too. `None` for a codec the backend writes, on a backend that
+    /// prints the constructs, and for non-codec imports. The document that
+    /// imports it is refused for it ([`imported_identity_dispatch_refusal`]).
+    #[serde(skip)]
+    pub identity_dispatch_refused: Option<String>,
+
     /// RFC flag inversion: for codec imports whose model declares
     /// `<sce:flag-inputs>`, the imported leaf's declared input list.
     /// Captured at enrichment time from the parsed `CodecModel`.
@@ -1901,6 +1912,7 @@ fn resolve_single_import(
         codec_variant_has_catch_all: false,
         codec_variant_is_caller_tag: false,
         codec_tag_partition: None,
+        identity_dispatch_refused: None,
         codec_flag_inputs: Vec::new(),
         flag_binds: imp.flag_binds.clone(),
         // Populated by the enum-import enrichment in `lib.rs`, which is
@@ -29348,8 +29360,9 @@ pub(crate) fn prints_identity_dispatch(lang: crate::generator::Language) -> bool
 /// print ([`prints_identity_dispatch`]), or `None` where `m` holds none or
 /// the backend prints them: a `<sce:variant tag-except>`, and an arm or the
 /// `<sce:default>` arm whose import carries a `<sce:variant-dispatch>` or whose
-/// body is a variant whose tag its caller supplies. Each is refused by name and
-/// never generated wrong; the conformance schedule reads this same sentence
+/// body is a variant whose tag its caller supplies; and any of these in a codec
+/// it imports, at any depth ([`imported_identity_dispatch_refusal`]). Each is
+/// refused by name and never generated wrong; the conformance schedule reads this same sentence
 /// ([`crate::codec_identity_dispatch_refusal_file`]), so no lane runs a case
 /// its backend refuses.
 pub(crate) fn identity_dispatch_refusal(
@@ -29360,6 +29373,16 @@ pub(crate) fn identity_dispatch_refusal(
     if prints_identity_dispatch(lang) {
         return None;
     }
+    own_identity_dispatch_refusal(lang, m, imports)
+        .or_else(|| imported_identity_dispatch_refusal(lang, "codec", &m.name, imports))
+}
+
+/// [`identity_dispatch_refusal`] of the constructs `m` holds itself.
+fn own_identity_dispatch_refusal(
+    lang: crate::generator::Language,
+    m: &CodecModel,
+    imports: &[ImportContext],
+) -> Option<String> {
     let variant = m.variant.as_ref()?;
     let lowering = |construct: String| {
         format!(
@@ -29407,6 +29430,34 @@ pub(crate) fn identity_dispatch_refusal(
         }
     }
     None
+}
+
+/// The refusal of the document `kind` `name` on `lang` for a codec it imports
+/// that the backend refuses for a construct of identity dispatch (docs/adr/0100
+/// §1.1, §1.2): the unit its member, its field, its arm or its list's entry
+/// names is not written, so neither is the document. Each import carries the
+/// imported codec's own answer, its imports read in turn
+/// ([`ImportContext::identity_dispatch_refused`]), so a codec held at any
+/// depth refuses every codec and document above it, in one sentence. `None`
+/// where no import is refused, and on a backend that prints the constructs.
+pub(crate) fn imported_identity_dispatch_refusal(
+    lang: crate::generator::Language,
+    kind: &str,
+    name: &str,
+    imports: &[ImportContext],
+) -> Option<String> {
+    if prints_identity_dispatch(lang) {
+        return None;
+    }
+    imports.iter().find_map(|import| {
+        import.identity_dispatch_refused.as_deref().map(|why| {
+            format!(
+                "{kind} '{name}': the codec `{}` it imports is one the {lang:?} backend \
+                 refuses ({why})",
+                import.alias
+            )
+        })
+    })
 }
 
 /// RFC §synth-5-B parent-tag dispatch — one (embed → carrier) derivation. A parent codec
@@ -55117,6 +55168,7 @@ mod tests {
             codec_variant_has_catch_all: false,
             codec_variant_is_caller_tag: false,
             codec_tag_partition: None,
+            identity_dispatch_refused: None,
             codec_flag_inputs: Vec::new(),
             flag_binds: Vec::new(),
             enum_qualified_type: qualified.to_string(),
@@ -56071,6 +56123,7 @@ mod tests {
                 codec_variant_has_catch_all: false,
                 codec_variant_is_caller_tag: false,
                 codec_tag_partition: None,
+                identity_dispatch_refused: None,
                 codec_flag_inputs: Vec::new(),
                 flag_binds: Vec::new(),
                 enum_qualified_type: String::new(),
@@ -56154,6 +56207,7 @@ mod tests {
                 codec_variant_has_catch_all: false,
                 codec_variant_is_caller_tag: false,
                 codec_tag_partition: None,
+                identity_dispatch_refused: None,
                 codec_flag_inputs: Vec::new(),
                 flag_binds: Vec::new(),
                 enum_qualified_type: String::new(),
