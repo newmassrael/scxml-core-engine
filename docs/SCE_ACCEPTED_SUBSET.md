@@ -5619,6 +5619,20 @@ optional record ("An optional record", above), and a record variable that would
 take it is refused saying so. Nothing in an expression makes a record, so any
 other value assigned to the whole record is `scxml/static-datamodel-rule` on the `expr`,
 which says which names it takes.
+A record whose schema holds a composition (a list, a record, a union, or an
+optional value of one) is a record variable all the same, updated a field at a
+time by the same `<assign>`: a field of one entry by the rule of its own type,
+held to the bound its schema declares, and a field that holds a composition taken
+whole from a place that holds one, `<assign location="last.tags"
+expr="_event.data.tags"/>`, copied into the field's own type by the rule a list
+variable takes a list by (docs/adr/0086, sections 5.1 and 6.1). A place whose
+value may not fit the field is refused naming the first place where it may not,
+and a value no place holds is `scxml/static-datamodel-rule` on the `expr`. It is
+how such a record is filled from a payload whose schema holds a list, which is
+not taken whole. Each field is written into the record the machine holds under
+the variable's name. `static_record_list_fields` holds every backend to it, and
+`a_record_whose_schema_holds_a_list_is_written_a_field_at_a_time.rs` the text the
+generator writes for each field and the judge's refusals.
 A missing field is refused on the
 `sce:type` that names the record, an unknown or repeated one on its `name`,
 both as `validation/attribute-rule-violated`. `<sce:set>` is its own element
