@@ -171,14 +171,22 @@ StateMachine::MacrostepScope::MacrostepScope(StateMachine &machine) : machine_(m
     // a stop), before anything of the turn runs, so the turn's sample is taken here:
     // the instant the turn opened at and what the host holds for each input. A scope
     // built inside a running turn finds the sample taken.
-    if (machine_.cachedExecutorImpl_) {
-        machine_.cachedExecutorImpl_->openTurn();
+    if (machine_.cachedExecutorImpl_ && machine_.cachedExecutorImpl_->openTurn()) {
+        // A delayed send of this machine's that comes due while the turn runs is
+        // not the turn's: the raiser holds it for a turn that opens past it, and
+        // queues now what it held that is due by this reading, as a generated
+        // engine's turn takes the sends due at its reading and no other.
+        if (auto *raiser = dynamic_cast<EventRaiserImpl *>(machine_.eventRaiser_.get())) {
+            raiser->openTurnAt(machine_.cachedExecutorImpl_->turnReading());
+        }
     }
 }
 
 StateMachine::MacrostepScope::~MacrostepScope() {
-    if (machine_.cachedExecutorImpl_) {
-        machine_.cachedExecutorImpl_->closeTurn();
+    if (machine_.cachedExecutorImpl_ && machine_.cachedExecutorImpl_->closeTurn()) {
+        if (auto *raiser = dynamic_cast<EventRaiserImpl *>(machine_.eventRaiser_.get())) {
+            raiser->closeTurn();
+        }
     }
     if (machine_.eventRaiser_) {
         machine_.eventRaiser_->setImmediateMode(machine_.autoProcessQueuedEvents_);
@@ -268,6 +276,18 @@ bool StateMachine::holdForLifecycle() {
 
 void StateMachine::finishDrive() {
     Core::EngineInboxState<InboxInput> &inbox = inbox_.state();
+    // docs/adr/0172, D3: a delayed send that came due while the drive's turn ran was
+    // held for a later turn. It is due by now, since its scheduler released it once
+    // its moment had passed, so the machine opens that turn, as a generated engine's
+    // next tick would.
+    const auto holdsDueReleases = [this] {
+        const auto *raiser = dynamic_cast<EventRaiserImpl *>(eventRaiser_.get());
+        if (!raiser || !cachedExecutorImpl_) {
+            return false;
+        }
+        const std::optional<int64_t> now = cachedExecutorImpl_->clockReading();
+        return now.has_value() && raiser->holdsReleasesDueBy(*now);
+    };
     for (;;) {
         inbox.releaseOwner();
         // A post made while this thread drove found the machine taken and left its
@@ -277,7 +297,7 @@ void StateMachine::finishDrive() {
         std::atomic_thread_fence(std::memory_order_seq_cst);
         // A machine not running applies nothing: before its first run what was
         // posted waits for it, and after its run the inbox is closed and empty.
-        if (!isRunning_ || !inbox.holdsPosts()) {
+        if (!isRunning_ || (!inbox.holdsPosts() && !holdsDueReleases())) {
             return;
         }
         if (!inbox.claimOwner()) {
@@ -498,6 +518,14 @@ public:
         if (!scheduler) {
             return 0;
         }
+        // docs/adr/0172, D3: inside a turn, the turn's one reading, so a deadline a
+        // start of the turn arms is counted from the instant the turn opened at, as
+        // every delay of the turn is, however long the turn took to reach the start.
+        if (machine_.cachedExecutorImpl_) {
+            if (const auto turn = machine_.cachedExecutorImpl_->turnReadingOn(scheduler)) {
+                return static_cast<uint64_t>(*turn);
+            }
+        }
         const auto reading = scheduler->now().count();
         return reading > 0 ? static_cast<uint64_t>(reading) : 0;
     }
@@ -526,6 +554,10 @@ public:
         entry.type = "platform";
         entry.sendId = sendId;
         entry.delay = delay;
+        // The moment it comes due, on the scheduler's clock: the reading `nowMs` gave
+        // (the turn's, inside one) plus the wait, not the scheduler's reading when it
+        // arms the entry.
+        entry.dueAt = std::chrono::milliseconds(static_cast<int64_t>(now + waitMs));
         const std::weak_ptr<StateMachine> owner = machine_.weak_from_this();
         auto target = std::make_shared<DueActionTarget>("host-invoke-deadline", [owner, deadline] {
             if (const auto machine = owner.lock()) {
@@ -919,6 +951,9 @@ StateMachine::TransitionResult StateMachine::processEvent(const std::string &eve
     EventMetadata event(eventName, eventData, eventType, sendId, invokeId, origin, sender);
     // §scxml-5.10: Carry typed event data from EventRaiser thread-local (avoids JSON round-trip)
     event.typedData = EventRaiserImpl::getCurrentTypedData();
+    // docs/adr/0172, D3: the moment a delayed send of this machine's came due, which a
+    // turn another thread runs holds it to when the event is posted there.
+    event.dueAt = EventRaiserImpl::getCurrentDueAt();
 
     // ARCHITECTURE.md "Engine Threading": the event is taken by the thread running
     // this machine. That is this thread inside its own macrostep, this thread for a

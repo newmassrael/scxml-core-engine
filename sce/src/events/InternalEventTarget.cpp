@@ -65,6 +65,9 @@ std::future<SendResult> InternalEventTarget::send(const EventDescriptor &event) 
         // leaves blank.
         Core::EventMetadata delivered(eventName, eventData);
         delivered.sendId = event.sendId;
+        // docs/adr/0172, D3: a delayed send of this session's own carries the moment
+        // it came due, which a turn running when it was released is held to.
+        delivered.dueAt = event.dueAt;
         if (isExternal_) {
             delivered.origin = IOProcessorHelper::scxmlOriginOf(sessionId_);
             delivered.sender = sessionId_;

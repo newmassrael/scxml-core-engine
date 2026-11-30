@@ -11,8 +11,10 @@
 #include "events/IEventDispatcher.h"
 #include "events/PlatformEventRaiserHelper.h"
 #include "runtime/StateSnapshot.h"
+#include <algorithm>
 #include <cstdint>
 #include <mutex>
+#include <vector>
 
 namespace SCE {
 
@@ -96,6 +98,14 @@ size_t EventRaiserImpl::cancelEventsForSession(const std::string &senderSessionI
         synchronousQueue_.push(event);
     }
 
+    // ... and what is held for a later turn (docs/adr/0172, D3), which is as queued.
+    const auto before = heldReleases_.size();
+    heldReleases_.erase(
+        std::remove_if(heldReleases_.begin(), heldReleases_.end(),
+                       [&senderSessionId](const HeldRelease &held) { return held.event.sender == senderSessionId; }),
+        heldReleases_.end());
+    cancelledCount += before - heldReleases_.size();
+
     if (cancelledCount > 0) {
         SCE_LOG_INFO("EventRaiserImpl: Cancelled {} queued event(s) from session: {}", cancelledCount, senderSessionId);
     }
@@ -131,6 +141,8 @@ void EventRaiserImpl::shutdown() {
         // Clear synchronous priority queue by creating empty queue and swapping
         std::priority_queue<QueuedEvent, std::vector<QueuedEvent>, QueuedEventComparator> emptySyncQueue;
         synchronousQueue_.swap(emptySyncQueue);
+        heldReleases_.clear();
+        turnReadingMs_.reset();
     }
 
     isRunning_.store(false);
@@ -396,6 +408,7 @@ bool EventRaiserImpl::raiseEventWithPriority(Core::EventMetadata event, EventPri
                     ctx.eventType = EventTypeHelper::classifyEventType(eventName, !isInternal);
                     ctx.typedData = event.typedData;
                     ctx.isExternalQueue = !isInternal;
+                    ctx.dueAt = event.dueAt;
                     EventContextGuard guard(ctx);
 
                     // The same chain bookkeeping the queued path does below:
@@ -443,6 +456,12 @@ bool EventRaiserImpl::raiseEventWithPriority(Core::EventMetadata event, EventPri
     // §scxml-3.13: EXTERNAL events queued when INTERNAL events are pending
     {
         std::lock_guard<std::mutex> lock(synchronousQueueMutex_);
+
+        // docs/adr/0172, D3: a delayed send that came due after the reading of the
+        // turn running now waits for a turn that opens past it.
+        if (holdUntilItsTurn(event, priority)) {
+            return true;
+        }
 
         // Restore original timestamp for snapshot restoration (FIFO order preservation)
         std::chrono::steady_clock::time_point timestamp;
@@ -855,9 +874,60 @@ bool EventRaiserImpl::enqueue(const Core::EventMetadata &event, EventQueue queue
     // — a host handing an event over is not an error handler failing again.
     const EventPriority priority = queue == EventQueue::Internal ? EventPriority::INTERNAL : EventPriority::EXTERNAL;
     std::lock_guard<std::mutex> lock(synchronousQueueMutex_);
+    // docs/adr/0172, D3: a delayed send another thread handed over while a turn
+    // runs is held to that turn's reading as one raised on this thread is.
+    if (holdUntilItsTurn(event, priority)) {
+        return true;
+    }
     synchronousQueue_.emplace(event.name, event.data, priority, event.origin, event.sender, event.sendId,
                               event.invokeId, std::chrono::steady_clock::time_point(), event.typedData);
     return true;
+}
+
+bool EventRaiserImpl::holdUntilItsTurn(const Core::EventMetadata &event, EventPriority priority) {
+    if (!turnReadingMs_ || !event.dueAt || event.dueAt->count() <= *turnReadingMs_) {
+        return false;
+    }
+    SCE_LOG_DEBUG("EventRaiserImpl: '{}' came due at {}ms, after the reading {}ms of the turn running now; held for "
+                  "the next turn",
+                  event.name, event.dueAt->count(), *turnReadingMs_);
+    heldReleases_.push_back(HeldRelease{event, priority});
+    return true;
+}
+
+void EventRaiserImpl::openTurnAt(std::optional<int64_t> readingMs) {
+    std::lock_guard<std::mutex> lock(synchronousQueueMutex_);
+    turnReadingMs_ = readingMs;
+    if (!readingMs || heldReleases_.empty()) {
+        return;
+    }
+    // What came due by this reading joins its queue now, in the order of the
+    // moments it came due (released in that order, so a stable sort keeps it),
+    // as a generated engine's turn dispatches the sends due at its reading.
+    std::stable_sort(heldReleases_.begin(), heldReleases_.end(),
+                     [](const HeldRelease &a, const HeldRelease &b) { return *a.event.dueAt < *b.event.dueAt; });
+    std::vector<HeldRelease> later;
+    for (auto &held : heldReleases_) {
+        if (held.event.dueAt->count() > *readingMs) {
+            later.push_back(std::move(held));
+            continue;
+        }
+        synchronousQueue_.emplace(held.event.name, held.event.data, held.priority, held.event.origin, held.event.sender,
+                                  held.event.sendId, held.event.invokeId, std::chrono::steady_clock::time_point(),
+                                  held.event.typedData);
+    }
+    heldReleases_ = std::move(later);
+}
+
+void EventRaiserImpl::closeTurn() {
+    std::lock_guard<std::mutex> lock(synchronousQueueMutex_);
+    turnReadingMs_.reset();
+}
+
+bool EventRaiserImpl::holdsReleasesDueBy(int64_t nowMs) const {
+    std::lock_guard<std::mutex> lock(synchronousQueueMutex_);
+    return std::any_of(heldReleases_.begin(), heldReleases_.end(),
+                       [nowMs](const HeldRelease &held) { return held.event.dueAt->count() <= nowMs; });
 }
 
 bool EventRaiserImpl::dispatchTaken(const std::string &eventName, const std::function<bool()> &dispatch) {
@@ -923,6 +993,7 @@ void EventRaiserImpl::clearQueue() {
     // Clear the queue by swapping with empty priority_queue
     std::priority_queue<QueuedEvent, std::vector<QueuedEvent>, QueuedEventComparator> emptyQueue;
     synchronousQueue_.swap(emptyQueue);
+    heldReleases_.clear();
 
     SCE_LOG_DEBUG("EventRaiserImpl: Cleared {} queued events for state restoration", clearedCount);
 }

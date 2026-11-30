@@ -15,6 +15,7 @@
 #include <mutex>
 #include <optional>
 #include <queue>
+#include <vector>
 
 namespace SCE {
 
@@ -91,6 +92,9 @@ public:
         // act only at the external-dequeue point — autoforward is the one
         // the spec names — key on this, never on the event's name.
         bool isExternalQueue = false;
+        // docs/adr/0172, D3: the moment a delayed send of the session came due,
+        // which a turn the event reaches through another thread's post is held to.
+        std::optional<std::chrono::milliseconds> dueAt;
 
         void clear() {
             origin.reset();
@@ -100,6 +104,7 @@ public:
             eventType.clear();
             typedData.reset();
             isExternalQueue = false;
+            dueAt.reset();
         }
     };
 
@@ -400,6 +405,28 @@ public:
     void clearQueue();
 
     /**
+     * @brief A turn of the machine opened at `readingMs`, the one reading of the
+     *        clock its delays are counted from (docs/adr/0172, D3)
+     *
+     * A generated engine takes into a turn the delayed sends due at the turn's
+     * reading, and a send that comes due while the turn runs waits for the next
+     * one. This raiser holds the machine to that: from here until `closeTurn`, a
+     * delayed send of the machine's own that its scheduler releases with a due
+     * moment past `readingMs` is held rather than queued, and the sends held
+     * before, due by `readingMs`, are queued now, in the order of their due
+     * moments, behind what the queues hold. None for a turn whose clock could not
+     * be read, which holds nothing.
+     */
+    void openTurnAt(std::optional<int64_t> readingMs);
+
+    /// The turn opened by `openTurnAt` has ended.
+    void closeTurn();
+
+    /// Whether a delayed send held for a later turn is due by `nowMs`: what a
+    /// machine that has just ended a turn opens the next one for.
+    bool holdsReleasesDueBy(int64_t nowMs) const;
+
+    /**
      * @brief Internal method to raise event with specific priority (for W3C SCXML compliance)
      * @param event The event with every field its processor wrote: name, data, sendid,
      *        invokeid, the origin pair and the sender (docs/adr/0090), and typed data.
@@ -521,6 +548,10 @@ public:
         return currentEventContext_.typedData;
     }
 
+    static const std::optional<std::chrono::milliseconds> &getCurrentDueAt() {
+        return currentEventContext_.dueAt;
+    }
+
     mutable std::mutex callbackMutex_;
 
     // Platform-specific event processing helper (Zero Duplication Principle)
@@ -540,6 +571,24 @@ public:
     std::atomic<bool> immediateMode_;
     std::priority_queue<QueuedEvent, std::vector<QueuedEvent>, QueuedEventComparator> synchronousQueue_;
     mutable std::mutex synchronousQueueMutex_;
+
+    /// docs/adr/0172, D3: a delayed send the scheduler released while a turn ran
+    /// that was not due at the turn's reading, with the queue it goes on, in the
+    /// order released (`openTurnAt`). Guarded by `synchronousQueueMutex_`.
+    struct HeldRelease {
+        Core::EventMetadata event;
+        EventPriority priority;
+    };
+
+    std::vector<HeldRelease> heldReleases_;
+    /// The reading the turn running now opened at, none between turns. Guarded by
+    /// `synchronousQueueMutex_`.
+    std::optional<int64_t> turnReadingMs_;
+
+    /// Hold `event`, bound for the queue `priority` names, when it is a delayed
+    /// send due after the reading of the turn running now; whether it was held.
+    /// Called under `synchronousQueueMutex_`.
+    bool holdUntilItsTurn(const Core::EventMetadata &event, EventPriority priority);
 
     // Time-travel debugging support - track last processed event
     std::string lastProcessedEventName_;

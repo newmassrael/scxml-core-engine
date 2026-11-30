@@ -76,6 +76,27 @@ public:
     std::chrono::milliseconds getLogicalTime() const;
     void setLogicalTime(std::chrono::milliseconds timeMs);
 
+    /// What the AUTOMATIC-mode clock reads, in milliseconds since its origin.
+    using ClockSource = std::function<std::chrono::milliseconds()>;
+
+    /**
+     * @brief Read AUTOMATIC-mode time off `source` rather than the steady clock
+     *
+     * The wall-clock path whole — a deadline armed as `now() + delay`, what is due
+     * judged against `now()`, the timer thread's wait — with time a host owns, as
+     * a generated engine is handed `SceClock::Source`: a test moves time by the
+     * amount it names and the verdict depends on nothing the machine it runs on
+     * does. `source` must not go backwards, and its owner calls `clockAdvanced()`
+     * each time it moves it on, which is what wakes the timer thread to release
+     * what fell due. Set before the first `scheduleEvent`.
+     */
+    void setClockSource(ClockSource source);
+
+    /**
+     * @brief The clock source moved on: release what fell due by its new reading
+     */
+    void clockAdvanced();
+
     /**
      * @brief Move the MANUAL-mode logical clock on by `delta` and release what fell due
      *
@@ -159,6 +180,15 @@ private:
     }
 
     size_t processReadyEvents();
+
+    /// What the AUTOMATIC-mode clock reads now: `clockSource_` where one is set,
+    /// the steady clock otherwise, as a point on the queue's time base.
+    std::chrono::steady_clock::time_point wallNow() const;
+
+    /// The moment an entry comes due, in milliseconds on the clock `now()` reads:
+    /// its logical deadline in MANUAL mode, its deadline's whole milliseconds
+    /// otherwise.
+    static std::chrono::milliseconds dueMsOf(const ScheduledEvent &entry, bool manual);
     void requestThreadsStop();
     std::string generateSendId();
     std::chrono::steady_clock::time_point getNextExecutionTime() const;
@@ -236,6 +266,9 @@ private:
     EventExecutionCallback executionCallback_;
     std::atomic<SchedulerMode> mode_{SchedulerMode::AUTOMATIC};
     std::atomic<std::chrono::milliseconds::rep> logicalTime_{0};
+    /// The AUTOMATIC-mode clock a host owns (`setClockSource`), empty for the
+    /// steady clock.
+    ClockSource clockSource_;
 };
 
 }  // namespace SCE

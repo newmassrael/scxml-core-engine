@@ -168,14 +168,35 @@ public:
      * Every read of the turn reads that sample, so an action the turn performs
      * does not change what the turn reads. A call made inside a running turn
      * finds the reading and the sample taken.
+     *
+     * @return Whether this call opened the turn
      */
-    void openTurn();
+    bool openTurn();
 
     /**
      * @brief The call that opened a turn (`openTurn`) has ended, and with it the
      *        turn's reading of the clock
+     *
+     * @return Whether this call closed the turn
      */
-    void closeTurn();
+    bool closeTurn();
+
+    /// The reading of the delay clock the turn running now opened at, in
+    /// milliseconds since that clock's origin; none between turns, or with no
+    /// scheduler to read.
+    std::optional<int64_t> turnReading() const {
+        return turnNowMs_;
+    }
+
+    /**
+     * @brief The turn's reading, when it was taken off `scheduler`; none between
+     *        turns and for another scheduler, whose clock it is no reading of
+     */
+    std::optional<int64_t> turnReadingOn(const std::shared_ptr<IEventScheduler> &scheduler) const;
+
+    /// What the delay clock reads now, in milliseconds since its origin; none with
+    /// no scheduler.
+    std::optional<int64_t> clockReading() const;
 
 private:
     IScriptEngine &scriptEngine_;

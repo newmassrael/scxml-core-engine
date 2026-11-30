@@ -1424,20 +1424,37 @@ void ActionExecutorImpl::readTurnSampleDeclaration() {
     turnInputs_ = std::move(inputs);
 }
 
-std::optional<std::chrono::milliseconds>
-ActionExecutorImpl::dueInTurn(std::chrono::milliseconds delay,
-                              const std::shared_ptr<IEventScheduler> &scheduler) const {
+std::optional<int64_t> ActionExecutorImpl::turnReadingOn(const std::shared_ptr<IEventScheduler> &scheduler) const {
     if (!turnNowMs_ || !scheduler || scheduler != turnClock_) {
         return std::nullopt;
     }
-    return std::chrono::milliseconds(*turnNowMs_) + delay;
+    return turnNowMs_;
 }
 
-void ActionExecutorImpl::openTurn() {
+std::optional<int64_t> ActionExecutorImpl::clockReading() const {
+    const auto scheduler = delayScheduler();
+    if (!scheduler) {
+        return std::nullopt;
+    }
+    const auto reading = scheduler->now().count();
+    return reading > 0 ? static_cast<int64_t>(reading) : 0;
+}
+
+std::optional<std::chrono::milliseconds>
+ActionExecutorImpl::dueInTurn(std::chrono::milliseconds delay,
+                              const std::shared_ptr<IEventScheduler> &scheduler) const {
+    const auto reading = turnReadingOn(scheduler);
+    if (!reading) {
+        return std::nullopt;
+    }
+    return std::chrono::milliseconds(*reading) + delay;
+}
+
+bool ActionExecutorImpl::openTurn() {
     // docs/adr/0172, D2 and D3: a turn reads its clock once, and is sampled once,
     // by the call that opens it.
     if (turnsOpen_++ > 0) {
-        return;
+        return false;
     }
     // The reading every delay of the turn is counted from (`dueInTurn`), as a
     // generated engine's turn reads its clock once: read per statement, a host
@@ -1445,12 +1462,9 @@ void ActionExecutorImpl::openTurn() {
     // send the earlier deadline, and they came due in the order the host's
     // scheduler made rather than the order the document wrote.
     turnClock_ = delayScheduler();
-    if (turnClock_) {
-        const auto reading = turnClock_->now().count();
-        turnNowMs_ = reading > 0 ? static_cast<int64_t>(reading) : 0;
-    }
+    turnNowMs_ = clockReading();
     if (!turnInputs_) {
-        return;
+        return true;
     }
     // D3: the instant is that reading; with no scheduler no delay can be armed, and
     // the reading is the clock's epoch.
@@ -1478,13 +1492,16 @@ void ActionExecutorImpl::openTurn() {
         SCE_LOG_ERROR("ActionExecutorImpl: the turn's sample of session '{}' was not written: {}", sessionId_,
                       written.getErrorMessage());
     }
+    return true;
 }
 
-void ActionExecutorImpl::closeTurn() {
+bool ActionExecutorImpl::closeTurn() {
     if (turnsOpen_ > 0 && --turnsOpen_ == 0) {
         turnNowMs_.reset();
         turnClock_.reset();
+        return true;
     }
+    return false;
 }
 
 bool ActionExecutorImpl::executeNativeAction(const NativeAction &action) {

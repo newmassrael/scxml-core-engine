@@ -103,7 +103,7 @@ std::future<std::string> EventSchedulerImpl::scheduleEvent(const EventDescriptor
     const auto logicalDue = event.dueAt ? *event.dueAt : currentLogicalTime + delay;
     const auto executeAt = manual        ? logicalTimePoint(logicalDue)
                            : event.dueAt ? std::chrono::steady_clock::time_point{} + *event.dueAt
-                                         : std::chrono::steady_clock::now() + delay;
+                                         : wallNow() + delay;
     uint64_t sequenceNum = eventSequenceCounter_.fetch_add(1, std::memory_order_relaxed);
 
     auto scheduledEvent =
@@ -357,6 +357,17 @@ void EventSchedulerImpl::executeScheduledEvent(const ScheduledEventPtr &eventPtr
 
         EventDescriptor eventWithTimestamp = std::move(eventPtr->event);
         eventWithTimestamp.logicalExecuteTime = eventPtr->logicalExecuteTime;
+        // docs/adr/0172, D3: for a send a document delayed, the moment it came due, on
+        // the clock `now()` reads, which the session it is delivered to holds it to: a
+        // turn takes only what was due at the reading it opened with. An entry armed
+        // with no delay (a platform event queued through the scheduler) is no delayed
+        // send, and carries none.
+        if (eventPtr->originalDelay.count() > 0) {
+            eventWithTimestamp.dueAt =
+                dueMsOf(*eventPtr, mode_.load(std::memory_order_acquire) == SchedulerMode::MANUAL);
+        } else {
+            eventWithTimestamp.dueAt.reset();
+        }
 
         bool success = executionCallback_(eventWithTimestamp, eventPtr->target, eventPtr->sendId);
 
@@ -373,7 +384,7 @@ void EventSchedulerImpl::executeScheduledEvent(const ScheduledEventPtr &eventPtr
 
 size_t EventSchedulerImpl::processReadyEvents() {
     std::vector<ScheduledEventPtr> readyEvents;
-    auto now = std::chrono::steady_clock::now();
+    auto now = wallNow();
 
     std::unique_lock<std::shared_mutex> lock(mutex_);
 
@@ -534,14 +545,25 @@ void EventSchedulerImpl::timerThreadMain() {
             SCE_LOG_DEBUG("EventSchedulerImpl: No events scheduled, waiting for notification");
             timerCondition_.wait(lock, [&] { return shutdownRequested_.load() || !executionQueue_.empty(); });
         } else {
-            auto now = std::chrono::steady_clock::now();
+            auto now = wallNow();
             if (nextExecutionTime > now) {
                 auto waitTime = std::chrono::duration_cast<std::chrono::milliseconds>(nextExecutionTime - now);
                 SCE_LOG_DEBUG("EventSchedulerImpl: Waiting {}ms for next event", waitTime.count());
 
-                timerCondition_.wait_until(lock, nextExecutionTime, [&] {
-                    return shutdownRequested_.load() || nextEventTime_ < nextExecutionTime;
-                });
+                if (clockSource_) {
+                    // A clock a host owns moves when the host says so (`clockAdvanced`),
+                    // not with the wall, so the wait is for that word and not for a
+                    // moment of the steady clock.
+                    timerCondition_.wait(lock, [&] {
+                        return shutdownRequested_.load() || nextEventTime_ < nextExecutionTime ||
+                               wallNow() >= nextExecutionTime ||
+                               mode_.load(std::memory_order_acquire) == SchedulerMode::MANUAL;
+                    });
+                } else {
+                    timerCondition_.wait_until(lock, nextExecutionTime, [&] {
+                        return shutdownRequested_.load() || nextEventTime_ < nextExecutionTime;
+                    });
+                }
             }
         }
 
@@ -636,10 +658,42 @@ std::chrono::steady_clock::time_point EventSchedulerImpl::getNextExecutionTimeUn
     return executionQueue_.begin()->first.executeAt;
 }
 
+std::chrono::steady_clock::time_point EventSchedulerImpl::wallNow() const {
+    if (clockSource_) {
+        return std::chrono::steady_clock::time_point{} + clockSource_();
+    }
+    return std::chrono::steady_clock::now();
+}
+
+std::chrono::milliseconds EventSchedulerImpl::dueMsOf(const ScheduledEvent &entry, bool manual) {
+    if (manual) {
+        return entry.logicalExecuteTime;
+    }
+    // Whole milliseconds, rounded down: the reading of a turn opened once the entry
+    // was released, also rounded down, is never below it.
+    return std::chrono::duration_cast<std::chrono::milliseconds>(entry.executeAt.time_since_epoch());
+}
+
+void EventSchedulerImpl::setClockSource(ClockSource source) {
+    std::unique_lock<std::shared_mutex> lock(mutex_);
+    clockSource_ = std::move(source);
+}
+
+void EventSchedulerImpl::clockAdvanced() {
+#if SCE_HAS_THREADS
+    {
+        // Taken and released so the timer thread is either before its predicate,
+        // and reads the new time, or waiting, and is woken: no word is lost between.
+        std::unique_lock<std::shared_mutex> lock(mutex_);
+    }
+    timerCondition_.notify_all();
+#endif
+}
+
 std::vector<ScheduledEventInfo> EventSchedulerImpl::getScheduledEvents() const {
     std::vector<ScheduledEventInfo> result;
     const bool manual = mode_.load(std::memory_order_acquire) == SchedulerMode::MANUAL;
-    const auto now = std::chrono::steady_clock::now();
+    const auto now = wallNow();
     const auto logicalNow = std::chrono::milliseconds(logicalTime_.load(std::memory_order_acquire));
 
     std::shared_lock<std::shared_mutex> lock(mutex_);
@@ -738,7 +792,7 @@ std::chrono::milliseconds EventSchedulerImpl::now() const {
     if (mode_.load(std::memory_order_acquire) == SchedulerMode::MANUAL) {
         return getLogicalTime();
     }
-    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch());
+    return std::chrono::duration_cast<std::chrono::milliseconds>(wallNow().time_since_epoch());
 }
 
 void EventSchedulerImpl::setLogicalTime(std::chrono::milliseconds timeMs) {
