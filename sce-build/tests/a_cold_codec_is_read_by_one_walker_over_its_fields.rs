@@ -802,8 +802,9 @@ fn a_cold_variant_whose_arms_are_tables_is_a_table_and_says_why_another_is_not()
 /// nibble) and every other byte string is held to its bound by its type
 /// (docs/adr/0077 section 3), so each encode returns the sink's error alone and
 /// no write of them is kept printed because it may refuse. The init is no
-/// table, a gate group holding the fields its input `S` decides; the
-/// declarations and the open are tables whose value says an input its embedded
+/// table, a gate group holding the fields its input `S` decides, and so is the
+/// queryable's declaration, whose `Z` decides its extension's two fields; the
+/// other declarations and the open are tables whose value says an input its embedded
 /// key expression or its gated fields derive, which the writer is not handed.
 #[test]
 fn the_session_and_declaration_bodies_refuse_no_value_and_say_why_they_are_printed() {
@@ -849,8 +850,9 @@ fn the_session_and_declaration_bodies_refuse_no_value_and_say_why_they_are_print
             "{name} keeps its write printed as one that may refuse: {said:?}"
         );
         match name {
-            // `S` gates `sn_res` and `batch_size`, held as one group.
-            "codec_zenoh_init_body" => assert_eq!(
+            // `S` gates `sn_res` and `batch_size`, and `Z` the queryable's
+            // `ext_type` and `ext_value`, each pair held as one group.
+            "codec_zenoh_init_body" | "codec_zenoh_decl_queryable" => assert_eq!(
                 said.as_slice(),
                 [ColdCodec::Printed {
                     codec: name.to_string(),
