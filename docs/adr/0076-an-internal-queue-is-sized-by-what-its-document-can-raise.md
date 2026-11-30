@@ -5,6 +5,10 @@
 - Amended by: ADR 0167 (accepted 2026-11-29), decision 2: under `sce-static` an `<sce:action>`'s failed argument and a
   `<send>`'s failed `<param>` each raise one `error.execution` and end their block, and the message is not sent
   (§scxml-4.9, §scxml-6.2), so a loop's count of such errors falls from its passes times its actions to one.
+- Amended by: ADR 0168 (stage 2, step 3, 2026-11-30): a depth is proven too where every transition that takes an
+  event the internal queue can hold starts a microstep that enqueues nothing (judged over every state below the
+  transition's domain), no eventless microstep enqueues anything and no guard of a transition with an event can fail,
+  since a dequeued internal event then adds nothing to the queue.
 - Amends: the per-document event-queue capacity (`<scxml sce:capacity>`, SCE Protocol-Synthesis
   RFC §synth-5-L item C3), ADR 0068 (the queues hold event numbers).
 - Evidence: the consumer's T2G client image, where each queue of a document that declares no

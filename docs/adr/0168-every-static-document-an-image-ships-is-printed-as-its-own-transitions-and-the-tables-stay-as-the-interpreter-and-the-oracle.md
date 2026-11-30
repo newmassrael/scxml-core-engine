@@ -297,6 +297,33 @@ machine's `process_event` is the same 154 instructions on both sides.
 in these images in the compiled form, so the step is held to "no axis worse" and meets it; the gain it was built for is
 the transport chart's, measured when that chart ships compiled.
 
+##### Step 3, internal events and eventless transitions, as built (2026-11-30)
+
+Recorded as built, before its measurement; it states no verdict.
+
+- **Entered the class.** Eventless transitions (each state's cell of the null event), `<raise>`, and a `<send>` at once
+  to `#_internal` with no data and no computed argument, of an event that is no error event; and a document whose
+  internal queue has a depth the generator proves (ADR 0076), whatever that depth is. The printed body completes
+  Appendix D's macrostep as `Engine`'s main loop does: after the entry into the initial configuration and around each
+  external event a host call or a tick takes, the eventless transitions enabled and then the internal queue's events,
+  each through the door and the selection, until neither is left, the run ends, or `MAX_MACROSTEP_MICROSTEPS` is spent.
+  The run keeps the policy's `InternalQueue`, filled by the engine's own internal enqueue, and the budget, in
+  `CompiledQueue`; a reactive machine keeps `Unqueued`, of no size. Each content function of a machine that keeps
+  time or completes a macrostep is handed the run as `engine`, which step 2 handed the clock alone.
+- **The engine's answers mirrored.** The budget is one count for both branches, cleared where an external event is
+  taken, and a macrostep stopped at it stays stopped, its events queued, until then. A start empties neither the
+  internal queue nor the budget, as `Engine::initialize` empties neither. The macrostep is completed before an external
+  event is taken as well as after, so a run that ends there counts the event as never looked at. A raise past a proven
+  depth stops a build with debug assertions and a bare-metal queue, as `Engine::raise` does.
+- **Still refused, by name.** Content that can fail (`error.execution`), `<foreach>`, a raise or send of an error
+  event, a send at once with no target (it reaches the external queue), a send carrying data, a guard of an eventless
+  transition that reads a payload, a `<final>` below the `<scxml>` element, invocations, `<donedata>`, and a document
+  whose internal queue has no proven depth.
+- **The analysis widened.** ADR 0076 proved a depth only where no transition takes an event the internal queue can
+  hold. It now proves one too where every transition that takes one starts a microstep that enqueues nothing (judged
+  over every state below the transition's domain), no eventless microstep enqueues anything and no guard of a
+  transition with an event can fail: the queue then holds what the microsteps before the first dequeue raised.
+
 ##### Why the shell is shared
 
 Partial evaluation removes what depends on the program, and the residual program calls what does not. The table
