@@ -1916,6 +1916,14 @@ name = "generate_with_imports"
 path = "tests/generate_with_imports.rs"
 required-features = ["cli"]
 
+# docs/adr/0174: `generate --extern` and `check --extern`, and the two crates the
+# first writes compiled together by `rustc`. It runs `sce-codegen`, so it carries
+# the `cli` gate.
+[[test]]
+name = "an_extern_unit_is_held_to_its_document_where_both_compile"
+path = "tests/an_extern_unit_is_held_to_its_document_where_both_compile.rs"
+required-features = ["cli"]
+
 # A selection of features (ADR 0057 §6): `generate --features`, `check
 # --features` and `project`. It runs `sce-codegen`, so it carries the `cli`
 # gate.
