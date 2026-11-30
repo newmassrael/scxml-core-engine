@@ -363,6 +363,15 @@ impl<'f, H: CodecZenohLocatorHook<'f>> ::sce_forge_runtime::codec::ListWalkWith<
     }
 }
 
+/// The number each carrier of `CodecZenohLocator` holds, by its place among its
+/// fields: what the scan of a chain of it reads its rule's ranges off
+/// (docs/adr/0173).
+impl<'a> ::sce_forge_runtime::codec::EntryCarriers for CodecZenohLocatorView<'a> {
+    #[inline]
+    fn carrier(&self, _field: u8) -> u64 {
+        0
+    }
+}
 // `CodecZenohLocator` holds no bounded list, embedded body or variant, so a
 // view of it would hold what it holds. Its view is the codec itself under the
 // name every codec's view has, which lets a codec that embeds, lists or

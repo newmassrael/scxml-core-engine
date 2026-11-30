@@ -605,6 +605,18 @@ impl<'f, H: CodecZenohPushBodyHook<'f>> ::sce_forge_runtime::codec::ListWalkWith
     }
 }
 
+/// The number each carrier of `CodecZenohPushBody` holds, by its place among its
+/// fields: what the scan of a chain of it reads its rule's ranges off
+/// (docs/adr/0173).
+impl ::sce_forge_runtime::codec::EntryCarriers for CodecZenohPushBodyView {
+    #[inline]
+    fn carrier(&self, field: u8) -> u64 {
+        match field {
+            0 => u64::from(self.header),
+            _ => 0,
+        }
+    }
+}
 // `CodecZenohPushBodyView` is what a decode of `CodecZenohPushBody` learned, not a
 // copy of what the wire repeated: a scalar, a string or a bytes field is held
 // as `CodecZenohPushBody` holds it, an embedded body or a variant arm as its

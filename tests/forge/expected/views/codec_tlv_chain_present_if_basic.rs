@@ -407,6 +407,18 @@ impl<'f, H: CodecTlvChainPresentIfBasicHook<'f>> ::sce_forge_runtime::codec::Lis
     }
 }
 
+/// The number each carrier of `CodecTlvChainPresentIfBasic` holds, by its place among its
+/// fields: what the scan of a chain of it reads its rule's ranges off
+/// (docs/adr/0173).
+impl<'a> ::sce_forge_runtime::codec::EntryCarriers for CodecTlvChainPresentIfBasicView<'a> {
+    #[inline]
+    fn carrier(&self, field: u8) -> u64 {
+        match field {
+            0 => u64::from(self.carrier),
+            _ => 0,
+        }
+    }
+}
 // `CodecTlvChainPresentIfBasicView` is what a decode of `CodecTlvChainPresentIfBasic` learned, not a
 // copy of what the wire repeated: a scalar, a string or a bytes field is held
 // as `CodecTlvChainPresentIfBasic` holds it, an embedded body or a variant arm as its
@@ -421,10 +433,20 @@ impl<'f, H: CodecTlvChainPresentIfBasicHook<'f>> ::sce_forge_runtime::codec::Lis
 #[allow(dead_code)]
 pub type CodecTlvChainPresentIfBasicEntriesWalk = super::codec_tlv_entry::CodecTlvEntryWalk;
 
-impl<'b> ::sce_forge_runtime::codec::ChainScanRule<super::codec_tlv_entry::CodecTlvEntryView<'b>> for CodecTlvChainPresentIfBasicEntriesChain {
-    const SITE: ::sce_forge_runtime::codec::ChainSite = ::sce_forge_runtime::codec::ChainSite { codec: "codec_tlv_chain_present_if_basic", field: "entries" };
-}
-
+/// How a view scans the chain `entries` (docs/adr/0173): where it ends,
+/// its depth, the bits of its entry's carrier that end it and the site its
+/// entries are shown to a hook at, as data the runtime's one scan reads.
+static CODEC_TLV_CHAIN_PRESENT_IF_BASIC_ENTRIES_SCAN: ::sce_forge_runtime::codec::ChainScanTable = ::sce_forge_runtime::codec::ChainScanTable::new(
+    ::sce_forge_runtime::codec::ChainSite { codec: "codec_tlv_chain_present_if_basic", field: "entries" },
+    ::sce_forge_runtime::codec::ChainTable::new(
+        ::sce_forge_runtime::codec::ChainEnd::Frame,
+        Some(4),
+        ::sce_forge_runtime::codec::Span::range(0, 0),
+        &[],
+        0,
+    ),
+    0,
+);
 #[allow(dead_code)]
 #[derive(Default, Debug, Clone, PartialEq)]
 pub struct CodecTlvChainPresentIfBasicView<'a> {
@@ -493,7 +515,7 @@ impl<'a> CodecTlvChainPresentIfBasicView<'a> {
         let entries: Option<Bounded<ListView<'a, super::codec_tlv_entry::CodecTlvEntryWalk, 0>, 4>>;
         if (carrier & 0x01u8) != 0 {
             let _rest = cursor.rest();
-            let _count = ::sce_forge_runtime::codec::walk_chain::<super::codec_tlv_entry::CodecTlvEntryWalk, CodecTlvChainPresentIfBasicEntriesChain, _, 0>(cursor, _hook, ::sce_forge_runtime::codec::ChainScan { args: [] });
+            let _count = ::sce_forge_runtime::codec::walk_chain_with::<super::codec_tlv_entry::CodecTlvEntryWalk, _, 0>(cursor, &CODEC_TLV_CHAIN_PRESENT_IF_BASIC_ENTRIES_SCAN, _hook, ::sce_forge_runtime::codec::ChainScan { args: [] });
             entries = cursor.settle(Bounded::new(ListView::new(_rest, _count, [])).ok_or(CodecError::TooManyElements).map(Some));
         } else {
             entries = None;

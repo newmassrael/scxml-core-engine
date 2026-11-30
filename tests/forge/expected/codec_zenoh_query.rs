@@ -525,6 +525,18 @@ impl<'f, H: CodecZenohQueryHook<'f>> ::sce_forge_runtime::codec::ListWalkWith<'f
     }
 }
 
+/// The number each carrier of `CodecZenohQuery` holds, by its place among its
+/// fields: what the scan of a chain of it reads its rule's ranges off
+/// (docs/adr/0173).
+impl<'a> ::sce_forge_runtime::codec::EntryCarriers for CodecZenohQueryView<'a> {
+    #[inline]
+    fn carrier(&self, field: u8) -> u64 {
+        match field {
+            0 => u64::from(self.header),
+            _ => 0,
+        }
+    }
+}
 // `CodecZenohQueryView` is what a decode of `CodecZenohQuery` learned, not a
 // copy of what the wire repeated: a scalar, a string or a bytes field is held
 // as `CodecZenohQuery` holds it, an embedded body or a variant arm as its
@@ -539,10 +551,20 @@ impl<'f, H: CodecZenohQueryHook<'f>> ::sce_forge_runtime::codec::ListWalkWith<'f
 #[allow(dead_code)]
 pub type CodecZenohQueryExtensionsWalk = super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk;
 
-impl<'b> ::sce_forge_runtime::codec::ChainScanRule<super::codec_zenoh_ext_entry::CodecZenohExtEntryView<'b>> for CodecZenohQueryExtensionsChain {
-    const SITE: ::sce_forge_runtime::codec::ChainSite = ::sce_forge_runtime::codec::ChainSite { codec: "codec_zenoh_query", field: "extensions" };
-}
-
+/// How a view scans the chain `extensions` (docs/adr/0173): where it ends,
+/// its depth, the bits of its entry's carrier that end it and the site its
+/// entries are shown to a hook at, as data the runtime's one scan reads.
+static CODEC_ZENOH_QUERY_EXTENSIONS_SCAN: ::sce_forge_runtime::codec::ChainScanTable = ::sce_forge_runtime::codec::ChainScanTable::new(
+    ::sce_forge_runtime::codec::ChainSite { codec: "codec_zenoh_query", field: "extensions" },
+    ::sce_forge_runtime::codec::ChainTable::new(
+        ::sce_forge_runtime::codec::ChainEnd::Frame,
+        None,
+        ::sce_forge_runtime::codec::Span::range(0, 0),
+        &[],
+        0,
+    ),
+    0,
+);
 #[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct CodecZenohQueryView<'a> {
@@ -646,7 +668,7 @@ impl<'a> CodecZenohQueryView<'a> {
         let extensions: Option<Bounded<ListView<'a, super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk, 0>, { usize::MAX }>>;
         if (header & 0x80u8) != 0 {
             let _rest = cursor.rest();
-            let _count = ::sce_forge_runtime::codec::walk_chain::<super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk, CodecZenohQueryExtensionsChain, _, 0>(cursor, _hook, ::sce_forge_runtime::codec::ChainScan { args: [] });
+            let _count = ::sce_forge_runtime::codec::walk_chain_with::<super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk, _, 0>(cursor, &CODEC_ZENOH_QUERY_EXTENSIONS_SCAN, _hook, ::sce_forge_runtime::codec::ChainScan { args: [] });
             extensions = cursor.settle(Bounded::new(ListView::new(_rest, _count, [])).ok_or(CodecError::TooManyElements).map(Some));
         } else {
             extensions = None;

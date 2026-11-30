@@ -830,6 +830,18 @@ impl<'f, H: CodecZenohValueEntryHook<'f>> ::sce_forge_runtime::codec::ListWalkWi
     }
 }
 
+/// The number each carrier of `CodecZenohValueEntry` holds, by its place among its
+/// fields: what the scan of a chain of it reads its rule's ranges off
+/// (docs/adr/0173).
+impl<'a> ::sce_forge_runtime::codec::EntryCarriers for CodecZenohValueEntryView<'a> {
+    #[inline]
+    fn carrier(&self, field: u8) -> u64 {
+        match field {
+            0 => u64::from(self.header),
+            _ => 0,
+        }
+    }
+}
 // `CodecZenohValueEntryView` is what a decode of `CodecZenohValueEntry` learned, not a
 // copy of what the wire repeated: a scalar, a string or a bytes field is held
 // as `CodecZenohValueEntry` holds it, an embedded body or a variant arm as its

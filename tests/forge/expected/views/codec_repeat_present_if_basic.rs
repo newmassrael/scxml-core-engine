@@ -414,6 +414,18 @@ impl<'f, H: CodecRepeatPresentIfBasicHook<'f>> ::sce_forge_runtime::codec::ListW
     }
 }
 
+/// The number each carrier of `CodecRepeatPresentIfBasic` holds, by its place among its
+/// fields: what the scan of a chain of it reads its rule's ranges off
+/// (docs/adr/0173).
+impl<'a> ::sce_forge_runtime::codec::EntryCarriers for CodecRepeatPresentIfBasicView<'a> {
+    #[inline]
+    fn carrier(&self, field: u8) -> u64 {
+        match field {
+            0 => u64::from(self.carrier),
+            _ => 0,
+        }
+    }
+}
 // `CodecRepeatPresentIfBasicView` is what a decode of `CodecRepeatPresentIfBasic` learned, not a
 // copy of what the wire repeated: a scalar, a string or a bytes field is held
 // as `CodecRepeatPresentIfBasic` holds it, an embedded body or a variant arm as its

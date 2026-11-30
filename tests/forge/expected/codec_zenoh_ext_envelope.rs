@@ -383,6 +383,15 @@ impl<'f, H: CodecZenohExtEnvelopeHook<'f>> ::sce_forge_runtime::codec::ListWalkW
     }
 }
 
+/// The number each carrier of `CodecZenohExtEnvelope` holds, by its place among its
+/// fields: what the scan of a chain of it reads its rule's ranges off
+/// (docs/adr/0173).
+impl<'a> ::sce_forge_runtime::codec::EntryCarriers for CodecZenohExtEnvelopeView<'a> {
+    #[inline]
+    fn carrier(&self, _field: u8) -> u64 {
+        0
+    }
+}
 // `CodecZenohExtEnvelopeView` is what a decode of `CodecZenohExtEnvelope` learned, not a
 // copy of what the wire repeated: a scalar, a string or a bytes field is held
 // as `CodecZenohExtEnvelope` holds it, an embedded body or a variant arm as its
@@ -397,14 +406,20 @@ impl<'f, H: CodecZenohExtEnvelopeHook<'f>> ::sce_forge_runtime::codec::ListWalkW
 #[allow(dead_code)]
 pub type CodecZenohExtEnvelopeExtensionsWalk = super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk;
 
-impl<'b> ::sce_forge_runtime::codec::ChainScanRule<super::codec_zenoh_ext_entry::CodecZenohExtEntryView<'b>> for CodecZenohExtEnvelopeExtensionsChain {
-    const SITE: ::sce_forge_runtime::codec::ChainSite = ::sce_forge_runtime::codec::ChainSite { codec: "codec_zenoh_ext_envelope", field: "extensions" };
-
-    fn follows(_e: &super::codec_zenoh_ext_entry::CodecZenohExtEntryView<'b>) -> bool {
-        _e.z()
-    }
-}
-
+/// How a view scans the chain `extensions` (docs/adr/0173): where it ends,
+/// its depth, the bits of its entry's carrier that end it and the site its
+/// entries are shown to a hook at, as data the runtime's one scan reads.
+static CODEC_ZENOH_EXT_ENVELOPE_EXTENSIONS_SCAN: ::sce_forge_runtime::codec::ChainScanTable = ::sce_forge_runtime::codec::ChainScanTable::new(
+    ::sce_forge_runtime::codec::ChainSite { codec: "codec_zenoh_ext_envelope", field: "extensions" },
+    ::sce_forge_runtime::codec::ChainTable::new(
+        ::sce_forge_runtime::codec::ChainEnd::Flag,
+        None,
+        ::sce_forge_runtime::codec::Span::range(7, 1),
+        &[],
+        0,
+    ),
+    0,
+);
 #[allow(dead_code)]
 #[derive(Default, Debug, Clone, PartialEq)]
 pub struct CodecZenohExtEnvelopeView<'a> {
@@ -473,7 +488,7 @@ impl<'a> CodecZenohExtEnvelopeView<'a> {
         let extensions: Bounded<::sce_forge_runtime::codec::NonEmptyListView<'a, super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk, 0>, { usize::MAX }, 1>;
         {
             let _rest = cursor.rest();
-            let _count = ::sce_forge_runtime::codec::walk_chain::<super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk, CodecZenohExtEnvelopeExtensionsChain, _, 0>(cursor, _hook, ::sce_forge_runtime::codec::ChainScan { args: [] });
+            let _count = ::sce_forge_runtime::codec::walk_chain_with::<super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk, _, 0>(cursor, &CODEC_ZENOH_EXT_ENVELOPE_EXTENSIONS_SCAN, _hook, ::sce_forge_runtime::codec::ChainScan { args: [] });
             extensions = cursor.settle(::sce_forge_runtime::codec::NonEmptyListView::from_scan(ListView::new(_rest, _count, [])).ok_or(CodecError::NeedMoreBytes).and_then(|_l| Bounded::new(_l).ok_or(CodecError::TooManyElements)));
         }
         Self {

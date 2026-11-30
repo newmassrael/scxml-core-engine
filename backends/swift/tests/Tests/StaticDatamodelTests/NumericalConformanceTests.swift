@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: b16c58ba00a5d352731efd43e8ca03805528aeaecb08347ef3e34ee6061117ff
+// source-hash: 81725959fd8174429289ff76ad8a016b5aa69a9c9ed6c58271d3d69375cbed03
 // source: ./
 
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
@@ -7103,6 +7103,41 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         #expect(cursor.remaining == 0, "codec_chain_prev_tail_gated source 1: the decode left bytes of the frame unread")
         #expect(decoded.head == value.head, "codec_chain_prev_tail_gated source 0: the decode presents another head")
         #expect(decoded.entries == value.entries, "codec_chain_prev_tail_gated source 1: the decode presents another entries")
+    }
+
+
+}
+
+// MARK: - codec: codec_chain_admit_entry
+
+@Test func codecChainAdmitEntryMatchesReference() throws {
+
+    // Compile-only probe: the oracle holds no case this fixture's field shape can express.
+    _ = CodecChainAdmitEntry.frameLength
+
+    do {
+        let value = CodecChainAdmitEntry(header: 1, value: 5)
+        var sink = BytesSink()
+        try CodecChainAdmitEntry.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [1, 5]
+        #expect(sink.bytes == expected, "codec_chain_admit_entry source 0: the kind 1, unmarked")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecChainAdmitEntry.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_chain_admit_entry source 0: the decode left bytes of the frame unread")
+        #expect(decoded.header == value.header, "codec_chain_admit_entry source 0: the decode presents another header")
+        #expect(decoded.value == value.value, "codec_chain_admit_entry source 1: the decode presents another value")
+    }
+    do {
+        let value = CodecChainAdmitEntry(header: 147, value: 255)
+        var sink = BytesSink()
+        try CodecChainAdmitEntry.encodeSource(value, into: &sink)
+        let expected: [UInt8] = [147, 255]
+        #expect(sink.bytes == expected, "codec_chain_admit_entry source 1: the kind 3 marked mandatory, Z set")
+        var cursor = SceCursor(sink.bytes)
+        let decoded = try CodecChainAdmitEntry.decode(&cursor)
+        #expect(cursor.remaining == 0, "codec_chain_admit_entry source 1: the decode left bytes of the frame unread")
+        #expect(decoded.header == value.header, "codec_chain_admit_entry source 0: the decode presents another header")
+        #expect(decoded.value == value.value, "codec_chain_admit_entry source 1: the decode presents another value")
     }
 
 

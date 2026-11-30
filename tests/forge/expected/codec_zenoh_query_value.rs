@@ -398,6 +398,15 @@ impl<'f, H: CodecZenohQueryValueHook<'f>> ::sce_forge_runtime::codec::ListWalkWi
     }
 }
 
+/// The number each carrier of `CodecZenohQueryValue` holds, by its place among its
+/// fields: what the scan of a chain of it reads its rule's ranges off
+/// (docs/adr/0173).
+impl<'a> ::sce_forge_runtime::codec::EntryCarriers for CodecZenohQueryValueView<'a> {
+    #[inline]
+    fn carrier(&self, _field: u8) -> u64 {
+        0
+    }
+}
 // `CodecZenohQueryValueView` is what a decode of `CodecZenohQueryValue` learned, not a
 // copy of what the wire repeated: a scalar, a string or a bytes field is held
 // as `CodecZenohQueryValue` holds it, an embedded body or a variant arm as its
@@ -428,6 +437,8 @@ impl<'f, H: super::codec_zenoh_value_entry::CodecZenohValueEntryHook<'f>> ::sce_
     }
 }
 
+// The scan of `exts` reads this rule as a type and not as data: the chain carries a test of an entry's identifier to the next entry, which is no bit range of a carrier
+// (docs/adr/0173).
 impl<'b> ::sce_forge_runtime::codec::ChainScanRule<super::codec_zenoh_value_entry::CodecZenohValueEntryView<'b>> for CodecZenohQueryValueExtsChain {
     const SITE: ::sce_forge_runtime::codec::ChainSite = ::sce_forge_runtime::codec::ChainSite { codec: "codec_zenoh_query_value", field: "exts" };
 

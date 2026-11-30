@@ -418,6 +418,15 @@ impl<'f, H: CodecZenohDeclQueryableHook<'f>> ::sce_forge_runtime::codec::ListWal
     }
 }
 
+/// The number each carrier of `CodecZenohDeclQueryable` holds, by its place among its
+/// fields: what the scan of a chain of it reads its rule's ranges off
+/// (docs/adr/0173).
+impl<'a> ::sce_forge_runtime::codec::EntryCarriers for CodecZenohDeclQueryableView<'a> {
+    #[inline]
+    fn carrier(&self, _field: u8) -> u64 {
+        0
+    }
+}
 // `CodecZenohDeclQueryableView` is what a decode of `CodecZenohDeclQueryable` learned, not a
 // copy of what the wire repeated: a scalar, a string or a bytes field is held
 // as `CodecZenohDeclQueryable` holds it, an embedded body or a variant arm as its

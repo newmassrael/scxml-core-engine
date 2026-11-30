@@ -458,6 +458,18 @@ impl<'f, H: CodecChainPrevCarrierHook<'f>> ::sce_forge_runtime::codec::ListWalkW
     }
 }
 
+/// The number each carrier of `CodecChainPrevCarrier` holds, by its place among its
+/// fields: what the scan of a chain of it reads its rule's ranges off
+/// (docs/adr/0173).
+impl<'a> ::sce_forge_runtime::codec::EntryCarriers for CodecChainPrevCarrierView<'a> {
+    #[inline]
+    fn carrier(&self, field: u8) -> u64 {
+        match field {
+            0 => u64::from(self.head),
+            _ => 0,
+        }
+    }
+}
 // `CodecChainPrevCarrierView` is what a decode of `CodecChainPrevCarrier` learned, not a
 // copy of what the wire repeated: a scalar, a string or a bytes field is held
 // as `CodecChainPrevCarrier` holds it, an embedded body or a variant arm as its
@@ -488,6 +500,8 @@ impl<'f, H: super::codec_chain_prev_entry::CodecChainPrevEntryHook<'f>> ::sce_fo
     }
 }
 
+// The scan of `entries` reads this rule as a type and not as data: the chain carries a test of an entry's identifier to the next entry, which is no bit range of a carrier
+// (docs/adr/0173).
 impl ::sce_forge_runtime::codec::ChainScanRule<super::codec_chain_prev_entry::CodecChainPrevEntryView> for CodecChainPrevCarrierEntriesChain {
     const SITE: ::sce_forge_runtime::codec::ChainSite = ::sce_forge_runtime::codec::ChainSite { codec: "codec_chain_prev_carrier", field: "entries" };
 
