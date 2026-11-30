@@ -265,6 +265,38 @@ of one build moved by 25 Ir, so that figure was a defect of the measure. On the 
 fall is the effects inlined into `process_event` behind one jump table with merged call tails. The disassembly
 showed every host operation still called.
 
+##### Step 2, the data model's content and delayed sends: measurement and verdict (2026-11-30)
+
+The class gained the data model's executable content that cannot fail, and `<send>` delayed to the machine itself by a
+delay always a time, a written one or a `delayexpr` the interval analysis proves one (with ADR 0172's inputs read over
+their declared range, D1a), armed on the runtime's scheduler type under the machine's clock. Measured by the consumer on
+the amended pair: SCE at the step's merge base (3d6f8896ce1) against the step's tip (4d62add87aa), each fully
+regenerated, one host.
+
+**Accepted (2026-11-30)**:
+
+| criterion | figure | verdict |
+|---|---|---|
+| 1 size, sum of every allocated section with contents | client 228,890 B, API 657,726 B, equal | met |
+| 1 static RAM | client .data 6,352 and .bss 7,176, API 11,976 and 10,632, equal | met |
+| 1 size, six bare-metal images (text / data / bss) | equal on all six | met |
+| 2 receive, 64 B (inside the entry that takes a batch) | 2,008.0 = 2,008.0 Ir per message | met |
+| 4 fragmented, 3,072 B | 2,004.0 = 2,004.0 Ir per message | met |
+| 3 open (the session machine's `process_event`, inclusive) | 20 opens 50,654 against 50,650 and 50,679; 120 opens 304,454 against 304,500 and 304,442 | met |
+| 3 the scouting machine, per call | `process_event` 87.7 Ir, `process_event_with` 19,917 over 100 calls, equal | met |
+| 5 MCU probe | compiled form one machine 200,326 = 200,326 B, one more 386 = 386 B, stack 16 = 16 B | met |
+| 6 stack bound, six bare-metal images | worst chain 2,312 B and bound 2,664 B (client images), 4,312 and 5,036 B (TLS), equal | met |
+
+**The open, read as the amended measure reads it.** The first run of the 120-open arm read 304,454 against 304,500 Ir.
+The step's build moved by 29 and 58 Ir between two runs of itself, and the base build did not, so the difference is the
+run's and not the build's. The per-function inclusive comparison puts all of it in the host's handshake sends (the
+encodings of a time and a cookie, as in step 1), with no SCE function whose own count differs, and the compiled session
+machine's `process_event` is the same 154 instructions on both sides.
+
+**What the step changes for the consumer's images: nothing yet.** The consumer's machines that arm delayed sends are not
+in these images in the compiled form, so the step is held to "no axis worse" and meets it; the gain it was built for is
+the transport chart's, measured when that chart ships compiled.
+
 ##### Why the shell is shared
 
 Partial evaluation removes what depends on the program, and the residual program calls what does not. The table
