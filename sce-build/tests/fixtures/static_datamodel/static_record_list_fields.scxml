@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  datamodel="sce-static" (docs/SCE_ACCEPTED_SUBSET.md §2.15): a record variable
+  whose schema holds a list, filled from a typed payload a field at a time, as
+  a machine must fill it, since a payload whose schema holds a list is not taken
+  whole. Every field is an assignment to the machine's own variable, the list
+  among them: the record is the machine's, whatever its fields hold.
+
+  `shipment.packed` copies every field of the payload into `last`, then reads
+  the weight back out of the copy into `weighed`.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="waiting" datamodel="sce-static" name="static_record_list_fields">
+  <sce:import kind="event-schema" src="schema_shipment.scxml" as="Shipment"/>
+  <datamodel>
+    <data id="last" sce:type="record:Shipment" sce:direction="out">
+      <sce:set name="code" expr="''"/>
+      <sce:set name="label" expr="''"/>
+      <sce:set name="weight" expr="0"/>
+      <sce:set name="due" expr="null"/>
+    </data>
+    <data id="weighed" sce:type="uint32" expr="0" sce:direction="out"/>
+  </datamodel>
+  <state id="waiting">
+    <transition event="shipment.packed" type="internal">
+      <assign location="last.code" expr="_event.data.code"/>
+      <assign location="last.label" expr="_event.data.label"/>
+      <assign location="last.tags" expr="_event.data.tags"/>
+      <assign location="last.weight" expr="_event.data.weight"/>
+      <assign location="last.due" expr="_event.data.due"/>
+      <assign location="weighed" expr="last.weight"/>
+    </transition>
+  </state>
+</scxml>

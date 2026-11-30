@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A record whose fields are of every shape a payload carries field by field:
+  fixed bytes, a bounded string, a bounded list of strings, numbers and an
+  optional number. Taken whole only where a schema holds no list, so a machine
+  that keeps one fills it a field at a time (static_record_list_fields.scxml).
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="event-schema" name="schema_shipment"
+       sce:event-name="shipment.packed">
+  <datamodel>
+    <data id="code" sce:type="bytes[4]" sce:direction="in"/>
+    <data id="label" sce:type="string[16]" sce:direction="in"/>
+    <data id="tags" sce:type="list&lt;string[8]&gt;[4]" sce:direction="in"/>
+    <data id="weight" sce:type="uint32" sce:direction="in"/>
+    <data id="due" sce:type="optional&lt;uint64&gt;" sce:direction="in"/>
+  </datamodel>
+</scxml>
