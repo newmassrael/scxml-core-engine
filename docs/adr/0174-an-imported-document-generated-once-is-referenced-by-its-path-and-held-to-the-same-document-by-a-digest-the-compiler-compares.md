@@ -3,7 +3,12 @@
 - Status: Proposed (2026-11-30) under the owner's standing rule (the most long-term correct, textbook structure, cost
   ignored; decided, not asked), by the session that holds ADR 0168. Requested by a downstream consumer on 2026-11-29 and
   accepted in principle that day, to be written after ADR 0168's stage 1, which has landed.
-- Landed: nothing.
+- Landed: steps 2 to 4 (2026-11-30). Every unit of an importable document carries its digest on all
+  seven lanes (`forge::document_digest`); Rust takes `--extern` on `generate` and `check`, a tree's
+  `[extern]` and `ForgeCompileOptions::externs`, and C11 and C++ name a header; Go, Kotlin, Python and
+  Swift, and a statechart's imports, refuse the mapping by name. The assertion's message names the
+  document, the path and the digest expected: a constant evaluation's message cannot print the
+  constant at the path. Step 5 is open.
 - Date: 2026-11-30
 - Related: ADR 0094 (a generated file's source hash covers the documents it is generated from), the import identity
   (`forge_import_identity` in `sce-build/src/forge/generator.rs`, the one producer of each lane's import line).
