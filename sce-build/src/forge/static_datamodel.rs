@@ -6611,6 +6611,14 @@ impl<'a> Judge<'a> {
                         ));
                     }
                 }
+                // A field of a record variable that holds a composition (a list,
+                // a record, a union, or an optional value of one) takes one a
+                // place holds whole, by the rule a list variable takes one by:
+                // a copy that cannot fail where the value's type fits the
+                // field's (docs/adr/0086, sections 5.1 and 6.1).
+                if let Some(to) = self.composed_field(ctx, location) {
+                    return self.composed_field_copy(ctx, action, &to, state);
+                }
                 // The location is a declared variable; its type is the slot.
                 // Typing it reads it as an expression, which an index read
                 // is, so its shape is held first: a variable, or a field of
@@ -7088,6 +7096,82 @@ impl<'a> Judge<'a> {
             return None;
         }
         ctx.value_of(&crate::forge::expr::written_place(written)?)
+    }
+
+    /// The place `location` names where it is a field of a record variable whose
+    /// type is a composition, a list, a record, a union, or an optional value of
+    /// one ([`crate::forge::value_type::ValueType::entry`]): what an `<assign>` to
+    /// it takes whole ([`Self::composed_field_copy`]). `None` for any other
+    /// place, a field of one entry among them.
+    fn composed_field(
+        &self,
+        ctx: &TypeCtx<'_>,
+        location: &str,
+    ) -> Option<crate::forge::value_path::Place> {
+        let (var, field) = location.split_once('.')?;
+        if field.contains('.') {
+            return None;
+        }
+        self.scope
+            .variables
+            .iter()
+            .find(|v| v.id == var.trim())?
+            .value_type
+            .as_ref()?
+            .record_alias()?;
+        ctx.value_of(location).filter(|to| to.ty.entry().is_err())
+    }
+
+    /// `<assign location="last.tags" expr="_event.data.tags"/>`: the field of a
+    /// record variable at the place `to`, which holds a composition
+    /// ([`Self::composed_field`]), takes the value a place holds whole
+    /// (docs/adr/0086, section 6.1), a copy that cannot fail where the value's
+    /// type fits the field's (section 5.1), as a list variable takes one
+    /// ([`Self::list_copy`]). A value no place holds is refused, since nothing in
+    /// an expression makes a composed value, and so is one that may not fit,
+    /// naming the first place where it may not.
+    fn composed_field_copy(
+        &self,
+        ctx: &TypeCtx<'_>,
+        action: &Action,
+        to: &crate::forge::value_path::Place,
+        state: &str,
+    ) -> Result<(), Located<ForgeError>> {
+        let location = action.location.trim();
+        let written = action.expr.trim();
+        let spelling = action.spellings.get("expr");
+        let refused = |rule: String| {
+            self.rule_at(
+                format!("<assign location=\"{location}\" expr=\"{written}\">"),
+                &rule,
+                spelling.map(|s| s.row()),
+                spelling.map(|s| s.col()),
+                state,
+                written,
+            )
+        };
+        let Some(held) = self.whole_place(ctx, written) else {
+            return Err(refused(format!(
+                "`{location}` holds `{}`, which is taken whole from a place that holds one \
+                 (a variable's field, a payload's field or a loop's item): nothing in an \
+                 expression makes a composed value",
+                to.ty
+            )));
+        };
+        // Its names and indices are judged as any expression's are.
+        self.expr(
+            ctx,
+            written,
+            spelling,
+            Expected::Hint(InferredType::Unknown),
+        )?;
+        let base = &self.scope.type_scope;
+        let names = ScopedNames {
+            from: crate::forge::value_path::scope_at(base, &held.scope),
+            to: crate::forge::value_path::scope_at(base, &to.scope),
+        };
+        crate::forge::value_type::fits(&held.ty, &to.ty, &names)
+            .map_err(|misfit| refused(misfit.sentence(written)))
     }
 
     /// `<assign location="kept" expr="_event.data.items"/>`: the list variable

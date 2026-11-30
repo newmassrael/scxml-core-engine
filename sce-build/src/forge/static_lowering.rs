@@ -9743,13 +9743,28 @@ fn field_location<'l>(location: &'l str, rewrites: &Rewrites<'_>) -> Option<(&'l
         .filter(|(var, _)| rewrites.records.contains_key(*var))
 }
 
-/// How the value a field is written holds: as it is, a text held to its bound,
-/// or a byte string held to its bound ([`write_field`]).
+/// How the value a place is written holds: as it is, a text held to its bound,
+/// or a byte string held to its bound ([`write_field`], [`write_place`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FieldValue {
     Plain,
     Text,
     Bytes,
+}
+
+impl FieldValue {
+    /// How a value is written into `location`, a variable or a field of a
+    /// record variable: a text or a byte string where the place is held to a
+    /// bound ([`Rewrites::strings`], [`Rewrites::bytes`]), as it is otherwise.
+    fn of(location: &str, rewrites: &Rewrites<'_>) -> Self {
+        if rewrites.strings.contains_key(location) {
+            Self::Text
+        } else if rewrites.bytes.contains_key(location) {
+            Self::Bytes
+        } else {
+            Self::Plain
+        }
+    }
 }
 
 /// The statement that writes `value` into `field` (as [`StaticTarget::record_field`]
@@ -9778,6 +9793,44 @@ fn write_field(
         FieldValue::Text => target.assign_string_field(name, field, value),
         FieldValue::Bytes => target.assign_bytes_field(name, field, value),
     })
+}
+
+/// The statement that writes `value` into `location`, the place an action
+/// names: a field of a record variable, or of the present value of an optional
+/// record variable ([`field_location`]), through [`write_field`] on the record
+/// the machine reaches by its variable's name, whatever the record's schema
+/// holds; any other place, a variable, by the target's assignment of the name the
+/// machine reaches it by. The one spelling of a written place, so no two
+/// statements that write one can spell it apart (a whole path is no name the
+/// machine reaches anything by).
+fn write_place(
+    rewrites: &Rewrites<'_>,
+    renames: &HashMap<&str, &str>,
+    location: &str,
+    value: &str,
+    kind: FieldValue,
+) -> String {
+    let target = rewrites.target;
+    let location = location.trim();
+    match field_location(location, rewrites) {
+        Some((var, field)) => write_field(
+            rewrites,
+            var,
+            renames.get(var).copied().unwrap_or(var),
+            &target.record_field(field.trim()),
+            value,
+            kind,
+        )
+        .unwrap_or_default(),
+        None => {
+            let name = renames.get(location).copied().unwrap_or(location);
+            match kind {
+                FieldValue::Plain => target.assign(name, value),
+                FieldValue::Text => target.assign_string(name, value),
+                FieldValue::Bytes => target.assign_bytes(name, value),
+            }
+        }
+    }
 }
 
 /// The absent value of the optional value whose present value is held in
@@ -9924,6 +9977,10 @@ pub fn lower(
     // ([`crate::forge::event_schema_check::check_composed_uses`]).
     let schemas = model.entry_event_schemas();
     let records = model.entry_records();
+    // ... and every record the machine imports, whatever its fields hold, with
+    // the fields of one entry it holds: what a record variable's fields are
+    // written against, a record variable being one whatever its schema holds.
+    let held_records = model.given_records();
     let received = model.received_events();
     // The events whose schema holds a composition, each with its schema's name:
     // `_event.data` on a transition taken on one is typed by walking its
@@ -10217,14 +10274,17 @@ pub fn lower(
         .into_iter()
         .collect();
     // The record variables, each with the schema its alias names — what a
-    // field assignment is rewritten against.
+    // field assignment is rewritten against — of every record, a record whose
+    // schema holds a composition among them, with the fields of one entry it
+    // holds ([`SCXMLModel::given_records`]): a field that holds a composition is
+    // written whole through the record's type ([`composed_field_copy`]).
     let record_vars: RecordVars = variables
         .iter()
         .filter_map(|v| {
             let alias = v.value_type.as_ref()?.record_alias()?;
             Some((
                 v.id.clone(),
-                (alias.to_string(), records.get(alias)?.clone()),
+                (alias.to_string(), held_records.get(alias)?.clone()),
             ))
         })
         .collect();
@@ -10248,14 +10308,14 @@ pub fn lower(
     // place an `<assign>` names it (`last.label`) with the `sce:max-size` its
     // schema declares (docs/adr/0005, decision 1).
     let string_vars: StringVars = variable_bounds(variables, |ty| matches!(ty, SceType::String))
-        .chain(record_field_bounds(variables, &records, |ty| {
+        .chain(record_field_bounds(variables, &held_records, |ty| {
             matches!(ty, SceType::String)
         }))
         .collect();
     // ... and the byte strings, in bytes, the same way (docs/adr/0005,
     // decision 2).
     let bytes_vars: BytesVars = variable_bounds(variables, |ty| matches!(ty, SceType::Bytes))
-        .chain(record_field_bounds(variables, &records, |ty| {
+        .chain(record_field_bounds(variables, &held_records, |ty| {
             matches!(ty, SceType::Bytes)
         }))
         .collect();
@@ -10276,7 +10336,7 @@ pub fn lower(
         lists: list_vars,
         strings: string_vars,
         bytes: bytes_vars,
-        optionals: optional_places(variables, &records, target, machine),
+        optionals: optional_places(variables, &held_records, target, machine),
         optional_records: optional_record_places(variables, &records, target, machine),
         machine,
         raises_error: model.events.contains("error.execution"),
@@ -14292,6 +14352,17 @@ struct Rewrites<'m> {
 }
 
 impl Rewrites<'_> {
+    /// The record variable `name` with the alias it is declared under and its
+    /// schema, where that schema holds one entry per field ([`Self::schemas`]):
+    /// the record a whole record is written into and read out of field by field
+    /// by that schema. A record variable whose schema holds a composition is in
+    /// [`Self::records`] for a write of one of its fields, and is no such record.
+    fn whole_record(&self, name: &str) -> Option<&(String, EntrySchema)> {
+        self.records
+            .get(name)
+            .filter(|(alias, _)| self.schemas.contains_key(alias))
+    }
+
     /// The type the machine holds the map or the set `depth` keys below the
     /// map variable `root` in ([`Self::map_types`], [`Self::map_value_types`]):
     /// the variable's own at depth 0. Empty for a target that holds no map in a
@@ -14712,7 +14783,7 @@ impl Rewrites<'_> {
     /// lacks and not a mistake in the document.
     fn content_fields(&self, written: &str) -> Option<Vec<String>> {
         let ids = |schema: &EntrySchema| schema.fields.iter().map(|f| f.id.clone()).collect();
-        if let Some((_, schema)) = self.records.get(written) {
+        if let Some((_, schema)) = self.whole_record(written) {
             return Some(ids(schema));
         }
         if let Some((_, alias)) = self
@@ -27115,12 +27186,39 @@ fn lower_action(
             // 5.1 and 6.1).
             if let Some(copy) = whole_list_copy(action, ctx, renames, rewrites)? {
                 rewrites.note(&action.expr, action.spellings.get("expr"), &copy);
-                let name = renames
-                    .get(action.location.trim())
-                    .copied()
-                    .unwrap_or(action.location.trim())
-                    .to_string();
-                action.native_code = target.assign(&name, &copy);
+                action.native_code = write_place(
+                    rewrites,
+                    renames,
+                    &action.location,
+                    &copy,
+                    FieldValue::Plain,
+                );
+                action.native_fails = false;
+                return Ok(reads_payload);
+            }
+            // ... and a field of a record variable that holds a composition (a
+            // list, a record, a union, or an optional value of one) takes one a
+            // place holds whole, copied into the field's own type by the rule a
+            // list variable takes one by (docs/adr/0086, sections 5.1 and 6.1),
+            // and written through the record the machine reaches by its
+            // variable's name, as a field of one entry is.
+            if let Some(copy) = composed_field_copy(action, ctx, renames, rewrites)? {
+                let location = action.location.trim().to_string();
+                // A target that rewrites the document itself writes the field as
+                // an `<assign>` of the whole record, changed in that field.
+                let rewritten = field_location(&location, rewrites).and_then(|(var, field)| {
+                    let name = renames.get(var).copied().unwrap_or(var);
+                    target.field_assignment(name, field.trim(), &copy)
+                });
+                match &rewritten {
+                    Some((record, expr)) => {
+                        rewrites.note(&action.location, action.spellings.get("location"), record);
+                        rewrites.note(&action.expr, action.spellings.get("expr"), expr);
+                    }
+                    None => rewrites.note(&action.expr, action.spellings.get("expr"), &copy),
+                }
+                action.native_code =
+                    write_place(rewrites, renames, &location, &copy, FieldValue::Plain);
                 action.native_fails = false;
                 return Ok(reads_payload);
             }
@@ -27132,18 +27230,20 @@ fn lower_action(
             if let Some(copy) = whole_union_copy(action, ctx, renames, rewrites)? {
                 rewrites.note(&action.expr, action.spellings.get("expr"), &copy.value);
                 let location = action.location.trim();
-                let name = renames.get(location).copied().unwrap_or(location);
+                let write = |value: &str| {
+                    write_place(rewrites, renames, location, value, FieldValue::Plain)
+                };
                 (action.native_code, action.native_fails) = match &copy.held_while_read {
                     Some(held) => (
                         target.receiving_write_of(
-                            &|value| target.assign(name, value),
+                            &write,
                             &copy.value,
                             held,
                             &failed(format!("<assign location='{location}'>")),
                         ),
                         true,
                     ),
-                    None => (target.assign(name, &copy.value), false),
+                    None => (write(&copy.value), false),
                 };
                 return Ok(reads_payload);
             }
@@ -27223,7 +27323,7 @@ fn lower_action(
             // a target reads whole ([`StaticTarget::record_at`]), is taken whole
             // into, when it is: the value is held while it is computed in a value of
             // its own type, as a read that can fail is.
-            let whole_record = match rewrites.records.get(location) {
+            let whole_record = match rewrites.whole_record(location) {
                 Some((alias, _))
                     if action.expr.trim() == "_event.data"
                         || indexed_element(&action.expr).is_some() =>
@@ -27238,7 +27338,7 @@ fn lower_action(
             // from the entry by the function it crosses back through
             // ([`TypeCtx::map_units`]).
             let walked = ctx.unit_held_name(action.expr.trim()).is_some();
-            let read_back = rewrites.records.get(location).and_then(|(alias, _)| {
+            let read_back = rewrites.whole_record(location).and_then(|(alias, _)| {
                 let (map, _) = indexed_element(&action.expr)?;
                 rewrites.scope.map_variable(map)?;
                 ctx.map_units
@@ -27246,7 +27346,7 @@ fn lower_action(
                     .get(alias)
                     .map(|unit| unit.back.clone())
             });
-            let mut value = match rewrites.records.get(location) {
+            let mut value = match rewrites.whole_record(location) {
                 Some((alias, schema)) if action.expr.trim() == "_event.data" => {
                     payload_record_value(rewrites.machine, alias, schema, target, &lower_bounded)?
                 }
@@ -27355,30 +27455,24 @@ fn lower_action(
                 None => rewrites.note(&action.expr, action.spellings.get("expr"), &value.text),
             }
             (action.native_code, action.native_fails) = match record_field {
-                Some((var, field)) => {
-                    let name = renames.get(var).copied().unwrap_or(var);
-                    let field = target.record_field(field.trim());
-                    // A string field is written as the bound it was held to
-                    // says, which a target that holds it in a buffer copies
-                    // into it.
-                    let kind = if rewrites.strings.contains_key(location) {
-                        FieldValue::Text
-                    } else if rewrites.bytes.contains_key(location) {
-                        FieldValue::Bytes
-                    } else {
-                        FieldValue::Plain
-                    };
-                    statement(
-                        &value,
-                        slot,
-                        &|v| write_field(rewrites, var, name, &field, v, kind).unwrap_or_default(),
-                        construct,
-                    )
-                }
+                // A string field is written as the bound it was held to says,
+                // which a target that holds it in a buffer copies into it.
+                Some(_) => statement(
+                    &value,
+                    slot,
+                    &|v| {
+                        write_place(
+                            rewrites,
+                            renames,
+                            location,
+                            v,
+                            FieldValue::of(location, rewrites),
+                        )
+                    },
+                    construct,
+                ),
                 None => {
                     let name = renames.get(location).copied().unwrap_or(location);
-                    let is_string = rewrites.strings.contains_key(location);
-                    let is_bytes = rewrites.bytes.contains_key(location);
                     // A list variable takes what an imported algorithm returns
                     // as a list, whole — the judge held the right side to that
                     // call and the variable to its bound.
@@ -27441,12 +27535,14 @@ fn lower_action(
                     let write = |v: &str| {
                         if returned_list.is_some() || state_list.is_some() {
                             target.assign_list(name, v)
-                        } else if is_string {
-                            target.assign_string(name, v)
-                        } else if is_bytes {
-                            target.assign_bytes(name, v)
                         } else {
-                            target.assign(name, v)
+                            write_place(
+                                rewrites,
+                                renames,
+                                location,
+                                v,
+                                FieldValue::of(location, rewrites),
+                            )
                         }
                     };
                     // A list a call writes into the storage its machine holds is
@@ -27986,16 +28082,14 @@ fn lower_action(
                 })
                 .collect();
             let name = renames.get(location).copied().unwrap_or(location);
-            let is_string = rewrites.strings.contains_key(location);
-            let is_bytes = rewrites.bytes.contains_key(location);
             let write = |v: &str| {
-                if is_string {
-                    target.assign_string(name, v)
-                } else if is_bytes {
-                    target.assign_bytes(name, v)
-                } else {
-                    target.assign(name, v)
-                }
+                write_place(
+                    rewrites,
+                    renames,
+                    location,
+                    v,
+                    FieldValue::of(location, rewrites),
+                )
             };
             let failed = failed(format!("<sce:call expr='{written}'>"));
             let call = InPlaceCall {
@@ -29281,7 +29375,6 @@ fn whole_list_copy(
     renames: &HashMap<&str, &str>,
     rewrites: &Rewrites<'_>,
 ) -> Result<Option<String>, GenerateError> {
-    use crate::forge::composed_lowering as composed;
     let location = action.location.trim();
     if !rewrites.lists.contains_key(location) {
         return Ok(None);
@@ -29295,6 +29388,85 @@ fn whole_list_copy(
     let Some(to) = ctx.value_of(location) else {
         return Ok(None);
     };
+    place_copy(action, &path, &from, &to, "a list", ctx, renames, rewrites).map(Some)
+}
+
+/// The copy an `<assign>` writes into its location, a field of a record variable
+/// that holds a composition (a list, a record, a union, or an optional value of
+/// one: a field that is no entry of the record, [`SCXMLModel::given_records`]),
+/// from the place its value names (`<assign location="last.tags"
+/// expr="_event.data.tags"/>`): the walk's copy of what the place holds in the
+/// field's own type ([`place_copy`]), by the rule a list variable takes a list
+/// by ([`whole_list_copy`]), which the judge held to the same fit where the
+/// document was read (docs/adr/0086, section 5.1). `None` for an `<assign>` to
+/// any other place: a variable, and a field of one entry, which is written by the
+/// rule of its own type.
+///
+/// Refused by name for a value no place holds, which the judge refused first:
+/// nothing in an expression makes a composed value.
+fn composed_field_copy(
+    action: &Action,
+    ctx: &crate::forge::types::TypeCtx<'_>,
+    renames: &HashMap<&str, &str>,
+    rewrites: &Rewrites<'_>,
+) -> Result<Option<String>, GenerateError> {
+    let location = action.location.trim();
+    let Some((var, field)) = location.split_once('.') else {
+        return Ok(None);
+    };
+    let Some((_, schema)) = rewrites.records.get(var.trim()) else {
+        return Ok(None);
+    };
+    let field = field.trim();
+    if field.contains('.') || schema.fields.iter().any(|entry| entry.id == field) {
+        return Ok(None);
+    }
+    let refused = |why: &str| {
+        GenerateError::unsupported(format!(
+            "<assign location=\"{location}\" expr=\"{}\">: {why}",
+            action.expr.trim()
+        ))
+    };
+    let to = ctx
+        .value_of(location)
+        .ok_or_else(|| refused("its location names no field this build typed"))?;
+    let (path, from) = crate::forge::expr::written_place(&action.expr)
+        .and_then(|path| ctx.value_of(&path).map(|place| (path, place)))
+        .ok_or_else(|| {
+            refused(&format!(
+                "`{location}` holds `{}`, which is taken whole from a place that holds one \
+                 (docs/adr/0086, section 6.1)",
+                to.ty
+            ))
+        })?;
+    let what = format!("a value of `{}`", to.ty);
+    place_copy(action, &path, &from, &to, &what, ctx, renames, rewrites).map(Some)
+}
+
+/// The copy of what the place `path` holds, a value of `from`, into a place of
+/// `to`, the location of the `<assign>` `action` (docs/adr/0086, section 6.1): the
+/// walk's copy of the value in the place's own type, which the value's fits, as
+/// the judge proved where the document was read (section 5.1), so the copy cannot
+/// fail. The one copy a whole composed value is written into a place by, a list
+/// variable ([`whole_list_copy`]) and a field of a record variable
+/// ([`composed_field_copy`]) alike.
+///
+/// Refused by name, `what` naming the value, for a target that spells no composed
+/// value, and for a value reached through an index, whose read can fail where the
+/// copy cannot say so.
+#[allow(clippy::too_many_arguments)]
+fn place_copy(
+    action: &Action,
+    path: &str,
+    from: &crate::forge::value_path::Place,
+    to: &crate::forge::value_path::Place,
+    what: &str,
+    ctx: &crate::forge::types::TypeCtx<'_>,
+    renames: &HashMap<&str, &str>,
+    rewrites: &Rewrites<'_>,
+) -> Result<String, GenerateError> {
+    use crate::forge::composed_lowering as composed;
+    let location = action.location.trim();
     let target = rewrites.target;
     let lang = target.name();
     let refused = |why: String| {
@@ -29308,22 +29480,22 @@ fn whole_list_copy(
         target.composed_spelling(rewrites.machine),
     ) else {
         return Err(refused(format!(
-            "a list taken whole has no {lang} lowering of the copy yet (docs/adr/0086, section \
+            "{what} taken whole has no {lang} lowering of the copy yet (docs/adr/0086, section \
              7.3)"
         )));
     };
     if path.contains(crate::forge::value_path::ELEMENT) {
         return Err(refused(format!(
-            "a list read through an index has no {lang} lowering of a whole copy yet \
+            "{what} read through an index has no {lang} lowering of a whole copy yet \
              (docs/adr/0086, section 7.3)"
         )));
     }
     let within =
         |place: &crate::forge::value_path::Place| composed::within_of(&place.scope, &names.records);
-    let copy = within(&from)
+    within(from)
         .and_then(|from_within| {
-            let to_within = within(&to)?;
-            let held = place_text(&path, ctx, renames, target, &*spelling)?;
+            let to_within = within(to)?;
+            let held = place_text(path, ctx, renames, target, &*spelling)?;
             composed::copier(
                 &from.ty,
                 from_within.as_deref(),
@@ -29335,8 +29507,7 @@ fn whole_list_copy(
                 &composed::Held::place(held),
             )
         })
-        .map_err(refused)?;
-    Ok(Some(copy))
+        .map_err(refused)
 }
 
 /// The copy of what a field of a record holds, a whole record or a whole optional
@@ -29847,24 +30018,7 @@ fn lower_optional_assign(
         }
         None => rewrites.note(&action.expr, action.spellings.get("expr"), &value.text),
     }
-    let write = |v: &str| match record_field {
-        Some((var, field)) => write_field(
-            rewrites,
-            var,
-            renames.get(var).copied().unwrap_or(var),
-            &target.record_field(field.trim()),
-            v,
-            FieldValue::Plain,
-        )
-        .unwrap_or_default(),
-        None => target.assign(
-            renames
-                .get(location.as_str())
-                .copied()
-                .unwrap_or(location.as_str()),
-            v,
-        ),
-    };
+    let write = |v: &str| write_place(rewrites, renames, &location, v, FieldValue::Plain);
     (action.native_code, action.native_fails) = if value.can_fail {
         (
             target.receiving_write(

@@ -32,8 +32,8 @@ mutation_oracles backends/c/tests/integration/test_static_scalars.c sce-build/te
 
 mutation_case "a record's bytes field is not held to its bound by an assignment" <<'PY'
 edit("sce-build/src/forge/static_lowering.rs",
-     "        .chain(record_field_bounds(variables, &records, |ty| {\n            matches!(ty, SceType::Bytes)\n        }))",
-     "        .chain(record_field_bounds(variables, &records, |ty| matches!(ty, SceType::Bytes)).map(|(place, _)| (place, u32::MAX)))")
+     "        .chain(record_field_bounds(variables, &held_records, |ty| {\n            matches!(ty, SceType::Bytes)\n        }))",
+     "        .chain(record_field_bounds(variables, &held_records, |ty| matches!(ty, SceType::Bytes)).map(|(place, _)| (place, u32::MAX)))")
 PY
 
 mutation_case "a record's bytes field is written without the length it came with" <<'PY'

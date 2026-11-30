@@ -5848,6 +5848,22 @@ impl SCXMLModel {
         crate::forge::model::entry_views(&self.imported_records)
     }
 
+    /// Each imported record, by alias, with the fields of one entry it holds
+    /// ([`crate::forge::model::EventSchemaModel::given_fields`]), whatever else
+    /// it holds: a record whose schema holds a composition is among them, with
+    /// its fields of one entry. What a write of a field of a record variable is
+    /// held to, a record variable being one whatever its schema's fields hold;
+    /// a field that holds a composition is read through the record's type
+    /// instead. For a record of entries this is [`Self::entry_records`]' view.
+    pub fn given_records(
+        &self,
+    ) -> std::collections::BTreeMap<String, crate::forge::model::EntrySchema> {
+        self.imported_records
+            .iter()
+            .map(|(alias, schema)| (alias.clone(), schema.given_fields()))
+            .collect()
+    }
+
     /// Every `<send>` written in the document, each with the state whose
     /// executable content carries it — wherever that content sits, nested in
     /// an `<if>` or a `<foreach>` included, and in a `<history>`'s default

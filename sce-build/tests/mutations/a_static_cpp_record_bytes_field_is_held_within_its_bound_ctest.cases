@@ -25,8 +25,8 @@ mutation_oracles tests/integration/static_scenarios/StaticScenarioReplay.h sce-b
 
 mutation_case "a record's bytes field is not held to its bound by an assignment" <<'PY'
 edit("sce-build/src/forge/static_lowering.rs",
-     "        .chain(record_field_bounds(variables, &records, |ty| {\n            matches!(ty, SceType::Bytes)\n        }))",
-     "        .chain(record_field_bounds(variables, &records, |_| false))")
+     "        .chain(record_field_bounds(variables, &held_records, |ty| {\n            matches!(ty, SceType::Bytes)\n        }))",
+     "        .chain(record_field_bounds(variables, &held_records, |_| false))")
 PY
 
 mutation_case "a published list of records is handed out as a copy" <<'PY'
