@@ -107,6 +107,7 @@
         "validation/input-assigned",
         "validation/input-initialized",
         "validation/input-type",
+        "validation/input-range",
         "validation/input-unread",
         "validation/journal-value-assigned",
         "validation/principal-record",

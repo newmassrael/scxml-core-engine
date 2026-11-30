@@ -3495,6 +3495,7 @@ fn parse_variable(
         value_type_spelling: None,
         record_fields: Vec::new(),
         direction: None,
+        input_range: None,
         from_deployment: false,
         from_journal: false,
         // Named by the analyzer, which a rendering has not been through.

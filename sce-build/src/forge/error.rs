@@ -1845,6 +1845,26 @@ pub enum ValidationError {
     )]
     InputType { input: String, written: String },
 
+    /// docs/adr/0172, D1a: a range an input declares (`sce:range-min`,
+    /// `sce:range-max`) that is no range of it: a bound that is no integer of
+    /// the input's type, a most value below the least, or a range on an input of
+    /// `bool` or an enum, which has none. `input` is the `<data>` id, `attr`
+    /// the attribute refused, `written` its value as written (the record's
+    /// `actual`) and `rule` what it breaks. No fix: which range the input
+    /// holds is the author's.
+    ///
+    /// Wire code: `validation/input-range`.
+    #[error(
+        "<data id=\"{input}\" sce:direction=\"in\">: {attr}=\"{written}\": {rule} \
+         (docs/adr/0172, D1a)"
+    )]
+    InputRange {
+        input: String,
+        attr: String,
+        written: String,
+        rule: String,
+    },
+
     /// docs/adr/0172, D2: an input no expression of the document reads. A turn
     /// asks the host for every input it declares, so one nothing reads is a
     /// host call for nothing. `input` is the `<data>` id (the record's

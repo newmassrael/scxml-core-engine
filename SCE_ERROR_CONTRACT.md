@@ -1094,6 +1094,7 @@ references against a real document and drift silently.
 | `validation/incompatible-attributes` | `validation` | no |  |
 | `validation/input-assigned` | `validation` | no | ADR 0172 D1 |
 | `validation/input-initialized` | `validation` | no | ADR 0172 D1 |
+| `validation/input-range` | `validation` | no | ADR 0172 D1a |
 | `validation/input-type` | `validation` | no | ADR 0172 D1 |
 | `validation/input-unread` | `validation` | no | ADR 0172 D2 |
 | `validation/invalid-attribute` | `validation` | `replace_one_of` |  |
