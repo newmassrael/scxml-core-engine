@@ -7,6 +7,7 @@
 #include "runtime/ActionRealization.h"
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -44,6 +45,10 @@ namespace SCE {
  * docs/adr/0038): whether the operations a document marks `effect="duty"` are
  * performed or only recorded. A document that states a duty is not started with
  * a host that simulates unless the caller said so by name.
+ *
+ * And it answers the inputs of a machine (`inputValue`, docs/adr/0172, D4): a
+ * value the host holds and the document reads, asked by name once as each turn
+ * opens, where a generated machine's host interface has a method per input.
  */
 class INativeActionHost {
 public:
@@ -81,6 +86,32 @@ public:
      *         operation, which raises `error.execution`
      */
     virtual bool performNativeAction(const std::string &name, const std::vector<ScriptValue> &args) = 0;
+
+    /**
+     * @brief What the host holds now for the input `name` (docs/adr/0172, D4)
+     *
+     * An input is a value the host keeps and the machine reads, declared by
+     * `<data sce:direction="in">` in a `sce-static` document. A turn asks the
+     * host for every input the document declares once, as the turn opens, and
+     * every read of the turn sees that answer: an action the turn performs, which
+     * may change what the host holds, does not change what the turn reads.
+     *
+     * An input is a fixed-width integer, `bool` or an enum. The host answers an
+     * integer as `int64_t` (a `uint64` past `INT64_MAX` as the text of its
+     * digits), a `bool` as `bool`, and an enum value as the name its variant
+     * declares. A value outside the input's type is refused where it is read, as
+     * the expression that reads it failing, which raises `error.execution`.
+     *
+     * The default answers none, the answer of a host that holds no such input: an
+     * expression that reads it fails, and raises `error.execution`.
+     *
+     * @param name The input, as the document's `<data id>` names it
+     * @return The value, or none
+     */
+    virtual std::optional<ScriptValue> inputValue(const std::string &name) {
+        (void)name;
+        return std::nullopt;
+    }
 
     /**
      * @brief The host a child session of an `<invoke>` is built with (§scxml-6.4.1)
