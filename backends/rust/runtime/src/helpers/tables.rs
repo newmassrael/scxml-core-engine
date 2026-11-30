@@ -935,7 +935,7 @@ impl DocumentTables<'_> {
     /// rows: a build whose rows leave out a gated transition is judged on the
     /// rows it keeps.
     pub const fn reactive_class(&self) -> bool {
-        if self.history.is_some() || self.parallel.is_some() {
+        if !self.compiled_class() {
             return false;
         }
         let Some(candidates) = &self.candidates else {
@@ -947,6 +947,24 @@ impl DocumentTables<'_> {
                 return false;
             }
             cell += 1;
+        }
+        true
+    }
+
+    /// Whether a machine of these tables can be printed as its own transition
+    /// body with Appendix D's macrostep (docs/adr/0168, stage 2) as far as its
+    /// document decides it: the row walk (no `<history>`, no `<parallel>`, no
+    /// transition of more than one target) and every `<final>` a child of the
+    /// `<scxml>` element, so no `done.state` event is raised. Eventless
+    /// transitions are of it: the reactive class
+    /// ([`reactive_class`](Self::reactive_class)) is this one with none. The
+    /// policy adds what its tables do not say: an internal queue of proven
+    /// depth, and no invocation.
+    ///
+    /// A `const fn`, as `reactive_class` is.
+    pub const fn compiled_class(&self) -> bool {
+        if self.history.is_some() || self.parallel.is_some() || self.candidates.is_none() {
+            return false;
         }
         let mut state = 0;
         while state < self.states.len() {

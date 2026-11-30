@@ -229,6 +229,23 @@ fn every_document_of_the_class_runs_on_the_class_walker_as_on_the_general_interp
                 && (!state.is_final || state.parent.is_none())
         });
         assert_eq!(reactive, by_model, "{name}: the tables' reactive class");
+        // docs/adr/0168, stage 2: the class a machine is printed in with
+        // Appendix D's macrostep is the row walk with every <final> a child of
+        // the <scxml> element, eventless transitions and all; the general
+        // walk's tables, which carry no candidate rows, are not of it.
+        let compiled_by_model = model
+            .states
+            .values()
+            .all(|state| !state.is_final || state.parent.is_none());
+        assert_eq!(
+            class.compiled_class(),
+            compiled_by_model,
+            "{name}: the tables' compiled class"
+        );
+        assert!(
+            !general.compiled_class(),
+            "{name}: the general walk's tables are of no compiled class"
+        );
         reactive_documents += usize::from(reactive);
         let raises = done_state_events(&doc, &names);
         raised += raises.iter().flatten().count();
