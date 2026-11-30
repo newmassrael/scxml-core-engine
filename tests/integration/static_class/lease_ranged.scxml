@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A lease whose length is per session (docs/adr/0172, D1a): the host holds
+  both the instant the peer was last heard, `heard_ms`, and the lease,
+  `lease_ms`, and the machine reads both as inputs. The lease declares its
+  range, `sce:range-min="1"` and `sce:range-max` the largest delay in
+  milliseconds, so its host answers it in the runtime's ranged integer and
+  cannot hand a lease outside it. The check is armed for the lease less the
+  saturating time since the receipt, measured from the turn's instant; read
+  over the declared range, that count takes no value outside 0 to the largest
+  delay, so the build proves the delay a time wherever the send runs, the send
+  raises nothing, and the machine keeps the compiled class (docs/adr/0168,
+  stage 2). A peer heard within the lease holds it and the check is armed again
+  for the time left; one not heard lets it expire.
+
+  lease_unranged.scxml is this document with the range taken away: over the
+  whole `uint64` the count can pass the largest delay, and its machine is
+  printed over its tables.
+
+  Held by backends/rust/tests/tests/a_compiled_machine_runs_as_its_engine_does.rs,
+  which drives the printed body and Engine<P> side by side on one manual clock
+  with the same events, advances and host answers, and by
+  sce-build/tests/the_class_walker_runs_as_the_general_interpreter_does.rs.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       name="lease_ranged"
+       initial="open"
+       datamodel="sce-static">
+  <datamodel>
+    <data id="heard_ms" sce:type="uint64" sce:direction="in"/>
+    <data id="lease_ms" sce:type="uint64" sce:direction="in" sce:range-min="1" sce:range-max="9223372036854775807"/>
+  </datamodel>
+  <state id="open">
+    <onentry>
+      <send event="lease.check" id="lease" delayexpr="saturatingSub(lease_ms, saturatingSub(_x.now_ms, heard_ms)) + 'ms'"/>
+    </onentry>
+    <transition event="lease.check" cond="saturatingSub(_x.now_ms, heard_ms) &lt; lease_ms" type="internal">
+      <sce:action name="note_held" effect="notice"/>
+      <send event="lease.check" id="lease" delayexpr="saturatingSub(lease_ms, saturatingSub(_x.now_ms, heard_ms)) + 'ms'"/>
+    </transition>
+    <transition event="lease.check" target="expired"/>
+    <transition event="close" target="closed"/>
+  </state>
+  <state id="expired">
+    <onentry>
+      <sce:action name="expire" effect="notice"/>
+    </onentry>
+    <transition event="close" target="closed"/>
+  </state>
+  <final id="closed"/>
+</scxml>

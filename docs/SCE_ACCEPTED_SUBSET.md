@@ -7593,7 +7593,18 @@ sce:range-max="3600000"/>`. The range is part of the input's type. A bound that 
 integer of the input's type, a `sce:range-max` below the `sce:range-min`, and a range on
 an input of `bool` or an enum are `validation/input-range`, the bound as written its
 `actual`; on a variable that is no input the two attributes are read by nothing and
-refused as unread (`validation/sce-attribute-unread`).
+refused as unread (`validation/sce-attribute-unread`). The interval analysis reads an input
+over its range and not over its whole type, so a `delayexpr` such as
+`saturatingSub(lease_ms, saturatingSub(_x.now_ms, heard_ms)) + 'ms'` is proven a time,
+and its machine keeps the compiled class, when the range's most value fits the largest
+delay, where over the whole `uint64` it is not. A Rust host answers such an input in the
+runtime's ranged integer of its width (`fn lease_ms(&self) ->
+::sce_rust_runtime::RangedU64<1000, 3600000>`), whose only constructors are `new`, which
+answers no value for a number outside the range, and `of`, for a number written in the
+program, which does not build outside it; the policy holds the number in the turn's
+sample. `tests/integration/static_class/lease_ranged.scxml` keeps the compiled class with
+its range, and `lease_unranged.scxml`, the same document without it, is printed over its
+tables.
 
 **The person behind an instance: `sce:principal`, `_x.principal` and `_x.quoted`**
 (docs/adr/0116, D3 and D4).

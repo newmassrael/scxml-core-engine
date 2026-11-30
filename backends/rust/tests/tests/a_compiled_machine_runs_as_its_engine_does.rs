@@ -39,8 +39,12 @@
 // taken before any tick; the reads of the host's input are host calls, so the
 // turns that read it are compared too.
 //
+// A second lease reads its length as an input too, declared within the largest
+// delay (docs/adr/0172, D1a): its host answers it in the runtime's ranged integer,
+// and the two forms are held alike over it as over the lease above.
+//
 // Fixtures: tests/integration/static_class/{reactive_session,payload_scout,
-// payload_scout_answered,lease_keeper,keep_alive,settle_timer}.scxml and
+// payload_scout_answered,lease_keeper,lease_ranged,keep_alive,settle_timer}.scxml and
 // integration_resources/{flat_lifecycle,nested_lifecycle,
 // late_tick_honours_cancel}/*.scxml.
 //
@@ -51,7 +55,7 @@ use std::cell::{Cell, RefCell};
 use std::fmt::Debug;
 use std::sync::{Arc, Mutex};
 
-use sce_rust_runtime::{Engine, MachineForm, SceClock, StatePolicy, TransitionTaken};
+use sce_rust_runtime::{Engine, MachineForm, RangedU64, SceClock, StatePolicy, TransitionTaken};
 use sce_rust_tests::integration::eventless_macrostep_is_bounded::EVENTLESS_MACROSTEP_IS_BOUNDED_FORM;
 use sce_rust_tests::integration::flat_lifecycle::{
     FlatLifecycleMachine, FlatLifecyclePolicy, FLAT_LIFECYCLE_FORM,
@@ -67,7 +71,11 @@ use sce_rust_tests::integration::late_tick_honours_cancel::{
 use sce_rust_tests::integration::lease_keeper::{
     LeaseKeeperActions, LeaseKeeperMachine, LeaseKeeperPolicy, LeaseKeeperState, LEASE_KEEPER_FORM,
 };
+use sce_rust_tests::integration::lease_ranged::{
+    LeaseRangedActions, LeaseRangedMachine, LeaseRangedPolicy, LeaseRangedState, LEASE_RANGED_FORM,
+};
 use sce_rust_tests::integration::lease_unproven::LEASE_UNPROVEN_FORM;
+use sce_rust_tests::integration::lease_unranged::LEASE_UNRANGED_FORM;
 use sce_rust_tests::integration::nested_lifecycle::{
     NestedLifecycleMachine, NestedLifecyclePolicy, NESTED_LIFECYCLE_FORM,
 };
@@ -412,6 +420,10 @@ fn the_documents_of_the_class_are_printed_as_their_own_transition_body() {
     // the internal queue, which the printed body does not run: the lease
     // written over `uint64` values, whose count can pass the largest delay.
     assert_eq!(LEASE_UNPROVEN_FORM, MachineForm::Tables);
+    // An input read at the range it declares proves the lease's re-arm a time
+    // (docs/adr/0172, D1a); the same lease over the whole `uint64` does not.
+    assert_eq!(LEASE_RANGED_FORM, MachineForm::Compiled);
+    assert_eq!(LEASE_UNRANGED_FORM, MachineForm::Tables);
     // Its eventless transitions keep a document out of the class.
     assert_eq!(EVENTLESS_MACROSTEP_IS_BOUNDED_FORM, MachineForm::Tables);
 }
@@ -967,6 +979,155 @@ fn a_compiled_lease_reads_its_input_and_instant_as_its_engine_does() {
             LeaseCall::NoteHeld,
             LeaseCall::Read(150),
             LeaseCall::Expire,
+        ]
+    );
+}
+
+/// The lease of a ranged lease's host: any value of its declared range, from one
+/// millisecond to the largest delay (docs/adr/0172, D1a).
+type Lease = RangedU64<1, 9_223_372_036_854_775_807>;
+
+/// One call the ranged lease's machine made of its host: a read of each of its
+/// inputs, with what it read, or an act.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum RangedLeaseCall {
+    Heard(u64),
+    Lease(u64),
+    NoteHeld,
+    Expire,
+}
+
+/// The ranged lease's host: the instant its row says the peer was last heard and
+/// the lease of the session, which it can hold only as a value of the lease's
+/// range, and the calls the machine made of it, the reads of both inputs among
+/// them (docs/adr/0172, D2: each read once as each turn opens).
+#[derive(Debug)]
+struct RangedLeaseRow {
+    heard: Cell<u64>,
+    lease: Cell<Lease>,
+    calls: RefCell<Vec<RangedLeaseCall>>,
+}
+
+impl Default for RangedLeaseRow {
+    fn default() -> Self {
+        Self {
+            heard: Cell::new(0),
+            lease: Cell::new(Lease::of::<100>()),
+            calls: RefCell::default(),
+        }
+    }
+}
+
+impl LeaseRangedActions for RangedLeaseRow {
+    fn note_held(&mut self) {
+        self.calls.get_mut().push(RangedLeaseCall::NoteHeld);
+    }
+
+    fn expire(&mut self) {
+        self.calls.get_mut().push(RangedLeaseCall::Expire);
+    }
+
+    fn heard_ms(&self) -> u64 {
+        let word = self.heard.get();
+        self.calls.borrow_mut().push(RangedLeaseCall::Heard(word));
+        word
+    }
+
+    fn lease_ms(&self) -> Lease {
+        let lease = self.lease.get();
+        self.calls
+            .borrow_mut()
+            .push(RangedLeaseCall::Lease(lease.get()));
+        lease
+    }
+}
+
+#[test]
+fn a_compiled_ranged_lease_reads_its_inputs_as_its_engine_does() {
+    type Policy = LeaseRangedPolicy<RangedLeaseRow>;
+    let engine = form!(
+        Engine<Policy>,
+        on_manual_clock!(Engine::new(LeaseRangedPolicy::new(
+            RangedLeaseRow::default()
+        ))),
+        |m| m.policy().actions().calls.borrow().clone(),
+        timed_tell!(Engine<Policy>, |machine, word| machine
+            .policy()
+            .actions()
+            .heard
+            .set(word)),
+        |t| Some(clock_of!(t))
+    );
+    let compiled = form!(
+        LeaseRangedMachine<RangedLeaseRow>,
+        on_manual_clock!(LeaseRangedMachine::new(LeaseRangedPolicy::new(
+            RangedLeaseRow::default()
+        ))),
+        |m| m.policy().actions().calls.borrow().clone(),
+        timed_tell!(LeaseRangedMachine<RangedLeaseRow>, |machine, word| machine
+            .policy()
+            .actions()
+            .heard
+            .set(word)),
+        |t| Some(clock_of!(t))
+    );
+    // Receipts in the past, at the instant of a step and in the future, which
+    // the saturating elapsed time reads as none.
+    let mut inputs = timed_inputs(<Policy as StatePolicy>::EVENTS, &[0, 60, 500]);
+    inputs.push(Timed::Advance(100));
+    let driven = drive("lease_ranged", &engine, &compiled, &inputs);
+    // Every state was reached, both inputs were read and the host called, runs
+    // ended, and checks told where nothing takes them were discarded.
+    assert!(driven.pairs >= 3 * inputs.len(), "{driven:?}");
+    assert!(driven.host_calls >= 6, "{driven:?}");
+    assert!(driven.ended >= 1, "{driven:?}");
+    assert!(driven.discarded >= 1 && driven.unseen >= 1, "{driven:?}");
+
+    // One run, written out. Each turn reads both inputs once, as it opens, in
+    // the order the document declares them; a lease the host moves between
+    // turns, as a value of its range, is read by the next turn, which re-arms
+    // the check for the time the new lease has left.
+    let mut machine = on_manual_clock!(LeaseRangedMachine::new(LeaseRangedPolicy::new(
+        RangedLeaseRow::default()
+    )));
+    let Ok(()) = machine.initialize();
+    assert_eq!(machine.next_ready_at(), Some(100));
+    machine.advance_time_ms(60);
+    machine.policy().actions().heard.set(60);
+    machine.advance_time_ms(40);
+    assert_eq!(
+        machine.next_ready_at(),
+        Some(160),
+        "re-armed for one lease after the receipt at 60"
+    );
+    let longer = Lease::new(150).expect("150 ms lies in the lease's range");
+    machine.policy().actions().lease.set(longer);
+    machine.advance_time_ms(60);
+    assert_eq!(
+        machine.next_ready_at(),
+        Some(210),
+        "re-armed for the longer lease after the receipt at 60"
+    );
+    assert_eq!(machine.get_current_state(), LeaseRangedState::Open);
+    machine.advance_time_ms(50);
+    assert_eq!(machine.get_current_state(), LeaseRangedState::Expired);
+    assert_eq!(machine.next_ready_at(), None);
+    assert_eq!(
+        *machine.policy().actions().calls.borrow(),
+        [
+            RangedLeaseCall::Heard(0),
+            RangedLeaseCall::Lease(100),
+            RangedLeaseCall::Heard(0),
+            RangedLeaseCall::Lease(100),
+            RangedLeaseCall::Heard(60),
+            RangedLeaseCall::Lease(100),
+            RangedLeaseCall::NoteHeld,
+            RangedLeaseCall::Heard(60),
+            RangedLeaseCall::Lease(150),
+            RangedLeaseCall::NoteHeld,
+            RangedLeaseCall::Heard(60),
+            RangedLeaseCall::Lease(150),
+            RangedLeaseCall::Expire,
         ]
     );
 }
