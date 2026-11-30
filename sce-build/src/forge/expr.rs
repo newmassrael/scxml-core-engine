@@ -770,8 +770,10 @@ const BUILD_LIMITS: (&str, &str) = ("_x", "limits");
 /// writes. The whole path, as the scope declares it and a lowering renames it.
 pub const TURN_INSTANT: &str = "_x.now_ms";
 
-/// [`TURN_INSTANT`] as the two names its read is made of.
-const TURN_INSTANT_PARTS: (&str, &str) = ("_x", "now_ms");
+/// [`TURN_INSTANT`] as the two names its read is made of: a reader of
+/// another tree of the expression (the model's, `crate::formal`) tells the
+/// read by them.
+pub(crate) const TURN_INSTANT_PARTS: (&str, &str) = ("_x", "now_ms");
 
 /// Whether `raw_expr` reads the turn's instant, [`TURN_INSTANT`], anywhere in
 /// it. `false` for a text that does not parse, which the judge of the place

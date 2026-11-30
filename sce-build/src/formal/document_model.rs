@@ -727,6 +727,22 @@ pub struct Call {
 const HOST_ARGUMENT: &str =
     "an argument of a host call, translated with ADR 0156 D17's sce-static step";
 
+/// Why an input (`sce:direction="in"`, docs/adr/0172, D1) is refused, at its
+/// `<data>` and at every read of it: the model chooses its value anew as each
+/// turn opens (D6), and an input is declared only in a `sce-static` document,
+/// whose values ADR 0156 D17's step translates. The model refuses that
+/// document whole and names the input beside it, so no refusal of its own (no
+/// `Construct` variant) is needed.
+const INPUT: &str = "a value of the host's, which the model chooses anew as each turn opens \
+     (docs/adr/0172, D6) after ADR 0156 D17's sce-static step";
+
+/// Why a read of the turn's instant, `_x.now_ms` (docs/adr/0172, D3), is
+/// refused in a `sce-static` document, the one data model that declares it:
+/// as [`INPUT`], the model chooses it as each turn opens, never below the
+/// last (D6).
+const INSTANT: &str = "the turn's instant, which the model chooses as each turn opens, never \
+     below the last (docs/adr/0172, D6), after ADR 0156 D17's sce-static step";
+
 /// What a block of executable content does, as Appendix D's `Effect` holds
 /// it: the datamodel after it, the events it makes, each event the sequence
 /// of its name's tokens, and the calls of the host it makes.
@@ -800,6 +816,9 @@ struct Writer<'m> {
     refusals: Vec<Refusal>,
     /// Each `<data>`'s id and type, in document order.
     variables: Vec<(String, Ty)>,
+    /// Each input's id (`sce:direction="in"`), which the model holds no
+    /// value of: its `<data>` and every read of it are refused ([`INPUT`]).
+    inputs: Vec<String>,
     /// Each condition's key and its translation, in the order the rows name
     /// them.
     guards: Vec<(String, String)>,
@@ -819,6 +838,7 @@ impl<'m> Writer<'m> {
             tables,
             refusals: Vec::new(),
             variables: Vec::new(),
+            inputs: Vec::new(),
             guards: Vec::new(),
             blocks: Vec::new(),
             integers: false,
@@ -952,6 +972,13 @@ impl<'m> Writer<'m> {
             if !is_tla_identifier(&variable.id) {
                 self.refuse(place.clone(), Construct::Name(variable.id.clone()));
             }
+            // docs/adr/0172, D1: an input has no value of the document's; the
+            // host's is the only one, and the model chooses it (D6).
+            if variable.is_input() {
+                self.refuse(place, Construct::Data(INPUT));
+                self.inputs.push(variable.id.clone());
+                continue;
+            }
             // docs/adr/0164, D11: a tree has no translation into the integers
             // and the booleans, and is refused by name, whatever it starts as.
             if variable
@@ -1024,6 +1051,8 @@ impl<'m> Writer<'m> {
     fn expression(&mut self, expr: &Expr, reads_data: bool) -> Result<Typed, String> {
         let mut scope = DataScope {
             variables: &self.variables,
+            inputs: &self.inputs,
+            instant: self.model.datamodel == Datamodel::SceStatic,
             reads_data,
             integers: false,
         };
@@ -2005,6 +2034,11 @@ pub(super) fn translate<S: Scope + ?Sized>(
 struct DataScope<'v> {
     /// Each `<data>`'s id and type, in document order.
     variables: &'v [(String, Ty)],
+    /// Each input's id, whose read is refused by name ([`INPUT`]).
+    inputs: &'v [String],
+    /// Whether `_x.now_ms` is the turn's instant, as it is in a `sce-static`
+    /// document, whose read is refused by name ([`INSTANT`]).
+    instant: bool,
     /// Whether a name is read; a `<data>` value reads none.
     reads_data: bool,
     integers: bool,
@@ -2021,6 +2055,9 @@ impl Scope for DataScope<'_> {
         }
         match self.variables.iter().find(|(id, _)| id == name) {
             Some((_, ty)) => Ok(Typed::new(Term::Var(name.to_string()), *ty)),
+            None if self.inputs.iter().any(|id| id == name) => {
+                Err(format!("`{name}` is an input, {INPUT}"))
+            }
             None => Err(format!("`{name}` is no <data> of the document")),
         }
     }
@@ -2029,7 +2066,17 @@ impl Scope for DataScope<'_> {
         Err("a call, In() among them, which has no translation".to_string())
     }
 
-    fn member(&mut self, _object: &Expr, _property: Option<&str>) -> Result<Typed, String> {
+    fn member(&mut self, object: &Expr, property: Option<&str>) -> Result<Typed, String> {
+        let (system, now) = crate::forge::expr::TURN_INSTANT_PARTS;
+        if self.instant
+            && property == Some(now)
+            && matches!(&object.kind, ExprKind::Ident(name) if name == system)
+        {
+            return Err(format!(
+                "`{}` is {INSTANT}",
+                crate::forge::expr::TURN_INSTANT
+            ));
+        }
         Err("a member of an object, _event among them, which the model does not hold".to_string())
     }
 
@@ -2915,6 +2962,76 @@ mod tests {
                 .iter()
                 .any(|refusal| refusal.contains("<native_action>")),
             "{found:#?}"
+        );
+    }
+
+    /// An input (docs/adr/0172, D1) and the turn's instant (D3) are declared
+    /// only in a `sce-static` document, which the model refuses whole until
+    /// ADR 0156 D17's step translates it; each is named beside the data model,
+    /// at the input's `<data>` and at every read of either, as what the model
+    /// chooses as each turn opens (D6). The document is valid as a file is.
+    /// Turns red if an input is refused as a `<data>` with no value, its read
+    /// as a name the document does not declare, or `_x.now_ms` as a member of
+    /// an object, and if `_x.now_ms` is read as the turn's instant in a
+    /// document whose data model has no such instant.
+    #[test]
+    fn an_input_and_the_turns_instant_are_named_where_the_model_refuses_them() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/static_datamodel/static_lease.scxml"
+        );
+        let mut model = SCXMLParser::new()
+            .parse_file(path)
+            .expect("the fixture is valid as a file is");
+        crate::analyzer::analyze(&mut model, path);
+        let found = match write(&model, "static_lease.scxml", Options::default()) {
+            Err(FormalError::NoTranslation { refusals, .. }) => refusals,
+            other => panic!("expected the document refused, got {other:?}"),
+        };
+        for expected in [
+            "the document: the data model `sce-static`, whose expressions have no translation",
+            "the <data> `heard_ms`: a <data> with a value of the host's, which the model \
+             chooses anew as each turn opens (docs/adr/0172, D6) after ADR 0156 D17's \
+             sce-static step",
+            "transition 0 of state `open`: `_x.now_ms < heard_ms + lease_ms`: `_x.now_ms` \
+             is the turn's instant, which the model chooses as each turn opens, never below \
+             the last (docs/adr/0172, D6), after ADR 0156 D17's sce-static step",
+            "transition 1 of state `open`: `_x.now_ms`: `_x.now_ms` is the turn's instant, \
+             which the model chooses as each turn opens, never below the last \
+             (docs/adr/0172, D6), after ADR 0156 D17's sce-static step",
+            "transition 2 of state `open`: `heard_ms`: `heard_ms` is an input, a value of \
+             the host's, which the model chooses anew as each turn opens (docs/adr/0172, D6) \
+             after ADR 0156 D17's sce-static step",
+        ] {
+            assert!(
+                found.iter().any(|refusal| refusal == expected),
+                "missing {expected:?} in {found:#?}"
+            );
+        }
+        for misread in [
+            "no value, which the model's data do not hold",
+            "is no <data> of the document",
+            "_event among them",
+        ] {
+            assert!(
+                !found.iter().any(|refusal| refusal.contains(misread)),
+                "{misread:?} in {found:#?}"
+            );
+        }
+        let ecmascript = refusals(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
+                    datamodel="ecmascript" initial="a">
+                <state id="a"><transition event="e" cond="_x.now_ms > 0" target="b"/></state>
+                <final id="b"/>
+            </scxml>"#,
+            Options::default(),
+        );
+        assert_eq!(
+            ecmascript,
+            [
+                "transition 0 of state `a`: `_x.now_ms > 0`: a member of an object, _event \
+                 among them, which the model does not hold"
+            ]
         );
     }
 
