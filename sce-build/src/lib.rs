@@ -5026,8 +5026,9 @@ pub struct ForgeCompileOptions {
     /// `SCE_DOCUMENT_DIGEST` (docs/adr/0174, D2), from
     /// [`forge::document_digest::of`].
     ///
-    /// [`compile_forge_from_parsed`] sets it from the document's own file
-    /// whenever the label it is handed names one, whatever a caller gave, so
+    /// [`compile_forge_from_parsed`] sets it, for an enum, an event schema or
+    /// an algorithm ([`forge::extern_unit::importable`]), from the document's
+    /// own file whenever the label it is handed names one, whatever a caller gave, so
     /// the number a unit carries and the number an importer asserts are one
     /// computation. A caller that compiles a document it holds only as text
     /// may give it; `None` (the default) writes no digest, and an importer
@@ -6028,26 +6029,32 @@ pub fn compile_forge_from_parsed(
         ));
     }
 
-    // docs/adr/0174, D2: the digest the unit carries, of the document's own
-    // file, computed as an importer of the document computes it.
+    // docs/adr/0174, D2: the digest the unit of an importable document carries,
+    // of the document's own file, computed as an importer of it computes it.
+    // A kind no importer names by its unit's path carries none.
     let digested;
-    let options =
-        match forge::document_digest::of_label(label.diagnostic_label, &options.include_dirs)
-            .map_err(|e| {
+    let digest = if forge::extern_unit::importable(document.kind()) {
+        forge::document_digest::of_label(label.diagnostic_label, &options.include_dirs).map_err(
+            |e| {
                 Located::in_file(
                     forge::document_digest::unreadable(Path::new(label.diagnostic_label), e),
                     label.diagnostic_label,
                 )
-            })? {
-            Some(digest) => {
-                digested = ForgeCompileOptions {
-                    document_digest: Some(digest),
-                    ..options.clone()
-                };
-                &digested
-            }
-            None => options,
-        };
+            },
+        )?
+    } else {
+        None
+    };
+    let options = match digest {
+        Some(digest) => {
+            digested = ForgeCompileOptions {
+                document_digest: Some(digest),
+                ..options.clone()
+            };
+            &digested
+        }
+        None => options,
+    };
 
     let output = match language {
         generator::Language::Cpp => forge::generator::generate_cpp_with_imports_and_externs(
