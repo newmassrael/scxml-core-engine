@@ -2311,10 +2311,10 @@ no typed interpretation or are explicitly excluded:
   which judges attribute values — measured 2026-09-24, an expression
   compared with `99999999999999999999999` checked clean.
 
-### §3.4.1 The forge expression vocabulary — fourteen names
+### §3.4.1 The forge expression vocabulary — sixteen names
 
 A forge expression (`expr=` on an `sce:kind` document's `<data>`, and every
-expression of a `datamodel="sce-static"` statechart) may call exactly fourteen
+expression of a `datamodel="sce-static"` statechart) may call exactly sixteen
 names without the document registering them:
 
 | Name | What it does |
@@ -2327,8 +2327,9 @@ names without the document registering them:
 | `search(t, r)` | whether some part of `t` is, the text around it any well-formed text (RFC 9535 section 2.4.7), a `bool` |
 | `wrappingAdd(a, b)`, `wrappingSub(a, b)`, `wrappingMul(a, b)`, `wrappingNeg(a)` | the exact result modulo 2^W of the operands' one integer type (docs/adr/0063) |
 | `saturatingAdd(a, b)`, `saturatingSub(a, b)`, `saturatingMul(a, b)`, `saturatingNeg(a)` | the exact result held to that type's bounds; `saturatingNeg` of a signed type only |
+| `max(a, b)`, `min(a, b)` | the greater and the lesser of two values of the operands' one integer type, which is one of them (added 2026-11-29) |
 
-The last eight never fail, so they raise no `error.execution` in a
+The last ten never fail, so they raise no `error.execution` in a
 `sce-static` machine and need no `may-fail` in an algorithm. Their typing
 rules (one declared integer type, a literal taking it, no operation of
 literals alone) and their lowering are SCE_FORGE.md §3.4.2.
@@ -2346,7 +2347,7 @@ takes time linear in the text. `sce-codegen --limit` moves either bound. Every
 other lane and the Interpreter refuse a call of either by name
 (docs/adr/0149, D6).
 
-The fourteen are declared before any document. A call of one of them is the
+The sixteen are declared before any document. A call of one of them is the
 vocabulary's whatever the document declares, so an import alias or an
 `<sce:helper>` the document declares under one of these names could never be
 called, and is refused where it is declared as `validation/duplicate-id`
