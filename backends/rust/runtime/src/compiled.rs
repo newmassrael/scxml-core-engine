@@ -12,15 +12,22 @@
 //! links none of the engine, its queues or its procedures. What the run still
 //! keeps is this: the state it is in, whether it goes on, the top-level
 //! `<final>` it ended in, the counts and the last events [`EngineState`] keeps
-//! of the events no transition took and of those it never looked at, and,
-//! with the `transition-observer` feature, the observer it tells each
-//! transition taken (docs/adr/0089).
+//! of the events no transition took, of those it never looked at and of the
+//! error events no transition answered, and, with the `transition-observer`
+//! feature, the observer it tells each transition taken (docs/adr/0089).
+//!
+//! An event that carries data meets the door `Engine` holds it to before any
+//! guard reads the data (`door`, docs/adr/0086, section 4.2; docs/adr/0124,
+//! D2), the same function of the runtime for both forms, so a delivery whose
+//! data does not fit its type is answered alike in both.
 //!
 //! The generated machine derefs to a [`CompiledRun`], as an `Engine` derefs
 //! to its [`EngineState`], so a host reads both by the same names. The methods
 //! marked hidden are the printed body's own and are not a host's to call.
 //!
 //! [`EngineState`]: crate::EngineState
+
+use crate::policy::{CurrentEventData, StatePolicy};
 
 /// The form a generated machine is printed in, which the generator writes
 /// beside it as a constant (docs/adr/0159).
@@ -53,6 +60,12 @@ pub struct CompiledRun<S, E> {
     last_discarded_event: Option<E>,
     unseen_external_events: u32,
     last_unseen_event: Option<E>,
+    /// Only a `std` build's door refuses a delivery, so only there is an error
+    /// taken in a refused delivery's place to be left unanswered.
+    #[cfg(feature = "std")]
+    unhandled_error_events: u32,
+    #[cfg(feature = "std")]
+    last_unhandled_error: Option<E>,
     #[cfg(feature = "transition-observer")]
     transition_observer: Option<crate::transition_observer::Observer<S>>,
 }
@@ -69,6 +82,10 @@ impl<S: Copy, E: Copy> CompiledRun<S, E> {
             last_discarded_event: None,
             unseen_external_events: 0,
             last_unseen_event: None,
+            #[cfg(feature = "std")]
+            unhandled_error_events: 0,
+            #[cfg(feature = "std")]
+            last_unhandled_error: None,
             #[cfg(feature = "transition-observer")]
             transition_observer: None,
         }
@@ -128,6 +145,39 @@ impl<S: Copy, E: Copy> CompiledRun<S, E> {
     /// [`unseen_external_events`](Self::unseen_external_events) counted.
     pub fn last_unseen_event(&self) -> Option<E> {
         self.last_unseen_event
+    }
+
+    /// How many error events the machine took that no transition answered:
+    /// the `error.execution` its door took in the place of a delivery it
+    /// refused, in a state that takes no transition for it (docs/adr/0086,
+    /// section 4.2). The count [`EngineState::unhandled_error_events`] keeps.
+    ///
+    /// [`EngineState::unhandled_error_events`]: crate::EngineState::unhandled_error_events
+    #[cfg(feature = "std")]
+    pub fn unhandled_error_events(&self) -> u32 {
+        self.unhandled_error_events
+    }
+
+    /// How many error events the machine took that no transition answered:
+    /// none on a `no_std` build, whose door refuses nothing.
+    #[cfg(not(feature = "std"))]
+    pub fn unhandled_error_events(&self) -> u32 {
+        0
+    }
+
+    /// The most recent error event
+    /// [`unhandled_error_events`](Self::unhandled_error_events) counted.
+    #[cfg(feature = "std")]
+    pub fn last_unhandled_error(&self) -> Option<E> {
+        self.last_unhandled_error
+    }
+
+    /// The most recent error event
+    /// [`unhandled_error_events`](Self::unhandled_error_events) counted:
+    /// none on a `no_std` build, whose door refuses nothing.
+    #[cfg(not(feature = "std"))]
+    pub fn last_unhandled_error(&self) -> Option<E> {
+        None
     }
 
     /// Tell `observer` each transition this machine takes from now on, by the
@@ -201,6 +251,22 @@ impl<S: Copy, E: Copy> CompiledRun<S, E> {
         self.last_discarded_event = Some(event);
     }
 
+    /// `error`, taken in the place of a delivery its door refused, took no
+    /// transition. The printed body's.
+    #[doc(hidden)]
+    #[cfg(feature = "std")]
+    pub fn unhandled(&mut self, error: E) {
+        self.unhandled_error_events = self.unhandled_error_events.saturating_add(1);
+        self.last_unhandled_error = Some(error);
+    }
+
+    /// `error`, taken in the place of a delivery its door refused, took no
+    /// transition: never on a `no_std` build, whose door refuses nothing. The
+    /// printed body's.
+    #[doc(hidden)]
+    #[cfg(not(feature = "std"))]
+    pub fn unhandled(&mut self, _error: E) {}
+
     /// The selection took the `index`-th transition written in `source`: the
     /// observer, if one is set, is told. Without the `transition-observer`
     /// feature it is nothing. The printed body's.
@@ -214,4 +280,63 @@ impl<S: Copy, E: Copy> CompiledRun<S, E> {
         #[cfg(not(feature = "transition-observer"))]
         let _ = (source, index);
     }
+}
+
+/// What the door of a delivery made of it, for a machine printed as its own
+/// transition body: the event its body takes and the data its guards read, as
+/// `Engine` binds them (docs/adr/0086, section 4.2; docs/adr/0124, D2). The
+/// printed body's.
+#[doc(hidden)]
+pub enum Door<'d, P: StatePolicy> {
+    /// The event is taken, with the data its readers read: the data its host
+    /// lent, or the payload the door read for it.
+    Delivered(CurrentEventData<'d, P>),
+    /// It is refused whole, and the document's `error.execution` is taken in
+    /// its place, with the data that error carries: the engine's own error,
+    /// counted as unhandled where no transition takes it. Only a `std` build
+    /// refuses.
+    InPlace(P::Event, CurrentEventData<'d, P>),
+    /// It is refused whole, and the document declares no `error.execution`:
+    /// nothing is taken, and the delivery is counted as discarded. Only a
+    /// `std` build refuses.
+    Refused,
+}
+
+/// The door of `event`, told a running machine printed as its own transition
+/// body with `lent`, the data its host lent for the call, or with none: the
+/// door `Engine` holds the same delivery to, one function for both forms, so
+/// they answer it alike. A delivery that carries no data is read from the wire
+/// `Engine::process_event` queues it with, which is empty. The printed body's.
+#[doc(hidden)]
+#[cfg(feature = "std")]
+#[inline]
+pub fn door<'d, P: StatePolicy>(event: P::Event, lent: Option<P::EventData<'d>>) -> Door<'d, P> {
+    use crate::door::Admission;
+    let mut payload = P::Payload::default();
+    match crate::door::admit::<P>(event, lent, "", &mut payload) {
+        Admission::Admitted => Door::Delivered(match lent {
+            Some(event_data) => CurrentEventData::Lent(event_data),
+            None => CurrentEventData::Queued(payload),
+        }),
+        Admission::Replaced { error, refusal } => Door::InPlace(
+            error,
+            CurrentEventData::Queued(crate::door::in_place::<P>(error, &refusal).payload),
+        ),
+        Admission::Refused => Door::Refused,
+    }
+}
+
+/// The door of `event`, told a running machine printed as its own transition
+/// body with `lent`, the data its host lent for the call, or with none, on a
+/// `no_std` build: the door `Engine` holds the same delivery to, which lifts
+/// no wire and refuses nothing, so lent data the policy does not admit is taken
+/// as none. The printed body's.
+#[doc(hidden)]
+#[cfg(not(feature = "std"))]
+#[inline]
+pub fn door<'d, P: StatePolicy>(_event: P::Event, lent: Option<P::EventData<'d>>) -> Door<'d, P> {
+    Door::Delivered(match crate::door::admitted_lent::<P>(lent) {
+        Some(event_data) => CurrentEventData::Lent(event_data),
+        None => CurrentEventData::Queued(P::Payload::default()),
+    })
 }

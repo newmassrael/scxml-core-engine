@@ -80,6 +80,8 @@ use std::time::Instant;
 
 use crate::clock::SceClock;
 use crate::donedata_storage::DoneDataStorage;
+#[cfg(feature = "std")]
+use crate::door::Admission;
 use crate::event::{EventMetadata, EventType, EventWithMetadata, PrincipalSlot};
 use crate::hal::Hal;
 use crate::helpers::configuration::ConfigurationRejection;
@@ -2634,41 +2636,6 @@ impl<P: StatePolicy> Engine<P> {
         }
     }
 
-    /// The door of the event just taken off a queue (docs/adr/0086, section
-    /// 4.2): bind its typed `_event.data` view from the data it carries, and
-    /// answer what is taken in its place when that data does not fit its type.
-    ///
-    /// A typed `payload` is filled by ONE producer, the generated `raise_<event>` inject seam; every
-    /// other producer fills `metadata.data`, so the fields are lifted out of
-    /// that instead when no payload rode with the event. A delivery that does
-    /// not fit is refused whole: it is never offered to the configuration, and
-    /// an `error.execution` carrying the refusal takes its place in the queue.
-    /// The verdict lives here rather than in each generated policy so every
-    /// machine answers a payload it cannot read the same way.
-    ///
-    /// `read` is the lift's reading of the wire, or, for data a host lent with
-    /// the event, the policy's holding of it to the same contract
-    /// (docs/adr/0124, D2): the one verdict below answers both.
-    #[cfg(feature = "std")]
-    fn bind_lifted_payload(
-        event: P::Event,
-        read: Result<(), crate::event_payload::PayloadRefusal>,
-    ) -> Admission<P::Event> {
-        let Err(refusal) = read else {
-            return Admission::Admitted;
-        };
-        // §scxml-3.12.2 leaves a document that declares no `error.execution`
-        // transition nothing to answer with: the delivery is refused all the
-        // same, and nothing is taken in its place.
-        match P::get_event_from_name("error.execution") {
-            Some(error) => Admission::Replaced {
-                error,
-                refusal: format!("`{}` payload: {refusal}", P::get_event_name(event)),
-            },
-            None => Admission::Refused,
-        }
-    }
-
     /// Bind `error`, the `error.execution` a door put in a refused delivery's
     /// place, as `_event`, carrying `refusal` and no typed payload: it is the
     /// engine's own error, so no `<finalize>` or autoforward runs for it. The
@@ -2676,11 +2643,7 @@ impl<P: StatePolicy> Engine<P> {
     /// data (docs/adr/0124).
     #[cfg(feature = "std")]
     fn bind_in_place(&mut self, error: P::Event, refusal: &str) -> (Bound, P::Payload) {
-        let replacement = EventWithMetadata::<P::Event, P::Payload>::platform_error(
-            error,
-            crate::ErrorReason::PayloadRefused,
-            refusal,
-        );
+        let replacement = crate::door::in_place::<P>(error, refusal);
         self.policy.populate_event_metadata(&replacement.metadata);
         (Bound::InPlace(P::event_id(error)), replacement.payload)
     }
@@ -3233,16 +3196,17 @@ impl<P: StatePolicy> Engine<P> {
         // EventSchema native lowering: when no typed payload rode with this
         // event, read it out of the `data` every other producer fills, at the
         // door. Data a host lent is held there to the same contract, and
-        // answered by the same verdict (docs/adr/0124, D2).
+        // answered by the same verdict (docs/adr/0124, D2). The door is one
+        // for both forms of a machine (`crate::door`): a machine printed as
+        // its own transition body takes its deliveries through it too.
         #[cfg(feature = "std")]
         {
-            let read = match lent {
-                Some(event_data) => {
-                    P::admit_event_data(event_data).map_err(crate::event_payload::lent_refusal)
-                }
-                None => P::lift_event_payload(P::event_of(delivered), &metadata.data, &mut payload),
-            };
-            match Self::bind_lifted_payload(P::event_of(delivered), read) {
+            match crate::door::admit::<P>(
+                P::event_of(delivered),
+                lent,
+                &metadata.data,
+                &mut payload,
+            ) {
                 Admission::Admitted => {}
                 Admission::Replaced { error, refusal } => {
                     return self.bind_in_place(error, &refusal);
@@ -6198,20 +6162,6 @@ impl<P: StatePolicy> core::ops::DerefMut for Engine<P> {
     }
 }
 
-/// What a door made of a delivery just taken off a queue (docs/adr/0086,
-/// section 4.2).
-#[cfg(feature = "std")]
-enum Admission<E> {
-    /// Its data fits its type, or the document reads none of it: it is taken.
-    Admitted,
-    /// It is refused whole, and `error`, the document's `error.execution`,
-    /// carrying `refusal`, is taken in its place.
-    Replaced { error: E, refusal: String },
-    /// It is refused whole, and the document declares no `error.execution` to
-    /// take in its place.
-    Refused,
-}
-
 // ════════════════════════════════════════
 // Appendix D over the generated policy
 //
@@ -6883,7 +6833,7 @@ impl<P: StatePolicy> MainLoop for EngineHost<'_, '_, P> {
         // build takes any delivery its typed payload did not ride with
         // (docs/adr/0124, D2).
         #[cfg(not(feature = "std"))]
-        let lent = lent.filter(|event_data| P::admit_event_data(*event_data).is_ok());
+        let lent = crate::door::admitted_lent::<P>(lent);
         let (bound, payload) = self.engine.bind_queued(queued, external, lent);
         // The data lent is `_event.data` only where its door delivered it: one
         // refused, or replaced by the `error.execution` that says why, binds

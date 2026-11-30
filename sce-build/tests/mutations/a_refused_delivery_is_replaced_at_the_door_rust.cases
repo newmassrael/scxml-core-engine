@@ -6,7 +6,8 @@
 # `scripts/mutate sce-build/tests/mutations/a_refused_delivery_is_replaced_at_the_door_rust.cases`.
 #
 # The door is where the engine takes the event off its queue (`Engine::bind_queued`,
-# asking `bind_lifted_payload`). `sync_client`'s run 9 sends a `sync.page` whose `more` is
+# asking `crate::door::admit`, the door a machine printed as its own transition body
+# takes its deliveries through too). `sync_client`'s run 9 sends a `sync.page` whose `more` is
 # a number: the last-page transition reads nothing of the payload, so only a door that
 # keeps the delivery from selection keeps the machine in `listing`, and only one that
 # takes the error in its place counts the refusal. The mutants take one decision away
@@ -24,7 +25,7 @@
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_tests -p sce-rust-tests --test static_scenarios --test event_schema_native
-mutation_targets backends/rust/runtime/src/engine.rs
+mutation_targets backends/rust/runtime/src/engine.rs backends/rust/runtime/src/door.rs
 mutation_oracles backends/rust/tests/tests/static_scenarios.rs sce-build/tests/fixtures/static_datamodel/scenarios/sync_client.json backends/rust/tests/tests/event_schema_native.rs
 
 mutation_case "the refused delivery is taken after all" <<'PY'
@@ -33,10 +34,12 @@ edit("backends/rust/runtime/src/engine.rs",
      "                Admission::Replaced { .. } => {}\n")
 PY
 
+# Re-aimed 2026-11-30: the verdict moved from `Engine::bind_lifted_payload` to
+# `door::admit`, which both forms of a machine ask (docs/adr/0168, stage 2).
 mutation_case "nothing is taken in the refused delivery's place" <<'PY'
-edit("backends/rust/runtime/src/engine.rs",
-     "        match P::get_event_from_name(\"error.execution\") {\n            Some(error) => Admission::Replaced {",
-     "        match None::<P::Event> {\n            Some(error) => Admission::Replaced {")
+edit("backends/rust/runtime/src/door.rs",
+     "    match P::get_event_from_name(\"error.execution\") {\n        Some(error) => Admission::Replaced {",
+     "    match None::<P::Event> {\n        Some(error) => Admission::Replaced {")
 PY
 
 mutation_case "a refused delivery with nothing in its place is dropped unseen" <<'PY'

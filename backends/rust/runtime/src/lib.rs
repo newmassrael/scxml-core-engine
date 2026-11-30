@@ -489,6 +489,9 @@ pub mod clock;
 pub mod compiled;
 // Documented by the module's own `//!`; see `payload_reading` below for why no `///` here.
 pub mod donedata_storage;
+// The door of a delivery, which both forms of a machine take an event through
+// (docs/adr/0086, section 4.2; docs/adr/0124, D2).
+mod door;
 pub mod engine;
 pub mod event;
 /// NL→IR Item C1 Path A: reading a typed `_event.data` view out of the wire
