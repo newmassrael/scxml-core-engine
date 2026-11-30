@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A raise inside an eventless transition of the compiled class (docs/adr/0168,
+  stage 2). `go` enters `busy`, whose eventless transition raises `note`
+  and enters `settled`. No transition takes `note`: it is taken off the
+  internal queue after the eventless transition and moves nothing, and the
+  macrostep ends with the queue empty. The queue's depth is proven from the
+  raise and the one eventless transition before the first dequeue
+  (docs/adr/0076).
+
+  Held by backends/rust/tests/tests/a_compiled_machine_runs_as_its_engine_does.rs,
+  which drives the printed body and Engine<P> side by side, by
+  sce-build/tests/the_effect_plan_does_what_the_class_walker_does.rs and by
+  sce-build/tests/the_class_walker_runs_as_the_general_interpreter_does.rs.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       name="eventless_raise"
+       initial="idle"
+       datamodel="sce-static">
+  <state id="idle">
+    <transition event="go" target="busy"/>
+  </state>
+  <state id="busy">
+    <onentry>
+      <sce:action name="enter_busy" effect="notice"/>
+    </onentry>
+    <transition target="settled">
+      <raise event="note"/>
+      <sce:action name="raised_note" effect="notice"/>
+    </transition>
+  </state>
+  <state id="settled">
+    <onentry>
+      <sce:action name="enter_settled" effect="notice"/>
+    </onentry>
+    <transition event="go" target="busy"/>
+    <transition event="stop" target="done"/>
+  </state>
+  <final id="done"/>
+</scxml>

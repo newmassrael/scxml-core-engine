@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  Events a machine of the compiled class raises for itself, answered in the
+  turn that raised them (docs/adr/0168, stage 2). `go` raises `first` and
+  sends `second` to `#_internal`, in that order; each is taken off the
+  internal queue in the order it was raised, after `go`'s microstep, so
+  `armed` takes `first` and `half` takes `second`, and the machine is
+  `idle` again when the host call returns. Taken the other way round, the
+  run would end in `wrong`. No microstep a raised event starts raises again,
+  so the internal queue's depth is proven (docs/adr/0076).
+
+  Held by backends/rust/tests/tests/a_compiled_machine_runs_as_its_engine_does.rs,
+  which drives the printed body and Engine<P> side by side, by
+  sce-build/tests/the_effect_plan_does_what_the_class_walker_does.rs and by
+  sce-build/tests/the_class_walker_runs_as_the_general_interpreter_does.rs.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       name="raise_in_turn"
+       initial="idle"
+       datamodel="sce-static">
+  <state id="idle">
+    <transition event="go" target="armed">
+      <raise event="first"/>
+      <send event="second" target="#_internal"/>
+      <sce:action name="raised_both" effect="notice"/>
+    </transition>
+  </state>
+  <state id="armed">
+    <transition event="first" target="half">
+      <sce:action name="took_first" effect="notice"/>
+    </transition>
+    <transition event="second" target="wrong">
+      <sce:action name="took_second_first" effect="notice"/>
+    </transition>
+  </state>
+  <state id="half">
+    <transition event="second" target="idle">
+      <sce:action name="took_second" effect="notice"/>
+    </transition>
+    <transition event="first" target="wrong"/>
+  </state>
+  <final id="wrong"/>
+</scxml>
