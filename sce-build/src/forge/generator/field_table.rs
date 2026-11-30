@@ -1091,7 +1091,7 @@ fn print(input: &Input<'_>, rows: Vec<Row>, said: &[Said<'_>]) -> PrintedTable {
         let group = input
             .groups
             .iter()
-            .find(|group| group.fields.iter().any(|id| *id == f.id));
+            .find(|group| group.fields.contains(&f.id));
         let ident = said[at].ident;
         let gated = !matches!(row.gate, Gate::Always);
         match &row.kind {
