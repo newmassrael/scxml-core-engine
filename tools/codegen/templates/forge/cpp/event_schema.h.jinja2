@@ -31,7 +31,7 @@
 #include <sce/forge/bounded.h>
 {% endif %}
 {% for inc in type_includes %}
-#include "{{ inc }}"
+{{ inc }}
 {% endfor %}
 
 namespace SCE::Generated::{{ namespace }} {

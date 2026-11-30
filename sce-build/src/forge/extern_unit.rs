@@ -6,15 +6,16 @@
 //! `generate --extern <document>=<path>` (repeatable), the `[extern]` table of a tree's
 //! manifest and [`crate::ForgeCompileOptions::externs`] each name, for a document some
 //! generated document imports, the place its generated unit already lives in the language
-//! being generated: a Rust module (`what_am_i=::codecs::what_am_i`). The import identity
-//! ([`crate::forge::generator::forge_import_identity`]) is the one reader: every import line
-//! of that document names the path in place of the sibling the build would otherwise write,
-//! and no copy of the unit is written.
+//! being generated: a Rust module (`what_am_i=::codecs::what_am_i`), or the header a C or C++
+//! unit includes (`what_am_i=codecs/what_am_i.h`), whose types keep their generated names.
+//! The import identity ([`crate::forge::generator::forge_import_identity`]) is the one
+//! reader: every import line of that document names the path in place of the sibling the
+//! build would otherwise write, and no copy of the unit is written.
 //!
 //! A path alone could name a unit generated from another revision of the document, so the
 //! importer asserts, where the compiler meets both units, that the unit's
-//! `SCE_DOCUMENT_DIGEST` is the digest of the document it was generated against
-//! ([`guarded`], [`super::document_digest`]).
+//! `SCE_DOCUMENT_DIGEST` (a header's `SCE_DOCUMENT_DIGEST_<NAME>`) is the digest of the
+//! document it was generated against ([`guarded`], [`super::document_digest`]).
 //!
 //! What may be named (D3): an enum, an event schema or an algorithm, which are imported by
 //! their unit's path ([`importable`], `generate/extern-not-importable`); a document some
@@ -35,7 +36,7 @@ pub const RECORD: &str = "docs/adr/0174";
 /// The lanes whose import line names an extern unit by its path. Every other lane refuses a
 /// mapping ([`check`]) until its landing gives its own spelling: a Kotlin package, a Go
 /// import path, a Python module and a Swift module each have one of their own.
-pub const LANES: &[Language] = &[Language::Rust];
+pub const LANES: &[Language] = &[Language::Rust, Language::C11, Language::Cpp];
 
 /// One `--extern <document>=<path>`, split at its first `=`.
 pub fn parse_flag(text: &str) -> Result<(String, String), String> {
@@ -394,6 +395,9 @@ mod tests {
         }
         assert!(check(&named, Language::Rust).is_ok());
         assert!(check(&BTreeMap::new(), Language::Go).is_ok());
+        let header = externs(&[("what_am_i", "codecs/what_am_i.h")]);
+        assert!(check(&header, Language::C11).is_ok());
+        assert!(check(&header, Language::Cpp).is_ok());
     }
 
     #[test]
@@ -408,6 +412,47 @@ mod tests {
         assert_eq!(
             (document.as_str(), language.as_str()),
             ("what_am_i", "rust")
+        );
+        let absolute = externs(&[("what_am_i", "/usr/include/what_am_i.h")]);
+        for lang in [Language::C11, Language::Cpp] {
+            assert!(
+                matches!(
+                    check(&absolute, lang),
+                    Err(GenerateError::ExternPathMalformed { .. })
+                ),
+                "an absolute header is taken by {lang:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_c_import_is_held_to_the_digest_of_its_document() {
+        let c = guarded(
+            "#include \"codecs/what_am_i.h\"",
+            Language::C11,
+            "what_am_i",
+            "codecs/what_am_i.h",
+            0xab,
+        );
+        assert!(
+            c.starts_with(
+                "#include \"codecs/what_am_i.h\"\n_Static_assert(SCE_DOCUMENT_DIGEST_WHAT_AM_I \
+                 == 0x00000000000000abULL, "
+            ),
+            "{c}"
+        );
+        let cpp = guarded(
+            "#include \"codecs/what_am_i.h\"",
+            Language::Cpp,
+            "what_am_i",
+            "codecs/what_am_i.h",
+            0xab,
+        );
+        assert!(
+            cpp.contains(
+                "\nstatic_assert(SCE_DOCUMENT_DIGEST_WHAT_AM_I == 0x00000000000000abULL, "
+            ),
+            "{cpp}"
         );
     }
 

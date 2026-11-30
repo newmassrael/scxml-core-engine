@@ -24,7 +24,7 @@
 #include "sce/forge/optional.h"  /* a field that may be absent, docs/adr/0055 */
 {% endif %}
 {% for inc in type_includes %}
-#include "{{ inc }}"
+{{ inc }}
 {% endfor %}
 {% if c_text_defs %}
 #include <stddef.h>

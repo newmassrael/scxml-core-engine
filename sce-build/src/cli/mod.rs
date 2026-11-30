@@ -2158,8 +2158,10 @@ struct GenerateArgs {
     go_module_prefix: Option<String>,
     /// Where the unit of a document the generated documents import lives
     /// already, in the language generated (docs/adr/0174): `<document>=<path>`,
-    /// given once per document, a Rust module path such as
-    /// `what_am_i=::codecs::what_am_i`. Every import line of the document
+    /// given once per document: a Rust module path such as
+    /// `what_am_i=::codecs::what_am_i`, or the header a C11 or C++ unit
+    /// includes, relative to the include path, such as
+    /// `what_am_i=codecs/what_am_i.h`. Every import line of the document
     /// names the path in place of a sibling, no copy of its unit is written
     /// (with `--with-imports`, it is not generated), and the importer asserts,
     /// where the compiler meets both units, that the unit there was generated

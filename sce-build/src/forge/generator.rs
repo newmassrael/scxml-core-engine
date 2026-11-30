@@ -1567,8 +1567,10 @@ pub(crate) fn forge_import_identity(
             member_type: pascal,
         },
         // RFC §synth-5-A: free function / struct in `namespace SCE::Generated::<Pascal>`.
+        // A document whose unit the build names by its header (docs/adr/0174,
+        // D1) is included from there; its types keep their generated names.
         Language::Cpp => ImportIdentity {
-            include_stmt: format!("#include \"{snake}.h\""),
+            include_stmt: c_family_include(options, canonical, &snake),
             type_name: pascal.clone(),
             namespace: format!("SCE::Generated::{pascal}"),
             member_type: format!("::SCE::Generated::{pascal}::{pascal}"),
@@ -1656,11 +1658,21 @@ pub(crate) fn forge_import_identity(
         // stateful imports `member_type` is the imported document's
         // typedef'd struct name (`<snake>_t`).
         Language::C11 => ImportIdentity {
-            include_stmt: format!("#include \"{snake}.h\""),
+            include_stmt: c_family_include(options, canonical, &snake),
             type_name: pascal.clone(),
             namespace: snake.clone(),
             member_type: format!("{snake}_t"),
         },
+    }
+}
+
+/// The C or C++ line that includes the header of the forge document named
+/// `canonical`: the header the build names for it (docs/adr/0174, D1), or the
+/// sibling `<snake>.h` the build writes beside the importer.
+fn c_family_include(options: &crate::ForgeCompileOptions, canonical: &str, snake: &str) -> String {
+    match crate::forge::extern_unit::path_of(&options.externs, canonical) {
+        Some(header) => format!("#include \"{header}\""),
+        None => format!("#include \"{snake}.h\""),
     }
 }
 
@@ -4932,16 +4944,15 @@ fn render_event_schema(
         })
         .collect();
 
-    // C++ / C11: per-imported-document `<snake>.h` include path. The
-    // `namespace` slot carries the snake-case doc name on every
-    // backend except C++ where it is `SCE::Generated::<Pascal>`; for
-    // these two backends we derive the include filename from
-    // `type_name` (PascalCase doc name) via snake-case conversion so
-    // both arms produce the same `<snake>.h` filename the enum and the
-    // event-schema generators emit.
+    // C++ / C11: the `#include` line `forge_import_identity` wrote for the
+    // import, taken whole as the other backends' statements below are: the
+    // header the imported document's own generation writes, or the one the
+    // build names for it and the assertion that holds it to the document read
+    // here (docs/adr/0174). Deriving a file name here from `type_name` was a
+    // second spelling of the one the identity writes.
     let type_includes: Vec<String> = type_imports
         .iter()
-        .map(|i| format!("{}.h", filters::to_snake_case(i.type_name.clone())))
+        .map(|i| i.include_stmt.trim().to_string())
         .collect();
 
     // Rust, Kotlin, Go and Python: the import statement
