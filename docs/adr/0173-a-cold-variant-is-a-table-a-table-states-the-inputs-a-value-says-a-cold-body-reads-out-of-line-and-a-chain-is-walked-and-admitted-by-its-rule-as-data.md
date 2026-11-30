@@ -113,6 +113,15 @@ entry's identifier carrier, the number the rule's ranges are bits of. The hook i
 (`ChainSite`, compared by value), so the consumer's hooks are unchanged. A chain whose flag or carry is not a bit
 range of the carrier keeps its typed rule, and the generator says so by name.
 
+Amended 2026-11-30 (the lane's request SR7). The consumer measured `walk_chain_with`'s instance whose hook is `()`
+at 2,289 B, and at 1,394 B for its admitting hook. The four typed `walk_chain` copies the instances replaced were
+545 B in all. The rule's values (the end, the depth, whether the chain states its admission) were branches inside
+the loop that never change, and the compiler copied the whole loop, with the entry's read, once for each value. What
+the rule decides is now made out of the loop, each part one function out of line and generic over nothing, shared by
+every instance: whether another entry is read, the admission, the carry and the flag after an entry, and the guards
+after the loop. An instance is the loop of the entry's read, its carrier and the hook's show. It holds no branch on
+the rule to copy, and a hook that reads as an observer (`ChainHook::ADMITS` false) calls no admission.
+
 ### 5. The document says which entries a chain admits, and the walk judges it (SR5)
 
 A `<sce:tlv-chain>` may state its admission: `unknown-mandatory="refuse"` with `mandatory-flag="<carrier>.<flag>"`,

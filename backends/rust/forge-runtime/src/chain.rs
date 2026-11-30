@@ -24,8 +24,9 @@
 //! [`ChainScanTable`] the generated codec holds in a `static`, whose ranges are
 //! bits of a number the entry answers ([`EntryCarriers`]). Every chain of one
 //! entry read with one hook is scanned by one instance of it, whatever its
-//! site, end, depth and flag. A chain whose rule is no such data is scanned by
-//! [`walk_chain`], instantiated at its rule as a type.
+//! site, end, depth and flag, and what the rule decides is made out of that loop,
+//! one copy for every instance (`RuleScan`). A chain whose rule is no such
+//! data is scanned by [`walk_chain`], instantiated at its rule as a type.
 //!
 //! Both read through the frame's reader (docs/adr/0128): every read is total
 //! and the first refusal sticks, so the loop tests the failure at its head and
@@ -462,6 +463,101 @@ where
     )
 }
 
+/// The decisions of a view's scan of one chain by its rule as data, made out
+/// of the loop that reads its entries ([`walk_chain_with`], docs/adr/0173
+/// decision 4): whether another entry is read, what the chain's admission
+/// says of an entry, what the chain carries from it and whether one follows,
+/// and how the chain ended. Each is one function, out of line and generic over
+/// nothing, so every chain of every entry walk and hook takes the same copy,
+/// and the loop each walk and hook instantiates holds no branch on the rule
+/// for the compiler to copy the loop per value of it: it is the entry's read,
+/// its carrier and the hook's show.
+struct RuleScan {
+    /// The rule of the chain scanned.
+    rule: &'static ChainScanTable,
+    /// The entries the chain's depth still allows, `None` where it has none.
+    left: Option<u32>,
+    /// The entries a walk of the chain yields, as far as it has been read.
+    count: u32,
+    /// Whether the last entry read declares another after it.
+    more: bool,
+    /// The known identities the chain has read, which its admission notes.
+    seen: u64,
+}
+
+impl RuleScan {
+    /// The scan of the chain whose rule is `rule`, before its first entry.
+    fn new(rule: &'static ChainScanTable) -> Self {
+        Self {
+            rule,
+            left: rule.chain.depth,
+            count: 0,
+            more: false,
+            seen: 0,
+        }
+    }
+
+    /// Whether another entry is read: the chain's depth allows it, counted
+    /// here, the frame has not failed, and a chain that ends with its frame
+    /// has a byte left.
+    #[inline(never)]
+    fn next(&mut self, reader: &SceReader<'_>) -> bool {
+        take_one(&mut self.left)
+            && !reader.failed()
+            && !(self.rule.chain.end.with_frame() && reader.remaining() == 0)
+    }
+
+    /// Whether the entry whose identifier carrier is `carrier` is shown to a
+    /// hook that reads as a participant: every entry where the rule states no
+    /// admission or the frame has failed, and otherwise what the admission
+    /// judges, its refusal recorded in `reader` as the frame's.
+    #[inline(never)]
+    fn admits(&mut self, reader: &mut SceReader<'_>, carrier: u64) -> bool {
+        let judged = match self.rule.admit {
+            Some(admit) if !reader.failed() => admit.judge(carrier, &mut self.seen),
+            _ => Admission::Shown,
+        };
+        match judged {
+            Admission::Shown => true,
+            Admission::Skipped => false,
+            Admission::Refused => {
+                reader.fail(CodecError::ChainEntryRefused);
+                false
+            }
+        }
+    }
+
+    /// Close the entry whose identifier carrier is `carrier`, once the hook
+    /// has been shown it: rewrite in `args` what the chain carries to the next
+    /// entry, note whether it declares another, count it where its read and
+    /// its show were whole, and answer whether another entry is read
+    /// ([`Self::next`]).
+    #[inline(never)]
+    fn after(&mut self, reader: &SceReader<'_>, carrier: u64, args: &mut [u8]) -> bool {
+        let chain = &self.rule.chain;
+        chain.carry_from(carrier, args);
+        let with_frame = chain.end.with_frame();
+        if !with_frame {
+            self.more = chain.follows_after(carrier);
+        }
+        self.count += u32::from(!reader.failed());
+        (with_frame || self.more) && self.next(reader)
+    }
+
+    /// Judge how the chain ended, as [`read_chain_into`] does, and answer how
+    /// many entries a walk of it yields.
+    #[inline(never)]
+    fn close(&self, reader: &mut SceReader<'_>) -> u32 {
+        close_chain(
+            reader,
+            self.rule.chain.end,
+            self.rule.chain.depth,
+            self.more,
+        );
+        self.count
+    }
+}
+
 /// Scan the chain whose rule is `rule` from `reader`, each entry read by the
 /// walk `W` and shown to `hook`, and answer how many entries a walk of it
 /// yields: the scan of every `<sce:tlv-chain>` of a view whose rule is data,
@@ -484,7 +580,13 @@ where
 /// `CodecError::ChainEntryRefused` recorded in the reader (docs/adr/0128), and
 /// is not counted; an entry of an identity it does not know and not marked
 /// mandatory is read past, carried and counted as the walk of the list yields
-/// it, and not shown. A hook that reads as an observer is shown every entry.
+/// it, and not shown. A hook that reads as an observer is shown every entry,
+/// and its instance calls no admission.
+///
+/// What the rule decides is `RuleScan`'s, one copy for every instance: an
+/// instance is the loop of the entry's read, its carrier and the hook's show,
+/// so its size is the walk's and the hook's and no copy of the rule's
+/// branches.
 #[inline(never)]
 pub fn walk_chain_with<'f, W, H, const K: usize>(
     reader: &mut SceReader<'f>,
@@ -502,36 +604,21 @@ where
         K,
         "a chain's rule hands its entries the inputs its walk reads them with"
     );
-    let chain = &rule.chain;
-    // The admission is the participant's rule: a hook that reads for an
-    // observer is shown every entry (docs/adr/0173 decision 5).
-    let admit = if <H as ChainHook<'f, W::Entry<'f>>>::ADMITS {
-        rule.admit
-    } else {
-        None
-    };
-    let mut seen: u64 = 0;
-    scan_chain::<W, H, K>(
-        reader,
-        hook,
-        scan.args,
-        chain.end,
-        chain.depth,
-        |reader, hook, entry, at, args| {
-            let carrier = entry.carrier(rule.carrier);
-            let judged = match admit {
-                Some(admit) if !reader.failed() => admit.judge(carrier, &mut seen),
-                _ => Admission::Shown,
-            };
-            match judged {
-                Admission::Shown => show_entry(reader, hook, rule.site, entry, at),
-                Admission::Skipped => {}
-                Admission::Refused => reader.fail(CodecError::ChainEntryRefused),
-            }
-            chain.carry_from(carrier, args);
-            chain.follows_after(carrier)
-        },
-    )
+    let mut args = scan.args;
+    let mut chain = RuleScan::new(rule);
+    let mut another = chain.next(reader);
+    while another {
+        let at = reader.mark();
+        let entry = W::read_with(reader, &args, hook);
+        let carrier = entry.carrier(rule.carrier);
+        // The admission is the participant's rule: a hook that reads for an
+        // observer is shown every entry (docs/adr/0173 decision 5).
+        if !<H as ChainHook<'f, W::Entry<'f>>>::ADMITS || chain.admits(reader, carrier) {
+            show_entry(reader, hook, rule.site, &entry, at);
+        }
+        another = chain.after(reader, carrier, &mut args);
+    }
+    chain.close(reader)
 }
 
 #[cfg(test)]
