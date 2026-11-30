@@ -1,9 +1,9 @@
 {
   "clang_version": "Ubuntu clang version 19.1.1 (1ubuntu1~24.04.2)",
-  "embed_version": "e6b576c",
+  "embed_version": "2effc90",
   "non_self_contained_headers": [],
   "schema": "sce-embed-manifest.v1",
-  "symbol_count": 826,
+  "symbol_count": 828,
   "symbols": [
     {
       "header": "GuardUtils.h",
@@ -4251,6 +4251,18 @@
       "kind": "function",
       "name": "SCE::Forge::Detail::toRing<T>",
       "signature": "Ring<T> SCE::Forge::Detail::toRing<T>(T) noexcept"
+    },
+    {
+      "header": "sce/forge/algorithm.h",
+      "kind": "function",
+      "name": "SCE::Forge::Lattice::max<T>",
+      "signature": "T SCE::Forge::Lattice::max<T>(T, T) noexcept"
+    },
+    {
+      "header": "sce/forge/algorithm.h",
+      "kind": "function",
+      "name": "SCE::Forge::Lattice::min<T>",
+      "signature": "T SCE::Forge::Lattice::min<T>(T, T) noexcept"
     },
     {
       "header": "sce/forge/algorithm.h",
