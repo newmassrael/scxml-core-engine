@@ -34031,9 +34031,12 @@ fn resolve_queue_render_inputs(
     let consumer_in_isr = isr_side(&|p| &p.consumers);
     if matches!(m.storage, QueueStorage::Segmented { .. }) {
         // A segmented queue is bounded by an allocator, and the no-alloc
-        // profile (a machine of platform.class mcu) has none.
-        if let Some(class @ crate::mesh::deploy::PlatformClass::Mcu) =
-            resolution.and_then(|r| r.platform_class)
+        // profile (a machine of platform.class mcu) has none. The class is the
+        // deployment's where it states one for the machine, else the one the
+        // build names for it (`generate --platform-class`).
+        if let Some(class @ crate::mesh::deploy::PlatformClass::Mcu) = resolution
+            .and_then(|r| r.platform_class)
+            .or(options.platform_class)
         {
             return Err(ForgeError::from(GenerateError::QueueSegmentedNeedsAlloc {
                 queue_name: m.name.clone(),

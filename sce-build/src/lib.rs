@@ -5063,6 +5063,14 @@ pub struct ForgeCompileOptions {
     /// the render layer raises [`forge::error::GenerateError::InvalidConfig`]
     /// naming the queue and the key rather than guessing a number.
     pub queue_resolutions: Option<std::collections::HashMap<String, QueueResolution>>,
+    /// The `platform.class` of the machine the document is generated for where
+    /// no deployment places it (`generate --platform-class`, `check
+    /// --platform-class`; docs/adr/0086, section 16.3). A `segmented` queue is
+    /// refused on `mcu` (`queue/segmented-needs-alloc`) as it is on a machine a
+    /// deployment places on that class; the class a queue's resolution in
+    /// [`Self::queue_resolutions`] states is the one read where both are given.
+    /// `None` (the default) names no class, and refuses nothing by it.
+    pub platform_class: Option<mesh::deploy::PlatformClass>,
     /// ADR 0062 — the three build-time numbers a broadcast log's generated
     /// module is written from and its document alone does not give: the
     /// retention (a literal, or what a deploy key resolved to), the largest
