@@ -232,7 +232,8 @@ mod tests {
                     "t",
                 )
                 .expect("the document parses");
-            rust_ranged_type(inputs(&model).next().expect("the input"))
+            let input = inputs(&model).next().expect("the input");
+            rust_ranged_type(input)
         };
         assert_eq!(
             answered(r#"sce:type="uint64" sce:range-min="1" sce:range-max="9223372036854775807""#)
