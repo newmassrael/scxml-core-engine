@@ -232,6 +232,39 @@ specialised too, carrying only the parts of the loop the document uses. Stage 2 
   MCU gate's checks of which walk an image links. The rest is abandoned on the record.
 - The criteria are not changed.
 
+##### Step 1, payload guards: measurement and verdict (2026-11-30)
+
+The class gained guards that read the event's typed payload, and a compiled machine takes a delivery through the
+engine's own door (`door.rs`, shared by both forms). Measured by the consumer on the amended pair: SCE at the step's
+merge base against the step's tip, each fully regenerated, with the scouting machine named through its alias.
+
+**Accepted (2026-11-30)** on the step's repaired tip:
+
+| criterion | figure | verdict |
+|---|---|---|
+| 1 size, sum of every allocated section with contents | client 228,100 -> 227,908 B (-192); API 673,063 -> 667,911 B (-5,152) | met |
+| 1 static RAM | client .data 7,120 and .bss 5,896 equal; API .data 13,576 -> 13,120, .bss 9,352 equal | met |
+| 1 size, six bare-metal images (text / data / bss) | five images' text 72 to 128 B lower, the admin image's equal; data and bss equal on all six | met |
+| 2 receive, 64 B (inside the entry that takes a batch) | 1,928.0 = 1,928.0 Ir per message | met |
+| 4 fragmented, 3,072 B | 1,924.0 = 1,924.0 Ir per message | met |
+| 3 open (the session machine's `process_event`, inclusive) | 49,594 = 49,594 Ir over 20 opens; 298,115 = 298,115 over 120 | met |
+| 3 the step's own machine, scouting, per call (100 rounds, 400 calls each side) | `process_event` 966.0 -> 61.3 Ir; the data event 1,158.9 -> 199.2 Ir; the loop 532,299 -> 161,725 Ir | met |
+| 5 MCU probe | compiled form one machine 200,666 -> 200,326 B, one more 386 = 386 B, stack 32 -> 16 B | met |
+| 6 stack bound, six bare-metal images | worst chain and bound equal on each (client-fixed 2,208 / 2,496 B; admin-fixed-tls 9,832 / 11,020 B) | met |
+
+**A failed axis, repaired before acceptance.** The step's first tip made the admin image 24 B larger: one symbol, the
+compiled peer machine's `process_event`, grew by 20 B. The selection had answered whether it took the event, and
+with the door inlined the compiler merged its arms' returns into one tail per dispatch. The selection now returns
+nothing. Each arm returns as stage 1's did, and the fall-through counts the event by a constant its caller states
+(`compiled::Untaken`). The admin image is equal again, and the step was measured anew on every axis.
+
+**Two figures read as the amended measure reads them.** Under criterion 3, an earlier run of the 120-open arm read
+298,094 against 298,115 Ir with equal call counts. The per-instruction comparison showed the compiled body identical,
+and the difference inside one host action of the consumer's that encodes a clock reading and a cookie. A second run
+of one build moved by 25 Ir, so that figure was a defect of the measure. On the probe, the compiled image's 340 B
+fall is the effects inlined into `process_event` behind one jump table with merged call tails. The disassembly
+showed every host operation still called.
+
 ##### Why the shell is shared
 
 Partial evaluation removes what depends on the program, and the residual program calls what does not. The table
