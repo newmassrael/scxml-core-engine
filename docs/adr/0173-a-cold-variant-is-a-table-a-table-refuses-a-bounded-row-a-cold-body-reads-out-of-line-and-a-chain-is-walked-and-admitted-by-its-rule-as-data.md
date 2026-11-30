@@ -1,0 +1,165 @@
+# ADR 0173 — A cold variant is a table whose arm is a row, a table refuses a bounded row, a cold body reads its fields out of line, a chain is walked by one routine over its rule as data, and the document says which entries a chain admits
+
+- Status: Proposed (2026-11-30). Accepted per decision on the criteria of section "Acceptance", which are fixed here,
+  before any measurement of this record, in the form of ADR 0171: a decision whose step passes them is accepted with no
+  further acceptance step; a step that fails one is followed first by the record that repairs that axis.
+- Date: 2026-11-30
+- Amends: ADR 0155 (a cold codec is a table): a codec that dispatches a variant is a table whose variant is a row
+  (decision 1), and a codec whose encode can refuse only a field's bound is written by the table (decision 2). ADR 0065
+  section 4 (what an encode can refuse): a bound is refused by the table's writer as it is by the printed encode
+  (decision 2). ADR 0140 section 1 and ADR 0138 (forms held in place only on the hot path; one function out of line where
+  a copy bought nothing): a cold body printed as an entry point reads and writes each field through one function of the
+  runtime (decision 3). ADR 0136 section 1 and ADR 0171 decision 5 (a chain is read by one routine per rule; the rule
+  names its site): the scan of a view's chain is one routine per entry walk and hook, its rule data (decision 4). ADR
+  0130 and ADR 0155 section 5 (the hook refuses what the consumer does not admit; no document states the refusal of a
+  mandatory unknown extension): the document states which identities a chain knows and what it does with a mandatory one
+  it does not, and the walk judges it before the hook is shown an entry (decision 5).
+- Related: ADR 0100 sections 1.1 and 1.2 (the masked tag and dispatch at every use, landed 2026-11-30 as the request
+  SR6 of the same lane), ADR 0171 decisions 2 and 6 (an arm's entry; the length of an embedded body), ADR 0128 (every
+  read total, one verdict), ADR 0137 (a body is read by one function placed by its sites), ADR 0077 section 7 (storage
+  profiles).
+- Requested by: a downstream bare-metal consumer, 2026-11-30 (its codec size lane's requests SR1 to SR5), under the
+  owner's standing rule: the most long-term correct, textbook structure, cost ignored, decided by measurement.
+
+## Context
+
+The consumer's codec job on its cooperative no-std image is 63,994 B against the C implementation's 36,890 B for the
+same protocol. Read by line table, about 13 KB of it is lines of this runtime held in place per field of a printed
+body, and the rest is the printed bodies of codecs ADR 0155 leaves printed and the consumer's hand code above the
+codecs. Five shapes keep them:
+
+- **A cold codec that dispatches a variant is printed** (`NotATable::Codec(CodecShape::Variant)`), however cold it
+  is: the declaration (nine kinds), the interest, the OAM, the transport's init, open, close, keep-alive and join, and
+  the scouting messages. With them their arm entries (ADR 0171 decision 2) are printed bodies.
+- **A cold codec whose encode can refuse keeps its write printed** (`NotWrittenByTable::MayRefuse`), since the
+  writer's one error is the sink's. The refusal of most of them is a byte string's or a text's bound alone (ADR 0065
+  section 4): the declaration and undeclaration bodies, the interest body, the init and open bodies.
+- **A cold body printed as an entry point holds the runtime's field forms in place.** A cold codec ADR 0155 does not
+  make a table (a view of its own type, a gate that reads a chain's kinds, a disjunction) is printed in the forms ADR
+  0140 holds in place for the hot path: `take_array::<1>` and the inline VLE fast path at each field. Of the 11,994 B
+  of runtime lines in the consumer's cold and hand bodies, most are these.
+- **A view's chain scan is one instance per chain rule.** `walk_chain::<W, C, H, K>` is generic over the rule `C`,
+  whose site, end, depth, flag and carries are constants; the consumer's image holds seven instances of 80 to 136 B,
+  each walking the same entry type with the same hook.
+- **Admission is judged by hand at every site.** No document states which extension identities a chain knows or that
+  an unknown one marked mandatory refuses the message (ADR 0155 section 5 left it to the hook for that reason). The
+  consumer judges each chain by hand, per site (4,406 B): which identities the site knows, the refusal of a mandatory
+  one it does not, the rule for a repeat.
+
+## Decision
+
+### 1. A cold codec with a variant is a table whose variant is a row (SR1)
+
+A cold codec (ADR 0155 section 1) that dispatches a variant is a table when its envelope's fields are rows ADR 0155
+section 2 states and every arm's body is itself a table. Its table gains a row `Read::Variant` that names the tag as a
+bit range of an earlier row (with the excepted bits of a masked tag cleared, ADR 0100 section 1.1) and a static
+`VariantTable`: the arms as `(tag, &'static FieldTable)` in ascending tag order, at most sixteen, and the default.
+`read_table` reads the tag, finds the arm by a search over the arms, tells the value which arm it holds
+(`TableOut::arm(row, index)`, a store like the others) and reads the arm's table into the value's arm; a tag no arm
+names is the default's, read as the default's table or held as the bytes left, as the printed read does.
+`write_table` writes the envelope's rows and the arm's rows, the arm the source names. An arm's entry of a cold codec
+(ADR 0171 decision 2) is one call of the runtime's `write_table_arm(sink, envelope_table, envelope_rows, arm, arm_rows)`.
+
+A variant stays printed, and the generator says so by name, where an arm's body is not a table (its reason is the
+body's, `NotATable::Arm { arm, reason }`), where an arm or the default imports a body dispatched by its caller's
+tag (ADR 0100 section 1.2, whose default is held as a checked pair the walker does not build), and where the variant's
+tag is no bit range of an earlier row. A view of its own type stays printed (ADR 0155 section 2).
+
+### 2. A table writes a bounded row and refuses it (SR2)
+
+A row of a byte string or a text carries its bound (`RowBound { min, max }`), the one ADR 0065 section 4 makes the
+encode refuse. A table with a bound is written by `write_table_bounded`, which checks each bound before the row's
+bytes are written and answers `TableRefusal<E> { Bound(CodecError), Sink(E) }` (`From` into `CodecError`), the bound's
+refusal `CodecError::LengthOutOfRange` as the printed encode's. A table with no bound is written by `write_table`,
+whose error is the sink's alone, as today; the two are one walker in the runtime. The generated `encode_source` keeps
+its count-first guard, so a refused value writes nothing. `NotWrittenByTable::MayRefuse` names what is left: an encode
+that can refuse anything else than a row's bound. A disjunction-gated codec stays printed
+(`NotWrittenByTable::Disjunction`).
+
+### 3. A cold body printed as an entry point reads and writes its fields out of line (SR3)
+
+In a set that names its hot roots, a body outside the hot closure that is printed (a cold codec that is not a table, a
+cold codec's view of its own type, and their writes) reads each field through the runtime's
+`cold::{read_u8, read_vle_u32, read_vle_u64, take_slice}` and writes it through `cold::{put_u8, put_vle, put_slice}`:
+each `#[inline(never)]` and generic over nothing but the sink's error (`&mut SceReader<'f>`; `&mut dyn SceSink<Error =
+E>`, of which a program has two), each recording the reader's first refusal as the reads it replaces do (ADR 0128).
+Generated, for a field of a cold body:
+
+    let flags = ::sce_forge_runtime::cold::read_u8(r);
+    let id = ::sce_forge_runtime::cold::read_vle_u64(r);
+
+The forms ADR 0140 holds in place (`take_array::<1>`, the inline VLE) are the hot closure's, as before. A set that
+names no hot root has said no read is cold, and is printed as today.
+
+### 4. A view's chain is scanned by one routine per entry walk and hook (SR4)
+
+`walk_chain` is an `#[inline(always)]` shell over `#[inline(never)] walk_chain_with::<W, H, K>(reader, rule, hook,
+scan)`, where `rule` is the chain's `&'static ChainScanTable`: the site (ADR 0171 decision 5), the end and the depth,
+the bit range of the entry's identifier carrier that is the flag, and the bit ranges the chain carries from one entry
+to the next, which ADR 0155 section 5's `ChainTable` already states (one type, not two). The entry walk answers its
+entry's identifier carrier, the number the rule's ranges are bits of. The hook is shown the site as it is today
+(`ChainSite`, compared by value), so the consumer's hooks are unchanged. A chain whose flag or carry is not a bit
+range of the carrier keeps its typed rule, and the generator says so by name.
+
+### 5. The document says which entries a chain admits, and the walk judges it (SR5)
+
+A `<sce:tlv-chain>` may state its admission: `unknown-mandatory="refuse"` with `mandatory-flag="<carrier>.<flag>"`,
+the bit of the entry's identifier carrier that marks an entry mandatory, and one `<sce:known id="..." repeat="..."/>`
+per identity the chain knows, its id the carrier's identity bits with the mandatory bit cleared. `repeat="last"`
+(the default) shows every occurrence in chain order, so a hook that keeps by identity holds the last;
+`repeat="refuse"` refuses the frame at a second occurrence. The generator prints per chain a `static ADMIT:
+ChainAdmit { known: &'static [(u64, Repeat)], mandatory: Span }` in the rule, and the walk judges each entry before the
+hook is shown it: an unknown mandatory entry, or a refused repeat, is the frame's verdict
+(`CodecError::ChainEntryRefused`, ADR 0128); an unknown entry not marked mandatory is read past and not shown. The hook
+keeps entries only.
+
+The rule is the participant's: a hook says whether it reads as one (`ChainHook::ADMITS`, true by default), and a hook
+that reads for an observer of the traffic (an analyzer reporting a mandatory extension nobody implements) sets it false
+and is shown every entry, as today. The eager decode (`read_chain_into`, `read_chain_table`) reads what the peer sent,
+as today: it is the observer's read. Only the Rust backend shows a chain's entries to a hook (ADR 0130); every other
+backend refuses a document that states admission, by name, until it prints a hook.
+
+## Consequences
+
+- Decisions 1 to 3 move no golden of a set that names no hot root. Decision 4 moves the Rust goldens of every view
+  whose chain is scanned (the rule becomes a static); decision 5 adds a grammar element and moves no golden whose
+  document does not use it.
+- The runtime gains `VariantTable`, `RowBound`, `TableRefusal`, `write_table_bounded`, `write_table_arm`, the `cold`
+  module, `walk_chain_with`, `ChainScanTable` and `ChainAdmit`, each with unit tests over tables written by hand.
+- A cold read costs a call per field and the walker's dispatch; a hot read costs what it costs.
+
+## Alternatives considered
+
+- **Compare a hook's sites by the address of the rule's static** (the request's form). Rust does not promise that two
+  statics of equal content keep distinct addresses under every optimisation, and the hook's signature would change for
+  no gain over comparing a two-pointer value. Refused: the site stays a value.
+- **One writer whose error always carries a bound's refusal.** A total codec (ADR 0065: a total encode returns its
+  bytes) would answer an error it cannot produce. Refused: the bounded writer is the bounded table's.
+- **Judge admission in the eager decode too.** The observer that reads a capture must still see a mandatory extension
+  no one implements; the decode reads what the peer sent and the participant's seam judges it, which is the hook.
+- **Hold a variant's default dispatched by its caller's tag in a table.** The default is a checked pair (ADR 0100
+  section 1.2) whose constructor refuses a body that does not match the tag; a store by index would build it field by
+  field. Refused for this record: such a variant stays printed by name.
+
+## Acceptance
+
+Each decision is accepted on all of these, at its landing:
+
+- the Rust goldens of sets that name no hot root are unchanged (decisions 1 to 3), and the goldens decision 4 moves
+  compile and round-trip;
+- a conformance set with hot roots named compiles with and without views, its codec vectors and round trips hold, and
+  its public declarations are the same text as with no tables;
+- no hot body calls `read_table`, `write_table`, `write_table_bounded`, `write_table_arm`, `walk_chain_with` or a
+  `cold::` function;
+- the generator's list of codecs that are tables and why the others are not names every new reason;
+- the consumer measures its codec job and its client on the landing's SHA, its wire tests (the C differential, the
+  corpus, writer against builder, reader against decode) unchanged.
+
+## Order of the changes
+
+1. This ADR.
+2. Decision 4 (SR4), then decision 5 (SR5) on it: both are the chain's.
+3. Decision 3 (SR3).
+4. Decision 2 (SR2), then decision 1 (SR1) on it: both are the table's.
+
+The three lines are independent and land as each is ready, one SHA each to the consumer.
