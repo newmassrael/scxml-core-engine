@@ -4,23 +4,28 @@
 //! What every pair of an atomic state and an event does to a machine of the
 //! compiled class, computed once when the document is built (docs/adr/0159).
 //!
-//! A document of the reactive class (docs/adr/0148) leaves Appendix D's main
-//! loop one microstep per external event. Its tables carry the row walk
-//! (docs/adr/0125), so its configuration is one atomic state and that state's
-//! ancestors, the transitions a selection tries from a state for an event are
-//! the state's candidate rows (docs/adr/0135), and what a transition exits and
-//! enters from a state is a fact of the pair. Nothing of the appendix is left
-//! to decide when the machine runs but the guards. Where every executable
-//! content is one a printed body runs with no engine and every guard is one the
-//! machine's policy answers without an engine, reading at most the typed
-//! payload of the event its transition takes, the data model's variables, the
-//! inputs its host provides and the turn's instant (docs/adr/0168, stage 2;
-//! docs/adr/0172), the document is of the compiled class,
-//! and its machine is printed as its own transition body: for each atomic state
-//! and each event, the candidates in the order the selection asks them, and
-//! for each its effect, which is the exits in exit order, the transition's
-//! content, the entries in entry order, the atomic state the machine is in
-//! afterwards and whether the run ends there.
+//! A document whose tables carry the row walk (docs/adr/0125) has one atomic
+//! state and that state's ancestors as its configuration, the transitions a
+//! selection tries from a state for an event are the state's candidate rows
+//! (docs/adr/0135), the null event's among them, and what a transition exits
+//! and enters from a state is a fact of the pair. Nothing of the appendix is
+//! left to decide when the machine runs but the guards and the order of its
+//! macrostep: a document of the reactive class (docs/adr/0148) leaves Appendix
+//! D's main loop one microstep per external event, and any other completes
+//! each macrostep on its eventless transitions and the events it raised for
+//! itself, whose queue has a depth the generator proved
+//! ([`crate::internal_queue_bound`], docs/adr/0168, stage 2). Where every
+//! executable content is one a printed body runs with no engine and every
+//! guard is one the machine's policy answers without an engine, reading at
+//! most the typed payload of the event its transition takes, the data
+//! model's variables, the inputs its host provides and the turn's instant
+//! (docs/adr/0168, stage 2; docs/adr/0172), the document is of the compiled
+//! class, and its machine is printed as its own transition body: for each
+//! atomic state and each event, the null event among them, the candidates in
+//! the order the selection asks them, and for each its effect, which is the
+//! exits in exit order, the transition's content, the entries in entry order,
+//! the atomic state the machine is in afterwards and whether the run ends
+//! there.
 //!
 //! The ONE producer of that body, beside [`crate::transition_function`]. It is
 //! made from the rows the Rust template writes, [`DocumentTables`] with its
@@ -55,6 +60,15 @@ pub struct EffectPlan {
     /// (docs/adr/0172). Such a machine reads a clock as each turn opens and
     /// keeps the delayed-send queue its policy names; any other keeps neither.
     pub keeps_time: bool,
+    /// Whether the machine completes Appendix D's macrostep after each
+    /// microstep (docs/adr/0168, stage 2): a state of it answers the null
+    /// event, or its content raises events for itself, whose internal queue
+    /// the generator proved deeper than zero. Such a machine takes the
+    /// eventless transitions enabled and then the internal queue's events
+    /// until neither is left, and keeps the internal queue its policy names
+    /// and the macrostep's budget; any other is of the reactive class
+    /// (docs/adr/0148) and keeps neither.
+    pub macrostep: bool,
 }
 
 /// One state the machine can be in.
@@ -126,20 +140,15 @@ pub enum OutsideClass {
          of more than one target or a set that is not one path down the tree (docs/adr/0125)"
     )]
     NotRowWalk,
-    /// A state answers the null event.
-    #[error("state `{state}` takes an eventless transition (docs/adr/0148)")]
-    Eventless {
-        /// The atomic state that answers it.
-        state: String,
-    },
     /// A `<final>` whose entry raises `done.state`.
     #[error("<final> `{state}` is not a child of the <scxml> element (docs/adr/0148)")]
     NestedFinal {
         /// The `<final>`.
         state: String,
     },
-    /// No depth of zero is proven for the internal queue.
-    #[error("its internal queue is not proven empty (docs/adr/0148)")]
+    /// No depth is proven for the internal queue (docs/adr/0076): what the
+    /// document raises for itself is not bounded by the analysis.
+    #[error("no depth is proven for its internal queue (docs/adr/0076)")]
     InternalQueue,
     /// A state invokes.
     #[error("state `{state}` invokes (docs/adr/0148)")]
@@ -160,11 +169,13 @@ pub enum OutsideClass {
     #[error("it answers the samples of a link")]
     Samples,
     /// Its content or a guard reads what the engine binds for the event being
-    /// processed (its name, its metadata, the person it was said for), or
-    /// reaches the engine itself, which a printed body keeps none of.
+    /// processed (its name, its metadata, the person it was said for), the
+    /// guard of an eventless transition reads an event's payload, or its
+    /// content reaches the engine itself, which a printed body keeps none of.
     #[error(
         "it reads what the engine binds for the event being processed (_event's name or \
-         metadata, _x.principal), or its content reaches the engine"
+         metadata, _x.principal, an event's payload in an eventless guard), or its content \
+         reaches the engine"
     )]
     EventBinding,
     /// A state holds data of its own or `<donedata>`.
@@ -174,16 +185,19 @@ pub enum OutsideClass {
         state: String,
     },
     /// Executable content a printed body does not run: content that can fail,
-    /// which raises `error.execution` on the internal queue; a `<raise>`, a
-    /// `<foreach>`, a send at once, a send to another target, a send that
-    /// carries data or computes an argument that can fail, a delay not proven a
-    /// time among them; an `<sce:action>` call with
-    /// arguments; or content that reads the payload of the event being taken.
+    /// which raises `error.execution` on the internal queue; a `<foreach>`; a
+    /// `<raise>` of an error event; a `<send>` that is neither delayed to the
+    /// machine itself by a delay always a time nor sent at once to
+    /// `#_internal`, a send at once with no target among them, which reaches
+    /// the external queue; a send that carries data, computes an argument or
+    /// names an error event; an `<sce:action>` call with arguments; or
+    /// content that reads the payload of the event being taken.
     #[error(
         "state `{state}` has executable content a printed body does not run: content that can \
-         fail, a <raise>, a <foreach>, a <send> that is not delayed to the machine itself by a \
-         delay always a time, with no data and no other computed argument, an <sce:action> \
-         call with arguments, or content that reads the event's payload"
+         fail, a <foreach>, a <raise> of an error event, a <send> that is neither delayed to \
+         the machine itself by a delay always a time nor sent at once to #_internal, a <send> \
+         with data, a computed argument or an error event, an <sce:action> call with \
+         arguments, or content that reads the event's payload"
     )]
     Content {
         /// The state the content is written in.
@@ -206,23 +220,26 @@ impl EffectPlan {
     /// document is not of the compiled class.
     ///
     /// The class is judged here and nowhere else. Its tables' part is the one
-    /// [`DocumentTables::reactive_class`] of the runtime answers (the row walk,
-    /// no cell of the null event, every `<final>` a child of the `<scxml>`
-    /// element), and its model's part is the policy's (an internal queue proven
-    /// empty, no invocation) and what a printed body can run with no engine
+    /// [`DocumentTables::compiled_class`] of the runtime answers (the row walk,
+    /// and every `<final>` a child of the `<scxml>` element), and its model's
+    /// part is the policy's (an internal queue of a proven depth, no
+    /// invocation) and what a printed body can run with no engine
     /// ([`admitted`]): every executable content one that cannot fail and
     /// reaches nothing but the machine's own variables, its host's calls without
-    /// arguments and its own delayed-send queue, and every guard one that cannot
-    /// fail, reads nothing of the configuration and reads of an event's data only
-    /// the typed payload of the event its transition takes, which the printed
-    /// body hands it as the engine hands the policy's `guard_holds`
-    /// (docs/adr/0168, stage 2). A document that samples a turn is of the class
-    /// as well: the printed body opens each turn as the engine does, and its
-    /// policy takes the sample there (docs/adr/0172, D5). A compiled machine
+    /// arguments, its own delayed-send queue and its own internal queue, and
+    /// every guard one that cannot fail, reads nothing of the configuration and
+    /// reads of an event's data only the typed payload of the event its
+    /// transition takes, which the printed body hands it as the engine hands the
+    /// policy's `guard_holds` (docs/adr/0168, stage 2). Eventless transitions
+    /// and events the document raises for itself are of the class: the printed
+    /// body completes each macrostep on them as the engine's main loop does
+    /// ([`EffectPlan::macrostep`]). A document that samples a turn is of the
+    /// class as well: the printed body opens each turn as the engine does, and
+    /// its policy takes the sample there (docs/adr/0172, D5). A compiled machine
     /// asserts the runtime's answer as it is built, so the two cannot part in
     /// silence.
     ///
-    /// [`DocumentTables::reactive_class`]: sce_rust_runtime::helpers::tables::DocumentTables::reactive_class
+    /// [`DocumentTables::compiled_class`]: sce_rust_runtime::helpers::tables::DocumentTables::compiled_class
     pub fn of(
         model: &SCXMLModel,
         tables: &DocumentTables,
@@ -240,15 +257,10 @@ impl EffectPlan {
             });
         }
         let cells = tables.candidates(selection, null_event);
-        if let Some(number) = cells
+        let internal_depth = judge_model(model)?;
+        let eventless = cells
             .iter()
-            .position(|state_cells| state_cells.iter().any(|cell| cell.event == null_event))
-        {
-            return Err(OutsideClass::Eventless {
-                state: tables.states[number].id.clone(),
-            });
-        }
-        judge_model(model)?;
+            .any(|state_cells| state_cells.iter().any(|cell| cell.event == null_event));
 
         let initial =
             effect_of(tables, &paths, None, tables.initial).ok_or(OutsideClass::NotRowWalk)?;
@@ -302,6 +314,7 @@ impl EffectPlan {
             states,
             effects,
             keeps_time: keeps_time(model),
+            macrostep: eventless || internal_depth > 0,
         })
     }
 
@@ -421,8 +434,8 @@ fn active_from(tables: &DocumentTables, state: u16) -> Vec<u16> {
 }
 
 /// The model's part of the class: what the policy proves, and what a body
-/// printed with no engine can run.
-fn judge_model(model: &SCXMLModel) -> Result<(), OutsideClass> {
+/// printed with no engine can run; the depth proven for the internal queue.
+fn judge_model(model: &SCXMLModel) -> Result<usize, OutsideClass> {
     if model.needs_script_engine {
         return Err(OutsideClass::ScriptEngine);
     }
@@ -499,6 +512,13 @@ fn judge_model(model: &SCXMLModel) -> Result<(), OutsideClass> {
             if reaches_the_engine(&transition.native_guard) {
                 return Err(OutsideClass::EventBinding);
             }
+            // An eventless transition takes no event, so its guard has no
+            // payload of its own to read: the engine hands it the data of
+            // whichever event the turn took last, which the printed body
+            // keeps none of.
+            if transition.event.trim().is_empty() && reads_the_payload(&transition.native_guard) {
+                return Err(OutsideClass::EventBinding);
+            }
             // Content that reads the payload binds it from the event's data
             // before it runs, and the printed body hands its content none.
             if transition.content_reads_payload {
@@ -507,11 +527,11 @@ fn judge_model(model: &SCXMLModel) -> Result<(), OutsideClass> {
         }
     }
     // Last: the analysis walks every statement, and a document refused above
-    // need not pay for it.
-    if InternalQueueBound::of(model).depth() != Some(0) {
-        return Err(OutsideClass::InternalQueue);
-    }
-    Ok(())
+    // need not pay for it. The printed body keeps the policy's internal queue,
+    // whose depth is the one proven here (docs/adr/0076).
+    InternalQueueBound::of(model)
+        .depth()
+        .ok_or(OutsideClass::InternalQueue)
 }
 
 /// Whether `action` is content a printed body runs with no engine and that
@@ -530,11 +550,18 @@ fn judge_model(model: &SCXMLModel) -> Result<(), OutsideClass> {
 ///   data and computing no other argument, armed on the machine's own
 ///   delayed-send queue;
 /// - a `<cancel>` of a written id, or of one the lowering computes and proved
-///   total, which drops what that queue holds under it.
+///   total, which drops what that queue holds under it;
+/// - a `<raise>` of a named event that is no error event, put on the
+///   machine's own internal queue;
+/// - a `<send>` at once of such an event to `#_internal`, carrying no data and
+///   computing no argument, which raises it as `<raise>` does.
 ///
 /// Anything that can fail raises `error.execution` on the internal queue, and
-/// a `<raise>`, a send at once and a `<foreach>` are not run by the printed
-/// body yet: each is refused, and its document is printed over its tables.
+/// a `<foreach>`, a send at once with no target, which reaches the external
+/// queue, and an error event raised by the document, which the engine counts
+/// and cuts off while an error is answered (`Engine::raise`), are not run by
+/// the printed body yet: each is refused, and its document is printed over
+/// its tables.
 fn admitted(action: &Action) -> bool {
     match action.action_type.as_str() {
         "native_action" => action.params.is_empty(),
@@ -549,7 +576,8 @@ fn admitted(action: &Action) -> bool {
                         && block.actions.iter().all(admitted)
                 })
         }
-        "send" => delayed_to_itself(action),
+        "raise" => raised_for_itself(&action.event),
+        "send" => delayed_to_itself(action) || raised_by_a_send(action),
         "cancel" => {
             !action.native_sendid_fails
                 && (!action.sendid.is_empty() || !action.native_sendid.is_empty())
@@ -593,6 +621,38 @@ fn delayed_to_itself(action: &Action) -> bool {
         && action.native_idlocation.is_empty()
 }
 
+/// Whether `event`, which the document raises for itself, is one the printed
+/// body raises: a named event, and no error event, whose raise the engine
+/// counts and refuses past a depth while an error is answered.
+fn raised_for_itself(event: &str) -> bool {
+    !event.is_empty() && !event.starts_with("error.")
+}
+
+/// Whether `action` is a `<send>` at once of a named event to `#_internal`
+/// ([`raised_for_itself`]), carrying no data and computing none of its
+/// arguments: what the printed body raises on its internal queue, as the
+/// engine raises it, and what cannot fail.
+fn raised_by_a_send(action: &Action) -> bool {
+    !action.delays()
+        && !action.delay_invalid
+        && raised_for_itself(&action.event)
+        && action.eventexpr.is_empty()
+        && action.native_event.is_empty()
+        && action.native_target.is_empty()
+        && crate::scxml_self_send::sends_to_internal_queue(action)
+        && !action.send_type_host_served
+        && !action.send_type_unsupported
+        && !action.target_unsupported
+        && !crate::forge::journal::is_journal_send(action)
+        && action.params.is_empty()
+        && action.namelist.trim().is_empty()
+        && action.content.is_empty()
+        && action.contentexpr.is_empty()
+        && action.native_content_value.is_empty()
+        && action.idlocation.is_empty()
+        && action.native_idlocation.is_empty()
+}
+
 /// Whether `action`, or content nested in it, reads what the engine binds for
 /// the event being processed, or reaches the engine itself
 /// ([`reaches_the_engine`]).
@@ -623,9 +683,16 @@ fn reaches_the_engine(text: &str) -> bool {
     text.contains("engine.") || text.contains("self.pending_event_")
 }
 
+/// Whether `text`, a guard the static lowering wrote, reads the typed payload
+/// of an event: the data both forms hand a guard, under the one name the
+/// guard macro spells it (`sce_event_data`).
+fn reads_the_payload(text: &str) -> bool {
+    text.contains("sce_event_data")
+}
+
 /// Whether `model`'s machine keeps time ([`EffectPlan::keeps_time`]): it
 /// samples a turn (docs/adr/0172), or its content arms or cancels a delayed
-/// send.
+/// send. A send at once to `#_internal` arms nothing.
 fn keeps_time(model: &SCXMLModel) -> bool {
     crate::forge::turn_sample::samples(model)
         || model.states.values().any(|state| {
@@ -641,13 +708,18 @@ fn keeps_time(model: &SCXMLModel) -> bool {
         })
 }
 
-/// Whether `action`, or content nested in it, is a `<send>` or a `<cancel>`.
+/// Whether `action`, or content nested in it, is a `<send>` that waits for a
+/// delay or a `<cancel>`.
 fn arms_or_cancels(action: &Action) -> bool {
-    matches!(action.action_type.as_str(), "send" | "cancel")
-        || action
-            .nested_blocks()
-            .iter()
-            .any(|block| block.actions.iter().any(arms_or_cancels))
+    let arms = match action.action_type.as_str() {
+        "send" => action.delays(),
+        "cancel" => true,
+        _ => false,
+    };
+    arms || action
+        .nested_blocks()
+        .iter()
+        .any(|block| block.actions.iter().any(arms_or_cancels))
 }
 
 #[cfg(test)]
@@ -913,6 +985,70 @@ mod tests {
     }
 
     #[test]
+    fn an_eventless_transition_is_of_the_class_in_the_null_events_cell() {
+        let model =
+            model_of(r#"<state id="idle"><transition target="next"/></state><state id="next"/>"#);
+        let plan = plan_of(&model).expect("of the class");
+        assert!(
+            plan.macrostep,
+            "an eventless transition completes a macrostep"
+        );
+        let null_event =
+            u16::try_from(crate::generator::rust_numbered_events(&model).len()).expect("a u16");
+        assert_eq!(
+            *effect(&plan, 0, null_event, 0),
+            Effect {
+                exits: vec![0],
+                content: None,
+                entries: vec![step(1, false)],
+                next: 1,
+                ends: false,
+            }
+        );
+        assert!(
+            !plan_of(&model_of(NESTED)).expect("of the class").macrostep,
+            "a machine of host calls alone is of the reactive class"
+        );
+    }
+
+    #[test]
+    fn a_raise_and_a_send_to_the_internal_queue_answered_in_turn_are_of_the_class() {
+        let model = model_of(
+            r##"<state id="idle">
+                <transition event="go" target="busy">
+                    <raise event="first"/><send event="second" target="#_internal"/>
+                </transition>
+            </state>
+            <state id="busy"><transition event="first" target="half"/></state>
+            <state id="half"><transition event="second" target="idle"/></state>"##,
+        );
+        let plan = plan_of(&model).expect("of the class");
+        assert!(plan.macrostep, "it raises events for itself");
+        assert!(
+            !plan.keeps_time,
+            "a send at once to #_internal arms nothing"
+        );
+        // The transition that raises runs its content: the raises are its own.
+        let go = effect(&plan, 0, event(&model, "go"), 0);
+        assert_eq!(go.content, Some(0));
+        assert_eq!(effect(&plan, 1, event(&model, "first"), 0).next, 2);
+    }
+
+    #[test]
+    fn an_eventless_guard_that_reads_a_payload_keeps_its_document_out() {
+        let mut model =
+            model_of(r#"<state id="idle"><transition target="next"/></state><state id="next"/>"#);
+        // The guard as the static lowering writes one that reads a payload,
+        // set on the analysed model as the generator's lowering sets it.
+        model.states.get_mut("idle").expect("idle").transitions[0].native_guard =
+            "matches!(sce_event_data, ProbeEventData::Go(ev) if ev.ready)".to_string();
+        assert_eq!(
+            plan_of(&model).expect_err("an eventless guard has no payload to read"),
+            OutsideClass::EventBinding
+        );
+    }
+
+    #[test]
     fn a_send_the_printed_body_does_not_arm_keeps_its_document_out() {
         // At once: an event put on the external queue in a macrostep, which the
         // printed body keeps none of.
@@ -932,12 +1068,6 @@ mod tests {
     fn a_document_outside_the_class_is_refused_with_its_reason() {
         let refused = |body: &str| plan_of(&model_of(body)).expect_err("outside the class");
         assert_eq!(
-            refused(r#"<state id="idle"><transition target="next"/></state><state id="next"/>"#),
-            OutsideClass::Eventless {
-                state: "idle".to_string()
-            }
-        );
-        assert_eq!(
             refused(
                 r#"<state id="idle"><state id="inner"><transition event="go" target="end"/></state>
                    <final id="end"/></state>"#
@@ -946,11 +1076,21 @@ mod tests {
                 state: "end".to_string()
             }
         );
+        // An error event the document raises for itself, which the engine
+        // counts and cuts off while an error is answered.
         assert_eq!(
-            refused(r#"<state id="idle"><onentry><raise event="go"/></onentry></state>"#),
+            refused(r#"<state id="idle"><onentry><raise event="error.mine"/></onentry></state>"#),
             OutsideClass::Content {
                 state: "idle".to_string()
             }
+        );
+        // A raise whose answer raises again, which no depth bounds.
+        assert_eq!(
+            refused(
+                r#"<state id="idle"><onentry><raise event="again"/></onentry>
+                   <transition event="again" target="idle"/></state>"#
+            ),
+            OutsideClass::InternalQueue
         );
         assert_eq!(
             refused(r#"<parallel id="idle"><state id="a"/><state id="b"/></parallel>"#),

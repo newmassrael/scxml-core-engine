@@ -216,10 +216,22 @@ fn the_plan_of_every_document_of_the_class_does_what_the_class_walker_does() {
             .expect("a document of the class fixes its sets");
         let tables = runtime_tables::row_walk(&doc, &paths, &selection, null_event);
         assert_eq!(tables.check(), Ok(()), "{name}: the class walker's tables");
-        // The runtime answers the tables' part of the class as the plan does.
+        // The runtime answers the tables' part of the class as the plan does:
+        // the compiled class, and the reactive one exactly where no state
+        // answers the null event (docs/adr/0168, stage 2).
         assert!(
+            tables.compiled_class(),
+            "{name}: of the generator's compiled class and not of the runtime's"
+        );
+        let eventless = plan
+            .states
+            .iter()
+            .flat_map(|plan_state| &plan_state.cells)
+            .any(|cell| cell.event == null_event);
+        assert_eq!(
             tables.reactive_class(),
-            "{name}: of the compiled class and not of the reactive one"
+            !eventless,
+            "{name}: of the reactive class exactly where no state answers the null event"
         );
 
         // The entry into the initial configuration.

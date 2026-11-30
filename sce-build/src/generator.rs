@@ -3209,9 +3209,15 @@ fn rust_candidate_rows(
 /// cancels a delayed send, or samples a turn (docs/adr/0172, D5): its run keeps
 /// a clock and the delayed-send queue, and each of the policy's content
 /// functions is handed it as the engine's hooks are handed the engine.
+/// A machine that completes a macrostep (`macrostep`,
+/// [`EffectPlan::macrostep`](crate::effect_plan::EffectPlan::macrostep)) takes
+/// eventless transitions or raises events for itself (docs/adr/0168, stage 2):
+/// each state's cell of the null event is written apart from its cells of the
+/// events the machine numbers (`eventless`), and its run keeps the internal
+/// queue and the macrostep's budget, which its content is handed as well.
 fn rust_compiled_machine(model: &SCXMLModel, lowered: &SCXMLModel) -> Option<serde_json::Value> {
     use crate::document_tables::{DocumentTables, TransitionOrigin};
-    use crate::effect_plan::{Effect, EffectPlan};
+    use crate::effect_plan::{Effect, EffectPlan, PlanCell};
 
     let tables = DocumentTables::of(model).ok()?;
     let events = rust_numbered_events(model);
@@ -3304,6 +3310,20 @@ fn rust_compiled_machine(model: &SCXMLModel, lowered: &SCXMLModel) -> Option<ser
     };
     let classes: Vec<usize> = plan.effects.iter().map(&mut class_of).collect();
     let initial_effect = class_of(&plan.initial);
+    let candidates_of = |cell: &PlanCell| -> Vec<serde_json::Value> {
+        cell.candidates
+            .iter()
+            .map(|candidate| {
+                serde_json::json!({
+                    "transition": candidate.transition,
+                    "source": id(candidate.source),
+                    "index": candidate.index_in_source,
+                    "guarded": candidate.guarded,
+                    "effect": classes[candidate.effect],
+                })
+            })
+            .collect()
+    };
     let states: Vec<serde_json::Value> = plan
         .states
         .iter()
@@ -3311,33 +3331,39 @@ fn rust_compiled_machine(model: &SCXMLModel, lowered: &SCXMLModel) -> Option<ser
             let cells: Vec<serde_json::Value> = state
                 .cells
                 .iter()
+                .filter(|cell| cell.event != null_event)
                 .map(|cell| {
-                    let candidates: Vec<serde_json::Value> = cell
-                        .candidates
-                        .iter()
-                        .map(|candidate| {
-                            serde_json::json!({
-                                "transition": candidate.transition,
-                                "source": id(candidate.source),
-                                "index": candidate.index_in_source,
-                                "guarded": candidate.guarded,
-                                "effect": classes[candidate.effect],
-                            })
-                        })
-                        .collect();
                     serde_json::json!({
                         "event": events[usize::from(cell.event)],
-                        "candidates": candidates,
+                        "candidates": candidates_of(cell),
                     })
                 })
                 .collect();
+            // The cell of the null event: the eventless transitions the
+            // macrostep asks for after each microstep, in the order asked.
+            let eventless: Vec<serde_json::Value> = state
+                .cells
+                .iter()
+                .find(|cell| cell.event == null_event)
+                .map(&candidates_of)
+                .unwrap_or_default();
             serde_json::json!({
                 "id": id(state.state),
                 "cells": cells,
+                "eventless": eventless,
                 "stop_exits": exit_chain(&state.stop_exits),
             })
         })
         .collect();
+    let mut eventless_candidates = plan
+        .states
+        .iter()
+        .flat_map(|state| &state.cells)
+        .filter(|cell| cell.event == null_event)
+        .flat_map(|cell| &cell.candidates)
+        .peekable();
+    let eventless = eventless_candidates.peek().is_some();
+    let eventless_guarded = eventless_candidates.any(|candidate| candidate.guarded);
     // The policy's functions: one for each state's onentry, onexit and initial
     // content that has a call, and for each written transition's guard and
     // content.
@@ -3373,6 +3399,9 @@ fn rust_compiled_machine(model: &SCXMLModel, lowered: &SCXMLModel) -> Option<ser
     }
     Some(serde_json::json!({
         "timed": plan.keeps_time,
+        "macrostep": plan.macrostep,
+        "eventless": eventless,
+        "eventless_guarded": eventless_guarded,
         "states": states,
         "effects": effects,
         "initial_effect": initial_effect,
