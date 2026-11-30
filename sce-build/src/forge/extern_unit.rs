@@ -8,7 +8,7 @@
 //! generated document imports, the place its generated unit already lives in the language
 //! being generated: a Rust module (`what_am_i=::codecs::what_am_i`), or the header a C or C++
 //! unit includes (`what_am_i=codecs/what_am_i.h`), whose types keep their generated names.
-//! The import identity ([`crate::forge::generator::forge_import_identity`]) is the one
+//! The import identity (`crate::forge::generator::forge_import_identity`) is the one
 //! reader: every import line of that document names the path in place of the sibling the
 //! build would otherwise write, and no copy of the unit is written.
 //!
@@ -137,7 +137,7 @@ pub fn check(externs: &BTreeMap<String, String>, lang: Language) -> Result<(), G
 /// and a document imported only below the one generated is still one the build imports.
 ///
 /// The kind of a forge document is judged where its importer reads it
-/// ([`crate::validate_and_enrich_imports`]): this asks only what the walk knows.
+/// (`validate_and_enrich_imports`): this asks only what the walk knows.
 pub fn check_set(externs: &BTreeMap<String, String>, units: &[Unit]) -> Result<(), GenerateError> {
     for document in externs.keys() {
         let imported: Vec<&Unit> = units

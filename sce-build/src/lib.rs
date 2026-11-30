@@ -5037,7 +5037,7 @@ pub struct ForgeCompileOptions {
     /// generated, by document name (docs/adr/0174, D1): `generate --extern
     /// <document>=<path>`, and a tree's `[extern]` table.
     ///
-    /// The import identity ([`forge::generator::forge_import_identity`]) is
+    /// The import identity (`forge::generator::forge_import_identity`) is
     /// the one reader: every import line of a document named here names its
     /// path in place of the sibling a build would otherwise write, and the
     /// importer asserts the unit there is generated from the document it read
