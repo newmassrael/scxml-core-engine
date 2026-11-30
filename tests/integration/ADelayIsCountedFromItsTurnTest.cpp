@@ -18,7 +18,13 @@
 //     sends itself afterwards comes first, as on a generated engine, where a turn takes
 //     only what was due at its reading;
 //   * the deadline of a host-run invocation started in a turn is counted from the
-//     turn's reading too.
+//     turn's reading too, and one that comes due while a later turn runs is judged by
+//     the turn after it;
+//   * a delayed send to another session (here `#_parent`) that comes due while a turn
+//     of its sender runs is delivered by the sender's next turn, as a generated engine
+//     pops a routed entry of its scheduler only in a turn of the session that armed it;
+//   * the queue view a debugger reads lists a send held for the next turn, marked held,
+//     with the moment it came due.
 //
 // Time is the host's in every case: the manual clock, moved by the host's `stall`,
 // and the wall-clock path read through a clock source the host moves
@@ -31,12 +37,14 @@
 #include "runtime/EventRaiserImpl.h"
 #include "runtime/INativeActionHost.h"
 #include "runtime/StateMachine.h"
+#include "runtime/StateSnapshot.h"
 #include "scripting/ScriptEngineProvider.h"
 
 #include <atomic>
 #include <chrono>
 #include <functional>
 #include <gtest/gtest.h>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -104,11 +112,74 @@ constexpr const char *HOST_RUN_DEADLINE = R"(<?xml version="1.0" encoding="UTF-8
 </scxml>
 )";
 
+/// The same as `DUE_IN_THE_TURN`, with the host asked to look at the queues once the
+/// stall has released `due`, while the turn still runs.
+constexpr const char *DUE_IN_THE_TURN_LOOKED_AT = R"(<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="ecmascript" initial="armed">
+  <state id="armed">
+    <onentry>
+      <send event="due" id="lease" delay="100ms"/>
+      <sce:action name="stall" effect="notice"/>
+      <sce:action name="look" effect="notice"/>
+    </onentry>
+    <transition event="due"><sce:action name="due" effect="notice"/></transition>
+  </state>
+</scxml>
+)";
+
+/// A host-run invocation with a deadline of 100ms, and an event `go` whose
+/// transition passes 300ms and then sends the machine `after` at once.
+constexpr const char *DEADLINE_IN_A_LATER_TURN = R"(<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="ecmascript" initial="waiting">
+  <state id="waiting">
+    <invoke type="x-sce-host" id="job">
+      <param name="_sce_deadline_ms" expr="100"/>
+    </invoke>
+    <transition event="go">
+      <sce:action name="stall" effect="notice"/>
+      <send event="after"/>
+    </transition>
+    <transition event="after"><sce:action name="after" effect="notice"/></transition>
+    <transition event="error.invoke.job"><sce:action name="timedOut" effect="notice"/></transition>
+  </state>
+</scxml>
+)";
+
+/// A parent whose inline child sends it `ping` 100ms after it starts, passes 300ms,
+/// and then sends it `after` at once, all in the turn the child starts in.
+constexpr const char *CHILD_SENDS_ITS_PARENT = R"(<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" datamodel="ecmascript" initial="parenting">
+  <state id="parenting">
+    <invoke type="scxml" id="child">
+      <content>
+        <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+               version="1.0" datamodel="ecmascript" initial="c">
+          <state id="c">
+            <onentry>
+              <send target="#_parent" event="ping" delay="100ms"/>
+              <sce:action name="stall" effect="notice"/>
+              <send target="#_parent" event="after"/>
+            </onentry>
+          </state>
+        </scxml>
+      </content>
+    </invoke>
+    <transition event="ping"><sce:action name="ping" effect="notice"/></transition>
+    <transition event="after"><sce:action name="after" effect="notice"/></transition>
+  </state>
+</scxml>
+)";
+
 /// A host whose `stall` runs `stall`, and that writes down every other operation it
 /// is asked for, in the order asked, under the lock a scheduler's thread asks under.
 class StallingHost : public INativeActionHost {
 public:
-    explicit StallingHost(std::function<void()> stall) : stall_(std::move(stall)) {}
+    explicit StallingHost(std::function<void()> stall, std::map<std::string, std::function<void()>> acts = {},
+                          std::shared_ptr<INativeActionHost> child = nullptr)
+        : stall_(std::move(stall)), acts_(std::move(acts)), child_(std::move(child)) {}
 
     ActionRealization realization() const override {
         return ActionRealization::Simulates;
@@ -117,6 +188,10 @@ public:
     bool performNativeAction(const std::string &name, const std::vector<ScriptValue> &) override {
         if (name == "stall") {
             stall_();
+            return true;
+        }
+        if (const auto act = acts_.find(name); act != acts_.end()) {
+            act->second();
             return true;
         }
         std::lock_guard<std::mutex> lock(mutex_);
@@ -129,8 +204,15 @@ public:
         return taken_;
     }
 
+    /// A child session of the machine is given `child`.
+    std::shared_ptr<INativeActionHost> hostForChild(const std::string &, const std::string &) override {
+        return child_;
+    }
+
 private:
     std::function<void()> stall_;
+    std::map<std::string, std::function<void()>> acts_;
+    std::shared_ptr<INativeActionHost> child_;
     mutable std::mutex mutex_;
     std::vector<std::string> taken_;
 };
@@ -289,6 +371,81 @@ TEST_F(ADelayIsCountedFromItsTurnTest, AHostRunInvocationsDeadlineIsCountedFromI
     raiser_->processQueuedEvents();
     EXPECT_EQ(machine_->getCurrentState(), "timedOut")
         << "at 350ms the deadline of 300ms after the turn opened has passed";
+}
+
+// A host-run invocation's deadline comes due at 100ms, while the turn of `go`, opened at
+// 0, runs: the stall's 300ms release it. That turn does not judge it, and takes
+// `after`, which it sent itself; the next turn, which the machine opens once `go`'s has
+// ended, judges it, and the document is told `error.invoke.job`. Judged when it was
+// released, the timeout came first.
+TEST_F(ADelayIsCountedFromItsTurnTest, AHostRunDeadlineThatComesDueWhileATurnRunsIsJudgedByTheNext) {
+    const auto scheduler = schedulerIn(SchedulerMode::MANUAL);
+    const auto host =
+        std::make_shared<StallingHost>([scheduler] { scheduler->advanceTime(std::chrono::milliseconds(300)); });
+    start(DEADLINE_IN_A_LATER_TURN, scheduler, host, [](StateMachine &machine) {
+        machine.registerInvoker(HOST_TYPE, [](const HostInvokeEvent &) { return std::optional<HostInvokeResponse>(); });
+    });
+
+    machine_->processEvent("go");
+    raiser_->processQueuedEvents();
+    EXPECT_EQ(host->taken(), (std::vector<std::string>{"after", "timedOut"}))
+        << "a deadline that came due while a turn ran is the next turn's to judge";
+}
+
+// A child's delayed send to its parent comes due at 100ms, while the turn the child
+// starts in, opened at 0, runs. A generated engine keeps such a send in the child's
+// scheduler and delivers it in a turn of the child that pops it, so it reaches the
+// parent after `after`, which the child sent at once in that turn. Delivered when it
+// was released, `ping` came first.
+TEST_F(ADelayIsCountedFromItsTurnTest, ADelayedSendToAnotherSessionIsDeliveredByItsSendersNextTurn) {
+    const auto scheduler = schedulerIn(SchedulerMode::MANUAL);
+    const auto child =
+        std::make_shared<StallingHost>([scheduler] { scheduler->advanceTime(std::chrono::milliseconds(300)); });
+    const auto parent = std::make_shared<StallingHost>([] {}, std::map<std::string, std::function<void()>>{}, child);
+    start(CHILD_SENDS_ITS_PARENT, scheduler, parent);
+
+    ASSERT_TRUE(told(*parent, 2)) << "the parent was not told both of its child's sends";
+    EXPECT_EQ(parent->taken(), (std::vector<std::string>{"after", "ping"}))
+        << "a send to another session that came due while its sender's turn ran is delivered by the sender's "
+           "next turn";
+}
+
+// While the turn runs, after the stall has released `due` and before the turn ends,
+// the queue view lists it: held, with the moment it came due, 100ms, its id and where it
+// goes (this session's external queue). Once the next turn has taken it, nothing held
+// is listed.
+TEST_F(ADelayIsCountedFromItsTurnTest, TheQueueViewListsASendHeldForTheNextTurn) {
+    const auto scheduler = schedulerIn(SchedulerMode::MANUAL);
+    std::vector<EventSnapshot> internal;
+    std::vector<EventSnapshot> external;
+    const auto host = std::make_shared<StallingHost>(
+        [scheduler] { scheduler->advanceTime(std::chrono::milliseconds(300)); },
+        std::map<std::string, std::function<void()>>{
+            {"look", [this, &internal, &external] { raiser_->getEventQueues(internal, external); }}});
+    start(DUE_IN_THE_TURN_LOOKED_AT, scheduler, host);
+
+    const EventSnapshot *held = nullptr;
+    for (const auto &entry : external) {
+        if (entry.name == "due") {
+            held = &entry;
+        }
+    }
+    ASSERT_NE(held, nullptr) << "the queue view shown while the turn ran omits `due`, which will arrive";
+    EXPECT_TRUE(held->held) << "`due` is not yet in the queue, and is marked held";
+    EXPECT_EQ(held->dueAtMs, 100) << "the moment it came due";
+    EXPECT_EQ(held->sendid, "lease");
+    EXPECT_EQ(held->heldTarget, "") << "it goes to this session's own external queue";
+    for (const auto &entry : internal) {
+        EXPECT_FALSE(entry.held) << entry.name;
+    }
+
+    EXPECT_EQ(host->taken(), (std::vector<std::string>{"due"})) << "the next turn took it";
+    std::vector<EventSnapshot> internalAfter;
+    std::vector<EventSnapshot> externalAfter;
+    raiser_->getEventQueues(internalAfter, externalAfter);
+    for (const auto &entry : externalAfter) {
+        EXPECT_FALSE(entry.held) << entry.name << " is still listed held after the turn that took it";
+    }
 }
 
 }  // namespace Tests

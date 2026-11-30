@@ -6,6 +6,7 @@
 #include "common/SendHelper.h"
 #include "common/StringUtils.h"
 #include "events/EventRaiserService.h"
+#include "events/HeldUntilItsTurnTarget.h"
 #include "events/UndeliveredSendReport.h"
 #include "runtime/IEventRaiser.h"
 #include <sstream>
@@ -127,6 +128,14 @@ std::future<SendResult> EventDispatcherImpl::sendEvent(const EventDescriptor &ev
             // is the engine, not a document, and is left as it was.
             std::shared_ptr<IEventTarget> scheduledTarget =
                 isPlatform ? target : std::make_shared<DispatchReportingTarget>(target);
+            // docs/adr/0172, D3: a document's delayed send reaches its target, whichever
+            // it is, in a turn of the sending session whose reading is past the moment it
+            // came due, as on a generated engine; one that comes due while a turn of the
+            // sender runs is held for the next.
+            if (!isPlatform && EventRaiserService::isInitialized()) {
+                scheduledTarget = std::make_shared<HeldUntilItsTurnTarget>(
+                    scheduledTarget, EventRaiserService::getInstance().getEventRaiser(event.sessionId));
+            }
             auto sendIdFuture =
                 scheduler_->scheduleEvent(event, effectiveDelay, scheduledTarget, event.sendId, event.sessionId);
 

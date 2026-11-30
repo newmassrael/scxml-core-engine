@@ -32,7 +32,9 @@
 #include "events/EventDescriptor.h"
 #include "events/EventDispatcherImpl.h"
 #include "events/EventRaiserService.h"
+#include "events/HeldUntilItsTurnTarget.h"
 #include "events/UndeliveredSendReport.h"
+#include "runtime/EventRaiserImpl.h"
 #include "runtime/TypeRegistry.h"
 
 #include "events/IEventDispatcher.h"
@@ -1272,6 +1274,11 @@ bool ActionExecutorImpl::executeCancelAction(const CancelAction &action) {
                           sendId, sessionId_);
 
             bool cancelled = eventDispatcher_->cancelEvent(sendId, sessionId_);
+            // docs/adr/0172, D3: a send its scheduler released while a turn ran, held
+            // for the next turn, has not been delivered either, and is cancelled too.
+            if (const auto raiser = std::dynamic_pointer_cast<EventRaiserImpl>(eventRaiser_)) {
+                cancelled = raiser->cancelHeld(sendId) || cancelled;
+            }
             if (cancelled) {
                 SCE_LOG_INFO("ActionExecutorImpl: Successfully cancelled event with sendId: {}", sendId);
                 return true;
@@ -1358,7 +1365,10 @@ bool ActionExecutorImpl::performHostServedSend(const HostSendRequest &request, s
     // Due the delay after the instant the turn opened at, as every delayed send of
     // the turn is (docs/adr/0172, D3).
     entry.dueAt = dueInTurn(delay, scheduler);
-    auto target = std::make_shared<DueActionTarget>("host-processor", [perform, request] { perform(request); });
+    // Performed in a turn of this session whose reading is past the moment it came
+    // due, as every delayed send of it is (docs/adr/0172, D3).
+    auto target = std::make_shared<HeldUntilItsTurnTarget>(
+        std::make_shared<DueActionTarget>("host-processor", [perform, request] { perform(request); }), eventRaiser_);
     try {
         (void)scheduler->scheduleEvent(entry, delay, target, request.sendId, sessionId_).get();
     } catch (const std::exception &e) {

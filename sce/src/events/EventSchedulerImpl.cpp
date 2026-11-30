@@ -358,7 +358,7 @@ void EventSchedulerImpl::executeScheduledEvent(const ScheduledEventPtr &eventPtr
         EventDescriptor eventWithTimestamp = std::move(eventPtr->event);
         eventWithTimestamp.logicalExecuteTime = eventPtr->logicalExecuteTime;
         // docs/adr/0172, D3: for a send a document delayed, the moment it came due, on
-        // the clock `now()` reads, which the session it is delivered to holds it to: a
+        // the clock `now()` reads, which the session that armed it holds it to: a
         // turn takes only what was due at the reading it opened with. An entry armed
         // with no delay (a platform event queued through the scheduler) is no delayed
         // send, and carries none.

@@ -24,6 +24,7 @@
 #include "core/TransitionHelper.h"
 #include "events/DueActionTarget.h"
 #include "events/EventRaiserService.h"
+#include "events/HeldUntilItsTurnTarget.h"
 
 #include "factory/NodeFactory.h"
 #include "model/ITransitionNode.h"
@@ -174,10 +175,13 @@ StateMachine::MacrostepScope::MacrostepScope(StateMachine &machine) : machine_(m
     if (machine_.cachedExecutorImpl_ && machine_.cachedExecutorImpl_->openTurn()) {
         // A delayed send of this machine's that comes due while the turn runs is
         // not the turn's: the raiser holds it for a turn that opens past it, and
-        // queues now what it held that is due by this reading, as a generated
-        // engine's turn takes the sends due at its reading and no other.
+        // hands back now what it held that is due by this reading, which is
+        // delivered before anything of the turn runs, as a generated engine's turn
+        // takes the sends due at its reading and no other.
         if (auto *raiser = dynamic_cast<EventRaiserImpl *>(machine_.eventRaiser_.get())) {
-            raiser->openTurnAt(machine_.cachedExecutorImpl_->turnReading());
+            for (const auto &deliver : raiser->openTurnAt(machine_.cachedExecutorImpl_->turnReading())) {
+                deliver();
+            }
         }
     }
 }
@@ -559,11 +563,15 @@ public:
         // arms the entry.
         entry.dueAt = std::chrono::milliseconds(static_cast<int64_t>(now + waitMs));
         const std::weak_ptr<StateMachine> owner = machine_.weak_from_this();
-        auto target = std::make_shared<DueActionTarget>("host-invoke-deadline", [owner, deadline] {
+        // Judged in a turn of this session whose reading is past it, as every delayed
+        // send of the session is (docs/adr/0172, D3): one that comes due while a turn
+        // runs is held for the next.
+        auto act = std::make_shared<DueActionTarget>("host-invoke-deadline", [owner, deadline] {
             if (const auto machine = owner.lock()) {
                 machine->expireHostInvoke(*deadline);
             }
         });
+        auto target = std::make_shared<HeldUntilItsTurnTarget>(act, machine_.eventRaiser_);
         {
             std::lock_guard<std::mutex> lock(mutex_);
             pending_[token] = Pending{sendId, atMs};
@@ -590,6 +598,10 @@ public:
         }
         if (const std::shared_ptr<IEventScheduler> scheduler = schedulerOf()) {
             (void)scheduler->cancelEvent(sendId, "");
+        }
+        // ... and where it was released while a turn ran and is held for the next.
+        if (auto *raiser = dynamic_cast<EventRaiserImpl *>(machine_.eventRaiser_.get())) {
+            (void)raiser->cancelHeld(sendId);
         }
     }
 
@@ -951,10 +963,6 @@ StateMachine::TransitionResult StateMachine::processEvent(const std::string &eve
     EventMetadata event(eventName, eventData, eventType, sendId, invokeId, origin, sender);
     // §scxml-5.10: Carry typed event data from EventRaiser thread-local (avoids JSON round-trip)
     event.typedData = EventRaiserImpl::getCurrentTypedData();
-    // docs/adr/0172, D3: the moment a delayed send of this machine's came due, which a
-    // turn another thread runs holds it to when the event is posted there.
-    event.dueAt = EventRaiserImpl::getCurrentDueAt();
-
     // ARCHITECTURE.md "Engine Threading": the event is taken by the thread running
     // this machine. That is this thread inside its own macrostep, this thread for a
     // drive of its own when no thread runs the machine, and otherwise the thread

@@ -15,6 +15,7 @@
 #include <mutex>
 #include <optional>
 #include <queue>
+#include <string>
 #include <vector>
 
 namespace SCE {
@@ -92,9 +93,6 @@ public:
         // act only at the external-dequeue point — autoforward is the one
         // the spec names — key on this, never on the event's name.
         bool isExternalQueue = false;
-        // docs/adr/0172, D3: the moment a delayed send of the session came due,
-        // which a turn the event reaches through another thread's post is held to.
-        std::optional<std::chrono::milliseconds> dueAt;
 
         void clear() {
             origin.reset();
@@ -104,7 +102,6 @@ public:
             eventType.clear();
             typedData.reset();
             isExternalQueue = false;
-            dueAt.reset();
         }
     };
 
@@ -405,26 +402,69 @@ public:
     void clearQueue();
 
     /**
+     * @brief A delayed send of this session's, as a turn holds it (docs/adr/0172, D3)
+     *
+     * What `getEventQueues` shows of it, beside the queues, until it is delivered:
+     * the event, its id, where it goes, and the moment it came due.
+     */
+    struct HeldDelivery {
+        std::string name;
+        std::string data;
+        std::string sendId;
+        /// Where it goes: empty for this session's own external queue,
+        /// `#_internal` for its internal one, the target as the send wrote it
+        /// otherwise (`#_parent`, `#_<invokeid>`, a session, a processor).
+        std::string target;
+        std::chrono::milliseconds dueAt{0};
+        /// The delivery, done when a turn opens past `dueAt`.
+        std::function<void()> deliver;
+    };
+
+    /**
+     * @brief Hold `held` for a later turn when it came due after the reading of
+     *        the turn running now (docs/adr/0172, D3)
+     *
+     * A generated engine's turn takes from its scheduler only the delayed sends
+     * due at the reading the turn opened with, and delivers each to its target
+     * then: a send that comes due while the turn runs stays in the scheduler until
+     * the next turn. The Interpreter's scheduler releases on threads of its own,
+     * so what it releases while a turn of this session runs is handed here, and
+     * held when it is due past that turn's reading. Whatever the target: this
+     * session's own queues, a parent, a child, a session, a host's processor, a
+     * host-run invocation's deadline.
+     *
+     * @return Whether it was held; when not, the caller delivers it now
+     */
+    bool holdUntilItsTurn(HeldDelivery held);
+
+    /**
      * @brief A turn of the machine opened at `readingMs`, the one reading of the
      *        clock its delays are counted from (docs/adr/0172, D3)
      *
-     * A generated engine takes into a turn the delayed sends due at the turn's
-     * reading, and a send that comes due while the turn runs waits for the next
-     * one. This raiser holds the machine to that: from here until `closeTurn`, a
-     * delayed send of the machine's own that its scheduler releases with a due
-     * moment past `readingMs` is held rather than queued, and the sends held
-     * before, due by `readingMs`, are queued now, in the order of their due
-     * moments, behind what the queues hold. None for a turn whose clock could not
-     * be read, which holds nothing.
+     * From here until `closeTurn`, a release past `readingMs` is held
+     * (`holdUntilItsTurn`). The deliveries held before that are due by
+     * `readingMs` are taken out and handed back, in the order of their due
+     * moments, for the caller to do now, before anything of the turn runs. None
+     * for a turn whose clock could not be read, which holds nothing.
      */
-    void openTurnAt(std::optional<int64_t> readingMs);
+    std::vector<std::function<void()>> openTurnAt(std::optional<int64_t> readingMs);
 
     /// The turn opened by `openTurnAt` has ended.
     void closeTurn();
 
-    /// Whether a delayed send held for a later turn is due by `nowMs`: what a
-    /// machine that has just ended a turn opens the next one for.
+    /// Whether a delivery held for a later turn is due by `nowMs`: what a machine
+    /// that has just ended a turn opens the next one for.
     bool holdsReleasesDueBy(int64_t nowMs) const;
+
+    /**
+     * @brief Drop the held delivery of the send `sendId`, for a `<cancel>`
+     *
+     * A send held for a later turn has not been delivered, so a `<cancel>` the
+     * turn runs reaches it, as it reaches one still waiting in the scheduler.
+     *
+     * @return Whether one was dropped
+     */
+    bool cancelHeld(const std::string &sendId);
 
     /**
      * @brief Internal method to raise event with specific priority (for W3C SCXML compliance)
@@ -548,10 +588,6 @@ public:
         return currentEventContext_.typedData;
     }
 
-    static const std::optional<std::chrono::milliseconds> &getCurrentDueAt() {
-        return currentEventContext_.dueAt;
-    }
-
     mutable std::mutex callbackMutex_;
 
     // Platform-specific event processing helper (Zero Duplication Principle)
@@ -572,23 +608,11 @@ public:
     std::priority_queue<QueuedEvent, std::vector<QueuedEvent>, QueuedEventComparator> synchronousQueue_;
     mutable std::mutex synchronousQueueMutex_;
 
-    /// docs/adr/0172, D3: a delayed send the scheduler released while a turn ran
-    /// that was not due at the turn's reading, with the queue it goes on, in the
-    /// order released (`openTurnAt`). Guarded by `synchronousQueueMutex_`.
-    struct HeldRelease {
-        Core::EventMetadata event;
-        EventPriority priority;
-    };
-
-    std::vector<HeldRelease> heldReleases_;
-    /// The reading the turn running now opened at, none between turns. Guarded by
-    /// `synchronousQueueMutex_`.
+    /// docs/adr/0172, D3: the deliveries held for a later turn, in the order
+    /// released (`holdUntilItsTurn`), and the reading of the turn running now,
+    /// none between turns. Both guarded by `synchronousQueueMutex_`.
+    std::vector<HeldDelivery> heldDeliveries_;
     std::optional<int64_t> turnReadingMs_;
-
-    /// Hold `event`, bound for the queue `priority` names, when it is a delayed
-    /// send due after the reading of the turn running now; whether it was held.
-    /// Called under `synchronousQueueMutex_`.
-    bool holdUntilItsTurn(const Core::EventMetadata &event, EventPriority priority);
 
     // Time-travel debugging support - track last processed event
     std::string lastProcessedEventName_;
