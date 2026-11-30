@@ -466,7 +466,7 @@ fn a_rust_host_answers_a_ranged_input_in_its_ranged_integer() {
     let ty = "::sce_rust_runtime::RangedU64<1, 9223372036854775807>";
     for held in [
         format!("fn heard_ms(&self) -> {ty};"),
-        format!("pub fn set_heard_ms(&mut self, value: {ty})"),
+        format!("pub fn set_heard_ms(&self, value: {ty})"),
         "heard_ms: self.actions.heard_ms().get(),".to_string(),
         "heard_ms: u64,".to_string(),
     ] {
