@@ -393,6 +393,20 @@ const DISJUNCTION: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 </scxml>
 "#;
 
+/// A document of a codec whose list states no bound, sized by the number read
+/// before it: the read of the list names that number only as the end of the
+/// range it reads its entries over, and no bound check names it.
+const UNBOUNDED_LIST: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_cold_unbounded_list">
+  <sce:import src="codec_cold_root.scxml" kind="codec" as="codec_cold_root"/>
+  <datamodel>
+    <sce:field id="count" sce:type="uint64" sce:byte="0" sce:bit-size="vle"/>
+    <sce:repeat id="items" type="codec_cold_root" sce:byte="1" count="count"/>
+  </datamodel>
+</scxml>
+"#;
+
 /// A hot root of the set the disjunction is generated in, which reads no
 /// other codec, so the disjunction is cold.
 const ROOT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -485,6 +499,34 @@ fn a_cold_codec_gated_by_a_disjunction_keeps_its_write_printed_and_says_why() {
         !code.contains("write_table(") && code.contains("FieldTable::new(ROWS)"),
         "codec_cold_disjunction is written by the walker over a row a disjunction gates:\n{code}"
     );
+}
+
+/// A list that states no bound is read by its table's body row handed the
+/// number that sizes it, which its read binds by the name its statement reads
+/// it by (docs/adr/0155 section 2): the statement names that number only as
+/// the end of a range, and a row handed nothing leaves the name unbound.
+#[test]
+fn a_list_that_states_no_bound_is_handed_the_number_that_sizes_it() {
+    let output = cold_output("codec_cold_unbounded_list", UNBOUNDED_LIST);
+    assert!(
+        matches!(
+            output.cold_codecs.as_slice(),
+            [ColdCodec::Table(table)] if table.codec == "codec_cold_unbounded_list"
+        ),
+        "the cold codec_cold_unbounded_list says other than a table: {:?}",
+        output.cold_codecs
+    );
+    let code = joined(output);
+    for printed in [
+        "Row { read: Read::Body { inputs: &[Bits::whole(Source::Row(0))] }, gate: Gate::Always },",
+        "let count: u64 = inputs.first().copied().unwrap_or(0);",
+        "for _ in 0..count {",
+    ] {
+        assert!(
+            code.contains(printed),
+            "the table of codec_cold_unbounded_list has no `{printed}`:\n{code}"
+        );
+    }
 }
 
 /// A view of a type of its own is built once as a value from the locals its

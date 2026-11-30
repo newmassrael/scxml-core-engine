@@ -559,14 +559,20 @@ fn unsigned(ty: &SceType) -> Option<(&'static str, u32)> {
 }
 
 /// Whether `text` names the local `name`: an identifier of its own, not a
-/// member after a `.`.
+/// member after a `.`. A `..` before it ends a range (`0..n`), which names
+/// the local as any other operand does.
 pub(super) fn mentions(text: &str, name: &str) -> bool {
     let ident = |c: char| c.is_ascii_alphanumeric() || c == '_';
     !name.is_empty()
         && text.match_indices(name).any(|(at, _)| {
-            let before = text[..at].chars().next_back();
+            let head = &text[..at];
+            let member = head.ends_with('.') && !head.ends_with("..");
+            let joined = head
+                .chars()
+                .next_back()
+                .is_some_and(|c| ident(c) || c == '#');
             let after = text[at + name.len()..].chars().next();
-            !before.is_some_and(|c| ident(c) || c == '.' || c == '#') && !after.is_some_and(ident)
+            !member && !joined && !after.is_some_and(ident)
         })
 }
 
@@ -2475,5 +2481,8 @@ pub(super) mod tests {
         assert!(!mentions("_out.header = 0;", "header"));
         assert!(!mentions("let _n = len;", "n"));
         assert!(mentions("read(cursor, n)", "n"));
+        assert!(mentions("for _ in 0..n {", "n"));
+        assert!(mentions("for _ in 0..=n {", "n"));
+        assert!(!mentions("for _ in 0.._out.n {", "n"));
     }
 }
