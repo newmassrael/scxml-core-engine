@@ -8333,6 +8333,9 @@ fn forge_compile_options(
         // unit's payload schema names (docs/adr/0087, section 1.1).
         source_hash: Some(source_hash),
         include_dirs: args.include_dir.iter().map(PathBuf::from).collect(),
+        // The class of the machine the document is generated for, which
+        // refuses a segmented queue on `mcu` (docs/adr/0086, section 16.3).
+        platform_class: args.platform_class,
         ..Default::default()
     }
 }
@@ -9341,6 +9344,9 @@ fn cmd_generate(
             // a schema the document declares in place names in its payload
             // schema, as a schema document's does (docs/adr/0087, section 1.1).
             source_hash: Some(drift_ctx.header.source_hex()),
+            // The class the forge declarations the machine carries are
+            // generated for, as `forge_compile_options` gives a forge document.
+            platform_class,
             ..Default::default()
         };
         let codegen_options = crate::generator::StatechartCodegenOptions {

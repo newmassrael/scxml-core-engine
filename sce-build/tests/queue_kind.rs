@@ -646,6 +646,58 @@ fn one_producer_and_one_consumer_over_segments_emit_linked_lamport_rings() {
     );
 }
 
+/// docs/adr/0086, section 16.3: the class a build names for the machine it
+/// generates the queue for, where no deployment places it, holds a segmented
+/// queue as a deployment's class does: refused on `mcu`, which has no
+/// allocator to take segments from, and lowered on `ap` and with no class. A
+/// class the queue's resolution states is the one read where both are given.
+#[test]
+fn a_segmented_queue_is_refused_on_the_class_a_build_names_for_its_machine() {
+    use sce_build::mesh::deploy::PlatformClass;
+
+    let xml = segmented_doc("frame_queue", "one", "one", "lock-free", "lock-free", "");
+    let named = |class: Option<PlatformClass>| ForgeCompileOptions {
+        platform_class: class,
+        ..ForgeCompileOptions::default()
+    };
+    let located = compile_files(
+        Language::Rust,
+        &named(Some(PlatformClass::Mcu)),
+        &xml,
+        "frame_queue.scxml",
+    )
+    .expect_err("a machine of mcu has no allocator to bound the queue");
+    match generate_error(located) {
+        GenerateError::QueueSegmentedNeedsAlloc {
+            queue_name,
+            platform_class,
+        } => {
+            assert_eq!(queue_name, "frame_queue");
+            assert_eq!(platform_class, "mcu");
+        }
+        other => panic!("expected QueueSegmentedNeedsAlloc, got {other:?}"),
+    }
+    for class in [Some(PlatformClass::Ap), None] {
+        compile_files(Language::Rust, &named(class), &xml, "frame_queue.scxml")
+            .unwrap_or_else(|e| panic!("a segmented queue emits for {class:?}: {e:?}"));
+    }
+
+    // A resolution that states `ap` for the machine is read before the class
+    // the build names.
+    let resolved = ForgeCompileOptions {
+        queue_resolutions: Some(std::collections::HashMap::from([(
+            "frame_queue".to_string(),
+            sce_build::QueueResolution {
+                platform_class: Some(PlatformClass::Ap),
+                ..sce_build::QueueResolution::default()
+            },
+        )])),
+        ..named(Some(PlatformClass::Mcu))
+    };
+    compile_files(Language::Rust, &resolved, &xml, "frame_queue.scxml")
+        .unwrap_or_else(|e| panic!("the resolution's class is the one read: {e:?}"));
+}
+
 #[test]
 fn a_wait_free_allocator_gives_the_linked_rings_a_wait_free_push() {
     let xml = segmented_doc("frame_queue", "one", "one", "wait-free", "wait-free", "");
