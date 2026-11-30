@@ -8,7 +8,8 @@
   internal queue in the order it was raised, after `go`'s microstep, so
   `armed` takes `first` and `half` takes `second`, and the machine is
   `idle` again when the host call returns. Taken the other way round, the
-  run would end in `wrong`. No microstep a raised event starts raises again,
+  run would end in `wrong`; `stop` ends it in `done`. No microstep a raised
+  event starts raises again,
   so the internal queue's depth is proven (docs/adr/0076).
 
   Held by backends/rust/tests/tests/a_compiled_machine_runs_as_its_engine_does.rs,
@@ -23,6 +24,7 @@
        initial="idle"
        datamodel="sce-static">
   <state id="idle">
+    <transition event="stop" target="done"/>
     <transition event="go" target="armed">
       <raise event="first"/>
       <send event="second" target="#_internal"/>
@@ -44,4 +46,5 @@
     <transition event="first" target="wrong"/>
   </state>
   <final id="wrong"/>
+  <final id="done"/>
 </scxml>
