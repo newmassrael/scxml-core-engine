@@ -16,28 +16,29 @@ use sce_rust_runtime::{Engine, SceClock};
 /// there does (a machine there has no constructor that does not take one).
 const REPLAY_SESSION_ID: &str = "replay";
 
-/// The machine's policy as a row builds it: a machine with `<sce:action>`s takes
-/// the host that records them, and a machine whose children are given hosts takes
-/// the host `hosts::<builder>` makes, which writes each child's into the book.
-/// Each is built under [`REPLAY_SESSION_ID`].
+/// The machine's policy as a row builds it, written into `$slot` (docs/adr/0175,
+/// D6): a machine with `<sce:action>`s takes the host that records them, and a
+/// machine whose children are given hosts takes the host `hosts::<builder>`
+/// makes, which writes each child's into the book. Each is built under
+/// [`REPLAY_SESSION_ID`].
 macro_rules! policy {
-    ($policy:ident) => {
-        $policy::new_with_session_id(REPLAY_SESSION_ID)
+    ($slot:ident, $policy:ident) => {
+        $policy::new_with_session_id_in_place($slot, REPLAY_SESSION_ID)
             .expect("the replay's session id is an Nmtoken")
     };
-    ($policy:ident, host $host:ident) => {
-        $policy::new_with_session_id(REPLAY_SESSION_ID, $host::default())
+    ($slot:ident, $policy:ident, host $host:ident) => {
+        $policy::new_with_session_id_in_place($slot, REPLAY_SESSION_ID, $host::default())
             .expect("the replay's session id is an Nmtoken")
     };
     // A machine that states a duty refuses a host that only simulates it, and the
     // recording host simulates, so a replay that drives one with it says so
     // (docs/adr/0038).
-    ($policy:ident, simulated $host:ident) => {
-        $policy::new_simulated_with_session_id(REPLAY_SESSION_ID, $host::default())
+    ($slot:ident, $policy:ident, simulated $host:ident) => {
+        $policy::new_simulated_with_session_id_in_place($slot, REPLAY_SESSION_ID, $host::default())
             .expect("the replay's session id is an Nmtoken")
     };
-    ($policy:ident, children $builder:ident, $book:ident) => {
-        $policy::new_with_session_id(REPLAY_SESSION_ID, hosts::$builder(&$book))
+    ($slot:ident, $policy:ident, children $builder:ident, $book:ident) => {
+        $policy::new_with_session_id_in_place($slot, REPLAY_SESSION_ID, hosts::$builder(&$book))
             .expect("the replay's session id is an Nmtoken")
     };
 }
@@ -108,14 +109,15 @@ macro_rules! replay_row {
 /// Runs one row of the table in a frame of its own, which ends before [`run`]
 /// returns.
 ///
-/// A row holds its machine by value, and a machine that keeps its collections
-/// in itself (`Inline`, docs/adr/0086, section 16.3) is as large as its bounds.
-/// Built in `run`'s own frame, each row's machine, the policy it is built from
-/// and the machine its restore builds would be slots of that one frame wherever
-/// the compiler does not overlap them, so the stack every replay starts on would
-/// grow with each row the table gains, whichever row runs. Kept out of line, a
-/// row's slots are its own frame's: the stack a replay needs is what its own
-/// machine needs, the same for a row of a table of any length.
+/// A machine that keeps its collections in itself (`Inline`, docs/adr/0086,
+/// section 16.3) is as large as its bounds, so a row builds its machine, and the
+/// machine its restore builds, in a box (docs/adr/0175, D6). What stays in a
+/// row's frame is what the row holds beside them: its host, its readers and its
+/// closures. Built in `run`'s own frame, those of each row would be slots of
+/// that one frame wherever the compiler does not overlap them, so the stack
+/// every replay starts on would grow with each row the table gains, whichever
+/// row runs. Kept out of line, a row's slots are its own frame's: the stack a
+/// replay needs is what its own row needs, the same for a table of any length.
 #[inline(never)]
 fn in_a_frame_of_its_own(row: impl FnOnce()) {
     row();
@@ -169,6 +171,17 @@ macro_rules! scenarios {
             }
         }
 
+        /// The module of the machine that replays the scenario `name`, its
+        /// row's `<stem>_sm`: what a test that holds every row of one machine
+        /// to something names them by. `None` for a name that is not a
+        /// scenario of this table.
+        pub fn machine_of(name: &str) -> Option<&'static str> {
+            match name {
+                $($name => Some(stringify!($module)),)*
+                _ => None,
+            }
+        }
+
         /// Replay the scenario `name` against its machine. Panics, with the step
         /// and what differed, where the machine does not do what the scenario
         /// holds it to; and for a name that is not a scenario of this table.
@@ -178,14 +191,20 @@ macro_rules! scenarios {
                     use crate::integration::static_datamodel::$module::{$persist, $policy $(, $host)? $(, $shost)?};
                     #[allow(unused_variables)]
                     let book = ChildHosts::default();
+                    // docs/adr/0175, D6: the machine is built in its box, its policy
+                    // written there, so no frame holds a copy of it.
                     #[allow(unused_mut)]
-                    let mut engine = Engine::new(policy!($policy $(, host $host)? $(, simulated $shost)? $(, children $builder, book)?));
+                    let mut engine = Engine::new_boxed_with(|slot| {
+                        Ok::<_, std::convert::Infallible>(policy!(slot, $policy $(, host $host)? $(, simulated $shost)? $(, children $builder, book)?))
+                    })
+                    .unwrap_or_else(|never| match never {});
                     $(engine.set_clock(SceClock::$manual(0));)?
                     // docs/adr/0045: the machine a step that restores takes in
-                    // place of the one it saved, built as this one was.
+                    // place of the one it saved, built as this one was, in a box
+                    // of its own.
                     let restore = |saved: &SavedState| {
-                        <Engine<_> as $persist>::restore_with(
-                            policy!($policy $(, host $host)? $(, simulated $shost)? $(, children $builder, book)?),
+                        <Engine<_> as $persist>::restore_boxed(
+                            |slot| Ok(policy!(slot, $policy $(, host $host)? $(, simulated $shost)? $(, children $builder, book)?)),
                             saved,
                             restore_clock!($($manual)?),
                             0,

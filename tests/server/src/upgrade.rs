@@ -17,6 +17,7 @@
 //! * `service.request.read` (`{"key"}`): what the session holds (`upgrade_read.scxml`).
 //! * `service.request.close` and `service.request.end`: recording stops; the session ends.
 
+use std::mem::MaybeUninit;
 use std::path::Path;
 use std::sync::PoisonError;
 
@@ -187,8 +188,12 @@ impl UpgradeHost {
 }
 
 impl SessionHost<ServerUpgrade1Policy> for UpgradeHost {
-    fn policy(&self, _key: &str) -> Result<ServerUpgrade1Policy, String> {
-        Ok(ServerUpgrade1Policy::new())
+    fn build_policy<'s>(
+        &self,
+        _key: &str,
+        slot: &'s mut MaybeUninit<ServerUpgrade1Policy>,
+    ) -> Result<&'s mut ServerUpgrade1Policy, String> {
+        Ok(ServerUpgrade1Policy::new_in_place(slot))
     }
 
     fn register(&self, _key: &str, engine: &mut Engine<ServerUpgrade1Policy>) {
@@ -197,8 +202,12 @@ impl SessionHost<ServerUpgrade1Policy> for UpgradeHost {
 }
 
 impl SessionHost<ServerUpgrade2Policy> for UpgradeHost {
-    fn policy(&self, _key: &str) -> Result<ServerUpgrade2Policy, String> {
-        Ok(ServerUpgrade2Policy::new())
+    fn build_policy<'s>(
+        &self,
+        _key: &str,
+        slot: &'s mut MaybeUninit<ServerUpgrade2Policy>,
+    ) -> Result<&'s mut ServerUpgrade2Policy, String> {
+        Ok(ServerUpgrade2Policy::new_in_place(slot))
     }
 
     fn register(&self, _key: &str, engine: &mut Engine<ServerUpgrade2Policy>) {

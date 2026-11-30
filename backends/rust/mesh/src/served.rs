@@ -26,7 +26,7 @@
 //!    only then initializes, so that what the initial configuration sends or
 //!    starts reaches both.
 //! 3. A restore carries the saved state into this version of the document
-//!    (`PersistentPolicy::restore_with`, which applies the migration the
+//!    (`PersistentPolicy::restore_boxed`, which applies the migration the
 //!    document declares), and registers the endpoint and the host's operations
 //!    before the machine takes any event: an invocation the saved state held
 //!    running starts again at the top of the first macrostep it drives. A state
@@ -38,12 +38,14 @@
 //! 5. A save is the generated `save_at` at the engine's own instant, which its last run moved
 //!    to the wall clock, so a delayed send is saved as the moment it comes due.
 
+use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::marker::PhantomData;
+use core::mem::MaybeUninit;
 
-use sce_rust_runtime::saved_state::{PersistentPolicy, SavedState};
+use sce_rust_runtime::saved_state::{PersistentPolicy, SavedState, StateRefusal};
 use sce_rust_runtime::{Engine, SceClock};
 
 use crate::endpoint::{self, EngineCall, Environment, Transport};
@@ -62,11 +64,17 @@ pub const TICKS_PER_RUN: usize = 64;
 /// built around the same values and serves the same operations whether it was
 /// started in this process or restored from the store.
 pub trait SessionHost<P: PersistentPolicy>: Send + Sync {
-    /// The policy the machine of `key` is built around: the generated
-    /// `<Machine>Policy::new()`, or one given the values its deployment
-    /// supplies. Refused, with the reason, when it cannot be built; the pool
-    /// serves no session for the key then.
-    fn policy(&self, key: &str) -> Result<P, String>;
+    /// Build in `slot` the policy the machine of `key` is built around: the
+    /// generated `<Machine>Policy::new_in_place(slot)`, or one given the values
+    /// its deployment supplies. The slot is the policy field of the box the
+    /// session's engine is built in, so no copy of the machine is made on a
+    /// stack (docs/adr/0175, D6). Refused, with the reason, when it cannot be
+    /// built; the pool serves no session for the key then.
+    fn build_policy<'s>(
+        &self,
+        key: &str,
+        slot: &'s mut MaybeUninit<P>,
+    ) -> Result<&'s mut P, String>;
 
     /// Register on `engine`, the machine of `key`, the host operations the
     /// deployment serves it (`Engine::register_invoker`, an event processor):
@@ -97,9 +105,9 @@ impl<P, H> Served<P, H> {
     }
 }
 
-/// One session's generated machine.
+/// One session's generated machine, kept in the box it was built in.
 pub struct ServedMachine<P: PersistentPolicy> {
-    engine: Engine<P>,
+    engine: Box<Engine<P>>,
 }
 
 impl<P: PersistentPolicy> ServedMachine<P> {
@@ -125,7 +133,7 @@ where
         endpoint: &SessionEndpoint<T, E>,
         wall_now_ms: u64,
     ) -> Result<ServedMachine<P>, String> {
-        let mut engine = Engine::new(self.host.policy(key)?);
+        let mut engine = Engine::new_boxed_with(|slot| self.host.build_policy(key, slot))?;
         engine.set_clock(SceClock::Manual(wall_now_ms));
         endpoint::register(&mut engine, endpoint);
         self.host.register(key, &mut engine);
@@ -144,9 +152,13 @@ where
         endpoint: &SessionEndpoint<T, E>,
         wall_now_ms: u64,
     ) -> Result<ServedMachine<P>, String> {
-        let policy = self.host.policy(key)?;
-        let mut engine = P::restore_with(policy, state, SceClock::Manual(wall_now_ms), wall_now_ms)
-            .map_err(|refusal| refusal.reason().to_string())?;
+        let mut engine = P::restore_boxed(
+            |slot| self.host.build_policy(key, slot).map_err(StateRefusal::new),
+            state,
+            SceClock::Manual(wall_now_ms),
+            wall_now_ms,
+        )
+        .map_err(|refusal| refusal.reason().to_string())?;
         endpoint::register(&mut engine, endpoint);
         self.host.register(key, &mut engine);
         Ok(ServedMachine { engine })

@@ -7,7 +7,9 @@
 //! reaches this crate with no step of its own.
 
 // The machines are the generator's, and the suite calls only some of what each one offers.
-#![allow(clippy::all, dead_code)]
+// A generated policy is written into its slot one field at a time (docs/adr/0175), which
+// takes `unsafe` the crate denies everywhere else.
+#![allow(clippy::all, dead_code, unsafe_code)]
 
 // `#[path]` cannot take `env!("OUT_DIR")`, so the build script writes the declaration of
 // `generated`, read from its `mod.rs` there.

@@ -69,7 +69,11 @@
 //! * [`wire`], [`clock`], [`draw`] and [`scratch`]: envelopes, time, seeded randomness and a
 //!   directory for a store.
 
-#![forbid(unsafe_code)]
+// No module of this crate writes `unsafe` but [`machines`], whose generated
+// machines build each policy where it lives, a field at a time (docs/adr/0175),
+// and which allows it alone; `deny` rather than `forbid`, which no module
+// could lift.
+#![deny(unsafe_code)]
 
 pub mod campaign;
 pub mod clock;

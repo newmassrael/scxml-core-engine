@@ -65,7 +65,7 @@ pub fn replay<P: StatePolicy>(
     save: impl Fn(&Engine<P>) -> SavedState,
     scenario: &str,
 ) {
-    replay_recording(engine, save, Hosts::none(), scenario);
+    replay_recording(Box::new(engine), save, Hosts::none(), scenario);
 }
 
 /// [`replay`] for a machine whose `<sce:action>`s go to a host that records them.
@@ -82,13 +82,20 @@ pub fn replay_with_host<P: StatePolicy>(
     host_calls: impl FnMut(&Engine<P>) -> Vec<Value>,
     scenario: &str,
 ) {
-    replay_recording(engine, save, Hosts::none().host_calls(host_calls), scenario);
+    replay_recording(
+        Box::new(engine),
+        save,
+        Hosts::none().host_calls(host_calls),
+        scenario,
+    );
 }
 
 /// [`replay`] for a machine whose host is read through [`Hosts`]: its own, its
-/// children's, or both.
+/// children's, or both. The machine is handed in the box it was built in
+/// (`Engine::new_boxed_with`, docs/adr/0175, D6), and a step that restores it
+/// takes the box its restorer builds, so no copy of it is made on the stack.
 pub fn replay_with_hosts<P: StatePolicy>(
-    engine: Engine<P>,
+    engine: Box<Engine<P>>,
     save: impl Fn(&Engine<P>) -> SavedState,
     hosts: Hosts<'_, P>,
     scenario: &str,
@@ -114,8 +121,9 @@ type HostCallsReader<'a, P> = Box<dyn FnMut(&Engine<P>) -> Vec<Value> + 'a>;
 /// Reads the child hosts the machine's host was asked for since it was last asked.
 type ChildHostsReader<'a> = Box<dyn FnMut() -> Vec<Value> + 'a>;
 
-/// Builds the machine again from a saved state, as its driver built it first.
-type Restorer<'a, P> = Box<dyn FnMut(&SavedState) -> Engine<P> + 'a>;
+/// Builds the machine again from a saved state, as its driver built it first, in
+/// a box of its own.
+type Restorer<'a, P> = Box<dyn FnMut(&SavedState) -> Box<Engine<P>> + 'a>;
 
 /// Writes what the machine's host holds for the input of a name, the value as the
 /// scenario states it (docs/adr/0172, D4).
@@ -133,9 +141,10 @@ impl<'a, P: StatePolicy> Hosts<'a, P> {
     }
 
     /// The machine a saved state restores (docs/adr/0045): built as the driver
-    /// built it first, its host included, and restored from the state. What a
-    /// step that `restore`s takes in place of the machine it saved.
-    pub fn restorer(mut self, restore: impl FnMut(&SavedState) -> Engine<P> + 'a) -> Self {
+    /// built it first, its host included, and restored from the state, in a box
+    /// (`restore_boxed`, docs/adr/0175, D6). What a step that `restore`s takes
+    /// in place of the machine it saved.
+    pub fn restorer(mut self, restore: impl FnMut(&SavedState) -> Box<Engine<P>> + 'a) -> Self {
         self.restore = Some(Box::new(restore));
         self
     }
@@ -235,7 +244,7 @@ fn register<P: StatePolicy>(
 }
 
 fn replay_recording<P: StatePolicy>(
-    mut engine: Engine<P>,
+    mut engine: Box<Engine<P>>,
     save: impl Fn(&Engine<P>) -> SavedState,
     mut hosts: Hosts<'_, P>,
     scenario: &str,

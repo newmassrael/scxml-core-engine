@@ -861,16 +861,18 @@ fn static_lift_list_reads_a_text_into_a_record_that_holds_a_list() {
 fn static_union_reads_writes_lifts_and_restores_a_union_by_its_tag() {
     on_a_stack_the_machine_fits(|| {
         replay_with_hosts(
-            Engine::new(StaticUnionPolicy::new()),
+            Box::new(Engine::new(StaticUnionPolicy::new())),
             |engine| engine.save().expect("saves"),
             Hosts::none().restorer(|saved| {
-                Engine::<StaticUnionPolicy>::restore_with(
-                    StaticUnionPolicy::new(),
-                    saved,
-                    SceClock::default(),
-                    0,
+                Box::new(
+                    Engine::<StaticUnionPolicy>::restore_with(
+                        StaticUnionPolicy::new(),
+                        saved,
+                        SceClock::default(),
+                        0,
+                    )
+                    .expect("the saved machine restores"),
                 )
-                .expect("the saved machine restores")
             }),
             include_str!(
                 "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_union.json"
@@ -1012,7 +1014,7 @@ fn static_lease_expires_one_lease_after_its_peer_was_last_heard() {
         engine.set_clock(SceClock::Manual(0));
         let mut seen = 0usize;
         replay_with_hosts(
-            engine,
+            Box::new(engine),
             |engine| engine.save().expect("saves"),
             Hosts::none()
                 .host_calls(|engine| hosts::static_lease(engine, &mut seen))
@@ -1036,7 +1038,9 @@ fn static_child_host_gives_each_start_of_its_child_a_host_of_its_own() {
         use scenarios_tree::static_child_host_sm::{StaticChildHostPersist, StaticChildHostPolicy};
         let book = hosts::ChildHosts::default();
         replay_with_hosts(
-            Engine::new(StaticChildHostPolicy::new(hosts::static_child_host(&book))),
+            Box::new(Engine::new(StaticChildHostPolicy::new(
+                hosts::static_child_host(&book),
+            ))),
             |engine| engine.save().expect("saves"),
             Hosts::none().child_hosts(|| book.take()),
             include_str!(
@@ -1056,9 +1060,9 @@ fn static_child_host_hybrid_gives_a_candidate_the_host_answered_for_it() {
         };
         let book = hosts::ChildHosts::default();
         replay_with_hosts(
-            Engine::new(StaticChildHostHybridPolicy::new(
+            Box::new(Engine::new(StaticChildHostHybridPolicy::new(
                 hosts::static_child_host_hybrid(&book),
-            )),
+            ))),
             |engine| engine.save().expect("saves"),
             Hosts::none().child_hosts(|| book.take()),
             include_str!(
@@ -1159,16 +1163,18 @@ fn static_invoke_tree_carries_on_across_a_restore() {
         let mut engine = Engine::new(StaticInvokeTreePolicy::new());
         engine.set_clock(SceClock::Manual(0));
         replay_with_hosts(
-            engine,
+            Box::new(engine),
             |engine| engine.save_at(0).expect("saves"),
             Hosts::none().restorer(|saved| {
-                Engine::<StaticInvokeTreePolicy>::restore_with(
-                    StaticInvokeTreePolicy::new(),
-                    saved,
-                    SceClock::Manual(0),
-                    0,
+                Box::new(
+                    Engine::<StaticInvokeTreePolicy>::restore_with(
+                        StaticInvokeTreePolicy::new(),
+                        saved,
+                        SceClock::Manual(0),
+                        0,
+                    )
+                    .expect("the saved tree restores"),
                 )
-                .expect("the saved tree restores")
             }),
             include_str!(
                 "../../../../../sce-build/tests/fixtures/static_datamodel/scenarios/static_invoke_tree.json"
