@@ -6,8 +6,8 @@
 //! one validator with the codes the embed has always had. A dispatched flag
 //! outside the variant's tag is derived from the arm the body holds; one inside
 //! it takes its bits from the tag, and a value of them the body names no arm
-//! for is `codec/variant-dispatch-arm-tag-unmatched`. Rust and Kotlin print a
-//! dispatch at an arm; a backend that does not refuses it by name.
+//! for is `codec/variant-dispatch-arm-tag-unmatched`. A backend that does not
+//! print a dispatch at an arm refuses it by name; the others print it.
 
 use sce_build::forge::codec_roles::{CodecRoles, Derivation, ElementId};
 use sce_build::forge::error::{ForgeError, GenerateError, ValidationError};
@@ -250,7 +250,7 @@ fn a_backend_that_does_not_print_a_dispatch_at_an_arm_refuses_it_by_name() {
     let docs = Documents::new("by_name");
     docs.write("ext_body_by_enc", &body_by_enc(""));
     let text = dispatch_at_arm(HDR, AT_ARM, AT_DEFAULT);
-    for lang in [Language::C11, Language::Go, Language::Swift] {
+    for lang in [Language::Go, Language::Swift] {
         let detail = refused_by_name(compile(&docs, "dispatch_at_arm", &text, lang));
         assert!(
             detail.contains(
@@ -707,4 +707,94 @@ fn kotlin_prints_a_dispatch_inside_the_tag_as_a_pair_and_one_inner_arm() {
         !text.contains("data class Default("),
         "{name}: the catch-all is the pair, not a data class:\n{text}"
     );
+}
+
+/// The C11 header the resource `name` of the tree's fixtures generates.
+fn c11_resource_header(name: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../tests/forge/resources")
+        .join(format!("{name}.scxml"));
+    sce_build::compile_forge_file(
+        &path,
+        Language::C11,
+        &[],
+        &sce_build::ForgeCompileOptions::default(),
+    )
+    .unwrap_or_else(|refused| panic!("{name} generates on C11: {:?}", refused.error))
+    .files
+    .into_iter()
+    .find(|(file, _)| *file == format!("{name}.h"))
+    .map(|(_, text)| text)
+    .unwrap_or_else(|| panic!("{name} generates `{name}.h` on C11"))
+}
+
+/// C11 prints a dispatch outside the tag at an arm and at the default arm as
+/// an embed's: the decode hands each body the flag's bits, and the encode
+/// fills the flag from the arm the body holds, only where the value holds a
+/// dispatching arm, so the arm 0x1 keeps the value's own bits.
+///
+/// Turns red where `render_codec` stops handing an arm's caller-tag body its
+/// tag on C11 (`arm_caller_tag_arg_decode`), or where
+/// `c11_source::arm_dispatch_tag` stops reading the arm's body or setting
+/// what guards the flag's fold.
+#[test]
+fn c11_prints_a_dispatch_outside_the_tag_at_an_arm_and_the_default() {
+    let name = "codec_variant_dispatch_at_arm";
+    let text = c11_resource_header(name);
+    holds(
+        name,
+        &text,
+        &[
+            "codec_variant_tag_except_by_enc_decode(cursor, \
+             &out->body.arm.codec_variant_tag_except_by_enc, (uint8_t)((out->header >> 4) & 0x3));",
+            "codec_variant_tag_except_by_enc_decode(cursor, &out->body.arm.default_body, \
+             (uint8_t)((out->header >> 4) & 0x3));",
+            "    bool _a_header_enc = false;\n",
+            "const codec_variant_tag_except_by_enc_body_ref_t _v = \
+             _e_body.arm.codec_variant_tag_except_by_enc.table->body(\
+             _e_body.arm.codec_variant_tag_except_by_enc.ctx);",
+            "const codec_variant_tag_except_by_enc_body_ref_t _v = \
+             _e_body.arm.default_body.table->body(_e_body.arm.default_body.ctx);",
+            "_a_header_enc = true;",
+            "    if (_a_header_enc) {\n",
+        ],
+    );
+}
+
+/// C11 prints a dispatch inside the tag: the default arm's tag and body are
+/// made together by one function that refuses a body whose arm the tag's
+/// encoding does not name, and the value's check holds the value's own pair to
+/// it; the known arm 0x04, whose encoding is 0, holds the one inner arm its
+/// tag names, the unit body, and is decoded and written as it.
+///
+/// Turns red where `c11_source::default_arm_maker` drops the comparison of
+/// the body's arm with the tag's bits, where `check_value` stops calling it,
+/// or where `Arms::of` names an arm's codec by its own import and not the
+/// one it holds (`Arm::held`).
+#[test]
+fn c11_prints_a_dispatch_inside_the_tag_as_a_checked_pair_and_an_inner_arm() {
+    let name = "codec_variant_tag_except";
+    let text = c11_resource_header(name);
+    holds(
+        name,
+        &text,
+        &[
+            "static inline sce_forge_codec_status_t codec_variant_tag_except_default_arm_make(\
+             codec_variant_tag_except_body_ref_t *out, uint8_t tag, \
+             codec_variant_tag_except_by_enc_source_ref_t body) {",
+            "    if (_said != (((uint64_t)tag >> 5) & 0x3ull)) {\n        \
+             return SCE_FORGE_CODEC_INCONSISTENT_SOURCE;",
+            "SCE_FORGE_TRY_WRITE(codec_variant_tag_except_default_arm_make(&_pair, \
+             self->body.default_tag, _held));",
+            "codec_variant_tag_except_unit_t codec_variant_tag_except_by_enc;",
+            "codec_variant_tag_except_unit_decode(cursor, \
+             &out->body.arm.codec_variant_tag_except_by_enc);",
+            "codec_variant_tag_except_unit_source_ref_t codec_variant_tag_except_by_enc;",
+            "codec_variant_tag_except_by_enc_decode(cursor, &out->body.arm.default_body, \
+             (uint8_t)((out->header >> 5) & 0x3));",
+            "switch ((uint8_t)(out->header & 0x7F)) {",
+        ],
+    );
+    // The tag's bits are the tag's: no flag inside it is filled from a body.
+    assert!(!text.contains("bool _a_header_enc"), "{text}");
 }

@@ -384,6 +384,7 @@ fn printing() -> Vec<sce_build::generator::Language> {
         Language::Python,
         Language::Kotlin,
         Language::Cpp,
+        Language::C11,
     ]
 }
 
@@ -394,7 +395,7 @@ fn refusing() -> Vec<(
     sce_build::ForgeCompileOptions,
 )> {
     use sce_build::generator::Language;
-    [Language::C11, Language::Go, Language::Swift]
+    [Language::Go, Language::Swift]
         .into_iter()
         .map(|lang| {
             let options = sce_build::ForgeCompileOptions {
@@ -570,6 +571,93 @@ fn a_document_that_imports_a_tag_except_codec_is_refused_where_that_codec_is() {
             "{lang:?}: {detail}"
         );
     }
+    // C11 prints the codec, so a document that imports it is not refused for it.
+    if let Err(refused) = sce_build::compile_forge_with_imports(
+        validator,
+        sce_build::DocumentLabel::symmetric("tag_except_validator"),
+        sce_build::generator::Language::C11,
+        &resources(),
+        &sce_build::ForgeCompileOptions::default(),
+    ) {
+        let detail = format!("{:?}", refused.error);
+        assert!(
+            !detail.contains("it imports is one the C11 backend refuses"),
+            "{detail}"
+        );
+    }
+}
+
+/// The C11 header the resource `name` generates, `{name}.h`.
+fn c11_header(name: &str) -> String {
+    let path = resources().join(format!("{name}.scxml"));
+    sce_build::compile_forge_file(
+        &path,
+        sce_build::generator::Language::C11,
+        &[],
+        &sce_build::ForgeCompileOptions::default(),
+    )
+    .unwrap_or_else(|refused| panic!("{name} generates on C11: {:?}", refused.error))
+    .files
+    .into_iter()
+    .find(|(file, _)| *file == format!("{name}.h"))
+    .map(|(_, text)| text)
+    .unwrap_or_else(|| panic!("{name} generates `{name}.h` on C11"))
+}
+
+/// The offset of `needle` in the header `text`, which holds it.
+fn at(text: &str, needle: &str) -> usize {
+    text.find(needle)
+        .unwrap_or_else(|| panic!("the header holds `{needle}`:\n{text}"))
+}
+
+/// The C11 decode dispatches on the header with Z cleared, and the default arm
+/// keeps that tag; the encode reads the arm's tag once and writes it into the
+/// bits the tag covers, before the chain's override of Z, so Z keeps its role
+/// and no covered flag is a fold of its own.
+///
+/// Turns red where `render_codec` reads the C11 tag unmasked (the `read` of
+/// its `(None, C11)` arm), or where `c11_source::encode_source` folds each
+/// covered flag apart, reads the tag once per flag, or writes it after Z's
+/// override.
+#[test]
+fn a_c11_variant_reads_its_tag_masked_and_writes_it_into_the_covered_bits() {
+    let text = c11_header("codec_variant_tag_except_plain");
+    at(&text, "switch ((uint8_t)(out->header & 0x7F)) {");
+    at(
+        &text,
+        "out->body.default_tag = (uint8_t)(out->header & 0x7F);",
+    );
+    assert_eq!(
+        text.matches("uint64_t _t_body = 0;").count(),
+        1,
+        "the tag is read once:\n{text}"
+    );
+    let covered = at(
+        &text,
+        "_f_header = (_f_header & ~0x7Full) | (_t_body & 0x7Full);",
+    );
+    let z = at(&text, "if (overrides.header_z.present) {");
+    assert!(
+        covered < z,
+        "the tag is written before Z's override:\n{text}"
+    );
+    for apart in [
+        "(_t_body & 0xFull)",
+        "(_t_body & 0x1ull)",
+        "(_t_body & 0x3ull)",
+    ] {
+        assert!(
+            !text.contains(apart),
+            "no covered flag is folded apart: {apart}\n{text}"
+        );
+    }
+    // The chain of such entries is printed, and ends its entries on Z by their
+    // overrides.
+    let chain = c11_header("codec_variant_tag_except_chain");
+    at(
+        &chain,
+        "_o.header_z = sce_optional_bool_some(_i + 1u < _e_extensions.count);",
+    );
 }
 
 /// The Kotlin file the resource `name` generates, the one that declares its
