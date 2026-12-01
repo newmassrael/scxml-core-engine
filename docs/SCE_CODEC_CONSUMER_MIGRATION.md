@@ -4673,12 +4673,14 @@ Landing: the commits that add this section. No document that uses neither constr
   variant whose tag its caller supplies is accepted: with a `<sce:variant-dispatch>` on the import, the caller hands
   the body the bits of the flag it names; with none, the body's `default="true"` arm, and a body with neither is
   `codec/variant-dispatch-arms-not-distinguishable-without-default`, as at an embed. A consumer that matched the
-  retired code in a `--error-format=json` record matches those codes instead. Rust prints such an arm; every other
-  backend refuses it with `generate/unsupported-feature`, naming the arm.
+  retired code in a `--error-format=json` record matches those codes instead. Rust, C++, C11, Go, Kotlin and Python
+  print such an arm; Swift refuses it with `generate/unsupported-feature`, naming the arm.
 - **`tag-except` on `<sce:variant>`** (`tag="header" tag-except="header.Z"`) dispatches on the whole field with the
   named flags cleared. The forge AST carries it as `tag_except`, a list of flag names, on the variant, absent when
   the attribute is. A covered flag (inside the tag) is the arm's and no value presents it; an excepted flag keeps
-  its role. Rust prints the construct; every other backend refuses it with `generate/unsupported-feature`.
+  its role. Rust, C++, C11, Go, Kotlin and Python print the construct; Swift refuses it with
+  `generate/unsupported-feature`. A default arm whose body reads bits of the tag is a pair of its tag and its body,
+  made by one checked constructor in each language (SCE_FORGE.md §4.6, docs/adr/0100 §1.2).
 - **Two new codes**: `codec/variant-dispatch-arm-tag-unmatched` (a dispatch inside the tag whose bits name no arm
   of the body) and `codec/constraint-on-derived-element` (a chain that ends on a flag its entry's tag covers). Both
   are `validation` and carry no fix.

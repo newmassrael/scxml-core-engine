@@ -1774,7 +1774,7 @@ fn two_aliases_of_one_document_are_one_import() {
 /// conformance schedule reads too.
 ///
 /// Turns red where `codec_construct_refusal` stops asking
-/// `identity_dispatch_unlowered` on Go.
+/// `identity_dispatch_unprinted` on Go.
 #[test]
 fn a_tag_except_codec_the_printer_does_not_lower_is_refused_by_name() {
     let dir = tempfile::tempdir().expect("a directory for the documents");
@@ -1828,7 +1828,8 @@ fn a_tag_except_codec_the_printer_does_not_lower_is_refused_by_name() {
     assert!(
         refused.starts_with(
             "codec 'go_tag_except_unlowered': a <sce:variant tag=\"header\" \
-             tag-except=\"header.Z\"> has no Go lowering yet where its encode plan holds "
+             tag-except=\"header.Z\"> has no Go lowering yet: the Go printer prints it only \
+             from the codec's plan, which uses "
         ),
         "{refused}"
     );

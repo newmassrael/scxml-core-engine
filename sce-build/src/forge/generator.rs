@@ -30006,16 +30006,14 @@ pub(crate) fn collect_parent_tag_derivations(
 
 /// Whether the backend of `lang` prints the constructs of identity dispatch
 /// (docs/adr/0100 §1.1, §1.2): a tag that leaves flags out, and a dispatch at
-/// an arm or at the `<sce:default>` arm. The Rust, Python, Kotlin, C++, C11 and Go printers print
-/// them, from the plan's facts ([`crate::forge::codec_constraints::TagPartition`],
+/// an arm or at the `<sce:default>` arm. The Rust, C++, C11, Go, Kotlin and
+/// Python printers print them, each from the plan's facts
+/// ([`crate::forge::codec_constraints::TagPartition`],
 /// [`crate::forge::codec_constraints::body_uses`],
-/// [`crate::forge::codec_constraints::DispatchBits`]), Kotlin in the encode it
-/// prints from a codec's plan, so a Kotlin codec whose plan it does not print
-/// is refused for them by name ([`kotlin_unprinted_identity_dispatch`]), and
-/// C11 and Go likewise (`c11_source::identity_dispatch_unlowered`,
-/// [`identity_dispatch_unlowered`]); every
-/// other backend refuses them by name until its step of the record's landing
-/// order.
+/// [`crate::forge::codec_constraints::DispatchBits`]); one that prints them
+/// only from a codec's plan refuses by name a codec whose plan it does not
+/// lower ([`identity_dispatch_unprinted`]). Swift refuses them by name until
+/// its step of the record's landing order.
 pub(crate) fn prints_identity_dispatch(lang: crate::generator::Language) -> bool {
     matches!(
         lang,
@@ -30053,10 +30051,9 @@ pub(crate) fn prints_every_codec_construct(lang: crate::generator::Language) -> 
 /// or an arm or the `<sce:default>` arm whose import carries a
 /// `<sce:variant-dispatch>` or whose body is a variant whose tag its caller
 /// supplies; a chain that states which entries it admits (docs/adr/0173
-/// decision 5, [`prints_chain_admission`]); on C11, which prints identity
-/// dispatch from the encode plan alone, and on Go, which prints it where it
-/// prints the codec from its plan ([`identity_dispatch_unlowered`]), such a construct in a codec whose plan
-/// holds a form its printer does not lower (`c11_source::identity_dispatch_unlowered`),
+/// decision 5, [`prints_chain_admission`]); on a backend that prints identity
+/// dispatch only from a codec's plan, such a construct in a codec whose plan
+/// holds a form its printer does not lower ([`identity_dispatch_unprinted`]),
 /// which the template's encode would write wrong; and any of these in a codec it
 /// imports, at any depth ([`imported_construct_refusal`]). Each is refused by
 /// name and never generated wrong; the conformance schedule reads this same
@@ -30073,9 +30070,7 @@ pub(crate) fn codec_construct_refusal(
     (!prints_identity_dispatch(lang))
         .then(|| own_identity_dispatch_refusal(lang, m, imports))
         .flatten()
-        .or_else(|| kotlin_unprinted_identity_dispatch(lang, m, imports))
-        .or_else(|| c11_source::identity_dispatch_unlowered(lang, m, imports))
-        .or_else(|| identity_dispatch_unlowered(lang, m, imports))
+        .or_else(|| identity_dispatch_unprinted(lang, m, imports))
         .or_else(|| {
             (!prints_chain_admission(lang))
                 .then(|| own_chain_admission_refusal(lang, m))
@@ -30100,47 +30095,33 @@ fn own_chain_admission_refusal(lang: crate::generator::Language, m: &CodecModel)
 }
 
 /// [`codec_construct_refusal`] of a construct of identity dispatch `m` holds
-/// itself on a backend that prints the construct only from a codec's encode
-/// plan: the Go printer, whose codec whose plan holds a form it does not lower
-/// keeps the template's encode (docs/adr/0081 §6), which prints none of them.
-/// Such a codec is refused naming the construct and the first such form;
-/// `None` on every other backend, and where the printer lowers the plan whole.
-fn identity_dispatch_unlowered(
+/// itself (docs/adr/0100 §1.1, §1.2) on a backend that prints the construct
+/// only in the encode it prints from a codec's plan, and keeps the template's
+/// encode, which derives no tag and holds no pair, for a codec whose plan holds
+/// a form its printer does not lower (docs/adr/0081 §6): Kotlin, C11 and Go.
+/// Such a codec is refused by name, the construct and the first such form
+/// named, rather than written wrong. `None` on every other backend, for a
+/// codec that holds no such construct, and where the printer lowers the plan
+/// whole.
+fn identity_dispatch_unprinted(
     lang: crate::generator::Language,
     m: &CodecModel,
     imports: &[ImportContext],
 ) -> Option<String> {
-    if !matches!(lang, crate::generator::Language::Go) {
-        return None;
-    }
+    use crate::forge::encode_plan::CodecPlan;
+    use crate::generator::Language;
+    let unlowered: fn(&CodecModel, &[ImportContext]) -> Option<String> = match lang {
+        Language::Kotlin => {
+            |m, imports| kotlin_source::unlowered(&CodecPlan::of(m, imports), imports)
+        }
+        Language::C11 => |m, imports| c11_source::unlowered(&CodecPlan::of(m, imports), imports),
+        Language::Go => |m, imports| go_codec_unlowered(m, imports).into_iter().next(),
+        _ => return None,
+    };
     let construct = own_identity_dispatch_refusal(lang, m, imports)?;
-    let form = go_codec_unlowered(m, imports).into_iter().next()?;
+    let form = unlowered(m, imports)?;
     Some(format!(
-        "{construct} where its encode plan holds {form}, which the Go printer does not lower"
-    ))
-}
-
-/// [`codec_construct_refusal`] of the constructs of identity dispatch `m`
-/// holds itself on the Kotlin backend, which prints them only in the encode it
-/// prints from a codec's plan (docs/adr/0081 step 4): a codec whose plan uses
-/// a form the Kotlin printer does not print keeps the template's encode, which
-/// derives no tag and holds no pair (docs/adr/0100 §1.1, §1.2), so it is
-/// refused by name, the form named. `None` on every other backend.
-fn kotlin_unprinted_identity_dispatch(
-    lang: crate::generator::Language,
-    m: &CodecModel,
-    imports: &[ImportContext],
-) -> Option<String> {
-    if !matches!(lang, crate::generator::Language::Kotlin) {
-        return None;
-    }
-    let construct = own_identity_dispatch_refusal(lang, m, imports)?;
-    let form = kotlin_source::unlowered(
-        &crate::forge::encode_plan::CodecPlan::of(m, imports),
-        imports,
-    )?;
-    Some(format!(
-        "{construct}: the Kotlin printer prints it only from the codec's plan, which uses {form}"
+        "{construct}: the {lang:?} printer prints it only from the codec's plan, which uses {form}"
     ))
 }
 

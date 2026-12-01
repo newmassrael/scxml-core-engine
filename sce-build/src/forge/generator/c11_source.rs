@@ -3140,31 +3140,6 @@ fn default_arm_maker(plan: &EncodePlan<'_>, l: &LangCtx, snake: &str, arms: &Arm
     )
 }
 
-/// The refusal of the codec `m` on C11 where it holds a construct of identity
-/// dispatch (docs/adr/0100 §1.1, §1.2) and its encode plan holds a form this
-/// printer does not lower ([`unlowered`]): this printer alone prints the
-/// construct, and the template's encode, which such a codec would keep, writes
-/// none of it, so the codec is refused by name rather than written wrong.
-/// `None` on every other backend, for a codec that holds no such construct,
-/// and for one this printer prints whole.
-pub(super) fn identity_dispatch_unlowered(
-    lang: crate::generator::Language,
-    m: &CodecModel,
-    imports: &[ImportContext],
-) -> Option<String> {
-    if !matches!(lang, crate::generator::Language::C11) {
-        return None;
-    }
-    own_identity_dispatch_refusal(lang, m, imports)?;
-    let form = unlowered(&CodecPlan::of(m, imports), imports)?;
-    Some(format!(
-        "codec '{}': {form}, in a codec that holds a construct of identity dispatch \
-         (docs/adr/0100 §1.1, §1.2), which the C11 backend prints from the encode \
-         plan alone, has no C11 lowering yet",
-        m.name
-    ))
-}
-
 /// `{snake}_overrides_t`, the one-bit flags of the codec a parent may set in
 /// place of the ones a value presents, each absent where the parent sets
 /// none, and `{snake}_overrides_none()`, which sets none: a chain whose
