@@ -62,9 +62,9 @@
 # gate script), so a unit that ran it again would read the whole tree whatever
 # its gate reads, and no narrowed key could hold it (ADR 0120, D2). For the same
 # reason a unit reads none of the registry: what it asks of its gates (their
-# closure and order, where each runs, a shard's variable, the submodules each
-# needs) it asks `tools/git-hooks/gate_table.py`, which reads the entries of
-# those gates alone ("One file per gate" there), and it leaves the drift
+# closure and order, where each runs, a shard's variable) it asks
+# `tools/git-hooks/gate_table.py`, which reads the entries of those gates
+# alone ("One file per gate" there), and it leaves the drift
 # report below to a run that is not a unit, since the budget it checks is a
 # sum over the whole table and bx keeps a unit's timing itself.
 #
@@ -187,9 +187,9 @@ fi
 
 # ── The commit a plan named, and no other ──────────────────────────────
 #
-# A unit whose gate reads HEAD (its objects, its history, the submodule
-# commits it records) carries HEAD's id, because bx keeps the unit's pass
-# under a key that holds the tree and the argv but no commit. Run on another
+# A unit whose gate reads HEAD (its objects, its history) carries HEAD's id,
+# because bx keeps the unit's pass under a key that holds the tree and the
+# argv but no commit. Run on another
 # commit, the unit would keep a verdict about one history under the name of
 # another. So it runs only where HEAD is that commit, and anywhere else ends
 # with 3, "could not run": bx reads that as a unit it could not measure, never
@@ -545,6 +545,15 @@ fi
 # name two environments. Only the executable bit of a file's mode is read,
 # since a checkout's other bits follow the umask of whoever made it.
 #
+# An image may take tracked files of the repository beside its directory: each
+# `COPY --from=sce-repository <path>... <dest>` line of its Containerfile names
+# them (`gate_image_repository_inputs`). The runner hands the build those files
+# and no others, as the named context `sce-repository`, and each adds a line
+# to the digest's listing, its path written `sce-repository:<path>`. An image
+# that builds C++ takes the record of the upstream sources and the module that
+# fetches them this way, so a dependency moved in the record is a new image
+# (docs/adr/0176, D5).
+#
 # The image's family is the name of that directory (`host`, `swift`), and the
 # registry holds it as `$GATE_IMAGE_REGISTRY/sce-gate-<family>:<digest>`. The
 # runner pulls that before it builds anything, so a machine judges a gate with
@@ -556,12 +565,27 @@ fi
 # the registry already holds.
 GATE_IMAGE_REGISTRY="ghcr.io/newmassrael"
 
-# gate_image_digest <context>: the digest that names the image built from
-# directory <context>, on stdout; status 1 when the directory holds no file or
-# a file of it cannot be read.
+# gate_image_repository_inputs <containerfile>: the repository files the
+# Containerfile takes, one path a line: the sources of each one-line
+# `COPY --from=sce-repository <path>... <dest>` (`image_repository_inputs` in
+# tools/git-hooks/trigger_globs.py reads the same lines).
+gate_image_repository_inputs() {
+    local line
+    local -a words
+    while IFS= read -r line; do
+        read -r -a words <<<"$line"
+        (( ${#words[@]} >= 4 )) || continue
+        printf '%s\n' "${words[@]:2:${#words[@]}-3}"
+    done < <(grep -E '^COPY[[:space:]]+--from=sce-repository[[:space:]]' "$1" || true)
+}
+
+# gate_image_digest <context> <containerfile>: the digest that names the image
+# built from directory <context> and the repository files <containerfile>
+# takes, on stdout; status 1 when the directory holds no file or a file of
+# either cannot be read.
 gate_image_digest() {
-    local context="$1" path sum mode listing=""
-    local -a paths=()
+    local context="$1" containerfile="$2" path sum mode listing=""
+    local -a paths=() taken=()
     mapfile -d '' -t paths < <(cd "$context" && LC_ALL=C find . -type f -print0 | LC_ALL=C sort -z)
     (( ${#paths[@]} > 0 )) || return 1
     for path in "${paths[@]}"; do
@@ -569,6 +593,14 @@ gate_image_digest() {
         mode=-
         [[ -x "$context/$path" ]] && mode=x
         listing+="${sum%% *} $mode ${path#./}"$'\n'
+    done
+    mapfile -t taken < <(gate_image_repository_inputs "$containerfile")
+    for path in "${taken[@]}"; do
+        [[ -f "$REPO_ROOT/$path" ]] || return 1
+        sum="$(sha256sum <"$REPO_ROOT/$path")" || return 1
+        mode=-
+        [[ -x "$REPO_ROOT/$path" ]] && mode=x
+        listing+="${sum%% *} $mode sce-repository:$path"$'\n'
     done
     sum="$(printf '%s' "$listing" | sha256sum)" || return 1
     printf '%s\n' "${sum%% *}"
@@ -630,11 +662,13 @@ gate_image_push() {
 # it, else pulled from the registry and tagged locally, else built (and pushed
 # when `SCE_GATE_IMAGE_PUSH=1`). Status 3 when it can be had none of those ways.
 gate_image() {
-    local containerfile="$1" context family digest local_tag remote
+    local containerfile="$1" context family digest local_tag remote staged="" path rc=0
+    local -a taken=() named=()
     context="$(dirname "$REPO_ROOT/$containerfile")"
     family="$(basename "$context")"
-    if ! digest="$(gate_image_digest "$context")"; then
-        printf '\nERROR gate: the build context %s of %s could not be read\n' "$context" "$containerfile" >&2
+    if ! digest="$(gate_image_digest "$context" "$REPO_ROOT/$containerfile")"; then
+        printf '\nERROR gate: the build context %s of %s, or a repository file it takes, could not be read\n' \
+            "$context" "$containerfile" >&2
         return 3
     fi
     local_tag="sce-gate-$family:$digest"
@@ -654,9 +688,32 @@ gate_image() {
     # this run was given, and an image's compiles at every core were killed at
     # a run's memory (2026-11-27). The build argument is not part of the
     # digest: it changes how fast the image builds, not what it holds.
+    #
+    # The repository files the image takes go in as the named context
+    # `sce-repository`, staged apart so that the build reads those and no
+    # others: the digest covers exactly them.
+    mapfile -t taken < <(gate_image_repository_inputs "$REPO_ROOT/$containerfile")
+    if (( ${#taken[@]} )); then
+        staged="$(mktemp -d)" || return 3
+        for path in "${taken[@]}"; do
+            if ! mkdir -p "$staged/$(dirname "$path")" || ! cp "$REPO_ROOT/$path" "$staged/$path"; then
+                printf '\nERROR gate: could not stage %s, which %s takes\n' "$path" "$containerfile" >&2
+                rm -rf "$staged"
+                return 3
+            fi
+        done
+        named=(--build-context "sce-repository=$staged")
+    fi
     docker build --tag "$local_tag" --file "$REPO_ROOT/$containerfile" \
-            --build-arg BUILD_JOBS="$(sce_build_jobs_value)" "$context" >&2 \
-        || { printf '\nERROR gate: the image did not build from %s\n' "$containerfile" >&2; return 3; }
+            --build-arg BUILD_JOBS="$(sce_build_jobs_value)" ${named[@]+"${named[@]}"} "$context" >&2 \
+        || rc=$?
+    if [[ -n "$staged" ]]; then
+        rm -rf "$staged"
+    fi
+    if (( rc != 0 )); then
+        printf '\nERROR gate: the image did not build from %s\n' "$containerfile" >&2
+        return 3
+    fi
     if [[ "${SCE_GATE_IMAGE_PUSH:-}" == 1 ]] && ! gate_image_push "$local_tag" "$remote"; then
         printf '\nWARNING gate: %s was built and not pushed; the next run builds it again\n' "$remote" >&2
     fi
@@ -980,33 +1037,6 @@ gate_in_container() {
     esac
     return "$rc"
 }
-
-# ── Submodule parity: a gate cannot mirror a checkout it does not have ──
-#
-# `git worktree add` does not populate submodules, and neither does a plain
-# `git clone`. Measured 2026-08-24: a push from a fresh worktree spent every
-# gate ahead of `w3c-kotlin` and then died 27 seconds into a Gradle task with
-# "CMake Generate step failed", which names neither `third_party/quickjs` nor
-# the one command that fixes it — so the gates ahead of it ran again from the
-# start on the next push.
-#
-# Here rather than in each gate script, for the same reason the release is chosen
-# below: a gate run by hand must get the same preconditions the hook
-# gives it. WHICH gates need submodules is derived from the workflows they
-# mirror, never typed — `tree-hygiene` checks out without them on purpose, so
-# a blanket refusal would be wrong. See the script's header.
-#
-# A DRY RUN is exempt, and that is the preflight's own logic rather than an
-# escape hatch: `SCE_MUTATION_ROUNDS_DRY_RUN=1` stops the gate once it has
-# CHOSEN which casefiles a change reaches. Choosing reads the registry and
-# builds nothing, so the checkout it has to mirror is the registry's, not the
-# toolchain's. Measured 2026-08-24: `mutation_rounds_selection.rs` runs that
-# selection step from inside the `tree-hygiene` job, which checks out without
-# submodules on purpose — so the preflight refused a step that would not have
-# touched `third_party/` either way.
-if [[ -z "${SCE_MUTATION_ROUNDS_DRY_RUN:-}" ]]; then
-    "$REPO_ROOT/scripts/lib/require_submodules.sh" "${ORDER[@]}"
-fi
 
 # The release the gates run on (see "The Rust release the gates run on" above):
 # the one a plan named when this run is one of its units, else the pin where it

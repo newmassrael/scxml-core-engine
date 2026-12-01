@@ -19,7 +19,7 @@
 # ## What the configure needs beside it
 #
 # CMake and Ninja, Python for the tool and the tests' CMake, git for the
-# submodules, and the development packages cpp-httplib (TLS, zlib, brotli) and
+# runner, and the development packages cpp-httplib (TLS, zlib, brotli) and
 # the GLib dispatcher link against. `sce-codegen`, which the runner builds in
 # here before the gate, needs libxml2 (the `libxml` crate behind its XSD
 # validator) and libclang (that crate's bindgen): measured on the lane's second
@@ -40,6 +40,13 @@
 # therefore builds with the release the plan named and no other. A generator
 # linked in this image is not one to hand to another libc, or back, so its
 # build directory and cargo's registry are a cache of the image's own.
+#
+# The upstream sources the configure reads are fetched by their hashes into
+# a store at image build, from the record third_party/dependencies.json by
+# cmake/SCEThirdParty.cmake, both taken from the repository
+# (`COPY --from=sce-repository`, which `scripts/gate` hands the build and adds
+# to the image's digest), and the gate reads the store offline: a source it
+# does not hold is an error, never a download at job time (docs/adr/0176, D5).
 #
 # The mesh SDKs are not installed: their targets are then not configured, and a
 # header that needs one of them is reported by name as NOT MEASURED, which is
@@ -67,6 +74,14 @@ RUN apt-get update \
 RUN python3 -m venv /opt/clang-format-19 \
     && /opt/clang-format-19/bin/pip install --no-cache-dir clang-format==19.1.7
 
+COPY --from=sce-repository third_party/dependencies.json /tmp/sce-third-party/third_party/dependencies.json
+COPY --from=sce-repository cmake/SCEThirdParty.cmake /tmp/sce-third-party/cmake/SCEThirdParty.cmake
+RUN SCE_THIRD_PARTY_STORE=/opt/sce/third-party \
+        cmake -DSCE_THIRD_PARTY=all -P /tmp/sce-third-party/cmake/SCEThirdParty.cmake \
+    && rm -rf /tmp/sce-third-party
+
 ENV PATH=/opt/clang-format-19/bin:$PATH \
     CC=gcc \
-    CXX=g++
+    CXX=g++ \
+    SCE_THIRD_PARTY_STORE=/opt/sce/third-party \
+    SCE_THIRD_PARTY_OFFLINE=1

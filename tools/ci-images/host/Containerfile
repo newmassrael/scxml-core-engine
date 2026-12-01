@@ -420,9 +420,26 @@ RUN python3 -m venv /opt/sce-python \
     && /opt/sce-python/bin/python -c 'import lupa.lua54, pytest, yaml, jsonschema, pypdfium2' \
     && rm /tmp/python-requirements.txt
 
+# The upstream sources the C++ builds read, each fetched by its hash into the
+# store the gates read (docs/adr/0176, D5). The record of them,
+# third_party/dependencies.json, and cmake/SCEThirdParty.cmake, the one
+# implementation of fetching it, come from the repository: `scripts/gate`
+# hands the build the files a `COPY --from=sce-repository` line names, and
+# those alone, and adds them to the image's digest, so a dependency moved in
+# the record is a new image. The module keeps an archive only once its SHA-256
+# is the record's. The gates read the store offline
+# (SCE_THIRD_PARTY_OFFLINE below): a source it does not hold is an error that
+# names it, never a download at job time (ADR 0145).
+COPY --from=sce-repository third_party/dependencies.json /tmp/sce-third-party/third_party/dependencies.json
+COPY --from=sce-repository cmake/SCEThirdParty.cmake /tmp/sce-third-party/cmake/SCEThirdParty.cmake
+RUN SCE_THIRD_PARTY_STORE=/opt/sce/third-party \
+        cmake -DSCE_THIRD_PARTY=all -P /tmp/sce-third-party/cmake/SCEThirdParty.cmake \
+    && rm -rf /tmp/sce-third-party
+
 # The toolchain roots, under the names their install scripts read
-# (scripts/install_*.sh) and the gates look for them by; the mesh SDKs where
-# CMake's find_package and the loader look, as the hosted lane exported them.
+# (scripts/install_*.sh) and the gates look for them by; the upstream sources'
+# store, read offline; the mesh SDKs where CMake's find_package and the loader
+# look, as the hosted lane exported them.
 ENV PATH=/opt/sce-python/bin:/opt/arm-gnu-toolchain/bin:/opt/node/bin:/opt/jdk-17/bin:/usr/local/go/bin:/opt/wasm-bindgen/bin:/opt/bazel/bin:/opt/genmc/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     GOROOT=/usr/local/go \
     GOTOOLCHAIN=local \
@@ -440,4 +457,6 @@ ENV PATH=/opt/sce-python/bin:/opt/arm-gnu-toolchain/bin:/opt/node/bin:/opt/jdk-1
     BAZEL_ROOT=/opt/bazel \
     CMAKE_PREFIX_PATH=/opt/sce-mesh-transports \
     LD_LIBRARY_PATH=/opt/sce-mesh-transports/lib \
+    SCE_THIRD_PARTY_STORE=/opt/sce/third-party \
+    SCE_THIRD_PARTY_OFFLINE=1 \
     LANG=C.UTF-8

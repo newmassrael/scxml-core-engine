@@ -16,11 +16,11 @@
 {
     "workflows": ["windows-msvc.yml"],
     # Not delegated: the workflow runs the gate's script itself, not through
-    # `scripts/gate`. The runner opens with this file's self-test and
-    # `scripts/lib/require_submodules.sh`, which read the tree through
-    # Python on POSIX paths and are held on the Linux lanes; on the Windows
-    # runner they would be a second, unrelated verdict ahead of the one this
-    # lane exists for. The commands live once, in the script.
+    # `scripts/gate`. The runner opens with this file's self-test, which
+    # reads the tree through Python on POSIX paths and is held on the Linux
+    # lanes; on the Windows runner it would be a second, unrelated verdict
+    # ahead of the one this lane exists for. The commands live once, in the
+    # script.
     "ci_only": "a Windows host with Visual Studio 2022 and vcpkg, which no "
                "push host is, and minutes long, estimated rather than "
                "measured. windows-msvc.yml runs it on a hosted Windows "

@@ -77,6 +77,8 @@ on:
       # The image the gates run in, and the step that signs in to the registry
       # it is pulled from (ADR 0145).
       - 'tools/ci-images/host/**'
+      - 'third_party/dependencies.json'
+      - 'cmake/SCEThirdParty.cmake'
       - '.github/actions/gate-image/**'
   workflow_dispatch:
 

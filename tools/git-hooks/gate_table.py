@@ -5,8 +5,7 @@
 # The gate table as the run of a gate reads it: one entry per gate, each a
 # file of its own under `tools/git-hooks/gates/`, read by its slug, and the
 # derivations the runner asks of the gates it runs (their dependency closure
-# and order, where each runs, the part a shard runs, the submodules each
-# needs).
+# and order, where each runs, the part a shard runs).
 #
 # ── One file per gate ─────────────────────────────────────────────
 #
@@ -29,15 +28,14 @@
 # `read_entry`, which evaluates literals and the three names in
 # `ENTRY_NAMES` and refuses anything else, so an entry runs no code and
 # names nothing this file does not define. A unit's run reads the runner,
-# this file and the entries of the gates it runs, and `trigger_globs.py`
-# only when its preflight needs a gate's trigger globs and what its builds
-# read (a gate keyed on them that needs a submodule); `a-gate-run-reads-its-own-entries` in the
-# registry's self-test traces it doing so. The selection of the gates a change
+# this file and the entries of the gates it runs;
+# `a-gate-run-reads-its-own-entries` in the registry's self-test traces it
+# doing so. The selection of the gates a change
 # reaches, the plan, the self-test and the measured costs' bookkeeping stay in
 # `gate_registry.py`, which the hooks, the plan and the hosted lanes run,
 # and which loads every entry through `load_table`.
 #
-# The runner asks (`scripts/gate`, `scripts/lib/require_submodules.sh`):
+# The runner asks (`scripts/gate`):
 #   gate_table.py order <slug>...        the named gates and what they depend
 #                                        on, in run order
 #   gate_table.py placement <slug>...    where each gate of a run in that
@@ -47,9 +45,6 @@
 #                                        from, or nothing
 #   gate_table.py container-env <slug>   the variables a gate in an image is
 #                                        handed from its lane, one a line
-#   gate_table.py submodules [--which] <slug>...
-#                                        the gates that need submodules, and
-#                                        which (see require_submodules.sh)
 #
 # Run with `python3 -I`: no directory goes on `sys.path`, so the
 # interpreter lists neither this directory nor the working one to import the
@@ -59,7 +54,6 @@ from __future__ import annotations
 
 import ast
 import re
-import subprocess
 import sys
 import types
 from collections.abc import Mapping
@@ -405,182 +399,24 @@ def glob_to_regex(glob: str) -> re.Pattern:
     return re.compile("".join(out))
 
 
-def submodule_paths(repo_root: Path) -> list[str]:
-    """The paths of the submodules `.gitmodules` records, sorted."""
-    done = subprocess.run(
-        ["git", "config", "-f", str(repo_root / ".gitmodules"),
-         "--get-regexp", r"^submodule\..*\.path$"],
-        capture_output=True, text=True, check=False)
-    return sorted(line.split(None, 1)[1]
-                  for line in done.stdout.splitlines() if " " in line)
-
-
-def reaches_beneath(pattern: str, path: str) -> bool:
-    """Can input pattern `pattern` name a file beneath directory `path`?
-
-    Asked a segment at a time, so `third_party/*/*` reaches
-    `third_party/spdlog` and `web/visualizer/vendor/**` does not. A
-    pattern that ends in `/` gives a directory's names and nothing they
-    hold (bx RFC 0020, section 4.2), so it reaches nothing beneath them.
-    """
-    if pattern.endswith("/"):
-        return False
-    parts = path.split("/")
-    for i, seg in enumerate(pattern.split("/")):
-        if seg == "**" or i == len(parts):
-            return True
-        if not glob_to_regex(seg).match(parts[i]):
-            return False
-    return False
-
-
-def submodules_reached(patterns, paths) -> list[str]:
-    """Those of the submodules at `paths` beneath which `patterns` name a file.
-
-    A narrowed unit's copy holds a submodule checked out only when its
-    inputs give the submodule's `<path>/.git`, and holds every other one as
-    a bare gitlink (bx RFC 0026, section 4.1, 2026-11-23). So the submodule
-    preflight asks a narrowed gate for these alone
-    (`scripts/lib/require_submodules.sh`), and
-    `a-narrowed-gate-holds-the-submodules-it-reads` refuses an entry that
-    reaches one without its `.git`.
-    """
-    return [p for p in paths if any(reaches_beneath(g, p) for g in patterns)]
-
-
-# ── The submodules a gate needs ──────────────────────────────────
-#
-# What `scripts/lib/require_submodules.sh` asks before a run: which of the
-# gates need submodules checked out, read from the job that runs each in the
-# workflows its entry mirrors (that script's header says why per job, and why
-# a narrowed gate needs only those its inputs reach).
-
-def declares_submodules(text):
-    """True if this YAML really asks `actions/checkout` for submodules.
-
-    Comment lines are stripped FIRST. `tree-hygiene.yml` explains its own
-    exemption in the words it is exempt from — "No `submodules: recursive`:
-    the gate skips third_party/" — and a substring search reads that comment
-    as the opposite of what it says. Measured 2026-08-24: it put both gates
-    mirroring that workflow on the wrong side of this answer.
-    """
-    for line in text.splitlines():
-        stripped = line.strip()
-        if stripped.startswith("#"):
-            continue
-        code = stripped.split("#", 1)[0]
-        if code.startswith("submodules:") and "recursive" in code:
-            return True
-    return False
-
-
-def jobs_of(text):
-    """`(job name, job body)` for each job in a workflow.
-
-    A job is a two-space key under `jobs:`, which is the whole grammar this
-    needs — the answer being derived is one step's `with:` value, and a YAML
-    parser is not in the standard library. A file whose shape this cannot
-    read yields no jobs, and the caller falls back to the file's answer.
-    """
-    out, name, body = [], None, []
-    in_jobs = False
-    for line in text.splitlines():
-        if line.startswith("jobs:"):
-            in_jobs = True
-            continue
-        if not in_jobs:
-            continue
-        header = re.match(r"^  ([A-Za-z0-9_-]+):\s*$", line)
-        if header:
-            if name is not None:
-                out.append((name, "\n".join(body)))
-            name, body = header.group(1), []
-            continue
-        body.append(line)
-    if name is not None:
-        out.append((name, "\n".join(body)))
-    return out
-
-
 def runs_slug(body, slug):
     """Does this job body invoke `scripts/gate <slug>`?
 
     The trailing boundary is load-bearing: without it `w3c-python` matches
-    the job running `scripts/gate w3c-python-bindings`, and the two jobs
-    check out differently.
+    the job running `scripts/gate w3c-python-bindings`, another gate's job.
     """
     return re.search(r"\bgate\s+" + re.escape(slug) + r"(?![\w.-])", body) is not None
-
-
-def submodule_needs(repo_root: Path, slugs, table, which: bool = False):
-    """The lines the preflight reads for `slugs`, those that need submodules.
-
-    With `which`, each such slug alone. Otherwise `slug<TAB>scope`, the
-    scope being `*` (every submodule) or the paths of those the gate's
-    inputs reach (`gate_inputs`, the key's own reading of the entry). A
-    slug no entry names is left out, as a gate that needs nothing.
-    """
-    workflow_dir = repo_root / ".github" / "workflows"
-    submodules = None
-    for slug in slugs:
-        try:
-            entry = table[slug]
-        except KeyError:
-            continue
-        texts = []
-        for workflow in entry.get("workflows", []):
-            path = workflow_dir / workflow
-            if path.is_file():
-                texts.append(path.read_text(encoding="utf-8"))
-        running = [body for text in texts for _, body in jobs_of(text)
-                   if runs_slug(body, slug)]
-        if running:
-            # The job that runs it is the one whose checkout it has to mirror.
-            needs = any(declares_submodules(body) for body in running)
-        else:
-            # No job names it: fall back to the file, which refuses rather
-            # than guessing that a gate it cannot place needs nothing.
-            needs = any(declares_submodules(text) for text in texts)
-        if not needs:
-            continue
-        if which:
-            yield slug
-            continue
-        triggers = reads = None
-        if entry.get("inputs") == INPUTS_ARE_TRIGGERS:
-            # A gate keyed on its triggers reaches what they and its builds'
-            # reads name, derived for this gate alone: the unit's copy holds
-            # its inputs and no other gate's (`trigger_globs.py`, read only
-            # here).
-            derive = sibling("trigger_globs")
-            triggers = {slug: derive.triggers_of(repo_root, entry)}
-            reads = {slug: derive.reads_of(repo_root, entry)}
-        own = gate_inputs(slug, table, triggers, reads)
-        if own is None:
-            yield f"{slug}\t*"
-            continue
-        if submodules is None:
-            submodules = submodule_paths(repo_root)
-        yield f"{slug}\t" + " ".join(submodules_reached(own, submodules))
 
 
 def main(argv: list[str]) -> int:
     """The runner's questions; see the header for each."""
     if not argv or argv[0] not in ("order", "placement", "shard-env",
-                                   "container-env", "submodules"):
-        print("usage: gate_table.py order|placement|shard-env|container-env|"
-              "submodules [--which] <slug>...", file=sys.stderr)
+                                   "container-env"):
+        print("usage: gate_table.py order|placement|shard-env|container-env "
+              "<slug>...", file=sys.stderr)
         return 2
     question, slugs = argv[0], argv[1:]
-    which = question == "submodules" and slugs[:1] == ["--which"]
-    if which:
-        slugs = slugs[1:]
     table = EntryTable()
-    if question == "submodules":
-        repo_root = HERE.parent.parent
-        for line in submodule_needs(repo_root, slugs, table, which):
-            print(line)
-        return 0
     unknown = sorted(s for s in set(slugs) if s not in table)
     if unknown:
         # The runner's own words for a name it does not know: a hook, a lane

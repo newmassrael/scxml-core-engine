@@ -91,6 +91,8 @@ on:
       # registry it is pulled from, and the installer of the rev-pinned
       # validator the gate runs there.
       - 'tools/ci-images/host/**'
+      - 'third_party/dependencies.json'
+      - 'cmake/SCEThirdParty.cmake'
       - '.github/actions/gate-image/**'
       - 'scripts/install_mnemosyne_cli.sh'
       # What says which shard runs which part of the suite.
@@ -308,6 +310,8 @@ on:
       # registry it is pulled from, and the installer of the rev-pinned
       # validator the gate runs there.
       - 'tools/ci-images/host/**'
+      - 'third_party/dependencies.json'
+      - 'cmake/SCEThirdParty.cmake'
       - '.github/actions/gate-image/**'
       - 'scripts/install_mnemosyne_cli.sh'
       # What says which shard runs which part of the suite.

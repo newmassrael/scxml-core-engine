@@ -71,6 +71,8 @@ on:
       - 'rust-toolchain.toml'
       - '.github/actions/install-rust/**'
       - 'tools/ci-images/host/**'
+      - 'third_party/dependencies.json'
+      - 'cmake/SCEThirdParty.cmake'
       - '.github/actions/gate-image/**'
   pull_request:
     branches: [ main ]
@@ -107,6 +109,8 @@ on:
       - 'rust-toolchain.toml'
       - '.github/actions/install-rust/**'
       - 'tools/ci-images/host/**'
+      - 'third_party/dependencies.json'
+      - 'cmake/SCEThirdParty.cmake'
       - '.github/actions/gate-image/**'
   workflow_dispatch:
 
