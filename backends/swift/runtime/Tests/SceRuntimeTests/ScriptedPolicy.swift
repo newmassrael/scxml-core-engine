@@ -88,6 +88,14 @@ final class ScriptedPolicy: InvocablePolicy {
     var sessionFailure: ScriptSessionFailure?
     var sessionsAsked = 0
 
+    /// What initialising the datamodel does, for a test that plays a document whose
+    /// `<data>` raises there; nil for a document with no datamodel to initialise.
+    var dataModelInit: ((Engine<ScriptedPolicy>) -> Void)?
+
+    func initializeDataModel(engine: Engine<ScriptedPolicy>) {
+        dataModelInit?(engine)
+    }
+
     func establishScriptSession() -> ScriptSessionFailure? {
         sessionsAsked += 1
         return sessionFailure
@@ -194,7 +202,7 @@ final class ScriptedPolicy: InvocablePolicy {
 
     var hasParallelStates: Bool { false }
     var needsScriptEngine: Bool { false }
-    var needsDataModelInit: Bool { false }
+    var needsDataModelInit: Bool { dataModelInit != nil }
     var hasInvokeSupport: Bool { false }
     var hasFinalize: Bool { false }
     var hasAutoforward: Bool { false }
