@@ -17,6 +17,7 @@
 
 package com.sce.generated.sheet_settle
 
+import com.sce.forge.runtime.SceListBuf
 import com.sce.generated.lww_cell.*
 import com.sce.generated.rga_node.*
 import com.sce.generated.rga_gone.*
@@ -25,8 +26,6 @@ import com.sce.generated.sheet_apply.*
 
 /** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
 const val SCE_DOCUMENT_DIGEST: ULong = 0xbc976fb2e5b6e7eeuL
-
-import com.sce.forge.runtime.SceListBuf
 
 fun sheetSettle(cells: List<LwwCellPayload>, rows: List<RgaNodePayload>, gone: List<RgaGonePayload>, cols: List<RgaNodePayload>, goneCols: List<RgaGonePayload>): com.sce.forge.runtime.AlgorithmResult<LongArray> {
     // SCE_FORGE.md §3.4.1: a checked operation throws its failure, and this

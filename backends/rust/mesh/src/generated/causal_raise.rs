@@ -12,14 +12,14 @@
 // function, no instance state. `#![no_std]`-clean when no `bytes`
 // parameter (this fixture: no_std_clean = true).
 
+use sce_portable_bytes::{BoundedList, CapacityExceeded};
+
 use super::causal_entry;
 
 /// The digest of the document this unit is generated from (docs/adr/0174): a unit
 /// that names this one by its path is held to it where the two are compiled.
 #[allow(dead_code)]
 pub const SCE_DOCUMENT_DIGEST: u64 = 0xccc8e0fafb229cb2;
-
-use sce_portable_bytes::{BoundedList, CapacityExceeded};
 
 #[allow(clippy::all)]
 #[allow(unused_assignments)]
