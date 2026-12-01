@@ -6600,11 +6600,29 @@ abstract class StateMachineEngine<S : State, E : Event>(
      * datamodel — §scxml-D-interpret initialises it anew, in the session the
      * start established in place of the one an ended run left readable
      * ([establishScriptSessionForStart]).
+     *
+     * Nor does anything the ended run left waiting (docs/adr/0132): the events
+     * its internal queue still held and the delayed sends it armed are that
+     * run's own, and a new run is delivered none of them. A run that ended in
+     * a top-level `<final>` with events raised leaves them there; [stop]
+     * empties both, but a run that ended is started again without one. The
+     * macrostep the start begins has its whole budget, nothing of it stopped,
+     * and no error chain under way. The counts of macrosteps stopped at the
+     * budget and of the errors refused are the engine's over its life and are
+     * kept. Called before the datamodel is declared
+     * ([enterInitialConfiguration]), as Appendix D's interpret makes the queues
+     * before it initialises the datamodel: the `error.execution` a failing
+     * `<data>` raises there is the new run's own, which it takes.
      */
     private fun beginRun() {
         isInFinalState = false
         terminalState = null
         lateBoundStates.clear()
+        internalEventQueue.clear()
+        scheduledSends.clear()
+        macrostepTruncated = false
+        macrostepMicrostepsTaken = 0
+        errorCascadeDepth = 0
     }
 
     /**
