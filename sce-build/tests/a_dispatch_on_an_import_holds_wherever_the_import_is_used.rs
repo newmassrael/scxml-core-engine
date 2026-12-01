@@ -188,6 +188,24 @@ fn refused_by_name(result: Result<(), ForgeError>) -> String {
     }
 }
 
+/// What the backend of `lang` writes for the document `text` named `name`,
+/// every file in one text.
+fn generated(docs: &Documents, name: &str, text: &str, lang: Language) -> String {
+    sce_build::compile_forge_with_imports(
+        text,
+        sce_build::DocumentLabel::symmetric(name),
+        lang,
+        docs.dir(),
+        &sce_build::ForgeCompileOptions::default(),
+    )
+    .unwrap_or_else(|located| panic!("{name} generates {lang:?}: {:?}", located.error))
+    .files
+    .into_iter()
+    .map(|(_, code)| code)
+    .collect::<Vec<_>>()
+    .join("\n")
+}
+
 fn roles(path: &Path) -> CodecRoles {
     sce_build::codec_roles_file(path, &[], &sce_build::ForgeCompileOptions::default())
         .expect("the codec reads")
@@ -386,6 +404,22 @@ fn a_caller_tag_body_with_neither_dispatch_nor_default_arm_is_refused_at_an_arm(
              {other:?}"
         ),
     }
+}
+
+/// A body whose tag its caller supplies, at an arm and at the default arm with
+/// no dispatch, is handed the tag of its `default="true"` arm, as an embed of
+/// it is.
+#[test]
+fn a_caller_tag_body_at_an_arm_with_no_dispatch_is_handed_its_default_arm_s_tag() {
+    let docs = Documents::new("no_dispatch");
+    docs.write("ext_body_by_enc", &body_by_enc(""));
+    let code = generated(
+        &docs,
+        "dispatch_at_arm",
+        &dispatch_at_arm(HDR, "", ""),
+        Language::Rust,
+    );
+    assert!(code.contains(", 0x0u8)"), "{code}");
 }
 
 #[test]

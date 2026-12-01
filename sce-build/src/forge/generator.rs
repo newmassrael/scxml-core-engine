@@ -16354,9 +16354,8 @@ fn render_codec(
                             body_type_ty.clone()
                         };
                         obj.insert(type_key.into(), host_type.clone().into());
-                        let embed_thread = embed_parent_flags_thread_args(
-                            f, alias, imports, m, lang,
-                        );
+                        let embed_thread =
+                            embed_parent_flags_thread_args(alias, imports, m, lang);
                         obj.insert(
                             "embed_decode_stmt".into(),
                             embed_streaming_decode_stmt(EmbedDecode {
@@ -22009,7 +22008,6 @@ struct ThreadInput {
 }
 
 fn embed_parent_flags_thread_args(
-    field: &CodecField,
     embed_alias: &str,
     imports: &[ImportContext],
     parent: &CodecModel,
@@ -22021,7 +22019,7 @@ fn embed_parent_flags_thread_args(
     // decode call (encode unchanged — leaf reads the active arm from
     // its enum discriminant).
     let caller_tag_decode_arg: String = match imp {
-        Some(i) if i.codec_variant_is_caller_tag => caller_tag_arg_decode(field, i, parent, lang),
+        Some(i) if i.codec_variant_is_caller_tag => caller_tag_arg_decode(i, parent, lang),
         _ => String::new(),
     };
 
@@ -22451,6 +22449,23 @@ fn compute_flag_input_call_args(
     format!(", {}", parts.join(", "))
 }
 
+/// docs/adr/0100 §1.2: the tag an arm's or the default arm's body is handed
+/// where it is a variant whose tag its caller supplies, as an embed's is
+/// ([`caller_tag_arg_decode`]): the bits of the flag its import's
+/// `<sce:variant-dispatch>` names, read from the carrier the decode has read,
+/// or with no dispatch the tag of the body's `default="true"` arm; nothing for
+/// any other body.
+fn arm_caller_tag_arg_decode(
+    imp: &ImportContext,
+    parent: &CodecModel,
+    lang: crate::generator::Language,
+) -> String {
+    if !imp.codec_variant_is_caller_tag {
+        return String::new();
+    }
+    caller_tag_arg_decode(imp, parent, lang)
+}
+
 /// RFC caller-tag variant shape (caller-tag): compose the leading-comma
 /// `tag: u8` argument the parent codec must pass to a caller-tag leaf's decode
 /// call. Two source paths:
@@ -22466,32 +22481,7 @@ fn compute_flag_input_call_args(
 /// validator should have already raised. The compile failure that
 /// follows surfaces the missing arg visibly rather than emitting a
 /// silently-wrong default.
-/// docs/adr/0100 §1.2: the tag an arm's or the default arm's body is handed
-/// where it is a variant whose tag its caller supplies: the bits of the flag
-/// its import's `<sce:variant-dispatch>` names, read from the carrier the
-/// decode has read, as an embed's are ([`caller_tag_arg_decode`]); nothing
-/// for any other body.
-fn arm_caller_tag_arg_decode(
-    imp: &ImportContext,
-    parent: &CodecModel,
-    lang: crate::generator::Language,
-) -> String {
-    if !imp.codec_variant_is_caller_tag {
-        return String::new();
-    }
-    let carrier = imp
-        .embed_dispatch
-        .as_ref()
-        .and_then(|d| d.flag_source.split_once('.'))
-        .and_then(|(carrier, _)| parent.fields.iter().find(|f| f.id == carrier.trim()));
-    match carrier {
-        Some(carrier) => caller_tag_arg_decode(carrier, imp, parent, lang),
-        None => String::new(),
-    }
-}
-
 fn caller_tag_arg_decode(
-    _field: &CodecField,
     imp: &ImportContext,
     parent: &CodecModel,
     lang: crate::generator::Language,
