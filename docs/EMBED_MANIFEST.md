@@ -27,8 +27,9 @@ scripts/package_embed.sh                 (regenerates embed/)
 `scripts/embed_manifest.py` is the one place that says what the manifest is
 made of: the headers `package_embed.sh` copies (`sce/include/*.h`, each
 directory `SCE_BASE_INCLUDE_DIRS` names in `sce/sce_base_sources.cmake`, and
-the Forge C++ runtime's headers), the third-party include roots the emitter
-adds, and the tools. `package_embed.sh` reads `SCE_BASE_INCLUDE_DIRS` through
+the Forge C++ runtime's headers), the third-party dependencies whose trees the
+emitter reads (each the tree `third_party/dependencies.json` names, populated
+into the store by `cmake/SCEThirdParty.cmake`, docs/adr/0176), and the tools. `package_embed.sh` reads `SCE_BASE_INCLUDE_DIRS` through
 it and the emitter its include roots, so the files copied, the files parsed
 and the files the stamp records are one list.
 
@@ -146,8 +147,9 @@ the consumer. Humans read the diff and decide.
 Two questions, asked at different costs:
 
 - **Was the manifest emitted from the inputs it is committed with?**
-  `embed/MANIFEST.inputs` lists the git object id and path of each input, a
-  submodule as the commit it pins. `scripts/embed_manifest.py check` compares
+  `embed/MANIFEST.inputs` lists the git object id and path of each file, and
+  of each dependency the SHA-256 of the archive its record entry names, which
+  is what its tree is made from: no other edit of the record moves the stamp. `scripts/embed_manifest.py check` compares
   a snapshot's inputs with the stamp in it, with no clang and in well under a
   second, and names each input that differs. The pre-commit hook asks it of
   the index (`check --staged`), so the commit that edits a public header

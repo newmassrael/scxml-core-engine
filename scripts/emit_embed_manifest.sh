@@ -102,12 +102,14 @@ if [[ ${#HEADERS[@]} -eq 0 ]]; then
     exit 1
 fi
 
-# Source-repo third_party deps the embed package does not vendor but the
-# manifest emit -I's into (quickjs for scripting/, cpp-httplib for
-# events/HttpResponseUtils.h). Verifying them upfront fails fast with a
-# concrete fix-path when:
-#   1. The git submodule has not been initialised (`git submodule update
-#      --init --recursive`), or
+# Third-party trees the embed package does not vendor but the manifest
+# emit -I's into (quickjs for scripting/, cpp-httplib for
+# events/HttpResponseUtils.h). Each is the tree third_party/dependencies.json
+# names, which cmake/SCEThirdParty.cmake populates into the store
+# (docs/adr/0176); asking for them upfront fails fast with a concrete
+# fix-path when:
+#   1. The store holds no tree and may not download one
+#      (SCE_THIRD_PARTY_OFFLINE), or
 #   2. A future refactor breaks SCE_ROOT propagation into the xargs
 #      worker shell — that bug silently fell through to the system
 #      include path on hosts where the headers happened to be installed
@@ -116,16 +118,19 @@ fi
 # Cheap directory probe, runs once before parallel emit kicks off.
 #
 # The roots are the ones scripts/embed_manifest.py names, the same list
-# embed/MANIFEST.inputs records the pinned commits of, so what clang reads
-# and what the stamp says it read cannot come apart.
-mapfile -t INCLUDE_ROOTS < <(python3 "${SCRIPT_DIR}/embed_manifest.py" include-roots)
+# embed/MANIFEST.inputs records the archive hashes of, so what clang reads
+# and what the stamp says it read cannot come apart. Read into a variable
+# first: a process substitution's failure is lost, and an empty list would
+# reach clang as no -I at all.
+INCLUDE_ROOTS_TEXT="$(python3 "${SCRIPT_DIR}/embed_manifest.py" include-roots)"
+mapfile -t INCLUDE_ROOTS <<< "${INCLUDE_ROOTS_TEXT}"
 for dep_dir in "${INCLUDE_ROOTS[@]}"; do
     if [[ ! -d "${dep_dir}" ]]; then
-        echo "ERROR: required third_party include root missing: ${dep_dir}" >&2
-        echo "       The manifest emitter -I's into sce/third_party/ for" >&2
-        echo "       headers the embed package does not vendor (quickjs," >&2
-        echo "       cpp-httplib). Initialise submodules with:" >&2
-        echo "         git submodule update --init --recursive" >&2
+        echo "ERROR: required third-party include root missing: ${dep_dir}" >&2
+        echo "       The manifest emitter -I's into the trees of the" >&2
+        echo "       dependencies the embed package does not vendor" >&2
+        echo "       (quickjs, cpp-httplib). Populate the store with:" >&2
+        echo "         cmake -DSCE_THIRD_PARTY=all -P cmake/SCEThirdParty.cmake" >&2
         exit 1
     fi
 done
@@ -170,8 +175,8 @@ process_one() {
     local clang_stderr
     clang_stderr="$(mktemp)"
     set +e
-    # The source-tree include roots (root_flags, from embed_manifest.py):
-    # -I third_party/quickjs: embed/include/scripting/JSEngine.h
+    # The third-party include roots (root_flags, from embed_manifest.py):
+    # -I <the quickjs tree>: embed/include/scripting/JSEngine.h
     # transitively #include "quickjs.h" but the embed package does not vendor
     # QuickJS (it's a consumer-provided scripting tier dep, see
     # package_embed.sh §3 comment). Without this -I the standalone parse of
@@ -180,22 +185,23 @@ process_one() {
     # clang's degraded AST produced placeholder types (int instead of
     # std::vector<...>) and yielded a manifest that drifted from the
     # committer's. The manifest emitter is a source-repo tool (lives in
-    # scripts/ and reads SCE_ROOT), so reaching into sce/third_party/ here
-    # is a deliberate coupling, not a layering break.
+    # scripts/ and reads SCE_ROOT), so reaching into the dependency trees
+    # third_party/dependencies.json names is a deliberate coupling, not a
+    # layering break.
     # The roots are passed in as a positional parameter (colon-joined
     # absolute paths) rather than read from the parent shell — xargs spawns a
     # fresh `bash -c` for each worker, and that subshell does not inherit
     # unexported variables, so an ambient ${SCE_ROOT} would expand to empty
-    # and the -I would become `-I /third_party/quickjs`. Locally that silently
+    # and the -I would name no tree. Locally that silently
     # fell through to the system include path (when clang already had
     # quickjs/httplib resolved); on CI it surfaced as "fatal error:
     # 'quickjs.h' file not found".
-    # -I third_party/cpp-httplib: embed/include/events/
+    # -I <the cpp-httplib tree>: embed/include/events/
     # HttpResponseUtils.h transitively `#include <httplib.h>`. Like
     # quickjs (see the comment above), httplib is a consumer-provided
     # HTTP client tier — embed does not vendor it. The manifest emitter
-    # is a source-repo tool, so the -I into sce/third_party/ here is
-    # deliberate (same precedent as the quickjs -I).
+    # is a source-repo tool, so the -I into its tree here is deliberate
+    # (same precedent as the quickjs -I).
     # -H: clang writes the include tree to stderr (lines like
     # `. /path/to/header.h`). After a successful parse we scan that trace
     # for paths under /usr/local/include — see the pollution check below
@@ -244,9 +250,10 @@ process_one() {
         echo "ERROR: clang failed to parse standalone header: ${rel}" >&2
         echo "       The embed manifest requires every public header to be" >&2
         echo "       self-contained when compiled in isolation. Fix one of:" >&2
-        echo "         1. Add the missing -I to scripts/emit_embed_manifest.sh" >&2
-        echo "            (this script is the source-repo tool, so reaching" >&2
-        echo "            into sce/third_party/ is allowed)" >&2
+        echo "         1. Add the missing dependency to INCLUDE_ROOT_DEPENDENCIES" >&2
+        echo "            in scripts/embed_manifest.py (the emitter is the" >&2
+        echo "            source-repo tool, so reaching into a dependency's" >&2
+        echo "            tree is allowed)" >&2
         echo "         2. Vendor the missing dep into embed/third_party/" >&2
         echo "            (only if it becomes part of the embed package)" >&2
         echo "         3. Make the header self-contained (forward-decl or" >&2

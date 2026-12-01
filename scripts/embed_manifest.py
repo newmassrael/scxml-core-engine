@@ -15,13 +15,17 @@ This module is the one place that says what the inputs are:
 * the headers package_embed.sh copies: sce/include/*.h, every directory
   `SCE_BASE_INCLUDE_DIRS` names in sce/sce_base_sources.cmake, and the Forge
   C++ runtime's headers;
-* what the emitter puts on clang's include path besides them: QuickJS and
-  cpp-httplib from the source tree, nlohmann/json and pugixml through the
-  package;
+* what the emitter puts on clang's include path besides them: the trees of
+  QuickJS and cpp-httplib, and nlohmann/json and pugixml as the package
+  carries them, each the tree third_party/dependencies.json names;
 * the tools that turn them into the manifest.
 
 The emitter writes embed/MANIFEST.inputs beside the manifest: the git object id
-and path of each input, a submodule as the commit it pins. `check` compares the
+and path of each file, and of each dependency the SHA-256 of the archive the
+record names for it, which is what its tree is made from (docs/adr/0176, D3).
+A dependency's tree is no file of the repository, and its record entry pins it
+alone, so a change to another entry, or to an entry's URLs, moves no input
+here. `check` compares the
 inputs at a snapshot, the index or a commit, with the stamp at that snapshot,
 which costs no clang and under a second, so a commit that changes an input
 without emitting the manifest again is refused at the commit that does it. The
@@ -29,7 +33,7 @@ CI lane `embed-vendor` stays the check of the content.
 
 Subcommands:
   include-dirs           the SCE_BASE_INCLUDE_DIRS, one per line (package_embed.sh)
-  include-roots          the source-tree include roots the emitter adds (-I)
+  include-roots          the dependency trees the emitter adds (-I)
   stamp                  the stamp of the working tree, on stdout
   check --staged         the index against its stamp (pre-commit)
   check --rev REV        a commit against its stamp (pre-push, CI)
@@ -47,16 +51,20 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
+sys.path.insert(0, str(ROOT / "scripts" / "lib"))
+import sce_third_party  # noqa: E402  (the record's reader, beside this tree's scripts)
+
 SOURCES_CMAKE = "sce/sce_base_sources.cmake"
 STAMP = "embed/MANIFEST.inputs"
 
-#: Include roots in the source tree the emitter puts on clang's path: public
+#: The dependencies whose trees the emitter puts on clang's path: public
 #: headers include them, and the package does not carry them (the consumer
 #: provides each tier).
-INCLUDE_ROOTS = ["third_party/quickjs", "third_party/cpp-httplib"]
+INCLUDE_ROOT_DEPENDENCIES = ["quickjs", "cpp-httplib"]
 
-#: What the package carries for clang besides the public headers.
-PACKAGED_DEPENDENCIES = ["third_party/nlohmann_json/include/nlohmann/json.hpp", "third_party/pugixml"]
+#: The dependencies the package carries for clang besides the public headers
+#: (package_embed.sh copies them from their trees).
+PACKAGED_DEPENDENCIES = ["nlohmann_json", "pugixml"]
 
 #: The tools that turn the inputs into the manifest.
 TOOLS = [
@@ -64,6 +72,8 @@ TOOLS = [
     "scripts/emit_embed_manifest.sh",
     "scripts/_embed_manifest_filter.py",
     "scripts/embed_manifest.py",
+    "scripts/lib/sce_third_party.py",
+    sce_third_party.MODULE,
     SOURCES_CMAKE,
 ]
 
@@ -74,7 +84,8 @@ LABELS = ["embed_version", "clang_version"]
 
 HEADER = """\
 # The inputs embed/MANIFEST.json was emitted from: the git object id and path of
-# each file, a submodule as the commit it pins (scripts/embed_manifest.py).
+# each file, and a dependency as the SHA-256 of its archive in
+# third_party/dependencies.json (scripts/embed_manifest.py).
 # Written by scripts/emit_embed_manifest.sh; regenerate both with
 # `bx --action regen-embed-manifest`. A commit whose inputs differ from these
 # is refused (scripts/gates/embed-manifest-stamp.sh).
@@ -151,56 +162,45 @@ def is_input(path: str, dirs: list[str]) -> bool:
     """Whether `path` is an input of the manifest, as package_embed.sh copies
     headers: `*.h` at the root of sce/include/ and of the Forge runtime's
     header directory, every file of each directory `SCE_BASE_INCLUDE_DIRS`
-    names, and the include roots, dependencies and tools by name."""
+    names, and the tools by name."""
     for flat in (PUBLIC_HEADERS, FORGE_HEADERS):
         rest = path.removeprefix(flat + "/")
         if rest != path and "/" not in rest and rest.endswith(".h"):
             return True
     if any(path.startswith(f"{PUBLIC_HEADERS}/{d}/") for d in dirs):
         return True
-    return path in INCLUDE_ROOTS + PACKAGED_DEPENDENCIES + TOOLS
+    return path in TOOLS
 
 
-def submodules(snapshot: Snapshot) -> list[str]:
-    """The paths .gitmodules declares submodules at."""
-    text = snapshot.read(".gitmodules") or ""
-    return re.findall(r"^\s*path\s*=\s*(\S+)\s*$", text, re.M)
-
-
-def checked_out(path: str) -> str:
-    """The commit the submodule at `path` has checked out, which is what an
-    emit in this working tree reads."""
-    if not (ROOT / path / ".git").exists():
-        raise SystemExit(
-            f"embed_manifest: submodule {path} is not checked out, so no emit here can have "
-            "read it (git submodule update --init)"
-        )
-    return subprocess.run(
-        ["git", "-C", str(ROOT / path), "rev-parse", "HEAD"],
-        check=True, capture_output=True, text=True,
-    ).stdout.strip()
+def dependencies(snapshot: Snapshot) -> list[tuple[str, str]]:
+    """Each dependency the emitter reads as (archive SHA-256, label), the
+    label naming its entry in the record: the tree the store holds for it is
+    made from that archive alone (docs/adr/0176, D3)."""
+    record = snapshot.read(sce_third_party.RECORD)
+    if record is None:
+        raise SystemExit(f"embed_manifest: {sce_third_party.RECORD} not found")
+    return [
+        (sce_third_party.entry(name, record)["sha256"], f"{sce_third_party.RECORD}#{name}")
+        for name in INCLUDE_ROOT_DEPENDENCIES + PACKAGED_DEPENDENCIES
+    ]
 
 
 def inputs(snapshot: Snapshot) -> list[tuple[str, str]]:
-    """Each input as (object id, path), sorted by path. In a commit or the
-    index a submodule is the commit it pins. In the working tree, where the
-    emit reads what is on disk, a file is its content as git would store it
-    and a submodule the commit it has checked out: an index is not trusted
-    for those, since a copy of the tree (a build machine's) need not record
-    them as the checkout's does."""
+    """Each input as (object id, path), sorted by path, and each dependency
+    as its archive's SHA-256 and its label. In the working tree, where the
+    emit reads what is on disk, a file is its content as git would store it:
+    an index is not trusted for that, since a copy of the tree (a build
+    machine's) need not record it as the checkout's does."""
     dirs = include_dirs(snapshot)
     # Literal prefixes, which `ls-files` and `ls-tree` both read alike; the
     # rule itself is `is_input`.
-    prefixes = [PUBLIC_HEADERS, FORGE_HEADERS, *INCLUDE_ROOTS, *PACKAGED_DEPENDENCIES, *TOOLS]
+    prefixes = [PUBLIC_HEADERS, FORGE_HEADERS, *TOOLS]
     entries = [e for e in snapshot.entries(prefixes) if is_input(e[0], dirs)]
     if snapshot.rev is None and not snapshot.staged:
-        held = set(submodules(snapshot))
-        files = [path for path, mode, _ in entries if mode != "160000" and path not in held]
+        files = [path for path, _, _ in entries]
         hashed = dict(zip(files, git("hash-object", "--", *files).split())) if files else {}
-        entries = [(path, mode, hashed[path]) for path, mode, _ in entries if path in hashed]
-        entries += [(path, "160000", checked_out(path)) for path in sorted(held)
-                    if is_input(path, dirs)]
-    return sorted((oid, path) for path, _, oid in entries)
+        entries = [(path, mode, hashed[path]) for path, mode, _ in entries]
+    return sorted([(oid, path) for path, _, oid in entries] + dependencies(snapshot))
 
 
 def stamp_text(entries: list[tuple[str, str]]) -> str:
@@ -279,7 +279,7 @@ def main() -> int:
     if args.command == "include-dirs":
         print("\n".join(include_dirs(Snapshot())))
     elif args.command == "include-roots":
-        print("\n".join(str(ROOT / root) for root in INCLUDE_ROOTS))
+        print("\n".join(str(sce_third_party.tree(name)) for name in INCLUDE_ROOT_DEPENDENCIES))
     elif args.command == "stamp":
         sys.stdout.write(stamp_text(inputs(Snapshot())))
     elif args.command == "check":

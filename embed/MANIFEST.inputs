@@ -1,5 +1,6 @@
 # The inputs embed/MANIFEST.json was emitted from: the git object id and path of
-# each file, a submodule as the commit it pins (scripts/embed_manifest.py).
+# each file, and a dependency as the SHA-256 of its archive in
+# third_party/dependencies.json (scripts/embed_manifest.py).
 # Written by scripts/emit_embed_manifest.sh; regenerate both with
 # `bx --action regen-embed-manifest`. A commit whose inputs differ from these
 # is refused (scripts/gates/embed-manifest-stamp.sh).
@@ -25,6 +26,7 @@ d914e3350530ca96c4cefa610d5efdf0affde329 backends/cpp/forge-runtime/include/sce/
 264d3e74ec8163211b4fa9b83028337ab6c9454e backends/cpp/forge-runtime/include/sce/forge/text_template.h
 eec59c8524fc7c9b10e9ae44b1a4649f166a5f1f backends/cpp/forge-runtime/include/sce/forge/timer.h
 6c8dfca3f23cf3c77d887925e57d25f35c79561f backends/cpp/forge-runtime/include/sce/forge/utf8.h
+e5d19103689d9b8a26c0bd907c78eb2f88e7ba06 cmake/SCEThirdParty.cmake
 9f98806b13955acc2c632423f46c6a9a8f8be959 sce/include/GuardUtils.h
 6fb5881a3fbc486fb87fa9dedbb882c18ca02487 sce/include/ReadySCXMLEngine.h
 ecef5e2312544bdfe1de5bcfb03811d56b969043 sce/include/SCXMLEngine.h
@@ -216,10 +218,11 @@ f57837b886a94c405c0fdb72c9e8476edcf931de sce/include/scripting/ecma_semantics.lu
 91380dfbe084a5fadde4f8ece93b297029677e60 sce/include/types.h
 35a5142372c19cc3fc3bc7f116fd30cc7c682bba sce/sce_base_sources.cmake
 e55b5cee00d40f8036b65623966b60e17da8b86a scripts/_embed_manifest_filter.py
-50b86741581f65814f23763b999f9a499debc9cf scripts/embed_manifest.py
-647a847502c0156e2df40ecd933968137dd81279 scripts/emit_embed_manifest.sh
-cc86e80ec366f3d52175c9246e1dbfbe9b5e8163 scripts/package_embed.sh
-6e52d0a0574d02ec0aaabe8610aff89b03da336b third_party/cpp-httplib
-8b72ea6539f40e4e3f7762d17e30c67f2a8308ed third_party/nlohmann_json/include/nlohmann/json.hpp
-61c944895e071872370219cadade8423dc6e04dc third_party/pugixml
-dec012362bd93876449f3ecff4f835b2eba89bab third_party/quickjs
+6781377d6ad194003b6dde96abd95278f5d356d2 scripts/embed_manifest.py
+d01d43bfd8e17d1c05769f0d31dc2ba5e61c0a84 scripts/emit_embed_manifest.sh
+c714e7627b0b047c0786d32bdd144c59775d91d4 scripts/lib/sce_third_party.py
+18fe0bb720cf6526d5faf8c028323c7140bb8925 scripts/package_embed.sh
+cb55d73ee789b27903f849973dc156e2ca1506d2087a5b8d5dae6a5640d90a19 third_party/dependencies.json#cpp-httplib
+d6c65aca6b1ed68e7a182f4757257b107ae403032760ed6ef121c9d55e81757d third_party/dependencies.json#nlohmann_json
+d82e28c844f46165bdb2c160466073087888ec81ea87fbe66e3dc7f36aa5c835 third_party/dependencies.json#pugixml
+50d3627a0df68a3a7f5da26a66e43c82a5700969903541b467ca0fc152f61af2 third_party/dependencies.json#quickjs
