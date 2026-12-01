@@ -545,15 +545,6 @@ fi
 # name two environments. Only the executable bit of a file's mode is read,
 # since a checkout's other bits follow the umask of whoever made it.
 #
-# An image may take tracked files of the repository beside its directory: each
-# `COPY --from=sce-repository <path>... <dest>` line of its Containerfile names
-# them (`gate_image_repository_inputs`). The runner hands the build those files
-# and no others, as the named context `sce-repository`, and each adds a line
-# to the digest's listing, its path written `sce-repository:<path>`. An image
-# that builds C++ takes the record of the upstream sources and the module that
-# fetches them this way, so a dependency moved in the record is a new image
-# (docs/adr/0176, D5).
-#
 # The image's family is the name of that directory (`host`, `swift`), and the
 # registry holds it as `$GATE_IMAGE_REGISTRY/sce-gate-<family>:<digest>`. The
 # runner pulls that before it builds anything, so a machine judges a gate with
@@ -565,27 +556,12 @@ fi
 # the registry already holds.
 GATE_IMAGE_REGISTRY="ghcr.io/newmassrael"
 
-# gate_image_repository_inputs <containerfile>: the repository files the
-# Containerfile takes, one path a line: the sources of each one-line
-# `COPY --from=sce-repository <path>... <dest>` (`image_repository_inputs` in
-# tools/git-hooks/trigger_globs.py reads the same lines).
-gate_image_repository_inputs() {
-    local line
-    local -a words
-    while IFS= read -r line; do
-        read -r -a words <<<"$line"
-        (( ${#words[@]} >= 4 )) || continue
-        printf '%s\n' "${words[@]:2:${#words[@]}-3}"
-    done < <(grep -E '^COPY[[:space:]]+--from=sce-repository[[:space:]]' "$1" || true)
-}
-
-# gate_image_digest <context> <containerfile>: the digest that names the image
-# built from directory <context> and the repository files <containerfile>
-# takes, on stdout; status 1 when the directory holds no file or a file of
-# either cannot be read.
+# gate_image_digest <context>: the digest that names the image built from
+# directory <context>, on stdout; status 1 when the directory holds no file or
+# a file of it cannot be read.
 gate_image_digest() {
-    local context="$1" containerfile="$2" path sum mode listing=""
-    local -a paths=() taken=()
+    local context="$1" path sum mode listing=""
+    local -a paths=()
     mapfile -d '' -t paths < <(cd "$context" && LC_ALL=C find . -type f -print0 | LC_ALL=C sort -z)
     (( ${#paths[@]} > 0 )) || return 1
     for path in "${paths[@]}"; do
@@ -593,14 +569,6 @@ gate_image_digest() {
         mode=-
         [[ -x "$context/$path" ]] && mode=x
         listing+="${sum%% *} $mode ${path#./}"$'\n'
-    done
-    mapfile -t taken < <(gate_image_repository_inputs "$containerfile")
-    for path in "${taken[@]}"; do
-        [[ -f "$REPO_ROOT/$path" ]] || return 1
-        sum="$(sha256sum <"$REPO_ROOT/$path")" || return 1
-        mode=-
-        [[ -x "$REPO_ROOT/$path" ]] && mode=x
-        listing+="${sum%% *} $mode sce-repository:$path"$'\n'
     done
     sum="$(printf '%s' "$listing" | sha256sum)" || return 1
     printf '%s\n' "${sum%% *}"
@@ -662,13 +630,11 @@ gate_image_push() {
 # it, else pulled from the registry and tagged locally, else built (and pushed
 # when `SCE_GATE_IMAGE_PUSH=1`). Status 3 when it can be had none of those ways.
 gate_image() {
-    local containerfile="$1" context family digest local_tag remote staged="" path rc=0
-    local -a taken=() named=()
+    local containerfile="$1" context family digest local_tag remote
     context="$(dirname "$REPO_ROOT/$containerfile")"
     family="$(basename "$context")"
-    if ! digest="$(gate_image_digest "$context" "$REPO_ROOT/$containerfile")"; then
-        printf '\nERROR gate: the build context %s of %s, or a repository file it takes, could not be read\n' \
-            "$context" "$containerfile" >&2
+    if ! digest="$(gate_image_digest "$context")"; then
+        printf '\nERROR gate: the build context %s of %s could not be read\n' "$context" "$containerfile" >&2
         return 3
     fi
     local_tag="sce-gate-$family:$digest"
@@ -688,32 +654,9 @@ gate_image() {
     # this run was given, and an image's compiles at every core were killed at
     # a run's memory (2026-11-27). The build argument is not part of the
     # digest: it changes how fast the image builds, not what it holds.
-    #
-    # The repository files the image takes go in as the named context
-    # `sce-repository`, staged apart so that the build reads those and no
-    # others: the digest covers exactly them.
-    mapfile -t taken < <(gate_image_repository_inputs "$REPO_ROOT/$containerfile")
-    if (( ${#taken[@]} )); then
-        staged="$(mktemp -d)" || return 3
-        for path in "${taken[@]}"; do
-            if ! mkdir -p "$staged/$(dirname "$path")" || ! cp "$REPO_ROOT/$path" "$staged/$path"; then
-                printf '\nERROR gate: could not stage %s, which %s takes\n' "$path" "$containerfile" >&2
-                rm -rf "$staged"
-                return 3
-            fi
-        done
-        named=(--build-context "sce-repository=$staged")
-    fi
     docker build --tag "$local_tag" --file "$REPO_ROOT/$containerfile" \
-            --build-arg BUILD_JOBS="$(sce_build_jobs_value)" ${named[@]+"${named[@]}"} "$context" >&2 \
-        || rc=$?
-    if [[ -n "$staged" ]]; then
-        rm -rf "$staged"
-    fi
-    if (( rc != 0 )); then
-        printf '\nERROR gate: the image did not build from %s\n' "$containerfile" >&2
-        return 3
-    fi
+            --build-arg BUILD_JOBS="$(sce_build_jobs_value)" "$context" >&2 \
+        || { printf '\nERROR gate: the image did not build from %s\n' "$containerfile" >&2; return 3; }
     if [[ "${SCE_GATE_IMAGE_PUSH:-}" == 1 ]] && ! gate_image_push "$local_tag" "$remote"; then
         printf '\nWARNING gate: %s was built and not pushed; the next run builds it again\n' "$remote" >&2
     fi
@@ -859,6 +802,17 @@ gate_in_container() {
             mounts+=(-v "$cargo_home/$lock:/sce-cache/cargo/$lock")
         done
     fi
+    # The upstream sources the gate's builds read (docs/adr/0176, D5): this
+    # machine's content-addressed store, mounted at its own path as Cargo's
+    # registry is above, so every gate and checkout on the machine shares one
+    # copy. A tree in it is fetched by its SHA-256 and never changes, so what a
+    # gate judges is the record's sources whichever run fetched them: the
+    # network can decide whether a gate runs, never what it reads. A lane that
+    # sets SCE_THIRD_PARTY_OFFLINE keeps it set inside.
+    local tp_store="${SCE_THIRD_PARTY_STORE:-${XDG_CACHE_HOME:-$HOME/.cache}/sce/third-party}"
+    mkdir -p "$tp_store"
+    mounts+=(-v "$tp_store:$tp_store")
+    handed+=(-e "SCE_THIRD_PARTY_STORE=$tp_store" -e SCE_THIRD_PARTY_OFFLINE)
     for bin in "$HOME"/.local/share/mnemosyne-rev/*/bin/*; do
         [[ -x "$bin" ]] || continue
         rel="${bin#"$HOME"/}"

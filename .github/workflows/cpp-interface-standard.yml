@@ -54,8 +54,6 @@ on:
       - 'CMakeLists.txt'
       - 'cmake/**'
       - 'tools/interface-standard/**'
-      - 'third_party/dependencies.json'
-      - 'cmake/SCEThirdParty.cmake'
       # The tool spreads its shards and reads ninja's graph through it.
       - 'scripts/lib/ctest_shards.py'
       # The rest of what its configure of the main tree reads, and what cargo
@@ -125,8 +123,6 @@ on:
       - 'CMakeLists.txt'
       - 'cmake/**'
       - 'tools/interface-standard/**'
-      - 'third_party/dependencies.json'
-      - 'cmake/SCEThirdParty.cmake'
       # The tool spreads its shards and reads ninja's graph through it.
       - 'scripts/lib/ctest_shards.py'
       # The rest of what its configure of the main tree reads, and what cargo

@@ -833,14 +833,7 @@ BX_PLATFORM_HEADER = re.compile(r"^\[platform\.([A-Za-z0-9_-]+)\]\s*$")
 #
 # An image is addressed by its content and pulled (D2). Its tag is the digest
 # of its build context, the Containerfile's directory, every file of it by path
-# and content, and of the tracked files of the repository it takes, each
-# named by a `COPY --from=sce-repository` line of the Containerfile
-# (`gate_image_digest` in scripts/gate, `image_repository_inputs` in
-# trigger_globs.py). The runner hands the build those files and no others, as
-# the named context `sce-repository`, so an image takes what its digest
-# covers and nothing more. An image that builds C++ takes the record of the
-# upstream sources and the module that fetches them, and fills its store from
-# them (docs/adr/0176, D5). The runner takes the
+# and content (`gate_image_digest` in scripts/gate). The runner takes the
 # image this machine holds under that tag, else pulls
 # `ghcr.io/newmassrael/sce-gate-<family>:<digest>` (three tries), else builds
 # it: only a change that moved the context builds one. A run on main that
@@ -855,8 +848,7 @@ BX_PLATFORM_HEADER = re.compile(r"^\[platform\.([A-Za-z0-9_-]+)\]\s*$")
 # downloaded toolchain by its release and checksum
 # (`a-gate-image-is-pinned`). A release a script or bx.toml pins already is
 # written in the Containerfile again, since nothing outside the context reaches
-# the build but what a `COPY --from=sce-repository` line names, and
-# `an-image-installs-the-releases-the-tree-pins` holds every
+# the build, and `an-image-installs-the-releases-the-tree-pins` holds every
 # such copy to its source. `IMAGES_NOT_YET_PINNED` names an image that does
 # not yet name its base and archive so, with the reason, and is refused once
 # the image does.
@@ -873,8 +865,7 @@ BX_PLATFORM_HEADER = re.compile(r"^\[platform\.([A-Za-z0-9_-]+)\]\s*$")
 # `needs = ["docker"]` and bx gives its unit only to a
 # machine that has one. `a-gate-in-an-image-says-so-everywhere` in the
 # self-test holds the three together: the file exists, an edit of it selects
-# the gate, and the unit asks for docker; and every file of the repository the
-# image takes is one tracked file, whose edit selects the gate too.
+# the gate, and the unit asks for docker.
 #
 # The image carries no Rust. No gate installs a toolchain (the runner's "The
 # Rust release the gates run on"), and an image that installed one would build
@@ -904,9 +895,9 @@ BX_PLATFORM_HEADER = re.compile(r"^\[platform\.([A-Za-z0-9_-]+)\]\s*$")
 # shared by environment (D4): `tools/ci-images/host/Containerfile` for the C,
 # C++, Rust, JVM, Go and Python lanes, `tools/ci-images/swift/Containerfile`
 # for Swift, and `tools/interface-standard/Containerfile` for the newest GCC.
-# The image is built from the directory that holds its Containerfile and the
-# repository files it takes, and addressed by the digest of those files, so
-# they are among the gate's triggers and in the key of every unit that runs it
+# The image is built from the directory that holds its Containerfile and
+# addressed by the digest of those files, so that directory is one of the
+# gate's triggers and is in the key of every unit that runs the gate
 # (`image_context` in trigger_globs.py): a version moved in the image is a
 # change the gate judges (D3). A gate in an image names no `packages`: what
 # its script runs is the image's, and the machine its unit goes to needs
@@ -2203,7 +2194,6 @@ def unit_inputs(closure, table=None, triggers=None, reads=None):
     address and build the image the gate runs in.
     """
     table = GATES if table is None else table
-    root = gate_table.HERE.parent.parent
     patterns: set[str] = set(RUNNER_INPUTS)
     for slug in closure:
         own = gate_inputs(slug, table, triggers, reads)
@@ -2213,8 +2203,7 @@ def unit_inputs(closure, table=None, triggers=None, reads=None):
         patterns.add(f"scripts/gates/{slug}.sh")
         patterns.add(gate_table.entry_input(slug))
         if table[slug].get("container"):
-            patterns.update(trigger_globs.image_context(
-                root, table[slug]["container"]))
+            patterns.add(trigger_globs.image_context(table[slug]["container"]))
     return sorted(patterns)
 
 
@@ -4480,18 +4469,6 @@ def self_test(repo_root: Path) -> int:
             failures.append(
                 f"container: {slug} runs in the image {containerfile} builds, "
                 f"and no trigger of its own selects an edit of that file")
-        for taken in trigger_globs.image_repository_inputs(
-                (repo_root / containerfile).read_text(encoding="utf-8")):
-            if tracked_matching(repo_root, taken) != [taken]:
-                failures.append(
-                    f"container: {containerfile} takes {taken!r} from the "
-                    f"repository, which is not one tracked file, so the "
-                    f"runner can neither hand it to the build nor digest it")
-            elif not any(p.match(taken) for p in pats):
-                failures.append(
-                    f"container: {slug} runs in the image {containerfile} "
-                    f"builds, which takes {taken}, and no trigger of its own "
-                    f"selects an edit of that file")
         if CONTAINER_NEED not in spec.get("needs", []):
             failures.append(
                 f"container: {slug} runs in an image and its unit does not ask "
@@ -4962,7 +4939,7 @@ def self_test(repo_root: Path) -> int:
                  for g in built_inputs(repo_root, b)]
         # The image a gate runs in selects it as its sources do
         # (`image_context`), so the lane runs for an edit of the image too.
-        image = (trigger_globs.image_context(repo_root, spec["container"])
+        image = ([trigger_globs.image_context(spec["container"])]
                  if spec.get("container") else [])
         owns = ((spec.get("local") or []) + (spec.get("extra") or [])
                 + built + image)
