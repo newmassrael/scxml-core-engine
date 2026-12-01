@@ -100,8 +100,14 @@ PY
 # evaluated` (no longer `pass`: the entry's reads fail or read nothing).
 
 mutation_case "the datamodel is declared after the initial entry" <<'PY'
+# Two anchors, the declaration taken out and put back after the entry, so the
+# lines the start keeps between them (the trace of its first step) are not
+# quoted: the mutation reads the same whatever stands there.
 edit("backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt",
-     "        declareDatamodelOfStart()\n        Microstep.enterStates(run, listOf(EntryTransition(null, documentInitialTargets)))\n",
+     "    private fun enterInitialConfiguration() {\n        declareDatamodelOfStart()\n",
+     "    private fun enterInitialConfiguration() {\n")
+edit("backends/kotlin/runtime/src/commonMain/kotlin/com/sce/runtime/StateMachineEngine.kt",
+     "        Microstep.enterStates(run, listOf(EntryTransition(null, documentInitialTargets)))\n",
      "        Microstep.enterStates(run, listOf(EntryTransition(null, documentInitialTargets)))\n        declareDatamodelOfStart()\n")
 PY
 

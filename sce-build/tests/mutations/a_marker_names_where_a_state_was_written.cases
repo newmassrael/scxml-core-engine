@@ -33,10 +33,14 @@ edit("sce-build/src/forge/ast_export.rs",
 PY
 
 mutation_case "the Rust backend renders the expanded text's rows" <<'PY'
+# The anchor is the move and the line before it, the compiled machine the
+# Rust backend alone plans, which is what tells its move from the other
+# backends'. It was the move and the context after it until the platform
+# class the machine is generated for was read between them.
 edit("sce-build/src/generator.rs",
-     r'''    model_lowered.into_artifact_coordinates();
-    let ctx = minijinja::context! {''',
-     r'''    let ctx = minijinja::context! {''')
+     r'''    let compiled = rust_compiled_machine(model, &model_lowered);
+    model_lowered.into_artifact_coordinates();''',
+     r'''    let compiled = rust_compiled_machine(model, &model_lowered);''')
 PY
 
 mutation_case "a transition keeps the expanded text's row" <<'PY'
