@@ -33,6 +33,7 @@
 //! nowhere else, and records every refusal of the chain in the reader.
 
 use crate::codec::{push_keeping, CodecError, EntryKinds};
+use crate::law::Judge;
 use crate::reader::SceReader;
 use crate::records::{show_entry, ChainHook, ChainSite};
 use crate::storage::HeldList;
@@ -438,16 +439,22 @@ where
 /// be one the walk never reaches. The values the chain carries are rewritten by
 /// the walk's own `advance`, as every later walk of the list rewrites them. The
 /// guards after the loop are [`read_chain_into`]'s.
+///
+/// Each entry counted is handed to `judge` as the scan has it, so a list held
+/// to a law is judged by the one read that counts it ([`crate::law::Judging`],
+/// docs/adr/0065 §6 R8); a list with no law hands `()`.
 #[inline(never)]
-pub fn walk_chain<'f, W, C, H, const K: usize>(
+pub fn walk_chain<'f, W, C, H, J, const K: usize>(
     reader: &mut SceReader<'f>,
     hook: &mut H,
     scan: ChainScan<K>,
+    judge: &mut J,
 ) -> u32
 where
     W: ListWalkWith<'f, H, K>,
     C: ChainScanRule<W::Entry<'f>>,
     H: ChainHook<'f, W::Entry<'f>>,
+    J: Judge<W::Entry<'f>>,
 {
     scan_chain::<W, H, K>(
         reader,
@@ -457,6 +464,10 @@ where
         C::DEPTH,
         |reader, hook, entry, at, args| {
             show_entry(reader, hook, C::SITE, entry, at);
+            // Counted where the read is whole, so judged where it is counted.
+            if !reader.failed() {
+                judge.judge(entry);
+            }
             W::advance(entry, args);
             C::follows(entry)
         },
@@ -587,17 +598,21 @@ impl RuleScan {
 /// instance is the loop of the entry's read, its carrier and the hook's show,
 /// so its size is the walk's and the hook's and no copy of the rule's
 /// branches.
+///
+/// Each entry counted is handed to `judge`, as [`walk_chain`] hands it.
 #[inline(never)]
-pub fn walk_chain_with<'f, W, H, const K: usize>(
+pub fn walk_chain_with<'f, W, H, J, const K: usize>(
     reader: &mut SceReader<'f>,
     rule: &'static ChainScanTable,
     hook: &mut H,
     scan: ChainScan<K>,
+    judge: &mut J,
 ) -> u32
 where
     W: ListWalkWith<'f, H, K>,
     W::Entry<'f>: EntryCarriers,
     H: ChainHook<'f, W::Entry<'f>>,
+    J: Judge<W::Entry<'f>>,
 {
     debug_assert_eq!(
         usize::from(rule.chain.args),
@@ -615,6 +630,10 @@ where
         // observer is shown every entry (docs/adr/0173 decision 5).
         if !<H as ChainHook<'f, W::Entry<'f>>>::ADMITS || chain.admits(reader, carrier) {
             show_entry(reader, hook, rule.site, &entry, at);
+        }
+        // `after` counts the entry where its read is whole; it is judged so.
+        if !reader.failed() {
+            judge.judge(&entry);
         }
         another = chain.after(reader, carrier, &mut args);
     }
@@ -741,7 +760,7 @@ mod tests {
         assert_eq!(verdict, Ok(()));
         let mut r = SceReader::new(&[0x02, 0x04, 0x06]);
         assert_eq!(
-            walk_chain::<Walk, FrameAny, _, 1>(&mut r, &mut (), scan()),
+            walk_chain::<Walk, FrameAny, _, _, 1>(&mut r, &mut (), scan(), &mut ()),
             3
         );
         assert_eq!(r.verdict(), Ok(()));
@@ -978,25 +997,25 @@ mod tests {
     fn a_scan_counts_the_entries_a_walk_yields_and_judges_the_chain_as_the_read_does() {
         let mut r = SceReader::new(&[2, 3, 9, 4]);
         assert_eq!(
-            walk_chain::<Walk, FrameAt4, _, 1>(&mut r, &mut (), scan()),
+            walk_chain::<Walk, FrameAt4, _, _, 1>(&mut r, &mut (), scan(), &mut ()),
             3
         );
         assert_eq!(r.verdict(), Ok(()));
         let mut r = SceReader::new(&[2, 4, 6]);
         assert_eq!(
-            walk_chain::<Walk, FrameAt2, _, 1>(&mut r, &mut (), scan()),
+            walk_chain::<Walk, FrameAt2, _, _, 1>(&mut r, &mut (), scan(), &mut ()),
             2
         );
         assert_eq!(r.verdict(), Err(CodecError::TooManyElements));
         let mut r = SceReader::new(&[0x82, 0x04, 0x06]);
         assert_eq!(
-            walk_chain::<Walk, FlagAt4, _, 1>(&mut r, &mut (), scan()),
+            walk_chain::<Walk, FlagAt4, _, _, 1>(&mut r, &mut (), scan(), &mut ()),
             2
         );
         assert_eq!((r.verdict(), r.remaining()), (Ok(()), 1));
         let mut r = SceReader::new(&[0x82]);
         assert_eq!(
-            walk_chain::<Walk, FlagAny, _, 1>(&mut r, &mut (), scan()),
+            walk_chain::<Walk, FlagAny, _, _, 1>(&mut r, &mut (), scan(), &mut ()),
             1
         );
         assert_eq!(r.verdict(), Err(CodecError::NeedMoreBytes));
@@ -1008,7 +1027,7 @@ mod tests {
         // refused, and not counted, so the count is the entries a walk yields.
         let mut r = SceReader::new(&[2, 3]);
         assert_eq!(
-            walk_chain::<Walk, FrameAny, _, 1>(&mut r, &mut (), scan()),
+            walk_chain::<Walk, FrameAny, _, _, 1>(&mut r, &mut (), scan(), &mut ()),
             1
         );
         assert_eq!(r.verdict(), Err(CodecError::NeedMoreBytes));
@@ -1022,7 +1041,7 @@ mod tests {
         };
         let mut r = SceReader::new(&[2, 3, 9, 4]);
         assert_eq!(
-            walk_chain::<Walk, FrameAny, _, 1>(&mut r, &mut hook, scan()),
+            walk_chain::<Walk, FrameAny, _, _, 1>(&mut r, &mut hook, scan(), &mut ()),
             3
         );
         assert_eq!(hook.seen, [2, 3, 4]);
@@ -1038,7 +1057,7 @@ mod tests {
         let mut r = SceReader::new(&[2, 3, 9, 4]);
         // The refused entry is not counted, and no entry after it is read.
         assert_eq!(
-            walk_chain::<Walk, FrameAny, _, 1>(&mut r, &mut hook, scan()),
+            walk_chain::<Walk, FrameAny, _, _, 1>(&mut r, &mut hook, scan(), &mut ()),
             1
         );
         assert_eq!(hook.seen, [2, 3]);
@@ -1072,13 +1091,13 @@ mod tests {
         }
         let mut r = SceReader::new(&[2, 4, 2]);
         assert_eq!(
-            walk_chain::<Strict, FrameAny, _, 1>(&mut r, &mut (), scan()),
+            walk_chain::<Strict, FrameAny, _, _, 1>(&mut r, &mut (), scan(), &mut ()),
             3
         );
         assert_eq!(r.verdict(), Ok(()));
         let mut r = SceReader::new(&[2, 2]);
         assert_eq!(
-            walk_chain::<Strict, FrameAny, _, 1>(&mut r, &mut (), scan()),
+            walk_chain::<Strict, FrameAny, _, _, 1>(&mut r, &mut (), scan(), &mut ()),
             1
         );
         assert_eq!(r.verdict(), Err(CodecError::PresentIfMismatch));
@@ -1161,8 +1180,12 @@ mod tests {
         };
         let count = {
             let mut r = SceReader::new(&frame);
-            let count =
-                walk_chain::<LentWalk, LentRule, _, 1>(&mut r, &mut hook, ChainScan { args: [0] });
+            let count = walk_chain::<LentWalk, LentRule, _, _, 1>(
+                &mut r,
+                &mut hook,
+                ChainScan { args: [0] },
+                &mut (),
+            );
             assert_eq!(r.verdict(), Ok(()));
             count
         };
@@ -1245,7 +1268,7 @@ mod tests {
         hook: &mut H,
     ) -> (u32, Result<(), CodecError>, usize) {
         let mut r = SceReader::new(bytes);
-        let count = walk_chain_with::<Walk, _, 1>(&mut r, rule, hook, scan());
+        let count = walk_chain_with::<Walk, _, _, 1>(&mut r, rule, hook, scan(), &mut ());
         (count, r.verdict(), r.remaining())
     }
 

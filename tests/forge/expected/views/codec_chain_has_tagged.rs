@@ -766,7 +766,7 @@ impl<'a> CodecChainHasTaggedView<'a> {
         let entries: Bounded<::sce_forge_runtime::codec::NonEmptyListView<'a, super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryWalk, 0>, 3, 1>;
         {
             let _rest = cursor.rest();
-            let _count = ::sce_forge_runtime::codec::walk_chain_with::<super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryWalk, _, 0>(cursor, &CODEC_CHAIN_HAS_TAGGED_ENTRIES_SCAN, _hook, ::sce_forge_runtime::codec::ChainScan { args: [] });
+            let _count = ::sce_forge_runtime::codec::walk_chain_with::<super::codec_chain_has_tagged_entry::CodecChainHasTaggedEntryWalk, _, _, 0>(cursor, &CODEC_CHAIN_HAS_TAGGED_ENTRIES_SCAN, _hook, ::sce_forge_runtime::codec::ChainScan { args: [] }, &mut ());
             entries = cursor.settle(::sce_forge_runtime::codec::NonEmptyListView::from_scan(ListView::new(_rest, _count, [])).ok_or(CodecError::NeedMoreBytes).and_then(|_l| Bounded::new(_l).ok_or(CodecError::TooManyElements)));
         }
         let _has_entries_7 = entries.iter().any(|_e| u64::from(_e.entry_type) == 7u64);

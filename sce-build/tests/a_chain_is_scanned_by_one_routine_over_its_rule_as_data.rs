@@ -71,8 +71,8 @@ fn the_chains_of_one_entry_are_scanned_by_one_instance_of_the_routine() {
         let code = rust_of(name);
         let upper = name.to_uppercase();
         let call = format!(
-            "{RUNTIME}walk_chain_with::<{walk}, _, 0>(cursor, &{upper}_EXTENSIONS_SCAN, _hook, \
-             {RUNTIME}ChainScan {{ args: [] }})"
+            "{RUNTIME}walk_chain_with::<{walk}, _, _, 0>(cursor, &{upper}_EXTENSIONS_SCAN, _hook, \
+             {RUNTIME}ChainScan {{ args: [] }}, &mut ())"
         );
         assert!(
             code.contains(&call),
@@ -114,7 +114,7 @@ fn a_chain_that_ends_with_its_frame_is_scanned_by_its_table() {
     let code = rust_of("codec_tlv_chain_basic");
     for said in [
         format!(
-            "{RUNTIME}walk_chain_with::<super::codec_tlv_entry::CodecTlvEntryWalk, _, 0>(cursor, \
+            "{RUNTIME}walk_chain_with::<super::codec_tlv_entry::CodecTlvEntryWalk, _, _, 0>(cursor, \
              &CODEC_TLV_CHAIN_BASIC_EXTENSIONS_SCAN, _hook,"
         ),
         format!(

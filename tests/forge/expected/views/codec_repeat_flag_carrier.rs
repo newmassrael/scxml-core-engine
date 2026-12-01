@@ -529,6 +529,7 @@ impl<'a> CodecRepeatFlagCarrierView<'a> {
             }
             let _rest = cursor.rest();
             let mut _count: u32 = 0;
+            let mut _law = ::sce_forge_runtime::codec::Judging::<CodecRepeatFlagCarrierEntriesLaw, _>::new((head & 0x1) != 0);
             for _ in 0..count {
                 if cursor.failed() {
                     break;
@@ -536,10 +537,13 @@ impl<'a> CodecRepeatFlagCarrierView<'a> {
                 if _count == 4 {
                     cursor.fail(CodecError::TooManyElements);
                 }
-                CodecChainFlagEntryView::read_with(cursor, head & 0x1, _hook);
+                let _e = CodecChainFlagEntryView::read_with(cursor, head & 0x1, _hook);
+                if !cursor.failed() {
+                    _law.step(&_e);
+                }
                 _count += u32::from(!cursor.failed());
             }
-            entries = cursor.settle(Bounded::new(ListView::new(_rest, _count, [head & 0x1])).ok_or(CodecError::TooManyElements).and_then(|_l| ::sce_forge_runtime::codec::Lawful::new((head & 0x1) != 0, _l).ok_or(CodecError::PresentIfMismatch)));
+            entries = cursor.settle(Bounded::new(ListView::new(_rest, _count, [head & 0x1])).ok_or(CodecError::TooManyElements).and_then(|_l| _law.lawful(_l).ok_or(CodecError::PresentIfMismatch)));
         }
         Self {
             head,

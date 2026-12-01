@@ -18,6 +18,9 @@
 //! read from it, so an empty list still holds one. It is made by
 //! [`Lawful::new`], which runs the automaton once, as
 //! [`crate::bounded::Bounded::new`] counts once, and it has no mutable access.
+//! A view's scan, which decodes each entry once to check and count it, runs
+//! the automaton on each entry as it reads it ([`Judging`]) and makes the list
+//! from that judgement, so the entries are not decoded a second time.
 //!
 //! What a codec's source interface returns is the walk of such a list. It runs
 //! the automaton again as it is walked, and panics where an entry breaks the law,
@@ -305,6 +308,76 @@ impl<L, A: Law> Lawful<L, A> {
     }
 }
 
+/// What a scan does with each entry it has read whole, before it reads the
+/// next: a view's scan of a list hands each entry to the judgement of the
+/// list's law ([`Judging`]), and a list with no law to `()`, which does
+/// nothing (docs/adr/0065 §6 R8).
+pub trait Judge<E: ?Sized> {
+    /// Take `entry`, the next entry the scan read whole.
+    fn judge(&mut self, entry: &E);
+}
+
+impl<E: ?Sized> Judge<E> for () {
+    #[inline(always)]
+    fn judge(&mut self, _: &E) {}
+}
+
+/// The law `A` run over a list's entries as the scan that counts them reads
+/// them, one at a time, so that the list it makes is held to its law without
+/// being read again (docs/adr/0065 §6 R8).
+///
+/// A view's scan decodes each entry once, to check it and count it; running
+/// the law there is a step of the automaton on the entry it has in hand. Made
+/// after the scan from the list the scan counted, [`Self::lawful`] is the
+/// only other way than [`Lawful::new`] to hold one, and it holds the list to
+/// the same law: the entries were the ones the scan stepped, and their number
+/// is the list's.
+pub struct Judging<A: LawOver<E>, E: ?Sized> {
+    start: A::Start,
+    state: Option<A::State>,
+    judged: usize,
+    entries: PhantomData<fn(&E)>,
+}
+
+impl<A: LawOver<E>, E: ?Sized> Judging<A, E> {
+    /// The law run from `start`, before the scan reads its first entry.
+    pub fn new(start: A::Start) -> Self {
+        Self {
+            start,
+            state: Some(A::start(start)),
+            judged: 0,
+            entries: PhantomData,
+        }
+    }
+
+    /// The step of the law over `entry`, the next entry of the list; once an
+    /// entry breaks the law, every later step leaves it broken.
+    #[inline]
+    pub fn step(&mut self, entry: &E) {
+        self.state = self.state.and_then(|state| A::step(state, entry));
+        self.judged += 1;
+    }
+
+    /// `list` held to the law, the list the scan made of the entries it
+    /// stepped; `None` where an entry broke the law or the list holds another
+    /// number of entries than were stepped, which the scan's caller refuses as
+    /// the law's mismatch, as [`Lawful::new`]'s refusal is.
+    pub fn lawful<L: Counted>(self, list: L) -> Option<Lawful<L, A>> {
+        (self.state.is_some() && Counted::count(&list) == self.judged).then_some(Lawful {
+            start: self.start,
+            list,
+            law: PhantomData,
+        })
+    }
+}
+
+impl<A: LawOver<E>, E: ?Sized> Judge<E> for Judging<A, E> {
+    #[inline(always)]
+    fn judge(&mut self, entry: &E) {
+        self.step(entry);
+    }
+}
+
 impl<L, A: Law> Deref for Lawful<L, A> {
     type Target = L;
 
@@ -560,6 +633,50 @@ mod tests {
         let mixed = [e(true, 1), e(false, 2)];
         assert!(Lawful::<&[Entry], Every>::new(true, &mixed[..]).is_none());
         assert!(Lawful::<&[Entry], Every>::new(false, &mixed[..]).is_none());
+    }
+
+    /// The law judged entry by entry as a scan reads them answers what
+    /// [`Lawful::new`] answers of the same list, and holds the list the scan
+    /// counted only where the count is the entries it stepped.
+    #[test]
+    fn a_law_judged_as_the_entries_are_read_answers_as_the_list_is_checked() {
+        fn judged<A: LawOver<Entry>>(start: A::Start, entries: &[Entry]) -> Option<A::Start> {
+            let mut judging = Judging::<A, Entry>::new(start);
+            for entry in entries {
+                Judge::judge(&mut judging, entry);
+            }
+            judging.lawful(entries).map(|lawful| lawful.start())
+        }
+        let cases: [&[Entry]; 6] = [
+            &[],
+            &[e(false, 4), e(true, 1), e(false, 4), e(true, 4), e(true, 2)],
+            &[e(true, 1)],
+            &[e(false, 1), e(true, 2)],
+            &[e(false, 4), e(true, 7), e(true, 2)],
+            &[e(true, 1), e(true, 2)],
+        ];
+        for entries in cases {
+            assert_eq!(
+                judged::<After>((), entries),
+                Lawful::<&[Entry], After>::new((), entries).map(|l| l.start()),
+                "{entries:?}"
+            );
+            for start in [false, true] {
+                assert_eq!(
+                    judged::<Every>(start, entries),
+                    Lawful::<&[Entry], Every>::new(start, entries).map(|l| l.start()),
+                    "{start} {entries:?}"
+                );
+            }
+        }
+        // A list of other entries than were stepped is not held, even where
+        // the entries stepped follow the law.
+        let mut judging = Judging::<Every, Entry>::new(true);
+        judging.step(&e(true, 1));
+        let two = [e(true, 1), e(true, 2)];
+        assert!(judging.lawful(&two[..]).is_none());
+        // A list with no law judges nothing.
+        Judge::<Entry>::judge(&mut (), &e(true, 1));
     }
 
     #[test]

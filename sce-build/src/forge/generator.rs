@@ -15837,7 +15837,10 @@ fn render_codec(
                                     entry: &entry,
                                     inputs: &repeat_thread.inputs,
                                     decode_arg: &repeat_thread.decode_arg,
-                                    law_start: law_start.as_deref(),
+                                    law: rust_view::ViewLaw::of(
+                                        law.as_deref(),
+                                        law_start.as_deref(),
+                                    ),
                                     site,
                                 })
                                 .into(),
@@ -16122,7 +16125,7 @@ fn render_codec(
                                 entry: &entry,
                                 inputs: &entry_thread.inputs,
                                 decode_arg: &entry_thread.decode_arg,
-                                law_start: law_start.as_deref(),
+                                law: rust_view::ViewLaw::of(law.as_deref(), law_start.as_deref()),
                                 site,
                             };
                             // How the list reads an entry, and what it carries from

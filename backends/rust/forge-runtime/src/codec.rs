@@ -342,7 +342,8 @@ pub use crate::membership::{
 pub use crate::membership::{decode_chain_in, decode_placed_in};
 // A list whose entries say their inputs by a law (docs/adr/0065 §6 R8).
 pub use crate::law::{
-    try_collect_lawful, AfterKey, Follows, Law, LawOver, Lawful, LawfulWalk, Says, Uniform,
+    try_collect_lawful, AfterKey, Follows, Judge, Judging, Law, LawOver, Lawful, LawfulWalk, Says,
+    Uniform,
 };
 
 /// `result` with a refusal for a container past its capacity set aside in

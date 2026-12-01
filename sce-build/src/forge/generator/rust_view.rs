@@ -657,16 +657,61 @@ pub(super) struct ViewList<'a> {
     /// joined (see [`EmbedThreadArgs`]).
     pub inputs: &'a [ThreadInput],
     pub decode_arg: &'a str,
-    /// The start the list is held to its law from (`rust_law_start`;
-    /// docs/adr/0065 §6 R8), `None` for a list with no law.
-    pub law_start: Option<&'a str>,
+    /// The law the list is held to and the start it is held from
+    /// (docs/adr/0065 §6 R8), `None` for a list with no law.
+    pub law: Option<ViewLaw<'a>>,
     /// Where the body that holds the list reads its entries: a scan of a list
     /// a body on the build's hot path holds reads each entry by its form held
     /// in place (docs/adr/0140).
     pub site: ReadSite,
 }
 
+/// The law a list of a view is held to: judged by the scan as it reads each
+/// entry, so the list is made from that judgement and not read again
+/// (`Judging`, docs/adr/0065 §6 R8).
+#[derive(Debug, Clone, Copy)]
+pub(super) struct ViewLaw<'a> {
+    /// The law's type (`rust_source::law_type`).
+    pub ty: &'a str,
+    /// The start the list is held to it from (`rust_law_start`).
+    pub start: &'a str,
+}
+
+impl<'a> ViewLaw<'a> {
+    /// The law of a list from its type and its start, each `None` for a list
+    /// with no law; a list has both or neither.
+    pub fn of(ty: Option<&'a str>, start: Option<&'a str>) -> Option<Self> {
+        match (ty, start) {
+            (Some(ty), Some(start)) => Some(Self { ty, start }),
+            (None, None) => None,
+            _ => unreachable!("a list's law has a type exactly where it has a start"),
+        }
+    }
+}
+
 impl ViewList<'_> {
+    /// What the scan opens with where the list has a law: the judgement it
+    /// hands each entry it counts, from the list's start.
+    fn judging(&self) -> String {
+        match self.law {
+            Some(law) => format!(
+                "let mut _law = {RUNTIME_CODEC}::Judging::<{ty}, _>::new({start});\n            ",
+                ty = law.ty,
+                start = law.start,
+            ),
+            None => String::new(),
+        }
+    }
+
+    /// What the runtime's scan of a chain hands each entry it counts to.
+    fn judge(&self) -> &'static str {
+        if self.law.is_some() {
+            "&mut _law"
+        } else {
+            "&mut ()"
+        }
+    }
+
     fn id(&self) -> String {
         codec_field_decode_local(&self.field.id, crate::generator::Language::Rust)
     }
@@ -709,9 +754,11 @@ impl ViewList<'_> {
         };
         // Each entry the scan read was read under the start, so the list follows
         // its law and this refusal is never reached either (docs/adr/0065 §6 R8).
-        match self.law_start {
-            Some(start) => format!(
-                "{bounded}.and_then(|_l| {RUNTIME_CODEC}::Lawful::new({start}, _l).ok_or(CodecError::PresentIfMismatch))"
+        // The scan judged each entry as it read it, so the list is held to its
+        // law from that judgement and not read again.
+        match self.law {
+            Some(_) => format!(
+                "{bounded}.and_then(|_l| _law.lawful(_l).ok_or(CodecError::PresentIfMismatch))"
             ),
             None => bounded,
         }
@@ -773,6 +820,19 @@ pub(super) fn repeat_decode_stmt(list: &ViewList) -> String {
         _ => unreachable!("a view repeat statement is made for a repeat field"),
     };
     let scan = |indent: &str, head: &str| {
+        // A list held to a law hands each entry it counts to the judgement of
+        // it, as the runtime's scan of a chain does (docs/adr/0065 §6 R8).
+        let call = format!("{entry}::read_with{held}(cursor{decode_arg}, _hook)");
+        let read = if list.law.is_some() {
+            format!(
+                "let _e = {call};\n{indent}    \
+                 if !cursor.failed() {{\n{indent}        \
+                     _law.step(&_e);\n{indent}    \
+                 }}"
+            )
+        } else {
+            format!("{call};")
+        };
         // A list the protocol bounds by nothing has no entry past its bound
         // (docs/adr/0077 §7).
         let past = max_count
@@ -791,11 +851,12 @@ pub(super) fn repeat_decode_stmt(list: &ViewList) -> String {
                  if cursor.failed() {{\n{indent}        \
                      break;\n{indent}    \
                  }}\n{indent}    \
-                 {past}{entry}::read_with{held}(cursor{decode_arg}, _hook);\n{indent}    \
+                 {past}{read}\n{indent}    \
                  {SCAN_COUNT}\n{indent}\
              }}"
         )
     };
+    let judging = list.judging();
     let value = list.value();
     match &field.present_if {
         None => {
@@ -819,7 +880,7 @@ pub(super) fn repeat_decode_stmt(list: &ViewList) -> String {
             format!(
                 "{{\n            \
                      {guard}{SCAN_OPEN}\n            \
-                     {scan}\n            \
+                     {judging}{scan}\n            \
                      _out.{id} = {value};\n        \
                  }}"
             )
@@ -858,7 +919,7 @@ pub(super) fn repeat_decode_stmt(list: &ViewList) -> String {
             format!(
                 "{open} {{\n            \
                      {count_decl}{SCAN_OPEN}\n            \
-                     {scan}\n            \
+                     {judging}{scan}\n            \
                      _out.{id} = {value};\n        \
                  }} else {{\n            \
                      _out.{id} = None;\n        \
@@ -1208,17 +1269,20 @@ pub(super) fn tlv_chain_decode_stmt(list: &ViewList, chain: &ViewChain) -> Strin
     let inputs = list.inputs.len();
     let call = match by {
         ScanBy::Table(table) => format!(
-            "{RUNTIME_CODEC}::walk_chain_with::<{walk}, _, {inputs}>(cursor, &{table}, _hook, {RUNTIME_CODEC}::ChainScan {{ args: [{args}] }})",
+            "{RUNTIME_CODEC}::walk_chain_with::<{walk}, _, _, {inputs}>(cursor, &{table}, _hook, {RUNTIME_CODEC}::ChainScan {{ args: [{args}] }}, {judge})",
             args = list.start_args(),
+            judge = list.judge(),
         ),
         ScanBy::Rule(rule) => format!(
-            "{RUNTIME_CODEC}::walk_chain::<{walk}, {rule}, _, {inputs}>(cursor, _hook, {RUNTIME_CODEC}::ChainScan {{ args: [{args}] }})",
+            "{RUNTIME_CODEC}::walk_chain::<{walk}, {rule}, _, _, {inputs}>(cursor, _hook, {RUNTIME_CODEC}::ChainScan {{ args: [{args}] }}, {judge})",
             args = list.start_args(),
+            judge = list.judge(),
         ),
     };
+    let judging = list.judging();
     let scan = format!(
         "let _rest = cursor.rest();\n            \
-         let _count = {call};\n            \
+         {judging}let _count = {call};\n            \
          _out.{id} = {value};"
     );
     match &field.present_if {

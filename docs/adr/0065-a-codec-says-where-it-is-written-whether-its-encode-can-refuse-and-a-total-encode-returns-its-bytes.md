@@ -610,6 +610,18 @@ tree, and the declarations it makes untrue are removed in the same commit, as §
   import binds still declares one, since there the flag has a second derivation and the chain keeps its check. The
   tree's codecs that still declare `may-fail` are the four content-line codecs (ADR 0077 §3) and `some_arms_say_parent`.
 
+  *Amended 2026-12-01: a view's scan judges the law.* A view's scan reads each entry of a lawful list once, to check
+  it and count it, and then made the list by `Lawful::new`, which walked the list again to run the automaton: every
+  entry was decoded twice, and the second walk was a copy of the entry's read without the hook, linked for that check
+  alone (a consumer measured 969 bytes for one chain beside the 896 of the hooked read). The scan now runs the
+  automaton on each entry as it counts it: the runtime's `Judging<A, E>` steps the law, `walk_chain` and
+  `walk_chain_with` hand it each entry they count (`()` for a list with no law), a repeat's loop steps it after the
+  entry's read, and `Judging::lawful` makes the `Lawful` list from that judgement where every step held and the
+  list counts the entries stepped. It is the second way to hold one, beside `Lawful::new`, and it holds the list to
+  the same law. The refusal is the same `PresentIfMismatch`, recorded after the scan as before, so a frame's first
+  refusal does not move. The eager decode and the source interface are unchanged: their lists are held in memory, and
+  `Lawful::new` runs over them without decoding anything.
+
 A source made of refined types cannot be refused, but the refinement leaves the trait shape alone. A consumer that
 implements `XSource` on its own type returns refined values from the same accessors.
 

@@ -467,11 +467,21 @@ fn a_view_scans_a_chain_by_one_call_of_the_runtime_with_its_walk() {
     let code = rust_of("codec_chain_prev_carrier");
     let body = flat(view_read("codec_chain_prev_carrier", &code));
     let said = format!(
-        "{RUNTIME}walk_chain::<CodecChainPrevCarrierEntriesWalk, CodecChainPrevCarrierEntriesChain, _, 2>(cursor, _hook, {RUNTIME}ChainScan {{ args: [0, head & 0x1] }});"
+        "{RUNTIME}walk_chain::<CodecChainPrevCarrierEntriesWalk, CodecChainPrevCarrierEntriesChain, _, _, 2>(cursor, _hook, {RUNTIME}ChainScan {{ args: [0, head & 0x1] }}, &mut _law);"
     );
     assert!(
         body.contains(&said),
         "codec_chain_prev_carrier's view does not hand the scan `{said}`:\n{body}"
+    );
+    // The list's law is judged by the scan as it reads each entry, and the list
+    // is held to it from that judgement: no read of the list again, by a walk
+    // of its own, to check it (docs/adr/0065 §6 R8).
+    let judging = format!(
+        "let mut _law = {RUNTIME}Judging::<CodecChainPrevCarrierEntriesLaw, _>::new(((head & 0x1) != 0, (),));"
+    );
+    assert!(
+        body.contains(&judging) && body.contains("_law.lawful(_l)") && !body.contains("Lawful::new("),
+        "codec_chain_prev_carrier's view does not hold its list to its law by the scan's judgement:\n{body}"
     );
     // The scan reads where the chain ends off the rule the eager read reads it
     // off, of the entry as the walk reads it, and the site its entries are shown

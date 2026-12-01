@@ -600,8 +600,9 @@ impl<'a> CodecChainPrevGatedView<'a> {
         let entries: Option<::sce_forge_runtime::codec::Lawful<Bounded<ListView<'a, CodecChainPrevGatedEntriesWalk, 2>, 4, 1>, CodecChainPrevGatedEntriesLaw>>;
         if (head & 0x02u8) != 0 {
             let _rest = cursor.rest();
-            let _count = ::sce_forge_runtime::codec::walk_chain::<CodecChainPrevGatedEntriesWalk, CodecChainPrevGatedEntriesChain, _, 2>(cursor, _hook, ::sce_forge_runtime::codec::ChainScan { args: [0, head & 0x1] });
-            entries = cursor.settle(Bounded::new(ListView::new(_rest, _count, [0, head & 0x1])).ok_or(CodecError::TooManyElements).and_then(|_l| ::sce_forge_runtime::codec::Lawful::new(((head & 0x1) != 0, (),), _l).ok_or(CodecError::PresentIfMismatch)).map(Some));
+            let mut _law = ::sce_forge_runtime::codec::Judging::<CodecChainPrevGatedEntriesLaw, _>::new(((head & 0x1) != 0, (),));
+            let _count = ::sce_forge_runtime::codec::walk_chain::<CodecChainPrevGatedEntriesWalk, CodecChainPrevGatedEntriesChain, _, _, 2>(cursor, _hook, ::sce_forge_runtime::codec::ChainScan { args: [0, head & 0x1] }, &mut _law);
+            entries = cursor.settle(Bounded::new(ListView::new(_rest, _count, [0, head & 0x1])).ok_or(CodecError::TooManyElements).and_then(|_l| _law.lawful(_l).ok_or(CodecError::PresentIfMismatch)).map(Some));
         } else {
             entries = None;
         }
