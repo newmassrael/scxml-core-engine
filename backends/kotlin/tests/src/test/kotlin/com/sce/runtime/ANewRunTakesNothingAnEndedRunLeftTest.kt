@@ -23,7 +23,7 @@
 //     waiting         its entry sends leftover a second ahead; finish -> done
 //     spinA, spinB    eventless into each other
 //     moved
-//     done (final)
+//     done (final)  its entry ends the run
 
 package com.sce.runtime
 
@@ -96,7 +96,14 @@ private class NewRunMachine(
     }
 
     override fun onEntry(state: NewRunState, isDefaultEntry: Boolean) {
-        if (state == NewRunState.Waiting) scheduleSend("late", 1000L, NewRunEvent.Leftover)
+        when (state) {
+            NewRunState.Waiting -> scheduleSend("late", 1000L, NewRunEvent.Leftover)
+            // The entry of a top-level final ends the run, as the entry a
+            // generated machine writes for one does; the engine does not end a
+            // run on [isFinalState] alone.
+            NewRunState.Done -> markFinalStateReached()
+            else -> Unit
+        }
     }
 
     override fun onExit(state: NewRunState) {
