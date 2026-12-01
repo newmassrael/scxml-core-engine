@@ -303,7 +303,8 @@ type Engine[S comparable, E comparable] struct {
 	// loop again, so without this the ceiling is not a ceiling: each call
 	// would re-enter the inner loop with the chain it just refused, walk it to
 	// the budget again, and count each refusal separately. Cleared where the
-	// algorithm starts a macrostep, which is the external dequeue.
+	// algorithm starts a macrostep, which is the external dequeue, and where a
+	// run starts (Initialize).
 	macrostepTruncated bool
 
 	// donedataAtFinal is the §scxml-5.5 + 6.3.1 stashed donedata payload
@@ -459,6 +460,24 @@ func (e *Engine[S, E]) Initialize() error {
 	// see beginTurn for what reading the clock per <send> did to two of them.
 	opened := e.beginTurn()
 	defer e.endTurn(opened)
+
+	// docs/adr/0132: a run starts with nothing waiting. What an ended run left
+	// in the delayed-send queue is that run's own, which a new run is not
+	// delivered, and the events its internal queue still held are that run's
+	// own for the same reason: a run that ended in a top-level <final> with
+	// events raised, or was stopped with its <onexit> raising or in a macrostep
+	// its budget cut short, leaves them there, and a new run is delivered none.
+	// The macrostep the start begins has its whole budget, nothing of it
+	// stopped, and no error chain under way. The counts of macrosteps stopped
+	// at the budget and of the errors refused are the engine's over its life
+	// and are kept. Emptied before the datamodel is, as Appendix D's interpret
+	// makes the queues before it initialises the datamodel: the error.execution
+	// a failing <data> raises below is the new run's own, which it takes.
+	e.scheduler = NewPullScheduler[E]()
+	e.internalQueue.Clear()
+	e.macrostepMicrostepsTaken = 0
+	e.macrostepTruncated = false
+	e.errorCascadeDepth = 0
 
 	// §scxml-5.3: Initialize datamodel before any state entry. It establishes
 	// the script session first, and a session that cannot be established
