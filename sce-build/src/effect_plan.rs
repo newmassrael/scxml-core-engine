@@ -606,8 +606,7 @@ fn binds_the_event(action: &Action) -> bool {
     .into_iter()
     .any(|text| reaches_the_engine(text))
         || action
-            .elseif_branches
-            .iter()
+            .branch_conditions()
             .any(|branch| reaches_the_engine(&branch.native_cond))
         || action
             .nested_blocks()

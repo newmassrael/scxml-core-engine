@@ -1484,6 +1484,15 @@ impl Action {
     pub fn branch_conditions_mut(&mut self) -> impl Iterator<Item = &mut ElseIfBranch> {
         self.elseif_branches.iter_mut()
     }
+
+    /// Each `<elseif>` branch of this `<if>`, for a pass that reads how a
+    /// branch's CONDITION lowers (a native condition the generated code
+    /// hands to the engine), for the reason [`Self::branch_conditions_mut`]
+    /// is here: a condition is not a block, and a reader naming the field
+    /// would be a second definition of what lies inside an action.
+    pub fn branch_conditions(&self) -> impl Iterator<Item = &ElseIfBranch> {
+        self.elseif_branches.iter()
+    }
 }
 
 /// §scxml-6.2.4: Send parameter
