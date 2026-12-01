@@ -6303,4 +6303,155 @@ mod tests {
              \x20       const uint16_t _d_inner_size = static_cast<uint16_t>(_k_inner.position());\n",
         );
     }
+
+    /// A tag that leaves flags out (docs/adr/0100 §1.1) is matched with their
+    /// bits cleared, and held so by the default arm; the encode reads the arm's
+    /// tag once and writes it into the bits it covers, the excepted flag `Z`
+    /// kept the value's or a parent's, and no flag the tag covers set by one.
+    #[test]
+    fn a_tag_that_leaves_flags_out_is_matched_masked_and_written_into_its_covered_bits() {
+        let stem = "codec_variant_tag_except_plain";
+        let code = cpp_of(stem);
+        holds(
+            stem,
+            &code,
+            "        switch (static_cast<uint8_t>(header & 0x7F)) {\n",
+        );
+        holds(
+            stem,
+            &code,
+            "/*tag=*/static_cast<uint8_t>(header & 0x7F),\n",
+        );
+        holds(
+            stem,
+            &code,
+            "        _f_header = (_f_header & ~0x7Full) | (_t_body & 0x7Full);\n",
+        );
+        assert_eq!(
+            code.matches("std::uint64_t _t_body = 0;").count(),
+            1,
+            "{stem}: the tag is read once for the three flags it covers:\n{code}"
+        );
+        holds(stem, &code, "    std::optional<bool> header_z;\n");
+        assert!(
+            !code.contains("std::optional<bool> header_m;"),
+            "{stem}: a flag the tag covers is the arm's, and no parent sets it:\n{code}"
+        );
+    }
+
+    /// A dispatch at an arm and at the default arm outside the tag (docs/adr/0100
+    /// §1.2) hands the body the bits of its flag on decode, and the encode fills
+    /// the flag from the arm the body holds, read as an embed's body is, only
+    /// where the value holds an arm that dispatches it.
+    #[test]
+    fn a_dispatch_at_an_arm_outside_the_tag_is_derived_from_the_body_s_arm() {
+        let stem = "codec_variant_dispatch_at_arm";
+        let code = cpp_of(stem);
+        let body = "::SCE::Generated::CodecVariantTagExceptByEnc";
+        holds(
+            stem,
+            &code,
+            &format!(
+                "{body}::CodecVariantTagExceptByEnc::decode(cursor, \
+                 static_cast<std::uint8_t>((header >> 4) & 0x3));\n"
+            ),
+        );
+        holds(stem, &code, "        bool _p_header_enc_said = false;\n");
+        holds(
+            stem,
+            &code,
+            &format!(
+                "            case 1: {{\n\
+                 \x20               const auto& _v = {body}::source::body(*std::get_if<1>(&_r_body));\n"
+            ),
+        );
+        holds(
+            stem,
+            &code,
+            &format!(
+                "            case 2: {{\n\
+                 \x20               const auto& _v = {body}::source::body(std::get_if<2>(&_r_body)->body);\n"
+            ),
+        );
+        holds(
+            stem,
+            &code,
+            "                    case 3: _p_header_enc |= static_cast<std::uint64_t>(std::get_if<3>(&_v)->tag) & 0x3ull; break;\n",
+        );
+        holds(stem, &code, "                _p_header_enc_said = true;\n");
+        holds(
+            stem,
+            &code,
+            "        if (_p_header_enc_said) {\n            _f_header = (_f_header & ~0x30ull) | (_p_header_enc << 4);\n        }\n",
+        );
+    }
+
+    /// A dispatch inside the tag (docs/adr/0100 §1.2): a known arm holds the one
+    /// inner arm the tag names, decoded and written as that arm's codec, and the
+    /// default arm is the pair of its tag and its body, made by `make`, which
+    /// refuses a tag an arm names or one with an excepted bit and a body whose
+    /// arm the tag's bits do not name; the decode makes the pair it read.
+    #[test]
+    fn a_dispatch_inside_the_tag_holds_the_inner_arm_and_the_checked_pair() {
+        let stem = "codec_variant_tag_except";
+        let code = cpp_of(stem);
+        let pair = "CodecVariantTagExceptDefaultArm<::SCE::Generated::CodecVariantTagExceptByEnc::CodecVariantTagExceptByEnc>";
+        holds(
+            stem,
+            &code,
+            "            case 4: {\n                auto _arm = \
+             ::SCE::Generated::CodecVariantTagExceptUnit::CodecVariantTagExceptUnit::decode(cursor);\n",
+        );
+        holds(
+            stem,
+            &code,
+            "template <class B>\nclass CodecVariantTagExceptDefaultArm {\n",
+        );
+        holds(
+            stem,
+            &code,
+            "    [[nodiscard]] static std::optional<CodecVariantTagExceptDefaultArm> make(uint8_t tag, B body) {\n\
+             \x20       if ((static_cast<std::uint64_t>(tag) & 0x80ull) != 0) return std::nullopt;\n\
+             \x20       switch (tag) {\n\
+             \x20           case 0x4:\n\
+             \x20           case 0x21:\n\
+             \x20           case 0x33:\n\
+             \x20           case 0x42:\n\
+             \x20               return std::nullopt;\n",
+        );
+        holds(
+            stem,
+            &code,
+            "        if (_named != ((static_cast<std::uint64_t>(tag) >> 5) & 0x3ull)) return std::nullopt;\n",
+        );
+        holds(stem, &code, &format!("    {pair}\n>;\n"));
+        holds(
+            stem,
+            &code,
+            &format!(
+                "                body = {pair}(static_cast<uint8_t>(header & 0x7F), std::move(*_arm));\n"
+            ),
+        );
+        holds(
+            stem,
+            &code,
+            "::decode(cursor, static_cast<std::uint8_t>((header >> 5) & 0x3));\n",
+        );
+        holds(
+            stem,
+            &code,
+            "            case 4: _t_body = static_cast<std::uint64_t>(std::get_if<4>(&_r_body)->tag()); break;\n",
+        );
+        holds(
+            stem,
+            &code,
+            "struct is_default_arm<CodecVariantTagExceptDefaultArm<B>> : \
+             ::SCE::Generated::CodecVariantTagExceptByEnc::is_source<B> {};\n",
+        );
+        holds(
+            stem,
+            &code,
+            "::Wire::encode_source(std::get_if<4>(&_r_body)->body(), w); _e) return _e;\n",
+        );
+    }
 }

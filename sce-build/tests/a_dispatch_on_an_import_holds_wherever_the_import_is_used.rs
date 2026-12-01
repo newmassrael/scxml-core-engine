@@ -250,7 +250,7 @@ fn a_backend_that_does_not_print_a_dispatch_at_an_arm_refuses_it_by_name() {
     let docs = Documents::new("by_name");
     docs.write("ext_body_by_enc", &body_by_enc(""));
     let text = dispatch_at_arm(HDR, AT_ARM, AT_DEFAULT);
-    for lang in [Language::Cpp, Language::C11, Language::Go, Language::Swift] {
+    for lang in [Language::C11, Language::Go, Language::Swift] {
         let detail = refused_by_name(compile(&docs, "dispatch_at_arm", &text, lang));
         assert!(
             detail.contains(
@@ -262,7 +262,7 @@ fn a_backend_that_does_not_print_a_dispatch_at_an_arm_refuses_it_by_name() {
     // A body whose tag its caller supplies, at an arm with no dispatch: the
     // body's default="true" arm is the one its decode is handed.
     let text = dispatch_at_arm(HDR, "", "");
-    let detail = refused_by_name(compile(&docs, "dispatch_at_arm", &text, Language::Cpp));
+    let detail = refused_by_name(compile(&docs, "dispatch_at_arm", &text, Language::Swift));
     assert!(
         detail.contains(
             "the arm value=0x2, whose body 'body' is a variant whose tag its caller supplies"
@@ -322,6 +322,52 @@ fn python_prints_a_dispatch_at_an_arm_and_at_the_default_arm() {
     );
     // The flag lies outside the tag, so the default arm holds no checked pair.
     assert!(!text.contains("DefaultPair"), "{text}");
+}
+
+/// The C++ backend prints a dispatch at an arm and at the default arm outside
+/// the tag: the decode hands each body the bits of its flag, or the tag of the
+/// body's `default="true"` arm where the import declares no dispatch, as an
+/// embed's is handed; the encode fills each flag from the arm the body holds,
+/// only where the value holds the arm that dispatches it.
+#[test]
+fn the_cpp_backend_hands_a_body_at_an_arm_its_bits_and_derives_them_from_its_arm() {
+    let docs = Documents::new("cpp_outside");
+    docs.write("ext_body_by_enc", &body_by_enc(""));
+    let code = generated(
+        &docs,
+        "dispatch_at_arm",
+        &dispatch_at_arm(HDR, AT_ARM, AT_DEFAULT),
+        Language::Cpp,
+    );
+    let decode = "::SCE::Generated::ExtBodyByEnc::ExtBodyByEnc::decode(cursor, ";
+    for bits in [
+        "static_cast<std::uint8_t>((hdr >> 0) & 0x3)",
+        "static_cast<std::uint8_t>((hdr >> 2) & 0x3)",
+    ] {
+        assert!(
+            code.contains(&format!("{decode}{bits});")),
+            "{bits}:\n{code}"
+        );
+    }
+    for said in [
+        "        bool _p_hdr_enc_said = false;\n",
+        "        bool _p_hdr_alt_said = false;\n",
+        "        if (_p_hdr_enc_said) {\n",
+        "        if (_p_hdr_alt_said) {\n",
+    ] {
+        assert!(code.contains(said), "{said}:\n{code}");
+    }
+    // No dispatch: the tag of the body's default="true" arm, 0x0.
+    let code = generated(
+        &docs,
+        "dispatch_at_arm",
+        &dispatch_at_arm(HDR, "", ""),
+        Language::Cpp,
+    );
+    assert!(
+        code.contains(&format!("{decode}static_cast<std::uint8_t>(0x0));")),
+        "{code}"
+    );
 }
 
 #[test]
@@ -462,12 +508,19 @@ fn a_dispatch_inside_the_tag_at_the_default_names_every_encoding_it_is_handed() 
         "a dispatch inside the tag is not a second derivation"
     );
     assert!(roles.ambiguous().is_empty(), "{:?}", roles.ambiguous());
-    // Every backend but Rust refuses the tag that leaves flags out by name.
-    let detail = refused_by_name(compile(&docs, "push_ext_entry", &entry(""), Language::Cpp));
+    // A backend that does not print identity dispatch refuses the tag that
+    // leaves flags out by name; the C++ backend prints it.
+    let detail = refused_by_name(compile(
+        &docs,
+        "push_ext_entry",
+        &entry(""),
+        Language::Swift,
+    ));
     assert!(
         detail.contains(r#"a <sce:variant tag="header" tag-except="header.Z">"#),
         "{detail}"
     );
+    generated(&docs, "push_ext_entry", &entry(""), Language::Cpp);
 
     // A body with a catch-all takes the value no arm names: the validators
     // pass it, and the backend's refusal by name is what is left.
@@ -475,8 +528,14 @@ fn a_dispatch_inside_the_tag_at_the_default_names_every_encoding_it_is_handed() 
         "ext_body_by_enc",
         &body_by_enc(r#"<sce:default type="reserved"/>"#),
     );
-    let detail = refused_by_name(compile(&docs, "push_ext_entry", &entry(""), Language::Cpp));
+    let detail = refused_by_name(compile(
+        &docs,
+        "push_ext_entry",
+        &entry(""),
+        Language::Swift,
+    ));
     assert!(detail.contains("tag-except"), "{detail}");
+    generated(&docs, "push_ext_entry", &entry(""), Language::Cpp);
 }
 
 #[test]

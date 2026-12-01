@@ -376,6 +376,17 @@ fn resources() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/resources")
 }
 
+/// The backends that print identity dispatch (docs/adr/0100 §1.1, §1.2).
+fn printing() -> Vec<sce_build::generator::Language> {
+    use sce_build::generator::Language;
+    vec![
+        Language::Rust,
+        Language::Python,
+        Language::Kotlin,
+        Language::Cpp,
+    ]
+}
+
 /// Every backend that does not print identity dispatch yet, each with the
 /// options its generation names: Go qualifies every import by its module.
 fn refusing() -> Vec<(
@@ -383,7 +394,7 @@ fn refusing() -> Vec<(
     sce_build::ForgeCompileOptions,
 )> {
     use sce_build::generator::Language;
-    [Language::Cpp, Language::C11, Language::Go, Language::Swift]
+    [Language::C11, Language::Go, Language::Swift]
         .into_iter()
         .map(|lang| {
             let options = sce_build::ForgeCompileOptions {
@@ -430,13 +441,9 @@ fn a_codec_that_holds_a_tag_except_codec_is_refused_where_that_codec_is() {
             .expect("the chain is a codec");
         assert_eq!(scheduled.as_deref(), Some(detail.as_str()), "{lang:?}");
     }
-    // Rust, Python and Kotlin print the construct, and so the chain that holds it.
+    // Every backend that prints the construct prints the chain that holds it.
     let options = sce_build::ForgeCompileOptions::default();
-    for lang in [
-        sce_build::generator::Language::Rust,
-        sce_build::generator::Language::Python,
-        sce_build::generator::Language::Kotlin,
-    ] {
+    for lang in printing() {
         if let Err(refused) = sce_build::compile_forge_file(&chain, lang, &[], &options) {
             panic!(
                 "{lang:?} prints the chain of tag-except entries: {:?}",

@@ -29970,7 +29970,7 @@ pub(crate) fn collect_parent_tag_derivations(
 
 /// Whether the backend of `lang` prints the constructs of identity dispatch
 /// (docs/adr/0100 §1.1, §1.2): a tag that leaves flags out, and a dispatch at
-/// an arm or at the `<sce:default>` arm. The Rust, Python and Kotlin printers print
+/// an arm or at the `<sce:default>` arm. The Rust, Python, Kotlin and C++ printers print
 /// them, from the plan's facts ([`crate::forge::codec_constraints::TagPartition`],
 /// [`crate::forge::codec_constraints::body_uses`],
 /// [`crate::forge::codec_constraints::DispatchBits`]), Kotlin in the encode it
@@ -29984,6 +29984,7 @@ pub(crate) fn prints_identity_dispatch(lang: crate::generator::Language) -> bool
         crate::generator::Language::Rust
             | crate::generator::Language::Python
             | crate::generator::Language::Kotlin
+            | crate::generator::Language::Cpp
     )
 }
 

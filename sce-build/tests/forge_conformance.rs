@@ -30262,3 +30262,74 @@ fn only_an_unread_name_is_said_to_be_unread() {
     assert!(rust.contains("for _ in rows.iter()"), "{rust}");
     assert!(rust.contains("let _ = &spare;"), "{rust}");
 }
+
+// ADR 0100 §1.1 and §1.2 on C++: a variant whose tag leaves flags out, an
+// import's dispatch at an arm and at the default arm, and the bodies they hold.
+#[test]
+fn forge_codec_variant_tag_except_cpp() {
+    assert_standalone_forge("codec_variant_tag_except", "codec_variant_tag_except.h");
+}
+
+#[test]
+fn forge_codec_variant_tag_except_plain_cpp() {
+    assert_standalone_forge(
+        "codec_variant_tag_except_plain",
+        "codec_variant_tag_except_plain.h",
+    );
+}
+
+#[test]
+fn forge_codec_variant_tag_except_chain_cpp() {
+    assert_standalone_forge(
+        "codec_variant_tag_except_chain",
+        "codec_variant_tag_except_chain.h",
+    );
+}
+
+#[test]
+fn forge_codec_variant_dispatch_at_arm_cpp() {
+    assert_standalone_forge(
+        "codec_variant_dispatch_at_arm",
+        "codec_variant_dispatch_at_arm.h",
+    );
+}
+
+#[test]
+fn forge_codec_variant_tag_except_unit_cpp() {
+    assert_standalone_forge(
+        "codec_variant_tag_except_unit",
+        "codec_variant_tag_except_unit.h",
+    );
+}
+
+#[test]
+fn forge_codec_variant_tag_except_qos_cpp() {
+    assert_standalone_forge(
+        "codec_variant_tag_except_qos",
+        "codec_variant_tag_except_qos.h",
+    );
+}
+
+#[test]
+fn forge_codec_variant_tag_except_node_id_cpp() {
+    assert_standalone_forge(
+        "codec_variant_tag_except_node_id",
+        "codec_variant_tag_except_node_id.h",
+    );
+}
+
+#[test]
+fn forge_codec_variant_tag_except_timestamp_cpp() {
+    assert_standalone_forge(
+        "codec_variant_tag_except_timestamp",
+        "codec_variant_tag_except_timestamp.h",
+    );
+}
+
+#[test]
+fn forge_codec_variant_tag_except_by_enc_cpp() {
+    assert_standalone_forge(
+        "codec_variant_tag_except_by_enc",
+        "codec_variant_tag_except_by_enc.h",
+    );
+}
