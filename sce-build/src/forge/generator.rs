@@ -15466,11 +15466,11 @@ fn render_codec(
     // lives in the codec emit ctx (rendered at `encode()` entry); the carrier
     // write lives per-field encode block via `inject_parent_tag_carrier_suffix`
     // below. A backend whose encode is no template's writes no carrier
-    // (`field_encode_blocks`), so it is handed none.
-    // A Kotlin codec printed from its plan derives every parent tag in its
-    // printed encode, a dispatch at an arm among them (docs/adr/0100 §1.2),
-    // and its template writes no carrier, so it is handed none.
-    let parent_tag_derivations = if kotlin_printed.is_some() {
+    // (`field_encode_blocks`), so it is handed none; nor is a Kotlin or a C11
+    // codec printed from its plan, whose printed encode derives each carrier's
+    // bits from the plan, a dispatch at an arm among them (docs/adr/0100
+    // §1.2), and whose template writes no carrier.
+    let parent_tag_derivations = if kotlin_printed.is_some() || c11_printed.is_some() {
         Vec::new()
     } else {
         collect_parent_tag_derivations(m, imports)
@@ -18296,7 +18296,19 @@ fn render_codec(
                     }
                     _ => format!("{c11_carrier_qualifier}{carrier_id}"),
                 };
-                (qualified.clone(), qualified)
+                // docs/adr/0100 §1.1: a tag that leaves flags out is read with
+                // their bits cleared, by the partition's mask.
+                let read = match crate::forge::codec_constraints::TagPartition::of(m)
+                    .filter(crate::forge::codec_constraints::TagPartition::is_masked)
+                {
+                    Some(tag) => format!(
+                        "({})({qualified} & 0x{:X})",
+                        l.type_name(&tag_type),
+                        tag.mask
+                    ),
+                    None => qualified,
+                };
+                (read.clone(), read)
             }
             // docs/adr/0100 §1.1: a tag that leaves flags out is read with their
             // bits cleared, by the partition's mask, parenthesised since the
@@ -30013,7 +30025,10 @@ pub(crate) fn prints_every_codec_construct(lang: crate::generator::Language) -> 
 /// or an arm or the `<sce:default>` arm whose import carries a
 /// `<sce:variant-dispatch>` or whose body is a variant whose tag its caller
 /// supplies; a chain that states which entries it admits (docs/adr/0173
-/// decision 5, [`prints_chain_admission`]); and any of these in a codec it
+/// decision 5, [`prints_chain_admission`]); on C11, which prints identity
+/// dispatch from the encode plan alone, such a construct in a codec whose plan
+/// holds a form its printer does not lower (`c11_source::identity_dispatch_unlowered`),
+/// which the template's encode would write wrong; and any of these in a codec it
 /// imports, at any depth ([`imported_construct_refusal`]). Each is refused by
 /// name and never generated wrong; the conformance schedule reads this same
 /// sentence ([`crate::codec_construct_refusal_file`]), so no lane runs a case
@@ -30030,6 +30045,7 @@ pub(crate) fn codec_construct_refusal(
         .then(|| own_identity_dispatch_refusal(lang, m, imports))
         .flatten()
         .or_else(|| kotlin_unprinted_identity_dispatch(lang, m, imports))
+        .or_else(|| c11_source::identity_dispatch_unlowered(lang, m, imports))
         .or_else(|| {
             (!prints_chain_admission(lang))
                 .then(|| own_chain_admission_refusal(lang, m))
@@ -30208,8 +30224,7 @@ impl ParentTagDerivation {
     /// The embedded field the derivation is of. A backend that prints from
     /// its template asks it only of a codec it renders, and it refuses a
     /// dispatch at an arm before it renders ([`codec_construct_refusal`]);
-    /// the Rust and Python backends, which print one, read the plan and not
-    /// this.
+    /// a backend that prints one reads the plan and not this.
     pub(crate) fn embed_field(&self) -> &str {
         match &self.site {
             crate::forge::codec_constraints::UseSite::Embed { field, .. } => field,

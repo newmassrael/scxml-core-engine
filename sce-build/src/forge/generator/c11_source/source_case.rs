@@ -392,7 +392,10 @@ fn members(
         let inner_at = format!("{variant}.arm.{}.", arm_member(named));
         let inner_id = format!("{id}.");
         let mut arm = SourceCase::empty();
-        held.read(chosen.codec, &mut |arm_plan, _path, held| {
+        // The body is a value of the codec the arm holds: its own, or the one
+        // inner arm's a known arm holds where its body's tag is the arm's own
+        // (docs/adr/0100 §1.2).
+        held.read(&chosen.held, &mut |arm_plan, _path, held| {
             members(
                 arm_plan, body, &inner_at, &inner_id, held, capacities, &mut arm,
             )

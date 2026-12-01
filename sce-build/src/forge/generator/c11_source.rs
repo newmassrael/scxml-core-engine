@@ -20,16 +20,17 @@
 //! uses that it does not print, and such a codec keeps the template's encode
 //! whole, so no codec has two encodes.
 
-use super::rust_source::{gates_label, group_accessor, list_laws};
+use super::rust_source::{gates_label, group_accessor, held_default, list_laws};
 use super::*;
+use crate::forge::codec_constraints::{DispatchBits, UseSite};
 use crate::forge::codec_roles::GateVar;
 use crate::forge::codec_roles::{ElementId, InputSource, InputValue};
 use crate::forge::codec_totality::RefusalKind;
 use crate::forge::encode_failure::EncodeFailure;
 use crate::forge::encode_plan::{
-    Absent, Against, Automaton, Bound, CheckSite, Clause, CodecPlan, Derive, Element, EncodePlan,
-    EntryId, Guard, HandedFrom, InputCheck, Law, Measure, Measured, Narrow, Number, NumberInto,
-    Offset, ParentTag, Presence, TagArm, Value, Write,
+    Absent, Against, ArmDispatch, Automaton, Bound, CheckSite, Clause, CodecPlan, Derive, Element,
+    EncodePlan, EntryId, Guard, HandedFrom, InputCheck, Law, Measure, Measured, Narrow, Number,
+    NumberInto, Offset, ParentTag, Presence, TagArm, Value, Write,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -93,7 +94,9 @@ struct Arms {
 
 /// One arm of [`Arms`].
 struct ArmName {
-    /// The prefix of the symbols of its codec ([`body_prefix`]).
+    /// The prefix of the symbols of the codec it holds ([`body_prefix`]): its
+    /// own, or, for a known arm whose body's tag is the arm's own, the one
+    /// inner arm's that tag names (docs/adr/0100 §1.2, `Arm::held`).
     prefix: String,
     /// The import alias of its codec.
     alias: String,
@@ -118,7 +121,7 @@ impl Arms {
                 .map(|arm| {
                     let named = arm.tag.map(|_| arm.codec);
                     ArmName {
-                        prefix: body_prefix(plan, arm.codec),
+                        prefix: body_prefix(plan, arm.held()),
                         alias: arm.codec.to_string(),
                         kind: arm_kind(&plan.model.name, named),
                         member: arm_member(named),
@@ -346,10 +349,10 @@ fn positional_forms(plan: &EncodePlan<'_>, imports: &[ImportContext]) -> Vec<Str
             ));
         }
         for arm in &plan.arms {
-            if printed_body(imports, arm.codec).is_none() {
+            if printed_body(imports, arm.held()).is_none() {
                 forms.push(format!(
                     "arm `{}`: a codec the C11 backend does not print",
-                    arm.codec
+                    arm.held()
                 ));
             }
             if unbound_handed(plan, arm.codec) {
@@ -1536,6 +1539,7 @@ fn before_encode(
     let arms = Arms::of(plan);
     if variant {
         out.push_str(&declare_body_ref(plan, l, snake, &arms));
+        out.push_str(&default_arm_maker(plan, l, snake, &arms));
     }
     out.push_str(&format!(
         "/* The elements a value of {value} presents, which its encode reads\n \
@@ -2020,6 +2024,11 @@ fn encode_source(plan: &EncodePlan<'_>, l: &LangCtx, snake: &str) -> String {
     // clear state), refused where two of them disagree, and a number its
     // bit-range holds.
     let mut folds: BTreeMap<&str, Vec<Fold>> = BTreeMap::new();
+    // The bits of a carrier a tag that leaves flags out covers, by the
+    // carrier's id (docs/adr/0100 §1.1), and whether the tag of the arm the
+    // value holds has been read into `_t_body`.
+    let mut covered: BTreeMap<&str, u64> = BTreeMap::new();
+    let mut tag_read = false;
     // A number of encoded lengths is counted once the carriers its bodies
     // may be handed are as the encode writes them, below; such a number goes
     // into a field, never into a flag a carrier holds.
@@ -2087,15 +2096,22 @@ fn encode_source(plan: &EncodePlan<'_>, l: &LangCtx, snake: &str) -> String {
             }
             // The tag of the arm the value holds: the one the document gives a
             // known arm, and the one the catch-all holds, into the tag's field
-            // whole or into its flag, masked to the flag's bits.
+            // whole or into its flag, masked to the flag's bits. It is read
+            // once, whatever number of elements it fills: a tag that leaves
+            // flags out fills each flag it covers.
             (element, Derive::VariantTag) => {
-                let held = element_local(l, BODY);
-                let cases =
-                    arms.switch(&format!("{held}.kind"), &arms.all(), |arm| match arm.tag {
-                        Some(tag) => format!("            _t_body = 0x{tag:X}ull;\n"),
-                        None => format!("            _t_body = (uint64_t){held}.default_tag;\n"),
-                    });
-                out.push_str(&format!("    uint64_t _t_body = 0;\n{cases}"));
+                if !tag_read {
+                    tag_read = true;
+                    let held = element_local(l, BODY);
+                    let cases =
+                        arms.switch(&format!("{held}.kind"), &arms.all(), |arm| match arm.tag {
+                            Some(tag) => format!("            _t_body = 0x{tag:X}ull;\n"),
+                            None => {
+                                format!("            _t_body = (uint64_t){held}.default_tag;\n")
+                            }
+                        });
+                    out.push_str(&format!("    uint64_t _t_body = 0;\n{cases}"));
+                }
                 match element {
                     ElementId::Field(id) => {
                         let field = plan
@@ -2110,16 +2126,31 @@ fn encode_source(plan: &EncodePlan<'_>, l: &LangCtx, snake: &str) -> String {
                             derived_local(id)
                         ));
                     }
-                    ElementId::Flag { field, flag } => {
-                        let mask = flag_mask(plan, field, flag);
-                        folds.entry(field.as_str()).or_default().push(Fold {
-                            flag: flag.clone(),
-                            named: element.to_string(),
-                            bits: format!("(_t_body & 0x{mask:X}ull)"),
-                            count: None,
-                            present: None,
-                        });
-                    }
+                    ElementId::Flag { field, flag } => match plan
+                        .tag
+                        .as_ref()
+                        .filter(|tag| tag.is_masked() && tag.field == *field)
+                    {
+                        // docs/adr/0100 §1.1: a flag a tag that leaves flags
+                        // out covers is a piece of the tag, which the carrier
+                        // takes whole into the bits it covers, once, before any
+                        // flag is folded in (`covered`); the bits it leaves out
+                        // stay the source's or their role's.
+                        Some(tag) => {
+                            covered.insert(field.as_str(), tag.mask);
+                            folds.entry(field.as_str()).or_default();
+                        }
+                        None => {
+                            let mask = flag_mask(plan, field, flag);
+                            folds.entry(field.as_str()).or_default().push(Fold {
+                                flag: flag.clone(),
+                                named: element.to_string(),
+                                bits: format!("(_t_body & 0x{mask:X}ull)"),
+                                count: None,
+                                present: None,
+                            });
+                        }
+                    },
                     ElementId::Variant => {
                         unreachable!("a variant's tag is derived into a field or a flag")
                     }
@@ -2130,15 +2161,29 @@ fn encode_source(plan: &EncodePlan<'_>, l: &LangCtx, snake: &str) -> String {
             // from a body a gate leaves out, and where every body is gated
             // and none is there, the bits the value presents.
             (ElementId::Flag { field, flag }, Derive::ParentTag(tag)) => {
-                let local = format!("_p_{}", override_member(l, field, flag));
+                let member = override_member(l, field, flag);
+                let local = format!("_p_{member}");
                 out.push_str(&format!("    uint64_t {local} = 0;\n"));
                 out.push_str(&parent_tag(plan, l, tag, &local));
+                // docs/adr/0100 §1.2: a dispatch at an arm or at the default
+                // arm whose flag lies outside the tag fills it as an embed's
+                // body does, where the value holds that arm.
+                let at_arm = format!("_a_{member}");
+                let dispatched = arm_dispatch_tag(plan, l, &arms, field, flag, &local, &at_arm);
+                if let Some(text) = &dispatched {
+                    out.push_str(text);
+                }
                 folds.entry(field.as_str()).or_default().push(Fold {
                     flag: flag.clone(),
                     named: derived.element.to_string(),
                     bits: local,
                     count: None,
-                    present: parent_tag_said(plan, l, tag),
+                    present: parent_tag_said(
+                        plan,
+                        l,
+                        tag,
+                        dispatched.is_some().then_some(at_arm.as_str()),
+                    ),
                 });
             }
             // A flag of a disjunction that decides a group: what the arm of the
@@ -2192,6 +2237,15 @@ fn encode_source(plan: &EncodePlan<'_>, l: &LangCtx, snake: &str) -> String {
             "    uint64_t {bits} = (uint64_t){};\n",
             element_local(l, &carrier.id)
         ));
+        // A tag that leaves flags out, into the bits it covers and none other:
+        // the catch-all's tag is held as a number (docs/adr/0081 §1.2), and a
+        // bit it holds outside them is no bit of the tag (docs/adr/0100 §1.1),
+        // so the flags the tag leaves out keep their roles.
+        if let Some(mask) = covered.get(carrier_id) {
+            out.push_str(&format!(
+                "    {bits} = ({bits} & ~0x{mask:X}ull) | (_t_body & 0x{mask:X}ull);\n"
+            ));
+        }
         for fold in flags {
             let def = carrier
                 .flags
@@ -2903,8 +2957,10 @@ fn parent_tag(plan: &EncodePlan<'_>, l: &LangCtx, tag: &ParentTag<'_>, local: &s
 /// document gives, masked to the bits the tag fills, and, where `catch_all`,
 /// the tag the catch-all holds, masked to `mask`. An arm the body's codec
 /// compiles under a build feature is a case inside the guard of its macro.
-/// The one reading of a body's arm a derivation from it prints
-/// ([`parent_tag`]).
+/// The one reading of a body's arm every derivation from it prints: an
+/// embedded body's ([`parent_tag`]), an arm's or the default arm's body
+/// outside the tag ([`arm_dispatch_tag`]) and the default arm's pair
+/// ([`default_arm_maker`]) (docs/adr/0100 §1.2).
 fn body_arm_tag(
     prefix: &str,
     held: &str,
@@ -2942,20 +2998,171 @@ fn body_arm_tag(
     )
 }
 
-/// Where every body that fills the flag of `tag` is one a gate may leave out,
-/// the test that one of them is there: with none there, nothing says the flag,
-/// and the carrier keeps the bits the value presents (docs/adr/0065 §6 R4a), as
-/// a decode that read the frame left them. `None` where a body is always
-/// there.
-fn parent_tag_said(plan: &EncodePlan<'_>, l: &LangCtx, tag: &ParentTag<'_>) -> Option<String> {
-    tag.terms
+/// Where nothing that fills the flag of `tag` is always there, the test that
+/// something is: an embedded body a gate may leave out that is there, or,
+/// where `at_arm` names the local a dispatch at an arm sets
+/// ([`arm_dispatch_tag`]), the value holding such an arm. With none there,
+/// nothing says the flag, and the carrier keeps the bits the value presents
+/// (docs/adr/0065 §6 R4a), as a decode that read the frame left them. `None`
+/// where a body is always there.
+fn parent_tag_said(
+    plan: &EncodePlan<'_>,
+    l: &LangCtx,
+    tag: &ParentTag<'_>,
+    at_arm: Option<&str>,
+) -> Option<String> {
+    let mut there = Vec::new();
+    for term in &tag.terms {
+        if plan.presence(term.body) != Presence::Gated {
+            return None;
+        }
+        there.push(format!("{}.present", element_local(l, &term.body.id)));
+    }
+    there.extend(at_arm.map(str::to_string));
+    Some(there.join(" || "))
+}
+
+/// The statements that fill the flag `flag` of `carrier` from the arm the
+/// value holds, where a dispatch at that arm or at the default arm names the
+/// flag and it lies outside the variant's tag (`DispatchBits::Derived`,
+/// docs/adr/0100 §1.2): the tag of the arm the arm's body holds, read off the
+/// source the value presents the body as and or-ed into `local` as an
+/// embedded body's is ([`body_arm_tag`]), and `said` set where the value
+/// holds such an arm; nothing is set where it holds another. `None` where no
+/// arm dispatches the flag. Read from the plan's `arm_dispatches` alone.
+fn arm_dispatch_tag(
+    plan: &EncodePlan<'_>,
+    l: &LangCtx,
+    arms: &Arms,
+    carrier: &str,
+    flag: &str,
+    local: &str,
+    said: &str,
+) -> Option<String> {
+    let sites: Vec<&ArmDispatch<'_>> = plan
+        .arm_dispatches
         .iter()
-        .map(|term| {
-            (plan.presence(term.body) == Presence::Gated)
-                .then(|| format!("{}.present", element_local(l, &term.body.id)))
-        })
-        .collect::<Option<Vec<String>>>()
-        .map(|there| there.join(" || "))
+        .filter(|d| d.carrier.id == carrier && d.flag.name == flag)
+        .filter(|d| d.bits == DispatchBits::Derived)
+        .collect();
+    let dispatch_at = |arm: &ArmName| {
+        let site = match arm.tag {
+            Some(tag) => UseSite::Arm { tag },
+            None => UseSite::Default,
+        };
+        sites.iter().copied().find(|d| d.site == site)
+    };
+    let at: Vec<usize> = (0..arms.arms.len())
+        .filter(|&i| dispatch_at(&arms.arms[i]).is_some())
+        .collect();
+    if at.is_empty() {
+        return None;
+    }
+    let held = element_local(l, BODY);
+    let mask = flag_mask(plan, carrier, flag);
+    let cases = arms.switch(&format!("{held}.kind"), &at, |arm| {
+        let dispatch = dispatch_at(arm).expect("the arm is one a dispatch names");
+        let read = body_arm_tag(
+            &arm.prefix,
+            &format!("{held}.arm.{}", arm.member),
+            &dispatch.arms,
+            dispatch.catch_all,
+            mask,
+            local,
+            "                ",
+        );
+        format!("            {{\n{read}            }}\n            {said} = true;\n")
+    });
+    Some(format!("    bool {said} = false;\n{cases}"))
+}
+
+/// `{snake}_default_arm_make`, the C11 spelling of the default arm's value
+/// where its body is handed bits of the tag (`DispatchBits::Held`,
+/// docs/adr/0100 §1.2, [`held_default`]): the pair of the tag and the body,
+/// made by one function that refuses a body whose arm the tag's bits do not
+/// name, as a C11 refinement is made (docs/adr/0081 §2, the view of a byte
+/// string). A source presents the default arm as it makes it, and the value's
+/// check holds the value's own pair to it ([`check_value`]). The body's arm
+/// is read off its source as a parent reads an embedded body's
+/// ([`body_arm_tag`]). Empty where the default arm's body is handed no bits of
+/// the tag.
+fn default_arm_maker(plan: &EncodePlan<'_>, l: &LangCtx, snake: &str, arms: &Arms) -> String {
+    let Some(dispatch) = held_default(plan) else {
+        return String::new();
+    };
+    let arm = arms
+        .arms
+        .iter()
+        .find(|arm| arm.tag.is_none())
+        .expect("a dispatch at the default arm is of the variant's default arm");
+    let tag_ty = l.type_name(&crate::forge::codec_totality::tag_type(plan.model));
+    let flag = dispatch.flag;
+    let mask = flag_mask(plan, &dispatch.carrier.id, &flag.name);
+    let named = if flag.bit == 0 {
+        format!("((uint64_t)tag & 0x{mask:X}ull)")
+    } else {
+        format!("(((uint64_t)tag >> {}) & 0x{mask:X}ull)", flag.bit)
+    };
+    let read = body_arm_tag(
+        &arm.prefix,
+        "body",
+        &dispatch.arms,
+        dispatch.catch_all,
+        mask,
+        "_said",
+        "    ",
+    );
+    let (prefix, kind, member) = (&arm.prefix, &arm.kind, &arm.member);
+    format!(
+        "/* The default arm of {snake}_t as a source presents it: a tag no arm\n \
+         * names and the body it holds, whose arm is chosen by the bits of\n \
+         * `{carrier}.{flag_name}` inside the tag (docs/adr/0100 §1.2). Make `*out` of\n \
+         * `tag` and `body`: SCE_FORGE_CODEC_OK, or SCE_FORGE_CODEC_INCONSISTENT_SOURCE\n \
+         * where the arm `body` holds is not the one those bits name, `*out` then\n \
+         * as it was. A source presents the default arm as this makes it, and the\n \
+         * value's check holds the value's own to it, so no frame is written of a\n \
+         * tag and a body that disagree. */\n\
+         static inline sce_forge_codec_status_t {snake}_default_arm_make(\
+         {snake}_body_ref_t *out, {tag_ty} tag, {prefix}_source_ref_t body) {{\n    \
+         uint64_t _said = 0;\n\
+         {read}    \
+         if (_said != {named}) {{\n        \
+         return SCE_FORGE_CODEC_INCONSISTENT_SOURCE;\n    \
+         }}\n    \
+         memset(out, 0, sizeof *out);\n    \
+         out->kind = {kind};\n    \
+         out->default_tag = tag;\n    \
+         out->arm.{member} = body;\n    \
+         return SCE_FORGE_CODEC_OK;\n\
+         }}\n\n",
+        carrier = dispatch.carrier.id,
+        flag_name = flag.name,
+    )
+}
+
+/// The refusal of the codec `m` on C11 where it holds a construct of identity
+/// dispatch (docs/adr/0100 §1.1, §1.2) and its encode plan holds a form this
+/// printer does not lower ([`unlowered`]): this printer alone prints the
+/// construct, and the template's encode, which such a codec would keep, writes
+/// none of it, so the codec is refused by name rather than written wrong.
+/// `None` on every other backend, for a codec that holds no such construct,
+/// and for one this printer prints whole.
+pub(super) fn identity_dispatch_unlowered(
+    lang: crate::generator::Language,
+    m: &CodecModel,
+    imports: &[ImportContext],
+) -> Option<String> {
+    if !matches!(lang, crate::generator::Language::C11) {
+        return None;
+    }
+    own_identity_dispatch_refusal(lang, m, imports)?;
+    let form = unlowered(&CodecPlan::of(m, imports), imports)?;
+    Some(format!(
+        "codec '{}': {form}, in a codec that holds a construct of identity dispatch \
+         (docs/adr/0100 §1.1, §1.2), which the C11 backend prints from the encode \
+         plan alone, has no C11 lowering yet",
+        m.name
+    ))
 }
 
 /// `{snake}_overrides_t`, the one-bit flags of the codec a parent may set in
@@ -3564,15 +3771,32 @@ fn check_value(plan: &EncodePlan<'_>, l: &LangCtx, snake: &str) -> String {
         out.push_str(&g.check(plan, l, snake));
     }
     // The body of the arm the value holds, a value of the arm's codec by that
-    // codec's own check.
+    // codec's own check; and where the default arm's body is handed bits of the
+    // tag, its tag and its body held to each other by the one function that
+    // makes the pair, as a source's are (docs/adr/0100 §1.2).
     if plan.model.variant.is_some() {
         let arms = Arms::of(plan);
+        let pair = held_default(plan).is_some();
         out.push_str(
             &arms.switch(&format!("self->{BODY}.kind"), &arms.all(), |arm| {
-                format!(
+                let mut check = format!(
                     "            SCE_FORGE_TRY_WRITE({}_check_value(&self->{BODY}.arm.{}));\n",
                     arm.prefix, arm.member
-                )
+                );
+                if pair && arm.tag.is_none() {
+                    let (prefix, member) = (&arm.prefix, &arm.member);
+                    check.push_str(&format!(
+                        "            {{\n                \
+                         {snake}_body_ref_t _pair;\n                \
+                         {prefix}_source_ref_t _held;\n                \
+                         _held.table = {prefix}_value_source();\n                \
+                         _held.ctx = &self->{BODY}.arm.{member};\n                \
+                         SCE_FORGE_TRY_WRITE({snake}_default_arm_make(&_pair, \
+                         self->{BODY}.default_tag, _held));\n            \
+                         }}\n"
+                    ));
+                }
+                check
             }),
         );
     }
