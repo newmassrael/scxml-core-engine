@@ -102,6 +102,51 @@ impl<'m> Tree<'m> {
         }
     }
 
+    /// Every state a microstep that takes a transition to `targets` can enter,
+    /// `domain` being its transition domain or a state above it
+    /// ([`Self::transition_domain`]): each state from the target up to the
+    /// domain, a `<history>` target standing for its parent; every state below
+    /// a target, which its default entry or a history's record can enter; and
+    /// every state below a `<parallel>` among them, whose regions are entered
+    /// together. Appendix D's entry set is among them whatever the defaults and
+    /// the records are, so what is counted over them can only overcount; what
+    /// the microstep exits and does not enter is not among them.
+    pub(crate) fn entered(&self, domain: Option<&str>, targets: &[String]) -> Vec<&'m str> {
+        let model = self.model;
+        let mut entered: Vec<&'m str> = Vec::new();
+        let mut subtrees: Vec<&'m str> = Vec::new();
+        for target in targets {
+            let named = model
+                .history_states
+                .get(target)
+                .map_or(target.as_str(), |history| history.parent.as_str());
+            let Some((id, _)) = model.states.get_key_value(named) else {
+                continue;
+            };
+            subtrees.push(id.as_str());
+            // Up to the domain, cut after as many steps as there are states,
+            // as `up_from` cuts a parent chain that loops.
+            let mut current = Some(id.as_str());
+            for _ in 0..model.states.len() {
+                let Some(state) = current.filter(|state| Some(*state) != domain) else {
+                    break;
+                };
+                entered.push(state);
+                let row = model.states.get(state);
+                if row.is_some_and(|row| row.is_parallel) {
+                    subtrees.push(state);
+                }
+                current = row.and_then(|row| row.parent.as_deref());
+            }
+        }
+        for top in subtrees {
+            entered.extend(self.below(Some(top)));
+        }
+        entered.sort_unstable();
+        entered.dedup();
+        entered
+    }
+
     /// Every state strictly below `domain`, or every state of the document
     /// when `domain` is `None`, the `<scxml>` element: what a microstep
     /// whose transition domain is `domain` can exit or enter.
