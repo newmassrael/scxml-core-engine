@@ -1,0 +1,83 @@
+{
+  "$comment": "Every upstream source an SCE build reads: docs/adr/0176. Read through cmake/SCEThirdParty.cmake; no reader spells a version, URL or hash of its own.",
+  "schema": 1,
+  "dependencies": [
+    {
+      "name": "cpp-httplib",
+      "version": "0.26.0-2-g6e52d0a",
+      "form": "fetched",
+      "urls": [
+        "https://github.com/yhirose/cpp-httplib/archive/6e52d0a0574d02ec0aaabe8610aff89b03da336b.tar.gz"
+      ],
+      "sha256": "cb55d73ee789b27903f849973dc156e2ca1506d2087a5b8d5dae6a5640d90a19",
+      "root": "cpp-httplib-6e52d0a0574d02ec0aaabe8610aff89b03da336b",
+      "licenses": [
+        "LICENSE"
+      ]
+    },
+    {
+      "name": "lua",
+      "version": "5.4.6",
+      "form": "committed",
+      "path": "third_party/lua",
+      "urls": [
+        "https://www.lua.org/ftp/lua-5.4.6.tar.gz"
+      ],
+      "sha256": "7d5ea1b9cb6aa0b59ca3dde1c6adcb57ef83a1ba8e5432c0ecd06bf439b3ad88",
+      "root": "lua-5.4.6",
+      "licenses": []
+    },
+    {
+      "name": "nlohmann_json",
+      "version": "3.11.3",
+      "form": "fetched",
+      "urls": [
+        "https://github.com/nlohmann/json/releases/download/v3.11.3/json.tar.xz"
+      ],
+      "sha256": "d6c65aca6b1ed68e7a182f4757257b107ae403032760ed6ef121c9d55e81757d",
+      "root": "json",
+      "licenses": [
+        "LICENSE.MIT"
+      ]
+    },
+    {
+      "name": "pugixml",
+      "version": "1.15-20-g61c9448",
+      "form": "fetched",
+      "urls": [
+        "https://github.com/zeux/pugixml/archive/61c944895e071872370219cadade8423dc6e04dc.tar.gz"
+      ],
+      "sha256": "d82e28c844f46165bdb2c160466073087888ec81ea87fbe66e3dc7f36aa5c835",
+      "root": "pugixml-61c944895e071872370219cadade8423dc6e04dc",
+      "licenses": [
+        "LICENSE.md"
+      ]
+    },
+    {
+      "name": "quickjs",
+      "version": "0.13.0",
+      "form": "fetched",
+      "urls": [
+        "https://github.com/quickjs-ng/quickjs/archive/dec012362bd93876449f3ecff4f835b2eba89bab.tar.gz"
+      ],
+      "sha256": "50d3627a0df68a3a7f5da26a66e43c82a5700969903541b467ca0fc152f61af2",
+      "root": "quickjs-dec012362bd93876449f3ecff4f835b2eba89bab",
+      "licenses": [
+        "LICENSE"
+      ]
+    },
+    {
+      "name": "spdlog",
+      "version": "1.15.3-16-gf1d748e5",
+      "form": "fetched",
+      "urls": [
+        "https://github.com/gabime/spdlog/archive/f1d748e5e3edfa4b1778edea003bac94781bc7b7.tar.gz"
+      ],
+      "sha256": "0804ca200b3bb4ac5cfee7fbb9ca42069b4dbf21f5f1869465b4a5bf10b90ef4",
+      "root": "spdlog-f1d748e5e3edfa4b1778edea003bac94781bc7b7",
+      "licenses": [
+        "LICENSE"
+      ]
+    }
+  ]
+}

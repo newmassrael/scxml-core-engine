@@ -173,6 +173,7 @@ endfunction()
 # threaded engine,
 # as natively, and are the threaded tree's.
 if(EMSCRIPTEN AND NOT SCE_WASM_THREADS)
+    sce_third_party_source_dir(quickjs _sce_quickjs_dir)
     add_executable(visualizer
         w3c/wasm_bindings.cpp
         w3c/InteractiveTestRunner.cpp
@@ -182,7 +183,7 @@ if(EMSCRIPTEN AND NOT SCE_WASM_THREADS)
     target_include_directories(visualizer PRIVATE
         ${CMAKE_SOURCE_DIR}/sce/include
         ${CMAKE_SOURCE_DIR}/sce/src
-        ${CMAKE_SOURCE_DIR}/third_party/quickjs
+        ${_sce_quickjs_dir}
         ${CMAKE_CURRENT_SOURCE_DIR}/w3c
     )
 

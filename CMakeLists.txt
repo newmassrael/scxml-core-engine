@@ -413,6 +413,9 @@ endif()
 
 # Modular Architecture - Add subdirectories
 add_subdirectory(backends/cpp/forge-runtime)  # sce_forge_runtime: headers generated C++ includes
+# Every upstream source comes from third_party/dependencies.json through one
+# content-addressed store (docs/adr/0176).
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/SCEThirdParty.cmake)
 add_subdirectory(sce)                 # Unified SCE library with integrated parsing
 
 # The reference adapters of the Mesh https binding's port (docs/adr/0107, D2):
@@ -805,10 +808,10 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/sce/sce_codegen_assets.cmake)
 
 # License-text distribution is declared in sce/sce_licenses.cmake — the
 # single source of truth shared with scripts/package_embed.sh. AGPL-3.0
-# section 4 (SCE itself) and MIT section 1 (every vendored third_party dep with a
+# section 4 (SCE itself) and MIT section 1 (every third-party dep with a
 # standalone LICENSE file) both require the licence text to ride along
 # with the distribution; a flat hardcoded list in either consumer
-# drifts the moment a new third_party dep lands. Each file is shipped
+# drifts the moment a new third-party dep lands. Each file is shipped
 # with the tier component that links the code it covers, so
 # `--component Core` does not pull Runtime-only licence files.
 include(${CMAKE_CURRENT_SOURCE_DIR}/sce/sce_licenses.cmake)
@@ -818,40 +821,26 @@ install(FILES ${SCE_LICENSE_FILES_SCE}
     DESTINATION ${CMAKE_INSTALL_DOCDIR}
     COMPONENT Core
 )
-# Third-party deps unconditionally linked into sce_base (Core tier).
-foreach(_sce_license_file IN LISTS SCE_LICENSE_FILES_THIRD_PARTY_CORE)
-    get_filename_component(_sce_license_subdir "${_sce_license_file}" DIRECTORY)
-    install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/${_sce_license_file}"
-        DESTINATION "${CMAKE_INSTALL_DOCDIR}/${_sce_license_subdir}"
-        COMPONENT Core
-    )
-endforeach()
-if(SCE_USE_SPDLOG)
-    foreach(_sce_license_file IN LISTS SCE_LICENSE_FILES_THIRD_PARTY_SPDLOG)
-        get_filename_component(_sce_license_subdir "${_sce_license_file}" DIRECTORY)
-        install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/${_sce_license_file}"
-            DESTINATION "${CMAKE_INSTALL_DOCDIR}/${_sce_license_subdir}"
-            COMPONENT Core
+# Each third-party dependency's licence files, from the tree the build read,
+# under third_party/<dep>/ (sce/sce_licenses.cmake names the deps per tier).
+function(_sce_install_third_party_licenses component)
+    foreach(_dep IN LISTS ARGN)
+        sce_third_party_licenses("${_dep}" _files)
+        install(FILES ${_files}
+            DESTINATION "${CMAKE_INSTALL_DOCDIR}/third_party/${_dep}"
+            COMPONENT ${component}
         )
     endforeach()
+endfunction()
+_sce_install_third_party_licenses(Core ${SCE_LICENSE_DEPS_THIRD_PARTY_CORE})
+if(SCE_USE_SPDLOG)
+    _sce_install_third_party_licenses(Core ${SCE_LICENSE_DEPS_THIRD_PARTY_SPDLOG})
 endif()
 if(SCE_HAS_SCRIPTING)
-    foreach(_sce_license_file IN LISTS SCE_LICENSE_FILES_THIRD_PARTY_SCRIPTING)
-        get_filename_component(_sce_license_subdir "${_sce_license_file}" DIRECTORY)
-        install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/${_sce_license_file}"
-            DESTINATION "${CMAKE_INSTALL_DOCDIR}/${_sce_license_subdir}"
-            COMPONENT Scripting
-        )
-    endforeach()
+    _sce_install_third_party_licenses(Scripting ${SCE_LICENSE_DEPS_THIRD_PARTY_SCRIPTING})
 endif()
 if(SCE_ENABLE_HTTP AND NOT EMSCRIPTEN)
-    foreach(_sce_license_file IN LISTS SCE_LICENSE_FILES_THIRD_PARTY_RUNTIME)
-        get_filename_component(_sce_license_subdir "${_sce_license_file}" DIRECTORY)
-        install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/${_sce_license_file}"
-            DESTINATION "${CMAKE_INSTALL_DOCDIR}/${_sce_license_subdir}"
-            COMPONENT Runtime
-        )
-    endforeach()
+    _sce_install_third_party_licenses(Runtime ${SCE_LICENSE_DEPS_THIRD_PARTY_RUNTIME})
 endif()
 
 # Install Jinja2 templates (used by sce-codegen at runtime via SCE_TEMPLATE_DIR)
@@ -947,7 +936,13 @@ set(CODEGEN_INSTALL_DIR  "${CMAKE_CURRENT_SOURCE_DIR}/tools/codegen")
 # any more, so `find_package(SCE)` against a build tree handed consumers a
 # path that does not exist.
 get_filename_component(CODEGEN_BIN_DIR "${SCE_CODEGEN}" DIRECTORY)
-set(SCE_HTTPLIB_FIND_MODULES_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/cpp-httplib/cmake")
+if(SCE_ENABLE_HTTP AND NOT EMSCRIPTEN)
+    sce_third_party_source_dir(cpp-httplib _sce_httplib_dir)
+    set(SCE_HTTPLIB_FIND_MODULES_DIR "${_sce_httplib_dir}/cmake")
+    unset(_sce_httplib_dir)
+else()
+    set(SCE_HTTPLIB_FIND_MODULES_DIR "")
+endif()
 # The lowering staticlib sce_scripting links (cmake/SCEBuildLowering.cmake): where cargo put it
 # in this build; empty when sce_scripting does not link it (no scripting tier).
 if(TARGET SCE::Lowering)
