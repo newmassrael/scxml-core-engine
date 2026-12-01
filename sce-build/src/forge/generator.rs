@@ -18128,6 +18128,22 @@ fn render_codec(
                 }
             }
         }
+        // docs/adr/0100 §1.2: in C++ such a default arm is a class template
+        // the header declares before the variant, whose alternative is the
+        // pair of a value of the body's codec, and which the decode makes from
+        // what it read (`cpp_source::default_pair`).
+        if matches!(lang, crate::generator::Language::Cpp) && v.default_arm.is_some() {
+            let plan = crate::forge::encode_plan::EncodePlan::of(m, imports);
+            if let Some((class, pair_type)) = cpp_source::default_pair(
+                &plan,
+                imports,
+                &filters::to_pascal_case(m.name.clone()),
+                &tag_native,
+            ) {
+                variant_obj.insert("cpp_default_pair".into(), class.into());
+                variant_obj.insert("cpp_default_pair_type".into(), pair_type.into());
+            }
+        }
         // Caller-tag shape: no own carrier — `tag_field` ctx key carries an empty
         // string sentinel (templates that read it gate via the
         // `caller_tag` flag below). Non-caller-tag paths emit the field id.
@@ -18252,7 +18268,23 @@ fn render_codec(
                     None => (carrier_id.clone(), carrier_id.clone()),
                 }
             }
-            (None, crate::generator::Language::Cpp) => (carrier_id.clone(), carrier_id.clone()),
+            // docs/adr/0100 §1.1: likewise in C++, the masked carrier narrowed
+            // back to the tag's type, which the default arm holds it as.
+            (None, crate::generator::Language::Cpp) => {
+                match crate::forge::codec_constraints::TagPartition::of(m)
+                    .filter(crate::forge::codec_constraints::TagPartition::is_masked)
+                {
+                    Some(tag) => {
+                        let masked = format!(
+                            "static_cast<{}>({carrier_id} & 0x{:X})",
+                            l.type_name(&tag_type),
+                            tag.mask
+                        );
+                        (masked.clone(), masked)
+                    }
+                    None => (carrier_id.clone(), carrier_id.clone()),
+                }
+            }
             (None, crate::generator::Language::Go) => (carrier_id.clone(), carrier_id.clone()),
             (None, crate::generator::Language::C11) => {
                 // docs/adr/0081 §3: a tag the encode printed from its plan

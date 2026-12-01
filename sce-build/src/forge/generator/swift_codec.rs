@@ -1459,7 +1459,6 @@ pub(super) fn render(
                 // The tag a variant takes from its caller is a flag of this frame when the import
                 // declares which, and so is handed to the decode after the flag inputs.
                 let embed_args = embed_parent_flags_thread_args(
-                    f,
                     f.embed_body_alias.as_deref().unwrap_or_default(),
                     imports,
                     m,

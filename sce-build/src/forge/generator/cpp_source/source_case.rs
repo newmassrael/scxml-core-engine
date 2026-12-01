@@ -22,9 +22,9 @@
 use super::super::rust_source::{
     aligned_name, all_of, byte_values, case_inputs, case_tag, chain_optional_in, entry_rows,
     enum_variant, gates_label, group_accessor, group_arm_name, group_choice, group_type,
-    holds_chain, integer_value, law_start_bits, lawful_parts, placed_parts, source_members,
-    spelled, variant_choice, ChainInArm, ChosenGroupArm, CodecPath as RustCodecPath, HeldCodecs,
-    CALLER_TAG_LABEL, VARIANT_MEMBER,
+    held_default, holds_chain, integer_value, law_start_bits, lawful_parts, placed_parts,
+    source_members, spelled, variant_choice, ChainInArm, ChosenGroupArm,
+    CodecPath as RustCodecPath, HeldCodecs, CALLER_TAG_LABEL, VARIANT_MEMBER,
 };
 use super::super::*;
 use super::{declared_parts, Part};
@@ -673,8 +673,12 @@ fn group_literal(
 }
 
 /// The arm of the variant a source states, as [`variant_choice`] reads it: the
-/// variant of the arms holding the arm's value, at the arm's place, and for the
-/// default arm the catch-all holding its tag and its body.
+/// variant of the arms holding the arm's value, at the arm's place, a value of
+/// the codec the arm holds (docs/adr/0100 §1.2, the one inner arm a known arm
+/// whose body's tag is its own holds), and for the default arm the catch-all
+/// holding its tag and its body: the pair of the two made by its `make` where
+/// the default arm is one ([`held_default`]), whose `value()` throws where the
+/// body's arm is not the one the tag names, which stops the harness.
 fn variant_literal(
     plan: &EncodePlan<'_>,
     path: &CodecPath,
@@ -683,12 +687,20 @@ fn variant_literal(
     bindings: &mut Vec<String>,
 ) -> Result<String, String> {
     let (arm, body) = variant_choice(plan, json)?;
-    let value = held.read(arm.codec, &mut |plan, path, held| {
-        value_literal(plan, &CodecPath::of_held(path), body, held, bindings)
+    // The class of the codec the arm holds, which a pair holds a value of.
+    let mut class = String::new();
+    let value = held.read(&arm.held, &mut |plan, path, held| {
+        let path = CodecPath::of_held(path);
+        class = path.class();
+        value_literal(plan, &path, body, held, bindings)
     })?;
     let (namespace, type_name) = (path.namespace(), &path.type_name);
     let alternative = match arm.default_tag {
         None => value,
+        Some(tag) if held_default(plan).is_some() => format!(
+            "{namespace}::{}<{class}>::make({tag}u, {value}).value()",
+            super::default_pair_type(type_name)
+        ),
         Some(tag) => format!("{namespace}::{type_name}Default{{{tag}u, {value}}}"),
     };
     Ok(format!(
@@ -987,8 +999,9 @@ fn group_equal(
 }
 
 /// A `bool` expression that holds when `a` and `b`, two values of the codec
-/// `plan`, hold the same arm of its variant with the same body, and for the
-/// default arm the same tag.
+/// `plan`, hold the same arm of its variant with the same body, each a value of
+/// the codec the arm holds, and for the default arm the same tag, read through
+/// the pair's accessors where the default arm is one ([`held_default`]).
 fn variant_equal(
     plan: &EncodePlan<'_>,
     a: &str,
@@ -999,6 +1012,7 @@ fn variant_equal(
     *fresh += 1;
     let n = *fresh;
     let (vx, vy) = (format!("vx{n}"), format!("vy{n}"));
+    let pair = held_default(plan).is_some();
     let mut cases = String::new();
     for (index, arm) in plan.arms.iter().enumerate() {
         let (x, y) = (
@@ -1006,16 +1020,17 @@ fn variant_equal(
             format!("std::get<{index}>({vy})"),
         );
         let same = match arm.tag {
-            Some(_) => held.read(arm.codec, &mut |plan, _, held| {
+            Some(_) => held.read(arm.held(), &mut |plan, _, held| {
                 body_equal(plan, &x, &y, held, fresh)
             })?,
             // The catch-all holds the tag it was read under beside its body.
             None => {
-                let (bx, by) = (format!("{x}.body"), format!("{y}.body"));
-                let body = held.read(arm.codec, &mut |plan, _, held| {
+                let call = if pair { "()" } else { "" };
+                let (bx, by) = (format!("{x}.body{call}"), format!("{y}.body{call}"));
+                let body = held.read(arm.held(), &mut |plan, _, held| {
                     body_equal(plan, &bx, &by, held, fresh)
                 })?;
-                all_of(&[format!("{x}.tag == {y}.tag"), body])
+                all_of(&[format!("{x}.tag{call} == {y}.tag{call}"), body])
             }
         };
         cases.push_str(&format!("case {index}: return {same}; "));

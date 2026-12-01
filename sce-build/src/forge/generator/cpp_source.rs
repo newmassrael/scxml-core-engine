@@ -16,12 +16,13 @@
 use super::printed_codec::{DerivedNumber, PrintedMade, PrintedPart, PrintedRebuild, Reading};
 use super::*;
 use crate::forge::bit_layout::BitSpan;
+use crate::forge::codec_constraints::{DispatchBits, UseSite};
 use crate::forge::codec_roles::{ElementId, GateGroup, GateVar, GroupArm, InputSource, InputValue};
 use crate::forge::codec_totality::RefusalKind;
 use crate::forge::encode_plan::{
-    list_law, Absent, Against, Automaton, Bound, CheckSite, Clause, CodecPlan, Derive, Derived,
-    EncodePlan, EntryId, Guard, HandedFrom, Measure, Measured, Narrow, Number, NumberInto, Offset,
-    Presence, Value, Write,
+    list_law, Absent, Against, ArmDispatch, Automaton, Bound, CheckSite, Clause, CodecPlan, Derive,
+    Derived, EncodePlan, EntryId, Guard, HandedFrom, Measure, Measured, Narrow, Number, NumberInto,
+    Offset, Presence, TagArm, Value, Write,
 };
 
 pub(super) mod cbor;
@@ -60,14 +61,29 @@ pub(super) fn unlowered_forms(plan: &CodecPlan<'_>, imports: &[ImportContext]) -
     // An arm a build feature decides (docs/adr/0072) is an alternative, a case
     // and a test of the build that has it ([`Alternatives`]). Every input an
     // arm's codec is handed is bound on its import ([`UNBOUND_ARM_OR_BODY`]).
+    // A tag that leaves flags out (docs/adr/0100 §1.1) is matched masked and
+    // written into the bits it covers; a known arm whose body's tag is chosen
+    // inside it holds the one inner arm that tag names, and a default arm whose
+    // body's is, the pair of its tag and its body ([`default_pair`]), which no
+    // value made by default holds: a variant whose only arm it is has no value
+    // made by default.
     if m.variant.is_some() {
         for arm in &plan.arms {
-            if let Some(why) = held_refused(imports, arm.codec) {
+            if let Some(why) = held_refused(imports, arm.held()) {
                 forms.push(format!(
                     "the arm `{}` is a codec the C++ backend refuses ({why})",
-                    arm.codec
+                    arm.held()
                 ));
             }
+        }
+        if plan.arms.iter().all(|arm| arm.tag.is_none())
+            && super::rust_source::held_default(plan).is_some()
+        {
+            forms.push(
+                "a variant whose only arm is its default arm, held as the pair of its tag and \
+                 its body (docs/adr/0100 §1.2), has no C++ lowering: no value is made by default"
+                    .to_string(),
+            );
         }
     }
     for element in &plan.elements {
@@ -370,6 +386,257 @@ fn held_codec<'i>(imports: &'i [ImportContext], alias: &str) -> (&'i str, &'i st
         .map(|(namespace, _)| namespace)
         .expect("a generated C++ codec's class is named in its namespace");
     (class, namespace)
+}
+
+/// The statements that or into `local` the tag of the arm a source of a variant
+/// codec holds, the source read as `source` through the readers of that codec's
+/// namespace `namespace`: the tag `arms` gives each arm, masked, and where the
+/// codec has a catch-all (`catch_all`), the tag it holds, masked to `mask`. An
+/// arm the codec compiles under a build feature is a case of the build that
+/// has it. Each line starts with `indent`. What an embed's body, an arm's body
+/// and a default arm's pair (docs/adr/0100 §1.2) are read by alike.
+fn body_arm_switch(
+    local: &str,
+    source: &str,
+    namespace: &str,
+    arms: &[TagArm],
+    catch_all: bool,
+    mask: u64,
+    indent: &str,
+) -> String {
+    // The body's alternatives in every build: its arms, an arm a build feature
+    // decides only where its macro is 1, then the catch-all, which every build
+    // holds.
+    let alternatives = Alternatives::of(
+        arms.iter()
+            .map(|arm| arm.feature.as_deref())
+            .chain(catch_all.then_some(None)),
+    );
+    let mut cases = String::new();
+    for (i, arm) in arms.iter().enumerate() {
+        let index = alternatives.index(i);
+        cases.push_str(&alternatives.guarded(
+            i,
+            &format!(
+                "{indent}    case {index}: {local} |= 0x{:X}ull; break;\n",
+                arm.tag
+            ),
+        ));
+    }
+    if catch_all {
+        let index = alternatives.index(arms.len());
+        cases.push_str(&format!(
+            "{indent}    case {index}: {local} |= static_cast<std::uint64_t>(std::get_if<{index}>(&_v)->tag) & 0x{mask:X}ull; break;\n"
+        ));
+    }
+    format!(
+        "{indent}const auto& _v = {namespace}::source::body({source});\n\
+         {indent}switch (_v.index()) {{\n\
+         {cases}\
+         {indent}    default: break;\n\
+         {indent}}}\n"
+    )
+}
+
+/// How the arms of a codec's own variant fill a flag of its carrier their
+/// bodies are dispatched on outside the tag ([`arm_dispatch_switch`]).
+struct ArmDispatchSwitch {
+    /// The statements that fill the flag's local.
+    switch: String,
+    /// The local that says whether the value holds an arm that fills it,
+    /// where some arm does not; `None` where every arm does.
+    held: Option<String>,
+}
+
+/// The statements by which the arms of the codec `plan`'s own variant whose
+/// import dispatches the flag `flag` of `carrier` outside the tag fill
+/// `local` (docs/adr/0100 §1.2, `DispatchBits::Derived`): the tag of the arm
+/// the body of the arm the value holds holds, masked to the flag's bits, read
+/// as an embed's body is read ([`body_arm_switch`]). Where the value holds an
+/// arm that does not dispatch the flag, nothing says it, and the carrier keeps
+/// the bits the value presents, as for a gated embed that is absent. `None`
+/// where no arm dispatches the flag.
+fn arm_dispatch_switch(
+    plan: &EncodePlan<'_>,
+    imports: &[ImportContext],
+    variant: Option<&VariantPart>,
+    carrier: &str,
+    flag: &str,
+    local: &str,
+) -> Option<ArmDispatchSwitch> {
+    let sites: Vec<&ArmDispatch<'_>> = plan
+        .arm_dispatches
+        .iter()
+        .filter(|d| d.carrier.id == carrier && d.flag.name == flag)
+        .filter(|d| d.bits == DispatchBits::Derived)
+        .collect();
+    if sites.is_empty() {
+        return None;
+    }
+    let variant = variant.expect("a dispatch at an arm is at an arm of the codec's variant");
+    let site_of = |tag: Option<u64>| {
+        sites.iter().find(|d| match &d.site {
+            UseSite::Arm { tag: at } => tag == Some(*at),
+            UseSite::Default => tag.is_none(),
+            UseSite::Embed { .. } => false,
+        })
+    };
+    let every = plan.arms.iter().all(|arm| site_of(arm.tag).is_some());
+    let held = format!("{local}_said");
+    let mark = if every {
+        String::new()
+    } else {
+        format!("                {held} = true;\n")
+    };
+    let mut cases = String::new();
+    for (i, arm) in plan.arms.iter().enumerate() {
+        let Some(site) = site_of(arm.tag) else {
+            continue;
+        };
+        let (_, namespace) = held_codec(imports, &site.codec);
+        let read = body_arm_switch(
+            local,
+            &variant.arm_body(i, "_r_body"),
+            namespace,
+            &site.arms,
+            site.catch_all,
+            crate::forge::codec_constraints::flag_bits(0, site.flag.width),
+            "                ",
+        );
+        cases.push_str(&variant.guarded(
+            i,
+            &format!(
+                "            case {}: {{\n{read}{mark}                break;\n            }}\n",
+                variant.index(i)
+            ),
+        ));
+    }
+    let mut switch = String::new();
+    if !every {
+        switch.push_str(&format!("        bool {held} = false;\n"));
+    }
+    switch.push_str(&format!(
+        "        switch (_r_body.index()) {{\n\
+         {cases}\
+         \x20           default: break;\n\
+         \x20       }}\n"
+    ));
+    Some(ArmDispatchSwitch {
+        switch,
+        held: (!every).then_some(held),
+    })
+}
+
+/// The name of the class template the default arm of the codec `struct_name`
+/// is, where it holds its tag and its body as one checked pair
+/// ([`default_pair`]).
+pub(super) fn default_pair_type(struct_name: &str) -> String {
+    format!("{struct_name}DefaultArm")
+}
+
+/// The default arm of the codec `plan`, named `struct_name` in C++, whose tag
+/// is of the type `tag_ty`, where a dispatch at it lies inside the variant's
+/// tag (`DispatchBits::Held`, docs/adr/0100 §1.2): its value is the pair of its
+/// tag and its body, a refinement (docs/adr/0081 §2, a class template) made by
+/// one checked function, `make`, which refuses a tag the default arm does not
+/// hold (an arm's, or one that sets a bit the tag leaves out) and a body whose
+/// arm is not the one the bits of the tag name. The codec's decode, which reads
+/// a tag no arm names with those bits cleared and decodes the body under the
+/// bits it names, makes the pair it read. Answered as the class template's
+/// text, which the header declares before the variant, and the type of the
+/// variant's alternative, the pair of a value of the body's codec. `None` where
+/// the default arm holds its tag beside a body it is not checked against.
+pub(super) fn default_pair(
+    plan: &EncodePlan<'_>,
+    imports: &[ImportContext],
+    struct_name: &str,
+    tag_ty: &str,
+) -> Option<(String, String)> {
+    let dispatch = super::rust_source::held_default(plan)?;
+    let tag = plan.tag.as_ref()?;
+    let (body_class, namespace) = held_codec(imports, &dispatch.codec);
+    let pair = default_pair_type(struct_name);
+    let flag = dispatch.flag;
+    let mask = crate::forge::codec_constraints::flag_bits(0, flag.width);
+    let named = if flag.bit == 0 {
+        format!("(static_cast<std::uint64_t>(tag) & 0x{mask:X}ull)")
+    } else {
+        format!(
+            "((static_cast<std::uint64_t>(tag) >> {}) & 0x{mask:X}ull)",
+            flag.bit
+        )
+    };
+    // A tag that sets a bit the tag leaves out, or one an arm names, is no
+    // tag the default arm holds (docs/adr/0065 §6 R3, docs/adr/0100 §1.1).
+    let mut refused = String::new();
+    let except = tag.excepted_bits();
+    if except != 0 {
+        refused.push_str(&format!(
+            "        if ((static_cast<std::uint64_t>(tag) & 0x{except:X}ull) != 0) return std::nullopt;\n"
+        ));
+    }
+    let arms: std::collections::BTreeSet<u64> = tag.named.iter().copied().collect();
+    if !arms.is_empty() {
+        let cases: String = arms
+            .iter()
+            .map(|value| format!("            case 0x{value:X}:\n"))
+            .collect();
+        refused.push_str(&format!(
+            "        switch (tag) {{\n\
+             {cases}\
+             \x20               return std::nullopt;\n\
+             \x20           default:\n\
+             \x20               break;\n\
+             \x20       }}\n"
+        ));
+    }
+    let body_arm = body_arm_switch(
+        "_named",
+        "body",
+        namespace,
+        &dispatch.arms,
+        dispatch.catch_all,
+        mask,
+        "            ",
+    );
+    let class = format!(
+        "/// The default arm of `{struct_name}`: a tag no arm names and the body it\n\
+         /// holds, whose arm is chosen by the bits of `{carrier}.{flag_name}` inside the\n\
+         /// tag (docs/adr/0100 §1.2). A pair is made by `make`, which refuses a tag\n\
+         /// the default arm does not hold and a body whose arm is not the one those\n\
+         /// bits name, so no value holds a tag and a body that disagree.\n\
+         template <class B>\n\
+         class {pair} {{\n\
+         public:\n\
+         \x20   /// `tag` and `body` as the default arm's value, or `std::nullopt` where an\n\
+         \x20   /// arm names `tag`, it sets a bit the tag leaves out, or the arm `body`\n\
+         \x20   /// holds is not the one the bits of `tag` name.\n\
+         \x20   [[nodiscard]] static std::optional<{pair}> make({tag_ty} tag, B body) {{\n\
+         {refused}\
+         \x20       std::uint64_t _named = 0;\n\
+         \x20       {{\n\
+         {body_arm}\
+         \x20       }}\n\
+         \x20       if (_named != {named}) return std::nullopt;\n\
+         \x20       return {pair}(tag, std::move(body));\n\
+         \x20   }}\n\n\
+         \x20   /// The tag the arm holds.\n\
+         \x20   [[nodiscard]] {tag_ty} tag() const noexcept {{ return tag_; }}\n\
+         \x20   /// The body the arm holds.\n\
+         \x20   [[nodiscard]] const B& body() const noexcept {{ return body_; }}\n\n\
+         private:\n\
+         \x20   // The codec's decode makes the pair it read: a tag no arm names,\n\
+         \x20   // read with the bits the tag leaves out cleared, and the body decoded\n\
+         \x20   // under the bits it names.\n\
+         \x20   friend struct {struct_name};\n\n\
+         \x20   {pair}({tag_ty} tag, B body) : tag_(tag), body_(std::move(body)) {{}}\n\n\
+         \x20   {tag_ty} tag_;\n\
+         \x20   B body_;\n\
+         }};",
+        carrier = dispatch.carrier.id,
+        flag_name = flag.name,
+    );
+    Some((class, format!("{pair}<{body_class}>")))
 }
 
 /// Why a length the wire holds less a constant is never past its content: a
@@ -1050,13 +1317,10 @@ fn arm_said_input(
         .arms
         .iter()
         .enumerate()
-        .filter_map(|(i, (held, tag))| {
+        .filter_map(|(i, (held, _))| {
             let input = arms.get(&held.alias)?;
             let index = variant.index(i);
-            let arm = match tag {
-                Some(_) => format!("*std::get_if<{index}>(&_r_body)"),
-                None => format!("std::get_if<{index}>(&_r_body)->body"),
-            };
+            let arm = variant.arm_body(i, "_r_body");
             let read = format!(
                 "{}::input_{}({arm})",
                 held.namespace,
@@ -1533,12 +1797,19 @@ impl Alternatives {
 /// template's `{Codec}Variant`, a `std::variant` of each arm's value in the
 /// plan's order, the catch-all `{Codec}Default` last), each arm's codec and the
 /// tag it names (`None` for the catch-all, which holds its tag), where each
-/// sits in every build, and the arm a value made by default holds.
+/// sits in every build, and the arm a value made by default holds. An arm's
+/// codec is the one it holds (`encode_plan::Arm::held`): for a known arm whose
+/// body's tag is chosen by bits inside the variant's own tag, the one inner arm
+/// those bits name (docs/adr/0100 §1.2).
 struct VariantPart {
     type_name: String,
     arms: Vec<(HeldCodec, Option<u64>)>,
     alternatives: Alternatives,
     default_index: Option<usize>,
+    /// The class template the catch-all is where it holds its tag and its body
+    /// as one checked pair ([`default_pair`]), read through `tag()` and
+    /// `body()`; `None` where it is the struct of the two, read as its members.
+    pair: Option<String>,
 }
 
 impl VariantPart {
@@ -1548,11 +1819,11 @@ impl VariantPart {
             .arms
             .iter()
             .map(|arm| {
-                let (_, namespace) = held_codec(imports, arm.codec);
+                let (_, namespace) = held_codec(imports, arm.held());
                 (
                     HeldCodec {
                         namespace: namespace.to_string(),
-                        alias: arm.codec.to_string(),
+                        alias: arm.held().to_string(),
                     },
                     arm.tag,
                 )
@@ -1563,7 +1834,28 @@ impl VariantPart {
             arms,
             alternatives: Alternatives::of(plan.arms.iter().map(|arm| arm.feature)),
             default_index: variant.arms.iter().position(|arm| arm.is_default),
+            pair: super::rust_source::held_default(plan).map(|_| default_pair_type(struct_name)),
         })
+    }
+
+    /// The body of arm `i` of the variant `holder`, which holds that arm: the
+    /// arm's value, or the body the catch-all holds beside its tag.
+    fn arm_body(&self, i: usize, holder: &str) -> String {
+        let index = self.index(i);
+        match (self.arms[i].1, &self.pair) {
+            (Some(_), _) => format!("*std::get_if<{index}>(&{holder})"),
+            (None, None) => format!("std::get_if<{index}>(&{holder})->body"),
+            (None, Some(_)) => format!("std::get_if<{index}>(&{holder})->body()"),
+        }
+    }
+
+    /// The tag the catch-all, arm `i` of the variant `holder`, holds.
+    fn default_tag(&self, i: usize, holder: &str) -> String {
+        let index = self.index(i);
+        match &self.pair {
+            None => format!("std::get_if<{index}>(&{holder})->tag"),
+            Some(_) => format!("std::get_if<{index}>(&{holder})->tag()"),
+        }
     }
 
     /// The place of arm `i` among the alternatives of a build.
@@ -1589,7 +1881,8 @@ impl VariantPart {
                 &match tag {
                     Some(tag) => format!("            case {index}: _t_body = {tag}ull; break;\n"),
                     None => format!(
-                        "            case {index}: _t_body = static_cast<std::uint64_t>(std::get_if<{index}>(&_r_body)->tag); break;\n"
+                        "            case {index}: _t_body = static_cast<std::uint64_t>({}); break;\n",
+                        self.default_tag(i, "_r_body")
                     ),
                 },
             ));
@@ -1614,6 +1907,21 @@ impl VariantPart {
             let alt = format!("std::variant_alternative_t<{}, R>", self.index(i));
             match tag {
                 Some(_) => each.push(format!("{}::is_source<{alt}>", held.namespace)),
+                // The pair (docs/adr/0100 §1.2) of a source of the catch-all's
+                // codec, made by the pair's own `make`.
+                None if self.pair.is_some() => {
+                    out.push_str(&format!(
+                        "/// Whether `D` is the catch-all arm of a source's body: the pair of the\n\
+                         /// tag it holds and its body, a source of the catch-all's codec.\n\
+                         template <class D>\n\
+                         struct is_default_arm : std::false_type {{}};\n\
+                         template <class B>\n\
+                         struct is_default_arm<{}<B>> : {}::is_source<B> {{}};\n\n",
+                        self.pair.as_deref().unwrap_or_default(),
+                        held.namespace
+                    ));
+                    each.push(format!("is_default_arm<{alt}>"));
+                }
                 None => {
                     out.push_str(&format!(
                         "/// Whether `D` is the catch-all arm of a source's body: the tag it holds,\n\
@@ -1661,7 +1969,8 @@ impl VariantPart {
                 &match tag {
                     Some(tag) => format!("            case {index}: return {tag};\n"),
                     None => format!(
-                        "            case {index}: return static_cast<std::uint8_t>(std::get_if<{index}>(&{body})->tag);\n"
+                        "            case {index}: return static_cast<std::uint8_t>({});\n",
+                        self.default_tag(i, body)
                     ),
                 },
             ));
@@ -1690,8 +1999,9 @@ impl VariantPart {
             parts.push(match tag {
                 Some(_) => format!("{}::is_nothrow_source<{alt}>::value", held.namespace),
                 None => format!(
-                    "{}::is_nothrow_source<std::decay_t<decltype(std::declval<const {alt}&>().body)>>::value",
-                    held.namespace
+                    "{}::is_nothrow_source<std::decay_t<decltype(std::declval<const {alt}&>().body{})>>::value",
+                    held.namespace,
+                    if self.pair.is_some() { "()" } else { "" }
                 ),
             });
         }
@@ -3797,6 +4107,9 @@ pub(super) fn render(
     // there, or exactly when it is not for a field gated on the flag's clear
     // state; fields one group holds are there together, so the first says it.
     let mut folds: std::collections::BTreeMap<&str, Vec<Fold>> = std::collections::BTreeMap::new();
+    // The carrier a tag that leaves flags out is read from (docs/adr/0100
+    // §1.1), by id, and the bits the tag covers, which it replaces first.
+    let mut covered: std::collections::BTreeMap<&str, u64> = std::collections::BTreeMap::new();
     let mut encoded: Vec<(&ElementId, &Number<'_>)> = Vec::new();
     for derived in &plan.derivations {
         match (&derived.element, &derived.by) {
@@ -3899,12 +4212,9 @@ pub(super) fn render(
                             let there = measure.gated.then(|| format!("{local}_there"));
                             let mut cases = String::new();
                             for said in arms {
-                                let (held, tag) = &variant.arms[said.arm];
+                                let (held, _) = &variant.arms[said.arm];
                                 let index = variant.index(said.arm);
-                                let arm = match tag {
-                                    Some(_) => format!("*std::get_if<{index}>(&_r_body)"),
-                                    None => format!("std::get_if<{index}>(&_r_body)->body"),
-                                };
+                                let arm = variant.arm_body(said.arm, "_r_body");
                                 let mark = there
                                     .as_ref()
                                     .map(|t| format!(" {t} = true;"))
@@ -3978,11 +4288,28 @@ pub(super) fn render(
                 }
             }
             // The tag of the arm the value holds: the value the document gives
-            // a named arm, and the tag the catch-all holds.
+            // a named arm, and the tag the catch-all holds. A tag that leaves
+            // flags out (docs/adr/0100 §1.1) sets no bit outside those it covers,
+            // and each flag it covers is a piece of it: the carrier takes the
+            // tag into those bits once, before any flag is folded in, and the
+            // bits it leaves out stay the value's or their role's.
             (element_id, Derive::VariantTag) => {
                 let variant = variant
                     .as_ref()
                     .expect("a variant's tag is derived only where the codec has one");
+                let masked = plan.tag.as_ref().filter(|tag| tag.is_masked());
+                if let (ElementId::Flag { field, .. }, Some(tag)) = (element_id, masked) {
+                    if *field == tag.field {
+                        if let std::collections::btree_map::Entry::Vacant(slot) =
+                            covered.entry(field.as_str())
+                        {
+                            before.push_str(&variant.tag_switch());
+                            folds.entry(field.as_str()).or_default();
+                            slot.insert(tag.mask);
+                        }
+                        continue;
+                    }
+                }
                 before.push_str(&variant.tag_switch());
                 match element_id {
                     // The catch-all's tag is held in a whole byte, so it is
@@ -4032,7 +4359,11 @@ pub(super) fn render(
             // variant holds them, the catch-all last. Where every body is one a
             // gate may leave out and none is there, nothing says the flag, and
             // the carrier keeps the bits the value presents (docs/adr/0065 §6
-            // R4a), as a decode that read the frame left them.
+            // R4a), as a decode that read the frame left them. A dispatch at an
+            // arm or at the default arm of the codec's own variant whose flag
+            // lies outside the tag (docs/adr/0100 §1.2) is derived the same way
+            // from the body of that arm, where the value holds it, and says
+            // nothing where the value holds another arm.
             (ElementId::Flag { field, flag }, Derive::ParentTag(tag)) => {
                 let local = format!(
                     "_p_{}_{}",
@@ -4048,33 +4379,6 @@ pub(super) fn render(
                         .body
                         .as_ref()
                         .expect("a parent tag is filled by an embedded body");
-                    // The body's alternatives in every build: its arms, an arm a
-                    // build feature decides only where its macro is 1, then the
-                    // catch-all, which every build holds.
-                    let alternatives = Alternatives::of(
-                        term.arms
-                            .iter()
-                            .map(|arm| arm.feature.as_deref())
-                            .chain(term.catch_all.then_some(None)),
-                    );
-                    let mut cases = String::new();
-                    for (i, arm) in term.arms.iter().enumerate() {
-                        let index = alternatives.index(i);
-                        cases.push_str(&alternatives.guarded(
-                            i,
-                            &format!(
-                                "                case {index}: {local} |= 0x{:X}ull; break;\n",
-                                arm.tag
-                            ),
-                        ));
-                    }
-                    if term.catch_all {
-                        let index = alternatives.index(term.arms.len());
-                        cases.push_str(&format!(
-                            "                case {index}: {local} |= static_cast<std::uint64_t>(std::get_if<{index}>(&_v)->tag) & 0x{:X}ull; break;\n",
-                            term.mask
-                        ));
-                    }
                     let (open, read) = if e.optional {
                         let there = format!("{}.has_value()", e.local());
                         if let Some(said) = said.as_mut() {
@@ -4086,15 +4390,31 @@ pub(super) fn render(
                         (String::new(), e.local())
                     };
                     before.push_str(&format!(
-                        "        {open}{{\n\
-                         \x20           const auto& _v = {}::source::body({read});\n\
-                         \x20           switch (_v.index()) {{\n\
-                         {cases}\
-                         \x20               default: break;\n\
-                         \x20           }}\n\
-                         \x20       }}\n",
-                        held.namespace
+                        "        {open}{{\n{}        }}\n",
+                        body_arm_switch(
+                            &local,
+                            &read,
+                            &held.namespace,
+                            &term.arms,
+                            term.catch_all,
+                            term.mask,
+                            "            "
+                        )
                     ));
+                }
+                if let Some(arms) =
+                    arm_dispatch_switch(plan, imports, variant.as_ref(), field, flag, &local)
+                {
+                    before.push_str(&arms.switch);
+                    said = match (arms.held, said) {
+                        (Some(held), Some(mut there)) => {
+                            there.push(held);
+                            Some(there)
+                        }
+                        // Every arm of the variant says the flag, or a body
+                        // always there does.
+                        _ => None,
+                    };
                 }
                 folds.entry(field.as_str()).or_default().push(Fold {
                     flag: flag.clone(),
@@ -4146,6 +4466,14 @@ pub(super) fn render(
         before.push_str(&format!(
             "        std::uint64_t {bits} = static_cast<std::uint64_t>(source::{name}(src));\n"
         ));
+        // The tag the arm names, into the bits it covers: a default arm's tag
+        // is held as a number, so only those bits of it are written, and an
+        // excepted flag keeps the value's bits or its role's.
+        if let Some(mask) = covered.get(carrier_id) {
+            before.push_str(&format!(
+                "        {bits} = ({bits} & ~0x{mask:X}ull) | (_t_body & 0x{mask:X}ull);\n"
+            ));
+        }
         for fold in flags {
             let def = carrier
                 .flags
@@ -4439,10 +4767,7 @@ pub(super) fn render(
                 let mut cases = String::new();
                 for &i in arms {
                     let index = variant.index(i);
-                    let arm = match variant.arms[i].1 {
-                        Some(_) => format!("*std::get_if<{index}>(&_r_body)"),
-                        None => format!("std::get_if<{index}>(&_r_body)->body"),
-                    };
+                    let arm = variant.arm_body(i, "_r_body");
                     cases.push_str(&variant.guarded(
                         i,
                         &format!(
@@ -4795,12 +5120,9 @@ pub(super) fn render(
                     .as_ref()
                     .expect("a variant's arm is written only where the codec has one");
                 let mut cases = String::new();
-                for (i, (held, tag)) in variant.arms.iter().enumerate() {
+                for (i, (held, _)) in variant.arms.iter().enumerate() {
                     let index = variant.index(i);
-                    let arm = match tag {
-                        Some(_) => format!("*std::get_if<{index}>(&_r_body)"),
-                        None => format!("std::get_if<{index}>(&_r_body)->body"),
-                    };
+                    let arm = variant.arm_body(i, "_r_body");
                     cases.push_str(&variant.guarded(
                         i,
                         &format!(

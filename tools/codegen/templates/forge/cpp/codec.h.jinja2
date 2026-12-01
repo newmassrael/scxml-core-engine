@@ -81,7 +81,11 @@ namespace SCE::Generated::{{ namespace }} {
 // codec's tag-field suffix. `std::variant` carries one of N arm bodies
 // (each an imported codec type); the optional Default arm is a small
 // struct that bundles the runtime tag value with the catch-all body.
-{% if variant.default_arm %}
+{% if variant.cpp_default_pair %}
+{# docs/adr/0100 §1.2: a default arm whose body is handed bits of the tag holds
+   the two as one checked pair (`cpp_source::default_pair`). #}
+{{ variant.cpp_default_pair }}
+{% elif variant.default_arm %}
 struct {{ struct_name }}{{ variant.default_arm.variant_name }} {
     {{ variant.tag_native_type }} tag;
     {{ variant.default_arm.body_type }} body;
@@ -113,7 +117,9 @@ using {{ struct_name }}Variant = std::variant<
     {{ arm.body_type }}{{ "," if not loop.last or variant.default_arm else "" }}
 {% endfor %}
 {% endif %}
-{% if variant.default_arm %}
+{% if variant.cpp_default_pair %}
+    {{ variant.cpp_default_pair_type }}
+{% elif variant.default_arm %}
     {{ struct_name }}{{ variant.default_arm.variant_name }}
 {% endif %}
 >;
@@ -215,10 +221,16 @@ struct {{ struct_name }} {
 {% if variant.default_arm %}
                 auto _arm = {{ variant.default_arm.body_type }}::decode(cursor{{ variant.default_arm.body_decode_args_after_cursor }});
                 if (!_arm.has_value()) return _arm.error();
+{% if variant.cpp_default_pair %}
+{# The pair the frame holds: a tag no arm names, and the body decoded under
+   the bits of it the body's dispatch names, so the two agree. #}
+                body = {{ variant.cpp_default_pair_type }}({{ variant.tag_store_expr }}, std::move(*_arm));
+{% else %}
                 body = {{ struct_name }}{{ variant.default_arm.variant_name }}{
                     /*tag=*/{{ variant.tag_store_expr }},
                     /*body=*/*_arm,
                 };
+{% endif %}
                 break;
 {% else %}
                 // codec/variant-arm-unreachable proves every tag names an arm,
