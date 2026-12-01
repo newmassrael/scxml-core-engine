@@ -3718,7 +3718,10 @@ impl TransitionFunctionTarget {
                 let package = format!("{}_transition_function", go_machine_package(&model.name));
                 Self {
                     template,
-                    file: format!("{package}/{input_stem}_transition_function.go"),
+                    file: format!(
+                        "{package}/{}",
+                        crate::go_file_name::go_file_name(input_stem, "_transition_function")
+                    ),
                     names: minijinja::context! { go_package => package },
                 }
             }

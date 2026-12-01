@@ -16,6 +16,7 @@
 use std::path::{Path, PathBuf};
 
 use sce_build::generator::Language;
+use sce_build::go_file_name::go_file_name;
 use sce_build::{
     compile_forge_with_imports, go_codec_printed_file, go_codec_unlowered_file, DocumentLabel,
     ForgeCompileOptions,
@@ -56,9 +57,7 @@ fn go_of_document(name: &str, text: &str) -> Result<String, String> {
     output
         .files
         .into_iter()
-        .find(|(file, _)| {
-            file.ends_with(".go") && Path::new(file).file_stem().is_some_and(|s| s == name)
-        })
+        .find(|(file, _)| *file == go_file_name(name, ""))
         .map(|(_, source)| source)
         .ok_or_else(|| format!("{name} generates no Go file of its own"))
 }
@@ -1993,9 +1992,7 @@ fn go_of_path(path: &Path, name: &str) -> String {
         .unwrap_or_else(|e| panic!("{name} generates on Go: {:?}", e.error))
         .files
         .into_iter()
-        .find(|(file, _)| {
-            file.ends_with(".go") && Path::new(file).file_stem().is_some_and(|s| s == name)
-        })
+        .find(|(file, _)| *file == go_file_name(name, ""))
         .map(|(_, source)| source)
         .unwrap_or_else(|| panic!("{name} generates a Go file of its own"))
 }

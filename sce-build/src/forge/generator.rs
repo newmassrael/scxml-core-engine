@@ -35009,7 +35009,10 @@ fn render_queue_go_unsupported(
             "queue_unsupported.go.jinja2 (go): {e}"
         )))
     })?;
-    Ok(Some((format!("{snake}_unsupported.go"), code)))
+    Ok(Some((
+        crate::go_file_name::go_file_name(&snake, "_unsupported"),
+        code,
+    )))
 }
 
 /// Render a `<sce:kind="broadcast-log">` document for the Go backend (ADR 0062).
@@ -36637,7 +36640,8 @@ pub fn generate_go_with_imports(
         }
     };
 
-    let filename = format!("{}.go", filters::to_snake_case(doc.name().to_string()));
+    let filename =
+        crate::go_file_name::go_file_name(&filters::to_snake_case(doc.name().to_string()), "");
     let mut files = vec![(filename, code)];
     // An SCQ row is built only where Go's 64-bit atomics are native; the
     // companion makes the package refuse to compile anywhere else, naming why.
@@ -54429,7 +54433,9 @@ fn render_algorithm_test_vector_sidecar(
     let filename = match lang {
         Language::Rust => format!("{snake}_test.rs"),
         Language::C11 | Language::Cpp => format!("{snake}_test.h"),
-        Language::Go => format!("{snake}_test.go"),
+        Language::Go => {
+            crate::go_file_name::go_file_name(&snake, crate::go_file_name::GO_TEST_SUFFIX)
+        }
         Language::Python => format!("{snake}_test.py"),
         Language::Kotlin => format!("{}TestVectors.kt", filters::to_pascal_case(m.name.clone())),
         Language::Swift => no_swift_emitter("render_algorithm_test_vector_sidecar"),

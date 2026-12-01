@@ -198,6 +198,10 @@ pub mod generator;
 /// apart — which is the failure mode a CMake-side reimplementation of the
 /// hash would carry.
 pub mod generator_witness;
+/// The name of a file the generator writes Go into, kept off the endings Go
+/// reads as a build constraint (`_arm`, `_linux`) or as a test (`_test`). See
+/// [`go_file_name::go_file_name`].
+pub mod go_file_name;
 pub mod gui_structure;
 /// What the history checkers of the concurrent kinds share: the clock model,
 /// the real-time order, the checker's answer and the error of a file that is
@@ -1993,7 +1997,7 @@ fn emit_with_templates(
             let code = generator::generate_go_with_templates(model, templates)
                 .map_err(|e| locate_codegen_error(e, source, model))?;
             Ok(generator::GeneratedOutput {
-                files: vec![(format!("{stem}_sm.go"), code)],
+                files: vec![(crate::go_file_name::go_file_name(stem, "_sm"), code)],
                 ..Default::default()
             })
         }
@@ -2851,7 +2855,7 @@ pub fn place_in_package(
             generator::kotlin_machine_package(kotlin_package_prefix, adopter),
         ),
         generator::Language::Go => (
-            format!("{stem}_sm.go"),
+            crate::go_file_name::go_file_name(stem, "_sm"),
             generator::go_machine_package(name),
             generator::go_machine_package(adopter),
         ),
@@ -3103,7 +3107,7 @@ fn emit_artifacts_within(
             )
             .map_err(|e| locate_codegen_error(e, source_name, model))?;
             generator::GeneratedOutput {
-                files: vec![(format!("{input_stem}_sm.go"), code)],
+                files: vec![(crate::go_file_name::go_file_name(input_stem, "_sm"), code)],
                 ..Default::default()
             }
         }

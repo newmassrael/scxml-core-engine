@@ -8956,7 +8956,7 @@ fn cmd_generate(
                 ),
             )],
             Language::Go => vec![(
-                format!("{input_stem}_sm.go"),
+                crate::go_file_name::go_file_name(input_stem, "_sm"),
                 format!(
                     "// W3C SCXML 5.8: Document rejected\n\
                      // {marker}\n\
@@ -12314,7 +12314,10 @@ impl W3cBackend for GoBackend {
         input_stem: &str,
     ) -> Result<Vec<(String, String)>, ForgeError> {
         let code = crate::generator::generate_go(model, &self.tmpl_dir)?;
-        Ok(vec![(format!("{input_stem}_sm.go"), code)])
+        Ok(vec![(
+            crate::go_file_name::go_file_name(input_stem, "_sm"),
+            code,
+        )])
     }
 
     fn process_child(
@@ -12331,7 +12334,7 @@ impl W3cBackend for GoBackend {
             &format!("package {child_pkg}"),
             &format!("package {parent_package}"),
         );
-        let child_file = test_mod_dir.join(format!("{child_name}_sm.go"));
+        let child_file = test_mod_dir.join(crate::go_file_name::go_file_name(child_name, "_sm"));
         write_if_changed_drift_aware(&child_file, &fixed_code, drift_ctx);
     }
 
@@ -12427,7 +12430,7 @@ impl W3cBackend for GoBackend {
     }
 
     fn test_filename(&self, _test_id: &str, input_stem: &str) -> String {
-        format!("{input_stem}_test.go")
+        crate::go_file_name::go_file_name(input_stem, crate::go_file_name::GO_TEST_SUFFIX)
     }
 
     fn test_in_sm_dir(&self) -> bool {
