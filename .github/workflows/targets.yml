@@ -18,6 +18,8 @@ on:
       - 'rust-toolchain.toml'
       - '.github/actions/install-rust/**'
       - 'tools/ci-images/host/**'
+      - 'third_party/dependencies.json'
+      - 'cmake/SCEThirdParty.cmake'
       - '.github/actions/gate-image/**'
       - 'scripts/gates/targets.sh'
       # What cargo reads of the generator crate to build it, and the fixtures
@@ -41,6 +43,8 @@ on:
       - 'rust-toolchain.toml'
       - '.github/actions/install-rust/**'
       - 'tools/ci-images/host/**'
+      - 'third_party/dependencies.json'
+      - 'cmake/SCEThirdParty.cmake'
       - '.github/actions/gate-image/**'
       - 'scripts/gates/targets.sh'
       # What cargo reads of the generator crate to build it, and the fixtures

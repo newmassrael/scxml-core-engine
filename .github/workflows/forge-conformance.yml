@@ -86,6 +86,8 @@ on:
       # The image every arm runs in, and the action that signs the job in to
       # the registry it is pulled from.
       - 'tools/ci-images/host/**'
+      - 'third_party/dependencies.json'
+      - 'cmake/SCEThirdParty.cmake'
       - '.github/actions/gate-image/**'
   pull_request:
     branches: [ main ]
@@ -154,6 +156,8 @@ on:
       # The image every arm runs in, and the action that signs the job in to
       # the registry it is pulled from.
       - 'tools/ci-images/host/**'
+      - 'third_party/dependencies.json'
+      - 'cmake/SCEThirdParty.cmake'
       - '.github/actions/gate-image/**'
   workflow_dispatch:
 

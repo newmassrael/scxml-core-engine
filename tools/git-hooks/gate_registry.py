@@ -84,8 +84,6 @@ trigger_globs = gate_table.sibling("trigger_globs")
 from gate_table import (  # noqa: E402  (loaded by path, above)
     INPUTS_ARE_TRIGGERS,
     glob_to_regex,
-    submodule_paths,
-    submodules_reached,
 )
 from trigger_globs import (  # noqa: E402
     BUILT_INPUTS,
@@ -603,8 +601,8 @@ PACE_NORMALISED: dict[str, str] = {
 # narrowed this way, a gate at a time.
 #
 # A gate's `inputs` names what its OWN script reads. `unit_inputs` adds what
-# every unit reads around it: `RUNNER_INPUTS`, the gate's script and the
-# workflows it mirrors (the runner reads them for the submodule question).
+# every unit reads around it: `RUNNER_INPUTS`, the gate's script, its entry
+# and, for a gate in an image, the image's build context.
 # Beyond the files the gate opens, the entry has to name:
 #   * a directory the gate LISTS (`find`, a glob, cargo's discovery of
 #     `tests/`, `examples/` and `src/bin`). bx keys a listing only when the
@@ -635,8 +633,8 @@ PACE_NORMALISED: dict[str, str] = {
 # commit's id is in the unit's argv. The plan carries two names. `"HEAD"`: it
 # resolves HEAD once and puts `--at <id>` in the argv of every unit that runs
 # such a gate, and the runner refuses (exit 3, "could not run") a checkout that
-# is at any other commit. HEAD's id fixes its ancestry and the submodule commits
-# its tree records, so one id covers what these gates read. `"CHANGES"`: the
+# is at any other commit. HEAD's id fixes its ancestry and its tree, so one id
+# covers what these gates read. `"CHANGES"`: the
 # commits the push publishes, for a gate that does its work per changed path
 # (it reads `SCE_GATE_CHANGED_FILE`). The plan puts each `--changed-in
 # <base>..<tip>` it was handed in the argv of every unit that runs such a gate,
@@ -835,7 +833,14 @@ BX_PLATFORM_HEADER = re.compile(r"^\[platform\.([A-Za-z0-9_-]+)\]\s*$")
 #
 # An image is addressed by its content and pulled (D2). Its tag is the digest
 # of its build context, the Containerfile's directory, every file of it by path
-# and content (`gate_image_digest` in scripts/gate). The runner takes the
+# and content, and of the tracked files of the repository it takes, each
+# named by a `COPY --from=sce-repository` line of the Containerfile
+# (`gate_image_digest` in scripts/gate, `image_repository_inputs` in
+# trigger_globs.py). The runner hands the build those files and no others, as
+# the named context `sce-repository`, so an image takes what its digest
+# covers and nothing more. An image that builds C++ takes the record of the
+# upstream sources and the module that fetches them, and fills its store from
+# them (docs/adr/0176, D5). The runner takes the
 # image this machine holds under that tag, else pulls
 # `ghcr.io/newmassrael/sce-gate-<family>:<digest>` (three tries), else builds
 # it: only a change that moved the context builds one. A run on main that
@@ -850,7 +855,8 @@ BX_PLATFORM_HEADER = re.compile(r"^\[platform\.([A-Za-z0-9_-]+)\]\s*$")
 # downloaded toolchain by its release and checksum
 # (`a-gate-image-is-pinned`). A release a script or bx.toml pins already is
 # written in the Containerfile again, since nothing outside the context reaches
-# the build, and `an-image-installs-the-releases-the-tree-pins` holds every
+# the build but what a `COPY --from=sce-repository` line names, and
+# `an-image-installs-the-releases-the-tree-pins` holds every
 # such copy to its source. `IMAGES_NOT_YET_PINNED` names an image that does
 # not yet name its base and archive so, with the reason, and is refused once
 # the image does.
@@ -867,7 +873,8 @@ BX_PLATFORM_HEADER = re.compile(r"^\[platform\.([A-Za-z0-9_-]+)\]\s*$")
 # `needs = ["docker"]` and bx gives its unit only to a
 # machine that has one. `a-gate-in-an-image-says-so-everywhere` in the
 # self-test holds the three together: the file exists, an edit of it selects
-# the gate, and the unit asks for docker.
+# the gate, and the unit asks for docker; and every file of the repository the
+# image takes is one tracked file, whose edit selects the gate too.
 #
 # The image carries no Rust. No gate installs a toolchain (the runner's "The
 # Rust release the gates run on"), and an image that installed one would build
@@ -897,9 +904,9 @@ BX_PLATFORM_HEADER = re.compile(r"^\[platform\.([A-Za-z0-9_-]+)\]\s*$")
 # shared by environment (D4): `tools/ci-images/host/Containerfile` for the C,
 # C++, Rust, JVM, Go and Python lanes, `tools/ci-images/swift/Containerfile`
 # for Swift, and `tools/interface-standard/Containerfile` for the newest GCC.
-# The image is built from the directory that holds its Containerfile and
-# addressed by the digest of those files, so that directory is one of the
-# gate's triggers and is in the key of every unit that runs the gate
+# The image is built from the directory that holds its Containerfile and the
+# repository files it takes, and addressed by the digest of those files, so
+# they are among the gate's triggers and in the key of every unit that runs it
 # (`image_context` in trigger_globs.py): a version moved in the image is a
 # change the gate judges (D3). A gate in an image names no `packages`: what
 # its script runs is the image's, and the machine its unit goes to needs
@@ -1614,12 +1621,7 @@ def gate_triggers(repo_root: Path, slugs=None) -> dict[str, list[str]]:
 
     A gate's globs are derived from its own entry and nothing else, so asking
     for one gate reads its workflows, its builds and its ledgers and no other
-    gate's. The submodule preflight derives the gate it runs alone
-    (`submodule_needs` in gate_table.py), because a narrowed unit's copy holds
-    that gate's inputs and no other's: deriving every gate's there read every
-    workflow and ledger config of the tree, and each read outside the inputs
-    is one bx calls "could not measure" (`bx --checks prepush --learn
-    forge-c11`, 2026-11-24).
+    gate's.
     """
     return {slug: trigger_globs.triggers_of(repo_root, spec)
             for slug, spec in GATES.items()
@@ -2133,8 +2135,7 @@ def tracked_tree_is_head(repo_root: Path) -> bool:
 # script, read off `bx-fleet check learn` on 2026-11-23 for four gates, which
 # agreed on it: the runner and the library it sources, the toolchain selectors
 # (Rust's pin, Go's module for its release, the mesh transports' revision the
-# library reads), the submodule preflight and the `.gitmodules` it reads, the
-# gate table's reader, and `.cargo/`, whose configuration every cargo run
+# library reads), the gate table's reader, and `.cargo/`, whose configuration every cargo run
 # reads. Read again on 2026-11-24 with bx 340e9f9e, which traces listings:
 # seven gates agreed that every unit also lists the root (`./`) and
 # `tools/git-hooks/`. bx's trace refuses a unit that reads a file or lists a
@@ -2150,12 +2151,10 @@ def tracked_tree_is_head(repo_root: Path) -> bool:
 # else in the runner lists it was never traced apart from Python.
 RUNNER_INPUTS = (
     "./",
-    ".gitmodules",
     "scripts/gate",
     "scripts/gates/lib.sh",
     "scripts/lib/rust_toolchains.sh",
     "scripts/lib/go_toolchain.sh",
-    "scripts/lib/require_submodules.sh",
     # What the gate library sources when a gate calls for it: the build's
     # parallelism, the generator, the HTTP fixture, the emscripten Rust and
     # the Swift pin. `bx --checks prepush --learn genmc-queue` (2026-11-24)
@@ -2184,11 +2183,6 @@ RUNNER_INPUTS = (
     ".cargo/**",
 )
 
-# The trigger derivation as a unit's inputs name it: read by a run only for a
-# gate keyed on its triggers (`submodule_needs` in gate_table.py).
-TRIGGER_GLOBS_INPUT = "tools/git-hooks/trigger_globs.py"
-
-
 def gate_inputs(slug, table=None, triggers=None, reads=None):
     """What `slug`'s OWN script reads, as its key names it (`gate_inputs` in
     gate_table.py)."""
@@ -2203,14 +2197,13 @@ def unit_inputs(closure, table=None, triggers=None, reads=None):
     tree: a key narrower than what the unit reads would let a pass outlive
     a change to the part left out. Otherwise the union of their patterns
     (`gate_inputs`, with `triggers` and `reads` for a gate keyed on its
-    triggers), of `RUNNER_INPUTS`, and of each gate's script, entry and
-    mirrored workflows, sorted so that one closure always yields one key. A
-    gate keyed on its triggers adds `trigger_globs.py`, which the runner's
-    submodule preflight reads to learn what those triggers reach. A gate in an
-    image adds the image's build context, which the runner reads to address
-    and build the image the gate runs in.
+    triggers), of `RUNNER_INPUTS`, and of each gate's script and entry,
+    sorted so that one closure always yields one key. A gate in an image adds
+    the image's build context (`image_context`), which the runner reads to
+    address and build the image the gate runs in.
     """
     table = GATES if table is None else table
+    root = gate_table.HERE.parent.parent
     patterns: set[str] = set(RUNNER_INPUTS)
     for slug in closure:
         own = gate_inputs(slug, table, triggers, reads)
@@ -2219,12 +2212,9 @@ def unit_inputs(closure, table=None, triggers=None, reads=None):
         patterns.update(own)
         patterns.add(f"scripts/gates/{slug}.sh")
         patterns.add(gate_table.entry_input(slug))
-        if table[slug].get("inputs") == INPUTS_ARE_TRIGGERS:
-            patterns.add(TRIGGER_GLOBS_INPUT)
         if table[slug].get("container"):
-            patterns.add(trigger_globs.image_context(table[slug]["container"]))
-        patterns.update(f".github/workflows/{wf}"
-                        for wf in table[slug].get("workflows", []))
+            patterns.update(trigger_globs.image_context(
+                root, table[slug]["container"]))
     return sorted(patterns)
 
 
@@ -2289,15 +2279,13 @@ def unit_read_failures(repo_root: Path, table=None) -> list[str]:
     """What `a-gate-run-reads-its-own-entries` refuses, for the gates of
     `table` it picks by what they declare: one alone, one with a dependency,
     one in an image, one in shards, the first whose unit is narrowed, and the
-    first keyed on its triggers that needs a submodule, whose preflight reads
-    `trigger_globs.py` to derive its reach.
+    first keyed on its triggers, whose run derives nothing of them.
 
     Each question the runner asks of a unit's gates (`order`, `placement`,
-    `submodules`, `shard-env` for a gate in shards) is run under
-    `RUN_TRACER`, and its reads are held to three things: of
-    `tools/git-hooks/` it opens `gate_table.py` and the entries of the gates
-    the unit runs (and `trigger_globs.py` when one is keyed on its
-    triggers), it lists no directory of the checkout, and every file it
+    `shard-env` for a gate in shards) is run under `RUN_TRACER`, and its
+    reads are held to three things: of `tools/git-hooks/` it opens
+    `gate_table.py` and the entries of the gates the unit runs, it lists no
+    directory of the checkout, and every file it
     opens is among the inputs the plan gives the unit (`unit_inputs`) when
     those are narrowed. A run that opened neither `gate_table.py` nor its
     gate's entry traced nothing, and is refused as a reading that did not
@@ -2319,9 +2307,8 @@ def unit_read_failures(repo_root: Path, table=None) -> list[str]:
         "a gate in shards": first(lambda s, e: bool(e.get("shard_env"))),
         "a narrowed gate": first(lambda s, e: unit_inputs(
             {s} | transitive_deps(s, table), table, triggers, reads) is not None),
-        "a gate keyed on its triggers that needs a submodule": first(
-            lambda s, e: e.get("inputs") == INPUTS_ARE_TRIGGERS and any(
-                gate_table.submodule_needs(repo_root, [s], table, which=True))),
+        "a gate keyed on its triggers": first(
+            lambda s, e: e.get("inputs") == INPUTS_ARE_TRIGGERS),
     }
     failures = [f"no {what} in the table to trace" for what in
                 ("a gate alone", "a gate with a dependency")
@@ -2333,12 +2320,9 @@ def unit_read_failures(repo_root: Path, table=None) -> list[str]:
         order = run_order(closure, table)
         allowed = {"tools/git-hooks/gate_table.py"} | {
             gate_table.entry_input(s) for s in closure}
-        if any(table[s].get("inputs") == INPUTS_ARE_TRIGGERS for s in closure):
-            allowed.add(TRIGGER_GLOBS_INPUT)
         inputs = unit_inputs(closure, table, triggers, reads)
         files = [glob_to_regex(p) for p in inputs or [] if not p.endswith("/")]
-        questions = [["order", slug], ["placement", *order],
-                     ["submodules", *order]]
+        questions = [["order", slug], ["placement", *order]]
         if table[slug].get("shard_env"):
             questions.append(["shard-env", slug])
         for question in questions:
@@ -4496,6 +4480,18 @@ def self_test(repo_root: Path) -> int:
             failures.append(
                 f"container: {slug} runs in the image {containerfile} builds, "
                 f"and no trigger of its own selects an edit of that file")
+        for taken in trigger_globs.image_repository_inputs(
+                (repo_root / containerfile).read_text(encoding="utf-8")):
+            if tracked_matching(repo_root, taken) != [taken]:
+                failures.append(
+                    f"container: {containerfile} takes {taken!r} from the "
+                    f"repository, which is not one tracked file, so the "
+                    f"runner can neither hand it to the build nor digest it")
+            elif not any(p.match(taken) for p in pats):
+                failures.append(
+                    f"container: {slug} runs in the image {containerfile} "
+                    f"builds, which takes {taken}, and no trigger of its own "
+                    f"selects an edit of that file")
         if CONTAINER_NEED not in spec.get("needs", []):
             failures.append(
                 f"container: {slug} runs in an image and its unit does not ask "
@@ -4966,7 +4962,7 @@ def self_test(repo_root: Path) -> int:
                  for g in built_inputs(repo_root, b)]
         # The image a gate runs in selects it as its sources do
         # (`image_context`), so the lane runs for an edit of the image too.
-        image = ([trigger_globs.image_context(spec["container"])]
+        image = (trigger_globs.image_context(repo_root, spec["container"])
                  if spec.get("container") else [])
         owns = ((spec.get("local") or []) + (spec.get("extra") or [])
                 + built + image)
@@ -5949,8 +5945,9 @@ def self_test(repo_root: Path) -> int:
     # A gate off the fleet (`platform`, "Where a gate can run") is not asked:
     # no push and no landing selects it and no unit keys it, so what its
     # trigger holds decides neither. Its workflow's own filter is what starts
-    # it, and that is the lane's choice (`windows-msvc` names the submodules
-    # its MSVC build compiles, not every tree the Linux build reads).
+    # it, and that is the lane's choice (`windows-msvc` names the record of the
+    # upstream sources its MSVC build compiles, not every tree the Linux build
+    # reads).
     cases += 1
     configures_root = re.compile(
         r"sce_main_build_dir|prepare_ctest_tree\.sh|sce_gate_configure_wasm"
@@ -6115,45 +6112,6 @@ def self_test(repo_root: Path) -> int:
                     f"build-reads: `codegen-build` is keyed on its triggers and "
                     f"its key does not hold {read!r}, which its build reads")
 
-    # the-preflight-derives-the-gate-it-runs-alone. A narrowed unit's copy
-    # holds that gate's inputs and no other's, so the submodule preflight
-    # (scripts/lib/require_submodules.sh) derives the triggers of the gate it
-    # runs and of no other: every gate's read every workflow and ledger
-    # config, which `bx --checks prepush --learn forge-c11` (2026-11-24) found
-    # outside its inputs. Asked of the derivation and of the call: the
-    # preflight asks gate_table.py, whose answer for forge-c11 alone is the one
-    # every gate's derivation gives (what its run opens is traced by
-    # `a-gate-run-reads-its-own-entries`).
-    cases += 1
-    alone = gate_triggers(repo_root, ["forge-c11"])
-    if set(alone) != {"forge-c11"} \
-            or alone["forge-c11"] != gate_triggers(repo_root)["forge-c11"]:
-        failures.append(
-            f"preflight: the triggers of forge-c11 alone read as "
-            f"{sorted(alone)}, and are its entry of every gate's")
-    if set(gate_reads(repo_root, ["codegen-build"])) != {"codegen-build"}:
-        failures.append("preflight: what the builds of codegen-build alone read "
-                        "was derived for other gates too")
-    try:
-        preflight = (repo_root / "scripts" / "lib" / "require_submodules.sh") \
-            .read_text(encoding="utf-8")
-    except OSError:
-        preflight = ""
-    if '"$TABLE" submodules' not in preflight or "gate_registry.py" in preflight:
-        failures.append(
-            "preflight: scripts/lib/require_submodules.sh does not ask "
-            "gate_table.py for the gates it runs, so a unit's run would read "
-            "the registry and every gate's derivation")
-    whole = gate_inputs("forge-c11", triggers=gate_triggers(repo_root),
-                        reads=gate_reads(repo_root))
-    scope = "*" if whole is None else " ".join(
-        submodules_reached(whole, submodule_paths(repo_root)))
-    asked = list(gate_table.submodule_needs(repo_root, ["forge-c11"], GATES))
-    if asked not in ([], [f"forge-c11\t{scope}"]):
-        failures.append(
-            f"preflight: gate_table.py answers {asked} for forge-c11 alone, and "
-            f"its derivation among every gate's reaches {scope!r}")
-
     # a-workflow-that-follows-the-generator-holds-its-build. A workflow that
     # starts for every source of the generator (`sce-build/src/**`) but not for
     # the rest of what cargo reads to build it (its manifest, its build script,
@@ -6315,30 +6273,10 @@ def self_test(repo_root: Path) -> int:
                 f"{spec['commits']}; the copy bx runs a narrowed unit in has "
                 f"one commit, which is neither HEAD nor the change set")
 
-    # a-narrowed-gate-holds-the-submodules-it-reads. A narrowed unit's copy
-    # holds a submodule checked out only when the inputs give its
-    # `<path>/.git` (bx RFC 0026, section 4.1); a gate whose inputs reach
-    # files beneath one without it would find them in a submodule git calls
-    # not checked out, and the preflight would refuse the unit.
-    cases += 1
-    submodules_now = submodule_paths(repo_root)
-    if not submodules_now:
-        failures.append(
-            "submodules: .gitmodules records none, so the check below read "
-            "nothing; third_party/ holds four")
+    # Each gate's triggers and what its builds read without selecting it, as
+    # the checks below key a gate on them.
     triggers_of_inputs = gate_triggers(repo_root)
     reads_of_inputs = gate_reads(repo_root)
-    for slug, spec in sorted(GATES.items()):
-        own = gate_inputs(slug, triggers=triggers_of_inputs, reads=reads_of_inputs)
-        if own is None:
-            continue
-        for sub in submodules_reached(own, submodules_now):
-            if not any(glob_to_regex(p).match(f"{sub}/.git")
-                       for p in own if not p.endswith("/")):
-                failures.append(
-                    f"narrowed: {slug} reads beneath the submodule {sub} and "
-                    f"its inputs do not give {sub}/.git, so its unit's copy "
-                    f"holds that submodule as not checked out")
 
     # every-library-the-runner-sources-is-a-runner-input. A narrowed unit's copy
     # holds its inputs alone, so a library `scripts/gate` or the gate library
@@ -6675,12 +6613,11 @@ def self_test(repo_root: Path) -> int:
                                                        "docs/b/**"]})[0]
     if by_triggers.get("inputs") != sorted(
             {"docs/a.md", "docs/b/**", "scripts/gates/by-triggers.sh",
-             gate_table.entry_input("by-triggers"), TRIGGER_GLOBS_INPUT,
-             *RUNNER_INPUTS}):
+             gate_table.entry_input("by-triggers"), *RUNNER_INPUTS}):
         failures.append(
             f"plan-fixture: `by-triggers` is keyed on its triggers, its "
-            f"script, its entry, the derivation of its triggers and the "
-            f"runner's inputs, and was planned as {by_triggers}")
+            f"script, its entry and the runner's inputs, and was planned as "
+            f"{by_triggers}")
     try:
         plan_units({"by-triggers"}, rust="1.0.0", table=fixture)
         failures.append("plan-fixture: a gate keyed on its triggers was planned "
@@ -6699,11 +6636,11 @@ def self_test(repo_root: Path) -> int:
     if built_unit.get("inputs") != sorted(
             {"sce-build/src/**", "sce-revision/src/lib.rs", "sce-specs/tests/",
              "scripts/gates/building.sh", gate_table.entry_input("building"),
-             TRIGGER_GLOBS_INPUT, *RUNNER_INPUTS}):
+             *RUNNER_INPUTS}):
         failures.append(
             f"plan-fixture: `building` is keyed on its triggers, what its build "
-            f"reads beside them, its script, its entry, the derivation of both "
-            f"and the runner's inputs, and was planned as {built_unit}")
+            f"reads beside them, its script, its entry and the runner's inputs, "
+            f"and was planned as {built_unit}")
     try:
         plan_units({"building"}, rust="1.0.0", table=building,
                    triggers={"building": ["sce-build/src/**"]})
