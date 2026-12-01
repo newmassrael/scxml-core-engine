@@ -7,6 +7,7 @@ tests can be read by anyone and the tools cannot have learned a platform from th
 from __future__ import annotations
 
 import atexit
+import functools
 import json
 import os
 import pathlib
@@ -47,12 +48,37 @@ REPO = TARGETS.parent.parent
 # and the headers they and the machine include.
 RUNTIME_SOURCES = tuple(REPO / source for source in standalone.RUNTIME_SOURCES)
 # The last is where a machine told a typed event payload finds the algorithm header it includes.
-RUNTIME_INCLUDES = (REPO / "sce" / "include", REPO / "third_party" / "nlohmann_json" / "include",
-                    REPO / "backends" / "cpp" / "forge-runtime" / "include")
+# The JSON library's is the tree the record names (third_party_dir), so it is not in this tree.
+TREE_INCLUDES = (REPO / "sce" / "include", REPO / "backends" / "cpp" / "forge-runtime" / "include")
+
+
+@functools.lru_cache(maxsize=None)
+def third_party_dir(name: str) -> pathlib.Path:
+    """The tree of the upstream source `name` (docs/adr/0176), as the one module that fetches what
+    third_party/dependencies.json names answers it in script mode; a test spells no path of its own."""
+    cmake = shutil.which("cmake")
+    if cmake is None:
+        raise AssertionError(f"cmake is not on PATH, and the tree of {name} is asked of "
+                             "cmake/SCEThirdParty.cmake")
+    asked = subprocess.run([cmake, f"-DSCE_THIRD_PARTY={name}", "-P",
+                            str(REPO / "cmake" / "SCEThirdParty.cmake")],
+                           capture_output=True, text=True, cwd=REPO)
+    if asked.returncode == 0:
+        for line in asked.stdout.splitlines():
+            named, _, path = line.partition("\t")
+            if named == name and path:
+                return pathlib.Path(path)
+    raise AssertionError(f"cmake/SCEThirdParty.cmake gave no tree of {name} "
+                         f"(exit {asked.returncode}):\n{asked.stdout}{asked.stderr}")
+
+
+def runtime_includes() -> tuple:
+    """The include directories the runtime sources and a statechart's machine compile against."""
+    return (TREE_INCLUDES[0], third_party_dir("nlohmann_json") / "single_include", *TREE_INCLUDES[1:])
 
 
 def runtime_is_present() -> bool:
-    return all(p.is_file() for p in RUNTIME_SOURCES) and all(p.is_dir() for p in RUNTIME_INCLUDES)
+    return all(p.is_file() for p in RUNTIME_SOURCES) and all(p.is_dir() for p in TREE_INCLUDES)
 
 
 _runtime_objects: dict = {}
@@ -140,7 +166,7 @@ class Working(unittest.TestCase):
                                _default_codegen(), lib, env_extra=env_extra)
         self.assertEqual(0, done.returncode, done.stdout + done.stderr)
         binary = self.root / "replay"
-        includes = [x for p in RUNTIME_INCLUDES for x in ("-I", str(p))] if statechart else []
+        includes = [x for p in runtime_includes() for x in ("-I", str(p))] if statechart else []
         runtime = runtime_to_link(lib, includes) if statechart else []
         built = subprocess.run([compiler(), "-std=c++17", "-Wall", "-Wextra", "-Werror",
                                 "-I", str(lib), "-I", str(lib / "machine"), *includes,
