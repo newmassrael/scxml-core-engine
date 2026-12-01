@@ -102,7 +102,7 @@ if not ssot_path.is_file():
 # parenthesis, so the comments go before the blocks are found.
 code = "\n".join(line.split("#", 1)[0] for line in ssot_path.read_text(encoding="utf-8").splitlines())
 groups = {
-    name: body.split()
+    name: [word.strip('"') for word in body.split()]
     for name, body in re.findall(r"set\((SCE_LICENSE_(?:FILES|DEPS)_\w+)\s+(.*?)\)", code, re.S)
 }
 sce_files = [f for name, items in groups.items() if name.startswith("SCE_LICENSE_FILES_") for f in items]
