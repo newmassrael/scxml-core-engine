@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A run of the compiled class that ends with an event it raised still queued
+  (docs/adr/0168, stage 2). `finish` raises `leftover` and enters `done`, a
+  top-level final: the run ends before the internal queue is read again, and
+  the event is the ended run's own. Started again, the machine is in `idle`,
+  where `leftover` would move it to `moved`: the new run is delivered none of
+  what the ended run raised, in the printed body as in the engine. `leftover`
+  told by the host is taken as any event is. The one microstep that takes
+  `leftover` raises nothing, so the internal queue's depth is proven
+  (docs/adr/0076).
+
+  Held by backends/rust/tests/tests/a_compiled_machine_runs_as_its_engine_does.rs,
+  which drives the printed body and Engine<P> side by side, by
+  sce-build/tests/the_effect_plan_does_what_the_class_walker_does.rs and by
+  sce-build/tests/the_class_walker_runs_as_the_general_interpreter_does.rs.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       name="raise_at_end"
+       initial="idle"
+       datamodel="sce-static">
+  <state id="idle">
+    <transition event="finish" target="done">
+      <raise event="leftover"/>
+      <sce:action name="finished" effect="notice"/>
+    </transition>
+    <transition event="leftover" target="moved">
+      <sce:action name="took_leftover" effect="notice"/>
+    </transition>
+  </state>
+  <state id="moved">
+    <transition event="back" target="idle"/>
+  </state>
+  <final id="done"/>
+</scxml>

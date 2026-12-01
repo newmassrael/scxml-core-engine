@@ -91,12 +91,12 @@ keep = ["*.rs"]
 # turn's instant; the lease written with a delay the build does not prove a
 # time is printed over its tables. A lease whose length is an input too keeps
 # the class where the input declares its range, and is printed over its tables
-# where it declares none. Five complete Appendix D's macrostep: an eventless
+# where it declares none. Six complete Appendix D's macrostep: an eventless
 # chain, events raised and answered in the turn that raised them, a raise
 # inside an eventless transition, an eventless transition a raised event's
-# content enables, and an eventless loop the macrostep's budget stops; one
-# raises events whose queue has no proven depth and is printed over its
-# tables. Only the Rust backend prints that body, so
+# content enables, an eventless loop the macrostep's budget stops, and a run
+# that ends with an event it raised still queued; one raises events whose
+# queue has no proven depth and is printed over its tables. Only the Rust backend prints that body, so
 # no document here is a stem of the seven channels; they sit with the other
 # documents of their class in tests/integration/static_class.
 [[generation]]
@@ -115,6 +115,7 @@ each = { list = [
     "eventless_raise",
     "eventless_after_raise",
     "eventless_budget",
+    "raise_at_end",
     "raise_unproven",
 ], as = "document" }
 arguments = ["generate", "tests/integration/static_class/{document}.scxml", "-l", "rust", "-o", "{out}", "--children"]
