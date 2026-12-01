@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 81725959fd8174429289ff76ad8a016b5aa69a9c9ed6c58271d3d69375cbed03
+// source-hash: 273483f9d3d9abcd7944c032211bc7bdd741d362c17b9f8ce32e4ce21a4a4616
 // source: ./
 
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
@@ -2606,6 +2606,131 @@ private func expectClose(_ actual: Double, _ expected: Double, _ label: String) 
         let returned = AlgorithmLcgTable.algorithmLcgTable(arg0)
         let expected = try oracleInteger(testCase.member("expected"), as: UInt32.self)
         #expect(returned == expected, "algorithm_lcg_table")
+    }}
+
+// MARK: - algorithm: algorithm_lattice_u8
+
+@Test func algorithmLatticeU8MatchesReference() throws {
+
+    for testCase in try oracleCases("pure_functions", "algorithm_lattice_u8") {
+        let args = try oracleArray(testCase.member("args"))
+        let arg0 = try oracleInteger(args[0], as: UInt8.self)
+        let arg1 = try oracleInteger(args[1], as: UInt8.self)
+        let arg2 = try oracleInteger(args[2], as: UInt8.self)
+        let returned = AlgorithmLatticeU8.algorithmLatticeU8(arg0, arg1, arg2)
+        let expected = try oracleInteger(testCase.member("expected"), as: UInt8.self)
+        #expect(returned == expected, "algorithm_lattice_u8")
+    }}
+
+// MARK: - algorithm: algorithm_lattice_u16
+
+@Test func algorithmLatticeU16MatchesReference() throws {
+
+    for testCase in try oracleCases("pure_functions", "algorithm_lattice_u16") {
+        let args = try oracleArray(testCase.member("args"))
+        let arg0 = try oracleInteger(args[0], as: UInt16.self)
+        let arg1 = try oracleInteger(args[1], as: UInt16.self)
+        let arg2 = try oracleInteger(args[2], as: UInt8.self)
+        let returned = AlgorithmLatticeU16.algorithmLatticeU16(arg0, arg1, arg2)
+        let expected = try oracleInteger(testCase.member("expected"), as: UInt16.self)
+        #expect(returned == expected, "algorithm_lattice_u16")
+    }}
+
+// MARK: - algorithm: algorithm_lattice_u32
+
+@Test func algorithmLatticeU32MatchesReference() throws {
+
+    for testCase in try oracleCases("pure_functions", "algorithm_lattice_u32") {
+        let args = try oracleArray(testCase.member("args"))
+        let arg0 = try oracleInteger(args[0], as: UInt32.self)
+        let arg1 = try oracleInteger(args[1], as: UInt32.self)
+        let arg2 = try oracleInteger(args[2], as: UInt8.self)
+        let returned = AlgorithmLatticeU32.algorithmLatticeU32(arg0, arg1, arg2)
+        let expected = try oracleInteger(testCase.member("expected"), as: UInt32.self)
+        #expect(returned == expected, "algorithm_lattice_u32")
+    }}
+
+// MARK: - algorithm: algorithm_lattice_u64
+
+@Test func algorithmLatticeU64MatchesReference() throws {
+
+    for testCase in try oracleCases("pure_functions", "algorithm_lattice_u64") {
+        let args = try oracleArray(testCase.member("args"))
+        let arg0 = try oracleInteger(args[0], as: UInt64.self)
+        let arg1 = try oracleInteger(args[1], as: UInt64.self)
+        let arg2 = try oracleInteger(args[2], as: UInt8.self)
+        let returned = AlgorithmLatticeU64.algorithmLatticeU64(arg0, arg1, arg2)
+        let expected = try oracleInteger(testCase.member("expected"), as: UInt64.self)
+        #expect(returned == expected, "algorithm_lattice_u64")
+    }}
+
+// MARK: - algorithm: algorithm_lattice_i8
+
+@Test func algorithmLatticeI8MatchesReference() throws {
+
+    for testCase in try oracleCases("pure_functions", "algorithm_lattice_i8") {
+        let args = try oracleArray(testCase.member("args"))
+        let arg0 = try oracleInteger(args[0], as: Int32.self)
+        let arg1 = try oracleInteger(args[1], as: Int32.self)
+        let arg2 = try oracleInteger(args[2], as: UInt8.self)
+        let returned = AlgorithmLatticeI8.algorithmLatticeI8(arg0, arg1, arg2)
+        let expected = try oracleInteger(testCase.member("expected"), as: Int32.self)
+        #expect(returned == expected, "algorithm_lattice_i8")
+    }}
+
+// MARK: - algorithm: algorithm_lattice_i16
+
+@Test func algorithmLatticeI16MatchesReference() throws {
+
+    for testCase in try oracleCases("pure_functions", "algorithm_lattice_i16") {
+        let args = try oracleArray(testCase.member("args"))
+        let arg0 = try oracleInteger(args[0], as: Int32.self)
+        let arg1 = try oracleInteger(args[1], as: Int32.self)
+        let arg2 = try oracleInteger(args[2], as: UInt8.self)
+        let returned = AlgorithmLatticeI16.algorithmLatticeI16(arg0, arg1, arg2)
+        let expected = try oracleInteger(testCase.member("expected"), as: Int32.self)
+        #expect(returned == expected, "algorithm_lattice_i16")
+    }}
+
+// MARK: - algorithm: algorithm_lattice_i32
+
+@Test func algorithmLatticeI32MatchesReference() throws {
+
+    for testCase in try oracleCases("pure_functions", "algorithm_lattice_i32") {
+        let args = try oracleArray(testCase.member("args"))
+        let arg0 = try oracleInteger(args[0], as: Int32.self)
+        let arg1 = try oracleInteger(args[1], as: Int32.self)
+        let arg2 = try oracleInteger(args[2], as: UInt8.self)
+        let returned = AlgorithmLatticeI32.algorithmLatticeI32(arg0, arg1, arg2)
+        let expected = try oracleInteger(testCase.member("expected"), as: Int32.self)
+        #expect(returned == expected, "algorithm_lattice_i32")
+    }}
+
+// MARK: - algorithm: algorithm_lattice_i64
+
+@Test func algorithmLatticeI64MatchesReference() throws {
+
+    for testCase in try oracleCases("pure_functions", "algorithm_lattice_i64") {
+        let args = try oracleArray(testCase.member("args"))
+        let arg0 = try oracleInteger(args[0], as: Int64.self)
+        let arg1 = try oracleInteger(args[1], as: Int64.self)
+        let arg2 = try oracleInteger(args[2], as: UInt8.self)
+        let returned = AlgorithmLatticeI64.algorithmLatticeI64(arg0, arg1, arg2)
+        let expected = try oracleInteger(testCase.member("expected"), as: Int64.self)
+        #expect(returned == expected, "algorithm_lattice_i64")
+    }}
+
+// MARK: - algorithm: algorithm_remaining_wait
+
+@Test func algorithmRemainingWaitMatchesReference() throws {
+
+    for testCase in try oracleCases("pure_functions", "algorithm_remaining_wait") {
+        let args = try oracleArray(testCase.member("args"))
+        let arg0 = try oracleInteger(args[0], as: UInt32.self)
+        let arg1 = try oracleInteger(args[1], as: UInt32.self)
+        let returned = AlgorithmRemainingWait.algorithmRemainingWait(arg0, arg1)
+        let expected = try oracleInteger(testCase.member("expected"), as: UInt32.self)
+        #expect(returned == expected, "algorithm_remaining_wait")
     }}
 
 // MARK: - algorithm: algorithm_literal_shift
