@@ -305,8 +305,25 @@ def _fetch_third_party(ctx, record, name, output):
     if entry == None:
         fail("sce_local_repository: third_party/dependencies.json names no " +
              "dependency '%s'" % name)
+    # The store cmake/SCEThirdParty.cmake fills is the one cache of these
+    # archives (docs/adr/0176, D3): an archive it holds is taken from it, by
+    # the same hash, and SCE_THIRD_PARTY_OFFLINE forbids any other source.
+    urls = entry["urls"]
+    store = ctx.os.environ.get("SCE_THIRD_PARTY_STORE", "")
+    held = ctx.path(store + "/archives/" + entry["sha256"]) if store else None
+    if held and held.exists:
+        # A POSIX path starts with its own slash; a Windows one (D:/...) needs
+        # the third.
+        held_path = str(held)
+        urls = ["file://" + held_path if held_path.startswith("/") else "file:///" + held_path]
+    elif ctx.os.environ.get("SCE_THIRD_PARTY_OFFLINE", ""):
+        fail("sce_local_repository: the store '%s' holds no archive of %s %s " % (
+            store,
+            name,
+            entry["version"],
+        ) + "(sha256 %s), and SCE_THIRD_PARTY_OFFLINE forbids a download" % entry["sha256"])
     ctx.download_and_extract(
-        url = entry["urls"],
+        url = urls,
         sha256 = entry["sha256"],
         strip_prefix = entry["root"],
         output = output,
@@ -422,7 +439,7 @@ sce_local_repository = repository_rule(
                   "host's COSE operations, linked against it.",
         ),
     },
-    environ = ["SCE_ROOT"],
+    environ = ["SCE_ROOT", "SCE_THIRD_PARTY_STORE", "SCE_THIRD_PARTY_OFFLINE"],
     local = True,
     doc = "Exposes the SCE C++ runtime (sce_core + sce_base, and sce_host_cose when " +
           "a libsodium is named) as a Bazel repository.",
