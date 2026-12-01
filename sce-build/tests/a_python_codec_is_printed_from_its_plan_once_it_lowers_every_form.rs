@@ -1418,6 +1418,7 @@ const PRINTED: &[&str] = &[
     "broadcast_log_conformance_event",
     "broadcast_log_conformance_record",
     "codec_cbor_map",
+    "codec_chain_admit_entry",
     "codec_chain_depth_entry",
     "codec_chain_depth_gated",
     "codec_chain_depth_plain",
@@ -1522,9 +1523,18 @@ const PRINTED: &[&str] = &[
     "codec_until_eof_basic",
     "codec_variant_default_marker",
     "codec_variant_dispatch",
+    "codec_variant_dispatch_at_arm",
     "codec_variant_peek_basic",
     "codec_variant_session_close",
     "codec_variant_session_open",
+    "codec_variant_tag_except",
+    "codec_variant_tag_except_by_enc",
+    "codec_variant_tag_except_chain",
+    "codec_variant_tag_except_node_id",
+    "codec_variant_tag_except_plain",
+    "codec_variant_tag_except_qos",
+    "codec_variant_tag_except_timestamp",
+    "codec_variant_tag_except_unit",
     "codec_vle_zint_u16",
     "codec_vle_zint_u32",
     "codec_vle_zint_u64",
@@ -1690,6 +1700,22 @@ fn the_python_backend_prints_each_codec_of_the_resources_or_refuses_it_by_name()
             Some(Some(forms.is_empty())),
             "{stem}: printed exactly where no form is unlowered"
         );
+        // A construct the backend refuses by name (a chain that states which
+        // entries it admits, docs/adr/0173 decision 5) refuses the codec
+        // whatever its forms; the sentence the conformance schedule reads says
+        // so, and such a codec is neither printed nor refused for a form.
+        let refused_by_name = sce_build::codec_construct_refusal_file(
+            path,
+            &[],
+            &ForgeCompileOptions::default(),
+            Language::Python,
+        )
+        .ok()
+        .flatten()
+        .flatten();
+        if refused_by_name.is_some() {
+            continue;
+        }
         match forms.first() {
             None => {
                 match module_of(path) {

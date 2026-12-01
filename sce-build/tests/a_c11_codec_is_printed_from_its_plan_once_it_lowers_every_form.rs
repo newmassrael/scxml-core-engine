@@ -1270,6 +1270,14 @@ fn the_c11_backend_prints_each_codec_of_the_resources_whose_forms_it_lowers() {
             Some(Some(forms.is_empty())),
             "{stem}: printed exactly where no form is unlowered"
         );
+        // A construct the backend refuses by name (a chain that states which
+        // entries it admits, docs/adr/0173 decision 5) refuses the codec
+        // whatever its forms; the same sentence the schedule reads says so.
+        let refused_by_name =
+            sce_build::codec_construct_refusal_file(path, &[], &options(), Language::C11)
+                .ok()
+                .flatten()
+                .flatten();
         match header_of(path) {
             Ok(text) => assert_eq!(
                 text.contains("_encode_source(const "),
@@ -1277,14 +1285,14 @@ fn the_c11_backend_prints_each_codec_of_the_resources_whose_forms_it_lowers() {
                 "{stem}: the header prints its encode over a source exactly where the \
                  printer lowers every form ({forms:?})"
             ),
-            // A codec C11 refuses to hold generates on no tree; one the printer
-            // prints generates.
+            // A codec C11 refuses to hold generates on no tree, and one it
+            // refuses by name for a construct; one the printer prints generates.
             Err(refusal) => assert!(
-                !forms.is_empty(),
+                !forms.is_empty() || refused_by_name.is_some(),
                 "{stem}: a codec the printer prints generates on C11: {refusal}"
             ),
         }
-        if forms.is_empty() {
+        if forms.is_empty() && refused_by_name.is_none() {
             printed.push(stem);
         }
     }

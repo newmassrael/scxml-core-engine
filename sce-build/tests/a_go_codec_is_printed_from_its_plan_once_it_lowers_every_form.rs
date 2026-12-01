@@ -1448,6 +1448,15 @@ fn the_go_backend_prints_each_codec_of_the_resources_whose_forms_it_lowers() {
             Some(Some(forms.is_empty())),
             "{stem}: printed exactly where no form is unlowered"
         );
+        // A construct the backend refuses by name (a chain that states which
+        // entries it admits, docs/adr/0173 decision 5) refuses the codec
+        // whatever its forms; the sentence the conformance schedule reads says
+        // so, and such a codec is neither printed nor refused for a form.
+        let refused_by_name =
+            sce_build::codec_construct_refusal_file(path, &[], &options(), Language::Go)
+                .ok()
+                .flatten()
+                .flatten();
         match go_of(&stem) {
             Ok(text) => assert_eq!(
                 text.contains("\nfunc EncodeSource(src "),
@@ -1459,11 +1468,13 @@ fn the_go_backend_prints_each_codec_of_the_resources_whose_forms_it_lowers() {
             // among them, whatever its forms; one the printer prints generates
             // otherwise.
             Err(refusal) => assert!(
-                !forms.is_empty() || refusal.contains("CodegenMcuClassKindOnNonMcuLanguage"),
+                !forms.is_empty()
+                    || refused_by_name.is_some()
+                    || refusal.contains("CodegenMcuClassKindOnNonMcuLanguage"),
                 "{stem}: a codec the printer prints generates on Go: {refusal}"
             ),
         }
-        if forms.is_empty() {
+        if forms.is_empty() && refused_by_name.is_none() {
             printed.push(stem);
         }
     }

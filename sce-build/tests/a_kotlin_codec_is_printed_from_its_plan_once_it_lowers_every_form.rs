@@ -1034,11 +1034,9 @@ fn a_parent_tag_is_derived_from_the_arm_its_body_holds() {
         &text,
         &[
             "            var _p_hdr_kind: ULong = 0x0uL\n\
-             \x20           when (_e_body.body) {\n\
-             \x20               is CodecSourceLeafVariant.CodecVariantSessionOpen -> \
-             _p_hdr_kind = _p_hdr_kind or 0x0uL\n\
-             \x20               is CodecSourceLeafVariant.CodecVariantSessionClose -> \
-             _p_hdr_kind = _p_hdr_kind or 0x1uL\n\
+             \x20           _p_hdr_kind = _p_hdr_kind or when (_e_body.body) {\n\
+             \x20               is CodecSourceLeafVariant.CodecVariantSessionOpen -> 0x0uL\n\
+             \x20               is CodecSourceLeafVariant.CodecVariantSessionClose -> 0x1uL\n\
              \x20           }\n",
             "_u_hdr = (_u_hdr and 0x1u.inv()) or ((_p_hdr_kind and 0x1uL).toUInt() shl 0)\n",
         ],
@@ -1578,6 +1576,11 @@ fn every_printed_kotlin_codec_compiles_under_werror() {
     for path in &paths {
         if kotlin_codec_printed_file(path, &[], &options).ok() == Some(Some(true))
             && !refused_on_kotlin_for_its_target(path, &options)
+            && sce_build::codec_construct_refusal_file(path, &[], &options, Language::Kotlin)
+                .ok()
+                .flatten()
+                .flatten()
+                .is_none()
         {
             let stem = path
                 .file_stem()
@@ -1667,6 +1670,19 @@ fn the_kotlin_backend_prints_each_codec_of_the_resources_whose_forms_it_lowers()
             Some(Some(forms.is_empty())),
             "{stem}: printed exactly where no form is unlowered"
         );
+        // A construct the backend refuses by name (a chain that states which
+        // entries it admits, docs/adr/0173 decision 5) refuses the codec
+        // whatever its forms; the sentence the conformance schedule reads says
+        // so, and such a codec is neither printed nor refused for a form.
+        let refused_by_name = sce_build::codec_construct_refusal_file(
+            path,
+            &[],
+            &ForgeCompileOptions::default(),
+            Language::Kotlin,
+        )
+        .ok()
+        .flatten()
+        .flatten();
         match file_of(path) {
             Ok(text) => assert_eq!(
                 text.contains("        fun encodeSource(src: "),
@@ -1678,11 +1694,13 @@ fn the_kotlin_backend_prints_each_codec_of_the_resources_whose_forms_it_lowers()
             // Kotlin among them, whatever its forms; one the printer prints
             // generates otherwise.
             Err(refusal) => assert!(
-                !forms.is_empty() || refusal.contains("CodegenMcuClassKindOnNonMcuLanguage"),
+                !forms.is_empty()
+                    || refused_by_name.is_some()
+                    || refusal.contains("CodegenMcuClassKindOnNonMcuLanguage"),
                 "{stem}: a codec the printer prints generates on Kotlin: {refusal}"
             ),
         }
-        if forms.is_empty() {
+        if forms.is_empty() && refused_by_name.is_none() {
             printed.push(stem);
         }
     }

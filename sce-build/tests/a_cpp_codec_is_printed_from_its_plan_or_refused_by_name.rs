@@ -26,6 +26,7 @@ const PRINTED: &[&str] = &[
     "broadcast_log_conformance_event",
     "broadcast_log_conformance_record",
     "codec_cbor_map",
+    "codec_chain_admit_entry",
     "codec_chain_depth_entry",
     "codec_chain_depth_gated",
     "codec_chain_depth_plain",
@@ -365,6 +366,22 @@ fn the_cpp_backend_prints_each_codec_of_the_resources_or_refuses_it_by_name() {
             Some(Some(unlowered.is_empty())),
             "{stem}: printed exactly where no form is unlowered"
         );
+        // A construct the backend refuses by name (a chain that states which
+        // entries it admits, docs/adr/0173 decision 5) refuses the codec
+        // whatever its forms; the sentence the conformance schedule reads says
+        // so, and such a codec is neither printed nor refused for a form.
+        let refused_by_name = sce_build::codec_construct_refusal_file(
+            &path,
+            &[],
+            &ForgeCompileOptions::default(),
+            Language::Cpp,
+        )
+        .ok()
+        .flatten()
+        .flatten();
+        if refused_by_name.is_some() {
+            continue;
+        }
         match unlowered.first() {
             None => printed.push(stem),
             Some(form) => {
