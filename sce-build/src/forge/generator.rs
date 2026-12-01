@@ -17739,9 +17739,10 @@ fn render_codec(
         // source of it hold the arm by one name.
         // docs/adr/0100 §1.2: the codec each arm holds, as the plan says: its
         // own import's, or for a known arm whose body's tag is the arm's own,
-        // the one inner arm's that tag names (`encode_plan::Arm::held`). Only
-        // the Rust backend prints such an arm.
-        let held_plan = matches!(lang, crate::generator::Language::Rust)
+        // the one inner arm's that tag names (`encode_plan::Arm::held`). A
+        // backend prints such an arm where it prints identity dispatch
+        // (`prints_identity_dispatch`), and refuses it by name elsewhere.
+        let held_plan = prints_identity_dispatch(lang)
             .then(|| crate::forge::encode_plan::EncodePlan::of(m, imports));
         let held_alias = |arm: &crate::forge::model::VariantArm| -> String {
             held_plan
@@ -18258,7 +18259,20 @@ fn render_codec(
                 };
                 (qualified.clone(), qualified)
             }
-            (None, crate::generator::Language::Python) => (carrier_id.clone(), carrier_id.clone()),
+            // docs/adr/0100 §1.1: a tag that leaves flags out is read with their
+            // bits cleared, by the partition's mask, parenthesised since the
+            // template compares it.
+            (None, crate::generator::Language::Python) => {
+                match crate::forge::codec_constraints::TagPartition::of(m)
+                    .filter(crate::forge::codec_constraints::TagPartition::is_masked)
+                {
+                    Some(tag) => {
+                        let masked = format!("({carrier_id} & 0x{:X})", tag.mask);
+                        (masked.clone(), masked)
+                    }
+                    None => (carrier_id.clone(), carrier_id.clone()),
+                }
+            }
             (None, crate::generator::Language::Kotlin) => {
                 // Kotlin needs Int (or Long for u32/u64) for `when` matching;
                 // store expression uses the bare field whose type is already

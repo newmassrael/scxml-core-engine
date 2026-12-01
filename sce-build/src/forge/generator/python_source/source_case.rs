@@ -311,8 +311,10 @@ fn value_literal(
             .ok_or_else(|| format!("the source states no `{VARIANT_MEMBER}`, the variant's arm"))?;
         let (arm, body) =
             variant_choice(plan, json).map_err(|e| format!("`{VARIANT_MEMBER}`: {e}"))?;
+        // A known arm whose body's tag is the arm's own holds the one arm of
+        // the body that tag names (docs/adr/0100 §1.2), whose value is stated.
         let literal = held
-            .read(arm.codec, &mut |plan, held_path, held| {
+            .read(&arm.held, &mut |plan, held_path, held| {
                 value_literal(plan, &held_codec(path, held_path), body, held)
             })
             .map_err(|e| format!("`{VARIANT_MEMBER}`: {e}"))?;

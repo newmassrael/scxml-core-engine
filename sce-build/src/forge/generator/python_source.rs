@@ -23,12 +23,13 @@
 //! There is no other Python encode.
 
 use super::*;
+use crate::forge::codec_constraints::{flag_bits, DispatchBits, UseSite};
 use crate::forge::codec_roles::{ElementId, GateGroup, GateVar, GroupArm, InputSource, InputValue};
 use crate::forge::codec_totality::RefusalKind;
 use crate::forge::encode_plan::{
-    Absent, Against, Automaton, CheckSite, Clause, CodecPlan, Derive, Element, EncodePlan, EntryId,
-    Guard, HandedFrom, InputCheck, Law, Measure, Measured, Narrow, Number, NumberInto, Offset,
-    Presence, Value, Write,
+    Absent, Against, ArmDispatch, Automaton, CheckSite, Clause, CodecPlan, Derive, Element,
+    EncodePlan, EntryId, Guard, HandedFrom, InputCheck, Law, Measure, Measured, Narrow, Number,
+    NumberInto, Offset, Presence, Value, Write,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -121,19 +122,21 @@ fn refused_import(imports: &[ImportContext], alias: &str) -> Option<String> {
 fn positional_forms(plan: &EncodePlan<'_>, imports: &[ImportContext]) -> Vec<String> {
     let m = plan.model;
     let mut forms = Vec::new();
-    // A variant is presented as the arm the value holds, a value of the arm's
-    // codec's class, the default arm a `{Codec}Default` of the tag it keeps and
-    // its body; the class of the arm says which arm it is, so two arms whose
-    // codecs are one class could not be told apart. Each arm is written by its
-    // codec's own `encode_source`, which a codec the Python backend prints has.
+    // A variant is presented as the arm the value holds, a value of the class
+    // of the codec the arm holds, the default arm a `{Codec}Default` of the tag
+    // it keeps and its body; the class of the arm says which arm it is, so two
+    // arms whose codecs are one class could not be told apart. A known arm whose
+    // body's tag is the arm's own holds the one arm of the body that tag names
+    // (docs/adr/0100 §1.2, `Arm::held`). Each arm is written by the `encode_source`
+    // of the codec it holds, which a codec the Python backend prints has.
     let mut classes: BTreeMap<(String, String), &str> = BTreeMap::new();
     for arm in &plan.arms {
-        let Some(import) = printed_import(imports, arm.codec) else {
-            let why = refused_import(imports, arm.codec)
+        let held = arm.held();
+        let Some(import) = printed_import(imports, held) else {
+            let why = refused_import(imports, held)
                 .expect("an import the Python backend does not print is one it refuses");
             forms.push(format!(
-                "the arm `{}` is a codec the Python backend refuses ({why})",
-                arm.codec
+                "the arm `{held}` is a codec the Python backend refuses ({why})"
             ));
             continue;
         };
@@ -141,11 +144,10 @@ fn positional_forms(plan: &EncodePlan<'_>, imports: &[ImportContext]) -> Vec<Str
             continue;
         }
         let class = (import.namespace.clone(), import.type_name.clone());
-        if let Some(other) = classes.insert(class, arm.codec) {
+        if let Some(other) = classes.insert(class, held) {
             forms.push(format!(
-                "the arms `{other}` and `{}` are values of one Python class, which a value \
-                 cannot tell apart",
-                arm.codec
+                "the arms `{other}` and `{held}` are values of one Python class, which a value \
+                 cannot tell apart"
             ));
         }
     }
@@ -538,6 +540,10 @@ struct ArmRead {
     module: String,
     /// The import alias of the arm's codec, which the plan names it by.
     alias: String,
+    /// The import alias of the codec the arm holds: `alias`, or for a known
+    /// arm whose body's tag is the arm's own, the codec of the one arm of the
+    /// body that tag names (docs/adr/0100 §1.2, `Arm::held`).
+    held: String,
     /// The tag the arm names, `None` for the default arm, which keeps its own.
     tag: Option<u64>,
 }
@@ -581,7 +587,7 @@ fn variant_arms(
     plan.arms
         .iter()
         .map(|arm| {
-            let import = printed_import(imports, arm.codec)
+            let import = printed_import(imports, arm.held())
                 .expect("`unlowered` prints a variant whose every arm is printed");
             let (module, class) = body_module(import);
             ArmRead {
@@ -591,6 +597,7 @@ fn variant_arms(
                 },
                 module,
                 alias: arm.codec.to_string(),
+                held: arm.held().to_string(),
                 tag: arm.tag,
             }
         })
@@ -623,6 +630,32 @@ fn arm_chain(
         chain.push_str(otherwise);
     }
     format!("({chain})")
+}
+
+/// Each arm of `arms`, the arms of `plan`'s variant, whose body is dispatched
+/// on the flag `flag` of `carrier` where that flag lies outside the variant's
+/// tag (`DispatchBits::Derived`, docs/adr/0100 §1.2), with its dispatch, in
+/// the order of the arms: read from the plan's `arm_dispatches` alone.
+fn arm_dispatches_into<'a, 'm>(
+    plan: &'a EncodePlan<'m>,
+    arms: &'a [ArmRead],
+    carrier: &str,
+    flag: &str,
+) -> Vec<(&'a ArmRead, &'a ArmDispatch<'m>)> {
+    arms.iter()
+        .filter_map(|arm| {
+            plan.arm_dispatches
+                .iter()
+                .filter(|d| d.carrier.id == carrier && d.flag.name == flag)
+                .filter(|d| d.bits == DispatchBits::Derived)
+                .find(|d| match d.site {
+                    UseSite::Arm { tag } => arm.tag == Some(tag),
+                    UseSite::Default => arm.tag.is_none(),
+                    UseSite::Embed { .. } => false,
+                })
+                .map(|d| (arm, d))
+        })
+        .collect()
 }
 
 /// The class a byte string, a text or a list of `struct_name` is held in, the
@@ -1974,7 +2007,7 @@ fn variant_part(
     let arms = variant_arms(plan, imports, struct_name);
     let mut default_arm = None;
     for arm in &arms {
-        let import = printed_import(imports, &arm.alias)
+        let import = printed_import(imports, &arm.held)
             .expect("`unlowered` prints a variant whose every arm is printed");
         gathered.modules.insert(format!(
             "from . import {} as {}",
@@ -2001,23 +2034,78 @@ fn variant_part(
                     .join(", ")
             )
         };
-        let least = (0..=unknown.max()).find(|tag| unknown.admits(*tag)).expect(
-            "a default arm is reached by a tag no arm names (codec/variant-arm-unreachable)",
-        );
+        // docs/adr/0100 §1.1: a tag that leaves flags out admits no tag that
+        // sets one of their bits, the partition's own.
+        let except = plan
+            .tag
+            .as_ref()
+            .filter(|tag| tag.is_masked())
+            .map(|tag| tag.excepted_bits());
+        let (except_doc, except_line) = match except {
+            Some(bits) => (
+                format!(
+                    " It sets\n\
+                     \x20   no bit of 0x{bits:X}, which the tag leaves out of its field (docs/adr/0100 §1.1)."
+                ),
+                format!("\x20   EXCEPT = 0x{bits:X}\n"),
+            ),
+            None => (String::new(), String::new()),
+        };
         let body = format!("{}.{}", arm.module, import.type_name);
         let class = default_arm_class(struct_name);
-        // The body's factory names the arm's module where it is called, as the
-        // value's own does below.
         gathered.runtime("bounded", "UnknownTag");
-        gathered.factory = true;
         gathered.classes.push_str(&format!(
             "class {tag_class}(UnknownTag):\n\
              \x20   \"\"\"The tag the default arm of :class:`{struct_name}`'s variant keeps: at\n\
-             \x20   most {most}, and none an arm names (docs/adr/0065 §6 R3).\"\"\"\n\
+             \x20   most {most}, and none an arm names (docs/adr/0065 §6 R3).{except_doc}\"\"\"\n\
              \n\
              \x20   MOST = {most}\n\
-             \x20   KNOWN = {known}\n\n\n\
-             @dataclass\n\
+             \x20   KNOWN = {known}\n\
+             {except_line}\n\n",
+            most = unknown.max(),
+        ));
+        // docs/adr/0100 §1.2: where the body is handed bits of the tag, the
+        // default arm is the pair of its tag and its body, made by one
+        // constructor that refuses a body whose arm those bits do not name
+        // (the runtime's `DefaultPair`, the refinement of docs/adr/0081 §2).
+        if let Some(dispatch) = super::rust_source::held_default(plan) {
+            gathered.runtime("bounded", "DefaultPair");
+            gathered.classes.push_str(&format!(
+                "class {class}(DefaultPair):\n\
+                 \x20   \"\"\"The default arm of :class:`{struct_name}`'s variant: a tag no arm names\n\
+                 \x20   and the body it holds, whose arm is chosen by the bits of\n\
+                 \x20   ``{carrier}.{flag}`` inside the tag (docs/adr/0100 §1.2). Made only by its\n\
+                 \x20   constructor, which raises :class:`ValueError` where the arm the body\n\
+                 \x20   holds is not the one those bits name, so no value holds a tag and a\n\
+                 \x20   body that disagree.\"\"\"\n\
+                 \n\
+                 \x20   TAG = {tag_class}\n\
+                 \x20   BIT = {bit}\n\
+                 \x20   MASK = 0x{mask:X}\n\
+                 \n\
+                 \x20   @staticmethod\n\
+                 \x20   def arm_of(body: {body}) -> int:\n\
+                 \x20       \"\"\"The tag of the arm ``body`` holds, as its codec's module answers it.\"\"\"\n\
+                 \x20       return {module}.tag(body)\n\n\n",
+                carrier = dispatch.carrier.id,
+                flag = dispatch.flag.name,
+                bit = dispatch.flag.bit,
+                mask = flag_bits(0, dispatch.flag.width),
+                module = arm.module,
+            ));
+            default_arm = Some(class);
+            continue;
+        }
+        let least = (0..=unknown.max())
+            .find(|tag| unknown.admits(*tag) && (*tag & except.unwrap_or(0)) == 0)
+            .expect(
+                "a default arm is reached by a tag no arm names (codec/variant-arm-unreachable)",
+            );
+        // The body's factory names the arm's module where it is called, as the
+        // value's own does below.
+        gathered.factory = true;
+        gathered.classes.push_str(&format!(
+            "@dataclass\n\
              class {class}:\n\
              \x20   \"\"\"The default arm of :class:`{struct_name}`'s variant: the tag no arm\n\
              \x20   names, which it keeps, and its body.\"\"\"\n\
@@ -2031,7 +2119,6 @@ fn variant_part(
              \x20       if name == \"tag\":\n\
              \x20           value = {tag_class}(value)\n\
              \x20       object.__setattr__(self, name, value)\n\n\n",
-            most = unknown.max(),
         ));
         default_arm = Some(class);
     }
@@ -2301,6 +2388,11 @@ fn encode_source(
     // The numbers that measure a body's frame, made once the carriers its
     // bodies may be handed are as the encode writes them.
     let mut encoded: Vec<(&ElementId, &Number<'_>)> = Vec::new();
+    // The tag of a variant on a whole field that leaves flags out
+    // (docs/adr/0100 §1.1), whose covered flags the tag fills, and whether it
+    // is folded into its carrier yet.
+    let covered_tag = plan.tag.as_ref().filter(|tag| tag.is_masked());
+    let mut tag_folded = false;
     for derived in &plan.derivations {
         match (&derived.element, &derived.by) {
             (element, Derive::Number(number))
@@ -2368,6 +2460,30 @@ fn encode_source(
                     gate_holds(struct_name, group, *gate, &held)
                 ));
             }
+            // A flag a tag that leaves flags out covers (docs/adr/0100 §1.1) is
+            // a piece of the tag, which sets no bit outside those it covers: the
+            // carrier takes the tag of the arm the value holds into those bits
+            // once, for every covered flag, and the bits it leaves out stay the
+            // value's or their role's.
+            (ElementId::Flag { field, .. }, Derive::VariantTag)
+                if covered_tag.is_some_and(|tag| tag.field == *field) =>
+            {
+                if !tag_folded {
+                    tag_folded = true;
+                    let every: Vec<&ArmRead> = arms.iter().collect();
+                    let tag_of = |arm: &ArmRead| arm.tag(ARM);
+                    out.push_str(&format!(
+                        "    _t_body = {}\n",
+                        arm_chain(&every, ARM, None, &tag_of)
+                    ));
+                    let mask = covered_tag.map_or(0, |tag| tag.mask);
+                    let c = format!("_c_{}", l.codec_field_id(field));
+                    folds
+                        .entry(field.clone())
+                        .or_default()
+                        .push(format!("{c} = ({c} & ~0x{mask:X}) | _t_body\n"));
+                }
+            }
             // The tag of the arm the value holds: the one the arm names, or
             // the one the default arm keeps, into the field that holds it or
             // masked to the bits of its flag.
@@ -2426,6 +2542,26 @@ fn encode_source(
                     } else {
                         out.push_str(&indented(&fill));
                         said = None;
+                    }
+                }
+                // A dispatch at an arm or at the default arm whose flag lies
+                // outside the variant's tag (docs/adr/0100 §1.2) fills the bits
+                // as an embed's body does, from the arm its body holds, where
+                // the value holds that arm, and nothing where it holds another:
+                // read through the body's codec's own `tag`, masked to the bits.
+                for (arm, dispatch) in arm_dispatches_into(plan, &arms, field, flag) {
+                    let import = printed_import(imports, &dispatch.codec)
+                        .expect("`unlowered` prints a variant whose every arm is printed");
+                    let there = format!("isinstance({ARM}, {})", arm.class);
+                    let fill = format!(
+                        "{local} |= {}.tag({}) & 0x{:X}\n",
+                        body_module(import).0,
+                        arm.body(ARM),
+                        flag_bits(0, dispatch.flag.width)
+                    );
+                    out.push_str(&indented(&format!("if {there}:\n{}", indented(&fill))));
+                    if let Some(said) = said.as_mut() {
+                        said.push(there);
                     }
                 }
                 let (mask, width_mask, bit) = flag_masks(plan, field, flag);
