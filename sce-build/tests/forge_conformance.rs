@@ -14214,6 +14214,78 @@ fn forge_go_codec_variant_dispatch() {
     assert_standalone_forge_go("codec_variant_dispatch", "codec_variant_dispatch.go");
 }
 
+// ADR 0100 §1.1 and §1.2 on Go: a variant whose tag leaves flags out, an
+// import's dispatch at an arm and at the default arm, and the bodies the
+// fixtures hold.
+#[test]
+fn forge_go_codec_variant_tag_except() {
+    assert_standalone_forge_go("codec_variant_tag_except", "codec_variant_tag_except.go");
+}
+
+#[test]
+fn forge_go_codec_variant_tag_except_plain() {
+    assert_standalone_forge_go(
+        "codec_variant_tag_except_plain",
+        "codec_variant_tag_except_plain.go",
+    );
+}
+
+#[test]
+fn forge_go_codec_variant_tag_except_chain() {
+    assert_standalone_forge_go(
+        "codec_variant_tag_except_chain",
+        "codec_variant_tag_except_chain.go",
+    );
+}
+
+#[test]
+fn forge_go_codec_variant_dispatch_at_arm() {
+    assert_standalone_forge_go(
+        "codec_variant_dispatch_at_arm",
+        "codec_variant_dispatch_at_arm.go",
+    );
+}
+
+#[test]
+fn forge_go_codec_variant_tag_except_unit() {
+    assert_standalone_forge_go(
+        "codec_variant_tag_except_unit",
+        "codec_variant_tag_except_unit.go",
+    );
+}
+
+#[test]
+fn forge_go_codec_variant_tag_except_qos() {
+    assert_standalone_forge_go(
+        "codec_variant_tag_except_qos",
+        "codec_variant_tag_except_qos.go",
+    );
+}
+
+#[test]
+fn forge_go_codec_variant_tag_except_node_id() {
+    assert_standalone_forge_go(
+        "codec_variant_tag_except_node_id",
+        "codec_variant_tag_except_node_id.go",
+    );
+}
+
+#[test]
+fn forge_go_codec_variant_tag_except_timestamp() {
+    assert_standalone_forge_go(
+        "codec_variant_tag_except_timestamp",
+        "codec_variant_tag_except_timestamp.go",
+    );
+}
+
+#[test]
+fn forge_go_codec_variant_tag_except_by_enc() {
+    assert_standalone_forge_go(
+        "codec_variant_tag_except_by_enc",
+        "codec_variant_tag_except_by_enc.go",
+    );
+}
+
 #[test]
 fn forge_go_codec_transport_envelope() {
     assert_standalone_forge_go("codec_transport_envelope", "codec_transport_envelope.go");
