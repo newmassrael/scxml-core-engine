@@ -250,14 +250,14 @@ fn a_backend_that_does_not_print_a_dispatch_at_an_arm_refuses_it_by_name() {
     let docs = Documents::new("by_name");
     docs.write("ext_body_by_enc", &body_by_enc(""));
     let text = dispatch_at_arm(HDR, AT_ARM, AT_DEFAULT);
-    for lang in [Language::Go, Language::Swift] {
-        let detail = refused_by_name(compile(&docs, "dispatch_at_arm", &text, lang));
-        assert!(
-            detail.contains(
-                "the arm value=0x2, whose import 'body' carries a <sce:variant-dispatch>"
-            ),
-            "{lang:?}: {detail}"
-        );
+    let detail = refused_by_name(compile(&docs, "dispatch_at_arm", &text, Language::Swift));
+    assert!(
+        detail.contains("the arm value=0x2, whose import 'body' carries a <sce:variant-dispatch>"),
+        "Swift: {detail}"
+    );
+    // Go prints it, from the codec's plan.
+    if let Err(refused) = compile(&docs, "dispatch_at_arm", &text, Language::Go) {
+        panic!("Go prints a dispatch at an arm: {refused:?}");
     }
     // A body whose tag its caller supplies, at an arm with no dispatch: the
     // body's default="true" arm is the one its decode is handed.

@@ -1501,10 +1501,341 @@ fn the_go_backend_prints_each_codec_of_the_resources_whose_forms_it_lowers() {
         "codec_source_parent_tag",
         "codec_group_enum",
         "codec_repeat_unconditional_count",
+        "codec_variant_tag_except_by_enc",
+        "codec_variant_tag_except_plain",
+        "codec_variant_tag_except",
+        "codec_variant_dispatch_at_arm",
     ] {
         assert!(
             printed.iter().any(|stem| stem == name),
             "{name} is printed on Go"
         );
     }
+}
+
+/// A variant on a whole field with a flag left out (docs/adr/0100 §1.1)
+/// dispatches on the field with that flag's bits cleared, its catch-all's tag
+/// refuses a tag that sets one, and the encode writes the arm's tag into every
+/// bit the tag covers once, the bit left out keeping its role: a parent's
+/// chain sets it.
+///
+/// Turns red where `render_codec` reads a Go tag that leaves flags out
+/// whole, where `unknown_tag_declaration` admits a tag with an excepted bit,
+/// or where `encode_source` folds the tag into each covered flag's bits apart.
+#[test]
+fn a_tag_that_leaves_a_flag_out_is_read_masked_and_written_whole() {
+    let name = "codec_variant_tag_except_plain";
+    assert!(unlowered(name).is_empty());
+    let text = resource_go(name);
+    holds(
+        name,
+        &text,
+        &[
+            "\tswitch Header & 0x7F {\n",
+            "\t\t_tag := Header & 0x7F\n",
+            "// The tag leaves the bits 0x80 of its field out (`tag-except`,\n\
+             // docs/adr/0100 §1.1), so no tag of it sets one of them.\n",
+            "\tif tag == 0x21 || tag == 0x42 || (tag & 0x80) != 0 {\n",
+            "\t_cHeader = (_cHeader &^ 0x7F) | uint8(_tBody & 0x7F)\n",
+            "\tif _o, ok := overrides.HeaderZ.Get(); ok {\n",
+        ],
+    );
+    assert_eq!(
+        text.matches("var _tBody uint64").count(),
+        1,
+        "{name}: the tag is derived once:\n{text}"
+    );
+    holds_none(
+        name,
+        &text,
+        &["HeaderM optional.Of[bool]", "switch Header {"],
+    );
+}
+
+/// The default arm of a variant whose body is handed bits inside the tag
+/// (docs/adr/0100 §1.2) holds its tag and its body as one pair: its
+/// constructor refuses a body whose arm those bits do not name, the zero pair
+/// holds the tag that names the arm of the body made by default, and the
+/// decode, which read the body with those bits, makes the pair as it is.
+///
+/// Turns red where `variant_declarations` stops making the default arm a
+/// pair, where `pair_maker` reads the bits off anything but the tag or masks
+/// the tag the body's catch-all holds, or where the decode hands the body
+/// anything but those bits.
+#[test]
+fn a_default_arm_whose_body_reads_bits_of_the_tag_holds_the_two_as_one_pair() {
+    let name = "codec_variant_tag_except";
+    assert!(unlowered(name).is_empty());
+    let text = resource_go(name);
+    holds(
+        name,
+        &text,
+        &[
+            "func MakeCodecVariantTagExceptVariantDefault(tag CodecVariantTagExceptUnknownTag, \
+             body codec_variant_tag_except_by_enc.CodecVariantTagExceptByEncSource) \
+             (CodecVariantTagExceptVariantDefault, bool) {\n\tif body == nil {\n",
+            "\tvar _n uint64\n\
+             \tswitch _b := body.Body().(type) {\n\
+             \tcase codec_variant_tag_except_by_enc.CodecVariantTagExceptByEncVariantCodecVariantTagExceptUnit:\n\
+             \t\t_n |= 0x0\n",
+            "\t\t_n |= uint64(_b.Tag().Value())\n",
+            "\tif _n != (uint64(tag.Value()) >> 5) & 0x3 {\n\
+             \t\treturn CodecVariantTagExceptVariantDefault{}, false\n\
+             \t}\n\
+             \treturn CodecVariantTagExceptVariantDefault{tag: tag, body: body}, true\n",
+            "\tif a.body == nil {\n\
+             \t\treturn CodecVariantTagExceptUnknownTag{tag: 0x0, set: true}\n\
+             \t}\n\
+             \treturn a.tag\n",
+            "codec_variant_tag_except_by_enc.DecodeCodecVariantTagExceptByEnc(cursor, \
+             byte((Header >> 5) & 0x3))",
+            "\t\tbody = CodecVariantTagExceptVariantDefault{tag: \
+             CodecVariantTagExceptUnknownTag{tag: _tag, set: true}, body: _arm}\n",
+            "\tcase CodecVariantTagExceptVariantDefault:\n\
+             \t\t_tBody = uint64(_b.Tag().Value())\n",
+        ],
+    );
+    holds_none(
+        name,
+        &text,
+        &["MakeCodecVariantTagExceptVariantDefault(CodecVariantTagExceptUnknownTag{"],
+    );
+}
+
+/// A known arm whose import dispatches on bits inside the tag holds the one
+/// arm of its body the arm's own tag names (docs/adr/0100 §1.2): it is that
+/// arm's codec's source, decoded and written by that codec with no tag
+/// handed, and the tag is the arm's.
+///
+/// Turns red where `render_codec` decodes such an arm by its import's codec
+/// on Go, or where `variant_declarations` or `encode_source` hold or write
+/// it as anything but `Arm::held`.
+#[test]
+fn a_known_arm_whose_tag_names_an_arm_of_its_body_holds_that_arm() {
+    let name = "codec_variant_tag_except";
+    let text = resource_go(name);
+    holds(
+        name,
+        &text,
+        &[
+            "\t\"example.com/sce-forge/codec_variant_tag_except_unit\"\n",
+            "func MakeCodecVariantTagExceptVariantCodecVariantTagExceptByEnc(body \
+             codec_variant_tag_except_unit.CodecVariantTagExceptUnitSource) \
+             CodecVariantTagExceptVariantCodecVariantTagExceptByEnc {\n",
+            "\t\t_arm, err := codec_variant_tag_except_unit.DecodeCodecVariantTagExceptUnit(cursor)\n",
+            "\tcase CodecVariantTagExceptVariantCodecVariantTagExceptByEnc:\n\
+             \t\tif err := codec_variant_tag_except_unit.EncodeSource(_b.Body(), w); err != nil {\n",
+            "\tcase CodecVariantTagExceptVariantCodecVariantTagExceptByEnc:\n\t\t_tBody = 0x4\n",
+        ],
+    );
+}
+
+/// A codec named only as the body of a known arm that holds one arm of it is
+/// not imported, which Go refuses unused; the arm holds the codec of the arm
+/// its tag names (docs/adr/0100 §1.2).
+///
+/// Turns red where `render_codec` imports what `unheld_imports` names.
+#[test]
+fn a_codec_held_only_through_one_of_its_arms_is_not_imported() {
+    let name = "go_known_arm_of_an_inner_body";
+    let text = go_of_document(
+        name,
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="little" name="go_known_arm_of_an_inner_body">
+  <sce:import src="codec_variant_tag_except_qos.scxml" kind="codec" as="codec_variant_tag_except_qos"/>
+  <sce:import src="codec_variant_tag_except_by_enc.scxml" kind="codec" as="codec_variant_tag_except_by_enc">
+    <sce:variant-dispatch flag="header.enc"/>
+  </sce:import>
+  <datamodel>
+    <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="ext_id" bit="0" width="4"/>
+      <sce:flag name="M" bit="4"/>
+      <sce:flag name="enc" bit="5" width="2"/>
+      <sce:flag name="Z" bit="7"/>
+    </sce:flags>
+    <sce:variant tag="header" tag-except="header.Z">
+      <sce:arm value="0x21" type="codec_variant_tag_except_qos" default="true"/>
+      <sce:arm value="0x24" type="codec_variant_tag_except_by_enc"/>
+      <sce:default type="codec_variant_tag_except_qos"/>
+    </sce:variant>
+  </datamodel>
+</scxml>
+"#,
+    )
+    .unwrap_or_else(|e| panic!("{name} generates on Go: {e}"));
+    holds(
+        name,
+        &text,
+        &[
+            "\t\"example.com/sce-forge/codec_variant_tag_except_qos\"\n",
+            "func MakeGoKnownArmOfAnInnerBodyVariantCodecVariantTagExceptByEnc(body \
+             codec_variant_tag_except_qos.CodecVariantTagExceptQosSource)",
+        ],
+    );
+    holds_none(name, &text, &["codec_variant_tag_except_by_enc"]);
+}
+
+/// A dispatch outside the variant's tag at an arm and at the default arm
+/// (docs/adr/0100 §1.2) derives the flag from the arm the body holds, where
+/// the value holds such an arm, as an embed's is; the flag is the value's own
+/// where it holds another, and the decode hands each body the flag's bits.
+///
+/// Turns red where `parent_tag_bits` leaves the plan's `arm_dispatches` out,
+/// folds the flag where the value holds an arm whose body takes no tag, or
+/// masks the tag a body's catch-all holds to anything but the flag's width.
+#[test]
+fn a_dispatch_outside_the_tag_is_derived_from_the_arm_the_body_holds() {
+    let name = "codec_variant_dispatch_at_arm";
+    assert!(unlowered(name).is_empty());
+    let text = resource_go(name);
+    holds(
+        name,
+        &text,
+        &[
+            "\tvar _pHeaderEnc uint64\n\
+             \t_pHeaderEncSaid := false\n\
+             \tswitch _a := _rBody.(type) {\n\
+             \tcase CodecVariantDispatchAtArmVariantCodecVariantTagExceptByEnc:\n\
+             \t\t_pHeaderEncSaid = true\n\
+             \t\tswitch _b := _a.Body().Body().(type) {\n\
+             \t\tcase codec_variant_tag_except_by_enc.CodecVariantTagExceptByEncVariantCodecVariantTagExceptUnit:\n\
+             \t\t\t_pHeaderEnc |= 0x0\n",
+            "\t\t\t_pHeaderEnc |= uint64(_b.Tag().Value()) & 0x3\n",
+            "\tcase CodecVariantDispatchAtArmVariantDefault:\n\t\t_pHeaderEncSaid = true\n",
+            "\tif _pHeaderEncSaid {\n\
+             \t\t_cHeader = (_cHeader &^ 0x30) | (uint8(_pHeaderEnc & 0x3) << 4)\n\
+             \t}\n",
+            "codec_variant_tag_except_by_enc.DecodeCodecVariantTagExceptByEnc(cursor, \
+             byte((Header >> 4) & 0x3))",
+        ],
+    );
+}
+
+/// Two uses of one document that need different flags import it under two
+/// aliases (docs/adr/0100 §1.2): the Go file imports its package once, which
+/// Go refuses twice, and derives each flag from the arm its own use holds.
+///
+/// Turns red where `render_codec` writes an import line of a printed Go codec
+/// twice.
+#[test]
+fn two_aliases_of_one_document_are_one_import() {
+    let name = "go_one_body_two_dispatches";
+    let text = go_of_document(
+        name,
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="little" name="go_one_body_two_dispatches">
+  <sce:import src="codec_variant_tag_except_qos.scxml" kind="codec" as="qos"/>
+  <sce:import src="codec_variant_tag_except_by_enc.scxml" kind="codec" as="by_enc">
+    <sce:variant-dispatch flag="header.enc"/>
+  </sce:import>
+  <sce:import src="codec_variant_tag_except_by_enc.scxml" kind="codec" as="by_alt">
+    <sce:variant-dispatch flag="header.alt"/>
+  </sce:import>
+  <datamodel>
+    <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="kind" bit="0" width="3"/>
+      <sce:flag name="enc" bit="3" width="2"/>
+      <sce:flag name="alt" bit="5" width="2"/>
+      <sce:flag name="more" bit="7"/>
+    </sce:flags>
+    <sce:variant tag="header.kind">
+      <sce:arm value="0x1" type="qos" default="true"/>
+      <sce:arm value="0x2" type="by_enc"/>
+      <sce:default type="by_alt"/>
+    </sce:variant>
+  </datamodel>
+</scxml>
+"#,
+    )
+    .unwrap_or_else(|e| panic!("{name} generates on Go: {e}"));
+    assert_eq!(
+        text.matches("\"example.com/sce-forge/codec_variant_tag_except_by_enc\"")
+            .count(),
+        1,
+        "{name}: the package is imported once:\n{text}"
+    );
+    holds(
+        name,
+        &text,
+        &[
+            "\tcase GoOneBodyTwoDispatchesVariantByEnc:\n\t\t_pHeaderEncSaid = true\n",
+            "\tcase GoOneBodyTwoDispatchesVariantDefault:\n\t\t_pHeaderAltSaid = true\n",
+        ],
+    );
+}
+
+/// A codec that holds a construct of identity dispatch and a form the Go
+/// printer does not lower would keep the template's encode, which prints no
+/// such construct, so it is refused by name, naming both, in the sentence the
+/// conformance schedule reads too.
+///
+/// Turns red where `codec_construct_refusal` stops asking
+/// `identity_dispatch_unlowered` on Go.
+#[test]
+fn a_tag_except_codec_the_printer_does_not_lower_is_refused_by_name() {
+    let dir = tempfile::tempdir().expect("a directory for the documents");
+    std::fs::write(
+        dir.path().join("go_leaf.scxml"),
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="little" name="go_leaf">
+  <datamodel>
+    <sce:field id="v" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+  </datamodel>
+</scxml>
+"#,
+    )
+    .expect("the leaf is written");
+    let path = dir.path().join("go_tag_except_unlowered.scxml");
+    std::fs::write(
+        &path,
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="little" name="go_tag_except_unlowered">
+  <sce:import src="go_leaf.scxml" kind="codec" as="go_leaf"/>
+  <datamodel>
+    <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="kind" bit="0" width="7"/>
+      <sce:flag name="Z" bit="7"/>
+    </sce:flags>
+    <sce:field id="reading" sce:type="float32" sce:byte="1" sce:bit-size="32"/>
+    <sce:variant tag="header" tag-except="header.Z">
+      <sce:arm value="0x01" type="go_leaf" default="true"/>
+      <sce:default type="go_leaf"/>
+    </sce:variant>
+  </datamodel>
+</scxml>
+"#,
+    )
+    .expect("the codec is written");
+    let forms = go_codec_unlowered_file(&path, &[], &options())
+        .expect("the codec reads")
+        .expect("the document is a codec");
+    assert!(
+        !forms.is_empty(),
+        "the float field is a form the printer does not lower"
+    );
+    let refused = sce_build::codec_construct_refusal_file(&path, &[], &options(), Language::Go)
+        .expect("the codec reads")
+        .flatten()
+        .expect("Go refuses the codec");
+    assert!(
+        refused.starts_with(
+            "codec 'go_tag_except_unlowered': a <sce:variant tag=\"header\" \
+             tag-except=\"header.Z\"> has no Go lowering yet where its encode plan holds "
+        ),
+        "{refused}"
+    );
+    assert!(refused.contains("'reading'"), "{refused}");
+    let generated = sce_build::compile_forge_file(&path, Language::Go, &[], &options());
+    assert!(
+        generated.is_err(),
+        "Go writes no template encode of a tag that leaves flags out"
+    );
 }

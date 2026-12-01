@@ -385,27 +385,29 @@ fn printing() -> Vec<sce_build::generator::Language> {
         Language::Kotlin,
         Language::Cpp,
         Language::C11,
+        Language::Go,
     ]
 }
 
 /// Every backend that does not print identity dispatch yet, each with the
-/// options its generation names: Go qualifies every import by its module.
+/// options its generation names.
 fn refusing() -> Vec<(
     sce_build::generator::Language,
     sce_build::ForgeCompileOptions,
 )> {
     use sce_build::generator::Language;
-    [Language::Go, Language::Swift]
+    [Language::Swift]
         .into_iter()
-        .map(|lang| {
-            let options = sce_build::ForgeCompileOptions {
-                go_module_prefix: matches!(lang, Language::Go)
-                    .then(|| "example.com/generated".to_string()),
-                ..Default::default()
-            };
-            (lang, options)
-        })
+        .map(|lang| (lang, sce_build::ForgeCompileOptions::default()))
         .collect()
+}
+
+/// The options a Go generation names: Go qualifies every import by its module.
+fn go_options() -> sce_build::ForgeCompileOptions {
+    sce_build::ForgeCompileOptions {
+        go_module_prefix: Some("example.com/generated".to_string()),
+        ..Default::default()
+    }
 }
 
 /// The sentence of a refusal by name, `generate/unsupported-feature`.
@@ -442,9 +444,13 @@ fn a_codec_that_holds_a_tag_except_codec_is_refused_where_that_codec_is() {
             .expect("the chain is a codec");
         assert_eq!(scheduled.as_deref(), Some(detail.as_str()), "{lang:?}");
     }
-    // Every backend that prints the construct prints the chain that holds it.
-    let options = sce_build::ForgeCompileOptions::default();
+    // Every backend that prints the construct prints the chain that holds it,
+    // Go with the module its imports are qualified by.
     for lang in printing() {
+        let options = match lang {
+            sce_build::generator::Language::Go => go_options(),
+            _ => sce_build::ForgeCompileOptions::default(),
+        };
         if let Err(refused) = sce_build::compile_forge_file(&chain, lang, &[], &options) {
             panic!(
                 "{lang:?} prints the chain of tag-except entries: {:?}",

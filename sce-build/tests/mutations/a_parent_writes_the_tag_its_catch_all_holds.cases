@@ -104,10 +104,10 @@ PY
 # The Go parent is printed from its plan (docs/adr/0081 step 4).
 mutation_case "a Go parent has no case for a catch-all body" <<'PY'
 edit("sce-build/src/forge/generator/go_source.rs",
-     r'''        if term.catch_all {
-            cases.push_str(&format!(''',
-     r'''        if term.catch_all && term.mask == u64::MAX {
-            cases.push_str(&format!(''')
+     r'''    if catch_all {
+        let held = match catch_all_mask {''',
+     r'''    if catch_all && catch_all_mask == Some(u64::MAX) {
+        let held = match catch_all_mask {''')
 PY
 
 mutation_case "a Kotlin parent's when names no catch-all" <<'PY'

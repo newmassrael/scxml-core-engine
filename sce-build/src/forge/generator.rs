@@ -15469,12 +15469,19 @@ fn render_codec(
     // (`field_encode_blocks`), so it is handed none; nor is a Kotlin or a C11
     // codec printed from its plan, whose printed encode derives each carrier's
     // bits from the plan, a dispatch at an arm among them (docs/adr/0100
-    // §1.2), and whose template writes no carrier.
-    let parent_tag_derivations = if kotlin_printed.is_some() || c11_printed.is_some() {
-        Vec::new()
-    } else {
-        collect_parent_tag_derivations(m, imports)
-    };
+    // §1.2), and whose template writes no carrier. A dispatch at an arm or at
+    // the default arm is the plan's alone: a backend that prints one prints
+    // the codec from its plan, and every other refuses it by name before it
+    // renders, so a template's encode is handed the embeds' alone.
+    let parent_tag_derivations: Vec<ParentTagDerivation> =
+        if kotlin_printed.is_some() || c11_printed.is_some() {
+            Vec::new()
+        } else {
+            collect_parent_tag_derivations(m, imports)
+                .into_iter()
+                .filter(|d| !d.site.is_arm())
+                .collect()
+        };
     let parent_tag_carriers = if field_encode_blocks {
         parent_tag_carrier_or_suffix_map(&parent_tag_derivations, lang)
     } else {
@@ -18257,7 +18264,7 @@ fn render_codec(
             // ── Whole-field (back-compat) ──────────────────────
             // docs/adr/0100 §1.1: a tag that leaves flags out is read with their
             // bits cleared, by the partition's mask.
-            (None, crate::generator::Language::Rust) => {
+            (None, crate::generator::Language::Rust | crate::generator::Language::Go) => {
                 match crate::forge::codec_constraints::TagPartition::of(m)
                     .filter(crate::forge::codec_constraints::TagPartition::is_masked)
                 {
@@ -18285,7 +18292,6 @@ fn render_codec(
                     None => (carrier_id.clone(), carrier_id.clone()),
                 }
             }
-            (None, crate::generator::Language::Go) => (carrier_id.clone(), carrier_id.clone()),
             (None, crate::generator::Language::C11) => {
                 // docs/adr/0081 §3: a tag the encode printed from its plan
                 // derives is no member of the value, and the decode reads it
@@ -18608,6 +18614,24 @@ fn render_codec(
     // `sce:max-size` is absent (RFC §bytesguard-3 B2).
 
     l.insert_imports(&mut ctx, imports);
+    // docs/adr/0100 §1.2: a Go codec printed from its plan imports each package
+    // once, though two uses that need different dispatched flags import one
+    // document under two aliases, and does not import a codec it holds only as
+    // the body of known arms that each hold one inner arm of it, which its file
+    // names nowhere. Go refuses an import written twice and one not used.
+    if let Some((plan, _)) = &go_printed {
+        let unheld = go_source::unheld_imports(plan);
+        let mut lines: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
+        let named: Vec<ImportContext> = imports
+            .iter()
+            .filter(|i| !i.tag_only && !unheld.contains(&i.alias))
+            .filter(|i| lines.insert(i.include_stmt.as_str()))
+            .cloned()
+            .collect();
+        if named.len() != imports.len() {
+            l.insert_imports(&mut ctx, &named);
+        }
+    }
     // A Rust codec names a borrowed codec it holds by the forms that take a
     // profile or none, `{Codec}Owned<S>`, `{Codec}View` and `{Codec}Wire`, and
     // never as its lent form at `Inline`, which a codec with a list of no bound
@@ -29982,13 +30006,14 @@ pub(crate) fn collect_parent_tag_derivations(
 
 /// Whether the backend of `lang` prints the constructs of identity dispatch
 /// (docs/adr/0100 §1.1, §1.2): a tag that leaves flags out, and a dispatch at
-/// an arm or at the `<sce:default>` arm. The Rust, Python, Kotlin, C++ and C11 printers print
+/// an arm or at the `<sce:default>` arm. The Rust, Python, Kotlin, C++, C11 and Go printers print
 /// them, from the plan's facts ([`crate::forge::codec_constraints::TagPartition`],
 /// [`crate::forge::codec_constraints::body_uses`],
 /// [`crate::forge::codec_constraints::DispatchBits`]), Kotlin in the encode it
 /// prints from a codec's plan, so a Kotlin codec whose plan it does not print
 /// is refused for them by name ([`kotlin_unprinted_identity_dispatch`]), and
-/// C11 likewise (`c11_source::identity_dispatch_unlowered`); every
+/// C11 and Go likewise (`c11_source::identity_dispatch_unlowered`,
+/// [`identity_dispatch_unlowered`]); every
 /// other backend refuses them by name until its step of the record's landing
 /// order.
 pub(crate) fn prints_identity_dispatch(lang: crate::generator::Language) -> bool {
@@ -29999,6 +30024,7 @@ pub(crate) fn prints_identity_dispatch(lang: crate::generator::Language) -> bool
             | crate::generator::Language::Kotlin
             | crate::generator::Language::Cpp
             | crate::generator::Language::C11
+            | crate::generator::Language::Go
     )
 }
 
@@ -30028,7 +30054,8 @@ pub(crate) fn prints_every_codec_construct(lang: crate::generator::Language) -> 
 /// `<sce:variant-dispatch>` or whose body is a variant whose tag its caller
 /// supplies; a chain that states which entries it admits (docs/adr/0173
 /// decision 5, [`prints_chain_admission`]); on C11, which prints identity
-/// dispatch from the encode plan alone, such a construct in a codec whose plan
+/// dispatch from the encode plan alone, and on Go, which prints it where it
+/// prints the codec from its plan ([`identity_dispatch_unlowered`]), such a construct in a codec whose plan
 /// holds a form its printer does not lower (`c11_source::identity_dispatch_unlowered`),
 /// which the template's encode would write wrong; and any of these in a codec it
 /// imports, at any depth ([`imported_construct_refusal`]). Each is refused by
@@ -30048,6 +30075,7 @@ pub(crate) fn codec_construct_refusal(
         .flatten()
         .or_else(|| kotlin_unprinted_identity_dispatch(lang, m, imports))
         .or_else(|| c11_source::identity_dispatch_unlowered(lang, m, imports))
+        .or_else(|| identity_dispatch_unlowered(lang, m, imports))
         .or_else(|| {
             (!prints_chain_admission(lang))
                 .then(|| own_chain_admission_refusal(lang, m))
@@ -30069,6 +30097,27 @@ fn own_chain_admission_refusal(lang: crate::generator::Language, m: &CodecModel)
         )),
         _ => None,
     })
+}
+
+/// [`codec_construct_refusal`] of a construct of identity dispatch `m` holds
+/// itself on a backend that prints the construct only from a codec's encode
+/// plan: the Go printer, whose codec whose plan holds a form it does not lower
+/// keeps the template's encode (docs/adr/0081 §6), which prints none of them.
+/// Such a codec is refused naming the construct and the first such form;
+/// `None` on every other backend, and where the printer lowers the plan whole.
+fn identity_dispatch_unlowered(
+    lang: crate::generator::Language,
+    m: &CodecModel,
+    imports: &[ImportContext],
+) -> Option<String> {
+    if !matches!(lang, crate::generator::Language::Go) {
+        return None;
+    }
+    let construct = own_identity_dispatch_refusal(lang, m, imports)?;
+    let form = go_codec_unlowered(m, imports).into_iter().next()?;
+    Some(format!(
+        "{construct} where its encode plan holds {form}, which the Go printer does not lower"
+    ))
 }
 
 /// [`codec_construct_refusal`] of the constructs of identity dispatch `m`
@@ -30223,10 +30272,11 @@ pub(crate) struct ParentTagDerivation {
 }
 
 impl ParentTagDerivation {
-    /// The embedded field the derivation is of. A backend that prints from
-    /// its template asks it only of a codec it renders, and it refuses a
-    /// dispatch at an arm before it renders ([`codec_construct_refusal`]);
-    /// a backend that prints one reads the plan and not this.
+    /// The embedded field the derivation is of. A template's encode is handed
+    /// only the derivations at embeds (`render_codec`): a dispatch at an arm
+    /// is printed from the plan, by a backend that reads the plan and not this,
+    /// and refused by name before it renders by every other
+    /// ([`codec_construct_refusal`]).
     pub(crate) fn embed_field(&self) -> &str {
         match &self.site {
             crate::forge::codec_constraints::UseSite::Embed { field, .. } => field,
