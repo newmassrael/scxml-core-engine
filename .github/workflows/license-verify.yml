@@ -22,6 +22,10 @@ on:
       - 'sce/sce_licenses.cmake'
       - 'scripts/verify_licenses.sh'
       - 'third_party/**'
+      # The record's reader and the module that answers each tree's path
+      # (docs/adr/0176), which verify_licenses.sh reads the trees through.
+      - 'scripts/lib/sce_third_party.py'
+      - 'cmake/SCEThirdParty.cmake'
       - '.github/workflows/license-verify.yml'
       # The visualizer's own third-party libraries. They are NOT under
       # third_party/ and never were, which is how d3 (ISC) and elkjs
@@ -37,6 +41,10 @@ on:
       - 'sce/sce_licenses.cmake'
       - 'scripts/verify_licenses.sh'
       - 'third_party/**'
+      # The record's reader and the module that answers each tree's path
+      # (docs/adr/0176), which verify_licenses.sh reads the trees through.
+      - 'scripts/lib/sce_third_party.py'
+      - 'cmake/SCEThirdParty.cmake'
       - '.github/workflows/license-verify.yml'
       - 'web/visualizer/vendor/**'
       - 'web/visualizer/*.html'
@@ -61,8 +69,8 @@ jobs:
         submodules: recursive
 
     - name: Verify license SSOT
-      # 4 invariants: SSOT-stale, LICENSE-orphan, notice-drift,
-      # dep-uncovered. See scripts/verify_licenses.sh header for
+      # sce/sce_licenses.cmake against third_party/dependencies.json and
+      # the trees it names. See scripts/verify_licenses.sh header for
       # the contract each invariant pins.
       run: scripts/gate license-ssot
 

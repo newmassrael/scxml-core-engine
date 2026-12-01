@@ -25,7 +25,8 @@
 #   verify_embed_manifest.sh — embed/MANIFEST.json ↔ embed/include/
 #                              (embed-internal self-consistency, fast).
 #   verify_licenses.sh       — sce/sce_licenses.cmake covers every
-#                              third_party LICENSE / embedded notice.
+#                              dependency of third_party/dependencies.json
+#                              (licence files / embedded notice).
 #   verify_embed_payload.sh  — sce/ ↔ embed/MANIFEST.json end-to-end
 #                              (this script; gates the upstream lag).
 #
