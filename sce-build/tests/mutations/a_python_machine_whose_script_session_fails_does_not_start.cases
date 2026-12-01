@@ -41,8 +41,8 @@ mutation_oracles backends/python/tests/integration/a_child_may_send_many_events_
 
 mutation_case "initialize enters the machine past a session that failed" <<'PY'
 edit("backends/python/runtime/sce_runtime/engine.py",
-     "        failure = self._establish_script_session()\n        if failure is not None:\n            raise ScriptSessionUnavailable(failure)\n        self._is_running = True\n",
-     "        self._establish_script_session()\n        self._is_running = True\n")
+     "        failure = self._establish_script_session()\n        if failure is not None:\n            raise ScriptSessionUnavailable(failure)\n        # docs/adr/0132: a run starts with nothing waiting.",
+     "        self._establish_script_session()\n        # docs/adr/0132: a run starts with nothing waiting.")
 PY
 
 # ── The resumed start goes on past a session that failed ────────────
