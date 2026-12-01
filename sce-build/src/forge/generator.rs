@@ -29948,15 +29948,20 @@ pub(crate) fn collect_parent_tag_derivations(
 
 /// Whether the backend of `lang` prints the constructs of identity dispatch
 /// (docs/adr/0100 §1.1, §1.2): a tag that leaves flags out, and a dispatch at
-/// an arm or at the `<sce:default>` arm. The Rust and Python printers print
+/// an arm or at the `<sce:default>` arm. The Rust, Python and Kotlin printers print
 /// them, from the plan's facts ([`crate::forge::codec_constraints::TagPartition`],
 /// [`crate::forge::codec_constraints::body_uses`],
-/// [`crate::forge::codec_constraints::DispatchBits`]); every other backend
-/// refuses them by name until its step of the record's landing order.
+/// [`crate::forge::codec_constraints::DispatchBits`]), Kotlin in the encode it
+/// prints from a codec's plan, so a Kotlin codec whose plan it does not print
+/// is refused for them by name ([`kotlin_unprinted_identity_dispatch`]); every
+/// other backend refuses them by name until its step of the record's landing
+/// order.
 pub(crate) fn prints_identity_dispatch(lang: crate::generator::Language) -> bool {
     matches!(
         lang,
-        crate::generator::Language::Rust | crate::generator::Language::Python
+        crate::generator::Language::Rust
+            | crate::generator::Language::Python
+            | crate::generator::Language::Kotlin
     )
 }
 
@@ -30001,6 +30006,7 @@ pub(crate) fn codec_construct_refusal(
     (!prints_identity_dispatch(lang))
         .then(|| own_identity_dispatch_refusal(lang, m, imports))
         .flatten()
+        .or_else(|| kotlin_unprinted_identity_dispatch(lang, m, imports))
         .or_else(|| {
             (!prints_chain_admission(lang))
                 .then(|| own_chain_admission_refusal(lang, m))
@@ -30022,6 +30028,30 @@ fn own_chain_admission_refusal(lang: crate::generator::Language, m: &CodecModel)
         )),
         _ => None,
     })
+}
+
+/// [`codec_construct_refusal`] of the constructs of identity dispatch `m`
+/// holds itself on the Kotlin backend, which prints them only in the encode it
+/// prints from a codec's plan (docs/adr/0081 step 4): a codec whose plan uses
+/// a form the Kotlin printer does not print keeps the template's encode, which
+/// derives no tag and holds no pair (docs/adr/0100 §1.1, §1.2), so it is
+/// refused by name, the form named. `None` on every other backend.
+fn kotlin_unprinted_identity_dispatch(
+    lang: crate::generator::Language,
+    m: &CodecModel,
+    imports: &[ImportContext],
+) -> Option<String> {
+    if !matches!(lang, crate::generator::Language::Kotlin) {
+        return None;
+    }
+    let construct = own_identity_dispatch_refusal(lang, m, imports)?;
+    let form = kotlin_source::unlowered(
+        &crate::forge::encode_plan::CodecPlan::of(m, imports),
+        imports,
+    )?;
+    Some(format!(
+        "{construct}: the Kotlin printer prints it only from the codec's plan, which uses {form}"
+    ))
 }
 
 /// [`codec_construct_refusal`] of the constructs of identity dispatch `m`

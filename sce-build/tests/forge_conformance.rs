@@ -2749,6 +2749,88 @@ fn forge_codec_variant_tag_except_by_enc_python() {
     );
 }
 
+// ADR 0100 §1.1 and §1.2 on Kotlin: a variant whose tag leaves flags out,
+// and an import's dispatch at an arm and at the default arm.
+#[test]
+fn forge_kotlin_codec_variant_tag_except() {
+    assert_standalone_forge_kotlin("codec_variant_tag_except", "CodecVariantTagExcept.kt");
+}
+
+// ADR 0100 §1.1 and §1.2 on Kotlin: a variant whose tag leaves flags out,
+// and an import's dispatch at an arm and at the default arm.
+#[test]
+fn forge_kotlin_codec_variant_tag_except_plain() {
+    assert_standalone_forge_kotlin(
+        "codec_variant_tag_except_plain",
+        "CodecVariantTagExceptPlain.kt",
+    );
+}
+
+// ADR 0100 §1.1 and §1.2 on Kotlin: a variant whose tag leaves flags out,
+// and an import's dispatch at an arm and at the default arm.
+#[test]
+fn forge_kotlin_codec_variant_tag_except_chain() {
+    assert_standalone_forge_kotlin(
+        "codec_variant_tag_except_chain",
+        "CodecVariantTagExceptChain.kt",
+    );
+}
+
+// ADR 0100 §1.1 and §1.2 on Kotlin: a variant whose tag leaves flags out,
+// and an import's dispatch at an arm and at the default arm.
+#[test]
+fn forge_kotlin_codec_variant_dispatch_at_arm() {
+    assert_standalone_forge_kotlin(
+        "codec_variant_dispatch_at_arm",
+        "CodecVariantDispatchAtArm.kt",
+    );
+}
+
+// The bodies the ADR 0100 §1.1 and §1.2 fixtures hold, on Kotlin.
+#[test]
+fn forge_kotlin_codec_variant_tag_except_unit() {
+    assert_standalone_forge_kotlin(
+        "codec_variant_tag_except_unit",
+        "CodecVariantTagExceptUnit.kt",
+    );
+}
+
+// The bodies the ADR 0100 §1.1 and §1.2 fixtures hold, on Kotlin.
+#[test]
+fn forge_kotlin_codec_variant_tag_except_qos() {
+    assert_standalone_forge_kotlin(
+        "codec_variant_tag_except_qos",
+        "CodecVariantTagExceptQos.kt",
+    );
+}
+
+// The bodies the ADR 0100 §1.1 and §1.2 fixtures hold, on Kotlin.
+#[test]
+fn forge_kotlin_codec_variant_tag_except_node_id() {
+    assert_standalone_forge_kotlin(
+        "codec_variant_tag_except_node_id",
+        "CodecVariantTagExceptNodeId.kt",
+    );
+}
+
+// The bodies the ADR 0100 §1.1 and §1.2 fixtures hold, on Kotlin.
+#[test]
+fn forge_kotlin_codec_variant_tag_except_timestamp() {
+    assert_standalone_forge_kotlin(
+        "codec_variant_tag_except_timestamp",
+        "CodecVariantTagExceptTimestamp.kt",
+    );
+}
+
+// The bodies the ADR 0100 §1.1 and §1.2 fixtures hold, on Kotlin.
+#[test]
+fn forge_kotlin_codec_variant_tag_except_by_enc() {
+    assert_standalone_forge_kotlin(
+        "codec_variant_tag_except_by_enc",
+        "CodecVariantTagExceptByEnc.kt",
+    );
+}
+
 #[test]
 fn forge_codec_zenoh_ext_envelope_rust() {
     assert_standalone_forge_rust("codec_zenoh_ext_envelope", "codec_zenoh_ext_envelope.rs");

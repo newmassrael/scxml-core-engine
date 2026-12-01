@@ -6,8 +6,8 @@
 //! one validator with the codes the embed has always had. A dispatched flag
 //! outside the variant's tag is derived from the arm the body holds; one inside
 //! it takes its bits from the tag, and a value of them the body names no arm
-//! for is `codec/variant-dispatch-arm-tag-unmatched`. A backend that does not
-//! print a dispatch at an arm refuses it by name.
+//! for is `codec/variant-dispatch-arm-tag-unmatched`. Rust and Kotlin print a
+//! dispatch at an arm; a backend that does not refuses it by name.
 
 use sce_build::forge::codec_roles::{CodecRoles, Derivation, ElementId};
 use sce_build::forge::error::{ForgeError, GenerateError, ValidationError};
@@ -232,13 +232,7 @@ fn a_backend_that_does_not_print_a_dispatch_at_an_arm_refuses_it_by_name() {
     let docs = Documents::new("by_name");
     docs.write("ext_body_by_enc", &body_by_enc(""));
     let text = dispatch_at_arm(HDR, AT_ARM, AT_DEFAULT);
-    for lang in [
-        Language::Cpp,
-        Language::C11,
-        Language::Go,
-        Language::Kotlin,
-        Language::Swift,
-    ] {
+    for lang in [Language::Cpp, Language::C11, Language::Go, Language::Swift] {
         let detail = refused_by_name(compile(&docs, "dispatch_at_arm", &text, lang));
         assert!(
             detail.contains(
@@ -488,4 +482,136 @@ fn a_dispatch_inside_the_tag_at_a_known_arm_names_an_arm_of_its_body() {
         }
         other => panic!("expected codec/variant-dispatch-arm-tag-unmatched, got {other:?}"),
     }
+}
+
+/// The Kotlin file the document `name` of the tree's resources generates, the
+/// one that declares its data class.
+fn kotlin_resource(name: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../tests/forge/resources")
+        .join(format!("{name}.scxml"));
+    let output = sce_build::compile_forge_file(
+        &path,
+        Language::Kotlin,
+        &[],
+        &sce_build::ForgeCompileOptions::default(),
+    )
+    .unwrap_or_else(|refused| panic!("{name} generates on Kotlin: {:?}", refused.error));
+    output
+        .files
+        .into_iter()
+        .find(|(file, _)| file.ends_with(".kt"))
+        .map(|(_, text)| text)
+        .unwrap_or_else(|| panic!("{name} generates no Kotlin file"))
+}
+
+/// Whether `text`, the Kotlin file of `name`, holds each of `needles`.
+fn holds(name: &str, text: &str, needles: &[&str]) {
+    for needle in needles {
+        assert!(
+            text.contains(needle),
+            "{name}: the file holds `{needle}`:\n{text}"
+        );
+    }
+}
+
+/// Kotlin prints a dispatch outside the tag at an arm and at the default arm:
+/// the decode hands each body the flag's bits it read, and the encode fills the
+/// flag from the arm the body holds, read as an embedded body's is, where the
+/// value holds a dispatching arm, and leaves it the value's where it holds
+/// another. A document of the same shape generates.
+///
+/// Turns red where `arm_caller_tag_arg_decode` hands a Kotlin arm no tag, where
+/// `kotlin_source::encode_source` reads no `arm_dispatches` for a flag a
+/// `ParentTag` derives, or folds it where the value holds an arm that does
+/// not dispatch it, or where `prints_identity_dispatch` refuses Kotlin.
+#[test]
+fn kotlin_prints_a_dispatch_outside_the_tag_at_an_arm_and_the_default() {
+    let name = "codec_variant_dispatch_at_arm";
+    let text = kotlin_resource(name);
+    holds(
+        name,
+        &text,
+        &[
+            "CodecVariantTagExceptByEnc.decode(cursor, (((header.toInt() shr 4) and 0x3).toUByte()))",
+            "var _p_header_enc: ULong = 0x0uL\n",
+            "when (val _b = _r_body) {\n",
+            "is CodecVariantDispatchAtArmVariant.CodecVariantTagExceptByEnc -> _p_header_enc = \
+             _p_header_enc or when (val _v = _b.body.body) {\n",
+            "is CodecVariantDispatchAtArmVariant.Default -> _p_header_enc = _p_header_enc or \
+             when (val _v = _b.body.body) {\n",
+            "is CodecVariantTagExceptByEncVariant.CodecVariantTagExceptQos -> 0x1uL\n",
+            "is CodecVariantTagExceptByEncVariant.Default -> _v.tag.wide and 0x3uL\n",
+            "else -> {}\n",
+            "if (_r_body is CodecVariantDispatchAtArmVariant.CodecVariantTagExceptByEnc || \
+             _r_body is CodecVariantDispatchAtArmVariant.Default) {\n",
+        ],
+    );
+    assert_eq!(
+        text.matches("(((header.toInt() shr 4) and 0x3).toUByte())")
+            .count(),
+        2,
+        "the arm and the default arm are each handed the bits:\n{text}"
+    );
+    // The default arm holds its tag beside its body: the flag is no bit of
+    // the tag, so nothing holds the two to each other.
+    assert!(
+        !text.contains("class Default private constructor"),
+        "{name}: a dispatch outside the tag holds no pair:\n{text}"
+    );
+
+    let docs = Documents::new("kotlin_outside");
+    docs.write("ext_body_by_enc", &body_by_enc(""));
+    let text = dispatch_at_arm(HDR, AT_ARM, AT_DEFAULT);
+    if let Err(error) = compile(&docs, "dispatch_at_arm", &text, Language::Kotlin) {
+        panic!("Kotlin prints a dispatch at an arm: {error:?}");
+    }
+}
+
+/// Kotlin prints a dispatch inside the tag: the default arm holds its tag and
+/// its body as one pair, made only by a factory that holds the body's arm to
+/// the one the tag's bits name, and the decode makes it there; a known arm
+/// whose tag names an arm of its body holds that one arm, read and written by
+/// its codec.
+///
+/// Turns red where `kotlin_source::default_pair_declaration` is not printed
+/// or tests other bits than the dispatched flag's, where the template's decode
+/// makes the catch-all by its constructor, or where the printer or the
+/// template reads a known arm's own import in place of `Arm::held`.
+#[test]
+fn kotlin_prints_a_dispatch_inside_the_tag_as_a_pair_and_one_inner_arm() {
+    let name = "codec_variant_tag_except";
+    let text = kotlin_resource(name);
+    holds(
+        name,
+        &text,
+        &[
+            "class Default private constructor(val tag: CodecVariantTagExceptUnknownTag, \
+             val body: com.sce.generated.codec_variant_tag_except_by_enc.CodecVariantTagExceptByEncSource) \
+             : CodecVariantTagExceptVariant() {\n",
+            "fun of(tag: CodecVariantTagExceptUnknownTag, body: \
+             com.sce.generated.codec_variant_tag_except_by_enc.CodecVariantTagExceptByEncSource): \
+             Default? {\n",
+            "val named = (tag.wide shr 5) and 0x3uL\n",
+            "val held = when (val _v = body.body) {\n",
+            "is com.sce.generated.codec_variant_tag_except_by_enc.CodecVariantTagExceptByEncVariant.Default \
+             -> _v.tag.wide and 0x3uL\n",
+            "return if (held == named) Default(tag, body) else null\n",
+            "CodecVariantTagExceptVariant.Default.of(tag = \
+             CodecVariantTagExceptUnknownTag.of((header.toInt() and 0x7F).toUByte())",
+            "com.sce.generated.codec_variant_tag_except_by_enc.CodecVariantTagExceptByEnc.decode(cursor, \
+             (((header.toInt() shr 5) and 0x3).toUByte()))",
+            "import com.sce.generated.codec_variant_tag_except_unit.*\n",
+            "data class CodecVariantTagExceptByEnc(val body: \
+             com.sce.generated.codec_variant_tag_except_unit.CodecVariantTagExceptUnitSource) \
+             : CodecVariantTagExceptVariant()\n",
+            "com.sce.generated.codec_variant_tag_except_unit.CodecVariantTagExceptUnit.decode(cursor)",
+            "is CodecVariantTagExceptVariant.CodecVariantTagExceptByEnc -> \
+             CodecVariantTagExceptUnit.encodeSource(_b.body, w)",
+        ],
+    );
+    assert!(
+        !text.contains("data class Default("),
+        "{name}: the catch-all is the pair, not a data class:\n{text}"
+    );
 }

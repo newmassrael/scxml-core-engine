@@ -1714,6 +1714,11 @@ fn the_kotlin_backend_prints_each_codec_of_the_resources_whose_forms_it_lowers()
         "codec_content_line_enums",
         "codec_content_line_open",
         "codec_content_line_required_lists",
+        // docs/adr/0100 §1.1, §1.2: printed from the plan, where alone the
+        // Kotlin backend prints identity dispatch.
+        "codec_variant_tag_except",
+        "codec_variant_tag_except_plain",
+        "codec_variant_dispatch_at_arm",
     ] {
         assert!(
             printed.iter().any(|stem| stem == name),

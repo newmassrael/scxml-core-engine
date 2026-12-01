@@ -6,7 +6,8 @@
 //! reader and the resolver `entry-id-except` uses, refuses an arm value with an
 //! excepted bit set and `value=` on a flag the tag covers, judges exhaustiveness
 //! over the masked domain; the roles derive the covered flags from the arm and
-//! keep the excepted ones' roles; a chain does not end on a covered flag.
+//! keep the excepted ones' roles; a chain does not end on a covered flag. Rust
+//! and Kotlin print the tag; every other backend refuses it by name.
 
 use sce_build::forge::codec_constraints::TagPartition;
 use sce_build::forge::codec_roles::{self, Derivation, ElementId};
@@ -382,23 +383,17 @@ fn refusing() -> Vec<(
     sce_build::ForgeCompileOptions,
 )> {
     use sce_build::generator::Language;
-    [
-        Language::Cpp,
-        Language::C11,
-        Language::Go,
-        Language::Kotlin,
-        Language::Swift,
-    ]
-    .into_iter()
-    .map(|lang| {
-        let options = sce_build::ForgeCompileOptions {
-            go_module_prefix: matches!(lang, Language::Go)
-                .then(|| "example.com/generated".to_string()),
-            ..Default::default()
-        };
-        (lang, options)
-    })
-    .collect()
+    [Language::Cpp, Language::C11, Language::Go, Language::Swift]
+        .into_iter()
+        .map(|lang| {
+            let options = sce_build::ForgeCompileOptions {
+                go_module_prefix: matches!(lang, Language::Go)
+                    .then(|| "example.com/generated".to_string()),
+                ..Default::default()
+            };
+            (lang, options)
+        })
+        .collect()
 }
 
 /// The sentence of a refusal by name, `generate/unsupported-feature`.
@@ -435,11 +430,12 @@ fn a_codec_that_holds_a_tag_except_codec_is_refused_where_that_codec_is() {
             .expect("the chain is a codec");
         assert_eq!(scheduled.as_deref(), Some(detail.as_str()), "{lang:?}");
     }
-    // Rust and Python print the construct, and so the chain that holds it.
+    // Rust, Python and Kotlin print the construct, and so the chain that holds it.
     let options = sce_build::ForgeCompileOptions::default();
     for lang in [
         sce_build::generator::Language::Rust,
         sce_build::generator::Language::Python,
+        sce_build::generator::Language::Kotlin,
     ] {
         if let Err(refused) = sce_build::compile_forge_file(&chain, lang, &[], &options) {
             panic!(
@@ -567,4 +563,59 @@ fn a_document_that_imports_a_tag_except_codec_is_refused_where_that_codec_is() {
             "{lang:?}: {detail}"
         );
     }
+}
+
+/// The Kotlin file the resource `name` generates, the one that declares its
+/// data class.
+fn kotlin_file(name: &str) -> String {
+    let path = resources().join(format!("{name}.scxml"));
+    let output = sce_build::compile_forge_file(
+        &path,
+        sce_build::generator::Language::Kotlin,
+        &[],
+        &sce_build::ForgeCompileOptions::default(),
+    )
+    .unwrap_or_else(|refused| panic!("{name} generates on Kotlin: {:?}", refused.error));
+    output
+        .files
+        .into_iter()
+        .find(|(file, _)| file.ends_with(".kt"))
+        .map(|(_, text)| text)
+        .unwrap_or_else(|| panic!("{name} generates no Kotlin file"))
+}
+
+/// Kotlin prints a tag that leaves flags out: the decode dispatches on the
+/// carrier masked by the partition, the class of the default arm's tag refuses
+/// a tag that sets an excepted bit, and the encode writes the arm's tag into
+/// the bits the tag covers once, whole, and leaves `Z` to the value and to
+/// the chain that sets it.
+///
+/// Turns red where the Kotlin arm of `render_codec`'s `tag_match_expr` reads
+/// the whole carrier, where `kotlin_source::unknown_tag_declaration` drops
+/// its `except` test, or where `encode_source` folds the tag once per
+/// covered flag or into the excepted bit.
+#[test]
+fn kotlin_prints_a_tag_that_leaves_flags_out() {
+    let text = kotlin_file("codec_variant_tag_except_plain");
+    for needle in [
+        "when ((header.toInt() and 0x7F)) {",
+        "CodecVariantTagExceptPlainUnknownTag.of((header.toInt() and 0x7F).toUByte())",
+        "else -> if ((tag.toUInt() and 0x80u) != 0x0u) null else \
+         CodecVariantTagExceptPlainUnknownTag(tag)",
+        "fun fewest(): CodecVariantTagExceptPlainUnknownTag = \
+         CodecVariantTagExceptPlainUnknownTag(0x0u.toUByte())",
+        "_u_header = (_u_header and 0x7Fu.inv()) or _t_body.toUInt()\n",
+        "overrides?.header_Z?.let {",
+    ] {
+        assert!(text.contains(needle), "the file holds `{needle}`:\n{text}");
+    }
+    assert_eq!(
+        text.matches("val _t_body: ULong").count(),
+        1,
+        "the tag is derived once for every covered flag:\n{text}"
+    );
+    assert!(
+        !text.contains("when (header.toInt()) {"),
+        "the decode does not dispatch on the whole carrier:\n{text}"
+    );
 }
