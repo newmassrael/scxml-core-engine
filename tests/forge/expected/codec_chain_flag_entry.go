@@ -11,11 +11,136 @@ import (
 	"github.com/newmassrael/sce-forge-runtime/optional"
 )
 
+// CodecChainFlagEntryWideWide is the Wide group of CodecChainFlagEntry where `wide` holds (docs/adr/0065 §6 R4): the
+// members present then.
+type CodecChainFlagEntryWideWide struct {
+	longValue uint16
+}
+
+// MakeCodecChainFlagEntryWideWide returns the arm that holds each member it is handed.
+func MakeCodecChainFlagEntryWideWide(longValue uint16) CodecChainFlagEntryWideWide {
+	return CodecChainFlagEntryWideWide{longValue: longValue}
+}
+
+// LongValue returns the member the arm presents as LongValue.
+func (a CodecChainFlagEntryWideWide) LongValue() uint16 {
+	return a.longValue
+}
+
+func (CodecChainFlagEntryWideWide) isCodecChainFlagEntryWide() {}
+
+// CodecChainFlagEntryWideNotWide is the Wide group of CodecChainFlagEntry where `wide` does not hold (docs/adr/0065 §6 R4): the
+// members present then.
+type CodecChainFlagEntryWideNotWide struct {
+	shortValue uint8
+}
+
+// MakeCodecChainFlagEntryWideNotWide returns the arm that holds each member it is handed.
+func MakeCodecChainFlagEntryWideNotWide(shortValue uint8) CodecChainFlagEntryWideNotWide {
+	return CodecChainFlagEntryWideNotWide{shortValue: shortValue}
+}
+
+// ShortValue returns the member the arm presents as ShortValue.
+func (a CodecChainFlagEntryWideNotWide) ShortValue() uint8 {
+	return a.shortValue
+}
+
+func (CodecChainFlagEntryWideNotWide) isCodecChainFlagEntryWide() {}
+
+// CodecChainFlagEntryWide is the Wide group of CodecChainFlagEntry: the arm the value holds, each the
+// members present while the gates hold its values (docs/adr/0065 §6 R4),
+// one of CodecChainFlagEntryWideWide, CodecChainFlagEntryWideNotWide, which only this package declares.
+type CodecChainFlagEntryWide interface {
+	isCodecChainFlagEntryWide()
+}
+
+// CodecChainFlagEntrySource is what the encode of CodecChainFlagEntry reads: one method
+// for each element a value presents (docs/adr/0081 §2). CodecChainFlagEntry is one,
+// and so is any value with these methods. The encode derives every other
+// element of the frame.
+type CodecChainFlagEntrySource interface {
+	Header() uint8
+	Wide() CodecChainFlagEntryWide
+}
+
 // CodecChainFlagEntry represents the codec frame layout.
 type CodecChainFlagEntry struct {
-	Header uint8
-	ShortValue optional.Of[uint8]
-	LongValue optional.Of[uint16]
+	header uint8
+	wide CodecChainFlagEntryWide
+}
+
+// MakeCodecChainFlagEntry returns the CodecChainFlagEntry that presents each element it
+// is handed, in declaration order (docs/adr/0081 §2). Its fields are
+// unexported: outside this package a value is made here, by
+// DecodeCodecChainFlagEntry, or as its zero value, and is read through its methods.
+func MakeCodecChainFlagEntry(header uint8, wide CodecChainFlagEntryWide) CodecChainFlagEntry {
+	return CodecChainFlagEntry{header: header, wide: wide}
+}
+
+// Header returns the element the value presents as Header.
+func (s *CodecChainFlagEntry) Header() uint8 {
+	return s.header
+}
+
+// Wide returns the element the value presents as Wide.
+func (s *CodecChainFlagEntry) Wide() CodecChainFlagEntryWide {
+	if s.wide == nil {
+		return CodecChainFlagEntryWideWide{}
+	}
+	return s.wide
+}
+
+// CodecChainFlagEntryOverrides holds the one-bit flags of CodecChainFlagEntry a parent may
+// set in place of the ones a value presents, such as the flag a chain whose
+// entries are CodecChainFlagEntry ends them on, which the chain derives from where
+// each entry stands. A flag it leaves absent is the one the value presents.
+type CodecChainFlagEntryOverrides struct {
+	// HeaderZ is the `Z` flag of `header`, where a parent sets it.
+	HeaderZ optional.Of[bool]
+}
+
+// EncodeSource writes any source of CodecChainFlagEntry into w, each element read
+// off src and written where the codec's encode plan lays it out
+// (docs/adr/0081). It refuses no value: it returns only the
+// error of w, codec.ErrBufferOverflow from a bounded sink
+// that has no room left.
+func EncodeSource(src CodecChainFlagEntrySource, w codec.SceSink) error {
+	return EncodeSourceOverriding(src, w, CodecChainFlagEntryOverrides{})
+}
+
+// EncodeSourceOverriding is EncodeSource, each flag overrides sets written in
+// place of the one src presents.
+func EncodeSourceOverriding(src CodecChainFlagEntrySource, w codec.SceSink, overrides CodecChainFlagEntryOverrides) error {
+	_rWide := src.Wide()
+	var _mLongValue optional.Of[uint16]
+	var _mShortValue optional.Of[uint8]
+	switch _g := _rWide.(type) {
+	case CodecChainFlagEntryWideWide:
+		_mLongValue = optional.Some(_g.LongValue())
+	case CodecChainFlagEntryWideNotWide:
+		_mShortValue = optional.Some(_g.ShortValue())
+	}
+	_cHeader := src.Header()
+	if _o, ok := overrides.HeaderZ.Get(); ok {
+		_cHeader &^= 0x80
+		if _o {
+			_cHeader |= 0x80
+		}
+	}
+	if err := w.WriteBytes([]byte{byte(_cHeader)}); err != nil {
+		return err
+	}
+	if _mShortValue.IsPresent() {
+		if err := w.WriteBytes([]byte{byte(_mShortValue.Proven())}); err != nil {
+			return err
+		}
+	}
+	if _mLongValue.IsPresent() {
+		if err := w.WriteBytes([]byte{byte(_mLongValue.Proven() >> 8 & 0xFF), byte(_mLongValue.Proven() & 0xFF)}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // DecodeCodecChainFlagEntry decodes the next frame from cursor.
@@ -70,10 +195,15 @@ func DecodeCodecChainFlagEntry(cursor *codec.SceCursor, wide byte) (*CodecChainF
 		}
 		LongValue = optional.Some(_v)
 	}
+	var _gWide CodecChainFlagEntryWide
+	if (wide & 0x1) != 0 {
+		_gWide = MakeCodecChainFlagEntryWideWide(LongValue.Proven())
+	} else {
+		_gWide = MakeCodecChainFlagEntryWideNotWide(ShortValue.Proven())
+	}
 	return &CodecChainFlagEntry{
-		Header: Header,
-		ShortValue: ShortValue,
-		LongValue: LongValue,
+		header: Header,
+		wide: _gWide,
 	}, nil
 }
 
@@ -84,24 +214,24 @@ func DecodeCodecChainFlagEntry(cursor *codec.SceCursor, wide byte) (*CodecChainF
 // sibling bits. Wire layout is unchanged — the carrier still occupies
 // its declared bytes.
 func (s *CodecChainFlagEntry) Kind() uint8 {
-	return uint8((s.Header >> 0) & 0x0F)
+	return uint8((s.header >> 0) & 0x0F)
 }
 
 func (s *CodecChainFlagEntry) SetKind(v uint8) {
 	const _shiftedMask uint8 = 0x0F << 0
 	_val := (uint8(v) & 0x0F) << 0
-	s.Header = (s.Header &^ _shiftedMask) | _val
+	s.header = (s.header &^ _shiftedMask) | _val
 }
 
 func (s *CodecChainFlagEntry) Z() bool {
-	return (s.Header & 0x80) != 0
+	return (s.header & 0x80) != 0
 }
 
 func (s *CodecChainFlagEntry) SetZ(v bool) {
 	if v {
-		s.Header |= 0x80
+		s.header |= 0x80
 	} else {
-		s.Header &^= 0x80
+		s.header &^= 0x80
 	}
 }
 
@@ -109,62 +239,16 @@ func (s *CodecChainFlagEntry) SetZ(v bool) {
 // Returns nil on success; codec.ErrBufferOverflow from a bounded sink
 // when the destination has insufficient remaining capacity; growable
 // sinks (e.g. BytesSink) are effectively infallible.
-func (s *CodecChainFlagEntry) Encode(w codec.SceSink, wide byte) error {
-	if (wide & 0x01) == 0 {
-		if !s.ShortValue.IsPresent() {
-			return codec.ErrPresentIfMismatch
-		}
-	} else if s.ShortValue.IsPresent() {
-		return codec.ErrPresentIfMismatch
-	}
-	if (wide & 0x01) != 0 {
-		if !s.LongValue.IsPresent() {
-			return codec.ErrPresentIfMismatch
-		}
-	} else if s.LongValue.IsPresent() {
-		return codec.ErrPresentIfMismatch
-	}
-	// Streaming cursor encode (SSOT selection: `needs_streaming`).
-	// Mirrors the streaming decode: every field appends its own bytes in
-	// declaration order through the per-field encode blocks, so a gated
-	// field skips its append when absent, and a fixed field after a
-	// variable-length payload lands after the payload (the positional path
-	// appends variable fields last, placing it ahead on the wire).
-	// Per-field `is_repeat` / `is_tlv_chain` / `is_embed` route to their
-	// dedicated helpers; everything else uses `present_if_encode_block`.
-	if err := w.WriteBytes([]byte{ s.Header }); err != nil {
-		return err
-	}
-	if s.ShortValue.IsPresent() {
-		_v := s.ShortValue.Proven()
-		if err := w.WriteBytes([]byte{ _v }); err != nil {
-			return err
-		}
-	}
-	if s.LongValue.IsPresent() {
-		_v := s.LongValue.Proven()
-		if err := w.WriteBytes([]byte{ byte(_v >> 8 & 0xFF) }); err != nil {
-			return err
-		}
-		if err := w.WriteBytes([]byte{ byte(_v & 0xFF) }); err != nil {
-			return err
-		}
-	}
-	return nil
+func (s *CodecChainFlagEntry) Encode(w codec.SceSink) error {
+	return EncodeSource(s, w)
 }
 
 // EncodeToBytes is the heap-backed convenience facade. Runs Encode
-// over a BytesSink and returns the freshly-encoded byte slice, or the
-// error Encode refuses the value with before its first byte: a field's
-// presence disagrees with the `sce:present-if` that gates it
-// (codec.ErrPresentIfMismatch), or a byte string, text, list or chain lies
-// outside its bound (codec.ErrLengthOutOfRange, codec.ErrTooManyElements).
-// Callers targeting zero-alloc hot paths should call Encode directly against a caller-owned sink (e.g.
-// BoundedSink over a stack buffer).
-func (s *CodecChainFlagEntry) EncodeToBytes(wide byte) ([]byte, error) {
+// over a BytesSink and returns the freshly-encoded byte slice.
+// Callers targeting zero-alloc hot paths should call Encode directly
+// against a caller-owned sink (e.g. BoundedSink over a stack buffer).
+func (s *CodecChainFlagEntry) EncodeToBytes() []byte {
 	_dst := make([]byte, 0, 4)
-	if err := s.Encode(codec.NewBytesSink(&_dst), wide); err != nil {
-		return nil, err
-	}
-	return _dst, nil
+	_ = s.Encode(codec.NewBytesSink(&_dst))
+	return _dst
 }

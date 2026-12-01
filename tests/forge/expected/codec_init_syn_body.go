@@ -11,11 +11,89 @@ import (
 	"github.com/newmassrael/sce-forge-runtime/optional"
 )
 
+// CodecInitSynBodyS is the S group of CodecInitSynBody where `S` holds (docs/adr/0065 §6 R4): the
+// members present then.
+type CodecInitSynBodyS struct {
+	snRes uint8
+	batchSize uint16
+}
+
+// MakeCodecInitSynBodyS returns the arm that holds each member it is handed.
+func MakeCodecInitSynBodyS(snRes uint8, batchSize uint16) CodecInitSynBodyS {
+	return CodecInitSynBodyS{snRes: snRes, batchSize: batchSize}
+}
+
+// SnRes returns the member the arm presents as SnRes.
+func (a CodecInitSynBodyS) SnRes() uint8 {
+	return a.snRes
+}
+
+// BatchSize returns the member the arm presents as BatchSize.
+func (a CodecInitSynBodyS) BatchSize() uint16 {
+	return a.batchSize
+}
+
+// CodecInitSynBodySource is what the encode of CodecInitSynBody reads: one method
+// for each element a value presents (docs/adr/0081 §2). CodecInitSynBody is one,
+// and so is any value with these methods. The encode derives every other
+// element of the frame.
+type CodecInitSynBodySource interface {
+	Version() uint8
+	S() optional.Of[CodecInitSynBodyS]
+}
+
 // CodecInitSynBody represents the codec frame layout.
 type CodecInitSynBody struct {
-	Version uint8
-	SnRes optional.Of[uint8]
-	BatchSize optional.Of[uint16]
+	version uint8
+	s optional.Of[CodecInitSynBodyS]
+}
+
+// MakeCodecInitSynBody returns the CodecInitSynBody that presents each element it
+// is handed, in declaration order (docs/adr/0081 §2). Its fields are
+// unexported: outside this package a value is made here, by
+// DecodeCodecInitSynBody, or as its zero value, and is read through its methods.
+func MakeCodecInitSynBody(version uint8, s optional.Of[CodecInitSynBodyS]) CodecInitSynBody {
+	return CodecInitSynBody{version: version, s: s}
+}
+
+// Version returns the element the value presents as Version.
+func (s *CodecInitSynBody) Version() uint8 {
+	return s.version
+}
+
+// S returns the element the value presents as S.
+func (s *CodecInitSynBody) S() optional.Of[CodecInitSynBodyS] {
+	return s.s
+}
+
+// EncodeSource writes any source of CodecInitSynBody into w, each element read
+// off src and written where the codec's encode plan lays it out
+// (docs/adr/0081). It refuses no value: it returns only the
+// error of w, codec.ErrBufferOverflow from a bounded sink
+// that has no room left.
+func EncodeSource(src CodecInitSynBodySource, w codec.SceSink) error {
+	_rS := src.S()
+	var _mSnRes optional.Of[uint8]
+	var _mBatchSize optional.Of[uint16]
+	if _h, ok := _rS.Get(); ok {
+		_g := _h
+		_mSnRes = optional.Some(_g.SnRes())
+		_mBatchSize = optional.Some(_g.BatchSize())
+	}
+	if err := w.WriteBytes([]byte{byte(src.Version())}); err != nil {
+		return err
+	}
+	if _mSnRes.IsPresent() {
+		if err := w.WriteBytes([]byte{byte(_mSnRes.Proven())}); err != nil {
+			return err
+		}
+	}
+	if _mBatchSize.IsPresent() {
+		if err := w.WriteBytes([]byte{byte(_mBatchSize.Proven() >> 8 & 0xFF), byte(_mBatchSize.Proven() & 0xFF)}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // DecodeCodecInitSynBody decodes the next frame from cursor.
@@ -70,10 +148,13 @@ func DecodeCodecInitSynBody(cursor *codec.SceCursor, S byte) (*CodecInitSynBody,
 		}
 		BatchSize = optional.Some(_v)
 	}
+	var _gS optional.Of[CodecInitSynBodyS]
+	if (S & 0x1) != 0 {
+		_gS = optional.Some[CodecInitSynBodyS](MakeCodecInitSynBodyS(SnRes.Proven(), BatchSize.Proven()))
+	}
 	return &CodecInitSynBody{
-		Version: Version,
-		SnRes: SnRes,
-		BatchSize: BatchSize,
+		version: Version,
+		s: _gS,
 	}, nil
 }
 
@@ -81,62 +162,16 @@ func DecodeCodecInitSynBody(cursor *codec.SceCursor, S byte) (*CodecInitSynBody,
 // Returns nil on success; codec.ErrBufferOverflow from a bounded sink
 // when the destination has insufficient remaining capacity; growable
 // sinks (e.g. BytesSink) are effectively infallible.
-func (s *CodecInitSynBody) Encode(w codec.SceSink, S byte) error {
-	if (S & 0x01) != 0 {
-		if !s.SnRes.IsPresent() {
-			return codec.ErrPresentIfMismatch
-		}
-	} else if s.SnRes.IsPresent() {
-		return codec.ErrPresentIfMismatch
-	}
-	if (S & 0x01) != 0 {
-		if !s.BatchSize.IsPresent() {
-			return codec.ErrPresentIfMismatch
-		}
-	} else if s.BatchSize.IsPresent() {
-		return codec.ErrPresentIfMismatch
-	}
-	// Streaming cursor encode (SSOT selection: `needs_streaming`).
-	// Mirrors the streaming decode: every field appends its own bytes in
-	// declaration order through the per-field encode blocks, so a gated
-	// field skips its append when absent, and a fixed field after a
-	// variable-length payload lands after the payload (the positional path
-	// appends variable fields last, placing it ahead on the wire).
-	// Per-field `is_repeat` / `is_tlv_chain` / `is_embed` route to their
-	// dedicated helpers; everything else uses `present_if_encode_block`.
-	if err := w.WriteBytes([]byte{ s.Version }); err != nil {
-		return err
-	}
-	if s.SnRes.IsPresent() {
-		_v := s.SnRes.Proven()
-		if err := w.WriteBytes([]byte{ _v }); err != nil {
-			return err
-		}
-	}
-	if s.BatchSize.IsPresent() {
-		_v := s.BatchSize.Proven()
-		if err := w.WriteBytes([]byte{ byte(_v >> 8 & 0xFF) }); err != nil {
-			return err
-		}
-		if err := w.WriteBytes([]byte{ byte(_v & 0xFF) }); err != nil {
-			return err
-		}
-	}
-	return nil
+func (s *CodecInitSynBody) Encode(w codec.SceSink) error {
+	return EncodeSource(s, w)
 }
 
 // EncodeToBytes is the heap-backed convenience facade. Runs Encode
-// over a BytesSink and returns the freshly-encoded byte slice, or the
-// error Encode refuses the value with before its first byte: a field's
-// presence disagrees with the `sce:present-if` that gates it
-// (codec.ErrPresentIfMismatch), or a byte string, text, list or chain lies
-// outside its bound (codec.ErrLengthOutOfRange, codec.ErrTooManyElements).
-// Callers targeting zero-alloc hot paths should call Encode directly against a caller-owned sink (e.g.
-// BoundedSink over a stack buffer).
-func (s *CodecInitSynBody) EncodeToBytes(S byte) ([]byte, error) {
+// over a BytesSink and returns the freshly-encoded byte slice.
+// Callers targeting zero-alloc hot paths should call Encode directly
+// against a caller-owned sink (e.g. BoundedSink over a stack buffer).
+func (s *CodecInitSynBody) EncodeToBytes() []byte {
 	_dst := make([]byte, 0, 4)
-	if err := s.Encode(codec.NewBytesSink(&_dst), S); err != nil {
-		return nil, err
-	}
-	return _dst, nil
+	_ = s.Encode(codec.NewBytesSink(&_dst))
+	return _dst
 }

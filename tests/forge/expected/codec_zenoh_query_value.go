@@ -75,14 +75,9 @@ func (s *CodecZenohQueryValue) Encode(w codec.SceSink) error {
 	// appends variable fields last, placing it ahead on the wire).
 	// Per-field `is_repeat` / `is_tlv_chain` / `is_embed` route to their
 	// dedicated helpers; everything else uses `present_if_encode_block`.
-	var _prev_exts_after_shm byte
 	for _i := range s.Exts {
-		if err := s.Exts[_i].Encode(w, _prev_exts_after_shm); err != nil {
+		if err := s.Exts[_i].Encode(w); err != nil {
 			return err
-		}
-		_prev_exts_after_shm = 0
-		if uint64(s.Exts[_i].ExtId()) == 4 {
-			_prev_exts_after_shm = 1
 		}
 	}
 	return nil

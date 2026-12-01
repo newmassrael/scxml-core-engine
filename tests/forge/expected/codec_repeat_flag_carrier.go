@@ -116,7 +116,7 @@ func (s *CodecRepeatFlagCarrier) Encode(w codec.SceSink) error {
 		return err
 	}
 	for _i := range s.Entries {
-		if err := s.Entries[_i].Encode(w, byte((s.Head >> 0) & 0x1)); err != nil {
+		if err := s.Entries[_i].Encode(w); err != nil {
 			return err
 		}
 	}

@@ -115,7 +115,7 @@ func (s *CodecChainFlagForward) Encode(w codec.SceSink, wide byte) error {
 	if s.Entries.IsPresent() {
 		_list := s.Entries.Proven()
 		for _i := range _list {
-			if err := _list[_i].Encode(w, wide); err != nil {
+			if err := _list[_i].Encode(w); err != nil {
 				return err
 			}
 		}

@@ -227,7 +227,7 @@ func (s *CodecTransportEnvelope) Encode(w codec.SceSink) error {
 			return err
 		}
 	case s.Body.CodecZenohJoin != nil:
-		if err := s.Body.CodecZenohJoin.Encode(w, byte((s.Header >> 6) & 0x1)); err != nil {
+		if err := s.Body.CodecZenohJoin.Encode(w); err != nil {
 			return err
 		}
 	case s.Body.Default != nil:

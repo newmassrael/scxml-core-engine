@@ -131,11 +131,11 @@ func (s *CodecInitSynEnvelope) Encode(w codec.SceSink) error {
 	// Append the active arm body's encoded bytes via the same sink.
 	switch {
 	case s.Body.CodecInitSynBody != nil:
-		if err := s.Body.CodecInitSynBody.Encode(w, byte((s.Header >> 6) & 0x1)); err != nil {
+		if err := s.Body.CodecInitSynBody.Encode(w); err != nil {
 			return err
 		}
 	case s.Body.Default != nil:
-		if err := s.Body.Default.Body.Encode(w, byte((s.Header >> 6) & 0x1)); err != nil {
+		if err := s.Body.Default.Body.Encode(w); err != nil {
 			return err
 		}
 	}

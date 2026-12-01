@@ -140,7 +140,7 @@ func (s *CodecRepeatFlagGated) Encode(w codec.SceSink) error {
 	if s.Entries.IsPresent() {
 		_list := s.Entries.Proven()
 		for _i := range _list {
-			if err := _list[_i].Encode(w, byte((s.Head >> 0) & 0x1)); err != nil {
+			if err := _list[_i].Encode(w); err != nil {
 				return err
 			}
 		}
