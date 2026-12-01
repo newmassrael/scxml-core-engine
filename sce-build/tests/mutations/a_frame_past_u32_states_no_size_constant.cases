@@ -62,13 +62,13 @@ PY
 # (`make([]byte, 0)`).
 mutation_case "the Go facade makes a slice of a frame past u32" <<'PY'
 edit("tools/codegen/templates/forge/go/codec.go.jinja2",
-     r'''func (s *{{ struct_name }}) EncodeToBytes({{ params_first_arg }}) []byte {
+     r'''func (s *{{ struct_name }}) EncodeToBytes({{ encode_params_first_arg }}) []byte {
 	_dst := make([]byte, 0{% if max_bytes_fit %}, {{ max_bytes }}{% endif %})''',
-     r'''func (s *{{ struct_name }}) EncodeToBytes({{ params_first_arg }}) []byte {
+     r'''func (s *{{ struct_name }}) EncodeToBytes({{ encode_params_first_arg }}) []byte {
 	_dst := make([]byte, 0, {{ max_bytes }})''')
 edit("tools/codegen/templates/forge/go/codec.go.jinja2",
-     r'''func (s *{{ struct_name }}) EncodeToBytes({{ params_first_arg }}) ([]byte, error) {
+     r'''func (s *{{ struct_name }}) EncodeToBytes({{ encode_params_first_arg }}) ([]byte, error) {
 	_dst := make([]byte, 0{% if max_bytes_fit %}, {{ max_bytes }}{% endif %})''',
-     r'''func (s *{{ struct_name }}) EncodeToBytes({{ params_first_arg }}) ([]byte, error) {
+     r'''func (s *{{ struct_name }}) EncodeToBytes({{ encode_params_first_arg }}) ([]byte, error) {
 	_dst := make([]byte, 0, {{ max_bytes }})''')
 PY

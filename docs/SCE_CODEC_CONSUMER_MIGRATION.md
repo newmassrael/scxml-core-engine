@@ -4789,3 +4789,22 @@ regenerates; what a view reads, refuses and holds does not change.
   read again by `Lawful::new`: each entry of a lawful list is decoded once, and the view links no copy of the entry's
   read made for the check alone. `Lawful::new` is unchanged and still makes a list held in memory.
 - A frame whose entries break the law is still refused with `PresentIfMismatch`, recorded after the scan as before.
+
+## A printed Go codec reads a flag input its group says, and hands a printed codec none it says (ADR 0081 step 4)
+
+Landing: the commits that add this section; the Go goldens are regenerated after them. They move the positional
+codecs whose value says a flag input by the group the input decides (`codec_zenoh_value_zbuf`,
+`codec_chain_flag_entry`), and those whose value says one through a codec it holds that no gate of theirs reads
+(`codec_zenoh_value_entry`); a template codec that holds such a codec (`codec_zenoh_query_value`, the
+`codec_chain_flag_*` and `codec_repeat_flag_*` parents) changes its encode. A codec whose input the one field
+gated on it alone says is unchanged.
+
+- The fields such an input decides are one group of the value, as a group of the codec's own flag is:
+  `zbuf.ValueLen`, `zbuf.Encoding` and `zbuf.Slices` are read through `zbuf.AfterShm()`, a
+  `pkg.ZbufAfterShm` whose arms `pkg.ZbufAfterShmAfterShm` and `pkg.ZbufAfterShmNotAfterShm` present their
+  members by method; make the value by `pkg.MakeZbuf(pkg.MakeZbufAfterShmNotAfterShm(value))`.
+- `Encode`, `EncodeToBytes` and `EncodeSource` take no argument for an input the value says:
+  `zbuf.Encode(w, afterShm)` is `zbuf.Encode(w)`. The encode writes the input as the arm the value holds says it;
+  the decode still takes it, `pkg.DecodeZbuf(cursor, afterShm)`.
+- A parent hands such a codec's encode nothing for the input, a template's chain included: code that wrote
+  `entry.Encode(w, afterShm)` writes `entry.Encode(w)`.

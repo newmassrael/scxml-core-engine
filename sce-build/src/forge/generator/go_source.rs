@@ -49,12 +49,17 @@
 //! bits of its carrier the arm of an embedded body's variant fills.
 //!
 //! A group of fields one flag of the codec's own decides, or a disjunction of
-//! such flags (docs/adr/0065 §6 R4b, R4c), is presented whole: the struct of
-//! its one arm, or an interface its arm types satisfy, as the optional type
-//! of it where the gates allow no arm. The encode binds each member to a
-//! local of its own from the arm the source presents and derives every gate
-//! from it; two lists of one count are the runtime's `codec.Aligned` of them
-//! in the arm that holds both (R5).
+//! such flags, or one flag input the value says (docs/adr/0065 §6 R4a, R4b,
+//! R4c), is presented whole: the struct of its one arm, or an interface its
+//! arm types satisfy, as the optional type of it where the gates allow no arm.
+//! The encode binds each member to a local of its own from the arm the source
+//! presents and derives every gate from it; two lists of one count are the
+//! runtime's `codec.Aligned` of them in the arm that holds both (R5).
+//!
+//! A flag input the value says is no parameter of the encode, and a parent
+//! hands it none: the encode reads it off the arm of the group it decides,
+//! where a gate reads it, and the decode, which is handed every input, makes
+//! the arm the input selects.
 //!
 //! An encode that can refuse returns the refusal the plan's totality names,
 //! the runtime's sentinel of its name (`codec.ErrPresentIfMismatch`,
@@ -69,7 +74,7 @@
 use super::printed_codec::{DerivedNumber, PrintedMade, PrintedPart, PrintedRebuild, Reading};
 use super::*;
 use crate::forge::codec_constraints::{DispatchBits, UseSite};
-use crate::forge::codec_roles::{ElementId, GateGroup, GateVar, GroupArm};
+use crate::forge::codec_roles::{ElementId, GateGroup, GateVar, GroupArm, InputSource};
 use crate::forge::codec_totality::RefusalKind;
 use crate::forge::encode_plan::{
     Absent, Arm, ArmDispatch, Clause, CodecPlan, Derive, Element, EncodePlan, EntryId, Guard,
@@ -92,14 +97,18 @@ pub(super) fn unlowered(plan: &CodecPlan<'_>, imports: &[ImportContext]) -> Opti
 /// to no law and walked with no flag handed to an entry, a chain setting on
 /// each entry but the last the flag it ends on, each always
 /// there or decided by a gate on a flag of the codec's own carriers or on an
-/// input the encode is handed, the integers written whole, in bytes they share
+/// input the encode is handed or the value says by the arm of the group it
+/// decides, the integers written whole, in bytes they share
 /// with other fields, or as a variable-length integer of 16, 32 or 64 bits,
 /// the byte strings and texts written to the end of the frame or by a length,
 /// and a body handed each flag input it does not say from a carrier or an
 /// input of this codec's, and whose variant's arms are codecs it prints,
-/// handed as a body is; whose groups of fields one flag of its own, or a
-/// disjunction of such flags, decides hold members of those kinds, two lists
-/// of one count as one pair; whose every derived element is a length of byte
+/// handed as a body is; whose groups of fields one flag of its own, a
+/// disjunction of such flags, or one input the value says decides hold members
+/// of those kinds, two lists of one count as one pair; whose every flag input
+/// the value says is said by the group it decides, or by a codec it holds
+/// where no gate or check of its own reads it; whose every derived element is
+/// a length of byte
 /// strings or texts, the count of a list, or the encoded length of a body,
 /// held in a field or in a
 /// flag of a carrier the value presents, its `sce:length-arith` never taking
@@ -199,13 +208,29 @@ fn positional_forms(plan: &EncodePlan<'_>, imports: &[ImportContext]) -> Vec<Str
             }
         }
     }
-    // An input the value says is read off it by a parent; one it does not say
-    // is a parameter of the encode.
+    // An input the value says (docs/adr/0065 §6 R4a) is no parameter of the
+    // encode, and a parent hands it none. The arm of the group it decides says
+    // it, read off that arm where a gate or a check reads it ([`said_input`]);
+    // a codec the value holds says one it is handed on to, which no gate or
+    // check of a codec that hands it on reads, so the encode reads it nowhere.
+    // One the field gated on it alone says is not printed yet: a Go broadcast
+    // log reads no flag off its element yet and hands the element's encode
+    // each flag input its codec takes (`broadcast_log.go.jinja2`), and an
+    // element of that shape is what such a log holds
+    // (`broadcast_log_conformance_flagged_event`).
     for said in &plan.said {
-        forms.push(format!(
-            "input '{}': a flag input the value says",
-            said.input.name
-        ));
+        let name = &said.input.name;
+        match &plan.roles.inputs[name] {
+            InputSource::Group => {}
+            InputSource::Gate { .. } => forms.push(format!(
+                "input '{name}': a flag input the field gated on it alone says"
+            )),
+            _ if said.read => forms.push(format!(
+                "input '{name}': a flag input a codec the value holds says, read by a gate or \
+                 a check"
+            )),
+            _ => {}
+        }
     }
     // An element a gate decides, and a length the value states while its
     // content is absent, are presented as the optional type of what they
@@ -215,15 +240,18 @@ fn positional_forms(plan: &EncodePlan<'_>, imports: &[ImportContext]) -> Vec<Str
     }
     // A group of fields a flag of the codec's own decides, or a disjunction
     // of such flags, is presented whole, each arm holding its members as an
-    // element holds what it holds (docs/adr/0065 §6 R4b, R4c). A group an
-    // input decides is one of an input the value says; one a chain's entries
-    // decide is not printed yet.
+    // element holds what it holds (docs/adr/0065 §6 R4b, R4c), and so is one
+    // an input the value says decides, which the arm the value holds says
+    // (R4a). A group an input the encode is handed decides would be held to
+    // the input; one a chain's entries decide is not printed yet.
     for group in plan.groups() {
         for gate in &group.gates {
             match gate {
                 GateVar::Flag { .. } => {}
+                GateVar::Input(name)
+                    if matches!(plan.roles.inputs.get(name), Some(InputSource::Group)) => {}
                 GateVar::Input(name) => forms.push(format!(
-                    "a group the flag input '{name}' decides, which the value says"
+                    "a group the flag input '{name}' decides, which the value does not say"
                 )),
                 GateVar::Member { chain, .. } => {
                     forms.push(format!("field '{chain}': a group a chain's entries decide"))
@@ -2532,7 +2560,9 @@ fn group_declarations(
 }
 
 /// Whether the gates of `group`, as the decode of the codec `plan` read them,
-/// hold `values`: each flag tested on the local its carrier was read into.
+/// hold `values`: each flag tested on the local its carrier was read into, and
+/// each flag input, which the value says and the decode is handed, on the
+/// parameter it is handed by ([`input_name`]).
 fn decoded_test(plan: &EncodePlan<'_>, l: &LangCtx, group: &GateGroup, values: &[bool]) -> String {
     group
         .gates
@@ -2546,8 +2576,9 @@ fn decoded_test(plan: &EncodePlan<'_>, l: &LangCtx, group: &GateGroup, values: &
                     l.codec_field_id(carrier),
                     flag_def(plan, carrier, flag).bit
                 ),
-                GateVar::Input(_) | GateVar::Member { .. } => {
-                    unreachable!("`unlowered` prints a group of the codec's own flags only")
+                GateVar::Input(name) => format!("({} & 0x1) {compare} 0", input_name(name)),
+                GateVar::Member { .. } => {
+                    unreachable!("`unlowered` prints no group a chain's entries decide")
                 }
             }
         })
@@ -3208,9 +3239,41 @@ impl SourceReads<'_, '_> {
 }
 
 /// The Go name of the flag input `name`: the parameter the encode and the
-/// decode are handed it by, as the template names it.
+/// decode are handed it by, as the template names it, and the local the encode
+/// reads one the value says into ([`said_input`]).
 fn input_name(name: &str) -> String {
     filters::to_camel_case(name.to_string())
+}
+
+/// The statements, unindented, that read the flag input `input` the value of
+/// `plan` says (docs/adr/0065 §6 R4a) off the arm of the group of `groups` it
+/// decides, which the encode read into [`GoGroup::read_local`], into a `byte`
+/// of the name a handed input's parameter has ([`input_name`]): 1 where the
+/// value holds an arm that sets it ([`group_gate_bit`]), so every gate reads
+/// it as it reads an input the encode is handed. [`positional_forms`] prints
+/// no other input the value says that a gate or a check reads.
+fn said_input(plan: &EncodePlan<'_>, groups: &[GoGroup<'_>], input: &str) -> String {
+    assert!(
+        matches!(plan.roles.inputs.get(input), Some(InputSource::Group)),
+        "`unlowered` prints an input a gate reads only where the group it decides says it"
+    );
+    let gate = GateVar::Input(input.to_string());
+    let (g, at) = groups
+        .iter()
+        .find_map(|g| {
+            g.group
+                .gates
+                .iter()
+                .position(|v| *v == gate)
+                .map(|at| (g, at))
+        })
+        .expect("an input a group says has its group");
+    let local = format!("_i{}", filters::to_pascal_case(input.to_string()));
+    format!(
+        "{}{} := byte({local})\n",
+        group_gate_bit(g, at, &local),
+        input_name(input)
+    )
 }
 
 /// The local the encode holds the carrier `id` in as it writes it, its flags
@@ -3398,6 +3461,12 @@ fn encode_source(
         out.push_str(&indented(&bind_group(l, g, &member_types, "src", &|_| {
             true
         })));
+    }
+    // Each input the value says that a gate or a check reads, read off the arm
+    // of the group it decides, under the name a gate reads an input by
+    // (docs/adr/0065 §6 R4a); one no gate reads is read nowhere.
+    for said in plan.said.iter().filter(|said| said.read) {
+        out.push_str(&indented(&said_input(plan, &groups, &said.input.name)));
     }
     // Each flag the encode derives, by its carrier: the statements that fold
     // it into the carrier's local in place of the bits the value presents.

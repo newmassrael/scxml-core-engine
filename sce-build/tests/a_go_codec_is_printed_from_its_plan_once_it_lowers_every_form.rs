@@ -1516,6 +1516,11 @@ fn the_go_backend_prints_each_codec_of_the_resources_whose_forms_it_lowers() {
         "codec_variant_tag_except_plain",
         "codec_variant_tag_except",
         "codec_variant_dispatch_at_arm",
+        // A flag input the value says by the group it decides, and an entry
+        // whose arm says it (docs/adr/0065 §6 R4a, R4b, R4e).
+        "codec_zenoh_value_zbuf",
+        "codec_zenoh_value_entry",
+        "codec_chain_flag_entry",
     ] {
         assert!(
             printed.iter().any(|stem| stem == name),
@@ -1849,5 +1854,310 @@ fn a_tag_except_codec_the_printer_does_not_lower_is_refused_by_name() {
     assert!(
         generated.is_err(),
         "Go writes no template encode of a tag that leaves flags out"
+    );
+}
+
+/// Writes into `dir` a codec whose flag input the value says by the group the
+/// input decides (docs/adr/0065 §6 R4a, R4b), the shape of a ZBuf body after a
+/// shared memory marker: a length always on the wire, a body it measures
+/// where the input is clear, and an encoding, a count and a list of slices
+/// where it is set; and the three codecs it holds. Answers the codec's path.
+fn write_said_zbuf(dir: &Path) -> PathBuf {
+    let documents = [
+        (
+            "go_said_encoding",
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="go_said_encoding">
+  <datamodel>
+    <sce:field id="id" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+  </datamodel>
+</scxml>
+"#,
+        ),
+        (
+            "go_said_value",
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="go_said_value">
+  <datamodel>
+    <sce:field id="kind" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+  </datamodel>
+</scxml>
+"#,
+        ),
+        (
+            "go_said_slice",
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="go_said_slice">
+  <datamodel>
+    <sce:field id="kind" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:field id="len" sce:type="uint64" sce:byte="1" sce:bit-size="vle"/>
+    <sce:field id="data" sce:type="bytes" sce:byte="2" sce:bit-size="length-ref"
+               sce:length-field="len" sce:max-size="4294967295"/>
+  </datamodel>
+</scxml>
+"#,
+        ),
+        (
+            "go_said_zbuf",
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="go_said_zbuf">
+  <sce:import src="go_said_encoding.scxml" kind="codec" as="go_said_encoding"/>
+  <sce:import src="go_said_value.scxml" kind="codec" as="go_said_value"/>
+  <sce:import src="go_said_slice.scxml" kind="codec" as="go_said_slice"/>
+  <sce:flag-inputs><sce:flag-input name="after_shm" width="1"/></sce:flag-inputs>
+  <datamodel>
+    <sce:field id="value_len" sce:type="uint64" sce:byte="0" sce:bit-size="vle"/>
+    <sce:embed id="value" type="go_said_value" sce:byte="1" sce:length-from="value_len"
+               sce:present-if="!after_shm"/>
+    <sce:embed id="encoding" type="go_said_encoding" sce:byte="2" sce:present-if="after_shm"/>
+    <sce:field id="slice_count" sce:type="uint32" sce:byte="3" sce:bit-size="vle"
+               sce:present-if="after_shm"/>
+    <sce:repeat id="slices" type="go_said_slice" sce:byte="4" count="slice_count"
+                sce:present-if="after_shm"/>
+  </datamodel>
+</scxml>
+"#,
+        ),
+    ];
+    for (name, text) in documents {
+        std::fs::write(dir.join(format!("{name}.scxml")), text)
+            .unwrap_or_else(|e| panic!("{name} is written: {e}"));
+    }
+    dir.join("go_said_zbuf.scxml")
+}
+
+/// Writes into `dir`, beside the codec [`write_said_zbuf`] writes, an
+/// extension entry whose tag is its whole header but the flag a chain ends
+/// its entries on (docs/adr/0100 §1.1), whose known arm 0x43 is that codec,
+/// handed the entry's own flag input, which the arm says; the other arm and
+/// the default are a leaf that takes none. Answers the entry's path.
+fn write_said_entry(dir: &Path) -> PathBuf {
+    write_said_zbuf(dir);
+    std::fs::write(
+        dir.join("go_said_leaf.scxml"),
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="go_said_leaf">
+  <datamodel>
+    <sce:field id="v" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+  </datamodel>
+</scxml>
+"#,
+    )
+    .expect("the leaf is written");
+    let path = dir.join("go_said_entry.scxml");
+    std::fs::write(
+        &path,
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="go_said_entry">
+  <sce:import src="go_said_leaf.scxml" kind="codec" as="go_said_leaf"/>
+  <sce:import src="go_said_zbuf.scxml" kind="codec" as="go_said_zbuf">
+    <sce:flag-bind input="after_shm" source="after_shm"/>
+  </sce:import>
+  <sce:flag-inputs><sce:flag-input name="after_shm" width="1"/></sce:flag-inputs>
+  <datamodel>
+    <sce:flags id="header" sce:type="uint8" sce:byte="0" sce:bit-size="8">
+      <sce:flag name="ext_id" bit="0" width="4"/>
+      <sce:flag name="M" bit="4"/>
+      <sce:flag name="enc" bit="5" width="2"/>
+      <sce:flag name="Z" bit="7"/>
+    </sce:flags>
+    <sce:variant tag="header" tag-except="header.Z">
+      <sce:arm value="0x01" type="go_said_leaf" default="true"/>
+      <sce:arm value="0x43" type="go_said_zbuf"/>
+      <sce:default type="go_said_leaf"/>
+    </sce:variant>
+  </datamodel>
+</scxml>
+"#,
+    )
+    .expect("the entry is written");
+    path
+}
+
+/// The Go file the codec at `path`, named `name`, generates as its own,
+/// its imports read beside it.
+fn go_of_path(path: &Path, name: &str) -> String {
+    sce_build::compile_forge_file(path, Language::Go, &[], &options())
+        .unwrap_or_else(|e| panic!("{name} generates on Go: {:?}", e.error))
+        .files
+        .into_iter()
+        .find(|(file, _)| {
+            file.ends_with(".go") && Path::new(file).file_stem().is_some_and(|s| s == name)
+        })
+        .map(|(_, source)| source)
+        .unwrap_or_else(|| panic!("{name} generates a Go file of its own"))
+}
+
+/// The forms of the codec at `path` the Go printer does not lower, its
+/// imports read beside it.
+fn unlowered_at(path: &Path) -> Vec<String> {
+    go_codec_unlowered_file(path, &[], &options())
+        .unwrap_or_else(|e| panic!("{} reads: {e:?}", path.display()))
+        .expect("the document is a codec")
+}
+
+/// A flag input the value says by the group it decides (docs/adr/0065 §6
+/// R4a, R4b) is no parameter of the encode or of the value's `Encode`: the
+/// encode reads it off the arm of the group the source presents, under the
+/// name a gate reads an input by, and writes the count the input gates where
+/// that arm sets it. The decode is still handed it, and makes the arm it
+/// selects.
+///
+/// Turns red where `go_source::positional_forms` names an input a group says,
+/// or the group it decides, where `said_input` stops reading it off the arm,
+/// where `decoded_test` tests a group's input other than on the decode's
+/// parameter, or where the template's `Encode` takes the inputs the value says
+/// (`encode_params_after_first_arg`).
+#[test]
+fn an_input_the_group_it_decides_says_is_read_off_the_value_and_not_handed() {
+    let dir = tempfile::tempdir().expect("a directory for the documents");
+    let path = write_said_zbuf(dir.path());
+    let forms = unlowered_at(&path);
+    assert!(forms.is_empty(), "the printer lowers every form: {forms:?}");
+    let name = "go_said_zbuf";
+    let text = go_of_path(&path, name);
+    holds(
+        name,
+        &text,
+        &[
+            "\tAfterShm() GoSaidZbufAfterShm\n",
+            "func EncodeSource(src GoSaidZbufSource, w codec.SceSink) error {\n",
+            "\t_rAfterShm := src.AfterShm()\n",
+            "\tvar _iAfterShm uint64\n\
+             \tswitch _rAfterShm.(type) {\n\
+             \tcase GoSaidZbufAfterShmAfterShm:\n\
+             \t\t_iAfterShm = 1\n\
+             \t}\n\
+             \tafterShm := byte(_iAfterShm)\n",
+            "\tif afterShm != 0 {\n",
+            "func (s *GoSaidZbuf) Encode(w codec.SceSink) error {\n\treturn EncodeSource(s, w)\n",
+            "func DecodeGoSaidZbuf(cursor *codec.SceCursor, afterShm byte) (*GoSaidZbuf, error) {\n",
+            "\tif (afterShm & 0x1) != 0 {\n",
+        ],
+    );
+    holds_none(
+        name,
+        &text,
+        &[
+            "w codec.SceSink, afterShm byte",
+            "EncodeSource(s, w, afterShm)",
+            "src.Value()",
+            "src.Slices()",
+        ],
+    );
+}
+
+/// An extension entry whose tag leaves the flag a chain ends it on out of its
+/// header (docs/adr/0100 §1.1) is printed on Go from its plan where its known
+/// arm is a codec that says the entry's flag input: the entry's value says the
+/// input through that arm (docs/adr/0065 §6 R4e), which no gate of the entry
+/// reads, so the entry's encode takes it nowhere and hands the arm none, and
+/// its decode hands the arm's decode what it is handed. The entry is no longer
+/// refused by name.
+///
+/// Turns red where `go_source::positional_forms` names an input a codec the
+/// value holds says that no gate reads, or where `body_encode` hands an arm an
+/// input it says.
+#[test]
+fn an_entry_whose_known_arm_says_its_input_is_printed_and_hands_it_none() {
+    let dir = tempfile::tempdir().expect("a directory for the documents");
+    let path = write_said_entry(dir.path());
+    let forms = unlowered_at(&path);
+    assert!(forms.is_empty(), "the printer lowers every form: {forms:?}");
+    assert_eq!(
+        sce_build::codec_construct_refusal_file(&path, &[], &options(), Language::Go)
+            .expect("the entry reads"),
+        Some(None),
+        "Go refuses no construct of the entry"
+    );
+    let name = "go_said_entry";
+    let text = go_of_path(&path, name);
+    holds(
+        name,
+        &text,
+        &[
+            "func EncodeSource(src GoSaidEntrySource, w codec.SceSink) error {\n",
+            "go_said_zbuf.EncodeSource(_b.Body(), w); err != nil {\n",
+            "go_said_zbuf.DecodeGoSaidZbuf(cursor, afterShm)",
+            "func (s *GoSaidEntry) Encode(w codec.SceSink) error {\n\treturn EncodeSource(s, w)\n",
+        ],
+    );
+    holds_none(
+        name,
+        &text,
+        &[
+            "w codec.SceSink, afterShm byte",
+            "EncodeSource(_b.Body(), w, afterShm)",
+            "EncodeSource(_b.Body(), &_kBody, afterShm)",
+        ],
+    );
+}
+
+/// A chain the template writes, over a printed entry that says the input the
+/// chain supplies from the entry before (docs/adr/0065 §6 R4a, R8b), hands the
+/// entry's decode the input and its `Encode` none, and the walk that writes
+/// the entries keeps no local for it, which Go refuses unread.
+///
+/// Turns red where `embed_flag_bind_thread_args_supplying` hands a printed Go
+/// codec's encode an input its value says, or where the chain's encode block
+/// declares a local for an input its entries' encode is not handed
+/// (`ChainEntryBinds::handed_on_encode`).
+#[test]
+fn a_template_chain_hands_a_printed_entry_no_input_it_says() {
+    let dir = tempfile::tempdir().expect("a directory for the documents");
+    write_said_entry(dir.path());
+    let path = dir.path().join("go_said_chain.scxml");
+    std::fs::write(
+        &path,
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="go_said_chain">
+  <sce:import src="go_said_entry.scxml" kind="codec" as="go_said_entry"/>
+  <datamodel>
+    <sce:tlv-chain id="exts" type="go_said_entry" sce:byte="0"
+                   terminate-on="entry-flag" entry-flag-name="Z"
+                   entry-id="header.ext_id">
+      <sce:entry-flag-bind input="after_shm" previous-entry-id="0x4"/>
+    </sce:tlv-chain>
+  </datamodel>
+</scxml>
+"#,
+    )
+    .expect("the chain is written");
+    let forms = unlowered_at(&path);
+    assert!(
+        forms.iter().any(|f| f.contains("a list held to a law")),
+        "the template writes the chain, whose entries say what it supplies: {forms:?}"
+    );
+    let name = "go_said_chain";
+    let text = go_of_path(&path, name);
+    holds(
+        name,
+        &text,
+        &[
+            "go_said_entry.DecodeGoSaidEntry(cursor, _prev_exts_after_shm)",
+            "\tfor _i := range s.Exts {\n\t\tif err := s.Exts[_i].Encode(w); err != nil {\n",
+        ],
+    );
+    holds_none(
+        name,
+        &text,
+        &[
+            "s.Exts[_i].Encode(w, ",
+            "var _prev_exts_after_shm byte\n\tfor _i := range s.Exts {",
+        ],
     );
 }

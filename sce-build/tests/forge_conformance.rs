@@ -22509,9 +22509,9 @@ import (
 	"testing"
 
 	"github.com/newmassrael/sce-forge-runtime/codec"
-	"github.com/newmassrael/sce-forge-runtime/optional"
 	carrier "{GOLDEN_GO_MODULE_PREFIX}/codec_chain_flag_carrier"
 	forward "{GOLDEN_GO_MODULE_PREFIX}/codec_chain_flag_forward"
+	flagentry "{GOLDEN_GO_MODULE_PREFIX}/codec_chain_flag_entry"
 	repcarrier "{GOLDEN_GO_MODULE_PREFIX}/codec_repeat_flag_carrier"
 	repgated "{GOLDEN_GO_MODULE_PREFIX}/codec_repeat_flag_gated"
 )
@@ -22528,25 +22528,23 @@ var (
 	gatedAbsent   = []byte{{@GATED_ABSENT@}}
 )
 
-// u8 and u16 read an optional value as -1 when it is absent.
-func u8(p optional.Of[uint8]) int {{
-	if v, ok := p.Get(); ok {{
-		return int(v)
-	}}
-	return -1
-}}
-
-func u16(p optional.Of[uint16]) int {{
-	if v, ok := p.Get(); ok {{
-		return int(v)
-	}}
-	return -1
-}}
-
 type entry struct {{
 	header uint8
 	short  int
 	long   int
+}}
+
+// entryOf reads an entry through its methods: the header, and the value the
+// arm of its wide group holds, -1 for the one the arm does not hold (the
+// entry's value says wide by that arm, docs/adr/0065 §6 R4a).
+func entryOf(e *flagentry.CodecChainFlagEntry) entry {{
+	switch a := e.Wide().(type) {{
+	case flagentry.CodecChainFlagEntryWideWide:
+		return entry{{e.Header(), -1, int(a.LongValue())}}
+	case flagentry.CodecChainFlagEntryWideNotWide:
+		return entry{{e.Header(), int(a.ShortValue()), -1}}
+	}}
+	return entry{{e.Header(), -1, -1}}
 }}
 
 func decodeCarrier(t *testing.T, frame []byte) *carrier.CodecChainFlagCarrier {{
@@ -22571,8 +22569,8 @@ func decodeForward(t *testing.T, frame []byte, flag byte) *forward.CodecChainFla
 
 func carrierEntries(v *carrier.CodecChainFlagCarrier) []entry {{
 	var out []entry
-	for _, e := range v.Entries {{
-		out = append(out, entry{{e.Header, u8(e.ShortValue), u16(e.LongValue)}})
+	for i := range v.Entries {{
+		out = append(out, entryOf(&v.Entries[i]))
 	}}
 	return out
 }}
@@ -22580,8 +22578,8 @@ func carrierEntries(v *carrier.CodecChainFlagCarrier) []entry {{
 func forwardEntries(v *forward.CodecChainFlagForward) []entry {{
 	var out []entry
 	list, _ := v.Entries.Get()
-	for _, e := range list {{
-		out = append(out, entry{{e.Header, u8(e.ShortValue), u16(e.LongValue)}})
+	for i := range list {{
+		out = append(out, entryOf(&list[i]))
 	}}
 	return out
 }}
@@ -22650,7 +22648,7 @@ func TestChainEntriesAreHandedTheFlagTheirImportBinds(t *testing.T) {{
 	// entries, and they are not read as wide.
 	f = decodeForward(t, wide, 0)
 	forwarded, _ := f.Entries.Get()
-	if u16(forwarded[0].LongValue) != -1 || u8(forwarded[0].ShortValue) != 0x12 {{
+	if first := entryOf(&forwarded[0]); first.long != -1 || first.short != 0x12 {{
 		t.Errorf("forward flag ignored: %v", forwardEntries(f))
 	}}
 
@@ -22685,8 +22683,8 @@ func decodeGated(t *testing.T, frame []byte) *repgated.CodecRepeatFlagGated {{
 
 func repeatEntries(v *repcarrier.CodecRepeatFlagCarrier) []entry {{
 	var out []entry
-	for _, e := range v.Entries {{
-		out = append(out, entry{{e.Header, u8(e.ShortValue), u16(e.LongValue)}})
+	for i := range v.Entries {{
+		out = append(out, entryOf(&v.Entries[i]))
 	}}
 	return out
 }}
@@ -22694,8 +22692,8 @@ func repeatEntries(v *repcarrier.CodecRepeatFlagCarrier) []entry {{
 func gatedEntries(v *repgated.CodecRepeatFlagGated) []entry {{
 	var out []entry
 	list, _ := v.Entries.Get()
-	for _, e := range list {{
-		out = append(out, entry{{e.Header, u8(e.ShortValue), u16(e.LongValue)}})
+	for i := range list {{
+		out = append(out, entryOf(&list[i]))
 	}}
 	return out
 }}

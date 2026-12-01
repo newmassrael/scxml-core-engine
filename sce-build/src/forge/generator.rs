@@ -16256,12 +16256,15 @@ fn render_codec(
                             );
                         }
                         if field_encode_blocks {
+                            // The walk that writes the entries keeps a local
+                            // only for an input their encode is handed.
+                            let encode_binds = entry_binds.handed_on_encode(&entry_thread);
                             let block = if f.present_if.is_some() {
                                 tlv_chain_streaming_encode_block_gated(
                                     f,
                                     &body_encoder,
                                     &entry_thread.encode_arg,
-                                    &entry_binds,
+                                    &encode_binds,
                                     lang,
                                 )
                             } else {
@@ -16269,7 +16272,7 @@ fn render_codec(
                                     f,
                                     &body_encoder,
                                     &entry_thread.encode_arg,
-                                    &entry_binds,
+                                    &encode_binds,
                                     lang,
                                 )
                             };
@@ -17411,17 +17414,18 @@ fn render_codec(
         "params_first_arg_with_comma".into(),
         flag_input_call_args_with_comma.into(),
     );
-    // The Rust encode, and that of a C++, a Python, a Kotlin or a C11 codec
-    // printed from its plan, is handed only the inputs its value does not say
-    // (docs/adr/0065 §6 R4a); the decode is handed every input. Another encode
-    // is handed every input until it takes the source interface. A printed
-    // Kotlin value's own `encode` keeps every input its template's callers
-    // hand it, and hands its encode over a source these.
+    // The Rust encode, and that of a C++, a Python, a Kotlin, a C11 or a Go
+    // codec printed from its plan, is handed only the inputs its value does not
+    // say (docs/adr/0065 §6 R4a); the decode is handed every input. Another
+    // encode is handed every input until it takes the source interface. A
+    // printed Kotlin value's own `encode` keeps every input its template's
+    // callers hand it, and hands its encode over a source these.
     let encode_inputs: Vec<FlagInput> = if matches!(lang, crate::generator::Language::Rust)
         || cpp_printed.is_some()
         || python_printed.is_some()
         || kotlin_printed.is_some()
         || c11_printed.is_some()
+        || go_printed.is_some()
     {
         let roles = crate::forge::codec_roles::classify(m, imports);
         m.flag_inputs
@@ -22073,6 +22077,10 @@ struct ThreadInput {
     /// Whether it is the chain's per-entry local, rewritten from entry to
     /// entry as the chain is walked, and not a value the parent fixes.
     from_chain: bool,
+    /// Whether the entry's `encode` is handed it too: not an input the value
+    /// of a printed entry says (docs/adr/0065 §6 R4a), which its encode reads
+    /// off the value, nor the caller's tag, which only the decode takes.
+    encoded: bool,
 }
 
 fn embed_parent_flags_thread_args(
@@ -22111,6 +22119,7 @@ fn embed_parent_flags_thread_args(
             input: "tag".to_string(),
             expr: tag.to_string(),
             from_chain: false,
+            encoded: false,
         });
     }
     EmbedThreadArgs {
@@ -22201,16 +22210,18 @@ fn embed_flag_bind_thread_args_supplying(
     let mut encode_out = String::new();
     let mut inputs: Vec<ThreadInput> = Vec::new();
     for input in &imp.codec_flag_inputs {
-        // A C++ codec is printed from its plan, and so is a Python, a Swift or
-        // a C11 codec its language's printer lowers; none is handed, on encode,
-        // an input its value says (docs/adr/0065 §6 R4a): its encode reads it
-        // off the value. Its decode is handed every input.
+        // A C++ codec is printed from its plan, and so is a Python, a Swift, a
+        // C11 or a Go codec its language's printer lowers; none is handed, on
+        // encode, an input its value says (docs/adr/0065 §6 R4a): its encode
+        // reads it off the value. Its decode is handed every input. A Go
+        // generation reads an import's `printed` as the Go backend prints it.
         let printed = match lang {
             Language::Cpp => true,
             Language::Python => imp.python_printed,
             Language::Swift => imp.swift_printed,
             Language::C11 => imp.c11_printed,
-            Language::Rust | Language::Kotlin | Language::Go => false,
+            Language::Go => imp.printed.is_some(),
+            Language::Rust | Language::Kotlin => false,
         };
         let encode_hands = !(printed && imp.codec_says_inputs.contains(&input.name));
         if let Some(arg) = supplied(&input.name) {
@@ -22232,6 +22243,7 @@ fn embed_flag_bind_thread_args_supplying(
                 input: input.name.clone(),
                 expr: arg,
                 from_chain: true,
+                encoded: encode_hands,
             });
             continue;
         }
@@ -22336,6 +22348,7 @@ fn embed_flag_bind_thread_args_supplying(
                     input: input.name.clone(),
                     expr: decode_arg.trim_start_matches(", ").to_string(),
                     from_chain: false,
+                    encoded: encode_hands,
                 });
             }
             crate::forge::model::FlagBindSource::Input { name } => {
@@ -22357,6 +22370,7 @@ fn embed_flag_bind_thread_args_supplying(
                     input: input.name.clone(),
                     expr: arg.trim_start_matches(", ").to_string(),
                     from_chain: false,
+                    encoded: encode_hands,
                 });
             }
         }
@@ -28541,6 +28555,7 @@ fn chain_identifier_literal(value: u64, lang: crate::generator::Language) -> Str
 // same values over the same entries.
 
 /// One flag-input the chain supplies to its entry codec entry by entry.
+#[derive(Clone)]
 struct ChainEntryBind {
     /// The entry codec's name for the flag-input the chain supplies.
     input: String,
@@ -28601,6 +28616,29 @@ impl ChainEntryBinds {
 
     fn is_empty(&self) -> bool {
         self.binds.is_empty()
+    }
+
+    /// The binds whose input the entry's `encode` is handed, as `thread`, the
+    /// arguments the chain hands each entry, says: an entry whose value says an
+    /// input is handed none of it on encode (docs/adr/0065 §6 R4a), so the walk
+    /// that writes the entries keeps no local for it, which Go refuses unread.
+    fn handed_on_encode(&self, thread: &EmbedThreadArgs) -> Self {
+        Self {
+            mask: self.mask,
+            accessor: self.accessor,
+            entry_codec: self.entry_codec.clone(),
+            binds: self
+                .binds
+                .iter()
+                .filter(|bind| {
+                    thread
+                        .inputs
+                        .iter()
+                        .any(|t| t.from_chain && t.encoded && t.input == bind.input)
+                })
+                .cloned()
+                .collect(),
+        }
     }
 
     /// The local that carries `input`'s value, when the chain supplies it.

@@ -462,9 +462,9 @@ func (s *{{ struct_name }}) Tag() byte {
 // Returns nil on success; codec.ErrBufferOverflow from a bounded sink
 // when the destination has insufficient remaining capacity; growable
 // sinks (e.g. BytesSink) are effectively infallible.
-func (s *{{ struct_name }}) Encode(w codec.SceSink{{ params_after_first_arg }}) error {
+func (s *{{ struct_name }}) Encode(w codec.SceSink{{ encode_params_after_first_arg }}) error {
 {% if go_source %}
-	return EncodeSource(s, w{{ params_first_arg_with_comma }})
+	return EncodeSource(s, w{{ encode_args_with_comma }})
 {% else %}
 {% if has_parent_tag_derivation %}
 	// RFC §synth-5-B parent-tag carriers — derive carrier bits from each embedded
@@ -571,9 +571,9 @@ func (s *{{ struct_name }}) Encode(w codec.SceSink{{ params_after_first_arg }}) 
 // outside its bound (codec.ErrLengthOutOfRange, codec.ErrTooManyElements).
 // Callers targeting zero-alloc hot paths should call Encode directly against a caller-owned sink (e.g.
 // BoundedSink over a stack buffer).
-func (s *{{ struct_name }}) EncodeToBytes({{ params_first_arg }}) ([]byte, error) {
+func (s *{{ struct_name }}) EncodeToBytes({{ encode_params_first_arg }}) ([]byte, error) {
 	_dst := make([]byte, 0{% if max_bytes_fit %}, {{ max_bytes }}{% endif %})
-	if err := s.Encode(codec.NewBytesSink(&_dst){{ params_first_arg_with_comma }}); err != nil {
+	if err := s.Encode(codec.NewBytesSink(&_dst){{ encode_args_with_comma }}); err != nil {
 		return nil, err
 	}
 	return _dst, nil
@@ -583,9 +583,9 @@ func (s *{{ struct_name }}) EncodeToBytes({{ params_first_arg }}) ([]byte, error
 // over a BytesSink and returns the freshly-encoded byte slice.
 // Callers targeting zero-alloc hot paths should call Encode directly
 // against a caller-owned sink (e.g. BoundedSink over a stack buffer).
-func (s *{{ struct_name }}) EncodeToBytes({{ params_first_arg }}) []byte {
+func (s *{{ struct_name }}) EncodeToBytes({{ encode_params_first_arg }}) []byte {
 	_dst := make([]byte, 0{% if max_bytes_fit %}, {{ max_bytes }}{% endif %})
-	_ = s.Encode(codec.NewBytesSink(&_dst){{ params_first_arg_with_comma }})
+	_ = s.Encode(codec.NewBytesSink(&_dst){{ encode_args_with_comma }})
 	return _dst
 }
 {% endif %}
