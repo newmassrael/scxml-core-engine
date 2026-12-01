@@ -1863,6 +1863,20 @@ old encode, the old encode and its templates are removed in the same landing.
    rather than as a derived number. The arm of a variant is named by one function, `variant_arm_name`, which the
    template's `variant_name`, the Rust and Go printers and the Kotlin and Go parents read.
 
+   *The ninth Go landing, 2026-12-01:* a flag input the value says by the group it decides (docs/adr/0065 §6
+   R4a, R4b), and one a codec the value holds says, a body, an arm or a list it is handed on to, where no gate or
+   check of the codec reads it. Neither is a parameter of `EncodeSource` or of the value's `Encode` (the
+   template's `encode_params_after_first_arg`, as on every other printed backend), and a parent the template
+   writes hands a printed Go codec none of them (`embed_flag_bind_thread_args_supplying`); a chain it writes keeps
+   no local for an input its entries' encode is not handed, which Go refuses unread. The group is held as the
+   eighth landing holds one, and the encode reads the input off the arm the value holds (`group_gate_bit`) into a
+   local of the name a handed input has, where a gate reads it; the decode is handed every input and makes the arm
+   the input selects. This prints the body of a ZBuf after a shared memory marker, and so an extension entry whose
+   tag leaves out the flag a chain ends it on (docs/adr/0100 §1.1) and whose known arm is that body, which Go had
+   refused by name. An input the one field gated on it alone says stays unlowered: a Go broadcast log reads no
+   flag off its element and hands the element's encode each flag input (`broadcast_log.go.jinja2`), and a log
+   over an element whose Go codec says one does not build until it does.
+
    *The C11 interface, decided 2026-11-16 under the rule of 2026-10-26 (the textbook structure, decided without
    asking).* A C11 value presents its elements to its encode through a table of functions, `{codec}_source_t`, one
    member `T (*element)(const void *ctx)` for each element the value presents, in declaration order, each handed
