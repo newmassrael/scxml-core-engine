@@ -186,10 +186,10 @@ PY
 
 mutation_case "a C++ parent compares a gated variant's index with a fixed number" <<'PY'
 edit("sce-build/src/forge/generator/cpp_source.rs",
-     r'''                        let index = alternatives.index(i);
-                        cases.push_str(&alternatives.guarded(''',
-     r'''                        let index = i;
-                        cases.push_str(&alternatives.guarded(''')
+     r'''        let index = alternatives.index(i);
+        cases.push_str(&alternatives.guarded(''',
+     r'''        let index = i;
+        cases.push_str(&alternatives.guarded(''')
 PY
 
 mutation_case "a C++ index counts no gated alternative before it" <<'PY'
@@ -200,17 +200,17 @@ PY
 
 mutation_case "a C++ parent's case of a gated arm is outside its macro" <<'PY'
 edit("sce-build/src/forge/generator/cpp_source.rs",
-     r'''                        cases.push_str(&alternatives.guarded(
-                            i,
-                            &format!(
-                                "                case {index}: {local} |= 0x{:X}ull; break;\n",
-                                arm.tag
-                            ),
-                        ));''',
-     r'''                        cases.push_str(&format!(
-                            "                case {index}: {local} |= 0x{:X}ull; break;\n",
-                            arm.tag
-                        ));''')
+     r'''        cases.push_str(&alternatives.guarded(
+            i,
+            &format!(
+                "{indent}    case {index}: {local} |= 0x{:X}ull; break;\n",
+                arm.tag
+            ),
+        ));''',
+     r'''        cases.push_str(&format!(
+            "{indent}    case {index}: {local} |= 0x{:X}ull; break;\n",
+            arm.tag
+        ));''')
 PY
 
 # ── The refusal of a left-out arm's tag ──

@@ -41,26 +41,24 @@ PY
 
 mutation_case "a C++ parent leaves the catch-all's case out of its switch" <<'PY'
 edit("sce-build/src/forge/generator/cpp_source.rs",
-     r'''                    if term.catch_all {
-                        let index = alternatives.index(term.arms.len());''',
-     r'''                    if term.catch_all && term.mask == u64::MAX {
-                        let index = alternatives.index(term.arms.len());''')
+     r'''    if catch_all {
+        let index = alternatives.index(arms.len());''',
+     r'''    if catch_all && mask == u64::MAX {
+        let index = alternatives.index(arms.len());''')
 PY
 
 mutation_case "a C++ parent of a gated variant names the catch-all by a fixed index" <<'PY'
 edit("sce-build/src/forge/generator/cpp_source.rs",
-     r'''                    if term.catch_all {
-                        let index = alternatives.index(term.arms.len());''',
-     r'''                    if term.catch_all {
-                        let index = term.arms.len();''')
+     r'''    if catch_all {
+        let index = alternatives.index(arms.len());''',
+     r'''    if catch_all {
+        let index = arms.len();''')
 PY
 
 mutation_case "a C++ parent writes the catch-all's tag unmasked" <<'PY'
 edit("sce-build/src/forge/generator/cpp_source.rs",
-     r'''(std::get_if<{index}>(&_v)->tag) & 0x{:X}ull; break;\n",
-                            term.mask''',
-     r'''(std::get_if<{index}>(&_v)->tag) & 0x{:X}ull; break;\n",
-                            u64::MAX''')
+     r'''(std::get_if<{index}>(&_v)->tag) & 0x{mask:X}ull; break;\n"''',
+     r'''(std::get_if<{index}>(&_v)->tag) & 0x{:X}ull; break;\n", u64::MAX''')
 PY
 
 # ── The C parent ──
