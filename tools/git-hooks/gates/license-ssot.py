@@ -19,23 +19,24 @@
     # `package_embed.sh` writes `git describe` into the package's VERSION
     # file, which the licence check does not read.
     "cache": True,
-    # Read by `check learn` (2026-11-24, bx 340e9f9e): the SSOT, the
-    # licence texts it names, and its checker. The checker lists
-    # `third_party/` and each dependency's directory and looks at every
-    # file at depth two (`find -maxdepth 2 -type f`) to find a dependency
-    # the SSOT does not name, which is the violation this gate exists for:
-    # `third_party/` and `third_party/*/` are those listings and
-    # `third_party/*/*` those files. Two notices sit deeper and are opened
-    # by name (lua.h, json.hpp). `LICENSE*` covers the root's texts.
+    # The SSOT, the licence texts it names, its checker, and the record
+    # (docs/adr/0176) with its reader and the module that answers each
+    # tree's path. A fetched dependency's tree is in the store, outside the
+    # repository, and is named by its archive's hash in the record. The one
+    # committed tree, lua's, is listed at its root (the orphan check) and
+    # its notice opened by name. Python lists `scripts/lib/` to import the
+    # reader (the checker runs isolated, so nothing else is on its path). Written from the checker's reads; not yet confirmed by
+    # `check learn`.
     "inputs": [
         "LICENSE*",
+        "cmake/SCEThirdParty.cmake",
         "sce/sce_licenses.cmake",
+        "scripts/lib/",
+        "scripts/lib/sce_third_party.py",
         "scripts/verify_licenses.sh",
-        "third_party/",
-        "third_party/*/",
-        "third_party/*/*",
+        "third_party/dependencies.json",
+        "third_party/lua/",
         "third_party/lua/src/lua.h",
-        "third_party/nlohmann_json/include/nlohmann/json.hpp",
     ],
     "commits": [],
     "peak_gb": 1,

@@ -6,18 +6,22 @@
 #
 # Drift guard for `sce/sce_licenses.cmake`, the SSOT both distribution
 # channels read: the find_package install rules and `scripts/package_embed.sh`.
-# It catches a vendored third_party dependency added without its LICENSE
-# entered into the SSOT, an upstream upgrade that moves an embedded SPDX or
-# copyright notice out of the registered grep target, and SSOT entries
-# pointing at files renamed or deleted on disk.
+# It holds the SSOT against third_party/dependencies.json and the trees it
+# names (docs/adr/0176): a dependency added to the record without the SSOT
+# shipping its licence files, a licence file the record lists that its tree
+# does not hold or one the tree holds that the record does not list, an
+# upstream upgrade that moves an embedded copyright notice out of the
+# registered pattern, and SSOT entries naming files or dependencies that
+# are gone.
 #
 # There was no local mirror of this until the registry started asking which
 # workflows lack one. The verdict is a compliance verdict — an AGPL-3.0 section 4
 # or MIT section 1 violation ships in a release tarball — and it was reachable
-# only after a push, on a check that needs nothing but bash, grep, find and
-# sed and takes three hundredths of a second.
+# only after a push, on a check that then needed nothing but bash, grep,
+# find and sed and took three hundredths of a second. It now reads the record
+# with python3 and each tree through cmake's script mode, from the store.
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 ./scripts/verify_licenses.sh \
-    || sce_gate_fail "license SSOT drift — sce/sce_licenses.cmake no longer describes what the tree ships"
+    || sce_gate_fail "license SSOT drift — sce/sce_licenses.cmake no longer describes what the record ships"

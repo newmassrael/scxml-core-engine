@@ -22,13 +22,18 @@ offered commercially. See the elkjs entry.
 Entries 1-6 are the engine's, all MIT. Entries 7-8 are the visualizer's, and
 are not MIT.
 
+The version of each engine dependency, the archive SCE builds it from with
+that archive's SHA-256, and its licence files are its entry in
+`third_party/dependencies.json` (docs/adr/0176). A distribution of SCE ships
+those licence files under `third_party/<dependency>/`.
+
 ### 1. QuickJS
 
 - **Purpose:** JavaScript engine for ECMAScript expression evaluation (W3C SCXML 5.3)
 - **License:** MIT License
 - **Copyright:** 2017-2026 Fabrice Bellard, 2017-2024 Charlie Gordon, 2023-2026 Ben Noordhuis,
-  2023-2026 Saúl Ibarra Corretgé (`third_party/quickjs/LICENSE`)
-- **Website:** https://github.com/quickjs-ng/quickjs (QuickJS-ng, the QuickJS fork the submodule pins)
+  2023-2026 Saúl Ibarra Corretgé (its `LICENSE`)
+- **Website:** https://github.com/quickjs-ng/quickjs (QuickJS-ng, the QuickJS fork `third_party/dependencies.json` pins)
 - **Used in:** Static Hybrid AOT tests, Interpreter engine
 
 **License Text:**
@@ -207,8 +212,8 @@ licensing record, each statement with its basis, is in `docs/SCE_TTCN3_LANE.md` 
 
 ⚠ **What checks this document, and what does not.**
 `scripts/gates/license-ssot.sh` (mirrored by `license-verify.yml`) guards
-`sce/sce_licenses.cmake` against the `third_party/` tree — the C++
-distribution. **It does not look at `web/`.** That is why d3 sat vendored
+`sce/sce_licenses.cmake` against `third_party/dependencies.json` and the
+source trees it names — the C++ distribution. **It does not look at `web/`.** That is why d3 sat vendored
 and unlisted, and why this document could say "all dependencies are MIT"
 without anything contradicting it.
 
@@ -258,8 +263,8 @@ with `web/visualizer/` and run in the viewer's browser.
 # spdlog
 pkg-config --modversion spdlog
 
-# pugixml (header-only, version in source)
-grep "PUGIXML_VERSION" third_party/pugixml/src/pugixml.hpp
+# pugixml, and every dependency SCE builds from source: its record entry
+grep -A1 '"name"' third_party/dependencies.json
 
 # cpp-httplib (header-only, no version check)
 grep "CPPHTTPLIB_VERSION" /usr/include/httplib.h
@@ -347,14 +352,17 @@ SCE uses the following third-party libraries:
 
 ## Obtaining Source Code
 
-All dependencies are open source. Sources available at:
+All dependencies are open source. Sources available at the sites below. The
+exact archive SCE builds each from, with its SHA-256, is its entry in
+`third_party/dependencies.json`; Lua's sources are also committed, under
+`third_party/lua`.
 
-- **QuickJS:** https://github.com/quickjs-ng/quickjs (or third_party/quickjs)
+- **QuickJS:** https://github.com/quickjs-ng/quickjs
 - **Lua 5.4:** https://www.lua.org/ (or third_party/lua)
-- **spdlog:** https://github.com/gabime/spdlog (or third_party/spdlog)
-- **cpp-httplib:** https://github.com/yhirose/cpp-httplib (or third_party/cpp-httplib)
-- **pugixml:** https://pugixml.org/ (or third_party/pugixml)
-- **nlohmann/json:** https://github.com/nlohmann/json (or third_party/nlohmann_json)
+- **spdlog:** https://github.com/gabime/spdlog
+- **cpp-httplib:** https://github.com/yhirose/cpp-httplib
+- **pugixml:** https://pugixml.org/
+- **nlohmann/json:** https://github.com/nlohmann/json
 
 ---
 
