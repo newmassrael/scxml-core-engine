@@ -119,6 +119,14 @@
         # The locator the plan module resolves the generator through when
         # no includer did.
         "cmake/SCEFindCodegen.cmake",
+        # The record of upstream sources, the module that fetches what it
+        # names and the copy it holds to its release (docs/adr/0176), which
+        # `the_third_party_record_gives_what_its_module_reads` and
+        # `a_committed_upstream_copy_is_its_release` read, and through which
+        # the suites that compile generated C++ find the trees they include.
+        "third_party/dependencies.json",
+        "cmake/SCEThirdParty.cmake",
+        "third_party/lua/**",
         # The test tree's build, whose Mesh rule-3 override and every
         # command it declares from a plan the same suite compiles in and
         # holds to declaring what the generator plans.
