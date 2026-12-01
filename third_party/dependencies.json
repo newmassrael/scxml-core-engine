@@ -1,5 +1,5 @@
 {
-  "$comment": "Every upstream source an SCE build reads: docs/adr/0176. Read through cmake/SCEThirdParty.cmake; no reader spells a version, URL or hash of its own.",
+  "$comment": "Every upstream source an SCE build reads: docs/adr/0176. Read through cmake/SCEThirdParty.cmake; no reader spells a version, URL or hash of its own. A committed entry's path holds a copy of its archive's root, less what sce_files names, which SCE wrote.",
   "schema": 1,
   "dependencies": [
     {
@@ -20,6 +20,9 @@
       "version": "5.4.6",
       "form": "committed",
       "path": "third_party/lua",
+      "sce_files": [
+        "CMakeLists.txt"
+      ],
       "urls": [
         "https://www.lua.org/ftp/lua-5.4.6.tar.gz"
       ],

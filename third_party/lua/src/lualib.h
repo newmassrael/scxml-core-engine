@@ -50,8 +50,3 @@ LUALIB_API void (luaL_openlibs) (lua_State *L);
 
 
 #endif
-
-#if defined(__QNXNTO__) && defined(__USESRCVERSION)
-#include <sys/srcversion.h>
-__SRCVERSION("$URL$ $Rev$")
-#endif
