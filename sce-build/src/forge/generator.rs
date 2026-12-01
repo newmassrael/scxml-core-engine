@@ -45793,20 +45793,16 @@ enum BufferStorage {
     Working { appended: bool },
 }
 
-/// The import Kotlin's list buffers need, if any: `SceListBuf`, which holds a
-/// list of numbers or `bool` (the output and each working buffer alike); a
-/// list of records builds in the stdlib's `ArrayList`.
+/// The import line Kotlin's list buffers need, if any: `SceListBuf`, which
+/// holds a list of numbers or `bool` (the output and each working buffer
+/// alike); a list of records builds in the stdlib's `ArrayList`.
 fn kotlin_list_buffer_import(
     buffers: &std::collections::HashMap<String, AppendBufferDecl>,
-) -> &'static str {
-    if buffers
+) -> Option<&'static str> {
+    buffers
         .values()
         .any(|b| matches!(b.ty.list_elem(), Some(AlgorithmValueType::Scalar(_))))
-    {
-        "import com.sce.forge.runtime.SceListBuf\n\n"
-    } else {
-        ""
-    }
+        .then_some("import com.sce.forge.runtime.SceListBuf")
 }
 
 /// Every buffer local of `m`'s body ([`collect_append_buffers`]), the output
@@ -53414,52 +53410,42 @@ fn render_algorithm(
     // without a buffer keep their previous header surface byte-equivalent.
     let needs_vector = returns_buffer || !append_buffers.is_empty();
 
-    // SCE byte-buffer-build (§4.12): a `bytes`-returning algorithm is no
-    // longer self-contained — Rust imports the shared owned-bytes type from
-    // the leaf SSOT crate `sce-portable-bytes`, Kotlin the primitive-backed
-    // `SceByteBuf` from `sce_forge_runtime`; C11 emits the by-value
-    // result-struct typedef ahead of the function. All three land in the
-    // pre-function prelude slot so the templates stay untouched. Non-bytes
-    // algorithms keep an empty preamble (byte-identical output).
+    // SCE byte-buffer-build (§4.12): an algorithm that returns `bytes` or a
+    // `list<T>` is no longer self-contained. Rust imports the shared owned
+    // collections from the leaf SSOT crate `sce-portable-bytes`, Kotlin the
+    // primitive-backed `SceByteBuf` and `SceListBuf` from
+    // `sce_forge_runtime`. Those are import lines, which every template
+    // prints in its import block (`runtime_imports`), so they precede every
+    // declaration the unit makes, its document's digest among them. C11
+    // declares the by-value destination ahead of the function instead
+    // (`buffer_build_preamble` below), which is code and goes into the
+    // pre-function prelude. An algorithm that returns no buffer imports
+    // nothing here and declares nothing (byte-identical output).
     //
     // Kotlin carries the same dependency trade Rust already carries here
     // (SSOT over self-containment): the stdlib's growable byte container is
     // `MutableList<Byte>`, which boxes every byte into an `Object[]` slot and
     // then walks the list again at `toByteArray()`. The declared `capacity`
     // is a byte count, and a `ByteArray`-backed buffer is what spends it.
-    let buffer_build_preamble = match (return_scalar, lang) {
+    let runtime_imports: Vec<String> = match (return_scalar, lang) {
         // A `list<T>` return carries the same dependency trade, through the
         // same two runtimes: Rust's leaf crate holds the generic owned list
         // the byte type is an instance of, and Kotlin's runtime the one
         // 64-bit-slot buffer every list element fits.
-        (
-            _,
-            Language::Rust
-            | Language::Cpp
-            | Language::Kotlin
-            | Language::Go
-            | Language::Python
-            | Language::C11,
-        ) if return_list.is_some() => {
-            let list = return_list.as_ref().expect("guarded by the arm");
-            match lang {
-                // A `may-fail` algorithm names its error by path.
-                Language::Rust if may_fail => {
-                    "use sce_portable_bytes::BoundedList;\n\n".to_string()
-                }
-                Language::Rust => {
-                    "use sce_portable_bytes::{BoundedList, CapacityExceeded};\n\n".to_string()
-                }
-                Language::Kotlin => kotlin_list_buffer_import(&append_buffers).to_string(),
-                // The destination the caller holds and the function writes
-                // (docs/adr/0082); the list is read from `items`/`len`.
-                Language::C11 => list.c11_destination_typedef(
-                    list_return_cap.expect("checked when building return_type"),
-                    &primary_symbol,
-                ),
-                Language::Cpp | Language::Go | Language::Python => String::new(),
-                Language::Swift => no_swift_emitter("render_algorithm"),
-            }
+        (_, Language::Rust) if return_list.is_some() => {
+            // A `may-fail` algorithm names its error by path.
+            let names = if may_fail {
+                "BoundedList"
+            } else {
+                "{BoundedList, CapacityExceeded}"
+            };
+            vec![format!("use sce_portable_bytes::{names};")]
+        }
+        (_, Language::Kotlin) if return_list.is_some() => {
+            kotlin_list_buffer_import(&append_buffers)
+                .into_iter()
+                .map(str::to_string)
+                .collect()
         }
         // A working list beside the byte output is the list destination's type
         // in the body's frame (§4.12, v2), which the byte type alone does not
@@ -53473,42 +53459,20 @@ fn render_algorithm(
             if !may_fail {
                 names.push("CapacityExceeded");
             }
-            match names.as_slice() {
-                [one] => format!("use sce_portable_bytes::{one};\n\n"),
-                several => format!("use sce_portable_bytes::{{{}}};\n\n", several.join(", ")),
-            }
+            vec![match names.as_slice() {
+                [one] => format!("use sce_portable_bytes::{one};"),
+                several => format!("use sce_portable_bytes::{{{}}};", several.join(", ")),
+            }]
         }
         (Some(SceType::Bytes), Language::Kotlin) => {
-            match kotlin_list_buffer_import(&append_buffers) {
-                "" => "import com.sce.forge.runtime.SceByteBuf\n\n".to_string(),
-                list => format!("import com.sce.forge.runtime.SceByteBuf\n{list}"),
-            }
+            std::iter::once("import com.sce.forge.runtime.SceByteBuf")
+                .chain(kotlin_list_buffer_import(&append_buffers))
+                .map(str::to_string)
+                .collect()
         }
-        // The destination the caller holds and the function writes (docs/adr/0082).
-        (Some(SceType::Bytes), Language::C11) => {
-            let n = bytes_return_cap.expect("checked when building return_type");
-            format!(
-                "typedef struct {{\n    uint8_t bytes[{n}];\n    size_t len;\n}} {};\n\n",
-                c11_bytes_destination_type(&primary_symbol)
-            )
-        }
-        // A map returned is in the caller's destination, which needs no type of
-        // the algorithm's (docs/adr/0108, D5).
-        (_, Language::C11) if c11_map_output.is_some() => String::new(),
-        // SCE_FORGE.md §3.4.1: a `may-fail` scalar or record return rides in
-        // a result struct of its own, as a buffer's does — with the one
-        // unwrapping of it a `may-fail` caller passes the failure on through
-        // (`expr::pass_failure_on`).
-        (_, Language::C11) if may_fail => format!(
-            "{}{}",
-            c11_result_struct(&format!("    {value_type} value;\n"), &primary_symbol, true),
-            if return_scalar.is_some() {
-                c11_take_of_a_scalar(&value_type, &primary_symbol)
-            } else {
-                c11_take(&value_type, &primary_symbol)
-            }
-        ),
-        // Swift returns no buffer and no list ([`swift_algorithm_unlowered`]).
+        // C++, Go and Python hold a buffer in their standard library's own
+        // growable type; C11 declares its destination below; Swift returns no
+        // buffer and no list ([`swift_algorithm_unlowered`]).
         (
             _,
             Language::Rust
@@ -53518,6 +53482,51 @@ fn render_algorithm(
             | Language::Python
             | Language::C11
             | Language::Swift,
+        ) => Vec::new(),
+    };
+    // C11's declarations ahead of the function: the destination a buffer
+    // return is written to, or the result struct of a `may-fail` return.
+    let buffer_build_preamble = match (return_scalar, lang, &return_list) {
+        // The destination the caller holds and the function writes
+        // (docs/adr/0082); the list is read from `items`/`len`.
+        (_, Language::C11, Some(list)) => list.c11_destination_typedef(
+            list_return_cap.expect("checked when building return_type"),
+            &primary_symbol,
+        ),
+        // The destination the caller holds and the function writes (docs/adr/0082).
+        (Some(SceType::Bytes), Language::C11, _) => {
+            let n = bytes_return_cap.expect("checked when building return_type");
+            format!(
+                "typedef struct {{\n    uint8_t bytes[{n}];\n    size_t len;\n}} {};\n\n",
+                c11_bytes_destination_type(&primary_symbol)
+            )
+        }
+        // A map returned is in the caller's destination, which needs no type of
+        // the algorithm's (docs/adr/0108, D5).
+        (_, Language::C11, _) if c11_map_output.is_some() => String::new(),
+        // SCE_FORGE.md §3.4.1: a `may-fail` scalar or record return rides in
+        // a result struct of its own, as a buffer's does — with the one
+        // unwrapping of it a `may-fail` caller passes the failure on through
+        // (`expr::pass_failure_on`).
+        (_, Language::C11, _) if may_fail => format!(
+            "{}{}",
+            c11_result_struct(&format!("    {value_type} value;\n"), &primary_symbol, true),
+            if return_scalar.is_some() {
+                c11_take_of_a_scalar(&value_type, &primary_symbol)
+            } else {
+                c11_take(&value_type, &primary_symbol)
+            }
+        ),
+        (
+            _,
+            Language::Rust
+            | Language::Cpp
+            | Language::Kotlin
+            | Language::Go
+            | Language::Python
+            | Language::C11
+            | Language::Swift,
+            _,
         ) => String::new(),
     };
     // C11 views of the read-only lists of records and of unions the algorithm
@@ -53894,6 +53903,10 @@ fn render_algorithm(
     // RFC §synth-5-F: per-language const-prelude (scalar literals + fold-form
     // array tables). Empty string when the algorithm has no consts.
     ctx.insert("consts_prelude".into(), consts_prelude.into());
+    // The import lines the algorithm's buffers need (`runtime_imports` above),
+    // which every template prints in its import block: the prelude is code
+    // only, and follows every import.
+    ctx.insert("runtime_imports".into(), runtime_imports.into());
     ctx.insert("needs_std_array".into(), needs_std_array.into());
     ctx.insert("needs_vector".into(), needs_vector.into());
     // A `list<T>` of an unsigned element — returned or taken — is the

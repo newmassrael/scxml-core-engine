@@ -11,8 +11,16 @@
 // RFC §synth-5-A: pure synchronous function with bounded loops. Free
 // function, no instance state. `#![no_std]`-clean when no `bytes`
 // parameter (this fixture: no_std_clean = {{ no_std_clean }}).
-{% if all_imports %}
+{# `runtime_imports` is the external crate's types the body's buffers name, a group
+   of its own ahead of the document's imports as rustfmt keeps groups. #}
+{% if runtime_imports or all_imports %}
 
+{% for line in runtime_imports %}
+{{ line }}
+{% endfor %}
+{% if runtime_imports and all_imports %}
+
+{% endif %}
 {% for imp in all_imports %}
 {{ imp.include_stmt }}
 {% endfor %}

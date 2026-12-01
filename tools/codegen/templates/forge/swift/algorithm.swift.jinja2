@@ -13,9 +13,14 @@
 // module that calls it: a call is qualified by the enum
 // (`{{ struct_name }}.{{ primary_symbol }}(…)`), which a member of the calling type
 // cannot hide as it would hide a free function of the same name.
-{% if swift_uses_forge_runtime %}
+{% if swift_uses_forge_runtime or runtime_imports %}
 
+{% if swift_uses_forge_runtime %}
 import SceForgeRuntime
+{% endif %}
+{% for line in runtime_imports %}
+{{ line }}
+{% endfor %}
 {% endif %}
 
 public enum {{ struct_name }} {

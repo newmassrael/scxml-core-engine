@@ -58,6 +58,32 @@ const ALGORITHM: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 </scxml>
 "#;
 
+/// The `count` numbers from `first` on, built in a list the body appends to: the buffer is a
+/// type the unit imports on Kotlin (the runtime's `SceListBuf`) and on Rust (the leaf
+/// crate's `BoundedList`), so the unit carries an import, its digest and its code.
+const LIST_ALGORITHM: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="algorithm"
+       name="count_from"
+       version="1.0">
+  <sce:signature>
+    <sce:param name="first" type="uint8"/>
+    <sce:param name="count" type="uint8"/>
+    <sce:return type="list&lt;uint8&gt;[8]" may-fail="true"/>
+  </sce:signature>
+  <sce:body>
+    <sce:var name="out" type="list&lt;uint8&gt;[8]"/>
+    <sce:var name="i" type="uint8" init="0"/>
+    <sce:while cond="i &lt; count" max-iter="8">
+      <sce:append target="out" expr="first + i"/>
+      <sce:assign target="i" expr="i + 1"/>
+    </sce:while>
+    <sce:return expr="out"/>
+  </sce:body>
+</scxml>
+"#;
+
 const LANES: [Language; 7] = [
     Language::Rust,
     Language::Cpp,
@@ -134,6 +160,71 @@ fn every_importable_unit_carries_its_documents_digest_on_every_lane() {
                     .any(|line| line.contains(&name) && line.trim_end().ends_with(&end)),
                 "the {lang:?} unit of {document} does not carry its digest as `{name} ... {end}`:\n{text}"
             );
+        }
+    }
+}
+
+/// How a lane whose list buffer is a type it imports writes the unit's top: the line that
+/// imports the buffer's type, how every import line starts, and how each declaration at the
+/// top of the unit starts.
+fn import_spelling(lang: Language) -> (&'static str, &'static str, &'static [&'static str]) {
+    match lang {
+        Language::Kotlin => (
+            "import com.sce.forge.runtime.SceListBuf",
+            "import ",
+            &["const val ", "val ", "fun "],
+        ),
+        // A `may-fail` algorithm names its error by path, so the list's type alone.
+        Language::Rust => (
+            "use sce_portable_bytes::BoundedList;",
+            "use ",
+            &["pub const ", "pub static ", "pub fn ", "fn "],
+        ),
+        other => panic!("{other:?} imports no type for a list buffer"),
+    }
+}
+
+#[test]
+fn every_import_of_an_algorithm_unit_precedes_its_digest_and_its_code() {
+    // Kotlin allows an import only at the beginning of a file, so an import printed after the
+    // digest is a unit that does not compile; Rust keeps its `use` lines together at the top.
+    let dir = TempDir::new().expect("a scratch directory");
+    let path = written(dir.path(), "count_from", LIST_ALGORITHM);
+    let literal =
+        document_digest::literal(document_digest::of(&path, &[]).expect("the digest is read"));
+    for lang in [Language::Kotlin, Language::Rust] {
+        let (buffer_import, import, declarations) = import_spelling(lang);
+        let output = compile_forge_file(&path, lang, &[], &options())
+            .unwrap_or_else(|refusal| panic!("count_from generates for {lang:?}: {refusal:?}"));
+        let texts: Vec<String> = output.files.into_iter().map(|(_, text)| text).collect();
+        let all = texts.join("\n");
+        assert!(
+            all.lines().any(|line| line == buffer_import),
+            "the {lang:?} unit does not import its list buffer as `{buffer_import}`:\n{all}"
+        );
+        assert!(
+            all.contains(&literal),
+            "the {lang:?} unit does not carry its digest {literal}:\n{all}"
+        );
+        for text in &texts {
+            let lines: Vec<&str> = text.lines().collect();
+            let Some(first_declaration) = lines
+                .iter()
+                .position(|line| declarations.iter().any(|d| line.starts_with(d)))
+            else {
+                continue;
+            };
+            if let Some(last_import) = lines.iter().rposition(|line| line.starts_with(import)) {
+                assert!(
+                    last_import < first_declaration,
+                    "the {lang:?} unit imports `{}` (line {}) after its declaration `{}` \
+                     (line {}):\n{text}",
+                    lines[last_import],
+                    last_import + 1,
+                    lines[first_declaration],
+                    first_declaration + 1
+                );
+            }
         }
     }
 }

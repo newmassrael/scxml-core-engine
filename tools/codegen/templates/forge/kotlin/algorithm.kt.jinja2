@@ -20,8 +20,13 @@
 {% endif %}
 
 package {{ package | kotlin_forge_package }}
-{% if all_imports %}
+{# `runtime_imports` is the runtime's types the body's buffers name; every import
+   precedes the first declaration, the document's digest among them. #}
+{% if runtime_imports or all_imports %}
 
+{% for line in runtime_imports %}
+{{ line }}
+{% endfor %}
 {% for imp in all_imports %}
 {{ imp.include_stmt }}
 {% endfor %}

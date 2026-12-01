@@ -25,7 +25,7 @@ package {{ package }}
    a value that may be absent is held in (docs/adr/0055). `uses_forge_codec`
    is the same fact for the runtime's `codec` package, which a read of a gated
    byte string or text of a printed codec names (docs/adr/0081). #}
-{% if all_imports or uses_scealgorithm or uses_optional or uses_forge_codec or std_imports %}
+{% if all_imports or runtime_imports or uses_scealgorithm or uses_optional or uses_forge_codec or std_imports %}
 
 import (
 {% for pkg in std_imports %}
@@ -40,6 +40,9 @@ import (
 {% if uses_forge_codec %}
 	"github.com/newmassrael/sce-forge-runtime/codec"
 {% endif %}
+{% for line in runtime_imports %}
+	{{ line }}
+{% endfor %}
 {% for imp in all_imports %}
 {{ imp.include_stmt }}
 {% endfor %}

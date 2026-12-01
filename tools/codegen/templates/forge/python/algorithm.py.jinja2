@@ -34,6 +34,12 @@ from sce_forge_runtime import algorithm as sce_algorithm
 
 from typing import Optional
 {% endif %}
+{% if runtime_imports %}
+
+{% for line in runtime_imports %}
+{{ line }}
+{% endfor %}
+{% endif %}
 {% if all_imports %}
 
 {% for imp in all_imports %}
