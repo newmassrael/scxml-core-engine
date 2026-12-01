@@ -4751,3 +4751,18 @@ a machine does, saves and restores does not change.
   restored in its box, is kept there.
 - **`sce_rust_scenarios::replay_with_hosts` takes `Box<Engine<P>>`**, and `Hosts::restorer` a closure that returns
   one; `replay` and `replay_with_host` still take the engine by value.
+
+## A Rust view judges a list's law in the scan that counts it (ADR 0065 §6 R8, amended 2026-12-01)
+
+Landing: the commits that add this section. Every generated Rust view that scans a chain changes, so a consumer
+regenerates; what a view reads, refuses and holds does not change.
+
+- **`walk_chain` and `walk_chain_with` take a judge after the scan**: `walk_chain::<W, C, H, J, K>(reader, hook,
+  scan, judge)` and `walk_chain_with::<W, H, J, K>(reader, rule, hook, scan, judge)`, each entry the scan counts
+  handed to `judge`. Code that calls them by hand passes `&mut ()` for a list with no law and adds `_` for `J` in
+  its turbofish. A generated view passes `&mut _law`, a `Judging`, for a list held to a law.
+- **`Judging<A, E>` and `Judge<E>` are new** in `sce_forge_runtime::codec`. A view's scan steps the law on each
+  entry as it reads it, and `Judging::lawful(list)` makes the `Lawful` list from that judgement, so the list is not
+  read again by `Lawful::new`: each entry of a lawful list is decoded once, and the view links no copy of the entry's
+  read made for the check alone. `Lawful::new` is unchanged and still makes a list held in memory.
+- A frame whose entries break the law is still refused with `PresentIfMismatch`, recorded after the scan as before.
