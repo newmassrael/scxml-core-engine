@@ -431,7 +431,8 @@ class Engine(Generic[S, E]):
         # way. The drain is reached more than once per macrostep, so without
         # this the ceiling is not a ceiling: each caller would get a fresh
         # budget and each refusal would be counted separately. Cleared where
-        # the algorithm starts a macrostep, which is the external dequeue.
+        # the algorithm starts a macrostep, which is the external dequeue, and
+        # where a run starts (`initialize`).
         self._macrostep_truncated: bool = False
         # §scxml-D-GlobalVariables: `historyValue` — what each `<history>`
         # recorded when its parent was last exited, keyed by the history's
@@ -597,6 +598,31 @@ class Engine(Generic[S, E]):
         failure = self._establish_script_session()
         if failure is not None:
             raise ScriptSessionUnavailable(failure)
+        # docs/adr/0132: a run starts with nothing waiting. What an ended run
+        # left in the delayed-send queue is that run's own, which a new run is
+        # not delivered, and the events its internal queue still held are that
+        # run's own for the same reason: a run that ended in a top-level
+        # `<final>` with events raised, or was stopped with its `<onexit>`
+        # raising or in a macrostep its budget cut short, leaves them there, and
+        # a new run is delivered none. The macrostep the start begins has its
+        # whole budget, nothing of it stopped, and no error chain under way. The
+        # counts of macrosteps stopped at the budget and of the errors refused
+        # are the engine's over its life and are kept. Emptied before the
+        # datamodel is, as Appendix D's interpret makes the queues before it
+        # initialises the datamodel: the `error.execution` a failing `<data>`
+        # raises below is the new run's own, which it takes.
+        self._scheduler = Scheduler()
+        self._internal_queue.clear()
+        self._queued_route_failures.clear()
+        self._macrostep_microsteps_taken = 0
+        self._macrostep_truncated = False
+        self._error_cascade_depth = 0
+        # Nor does where an ended run ended answer for this one: a run that
+        # ended in a top-level `<final>` left it, and the loop below would take
+        # this run as ended too. Nor which states' `<data>` it bound under late binding: each is
+        # bound again on its first entry in this run.
+        self._terminal_state = None
+        self._initialized_states_data.clear()
         self._is_running = True
         # docs/adr/0084: a run that follows one that ended or was stopped takes
         # posts again; what was posted before the first run is still held.
