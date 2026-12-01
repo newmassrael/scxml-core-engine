@@ -258,14 +258,6 @@ build_debug_qjs/
 bazel-*/
 MODULE.bazel
 MODULE.bazel.lock
-# Auto-generated BUILD.bazel files from scripts/sce_repo.bzl repository rule.
-# Committing these would conflict with sce_local_repository's ctx.file() writes
-# and go stale against sce_base_sources.cmake (SSOT). embed/BUILD.bazel is the
-# only checked-in variant and lives under the already-ignored embed/ tree.
-/BUILD.bazel
-/sce/BUILD.bazel
-/third_party/BUILD.bazel
-/third_party/*/BUILD.bazel
 
 # SCE Mesh §9.6.6: synth-invoke child SCXMLs are derived artefacts —
 # `sce-codegen generate` re-materialises them into the caller-supplied
