@@ -237,7 +237,6 @@ fn a_backend_that_does_not_print_a_dispatch_at_an_arm_refuses_it_by_name() {
         Language::C11,
         Language::Go,
         Language::Kotlin,
-        Language::Python,
         Language::Swift,
     ] {
         let detail = refused_by_name(compile(&docs, "dispatch_at_arm", &text, lang));
@@ -258,6 +257,59 @@ fn a_backend_that_does_not_print_a_dispatch_at_an_arm_refuses_it_by_name() {
         ),
         "{detail}"
     );
+}
+
+/// The Python text of the tree's fixture `name`, every file of it.
+fn python(name: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../tests/forge/resources")
+        .join(format!("{name}.scxml"));
+    let output = sce_build::compile_forge_file(
+        &path,
+        Language::Python,
+        &[],
+        &sce_build::ForgeCompileOptions::default(),
+    )
+    .unwrap_or_else(|refused| panic!("Python prints {name}: {:?}", refused.error));
+    output
+        .files
+        .into_iter()
+        .map(|(_, text)| text)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn python_prints_a_dispatch_at_an_arm_and_at_the_default_arm() {
+    let text = python("codec_variant_dispatch_at_arm");
+    // The decode hands the body at the arm 0x2 and at the default arm the
+    // bits of header.enc it read.
+    assert_eq!(
+        text.matches("_arm = CodecVariantTagExceptByEnc.decode(cursor, ((f_header >> 4) & 0x3))")
+            .count(),
+        2,
+        "{text}"
+    );
+    // The encode fills enc from the arm the body holds where the value holds
+    // the arm 0x2 or the default arm, and leaves the value's bits where it
+    // holds the arm 0x1.
+    assert!(
+        text.contains("|= sce_codec_variant_tag_except_by_enc.tag(_v_body) & 0x3"),
+        "{text}"
+    );
+    assert!(
+        text.contains("|= sce_codec_variant_tag_except_by_enc.tag(_v_body.body) & 0x3"),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "if isinstance(_v_body, sce_codec_variant_tag_except_by_enc.CodecVariantTagExceptByEnc) \
+             or isinstance(_v_body, CodecVariantDispatchAtArmDefault):"
+        ),
+        "{text}"
+    );
+    // The flag lies outside the tag, so the default arm holds no checked pair.
+    assert!(!text.contains("DefaultPair"), "{text}");
 }
 
 #[test]

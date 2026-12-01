@@ -375,9 +375,9 @@ fn resources() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/resources")
 }
 
-/// Every backend but Rust, each with the options its generation names: Go
-/// qualifies every import by its module.
-fn non_rust() -> Vec<(
+/// Every backend that does not print identity dispatch yet, each with the
+/// options its generation names: Go qualifies every import by its module.
+fn refusing() -> Vec<(
     sce_build::generator::Language,
     sce_build::ForgeCompileOptions,
 )> {
@@ -387,7 +387,6 @@ fn non_rust() -> Vec<(
         Language::C11,
         Language::Go,
         Language::Kotlin,
-        Language::Python,
         Language::Swift,
     ]
     .into_iter()
@@ -416,7 +415,7 @@ fn unsupported(error: ForgeError) -> String {
 #[test]
 fn a_codec_that_holds_a_tag_except_codec_is_refused_where_that_codec_is() {
     let chain = resources().join("codec_variant_tag_except_chain.scxml");
-    for (lang, options) in non_rust() {
+    for (lang, options) in refusing() {
         let refused = sce_build::compile_forge_file(&chain, lang, &[], &options)
             .err()
             .unwrap_or_else(|| panic!("{lang:?} wrote a chain of entries it does not write"));
@@ -436,19 +435,103 @@ fn a_codec_that_holds_a_tag_except_codec_is_refused_where_that_codec_is() {
             .expect("the chain is a codec");
         assert_eq!(scheduled.as_deref(), Some(detail.as_str()), "{lang:?}");
     }
-    // Rust prints the construct, and so the chain that holds it.
-    let rust = sce_build::generator::Language::Rust;
+    // Rust and Python print the construct, and so the chain that holds it.
     let options = sce_build::ForgeCompileOptions::default();
-    if let Err(refused) = sce_build::compile_forge_file(&chain, rust, &[], &options) {
-        panic!(
-            "Rust prints the chain of tag-except entries: {:?}",
-            refused.error
+    for lang in [
+        sce_build::generator::Language::Rust,
+        sce_build::generator::Language::Python,
+    ] {
+        if let Err(refused) = sce_build::compile_forge_file(&chain, lang, &[], &options) {
+            panic!(
+                "{lang:?} prints the chain of tag-except entries: {:?}",
+                refused.error
+            );
+        }
+        assert_eq!(
+            sce_build::codec_construct_refusal_file(&chain, &[], &options, lang)
+                .expect("the chain reads"),
+            Some(None),
+            "{lang:?}"
         );
     }
-    assert_eq!(
-        sce_build::codec_construct_refusal_file(&chain, &[], &options, rust)
-            .expect("the chain reads"),
-        Some(None)
+}
+
+/// The Python text of the fixture `name`, every file of it.
+fn python(name: &str) -> String {
+    let path = resources().join(format!("{name}.scxml"));
+    let output = sce_build::compile_forge_file(
+        &path,
+        sce_build::generator::Language::Python,
+        &[],
+        &sce_build::ForgeCompileOptions::default(),
+    )
+    .unwrap_or_else(|refused| panic!("Python prints {name}: {:?}", refused.error));
+    output
+        .files
+        .into_iter()
+        .map(|(_, text)| text)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn python_reads_the_tag_with_the_excepted_flags_cleared_and_writes_it_into_the_covered_bits() {
+    let text = python("codec_variant_tag_except");
+    // The decode dispatches on the header with Z cleared, and the default arm
+    // keeps that tag.
+    assert!(text.contains("if (f_header & 0x7F) == 33:"), "{text}");
+    assert!(text.contains("elif (f_header & 0x7F) == 66:"), "{text}");
+    assert!(
+        text.contains("body = CodecVariantTagExceptDefault(tag=(f_header & 0x7F), body=_arm)"),
+        "{text}"
+    );
+    // The unknown tag sets no bit the tag leaves out.
+    assert!(text.contains("    EXCEPT = 0x80\n"), "{text}");
+    // The encode writes the arm's tag into the covered bits once, and Z stays
+    // the value's or the chain's.
+    assert!(
+        text.contains("_c_header = (_c_header & ~0x7F) | _t_body"),
+        "{text}"
+    );
+    assert_eq!(text.matches("_t_body = ").count(), 1, "{text}");
+
+    // Without tag-except nothing of it is printed.
+    let plain = python("codec_variant_tag_except_by_enc");
+    assert!(!plain.contains("EXCEPT"), "{plain}");
+}
+
+#[test]
+fn python_hands_the_default_arm_bits_of_its_tag_and_holds_the_pair_checked() {
+    let text = python("codec_variant_tag_except");
+    // The default arm's body is handed the encoding, bits 5 and 6 of the tag.
+    assert!(
+        text.contains("_arm = CodecVariantTagExceptByEnc.decode(cursor, ((f_header >> 5) & 0x3))"),
+        "{text}"
+    );
+    // Its value is the pair of the tag and the body, checked by one
+    // constructor against the arm the body holds.
+    assert!(
+        text.contains("class CodecVariantTagExceptDefault(DefaultPair):"),
+        "{text}"
+    );
+    assert!(text.contains("    BIT = 5\n    MASK = 0x3\n"), "{text}");
+    assert!(
+        text.contains("return sce_codec_variant_tag_except_by_enc.tag(body)"),
+        "{text}"
+    );
+    // The known arm 0x04 fixes the encoding at 0, so it holds the unit arm and
+    // reads it with no tag handed.
+    assert!(text.contains("elif (f_header & 0x7F) == 4:"), "{text}");
+    assert!(
+        text.contains("_arm = CodecVariantTagExceptUnit.decode(cursor)\n"),
+        "{text}"
+    );
+    // The default arm whose body takes no tag keeps the dataclass it had.
+    let plain = python("codec_variant_tag_except_plain");
+    assert!(!plain.contains("DefaultPair"), "{plain}");
+    assert!(
+        plain.contains("class CodecVariantTagExceptPlainDefault:"),
+        "{plain}"
     );
 }
 
@@ -465,7 +548,7 @@ fn a_document_that_imports_a_tag_except_codec_is_refused_where_that_codec_is() {
           sce:plausibility="msgId &lt;= 255"/>
   </datamodel>
 </scxml>"#;
-    for (lang, options) in non_rust() {
+    for (lang, options) in refusing() {
         let refused = sce_build::compile_forge_with_imports(
             validator,
             sce_build::DocumentLabel::symmetric("tag_except_validator"),

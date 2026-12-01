@@ -2677,6 +2677,78 @@ fn forge_codec_variant_tag_except_by_enc_rust() {
     );
 }
 
+// ADR 0100 §1.1 and §1.2 on Python: a variant whose tag leaves flags out, an
+// import's dispatch at an arm and at the default arm, and the bodies they hold.
+
+#[test]
+fn forge_codec_variant_tag_except_python() {
+    assert_standalone_forge_python("codec_variant_tag_except", "codec_variant_tag_except.py");
+}
+
+#[test]
+fn forge_codec_variant_tag_except_plain_python() {
+    assert_standalone_forge_python(
+        "codec_variant_tag_except_plain",
+        "codec_variant_tag_except_plain.py",
+    );
+}
+
+#[test]
+fn forge_codec_variant_tag_except_chain_python() {
+    assert_standalone_forge_python(
+        "codec_variant_tag_except_chain",
+        "codec_variant_tag_except_chain.py",
+    );
+}
+
+#[test]
+fn forge_codec_variant_dispatch_at_arm_python() {
+    assert_standalone_forge_python(
+        "codec_variant_dispatch_at_arm",
+        "codec_variant_dispatch_at_arm.py",
+    );
+}
+
+#[test]
+fn forge_codec_variant_tag_except_unit_python() {
+    assert_standalone_forge_python(
+        "codec_variant_tag_except_unit",
+        "codec_variant_tag_except_unit.py",
+    );
+}
+
+#[test]
+fn forge_codec_variant_tag_except_qos_python() {
+    assert_standalone_forge_python(
+        "codec_variant_tag_except_qos",
+        "codec_variant_tag_except_qos.py",
+    );
+}
+
+#[test]
+fn forge_codec_variant_tag_except_node_id_python() {
+    assert_standalone_forge_python(
+        "codec_variant_tag_except_node_id",
+        "codec_variant_tag_except_node_id.py",
+    );
+}
+
+#[test]
+fn forge_codec_variant_tag_except_timestamp_python() {
+    assert_standalone_forge_python(
+        "codec_variant_tag_except_timestamp",
+        "codec_variant_tag_except_timestamp.py",
+    );
+}
+
+#[test]
+fn forge_codec_variant_tag_except_by_enc_python() {
+    assert_standalone_forge_python(
+        "codec_variant_tag_except_by_enc",
+        "codec_variant_tag_except_by_enc.py",
+    );
+}
+
 #[test]
 fn forge_codec_zenoh_ext_envelope_rust() {
     assert_standalone_forge_rust("codec_zenoh_ext_envelope", "codec_zenoh_ext_envelope.rs");

@@ -29918,13 +29918,16 @@ pub(crate) fn collect_parent_tag_derivations(
 
 /// Whether the backend of `lang` prints the constructs of identity dispatch
 /// (docs/adr/0100 §1.1, §1.2): a tag that leaves flags out, and a dispatch at
-/// an arm or at the `<sce:default>` arm. The Rust printer prints them, from the
-/// plan's facts ([`crate::forge::codec_constraints::TagPartition`],
+/// an arm or at the `<sce:default>` arm. The Rust and Python printers print
+/// them, from the plan's facts ([`crate::forge::codec_constraints::TagPartition`],
 /// [`crate::forge::codec_constraints::body_uses`],
 /// [`crate::forge::codec_constraints::DispatchBits`]); every other backend
 /// refuses them by name until its step of the record's landing order.
 pub(crate) fn prints_identity_dispatch(lang: crate::generator::Language) -> bool {
-    matches!(lang, crate::generator::Language::Rust)
+    matches!(
+        lang,
+        crate::generator::Language::Rust | crate::generator::Language::Python
+    )
 }
 
 /// Whether the backend of `lang` prints a chain that states which entries it
@@ -30122,7 +30125,8 @@ impl ParentTagDerivation {
     /// The embedded field the derivation is of. A backend that prints from
     /// its template asks it only of a codec it renders, and it refuses a
     /// dispatch at an arm before it renders ([`codec_construct_refusal`]);
-    /// the Rust backend, which prints one, reads the plan and not this.
+    /// the Rust and Python backends, which print one, read the plan and not
+    /// this.
     pub(crate) fn embed_field(&self) -> &str {
         match &self.site {
             crate::forge::codec_constraints::UseSite::Embed { field, .. } => field,
