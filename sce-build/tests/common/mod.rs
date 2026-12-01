@@ -50,6 +50,7 @@ pub mod rust_source;
 pub mod source_lexing;
 pub mod string_literal;
 pub mod template_registration;
+pub mod third_party;
 pub mod wire_site;
 pub mod workflow;
 pub mod xml_literal;
