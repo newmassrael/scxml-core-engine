@@ -5,6 +5,9 @@
 # sce_runtime:   Full interpreter with Parser, StateMachine, Actions, Events
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/../cmake/SCEVendoredSubdirectory.cmake)
+# Every upstream source below comes from third_party/dependencies.json
+# through the store (docs/adr/0176).
+include(${CMAKE_CURRENT_SOURCE_DIR}/../cmake/SCEThirdParty.cmake)
 include(${CMAKE_CURRENT_SOURCE_DIR}/../cmake/SCEForceInclude.cmake)
 
 # Build options
@@ -13,7 +16,8 @@ option(SCE_ENABLE_MESH "Enable SCE Mesh distributed transport layer (EventQueueB
 
 # XML Parser Infrastructure (Unified)
 # All platforms: pugixml (lightweight, W3C compliant, header-only)
-set(PUGIXML_INCLUDE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/pugixml/src)
+sce_third_party(pugixml)
+set(PUGIXML_INCLUDE_DIR ${pugixml_SOURCE_DIR}/src)
 message(STATUS "PUGIXML_INCLUDE_DIR: ${PUGIXML_INCLUDE_DIR}")
 
 # Script engine options (both optional, at least one required for interpreter/hybrid)
@@ -30,7 +34,7 @@ if(SCE_ENABLE_QUICKJS)
     endif()
     # Built with QuickJS's own warning flags, not this repository's -Werror
     # (cmake/SCEVendoredSubdirectory.cmake says why).
-    sce_add_vendored_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../third_party/quickjs ${CMAKE_CURRENT_BINARY_DIR}/quickjs)
+    sce_third_party(quickjs ADD_SUBDIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/quickjs)
     # qjs is a PUBLIC link dep of sce_scripting, so it belongs in the same
     # tier-scoped export set. quickjs already has its own install(TARGETS qjs
     # EXPORT qjsConfig); CMake permits a target to belong to multiple export
@@ -44,7 +48,9 @@ endif()
 
 # Add Lua 5.4 subdirectory (conditional)
 if(SCE_ENABLE_LUA)
-    add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../third_party/lua ${CMAKE_CURRENT_BINARY_DIR}/lua)
+    sce_third_party_populate(lua _sce_lua_dir)
+    add_subdirectory(${_sce_lua_dir} ${CMAKE_CURRENT_BINARY_DIR}/lua)
+    unset(_sce_lua_dir)
     # lua54's own CMakeLists.txt registers it into SCE_ScriptingTargets.
 endif()
 
@@ -65,11 +71,12 @@ option(SCE_USE_SPDLOG "Use spdlog for logging (default: ON)" ON)
 
 if(SCE_USE_SPDLOG)
     message(STATUS "SCE: Building with spdlog support (header-only mode)")
+    sce_third_party(spdlog)
 
     # spdlog: header-only mode (no compilation, include-only)
     add_library(spdlog_header_only INTERFACE)
     target_include_directories(spdlog_header_only INTERFACE
-        ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/spdlog/include
+        ${spdlog_SOURCE_DIR}/include
     )
     target_compile_definitions(spdlog_header_only INTERFACE
         SPDLOG_HEADER_ONLY=1
@@ -84,12 +91,13 @@ endif()
 
 # Add cpp-httplib subdirectory (native builds only, not WASM, HTTP enabled)
 if(NOT EMSCRIPTEN AND SCE_ENABLE_HTTP)
-    sce_add_vendored_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../third_party/cpp-httplib ${CMAKE_CURRENT_BINARY_DIR}/cpp-httplib)
+    sce_third_party(cpp-httplib ADD_SUBDIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/cpp-httplib)
 endif()
 
 # Add nlohmann/json (header-only library)
 # Modern C++ JSON library with full C++20 support
-set(NLOHMANN_JSON_INCLUDE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/nlohmann_json/include)
+sce_third_party(nlohmann_json)
+set(NLOHMANN_JSON_INCLUDE_DIR ${nlohmann_json_SOURCE_DIR}/single_include)
 
 # ============================================================================
 # sce_core: Header-only core library for AOT standalone usage
@@ -203,7 +211,7 @@ add_library(sce_base
     # `PugiXMLParser.cpp` (which also uses pugixml). One compile unit
     # for pugixml.cpp keeps ODR happy — sce_runtime's target_sources
     # below no longer lists it.
-    ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/pugixml/src/pugixml.cpp
+    ${pugixml_SOURCE_DIR}/src/pugixml.cpp
 )
 
 target_include_directories(sce_base
@@ -227,7 +235,7 @@ target_link_libraries(sce_base
 # spdlog includes (optional)
 if(SCE_USE_SPDLOG)
     target_include_directories(sce_base PUBLIC
-        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../third_party/spdlog/include>
+        $<BUILD_INTERFACE:${spdlog_SOURCE_DIR}/include>
     )
     target_compile_definitions(sce_base PUBLIC SCE_USE_SPDLOG)
 endif()
