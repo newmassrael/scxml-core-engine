@@ -30154,7 +30154,9 @@ fn identity_dispatch_unprinted(
         }
         Language::C11 => |m, imports| c11_source::unlowered(&CodecPlan::of(m, imports), imports),
         Language::Go => |m, imports| go_codec_unlowered(m, imports).into_iter().next(),
-        _ => return None,
+        // Rust, C++ and Python lower a codec's plan whole; Swift prints no
+        // identity dispatch, which `own_identity_dispatch_refusal` refuses.
+        Language::Rust | Language::Cpp | Language::Python | Language::Swift => return None,
     };
     let construct = own_identity_dispatch_refusal(lang, m, imports)?;
     let form = unlowered(m, imports)?;
