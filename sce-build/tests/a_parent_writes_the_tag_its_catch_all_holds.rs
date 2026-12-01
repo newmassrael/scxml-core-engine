@@ -354,11 +354,10 @@ fn the_kotlin_parent_writes_the_tag_its_catch_all_holds() {
     assert_holds(
         &code,
         "            var _p_header_k: ULong = 0x0uL\n\
-         \x20           when (val _v = _e_key.body) {\n\
-         \x20               is CaChildVariant.CaLocal -> _p_header_k = _p_header_k or 0x0uL\n\
-         \x20               is CaChildVariant.CaWide -> _p_header_k = _p_header_k or 0x1uL\n\
-         \x20               is CaChildVariant.Default -> \
-         _p_header_k = _p_header_k or (_v.tag.wide and 0x3uL)\n\
+         \x20           _p_header_k = _p_header_k or when (val _v = _e_key.body) {\n\
+         \x20               is CaChildVariant.CaLocal -> 0x0uL\n\
+         \x20               is CaChildVariant.CaWide -> 0x1uL\n\
+         \x20               is CaChildVariant.Default -> _v.tag.wide and 0x3uL\n\
          \x20           }\n",
         "the Kotlin parent does not derive K from the catch-all's tag",
     );
