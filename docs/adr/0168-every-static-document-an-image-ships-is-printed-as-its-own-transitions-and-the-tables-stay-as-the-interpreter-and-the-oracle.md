@@ -311,10 +311,11 @@ Recorded as built, before its measurement; it states no verdict.
   `CompiledQueue`; a reactive machine keeps `Unqueued`, of no size. Each content function of a machine that keeps
   time or completes a macrostep is handed the run as `engine`, which step 2 handed the clock alone.
 - **The engine's answers mirrored.** The budget is one count for both branches, cleared where an external event is
-  taken, and a macrostep stopped at it stays stopped, its events queued, until then. A start empties neither the
-  internal queue nor the budget, as `Engine::initialize` empties neither. The macrostep is completed before an external
-  event is taken as well as after, so a run that ends there counts the event as never looked at. A raise past a proven
-  depth stops a build with debug assertions and a bare-metal queue, as `Engine::raise` does.
+  taken, and a macrostep stopped at it stays stopped, its events queued, until then. A start empties the internal queue
+  and clears the budget, as `Engine::initialize` does: what an ended run raised is that run's own, as its delayed sends
+  are (ADR 0132), and the counts of macrosteps stopped are kept over the machine's life. The macrostep is completed
+  before an external event is taken as well as after, so a run that ends there counts the event as never looked at. A
+  raise past a proven depth stops a build with debug assertions and a bare-metal queue, as `Engine::raise` does.
 - **Still refused, by name.** Content that can fail (`error.execution`), `<foreach>`, a raise or send of an error
   event, a send at once with no target (it reaches the external queue), a send carrying data, a guard of an eventless
   transition that reads a payload, a `<final>` below the `<scxml>` element, invocations, `<donedata>`, and a document

@@ -267,13 +267,15 @@ impl<S: Copy, E: Copy, T: RunClock, Q: RunQueue> CompiledRun<S, E, T, Q> {
     }
 
     /// The run starts: it goes on, and has not ended, and nothing an earlier
-    /// run armed waits for it, as `Engine::initialize` empties the delayed-send
-    /// queue (docs/adr/0132). The printed body's.
+    /// run armed or raised waits for it, as `Engine::initialize` empties the
+    /// delayed-send queue (docs/adr/0132) and the internal queue; the
+    /// macrostep the start begins has its whole budget. The printed body's.
     #[doc(hidden)]
     pub fn start(&mut self) {
         self.running = true;
         self.ended_in = None;
         self.time.restart();
+        self.macrostep.restart();
     }
 
     /// The microstep brought the machine into `state`. The printed body's.
@@ -718,12 +720,19 @@ pub trait RunQueue: sealed::Sealed {
     /// What a run that has not started keeps, as a constant: a bare-metal
     /// program places a machine in a `static`.
     const NEW: Self;
+
+    /// A run starts: nothing an earlier run raised waits for it, and the
+    /// macrostep its start begins has its whole budget.
+    fn restart(&mut self);
 }
 
 impl sealed::Sealed for Unqueued {}
 
 impl RunQueue for Unqueued {
     const NEW: Self = Unqueued;
+
+    #[inline]
+    fn restart(&mut self) {}
 }
 
 /// What the run of a machine printed as its own transition body keeps of
@@ -737,8 +746,10 @@ impl RunQueue for Unqueued {
 /// the engine's, as its main loop keeps it: one count of the microsteps the
 /// eventless and the internal branch of the macrostep took, cleared where a
 /// macrostep begins, which is where an external event is taken, and a
-/// macrostep stopped at it stays stopped until then. Neither is emptied when a
-/// run starts, as `Engine::initialize` empties neither.
+/// macrostep stopped at it stays stopped until then. Both are emptied when a
+/// run starts, as `Engine::initialize` empties both: what an ended run left
+/// is that run's own. The counts of macrosteps stopped at the budget are kept
+/// over the machine's life, as the engine keeps them.
 pub struct CompiledQueue<P: StatePolicy> {
     /// The events the machine raised for itself and has not taken yet.
     queue: P::InternalQueue,
@@ -767,6 +778,17 @@ impl<P: StatePolicy> RunQueue for CompiledQueue<P> {
         #[cfg(feature = "macrostep-diagnostics")]
         last_truncated_macrostep_state: None,
     };
+
+    /// `Engine::initialize` empties the internal queue and clears the
+    /// budget: what an ended run raised is that run's own, as its delayed
+    /// sends are (docs/adr/0132). The counts of macrosteps stopped are the
+    /// machine's over its life, and are kept.
+    #[inline]
+    fn restart(&mut self) {
+        self.queue = <P::InternalQueue as EventQueueStorage<P::Payload>>::EMPTY;
+        self.microsteps_taken = 0;
+        self.truncated = false;
+    }
 }
 
 impl<S: Copy, E: Copy, T, P> CompiledRun<S, E, T, CompiledQueue<P>>
