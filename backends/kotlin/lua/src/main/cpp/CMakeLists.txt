@@ -5,10 +5,21 @@ set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
-# Lua 5.4 source directory (passed from Gradle)
-if(NOT DEFINED LUA_SRC_DIR)
-    message(FATAL_ERROR "LUA_SRC_DIR must be set to third_party/lua/src")
+# The repository root (passed from Gradle). Lua's tree comes from
+# third_party/dependencies.json through cmake/SCEThirdParty.cmake
+# (docs/adr/0176), and the lowering staticlib through
+# cmake/SCEBuildLowering.cmake below; both are located from the root rather
+# than relative to this file.
+if(NOT DEFINED SCE_REPO_ROOT)
+    message(FATAL_ERROR
+        "SCE_REPO_ROOT must be set. This library reads Lua's sources through "
+        "cmake/SCEThirdParty.cmake and links sce-build's lowering surface "
+        "through cmake/SCEBuildLowering.cmake, both located from the "
+        "repository root rather than relative to this file.")
 endif()
+include(${SCE_REPO_ROOT}/cmake/SCEThirdParty.cmake)
+sce_third_party_populate(lua LUA_DIR)
+set(LUA_SRC_DIR "${LUA_DIR}/src")
 
 # JNI headers of the JDK that builds and loads this library (passed from
 # Gradle, gradle/sce-jni-headers.gradle.kts). Not find_package(JNI): without
@@ -87,11 +98,5 @@ set_source_files_properties(${LUA_SOURCES} PROPERTIES
 # one: it asks the engine for `1 + 1` and requires an answer. The retirement is
 # what makes that exact, because the frontend is now the only half that could
 # have produced it.
-if(NOT DEFINED SCE_REPO_ROOT)
-    message(FATAL_ERROR
-        "SCE_REPO_ROOT must be set. This library links sce-build's lowering "
-        "surface through cmake/SCEBuildLowering.cmake, which is located from "
-        "the repository root rather than relative to this file.")
-endif()
 include(${SCE_REPO_ROOT}/cmake/SCEBuildLowering.cmake)
 target_link_libraries(sce_lua_jni PRIVATE SCE::Lowering)

@@ -5,10 +5,16 @@ set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
-# QuickJS source directory (passed from Gradle)
-if(NOT DEFINED QUICKJS_SRC_DIR)
-    message(FATAL_ERROR "QUICKJS_SRC_DIR must be set to third_party/quickjs")
+# The repository root (passed from Gradle). QuickJS's tree comes from
+# third_party/dependencies.json through cmake/SCEThirdParty.cmake
+# (docs/adr/0176), which is located from the root rather than relative to
+# this file.
+if(NOT DEFINED SCE_REPO_ROOT)
+    message(FATAL_ERROR
+        "SCE_REPO_ROOT must be set. QuickJS's sources are read through "
+        "cmake/SCEThirdParty.cmake, which is located from the repository root.")
 endif()
+include(${SCE_REPO_ROOT}/cmake/SCEThirdParty.cmake)
 
 # JNI headers of the JDK that builds and loads this library (passed from
 # Gradle, gradle/sce-jni-headers.gradle.kts). Not find_package(JNI): without
@@ -42,7 +48,8 @@ endforeach()
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(QJS_BUILD_LIBC OFF CACHE BOOL "" FORCE)
 set(QJS_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
-add_subdirectory(${QUICKJS_SRC_DIR} ${CMAKE_CURRENT_BINARY_DIR}/quickjs EXCLUDE_FROM_ALL)
+sce_third_party(quickjs)
+add_subdirectory(${quickjs_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/quickjs EXCLUDE_FROM_ALL)
 
 # Build shared library: quickjs + JNI bridge
 add_library(sce_quickjs_jni SHARED

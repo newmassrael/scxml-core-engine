@@ -21,7 +21,11 @@ dependencies {
 //   2. buildNativeLib: runs cmake --build to compile
 // ---------------------------------------------------------------------------
 
-val luaSrcDir = rootProject.file("third_party/lua/src")
+// The record of every upstream source and the module that reads it
+// (docs/adr/0176): the native build takes Lua's tree from them, so they, not
+// a source path, are the inputs that name it.
+val thirdPartyRecord = rootProject.file("third_party/dependencies.json")
+val thirdPartyModule = rootProject.file("cmake/SCEThirdParty.cmake")
 // Read at configuration time and carried as a plain string, so no Gradle
 // project object leaks into task state — the same rule the codegen binary
 // resolution follows for the configuration cache.
@@ -51,13 +55,15 @@ val cmakeConfigure by tasks.registering(Exec::class) {
     inputs.property("jniIncludeDirs", jniIncludeDirs)
     inputs.property("jniJdkVersion", sceJniJdkVersion.get())
     inputs.dir(nativeSrcDir).withPropertyName("jniSources")
+    inputs.file(thirdPartyRecord).withPropertyName("thirdPartyRecord")
+    inputs.file(thirdPartyModule).withPropertyName("thirdPartyModule")
     outputs.file(nativeBuildDir.map { it.file("CMakeCache.txt") })
 
     // A configure starts from no cache. One left by another compiler (a
     // build machine's slot is configured by local and by remote-execution
     // compilers in turn) is not reused: CMake deletes it itself and reruns
-    // without the -D options below, and failed with "LUA_SRC_DIR must be
-    // set" (2026-10-21).
+    // without the -D options below, and failed for want of the source
+    // path it then passed (2026-10-21).
     doFirst {
         buildDir.resolve("CMakeCache.txt").delete()
         buildDir.resolve("CMakeFiles").deleteRecursively()
@@ -68,13 +74,13 @@ val cmakeConfigure by tasks.registering(Exec::class) {
     workingDir(buildDir)
     commandLine("cmake",
         nativeSrcDir.absolutePath,
-        "-DLUA_SRC_DIR=${luaSrcDir.absolutePath}",
         // The repository root, so the native build can reach
-        // `cmake/SCEBuildLowering.cmake` — the one place that knows how to
-        // build and name sce-build's lowering staticlib. Passed rather than
-        // walked up to from the CMake file: a relative `../../../../..` is a
-        // second copy of this directory's depth, and moving the module would
-        // move only one of them.
+        // `cmake/SCEThirdParty.cmake`, the one place that knows where Lua's
+        // tree is, and `cmake/SCEBuildLowering.cmake` — the one place that
+        // knows how to build and name sce-build's lowering staticlib. Passed
+        // rather than walked up to from the CMake file: a relative
+        // `../../../../..` is a second copy of this directory's depth, and
+        // moving the module would move only one of them.
         "-DSCE_REPO_ROOT=${rootProjectDirPath}",
         "-DCMAKE_LIBRARY_OUTPUT_DIRECTORY=${libDir.absolutePath}",
         "-DCMAKE_BUILD_TYPE=Release",
@@ -95,7 +101,9 @@ val buildNativeLib by tasks.registering(Exec::class) {
     // The configure's cache, so a reconfigure that changed it (another
     // JDK's headers) rebuilds the library rather than answering UP-TO-DATE.
     inputs.files(cmakeConfigure).withPropertyName("cmakeCache")
-    inputs.dir(luaSrcDir).withPropertyName("luaSources")
+    // Lua's tree is the one the record names by its hash, a committed copy
+    // held to that release (docs/adr/0176, D6).
+    inputs.file(thirdPartyRecord).withPropertyName("thirdPartyRecord")
     inputs.dir(nativeSrcDir).withPropertyName("jniSources")
     outputs.dir(nativeLibDir).withPropertyName("nativeLib")
 

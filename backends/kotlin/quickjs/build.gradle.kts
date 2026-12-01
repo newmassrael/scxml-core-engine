@@ -21,7 +21,14 @@ dependencies {
 //   2. buildNativeLib: runs cmake --build to compile
 // ---------------------------------------------------------------------------
 
-val quickjsSrcDir = rootProject.file("third_party/quickjs")
+// The record of every upstream source and the module that reads it
+// (docs/adr/0176): the native build takes QuickJS's tree from them, so they,
+// not a source path, are the inputs that name it.
+val thirdPartyRecord = rootProject.file("third_party/dependencies.json")
+val thirdPartyModule = rootProject.file("cmake/SCEThirdParty.cmake")
+// Read at configuration time and carried as a plain string, so no Gradle
+// project object leaks into task state.
+val rootProjectDirPath: String = rootProject.projectDir.absolutePath
 val nativeSrcDir = file("src/main/cpp")
 val nativeBuildDir = layout.buildDirectory.dir("native")
 val nativeLibDir = layout.buildDirectory.dir("native/lib")
@@ -47,6 +54,8 @@ val cmakeConfigure by tasks.registering(Exec::class) {
     inputs.property("jniIncludeDirs", jniIncludeDirs)
     inputs.property("jniJdkVersion", sceJniJdkVersion.get())
     inputs.dir(nativeSrcDir).withPropertyName("jniSources")
+    inputs.file(thirdPartyRecord).withPropertyName("thirdPartyRecord")
+    inputs.file(thirdPartyModule).withPropertyName("thirdPartyModule")
     outputs.file(nativeBuildDir.map { it.file("CMakeCache.txt") })
 
     // A configure starts from no cache. One left by another compiler (a
@@ -63,7 +72,11 @@ val cmakeConfigure by tasks.registering(Exec::class) {
     workingDir(buildDir)
     commandLine("cmake",
         nativeSrcDir.absolutePath,
-        "-DQUICKJS_SRC_DIR=${quickjsSrcDir.absolutePath}",
+        // The repository root, so the native build reaches
+        // `cmake/SCEThirdParty.cmake`, the one place that knows where
+        // QuickJS's tree is. Passed rather than walked up to from the CMake
+        // file, as the Lua module passes it.
+        "-DSCE_REPO_ROOT=${rootProjectDirPath}",
         "-DCMAKE_LIBRARY_OUTPUT_DIRECTORY=${libDir.absolutePath}",
         "-DCMAKE_BUILD_TYPE=Release",
         "-DSCE_JNI_INCLUDE_DIRS=${jniIncludeDirs.joinToString(";")}")
@@ -83,7 +96,8 @@ val buildNativeLib by tasks.registering(Exec::class) {
     // The configure's cache, so a reconfigure that changed it (another
     // JDK's headers) rebuilds the library rather than answering UP-TO-DATE.
     inputs.files(cmakeConfigure).withPropertyName("cmakeCache")
-    inputs.dir(quickjsSrcDir).withPropertyName("quickjsSources")
+    // QuickJS's tree is the one the record names by its hash.
+    inputs.file(thirdPartyRecord).withPropertyName("thirdPartyRecord")
     inputs.dir(nativeSrcDir).withPropertyName("jniSources")
     outputs.dir(nativeLibDir).withPropertyName("nativeLib")
 
