@@ -15,8 +15,9 @@
 # build time into ${CMAKE_CURRENT_BINARY_DIR}/generated/, which is added to
 # the test target's include path. The test binary then links against
 # sce_forge_runtime (header-only, INTERFACE library) and nlohmann::json
-# (header-only, vendored under third_party) to compare generated output
-# against tests/forge/conformance/numerical_reference.json.
+# (header-only, from third_party/dependencies.json through the store,
+# docs/adr/0176) to compare generated output against
+# tests/forge/conformance/numerical_reference.json.
 
 cmake_minimum_required(VERSION 3.20)
 project(sce_forge_numerical_conformance CXX)
@@ -41,7 +42,9 @@ set(REFERENCE_JSON "${REPO_ROOT}/tests/forge/conformance/numerical_reference.jso
 set(FIXTURE_MANIFEST "${REPO_ROOT}/tests/forge/conformance/fixtures.json")
 set(CONFORMANCE_TEMPLATE_DIR "${REPO_ROOT}/tools/codegen/templates/forge/cpp/conformance")
 set(RUNTIME_INCLUDE_DIR "${REPO_ROOT}/backends/cpp/forge-runtime/include")
-set(NLOHMANN_JSON_INCLUDE_DIR "${REPO_ROOT}/third_party/nlohmann_json/include")
+include("${REPO_ROOT}/cmake/SCEThirdParty.cmake")
+sce_third_party_populate(nlohmann_json _sce_nlohmann_json_dir)
+set(NLOHMANN_JSON_INCLUDE_DIR "${_sce_nlohmann_json_dir}/single_include")
 
 # Rebuild sce-codegen from the current sce-build sources when the Rust
 # toolchain is available (local dev). Cargo's incremental build makes this

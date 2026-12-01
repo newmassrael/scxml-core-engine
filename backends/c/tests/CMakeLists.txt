@@ -19,6 +19,9 @@ include(${CMAKE_SOURCE_DIR}/cmake/SCEStaticW3CTest.cmake)
 # Parallel CMake function for integration fixtures
 # (`integration_resources/<stem>/<stem>.scxml` → `<output>/<stem>_sm.{h,c}`).
 include(${CMAKE_SOURCE_DIR}/cmake/SCEStaticIntegrationFixture.cmake)
+# Every upstream source a test here reads comes from
+# third_party/dependencies.json through the store (docs/adr/0176).
+include(${CMAKE_SOURCE_DIR}/cmake/SCEThirdParty.cmake)
 
 set(SCE_C_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
 file(MAKE_DIRECTORY "${SCE_C_GENERATED_DIR}")
@@ -6168,13 +6171,14 @@ set(_sce_cxx_scan_roots
     ${_sce_cxx_generated_roots}
 )
 list(JOIN _sce_cxx_scan_roots "|" _sce_cxx_scan_roots)
+sce_third_party_populate(lua _sce_cxx_lua_dir)
 
 add_test(NAME c11_headers_are_cxx_consumable
     COMMAND ${CMAKE_COMMAND}
         -DSCE_CXX_COMPILER=${CMAKE_CXX_COMPILER}
         -DSCE_CXX_STANDARD=17
         -DSCE_SCAN_ROOTS=${_sce_cxx_scan_roots}
-        -DSCE_INCLUDE_DIRS=${CMAKE_SOURCE_DIR}/backends/c/runtime/include|${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/include|${SCE_C_GENERATED_DIR}|${SCE_C_INTEGRATION_GENERATED_DIR}|${CMAKE_SOURCE_DIR}/third_party/lua/src
+        -DSCE_INCLUDE_DIRS=${CMAKE_SOURCE_DIR}/backends/c/runtime/include|${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/include|${SCE_C_GENERATED_DIR}|${SCE_C_INTEGRATION_GENERATED_DIR}|${_sce_cxx_lua_dir}/src
         -DSCE_WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/cxx_consumption
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cxx_consumption_gate.cmake
 )
