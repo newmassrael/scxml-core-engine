@@ -26,7 +26,7 @@ d914e3350530ca96c4cefa610d5efdf0affde329 backends/cpp/forge-runtime/include/sce/
 264d3e74ec8163211b4fa9b83028337ab6c9454e backends/cpp/forge-runtime/include/sce/forge/text_template.h
 eec59c8524fc7c9b10e9ae44b1a4649f166a5f1f backends/cpp/forge-runtime/include/sce/forge/timer.h
 6c8dfca3f23cf3c77d887925e57d25f35c79561f backends/cpp/forge-runtime/include/sce/forge/utf8.h
-ab9816523cad0c987e122be64e07898572ab04b2 cmake/SCEThirdParty.cmake
+6fb65e2e8b9faf274a16e4d8dc6cf64abc8413bd cmake/SCEThirdParty.cmake
 9f98806b13955acc2c632423f46c6a9a8f8be959 sce/include/GuardUtils.h
 6fb5881a3fbc486fb87fa9dedbb882c18ca02487 sce/include/ReadySCXMLEngine.h
 ecef5e2312544bdfe1de5bcfb03811d56b969043 sce/include/SCXMLEngine.h

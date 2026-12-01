@@ -236,6 +236,34 @@ jobs:
           prefix: ${{ steps.vcpkg-cache.outputs.family }}
           keep: ${{ steps.vcpkg-restore.outputs.cache-primary-key }}
 
+      # The upstream sources the C++ build and the Bazel rule read, from one
+      # content-addressed store (docs/adr/0176). No image serves this lane, so
+      # the store is restored by the record's digest, filled by this one step
+      # on a miss, and the build after it runs offline: only this step fetches.
+      - name: Name the third-party store
+        run: |
+          store="$RUNNER_TEMP\\sce-third-party"
+          echo "SCE_THIRD_PARTY_STORE=$store" >> "$GITHUB_ENV"
+
+      - name: Restore the third-party store
+        id: third-party-restore
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/sce-third-party
+          key: sce-third-party-${{ runner.os }}-${{ hashFiles('third_party/dependencies.json') }}
+
+      - name: Fill the third-party store
+        run: |
+          cmake -DSCE_THIRD_PARTY=all -P cmake/SCEThirdParty.cmake
+          echo "SCE_THIRD_PARTY_OFFLINE=1" >> "$GITHUB_ENV"
+
+      - name: Save the third-party store
+        if: steps.third-party-restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/sce-third-party
+          key: ${{ steps.third-party-restore.outputs.cache-primary-key }}
+
       - name: Build and run the C++ host with MSVC, through CMake and Bazel
         run: bash scripts/gates/windows-msvc.sh
 

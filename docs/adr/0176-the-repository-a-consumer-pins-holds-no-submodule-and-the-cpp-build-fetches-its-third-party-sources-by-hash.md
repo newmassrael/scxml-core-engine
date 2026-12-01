@@ -95,7 +95,9 @@ Per ADR 0145, a gate's inputs come from its image. Each image that builds C++ fi
 `third_party/dependencies.json` and `cmake/SCEThirdParty.cmake`, both in its build context, so the image's digest
 moves with the record, and sets `SCE_THIRD_PARTY_STORE` to it and `SCE_THIRD_PARTY_OFFLINE`. A dependency
 bump is then a new image, built once and pulled after, like a package bump. A workstation or a build machine run
-outside an image populates its own store once and works offline after.
+outside an image populates its own store once and works offline after. The Bazel rule takes an archive from the same
+store when `SCE_THIRD_PARTY_STORE` names one, so an image's store serves it too. A lane no image serves (the
+Windows build) restores the store keyed by the record's digest and fetches on a miss, as its toolchain setup does.
 
 ### D6. Committed upstream code is held to its release
 
