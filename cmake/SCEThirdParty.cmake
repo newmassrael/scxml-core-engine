@@ -24,7 +24,7 @@
 # In a configure:
 #   include(${CMAKE_SOURCE_DIR}/cmake/SCEThirdParty.cmake)
 #   sce_third_party_populate(<name> <out-var>)   the tree's path
-#   sce_third_party(<name> [ADD_SUBDIRECTORY <binary-dir>])
+#   sce_third_party(<name> [ADD_SUBDIRECTORY <binary-dir> [EXCLUDE_FROM_ALL]])
 #       declares <name> to FetchContent with the store's tree as its source,
 #       so a project above SCE that declared <name> first keeps its own, and
 #       sets <name>_SOURCE_DIR; ADD_SUBDIRECTORY builds it with its own
@@ -41,6 +41,13 @@
 # holds a committed copy to its release.
 include_guard(GLOBAL)
 
+# string(JSON) is 3.19's and file(RENAME ... RESULT) 3.21's; a CMake older
+# than this file reads would otherwise fail inside it with an unclear error.
+if(CMAKE_VERSION VERSION_LESS 3.21)
+    message(FATAL_ERROR
+        "cmake/SCEThirdParty.cmake needs CMake 3.21 or newer; this is ${CMAKE_VERSION}")
+endif()
+
 if(POLICY CMP0168)
     # A declaration with no download step is populated in place, without a
     # sub-build.
@@ -49,6 +56,10 @@ endif()
 
 get_filename_component(_SCE_TP_ROOT "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
 set(_SCE_TP_RECORD "${_SCE_TP_ROOT}/third_party/dependencies.json")
+if(NOT CMAKE_SCRIPT_MODE_FILE)
+    # A changed record (a version bump) configures the build again.
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_SCE_TP_RECORD}")
+endif()
 
 function(_sce_tp_setting name out)
     if(DEFINED ${name} AND NOT "${${name}}" STREQUAL "")
@@ -299,11 +310,12 @@ endif()
 # scope. A declaration a project above SCE made first stands, and so does a
 # dependency provider's answer (CMake's own rules). Nothing of the tree is
 # built unless ADD_SUBDIRECTORY <binary-dir> is given: then its own
-# CMakeLists.txt is added under its authors' warning flags
+# CMakeLists.txt is added (EXCLUDE_FROM_ALL passed on) under its authors'
+# warning flags
 # (sce_add_vendored_subdirectory), unless a project above SCE added it
 # already.
 macro(sce_third_party name)
-    cmake_parse_arguments(_sce_tp "" "ADD_SUBDIRECTORY" "" ${ARGN})
+    cmake_parse_arguments(_sce_tp "EXCLUDE_FROM_ALL" "ADD_SUBDIRECTORY" "" ${ARGN})
     string(TOLOWER "${name}" _sce_tp_lower)
     FetchContent_GetProperties(${name})
     set(_sce_tp_added_above "${${_sce_tp_lower}_POPULATED}")
@@ -316,7 +328,11 @@ macro(sce_third_party name)
             SOURCE_SUBDIR "sce-third-party-not-built")
         FetchContent_MakeAvailable(${name})
         if(_sce_tp_ADD_SUBDIRECTORY)
-            sce_add_vendored_subdirectory("${${_sce_tp_lower}_SOURCE_DIR}" "${_sce_tp_ADD_SUBDIRECTORY}")
+            if(_sce_tp_EXCLUDE_FROM_ALL)
+                sce_add_vendored_subdirectory("${${_sce_tp_lower}_SOURCE_DIR}" "${_sce_tp_ADD_SUBDIRECTORY}" EXCLUDE_FROM_ALL)
+            else()
+                sce_add_vendored_subdirectory("${${_sce_tp_lower}_SOURCE_DIR}" "${_sce_tp_ADD_SUBDIRECTORY}")
+            endif()
         endif()
     endif()
     unset(_sce_tp_added_above)
