@@ -1302,6 +1302,99 @@ fn a_package_is_read_as_a_whole_word() {
     assert!(names_word("    python3-dev", "python3-dev"));
 }
 
+// ── The repository holds no submodule (docs/adr/0176, D1) ──────────────────
+//
+// A package manager that pins this repository by git checks out every
+// submodule recursively and reads no setting that would stop it, so a
+// submodule here reaches every consumer, with whatever it holds in turn. The
+// upstream sources the C++ builds read are fetched by their hashes from the
+// record third_party/dependencies.json, and a gate reads them from the store its
+// image carries. So no workflow asks `actions/checkout` for submodules or
+// runs `git submodule`: there is nothing to check out, and a lane that asks
+// again is how one would come back unnoticed.
+
+/// The lines of this YAML that ask for a submodule: `submodules:` (the
+/// `actions/checkout` input) with a value other than `false`, or a
+/// `git submodule` command. Comments are stripped first, so a comment that
+/// names either is not read as asking.
+fn asks_for_submodules(text: &str) -> Vec<String> {
+    text.lines()
+        .filter_map(|line| {
+            let code = line.split('#').next().unwrap_or("").trim();
+            let asks = code
+                .strip_prefix("submodules:")
+                .map(str::trim)
+                .is_some_and(|v| !matches!(v, "false" | "'false'" | "\"false\""))
+                || code.contains("git submodule");
+            asks.then(|| code.to_string())
+        })
+        .collect()
+}
+
+/// The reader above, on the shapes a checkout step and a run step take.
+#[test]
+fn a_submodule_request_is_read_from_code_not_comments() {
+    assert_eq!(
+        asks_for_submodules("        submodules: recursive"),
+        ["submodules: recursive"]
+    );
+    assert_eq!(
+        asks_for_submodules("        submodules: true"),
+        ["submodules: true"]
+    );
+    assert!(asks_for_submodules("        submodules: false").is_empty());
+    assert!(asks_for_submodules("    # submodules: recursive was dropped").is_empty());
+    assert_eq!(
+        asks_for_submodules("      run: git submodule update --init"),
+        ["run: git submodule update --init"]
+    );
+}
+
+#[test]
+fn the_repository_holds_no_submodule_and_no_workflow_asks_for_one() {
+    assert!(
+        !repo_root().join(".gitmodules").exists(),
+        ".gitmodules is back: a consumer that pins this repository by git checks \
+         out every submodule it records (docs/adr/0176, D1); an upstream source \
+         belongs in third_party/dependencies.json"
+    );
+    let dir = repo_root().join(".github/workflows");
+    let mut workflows: Vec<PathBuf> = fs::read_dir(&dir)
+        .unwrap_or_else(|e| panic!("read {}: {}", dir.display(), e))
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "yml" || x == "yaml"))
+        .collect();
+    workflows.sort();
+    assert!(
+        workflows.len() >= 25,
+        "only {} workflow(s) under .github/workflows/; the sweep is not reaching \
+         the lanes, and an empty sweep reads as a pass",
+        workflows.len()
+    );
+    let asking: Vec<String> = workflows
+        .iter()
+        .flat_map(|path| {
+            let text = fs::read_to_string(path)
+                .unwrap_or_else(|e| panic!("read {}: {}", path.display(), e));
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            asks_for_submodules(&text)
+                .into_iter()
+                .map(move |line| format!("{name}: {line}"))
+        })
+        .collect();
+    assert!(
+        asking.is_empty(),
+        "these workflow lines ask for a submodule, and the repository holds none \
+         (docs/adr/0176, D1); a gate reads the upstream sources from its image's \
+         store:\n  {}",
+        asking.join("\n  ")
+    );
+}
+
 // ── The sharded lane runs what the unsharded suite runs ─────────────────────
 //
 // rust-workspace-tests.yml runs the workspace suite as N jobs, one shard each
