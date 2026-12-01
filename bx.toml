@@ -2363,7 +2363,6 @@ inputs = [
     "tests/fixtures/**",
     "tests/forge/resources/**",
     "tests/mesh/**",
-    ".gitmodules",
     "LICENSE*",
     "cmake/**",
     "sce/*.cmake",
