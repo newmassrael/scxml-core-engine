@@ -655,38 +655,12 @@ def built_reads(repo_root: Path, name: str) -> list[str]:
     return list(_READS_CACHE[key])
 
 
-# The named build context an image takes files of the repository from. Each
-# `COPY --from=sce-repository <path>... <dest>` line of a Containerfile, on one
-# line, names tracked files by their paths in the repository; the runner
-# hands the build those and no others as that context, and adds them to the
-# image's digest (`gate_image_repository_inputs` in scripts/gate reads the
-# same lines).
-IMAGE_REPOSITORY_COPY = re.compile(
-    r"^COPY[ \t]+--from=sce-repository[ \t]+(.+?)[ \t]*$", re.M)
-
-
-def image_repository_inputs(text: str) -> list[str]:
-    """The repository files the Containerfile `text` takes: the sources of
-    each `COPY --from=sce-repository` line, its last word being where the
-    image puts them."""
-    taken: list[str] = []
-    for args in IMAGE_REPOSITORY_COPY.findall(text):
-        taken.extend(args.split()[:-1])
-    return list(dict.fromkeys(taken))
-
-
-def image_context(repo_root: Path, containerfile: str) -> list[str]:
-    """The globs of the build context of the image `containerfile` builds:
-    the directory that holds it, and the repository files it takes
-    (`image_repository_inputs`). The image is built from those and addressed
-    by their digest ("Gates that run in an image" in gate_registry.py), so an
-    edit of any of them is a new environment."""
-    try:
-        text = (repo_root / containerfile).read_text(encoding="utf-8")
-    except OSError:
-        text = ""
-    return [f"{posixpath.dirname(containerfile)}/**",
-            *image_repository_inputs(text)]
+def image_context(containerfile: str) -> str:
+    """The glob of the build context of the image `containerfile` builds:
+    the directory that holds it. The image is built from every file of that
+    directory and addressed by their digest ("Gates that run in an image" in
+    gate_registry.py), so an edit of any of them is a new environment."""
+    return f"{posixpath.dirname(containerfile)}/**"
 
 
 def triggers_of(repo_root: Path, spec: dict) -> list[str]:
@@ -723,7 +697,7 @@ def triggers_of(repo_root: Path, spec: dict) -> list[str]:
         # The image is the gate's environment: a version moved in its
         # Containerfile is a change the gate judges (ADR 0145, D3), so the
         # image's build context selects the gate as its sources do.
-        globs.extend(image_context(repo_root, spec["container"]))
+        globs.append(image_context(spec["container"]))
     for built in spec.get("builds", []):
         globs.extend(built_inputs(repo_root, built))
     if spec.get("enrolled_by"):

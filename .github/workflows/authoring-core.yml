@@ -42,8 +42,6 @@ on:
       - 'rust-toolchain.toml'
       - '.github/actions/install-rust/**'
       - 'tools/ci-images/host/**'
-      - 'third_party/dependencies.json'
-      - 'cmake/SCEThirdParty.cmake'
       - '.github/actions/gate-image/**'
       - 'scripts/gates/authoring-core.sh'
       # What says which part runs which modules, and what holds the parts.
@@ -72,8 +70,6 @@ on:
       - 'rust-toolchain.toml'
       - '.github/actions/install-rust/**'
       - 'tools/ci-images/host/**'
-      - 'third_party/dependencies.json'
-      - 'cmake/SCEThirdParty.cmake'
       - '.github/actions/gate-image/**'
       - 'scripts/gates/authoring-core.sh'
       # What says which part runs which modules, and what holds the parts.

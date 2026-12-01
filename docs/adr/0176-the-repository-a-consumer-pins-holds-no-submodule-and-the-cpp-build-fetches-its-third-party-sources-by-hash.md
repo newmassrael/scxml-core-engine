@@ -3,7 +3,7 @@
 - Status: Proposed (2026-12-01) under the owner's standing rule (the most long-term correct, textbook structure, cost
   ignored; decided, not asked). Raised by a downstream consumer on 2026-12-01. Revised the same day after a review of
   every reader of `third_party/` (section "Review"): the record is data every build system reads, sources live in a
-  content-addressed store, a gate never fetches (ADR 0145), and committed upstream code is held to its release.
+  content-addressed store that a gate's container mounts, and committed upstream code is held to its release.
 - Date: 2026-12-01
 - Related: ADR 0145 (a gate's inputs come from an image addressed by its content, never fetched at job time),
   ADR 0097 (generated code is a build output, not committed), ADR 0023 (a repository that takes SCE as a submodule).
@@ -35,8 +35,9 @@ against every reader of `third_party/` on main. Four of its choices did not surv
 - **The record was CMake.** Bazel (`scripts/sce_repo.bzl`), Gradle, the embed packager, the licence gates and the
   Rust tests read the same sources, and a CMake file is a record only CMake can read. Each would have spelled the
   paths, versions and hashes again.
-- **The cache was an optimisation.** ADR 0145 holds that a gate's verdict is never decided by the network. A
-  configure that downloads when the cache misses is the job-time fetch that record removed for packages.
+- **The cache was an optimisation, kept per build.** A source has to be one thing every reader on a machine reads,
+  named by its hash, so a miss is a fetch of the same bytes and never of others; a cache beside each build tree is
+  neither shared nor what a gate's container sees.
 - **Each build directory extracted its own copy.** Five build trees and the tests would each unpack the same archive,
   and the tests, which run no configure, had no copy to find.
 - **`lua` was kept because SCE wrote its `CMakeLists.txt`.** That is not a reason upstream code sits in the
@@ -89,15 +90,21 @@ dependency serves both; a package manager's dependency provider, and `FETCHCONTE
 as CMake defines them. A dependency built with its own `CMakeLists.txt` is added with the vendored-flags wrapper of
 `cmake/SCEVendoredSubdirectory.cmake`, as now.
 
-### D5. A gate never fetches
+### D5. A gate reads the store, and the store is no part of an image
 
-Per ADR 0145, a gate's inputs come from its image. Each image that builds C++ fills a store at image build from
-`third_party/dependencies.json` and `cmake/SCEThirdParty.cmake`, both in its build context, so the image's digest
-moves with the record, and sets `SCE_THIRD_PARTY_STORE` to it and `SCE_THIRD_PARTY_OFFLINE`. A dependency
-bump is then a new image, built once and pulled after, like a package bump. A workstation or a build machine run
-outside an image populates its own store once and works offline after. The Bazel rule takes an archive from the same
-store when `SCE_THIRD_PARTY_STORE` names one, so an image's store serves it too. A lane no image serves (the
-Windows build) restores the store keyed by the record's digest and fetches on a miss, as its toolchain setup does.
+ADR 0145 removed job-time installs because an unpinned package archive could decide a verdict. A source fetched by
+its SHA-256 cannot: the network can decide whether a gate runs, never what it reads, as with Cargo's registry, which
+gates already read from the machine. So the runner mounts the machine's store into a gate's container at its own
+path, beside that registry, and hands `SCE_THIRD_PARTY_STORE` in; every gate and checkout on a machine shares one
+copy, and a lane that sets `SCE_THIRD_PARTY_OFFLINE` keeps it set inside.
+
+The store is not baked into the gate images. An image is a toolchain, addressed by its Containerfile (ADR 0145, D2);
+holding the sources too would make every dependency bump a new toolchain image, and the host image compiles GenMC
+from source (measured 2026-12-01: a rebuild ran past a unit's 30-minute quiet limit). Sources and toolchains change
+for different reasons and are kept apart.
+
+The Bazel rule takes an archive from the same store when `SCE_THIRD_PARTY_STORE` names one. A lane no image serves
+(the Windows build) restores the store keyed by the record's digest, fills it in one step, and builds offline after.
 
 ### D6. Committed upstream code is held to its release
 
@@ -126,8 +133,10 @@ release's tree. The QNX trailers are removed. `nlohmann_json`, which only the C+
 - **Commit every upstream source as files.** It stops the recursion, but upstream code enters SCE's history, a
   version bump is a diff of a whole project, and the sources reach every consumer that builds none of them. Kept only
   where a package manager that runs no fetch must find the files (D6).
-- **`FetchContent` with a URL in each build tree, and a cache beside it.** Each tree unpacks its own copy, a reader
-  without a configure has none, and a cache miss fetches at job time. Refused for D3 and D5.
+- **`FetchContent` with a URL in each build tree, and a cache beside it.** Each tree unpacks its own copy, and a
+  reader without a configure has none. Refused for D3.
+- **The store inside each gate image.** Tried first: a bump of any dependency became a rebuild of the toolchain image,
+  GenMC's compile included, which ran past a unit's quiet limit. Refused for D5.
 - **A C++ package manager (vcpkg, Conan) or Nix.** Each pins and hashes as D2 and D3 do, and Nix also seals the
   build. Each is a second build system every lane, image and consumer would have to carry, for five dependencies.
   D4 keeps CMake's dependency-provider seam, so a consumer that uses one can supply SCE's dependencies through it.
@@ -142,6 +151,6 @@ release's tree. The QNX trailers are removed. `nlohmann_json`, which only the C+
 2. `third_party/dependencies.json` and `cmake/SCEThirdParty.cmake` (D2 to D4), with a test of the script mode and
    of an offline miss; the C++ builds, the Kotlin JNI builds, the Bazel rule, the embed packager and manifest, the
    licence bundle and gates, and the `sce-build` tests read through it (D7).
-3. The images fill the store and set it offline (D5); the workflows stop checking out submodules.
+3. The runner mounts the store into a gate's container (D5); the workflows stop checking out submodules.
 4. The gitlinks, `.gitmodules`, the submodule preflight and `tracked+submodules` removed (D1); `nlohmann_json`'s
    committed copy removed; `lua` restored to its release and held to it by a test (D6).
