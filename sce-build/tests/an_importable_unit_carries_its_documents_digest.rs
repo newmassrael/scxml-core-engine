@@ -84,16 +84,6 @@ const LIST_ALGORITHM: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 </scxml>
 "#;
 
-const LANES: [Language; 7] = [
-    Language::Rust,
-    Language::Cpp,
-    Language::C11,
-    Language::Go,
-    Language::Kotlin,
-    Language::Python,
-    Language::Swift,
-];
-
 fn written(dir: &Path, name: &str, text: &str) -> PathBuf {
     let path = dir.join(format!("{name}.scxml"));
     std::fs::write(&path, text).expect("the document is written");
@@ -152,7 +142,7 @@ fn every_importable_unit_carries_its_documents_digest_on_every_lane() {
     for (document, path) in &documents {
         let digest = document_digest::of(path, &[]).expect("the digest is read");
         let literal = document_digest::literal(digest);
-        for lang in LANES {
+        for &lang in Language::ALL {
             let text = generated(path, lang);
             let (name, end) = spelling(lang, document, &literal);
             assert!(
@@ -180,7 +170,9 @@ fn import_spelling(lang: Language) -> (&'static str, &'static str, &'static [&'s
             "use ",
             &["pub const ", "pub static ", "pub fn ", "fn "],
         ),
-        other => panic!("{other:?} imports no type for a list buffer"),
+        Language::Cpp | Language::C11 | Language::Go | Language::Python | Language::Swift => {
+            panic!("{lang:?} imports no type for a list buffer")
+        }
     }
 }
 

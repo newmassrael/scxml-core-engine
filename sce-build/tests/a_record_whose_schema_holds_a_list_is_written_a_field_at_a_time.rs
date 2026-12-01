@@ -146,15 +146,7 @@ fn cpp_writes_every_field_of_a_record_whose_schema_holds_a_list_through_its_memb
 /// not lower the document refuses it by name, which its tree skips.
 #[test]
 fn no_lane_that_lowers_a_composed_payload_writes_a_field_by_the_bare_name() {
-    for language in [
-        Language::Rust,
-        Language::Kotlin,
-        Language::Go,
-        Language::Python,
-        Language::Cpp,
-        Language::Swift,
-        Language::C11,
-    ] {
+    for &language in Language::ALL {
         let Ok(code) = machine(language) else {
             continue;
         };

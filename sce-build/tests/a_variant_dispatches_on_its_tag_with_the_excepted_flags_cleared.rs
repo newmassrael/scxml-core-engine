@@ -376,17 +376,16 @@ fn resources() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/forge/resources")
 }
 
-/// The backends that print identity dispatch (docs/adr/0100 §1.1, §1.2).
+/// The backends that print identity dispatch (docs/adr/0100 §1.1, §1.2):
+/// every backend but those that refuse it ([`refusing`]), so a backend added
+/// to `Language` is held to print it until it is named as one that refuses.
 fn printing() -> Vec<sce_build::generator::Language> {
-    use sce_build::generator::Language;
-    vec![
-        Language::Rust,
-        Language::Python,
-        Language::Kotlin,
-        Language::Cpp,
-        Language::C11,
-        Language::Go,
-    ]
+    let refused = refusing();
+    sce_build::generator::Language::ALL
+        .iter()
+        .copied()
+        .filter(|lang| refused.iter().all(|(other, _)| other != lang))
+        .collect()
 }
 
 /// Every backend that does not print identity dispatch yet, each with the
@@ -423,6 +422,7 @@ fn unsupported(error: ForgeError) -> String {
 
 #[test]
 fn a_codec_that_holds_a_tag_except_codec_is_refused_where_that_codec_is() {
+    use sce_build::generator::Language;
     let chain = resources().join("codec_variant_tag_except_chain.scxml");
     for (lang, options) in refusing() {
         let refused = sce_build::compile_forge_file(&chain, lang, &[], &options)
@@ -448,8 +448,13 @@ fn a_codec_that_holds_a_tag_except_codec_is_refused_where_that_codec_is() {
     // Go with the module its imports are qualified by.
     for lang in printing() {
         let options = match lang {
-            sce_build::generator::Language::Go => go_options(),
-            _ => sce_build::ForgeCompileOptions::default(),
+            Language::Go => go_options(),
+            Language::Rust
+            | Language::Cpp
+            | Language::Kotlin
+            | Language::Python
+            | Language::C11
+            | Language::Swift => sce_build::ForgeCompileOptions::default(),
         };
         if let Err(refused) = sce_build::compile_forge_file(&chain, lang, &[], &options) {
             panic!(

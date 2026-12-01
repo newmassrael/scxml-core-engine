@@ -270,26 +270,23 @@ fn the_rust_scan_table_of_a_chain_holds_its_admission() {
 }
 
 /// Every backend but Rust, each with the options its generation names: Go
-/// qualifies every import by its module.
+/// qualifies every import by its module. Rust is left out because it is the
+/// one backend that prints a chain's admission; every other one, a backend
+/// added to `Language` among them, is held to refuse it.
 fn non_rust() -> Vec<(Language, ForgeCompileOptions)> {
-    [
-        Language::Cpp,
-        Language::C11,
-        Language::Go,
-        Language::Kotlin,
-        Language::Python,
-        Language::Swift,
-    ]
-    .into_iter()
-    .map(|lang| {
-        let options = ForgeCompileOptions {
-            go_module_prefix: matches!(lang, Language::Go)
-                .then(|| "example.com/generated".to_string()),
-            ..Default::default()
-        };
-        (lang, options)
-    })
-    .collect()
+    Language::ALL
+        .iter()
+        .copied()
+        .filter(|lang| *lang != Language::Rust)
+        .map(|lang| {
+            let options = ForgeCompileOptions {
+                go_module_prefix: matches!(lang, Language::Go)
+                    .then(|| "example.com/generated".to_string()),
+                ..Default::default()
+            };
+            (lang, options)
+        })
+        .collect()
 }
 
 #[test]

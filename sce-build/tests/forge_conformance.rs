@@ -29069,11 +29069,14 @@ fn aliased_fixtures() -> (tempfile::TempDir, Vec<&'static str>) {
 /// The file `language` writes for the document `document` of `dir` itself, of
 /// those a generation of it writes with the codecs it holds.
 fn own_file(dir: &Path, document: &str, language: sce_build::generator::Language) -> String {
+    use sce_build::generator::Language;
     let stem = document.trim_end_matches(".scxml");
     let own = match language {
-        sce_build::generator::Language::C11 => format!("{stem}.h"),
-        sce_build::generator::Language::Go => format!("{stem}.go"),
-        other => panic!("{other:?}: no own file is read here"),
+        Language::C11 => format!("{stem}.h"),
+        Language::Go => format!("{stem}.go"),
+        Language::Rust | Language::Cpp | Language::Kotlin | Language::Python | Language::Swift => {
+            panic!("{language:?}: no own file is read here")
+        }
     };
     generate_files_for_codec_set(dir, &[document], language)
         .unwrap_or_else(|e| panic!("{language:?}: {document} generates: {e}"))

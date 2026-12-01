@@ -23,9 +23,7 @@
 use std::path::{Path, PathBuf};
 
 use sce_build::formal::replay::judge_dir;
-
-/// The lanes whose harness replays a scenario.
-const LANES: [&str; 7] = ["rust", "c11", "cpp", "go", "kotlin", "python", "swift"];
+use sce_build::generator::Language;
 
 fn scenarios_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/formal_properties/scenarios")
@@ -33,6 +31,11 @@ fn scenarios_dir() -> PathBuf {
 
 #[test]
 fn every_scenario_of_the_turnstile_is_the_run_of_every_lane() {
-    let problems = judge_dir(&scenarios_dir(), &LANES);
+    // Every backend's harness replays a scenario, under its canonical name.
+    let lanes: Vec<&str> = Language::ALL
+        .iter()
+        .map(|lang| lang.canonical_name())
+        .collect();
+    let problems = judge_dir(&scenarios_dir(), &lanes);
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
