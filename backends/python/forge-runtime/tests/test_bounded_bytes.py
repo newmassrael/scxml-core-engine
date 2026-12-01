@@ -11,6 +11,7 @@ from sce_forge_runtime.bounded import (
     BoundedBytes,
     BoundedText,
     BoundedTuple,
+    DefaultPair,
     UnknownTag,
 )
 from sce_forge_runtime.codec import (
@@ -137,6 +138,70 @@ def test_an_unknown_tag_is_a_tag_no_arm_names_within_the_bits():
             _TagOfTwoBits(refused)
     with pytest.raises(TypeError):
         _TagOfTwoBits(True)
+
+
+class _TagWithoutZ(UnknownTag):
+    """A tag that leaves bit 7 out of its field (docs/adr/0100 §1.1)."""
+
+    MOST = 0xFF
+    KNOWN = frozenset({0x21})
+    EXCEPT = 0x80
+
+
+def test_an_unknown_tag_sets_no_bit_its_tag_leaves_out():
+    assert _TagWithoutZ(0x25) == 0x25
+    assert _TagWithoutZ(0x7F) == 0x7F
+    for refused in (0xA5, 0x80, 0x21):
+        with pytest.raises(ValueError):
+            _TagWithoutZ(refused)
+
+
+class _Body:
+    """A body whose arm is the one it was made with, as the module of a codec
+    whose tag its caller supplies answers it."""
+
+    def __init__(self, arm):
+        self.arm = arm
+
+    def __eq__(self, other):
+        return isinstance(other, _Body) and other.arm == self.arm
+
+
+class _PairByEncoding(DefaultPair):
+    """The default arm of a tag whose bits 5 and 6 choose the body's arm."""
+
+    TAG = _TagWithoutZ
+    BIT = 5
+    MASK = 0x3
+
+    @staticmethod
+    def arm_of(body):
+        return body.arm
+
+
+def test_a_default_pair_holds_only_a_body_whose_arm_its_tag_names():
+    # 0x25: encoding 1, the arm the body holds.
+    pair = _PairByEncoding(0x25, _Body(1))
+    assert pair.tag == 0x25
+    assert isinstance(pair.tag, _TagWithoutZ)
+    assert pair.body == _Body(1)
+    assert pair == _PairByEncoding(tag=0x25, body=_Body(1))
+    assert pair != _PairByEncoding(0x26, _Body(1))
+    # 0x45: encoding 2, which names another arm than the one the body holds.
+    with pytest.raises(ValueError):
+        _PairByEncoding(0x45, _Body(1))
+    # The tag is held as the default arm holds it: no bit the tag leaves out.
+    with pytest.raises(ValueError):
+        _PairByEncoding(0xA5, _Body(1))
+
+
+def test_a_default_pair_cannot_change_after_it_is_made():
+    pair = _PairByEncoding(0x25, _Body(1))
+    with pytest.raises(AttributeError):
+        pair.tag = 0x45
+    with pytest.raises(AttributeError):
+        pair.body = _Body(2)
+    assert pair.tag == 0x25 and pair.body == _Body(1)
 
 
 def test_two_lists_of_one_count_are_made_and_hold_both():

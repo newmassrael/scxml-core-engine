@@ -18,7 +18,7 @@ C++ runtime.
 
 from __future__ import annotations
 
-from typing import FrozenSet, Generic, Iterable, Optional, Sized, Tuple, TypeVar, Union
+from typing import ClassVar, FrozenSet, Generic, Iterable, Optional, Sized, Tuple, Type, TypeVar, Union
 
 from .codec import InconsistentSource, InvalidUtf8, LengthOutOfRange, TooManyElements
 
@@ -158,11 +158,13 @@ class BoundedInt(int):
 class UnknownTag(int):
     """The tag the default arm of a variant holds (docs/adr/0065 §6 R3): a
     number the tag's bits hold, at most ``MOST``, that no arm of the variant
-    names (``KNOWN``). A subclass names the tags of one variant by its two
-    class attributes.
+    names (``KNOWN``) and that sets no bit of ``EXCEPT``, the bits of the
+    flags a tag leaves out of its field (``tag-except``, docs/adr/0100 §1.1).
+    A subclass names the tags of one variant by its class attributes.
 
     A default arm that held a tag an arm names would be read back as that arm,
-    so such a tag is no value of the class: its constructor raises
+    and one that held an excepted bit would write a tag no decode reads, so
+    such a tag is no value of the class: its constructor raises
     :class:`ValueError`, as ``chr`` does for a number no character is, since a
     tag is not a length and no :class:`CodecError` names it. An ``int`` cannot
     change after it is made, so a value of the class holds what it was checked
@@ -171,13 +173,76 @@ class UnknownTag(int):
 
     MOST: int = 0xFF
     KNOWN: FrozenSet[int] = frozenset()
+    EXCEPT: int = 0
 
     def __new__(cls, tag: int) -> "UnknownTag":
         if isinstance(tag, bool) or not isinstance(tag, int):
             raise TypeError(f"{cls.__name__} is made of an int")
         if tag < 0 or tag > cls.MOST or tag in cls.KNOWN:
             raise ValueError(f"{cls.__name__}: {tag} is a tag an arm names or past the bits")
+        if tag & cls.EXCEPT:
+            raise ValueError(f"{cls.__name__}: {tag} sets a bit the tag leaves out")
         return super().__new__(cls, tag)
+
+
+class DefaultPair:
+    """The default arm of a variant whose body takes its arm from bits of the
+    tag the default arm holds (docs/adr/0100 §1.2): the pair of the tag, a
+    value of ``TAG``, and the body, whose arm is the one the ``MASK`` bits of
+    the tag from ``BIT`` name. A subclass names the pair of one variant by its
+    class attributes and by :meth:`arm_of`, the tag of the arm a body holds.
+
+    Made only by its constructor, which makes the tag a value of ``TAG`` and
+    raises :class:`ValueError`, naming the class, where the arm the body holds
+    is not the one the tag's bits name, as ``TAG`` raises for a tag an arm
+    names: a pair whose tag and body disagree is no value of the class, and no
+    :class:`CodecError` names it. Neither member can be set after it is made,
+    so the tag and the arm of the body it was made with agree for as long as
+    the pair lives. Mirrors the ``{Codec}DefaultArm`` of the Rust runtime's
+    generated codecs."""
+
+    TAG: ClassVar[Type[UnknownTag]] = UnknownTag
+    BIT: ClassVar[int] = 0
+    MASK: ClassVar[int] = 0
+
+    __slots__ = ("_tag", "_body")
+
+    def __init__(self, tag: int, body: object) -> None:
+        held = self.TAG(tag)
+        named = (held >> self.BIT) & self.MASK
+        if self.arm_of(body) != named:
+            raise ValueError(
+                f"{type(self).__name__}: the body holds no arm the bits {named} of the tag {held} name"
+            )
+        object.__setattr__(self, "_tag", held)
+        object.__setattr__(self, "_body", body)
+
+    @staticmethod
+    def arm_of(body: object) -> int:
+        """The tag of the arm ``body`` holds, which a subclass reads through the
+        module of the body's codec."""
+        raise NotImplementedError
+
+    def __setattr__(self, name: str, value: object) -> None:
+        raise AttributeError(f"{type(self).__name__} cannot change after it is made")
+
+    @property
+    def tag(self) -> UnknownTag:
+        """The tag the default arm holds."""
+        return self._tag
+
+    @property
+    def body(self) -> object:
+        """The body the default arm holds."""
+        return self._body
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, DefaultPair):
+            return NotImplemented
+        return type(self) is type(other) and self._tag == other._tag and self._body == other._body
+
+    def __repr__(self) -> str:
+        return f"{type(self).__name__}(tag={int(self._tag)!r}, body={self._body!r})"
 
 
 A = TypeVar("A", bound=Sized)
