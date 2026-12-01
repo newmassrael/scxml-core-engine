@@ -32,6 +32,11 @@
 //!   microsteps run before the first internal dequeue, `D` being the most
 //!   eventless transitions one chain of microsteps can take, and the bound is
 //!   `R x (1 + D)`;
+//! - when a dequeued internal event starts a microstep that enqueues at most
+//!   `r` more, and the events those raise lead along chains of at most `L`
+//!   such events and never back to one before them (a `done.state` event
+//!   whose transition enters another `<final>`, whose own `done.state` event
+//!   is the next), the bound is `R x (1 + D) x r^L` (see below);
 //! - otherwise nothing is proven.
 //!
 //! A dequeued internal event puts nothing more on the queue in two cases.
@@ -41,10 +46,29 @@
 //! can follow it, enqueues anything, and no guard of a transition with an
 //! event can fail, its microstep and the eventless ones after it add nothing.
 //! A microstep is judged by the content it can run: the transition's own, and
-//! the `<onexit>`, `<onentry>`, `<initial>` and `<history>` default content,
-//! the `done.state` events and the `<donedata>` errors of every state below
-//! the transition's domain, whether that microstep exits or enters it or not,
-//! which can only overcount.
+//! the `<onexit>`, `<onentry>`, `<initial>` and `<history>` default content
+//! of every state below the transition's domain, whether that microstep exits
+//! or enters it or not, which can only overcount; and the `done.state` events
+//! and the `<donedata>` errors of a `<final>` it can enter
+//! (`Tree::entered`), since a `<final>` raises them as it is entered and a
+//! microstep that only exits one raises neither.
+//!
+//! Where a dequeued event's microstep enqueues more, under the same two
+//! conditions on the eventless microsteps and the guards, the queue is still
+//! bounded when what the internal events raise cannot return to an event
+//! before it. Call an event raised by a microstep before the first dequeue
+//! one of the first generation, and one raised by the microstep a dequeued
+//! event of generation `k` starts one of generation `k + 1`. A microstep a
+//! dequeued event starts enqueues at most `r` (summed over every transition
+//! that takes that event), so a generation is at most `r` times the one
+//! before; an event of generation `k` that raises more is the start of a
+//! chain of `k + 1` events each raised by the one before, so no generation
+//! past `L`, the longest such chain, raises anything. The queue holds at most
+//! `R x (1 + D)` at the first dequeue, and each dequeue then adds at most
+//! `r - 1`, only for the events of the generations before `L`, which number
+//! at most `R x (1 + D) x (1 + r + ... + r^(L - 1))`: together at most
+//! `R x (1 + D) x r^L`. A chain that can return to an event before it has no
+//! `L`, and nothing is proven.
 //!
 //! Two eventless transitions follow one another when the source of the second
 //! can be in the configuration with a target of the first: an ancestor or a
@@ -201,6 +225,23 @@ pub enum ProvenCase {
         /// `D`: the most eventless transitions one chain of microsteps takes.
         eventless_depth: usize,
     },
+    /// At most `per_microstep` events a microstep, over at most
+    /// `1 + eventless_depth` microsteps before the first internal dequeue, as
+    /// in [`Self::Chain`]; then each internal event taken starts a microstep
+    /// that enqueues at most `per_internal_event` more, along chains of at most
+    /// `cascade_depth` events each raised by the one before.
+    Cascade {
+        /// `R`, as in [`Self::Chain`].
+        per_microstep: usize,
+        /// `D`, as in [`Self::Chain`].
+        eventless_depth: usize,
+        /// `r`: the most the microstep one internal event starts can enqueue,
+        /// summed over every transition that takes it.
+        per_internal_event: usize,
+        /// `L`: the most internal events one chain holds after its first, each
+        /// raised by the microstep the one before started.
+        cascade_depth: usize,
+    },
 }
 
 impl InternalQueueBound {
@@ -244,6 +285,23 @@ impl InternalQueueBound {
                 "Proven depth {bound}: one microstep enqueues at most {per_microstep} internal \
                  event(s), and at most 1 + {eventless_depth} microstep(s) run before the first \
                  internal event is taken, so {per_microstep} x (1 + {eventless_depth}) = {bound}."
+            ),
+            Self::Proven {
+                bound,
+                case:
+                    ProvenCase::Cascade {
+                        per_microstep,
+                        eventless_depth,
+                        per_internal_event,
+                        cascade_depth,
+                    },
+            } => format!(
+                "Proven depth {bound}: one microstep enqueues at most {per_microstep} internal \
+                 event(s), and at most 1 + {eventless_depth} microstep(s) run before the first \
+                 internal event is taken; each internal event taken starts a microstep that \
+                 enqueues at most {per_internal_event} more, along chains of at most \
+                 {cascade_depth} such event(s), so {per_microstep} x (1 + {eventless_depth}) x \
+                 {per_internal_event}^{cascade_depth} = {bound}."
             ),
             Self::NotProven { reason } => {
                 format!("No depth is proven, so it is the external queue's: {reason}.")
@@ -292,6 +350,24 @@ impl Cost {
     fn worst(self) -> usize {
         self.completes.max(self.ends)
     }
+}
+
+/// What one microstep can put on the internal queue.
+#[derive(Debug, Default)]
+struct Enqueued {
+    /// At most this many events.
+    count: usize,
+    /// The events, by name, the error events among them.
+    events: BTreeSet<String>,
+}
+
+/// What the internal events a macrostep takes can raise in turn, where some
+/// can: the most one starts a microstep that enqueues, and the longest chain
+/// of internal events each raised by the one before, after its first.
+#[derive(Debug, Clone, Copy)]
+struct InternalChains {
+    per_internal_event: usize,
+    cascade_depth: usize,
 }
 
 /// One walk of a document, collecting what the bound needs.
@@ -394,22 +470,51 @@ impl<'m> Analysis<'m> {
                 case: ProvenCase::NothingRaises,
             });
         }
-        self.internal_events_settle()?;
+        let cascade = self.internal_events_settle()?;
         let eventless_depth = self.eventless_depth()?;
-        let bound = per_microstep
-            .checked_mul(eventless_depth.saturating_add(1))
+        let before_first_dequeue = per_microstep.checked_mul(eventless_depth.saturating_add(1));
+        let Some(InternalChains {
+            per_internal_event,
+            cascade_depth,
+        }) = cascade
+        else {
+            let bound = before_first_dequeue
+                .filter(|bound| *bound <= usize::from(u16::MAX))
+                .ok_or_else(|| {
+                    format!(
+                        "{per_microstep} x (1 + {eventless_depth}) is more than a queue counts \
+                         (65535)"
+                    )
+                })?;
+            return Ok(InternalQueueBound::Proven {
+                bound,
+                case: ProvenCase::Chain {
+                    per_microstep,
+                    eventless_depth,
+                },
+            });
+        };
+        let bound = before_first_dequeue
+            .zip(
+                u32::try_from(cascade_depth)
+                    .ok()
+                    .and_then(|depth| per_internal_event.checked_pow(depth)),
+            )
+            .and_then(|(queued, growth)| queued.checked_mul(growth))
             .filter(|bound| *bound <= usize::from(u16::MAX))
             .ok_or_else(|| {
                 format!(
-                    "{per_microstep} x (1 + {eventless_depth}) is more than a queue counts \
-                     (65535)"
+                    "{per_microstep} x (1 + {eventless_depth}) x \
+                     {per_internal_event}^{cascade_depth} is more than a queue counts (65535)"
                 )
             })?;
         Ok(InternalQueueBound::Proven {
             bound,
-            case: ProvenCase::Chain {
+            case: ProvenCase::Cascade {
                 per_microstep,
                 eventless_depth,
+                per_internal_event,
+                cascade_depth,
             },
         })
     }
@@ -781,14 +886,17 @@ impl<'m> Analysis<'m> {
         fallible.saturating_mul(MicrostepBounds::of(self.model).enabled)
     }
 
-    /// A dequeued internal event puts nothing more on the queue: no transition
-    /// takes an event the internal queue can hold, so a dequeued one starts no
-    /// microstep; or every transition that takes one starts a microstep that
-    /// enqueues nothing ([`microstep_raises`](Self::microstep_raises)), no
-    /// eventless microstep, which can follow it, enqueues anything, and no
-    /// guard asked for it can fail. Either way the queue holds at most what the
-    /// microsteps before the first dequeue put on it.
-    fn internal_events_settle(&mut self) -> Result<(), String> {
+    /// What a dequeued internal event can put on the queue. Nothing, `None`:
+    /// no transition takes an event the internal queue can hold, so a dequeued
+    /// one starts no microstep; or every transition that takes one starts a
+    /// microstep that enqueues nothing ([`microstep_enqueues`](Self::microstep_enqueues)).
+    /// Otherwise the most one such microstep enqueues and the longest chain of
+    /// internal events each raised by the one before, where none can lead back
+    /// to an event before it. Either way no eventless microstep, which can
+    /// follow the microstep of an internal event, may enqueue anything, and no
+    /// guard asked for one may fail, so what follows a dequeue is that
+    /// microstep's alone.
+    fn internal_events_settle(&mut self) -> Result<Option<InternalChains>, String> {
         let model = self.model;
         let errors = ERROR_EVENTS
             .iter()
@@ -797,31 +905,40 @@ impl<'m> Analysis<'m> {
         let held: Vec<String> = self.held.iter().cloned().chain(errors).collect();
         // Each transition that takes an event the queue can hold, in words.
         let mut taking: Vec<String> = Vec::new();
+        // What the microstep a dequeued event starts can enqueue, for each
+        // event the queue can hold: summed over every transition that takes
+        // it, which one microstep may select together.
+        let mut raised: Vec<Enqueued> = std::iter::repeat_with(Enqueued::default)
+            .take(held.len())
+            .collect();
         for (id, state) in &model.states {
             for transition in &state.transitions {
                 if transition.event.is_empty() {
                     continue;
                 }
-                let Some(name) = held.iter().find(|name| {
-                    transition.matches_any_event || attribute_matches(&transition.event, name)
-                }) else {
+                let taken: Vec<usize> = (0..held.len())
+                    .filter(|&event| {
+                        transition.matches_any_event
+                            || attribute_matches(&transition.event, &held[event])
+                    })
+                    .collect();
+                let Some(&first) = taken.first() else {
                     continue;
                 };
-                let takes = format!(
-                    "the transition of `{id}` on `{}` takes `{name}`, an event the internal \
+                taking.push(format!(
+                    "the transition of `{id}` on `{}` takes `{}`, an event the internal \
                      queue can hold",
-                    transition.event
-                );
-                if self.microstep_raises(id, transition)? {
-                    return Err(format!(
-                        "{takes}, so an internal event can start a microstep that raises more"
-                    ));
+                    transition.event, held[first]
+                ));
+                let enqueued = self.microstep_enqueues(id, transition)?;
+                for event in taken {
+                    raised[event].count = raised[event].count.saturating_add(enqueued.count);
+                    raised[event].events.extend(enqueued.events.iter().cloned());
                 }
-                taking.push(takes);
             }
         }
         let Some(takes) = taking.first() else {
-            return Ok(());
+            return Ok(None);
         };
         for (id, state) in &model.states {
             for eventless in state.transitions.iter().filter(|t| t.event.is_empty()) {
@@ -839,28 +956,99 @@ impl<'m> Analysis<'m> {
                  error.execution each time an internal event is taken"
             ));
         }
-        Ok(())
+        let per_internal_event = raised.iter().map(|event| event.count).max().unwrap_or(0);
+        if per_internal_event == 0 {
+            return Ok(None);
+        }
+        // Each event the queue can hold leads to the events the microstep it
+        // starts raises. Every one of those was gathered by the walk of the
+        // whole document before this one, so each is among `held`.
+        let next: Vec<Vec<usize>> = raised
+            .iter()
+            .map(|event| {
+                event
+                    .events
+                    .iter()
+                    .filter_map(|name| held.iter().position(|known| known == name))
+                    .collect()
+            })
+            .collect();
+        let mut longest: Vec<Option<usize>> = vec![None; held.len()];
+        let mut on_path = vec![false; held.len()];
+        let mut cascade_depth = 0usize;
+        for start in 0..held.len() {
+            let chain = longest_chain(start, &next, &mut longest, &mut on_path).map_err(|at| {
+                format!(
+                    "an internal event `{}` starts a microstep that raises more, and what that \
+                     raises leads back to it, so the internal events of one macrostep are not \
+                     bounded",
+                    held[at]
+                )
+            })?;
+            cascade_depth = cascade_depth.max(chain - 1);
+        }
+        Ok(Some(InternalChains {
+            per_internal_event,
+            cascade_depth,
+        }))
     }
 
     /// Whether a microstep that takes `transition`, written in `source`, can
-    /// put an event on the internal queue: its content, the `<onexit>`,
-    /// `<onentry>` and `<initial>` content of every state below its domain
-    /// ([`Tree::transition_domain`]), which it can exit or enter, the default
-    /// content of a `<history>` of one of them or of the domain, and the
-    /// `done.state` event and the `<donedata>` errors of a `<final>` among
-    /// them. Every state below the domain is counted, entered or not, so the
-    /// answer can only overcount. A transition with no target exits and enters
-    /// nothing.
+    /// put an event on the internal queue
+    /// ([`microstep_enqueues`](Self::microstep_enqueues)).
     fn microstep_raises(
         &mut self,
         source: &str,
         transition: &crate::model::Transition,
     ) -> Result<bool, String> {
-        if self.transition(transition)? > 0 {
-            return Ok(true);
+        Ok(self.microstep_enqueues(source, transition)?.count > 0)
+    }
+
+    /// What a microstep that takes `transition`, written in `source`, can put
+    /// on the internal queue: its content, the `<onexit>`, `<onentry>` and
+    /// `<initial>` content of every state below its domain
+    /// ([`Tree::transition_domain`]), which it can exit or enter, the default
+    /// content of a `<history>` of one of them or of the domain, and the
+    /// `done.state` events and the `<donedata>` errors of a `<final>` it can
+    /// enter ([`Tree::entered`]). Every state below the domain is counted,
+    /// entered or not, so the answer can only overcount. A transition with no
+    /// target exits and enters nothing. The events it names are gathered apart
+    /// from the document's and added to them.
+    fn microstep_enqueues(
+        &mut self,
+        source: &str,
+        transition: &crate::model::Transition,
+    ) -> Result<Enqueued, String> {
+        let document_held = std::mem::take(&mut self.held);
+        let document_raises_error = std::mem::replace(&mut self.may_raise_error, false);
+        let count = self.microstep_count(source, transition);
+        let mut events = std::mem::replace(&mut self.held, document_held);
+        self.held.extend(events.iter().cloned());
+        if self.may_raise_error {
+            events.extend(
+                ERROR_EVENTS
+                    .iter()
+                    .filter(|name| self.model.events.contains(**name))
+                    .map(|name| (*name).to_string()),
+            );
         }
+        self.may_raise_error |= document_raises_error;
+        Ok(Enqueued {
+            count: count?,
+            events,
+        })
+    }
+
+    /// The most a microstep that takes `transition`, written in `source`, can
+    /// enqueue ([`microstep_enqueues`](Self::microstep_enqueues)).
+    fn microstep_count(
+        &mut self,
+        source: &str,
+        transition: &crate::model::Transition,
+    ) -> Result<usize, String> {
+        let mut count = self.transition(transition)?;
         if transition.targets.is_empty() {
-            return Ok(false);
+            return Ok(count);
         }
         let model = self.model;
         let tree = Tree::of(model);
@@ -871,35 +1059,53 @@ impl<'m> Analysis<'m> {
                 continue;
             };
             for block in state.on_entry_blocks.iter().chain(&state.on_exit_blocks) {
-                if self.block(block)? > 0 {
-                    return Ok(true);
-                }
+                count = count.saturating_add(self.block(block)?);
             }
-            if self.block(&state.initial_transition_actions)? > 0 {
-                return Ok(true);
-            }
-            if state.is_final {
-                // A `<final>` below a state raises `done.state` for it as it
-                // is entered.
-                if state.parent.is_some() {
-                    return Ok(true);
-                }
-                if let Some(data) = &state.donedata {
-                    if self.donedata(data) > 0 {
-                        return Ok(true);
-                    }
-                }
+            count = count.saturating_add(self.block(&state.initial_transition_actions)?);
+        }
+        // A `<final>` raises its `done.state` events and its `<donedata>`
+        // errors as it is entered, and the microstep that only exits it raises
+        // neither.
+        for id in tree.entered(domain, &transition.targets) {
+            let Some(state) = model.states.get(id).filter(|state| state.is_final) else {
+                continue;
+            };
+            count = count.saturating_add(self.done_raised(state));
+            if let Some(data) = &state.donedata {
+                count = count.saturating_add(self.donedata(data));
             }
         }
         for history in model.history_states.values() {
             let parent = history.parent.as_str();
-            if (domain == Some(parent) || below.contains(&parent))
-                && self.block(&history.default_actions)? > 0
-            {
-                return Ok(true);
+            if domain == Some(parent) || below.contains(&parent) {
+                count = count.saturating_add(self.block(&history.default_actions)?);
             }
         }
-        Ok(false)
+        Ok(count)
+    }
+
+    /// The `done.state` events entering `state`, a `<final>`, raises, each
+    /// held by its name: one for its parent when it is below a state, and one
+    /// for the `<parallel>` above that parent, which completes when its
+    /// regions are all in a `<final>`.
+    fn done_raised(&mut self, state: &crate::model::State) -> usize {
+        let Some(parent) = state.parent.as_deref() else {
+            return 0;
+        };
+        self.held.insert(format!("done.state.{parent}"));
+        let model = self.model;
+        let parallel = model
+            .states
+            .get(parent)
+            .and_then(|parent| parent.parent.as_deref())
+            .filter(|above| model.states.get(*above).is_some_and(|s| s.is_parallel));
+        match parallel {
+            Some(parallel) => {
+                self.held.insert(format!("done.state.{parallel}"));
+                2
+            }
+            None => 1,
+        }
     }
 
     /// `D`: the most eventless transitions one chain of microsteps can take.
@@ -1622,6 +1828,9 @@ mod tests {
             .transition("s", on("go", "f", Vec::new()));
         assert_eq!(doc.bound(), chain(1, 0));
 
+        // The transition that takes the done event exits `f` and enters
+        // `after`: a `<final>` raises as it is entered, so the microstep the
+        // done event starts raises nothing.
         let taken = Doc::new()
             .state("c", None)
             .state("s", Some("c"))
@@ -1629,7 +1838,175 @@ mod tests {
             .state("after", None)
             .transition("s", on("go", "f", Vec::new()))
             .transition("c", on("done.state.c", "after", Vec::new()));
-        not_proven_because(&taken.bound(), "done.state.c");
+        assert_eq!(taken.bound(), chain(1, 0));
+    }
+
+    /// A done event whose transition enters another `<final>` raises that
+    /// one's parent's done event, which leads nowhere further: the chain is
+    /// one long, and each internal event taken enqueues at most one more,
+    /// so the queue never holds more than the first microstep raised.
+    #[test]
+    fn a_chain_of_done_events_is_bounded_by_its_length() {
+        let doc = Doc::new()
+            .state("outer", None)
+            .state("inner", Some("outer"))
+            .state("a", Some("inner"))
+            .final_state("inner_done", Some("inner"))
+            .final_state("outer_done", Some("outer"))
+            .state("after", None)
+            .transition("a", on("go", "inner_done", Vec::new()))
+            .transition("outer", on("done.state.inner", "outer_done", Vec::new()))
+            .transition("outer", on("done.state.outer", "after", Vec::new()));
+        let bound = doc.bound();
+        assert_eq!(
+            bound,
+            InternalQueueBound::Proven {
+                bound: 2,
+                case: ProvenCase::Cascade {
+                    per_microstep: 2,
+                    eventless_depth: 0,
+                    per_internal_event: 1,
+                    cascade_depth: 1,
+                },
+            }
+        );
+        assert!(
+            bound.basis().contains("2 x (1 + 0) x 1^1 = 2"),
+            "{}",
+            bound.basis()
+        );
+    }
+
+    /// A done event whose transition enters a `<final>` of the same state
+    /// raises that done event again: no chain of them is bounded.
+    #[test]
+    fn a_done_event_that_raises_itself_is_not_proven() {
+        let doc = Doc::new()
+            .state("c", None)
+            .state("s", Some("c"))
+            .final_state("f", Some("c"))
+            .transition("s", on("go", "f", Vec::new()))
+            .transition("c", on("done.state.c", "f", Vec::new()));
+        not_proven_because(
+            &doc.bound(),
+            "`done.state.c` starts a microstep that raises more",
+        );
+    }
+
+    /// A `<final>` of a region raises its region's done event and, the
+    /// `<parallel>` above it completing, the `<parallel>`'s: the microstep that
+    /// enters it enqueues both.
+    #[test]
+    fn a_final_of_a_region_raises_its_regions_done_event_and_its_parallels() {
+        let doc = Doc::new()
+            .state("idle", None)
+            .parallel("p", None)
+            .state("r1", Some("p"))
+            .state("r1a", Some("r1"))
+            .final_state("r1f", Some("r1"))
+            .state("r2", Some("p"))
+            .transition("idle", on("go", "", vec![raise("x")]))
+            .transition("idle", on("x", "r1f", Vec::new()));
+        assert_eq!(
+            doc.bound(),
+            InternalQueueBound::Proven {
+                bound: 6,
+                case: ProvenCase::Cascade {
+                    per_microstep: 3,
+                    eventless_depth: 0,
+                    per_internal_event: 2,
+                    cascade_depth: 1,
+                },
+            }
+        );
+    }
+
+    /// An internal event whose microstep raises two, one of which raises one
+    /// more: each generation is at most twice the one before, and the second
+    /// is the last that raises, so the first microstep's four can grow to
+    /// `4 x 2^2`.
+    #[test]
+    fn internal_events_that_raise_more_grow_the_bound_by_each_generation() {
+        let doc = Doc::new()
+            .state("a", None)
+            .state("b", None)
+            .state("c", None)
+            .transition("a", on("go", "b", vec![raise("x")]))
+            .transition("b", on("x", "c", vec![raise("y"), raise("z")]))
+            .transition("c", on("y", "", vec![raise("w")]));
+        assert_eq!(
+            doc.bound(),
+            InternalQueueBound::Proven {
+                bound: 16,
+                case: ProvenCase::Cascade {
+                    per_microstep: 4,
+                    eventless_depth: 0,
+                    per_internal_event: 2,
+                    cascade_depth: 2,
+                },
+            }
+        );
+    }
+
+    /// Every transition that takes one event can be selected in one
+    /// microstep, so what they enqueue is summed for that event.
+    #[test]
+    fn the_transitions_that_take_one_internal_event_are_summed() {
+        let doc = Doc::new()
+            .state("a", None)
+            .state("b", None)
+            .transition("a", on("go", "", vec![raise("x")]))
+            .transition("a", on("x", "", vec![raise("y")]))
+            .transition("b", on("x", "", vec![raise("z")]));
+        match doc.bound() {
+            InternalQueueBound::Proven {
+                case:
+                    ProvenCase::Cascade {
+                        per_internal_event,
+                        cascade_depth,
+                        ..
+                    },
+                ..
+            } => assert_eq!((per_internal_event, cascade_depth), (2, 1)),
+            other => panic!("expected a cascade, got {other:?}"),
+        }
+    }
+
+    /// What a transition enters: the states from its target up to its domain,
+    /// every state below the target, and every region of a `<parallel>` among
+    /// them; a `<history>` target stands for its parent's subtree. What it
+    /// only exits is not among them.
+    #[test]
+    fn a_microstep_enters_its_targets_path_and_what_lies_below_it() {
+        let mut doc = Doc::new()
+            .state("c", None)
+            .state("s", Some("c"))
+            .final_state("f", Some("c"))
+            .parallel("p", None)
+            .state("r1", Some("p"))
+            .final_state("r1f", Some("r1"))
+            .state("r2", Some("p"))
+            .state("r2a", Some("r2"))
+            .state("h_parent", None)
+            .state("h_child", Some("h_parent"));
+        doc.model.history_states.insert(
+            "h".to_string(),
+            crate::model::HistoryInfo {
+                parent: "h_parent".to_string(),
+                ..crate::model::HistoryInfo::default()
+            },
+        );
+        let tree = Tree::of(&doc.model);
+        assert_eq!(tree.entered(None, &["s".to_string()]), ["c", "s"]);
+        assert_eq!(tree.entered(Some("c"), &["s".to_string()]), ["s"]);
+        assert_eq!(
+            tree.entered(None, &["r1".to_string()]),
+            ["p", "r1", "r1f", "r2", "r2a"]
+        );
+        assert_eq!(
+            tree.entered(None, &["h".to_string()]),
+            ["h_child", "h_parent"]
+        );
     }
 
     /// A `<parallel>` completes once in a microstep; each region that is a

@@ -151,16 +151,79 @@ PY
 # starts a microstep that raises again, and the depth is an undercount.
 mutation_case "a transition on an internal event is not refused" <<'PY'
 edit("sce-build/src/internal_queue_bound.rs",
-     r'''        self.internal_events_settle()?;''',
-     r'''        let _ = self.internal_events_settle();''')
+     r'''        let cascade = self.internal_events_settle()?;''',
+     r'''        let cascade = self.internal_events_settle().unwrap_or(None);''')
 PY
 
 # The microstep a transition on a raised event starts is taken to enqueue
 # nothing, so one whose entry raises again is given a depth.
 mutation_case "the microstep an internal event starts is not judged" <<'PY'
 edit("sce-build/src/internal_queue_bound.rs",
-     r'''                if self.microstep_raises(id, transition)? {''',
-     r'''                if self.microstep_raises(id, transition)? && false {''')
+     r'''                let enqueued = self.microstep_enqueues(id, transition)?;''',
+     r'''                let enqueued = Enqueued {
+                    count: 0,
+                    ..self.microstep_enqueues(id, transition)?
+                };''')
+PY
+
+# What the transitions that take one internal event enqueue is the most of
+# one of them, though one microstep can select them all.
+mutation_case "the transitions on one internal event are not summed" <<'PY'
+edit("sce-build/src/internal_queue_bound.rs",
+     r'''                    raised[event].count = raised[event].count.saturating_add(enqueued.count);''',
+     r'''                    raised[event].count = raised[event].count.max(enqueued.count);''')
+PY
+
+# A chain of internal events that leads back to one before it is given the
+# length of one pass, and the queue it grows without end a depth.
+mutation_case "a cycle of internal events is not refused" <<'PY'
+edit("sce-build/src/internal_queue_bound.rs",
+     r'''            let chain = longest_chain(start, &next, &mut longest, &mut on_path).map_err(|at| {''',
+     r'''            let chain = Ok::<usize, usize>(1).map_err(|at| {''')
+PY
+
+# Each generation of internal events is counted once, not as a multiple of the
+# one before it.
+mutation_case "the generations of internal events do not grow the bound" <<'PY'
+edit("sce-build/src/internal_queue_bound.rs",
+     r'''                    .and_then(|depth| per_internal_event.checked_pow(depth)),''',
+     r'''                    .map(|_| per_internal_event),''')
+PY
+
+# A `<final>`'s done events are not counted where a microstep enters it, so a
+# chain of done events is given the depth of none.
+mutation_case "an entered final's done events are not counted" <<'PY'
+edit("sce-build/src/internal_queue_bound.rs",
+     r'''            count = count.saturating_add(self.done_raised(state));''',
+     r'''            let _ = self.done_raised(state);''')
+PY
+
+# A region's `<final>` raises its region's done event and not its
+# `<parallel>`'s.
+mutation_case "a region's final does not raise its parallel's done event" <<'PY'
+edit("sce-build/src/internal_queue_bound.rs",
+     r'''            Some(parallel) => {
+                self.held.insert(format!("done.state.{parallel}"));
+                2''',
+     r'''            Some(parallel) => {
+                self.held.insert(format!("done.state.{parallel}"));
+                1''')
+PY
+
+# A `<final>` a microstep only exits is counted as if entered: an overcount,
+# which keeps a done event's own transition from a depth.
+mutation_case "a final a microstep exits is counted as entered" <<'PY'
+edit("sce-build/src/internal_queue_bound.rs",
+     r'''        for id in tree.entered(domain, &transition.targets) {''',
+     r'''        for id in below.iter().copied() {''')
+PY
+
+# The other regions of a `<parallel>` a microstep enters are not entered, so
+# a `<final>` among them raises nothing.
+mutation_case "a parallel's other regions are not entered" <<'PY'
+edit("sce-build/src/bound_reading.rs",
+     r'''                if row.is_some_and(|row| row.is_parallel) {''',
+     r'''                if row.is_some_and(|row| row.is_parallel) && false {''')
 PY
 
 # An eventless transition that raises, which can follow the microstep of an
