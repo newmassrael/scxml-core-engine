@@ -1,77 +1,134 @@
 # ADR 0176 — The repository a consumer pins holds no submodule, and the C++ build fetches its third-party sources by hash
 
 - Status: Proposed (2026-12-01) under the owner's standing rule (the most long-term correct, textbook structure, cost
-  ignored; decided, not asked). Raised by a downstream consumer on 2026-12-01.
+  ignored; decided, not asked). Raised by a downstream consumer on 2026-12-01. Revised the same day after a review of
+  every reader of `third_party/` (section "Review"): the record is data every build system reads, sources live in a
+  content-addressed store, a gate never fetches (ADR 0145), and committed upstream code is held to its release.
 - Date: 2026-12-01
-- Related: ADR 0097 (generated code is a build output, not committed), ADR 0145 (gates run in pulled images), ADR 0023
-  (a repository that takes SCE as a submodule at one revision).
+- Related: ADR 0145 (a gate's inputs come from an image addressed by its content, never fetched at job time),
+  ADR 0097 (generated code is a build output, not committed), ADR 0023 (a repository that takes SCE as a submodule).
 
 ## Context
 
 SCE holds four git submodules, all under `third_party/`: `cpp-httplib`, `pugixml`, `quickjs` and `spdlog`. Two
-more third-party trees, `lua` and `nlohmann_json`, are committed files.
-
-Only the C++ build reads the submodules. `CMakeLists.txt` adds them with `sce_add_vendored_subdirectory`
-(`cmake/SCEVendoredSubdirectory.cmake`) and reads `third_party/cpp-httplib/cmake`. The licence bundle ships their
-`LICENSE` files, and a few `sce-build` tests compile C++ against `third_party/spdlog/include` and
-`third_party/pugixml/src`. No Rust crate's sources or `build.rs` reads any of them.
+more upstream trees are committed as files: `lua` (Lua 5.4.6, its `src/` less the two programs, with a
+`CMakeLists.txt` SCE wrote) and `nlohmann_json` (the single header of release 3.11.3, byte for byte).
 
 QuickJS-ng holds a submodule of its own, `test262` (the ECMAScript conformance suite, tens of thousands of files),
 marked `shallow = true` and `update = none`. `git submodule update --recursive` honours both and never checks it out.
 
-A Rust consumer that depends on SCE through git, directly or through a crate that takes SCE as a submodule, is fetched
-by cargo, and cargo checks out every submodule recursively, with their history. It has no setting to stop that, and
-it does not read `update = none`. The consumer that raised this measured 20 GB and 25 minutes for one fetch, nearly
-all of it `test262`. It now builds from a snapshot in its own gate, and every other consumer would have to do the same.
+A package manager that pins SCE by git checks out every submodule recursively, with history, and reads neither
+setting: cargo has no switch for it, and SwiftPM does the same. A consumer that depends on SCE's Rust crates through
+git (directly, or through a crate that takes SCE as a submodule) measured 20 GB and 25 minutes for one fetch, nearly
+all of it `test262`, and now builds from a snapshot in its own gate. No Rust crate reads any of the four
+submodules; the C++ build, the Kotlin JNI builds, the Bazel rule, the embed packager, the licence bundle and a few
+`sce-build` tests that compile C++ do.
 
 The defect is SCE's: the tree a consumer pins carries sources that no build of that consumer reads, and the way they
-are carried (a submodule) makes the consumer's tool fetch them, and what they hold, whether or not it builds C++.
+are carried makes the consumer's tool fetch them and everything they in turn hold.
+
+## Review
+
+The first draft of this record (a CMake file of `FetchContent_Declare` calls, a cache for offline builds) was held
+against every reader of `third_party/` on main. Four of its choices did not survive:
+
+- **The record was CMake.** Bazel (`scripts/sce_repo.bzl`), Gradle, the embed packager, the licence gates and the
+  Rust tests read the same sources, and a CMake file is a record only CMake can read. Each would have spelled the
+  paths, versions and hashes again.
+- **The cache was an optimisation.** ADR 0145 holds that a gate's verdict is never decided by the network. A
+  configure that downloads when the cache misses is the job-time fetch that record removed for packages.
+- **Each build directory extracted its own copy.** Five build trees and the tests would each unpack the same archive,
+  and the tests, which run no configure, had no copy to find.
+- **`lua` was kept because SCE wrote its `CMakeLists.txt`.** That is not a reason upstream code sits in the
+  history. The reason it must is SwiftPM: `backends/swift/runtime` builds Lua's C sources from the tree, and a Swift
+  package can run no fetch. A committed upstream copy then needs what the fetched ones get, a record of what it is
+  and a check that it is that; `lua.h` and `luaconf.h` carry a QNX `__SRCVERSION` trailer the release does not.
 
 ## Decision
 
 ### D1. SCE holds no git submodule
 
-`.gitmodules` is removed, and with it the four gitlinks. A checkout of any SCE revision, by git, by cargo or by a
+`.gitmodules` and the four gitlinks are removed. A checkout of any SCE revision, by git, cargo, SwiftPM or a
 consumer's submodule, is SCE's own committed files and nothing else.
 
-### D2. The C++ build fetches each third-party source by a pinned archive and its hash
+### D2. One record, as data, names every upstream source
 
-One file, `cmake/SCEThirdParty.cmake`, is the record of every third-party source the C++ build takes from upstream:
-for each, its name, the upstream revision, the URL of that revision's source archive and the archive's SHA-256. The
-C++ build declares each with `FetchContent_Declare(<name> URL <archive> URL_HASH SHA256=<hash>)` and adds it with
-`sce_add_vendored_subdirectory` as now, so its warning flags stay its authors'.
+`third_party/dependencies.json` is the one record of every upstream source any SCE build reads. Each entry names the
+dependency, its upstream version, the URLs of one archive (tried in order, so a mirror can lead), the archive's
+SHA-256, the directory the archive wraps its tree in, and the licence files inside it. An entry's `form` is
+`fetched` or `committed`; a committed entry also names the directory of the tree that holds the copy.
 
-- An archive of a revision carries none of that project's submodules, so `test262` is never fetched by anyone.
-- A changed or substituted archive fails the hash, and the build stops naming the dependency.
-- A revision bump is one edit of that file: revision, URL and hash, reviewed as one line each.
-- The three sites that read `third_party/<name>` today (the C++ build, the licence bundle and the `sce-build` tests
-  that compile C++) read the fetched source directory instead. The tests take it from one helper that reads the same
-  record, so no test spells a third-party path of its own.
+Every reader takes the record as data: CMake with `string(JSON)`, Bazel with `json.decode`, the Python gates
+with `json`, and no reader spells a version, URL or hash of its own. A version bump is one edit of one entry.
 
-### D3. A build that cannot reach the network builds from a cache of the same archives
+The archive is the upstream release asset where the project publishes one (`nlohmann_json`'s `json.tar.xz`,
+Lua's `lua-5.4.6.tar.gz`), else GitHub's archive of the pinned commit. GitHub has committed to keeping those bytes stable; should they change, the hash refuses
+them, and a mirror URL put ahead of upstream serves the bytes the store already holds. An archive
+of a commit holds none of that project's submodules, so `test262` is fetched by no one.
 
-`FETCHCONTENT_FULLY_DISCONNECTED` builds take the archives from a source cache keyed by their hashes. The build
-hosts and the images of ADR 0145 carry the cache filled from `cmake/SCEThirdParty.cmake`, and CI restores it keyed by
-that file's digest. A missing archive in a disconnected build is a configure error that names the dependency and the
-hash, never a fallback to another copy.
+### D3. Sources live in one content-addressed store
 
-### D4. Third-party trees SCE does not build itself follow the same record
+`cmake/SCEThirdParty.cmake` is the one implementation of fetching. `sce_third_party_populate(<name>)` makes sure
+the store holds the archive, under its SHA-256, and its tree, unpacked once into a directory named by that hash, and
+answers the tree's path. The store is `SCE_THIRD_PARTY_STORE` (by default `$XDG_CACHE_HOME/sce/third-party`). A
+download is checked against the hash before it is kept, and an archive is unpacked beside its place and renamed into
+it, so a directory in the store, once there, is whole and never changes, and every build tree, worktree and test on
+a machine shares it (as Go's module cache is shared).
 
-`nlohmann_json` is upstream code committed as files. It moves to `cmake/SCEThirdParty.cmake` like the four
-submodules, so every upstream source is pinned and checked one way. `lua` stays committed: SCE wrote its
-`CMakeLists.txt` and builds it with SCE's own flags (`cmake/SCEVendoredSubdirectory.cmake`), so it is SCE's build of
-those sources, not a vendored project.
+The same file runs in script mode (`cmake -P cmake/SCEThirdParty.cmake`) to populate every entry or one, and to
+print a tree's path, for a reader that runs no configure.
+
+With `SCE_THIRD_PARTY_OFFLINE` set, nothing is downloaded: an archive the store does not hold is an error that
+names the dependency, its version and its hash.
+
+### D4. The C++ build takes a source as a FetchContent declaration of the store's tree
+
+`sce_third_party(<name>)` populates the store and declares `FetchContent_Declare(<name> SOURCE_DIR <tree>)`. A
+project that adds SCE below its own and has declared the same name first keeps its own declaration, so one copy of a
+dependency serves both; a package manager's dependency provider, and `FETCHCONTENT_SOURCE_DIR_<NAME>`, are honoured
+as CMake defines them. A dependency built with its own `CMakeLists.txt` is added with the vendored-flags wrapper of
+`cmake/SCEVendoredSubdirectory.cmake`, as now.
+
+### D5. A gate never fetches
+
+Per ADR 0145, a gate's inputs come from its image. Each image that builds C++ fills a store at image build from
+`third_party/dependencies.json` and `cmake/SCEThirdParty.cmake`, both in its build context, so the image's digest
+moves with the record, and sets `SCE_THIRD_PARTY_STORE` to it and `SCE_THIRD_PARTY_OFFLINE`. A dependency
+bump is then a new image, built once and pulled after, like a package bump. A workstation or a build machine run
+outside an image populates its own store once and works offline after.
+
+### D6. Committed upstream code is held to its release
+
+`lua` stays committed because SwiftPM builds it from the tree. Its entry is `committed`: it names the release
+archive and hash like a fetched one, and a test holds each committed file equal to the file of that name in the
+release's tree. The QNX trailers are removed. `nlohmann_json`, which only the C++ builds read, becomes `fetched`.
+
+### D7. Every reader goes through the record
+
+- The C++ build (`sce/CMakeLists.txt`, `tests/CMakeLists.txt`, `backends/c/tests`, the C++ forge-runtime
+  conformance tree) and the Kotlin JNI builds call `sce_third_party`; Gradle passes no source path.
+- The Bazel rule downloads each entry with `ctx.download_and_extract` and its hash, into Bazel's own repository
+  cache.
+- The embed packager and its manifest copy and pin the store's trees by the record; the licence bundle and its
+  gates read each entry's licence files from it.
+- The `sce-build` tests that compile C++ ask the script mode for a tree's path.
+- The submodule preflight (`scripts/lib/require_submodules.sh`, `submodule_needs` in the gate table) and
+  `bx.toml`'s `tracked+submodules` go: nothing is left for them to check or send.
 
 ## Alternatives considered
 
 - **Leave the submodules, and let each consumer snapshot.** Every consumer pays the fetch or repeats the workaround,
   and the next nested submodule upstream adds reaches all of them again. Refused.
-- **Point `third_party/quickjs` at a fork without `test262`.** It removes the largest cost, but SCE then maintains a
-  fork to follow upstream, and the other three submodules still reach every Rust consumer that builds no C++.
-  Refused.
-- **Commit the upstream sources as files, as `nlohmann_json` is now.** It stops the recursion, but upstream code
-  then enters SCE's history: a version bump is a diff of the whole project, and the sources still reach every
-  consumer that builds no C++. Refused; D4 moves `nlohmann_json` the other way.
+- **Point `third_party/quickjs` at a fork without `test262`.** SCE then maintains a fork, and the other three
+  submodules still reach every consumer that builds no C++. Refused.
+- **Commit every upstream source as files.** It stops the recursion, but upstream code enters SCE's history, a
+  version bump is a diff of a whole project, and the sources reach every consumer that builds none of them. Kept only
+  where a package manager that runs no fetch must find the files (D6).
+- **`FetchContent` with a URL in each build tree, and a cache beside it.** Each tree unpacks its own copy, a reader
+  without a configure has none, and a cache miss fetches at job time. Refused for D3 and D5.
+- **A C++ package manager (vcpkg, Conan) or Nix.** Each pins and hashes as D2 and D3 do, and Nix also seals the
+  build. Each is a second build system every lane, image and consumer would have to carry, for five dependencies.
+  D4 keeps CMake's dependency-provider seam, so a consumer that uses one can supply SCE's dependencies through it.
 - **Publish the Rust crates to a registry, or move them to a repository of their own.** A registry package holds only
   its crate's files and is the textbook way for a Rust consumer to depend on a library, but the owner chose a git pin
   for consumers, and a split repository loses the single commit that changes a generator, its runtime and every lane
@@ -80,9 +137,9 @@ those sources, not a vendored project.
 ## Order of work
 
 1. This record, Proposed.
-2. `cmake/SCEThirdParty.cmake` with the four submodules and `nlohmann_json`; the C++ build, the licence bundle and
-   the `sce-build` tests read the fetched directories; the gitlinks and `.gitmodules` removed in the same commit.
-3. The source cache: the build hosts and the ADR 0145 images carry it, CI restores it, and a disconnected configure
-   with a missing archive fails naming it. A test runs a disconnected configure against the filled cache.
-4. The tools that sync submodules (`bx` tree sync, `bx-wt new`, the CI `submodules:` settings and the preflight that
-   `sce-build/tests/hook_ci_parity.rs` checks) drop that step, each in its own repository.
+2. `third_party/dependencies.json` and `cmake/SCEThirdParty.cmake` (D2 to D4), with a test of the script mode and
+   of an offline miss; the C++ builds, the Kotlin JNI builds, the Bazel rule, the embed packager and manifest, the
+   licence bundle and gates, and the `sce-build` tests read through it (D7).
+3. The images fill the store and set it offline (D5); the workflows stop checking out submodules.
+4. The gitlinks, `.gitmodules`, the submodule preflight and `tracked+submodules` removed (D1); `nlohmann_json`'s
+   committed copy removed; `lua` restored to its release and held to it by a test (D6).
