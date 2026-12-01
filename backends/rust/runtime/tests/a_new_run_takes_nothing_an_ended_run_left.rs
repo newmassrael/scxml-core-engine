@@ -7,7 +7,9 @@
 // a host that starts the machine again is delivered none of them. And the
 // macrostep the new start begins has its whole budget, whatever the macrostep
 // the ended run was stopped in had spent, while the count of macrosteps stopped
-// at the budget is the engine's over its life.
+// at the budget is the engine's over its life. What the start itself raises
+// before its first state is entered (a `<data>` that fails raises
+// `error.execution` there) is the new run's own, and the new run takes it.
 //
 // Topology, written by hand (no script engine, no hierarchy):
 //     boot (initial)   eventless -> idle
@@ -56,7 +58,11 @@ const IDLE_ON_SPIN: TransitionId = TransitionId(3);
 const SPIN_A_ONWARD: TransitionId = TransitionId(4);
 const SPIN_B_ONWARD: TransitionId = TransitionId(5);
 
-struct LeftoverPolicy;
+/// `raise_at_start` has the datamodel's initialisation raise `leftover`, as a
+/// `<data>` whose expression fails raises `error.execution` there.
+struct LeftoverPolicy {
+    raise_at_start: bool,
+}
 
 impl StatePolicy for LeftoverPolicy {
     type State = St;
@@ -79,6 +85,8 @@ impl StatePolicy for LeftoverPolicy {
     type RunStore = RunStore<{ state_words(6) }, 0, 0>;
     type Configuration = BoundedVec<St, 1>;
     type StartFailure = core::convert::Infallible;
+
+    const NEEDS_DATA_MODEL_INIT: bool = true;
 
     const TABLES: &'static DocumentTables<'static> = &DocumentTables {
         states: &[
@@ -190,6 +198,16 @@ impl StatePolicy for LeftoverPolicy {
     ) -> Self::EventData<'a> {
     }
 
+    fn initialize_data_model(
+        &mut self,
+        engine: &mut EngineState<Self>,
+    ) -> Result<(), Self::StartFailure> {
+        if self.raise_at_start {
+            engine.raise(EventWithMetadata::new(Ev::Leftover));
+        }
+        Ok(())
+    }
+
     fn execute_entry_actions(
         &mut self,
         _state: StateId,
@@ -240,7 +258,9 @@ impl StatePolicy for LeftoverPolicy {
 }
 
 fn started() -> Engine<LeftoverPolicy> {
-    let mut engine = Engine::<LeftoverPolicy>::new(LeftoverPolicy);
+    let mut engine = Engine::<LeftoverPolicy>::new(LeftoverPolicy {
+        raise_at_start: false,
+    });
     let Ok(()) = engine.initialize();
     engine
 }
@@ -299,5 +319,31 @@ fn a_new_run_begins_its_macrostep_with_the_whole_budget() {
         engine.truncated_macrosteps(),
         1,
         "the count is the engine's over its life"
+    );
+}
+
+/// What a start raises while it initialises the datamodel is that run's own:
+/// the start empties what an ended run left before the datamodel, so the event
+/// is taken, at the first start and at a start after a run. The macrostep the
+/// start begins takes `boot`'s eventless transition and then `leftover`, which
+/// moves the machine from `idle` to `moved`.
+#[test]
+fn a_new_run_takes_what_its_own_start_raised() {
+    let mut engine = Engine::<LeftoverPolicy>::new(LeftoverPolicy {
+        raise_at_start: true,
+    });
+    let Ok(()) = engine.initialize();
+    assert_eq!(
+        engine.get_current_state(),
+        St::Moved,
+        "the first start dropped the event its datamodel raised"
+    );
+
+    engine.stop();
+    let Ok(()) = engine.initialize();
+    assert_eq!(
+        engine.get_current_state(),
+        St::Moved,
+        "a start after a run dropped the event its own datamodel raised"
     );
 }

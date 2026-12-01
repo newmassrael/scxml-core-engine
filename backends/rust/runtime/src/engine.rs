@@ -1893,6 +1893,29 @@ impl<P: StatePolicy> Engine<P> {
     }
 
     fn initialize_in_turn(&mut self) -> Result<(), P::StartFailure> {
+        // docs/adr/0132: a run starts with nothing waiting in the delayed-send
+        // queue. What an ended run left is that run's own, which a new run is
+        // not delivered, and the capacity the generator proves counts what one
+        // run arms. The events its internal queue still held are that run's own
+        // for the same reason: a run ends where Appendix D exits the
+        // interpreter, and one that ended in a top-level `<final>` with events
+        // raised, or was stopped in a macrostep its budget cut short, leaves
+        // them there, and a new run is delivered none. The macrostep the start
+        // begins has its whole budget, nothing of it stopped, and no error
+        // chain under way. The counts of macrosteps stopped at the budget are
+        // the engine's over its life and are kept.
+        //
+        // Emptied before the datamodel is, as Appendix D's interpret makes the
+        // queues before it initialises the datamodel: a `<data>` or a top-level
+        // `<script>` that fails raises `error.execution` there, and that event
+        // is the new run's own, which it takes.
+        self.state.scheduler = <P::Scheduler as SchedulerOps>::EMPTY;
+        self.state.internal_queue = <P::InternalQueue as EventQueueStorage<P::Payload>>::EMPTY;
+        let main_loop = &mut self.state.core.main_loop;
+        main_loop.macrostep_microsteps_taken = 0;
+        main_loop.macrostep_truncated = false;
+        main_loop.error_cascade_depth = 0;
+
         // §scxml-5.3: Initialize datamodel before any state entry. It
         // establishes the script session first, and a session that cannot be
         // established refuses the start here, before the run is marked
@@ -1904,25 +1927,6 @@ impl<P: StatePolicy> Engine<P> {
         self.state.core.main_loop.is_running = true;
         self.state.core.main_loop.terminal_state = None;
         self.state.core.interpreter_exited = false;
-        // docs/adr/0132: a run starts with nothing waiting in the delayed-send
-        // queue. What an ended run left is that run's own, which a new run is
-        // not delivered, and the capacity the generator proves counts what one
-        // run arms.
-        self.state.scheduler = <P::Scheduler as SchedulerOps>::EMPTY;
-        // docs/adr/0132, for the same reason: a run ends where Appendix D
-        // exits the interpreter, and the events its internal queue still held
-        // are that run's own, as what it left waiting in the delayed-send
-        // queue is. A run that ended in a top-level `<final>` with events
-        // raised, or was stopped in a macrostep its budget cut short, leaves
-        // them there, and a new run is delivered none. The macrostep the start
-        // begins has its whole budget, nothing of it stopped, and no error
-        // chain under way. The counts of macrosteps stopped at the budget are
-        // the engine's over its life and are kept.
-        self.state.internal_queue = <P::InternalQueue as EventQueueStorage<P::Payload>>::EMPTY;
-        let main_loop = &mut self.state.core.main_loop;
-        main_loop.macrostep_microsteps_taken = 0;
-        main_loop.macrostep_truncated = false;
-        main_loop.error_cascade_depth = 0;
         #[cfg(feature = "std")]
         self.state.late_bound_states.clear();
 
