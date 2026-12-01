@@ -286,7 +286,7 @@ fn compile_cpp(gpp: &Path, work: &Path, out: &Path, name: &str, unit: &str) -> P
     for include in common::cpp_engine::engine_include_dirs()
         .into_iter()
         .chain([
-            repo_root().join("third_party/spdlog/include"),
+            common::third_party::third_party_dir("spdlog").join("include"),
             out.to_path_buf(),
         ])
     {

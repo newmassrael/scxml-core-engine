@@ -271,7 +271,7 @@ fn smoke_cpp() {
     let scratch = reset_scratch("cpp");
 
     let mut include_dirs: Vec<PathBuf> = common::cpp_engine::engine_include_dirs();
-    include_dirs.push(repo_root().join("third_party/spdlog/include"));
+    include_dirs.push(common::third_party::third_party_dir("spdlog").join("include"));
     let mut headers: Vec<String> = Vec::new();
     for fixture in FIXTURES {
         let out_dir = scratch.join(fixture);
@@ -353,7 +353,7 @@ fn smoke_cpp_namespace_prefix() {
     let fx_path = fixtures_dir().join(format!("{FIXTURE}.scxml"));
 
     let mut include_roots: Vec<PathBuf> = common::cpp_engine::engine_include_dirs();
-    include_roots.push(repo_root().join("third_party/spdlog/include"));
+    include_roots.push(common::third_party::third_party_dir("spdlog").join("include"));
 
     // Generate `FIXTURE` into a fresh sub-dir, optionally with the prefix
     // flag. Returns the out-dir so the caller can collect headers.

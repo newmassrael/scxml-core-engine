@@ -921,7 +921,10 @@ fn the_cpp_function_compiles_alone_and_answers_as_the_producer() {
         together.args(["-std=c++20", "-fsyntax-only"]);
         for include in common::cpp_engine::engine_include_dirs()
             .into_iter()
-            .chain([repo_root().join("third_party/spdlog/include"), out])
+            .chain([
+                common::third_party::third_party_dir("spdlog").join("include"),
+                out,
+            ])
         {
             together.arg("-I").arg(include);
         }

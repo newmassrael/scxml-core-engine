@@ -34,8 +34,8 @@ pub fn engine_include_dirs() -> Vec<PathBuf> {
     let root = repo_root();
     vec![
         root.join("sce/include"),
-        root.join("third_party/nlohmann_json/include"),
-        root.join("third_party/pugixml/src"),
+        super::third_party::third_party_dir("nlohmann_json").join("single_include"),
+        super::third_party::third_party_dir("pugixml").join("src"),
         root.join("backends/cpp/forge-runtime/include"),
     ]
 }
