@@ -24,14 +24,16 @@
 //! uses that it does not print, and such a codec keeps the template's encode
 //! whole, so no codec has two encodes.
 
+use super::rust_source::held_default;
 use super::*;
+use crate::forge::codec_constraints::{flag_bits, DispatchBits};
 use crate::forge::codec_failure::{BoundKind, CodecFailure};
 use crate::forge::codec_roles::{BindSite, ElementId, GateVar, InputSource, InputValue};
 use crate::forge::codec_totality::RefusalKind;
 use crate::forge::encode_plan::{
     Absent, Against, Automaton, Bound, CheckSite, Clause, CodecPlan, Derive, Element, EncodePlan,
     EntryId, Guard, HandedFrom, Law, ListWrite, Measure, Measured, Narrow, Number, NumberInto,
-    Offset, Presence, PresenceFlag, Value, Write,
+    Offset, Presence, PresenceFlag, TagArm, Value, Write,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
@@ -94,14 +96,27 @@ fn positional_forms(plan: &EncodePlan<'_>, imports: &[ImportContext]) -> Vec<Str
     // its codec, and written by that codec's own `encodeSource`, which a codec
     // the Kotlin backend prints has. An arm a build feature decides
     // (docs/adr/0072) is an arm of every Kotlin build, as the template keeps it.
+    // A known arm whose body's tag is chosen by bits of the arm's own tag holds
+    // the one arm of its body those bits name (docs/adr/0100 §1.2), the codec
+    // `Arm::held` names.
     for arm in &plan.arms {
-        if printed_import(imports, arm.codec).is_none() {
+        if printed_import(imports, arm.held()).is_none() {
             forms.push(format!(
                 "a variant: the arm `{}` is a codec the Kotlin backend does not print",
-                arm.codec
+                arm.held()
             ));
         }
         forms.extend(handed_form(plan, "<variant>", arm.codec));
+    }
+    // A catch-all that holds its tag and its body as one checked pair
+    // (docs/adr/0100 §1.2) is made only by the factory that checks the two, and
+    // a value made by default holds a known arm: a variant with none has no
+    // value to start from.
+    if held_default(plan).is_some() && plan.arms.iter().all(|arm| arm.tag.is_none()) {
+        forms.push(
+            "a variant whose one arm is a catch-all that holds its tag and its body as one pair"
+                .to_string(),
+        );
     }
     // An input the value says is read off it, by a function of the companion a
     // parent calls; one it does not say is a parameter of the encode. The
@@ -576,6 +591,12 @@ pub(super) struct KotlinSource {
     /// declares the arm with it and its decode makes the tag it read by its
     /// factory.
     pub(super) unknown_tag: Option<String>,
+    /// The class of the sealed class of the codec's variant that holds the
+    /// catch-all, where its tag and its body are one checked pair
+    /// ([`default_pair_declaration`]): the template declares it in place of
+    /// the data class of a tag beside a body, and the decode makes it by its
+    /// factory.
+    pub(super) default_pair: Option<String>,
     /// The statements the value's own `encode`, which a caller hands every
     /// flag input, runs before it writes: each input the value says held to
     /// what it is handed, as a frame of the value says it (docs/adr/0065 §6
@@ -897,13 +918,31 @@ pub(super) fn render(
         ));
     }
 
-    // The tag a catch-all arm holds, within the tags no arm names.
+    // The tag a catch-all arm holds, within the tags no arm names and, where
+    // the tag leaves flags out (docs/adr/0100 §1.1), setting none of their
+    // bits, the partition's own.
+    let except = plan
+        .tag
+        .as_ref()
+        .filter(|tag| tag.is_masked())
+        .map_or(0, |tag| tag.excepted_bits());
     let unknown_tag = crate::forge::codec_totality::unknown_tag(plan.model).map(|unknown| {
         let class = unknown_tag_class(struct_name);
-        before.push_str(&unknown_tag_declaration(struct_name, &class, &unknown, l));
+        before.push_str(&unknown_tag_declaration(
+            struct_name,
+            &class,
+            &unknown,
+            except,
+            l,
+        ));
         inline = true;
         class
     });
+    // The catch-all's tag and body as one checked pair, where its body's arm
+    // is chosen by bits of the tag (docs/adr/0100 §1.2).
+    let default_pair = unknown_tag
+        .as_deref()
+        .and_then(|tag| default_pair_declaration(plan, imports, struct_name, tag));
 
     // The flags a parent may set in place of the value's.
     before.push_str(&overrides_declaration(plan, l, struct_name));
@@ -966,6 +1005,7 @@ pub(super) fn render(
         held,
         inline,
         unknown_tag,
+        default_pair,
         groups,
     }
 }
@@ -1000,11 +1040,15 @@ pub(crate) fn unknown_tag_class(struct_name: &str) -> String {
 /// its tag in: a private constructor over the tag's type, and `of`, which
 /// makes a value only of a tag the bits it is read from hold and no arm
 /// names, so the catch-all a value holds is written and read back as the
-/// catch-all (docs/adr/0065 §6 R3), and the encode refuses nothing of it.
+/// catch-all (docs/adr/0065 §6 R3), and the encode refuses nothing of it. A
+/// tag that leaves the bits `except` of its field out (`tag-except`,
+/// docs/adr/0100 §1.1) sets none of them, so `of` refuses a tag that does and
+/// `fewest` is the least tag of that domain; `except` is 0 for any other.
 fn unknown_tag_declaration(
     struct_name: &str,
     class: &str,
     unknown: &crate::forge::codec_totality::UnknownTag,
+    except: u64,
     l: &LangCtx,
 ) -> String {
     let ty = l.type_name(&unknown.ty).into_owned();
@@ -1029,6 +1073,15 @@ fn unknown_tag_declaration(
         ),
         None => format!("{class}(tag)"),
     };
+    let within = if except == 0 {
+        within
+    } else {
+        format!(
+            "if (({viewed} and {}) != {}) null else {within}",
+            bits.literal(except),
+            bits.literal(0)
+        )
+    };
     let of = if known.is_empty() {
         format!(" =\n            {within}")
     } else {
@@ -1041,18 +1094,27 @@ fn unknown_tag_declaration(
         )
     };
     let fewest = (0..=unknown.max())
-        .find(|tag| unknown.admits(*tag))
+        .find(|tag| unknown.admits(*tag) && *tag & except == 0)
         .expect("a variant whose every tag an arm names has no reachable catch-all (codec/variant-arm-unreachable)");
     let fewest = match bits.back {
         Some(back) => format!("{}.{back}()", bits.literal(fewest)),
         None => bits.literal(fewest),
     };
     let wide = ulong_of("tag", &unknown.ty);
+    let left_out = if except == 0 {
+        String::new()
+    } else {
+        format!(
+            "/// The tag leaves the bits 0x{except:X} of its field out (`tag-except`,\n\
+             /// docs/adr/0100 §1.1), so no tag of it sets one of them.\n"
+        )
+    };
     format!(
         "/// The tag the catch-all arm of [{struct_name}]'s variant holds: one the bits\n\
          /// the tag is read from hold and no arm names, held to that where a value of\n\
          /// it is made (docs/adr/0065 §6 R3, docs/adr/0081 §2), so the catch-all a value\n\
          /// holds is written and read back as the catch-all.\n\
+         {left_out}\
          @JvmInline\n\
          value class {class} private constructor(val tag: {ty}) {{\n\
          \x20   /// The tag as a `ULong`, the type an encode derives a tag in.\n\
@@ -1069,6 +1131,93 @@ fn unknown_tag_declaration(
          \x20   }}\n\
          }}\n\n"
     )
+}
+
+/// The tag of the arm the variant of `subject`, a source of the codec whose
+/// data class is `held`, holds, as a `ULong` masked to `mask`: the masked tag
+/// of each arm `arms` names, and the tag the catch-all holds, masked, where
+/// the variant has one (`catch_all`). The one reading of a body's arm, by a
+/// parent that derives its carrier's bits from it and by a catch-all's pair
+/// that holds its body to the arm its tag names (docs/adr/0100 §1.2). The
+/// `when` is exhaustive over the body's sealed class.
+fn body_arm_bits(held: &str, subject: &str, arms: &[TagArm], catch_all: bool, mask: u64) -> String {
+    let mut cases = String::new();
+    for arm in arms {
+        cases.push_str(&format!(
+            "    is {} -> 0x{:X}uL\n",
+            arm_class(held, Some(arm.codec.as_str())),
+            arm.tag
+        ));
+    }
+    if catch_all {
+        cases.push_str(&format!(
+            "    is {} -> _v.tag.{UNKNOWN_TAG_WIDE} and 0x{mask:X}uL\n",
+            arm_class(held, None)
+        ));
+    }
+    // The body is named only where the catch-all reads its tag off it.
+    let subject = if catch_all {
+        format!("val _v = {subject}.{VARIANT_PROPERTY}")
+    } else {
+        format!("{subject}.{VARIANT_PROPERTY}")
+    };
+    format!("when ({subject}) {{\n{cases}}}")
+}
+
+/// The class of the sealed class of `struct_name`'s variant that holds the
+/// catch-all where its body's arm is chosen by bits inside the tag
+/// (`DispatchBits::Held`, docs/adr/0100 §1.2), `tag_class` the class of its
+/// tag: the pair of the tag and the body, made only by `of`, which refuses a
+/// body whose arm is not the one those bits name, so no value holds a tag and
+/// a body that disagree. A refinement of the pair, as a value class of a bound
+/// is of its bytes (docs/adr/0081 §1.2): its constructor is private, and it
+/// compares as a data class does. `None` where the catch-all holds its tag
+/// beside a body it is not checked against.
+fn default_pair_declaration(
+    plan: &EncodePlan<'_>,
+    imports: &[ImportContext],
+    struct_name: &str,
+    tag_class: &str,
+) -> Option<String> {
+    let dispatch = held_default(plan)?;
+    let import = printed_import(imports, &dispatch.codec)?;
+    // Written by its package: inside the sealed class an arm's class may
+    // share the name of the codec it holds.
+    let held = kotlin_qualified(&import.document_name, body_type(import));
+    let flag = dispatch.flag;
+    let mask = flag_bits(0, flag.width);
+    let pair = variant_arm_name(None);
+    let variant = variant_class(struct_name);
+    let arm_bits = body_arm_bits(&held, "body", &dispatch.arms, dispatch.catch_all, mask)
+        .replace('\n', "\n                ");
+    Some(format!(
+        "    /// The catch-all arm of [{struct_name}]'s variant: a tag no arm names and the\n\
+         \x20   /// body it holds, whose arm is chosen by the bits of `{carrier}.{flag_name}` inside\n\
+         \x20   /// the tag (docs/adr/0100 §1.2). A pair is made by [of], which refuses a body\n\
+         \x20   /// whose arm is not the one those bits name, so no value holds a tag and a\n\
+         \x20   /// body that disagree.\n\
+         \x20   class {pair} private constructor(val tag: {tag_class}, val body: {held}Source) : {variant}() {{\n\
+         \x20       override fun equals(other: Any?): Boolean =\n\
+         \x20           other is {pair} && other.tag == tag && other.body == body\n\
+         \n\
+         \x20       override fun hashCode(): Int = 31 * tag.hashCode() + body.hashCode()\n\
+         \n\
+         \x20       override fun toString(): String = \"{pair}(tag=$tag, body=$body)\"\n\
+         \n\
+         \x20       companion object {{\n\
+         \x20           /// `tag` and `body` as the catch-all's value, or `null` where the arm\n\
+         \x20           /// `body` holds is not the one the bits of `tag` name.\n\
+         \x20           fun of(tag: {tag_class}, body: {held}Source): {pair}? {{\n\
+         \x20               val named = (tag.{UNKNOWN_TAG_WIDE} shr {bit}) and 0x{mask:X}uL\n\
+         \x20               val held = {arm_bits}\n\
+         \x20               return if (held == named) {pair}(tag, body) else null\n\
+         \x20           }}\n\
+         \x20       }}\n\
+         \x20   }}",
+        carrier = dispatch.carrier.id,
+        flag_name = flag.name,
+        bit = flag.bit,
+    ))
 }
 
 /// The class the Kotlin value of the codec whose data class is `struct_name`
@@ -1820,6 +1969,10 @@ fn encode_source(
     // The numbers that measure a body's frame, made once the carriers its
     // bodies may be handed are as the encode writes them.
     let mut encoded: Vec<(&ElementId, &Number<'_>)> = Vec::new();
+    // The carrier of a tag that leaves flags out (docs/adr/0100 §1.1), whose
+    // covered flags take the tag of the arm the value holds once, whole.
+    let masked = plan.tag.as_ref().filter(|tag| tag.is_masked());
+    let mut tag_folded = false;
     for derived in &plan.derivations {
         match (&derived.element, &derived.by) {
             (element_id, Derive::Number(number))
@@ -1874,6 +2027,26 @@ fn encode_source(
                     bits.literal(0)
                 ));
             }
+            // A flag a tag that leaves flags out covers is a piece of the tag,
+            // which sets no bit outside those it covers: the carrier takes the
+            // whole tag into those bits once, for every covered flag, and the
+            // bits it leaves out stay the value's or their role's
+            // (docs/adr/0100 §1.1).
+            (ElementId::Flag { field, .. }, Derive::VariantTag)
+                if masked.is_some_and(|tag| tag.field == *field) =>
+            {
+                if let Some(tag) = masked.filter(|_| !tag_folded) {
+                    tag_folded = true;
+                    body.push_str(&arm_tag(plan, struct_name, variant()));
+                    folds.entry(field.clone()).or_default().push(fold_tag(
+                        plan,
+                        l,
+                        field,
+                        tag.mask,
+                        ARM_TAG_LOCAL,
+                    ));
+                }
+            }
             // The tag of the arm the value holds: the value the document gives
             // a named arm, and the tag the catch-all holds.
             (element_id, Derive::VariantTag) => {
@@ -1908,7 +2081,12 @@ fn encode_source(
             // a gate leaves the body out. Where every body is one a gate may
             // leave out and none is there, nothing says the flag, and the
             // carrier keeps the bits the value presents (docs/adr/0065 §6 R4a),
-            // as a decode that read the frame left them.
+            // as a decode that read the frame left them. A dispatch at an arm or
+            // at the default arm of the codec's own variant, whose flag lies
+            // outside the tag (`DispatchBits::Derived`, docs/adr/0100 §1.2),
+            // fills the flag from the arm its body holds, read as an embedded
+            // body's is, where the value holds that arm, and nothing where it
+            // holds another.
             (ElementId::Flag { field, flag }, Derive::ParentTag(tag)) => {
                 let local = format!("_p_{}", derived_local(l, &derived.element));
                 body.push_str(&format!("var {local}: ULong = 0x0uL\n"));
@@ -1916,29 +2094,15 @@ fn encode_source(
                 for term in &tag.terms {
                     let import = printed_import(imports, &term.codec)
                         .expect("`unlowered` prints a body of a printed codec only");
-                    let held = body_type(import);
                     let content = element(&term.body.id);
-                    let mut cases = String::new();
-                    for arm in &term.arms {
-                        cases.push_str(&format!(
-                            "    is {} -> {local} = {local} or 0x{:X}uL\n",
-                            arm_class(held, Some(arm.codec.as_str())),
-                            arm.tag
-                        ));
-                    }
-                    if term.catch_all {
-                        cases.push_str(&format!(
-                            "    is {} -> {local} = {local} or (_v.tag.{UNKNOWN_TAG_WIDE} and 0x{:X}uL)\n",
-                            arm_class(held, None),
-                            term.mask
-                        ));
-                    }
-                    let subject = if term.catch_all {
-                        format!("val _v = {content}.{VARIANT_PROPERTY}")
-                    } else {
-                        format!("{content}.{VARIANT_PROPERTY}")
-                    };
-                    let switch = format!("when ({subject}) {{\n{cases}}}\n");
+                    let bits = body_arm_bits(
+                        body_type(import),
+                        &content,
+                        &term.arms,
+                        term.catch_all,
+                        term.mask,
+                    );
+                    let switch = format!("{local} = {local} or {bits}\n");
                     if read_optional(plan, &term.body.id) {
                         let there = format!("{content} != null");
                         body.push_str(&format!("if ({there}) {{\n{}}}\n", indented(&switch)));
@@ -1948,6 +2112,50 @@ fn encode_source(
                     } else {
                         body.push_str(&switch);
                         said = None;
+                    }
+                }
+                let dispatched: Vec<_> = plan
+                    .arm_dispatches
+                    .iter()
+                    .filter(|d| d.carrier.id == *field && d.flag.name == *flag)
+                    .filter(|d| d.bits == DispatchBits::Derived)
+                    .collect();
+                if !dispatched.is_empty() {
+                    let mut cases = String::new();
+                    let mut held_by: Vec<String> = Vec::new();
+                    for arm in &plan.arms {
+                        let Some(site) = dispatched
+                            .iter()
+                            .find(|d| d.site.is_arm() && d.site.arm_tag() == arm.tag)
+                        else {
+                            continue;
+                        };
+                        let import = printed_import(imports, &site.codec)
+                            .expect("`unlowered` prints a variant of printed arms only");
+                        let bits = body_arm_bits(
+                            body_type(import),
+                            "_b.body",
+                            &site.arms,
+                            site.catch_all,
+                            flag_bits(0, site.flag.width),
+                        )
+                        .replace('\n', "\n    ");
+                        let class = arm_class(struct_name, arm.tag.map(|_| arm.codec));
+                        cases.push_str(&format!("    is {class} -> {local} = {local} or {bits}\n"));
+                        held_by.push(class);
+                    }
+                    // A `when` over the sealed class names every arm or ends
+                    // in `else`, and one that names every arm takes none.
+                    let every = held_by.len() == plan.arms.len();
+                    if !every {
+                        cases.push_str("    else -> {}\n");
+                    }
+                    let held = variant();
+                    body.push_str(&format!("when (val _b = {held}) {{\n{cases}}}\n"));
+                    if every {
+                        said = None;
+                    } else if let Some(said) = said.as_mut() {
+                        said.extend(held_by.iter().map(|class| format!("{held} is {class}")));
                     }
                 }
                 let fold = fold_bits(plan, l, field, flag, &local);
@@ -2422,10 +2630,13 @@ fn encode_source(
             }
             // The arm the value holds, written by its codec's encode over the
             // source the arm holds, handed what the arm's codec is handed.
+            // A known arm whose body's tag is the arm's own holds the one arm of
+            // its body that tag names (docs/adr/0100 §1.2), written by that
+            // arm's codec.
             Write::Variant => {
                 let mut cases = String::new();
                 for arm in &plan.arms {
-                    let import = printed_import(imports, arm.codec)
+                    let import = printed_import(imports, arm.held())
                         .expect("`unlowered` prints a variant of printed arms only");
                     cases.push_str(&format!(
                         "    is {} -> {}",
@@ -2637,9 +2848,9 @@ fn ulong_as(value: &str, ty: &SceType) -> String {
 
 /// A `when` over `variant`, the arm a value of `plan`, whose data class is
 /// `struct_name`, holds, exhaustive over the sealed class: for the arm at
-/// each place `i`, `each(i, codec)`, `codec` the data class of the arm's codec
-/// and the arm's source `_b.body`, or `otherwise` where it answers `None`. The
-/// arm is named `_b` only where a case reads it.
+/// each place `i`, `each(i, codec)`, `codec` the data class of the codec the
+/// arm holds (`Arm::held`) and the arm's source `_b.body`, or `otherwise`
+/// where it answers `None`. The arm is named `_b` only where a case reads it.
 fn over_arms(
     plan: &EncodePlan<'_>,
     imports: &[ImportContext],
@@ -2651,7 +2862,7 @@ fn over_arms(
     let mut named = false;
     let mut cases = Vec::new();
     for (i, arm) in plan.arms.iter().enumerate() {
-        let import = printed_import(imports, arm.codec)
+        let import = printed_import(imports, arm.held())
             .expect("`unlowered` prints a variant of printed arms only");
         let case = match each(i, body_type(import)) {
             Some(case) => {
@@ -2717,6 +2928,26 @@ fn fold_bits(plan: &EncodePlan<'_>, l: &LangCtx, carrier: &str, flag: &str, bits
     format!(
         "{u} = ({u} and {mask}.inv()) or ({number} shl {})\n",
         def.bit
+    )
+}
+
+/// The statement that writes `tag`, a `ULong` that sets no bit outside `mask`,
+/// into the bits `mask` of the carrier `carrier` of `plan` as the encode
+/// writes it, `_u_<carrier>`, in place of the bits the value presents there: a
+/// tag that leaves flags out (docs/adr/0100 §1.1) is written whole into the
+/// bits it covers, and the bits it leaves out keep what the value or their
+/// role gives them.
+fn fold_tag(plan: &EncodePlan<'_>, l: &LangCtx, carrier: &str, mask: u64, tag: &str) -> String {
+    let worked = CarrierBits::of(&carrier_field(plan, carrier).sce_type);
+    let u = format!("_u_{}", l.codec_field_id(carrier));
+    let number = if worked.wide {
+        tag.to_string()
+    } else {
+        format!("{tag}.toUInt()")
+    };
+    format!(
+        "{u} = ({u} and {}.inv()) or {number}\n",
+        worked.literal(mask)
     )
 }
 

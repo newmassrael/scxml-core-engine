@@ -67,7 +67,12 @@ sealed class {{ struct_name }}Variant {
 {% for arm in variant.arms %}
     data class {{ arm.variant_name }}(val body: {{ arm.body_type }}{{ arm_source }}) : {{ struct_name }}Variant()
 {% endfor %}
-{% if variant.default_arm %}
+{# docs/adr/0100 §1.2: a catch-all whose body's arm is chosen by bits of its
+   tag holds the two as one pair, the class the printer declares, made only by
+   its factory, which refuses a body whose arm the tag's bits do not name. #}
+{% if variant.default_arm and kotlin_source.default_pair %}
+{{ kotlin_source.default_pair }}
+{% elif variant.default_arm %}
     data class {{ variant.default_arm.variant_name }}(val tag: {{ kotlin_source.unknown_tag if kotlin_source else variant.tag_native_type }}, val body: {{ variant.default_arm.body_type }}{{ arm_source }}) : {{ struct_name }}Variant()
 {% endif %}
 }
@@ -409,7 +414,12 @@ data class {{ struct_name }}(
                 else -> {
 {% if variant.default_arm %}
                     val _arm = {{ variant.default_arm.body_type }}.decode(cursor{{ variant.default_arm.body_decode_args_after_cursor }}).valueOr { _refused -> return _refused }
-{% if kotlin_source %}
+{% if kotlin_source.default_pair %}
+{# The body was handed the tag's bits, so the arm it read is the one they
+   name, and the pair's factory answers a value for every frame that reaches
+   here (docs/adr/0100 §1.2). #}
+                    {{ struct_name }}Variant.{{ variant.default_arm.variant_name }}.of(tag = {{ kotlin_source.unknown_tag }}.of({{ variant.tag_store_expr }}) ?: error("a tag no arm names is one {{ kotlin_source.unknown_tag }} holds"), body = _arm) ?: error("a body handed the bits of its tag holds the arm they name")
+{% elif kotlin_source %}
 {# The decode reaches the catch-all only under a tag no arm names, which the
    class of its tag holds, so its factory answers a value for every tag that
    reaches here: no frame is refused by it. #}

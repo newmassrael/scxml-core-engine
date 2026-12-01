@@ -17,9 +17,9 @@
 
 use super::super::rust_source::{
     byte_values, case_inputs, case_tag, chain_optional_in, entry_rows, enum_variant, gates_label,
-    group_choice, holds_chain, integer_value, law_start_bits, lawful_parts, placed_parts,
-    source_members, variant_choice, ChainInArm, CodecPath as RustCodecPath, HeldCodecs,
-    CALLER_TAG_LABEL, VARIANT_MEMBER,
+    group_choice, held_default, holds_chain, integer_value, law_start_bits, lawful_parts,
+    placed_parts, source_members, variant_choice, ChainInArm, CodecPath as RustCodecPath,
+    HeldCodecs, CALLER_TAG_LABEL, VARIANT_MEMBER,
 };
 use super::super::*;
 use super::group::{
@@ -486,7 +486,7 @@ fn variant_holds(
         if arm.tag.is_none() {
             same.push(format!("{x}.tag.tag == {y}.tag.tag"));
         }
-        let body = held.read(arm.codec, &mut |plan, _, held| {
+        let body = held.read(arm.held(), &mut |plan, _, held| {
             Ok(value_holds(plan, &bx, &by, depth + 1, held)?.join(" && "))
         })?;
         if !body.is_empty() {
@@ -558,9 +558,12 @@ fn value_literal(
 }
 
 /// The arm of the variant a source states, as [`variant_choice`] reads it: the
-/// class of the sealed class that holds the arm, made of the arm's codec's
-/// data class, and for the catch-all the tag it holds, made by the factory of
-/// the class of the tags no arm names.
+/// class of the sealed class that holds the arm, made of the data class of the
+/// codec the arm holds (the one inner arm a known arm's tag names, docs/adr/0100
+/// §1.2), and for the catch-all the tag it holds, made by the factory of the
+/// class of the tags no arm names; a catch-all that holds its tag and its body
+/// as one pair is made by the pair's factory, which holds the body to the arm
+/// the tag's bits name.
 fn variant_literal(
     plan: &EncodePlan<'_>,
     path: &CodecPath,
@@ -568,7 +571,7 @@ fn variant_literal(
     held: &mut dyn HeldCodecs,
 ) -> Result<String, String> {
     let (chosen, body) = variant_choice(plan, json)?;
-    let value = held.read(chosen.codec, &mut |plan, held_path, held| {
+    let value = held.read(&chosen.held, &mut |plan, held_path, held| {
         value_literal(plan, &held_codec(held_path), body, held)
     })?;
     let arm = plan.arms[chosen.index].tag.map(|_| chosen.codec);
@@ -577,11 +580,16 @@ fn variant_literal(
         None => format!("{class}({value})"),
         Some(tag) => {
             let ty = crate::forge::codec_totality::tag_type(plan.model);
-            format!(
-                "{class}(tag = {}.of({})!!, body = {value})",
+            let tag = format!(
+                "{}.of({})!!",
                 path.qualified(&unknown_tag_class(&path.type_name)),
                 integer_literal(i128::from(tag), &ty)?
-            )
+            );
+            if held_default(plan).is_some() {
+                format!("{class}.of(tag = {tag}, body = {value})!!")
+            } else {
+                format!("{class}(tag = {tag}, body = {value})")
+            }
         }
     })
 }

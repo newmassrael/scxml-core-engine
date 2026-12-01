@@ -15467,7 +15467,14 @@ fn render_codec(
     // write lives per-field encode block via `inject_parent_tag_carrier_suffix`
     // below. A backend whose encode is no template's writes no carrier
     // (`field_encode_blocks`), so it is handed none.
-    let parent_tag_derivations = collect_parent_tag_derivations(m, imports);
+    // A Kotlin codec printed from its plan derives every parent tag in its
+    // printed encode, a dispatch at an arm among them (docs/adr/0100 §1.2),
+    // and its template writes no carrier, so it is handed none.
+    let parent_tag_derivations = if kotlin_printed.is_some() {
+        Vec::new()
+    } else {
+        collect_parent_tag_derivations(m, imports)
+    };
     let parent_tag_carriers = if field_encode_blocks {
         parent_tag_carrier_or_suffix_map(&parent_tag_derivations, lang)
     } else {
@@ -17110,6 +17117,7 @@ fn render_codec(
                 "inline": printed.inline,
                 "said_held": printed.said_held,
                 "unknown_tag": printed.unknown_tag,
+                "default_pair": printed.default_pair,
                 "groups": printed
                     .groups
                     .iter()
@@ -18277,11 +18285,33 @@ fn render_codec(
                 // Kotlin needs Int (or Long for u32/u64) for `when` matching;
                 // store expression uses the bare field whose type is already
                 // the correct UByte/UShort/UInt/ULong.
-                let cast_op = match &tag_type {
-                    SceType::Uint8 | SceType::Uint16 => ".toInt()",
-                    _ => ".toLong()",
-                };
-                (format!("{carrier_id}{cast_op}"), carrier_id.clone())
+                // docs/adr/0100 §1.1: a tag that leaves flags out is read with
+                // their bits cleared, by the partition's mask, and stored so.
+                let masked = crate::forge::codec_constraints::TagPartition::of(m)
+                    .filter(crate::forge::codec_constraints::TagPartition::is_masked);
+                match (masked, &tag_type) {
+                    (Some(tag), SceType::Uint8 | SceType::Uint16) => {
+                        let back = if matches!(tag_type, SceType::Uint8) {
+                            "toUByte"
+                        } else {
+                            "toUShort"
+                        };
+                        let masked = format!("({carrier_id}.toInt() and 0x{:X})", tag.mask);
+                        (masked.clone(), format!("{masked}.{back}()"))
+                    }
+                    (Some(tag), SceType::Uint32) => {
+                        let masked = format!("({carrier_id} and 0x{:X}u)", tag.mask);
+                        (format!("{masked}.toLong()"), masked)
+                    }
+                    (Some(tag), _) => {
+                        let masked = format!("({carrier_id} and 0x{:X}uL)", tag.mask);
+                        (format!("{masked}.toLong()"), masked)
+                    }
+                    (None, SceType::Uint8 | SceType::Uint16) => {
+                        (format!("{carrier_id}.toInt()"), carrier_id.clone())
+                    }
+                    (None, _) => (format!("{carrier_id}.toLong()"), carrier_id.clone()),
+                }
             }
             // ── Multi-bit-flag — masked-shifted formula ──────
             (
