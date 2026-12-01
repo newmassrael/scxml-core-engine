@@ -795,6 +795,26 @@ bool StateMachine::start(bool autoProcessQueuedEvents) {
     // new run does not inherit its values.
     if (!isRunning_ && sessionUsedByARun_) {
         releaseSession();
+        // docs/adr/0132: a run starts with nothing waiting. What the ended run
+        // raised and never took, and what it armed in the delayed-send queue,
+        // are that run's own, and the new run is delivered none of it. A run
+        // that ended in a top-level `<final>` emptied its internal queue
+        // (`recordUnseenQueuedEvents`); one the host stopped has its
+        // `<onexit>` raise into it with no loop left to take what it raised.
+        // No error chain is under way when a run starts: the count of the
+        // errors refused is the machine's over its life and is kept. Before
+        // the environment is set up again below, whose datamodel raises the
+        // new run's own `error.execution` for a `<data>` that fails, as
+        // Appendix D's interpret makes the queues before the datamodel.
+        if (eventRaiser_) {
+            while (eventRaiser_->takeQueuedEvent(EventQueue::Internal)) {
+                // The ended run raised it, and the ended run is done.
+            }
+            eventRaiser_->resetErrorCascadeDepth();
+        }
+        if (eventDispatcher_) {
+            (void)eventDispatcher_->cancelEventsForSession(sessionId_);
+        }
     }
 
     // Ensure JS environment initialization

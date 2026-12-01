@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A run that ended leaves nothing for the next run its machine starts
+  (docs/adr/0132). Appendix D's exitInterpreter ends a run, and what it left is
+  its own: the events it raised and never took, and the delayed sends it armed
+  and never saw delivered. A host that starts the machine again, after the run
+  ended in a top-level final or after it stopped the run, is delivered none of
+  them, and the macrostep the new start begins has its whole budget, whatever
+  the macrostep the ended run was stopped in had spent.
+
+  `leftover` is the witness: taken in `idle`, it moves the machine to `moved`,
+  so a new run that rests in `idle` was delivered none of it.
+
+    boot      eventless -> idle: the start's own macrostep has work to do, which
+              a start refused by a spent budget does not do
+    finish    raises `leftover` and enters `done`, a top-level final: the run
+              ends before its internal queue is read again
+    arm       enters `armed`, whose <onexit> raises `leftover`: a run stopped
+              there leaves it raised, with no loop left to take it
+    wait      enters `waiting`, which arms `leftover` a second ahead; `finish`
+              there ends the run with the send still waiting
+    spin      an eventless cycle the macrostep budget stops
+
+  Driven by tests/integration/ANewRunTakesNothingAnEndedRunLeftAotTest.cpp and
+  ANewRunTakesNothingAnEndedRunLeftTest.cpp (the C++ AOT engine and the
+  Interpreter). It sits beside its drivers rather than under
+  integration_resources/: the Rust, Go, Kotlin, Python and Swift engines hold
+  the same contract in their runtime suites over machines written by hand, and
+  the C11 engine clears its whole machine at each start.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       version="1.0"
+       datamodel="ecmascript"
+       initial="boot"
+       name="a_new_run_takes_nothing_an_ended_run_left">
+    <state id="boot">
+        <transition target="idle"/>
+    </state>
+
+    <state id="idle">
+        <transition event="finish" target="done">
+            <raise event="leftover"/>
+        </transition>
+        <transition event="leftover" target="moved"/>
+        <transition event="arm" target="armed"/>
+        <transition event="wait" target="waiting"/>
+        <transition event="spin" target="spin_a"/>
+    </state>
+
+    <state id="armed">
+        <onexit>
+            <raise event="leftover"/>
+        </onexit>
+    </state>
+
+    <state id="waiting">
+        <onentry>
+            <send event="leftover" delay="1s"/>
+        </onentry>
+        <transition event="finish" target="done"/>
+    </state>
+
+    <state id="spin_a">
+        <transition target="spin_b"/>
+    </state>
+
+    <state id="spin_b">
+        <transition target="spin_a"/>
+    </state>
+
+    <state id="moved"/>
+
+    <final id="done"/>
+</scxml>

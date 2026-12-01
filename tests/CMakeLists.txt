@@ -2546,6 +2546,9 @@ add_executable(integration_tests
     integration/OnexitRunsBeforeTheStateLeavesAotTest.cpp
     integration/TheRunEndsByExitingEveryStateTest.cpp
     integration/TheRunEndsByExitingEveryStateAotTest.cpp
+    # docs/adr/0132: a run that ended leaves nothing for the next run its
+    # machine starts, on the Interpreter and the C++ AOT engine.
+    integration/ANewRunTakesNothingAnEndedRunLeftTest.cpp
     integration/LateDataBindsOnFirstEntryTest.cpp
     integration/LateDataBindsOnFirstEntryAotTest.cpp
     integration/EventTypeNamesItsQueueTest.cpp
