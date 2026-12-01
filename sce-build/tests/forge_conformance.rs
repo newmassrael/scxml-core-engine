@@ -15137,6 +15137,77 @@ fn forge_c11_codec_variant_dispatch() {
     assert_standalone_forge_c("codec_variant_dispatch", "codec_variant_dispatch.c.h");
 }
 
+// ADR 0100 §1.1 and §1.2 on C11: a variant whose tag leaves flags out, an
+// import's dispatch at an arm and at the default arm, and the bodies they hold.
+#[test]
+fn forge_c11_codec_variant_tag_except() {
+    assert_standalone_forge_c("codec_variant_tag_except", "codec_variant_tag_except.c.h");
+}
+
+#[test]
+fn forge_c11_codec_variant_tag_except_plain() {
+    assert_standalone_forge_c(
+        "codec_variant_tag_except_plain",
+        "codec_variant_tag_except_plain.c.h",
+    );
+}
+
+#[test]
+fn forge_c11_codec_variant_tag_except_chain() {
+    assert_standalone_forge_c(
+        "codec_variant_tag_except_chain",
+        "codec_variant_tag_except_chain.c.h",
+    );
+}
+
+#[test]
+fn forge_c11_codec_variant_dispatch_at_arm() {
+    assert_standalone_forge_c(
+        "codec_variant_dispatch_at_arm",
+        "codec_variant_dispatch_at_arm.c.h",
+    );
+}
+
+#[test]
+fn forge_c11_codec_variant_tag_except_unit() {
+    assert_standalone_forge_c(
+        "codec_variant_tag_except_unit",
+        "codec_variant_tag_except_unit.c.h",
+    );
+}
+
+#[test]
+fn forge_c11_codec_variant_tag_except_qos() {
+    assert_standalone_forge_c(
+        "codec_variant_tag_except_qos",
+        "codec_variant_tag_except_qos.c.h",
+    );
+}
+
+#[test]
+fn forge_c11_codec_variant_tag_except_node_id() {
+    assert_standalone_forge_c(
+        "codec_variant_tag_except_node_id",
+        "codec_variant_tag_except_node_id.c.h",
+    );
+}
+
+#[test]
+fn forge_c11_codec_variant_tag_except_timestamp() {
+    assert_standalone_forge_c(
+        "codec_variant_tag_except_timestamp",
+        "codec_variant_tag_except_timestamp.c.h",
+    );
+}
+
+#[test]
+fn forge_c11_codec_variant_tag_except_by_enc() {
+    assert_standalone_forge_c(
+        "codec_variant_tag_except_by_enc",
+        "codec_variant_tag_except_by_enc.c.h",
+    );
+}
+
 #[test]
 fn forge_c11_codec_transport_envelope() {
     assert_standalone_forge_c("codec_transport_envelope", "codec_transport_envelope.c.h");
