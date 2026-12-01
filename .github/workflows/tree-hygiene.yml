@@ -109,10 +109,6 @@ jobs:
         shard: [1, 2, 3, 4, 5, 6]
 
     steps:
-    # No `submodules: recursive`: the gate skips third_party/ and vendor/,
-    # and neither target compiles against a submodule. Checking them out
-    # would only slow a job that fires on every push.
-    #
     # `fetch-depth: 0` because `lowering_decision_ledger` runs here and a
     # RETIRED measurement pins its number to the commit that still holds the
     # subject — `git cat-file -t` and `git ls-tree` cannot see that commit in

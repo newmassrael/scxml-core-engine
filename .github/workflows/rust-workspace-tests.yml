@@ -577,7 +577,6 @@ jobs:
         # needs history. Under the default shallow fetch that read fails and
         # the control reports that it measured nothing.
         fetch-depth: 0
-        submodules: recursive
 
     # The suite runs in the host image (`tools/ci-images/host/Containerfile`,
     # ADR 0145), which `scripts/gate` pulls by its Containerfile's digest and

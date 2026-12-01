@@ -37,9 +37,9 @@
                "generated code while the branch's own suite was green).",
     "cost_s": 117,
     "summary": "regeneration reproduces every committed tree",
-    # Regenerates in a worktree of HEAD, with each submodule at the commit
-    # HEAD records, so the unit carries HEAD's id (`commits`). The plan
-    # also keeps no verdict for a tree that differs from HEAD.
+    # Regenerates in a worktree of HEAD, so the unit carries HEAD's id
+    # (`commits`). The plan also keeps no verdict for a tree that differs
+    # from HEAD.
     "cache": True,
     "inputs": None,
     "commits": ["HEAD"],

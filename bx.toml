@@ -21,11 +21,11 @@ schema = 1
 # `needs`, where bx checks it against the machine and excludes a host that
 # cannot answer. Do not describe the machines in prose.
 
-# `.git` and the four submodule worktrees travel too. Sending only
-# `git ls-files` output would deliver empty submodule directories, and the
-# C++ configure dies on `third_party/quickjs does not contain a
-# CMakeLists.txt` — a transfer failure that reads as a build failure.
-send    = "tracked+submodules"
+# What git tracks, and nothing else: the repository holds no submodule
+# (docs/adr/0176, D1). The upstream sources the C++ builds read are fetched by
+# their hashes into the machine's own store (third_party/dependencies.json),
+# never sent.
+send    = "tracked"
 
 # What crosses is what git tracks. `target` (a symlink into ~/.buildcache) and
 # `build` are untracked and stay home for that reason alone. `embed/` is
