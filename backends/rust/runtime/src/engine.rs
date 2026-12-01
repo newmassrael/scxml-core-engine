@@ -1909,6 +1909,20 @@ impl<P: StatePolicy> Engine<P> {
         // not delivered, and the capacity the generator proves counts what one
         // run arms.
         self.state.scheduler = <P::Scheduler as SchedulerOps>::EMPTY;
+        // docs/adr/0132, for the same reason: a run ends where Appendix D
+        // exits the interpreter, and the events its internal queue still held
+        // are that run's own, as what it left waiting in the delayed-send
+        // queue is. A run that ended in a top-level `<final>` with events
+        // raised, or was stopped in a macrostep its budget cut short, leaves
+        // them there, and a new run is delivered none. The macrostep the start
+        // begins has its whole budget, nothing of it stopped, and no error
+        // chain under way. The counts of macrosteps stopped at the budget are
+        // the engine's over its life and are kept.
+        self.state.internal_queue = <P::InternalQueue as EventQueueStorage<P::Payload>>::EMPTY;
+        let main_loop = &mut self.state.core.main_loop;
+        main_loop.macrostep_microsteps_taken = 0;
+        main_loop.macrostep_truncated = false;
+        main_loop.error_cascade_depth = 0;
         #[cfg(feature = "std")]
         self.state.late_bound_states.clear();
 
@@ -6446,7 +6460,7 @@ pub(crate) struct LoopState {
     /// the eventless branch and the internal-event branch take turns inside a
     /// single macrostep, so a counter that lives in either one alone is reset by
     /// the other and bounds nothing. Cleared where a macrostep begins, which is
-    /// the external dequeue.
+    /// the external dequeue, and where a run starts.
     pub(crate) macrostep_microsteps_taken: usize,
     /// Whether the macrostep now in progress has already been stopped at
     /// [`MAX_MACROSTEP_MICROSTEPS`].
@@ -6455,10 +6469,11 @@ pub(crate) struct LoopState {
     /// ceiling is not a ceiling: each call would re-enter the inner loop with
     /// the chain it just refused, walk it to the budget again, and count each
     /// refusal separately. Cleared where the algorithm's main event loop starts
-    /// a macrostep, which is the external dequeue.
+    /// a macrostep, which is the external dequeue, and where a run starts.
     pub(crate) macrostep_truncated: bool,
     /// How many links the current error chain has, reset the moment the drain
-    /// does anything else — see [`EngineState::error_cascade_events`].
+    /// does anything else, and when a run starts — see
+    /// [`EngineState::error_cascade_events`].
     pub(crate) error_cascade_depth: u32,
     /// External events one invocation of the main event loop may take — see
     /// [`EngineState::max_external_events_per_call`].

@@ -277,7 +277,8 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
 {% endif %}
 {% if macrostep %}
     /// The macrostep the entry begins is completed before the call returns, as
-    /// `Engine::initialize` completes it.
+    /// `Engine::initialize` completes it, with its whole budget and with none
+    /// of the events an earlier run raised.
 {% endif %}
     pub fn initialize(&mut self) -> Result<(), ::core::convert::Infallible> {
 {% if timed %}
