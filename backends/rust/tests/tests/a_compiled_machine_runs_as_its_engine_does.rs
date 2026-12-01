@@ -43,18 +43,20 @@
 // delay (docs/adr/0172, D1a): its host answers it in the runtime's ranged integer,
 // and the two forms are held alike over it as over the lease above.
 //
-// Five documents of the class complete Appendix D's macrostep (docs/adr/0168,
+// Six documents of the class complete Appendix D's macrostep (docs/adr/0168,
 // stage 2): an eventless chain, events raised and answered in the turn that
 // raised them, in the order raised, a raise inside an eventless transition, an
-// eventless transition a raised event's content enables, and an eventless loop
-// the macrostep's budget stops, whose two forms must also show the same
-// answers about the macrosteps stopped at the budget. One document whose
-// internal queue has no proven depth is held to be printed over its tables.
+// eventless transition a raised event's content enables, an eventless loop the
+// macrostep's budget stops, whose two forms must also show the same answers
+// about the macrosteps stopped at the budget, and a run that ends with an event
+// it raised still queued, which a new start delivers to neither form. One
+// document whose internal queue has no proven depth is held to be printed over
+// its tables.
 //
 // Fixtures: tests/integration/static_class/{reactive_session,payload_scout,
 // payload_scout_answered,lease_keeper,lease_ranged,keep_alive,settle_timer,
 // eventless_chain,raise_in_turn,eventless_raise,eventless_after_raise,
-// eventless_budget,raise_unproven}.scxml and
+// eventless_budget,raise_at_end,raise_unproven}.scxml and
 // integration_resources/{flat_lifecycle,nested_lifecycle,
 // late_tick_honours_cancel}/*.scxml.
 //
@@ -113,6 +115,10 @@ use sce_rust_tests::integration::payload_scout_answered::{
     PayloadScoutAnsweredActionsCall, PayloadScoutAnsweredEventData, PayloadScoutAnsweredInject,
     PayloadScoutAnsweredMachine, PayloadScoutAnsweredPolicy, PayloadScoutAnsweredScoutStartRef,
     PayloadScoutAnsweredState, RecordingPayloadScoutAnsweredActions, PAYLOAD_SCOUT_ANSWERED_FORM,
+};
+use sce_rust_tests::integration::raise_at_end::{
+    RaiseAtEndActionsCall, RaiseAtEndMachine, RaiseAtEndPolicy, RaiseAtEndState,
+    RecordingRaiseAtEndActions, RAISE_AT_END_FORM,
 };
 use sce_rust_tests::integration::raise_in_turn::{
     RaiseInTurnActionsCall, RaiseInTurnMachine, RaiseInTurnPolicy, RaiseInTurnState,
@@ -462,6 +468,7 @@ fn the_documents_of_the_class_are_printed_as_their_own_transition_body() {
     assert_eq!(EVENTLESS_RAISE_FORM, MachineForm::Compiled);
     assert_eq!(EVENTLESS_AFTER_RAISE_FORM, MachineForm::Compiled);
     assert_eq!(EVENTLESS_BUDGET_FORM, MachineForm::Compiled);
+    assert_eq!(RAISE_AT_END_FORM, MachineForm::Compiled);
     // A raised event whose microstep can raise again leaves the internal
     // queue's depth unproven (docs/adr/0076).
     assert_eq!(RAISE_UNPROVEN_FORM, MachineForm::Tables);
@@ -1602,4 +1609,47 @@ fn a_compiled_eventless_loop_is_stopped_at_the_budget_its_engine_stops_it_at() {
     assert_eq!(machine.get_current_state(), EventlessBudgetState::Idle);
     assert!(!machine.last_macrostep_truncated());
     assert_eq!(machine.truncated_macrosteps(), 3);
+}
+
+#[test]
+fn a_compiled_machine_starts_again_with_none_of_the_events_an_ended_run_raised() {
+    type Host = RecordingRaiseAtEndActions;
+    type Policy = RaiseAtEndPolicy<Host>;
+    let engine = form!(
+        Engine<Policy>,
+        Engine::new(RaiseAtEndPolicy::new(Host::default())),
+        |m| m.policy().actions().calls().to_vec()
+    );
+    let compiled = form!(
+        RaiseAtEndMachine<Host>,
+        RaiseAtEndMachine::new(RaiseAtEndPolicy::new(Host::default())),
+        |m| m.policy().actions().calls().to_vec()
+    );
+    let events = <Policy as StatePolicy>::EVENTS;
+    let driven = drive("raise_at_end", &engine, &compiled, events);
+    assert!(driven.pairs >= 2 * events.len(), "{driven:?}");
+    assert!(driven.host_calls >= 2, "{driven:?}");
+    assert!(driven.ended >= 1, "{driven:?}");
+    assert!(driven.discarded >= 1 && driven.unseen >= 1, "{driven:?}");
+
+    // One run, written out. `finish` raises `leftover` and ends the run in
+    // `done` with the event still queued. Started again, the machine rests in
+    // `idle`, where the ended run's `leftover` would have moved it: the new
+    // run is delivered none of it. A `leftover` its host sends is taken.
+    let names = <Policy as StatePolicy>::get_event_from_name;
+    let event = |name: &str| names(name).expect("the machine numbers the event");
+    let mut machine = RaiseAtEndMachine::new(RaiseAtEndPolicy::new(Host::default()));
+    let Ok(()) = machine.initialize();
+    machine.process_event(event("finish"));
+    assert_eq!(machine.terminal_state(), Some(RaiseAtEndState::Done));
+    let Ok(()) = machine.initialize();
+    assert_eq!(machine.get_current_state(), RaiseAtEndState::Idle);
+    assert!(!machine.is_in_final_state());
+    machine.process_event(event("leftover"));
+    assert_eq!(machine.get_current_state(), RaiseAtEndState::Moved);
+    use RaiseAtEndActionsCall as Call;
+    assert_eq!(
+        machine.policy().actions().calls(),
+        [Call::Finished, Call::TookLeftover]
+    );
 }

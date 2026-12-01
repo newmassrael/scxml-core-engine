@@ -73,12 +73,12 @@
 //! lease whose length is an input too, of the class where the input declares
 //! its range and outside it where it declares none (docs/adr/0172, D1a).
 //! `eventless_chain`, `raise_in_turn`, `eventless_raise`,
-//! `eventless_after_raise` and `eventless_budget` are the sixteenth to
-//! twentieth, documents of the class that complete Appendix D's macrostep on
-//! eventless transitions and events they raise for themselves (docs/adr/0168,
-//! stage 2), there and driven there too; `raise_unproven`, the
-//! twenty-first, raises events whose queue has no proven depth, held there
-//! outside the class.
+//! `eventless_after_raise`, `eventless_budget` and `raise_at_end` are the
+//! sixteenth to twenty-first, documents of the class that complete Appendix
+//! D's macrostep on eventless transitions and events they raise for themselves
+//! (docs/adr/0168, stage 2), there and driven there too; `raise_unproven`,
+//! the twenty-second, raises events whose queue has no proven depth, held
+//! there outside the class.
 
 // One module per directory the trees placed under src/integration, each read
 // from its `mod.rs` in OUT_DIR: `#[path]` cannot take `env!("OUT_DIR")`, so
