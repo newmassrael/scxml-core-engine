@@ -4727,6 +4727,27 @@ decision 4 changes it: its model, its `--emit-ast` and its bytes are as they wer
   `codec/chain-known-id-duplicate`, `codec/chain-mandatory-flag-not-carrier-bit` and
   `codec/chain-known-id-outside-identity`.
 
+## An importable unit carries its document's digest, and an importer may name it by its path (ADR 0174)
+
+Landing: ADR 0174 steps 2 to 4 (2026-11-30). Every generated enum, event schema and algorithm changes, so a
+consumer regenerates; what a unit holds and does does not change.
+
+- **Every unit of an importable document defines its document's digest**: `pub const SCE_DOCUMENT_DIGEST: u64` in
+  Rust, `const SceDocumentDigest uint64` in Go, `const val SCE_DOCUMENT_DIGEST: ULong` in Kotlin, a module-level
+  `SCE_DOCUMENT_DIGEST` in Python, a `static let sceDocumentDigest` on the unit's type in Swift, and
+  `#define SCE_DOCUMENT_DIGEST_<NAME>` in C11 and C++.
+- **Two units in one namespace define it twice.** The generator gives each unit its own Rust module, Go package and
+  Kotlin package, and these do not collide. A consumer that puts two units in one Rust module (two `include!`s in one
+  `mod`, error E0428), one Go package or one Kotlin package gets a duplicate definition; it gives each unit a module
+  or package of its own. C11, C++, Python and Swift name the constant by its unit or file and are not affected.
+- **A Rust, C11 or C++ build may name where an imported document's unit already lives** instead of taking the copy
+  the generator writes beside the importer: `sce-codegen generate --extern <document>=<path>` (repeatable; also
+  `check`, a tree's `[extern]` table and `ForgeCompileOptions::externs`). In Rust the path is the module that holds
+  the unit (`what_am_i=::codecs::what_am_i`); in C11 and C++ it is the header to include. The importer then asserts
+  at compile time that the unit at the path carries the digest of the document it was generated against, so a unit
+  generated from another revision does not compile. Go, Kotlin, Python and Swift, and a statechart's
+  imports, refuse `--extern` by name.
+
 ## A Rust machine is built where it lives: its policy, a restore and a child (ADR 0175)
 
 Landing: the commits that add this section. Every generated Rust machine changes, so a consumer regenerates; what
