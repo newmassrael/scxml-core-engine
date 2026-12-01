@@ -29,7 +29,7 @@ use crate::forge::encode_failure::EncodeFailure;
 use crate::forge::encode_plan::{
     Absent, Against, Automaton, Bound, CheckSite, Clause, CodecPlan, Derive, Element, EncodePlan,
     EntryId, Guard, HandedFrom, InputCheck, Law, Measure, Measured, Narrow, Number, NumberInto,
-    Offset, ParentTag, Presence, Value, Write,
+    Offset, ParentTag, Presence, TagArm, Value, Write,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -2882,36 +2882,64 @@ fn parent_tag(plan: &EncodePlan<'_>, l: &LangCtx, tag: &ParentTag<'_>, local: &s
             "    {\n".to_string()
         };
         let held = if gated { format!("{body}.value") } else { body };
-        let mut cases = String::new();
-        for arm in &term.arms {
-            let feature = arm.feature.as_deref().map(c_feature_macro);
-            cases.push_str(&feature_guarded(
-                feature.as_deref(),
-                &format!(
-                    "            case {}:\n                {local} |= 0x{:X}ull;\n                \
-                     break;\n",
-                    arm_kind(&prefix, Some(&arm.codec)),
-                    arm.tag
-                ),
-            ));
-        }
-        if term.catch_all {
-            cases.push_str(&format!(
-                "            case {}:\n                {local} |= (uint64_t)_v.default_tag & \
-                 0x{:X}ull;\n                break;\n",
-                arm_kind(&prefix, None),
-                term.mask
-            ));
-        }
-        out.push_str(&format!(
-            "{open}        const {prefix}_body_ref_t _v = {held}.table->{BODY}({held}.ctx);\n        \
-             switch (_v.kind) {{\n\
-             {cases}            default:\n                break;\n        \
-             }}\n    \
-             }}\n"
-        ));
+        let read = body_arm_tag(
+            &prefix,
+            &held,
+            &term.arms,
+            term.catch_all,
+            term.mask,
+            local,
+            "        ",
+        );
+        out.push_str(&format!("{open}{read}    }}\n"));
     }
     out
+}
+
+/// The statements, at the indentation `indent`, that or into `local` the tag
+/// of the arm the body `held` holds, a `{prefix}_source_ref_t` of a variant
+/// whose arms are `arms`: the arm read off the source through the function
+/// of its codec's table that presents the arm, each arm's tag the body's own
+/// document gives, masked to the bits the tag fills, and, where `catch_all`,
+/// the tag the catch-all holds, masked to `mask`. An arm the body's codec
+/// compiles under a build feature is a case inside the guard of its macro.
+/// The one reading of a body's arm a derivation from it prints
+/// ([`parent_tag`]).
+fn body_arm_tag(
+    prefix: &str,
+    held: &str,
+    arms: &[TagArm],
+    catch_all: bool,
+    mask: u64,
+    local: &str,
+    indent: &str,
+) -> String {
+    let mut cases = String::new();
+    for arm in arms {
+        let feature = arm.feature.as_deref().map(c_feature_macro);
+        cases.push_str(&feature_guarded(
+            feature.as_deref(),
+            &format!(
+                "{indent}    case {}:\n{indent}        {local} |= 0x{:X}ull;\n{indent}        \
+                 break;\n",
+                arm_kind(prefix, Some(&arm.codec)),
+                arm.tag
+            ),
+        ));
+    }
+    if catch_all {
+        cases.push_str(&format!(
+            "{indent}    case {}:\n{indent}        {local} |= (uint64_t)_v.default_tag & \
+             0x{mask:X}ull;\n{indent}        break;\n",
+            arm_kind(prefix, None)
+        ));
+    }
+    format!(
+        "{indent}const {prefix}_body_ref_t _v = {held}.table->{BODY}({held}.ctx);\n\
+         {indent}switch (_v.kind) {{\n\
+         {cases}{indent}    default:\n{indent}        break;\n\
+         {indent}}}\n"
+    )
 }
 
 /// Where every body that fills the flag of `tag` is one a gate may leave out,
@@ -3584,5 +3612,47 @@ mod tests {
         assert_eq!(arm_kind("CodecA", None), "CODEC_A_BODY_KIND_DEFAULT");
         assert_eq!(arm_member(None), "default_body");
         assert_eq!(arm_member(Some("default")), "default");
+    }
+
+    /// A body's arm is read once off the source it is presented as, each
+    /// arm's tag or-ed in, an arm under a build feature inside the guard of
+    /// its macro, and the tag the catch-all holds masked to the bits filled.
+    ///
+    /// Turns red where `body_arm_tag` drops the mask of the catch-all's tag,
+    /// or the guard of an arm under a feature.
+    #[test]
+    fn a_bodys_arm_is_read_once_and_its_tag_ored_in() {
+        let arms = [
+            TagArm {
+                codec: "unit".to_string(),
+                tag: 0,
+                feature: None,
+            },
+            TagArm {
+                codec: "zbuf".to_string(),
+                tag: 2,
+                feature: Some("big-bodies".to_string()),
+            },
+        ];
+        let read = body_arm_tag("by_enc", "held", &arms, true, 0x3, "_p", "    ");
+        assert_eq!(
+            read,
+            "    const by_enc_body_ref_t _v = held.table->body(held.ctx);\n\
+             \x20   switch (_v.kind) {\n\
+             \x20       case BY_ENC_BODY_KIND_UNIT:\n\
+             \x20           _p |= 0x0ull;\n\
+             \x20           break;\n\
+             #if SCE_FEATURE_BIG_BODIES\n\
+             \x20       case BY_ENC_BODY_KIND_ZBUF:\n\
+             \x20           _p |= 0x2ull;\n\
+             \x20           break;\n\
+             #endif\n\
+             \x20       case BY_ENC_BODY_KIND_DEFAULT:\n\
+             \x20           _p |= (uint64_t)_v.default_tag & 0x3ull;\n\
+             \x20           break;\n\
+             \x20       default:\n\
+             \x20           break;\n\
+             \x20   }\n"
+        );
     }
 }
