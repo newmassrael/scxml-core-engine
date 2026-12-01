@@ -1137,7 +1137,10 @@ fn the_cpp_table_compiles_and_holds_the_export() {
     cmd.args(["-std=c++20", "-fsyntax-only"]);
     for inc in common::cpp_engine::engine_include_dirs()
         .into_iter()
-        .chain([repo_root().join("third_party/spdlog/include"), out])
+        .chain([
+            common::third_party::third_party_dir("spdlog").join("include"),
+            out,
+        ])
     {
         cmd.arg("-I").arg(inc);
     }
