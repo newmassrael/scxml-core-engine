@@ -6,6 +6,10 @@
 #
 # Produces an embed/ directory that consumer projects can vendor directly.
 # No Rust toolchain, no Git, no network required to build from the embed package.
+# Packaging copies each third-party source from the tree
+# third_party/dependencies.json names, which cmake/SCEThirdParty.cmake
+# populates into its store (docs/adr/0176), so it needs cmake and a store
+# that holds those trees or may download them.
 #
 # Usage:
 #   ./scripts/package_embed.sh [-o OUTPUT_DIR] [--with-spdlog]
@@ -121,25 +125,39 @@ cp "${SOURCES_CMAKE}" "${OUTPUT_DIR}/"
 
 # ============================================================================
 # 3. Third-party dependencies (header-only)
+# ----------------------------------------------------------------------------
+# Each source comes from the tree third_party/dependencies.json names, asked of
+# the record's reader (scripts/lib/sce_third_party.py), which populates the
+# store through cmake/SCEThirdParty.cmake; no path, version or hash of a
+# dependency is spelled here. The package keeps its own third_party/<dep>/
+# layout, which embed_CMakeLists.txt, the BUILD.bazel below and the manifest
+# emitter read. A tree that cannot be had ends the packaging: a package
+# without its dependency is not one a consumer can build.
 # ============================================================================
+THIRD_PARTY="${SCE_ROOT}/scripts/lib/sce_third_party.py"
+
 echo "Copying third-party headers..."
 
-# nlohmann/json (single-include)
+# nlohmann/json: the release archive holds the single header under
+# single_include/; the package carries it under include/.
+NLOHMANN_JSON_TREE="$(python3 "${THIRD_PARTY}" tree nlohmann_json)"
 mkdir -p "${OUTPUT_DIR}/third_party/nlohmann_json/include/nlohmann"
-cp "${SCE_ROOT}/third_party/nlohmann_json/include/nlohmann/json.hpp" \
+cp "${NLOHMANN_JSON_TREE}/single_include/nlohmann/json.hpp" \
    "${OUTPUT_DIR}/third_party/nlohmann_json/include/nlohmann/"
 
 # pugixml (headers + implementation — needed by sce_base for XMLDOMWrapper)
+PUGIXML_TREE="$(python3 "${THIRD_PARTY}" tree pugixml)"
 mkdir -p "${OUTPUT_DIR}/third_party/pugixml/src"
-cp "${SCE_ROOT}/third_party/pugixml/src/pugixml.hpp"    "${OUTPUT_DIR}/third_party/pugixml/src/"
-cp "${SCE_ROOT}/third_party/pugixml/src/pugiconfig.hpp" "${OUTPUT_DIR}/third_party/pugixml/src/"
-cp "${SCE_ROOT}/third_party/pugixml/src/pugixml.cpp"    "${OUTPUT_DIR}/third_party/pugixml/src/"
+cp "${PUGIXML_TREE}/src/pugixml.hpp"    "${OUTPUT_DIR}/third_party/pugixml/src/"
+cp "${PUGIXML_TREE}/src/pugiconfig.hpp" "${OUTPUT_DIR}/third_party/pugixml/src/"
+cp "${PUGIXML_TREE}/src/pugixml.cpp"    "${OUTPUT_DIR}/third_party/pugixml/src/"
 
 # spdlog (header-only, optional — only needed if consumer sets SCE_USE_SPDLOG=ON)
-if ${WITH_SPDLOG} && [ -d "${SCE_ROOT}/third_party/spdlog/include" ]; then
+if ${WITH_SPDLOG}; then
     echo "Including bundled spdlog..."
+    SPDLOG_TREE="$(python3 "${THIRD_PARTY}" tree spdlog)"
     mkdir -p "${OUTPUT_DIR}/third_party/spdlog"
-    cp -r "${SCE_ROOT}/third_party/spdlog/include" "${OUTPUT_DIR}/third_party/spdlog/"
+    cp -r "${SPDLOG_TREE}/include" "${OUTPUT_DIR}/third_party/spdlog/"
 fi
 
 # ============================================================================
@@ -311,13 +329,14 @@ cp "${SCE_ROOT}/${CODEGEN_STYLE_FILE}" \
 # 4c. License-text payload from SSOT (sce/sce_licenses.cmake)
 # ----------------------------------------------------------------------------
 # Shared with CMakeLists.txt install() rules. AGPL-3.0 section 4 (SCE itself)
-# and MIT section 1 (every vendored third_party dep with a standalone LICENSE
-# file) both require the licence text to ride along with the source.
+# and MIT section 1 (every third-party dependency whose record names licence
+# files) both require the licence text to ride along with the source.
 # Hardcoding the file list here would drift the moment a new
-# third_party dep lands; reading the SSOT keeps both consumers
+# dependency lands; reading the SSOT keeps both consumers
 # synchronised. Embed mirrors the find_package install layout: SCE-self
-# files at the embed root, third_party LICENSE files preserving their
-# repo-relative third_party/<dep>/ path.
+# files at the embed root, and each dependency the SSOT names with the
+# licence files third_party/dependencies.json lists for it, taken from its
+# tree, under third_party/<dep>/.
 #
 # Embed-package scope: sce_core + sce_base only. Scripting/Runtime tier
 # deps (quickjs, cpp-httplib) are out of scope for embed
@@ -345,13 +364,13 @@ parse_license_group() {
 }
 
 LICENSE_FILES_SCE=$(parse_license_group SCE_LICENSE_FILES_SCE)
-LICENSE_FILES_TP_CORE=$(parse_license_group SCE_LICENSE_FILES_THIRD_PARTY_CORE)
-LICENSE_FILES_TP_SPDLOG=$(parse_license_group SCE_LICENSE_FILES_THIRD_PARTY_SPDLOG)
+LICENSE_DEPS_TP_CORE=$(parse_license_group SCE_LICENSE_DEPS_THIRD_PARTY_CORE)
+LICENSE_DEPS_TP_SPDLOG=$(parse_license_group SCE_LICENSE_DEPS_THIRD_PARTY_SPDLOG)
 
-if [ -z "${LICENSE_FILES_SCE}" ] || [ -z "${LICENSE_FILES_TP_CORE}" ]; then
+if [ -z "${LICENSE_FILES_SCE}" ] || [ -z "${LICENSE_DEPS_TP_CORE}" ]; then
     echo "ERROR: Failed to parse license SSOT ${LICENSES_CMAKE}" >&2
     echo "       SCE=[${LICENSE_FILES_SCE}]" >&2
-    echo "       TP_CORE=[${LICENSE_FILES_TP_CORE}]" >&2
+    echo "       TP_CORE=[${LICENSE_DEPS_TP_CORE}]" >&2
     exit 1
 fi
 
@@ -365,22 +384,26 @@ for f in ${LICENSE_FILES_SCE}; do
     cp "${SCE_ROOT}/${f}" "${OUTPUT_DIR}/${f}"
 done
 
-# Third-party LICENSE files preserve their repo-relative path so the
-# embed tree's third_party/ layout matches the source repo verbatim.
-copy_third_party_license() {
-    local f
-    for f in "$@"; do
-        if [ ! -f "${SCE_ROOT}/${f}" ]; then
-            echo "ERROR: SSOT-listed licence missing: ${f}" >&2
-            exit 1
-        fi
-        mkdir -p "${OUTPUT_DIR}/$(dirname "${f}")"
-        cp "${SCE_ROOT}/${f}" "${OUTPUT_DIR}/${f}"
+# Each dependency's licence files land under third_party/<dep>/, by file
+# name, as the install rules put them.
+copy_third_party_licenses() {
+    local dep f files
+    for dep in "$@"; do
+        files="$(python3 "${THIRD_PARTY}" licenses "${dep}")"
+        while IFS= read -r f; do
+            [ -n "${f}" ] || continue
+            if [ ! -f "${f}" ]; then
+                echo "ERROR: licence of ${dep} missing from its tree: ${f}" >&2
+                exit 1
+            fi
+            mkdir -p "${OUTPUT_DIR}/third_party/${dep}"
+            cp "${f}" "${OUTPUT_DIR}/third_party/${dep}/"
+        done <<< "${files}"
     done
 }
-copy_third_party_license ${LICENSE_FILES_TP_CORE}
+copy_third_party_licenses ${LICENSE_DEPS_TP_CORE}
 if ${WITH_SPDLOG}; then
-    copy_third_party_license ${LICENSE_FILES_TP_SPDLOG}
+    copy_third_party_licenses ${LICENSE_DEPS_TP_SPDLOG}
 fi
 
 # ============================================================================

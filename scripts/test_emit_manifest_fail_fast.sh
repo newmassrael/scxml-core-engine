@@ -51,10 +51,11 @@ trap 'rm -rf "${WORK}"' EXIT
 
 # Minimal embed/-shaped tree. We do NOT mirror the full embed payload;
 # emit_embed_manifest.sh only needs include/ and (optionally) third_party/
-# include dirs that match the -I flags it hardcodes. Empty third_party
-# subdirs would still satisfy the directory probes if any existed; the
-# script today probes only INCLUDE_DIR, so we provide that plus the
-# nlohmann/pugixml/quickjs include paths the script -I's.
+# include dirs that match the -I flags it hardcodes. The script probes
+# INCLUDE_DIR here, so we provide that plus the nlohmann/pugixml include
+# paths it -I's from the package; the quickjs and cpp-httplib roots it
+# -I's are their trees, which it asks of the store (docs/adr/0176), so the
+# case runs where the store holds them, as the gate's image does.
 mkdir -p "${WORK}/include"
 mkdir -p "${WORK}/third_party/nlohmann_json/include/nlohmann"
 mkdir -p "${WORK}/third_party/pugixml/src"

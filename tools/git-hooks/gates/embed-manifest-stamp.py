@@ -27,9 +27,9 @@
     # (ADR 0145, "A gate that needs no package"). In one it found no commit in
     # a bx copy of the tree on every build machine, and every landing that
     # selected it came back unmeasured (2026-11-28).
-    # Reads HEAD's objects (`check --rev HEAD`, `git show`) and the
-    # commit each submodule is at, so the unit carries HEAD's id
-    # (`commits`). The plan also keeps no verdict for a tree that differs
+    # Reads HEAD's objects (`check --rev HEAD`, `git show`), the record
+    # third_party/dependencies.json among them, so the unit carries HEAD's
+    # id (`commits`). The plan also keeps no verdict for a tree that differs
     # from HEAD (`plan_units`).
     "cache": True,
     "inputs": None,

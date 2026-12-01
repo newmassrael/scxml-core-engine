@@ -40,13 +40,22 @@
     # the emitter it drives and the two Python modules the emitter runs.
     # The run lists `scripts/`. The case writes its header tree under a
     # temporary directory, so nothing of `sce/include` is read. The image's
-    # build context is in the unit's key through `unit_inputs`.
+    # build context is in the unit's key through `unit_inputs`. Since the
+    # emitter takes its include roots from the record (docs/adr/0176) it
+    # also reads the record, its reader (importing which lists
+    # `scripts/lib/`) and the module that answers each tree's path; those
+    # four are written from the emitter's reads, not yet confirmed by
+    # `check learn`.
     "inputs": [
+        "cmake/SCEThirdParty.cmake",
         "scripts/",
         "scripts/_embed_manifest_filter.py",
         "scripts/embed_manifest.py",
         "scripts/emit_embed_manifest.sh",
+        "scripts/lib/",
+        "scripts/lib/sce_third_party.py",
         "scripts/test_emit_manifest_fail_fast.sh",
+        "third_party/dependencies.json",
     ],
     "commits": [],
     "peak_gb": 1,
