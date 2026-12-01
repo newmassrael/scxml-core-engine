@@ -18,14 +18,17 @@
     # the generator through, and format generated C++ by, and the one that
     # says which warning classes its test programs turn off.
     #
-    # And the JSON library its test programs include, vendored in the tree
+    # And what the JSON library its test programs include comes from
     # (backends/cpp/forge-runtime/tests/conformance/CMakeLists.txt,
-    # NLOHMANN_JSON_INCLUDE_DIR): `bx --checks prepush --learn forge-cpp`
-    # (2026-11-24) read every header of it, and no trigger named it.
+    # NLOHMANN_JSON_INCLUDE_DIR): the record that names it, the module that
+    # fetches it into the store and the module that one includes
+    # (docs/adr/0176). Its headers are in the store, outside the tree, and
+    # change only with the record.
     "extra": ["backends/cpp/**", "sce/**", "cmake/SCECodegenPlan.cmake",
               "cmake/SCEFindCodegen.cmake", "cmake/SCEClangFormat.cmake",
               "cmake/SCETestWarnings.cmake",
-              "third_party/nlohmann_json/include/**",
+              "third_party/dependencies.json", "cmake/SCEThirdParty.cmake",
+              "cmake/SCEVendoredSubdirectory.cmake",
               "tools/ci-images/host/**"],
     # The host image (ADR 0145, family `host`): the toolchains of the arm and
     # the packages the generator links against, the same wherever the gate

@@ -69,8 +69,12 @@ on:
       # The warning classes the C++ arm's test programs turn off, from the one
       # definition the C++ test tree reads too.
       - 'cmake/SCETestWarnings.cmake'
-      # The JSON library the C++ arm's test programs include, vendored.
-      - 'third_party/nlohmann_json/include/**'
+      # The record and the module the C++ arm's harness takes the JSON library
+      # its test programs include through, and the module that one includes
+      # (docs/adr/0176).
+      - 'third_party/dependencies.json'
+      - 'cmake/SCEThirdParty.cmake'
+      - 'cmake/SCEVendoredSubdirectory.cmake'
       # The Kotlin arm's build, which lives at the root rather than under
       # backends/kotlin/: the version catalog, the wrapper and the settings.
       # Without these a dependency bump classified to no gate at all.
@@ -133,8 +137,12 @@ on:
       # The warning classes the C++ arm's test programs turn off, from the one
       # definition the C++ test tree reads too.
       - 'cmake/SCETestWarnings.cmake'
-      # The JSON library the C++ arm's test programs include, vendored.
-      - 'third_party/nlohmann_json/include/**'
+      # The record and the module the C++ arm's harness takes the JSON library
+      # its test programs include through, and the module that one includes
+      # (docs/adr/0176).
+      - 'third_party/dependencies.json'
+      - 'cmake/SCEThirdParty.cmake'
+      - 'cmake/SCEVendoredSubdirectory.cmake'
       # The Kotlin arm's build, which lives at the root rather than under
       # backends/kotlin/: the version catalog, the wrapper and the settings.
       # Without these a dependency bump classified to no gate at all.
