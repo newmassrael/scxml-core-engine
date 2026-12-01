@@ -12,6 +12,9 @@
 # sce_codegen_assets.cmake pattern instead, so a single edit here is
 # replayed by the find_package install rules and the embed packager.
 #
+# A dependency is written as a quoted string: it is a name in the record,
+# not a CMake target (cmake_option_guard_scope reads a bare word as one).
+#
 # Path rule: an SCE file is relative to the SCE source root and is
 # preserved verbatim under the install / embed root. A third-party
 # dependency is named here by its entry in third_party/dependencies.json
@@ -41,25 +44,25 @@ set(SCE_LICENSE_FILES_SCE
 # pugixml is statically linked into sce_base via XMLDOMWrapper, and
 # nlohmann/json is compiled into it.
 set(SCE_LICENSE_DEPS_THIRD_PARTY_CORE
-    nlohmann_json
-    pugixml
+    "nlohmann_json"
+    "pugixml"
 )
 
 # Gated by SCE_HAS_SCRIPTING (Scripting tier). quickjs is the only
 # scripting dep with a standalone LICENSE; lua54's MIT notice rides
 # embedded in lua.h (see file header).
 set(SCE_LICENSE_DEPS_THIRD_PARTY_SCRIPTING
-    quickjs
+    "quickjs"
 )
 
 # Gated by SCE_ENABLE_HTTP (Runtime tier). cpp-httplib is PUBLIC-linked
 # into sce_runtime when HTTP is on.
 set(SCE_LICENSE_DEPS_THIRD_PARTY_RUNTIME
-    cpp-httplib
+    "cpp-httplib"
 )
 
 # Gated by SCE_USE_SPDLOG (Core tier — SpdlogBackend lives in sce_base).
 # Mirrors the embed packager's --with-spdlog flag.
 set(SCE_LICENSE_DEPS_THIRD_PARTY_SPDLOG
-    spdlog
+    "spdlog"
 )

@@ -355,6 +355,7 @@ parse_license_group() {
     local var_name="$1"
     sed -n "/set(${var_name}/,/^)/{
         s/^[[:space:]]*//
+        s/\"//g
         /^set(/d
         /^)/d
         /^#/d

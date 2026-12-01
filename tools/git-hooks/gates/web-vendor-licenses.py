@@ -5,7 +5,8 @@
 # ("One file per gate" in tools/git-hooks/gate_table.py).
 #
 # The same compliance verdict for the browser visualizer, which
-# `license-ssot` cannot reach: it reads `third_party/`, and the
+# `license-ssot` cannot reach: it reads the record of the upstream sources
+# (`third_party/dependencies.json`), and the
 # visualizer's libraries live under `web/visualizer/vendor/`.
 #
 # That gap was not hypothetical. d3 (ISC) shipped vendored and

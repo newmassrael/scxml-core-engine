@@ -9,7 +9,8 @@
 #
 # ## The gap this closes, stated as it was found
 #
-# `license-ssot.sh` guards `sce/sce_licenses.cmake` against `third_party/` —
+# `license-ssot.sh` guards `sce/sce_licenses.cmake` against the record of the
+# upstream sources (`third_party/dependencies.json`) —
 # the C++ distribution — and looks at nothing under `web/`. So the browser
 # visualizer accumulated two libraries that no check could see: d3 (ISC) and
 # elkjs (EPL-2.0, fetched from unpkg at runtime). Meanwhile
