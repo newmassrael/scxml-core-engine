@@ -2549,6 +2549,7 @@ add_executable(integration_tests
     # docs/adr/0132: a run that ended leaves nothing for the next run its
     # machine starts, on the Interpreter and the C++ AOT engine.
     integration/ANewRunTakesNothingAnEndedRunLeftTest.cpp
+    integration/ANewRunTakesNothingAnEndedRunLeftAotTest.cpp
     integration/LateDataBindsOnFirstEntryTest.cpp
     integration/LateDataBindsOnFirstEntryAotTest.cpp
     integration/EventTypeNamesItsQueueTest.cpp
@@ -3083,6 +3084,15 @@ sce_generate_static_integration_test(a_child_timer_is_a_deadline_of_its_parent $
 # for the reason `tools/codegen/trees/rust-integration.toml` states.
 sce_generate_static_integration_test(external_chain_is_bounded ${STATIC_INTEGRATION_OUTPUT_DIR}
     SCXML_FILE ${CMAKE_CURRENT_SOURCE_DIR}/integration/external_chain_is_bounded.scxml)
+
+# docs/adr/0132: a run that ended leaves nothing for the next run its machine
+# starts: no event it raised, no delayed send it armed, no budget it spent. The
+# fixture sits beside its two C++ drivers rather than under
+# integration_resources/: the Rust, Go, Kotlin, Python and Swift engines hold the
+# same contract in their runtime suites over machines written by hand, and the
+# C11 engine clears its whole machine at each start.
+sce_generate_static_integration_test(a_new_run_takes_nothing_an_ended_run_left ${STATIC_INTEGRATION_OUTPUT_DIR}
+    SCXML_FILE ${CMAKE_CURRENT_SOURCE_DIR}/integration/a_new_run_takes_nothing_an_ended_run_left.scxml)
 
 # W3C SCXML 3.12.1: `wild`, `wild.` and `wild.*` are "functionally equivalent",
 # and a bare `.*` is an empty token prefix that matches every event. Each case
