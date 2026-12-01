@@ -18,6 +18,14 @@ android {
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
         }
+
+        // The repository root, so the native build reads Lua's and QuickJS's
+        // sources through cmake/SCEThirdParty.cmake (docs/adr/0176).
+        externalNativeBuild {
+            cmake {
+                arguments += listOf("-DSCE_REPO_ROOT=${rootProject.projectDir.absolutePath}")
+            }
+        }
     }
 
     buildTypes {

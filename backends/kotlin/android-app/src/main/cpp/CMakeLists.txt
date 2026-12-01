@@ -5,11 +5,21 @@ set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
 
 # ---------------------------------------------------------------------------
-# Source paths (relative to this CMakeLists.txt)
+# Source paths
 # ---------------------------------------------------------------------------
-set(LUA_SRC_DIR "${CMAKE_SOURCE_DIR}/../../../../third_party/lua/src")
+# The upstream trees come from third_party/dependencies.json through
+# cmake/SCEThirdParty.cmake (docs/adr/0176), located from the repository root
+# that build.gradle.kts passes; the JNI bridges are relative to this file.
+if(NOT DEFINED SCE_REPO_ROOT)
+    message(FATAL_ERROR
+        "SCE_REPO_ROOT must be set. Lua's and QuickJS's sources are read "
+        "through cmake/SCEThirdParty.cmake, which is located from the "
+        "repository root.")
+endif()
+include(${SCE_REPO_ROOT}/cmake/SCEThirdParty.cmake)
+sce_third_party_populate(lua LUA_DIR)
+set(LUA_SRC_DIR "${LUA_DIR}/src")
 set(LUA_JNI_DIR "${CMAKE_SOURCE_DIR}/../../../../lua/src/main/cpp")
-set(QUICKJS_SRC_DIR "${CMAKE_SOURCE_DIR}/../../../../third_party/quickjs")
 set(QUICKJS_JNI_DIR "${CMAKE_SOURCE_DIR}/../../../../quickjs/src/main/cpp")
 
 # ---------------------------------------------------------------------------
@@ -49,7 +59,8 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(QJS_BUILD_LIBC OFF CACHE BOOL "" FORCE)
 set(QJS_ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
-add_subdirectory(${QUICKJS_SRC_DIR} ${CMAKE_CURRENT_BINARY_DIR}/quickjs EXCLUDE_FROM_ALL)
+sce_third_party(quickjs)
+add_subdirectory(${quickjs_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/quickjs EXCLUDE_FROM_ALL)
 
 add_library(sce_quickjs_jni SHARED
     ${QUICKJS_JNI_DIR}/quickjs_jni.cpp
