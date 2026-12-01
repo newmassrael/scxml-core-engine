@@ -36,7 +36,9 @@
 # In script mode, for a reader that runs no configure:
 #   cmake -DSCE_THIRD_PARTY=<name>|all -P cmake/SCEThirdParty.cmake
 # populates the named dependency, or every one, and prints "<name>\t<path>"
-# per dependency on standard output.
+# per dependency on standard output; and
+#   cmake -DSCE_THIRD_PARTY_VERIFY=<name> -P cmake/SCEThirdParty.cmake
+# holds a committed copy to its release.
 include_guard(GLOBAL)
 
 if(POLICY CMP0168)
@@ -89,7 +91,8 @@ function(sce_third_party_names out)
     set(${out} "${names}" PARENT_SCOPE)
 endfunction()
 
-# Sets <prefix>_VERSION, _FORM, _PATH, _URLS, _SHA256, _ROOT and _LICENSES.
+# Sets <prefix>_VERSION, _FORM, _PATH, _URLS, _SHA256, _ROOT, _LICENSES and
+# _SCE_FILES.
 function(_sce_tp_entry name prefix)
     file(READ "${_SCE_TP_RECORD}" record)
     string(JSON count LENGTH "${record}" dependencies)
@@ -115,9 +118,12 @@ function(_sce_tp_entry name prefix)
         set(path "")
     endif()
     set(${prefix}_PATH "${path}" PARENT_SCOPE)
-    foreach(key urls licenses)
+    foreach(key urls licenses sce_files)
         set(list "")
-        string(JSON n LENGTH "${entry}" ${key})
+        string(JSON n ERROR_VARIABLE absent LENGTH "${entry}" ${key})
+        if(absent)
+            set(n 0)
+        endif()
         if(n GREATER 0)
             math(EXPR last "${n} - 1")
             foreach(i RANGE ${last})
@@ -219,6 +225,44 @@ function(sce_third_party_populate name out)
     set(${out} "${tree}" PARENT_SCOPE)
 endfunction()
 
+# Holds a committed copy to its release (docs/adr/0176, D6): every file under
+# the entry's path, less those sce_files names, equals the file at the same
+# place under the archive's root. A difference is an error naming each file.
+function(sce_third_party_verify name)
+    _sce_tp_entry("${name}" dep)
+    if(NOT dep_FORM STREQUAL "committed")
+        message(FATAL_ERROR "SCE third party: ${name} is not committed; only a committed copy is verified")
+    endif()
+    sce_third_party_archive("${name}" archive)
+    _sce_tp_store(store)
+    string(RANDOM LENGTH 12 nonce)
+    set(scratch "${store}/src/.verify-${name}-${nonce}")
+    file(ARCHIVE_EXTRACT INPUT "${archive}" DESTINATION "${scratch}")
+    set(release "${scratch}/${dep_ROOT}")
+    set(copy "${_SCE_TP_ROOT}/${dep_PATH}")
+    file(GLOB_RECURSE files RELATIVE "${copy}" "${copy}/*")
+    set(differ "")
+    foreach(f IN LISTS files)
+        if(f IN_LIST dep_SCE_FILES)
+            continue()
+        endif()
+        if(NOT EXISTS "${release}/${f}")
+            string(APPEND differ "\n  ${dep_PATH}/${f}: not in ${dep_ROOT}")
+            continue()
+        endif()
+        file(SHA256 "${copy}/${f}" a)
+        file(SHA256 "${release}/${f}" b)
+        if(NOT a STREQUAL b)
+            string(APPEND differ "\n  ${dep_PATH}/${f}: differs from ${dep_ROOT}/${f}")
+        endif()
+    endforeach()
+    file(REMOVE_RECURSE "${scratch}")
+    if(NOT differ STREQUAL "")
+        message(FATAL_ERROR
+            "SCE third party: the committed copy of ${name} is not its release ${dep_VERSION}:${differ}")
+    endif()
+endfunction()
+
 # Absolute paths of <name>'s licence files, from the tree its build reads.
 function(sce_third_party_licenses name out)
     _sce_tp_entry("${name}" dep)
@@ -281,6 +325,10 @@ macro(sce_third_party name)
 endmacro()
 
 if(CMAKE_SCRIPT_MODE_FILE STREQUAL CMAKE_CURRENT_LIST_FILE)
+    if(DEFINED SCE_THIRD_PARTY_VERIFY)
+        sce_third_party_verify("${SCE_THIRD_PARTY_VERIFY}")
+        return()
+    endif()
     if(NOT DEFINED SCE_THIRD_PARTY OR SCE_THIRD_PARTY STREQUAL "")
         message(FATAL_ERROR
             "usage: cmake -DSCE_THIRD_PARTY=<name>|all -P cmake/SCEThirdParty.cmake")
