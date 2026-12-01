@@ -325,6 +325,40 @@ Recorded as built, before its measurement; it states no verdict.
   over every state below the transition's domain), no eventless microstep enqueues anything and no guard of a
   transition with an event can fail: the queue then holds what the microsteps before the first dequeue raised.
 
+##### Step 3, internal events and eventless transitions: measurement (2026-12-01)
+
+Measured by the consumer on the pair SCE 66b93e4ec07 (the step's tip as built) against df6927e1b1e (step 2's tip, its
+base), each regenerated whole on one consumer main, one host. The two trees differ in 13 generated machine files alone:
+comments, the name of the class constant and one doc line. Two figures differ in content where they agree in size: the
+two images' `.text` bytes, because those differences move code, so the instruction counts were judged by measurement
+and not read off the bytes.
+
+| criterion | figure | verdict |
+|---|---|---|
+| 1 size, sum of every allocated section with contents | client 236,810 B, API 685,563 B, equal | met |
+| 1 static RAM (writable sections) | equal on both images | met |
+| 1 host `.text` | client 229,794 B, API 671,579 B, equal | met |
+| 1 size, six bare-metal images | every column +0, no symbol changed | met |
+| 2 receive, 64 B | 4,315.3 against 4,305.1 Ir per message (one run each) | met |
+| 4 fragmented, 3,072 B | 8,115.5, 8,138.7 and 8,144.1 against 8,138.0, 8,139.8 and 8,148.2 Ir per message | met, inside one build's movement |
+| 3 open, 20 and 120 | 50,103.8, 49,928.2 and 50,146.5 against 50,102.3, 50,739.3 and 49,945.6 Ir per open | met, inside one build's movement |
+| 3 the scouting machine | `process_event` 26,300 Ir, `process_event_with` 19,917 Ir, equal on all four runs | met |
+| 6 stack, six bare-metal images | stack objects +0, no symbol changed; the bound's number not taken | met by the symbols |
+| 5 MCU probe, and 6 the probe's stack | read on the `nostd-mcu` lane of the commit that lands the step | below, when read |
+
+**The instruction counts, read as the amended measure reads them.** The fragmented message and the open move between
+runs of one build by more than they differ between the two builds: a base run spans 28.6 Ir on the fragmented message
+and a step run 10.2, and the 120-open arm moves 218 and 794 Ir between runs of one build, its timers coming due late on
+119 of the 120 opens. The 64 B receive read lower on the step. Neither side is higher by more than its own build moves,
+so no difference is the build's. The per-message figures are not comparable with step 2's table: they were taken over a
+different extent of the receive path, and a comparison is made only within a pair.
+
+**What the step changes for the consumer's images: nothing.** None of the consumer's machines that raise, send to
+`#_internal` or take an eventless transition is in these images in the compiled form, so the step is held to "no axis
+worse", which the rows above meet. The two rows the consumer cannot take are SCE's own probe, `thumbv7em-none-eabihf`:
+its compiled form's image of one machine, of one more and its worst-case stack, each against the budget the lane pins
+(step 2's 200,326, 386 and 16 B). The step is accepted when that lane reads them unchanged; this record says so then.
+
 ##### Why the shell is shared
 
 Partial evaluation removes what depends on the program, and the residual program calls what does not. The table
