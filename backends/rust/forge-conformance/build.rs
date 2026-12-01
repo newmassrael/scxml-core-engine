@@ -688,6 +688,10 @@ struct SourceSweep {
     /// name), and an owned form: each is swept as a source of the same value.
     view: bool,
     owned: bool,
+    /// Whether a chain of the codec states which entries it admits
+    /// (docs/adr/0173 decision 5): its view is then read as an observer, as
+    /// the eager decode reads, to be compared with it.
+    admits: bool,
     /// The value type the sweep decodes into, relative to the codec's module:
     /// the codec's name at its default profile, or `{Name}In<Heap>` for a codec
     /// `Inline` does not hold, which has no default profile (docs/adr/0077 §7).
@@ -743,12 +747,22 @@ fn codec_sweep(name: &str, text: &str) -> Option<SourceSweep> {
             seeds.extend(frames.iter().map(|frame| frame.to_vec()));
         }
     }
+    let admits = m.fields.iter().any(|f| {
+        matches!(
+            &f.bit_size,
+            sce_build::forge::model::BitSize::TlvChain {
+                admission: Some(_),
+                ..
+            }
+        )
+    });
     Some(SourceSweep {
         name: name.to_string(),
         seeds,
         plain: m.flag_inputs.is_empty() && !caller_tag,
         view: false,
         owned: false,
+        admits,
         value: String::new(),
     })
 }
@@ -777,8 +791,16 @@ fn write_source_sweeps(out_dir: &str, modules: &[String], sweeps: &[SourceSweep]
         }
         pool.sort_unstable();
         let seeds: Vec<String> = sweep.seeds.iter().map(|s| format!("vec!{s:?}")).collect();
+        // The view and the party it is read as to be compared with the eager
+        // decode, which reads as an observer: `decode`, with no hook, where no
+        // chain states its admission, and the observer's hook where one does.
         let view = if sweep.view {
-            format!("codecs::{}::{ty}View", sweep.name)
+            let party = if sweep.admits {
+                "observer"
+            } else {
+                "participant"
+            };
+            format!("codecs::{}::{ty}View, {party}", sweep.name)
         } else {
             String::new()
         };

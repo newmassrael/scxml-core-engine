@@ -28,7 +28,29 @@
 // Gated on `alloc` like the other round-trip tests.
 #![cfg(feature = "alloc")]
 
-use sce_forge_runtime::codec::{CodecError, Measured, SceCursor, SourceWrite, VecSink};
+use sce_forge_runtime::codec::{
+    ChainHook, ChainSite, CodecError, EntryRefused, Measured, SceCursor, SourceWrite, VecSink,
+};
+
+/// A hook that reads as an observer of the traffic (docs/adr/0173 decision 5):
+/// shown every entry of every chain, whatever the chain admits, and refusing
+/// none. The eager decode reads what the peer sent, as an observer does, so a
+/// view of a codec whose chain states its admission is read with this hook to
+/// be compared with it.
+struct Observer;
+
+impl<'f, E: ?Sized> ChainHook<'f, E> for Observer {
+    const ADMITS: bool = false;
+
+    fn entry(
+        &mut self,
+        _site: ChainSite,
+        _entry: &E,
+        _bytes: &'f [u8],
+    ) -> Result<(), EntryRefused> {
+        Ok(())
+    }
+}
 
 /// What an encode answered, as one type whichever codec gave it, so that one
 /// sweep holds every codec to the same laws: a codec whose encode is total
@@ -78,8 +100,23 @@ impl Rng {
 /// them: a form is another representation of the value, so the frame decodes to
 /// it exactly when it decodes to the builder, and the encode of it is the
 /// builder's.
+/// Read `$frame` as the view `$view`, as the party `$party` reads it: a
+/// `participant`, with no hook, for a codec none of whose chains states which
+/// entries it admits, and an `observer` where one does (docs/adr/0173 decision
+/// 5). The eager decode reads what the peer sent, as an observer does, and the
+/// participant's refusals of such a chain are `forge_chain_admission.rs`'s.
+macro_rules! read_view {
+    ($view:ty, participant, $frame:expr) => {
+        <$view>::decode(&mut SceCursor::new($frame))
+    };
+    ($view:ty, observer, $frame:expr) => {{
+        let mut view = <$view>::default();
+        <$view>::decode_with(&mut SceCursor::new($frame), &mut view, &mut Observer).map(|()| view)
+    }};
+}
+
 macro_rules! agree {
-    ($ty:ty, $wire:ty, $frame:expr, $canonical:expr, [$($view:ty)?], [$($owned:ty)?]) => {{
+    ($ty:ty, $wire:ty, $frame:expr, $canonical:expr, [$($view:ty, $party:ident)?], [$($owned:ty)?]) => {{
         let frame: &[u8] = $frame;
         match <$ty>::decode(&mut SceCursor::new(frame)) {
             Ok(value) => {
@@ -167,7 +204,8 @@ macro_rules! agree {
                     );
                 }
                 $(
-                    let viewed = <$view>::decode(&mut SceCursor::new(frame)).unwrap_or_else(|e| {
+                    // The view is read as the eager decode reads ([`read_view`]).
+                    let viewed: $view = read_view!($view, $party, frame).unwrap_or_else(|e| {
                         panic!("the view refuses frame {frame:02x?} that decode accepts: {e:?}")
                     });
                     let mut by_view = Vec::new();
@@ -222,7 +260,7 @@ macro_rules! agree {
 /// seeded random frames drawn from `pool`; for each the decode accepts, its
 /// prefixes and its one-byte changes. Returns how many frames were accepted.
 macro_rules! sweep {
-    ($ty:ty, $wire:ty, $pool:expr, $seeds:expr, [$($view:ty)?], [$($owned:ty)?]) => {{
+    ($ty:ty, $wire:ty, $pool:expr, $seeds:expr, [$($view:ty, $party:ident)?], [$($owned:ty)?]) => {{
         let pool: &[u8] = $pool;
         let mut seeds: Vec<Vec<u8>> = $seeds;
         // The frames the document gives are frames of it: each one decodes, and
@@ -252,7 +290,7 @@ macro_rules! sweep {
         let frames: Vec<Vec<u8>> = seeds.into_iter().chain(random).collect();
         let mut accepted = 0usize;
         for (index, frame) in frames.iter().enumerate() {
-            let decoded = agree!($ty, $wire, frame, index < given, [$($view)?], [$($owned)?]);
+            let decoded = agree!($ty, $wire, frame, index < given, [$($view, $party)?], [$($owned)?]);
             assert!(
                 decoded || index >= given,
                 "a seed frame is not a frame of the codec: {frame:02x?}"
@@ -260,13 +298,13 @@ macro_rules! sweep {
             if decoded {
                 accepted += 1;
                 for cut in 0..frame.len() {
-                    agree!($ty, $wire, &frame[..cut], false, [$($view)?], [$($owned)?]);
+                    agree!($ty, $wire, &frame[..cut], false, [$($view, $party)?], [$($owned)?]);
                 }
                 for at in 0..frame.len() {
                     for &b in pool {
                         let mut changed = frame.clone();
                         changed[at] = b;
-                        agree!($ty, $wire, &changed, false, [$($view)?], [$($owned)?]);
+                        agree!($ty, $wire, &changed, false, [$($view, $party)?], [$($owned)?]);
                     }
                 }
             }
@@ -277,11 +315,11 @@ macro_rules! sweep {
 
 /// One generated test: the codec `$name` as the module `build.rs` included it.
 macro_rules! sweep_codec {
-    ($name:ident, $ty:ty, $wire:ty, $pool:expr, $seeds:expr, [$($view:ty)?], [$($owned:ty)?]) => {
+    ($name:ident, $ty:ty, $wire:ty, $pool:expr, $seeds:expr, [$($view:ty, $party:ident)?], [$($owned:ty)?]) => {
         #[test]
         #[allow(non_snake_case)]
         fn $name() {
-            let accepted = sweep!($ty, $wire, $pool, $seeds, [$($view)?], [$($owned)?]);
+            let accepted = sweep!($ty, $wire, $pool, $seeds, [$($view, $party)?], [$($owned)?]);
             assert!(
                 accepted > 0,
                 "no frame of {} was accepted, so nothing was compared",
