@@ -727,6 +727,8 @@ fn parse_typed_field<T>(
         default_spelling: None,
         sensitivity: None,
         valid_time: false,
+        // Nor does the page hold the row a refusal of the field is placed on.
+        line: None,
     };
 
     // ⚠ The expression is taken from the LINE, not rebuilt from its

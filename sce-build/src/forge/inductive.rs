@@ -455,16 +455,21 @@ fn map_reached(model: &InductiveModel, start: usize) -> Option<String> {
     None
 }
 
+/// A position of the one type grammar: what a refusal names it by, the type
+/// written there and the row it is written on, where the refusal is placed.
+type TypedPosition<'a> = (String, &'a ValueType, Option<u32>);
+
 /// Every position `document` holds a value of the one type grammar in, with
-/// what a refusal names it by: an event schema's fields, a record member's
-/// fields, a CBOR codec's entries and a test template's type and parameters.
-/// Each but a member's field is a position a wire form holds.
-fn typed_positions(document: &ForgeDocument) -> Vec<(String, &ValueType)> {
+/// what a refusal names it by and the row the type is written on: an event
+/// schema's fields, a record member's fields, a CBOR codec's entries and a
+/// test template's type and parameters. Each but a member's field is a
+/// position a wire form holds.
+fn typed_positions(document: &ForgeDocument) -> Vec<TypedPosition<'_>> {
     match document {
         ForgeDocument::EventSchema(m) => m
             .fields
             .iter()
-            .map(|field| (format!("field '{}'", field.id), &field.sce_type))
+            .map(|field| (format!("field '{}'", field.id), &field.sce_type, field.line))
             .collect(),
         ForgeDocument::Inductive(m) => m
             .members
@@ -476,6 +481,7 @@ fn typed_positions(document: &ForgeDocument) -> Vec<(String, &ValueType)> {
                         (
                             format!("field '{}' of the member '{}'", field.id, member.name),
                             &field.sce_type,
+                            field.line,
                         )
                     })
                     .collect(),
@@ -485,18 +491,21 @@ fn typed_positions(document: &ForgeDocument) -> Vec<(String, &ValueType)> {
         ForgeDocument::Codec(m) => m
             .cbor_entries
             .iter()
-            .map(|entry| (format!("entry '{}'", entry.id), &entry.sce_type))
+            .map(|entry| (format!("entry '{}'", entry.id), &entry.sce_type, entry.line))
             .collect(),
-        ForgeDocument::TestTemplate(m) => {
-            std::iter::once((format!("test-template '{}'", m.name), &m.template_type))
-                .chain(m.parameters.iter().map(|parameter| {
-                    (
-                        format!("parameter '{}'", parameter.id),
-                        &parameter.parameter_type,
-                    )
-                }))
-                .collect()
-        }
+        ForgeDocument::TestTemplate(m) => std::iter::once((
+            format!("test-template '{}'", m.name),
+            &m.template_type,
+            m.source_location.as_ref().and_then(|at| at.line),
+        ))
+        .chain(m.parameters.iter().map(|parameter| {
+            (
+                format!("parameter '{}'", parameter.id),
+                &parameter.parameter_type,
+                parameter.source_line,
+            )
+        }))
+        .collect(),
         _ => Vec::new(),
     }
 }
@@ -659,10 +668,10 @@ pub fn check(
     check_imports(&parsed.imports, base_dir, document)?;
     let scope = crate::forge::import_source::type_scope(&parsed.imports, base_dir);
     let on_the_wire = !matches!(parsed.document, ForgeDocument::Inductive(_));
-    for (element, ty) in typed_positions(&parsed.document) {
-        check_uses(&element, ty, &scope, document, None)?;
+    for (element, ty, line) in typed_positions(&parsed.document) {
+        check_uses(&element, ty, &scope, document, line)?;
         if on_the_wire {
-            refuse_map_on_the_wire(&element, ty, &scope, document)?;
+            refuse_map_on_the_wire(&element, ty, &scope, document, line)?;
         }
     }
     Ok(())
@@ -671,12 +680,14 @@ pub fn check(
 /// Refuse a use of a member that holds a map or a set, at any depth, where a
 /// wire form holds the value (`validation/map-in-wire-position`,
 /// docs/adr/0164, D9): no wire form holds a map yet (docs/adr/0108, D7), and a
-/// trie is sent, where it must be, as a value of a type without one.
+/// trie is sent, where it must be, as a value of a type without one. `line`
+/// places the refusal on the row the type is written on.
 fn refuse_map_on_the_wire(
     element: &str,
     ty: &ValueType,
     scope: &TypeScope,
     document: &str,
+    line: Option<u32>,
 ) -> Result<(), Located<ForgeError>> {
     let Some(place) = ty.member_uses().into_iter().find_map(|used| {
         scope
@@ -695,7 +706,7 @@ fn refuse_map_on_the_wire(
         }
         .into(),
         document,
-        None,
+        line,
         None,
     ))
 }

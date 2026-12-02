@@ -946,6 +946,7 @@ fn derived_field(id: &str, ty: ValueType) -> crate::forge::model::SchemaField {
         default_spelling: None,
         sensitivity: None,
         valid_time: false,
+        line: None,
     }
 }
 

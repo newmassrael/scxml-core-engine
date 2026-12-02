@@ -585,6 +585,7 @@ mod tests {
             default_spelling: None,
             sensitivity: None,
             valid_time: false,
+            line: None,
         };
         let cases: Vec<ForgeDocument> = vec![
             ForgeDocument::Transform(TransformModel {

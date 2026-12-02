@@ -295,6 +295,7 @@ mod tests {
                 default_spelling: None,
                 sensitivity: None,
                 valid_time: false,
+                line: None,
             }],
             helpers: vec![ProcedureHelper {
                 name: "computeKey".to_string(),
