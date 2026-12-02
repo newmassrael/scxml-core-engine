@@ -4392,8 +4392,11 @@ documents generate unchanged.
   action host asked for each input by name, and a replay scenario states what the
   host holds (`inputs`, "A scenario of a static machine", below).
 - Amended by: ADR 0172 (D1a): an input declares its range with `sce:range-min` and
-  `sce:range-max`, which the analyses read it over and a Rust host answers it in
-  ("An input the host provides", below).
+  `sce:range-max`, which the analyses read it over and a Rust, a C11 and a C++ host
+  answer it in ("An input the host provides", below).
+- Amended by: ADR 0172 (D7, step 7 of its order of work): a C11 and a C++ machine
+  sample each input and the clock once as each turn opens, and replay the lease's
+  scenario ("An input the host provides" and "The turn's instant", below).
 
 §3.2 permits "other platform-defined values" of `datamodel`, and
 `sce-static` is the one SCE defines: a statically typed data model whose
@@ -7485,9 +7488,13 @@ at the expression (`scxml/static-datamodel-rule`). A Rust machine reads it from 
 policy, which the engine hands the turn's reading as the turn opens
 (`StatePolicy::open_turn`). The Interpreter reads it from the sample it takes as each
 turn opens, the reading of the scheduler's clock every delay of the turn is counted from
-("An input the host provides", below). Every other backend refuses a document that reads
-it by name (`generate/unsupported-feature`, naming docs/adr/0172) until its own step of
-that record's order of work.
+("An input the host provides", below). A C11 machine reads it from the reading its
+scheduler's clock gave as the turn opened (`begin_turn`), a clock a machine that reads it
+holds whether or not it delays a send, and a C++ machine from its policy, which
+`StaticExecutionEngine::beginTurn` hands the turn's reading (`openTurn`). Kotlin, Go,
+Python and Swift refuse a document that reads it by name
+(`generate/unsupported-feature`, naming docs/adr/0172) until their own step of that
+record's order of work.
 
 **A value the deployment supplies: `sce:from="deployment"`** (docs/adr/0109, D12).
 `<data id="limits" sce:type="record:ServerLimits" sce:from="deployment"/>` declares a
@@ -7579,13 +7586,17 @@ installs the library declares the document's inputs (`SceTurnInputs`, an empty l
 document that reads the instant alone), and an input's own `<data>` is no variable of the
 lowered document. A turn is a call of the host into the machine (the start, an event, a
 posted input, an ending a host reports, a stop), and a call made inside a running turn
-finds the sample taken. Every other backend refuses an input by name
-(`generate/unsupported-feature`, naming docs/adr/0172) until its own step of that record's
-order of work. `sce-build/tests/a_statechart_reads_its_inputs_and_the_turns_instant.rs`
+finds the sample taken. A C11 machine's table of acts has a member per input, named as the
+input is (`uint64_t (*heard_ms)(void *user_data)`), which `begin_turn` asks once as each
+turn opens, into the machine's `sce_inputs`; a C++ machine's host interface has a method
+per input (`virtual uint64_t heardMs() const`), which the policy asks in `openTurn`, called
+by `StaticExecutionEngine::beginTurn` as the engine opens the turn. Kotlin, Go, Python and
+Swift refuse an input by name (`generate/unsupported-feature`, naming docs/adr/0172) until
+their own step of that record's order of work. `sce-build/tests/a_statechart_reads_its_inputs_and_the_turns_instant.rs`
 holds the rules,
 `backends/rust/tests/tests/a_lease_expires_one_lease_after_its_peer_was_last_heard.rs`
 runs a lease re-armed lazily on a manual clock, and `scenarios/static_lease.json` runs it
-on the Interpreter and on Rust alike, the clock moved in coarse steps.
+on the Interpreter, Rust, C11 and C++ alike, the clock moved in coarse steps.
 
 An input may declare its range with `sce:range-min` and `sce:range-max` (D1a), the
 attributes a validator's input field takes, either left out for an open end at the type's
@@ -7603,7 +7614,12 @@ runtime's ranged integer of its width (`fn lease_ms(&self) ->
 ::sce_rust_runtime::RangedU64<1000, 3600000>`), whose only constructors are `new`, which
 answers no value for a number outside the range, and `of`, for a number written in the
 program, which does not build outside it; the policy holds the number in the turn's
-sample. `tests/integration/static_class/lease_ranged.scxml` keeps the compiled class with
+sample. A C++ host answers it in the forge runtime's `SCE::Forge::Ranged<uint64_t, 1000,
+3600000>` (`sce/forge/ranged.h`), made by `from`, which answers no value outside the
+range, or `of`, whose constant does not compile outside it; a C11 host in a type of the
+machine's own, `<machine>_input_lease_ms_t`, made by `<machine>_input_lease_ms_from`, which
+answers false outside the range, or by the macro `<MACHINE>_INPUT_LEASE_MS_OF`, whose
+constant does not compile outside it. Either machine holds the number in the turn's sample. `tests/integration/static_class/lease_ranged.scxml` keeps the compiled class with
 its range, and `lease_unranged.scxml`, the same document without it, is printed over its
 tables.
 
@@ -9474,7 +9490,7 @@ first three of the six steps of
 | `machine` | scenario | the fixture the scenario drives, by its stem, or a statechart of the standard library, by its library name without `.scxml` (`sce:std/shared/record_list`), whose machine is generated under the last segment of it; several scenarios may drive one (`static_timers_stop` drives `static_timers`), so a scenario is told by its file name |
 | `about` | scenario | prose for the reader; no driver reads it |
 | `router` | scenario | `false` for a machine whose host attached no link (docs/adr/0046): its driver registers no Mesh router and no factory for its children, so every send to a peer is refused where it is made, as `error.execution`; such a scenario states no `sent` and no step's `invoke`, and a driver that records sends refuses it. Absent or `true` is the recording router every other scenario has |
-| `inputs` | scenario | what the machine's host holds for each of its inputs as the machine starts (docs/adr/0172, D4), by the input's name: a whole number, `true` or `false`, or an enum's variant by its declared name; the start's turn reads it. A name the machine declares no input of is refused. Rust and the Interpreter give their host these values; a driver that gives none refuses the scenario |
+| `inputs` | scenario | what the machine's host holds for each of its inputs as the machine starts (docs/adr/0172, D4), by the input's name: a whole number, `true` or `false`, or an enum's variant by its declared name; the start's turn reads it. A name the machine declares no input of is refused. Rust, C11, C++ and the Interpreter give their host these values; a driver that gives none refuses the scenario |
 | `steps` | scenario | the steps, in order; a scenario with none judges nothing |
 | `note` | step | prose, shown when the step fails |
 | `event` | step | an external event, by the name the document gives it; a name no event of the machine matches (W3C SCXML 3.12.1) fails the step unless `dropped` is true |

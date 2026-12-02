@@ -11,8 +11,14 @@
   `INativeActionHost::inputValue`), with the scenario member `inputs` (a scenario's, as the machine starts, and a
   step's, from that step on). `scenarios/static_lease.json` holds the Interpreter and Rust to one answer. Step 6's
   reading is decided (D6, amended 2026-11-30), and the model generator names an input and `_x.now_ms` in its refusal
-  of a `sce-static` document; their translation comes after ADR 0156's order steps 2a to 2c. Steps 5 and 7 are not
-  built.
+  of a `sce-static` document; their translation comes after ADR 0156's order steps 2a to 2c. Step 7 has reached
+  C11 and C++: each lane's host interface answers each input (C11 a member of its table of acts,
+  `uint64_t (*heard_ms)(void *user_data)`; C++ a method, `virtual uint64_t heardMs() const`), an input that declares
+  a range in a type of its own (C11 `<machine>_input_<id>_t`, made by its checked `_from` or, for a constant, its
+  `_OF`; C++ the forge runtime's `SCE::Forge::Ranged`), and the machine samples the inputs and the clock once as
+  each turn opens (C11 `begin_turn`, whose clock is the scheduler's, held by a machine that reads `_x.now_ms`
+  whether or not it delays a send; C++ the policy's `openTurn`, which `StaticExecutionEngine::beginTurn` calls);
+  both replay `scenarios/static_lease.json`. Kotlin, Go, Python and Swift still refuse by name. Step 5 is not built.
 - Amended 2026-11-30: D1a, an input's declared range, at the consumer's request.
 - Amended 2026-11-30: D6, the values the model chooses an input and `_x.now_ms` from, and what is refused.
 - Date: 2026-11-30

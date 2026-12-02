@@ -16,8 +16,9 @@
 
   Rust samples the input and the instant as each turn opens
   (backends/rust/tests/tests/a_lease_expires_one_lease_after_its_peer_was_last_heard.rs),
-  and so does the Interpreter, through its lowering: both replay scenarios/static_lease.json,
-  which moves the clock in coarse steps. Every other backend refuses the input by name.
+  and so do the Interpreter, through its lowering, C11, as its `begin_turn` opens a turn, and
+  C++, as its engine opens one (`openTurn`): all four replay scenarios/static_lease.json,
+  which moves the clock in coarse steps. Kotlin, Go, Python and Swift refuse the input by name.
 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
        version="1.0" initial="open" datamodel="sce-static" name="static_lease">
