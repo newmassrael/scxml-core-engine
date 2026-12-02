@@ -98,13 +98,13 @@ reword.
 ```census
 documents-floor 700
 documents-judged-floor 450
-engine-documents 282
+engine-documents 284
 native-prefix-documents 2
-datamodel-variable-init 525
-transition-guard 272
-assign-action 451
+datamodel-variable-init 527
+transition-guard 270
+assign-action 454
 child-invoke-needs-script-engine 66
-log-expr 46
+log-expr 36
 send-param-expr 49
 send-dynamic-attr 102
 send-content-expr 1
@@ -129,6 +129,26 @@ means editing this table in the same commit that causes it. A row whose
 population reaches zero is removed in the commit that empties it, because
 a ceiling nothing can breach is indistinguishable from one whose key was
 never spelled correctly.
+
+⚠ **2026-12-02, deliberately, four days late:** two documents landed on
+2026-11-28 and 2026-11-29 without this table, and each needs an engine because
+the judge it feeds reads no other data model.
+- `sce-build/tests/fixtures/formal_properties/turnstile.scxml` (791b1bd028d)
+  and `door.scxml` (c9596ffa0db) are the machines the properties judge of
+  docs/adr/0115, D15 translates into a model. That translation parses each
+  `<data expr>` and `<assign expr>` with the ECMAScript frontend and refuses
+  a `sce-static` document by name (`Construct::Datamodel` in
+  `sce-build/src/formal/document_model.rs`), so neither can be written
+  `sce-static` while that refusal stands; the day it lifts, both are rewritten
+  and the ceilings fall with them.
+
+They raise `engine-documents` by two (282 to 284), `datamodel-variable-init`
+by two (`coins`, `alarms`: 525 to 527) and `assign-action` by three
+(turnstile's two, door's one: 451 to 454), as the census of main at
+11214628035 measured them. The same run read `transition-guard` at 270 and
+`log-expr` at 36, under their ceilings, and both are lowered to it; the seven
+`sce-static` documents of `tests/integration/static_class/` that landed after
+that run carry no cause, since `analyze` stops at a `sce-static` document.
 
 ⚠ **2026-11-12, deliberately:** one document lands with this table, and it
 exists to need an engine.
