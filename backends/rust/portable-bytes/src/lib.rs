@@ -168,11 +168,17 @@ mod list_storage {
         fn empty() -> Self;
         /// The elements, in order.
         fn held(&self) -> &[T];
+        /// The elements, in order, each to change in place.
+        fn held_mut(&mut self) -> &mut [T];
         /// Append `value`, refused where the storage holds no more, or where it
         /// holds `bound`.
         fn push_within(&mut self, value: T, bound: usize) -> Result<(), CapacityExceeded>;
         /// Hold no element, the storage kept.
         fn clear_all(&mut self);
+        /// Take out the element at `at`, each element after it moved down one
+        /// slot; `None`, the storage as it was, where `at` is not below the
+        /// count.
+        fn remove_at(&mut self, at: usize) -> Option<T>;
         /// Room for `additional` more elements, never past `bound`, exactly.
         fn reserve_within(&mut self, additional: usize, bound: usize);
         /// Room for `additional` more elements before an append the bound has
@@ -234,6 +240,15 @@ mod list_storage {
             unsafe { core::slice::from_raw_parts(self.slots.as_ptr().cast::<T>(), self.len) }
         }
 
+        fn held_mut(&mut self) -> &mut [T] {
+            // SAFETY: the first `len` slots are initialised, and `len <= N`;
+            // the slice borrows the storage uniquely, and its length is the
+            // count, which it cannot change.
+            unsafe {
+                core::slice::from_raw_parts_mut(self.slots.as_mut_ptr().cast::<T>(), self.len)
+            }
+        }
+
         fn push_within(&mut self, value: T, _bound: usize) -> Result<(), CapacityExceeded> {
             let list = self.place();
             // SAFETY: `list` is this storage, of `N` slots of `T`; the value is
@@ -260,6 +275,25 @@ mod list_storage {
                     self.slots.as_mut_ptr().cast::<T>(),
                     held,
                 ));
+            }
+        }
+
+        fn remove_at(&mut self, at: usize) -> Option<T> {
+            let len = self.len;
+            if at >= len {
+                return None;
+            }
+            // SAFETY: `at` is below the count, so its slot holds an element,
+            // read out once; the `len - at - 1` elements after it move down one
+            // slot, inside the `len` held; the count drops by one before the
+            // element is handed back, so the slot left at the end is counted
+            // no more and no element is held twice.
+            unsafe {
+                let slot = self.slots.as_mut_ptr().cast::<T>().add(at);
+                let taken = slot.read();
+                core::ptr::copy(slot.add(1), slot, len - at - 1);
+                self.len = len - 1;
+                Some(taken)
             }
         }
 
@@ -460,6 +494,12 @@ mod list_storage {
             unsafe { core::slice::from_raw_parts(self.ptr.as_ptr(), self.len) }
         }
 
+        fn held_mut(&mut self) -> &mut [T] {
+            // SAFETY: as `held`'s; the slice borrows the storage uniquely, and
+            // its length is the count, which it cannot change.
+            unsafe { core::slice::from_raw_parts_mut(self.ptr.as_ptr(), self.len) }
+        }
+
         fn push_within(&mut self, value: T, bound: usize) -> Result<(), CapacityExceeded> {
             let list = self.place();
             // SAFETY: `list` is this storage, of elements of `T`; the value is
@@ -486,6 +526,24 @@ mod list_storage {
                     self.ptr.as_ptr(),
                     held,
                 ));
+            }
+        }
+
+        fn remove_at(&mut self, at: usize) -> Option<T> {
+            let len = self.len;
+            if at >= len {
+                return None;
+            }
+            // SAFETY: as the inline storage's: `at` is below the count, the
+            // element there is read out once, the ones after it move down one
+            // slot inside the allocation, and the count drops by one before
+            // the element is handed back.
+            unsafe {
+                let slot = self.ptr.as_ptr().add(at);
+                let taken = slot.read();
+                core::ptr::copy(slot.add(1), slot, len - at - 1);
+                self.len = len - 1;
+                Some(taken)
             }
         }
 
@@ -653,6 +711,23 @@ impl<T, const N: usize, S: ListStorage> BoundedList<T, N, S> {
     /// The elements, in order.
     pub fn as_slice(&self) -> &[T] {
         self.0.held()
+    }
+
+    /// The elements, in order, each to change in place: the count is the
+    /// list's, so no element is added or taken through it.
+    pub fn as_mut_slice(&mut self) -> &mut [T] {
+        self.0.held_mut()
+    }
+
+    /// Take out the element at `index`, each element after it moved down one
+    /// place; `None`, the list as it was, where it holds no element there.
+    pub fn remove(&mut self, index: usize) -> Option<T> {
+        self.0.remove_at(index)
+    }
+
+    /// Whether the list holds `N` elements, so an append is refused.
+    pub fn is_full(&self) -> bool {
+        self.as_slice().len() >= N
     }
 
     /// Empty the list, the storage kept: what a statechart's `<sce:clear>` does
@@ -1143,6 +1218,51 @@ macro_rules! sce_bytes {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // An element taken out of a list leaves the ones after it in order, in each
+    // storage, and an element owned by the list is handed out once: the list
+    // no longer counts it.
+    #[test]
+    fn an_element_is_taken_out_and_the_rest_close_the_gap_in_each_storage() {
+        fn taken<S: ListStorage>() {
+            let mut list = BoundedList::<u16, 4, S>::from_slice(&[1, 2, 3]).expect("three of four");
+            assert!(!list.is_full());
+            assert_eq!(list.remove(1), Some(2));
+            assert_eq!(list.as_slice(), &[1, 3]);
+            assert_eq!(list.remove(2), None);
+            assert_eq!(list.as_slice(), &[1, 3]);
+            if let Some(last) = list.as_mut_slice().last_mut() {
+                *last = 9;
+            }
+            assert_eq!(list.as_slice(), &[1, 9]);
+            assert_eq!(list.push(4), Ok(()));
+            assert_eq!(list.push(5), Ok(()));
+            assert!(list.is_full());
+            assert_eq!(list.remove(0), Some(1));
+            assert_eq!(list.as_slice(), &[9, 4, 5]);
+        }
+        taken::<Inline>();
+        #[cfg(feature = "alloc")]
+        taken::<Heap>();
+    }
+
+    #[cfg(feature = "alloc")]
+    #[test]
+    fn an_owned_element_taken_out_is_dropped_once() {
+        use alloc::string::String;
+        fn owned<S: ListStorage>() {
+            let mut list = BoundedList::<String, 3, S>::new();
+            for text in ["a", "b", "c"] {
+                assert_eq!(list.push(String::from(text)), Ok(()));
+            }
+            assert_eq!(list.remove(0).as_deref(), Some("a"));
+            assert_eq!(list.as_slice(), &[String::from("b"), String::from("c")]);
+            assert_eq!(list.remove(1).as_deref(), Some("c"));
+            assert_eq!(list.as_slice(), &[String::from("b")]);
+        }
+        owned::<Inline>();
+        owned::<Heap>();
+    }
 
     #[test]
     fn new_is_empty_then_push_fills() {

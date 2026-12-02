@@ -323,6 +323,10 @@ pub use crate::table::{
     Source, Span, TableOut, TableSource, VariantArm, VariantDefault, VariantTable, ROW_INPUTS,
     TABLE_ROWS, VARIANT_ARMS,
 };
+// The places a codec's table writes whose layout the runtime states, which a
+// codec's public types hold (docs/adr/0180, D2): a field that may be absent
+// and the runs a frame or a sender lends.
+pub use crate::table::{FrameBytes, FrameSlice, FrameText, Maybe};
 // A write whose most bytes the build proves an array holds, and that array
 // (docs/adr/0065 §4, amendment of 2026-11-24), spelled from the same path.
 pub use crate::array_sink::{ArraySink, BoundedWrite, Vle};

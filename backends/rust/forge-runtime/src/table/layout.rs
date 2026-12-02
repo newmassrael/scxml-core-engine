@@ -24,6 +24,8 @@ use sce_portable_bytes::Heap;
 use sce_portable_bytes::{BoundedList, Inline, SceString};
 
 use super::rows::{CodecTable, Held, Scalar};
+use crate::bounded::Bounded;
+use crate::storage::{HoldsBytes, HoldsList, HoldsStr};
 
 /// A field that may be absent: its flag first, `#[repr(C)]`, and its value
 /// initialised exactly where the flag is set (docs/adr/0180, D2). The has-bit
@@ -104,6 +106,27 @@ impl<T> Maybe<T> {
         drop(self.take());
         self.value = MaybeUninit::new(value);
         self.present = true;
+    }
+
+    /// Hold `value`, the value held before dropped, and lend it, as
+    /// `Option::insert` does: what a read builds a gated field in place
+    /// through.
+    pub fn insert(&mut self, value: T) -> &mut T {
+        self.set(value);
+        // SAFETY: `set` initialised the value and set the flag.
+        unsafe { self.value.assume_init_mut() }
+    }
+
+    /// The value held, or `make()` held where none is, lent, as
+    /// `Option::get_or_insert_with` does.
+    pub fn get_or_insert_with(&mut self, make: impl FnOnce() -> T) -> &mut T {
+        if !self.present {
+            self.value = MaybeUninit::new(make());
+            self.present = true;
+        }
+        // SAFETY: the value is initialised where the flag is set, which it now
+        // is.
+        unsafe { self.value.assume_init_mut() }
     }
 
     /// The value, taken, none left.
@@ -392,6 +415,110 @@ unsafe impl<T> StatedContainer for FrameSlice<'_, T> {
 // SAFETY: a text of a frame is its bytes, `#[repr(C)]`.
 unsafe impl StatedContainer for FrameText<'_> {
     const HELD: Held = Held::Frame;
+}
+
+// SAFETY: a bounded list is its list, `#[repr(transparent)]`.
+unsafe impl<L: StatedContainer, const MAX: usize, const MIN: usize> StatedContainer
+    for Bounded<L, MAX, MIN>
+{
+    const HELD: Held = L::HELD;
+}
+
+/// A storage profile whose containers a table states, and its name in a
+/// table's key (docs/adr/0180, D2): one document's codec at two profiles is
+/// two types of two layouts, so two keys. The runtime's profiles state
+/// themselves, and a deployment's file states its own.
+///
+/// # Safety
+///
+/// [`Self::NAME`] names this profile alone among the profiles a program
+/// holds, and [`Self::LENT_NAME`] names the lent profile over it alone.
+pub unsafe trait StatedProfile {
+    /// The profile's name.
+    const NAME: &'static str;
+    /// The name of the lent profile over this one, which holds its lists as
+    /// this one does and lends its byte strings and texts from the frame.
+    const LENT_NAME: &'static str;
+}
+
+/// A stated profile whose places lend nothing, or lend for `'f`: a profile a
+/// table reads a frame of the lifetime `'f` into. A profile that copies
+/// every byte string and text implements it for every `'f`, and the lent
+/// profile for its own lifetime alone, so a safe read cannot answer a value
+/// that outlives its frame (docs/adr/0180, D3).
+///
+/// # Safety
+///
+/// Every place of a value at the profile that a table writes as lent
+/// ([`Held::Frame`]) borrows for `'f`.
+pub unsafe trait LendsFor<'f>: StatedProfile {}
+
+/// A profile that holds the byte string `Tag` in a container whose layout is
+/// stated, and how a row holds it: what a table of a codec's owned form asks
+/// of a profile for each byte string. A bound on a profile's container is not
+/// implied where the profile is named, and a supertrait is, so a generated
+/// bound names this one trait per field.
+///
+/// # Safety
+///
+/// [`Self::BYTES`] is the [`StatedContainer::HELD`] of the container; the
+/// blanket impl below is the only one.
+pub unsafe trait StatesBytes<Tag>: HoldsBytes<Tag> {
+    /// How a row holds the byte string.
+    const BYTES: Held;
+}
+
+// SAFETY: the held form is the container's own.
+unsafe impl<Tag, S> StatesBytes<Tag> for S
+where
+    S: HoldsBytes<Tag>,
+    <S as HoldsBytes<Tag>>::Bytes: StatedContainer,
+{
+    const BYTES: Held = <<S as HoldsBytes<Tag>>::Bytes as StatedContainer>::HELD;
+}
+
+/// A profile that holds the text `Tag` in a container whose layout is stated,
+/// and how a row holds it, as [`StatesBytes`] is for a byte string.
+///
+/// # Safety
+///
+/// [`Self::STR`] is the [`StatedContainer::HELD`] of the container; the
+/// blanket impl below is the only one.
+pub unsafe trait StatesStr<Tag>: HoldsStr<Tag> {
+    /// How a row holds the text.
+    const STR: Held;
+}
+
+// SAFETY: the held form is the container's own.
+unsafe impl<Tag, S> StatesStr<Tag> for S
+where
+    S: HoldsStr<Tag>,
+    <S as HoldsStr<Tag>>::Str: StatedContainer,
+{
+    const STR: Held = <<S as HoldsStr<Tag>>::Str as StatedContainer>::HELD;
+}
+
+/// A profile that holds the list `Tag` of entries `T` in a container whose
+/// layout is stated, and how a row holds it, as [`StatesBytes`] is for a byte
+/// string.
+///
+/// # Safety
+///
+/// [`Self::LIST`] is the [`StatedContainer::HELD`] of the container; the
+/// blanket impl below is the only one.
+pub unsafe trait StatesList<Tag, T>: HoldsList<Tag> {
+    /// How a row holds the list.
+    const LIST: Held;
+}
+
+// SAFETY: the held form is the container's own.
+unsafe impl<Tag, T, S> StatesList<Tag, T> for S
+where
+    S: HoldsList<Tag>,
+    T: Default + fmt::Debug + Clone + PartialEq,
+    <S as HoldsList<Tag>>::List<T>: StatedContainer,
+{
+    const LIST: Held = <<S as HoldsList<Tag>>::List<T> as StatedContainer>::HELD;
 }
 
 /// A type whose layout a codec's table states, and that table: the owned type
