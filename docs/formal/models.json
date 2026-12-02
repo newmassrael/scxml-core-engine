@@ -1256,7 +1256,8 @@
       "runs": [
         {
           "config": "CheckedLaws.cfg",
-          "expect": "holds"
+          "expect": "holds",
+          "states": 2618
         },
         {
           "config": "CheckedLaws_without_checked_addition.cfg",
