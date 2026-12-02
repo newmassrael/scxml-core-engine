@@ -31,6 +31,16 @@
 # parent of the commit that pins them. Every machine of the set linked with no C library and ran its scenario
 # under QEMU's `mps2-an386`; target/c11-mcu/report.md of that run holds the
 # linked images' sections and the libgcc members beside these.
+#
+# RE-PINNED 2026-12-02: STATIC_MAP_TEXT, STATIC_MAP_TAKE_TEXT and
+# STATIC_STATE_ALGORITHM_TEXT, as the gate measured them at a6e0760b854, the
+# parent of the commit that re-pins them (CI run 46781186216, with the compiler
+# MEASURED_WITH names); every other figure measured there what it was pinned to.
+# Each of the three grew by 124 bytes at 452639a5fc5, which holds every JSON
+# string a machine reads to UTF-8 (docs/adr/0149, D8) through the runtime's
+# one decoder, sce_payload_utf8_at; the other three units did not move.
+# STATIC_MAP_TEXT (-24) and STATIC_MAP_TAKE_TEXT (+4) had moved within their
+# bands with b4d2c58f418..c000b78e394, which write a C11 map's value in place.
 
 # The toolchain the figures are measured with, as `arm-none-eabi-gcc --version`
 # prints its first line: Arm's build of the release the install script pins,
@@ -59,17 +69,17 @@ PLAIN_FOOTPRINT_PROBE_RODATA=1258
 PLAIN_FOOTPRINT_PROBE_DATA=0
 PLAIN_FOOTPRINT_PROBE_BSS=5
 
-STATIC_MAP_TEXT=10052
+STATIC_MAP_TEXT=10152
 STATIC_MAP_RODATA=1729
 STATIC_MAP_DATA=0
 STATIC_MAP_BSS=4
 
-STATIC_MAP_TAKE_TEXT=9730
+STATIC_MAP_TAKE_TEXT=9858
 STATIC_MAP_TAKE_RODATA=1565
 STATIC_MAP_TAKE_DATA=0
 STATIC_MAP_TAKE_BSS=4
 
-STATIC_STATE_ALGORITHM_TEXT=8266
+STATIC_STATE_ALGORITHM_TEXT=8390
 STATIC_STATE_ALGORITHM_RODATA=1823
 STATIC_STATE_ALGORITHM_DATA=0
 STATIC_STATE_ALGORITHM_BSS=4
