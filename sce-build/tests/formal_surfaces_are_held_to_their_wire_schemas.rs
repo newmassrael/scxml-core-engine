@@ -184,6 +184,30 @@ fn the_models_schema_rejects_what_the_judge_refuses() {
     refused("a symbolic run declared twice", &|v| {
         v["models"][0]["symbolic"] = serde_json::json!(["M.cfg", "M.cfg"]);
     });
+    let over = serde_json::json!({"run": "M.cfg", "module": "MFlat", "config": "MFlat.cfg"});
+    let mut flat = whole.clone();
+    flat["models"][0]["symbolic"] = serde_json::json!(["M.cfg", over.clone()]);
+    let found = errors(&schema, &flat);
+    assert!(
+        found.is_empty(),
+        "the schema refuses a symbolic run over a flat module the judge reads:\n{}",
+        found.join("\n")
+    );
+    refused("a symbolic run over a module of no run", &|v| {
+        let mut runless = over.clone();
+        runless.as_object_mut().expect("an object").remove("run");
+        v["models"][0]["symbolic"] = serde_json::json!([runless]);
+    });
+    refused("an unknown key of a symbolic run", &|v| {
+        let mut noted = over.clone();
+        noted["note"] = serde_json::json!("x");
+        v["models"][0]["symbolic"] = serde_json::json!([noted]);
+    });
+    refused("a symbolic run over a module of no name", &|v| {
+        let mut unnamed = over.clone();
+        unnamed["module"] = serde_json::json!("M Flat");
+        v["models"][0]["symbolic"] = serde_json::json!([unnamed]);
+    });
 }
 
 /// The seams manifest's schema (docs/adr/0170, the amendment of order step 3,
