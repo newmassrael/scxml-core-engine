@@ -175,6 +175,18 @@ transition-observer = []
 # `Option`. It writes the format's JSON, so it asks for `std`.
 trace-port = ["std"]
 
+# The inbox port (docs/adr/0147, D3): `EngineState::set_inbox_port`, which
+# tells a host each item that enters a machine's external queue, once it has
+# entered, and whether a drain of the machine's inbox put it there or it is an
+# event of the machine's own (`inbox_port::Entered`). The simulation host of
+# docs/adr/0178 reads it to write what a machine's step told.
+#
+# Never on a release path: no default asks for it, and a host crate names it.
+# It only adds (docs/adr/0053): without it the engine has no field, no call and
+# no code for a port, and with it and no port set each enqueue checks one
+# `Option`. Its port is a boxed closure, so it asks for `std`.
+inbox-port = ["std"]
+
 # The take step of a test component (docs/SCE_TEST_PROFILE.md §4.4, P4 step 1):
 # `Behaviour::take_transition`, `StatePolicy::TAKES_TRANSITIONS` and
 # `StatePolicy::take_transition`, and the loop the shared microstep runs over

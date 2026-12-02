@@ -1306,6 +1306,12 @@ pub struct EngineState<P: StatePolicy> {
     /// neither the field nor the calls.
     #[cfg(feature = "trace-port")]
     pub(crate) trace: crate::trace_port::Recorder,
+    /// What [`set_inbox_port`](EngineState::set_inbox_port) set, told each
+    /// item that enters the external queue and whether a drain of the inbox
+    /// put it there (docs/adr/0147, D3). Absent from a build without the
+    /// feature, so such a build carries neither the field nor the calls.
+    #[cfg(feature = "inbox-port")]
+    pub(crate) inbox_port: crate::inbox_port::Teller,
 }
 
 /// The policy of a new [`Engine`] and every field of its [`EngineState`] with
@@ -1366,6 +1372,8 @@ macro_rules! engine_initial_fields {
             transition_observer: None,
             #[cfg(feature = "trace-port")]
             trace: crate::trace_port::Recorder::new(),
+            #[cfg(feature = "inbox-port")]
+            inbox_port: crate::inbox_port::Teller::new(),
         }
     };
 }
@@ -2465,6 +2473,8 @@ impl<P: StatePolicy> Engine<P> {
             EngineState::<P>::external_arrived_as(event, wire, ""),
             <P::Principal as PrincipalSlot>::NOBODY,
         );
+        #[cfg(feature = "inbox-port")]
+        self.state.inbox_port.entered();
         let opened = self.begin_turn();
         self.step_in_turn(Some(Lend {
             data: event_data,
@@ -3551,6 +3561,10 @@ impl<P: StatePolicy> EngineState<P> {
     /// applying one never reaches another engine of the tree.
     #[cfg(any(feature = "std", feature = "bounded-inbox"))]
     fn apply_held_inputs(&mut self) {
+        // What enters the external queue from here until the drain is over is
+        // an input the inbox held, or an event that applying one queues.
+        #[cfg(feature = "inbox-port")]
+        self.inbox_port.draining(true);
         match self.inbox.get() {
             None => {}
             #[cfg(feature = "std")]
@@ -3561,6 +3575,8 @@ impl<P: StatePolicy> EngineState<P> {
             }
         }
         self.inbox_drain.finish();
+        #[cfg(feature = "inbox-port")]
+        self.inbox_port.draining(false);
     }
 
     /// [`apply_held_inputs`](Self::apply_held_inputs) of a session whose one
@@ -3639,6 +3655,8 @@ impl<P: StatePolicy> EngineState<P> {
         #[cfg(any(feature = "std", feature = "bounded-inbox"))]
         self.drain_before_own();
         Self::enqueue(&mut self.external_queue, event, person);
+        #[cfg(feature = "inbox-port")]
+        self.inbox_port.entered();
     }
 
     /// Apply one posted `input` by the call a direct caller on the owner
@@ -3654,11 +3672,15 @@ impl<P: StatePolicy> EngineState<P> {
             // (raise -> drain -> apply -> raise) that the bare-metal stack bound
             // (`nostd-footprint`) cannot be computed over, though the
             // drain's core would queue it in place after one level.
-            InboxInput::ExternalEvent(event) => Self::enqueue(
-                &mut self.external_queue,
-                event,
-                <P::Principal as PrincipalSlot>::NOBODY,
-            ),
+            InboxInput::ExternalEvent(event) => {
+                Self::enqueue(
+                    &mut self.external_queue,
+                    event,
+                    <P::Principal as PrincipalSlot>::NOBODY,
+                );
+                #[cfg(feature = "inbox-port")]
+                self.inbox_port.entered();
+            }
             #[cfg(feature = "std")]
             InboxInput::ExternalEventByName { name, metadata } => {
                 self.raise_external_by_name_with_meta(&name, &metadata);
@@ -3710,6 +3732,8 @@ impl<P: StatePolicy> EngineState<P> {
                         <P::Principal as PrincipalSlot>::NOBODY,
                     )
                 });
+                #[cfg(feature = "inbox-port")]
+                self.inbox_port.entered();
             }
             HeldInput::ExternalEventByName { name, metadata } => {
                 self.raise_external_by_name_with_meta(&name, &metadata);
@@ -3746,6 +3770,16 @@ impl<P: StatePolicy> EngineState<P> {
     /// Whether the engine is running (not stopped or awaiting completion).
     pub fn is_running(&self) -> bool {
         self.core.main_loop.is_running
+    }
+
+    /// Whether this machine's external or internal queue holds an event: one a
+    /// macrostep would take, apart from what its inbox holds and the delayed
+    /// sends its scheduler keeps
+    /// ([`time_until_next_scheduled_ms`](Engine::time_until_next_scheduled_ms)).
+    /// A host that drives the machine one macrostep at a time reads it to know
+    /// whether the machine has a step to take (docs/adr/0178, D2).
+    pub fn has_queued_events(&self) -> bool {
+        self.external_queue.has_events() || self.internal_queue.has_events()
     }
 
     /// How many macrosteps ran on a scheduler-driven machine before any
@@ -5131,6 +5165,32 @@ impl<P: StatePolicy> EngineState<P> {
     #[cfg(feature = "trace-port")]
     pub fn clear_trace_port(&mut self) {
         self.trace.clear();
+    }
+
+    /// Tell `port` each item that enters this machine's external queue from
+    /// now on, once it has entered, and where it came from
+    /// ([`Entered`](crate::inbox_port::Entered)): an input the machine's inbox
+    /// held, put there by a drain, or an event of the machine's own (docs/adr/0147,
+    /// D3). The C11 lane's port is a machine's `_external_enqueue`.
+    ///
+    /// The port reads and is asked nothing: a machine with one set takes the
+    /// steps one without takes. It runs on the thread that drives the engine,
+    /// inside the call that put the item there. A host that posts to the
+    /// machine and drives it learns from it which of its posts a step took in,
+    /// as the simulation host of docs/adr/0178 does.
+    #[cfg(feature = "inbox-port")]
+    pub fn set_inbox_port<F>(&mut self, port: F)
+    where
+        F: FnMut(crate::inbox_port::Entered) + Send + 'static,
+    {
+        self.inbox_port.set(Box::new(port));
+    }
+
+    /// Tell no inbox port anything; the engine is then as it was before one
+    /// was set (docs/adr/0147, D3).
+    #[cfg(feature = "inbox-port")]
+    pub fn clear_inbox_port(&mut self) {
+        self.inbox_port.clear();
     }
 
     /// §scxml-C-2: Register an HTTP send dispatcher callback.
