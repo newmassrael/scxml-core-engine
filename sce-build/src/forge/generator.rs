@@ -13049,9 +13049,15 @@ fn rust_owned_field_keys(
                 };
                 let ctor = if origin {
                     let built = format!("{RUNTIME_CODEC}::Bounded::{built}");
+                    // The lent value holds the frame's bytes and text as the
+                    // lent profile does (docs/adr/0180, D2); the origin's
+                    // container is built from the slice or the `str` they lend.
+                    let lent = if text { "as_str" } else { "as_slice" };
                     Ctor {
                         call: Box::new(move |v| {
-                            format!("{built}({origin_path}({ORIGIN_PARAM}, {v}.into_inner()))")
+                            format!(
+                                "{built}({origin_path}({ORIGIN_PARAM}, {v}.into_inner().{lent}()))"
+                            )
                         }),
                         point_free: None,
                     }
@@ -14869,10 +14875,11 @@ fn rust_as_borrowed_field_into_stmt(
 
     // Scalar. A byte string or text is held within its bounds, as a `Bounded`
     // around the profile's container, and lends them with no check
-    // (docs/adr/0077 §3, §7). Every other scalar (ints / float / bool / enum)
-    // is `Copy`, so reading the field through `&self` yields a copy
-    // (`Option<Copy>` is itself Copy); the `Maybe` a field of the value is
-    // held in is cloned, which copies what it holds.
+    // (docs/adr/0077 §3, §7), as the lent profile holds them (docs/adr/0180,
+    // D2). Every other scalar (ints / float / bool / enum) is `Copy`, so
+    // reading the field through `&self` yields a copy (`Option<Copy>` is
+    // itself Copy); the `Maybe` a field of the value is held in is cloned,
+    // which copies what it holds.
     let lend = |method: &str| match (opt, by_ref) {
         (true, true) => format!("{self_ref}.as_ref().map({RUNTIME_CODEC}::Bounded::{method})"),
         (true, false) => {
@@ -14881,8 +14888,8 @@ fn rust_as_borrowed_field_into_stmt(
         (false, _) => format!("{self_ref}.{method}()"),
     };
     let expr = match f.sce_type {
-        SceType::Bytes => lend("as_bytes"),
-        SceType::String => lend("as_text"),
+        SceType::Bytes => lend("lent_bytes"),
+        SceType::String => lend("lent_text"),
         _ if by_ref => format!("*{self_ref}"),
         _ if opt => format!("{self_ref}.clone()"),
         _ => self_ref,
@@ -17053,6 +17060,7 @@ fn render_codec(
                         rust_view::into_builder_plain(
                             &codec_field_decode_local(&f.id, lang),
                             f.present_if.is_some(),
+                            matches!(f.sce_type, SceType::Bytes | SceType::String),
                         )
                         .into(),
                     );
@@ -54706,9 +54714,11 @@ fn render_codec_test_vector_sidecar(
                     format!("({rust_lit}).into()"),
                     format!("owned.{snake_field}.as_bytes()"),
                 ),
+                // The value holds its text as the lent profile does
+                // (docs/adr/0180, D2).
                 (true, true) => (
                     format!(
-                        "{RUNTIME_CODEC}::Bounded::new({rust_lit}).expect(\"<sce:test-vector> \
+                        "{RUNTIME_CODEC}::Bounded::new({RUNTIME_CODEC}::FrameText::new({rust_lit})).expect(\"<sce:test-vector> \
                          at SCXML L{}: `{snake_field}` within its bound\")",
                         tv.source_line
                     ),

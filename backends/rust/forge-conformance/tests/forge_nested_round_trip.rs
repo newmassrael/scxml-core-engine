@@ -44,7 +44,9 @@ mod nested_codecs {
 use nested_codecs::codec_nested_body::{CodecNestedBody, CodecNestedBodyOwned};
 use nested_codecs::codec_nested_parent::{CodecNestedParent, CodecNestedParentOwned};
 use nested_codecs::codec_zenoh_locator::{CodecZenohLocator, CodecZenohLocatorOwned};
-use sce_forge_runtime::codec::{Bounded, CodecError, Heap, Inline, Maybe, SceCursor, SceList};
+use sce_forge_runtime::codec::{
+    Bounded, CodecError, FrameText, Heap, Inline, Maybe, SceCursor, SceList,
+};
 use sce_forge_runtime::heapless::Vec as HeaplessVec;
 use sce_forge_runtime::portable::SceString;
 
@@ -53,12 +55,12 @@ fn body() -> CodecNestedBody<'static> {
     let mut locs = HeaplessVec::new();
     locs.push(CodecZenohLocator {
         locator_len: 3,
-        locator: Bounded::new("abc").expect("within the locator's bound"),
+        locator: Bounded::new(FrameText::new("abc")).expect("within the locator's bound"),
     })
     .unwrap();
     locs.push(CodecZenohLocator {
         locator_len: 2,
-        locator: Bounded::new("xy").expect("within the locator's bound"),
+        locator: Bounded::new(FrameText::new("xy")).expect("within the locator's bound"),
     })
     .unwrap();
     CodecNestedBody {

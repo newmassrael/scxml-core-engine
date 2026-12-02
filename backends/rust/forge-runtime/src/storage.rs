@@ -275,6 +275,12 @@ where
 /// The eager form's profile: bytes and text are the frame's own, and lists are
 /// held as the profile `D` holds them.
 ///
+/// A byte string is held as [`crate::table::FrameBytes`] and a text as
+/// [`crate::table::FrameText`], a pointer and a length laid out as `#[repr(C)]`
+/// states them, since a slice's layout is the compiler's (docs/adr/0180, D2): a
+/// codec's table writes the frame's bytes into them where the value sits. They
+/// read as the slice and the `str` they borrow.
+///
 /// A field that borrows stores nothing, so it asks for no capacity (docs/adr/0077
 /// §7). What holds a list is the only thing a deployment decides here.
 ///
@@ -285,11 +291,11 @@ where
 pub struct Lent<'a, D = Inline>(core::marker::PhantomData<(&'a (), D)>);
 
 impl<'a, D, Tag> HoldsBytes<Tag> for Lent<'a, D> {
-    type Bytes = &'a [u8];
+    type Bytes = crate::table::FrameBytes<'a>;
 }
 
 impl<'a, D, Tag> HoldsStr<Tag> for Lent<'a, D> {
-    type Str = &'a str;
+    type Str = crate::table::FrameText<'a>;
 }
 
 impl<'a, D: HoldsList<Tag>, Tag> HoldsList<Tag> for Lent<'a, D> {
@@ -300,14 +306,14 @@ impl<'a, D: HoldsList<Tag>, Tag> HoldsList<Tag> for Lent<'a, D> {
 }
 
 impl<'f: 'a, 'a, D, Tag> StoresBytes<'f, Tag> for Lent<'a, D> {
-    fn store_bytes(view: &'f [u8]) -> Result<&'a [u8], CodecError> {
-        Ok(view)
+    fn store_bytes(view: &'f [u8]) -> Result<crate::table::FrameBytes<'a>, CodecError> {
+        Ok(crate::table::FrameSlice::new(view))
     }
 }
 
 impl<'f: 'a, 'a, D, Tag> StoresStr<'f, Tag> for Lent<'a, D> {
-    fn store_str(view: &'f str) -> Result<&'a str, CodecError> {
-        Ok(view)
+    fn store_str(view: &'f str) -> Result<crate::table::FrameText<'a>, CodecError> {
+        Ok(crate::table::FrameText::new(view))
     }
 }
 
