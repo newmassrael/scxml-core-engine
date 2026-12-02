@@ -5309,9 +5309,10 @@ fn c11_saves(model: &SCXMLModel) -> bool {
 /// A document of the class the plan was first built for is printed as a
 /// machine of its own ([`c11_reactive_machine`], `lean`). Any other document
 /// of the class is printed as a walk over the struct of its tables' machine
-/// (`lean` false, [`c11_rows_walk`]): the selection and the effects its plan
-/// names, run inside the main event loop the tables' machine runs
-/// (`c/main_event_loop.jinja2`), so the two forms share every statement,
+/// (`lean` false): the selection and the effects its plan names, a plan of rows
+/// by [`c11_rows_walk`] and a plan of a configuration by
+/// [`c11_configured_walk`], run inside the main event loop the tables' machine
+/// runs (`c/main_event_loop.jinja2`), so the two forms share every statement,
 /// guard, queue, clock, done event and invocation, and differ only in how a
 /// transition is selected and taken.
 fn c11_compiled_machine(
@@ -5333,7 +5334,12 @@ fn c11_compiled_machine(
             &compiled.events,
             compiled.null_event,
         ),
-        Plan::Configured(_) => None,
+        Plan::Configured(plan) => c11_configured_walk(
+            &compiled.tables,
+            plan,
+            &compiled.events,
+            compiled.null_event,
+        ),
     }
 }
 
@@ -5542,6 +5548,198 @@ fn c11_rows_walk(
         "initial_effect": initial_effect,
         "exit_chains": exit_chains,
         "entry_paths": entry_paths,
+    }))
+}
+
+/// A plan of a configuration ([`ConfiguredPlan`](crate::effect_plan::ConfiguredPlan))
+/// spelled for the C11 walk printed over the struct of the tables' machine
+/// (`c/compiled_walk.jinja2`, docs/adr/0168, stage 3), by the ids the template
+/// declares. A set of states is the list of their ids, which the template
+/// spells as a mask of the tables' machine's bitmap, whose bits follow its own
+/// numbering of the states; a set of `<history>` elements owed their default
+/// content is the list of their `HistoryId`s, a mask the walk alone reads.
+///
+/// `order` is every state in document order, with whether it is atomic,
+/// whether its entry ends the run (`ends`) and the `<history>` elements
+/// declared in it; `selection` each event's atomic states, each with the
+/// candidates it asks; `transitions` what each transition a selection can
+/// enable exits and enters; `conflicts` the pairs of
+/// removeConflictingTransitions, keyed by the pair (`key`); `histories` what
+/// each `<history>` records, and an entry to one what its record restores; and `initial` the entry into the
+/// initial configuration. An entry names the states it enters, those among
+/// them entered by default, the histories whose default content it owes, and
+/// the atomic states the machine's current state is read from afterwards
+/// (`current`). `None` for a document of more states or `<history>`
+/// elements than the bitmap holds, or one whose selection names a transition
+/// the plan does not take.
+fn c11_configured_walk(
+    tables: &crate::document_tables::DocumentTables,
+    plan: &crate::effect_plan::ConfiguredPlan,
+    events: &[&str],
+    null_event: u16,
+) -> Option<serde_json::Value> {
+    use crate::effect_plan::{PlanEntry, PlanHistory, TransitionEntry};
+    use serde_json::Value;
+
+    // The tables' machine keeps its configuration, and each record, in a
+    // `uint32_t`.
+    if tables.states.len() > 32 || tables.histories.len() > 32 {
+        return None;
+    }
+    let id = |state: u16| tables.states[usize::from(state)].id.as_str();
+    let state_numbers = (0..tables.states.len()).filter_map(|number| u16::try_from(number).ok());
+    let history_numbers =
+        (0..tables.histories.len()).filter_map(|number| u16::try_from(number).ok());
+    // The states of a set, in document order.
+    let states_of = |set: u128| -> Vec<&str> {
+        state_numbers
+            .clone()
+            .filter(|&state| set & (1u128 << state) != 0)
+            .map(id)
+            .collect()
+    };
+    let histories_of = |set: u128| -> Vec<u16> {
+        history_numbers
+            .clone()
+            .filter(|&history| set & (1u128 << history) != 0)
+            .collect()
+    };
+    let entry_json = |entry: &PlanEntry| {
+        serde_json::json!({
+            "enter": states_of(entry.enter),
+            "by_default": states_of(entry.by_default),
+            "owed": histories_of(entry.owed),
+            "current": states_of(entry.from & plan.atomic),
+        })
+    };
+    let history_id = |history: u16| {
+        tables
+            .histories
+            .get(usize::from(history))
+            .map(|row| row.id.as_str())
+    };
+    let order: Vec<Value> = state_numbers
+        .clone()
+        .map(|state| {
+            let histories: Vec<Value> = history_numbers
+                .clone()
+                .filter(|&history| tables.histories[usize::from(history)].parent == state)
+                .map(|history| {
+                    serde_json::json!({
+                        "id": tables.histories[usize::from(history)].id,
+                        "number": history,
+                    })
+                })
+                .collect();
+            serde_json::json!({
+                "id": id(state),
+                "atomic": plan.atomic & (1u128 << state) != 0,
+                "ends": plan.top_finals & (1u128 << state) != 0,
+                "histories": histories,
+            })
+        })
+        .collect();
+    let mut selection: Vec<Value> = Vec::with_capacity(plan.cells.len());
+    for cell in &plan.cells {
+        let mut asks: Vec<Value> = Vec::with_capacity(cell.asks.len());
+        for ask in &cell.asks {
+            let mut candidates: Vec<Value> = Vec::with_capacity(ask.candidates.len());
+            for candidate in &ask.candidates {
+                // The source a candidate is written in and its row among the
+                // source's own transitions, by which its guard is written and
+                // the observer is told.
+                let taken = plan
+                    .transitions
+                    .iter()
+                    .find(|transition| transition.transition == candidate.transition)?;
+                candidates.push(serde_json::json!({
+                    "transition": candidate.transition,
+                    "source": id(taken.source),
+                    "index": taken.index_in_source,
+                    "guarded": candidate.guarded,
+                }));
+            }
+            asks.push(serde_json::json!({ "state": id(ask.state), "candidates": candidates }));
+        }
+        selection.push(if cell.event == null_event {
+            serde_json::json!({ "null": true, "asks": asks })
+        } else {
+            serde_json::json!({ "event": events[usize::from(cell.event)], "asks": asks })
+        });
+    }
+    // What a `<history>`'s record restores below its parent: each step whose
+    // `when` meets the record enters its states.
+    let restore_json = |history: &PlanHistory| -> Vec<Value> {
+        history
+            .restore
+            .iter()
+            .map(|step| {
+                serde_json::json!({
+                    "when": states_of(step.when),
+                    "enter": states_of(step.enter),
+                    "by_default": states_of(step.by_default),
+                })
+            })
+            .collect()
+    };
+    let mut transitions: Vec<Value> = Vec::with_capacity(plan.transitions.len());
+    for transition in &plan.transitions {
+        let entry = match &transition.entry {
+            TransitionEntry::Nothing => Value::Null,
+            TransitionEntry::Fixed(entry) => serde_json::json!({ "fixed": entry_json(entry) }),
+            TransitionEntry::History {
+                history,
+                default,
+                above,
+            } => serde_json::json!({
+                "history": {
+                    "id": history_id(*history)?,
+                    "default": entry_json(default),
+                    "above": entry_json(above),
+                    "restore": restore_json(
+                        plan.histories
+                            .iter()
+                            .find(|record| record.history == *history)?,
+                    ),
+                },
+            }),
+        };
+        transitions.push(serde_json::json!({
+            "transition": transition.transition,
+            "exits": states_of(transition.exits),
+            "entry": entry,
+        }));
+    }
+    let conflicts: Vec<Value> = plan
+        .conflicts
+        .iter()
+        .map(|pair| {
+            serde_json::json!({
+                "key": (u32::from(pair.kept) << 16) | u32::from(pair.candidate),
+                "kept": pair.kept,
+                "candidate": pair.candidate,
+                "kept_wins": pair.kept_wins,
+            })
+        })
+        .collect();
+    let mut histories: Vec<Value> = Vec::with_capacity(plan.histories.len());
+    for history in &plan.histories {
+        histories.push(serde_json::json!({
+            "id": history_id(history.history)?,
+            "parent": id(history.parent),
+            "records": states_of(history.records),
+        }));
+    }
+    Some(serde_json::json!({
+        "lean": false,
+        "configured": true,
+        "capacity": plan.capacity,
+        "order": order,
+        "selection": selection,
+        "transitions": transitions,
+        "conflicts": conflicts,
+        "histories": histories,
+        "initial": entry_json(&plan.initial),
     }))
 }
 
@@ -11464,6 +11662,136 @@ mod tests {
                 walk["exit_chains"][usize::try_from(stop).expect("an index")],
                 serde_json::json!(["inner", "busy"])
             );
+        }
+    }
+
+    /// A document with a `<parallel>` and a `<history>`, the stage 3 shape.
+    const C11_CONFIGURED: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" initial="s" datamodel="null">
+  <state id="s" initial="p">
+    <history id="h" type="deep"><transition target="p"/></history>
+    <parallel id="p">
+      <state id="r1" initial="a1">
+        <state id="a1">
+          <transition event="go" target="b1"/>
+          <transition event="stop" target="q"/>
+        </state>
+        <state id="b1"/>
+      </state>
+      <state id="r2" initial="a2">
+        <state id="a2">
+          <transition event="go" target="b2"/>
+          <transition event="stop" target="q"/>
+        </state>
+        <state id="b2"/>
+      </state>
+    </parallel>
+    <transition event="out" target="q"/>
+  </state>
+  <state id="q"><transition event="back" target="h"/></state>
+</scxml>"#;
+
+    /// docs/adr/0168, stage 3: a document with a `<parallel>` and a
+    /// `<history>` is printed as a walk over its tables' machine whose plan
+    /// names, by state id, what each region's atomic state asks, the conflict
+    /// of two regions' transitions that both leave the `<parallel>`, what the
+    /// deep history records, and the entry into the initial configuration.
+    /// Red if `c11_compiled_machine` stops routing a plan of a configuration
+    /// to `c11_configured_walk`, or the walk misnames a set.
+    #[test]
+    fn c11_configured_walk_names_the_sets_of_a_parallel_and_a_history() {
+        let mut model = parse(C11_CONFIGURED);
+        crate::analyzer::analyze(&mut model, "");
+        let walk = c11_compiled_machine(&model, &model, false, false).expect("of the class");
+        assert_eq!(walk["lean"], false, "{walk}");
+        assert_eq!(walk["configured"], true, "{walk}");
+        assert_eq!(walk["capacity"], 2, "{walk}");
+        let go = walk["selection"]
+            .as_array()
+            .expect("selection")
+            .iter()
+            .find(|cell| cell["event"] == "go")
+            .unwrap_or_else(|| panic!("no cell for `go` in {walk}"));
+        let asked: Vec<(&str, &str)> = go["asks"]
+            .as_array()
+            .expect("asks")
+            .iter()
+            .map(|ask| {
+                (
+                    ask["state"].as_str().expect("a state"),
+                    ask["candidates"][0]["source"].as_str().expect("a source"),
+                )
+            })
+            .collect();
+        assert_eq!(asked, [("a1", "a1"), ("a2", "a2")], "{walk}");
+        assert_eq!(
+            walk["initial"]["enter"],
+            serde_json::json!(["s", "p", "r1", "a1", "r2", "a2"]),
+            "{walk}"
+        );
+        let by_default = walk["initial"]["by_default"]
+            .as_array()
+            .expect("by_default");
+        for region in ["r1", "r2"] {
+            assert!(by_default.contains(&serde_json::json!(region)), "{walk}");
+        }
+        assert_eq!(
+            walk["histories"],
+            serde_json::json!([{
+                "id": "h",
+                "parent": "s",
+                "records": ["a1", "b1", "a2", "b2"],
+            }]),
+            "{walk}"
+        );
+        let conflicts = walk["conflicts"].as_array().expect("conflicts");
+        assert!(
+            conflicts.iter().any(|pair| pair["kept_wins"] == true
+                && pair["key"].as_u64()
+                    == Some(
+                        (pair["kept"].as_u64().expect("kept") << 16)
+                            | pair["candidate"].as_u64().expect("candidate")
+                    )),
+            "{walk}"
+        );
+        let back = walk["transitions"]
+            .as_array()
+            .expect("transitions")
+            .iter()
+            .find(|transition| transition["entry"]["history"]["id"] == "h")
+            .unwrap_or_else(|| panic!("no entry to `h` in {walk}"));
+        assert!(
+            !back["entry"]["history"]["restore"]
+                .as_array()
+                .expect("restore")
+                .is_empty(),
+            "{walk}"
+        );
+    }
+
+    /// docs/adr/0168, stage 3: the walk of a plan of a configuration is printed
+    /// over the tables' machine's loop with its own selection, the removal of
+    /// conflicts, the history's record and its owed default content. Red if
+    /// the template stops printing the configured branch.
+    #[test]
+    fn c11_prints_a_document_with_a_parallel_and_a_history_as_a_walk() {
+        let (header, source) = c11_machine_of(C11_CONFIGURED);
+        for declared in [
+            "#define BRAKE_FORM SCE_MACHINE_FORM_COMPILED",
+            "typedef brake_t brake_compiled_t;",
+            "#define brake_machine_step brake_compiled_step",
+        ] {
+            assert!(header.contains(declared), "`{declared}` in:\n{header}");
+        }
+        for defined in [
+            "static void compiled_run_main_event_loop(brake_t *sm)",
+            "compiled_conflict(out[k].transition, candidate.transition) == BRAKE_COMPILED_KEPT_WINS",
+            "sm->policy.history_h_snapshot = before & ",
+            "sm->policy.history_h_recorded = true;",
+            "execute_history_default_content(sm, BRAKE_HIST_H);",
+            "compiled_exit(sm, sm->active);",
+            "case BRAKE_EVENT_GO:",
+        ] {
+            assert!(source.contains(defined), "`{defined}` in:\n{source}");
         }
     }
 }
