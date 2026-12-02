@@ -403,7 +403,10 @@ endfunction()
 #
 #   <key> is the SHA-256 of what the answer depends on besides the files it
 #   read: the generator's path, the environment the generator finds its
-#   installation and its confinement through, and the arguments. Each
+#   installation and its confinement through and that tells it which copy of
+#   its templates and schemas to read (`SCE_RUN_TIME_FILES`: a run that reads
+#   the copies compiled in names no template file among what it read), and the
+#   arguments. Each
 #   variable of `_ENVIRONMENT` is one the generator reads when it plans, and
 #   `the_conformance_cmake_route_declares_what_the_generator_plans` holds the
 #   list to the generator's sources. A variable the module gives the generator
@@ -416,7 +419,8 @@ function(_sce_codegen_plan_entry ENTRY_VAR LINE_VAR)
                 "break, which a request to sce-codegen plan-batch cannot carry")
         endif()
     endforeach()
-    set(_ENVIRONMENT SCE_FILE_ROOT SCE_SCHEMAS_DIR SCE_TEMPLATE_DIR SCE_WORKSPACE_ROOT)
+    set(_ENVIRONMENT
+        SCE_FILE_ROOT SCE_RUN_TIME_FILES SCE_SCHEMAS_DIR SCE_TEMPLATE_DIR SCE_WORKSPACE_ROOT)
     get_property(_GIVEN GLOBAL PROPERTY _SCE_CODEGEN_ENVIRONMENT)
     set(_IDENTITY "${SCE_CODEGEN}")
     foreach(_NAME IN LISTS _ENVIRONMENT)
