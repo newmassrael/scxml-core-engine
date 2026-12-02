@@ -1547,6 +1547,61 @@ mod tests {
         not_proven_because(&doc.bound(), "cycle");
     }
 
+    /// Two regions of a `<parallel>` take one event in one microstep, and the
+    /// content of each raises: a printed body, as the engine, runs both
+    /// transitions' content before the first dequeue (docs/adr/0168, stage 3),
+    /// and each block counts toward what one microstep enqueues.
+    #[test]
+    fn two_regions_raising_on_one_event_count_both_raises() {
+        let doc = Doc::new()
+            .state("idle", None)
+            .parallel("p", None)
+            .state("ra", Some("p"))
+            .state("a1", Some("ra"))
+            .state("rb", Some("p"))
+            .state("b1", Some("rb"))
+            .transition("idle", on("go", "p", Vec::new()))
+            .transition("a1", on("step", "", vec![raise("left")]))
+            .transition("b1", on("step", "", vec![raise("right")]));
+        assert_eq!(doc.bound(), chain(2, 0));
+        assert_eq!(doc.bound().depth(), Some(2));
+    }
+
+    /// An internal event both regions of a `<parallel>` take starts one
+    /// microstep of both transitions, so what the two raise for it is summed:
+    /// `note` enqueues two, which lead nowhere further.
+    #[test]
+    fn an_internal_event_two_regions_take_enqueues_what_both_raise() {
+        let doc = Doc::new()
+            .state("idle", None)
+            .parallel("p", None)
+            .state("ra", Some("p"))
+            .state("a1", Some("ra"))
+            .state("rb", Some("p"))
+            .state("b1", Some("rb"))
+            .transition("idle", on("go", "p", vec![raise("note")]))
+            .transition("a1", on("note", "", vec![raise("left")]))
+            .transition("b1", on("note", "", vec![raise("right")]));
+        let bound = doc.bound();
+        assert_eq!(
+            bound,
+            InternalQueueBound::Proven {
+                bound: 6,
+                case: ProvenCase::Cascade {
+                    per_microstep: 3,
+                    eventless_depth: 0,
+                    per_internal_event: 2,
+                    cascade_depth: 1,
+                },
+            }
+        );
+        assert!(
+            bound.basis().contains("3 x (1 + 0) x 2^1 = 6"),
+            "{}",
+            bound.basis()
+        );
+    }
+
     /// Each internal event taken changes `_event`, so an eventless condition
     /// that reads it can enable a microstep after any of them.
     #[test]
