@@ -19,8 +19,8 @@ use std::process::Command;
 
 use sce_build::generator::Language;
 use sce_build::go_file_name::{
-    go_file_name, go_reads_a_target_constraint, go_reads_a_test_file, GO_KNOWN_ARCH, GO_KNOWN_OS,
-    GO_SYSLIST_VERSION, GO_TEST_SUFFIX,
+    go_file_name, go_ignores_the_file, go_reads_a_target_constraint, go_reads_a_test_file,
+    GO_KNOWN_ARCH, GO_KNOWN_OS, GO_SYSLIST_VERSION, GO_TEST_SUFFIX,
 };
 use sce_build::{compile_forge_with_imports, DocumentLabel, ForgeCompileOptions};
 
@@ -188,12 +188,13 @@ fn go_targets(go: &Path) -> Vec<String> {
 
 /// Every generated name is one `go/build` builds on every target the installed
 /// Go builds for; and a panel of names, each ending Go reads with and without
-/// a test suffix, is left out somewhere exactly where
-/// `go_reads_a_target_constraint` says, so the module reads names as Go does.
+/// a test suffix, and each beginning the go tool skips, is left out somewhere
+/// exactly where `go_reads_a_target_constraint` or `go_ignores_the_file` says,
+/// so the module reads names as Go does.
 ///
-/// Turns red where a generated name keeps an ending Go reads, and where
-/// `GO_KNOWN_OS` or `GO_KNOWN_ARCH` holds a token Go does not read or the
-/// reading drops one of `goodOSArchFile`'s rules.
+/// Turns red where a generated name keeps an ending Go reads or a beginning
+/// the go tool skips, and where `GO_KNOWN_OS` or `GO_KNOWN_ARCH` holds a token
+/// Go does not read or the reading drops one of `goodOSArchFile`'s rules.
 #[test]
 fn go_builds_every_generated_name_on_every_target() {
     let Some(go) =
@@ -201,7 +202,15 @@ fn go_builds_every_generated_name_on_every_target() {
     else {
         return;
     };
-    let generated = generated_names();
+    let mut generated = generated_names();
+    // A document whose name begins as a name the go tool skips, with each
+    // suffix the generator writes: the name `go_file_name` gives it.
+    for stem in ["_draft", ".draft", "_draft_arm", "-draft", ""] {
+        let stem = stem.replace('-', "_");
+        for suffix in ["", GO_TEST_SUFFIX, "_sm", "_unsupported"] {
+            generated.insert(go_file_name(&stem, suffix));
+        }
+    }
     let mut panel: BTreeSet<String> = BTreeSet::new();
     for ending in endings() {
         panel.insert(format!("x_{ending}.go"));
@@ -209,6 +218,9 @@ fn go_builds_every_generated_name_on_every_target() {
         panel.insert(format!("{ending}.go"));
     }
     panel.insert("x_unix.go".to_string());
+    for skipped in ["_x.go", ".x.go", "_x_test.go", "_sm.go"] {
+        panel.insert(skipped.to_string());
+    }
 
     let files = tempfile::tempdir().expect("tempdir");
     for name in generated.iter().chain(&panel) {
@@ -262,13 +274,16 @@ fn go_builds_every_generated_name_on_every_target() {
     );
     let misread: Vec<(&String, bool)> = panel
         .iter()
-        .filter(|name| left_out.contains_key(*name) != go_reads_a_target_constraint(name))
+        .filter(|name| {
+            left_out.contains_key(*name)
+                != (go_reads_a_target_constraint(name) || go_ignores_the_file(name))
+        })
         .map(|name| (name, left_out.contains_key(name)))
         .collect();
     assert!(
         misread.is_empty(),
-        "names go_reads_a_target_constraint reads otherwise than go/build \
-         (name, go/build leaves it out somewhere): {misread:?}"
+        "names go_reads_a_target_constraint and go_ignores_the_file read otherwise \
+         than go/build (name, go/build leaves it out somewhere): {misread:?}"
     );
 }
 
