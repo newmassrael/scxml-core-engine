@@ -9,8 +9,9 @@
 // Do not edit — regenerate from the source SCXML file.
 //
 // SCE Protocol-Synthesis RFC §synth-5-C byte-stream link endpoint. The struct
-// owns an `impl Link` driver (downstream `sce_link_runtime_<os>`
-// implementation).
+// owns a `Driver`: a body of the seam `link_tx` over the world below the link
+// (a downstream `sce_link_runtime_<os>` world), which is also its receive
+// side (docs/adr/0170, the amendment of order step 3, item 12).
 {% if events %}
 {# §synth-5-B: both paths run through the framer codec the link names. #}// Receive path: `pump` gives the driver its tick, decodes every
 // frame it has with the framer codec `{{ framer }}` and injects the event of
@@ -37,7 +38,7 @@
 #![allow(unused_variables)]
 #![allow(dead_code)]
 
-use sce_link_runtime::{Link, LinkError, RxFrame, TxFrame};
+use sce_link_runtime::{Driver, Link, LinkError, LinkTx, LinkTxWorld, RxFrame};
 {% if events %}
 use sce_forge_runtime::codec::{CodecError, SceCursor, SliceSink};
 {{ events.framer_include }}
@@ -95,7 +96,7 @@ use sce_forge_runtime::codec::{CodecError, SceCursor, SliceSink};
 {% if events.tx_pool %}
     /// a whole slot of `tx_pool`, hand the bytes to the driver, and return the
     /// slot: the driver has copied them by the time `tx` returns
-    /// (`Link::tx`), so the slot is free again whether or not they were sent.
+    /// (`Driver::tx`), so the slot is free again whether or not they were sent.
     /// The pool's storage decides how a send takes it (docs/adr/0111 D4), so
     /// `tx_pool` is either: `&mut` the pool over its own storage, or `&` a pool
     /// that lends at run time (`TxPool`).
@@ -115,7 +116,7 @@ use sce_forge_runtime::codec::{CodecError, SceCursor, SliceSink};
         let sent = match encoded {
             Ok(length) => self
                 .driver
-                .tx(TxFrame::new(&tx_pool.tx_bytes(&slot)[..length]))
+                .tx(&tx_pool.tx_bytes(&slot)[..length])
                 .map_err({{ owner }}SendError::Link),
             Err(error) => Err({{ owner }}SendError::Encode(error)),
         };
@@ -136,7 +137,7 @@ use sce_forge_runtime::codec::{CodecError, SceCursor, SliceSink};
         written.map_err({{ owner }}SendError::Encode)?;
         let length = sink.position();
         self.driver
-            .tx(TxFrame::new(&buffer[..length]))
+            .tx(&buffer[..length])
             .map_err({{ owner }}SendError::Link)
     }
 {% endif %}
@@ -197,12 +198,15 @@ pub enum {{ pascal_name }}SendError {
 {% endif %}
     /// The codec refused the value.
     Encode(CodecError),
-    /// The driver did not take the frame (`<sce:backpressure>`).
+    /// The driver did not send the frame: its body answered `dropped`
+    /// (`<sce:backpressure>`), or the frame is longer than the seam's byte
+    /// string.
     Link(LinkError),
 }
 {% endif %}
 
-/// Generated wrapper around an `impl Link` driver.
+/// Generated wrapper around a [`Driver`]: the body `T` of the seam `link_tx`
+/// over the world `W`, which is also the receive side.
 {% if events %}
 /// Its events are decoded by the framer `{{ framer }}` and encoded by the
 /// codecs the `<sce:outbound>` rows name, each read from the codec's
@@ -211,15 +215,15 @@ pub enum {{ pascal_name }}SendError {
 /// It declares no event, so the framer `{{ framer }}` is the bytes'
 /// reader's business: `FRAMER_REF` names it.
 {% endif %}
-pub struct {{ pascal_name }}<L: Link> {
-    driver: L,
+pub struct {{ pascal_name }}<T: LinkTx<W>, W: LinkTxWorld + Link> {
+    driver: Driver<T, W>,
 }
 
-impl<L: Link> {{ pascal_name }}<L> {
-    /// Build the link wrapper from a driver impl. The driver owns
-    /// the OS-native I/O primitive (`tokio_udp` / `lwip_udp` / …);
+impl<T: LinkTx<W>, W: LinkTxWorld + Link> {{ pascal_name }}<T, W> {
+    /// Build the link wrapper from a driver. Its world owns the
+    /// OS-native I/O primitive (`tokio_udp` / `lwip_udp` / …);
     /// SCE-side code only sees the trait surface.
-    pub fn new(driver: L) -> Self {
+    pub fn new(driver: Driver<T, W>) -> Self {
         Self { driver }
     }
 
@@ -232,13 +236,13 @@ impl<L: Link> {{ pascal_name }}<L> {
     /// Submit `bytes` for TX. Honors the link's `<sce:backpressure>`
     /// policy via the driver's `tx` return value.
     pub fn tx(&mut self, bytes: &[u8]) -> Result<(), LinkError> {
-        self.driver.tx(TxFrame::new(bytes))
+        self.driver.tx(bytes)
     }
 
     /// Budget-aware tick hook (RFC §synth-5-N line 3067) — invoked once
     /// per cooperative-scheduler tick with `deadline_us` capped to
     /// the per-machine `PER_LINK_BUDGET_US`. Passthrough to the
-    /// underlying `impl Link::poll`; see [`sce_link_runtime::Link::poll`]
+    /// world's `Link::poll`; see [`sce_link_runtime::Link::poll`]
     /// for the budget-vs-rx split-responsibility contract.
     pub fn poll(&mut self, deadline_us: u32) {
         self.driver.poll(deadline_us);
@@ -311,17 +315,17 @@ impl<L: Link> {{ pascal_name }}<L> {
 // or renaming the kind in this marker fires the
 // `link/listener-link-not-paired-with-established-sibling` diagnostic.
 // SCE-EMIT: kind=link.listener.established-session
-pub struct {{ pascal_name }}EstablishedSession<L: Link> {
-    driver: L,
+pub struct {{ pascal_name }}EstablishedSession<T: LinkTx<W>, W: LinkTxWorld + Link> {
+    driver: Driver<T, W>,
 }
 
-impl<L: Link> {{ pascal_name }}EstablishedSession<L> {
-    /// Build the Sibling wrapper from a driver impl sharing the same
-    /// physical socket as the Listener half. Per-peer dispatch routes
+impl<T: LinkTx<W>, W: LinkTxWorld + Link> {{ pascal_name }}EstablishedSession<T, W> {
+    /// Build the Sibling wrapper from a driver over a world sharing the
+    /// same physical socket as the Listener half. Per-peer dispatch routes
     /// bytes to this half after the unicast session FSM transitions
     /// out of `Accepting.*` (RFC §synth-5-C lines 810-813); that dispatch
     /// is a runtime concern, NOT part of the listener-link codegen surface.
-    pub fn new(driver: L) -> Self {
+    pub fn new(driver: Driver<T, W>) -> Self {
         Self { driver }
     }
 
@@ -335,13 +339,13 @@ impl<L: Link> {{ pascal_name }}EstablishedSession<L> {
     /// Submit `bytes` for TX. Honors the link's `<sce:backpressure>`
     /// policy via the driver's `tx` return value.
     pub fn tx(&mut self, bytes: &[u8]) -> Result<(), LinkError> {
-        self.driver.tx(TxFrame::new(bytes))
+        self.driver.tx(bytes)
     }
 
     /// Budget-aware tick hook (RFC §synth-5-N line 3067) — invoked once
     /// per cooperative-scheduler tick with `deadline_us` capped to
     /// the per-machine `PER_LINK_BUDGET_US`. Passthrough to the
-    /// underlying `impl Link::poll`.
+    /// world's `Link::poll`.
     pub fn poll(&mut self, deadline_us: u32) {
         self.driver.poll(deadline_us);
     }

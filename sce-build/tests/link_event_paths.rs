@@ -193,7 +193,7 @@ fn rust_transmit_path_encodes_into_a_slot_of_the_transmit_pool() {
     assert_has(&body, ".tx_acquire()");
     assert_has(&body, ".ok_or(UdpScoutSendError::PoolExhausted)?;");
     assert_has(&body, "SliceSink::new(tx_pool.tx_room(&mut slot))");
-    assert_has(&body, "TxFrame::new(&tx_pool.tx_bytes(&slot)[..length])");
+    assert_has(&body, ".tx(&tx_pool.tx_bytes(&slot)[..length])");
     assert_has(&body, "tx_pool.tx_return(slot);");
 }
 
