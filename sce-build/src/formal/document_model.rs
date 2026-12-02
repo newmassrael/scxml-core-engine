@@ -49,7 +49,7 @@ pub const DOCUMENT_PREFIX: &str = "Doc";
 
 /// The modules a document's model may not be named as: the semantics, and the
 /// standard modules TLC finds before any module beside it.
-const TAKEN_MODULE_NAMES: [&str; 6] = [
+pub(super) const TAKEN_MODULE_NAMES: [&str; 6] = [
     SEMANTICS,
     "Naturals",
     "Integers",

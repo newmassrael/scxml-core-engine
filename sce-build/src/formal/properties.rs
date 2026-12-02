@@ -37,6 +37,11 @@
 //!
 //! What has no translation is refused by name, every such construct at once,
 //! and the properties then have no module.
+//!
+//! A properties document may also declare that the machine refines a promise
+//! module its user writes (docs/adr/0156, D6): the module then instantiates
+//! the promise under a map of each of its names, and judges `Refines` as one
+//! more guarantee (its child module `refinement`).
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -53,6 +58,10 @@ use super::document_model::{
     SEMANTICS,
 };
 use super::FormalError;
+
+mod refinement;
+
+pub use refinement::{Clause, ReadPromise, Refinement};
 
 /// The parts of Appendix D, each in, as every judgement of a document's
 /// properties runs it: the semantics is the recommendation's, and only a
@@ -107,12 +116,15 @@ pub struct ReadObserver {
 }
 
 /// The documents of one judgement (docs/adr/0115, D15): the machine, its
-/// properties with their observers, and an exploration of it.
+/// properties with their observers and the promise they declare it refines
+/// (docs/adr/0156, D6), and an exploration of it.
 #[derive(Debug, Clone)]
 pub struct Documents {
     pub machine: Read<SCXMLModel>,
     pub properties: Read<PropertiesModel>,
     pub observers: Vec<ReadObserver>,
+    /// The promise of `<sce:refines>`, where the properties declare one.
+    pub promise: Option<ReadPromise>,
     pub exploration: Read<ExplorationModel>,
 }
 
@@ -133,9 +145,9 @@ impl From<Located<ForgeError>> for Unread {
     }
 }
 
-/// Read the properties document at `properties`, the machine and the
-/// observers it names, and the exploration at `exploration`, which must name
-/// the same machine.
+/// Read the properties document at `properties`, the machine, the observers
+/// and the promise it names, and the exploration at `exploration`, which
+/// must name the same machine.
 pub fn read(properties: &Path, exploration: &Path) -> Result<Documents, Unread> {
     let (properties_text, properties_model) = read_forge(properties, |document| match document {
         ForgeDocument::Properties(model) => Ok(model),
@@ -176,6 +188,13 @@ pub fn read(properties: &Path, exploration: &Path) -> Result<Documents, Unread> 
             document: read_statechart(&beside(properties, &observer.src), None)?,
         });
     }
+    let promise = match &properties_model.refinement {
+        Some(declared) => Some(refinement::read_promise(&beside(
+            properties,
+            &declared.src,
+        ))?),
+        None => None,
+    };
     Ok(Documents {
         machine,
         properties: Read {
@@ -184,6 +203,7 @@ pub fn read(properties: &Path, exploration: &Path) -> Result<Documents, Unread> 
             model: properties_model,
         },
         observers,
+        promise,
         exploration: Read {
             path: exploration.to_path_buf(),
             text: exploration_text,
@@ -299,6 +319,10 @@ pub enum Judged {
     /// `AG EF` over the whole state graph (docs/adr/0115, D9):
     /// `<sce:possible>`.
     Possible,
+    /// A temporal property with a safety part and a liveness part, of the
+    /// specification the refinement is judged under (docs/adr/0156, D6):
+    /// `<sce:refines>`.
+    Refinement,
 }
 
 /// A guarantee with one part replaced by what makes it stronger.
@@ -341,6 +365,10 @@ pub enum Spec {
     /// The safe specification with one more variable, whether a predicate
     /// holds, for the graph `AG EF` is decided over.
     Possible,
+    /// The live specification, of the behaviours that do not end at the
+    /// most events from outside where arrivals are counted: a refinement
+    /// (docs/adr/0156, D6).
+    Refine,
 }
 
 impl Spec {
@@ -349,6 +377,7 @@ impl Spec {
             Spec::Safe => "PSpec",
             Spec::Live => "PLiveSpec",
             Spec::Possible => "PossibleSpec",
+            Spec::Refine => "PRefineSpec",
         }
     }
 }
@@ -391,6 +420,9 @@ pub struct PropertiesModule {
     /// source and its place among that source's own (docs/adr/0089); `None`
     /// for an initial or a default transition.
     pub rows: Vec<Option<Fired>>,
+    /// The refinement the properties declare, whose promise modules every
+    /// run is staged with (docs/adr/0156, D6).
+    pub refinement: Option<Refinement>,
 }
 
 /// The name of the invariant that holds while fewer than the most events
@@ -748,6 +780,38 @@ pub fn write(documents: &Documents) -> Result<PropertiesModule, FormalError> {
         });
     }
 
+    // docs/adr/0156, D6: the refinement, refused by name where it is not
+    // declared as its promise is, before anything is refused for having no
+    // translation.
+    let module = format!("{}Properties", machine.module);
+    let possible = format!("{module}Possible");
+    let taken: Vec<&str> = document_model::TAKEN_MODULE_NAMES
+        .into_iter()
+        .chain([machine.module.as_str(), module.as_str(), possible.as_str()])
+        .collect();
+    let counted = !properties.arrives_settled && exploration.most.is_some_and(|most| most > 0);
+    let mut undeclared = Vec::new();
+    let refined = properties.refinement.as_ref().and_then(|declared| {
+        refinement::write(
+            declared,
+            documents,
+            &world,
+            &mut writer,
+            &taken,
+            &mut undeclared,
+            counted,
+        )
+    });
+    if !undeclared.is_empty() {
+        return Err(FormalError::Declaration {
+            manifest: documents.properties.path.display().to_string(),
+            problems: undeclared,
+        });
+    }
+    if let Some(written) = &refined {
+        guarantees.push(written.guarantee.clone());
+    }
+
     if !writer.refusals.is_empty() {
         return Err(FormalError::NoTranslation {
             document: documents.properties.path.display().to_string(),
@@ -773,7 +837,6 @@ pub fn write(documents: &Documents) -> Result<PropertiesModule, FormalError> {
     } else {
         Vec::new()
     };
-    let module = format!("{}Properties", machine.module);
     let properties_label = documents.properties.path.display().to_string();
     let text = module_text(&ModuleParts {
         module: &module,
@@ -789,6 +852,7 @@ pub fn write(documents: &Documents) -> Result<PropertiesModule, FormalError> {
         assumed: &assumed,
         recurring: &recurring,
         statements: &statements,
+        refinement: refined.as_ref(),
     });
     Ok(PropertiesModule {
         machine,
@@ -820,6 +884,7 @@ pub fn write(documents: &Documents) -> Result<PropertiesModule, FormalError> {
                 })
             })
             .collect(),
+        refinement: refined.map(|written| written.refinement),
     })
 }
 
@@ -905,6 +970,8 @@ struct ModuleParts<'a> {
     assumed: &'a [String],
     recurring: &'a [String],
     statements: &'a str,
+    /// The refinement the properties declare, written (docs/adr/0156, D6).
+    refinement: Option<&'a refinement::Written>,
 }
 
 /// The text of the properties module.
@@ -955,9 +1022,21 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
             parts.most
         ));
     }
+    // docs/adr/0156, D6: the prophecies of a refinement are variables of
+    // their own, which every step of the interpreter chooses and an arrival
+    // leaves as they are.
+    let prophecies: &[String] = parts
+        .refinement
+        .map(|written| written.variables.as_slice())
+        .unwrap_or_default();
+    let history: Vec<&str> = ["taking", "obs", "before", "observers"]
+        .into_iter()
+        .chain(prophecies.iter().map(String::as_str))
+        .collect();
+    let history = history.join(", ");
     text.push_str(&format!(
-        "VARIABLES taking, obs, before, observers\n\n\
-         pvars == <<vars, taking, obs, before, observers>>\n\n\
+        "VARIABLES {history}\n\n\
+         pvars == <<vars, {history}>>\n\n\
          NoObservation == [made |-> FALSE, event |-> NoEvent, conf |-> {{}}, data |-> Data0]\n\n\
          ObserversAtStart == <<{}>>\n\n\
          ObserversTaking(os, e) == <<{}>>\n\n",
@@ -971,7 +1050,12 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
     } else {
         ""
     };
-    text.push_str(&format!(
+    let prophesy = if prophecies.is_empty() {
+        ""
+    } else {
+        " /\\ Prophesy"
+    };
+    text.push_str(
         "\\* The interpreter is at rest: about to leave, or with no eventless\n\
          \\* transition enabled and nothing on its internal queue. A step that brings\n\
          \\* it to rest ends a macrostep. (Appendix D's Settled asks besides that\n\
@@ -986,21 +1070,30 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
          /\\ obs' = [made |-> TRUE, event |-> taking', conf |-> configuration',\n                    \
          data |-> datamodel']\n         \
          /\\ observers' = ObserversTaking(observers, taking')\n    \
-         ELSE UNCHANGED <<obs, before, observers>>\n\n\
-         PInit ==\n    \
+         ELSE UNCHANGED <<obs, before, observers>>\n\n",
+    );
+    if let Some(written) = parts.refinement {
+        text.push_str(&written.prophecies);
+    }
+    let guessed: String = prophecies
+        .iter()
+        .map(|variable| format!("    /\\ {variable} \\in BOOLEAN\n"))
+        .collect();
+    text.push_str(&format!(
+        "PInit ==\n    \
          /\\ Init\n    \
          /\\ taking = NoEvent\n    \
          /\\ obs = NoObservation\n    \
          /\\ observers = ObserversAtStart\n    \
-         /\\ before = [observation |-> NoObservation, observers |-> ObserversAtStart]\n\n\
+         /\\ before = [observation |-> NoObservation, observers |-> ObserversAtStart]\n{guessed}\n\
          \\* Each kind of step of the interpreter, by a name of its own: TLC names each\n\
          \\* step of a behaviour it reports by the action it took, and a scenario is\n\
          \\* read from those names (sce-build/src/formal/behaviour.rs).\n\
-         PStart == Start /\\ taking' = Taking /\\ Observe{kept}\n\n\
-         PEventless == Eventless /\\ taking' = Taking /\\ Observe{kept}\n\n\
-         PInternal == Internal /\\ taking' = Taking /\\ Observe{kept}\n\n\
-         PExternal == External /\\ taking' = Taking /\\ Observe{kept}\n\n\
-         PStop == Stop /\\ taking' = Taking /\\ Observe{kept}\n\n\
+         PStart == Start /\\ taking' = Taking /\\ Observe{kept}{prophesy}\n\n\
+         PEventless == Eventless /\\ taking' = Taking /\\ Observe{kept}{prophesy}\n\n\
+         PInternal == Internal /\\ taking' = Taking /\\ Observe{kept}{prophesy}\n\n\
+         PExternal == External /\\ taking' = Taking /\\ Observe{kept}{prophesy}\n\n\
+         PStop == Stop /\\ taking' = Taking /\\ Observe{kept}{prophesy}\n\n\
          PStep == PStart \\/ PEventless \\/ PInternal \\/ PExternal \\/ PStop\n\n",
     ));
     let assumed = if parts.assumed.is_empty() {
@@ -1016,8 +1109,8 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
     text.push_str(&format!(
         "\\* What the assumptions let come from outside.\n\
          Assumed(e) == {assumed}\n\n\
-         PArrive(e) == Arrive(e) /\\ Assumed(e) /\\ UNCHANGED <<taking, obs, before, observers>>\n\n\
-         PDue(i) == Due(i) /\\ UNCHANGED <<taking, obs, before, observers>>\n\n\
+         PArrive(e) == Arrive(e) /\\ Assumed(e) /\\ UNCHANGED <<{history}>>\n\n\
+         PDue(i) == Due(i) /\\ UNCHANGED <<{history}>>\n\n\
          \\* A delayed send comes due: one action, whose name TLC reports, since the\n\
          \\* sends it chooses among are a variable's.\n\
          PDueAny == \\E i \\in 1..Len(delayed) : PDue(i)\n\n\
@@ -1076,6 +1169,9 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
         ));
     }
     text.push_str(parts.statements);
+    if let Some(written) = parts.refinement {
+        text.push_str(&written.text);
+    }
     text.push_str("====\n");
     text
 }
@@ -1322,6 +1418,8 @@ impl Writer {
             },
             about_machine: Vec::new(),
             integers: false,
+            prophecies: None,
+            undeclared: Vec::new(),
         };
         let translated = document_model::translate(expr, &mut scope);
         self.integers |= scope.integers;
@@ -1346,6 +1444,8 @@ impl Writer {
             reading: Reading::Arrival,
             about_machine: Vec::new(),
             integers: false,
+            prophecies: None,
+            undeclared: Vec::new(),
         };
         let translated = document_model::translate(&expr, &mut scope);
         self.integers |= scope.integers;
@@ -1389,15 +1489,28 @@ enum Reading {
     },
     /// The event that comes from outside, `e`.
     Arrival,
+    /// A map of a refinement (docs/adr/0156, D6): the last observation, with
+    /// every `<data>` of the machine whether it publishes it or not, since a
+    /// refinement mapping is a function of the whole state.
+    Mapping,
+    /// The map of a constant of a promise, which reads nothing of the
+    /// machine.
+    Constant,
 }
 
 /// A property's condition, as [`document_model::translate`] reads it.
 struct PropertyScope<'a> {
     world: &'a World<'a>,
     reading: Reading,
-    /// What an assumption read of the machine, each as written.
+    /// What an assumption, or a constant's map, read of the machine, each as
+    /// written.
     about_machine: Vec<String>,
     integers: bool,
+    /// The prophecies a map may read, by their ids; `None` where nothing
+    /// reads one.
+    prophecies: Option<&'a [String]>,
+    /// Each prophecy read that is not among `prophecies`.
+    undeclared: Vec<String>,
 }
 
 /// What a refusal of a condition says where an assumption reads the machine:
@@ -1417,10 +1530,10 @@ impl<'a> PropertyScope<'a> {
         }
     }
 
-    /// Whether an assumption is read, which may read nothing of the machine:
-    /// `what` is then recorded.
+    /// Whether an assumption or a constant's map is read, which may read
+    /// nothing of the machine: `what` is then recorded.
     fn of_the_machine(&mut self, what: String) -> bool {
-        if matches!(self.reading, Reading::Arrival) {
+        if matches!(self.reading, Reading::Arrival | Reading::Constant) {
             self.about_machine.push(what);
             true
         } else {
@@ -1463,7 +1576,10 @@ impl Scope for PropertyScope<'_> {
         }
         let (observation, _) = self.records();
         match self.world.facts.data.iter().find(|(id, _)| id == name) {
-            Some((_, ty)) if self.world.readable.contains(name) => {
+            Some((_, ty))
+                if self.world.readable.contains(name)
+                    || matches!(self.reading, Reading::Mapping) =>
+            {
                 Ok(reads(Tla::atom(format!("{observation}.data.{name}")), *ty))
             }
             Some(_) => Err(format!(
@@ -1494,13 +1610,20 @@ impl Scope for PropertyScope<'_> {
                 ))
             }
             ExprKind::Ident(name) if name == "previous" => {
-                let Reading::Observation {
-                    previous_allowed,
-                    inside_previous,
-                } = self.reading
-                else {
-                    self.about_machine.push("previous(...)".to_string());
-                    return Err(OF_THE_MACHINE.to_string());
+                let (previous_allowed, inside_previous) = match self.reading {
+                    Reading::Observation {
+                        previous_allowed,
+                        inside_previous,
+                    } => (previous_allowed, inside_previous),
+                    Reading::Arrival | Reading::Constant => {
+                        self.about_machine.push("previous(...)".to_string());
+                        return Err(OF_THE_MACHINE.to_string());
+                    }
+                    Reading::Mapping => {
+                        return Err("previous() in a map, which reads the observation it maps: \
+                                    an observer holds what came before it"
+                            .to_string())
+                    }
                 };
                 if !previous_allowed {
                     return Err("previous() reads the observation before, which only an \
@@ -1551,7 +1674,30 @@ impl Scope for PropertyScope<'_> {
                     Ty::Bool,
                 ))
             }
-            _ => Err("a call other than In() and previous(), which has no translation".to_string()),
+            ExprKind::Ident(name) if name == "prophecy" => {
+                let [Expr {
+                    kind: ExprKind::Str(id),
+                    ..
+                }] = args
+                else {
+                    return Err("prophecy() takes one prophecy id, written as a string".to_string());
+                };
+                let Some(declared) = self.prophecies else {
+                    return Err("prophecy(), which only a map of a refinement reads".to_string());
+                };
+                if self.of_the_machine(format!("prophecy('{id}')")) {
+                    return Err(OF_THE_MACHINE.to_string());
+                }
+                if !declared.iter().any(|known| known == id) {
+                    self.undeclared.push(id.clone());
+                    return Err(format!("`{id}` is no prophecy of the refinement"));
+                }
+                Ok(reads(Tla::atom(format!("prophecy_{id}")), Ty::Bool))
+            }
+            _ => Err(
+                "a call other than In(), previous() and prophecy(), which has no translation"
+                    .to_string(),
+            ),
         }
     }
 
@@ -1572,7 +1718,11 @@ impl Scope for PropertyScope<'_> {
         match (name.as_str(), property) {
             ("_event", Some("name")) => match self.reading {
                 Reading::Arrival => Ok(reads(Tla::atom("e".to_string()), Ty::Name)),
-                Reading::Observation { .. } => {
+                Reading::Constant => {
+                    self.about_machine.push("_event.name".to_string());
+                    Err(OF_THE_MACHINE.to_string())
+                }
+                Reading::Observation { .. } | Reading::Mapping => {
                     let (observation, _) = self.records();
                     Ok(reads(Tla::atom(format!("{observation}.event")), Ty::Name))
                 }
@@ -1709,6 +1859,7 @@ mod tests {
                 model: properties,
             },
             observers,
+            promise: None,
             exploration: Read {
                 path: PathBuf::from("turnstile_exploration.scxml"),
                 text: exploration.to_string(),
