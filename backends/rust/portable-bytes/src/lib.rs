@@ -484,6 +484,20 @@ impl<T: Clone, const N: usize, S: ListStorage> BoundedList<T, N, S> {
         Ok(())
     }
 
+    /// Make the list hold the elements of `items` and nothing else, refused
+    /// whole past `N`, the list then as it was. The elements are copied one at
+    /// a time into the list where it stands: what a machine writes a list an
+    /// algorithm gave back into its variable with (docs/adr/0175), where
+    /// [`Self::from_slice`] and an assignment would hold the whole list, at
+    /// its bound, in the frame of the statement that writes it.
+    pub fn assign_from_slice(&mut self, items: &[T]) -> Result<(), CapacityExceeded> {
+        if items.len() > N {
+            return Err(CapacityExceeded);
+        }
+        self.clear();
+        self.extend_from_slice(items)
+    }
+
     /// The elements of a list of at most `M` elements, in one of `N`, whatever
     /// the storage of either: the copy a machine makes of a list into a place
     /// of a larger bound, which its build proved the list fits (docs/adr/0086,
@@ -890,6 +904,22 @@ mod tests {
         assert!(b.push(9).is_ok());
         assert_eq!(b.extend_from_slice(&[1, 2, 3]), Err(CapacityExceeded));
         assert_eq!(b.as_slice(), &[9u8]);
+    }
+
+    #[test]
+    fn assign_from_slice_replaces_the_elements_or_refuses_whole() {
+        let mut b = SceBytes::<3, Inline>::new();
+        assert!(b.extend_from_slice(&[7, 8]).is_ok());
+        assert_eq!(b.assign_from_slice(&[1, 2, 3, 4]), Err(CapacityExceeded));
+        assert_eq!(
+            b.as_slice(),
+            &[7u8, 8],
+            "a refusal leaves the list as it was"
+        );
+        assert!(b.assign_from_slice(&[1, 2, 3]).is_ok());
+        assert_eq!(b.as_slice(), &[1u8, 2, 3]);
+        assert!(b.assign_from_slice(&[]).is_ok());
+        assert_eq!(b.as_slice(), &[] as &[u8]);
     }
 
     #[test]
