@@ -15,7 +15,7 @@ use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use core::ptr::NonNull;
 
-use super::layout::TableLayout;
+use super::layout::{TableLayout, TableType};
 use super::rows::TableKey;
 use super::walker;
 use crate::codec::{CodecError, SceSink};
@@ -218,7 +218,7 @@ pub fn read_hooked<'f, T: TableLayout<'f>>(
         )
     };
     let mut value = MaybeUninit::<T>::uninit();
-    // SAFETY: `T::TABLE` states `T` (`TableLayout`'s contract, its size and
+    // SAFETY: `T::TABLE` states `T` (`TableType`'s contract, its size and
     // alignment checked by `LAID_OUT`), and the place is a `T`'s, uninitialised;
     // the decoder writes every field of it on every path, so it is a `T` once
     // the decoder returns, and the borrows it writes are of `reader`'s `'f`.
@@ -280,9 +280,9 @@ impl Drop for AbortOnUnwind {
 /// a refusal of the sink's own is handed back as the `CodecError` it converts
 /// to.
 #[inline(always)]
-pub fn write<'f, T, K>(value: &T, sink: &mut K) -> Result<(), CodecError>
+pub fn write<T, K>(value: &T, sink: &mut K) -> Result<(), CodecError>
 where
-    T: TableLayout<'f>,
+    T: TableType,
     K: SceSink,
     CodecError: From<K::Error>,
 {
@@ -310,9 +310,9 @@ where
 /// disagrees with its codec's plan, not a value the caller could have made
 /// otherwise.
 #[inline(always)]
-pub fn write_total<'f, T, K>(value: &T, sink: &mut K) -> Result<(), K::Error>
+pub fn write_total<T, K>(value: &T, sink: &mut K) -> Result<(), K::Error>
 where
-    T: TableLayout<'f>,
+    T: TableType,
     K: SceSink,
 {
     let () = T::LAID_OUT;
@@ -340,7 +340,7 @@ fn refused_total(refusal: CodecError) -> ! {
 /// The bytes `value` is written as, or the refusal its encode makes, with
 /// nothing written anywhere.
 #[inline(always)]
-pub fn measure<'f, T: TableLayout<'f>>(value: &T) -> Result<usize, CodecError> {
+pub fn measure<T: TableType>(value: &T) -> Result<usize, CodecError> {
     let () = T::LAID_OUT;
     // SAFETY: as `write`'s.
     unsafe { walker::measure(T::TABLE, NonNull::from(value).cast()) }
