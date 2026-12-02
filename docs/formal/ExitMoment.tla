@@ -43,26 +43,6 @@ RefGuard(cond, data, event, conf) ==
 RefExecute(block, data, event, conf) ==
     DocExecute(block, data, event, [s \in FlatStates |-> s \in conf])
 
-\* No transition of the document has a condition.
-\* @type: (Str, $data, $event, Set(Str)) => {holds: Bool, raise: Seq($event), cut: Bool};
-DocGuard(cond, data, event, conf) == Holds(FALSE)
-
-\* The <onexit> of p reads In('c') in the configuration it is handed and
-\* _event.data.n in the event it is handed, as they are when it runs.
-\* @type: (Str, $data, $event, Set(Str)) => {data: $data, raise: Seq($event), send: Seq($event), delay: Seq($event), call: Seq($call), ended: Bool, cut: Bool};
-DocExecute(block, data, event, conf) ==
-    CASE block = "onentry p" -> Raised(data, Variant("Ev_go", [n |-> 7]))
-      [] block = "onexit c" -> Unchanged([data EXCEPT !.wrote = 1])
-      [] block = "onexit p" ->
-             Unchanged([data EXCEPT !.cAtExit = "c" \in conf,
-                                    !.n = VariantGetOrElse("Ev_go", event, [n |-> 0]).n])
-      [] OTHER -> Unchanged(data)
-
-\* Appendix D over the tables (docs/adr/0156, D17).
-INSTANCE AppendixD WITH
-    Guard <- DocGuard,
-    Execute <- DocExecute
-
 \* Appendix D over the tables (docs/adr/0156, D17): the reference each step
 \* of the flat module is checked against.
 Ref == INSTANCE AppendixD WITH
@@ -88,8 +68,22 @@ ASSUME Ref!TablesHold
 \* Appendix D with every part in, over the same tables: what each part taken
 \* out must break, beside the invariant it names.
 Promise == INSTANCE AppendixD WITH
-    Guard <- DocGuard,
-    Execute <- DocExecute,
+    States <- DocStates,
+    Kind <- DocKind,
+    Parent <- DocParent,
+    DocumentOrder <- DocOrder,
+    HistoryType <- DocHistoryType,
+    Transitions <- DocTransitions,
+    OnEntry <- DocOnEntry,
+    OnExit <- DocOnExit,
+    Data0 <- DocData0,
+    BindData <- DocBindData,
+    EventName <- DocEventName,
+    NoEvent <- DocNoEvent,
+    Done <- DocDone,
+    Structure <- DocStructure,
+    Guard <- RefGuard,
+    Execute <- RefExecute,
     ExitOrder <- TRUE,
     EntryOrder <- TRUE,
     RemoveConflicts <- TRUE,
@@ -107,14 +101,40 @@ Promise == INSTANCE AppendixD WITH
     PutInPlace <- TRUE,
     WalkInPutOrder <- TRUE,
     FailureEndsBlock <- TRUE
-Refines == Promise!Spec
 
-\* Once go has been taken, p's <onexit> read the moment it ran in: c already
-\* gone from the configuration, c's write done, and go's data.
-\* @type: Bool;
-MomentRead ==
-    "q" \in configuration =>
-        /\ ~datamodel.cAtExit
-        /\ datamodel.n = 7
-        /\ datamodel.wrote = 1
+\* A machine and a step's result of the flat module as AppendixD.tla holds
+\* them: the configuration and the history values as the sets their
+\* characteristic functions are.
+LiftMachine(m) ==
+    [m EXCEPT !.conf = {s \in FlatStates : m.conf[s]},
+              !.hist = [h \in FlatHistories |-> {s \in FlatStates : m.hist[h][s]}]]
+
+LiftResult(r) == [r EXCEPT !.m = LiftMachine(r.m)]
+
+\* Each step of the flat module is the reference's: the same guards, the same
+\* results where a guard holds, the same cut, and the same predicates of the
+\* state (translation validation: Pnueli, Siegel and Singerman, TACAS 1998).
+Agrees ==
+    /\ CanStart = Ref!CanStart
+    /\ CanEventless = Ref!CanEventless
+    /\ CanInternal = Ref!CanInternal
+    /\ CanExternal = Ref!CanExternal
+    /\ CanStop = Ref!CanStop
+    /\ CutHere = Ref!CutHere
+    /\ CanStart => LiftResult(StartResult) = Ref!StartResult
+    /\ CanEventless => LiftResult(EventlessResult) = Ref!EventlessResult
+    /\ CanInternal => LiftResult(InternalResult) = Ref!InternalResult
+    /\ CanExternal => LiftResult(ExternalResult) = Ref!ExternalResult
+    /\ CanStop => LiftResult(StopResult) = Ref!StopResult
+    /\ CanStop => StopOutcome = Ref!StopOutcome
+    /\ Settled = Ref!Settled
+    /\ MacrostepDone(Machine) = Ref!MacrostepDone(Ref!Machine)
+    /\ StepEnabled = Ref!StepEnabled
+    /\ LegalConfiguration = Ref!LegalConfiguration
+    /\ ChildrenExitFirst = Ref!ChildrenExitFirst
+    /\ ParentsEnterFirst = Ref!ParentsEnterFirst
+
+\* The flat module's behaviours are Appendix D's with every part in, and it
+\* agrees with the reference at every state.
+Refines == Promise!Spec /\ Agrees /\ [][Agrees']_vars
 =============================================================================

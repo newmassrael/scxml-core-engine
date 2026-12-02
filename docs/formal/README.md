@@ -13,7 +13,7 @@ this file says what is here and how to read it.
 | Bounded exploration | every `.cfg`: one size, one part taken out or none | yes |
 | Progress and what stays possible (D9) | `progress` and `possible` of `models.json` | yes |
 | 3. Theorem for every size (D3) | `inductive` of `models.json`: an inductive invariant per theorem, judged by Apalache at a configuration's parameters | for every length, at fixed sizes, for three theorems; for every size, none (below) |
-| 4. A model generated from a document (D7, D8) | `AppendixD.tla`: Appendix D once, over a document's tables; `W3CTest388.tla`, `W3CTest570.tla`, `W3CTest403c.tla`: three documents of the W3C corpus, written by `sce-codegen model` | the semantics, the generator for the constructs these three use, and their models |
+| 4. A model generated from a document (D7, D8) | `AppendixD.tla`: Appendix D once, over a document's tables; `W3CTest388.tla`, `W3CTest570.tla`, `W3CTest403c.tla`: three documents of the W3C corpus, written by `sce-codegen model`, each with its flat module (`W3CTest388Flat.tla`, ...), Appendix D evaluated over its tables, written by `sce-codegen model --flat` | the semantics, the generator for the constructs these three use, and their models |
 | 5. A run read against a model (D4, D8) | `traces.json`: a run of each of the three W3C documents by the Rust, C11, C++, Go, Kotlin, Python and Swift lanes (`traces/`), each a behaviour of its model, and an altered run per kind of step that must be refused where it was altered | the Rust, C11, C++, Go, Kotlin, Python and Swift lanes, for three documents |
 | 4q. Quantity (ADR 0119) | `quantities.json`: `W3CTest403c.jani`, the second encoding of `W3CTest403c.tla`, a JANI model Storm reads, written by `sce-codegen model --jani` from the same tables; its graph held to TLC's and the recorded runs of the module replayed over it (D4.1, D4.2) | the model and its two checks, for one document; no distribution and no property yet (D3) |
 | 6. A function's contract (D10, D13) | `proofs.json`: the numbers of the `https` client, the Rust engine's drain of its inbox refining `EngineInbox` (ADR 0147, D4), the session store's lease and write rules refining the store's actions of `EventJournal` and its journal's positions refining `EventJournal`'s numbering, horizon and follower, a target's outbound side, the edge's rate limits, what a pool decides of a session's slot under its locks (the admit and its bounds, an inbox's count and when it leaves the table, the key's lease), the comparison of every value against the specification it includes (ADR 0165, C0), the arithmetic of decimals against the specification of a decimal and that comparison (ADR 0162, D13: T1, T2, T3), the viewer's rules of a view's reference evaluator with T1 (ADR 0151, D7; below), and the searches of the graph statements against the specification of a graph and of a least fixed point (ADR 0165, C1, C2, C8), by Verus | yes, for twelve modules |
@@ -41,11 +41,11 @@ this file says what is here and how to read it.
 | `AppendixD`, `W3CTest388`, `W3CTest570`, `W3CTest403c` | ADR 0115 D7, the SCXML recommendation's Appendix D over a document's tables, and three documents of the W3C corpus over it: history recorded and restored, the done events of a parallel state's regions and of the state, the removal of conflicting transitions. A call of the host (an `<sce:action>`) is an output with no answer (ADR 0156 D17): the fifth sequence of a block's `Effect`, appended in the order the blocks ran to what the step told (`told.called`), which a run trace does not state yet |
 | `DocumentTables`, `Values`, `Checked`, `Map`, `Effects` | ADR 0156 D17, what a document's tables and blocks are written in: the words of the tables (no parameter), a value (an integer, a boolean, a text bounded in its bytes, a record, a list, an absent value), the checked integer operations (addition, subtraction and product refused past the bounds of a 64-bit integer, a quotient truncated toward zero), a map that keeps the order its keys were put in, and a block of statements as an `Effect` that carries the datamodel and ends at its first failure. Each extends the one before; `Values` extends Apalache's `Apalache` and `Variants` |
 | `ValuesLaws`, `CheckedLaws`, `MapLaws`, `EffectsLaws` | ADR 0156 D17, the laws of each value module over small domains, one invariant per part, each run with its part taken out refused |
-| `ExitMoment` | ADR 0156 D17 and amendment 9, written by hand: a parent's `onexit` that reads the configuration and the event, run after its child has left the configuration; refused when `ExitOneByOne` is taken out (the parent then reads its child as still in) |
+| `ExitMoment`, `ExitMomentFlat` | ADR 0156 D17 and amendment 9, written by hand, the flat module in the generator's form: a parent's `onexit` that reads the configuration and the event, run after its child has left the configuration; refused when `ExitOneByOne` is taken out (the parent then reads its child as still in) |
 `AppendixD` is declared `abstract`: it is the semantics a document's model instantiates, and is run only by those. A
-document's module extends it with its tables and promises Appendix D with every part in (`Refines`). Its holding runs
-keep that promise by construction; what shows a part is the run that takes it out, which must break an invariant of the
-document and the promise both.
+document's module instantiates it over its tables and promises Appendix D with every part in (`Refines`). Its holding
+runs keep that promise by construction; what shows a part is the run that takes it out, which must break an invariant of
+the document and the promise both.
 
 The three W3C modules are generated: `sce-codegen model <document> --module <name> --w3c-verdict` writes each from the
 tables the generated code is printed from, row `r` of `DocTransitions` being the transition the code numbers `r - 1`,
@@ -293,12 +293,19 @@ is, again wherever it is read. So `AppendixD` folds over no table: it is given t
 defines as `StructureOf` its own tables (`DocumentTables.tla`) and `TablesHold` holds to be so. A fold there ran at
 every test of ancestry, at the bottom of a step, and `W3CTest388`'s step to its deep history ran TLC out of stack.
 
-A document's module declares each table `AppendixD` reads (`States`, `Kind`, ..., `Structure`) as a constant of its
-own, with its type, and instantiates `AppendixD` with its two operators alone (`Guard <- DocGuard`,
-`Execute <- DocExecute`); its configuration gives each table by the definition the module writes (`Kind <- DocKind`).
-TLC evaluates such a definition once, before it explores. Apalache writes a definition out wherever it is used, a table
-substituted into an instance among them, and the module it flattens grew past any memory it was given; a constant is
-read by its name (`no_instance_of_appendix_d_in_a_documents_module_substitutes_a_table`).
+A document is two modules (ADR 0156, step 2a, item 12). `<Doc>Flat.tla`, written by `sce-codegen model --flat`, holds
+the document's tables as definitions and Appendix D evaluated over them ahead of the checker, a partial evaluation
+(Jones, Gomard and Sestoft 1993): the configuration is the characteristic function `active`, each history's value is one
+too (`recorded`), and each step is a fixed chain of definitions with no fold, no set built under a condition and no row
+read through a symbolic index. Apalache reads it alone: over tables it cannot see as literals every fold of `AppendixD`
+unrolls to the capacity of its sequence and every set built under a condition merges both branches, and one step of a
+document of three states did not finish its translation. `<Doc>.tla` extends it, defines `Structure`, and instantiates
+`AppendixD` over the same tables by substitution (`Kind <- DocKind`, `Guard <- RefGuard`), as the reference `Ref` and as
+the promise; `AppendixD`'s `configuration` and `historyValue` are the flat module's definitions of the same names, the
+sets its functions are, which is the refinement mapping. TLC checks `Refines`: the promise's `Spec`, and at every state
+each step of the flat module is the reference's (`Agrees`; translation validation, Pnueli, Siegel and Singerman 1998),
+so a fault of the generator is a red run of the document (`every_instance_of_appendix_d_substitutes_every_table`). A
+configuration gives no table.
 
 ## Running them
 
@@ -314,8 +321,10 @@ one command of the code generator (docs/adr/0146), which another repository runs
 pins, as this one does; `sce-build/tests/fixtures/formal_consumer` is a manifest shaped like a consumer's, judged by the
 same gate. The judge's own checks are the unit tests of `sce-build/src/formal`.
 
-A model's `symbolic` names configurations of runs that hold whose every reachable state Apalache checks again, at
-the run's parameters, for the invariants the configuration names (docs/adr/0156, D17). Apalache searches every
+A model's `symbolic` names runs that hold whose every reachable state Apalache checks again, at the run's parameters,
+for the invariants a configuration names (docs/adr/0156, D17): a run's configuration, whose module Apalache checks
+under it, or `{"run", "module", "config"}`, the run and the module and the configuration Apalache reads in its place,
+a document's flat module at the run's constants, checking no invariant the run does not. Apalache searches every
 behaviour of at most `states - 1` steps, `states` being the count TLC recorded for the run (`--record`): no state is
 farther from the initial ones than that, so the bounded search covers every reachable state (a completeness threshold
 at the reachability diameter; Biere, Cimatti, Clarke and Zhu, TACAS 1999; Kroening and Strichman, VMCAI 2003). A
@@ -411,8 +420,9 @@ The recorded runs are `traces.json`'s, judged by `sce-codegen formal traces --ma
 (ADR 0115, D4 and D8). A run is a file of the run trace format (`tests/forge/conformance/run_trace.schema.json`) a
 lane's trace port wrote: each step the interpreter took (`start`, `eventless`, `internal`, `external`, `stop`) with
 the event, the rows fired, the states exited and entered in order, and the configuration. The judge writes a module
-that holds the run as a sequence and constrains the model's next-state relation to it (trace validation), and TLC
-accepts the run or names the first step no behaviour explains. A run TLC accepts is accepted again by Apalache: the
+that holds the run as a sequence and constrains to it the next-state relation of the module `traces.json` names, a
+document's flat module, which both tools read (trace validation), and TLC accepts the run or names the first step no
+behaviour explains. A run TLC accepts is accepted again by Apalache: the
 same module searched to the length of the behaviour TLC printed, the run accepted only where Apalache finds a behaviour
 that reaches its end (the invariant that the run is not finished is violated), so the trace module is held to the
 fragment both tools read. The environment's steps, an event from outside and a

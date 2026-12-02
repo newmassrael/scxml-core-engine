@@ -976,7 +976,11 @@
         "Passes"
       ],
       "symbolic": [
-        "W3CTest388.cfg"
+        {
+          "run": "W3CTest388.cfg",
+          "module": "W3CTest388Flat",
+          "config": "W3CTest388Flat.cfg"
+        }
       ],
       "runs": [
         {
@@ -1058,7 +1062,11 @@
         "Passes"
       ],
       "symbolic": [
-        "W3CTest570.cfg"
+        {
+          "run": "W3CTest570.cfg",
+          "module": "W3CTest570Flat",
+          "config": "W3CTest570Flat.cfg"
+        }
       ],
       "runs": [
         {
@@ -1138,7 +1146,11 @@
         "Passes"
       ],
       "symbolic": [
-        "W3CTest403c.cfg"
+        {
+          "run": "W3CTest403c.cfg",
+          "module": "W3CTest403cFlat",
+          "config": "W3CTest403cFlat.cfg"
+        }
       ],
       "runs": [
         {
@@ -1200,7 +1212,11 @@
       "refines": "AppendixD",
       "no_progress": "it states what one exit reads of the moment it runs in, a state predicate of the state after it",
       "symbolic": [
-        "ExitMoment.cfg"
+        {
+          "run": "ExitMoment.cfg",
+          "module": "ExitMomentFlat",
+          "config": "ExitMomentFlat.cfg"
+        }
       ],
       "runs": [
         {

@@ -1047,6 +1047,33 @@ Where D17 and its amendments are silent, step 2a decided as follows; each decisi
     so the bounds of the inductive runs stay constants of the configuration. An observer of a properties module,
     which TLC alone runs, keeps its tables as definitions substituted into its instance. A model's constants are the
     model's and its instances what its promise reads, so a change of both is committed in two (`formal/isolation`).
+12. **A document is two modules, and Apalache reads the one evaluated over its tables.** Amends items 1, 8 and 11. Over
+    tables Apalache cannot see as literals, every fold of `AppendixD.tla` unrolls to the capacity of its sequence, not
+    its length, and every set built under a condition merges both branches: given the tables as constants, the
+    translation of one step of `ExitMoment`, a document of three states, did not finish in a heap of 5 GB, and
+    `W3CTest388` has sixteen. `<Doc>Flat.tla`, written by `sce-codegen model --flat`, holds the document's tables as
+    definitions and `AppendixD.tla` evaluated over them ahead of the checker: the first Futamura projection, a partial
+    evaluation of the interpreter over its static input (Futamura 1971; Jones, Gomard and Sestoft 1993). What the tables
+    fix is computed there: each state's ancestors, the rows each atomic state may select and in which order, the events
+    each row matches, each row's domain under each history value it may read, the states each row may exit and enter,
+    the default entries, and the document order. What reads the state stays for the checker: the configuration as the
+    characteristic function `active` of the states, each history's value as one too (`recorded`), the datamodel, the
+    queues, and the document's conditions and blocks, which read the configuration as `active` holds it. Each step is a
+    fixed chain of definitions, with no fold, no sequence a filter derives, no set built under a condition and no row
+    read through a symbolic index; a selection is a row or 0 of each atomic state in document order. `<Doc>.tla` extends
+    it, derives `Structure` (item 8), and instantiates `AppendixD` over the same tables by substitution, as the
+    reference `Ref` and as the promise: a document's module declares no table and its configuration gives none, so item
+    11 holds no longer of a document's module, and `AppendixD`'s `configuration` and `historyValue` are the flat
+    module's definitions of the same names, the sets its functions are, which is the refinement mapping (Abadi and
+    Lamport 1991). The evaluation is not trusted: `Refines` is the promise's `Spec`, and at every state TLC reaches,
+    each step's guard, its result, the cut and the predicates of the state are the reference's, the flat module's lifted
+    from functions to sets (`Agrees`; translation validation, Pnueli, Siegel and Singerman 1998), so a fault of the
+    generator is a red run of the document. The parts are constants of the flat module that the reference reads by name,
+    so a run that takes one out takes it out of both, and the promise sees it. Apalache reads the flat module alone: a
+    model's `symbolic` names a run and the module and the configuration Apalache reads in its place, which gives the
+    run's constants and checks no invariant the run does not (item 7), and a recorded run is judged over the flat
+    module, which TLC and Apalache both read. `ExitMoment` has its flat module written by hand in the generator's form,
+    `ExitMomentFlat.tla`, and states `MomentRead` there, so Apalache checks it.
 
 ## Sources
 
@@ -1056,7 +1083,7 @@ Systems*); Pnueli, Siegel and Singerman 1998; Hawblitzel et al., SOSP 2015; Fisc
 for this record, and to be checked before a step relies on them:** Necula, PLDI 2000 (translation validation for an
 optimising compiler); Wolper 1986 (data independence); Lazić, Newcomb and Roscoe 2003 (its thresholds); Ip and Dill
 1996 (symmetry); Emerson and Kahlon 2000 (cutoffs); Flanagan and Leino 2001 (Houdini); Clarke, Kroening and Lerda 2004
-(CBMC); Knuth, "Semantics of context-free languages", Mathematical Systems Theory 2, 1968; Biere, Cimatti, Clarke and
+(CBMC); Knuth, "Semantics of context-free languages", Mathematical Systems Theory 2, 1968; Futamura, "Partial evaluation of computation process", 1971, and Jones, Gomard and Sestoft, *Partial Evaluation and Automatic Program Generation*, 1993 (the flat module); Biere, Cimatti, Clarke and
 Zhu, TACAS 1999, and Kroening and Strichman, VMCAI 2003 (the completeness threshold of a bounded search); the Kani
 documentation; what FoundationDB and TigerBeetle publish of their deterministic simulation
 testing; DO-178C, DO-330, ISO 26262-8 and IEC 61508-3, which were not read for this record.
