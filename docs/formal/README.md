@@ -200,6 +200,39 @@ committed under `scenarios/` (written with one worker, whose first violation of 
 no alteration breaks, a wait for an event that keeps coming that is vacuous where arrivals are counted and holds of
 the whole space where the environment waits, and a machine that never settles again under that assumption.
 
+## A machine's paths as its tests (D16)
+
+`sce-codegen formal paths --properties <document> --exploration <document> --suite <dir>` chooses the paths of a
+machine's model that every lane replays as its tests (`sce-build/src/formal/paths.rs`, docs/adr/0156, D16 and its
+amendment). The method is the trap property's (Gargantini and Heitmeyer, 1999): each row of the machine's transition
+table, a written transition by its source state and its place among that state's transitions, is a goal, and its trap
+says that the goal is never met where the machine is quiet. TLC's counterexample to a trap, searched breadth first with
+one worker, is a shortest path to the goal and the same on every machine.
+
+- **The properties module records what a path meets.** Written for paths alone (`properties::write_meeting`), it
+  carries a history variable `met`, the rows the steps since the machine was last quiet fired; quiet is
+  `Settled \/ phase = "end"`, so a path ends where its last macrostep has ended and the run a lane replays ends there
+  too. The judged module (`properties::write`) has no such variable, so a verdict is not moved by the paths.
+- **Greedy selection.** The goals are taken in the table's order; a goal a path already chosen meets is not searched
+  again and is reported as taken by that path. A path's length is its steps and its inputs.
+- **A row no path reaches is named with what cut it**: *not reached within* the bounds the exploration's search
+  reached, or *not reached: no path takes it in the whole space*. A trap TLC did not answer is `formal/verdict`, and no
+  suite is written; a selection that comes back empty (a machine with no row, or none a path within the exploration
+  takes) is `formal/no-paths`.
+- **The suite** is `suite.json` (`schemas/sce-formal-paths.v1.schema.json`, pre-release): the digests of the machine,
+  the properties and the exploration, each goal's outcome and each path's name, length and the goals it meets. Each path
+  is `<name>.scenario.json` in the run trace form, written as a property's scenario is, and each lane's harness
+  replays the directory as it replays `scenarios/`, recording `<name>.<lane>.json` beside it.
+  `sce-build/tests/a_scenario_is_the_run_of_every_lane.rs` judges the committed suite by
+  `paths::judge_replays`: of the documents as they are, every path the run of every lane, and a lane that replayed
+  none of it refused by name (`formal/no-paths`).
+- **The paths find a fault.** The Rust lane replays every path on the turnstile with one transition taken out as the
+  coverage judge takes it out (`turnstile_altered.scxml`), and the paths whose runs part are exactly those through it.
+
+The formal-models gate chooses the fixture turnstile's paths and holds them to the suite committed under `paths/`,
+and asserts each row's outcome and the length of its shortest path for the turnstile, the turnstile searched with one
+event from outside (two rows cut by that bound), and the door built as each of its two variants.
+
 ## Theorems, bounded and for every size (D3)
 
 An inductive invariant `Inv` of a theorem `P` is three obligations, each checked by Apalache symbolically over every

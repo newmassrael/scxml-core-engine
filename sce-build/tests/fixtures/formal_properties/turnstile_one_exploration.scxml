@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0156, D16: the turnstile searched with coins and pushes from
+     outside, at most one in one run. The second coin and the push each need a
+     coin before them, so no path within this bound takes the coin or the push
+     taken unlocked: the paths name the bound that cut them. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="exploration" name="turnstile_one_exploration">
+  <sce:machine src="turnstile.scxml"/>
+  <sce:outside most="1">
+    <sce:event name="coin"/>
+    <sce:event name="push"/>
+  </sce:outside>
+</scxml>

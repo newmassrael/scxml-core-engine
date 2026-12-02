@@ -164,6 +164,47 @@ scenarios_are_committed() {
     done
 }
 
+# The paths of one machine's model chosen as its tests (docs/adr/0156, D16),
+# with one worker so each is a shortest path and the same on every machine:
+# every row of the transition table a goal, a path to each that no path
+# chosen before takes, and a row no path within the exploration takes named
+# with the bound that cut it. `$1` the properties, `$2` the exploration, `$3`
+# the directory the suite is written into, and each further argument a line
+# the report must hold.
+judge_paths() {
+    local properties="$PROPERTIES/$1" exploration="$PROPERTIES/$2" suite="$3"
+    local status=0 report line
+    shift 3
+    report="$(target/debug/sce-codegen formal paths \
+        --properties "$properties" --exploration "$exploration" --suite "$suite")" || status=$?
+    printf '%s\n' "$report"
+    case "$status" in
+        0) ;;
+        15) sce_gate_cannot_run "not the pinned Java runtime or TLC: sce-codegen formal install" ;;
+        *) sce_gate_fail "the paths of $exploration ended $status, and must end 0" ;;
+    esac
+    for line in "$@"; do
+        grep -qxF -- "$line" <<<"$report" \
+            || sce_gate_fail "the paths of $exploration: the report does not say: $line"
+    done
+}
+
+# The suite written into `$1` is the one committed, path for path: a path TLC
+# no longer gives, or gives otherwise, moves the runs every lane recorded of it.
+paths_are_committed() {
+    local written="$1" committed="$PROPERTIES/paths" file
+    for file in "$written/suite.json" "$written"/*.scenario.json; do
+        [[ -e "$file" ]] || sce_gate_fail "the paths chooser wrote no $(basename "$file") into $written"
+        cmp -s "$file" "$committed/$(basename "$file")" \
+            || sce_gate_fail "$committed/$(basename "$file") is not what the paths chooser writes: write the suite again with --suite $committed and replay it on every lane"
+    done
+    for file in "$committed"/*.scenario.json; do
+        [[ -e "$file" ]] || continue
+        [[ -e "$written/$(basename "$file")" ]] \
+            || sce_gate_fail "$file is a path the chooser no longer chooses"
+    done
+}
+
 if [[ "$FIRST_PART" == 1 ]]; then
     judge sce-build/tests/fixtures/formal_consumer/formal/models.json
     RECORDED="$(mktemp)"
@@ -226,6 +267,30 @@ if [[ "$FIRST_PART" == 1 ]]; then
         "every property holds as judged"
     judge_properties door_properties.scxml door_alarm_exploration.scxml 1 \
         "DOOR-1 (<sce:always>): violated"
+    SUITE="$(mktemp -d)"
+    judge_paths turnstile_properties.scxml turnstile_exploration.scxml "$SUITE/turnstile" \
+        "row \`locked\` 0: taken by row-locked-0, 3 steps, a shortest path to it" \
+        "row \`unlocked\` 0: taken by row-unlocked-0, 5 steps, a shortest path to it" \
+        "row \`unlocked\` 1: taken by row-unlocked-1, 5 steps, a shortest path to it" \
+        "row \`unlocked\` 2: taken by row-unlocked-2, 5 steps, a shortest path to it" \
+        "4 path(s) take 4 of 4 row(s)"
+    paths_are_committed "$SUITE/turnstile"
+    judge_paths turnstile_properties.scxml turnstile_one_exploration.scxml "$SUITE/turnstile_one" \
+        "row \`locked\` 0: taken by row-locked-0, 3 steps, a shortest path to it" \
+        "row \`unlocked\` 0: not reached within: the most events from outside (1) reached" \
+        "row \`unlocked\` 1: not reached within: the most events from outside (1) reached" \
+        "row \`unlocked\` 2: taken by row-unlocked-2, 5 steps, a shortest path to it" \
+        "2 path(s) take 2 of 4 row(s)"
+    judge_paths door_properties.scxml door_exploration.scxml "$SUITE/door" \
+        "row \`closed\` 0: taken by row-closed-0, 3 steps, a shortest path to it" \
+        "row \`opened\` 0: taken by row-opened-0, 5 steps, a shortest path to it" \
+        "2 path(s) take 2 of 2 row(s)"
+    judge_paths door_properties.scxml door_alarm_exploration.scxml "$SUITE/door_alarm" \
+        "row \`closed\` 0: taken by row-closed-0, 3 steps, a shortest path to it" \
+        "row \`closed\` 1: taken by row-closed-1, 3 steps, a shortest path to it" \
+        "row \`opened\` 0: taken by row-opened-0, 5 steps, a shortest path to it" \
+        "3 path(s) take 3 of 3 row(s)"
+    rm -r -- "$SUITE"
     quantities docs/formal/quantities.json
     PROPERTIES_FLAGS=(--coverage)
     judge_properties turnstile_coverage_properties.scxml turnstile_exploration.scxml 1 \
