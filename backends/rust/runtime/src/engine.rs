@@ -4383,6 +4383,83 @@ impl<P: StatePolicy> EngineState<P> {
         Self::enqueue(queue, event, crate::event::NoPrincipal);
     }
 
+    /// Raise `event` for the machine itself with metadata left as
+    /// [`EventWithMetadata::new`] leaves it: the call a generated `<raise>`
+    /// makes, and a `done.state` event with no data. [`raise_with`](Self::raise_with)
+    /// with nothing to fill.
+    pub fn raise_event(&mut self, event: P::Event) {
+        self.raise_with(event, |_| {});
+    }
+
+    /// Raise `event` for the machine itself with the metadata `fill` writes
+    /// into it (its data, say), the event built in this call's frame and put on
+    /// the internal queue by [`raise`](Self::raise).
+    ///
+    /// An [`EventWithMetadata`] holds the policy's whole payload sum, and the
+    /// sum of a machine with a collection at its bound is as large as that
+    /// bound. Built by the generated content that raises it, each is a
+    /// temporary of the content's frame, and a debug build gives every
+    /// temporary a slot of its own, so content that raises many times held the
+    /// sum of them (docs/adr/0175, D8). Out of line in a build with debug
+    /// assertions, as [`crate::place::put`] is, so the caller's frame holds
+    /// none; in an optimized build it inlines to the raise it makes.
+    #[cfg_attr(debug_assertions, inline(never))]
+    pub fn raise_with(
+        &mut self,
+        event: P::Event,
+        fill: impl FnOnce(&mut EventWithMetadata<P::Event, P::Payload>),
+    ) {
+        let mut raised = EventWithMetadata::new(event);
+        fill(&mut raised);
+        self.raise(raised);
+    }
+
+    /// [`raise_with`](Self::raise_with) for an event this session sends to
+    /// its own external queue: the event is built in this call's frame, with
+    /// the metadata `fill` writes (the send's id, this session as its origin,
+    /// its data), and queued by [`raise_external_with_meta`](Self::raise_external_with_meta).
+    #[cfg_attr(debug_assertions, inline(never))]
+    pub fn raise_external_with(
+        &mut self,
+        event: P::Event,
+        fill: impl FnOnce(&mut EventWithMetadata<P::Event, P::Payload>),
+    ) {
+        let mut sent = EventWithMetadata::new(event);
+        fill(&mut sent);
+        self.raise_external_with_meta(sent);
+    }
+
+    /// Raise `event`, an `error.*` event the processor itself raises, with
+    /// the `reason` and the `detail` [`EventWithMetadata::platform_error`]
+    /// records: the one call generated content raises a platform error by. The
+    /// event is built in this call's frame for the reason
+    /// [`raise_with`](Self::raise_with) builds it in its own.
+    #[cfg_attr(debug_assertions, inline(never))]
+    pub fn raise_platform_error(
+        &mut self,
+        event: P::Event,
+        reason: crate::ErrorReason,
+        detail: &str,
+    ) {
+        self.raise(EventWithMetadata::platform_error(event, reason, detail));
+    }
+
+    /// [`raise_platform_error`](Self::raise_platform_error) for an error a
+    /// `<send>` raises, which carries the id of the send that failed
+    /// ([`EventWithMetadata::carry_send_id`]).
+    #[cfg_attr(debug_assertions, inline(never))]
+    pub fn raise_platform_error_for_send(
+        &mut self,
+        send_id: &str,
+        event: P::Event,
+        reason: crate::ErrorReason,
+        detail: &str,
+    ) {
+        let mut raised = EventWithMetadata::platform_error(event, reason, detail);
+        raised.carry_send_id(send_id);
+        self.raise(raised);
+    }
+
     /// §scxml-C-1 / 6.2: Raise an external event a host posts, with optional
     /// data and naming no party: no processor stamped it, so `_event.origin`
     /// and `_event.origintype` read empty (docs/adr/0090, section 3).

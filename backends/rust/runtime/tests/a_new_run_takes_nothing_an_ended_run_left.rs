@@ -23,9 +23,9 @@
 
 use sce_rust_runtime::helpers::hierarchy::BoundedVec;
 use sce_rust_runtime::{
-    state_scratch, state_words, DocumentTables, Engine, EngineState, EventId, EventWithMetadata,
-    HistoryId, NoHistory, RunStore, StateId, StateKind, StatePolicy, StateRow, Target,
-    TransitionId, TransitionRow, Workspace,
+    state_scratch, state_words, DocumentTables, Engine, EngineState, EventId, HistoryId, NoHistory,
+    RunStore, StateId, StateKind, StatePolicy, StateRow, Target, TransitionId, TransitionRow,
+    Workspace,
 };
 
 // Declared in document order, so a variant's discriminant is its `StateId`.
@@ -203,7 +203,7 @@ impl StatePolicy for LeftoverPolicy {
         engine: &mut EngineState<Self>,
     ) -> Result<(), Self::StartFailure> {
         if self.raise_at_start {
-            engine.raise(EventWithMetadata::new(Ev::Leftover));
+            engine.raise_event(Ev::Leftover);
         }
         Ok(())
     }
@@ -252,7 +252,7 @@ impl StatePolicy for LeftoverPolicy {
         // `finish`'s transition raises `leftover` and enters the top-level
         // final: the run ends before its internal queue is read again.
         if transition == IDLE_ON_FINISH {
-            engine.raise(EventWithMetadata::new(Ev::Leftover));
+            engine.raise_event(Ev::Leftover);
         }
     }
 }

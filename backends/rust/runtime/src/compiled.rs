@@ -829,6 +829,31 @@ where
         EngineState::<P>::enqueue_internal(&mut self.macrostep.queue, event);
     }
 
+    /// [`raise_with`](Self::raise_with) with nothing to fill: the call a
+    /// printed `<raise>` makes, as [`EngineState::raise_event`] is the
+    /// engine's. The printed body's.
+    #[doc(hidden)]
+    pub fn raise_event(&mut self, event: E) {
+        self.raise_with(event, |_| {});
+    }
+
+    /// Put `event` on the internal queue with the metadata `fill` writes,
+    /// the event built in this call's frame and out of line in a build with
+    /// debug assertions, as [`EngineState::raise_with`] builds it, so the
+    /// printed content that raises holds none (docs/adr/0175, D8): the call a
+    /// printed `<send>` to `#_internal` makes. The printed body's.
+    #[doc(hidden)]
+    #[cfg_attr(debug_assertions, inline(never))]
+    pub fn raise_with(
+        &mut self,
+        event: E,
+        fill: impl FnOnce(&mut EventWithMetadata<E, P::Payload>),
+    ) {
+        let mut raised = EventWithMetadata::new(event);
+        fill(&mut raised);
+        self.raise(raised);
+    }
+
     /// Whether the macrostep now running was stopped at the budget: the inner
     /// loop takes nothing more until an external event begins the next one.
     /// The printed body's.
