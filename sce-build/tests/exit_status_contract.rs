@@ -336,6 +336,27 @@ impl Fixtures {
              </scxml>\n",
         )
         .expect("write untranslatable.scxml");
+        // The fixture of the judge of theorems with an AXIOM in its model,
+        // which that judge refuses before tlapm runs (docs/adr/0179, D4).
+        let theorems = dir.join("theorems");
+        std::fs::create_dir_all(&theorems).expect("mkdir theorems");
+        let source = repo_root().join("sce-build/tests/fixtures/formal_theorems/formal");
+        for name in [
+            "models.json",
+            "Mutex.tla",
+            "MutexAssumptions.tla",
+            "Mutex.cfg",
+            "Mutex_without_guard.cfg",
+        ] {
+            std::fs::copy(source.join(name), theorems.join(name))
+                .unwrap_or_else(|e| panic!("copy {name}: {e}"));
+        }
+        let model = std::fs::read_to_string(theorems.join("Mutex.tla")).expect("read Mutex.tla");
+        std::fs::write(
+            theorems.join("Mutex.tla"),
+            model.replacen("\n====", "\nAXIOM Free \\notin Procs\n====", 1),
+        )
+        .expect("write Mutex.tla");
         // A manifest that loads, so the sidecar that follows it is what the
         // acceptance report refuses. Copied from the committed pair rather
         // than written here, for the reason the guard fixture below gives:
@@ -642,6 +663,19 @@ fn probes(fx: &Fixtures) -> Vec<(String, Vec<String>, Option<String>)> {
             s("models"),
             s("--manifest"),
             fx.path("bad.json"),
+        ],
+        None,
+    );
+    // A theorem whose model takes a formula on trust: the judge of theorems
+    // read it and the answer is no, before any tool (docs/adr/0179, D4).
+    add(
+        "formal/proof-unsound",
+        vec![
+            s("formal"),
+            s("theorems"),
+            s("--manifest"),
+            fx.path("theorems/models.json"),
+            s("--record"),
         ],
         None,
     );

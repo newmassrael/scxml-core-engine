@@ -2,9 +2,9 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 //
 //! The formal judges of ADR 0115, as one command of the code generator
-//! (docs/adr/0146): `sce-codegen formal models`, `proofs`, `traces`,
-//! `properties`, `paths`, `toolchain` and `install`, run by any repository on a manifest
-//! or the documents it is given, this one included.
+//! (docs/adr/0146): `sce-codegen formal models`, `theorems`, `proofs`,
+//! `traces`, `properties`, `paths`, `toolchain` and `install`, run by any
+//! repository on a manifest or the documents it is given, this one included.
 //!
 //! - [`toolchain`]: the tools the judges run, pinned by the judge and compiled
 //!   into it (ADR 0146, D3), and how each is fetched and admitted by its digest.
@@ -18,6 +18,9 @@
 //!   runs (ADR 0179, D3 and D4).
 //! - [`tlaps_skeleton`]: the skeleton of a theorem's proof, one module per
 //!   action, printed from its declaration (ADR 0179, D2).
+//! - [`tlaps`]: the one runner of TLAPS, and the judge of the theorems a
+//!   models manifest declares: `sce-codegen formal theorems` (ADR 0179, D4
+//!   and D5).
 //! - [`proofs`]: the judge of a proofs manifest, by Verus (ADR 0115, D10 and D13).
 //! - [`isolation`]: the judge of what changes a check, commit by commit over
 //!   the ranges it is given (ADR 0115, D11).
@@ -80,6 +83,7 @@ pub mod theorems;
 pub mod tla_lex;
 pub mod tla_print;
 pub mod tla_value;
+pub mod tlaps;
 pub mod tlaps_skeleton;
 pub mod tlc;
 pub mod toolchain;

@@ -1,0 +1,1592 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+//
+//! The one runner of TLAPS, and the judge of the theorems a models manifest
+//! declares (docs/adr/0179, D4 and D5; docs/adr/0146, D4):
+//! `sce-codegen formal theorems`.
+//!
+//! For each theorem the judge prints the skeleton of its proof
+//! ([`super::tlaps_skeleton`]) and the skeleton of the run that takes a part
+//! out of its invariant, and then, in this order:
+//!
+//! 1. refuses a module of either, generated or a person's, that takes a
+//!    formula on trust (`formal/proof-unsound`): an `OMITTED`, an
+//!    `AXIOM`, or an `ASSUME` outside the theorem's assumptions module;
+//! 2. refuses a declaration not as the tree is (`formal/declaration`): the
+//!    manifest judged whole as the judge of models judges it, and each
+//!    theorem's names held to the definitions of the modules it reads
+//!    ([`super::theorems::declared`]), with a recorded count of obligations;
+//! 3. runs tlapm once for each module, the skeleton's and each module of the
+//!    person's the skeleton reads, at most `--jobs` at once, each process and
+//!    every back end it starts under the bound of data `--memory` sets, and
+//!    reads the status of every obligation;
+//! 4. refuses any obligation not proved, or a proof left missing or omitted
+//!    (`formal/proof-incomplete`, naming the module, the theorem and the
+//!    step), and then a count of proved obligations other than the recorded
+//!    one, or a run without a part that leaves nothing unproved
+//!    (`formal/verdict`).
+//!
+//! A module whose every obligation was proved is a discharge of the cache of
+//! ADR 0169 D6 ([`super::discharge`]), keyed by its text, the text of every
+//! module it reads, the pinned release of tlapm, the form its output is read
+//! in, this reader's version and the options that change what tlapm proves.
+//! A module whose key is in the cache is not run again, and its record's
+//! statuses are counted as a run's are. The memory a process is given and the
+//! threads it runs are no part of the key: neither changes what tlapm proves,
+//! only whether it finishes, and a run that did not finish is never kept.
+//!
+//! The output of tlapm is read by the one reader of the form the pin names
+//! ([`read_output`], [`super::toolchain::TlapsOutput`]); no other code reads
+//! it, so a release that prints another form is a new pin and a new reader,
+//! and nothing else.
+
+use std::collections::BTreeMap;
+use std::num::NonZeroUsize;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::discharge::{self, Discharger, Key, KeyInputs, Record, Store};
+use super::models::{self, Report};
+use super::theorems::{self, Library, Theorem};
+use super::tla_lex;
+use super::tlaps_skeleton::{self, Skeleton};
+use super::tlc;
+use super::toolchain::{self, TlapsOutput, TlapsPin};
+use super::{stage_modules, FormalError, MemoryLimit, WorkDir};
+
+/// The version of this reading of tlapm's output, a part of every key: a
+/// reader that reads the same output otherwise is another key.
+pub const READER: &str = "1";
+
+/// The fewest megabytes of data a tlapm process, and each back end it starts,
+/// may be given: Isabelle's heap of TLA+ alone needs most of it.
+pub const PROCESS_FLOOR_MB: u64 = 1024;
+
+/// The megabytes `auto` sets aside for each process it runs at once.
+pub const AUTO_MB_PER_JOB: u64 = 4096;
+
+/// The status the shell that bounds a process leaves with when it cannot set
+/// the bound, before the tool runs.
+const BOUND_REFUSED: i32 = 125;
+
+/// What a run of tlapm prints when it ran out of the memory it was given:
+/// OCaml's runtime, the C library and the C++ one of a back end.
+const OUT_OF_MEMORY: [&str; 4] = [
+    "Out of memory",
+    "Out_of_memory",
+    "Cannot allocate memory",
+    "std::bad_alloc",
+];
+
+/// The tlapm processes run at once, as `--jobs` gives them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Jobs {
+    /// As many as the processors and the memory allow ([`Budget::within`]).
+    Auto,
+    Count(NonZeroUsize),
+}
+
+/// Read `--jobs`: a count of at least one, or `auto`.
+pub fn jobs_spec(text: &str) -> Result<Jobs, String> {
+    if text == "auto" {
+        return Ok(Jobs::Auto);
+    }
+    text.parse::<NonZeroUsize>()
+        .map(Jobs::Count)
+        .map_err(|_| format!("jobs is a count of at least 1, or auto, got {text:?}"))
+}
+
+/// The data each tlapm process may use, as `--memory` gives it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProcessMemory {
+    /// What this process may use, divided among the processes run at once.
+    Auto,
+    Megabytes(u64),
+}
+
+/// Read `--memory`: megabytes of at least [`PROCESS_FLOOR_MB`], or `auto`.
+pub fn memory_spec(text: &str) -> Result<ProcessMemory, String> {
+    if text == "auto" {
+        return Ok(ProcessMemory::Auto);
+    }
+    let megabytes = text
+        .parse::<u64>()
+        .map_err(|_| format!("memory is a count of megabytes, or auto, got {text:?}"))?;
+    if megabytes < PROCESS_FLOOR_MB {
+        return Err(format!(
+            "memory is at least {PROCESS_FLOOR_MB} megabytes for each process, or auto, got \
+             {megabytes}"
+        ));
+    }
+    Ok(ProcessMemory::Megabytes(megabytes))
+}
+
+/// What the judge runs tlapm with: the processes at once, the threads each
+/// runs its back ends on, and the megabytes of data each process and each of
+/// its back ends may use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Budget {
+    pub jobs: NonZeroUsize,
+    pub threads: NonZeroUsize,
+    pub megabytes: u64,
+}
+
+impl Budget {
+    /// The budget of `jobs` and `memory` on this machine: every processor
+    /// this process may run on, and the memory its cgroup or the machine
+    /// allows it.
+    pub fn of(jobs: Jobs, memory: ProcessMemory) -> Self {
+        Self::within(
+            jobs,
+            memory,
+            tlc::available_workers(),
+            tlc::read_allowed_megabytes().unwrap_or(tlc::UNREAD_MEMORY_MB),
+        )
+    }
+
+    /// The budget of `jobs` and `memory` within `workers` processors and
+    /// `allowed_mb` megabytes: `auto` runs as many processes as there are
+    /// processors and [`AUTO_MB_PER_JOB`] of memory for, at least one; the
+    /// processors are divided among them as threads, at least one each; and
+    /// `auto` memory divides what is allowed among them, never under
+    /// [`PROCESS_FLOOR_MB`].
+    pub fn within(
+        jobs: Jobs,
+        memory: ProcessMemory,
+        workers: NonZeroUsize,
+        allowed_mb: u64,
+    ) -> Self {
+        let jobs = match jobs {
+            Jobs::Count(count) => count,
+            Jobs::Auto => {
+                let by_memory = usize::try_from(allowed_mb / AUTO_MB_PER_JOB).unwrap_or(usize::MAX);
+                NonZeroUsize::new(workers.get().min(by_memory)).unwrap_or(NonZeroUsize::MIN)
+            }
+        };
+        let threads = NonZeroUsize::new(workers.get() / jobs.get()).unwrap_or(NonZeroUsize::MIN);
+        let megabytes = match memory {
+            ProcessMemory::Megabytes(megabytes) => megabytes,
+            ProcessMemory::Auto => {
+                (allowed_mb / u64::try_from(jobs.get()).unwrap_or(u64::MAX)).max(PROCESS_FLOOR_MB)
+            }
+        };
+        Self {
+            jobs,
+            threads,
+            megabytes,
+        }
+    }
+}
+
+/// How to judge a manifest's theorems.
+pub struct Options<'a> {
+    /// One model's theorems, by the model's module, or one theorem, by its own.
+    pub only: Option<&'a str>,
+    pub budget: Budget,
+    /// Write the counts of proved obligations into the manifest.
+    pub record: bool,
+    /// Write each skeleton into this directory and prove nothing.
+    pub emit_skeleton: Option<&'a Path>,
+}
+
+/// The status of one obligation, as tlapm last reported it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Obligation {
+    pub id: u64,
+    /// The line the obligation starts on.
+    pub line: usize,
+    pub status: String,
+    /// Why a back end gave up, where tlapm said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+impl Obligation {
+    /// Whether it was proved: by a back end, or as trivial.
+    pub fn proved(&self) -> bool {
+        matches!(self.status.as_str(), "proved" | "trivial")
+    }
+
+    /// Whether tlapm finished with it: proved, or failed by every back end it
+    /// was given to.
+    fn finished(&self) -> bool {
+        self.proved() || self.status == "failed"
+    }
+}
+
+/// What tlapm printed of one module: the run that reports what the module's
+/// proofs leave missing or omitted, and the run that proves, its standard
+/// error and output and its exit status.
+#[derive(Debug, Clone, Copy)]
+pub struct Printed<'a> {
+    pub summary: &'a str,
+    pub messages: &'a str,
+    pub status: Option<i32>,
+}
+
+/// What the judge read of one module's runs.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Reading {
+    /// The count of obligations tlapm reported, which it reports once it has
+    /// read the module and generated them.
+    pub count: Option<u64>,
+    /// Every obligation tlapm listed, by its number, with its last status.
+    pub obligations: BTreeMap<u64, Obligation>,
+    /// The errors tlapm reported, and the lines that say it ended abnormally.
+    pub errors: Vec<String>,
+    /// The proofs the module leaves missing or omitted, as tlapm names them.
+    pub gaps: Vec<String>,
+    /// Whether the run that reports the module's proofs read it.
+    pub summarized: bool,
+    pub status: Option<i32>,
+    pub out_of_memory: bool,
+}
+
+impl Reading {
+    /// The obligations proved.
+    pub fn proved(&self) -> u64 {
+        self.obligations.values().filter(|o| o.proved()).count() as u64
+    }
+
+    /// The obligations every back end failed.
+    pub fn failed(&self) -> u64 {
+        self.obligations
+            .values()
+            .filter(|o| o.status == "failed")
+            .count() as u64
+    }
+
+    /// Whether tlapm reported the status of as many obligations as it
+    /// counted: an obligation it counted and never reported is not finished.
+    fn listed_whole(&self) -> bool {
+        self.count == Some(self.obligations.len() as u64)
+    }
+
+    /// Whether tlapm read the module whole, reported no error, and finished
+    /// every obligation it counted, each proved or failed: a reading whose
+    /// failures are the module's.
+    pub fn finished(&self) -> bool {
+        self.errors.is_empty()
+            && self.summarized
+            && self.listed_whole()
+            && self.obligations.values().all(Obligation::finished)
+    }
+
+    /// Whether the reading is finished, leaves no proof missing or omitted,
+    /// and tlapm ended as a run that finished does: a reading of which a
+    /// count means something.
+    pub fn complete(&self) -> bool {
+        self.finished() && self.gaps.is_empty() && self.status == Some(0)
+    }
+
+    /// What is not proved in `module`, whose text is `text`, each as one
+    /// line naming the module, the theorem and the step.
+    pub fn failures(&self, module: &str, text: &str) -> Vec<String> {
+        let mut found: Vec<String> = self
+            .errors
+            .iter()
+            .map(|error| format!("{module}: tlapm: {error}"))
+            .collect();
+        if self.errors.is_empty() {
+            if !self.summarized {
+                found.push(format!(
+                    "{module}: tlapm reported none of its proofs, so it did not read the module"
+                ));
+            }
+            match self.count {
+                None => found.push(format!(
+                    "{module}: tlapm reported no count of obligations, so it did not read the \
+                     module whole"
+                )),
+                Some(count) if !self.listed_whole() => found.push(format!(
+                    "{module}: tlapm counted {count} obligation(s) and reported the status of {}",
+                    self.obligations.len()
+                )),
+                Some(_) => {}
+            }
+            if self.status != Some(0) {
+                let how = match self.status {
+                    Some(status) => format!("with status {status}"),
+                    None => "on a signal".to_string(),
+                };
+                found.push(format!("{module}: tlapm ended {how}"));
+            }
+        }
+        found.extend(self.gaps.iter().map(|gap| format!("{module}: {gap}")));
+        for obligation in self.obligations.values().filter(|o| !o.proved()) {
+            let place = tla_lex::place_of(text, obligation.line);
+            let mut at = module.to_string();
+            if let Some(theorem) = &place.theorem {
+                at = format!("{at}, theorem {theorem}");
+            }
+            if let Some(step) = &place.step {
+                at = format!("{at}, step {}", step.trim_end_matches('.'));
+            }
+            let reason = obligation
+                .reason
+                .as_deref()
+                .map(|why| format!(" ({why})"))
+                .unwrap_or_default();
+            found.push(format!(
+                "{at} (line {}): {}{reason}",
+                obligation.line, obligation.status
+            ));
+        }
+        found
+    }
+}
+
+/// The arguments of the two runs of a module, without the threads the
+/// proving run is given and the module.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Runs {
+    /// The run that reports the proofs a module leaves missing or omitted.
+    summary: &'static [&'static str],
+    /// The run that proves, and reports each obligation's status.
+    proving: &'static [&'static str],
+}
+
+/// The runs of a module, by the form their output is read in.
+fn runs(form: TlapsOutput) -> Runs {
+    match form {
+        TlapsOutput::Toolbox => Runs {
+            summary: &["--summary"],
+            proving: &["--toolbox", "0", "0", "--nofp"],
+        },
+    }
+}
+
+/// Read what tlapm printed of one module, by the one reader of the form the
+/// pin names.
+pub fn read_output(form: TlapsOutput, printed: &Printed<'_>) -> Reading {
+    match form {
+        TlapsOutput::Toolbox => read_toolbox(printed),
+    }
+}
+
+/// The lines outside a message of the toolbox that say tlapm ended without
+/// finishing: an error it stopped on, or one it did not expect.
+const ABNORMAL: [&str; 3] = [
+    "Exiting because of the above error",
+    "FATAL",
+    "ending abnormally",
+];
+
+/// Read the toolbox's form: the summary's count and its missing and omitted
+/// proofs, and the blocks `@!!BEGIN` .. `@!!END` of the proving run, each a
+/// `type` and its fields, a field's value continued on the lines after it.
+fn read_toolbox(printed: &Printed<'_>) -> Reading {
+    let mut reading = Reading {
+        status: printed.status,
+        ..Reading::default()
+    };
+    let mut summary_count: Option<u64> = None;
+    for line in printed.summary.lines().map(str::trim) {
+        if let Some(count) = line.strip_prefix("obligations_count") {
+            reading.summarized = true;
+            summary_count = count.trim_start_matches([' ', '=']).trim().parse().ok();
+        } else if line.starts_with("missing_proof_") || line.starts_with("omitted_proof_") {
+            reading.gaps.push(line.to_string());
+        }
+    }
+    let mut block: Option<Vec<(String, String)>> = None;
+    for line in printed.messages.lines() {
+        if line == "@!!BEGIN" {
+            block = Some(Vec::new());
+            continue;
+        }
+        if line == "@!!END" {
+            if let Some(fields) = block.take() {
+                take_block(&mut reading, &fields);
+            }
+            continue;
+        }
+        match (&mut block, line.strip_prefix("@!!")) {
+            (Some(fields), Some(field)) => {
+                let (name, value) = field.split_once(':').unwrap_or((field, ""));
+                fields.push((name.to_string(), value.to_string()));
+            }
+            (Some(fields), None) => {
+                if let Some((_, value)) = fields.last_mut() {
+                    value.push('\n');
+                    value.push_str(line);
+                }
+            }
+            (None, _) => {
+                if ABNORMAL.iter().any(|marker| line.contains(marker)) {
+                    reading.errors.push(line.trim().to_string());
+                }
+            }
+        }
+    }
+    if reading.count.is_none() {
+        reading.count = summary_count;
+    }
+    reading.out_of_memory = OUT_OF_MEMORY
+        .iter()
+        .any(|marker| printed.messages.contains(marker) || printed.summary.contains(marker));
+    reading
+}
+
+/// Take one message of the toolbox into `reading`: the count, an
+/// obligation's status, or an error; a warning and any other type are read
+/// past.
+fn take_block(reading: &mut Reading, fields: &[(String, String)]) {
+    let field = |name: &str| {
+        fields
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, value)| value.trim())
+    };
+    match field("type") {
+        Some("obligationsnumber") => {
+            reading.count = field("count").and_then(|count| count.parse().ok());
+        }
+        Some("obligation") => {
+            let Some(id) = field("id").and_then(|id| id.parse::<u64>().ok()) else {
+                return;
+            };
+            let line = field("loc")
+                .and_then(|loc| loc.split(':').next())
+                .and_then(|line| line.trim().parse().ok())
+                .unwrap_or(0);
+            let reason = field("reason")
+                .filter(|why| !why.is_empty())
+                .map(str::to_string);
+            reading.obligations.insert(
+                id,
+                Obligation {
+                    id,
+                    line,
+                    status: field("status").unwrap_or_default().to_string(),
+                    reason,
+                },
+            );
+        }
+        Some("error") => reading.errors.push(
+            field("msg")
+                .filter(|msg| !msg.is_empty())
+                .unwrap_or("an error with no message")
+                .to_string(),
+        ),
+        _ => {}
+    }
+}
+
+/// What a discharge record of TLAPS keeps as its result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Discharged {
+    obligations: Vec<Obligation>,
+}
+
+/// A reading of a module whose every obligation was proved, kept as a record.
+fn reading_of(record: &Record) -> Option<Reading> {
+    let discharged: Discharged = serde_json::from_value(record.result.clone()).ok()?;
+    if !discharged.obligations.iter().all(Obligation::proved) {
+        return None;
+    }
+    Some(Reading {
+        count: Some(discharged.obligations.len() as u64),
+        obligations: discharged
+            .obligations
+            .into_iter()
+            .map(|o| (o.id, o))
+            .collect(),
+        summarized: true,
+        status: Some(0),
+        ..Reading::default()
+    })
+}
+
+/// One module to prove: its name, its text, the modules a run of it is
+/// given beside those of the manifest's directory, and its key.
+struct Job {
+    module: String,
+    /// The module as a report names it.
+    label: String,
+    /// Whether it is of the run of a whole theorem, and not of the run
+    /// without a part, whose obligations some must fail.
+    whole: bool,
+    text: String,
+    extra: Vec<(String, String)>,
+    key: Key,
+}
+
+/// A run of tlapm, its pin and where it is.
+struct Prover<'a> {
+    tool: &'a Path,
+    pin: &'a TlapsPin,
+    formal: &'a Path,
+    budget: Budget,
+}
+
+/// A module's reading, with the whole of what tlapm printed of it, or why
+/// it could not be run.
+type Proved = Result<(Reading, String), FormalError>;
+
+/// What one process printed and how it ended.
+struct Ran {
+    status: Option<i32>,
+    stdout: String,
+    stderr: String,
+}
+
+impl Prover<'_> {
+    /// Run the tool with `args` in `dir`, its data, and that of every
+    /// process it starts, bounded by the budget's megabytes (`ulimit -d`,
+    /// which every process the tool starts inherits).
+    fn bounded(&self, dir: &Path, args: &[String]) -> Result<Ran, FormalError> {
+        let kilobytes = self.budget.megabytes.saturating_mul(1024);
+        let output = Command::new("/bin/sh")
+            .arg("-c")
+            .arg("ulimit -d \"$1\" || exit 125; shift; exec \"$@\"")
+            .arg("sce-tlaps")
+            .arg(kilobytes.to_string())
+            .arg(self.tool)
+            .args(args)
+            .current_dir(dir)
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| FormalError::ToolUnavailable {
+                tool: "TLAPS".to_string(),
+                detail: format!("cannot run {}: {e}", self.tool.display()),
+            })?;
+        match output.status.code() {
+            Some(BOUND_REFUSED) => Err(FormalError::ToolUnavailable {
+                tool: "a bound on memory".to_string(),
+                detail: format!("the shell refused ulimit -d {kilobytes}"),
+            }),
+            Some(126 | 127) => Err(FormalError::ToolUnavailable {
+                tool: "TLAPS".to_string(),
+                detail: format!(
+                    "{} could not be run: {}",
+                    self.tool.display(),
+                    String::from_utf8_lossy(&output.stderr).trim()
+                ),
+            }),
+            status => Ok(Ran {
+                status,
+                stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+                stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+            }),
+        }
+    }
+
+    /// Run tlapm on one module, in a directory of its own staged with the
+    /// manifest's modules and the job's, and read what it printed; with the
+    /// whole of it, which a record digests.
+    fn prove(&self, job: &Job) -> Proved {
+        let dir = WorkDir::new("tlaps")?;
+        stage_modules(self.formal, dir.path(), &job.extra)?;
+        let file = format!("{}.tla", job.module);
+        let runs = runs(self.pin.output);
+        let mut asked: Vec<String> = runs.summary.iter().map(|a| a.to_string()).collect();
+        asked.push(file.clone());
+        let summarized = self.bounded(dir.path(), &asked)?;
+        let mut asked: Vec<String> = runs.proving.iter().map(|a| a.to_string()).collect();
+        asked.extend([
+            "--threads".to_string(),
+            self.budget.threads.to_string(),
+            file,
+        ]);
+        let proved = self.bounded(dir.path(), &asked)?;
+        let messages = format!("{}\n{}", proved.stderr, proved.stdout);
+        let summary_text = format!("{}\n{}", summarized.stdout, summarized.stderr);
+        let reading = read_output(
+            self.pin.output,
+            &Printed {
+                summary: &summary_text,
+                messages: &messages,
+                status: proved.status,
+            },
+        );
+        if reading.out_of_memory {
+            return Err(FormalError::OutOfMemory {
+                tool: "tlapm".to_string(),
+                limit: MemoryLimit::Process {
+                    megabytes: self.budget.megabytes,
+                },
+            });
+        }
+        Ok((reading, format!("{summary_text}\n{messages}")))
+    }
+}
+
+/// The key of `module` as `library` holds it and every module it reads:
+/// the tool, the form its output is read in, this reader, the options of
+/// the proving run, the module's text and the text of each module it reads,
+/// by name.
+fn key_of(pin: &TlapsPin, library: &Library, module: &str, apalache: Option<&str>) -> Key {
+    let runs = runs(pin.output);
+    let mut inputs = KeyInputs::of(Discharger::Tlaps)
+        .field("tool.version", pin.version.as_bytes())
+        .field("tool.sha256", pin.sha256.as_bytes())
+        .field("tool.output", pin.output.name().as_bytes())
+        .field("reader", READER.as_bytes())
+        .field("summary", runs.summary.join(" ").as_bytes())
+        .field("proving", runs.proving.join(" ").as_bytes())
+        .field("module", module.as_bytes());
+    let mut read: Vec<String> = tla_lex::closure(module, &library.read);
+    read.sort();
+    for name in read {
+        let text = library.texts.get(&name).map_or("", String::as_str);
+        inputs = inputs.field(&format!("text {name}"), text.as_bytes());
+    }
+    if let Some(digest) = apalache {
+        inputs = inputs.field("apalache", digest.as_bytes());
+    }
+    inputs.key()
+}
+
+/// Whether a module `module` reads extends or instantiates `Apalache`,
+/// which the manifest's directory does not hold: a run of it is given the
+/// pinned Apalache's standard modules, as TLC's is.
+fn reads_apalache(library: &Library, module: &str) -> bool {
+    !library.read.contains_key("Apalache")
+        && tla_lex::closure(module, &library.read).iter().any(|name| {
+            library.read.get(name).is_some_and(|read| {
+                read.extends
+                    .iter()
+                    .chain(&read.instances)
+                    .any(|named| named == "Apalache")
+            })
+        })
+}
+
+/// One theorem judged: its declaration, its skeletons, and the jobs of each
+/// run.
+struct Judged<'a> {
+    theorem: &'a Theorem,
+    whole: Skeleton,
+    without: Skeleton,
+    whole_jobs: Vec<usize>,
+    without_jobs: Vec<usize>,
+}
+
+/// The library of `library` and the modules of `skeleton`.
+fn with_skeleton(library: &Library, skeleton: &Skeleton) -> Library {
+    let mut with = library.clone();
+    for (name, text) in &skeleton.modules {
+        with.add(name, text);
+    }
+    with
+}
+
+/// Every theorem of `manifest` `only` asks for, with its model's module.
+fn chosen<'a>(manifest: &'a models::Manifest, only: Option<&str>) -> Vec<(&'a str, &'a Theorem)> {
+    manifest
+        .models
+        .iter()
+        .flat_map(|model| {
+            model
+                .theorems
+                .iter()
+                .map(move |theorem| (model.module.as_str(), theorem))
+        })
+        .filter(|(model, theorem)| only.is_none_or(|only| only == *model || only == theorem.module))
+        .collect()
+}
+
+/// Prove every theorem `manifest_path` declares, with the modules beside
+/// it, as it declares them. Each module's line goes to `report` once every
+/// run has ended.
+pub fn check(
+    manifest_path: &Path,
+    options: &Options<'_>,
+    report: &mut Report<'_>,
+) -> Result<(), FormalError> {
+    let shown = manifest_path.display().to_string();
+    let declaration = |problems: Vec<String>| FormalError::Declaration {
+        manifest: shown.clone(),
+        problems,
+    };
+    let text = std::fs::read_to_string(manifest_path)
+        .map_err(|e| declaration(vec![format!("cannot be read: {e}")]))?;
+    let manifest = models::parse(&text).map_err(|problem| declaration(vec![problem]))?;
+    let formal = manifest_path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let library = Library::of(formal);
+    let asked = chosen(&manifest, options.only);
+    if asked.is_empty() {
+        if let Some(only) = options.only {
+            return Err(declaration(vec![format!(
+                "--only {only} names no model with a theorem and no theorem"
+            )]));
+        }
+        (report.out)("the manifest declares no theorem");
+        return Ok(());
+    }
+    let mut judged: Vec<Judged<'_>> = asked
+        .iter()
+        .map(|&(model, theorem)| {
+            let variables = library.variables_of(model);
+            Judged {
+                theorem,
+                whole: tlaps_skeleton::print(model, theorem, &variables),
+                without: tlaps_skeleton::print_without(model, theorem, &variables),
+                whole_jobs: Vec::new(),
+                without_jobs: Vec::new(),
+            }
+        })
+        .collect();
+
+    // D4, before tlapm runs: what a module of a theorem takes on trust.
+    let mut findings: Vec<String> = Vec::new();
+    for judging in &judged {
+        for skeleton in [&judging.whole, &judging.without] {
+            let with = with_skeleton(&library, skeleton);
+            for finding in theorems::taken_on_trust(judging.theorem, &with) {
+                if !findings.contains(&finding) {
+                    findings.push(finding);
+                }
+            }
+        }
+    }
+    if !findings.is_empty() {
+        for finding in &findings {
+            (report.out)(&format!("FAIL {finding}"));
+        }
+        return Err(FormalError::ProofUnsound {
+            manifest: shown.clone(),
+            findings,
+        });
+    }
+
+    // The declaration, the whole manifest's, and the counts it records.
+    let mut problems = models::declared(&manifest, formal);
+    if !options.record && options.emit_skeleton.is_none() {
+        for judging in &judged {
+            if judging.theorem.recorded_obligations().is_none() {
+                problems.push(format!(
+                    "{}: records no count of obligations: run formal theorems --record and \
+                     read the diff",
+                    judging.theorem.module
+                ));
+            }
+        }
+    }
+    if !problems.is_empty() {
+        for problem in &problems {
+            (report.out)(&format!("FAIL {problem}"));
+        }
+        return Err(declaration(problems));
+    }
+
+    if let Some(dir) = options.emit_skeleton {
+        return emit(dir, formal, &judged, report);
+    }
+
+    let pins = toolchain::pinned();
+    let tool = toolchain::admitted_tlaps(&pins.tlaps)?;
+    let store = match Store::local() {
+        Ok(store) => Some(store),
+        Err(err) => {
+            (report.detail)(&format!("the discharge cache is not used: {err}"));
+            None
+        }
+    };
+
+    // The jobs: one per module, each module of the same key once.
+    let mut jobs: Vec<Job> = Vec::new();
+    let mut by_key: BTreeMap<Key, usize> = BTreeMap::new();
+    let mut apalache: Option<Vec<(String, String)>> = None;
+    for judging in &mut judged {
+        let theorem = judging.theorem;
+        for (skeleton, whole) in [(&judging.whole, true), (&judging.without, false)] {
+            let with = with_skeleton(&library, skeleton);
+            let mut modules: Vec<String> = theorem.generated_modules();
+            if whole {
+                modules.extend(
+                    tla_lex::closure(&theorem.module, &with.read)
+                        .into_iter()
+                        .filter(|name| library.beside.contains(name)),
+                );
+            }
+            let label = |module: &str| {
+                if whole {
+                    module.to_string()
+                } else {
+                    format!("{module} (without {})", theorem.without)
+                }
+            };
+            let mut indices = Vec::new();
+            for module in modules {
+                let needs_apalache = reads_apalache(&with, &module);
+                let mut extra: Vec<(String, String)> = skeleton
+                    .modules
+                    .iter()
+                    .map(|(name, text)| (format!("{name}.tla"), text.clone()))
+                    .collect();
+                if needs_apalache {
+                    if apalache.is_none() {
+                        apalache = Some(apalache_modules(&pins.apalache)?);
+                    }
+                    extra.extend(apalache.iter().flatten().cloned());
+                }
+                let key = key_of(
+                    &pins.tlaps,
+                    &with,
+                    &module,
+                    needs_apalache.then_some(pins.apalache.sha256.as_str()),
+                );
+                let at = *by_key.entry(key.clone()).or_insert_with(|| {
+                    jobs.push(Job {
+                        label: label(&module),
+                        whole,
+                        text: with.texts.get(&module).cloned().unwrap_or_default(),
+                        module,
+                        extra,
+                        key,
+                    });
+                    jobs.len() - 1
+                });
+                indices.push(at);
+            }
+            if whole {
+                judging.whole_jobs = indices;
+            } else {
+                judging.without_jobs = indices;
+            }
+        }
+    }
+
+    let budget = options.budget;
+    (report.out)(&format!(
+        "tlapm {} ({} output): {} at once, {} thread(s) and {} megabytes of data each",
+        pins.tlaps.version,
+        pins.tlaps.output.name(),
+        budget.jobs,
+        budget.threads,
+        budget.megabytes
+    ));
+    let mut readings: Vec<Option<(Reading, bool)>> = jobs
+        .iter()
+        .map(|job| {
+            store
+                .as_ref()
+                .and_then(|store| store.get(&job.key, Discharger::Tlaps))
+                .and_then(|record| reading_of(&record))
+                .map(|reading| (reading, true))
+        })
+        .collect();
+    let misses: Vec<usize> = (0..jobs.len())
+        .filter(|at| readings[*at].is_none())
+        .collect();
+    let prover = Prover {
+        tool: &tool,
+        pin: &pins.tlaps,
+        formal,
+        budget,
+    };
+    let next = AtomicUsize::new(0);
+    let finished: Mutex<BTreeMap<usize, Proved>> = Mutex::new(BTreeMap::new());
+    std::thread::scope(|scope| {
+        for _ in 0..budget.jobs.get().min(misses.len()) {
+            scope.spawn(|| loop {
+                let Some(&at) = misses.get(next.fetch_add(1, Ordering::Relaxed)) else {
+                    break;
+                };
+                let done = prover.prove(&jobs[at]);
+                finished
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(at, done);
+            });
+        }
+    });
+    let finished = finished
+        .into_inner()
+        .unwrap_or_else(PoisonError::into_inner);
+    for (at, done) in finished {
+        let (reading, output) = done?;
+        let job = &jobs[at];
+        if let Some(store) = &store {
+            if reading.complete() && reading.failed() == 0 {
+                let record = Record::discharged(
+                    &job.key,
+                    Discharger::Tlaps,
+                    &job.module,
+                    discharge::Tool {
+                        name: "tlaps".to_string(),
+                        version: pins.tlaps.version.clone(),
+                        sha256: pins.tlaps.sha256.clone(),
+                    },
+                    BTreeMap::from([("obligations".to_string(), reading.proved())]),
+                    output.as_bytes(),
+                    serde_json::to_value(Discharged {
+                        obligations: reading.obligations.values().cloned().collect(),
+                    })
+                    .unwrap_or(Value::Null),
+                );
+                if let Err(problem) = store.put(&record) {
+                    (report.detail)(&format!("the discharge cache was not written: {problem}"));
+                }
+            }
+        }
+        readings[at] = Some((reading, false));
+    }
+
+    // D4, after tlapm runs.
+    let mut incomplete: Vec<String> = Vec::new();
+    for (job, done) in jobs.iter().zip(&readings) {
+        let Some((reading, cached)) = done else {
+            continue;
+        };
+        let failures = reading.failures(&job.module, &job.text);
+        if failures.is_empty() {
+            let from = if *cached { " (cached)" } else { "" };
+            (report.out)(&format!(
+                "ok   {}: {} obligation(s) proved{from}",
+                job.label,
+                reading.proved()
+            ));
+        } else {
+            (report.out)(&format!(
+                "{} {}: {} not proved",
+                if job.whole { "FAIL" } else { "--  " },
+                job.label,
+                failures.len()
+            ));
+            for failure in &failures {
+                (report.detail)(&format!("     {failure}"));
+            }
+        }
+    }
+    let mut verdicts: Vec<String> = Vec::new();
+    let mut recorded: Vec<(String, u64)> = Vec::new();
+    let reading = |at: &usize| readings[*at].as_ref().map(|(reading, _)| reading);
+    for judging in &judged {
+        let theorem = judging.theorem;
+        let mut proved = 0u64;
+        let mut whole_failures = Vec::new();
+        for at in &judging.whole_jobs {
+            let Some(read) = reading(at) else { continue };
+            proved += read.proved();
+            whole_failures.extend(read.failures(&jobs[*at].module, &jobs[*at].text));
+        }
+        if whole_failures.is_empty() {
+            if options.record {
+                recorded.push((theorem.module.clone(), proved));
+            } else if theorem.recorded_obligations() != Some(proved) {
+                verdicts.push(format!(
+                    "{}: tlapm proved {proved} obligation(s), and the manifest records {}",
+                    theorem.module,
+                    theorem
+                        .obligations
+                        .as_ref()
+                        .map_or_else(|| "none".to_string(), Value::to_string)
+                ));
+            } else {
+                (report.out)(&format!(
+                    "ok   {}: every obligation proved, {proved} as recorded",
+                    theorem.module
+                ));
+            }
+        }
+        incomplete.extend(whole_failures);
+        let without: Vec<&Reading> = judging.without_jobs.iter().filter_map(reading).collect();
+        let finished = without.iter().all(|read| read.finished());
+        let unproved: u64 = without.iter().map(|read| read.failed()).sum();
+        if !finished {
+            verdicts.push(format!(
+                "{}: the run without {} did not finish, so it shows nothing",
+                theorem.module, theorem.without
+            ));
+        } else if unproved == 0 {
+            verdicts.push(format!(
+                "{}: with {} taken out of {} every obligation is still proved, so the proof \
+                 shows nothing it needs {} for (docs/adr/0179, D4)",
+                theorem.module, theorem.without, theorem.invariant.name, theorem.without
+            ));
+        } else {
+            (report.out)(&format!(
+                "ok   {}: without {}, {unproved} obligation(s) unproved, as they must be",
+                theorem.module, theorem.without
+            ));
+        }
+    }
+    if options.record && !recorded.is_empty() {
+        let written =
+            record_obligations(&text, &recorded).map_err(|problem| declaration(vec![problem]))?;
+        std::fs::write(manifest_path, written).map_err(|e| FormalError::ToolUnavailable {
+            tool: "the manifest's file".to_string(),
+            detail: format!("cannot write {shown}: {e}"),
+        })?;
+        for (module, count) in &recorded {
+            (report.out)(&format!("recorded {module}: {count} obligation(s)"));
+        }
+    }
+    for verdict in &verdicts {
+        (report.out)(&format!("FAIL {verdict}"));
+    }
+    if !incomplete.is_empty() {
+        return Err(FormalError::ProofIncomplete {
+            manifest: shown.clone(),
+            failures: incomplete,
+        });
+    }
+    if !verdicts.is_empty() {
+        return Err(FormalError::Verdict {
+            manifest: shown.clone(),
+            runs: judged.len() * 2,
+            failures: verdicts,
+        });
+    }
+    (report.out)("every theorem is proved");
+    Ok(())
+}
+
+/// The standard modules of the pinned Apalache, each by its file name and
+/// text.
+fn apalache_modules(pin: &toolchain::ApalachePin) -> Result<Vec<(String, String)>, FormalError> {
+    let dir = toolchain::admitted_apalache_modules(pin)?;
+    let mut modules = Vec::new();
+    for path in models::files_with(&dir, "tla") {
+        let Some(name) = path.file_name() else {
+            continue;
+        };
+        let text = std::fs::read_to_string(&path).map_err(|e| FormalError::ToolUnavailable {
+            tool: "Apalache's standard modules".to_string(),
+            detail: format!("cannot read {}: {e}", path.display()),
+        })?;
+        modules.push((name.to_string_lossy().into_owned(), text));
+    }
+    Ok(modules)
+}
+
+/// Write each skeleton into `dir`, the run without a part into a directory
+/// of its own beside it, and prove nothing.
+fn emit(
+    dir: &Path,
+    formal: &Path,
+    judged: &[Judged<'_>],
+    report: &mut Report<'_>,
+) -> Result<(), FormalError> {
+    let write = |into: &Path, skeleton: &Skeleton| -> Result<(), FormalError> {
+        let failed = |e: std::io::Error| FormalError::ToolUnavailable {
+            tool: "the skeleton's directory".to_string(),
+            detail: format!("cannot write into {}: {e}", into.display()),
+        };
+        std::fs::create_dir_all(into).map_err(failed)?;
+        for (name, text) in &skeleton.modules {
+            std::fs::write(into.join(format!("{name}.tla")), text).map_err(failed)?;
+        }
+        Ok(())
+    };
+    for judging in judged {
+        let theorem = judging.theorem;
+        write(dir, &judging.whole)?;
+        let without: PathBuf = dir.join(format!("{}Without{}", theorem.module, theorem.without));
+        write(&without, &judging.without)?;
+        (report.out)(&format!(
+            "wrote {}: {} module(s), and the run without {} in {}",
+            theorem.module,
+            judging.whole.modules.len(),
+            theorem.without,
+            without.display()
+        ));
+    }
+    (report.out)(&format!(
+        "the skeletons read the modules of {}: run tlapm there with -I naming it",
+        formal.display()
+    ));
+    Ok(())
+}
+
+/// `text` with the count of proved obligations of each named theorem set,
+/// and nothing else of it moved: the count is replaced where the theorem
+/// records one, and written after its `"without"` where it records none.
+/// What is written is read back and must be the manifest with those counts.
+pub fn record_obligations(text: &str, counts: &[(String, u64)]) -> Result<String, String> {
+    let mut written = text.to_string();
+    for (module, count) in counts {
+        let current: Value =
+            serde_json::from_str(&written).map_err(|e| format!("not a models manifest: {e}"))?;
+        let mut expected = current.clone();
+        let mut named = 0usize;
+        let theorems = expected
+            .get_mut("models")
+            .and_then(Value::as_array_mut)
+            .into_iter()
+            .flatten()
+            .flat_map(|model| {
+                model
+                    .get_mut("theorems")
+                    .and_then(Value::as_array_mut)
+                    .into_iter()
+                    .flatten()
+            });
+        for theorem in theorems {
+            if theorem.get("module").and_then(Value::as_str) == Some(module.as_str()) {
+                theorem["obligations"] = Value::from(*count);
+                named += 1;
+            }
+        }
+        if named != 1 {
+            return Err(format!(
+                "{module}: {named} theorems of that module in the manifest"
+            ));
+        }
+        if expected == current {
+            continue;
+        }
+        let fitting: Vec<String> = obligation_edits(&written, *count)
+            .into_iter()
+            .filter(|edited| {
+                serde_json::from_str::<Value>(edited).is_ok_and(|read| read == expected)
+            })
+            .collect();
+        written = match <[String; 1]>::try_from(fitting) {
+            Ok([edited]) => edited,
+            Err(fitting) => {
+                return Err(format!(
+                    "{module}: {} places in the manifest's text take its count",
+                    fitting.len()
+                ))
+            }
+        };
+    }
+    Ok(written)
+}
+
+/// Every edit of `text` that sets one count of obligations to `count`:
+/// each recorded count replaced, and a count written after each
+/// `"without": ".."`.
+fn obligation_edits(text: &str, count: u64) -> Vec<String> {
+    let mut edits = Vec::new();
+    let key = "\"obligations\": ";
+    for (at, _) in text.match_indices(key) {
+        let digits_at = at + key.len();
+        let digits = text[digits_at..]
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .count();
+        if digits > 0 {
+            let mut edited = text.to_string();
+            edited.replace_range(digits_at..digits_at + digits, &count.to_string());
+            edits.push(edited);
+        }
+    }
+    let without = "\"without\": \"";
+    for (at, _) in text.match_indices(without) {
+        let value_at = at + without.len();
+        if let Some(close) = text[value_at..].find('"') {
+            let mut edited = text.to_string();
+            edited.insert_str(value_at + close + 1, &format!(", \"obligations\": {count}"));
+            edits.push(edited);
+        }
+    }
+    edits
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SUMMARY: &str = "---- summary of module \"MutexProofStepAcquire\" ----\n\
+                           obligations_count = 3\n\
+                           missing_proofs_count = 0\n\
+                           omitted_proofs_count = 0\n";
+
+    /// A module of a step, whose obligations the messages below place.
+    const STEP: &str = "---- MODULE MutexProofStepAcquire ----\n\
+                        EXTENDS MutexProofBase\n\
+                        THEOREM StepAcquire == Inv /\\ Next => Inv'\n\
+                        <1>1. TypeOK'\n\
+                        \x20 BY DEF TypeOK\n\
+                        <1>2. Owner'\n\
+                        \x20 BY DEF Owner\n\
+                        <1>3. QED\n\
+                        \x20 BY <1>1, <1>2\n\
+                        ====\n";
+
+    fn block(fields: &[(&str, &str)]) -> String {
+        let mut text = String::from("@!!BEGIN\n");
+        for (name, value) in fields {
+            text.push_str(&format!("@!!{name}:{value}\n"));
+        }
+        text.push_str("@!!END\n");
+        text
+    }
+
+    /// Three obligations: the first proved after being reported to be
+    /// proved, the second failed, the third trivial; and a warning.
+    fn messages(second: &str) -> String {
+        [
+            block(&[("type", "obligationsnumber"), ("count", "3")]),
+            block(&[
+                ("type", "obligation"),
+                ("id", "1"),
+                ("loc", "4:1:5:15"),
+                ("status", "to be proved"),
+            ]),
+            block(&[
+                ("type", "obligation"),
+                ("id", "1"),
+                ("loc", "4:1:5:15"),
+                ("status", "proved"),
+                ("prover", "smt"),
+                ("meth", "timeout: 5"),
+                ("already", "false"),
+            ]),
+            block(&[
+                ("type", "obligation"),
+                ("id", "2"),
+                ("loc", "6:1:7:12"),
+                ("status", second),
+                ("prover", "zenon"),
+                ("reason", "timeout"),
+            ]),
+            block(&[
+                ("type", "obligation"),
+                ("id", "3"),
+                ("loc", "8:1:9:15"),
+                ("status", "trivial"),
+            ]),
+            block(&[("type", "warning"), ("msg", "a warning")]),
+        ]
+        .concat()
+    }
+
+    fn read(summary: &str, messages: &str, status: Option<i32>) -> Reading {
+        read_output(
+            TlapsOutput::Toolbox,
+            &Printed {
+                summary,
+                messages,
+                status,
+            },
+        )
+    }
+
+    /// Turns red if the reader loses an obligation's last status, takes a
+    /// status reported before the last for it, counts a trivial obligation
+    /// as unproved, or reads a warning as an error.
+    #[test]
+    fn the_toolbox_messages_are_read_to_each_obligations_last_status() {
+        let reading = read(SUMMARY, &messages("proved"), Some(0));
+        assert_eq!(reading.count, Some(3));
+        assert_eq!(reading.obligations.len(), 3);
+        assert_eq!(reading.obligations[&1].status, "proved");
+        assert_eq!(reading.obligations[&1].line, 4);
+        assert_eq!(reading.proved(), 3);
+        assert_eq!(reading.failed(), 0);
+        assert!(reading.errors.is_empty(), "{:?}", reading.errors);
+        assert!(reading.complete());
+        assert_eq!(reading.failures("M", STEP), Vec::<String>::new());
+    }
+
+    /// Turns red if a failed obligation is not named by its module, the
+    /// theorem and the step its line stands in, or loses the reason a back
+    /// end gave.
+    #[test]
+    fn a_failed_obligation_is_named_by_its_module_theorem_and_step() {
+        let reading = read(SUMMARY, &messages("failed"), Some(0));
+        assert!(reading.complete(), "a failure is a finished obligation");
+        assert_eq!(reading.proved(), 2);
+        assert_eq!(reading.failed(), 1);
+        assert_eq!(reading.obligations[&2].reason.as_deref(), Some("timeout"));
+        assert_eq!(
+            reading.failures("MutexProofStepAcquire", STEP),
+            vec![
+                "MutexProofStepAcquire, theorem StepAcquire, step <1>2 (line 6): failed (timeout)"
+                    .to_string()
+            ]
+        );
+    }
+
+    /// Turns red if an obligation tlapm did not finish (a status of no
+    /// result, or one this reader does not know) is read as finished or
+    /// proved.
+    #[test]
+    fn an_obligation_left_in_any_other_status_is_neither_finished_nor_proved() {
+        for status in ["being proved", "interrupted", "to be proved", "checked"] {
+            let reading = read(SUMMARY, &messages(status), Some(0));
+            assert!(!reading.complete(), "{status}");
+            assert_eq!(reading.proved(), 2, "{status}");
+            assert_eq!(
+                reading.failures("MutexProofStepAcquire", STEP).len(),
+                1,
+                "{status}"
+            );
+        }
+    }
+
+    /// Turns red if an error's message is cut at its first line, if a line
+    /// saying tlapm stopped outside any message is passed over, or if either
+    /// leaves the reading complete.
+    #[test]
+    fn an_error_and_an_abnormal_end_make_a_reading_incomplete() {
+        let error = "@!!BEGIN\n@!!type:error\n@!!url:file:///work/Apalache.tla\n\
+                     @!!msg:Could not parse\nthe module at line 65\n@!!END\n";
+        let reading = read(SUMMARY, &format!("{}{error}", messages("proved")), Some(0));
+        assert_eq!(
+            reading.errors,
+            vec!["Could not parse\nthe module at line 65".to_string()]
+        );
+        assert!(!reading.complete());
+        assert_eq!(
+            reading.failures("M", STEP),
+            vec!["M: tlapm: Could not parse\nthe module at line 65".to_string()]
+        );
+
+        let reading = read(
+            SUMMARY,
+            &format!(
+                "{}Exiting because of the above error.\n",
+                messages("proved")
+            ),
+            Some(0),
+        );
+        assert_eq!(
+            reading.errors,
+            vec!["Exiting because of the above error.".to_string()]
+        );
+        assert!(!reading.complete());
+    }
+
+    /// Turns red if a proof the summary reports missing or omitted is not a
+    /// gap, if a run whose summary never named a count is read as having
+    /// read the module, if a status other than 0 is read as a run that
+    /// finished, or if an obligation counted and never reported is passed
+    /// over.
+    #[test]
+    fn a_missing_proof_an_unread_module_and_a_failed_run_are_each_unproved() {
+        let summary = format!("{SUMMARY}missing_proof_1 at line 7\nomitted_proof_1 at line 9\n");
+        let reading = read(&summary, &messages("proved"), Some(0));
+        assert_eq!(
+            reading.gaps,
+            vec![
+                "missing_proof_1 at line 7".to_string(),
+                "omitted_proof_1 at line 9".to_string()
+            ]
+        );
+        assert!(!reading.complete());
+        assert_eq!(reading.failures("M", STEP).len(), 2);
+
+        let reading = read("", &messages("proved"), Some(0));
+        assert!(!reading.summarized);
+        assert!(!reading.complete());
+        assert_eq!(reading.failures("M", STEP).len(), 1);
+
+        let reading = read(SUMMARY, &messages("proved"), Some(3));
+        assert!(!reading.complete());
+        assert_eq!(
+            reading.failures("M", STEP),
+            vec!["M: tlapm ended with status 3".to_string()]
+        );
+
+        let reading = read(SUMMARY, "", Some(0));
+        assert_eq!(reading.count, Some(3), "the summary's count");
+        assert!(!reading.complete(), "a run that reported no obligation");
+        assert_eq!(
+            reading.failures("M", STEP),
+            vec!["M: tlapm counted 3 obligation(s) and reported the status of 0".to_string()]
+        );
+
+        let reading = read("", "", Some(0));
+        assert_eq!(reading.count, None);
+        assert!(!reading.finished());
+    }
+
+    /// Turns red if a module with no proof, whose summary counts no
+    /// obligation, is not a finished reading of nothing proved.
+    #[test]
+    fn a_module_with_no_proof_is_read_as_finished_with_nothing_proved() {
+        let summary = "---- summary of module \"Mutex\" ----\nobligations_count = 0\n";
+        let reading = read(summary, "", Some(0));
+        assert_eq!(reading.count, Some(0));
+        assert!(reading.complete());
+        assert_eq!(reading.proved(), 0);
+    }
+
+    /// Turns red if a run that ran out of the memory it was given is not
+    /// told from one that failed.
+    #[test]
+    fn a_run_out_of_memory_is_told_apart() {
+        let printed = format!(
+            "{}Fatal error: exception Out_of_memory\n",
+            messages("proved")
+        );
+        assert!(read(SUMMARY, &printed, Some(2)).out_of_memory);
+        assert!(!read(SUMMARY, &messages("failed"), Some(0)).out_of_memory);
+    }
+
+    /// Turns red if --jobs or --memory takes what is not a count, a count of
+    /// none, or memory under the floor.
+    #[test]
+    fn jobs_and_memory_are_read_as_given_or_refused() {
+        assert_eq!(jobs_spec("auto"), Ok(Jobs::Auto));
+        assert_eq!(
+            jobs_spec("3"),
+            Ok(Jobs::Count(NonZeroUsize::new(3).expect("not zero")))
+        );
+        assert!(jobs_spec("0").is_err());
+        assert!(jobs_spec("many").is_err());
+        assert_eq!(memory_spec("auto"), Ok(ProcessMemory::Auto));
+        assert_eq!(memory_spec("2048"), Ok(ProcessMemory::Megabytes(2048)));
+        assert!(memory_spec("1023").is_err());
+        assert!(memory_spec("2g").is_err());
+    }
+
+    /// Turns red if auto runs more processes than there are processors or
+    /// memory for, fewer than one, gives a process no thread, or divides
+    /// memory to under the floor.
+    #[test]
+    fn a_budget_divides_the_processors_and_the_memory_among_the_runs() {
+        let n = |count: usize| NonZeroUsize::new(count).expect("not zero");
+        assert_eq!(
+            Budget::within(Jobs::Auto, ProcessMemory::Auto, n(8), 16384),
+            Budget {
+                jobs: n(4),
+                threads: n(2),
+                megabytes: 4096
+            }
+        );
+        assert_eq!(
+            Budget::within(Jobs::Auto, ProcessMemory::Auto, n(4), 1000),
+            Budget {
+                jobs: n(1),
+                threads: n(4),
+                megabytes: PROCESS_FLOOR_MB
+            }
+        );
+        assert_eq!(
+            Budget::within(
+                Jobs::Count(n(3)),
+                ProcessMemory::Megabytes(2048),
+                n(2),
+                1000
+            ),
+            Budget {
+                jobs: n(3),
+                threads: n(1),
+                megabytes: 2048
+            }
+        );
+    }
+
+    fn pin(version: &str) -> TlapsPin {
+        TlapsPin {
+            version: version.to_string(),
+            url: "https://example.org/tlaps.tar.gz".to_string(),
+            sha256: "a".repeat(64),
+            output: TlapsOutput::Toolbox,
+        }
+    }
+
+    fn library(base: &str) -> Library {
+        let mut library = Library::default();
+        library.add(
+            "Top",
+            "---- MODULE Top ----\nEXTENDS Base, Naturals\n====\n",
+        );
+        library.add("Base", base);
+        library.add("Other", "---- MODULE Other ----\nVARIABLE x\n====\n");
+        library
+    }
+
+    /// Turns red if a key does not move with the text of a module the
+    /// proved module reads, with the release of tlapm or with the standard
+    /// modules of Apalache it is given, or moves with a module it does not
+    /// read.
+    #[test]
+    fn a_key_moves_with_what_the_module_reads_and_nothing_else() {
+        let base = "---- MODULE Base ----\nVARIABLE x\n====\n";
+        let key = key_of(&pin("1.6.0"), &library(base), "Top", None);
+        assert_eq!(key, key_of(&pin("1.6.0"), &library(base), "Top", None));
+        let mut other = library(base);
+        other.add("Other", "---- MODULE Other ----\nVARIABLE y\n====\n");
+        assert_eq!(key, key_of(&pin("1.6.0"), &other, "Top", None));
+        let edited = "---- MODULE Base ----\nVARIABLE y\n====\n";
+        assert_ne!(key, key_of(&pin("1.6.0"), &library(edited), "Top", None));
+        assert_ne!(key, key_of(&pin("1.5.0"), &library(base), "Top", None));
+        assert_ne!(
+            key,
+            key_of(&pin("1.6.0"), &library(base), "Top", Some("apalache"))
+        );
+    }
+
+    /// Turns red if a module that reads Apalache through another is not
+    /// given its standard modules, or one that does not is.
+    #[test]
+    fn a_module_reading_apalache_is_given_its_modules() {
+        let mut library = Library::default();
+        library.add("Typed", "---- MODULE Typed ----\nEXTENDS Apalache\n====\n");
+        library.add("Proof", "---- MODULE Proof ----\nEXTENDS Typed\n====\n");
+        library.add("Plain", "---- MODULE Plain ----\nEXTENDS Naturals\n====\n");
+        assert!(reads_apalache(&library, "Proof"));
+        assert!(!reads_apalache(&library, "Plain"));
+    }
+
+    /// Turns red if a module whose every obligation was proved is not read
+    /// back from its record as it was proved, or if a record holding an
+    /// obligation not proved is taken as a discharge.
+    #[test]
+    fn a_discharge_is_read_back_as_the_reading_it_kept() {
+        let reading = read(SUMMARY, &messages("proved"), Some(0));
+        let record = |obligations: Vec<Obligation>| {
+            Record::discharged(
+                &KeyInputs::of(Discharger::Tlaps).field("module", b"M").key(),
+                Discharger::Tlaps,
+                "M",
+                discharge::Tool {
+                    name: "tlaps".to_string(),
+                    version: "1.6.0".to_string(),
+                    sha256: "a".repeat(64),
+                },
+                BTreeMap::from([("obligations".to_string(), 3)]),
+                b"output",
+                serde_json::to_value(Discharged { obligations }).expect("serialized"),
+            )
+        };
+        let kept = record(reading.obligations.values().cloned().collect());
+        let back = reading_of(&kept).expect("a discharge");
+        assert_eq!(back.obligations, reading.obligations);
+        assert_eq!(back.proved(), 3);
+        assert!(back.complete());
+
+        let failed = read(SUMMARY, &messages("failed"), Some(0));
+        assert!(reading_of(&record(failed.obligations.values().cloned().collect())).is_none());
+    }
+
+    const MANIFEST: &str = "{\n  \"v\": 1,\n  \"models\": [\n    {\n      \"module\": \"M\",\n      \
+                            \"runs\": [{\"config\": \"M.cfg\", \"without\": \"Guard\"}],\n      \
+                            \"theorems\": [\n        {\"module\": \"MProof\", \"without\": \"Owner\", \
+                            \"obligations\": 0}\n      ]\n    }\n  ]\n}\n";
+
+    /// Turns red if recording a count moves anything else of the manifest's
+    /// text, writes the count into a run that also names a part taken out,
+    /// or records a count for a theorem the manifest does not declare.
+    #[test]
+    fn a_count_is_recorded_where_the_theorem_keeps_it_and_nowhere_else() {
+        let written =
+            record_obligations(MANIFEST, &[("MProof".to_string(), 42)]).expect("recorded");
+        assert_eq!(
+            written,
+            MANIFEST.replace("\"obligations\": 0", "\"obligations\": 42")
+        );
+
+        let unrecorded = MANIFEST.replace(", \"obligations\": 0", "");
+        let written =
+            record_obligations(&unrecorded, &[("MProof".to_string(), 7)]).expect("recorded");
+        assert_eq!(
+            written,
+            unrecorded.replace(
+                "\"without\": \"Owner\"",
+                "\"without\": \"Owner\", \"obligations\": 7"
+            )
+        );
+
+        assert!(record_obligations(MANIFEST, &[("Nothing".to_string(), 1)]).is_err());
+    }
+}
