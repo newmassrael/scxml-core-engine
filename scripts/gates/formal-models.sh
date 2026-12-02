@@ -92,7 +92,10 @@ judge() {
 # exploration names, the guarantee holding of one variant and violated by the
 # other;
 # and two guarantees judged over each alteration of the machine, one of which
-# no alteration breaks. `$1` the properties, `$2` the exploration, `$3` the
+# no alteration breaks; a refinement of a promise module that holds, the
+# same refinement of a machine that opens unpaid, violated with the scenario
+# of its run, and a mapping no step changes, which must be found vacuous
+# (docs/adr/0156, D6). `$1` the properties, `$2` the exploration, `$3` the
 # status the judge must end with, and each further argument a line its report
 # must hold; flags for the judge are PROPERTIES_FLAGS.
 #
@@ -185,6 +188,19 @@ if [[ "$FIRST_PART" == 1 ]]; then
     judge_properties turnstile_vacuous_properties.scxml turnstile_exploration.scxml 1 \
         "VAC-1 (<sce:leads-to>): vacuous: it holds though \`In('unlocked')\` is replaced by true, so it passes for nothing in that part"
     judge_properties turnstile_assumes_itself_properties.scxml turnstile_exploration.scxml 1
+    judge_properties turnstile_refines_properties.scxml turnstile_exploration.scxml 0 \
+        "REF-1 (<sce:refines>): holds within: the most events from outside (4) reached" \
+        "every property holds as judged"
+    REFINED="$(mktemp -d)"
+    PROPERTIES_FLAGS=(--scenarios "$REFINED")
+    judge_properties turnstile_unpaid_refines_properties.scxml turnstile_unpaid_exploration.scxml 1 \
+        "REF-UNPAID-1 (<sce:refines>): violated"
+    [[ -e "$REFINED/REF-UNPAID-1.scenario.json" ]] \
+        || sce_gate_fail "the judge wrote no scenario of the refinement REF-UNPAID-1 that is violated"
+    rm -r -- "$REFINED"
+    PROPERTIES_FLAGS=()
+    judge_properties turnstile_still_refines_properties.scxml turnstile_exploration.scxml 1 \
+        "STILL-1 (<sce:refines>): vacuous: it holds though \`every step of TurnstileService\` is replaced by false, so it passes for nothing in that part"
     judge_properties bounded_wait_properties.scxml bounded_wait_exploration.scxml 0 \
         "every macrostep ends: holds within: the most events from outside (2) reached" \
         "WAIT-1 (<sce:leads-to>): holds within: the most events from outside (2) reached" \
