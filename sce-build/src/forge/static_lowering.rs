@@ -10600,6 +10600,18 @@ pub fn lower(
                     var.id
                 )));
             }
+            // No lane holds a value of a member of an inductive document yet
+            // (docs/adr/0164, D13): a variable of one is refused by name, as the
+            // composition it is, before any lowering of a record is tried.
+            if let Some(tree @ crate::forge::model::AlgorithmValueType::Inductive { .. }) =
+                var.value_type.as_ref()
+            {
+                return Err(composition_not_lowered(
+                    &format!("<data id=\"{}\">", var.id),
+                    tree,
+                    "a statechart's variable",
+                ));
+            }
             // A record whose record holds a list or a record at any depth is
             // held in the machine's own record, or the target's optional type
             // over it, declared with every record and enum it holds: a
