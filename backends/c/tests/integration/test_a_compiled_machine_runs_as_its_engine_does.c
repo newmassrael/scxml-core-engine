@@ -40,6 +40,7 @@
 // instant and an input their host holds as each turn opens; and parents that
 // start, hear, cancel and are told the end of the children they invoke.
 
+#include <inttypes.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -145,6 +146,9 @@ typedef struct {
     void (*hold)(uint64_t word);
     // Host-owned time moved on by `ms`; NULL for a machine that keeps no time.
     void (*advance)(uint64_t ms);
+    // The events due at the host's instant taken, the clock not moved; NULL for
+    // a machine that keeps no time.
+    void (*tick)(void);
 } form_t;
 
 // An event delivered with data, a typed payload as JSON.
@@ -248,7 +252,7 @@ typedef struct {
     }
 
 #define DOCUMENT_WITH(P, UPPER, EVENTS, DELIVERIES, DELIVERY_COUNT, HOLDS, HOLD_COUNT, DATA_VIA, HOLD_VIA,             \
-                      ADVANCE_VIA)                                                                                     \
+                      ADVANCE_VIA, TICK_VIA)                                                                           \
     {                                                                                                                  \
         .name = #P,                                                                                                    \
         .form = UPPER##_FORM,                                                                                          \
@@ -277,6 +281,7 @@ typedef struct {
                 .deliver_data = DATA_VIA(P, tables),                                                                   \
                 .hold = HOLD_VIA(P, tables),                                                                           \
                 .advance = ADVANCE_VIA(P, tables),                                                                     \
+                .tick = TICK_VIA(P, tables),                                                                           \
             },                                                                                                         \
         .compiled =                                                                                                    \
             {                                                                                                          \
@@ -294,12 +299,14 @@ typedef struct {
                 .deliver_data = DATA_VIA(P, compiled),                                                                 \
                 .hold = HOLD_VIA(P, compiled),                                                                         \
                 .advance = ADVANCE_VIA(P, compiled),                                                                   \
+                .tick = TICK_VIA(P, compiled),                                                                         \
             },                                                                                                         \
     }
 
 // A form's door that the document has, and one it has not.
 #define VIA_DATA(P, FORM) P##_via_##FORM##_deliver_data
 #define VIA_ADVANCE(P, FORM) P##_via_##FORM##_advance
+#define VIA_TICK(P, FORM) P##_via_##FORM##_tick
 #define VIA_LEASE_ROW(P, FORM) lease_##FORM##_hold
 #define VIA_NONE(P, FORM) NULL
 
@@ -307,15 +314,16 @@ typedef struct {
 // whose host owns its time; one some of whose deliveries carry a payload; and
 // a lease, whose host owns its time and holds the instant its peer was last
 // heard in its row, which the machine reads as each turn opens.
-#define DOCUMENT(P, UPPER, EVENTS) DOCUMENT_WITH(P, UPPER, EVENTS, NULL, 0u, NULL, 0u, VIA_NONE, VIA_NONE, VIA_NONE)
+#define DOCUMENT(P, UPPER, EVENTS)                                                                                     \
+    DOCUMENT_WITH(P, UPPER, EVENTS, NULL, 0u, NULL, 0u, VIA_NONE, VIA_NONE, VIA_NONE, VIA_NONE)
 #define TIMED_DOCUMENT(P, UPPER, EVENTS)                                                                               \
-    DOCUMENT_WITH(P, UPPER, EVENTS, NULL, 0u, NULL, 0u, VIA_NONE, VIA_NONE, VIA_ADVANCE)
+    DOCUMENT_WITH(P, UPPER, EVENTS, NULL, 0u, NULL, 0u, VIA_NONE, VIA_NONE, VIA_ADVANCE, VIA_TICK)
 #define PAYLOAD_DOCUMENT(P, UPPER, EVENTS, DELIVERIES)                                                                 \
     DOCUMENT_WITH(P, UPPER, EVENTS, DELIVERIES, sizeof(DELIVERIES) / sizeof(DELIVERIES[0]), NULL, 0u, VIA_DATA,        \
-                  VIA_NONE, VIA_NONE)
+                  VIA_NONE, VIA_NONE, VIA_NONE)
 #define LEASE_DOCUMENT(P, UPPER, EVENTS)                                                                               \
     DOCUMENT_WITH(P, UPPER, EVENTS, NULL, 0u, lease_words, sizeof(lease_words) / sizeof(lease_words[0]), VIA_NONE,     \
-                  VIA_LEASE_ROW, VIA_ADVANCE)
+                  VIA_LEASE_ROW, VIA_ADVANCE, VIA_TICK)
 
 // ── The documents ──────────────────────────────────────────────────────────
 
@@ -384,13 +392,20 @@ PRINTED_MACHINE_OBSERVER(reactive_session)
         return P##_machine_init_with_clock(&P##_compiled_sm, sce_clock_manual(0u), &host) == UPPER##_START_OK;         \
     }
 
-// The doors of a machine whose host owns its time: each form's clock moved on.
+// The doors of a machine whose host owns its time: each form's clock moved on,
+// and each form ticked at the instant it stands at.
 #define CLOCK_FORMS(P)                                                                                                 \
     static void P##_via_tables_advance(uint64_t ms) {                                                                  \
         P##_advance_time_ms(&P##_tables_sm, ms);                                                                       \
     }                                                                                                                  \
     static void P##_via_compiled_advance(uint64_t ms) {                                                                \
         P##_machine_advance_time_ms(&P##_compiled_sm, ms);                                                             \
+    }                                                                                                                  \
+    static void P##_via_tables_tick(void) {                                                                            \
+        P##_tick(&P##_tables_sm);                                                                                      \
+    }                                                                                                                  \
+    static void P##_via_compiled_tick(void) {                                                                          \
+        P##_machine_tick(&P##_compiled_sm);                                                                            \
     }
 
 // A document some of whose deliveries carry a payload: each form handed the
@@ -1145,25 +1160,39 @@ static int start_both(const document_t *d) {
     return hold(d);
 }
 
-// How far one input of a machine that keeps time moves its host's clock: one
-// input passes keep_alive's 25 ms beat, and two pass settle_timer's 50 ms
-// settle and three its 80 ms give-up, so a run reaches each order of them.
-#define ADVANCE_MS 30u
+// How far the host of a machine that keeps time moves its clock, one input
+// each: short of every deadline, onto one and past several at once. The walk
+// extends a path only from a configuration it has not reached, so each
+// deadline must be reachable by one input from where it is armed: from
+// settle_timer's start, 130 ms passes its 50 ms settle and its 80 ms give-up
+// together, and from a lease's, its 100 ms check.
+static const uint64_t advances_ms[] = {10u, 25u, 40u, 130u};
+#define ADVANCE_COUNT (sizeof advances_ms / sizeof advances_ms[0])
 
 // The inputs a run is driven by: each event without data, then each delivery
 // with data, then each word the host's row can hold, then, for a machine that
-// keeps time, moving its clock on by `ADVANCE_MS`.
+// keeps time, moving its clock on by each of `advances_ms` and a tick at the
+// instant it stands at.
 static size_t input_count(const document_t *d) {
-    return d->event_count + d->delivery_count + d->hold_count + (d->tables.advance != NULL ? 1u : 0u);
+    return d->event_count + d->delivery_count + d->hold_count + (d->tables.advance != NULL ? ADVANCE_COUNT + 1u : 0u);
 }
 
 static int send_both(const document_t *d, size_t which) {
     const size_t sent = d->event_count + d->delivery_count;
     if (which >= sent + d->hold_count) {
+        const size_t step = which - sent - d->hold_count;
         forget_the_call();
-        trail_add("<advance>");
-        d->tables.advance(ADVANCE_MS);
-        d->compiled.advance(ADVANCE_MS);
+        if (step == ADVANCE_COUNT) {
+            trail_add("<tick>");
+            d->tables.tick();
+            d->compiled.tick();
+        } else {
+            char label[32];
+            (void)snprintf(label, sizeof label, "<advance %" PRIu64 " ms>", advances_ms[step]);
+            trail_add(label);
+            d->tables.advance(advances_ms[step]);
+            d->compiled.advance(advances_ms[step]);
+        }
         return hold(d);
     }
     if (which >= sent) {
