@@ -27,6 +27,39 @@
 //!
 //! Every read goes through the frame's reader (docs/adr/0128): it is total, the
 //! first refusal recorded is the frame's verdict, and no read returns early.
+//!
+//! A codec's table of its value's layout (docs/adr/0180) supersedes the walker
+//! above, which stays until the generator prints the new tables: a
+//! [`CodecTable`] states where each field is in the value and how it is on
+//! the wire, one row per field, and one decoder and one encoder, generic over
+//! nothing, read and write every table, reaching each field by its offset
+//! through a place whose layout the runtime states ([`Maybe`],
+//! [`FrameBytes`], [`FrameText`], [`FrameSlice`], the containers of
+//! `sce-portable-bytes`). A type is read and written through the safe entry
+//! points ([`read`], [`read_hooked`], [`read_in_place`], [`write`],
+//! [`measure`]) over its [`TableLayout`], which generated code alone
+//! implements. [`Bits`], [`Gate`] and [`Source`] are the vocabulary of both:
+//! in a [`CodecTable`] a [`Source::Row`] names the slot of the walker's frame
+//! a row keeps its number at ([`CodecRow::keep`]).
+
+mod entry;
+mod layout;
+mod rows;
+mod walker;
+#[cfg(test)]
+mod walker_tests;
+
+pub use self::entry::{
+    measure, read, read_hooked, read_in_place, write, ChainHookOf, ErasedSink, NoHook, ShownEntry,
+    TableHook,
+};
+pub use self::layout::{
+    FrameBytes, FrameSlice, FrameText, Maybe, StatedContainer, StatedScalar, TableLayout,
+};
+pub use self::rows::{
+    Bound, CodecRow, CodecTable, Count, Derivation, DerivedFrom, Form, Held, Order, Presence,
+    Scalar, TableForm, TableKey, KEPT_NUMBERS, SHOWN_ENTRY_ALIGN, SHOWN_ENTRY_BYTES,
+};
 
 use crate::chain::{close_chain, take_one, ChainEnd};
 use crate::codec::{push_keeping, CodecError, NoKinds, SceSink};
@@ -37,14 +70,18 @@ use crate::storage::HeldList;
 /// walker keeps while it reads one.
 pub const TABLE_ROWS: usize = 32;
 
-/// The most inputs a row hands the body it reads ([`Read::Body`]).
+/// The most inputs a row hands the body it reads ([`Read::Body`]; of a
+/// [`CodecTable`], [`Form::Nested`] and [`Form::List`]).
 pub const ROW_INPUTS: usize = 4;
 
 /// Where the number a [`Bits`] reads is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
-    /// The number the row at this index read: a row before the one that reads
-    /// it, which [`FieldTable::new`] checks.
+    /// In a [`FieldTable`], the number the row at this index read: a row before
+    /// the one that reads it, which [`FieldTable::new`] checks. In a
+    /// [`CodecTable`], the number kept at this slot of the walker's frame
+    /// ([`CodecRow::keep`]) by a row before the one that reads it, which
+    /// [`CodecTable::new`] checks.
     Row(u8),
     /// The input at this index the codec is handed (a `<sce:flag-input>`), zero
     /// where the codec is handed fewer.

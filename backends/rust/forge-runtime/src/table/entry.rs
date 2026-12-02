@@ -1,0 +1,303 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+//! The safe face of the interpreter (docs/adr/0180, D3): the entry points a
+//! type that has a table is read and written through, the sink adapter that
+//! hands the one encoder any sink, and the hook a read shows a chain's entries
+//! to.
+//!
+//! Each entry point is generic over the type and `#[inline(always)]`, a few
+//! instructions around one call of the walker, which is generic over nothing;
+//! a generated method of a table codec is one call of an entry point, so no
+//! symbol of a table codec's own is left in an image.
+
+use core::marker::PhantomData;
+use core::mem::MaybeUninit;
+use core::ptr::NonNull;
+
+use super::layout::TableLayout;
+use super::rows::TableKey;
+use super::walker;
+use crate::codec::{CodecError, SceSink};
+use crate::reader::SceReader;
+use crate::records::{ChainHook, ChainSite, EntryRefused};
+
+/// What a read shows each entry of a chain to, object safe so the one decoder
+/// takes any (docs/adr/0180, D3): the chain's site, the bytes the entry
+/// occupies in the frame and the entry as the read decoded it, whose typed
+/// reading [`ShownEntry::as_view`] checks. An `Err` refuses the frame there,
+/// its verdict `ChainEntryRefused`.
+pub trait TableHook<'f> {
+    /// Whether the scan judges the entries of a chain that states its
+    /// admission before this hook is shown them (docs/adr/0173 decision 5):
+    /// true for a participant of the traffic, false for an observer of it.
+    fn admits(&self) -> bool {
+        true
+    }
+
+    /// Admit or refuse one entry of the chain `site`.
+    fn entry(
+        &mut self,
+        site: ChainSite,
+        bytes: &'f [u8],
+        entry: ShownEntry<'_, 'f>,
+    ) -> Result<(), EntryRefused>;
+}
+
+/// The hook of a read with none: every entry admitted.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct NoHook;
+
+impl<'f> TableHook<'f> for NoHook {
+    fn entry(
+        &mut self,
+        _site: ChainSite,
+        _bytes: &'f [u8],
+        _entry: ShownEntry<'_, 'f>,
+    ) -> Result<(), EntryRefused> {
+        Ok(())
+    }
+}
+
+/// An entry a hook is shown: a value of the type whose table's key it carries,
+/// borrowed for `'e`, whose borrows of the frame live for `'f`.
+#[derive(Clone, Copy)]
+pub struct ShownEntry<'e, 'f> {
+    key: &'static TableKey,
+    value: NonNull<u8>,
+    lent: PhantomData<(&'e (), fn(&'f ()) -> &'f ())>,
+}
+
+impl<'e, 'f> ShownEntry<'e, 'f> {
+    /// The entry `entry`, shown as its table's key says it is.
+    pub fn of<E: TableLayout<'f>>(entry: &'e E) -> Self {
+        Self {
+            key: E::TABLE.key(),
+            value: NonNull::from(entry).cast(),
+            lent: PhantomData,
+        }
+    }
+
+    /// The key of the entry's type.
+    pub fn key(&self) -> &'static TableKey {
+        self.key
+    }
+
+    /// The entry as an `E`, where `E`'s table's key is the entry's: the cast a
+    /// hook makes is checked against the key, not trusted. `None` for an entry
+    /// of another type. Borrowed for as long as the entry is shown; what a hook
+    /// keeps past the call is the entry's bytes, lent for `'f`.
+    pub fn as_view<E: TableLayout<'f>>(&self) -> Option<&E> {
+        if E::TABLE.key() != self.key {
+            return None;
+        }
+        // SAFETY: a key names one type, the one the generator stated it for
+        // (its document's digest, its codec's name and its form), and the
+        // entry is a value of the type whose key it carries, borrowed for
+        // `'e`, which outlives this borrow of the entry, and whose frame lives
+        // for `'f`.
+        Some(unsafe { self.value.cast::<E>().as_ref() })
+    }
+}
+
+/// A [`TableHook`] that shows a typed [`ChainHook`] each entry of type `E`:
+/// the hook a read takes from a consumer's typed one, one instance per hook
+/// type and entry type, as a printed read asks one impl of a hook per entry
+/// type it shows. An entry of another type is admitted, as `()` admits it.
+pub struct ChainHookOf<'h, H, E> {
+    hook: &'h mut H,
+    entry: PhantomData<fn(&E)>,
+}
+
+impl<'h, H, E> ChainHookOf<'h, H, E> {
+    /// The table hook of `hook`.
+    pub fn new(hook: &'h mut H) -> Self {
+        Self {
+            hook,
+            entry: PhantomData,
+        }
+    }
+}
+
+impl<'f, H: ChainHook<'f, E>, E: TableLayout<'f>> TableHook<'f> for ChainHookOf<'_, H, E> {
+    fn admits(&self) -> bool {
+        H::ADMITS
+    }
+
+    fn entry(
+        &mut self,
+        site: ChainSite,
+        bytes: &'f [u8],
+        entry: ShownEntry<'_, 'f>,
+    ) -> Result<(), EntryRefused> {
+        match entry.as_view::<E>() {
+            Some(typed) => self.hook.entry(site, typed, bytes),
+            None => Ok(()),
+        }
+    }
+}
+
+/// Any sink `K`, presented as the sink the one encoder writes through
+/// (docs/adr/0180, D3): where `K` refuses a write with an error of its own, the
+/// error is kept aside and the encoder is answered `BufferOverflow`, which ends
+/// the write, and the entry point hands the error kept back to its caller.
+/// One instance per sink type an image writes into; the encoder is one.
+pub struct ErasedSink<'k, K: SceSink> {
+    sink: &'k mut K,
+    kept: Option<K::Error>,
+}
+
+impl<'k, K: SceSink> ErasedSink<'k, K> {
+    /// The sink `sink`, presented to the encoder.
+    pub fn new(sink: &'k mut K) -> Self {
+        Self { sink, kept: None }
+    }
+
+    /// The error `K` refused a write with, where it refused one.
+    pub fn into_kept(self) -> Option<K::Error> {
+        self.kept
+    }
+
+    /// `result` of a write of `K`, its error kept aside.
+    fn keep(&mut self, result: Result<(), K::Error>) -> Result<(), CodecError> {
+        match result {
+            Ok(()) => Ok(()),
+            Err(refused) => {
+                self.kept = Some(refused);
+                Err(CodecError::BufferOverflow)
+            }
+        }
+    }
+}
+
+impl<K: SceSink> SceSink for ErasedSink<'_, K> {
+    type Error = CodecError;
+
+    fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), CodecError> {
+        let written = self.sink.write_bytes(bytes);
+        self.keep(written)
+    }
+
+    fn position(&self) -> usize {
+        self.sink.position()
+    }
+
+    fn write_u8(&mut self, b: u8) -> Result<(), CodecError> {
+        let written = self.sink.write_u8(b);
+        self.keep(written)
+    }
+
+    fn write_vle_inner(&mut self, value: u64, max_bits: u32) -> Result<(), CodecError> {
+        let written = self.sink.write_vle_inner(value, max_bits);
+        self.keep(written)
+    }
+}
+
+/// Read a `T` from `reader`, made where the call puts it: every read total, the
+/// first refusal recorded in the reader the frame's verdict (docs/adr/0128).
+#[inline(always)]
+pub fn read<'f, T: TableLayout<'f>>(reader: &mut SceReader<'f>) -> T {
+    read_hooked(reader, &mut NoHook)
+}
+
+/// [`read`], every chain the read reaches shown to `hook`.
+#[inline(always)]
+pub fn read_hooked<'f, T: TableLayout<'f>>(
+    reader: &mut SceReader<'f>,
+    hook: &mut dyn TableHook<'f>,
+) -> T {
+    let () = T::LAID_OUT;
+    const {
+        assert!(
+            T::TABLE.decodable(),
+            "a type a frame is read into holds no lent list"
+        )
+    };
+    let mut value = MaybeUninit::<T>::uninit();
+    // SAFETY: `T::TABLE` states `T` (`TableLayout`'s contract, its size and
+    // alignment checked by `LAID_OUT`), and the place is a `T`'s, uninitialised;
+    // the decoder writes every field of it on every path, so it is a `T` once
+    // the decoder returns, and the borrows it writes are of `reader`'s `'f`.
+    unsafe {
+        walker::decode(
+            T::TABLE,
+            reader,
+            NonNull::from(&mut value).cast(),
+            &[],
+            hook,
+        );
+        value.assume_init()
+    }
+}
+
+/// Read `value` over from `reader` (docs/adr/0175): the value held before is
+/// dropped in place first, and the read writes every field again. Where an
+/// unwind leaves the walker, the process aborts rather than leave the caller a
+/// value it has dropped; the walker holds no operation that unwinds, so this
+/// is the drop of a field, which no stated place has.
+#[inline(always)]
+pub fn read_in_place<'f, T: TableLayout<'f>>(reader: &mut SceReader<'f>, value: &mut T) {
+    let () = T::LAID_OUT;
+    const {
+        assert!(
+            T::TABLE.decodable(),
+            "a type a frame is read into holds no lent list"
+        )
+    };
+    let place = NonNull::from(value);
+    let guard = AbortOnUnwind;
+    // SAFETY: `place` is a live `T`, borrowed uniquely, dropped once here; the
+    // decoder then writes every field of it on every path, so it is a `T` again
+    // when this returns, and nothing reads it between.
+    unsafe {
+        core::ptr::drop_in_place(place.as_ptr());
+        walker::decode(T::TABLE, reader, place.cast(), &[], &mut NoHook);
+    }
+    core::mem::forget(guard);
+}
+
+/// What [`read_in_place`] holds while the value it reads over is dropped: its
+/// drop runs only on an unwind, and panics there, which an unwind turns into an
+/// abort.
+struct AbortOnUnwind;
+
+impl Drop for AbortOnUnwind {
+    #[allow(
+        clippy::panic,
+        reason = "a panic in a drop during an unwind aborts, which a value read over in place must"
+    )]
+    fn drop(&mut self) {
+        panic!("a value read over in place was left dropped by an unwind; aborting");
+    }
+}
+
+/// Write `value` into `sink`: every refusal the encode states is made before
+/// the first byte, so a refused value leaves the sink untouched (docs/adr/0065);
+/// a refusal of the sink's own is handed back as the `CodecError` it converts
+/// to.
+#[inline(always)]
+pub fn write<'f, T, K>(value: &T, sink: &mut K) -> Result<(), CodecError>
+where
+    T: TableLayout<'f>,
+    K: SceSink,
+    CodecError: From<K::Error>,
+{
+    let () = T::LAID_OUT;
+    let mut erased = ErasedSink::new(sink);
+    // SAFETY: `T::TABLE` states `T`, and `value` is a `T`, which the encoder
+    // reads and does not write.
+    let written = unsafe { walker::encode(T::TABLE, NonNull::from(value).cast(), &mut erased) };
+    match (written, erased.into_kept()) {
+        (Err(_), Some(refused)) => Err(CodecError::from(refused)),
+        (written, _) => written,
+    }
+}
+
+/// The bytes `value` is written as, or the refusal its encode makes, with
+/// nothing written anywhere.
+#[inline(always)]
+pub fn measure<'f, T: TableLayout<'f>>(value: &T) -> Result<usize, CodecError> {
+    let () = T::LAID_OUT;
+    // SAFETY: as `write`'s.
+    unsafe { walker::measure(T::TABLE, NonNull::from(value).cast()) }
+}

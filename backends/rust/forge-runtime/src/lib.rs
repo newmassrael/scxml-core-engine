@@ -84,7 +84,9 @@ pub mod reader;
 pub mod records;
 pub mod storage;
 /// A cold codec read as a table of its fields by one walker, and a cold chain by
-/// a table of its rule (docs/adr/0155), re-exported from [`codec`].
+/// a table of its rule (docs/adr/0155), re-exported from [`codec`]; and a codec
+/// read and written by one interpreter over the table of its value's layout
+/// (docs/adr/0180), which supersedes that walker.
 pub mod table;
 /// The fence of a text template's untrusted hole (docs/adr/0087, section 3.1):
 /// every marker removed from the value, in place, with no allocator.
@@ -122,6 +124,15 @@ pub use sce_portable_bytes as portable;
 
 #[cfg(feature = "alloc")]
 pub mod procedure;
+
+/// What generated code alone names (docs/adr/0180, D3).
+#[doc(hidden)]
+pub mod __private {
+    /// The supertrait of [`crate::table::TableLayout`], which seals it: a type
+    /// states its layout to the runtime's interpreter only where the generator
+    /// printed its table and the assertions that hold the table to the type.
+    pub trait Sealed {}
+}
 
 #[cfg(test)]
 mod smoke_tests {

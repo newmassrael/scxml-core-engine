@@ -1,0 +1,435 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+//! The places a codec's table writes, each of a layout this runtime states
+//! (docs/adr/0180, D2), and the trait a type that has a table implements.
+//!
+//! - [`Maybe`]: a field that may be absent, its presence flag first and its
+//!   value initialised exactly where the flag is set. `core`'s `Option<T>` has
+//!   a layout the compiler chooses, so no table could state where its presence
+//!   lies.
+//! - [`FrameSlice`], [`FrameBytes`] and [`FrameText`]: a run lent by the
+//!   frame a view is read from, or by the sender that fills a codec's parts, as
+//!   a pointer and a count with the lifetime of what they borrow, since a Rust
+//!   slice's layout is not stable.
+//! - [`TableLayout`]: a type and its table, implemented by generated code alone.
+
+use core::fmt;
+use core::marker::PhantomData;
+use core::mem::{ManuallyDrop, MaybeUninit};
+use core::ptr::NonNull;
+
+#[cfg(feature = "alloc")]
+use sce_portable_bytes::Heap;
+use sce_portable_bytes::{BoundedList, Inline, SceString};
+
+use super::rows::{CodecTable, Held, Scalar};
+
+/// A field that may be absent: its flag first, `#[repr(C)]`, and its value
+/// initialised exactly where the flag is set (docs/adr/0180, D2). The has-bit
+/// and value of a table-driven runtime, read and written as an `Option`
+/// through [`Self::as_option`], [`Self::into_option`], [`Self::set`] and
+/// [`Self::take`], and dropped, cloned, compared and formatted as one.
+#[repr(C)]
+pub struct Maybe<T> {
+    present: bool,
+    value: MaybeUninit<T>,
+}
+
+impl<T> Maybe<T> {
+    /// The offset of the value from the flag: what a table's gated row states
+    /// as its `value_at`.
+    pub const VALUE_OFFSET: usize = core::mem::offset_of!(Self, value);
+
+    /// No value.
+    pub const fn none() -> Self {
+        Self {
+            present: false,
+            value: MaybeUninit::uninit(),
+        }
+    }
+
+    /// `value`.
+    pub const fn some(value: T) -> Self {
+        Self {
+            present: true,
+            value: MaybeUninit::new(value),
+        }
+    }
+
+    /// Whether it holds a value.
+    pub const fn is_some(&self) -> bool {
+        self.present
+    }
+
+    /// Whether it holds none.
+    pub const fn is_none(&self) -> bool {
+        !self.present
+    }
+
+    /// The value, read as an `Option`.
+    pub fn as_option(&self) -> Option<&T> {
+        if self.present {
+            // SAFETY: the value is initialised where the flag is set.
+            Some(unsafe { self.value.assume_init_ref() })
+        } else {
+            None
+        }
+    }
+
+    /// The value, written as an `Option`.
+    pub fn as_option_mut(&mut self) -> Option<&mut T> {
+        if self.present {
+            // SAFETY: the value is initialised where the flag is set.
+            Some(unsafe { self.value.assume_init_mut() })
+        } else {
+            None
+        }
+    }
+
+    /// The value, taken as an `Option`.
+    pub fn into_option(self) -> Option<T> {
+        let held = ManuallyDrop::new(self);
+        if held.present {
+            // SAFETY: the value is initialised where the flag is set, and the
+            // `Maybe` is not dropped, so the value moves out once.
+            Some(unsafe { held.value.assume_init_read() })
+        } else {
+            None
+        }
+    }
+
+    /// Hold `value`, the value held before dropped.
+    pub fn set(&mut self, value: T) {
+        drop(self.take());
+        self.value = MaybeUninit::new(value);
+        self.present = true;
+    }
+
+    /// The value, taken, none left.
+    pub fn take(&mut self) -> Option<T> {
+        if self.present {
+            self.present = false;
+            // SAFETY: the value was initialised where the flag was set, and the
+            // flag is cleared, so it moves out once.
+            Some(unsafe { self.value.assume_init_read() })
+        } else {
+            None
+        }
+    }
+}
+
+impl<T> Drop for Maybe<T> {
+    fn drop(&mut self) {
+        if self.present {
+            // SAFETY: the value is initialised where the flag is set.
+            unsafe { self.value.assume_init_drop() }
+        }
+    }
+}
+
+impl<T> Default for Maybe<T> {
+    fn default() -> Self {
+        Self::none()
+    }
+}
+
+impl<T: Clone> Clone for Maybe<T> {
+    fn clone(&self) -> Self {
+        match self.as_option() {
+            Some(value) => Self::some(value.clone()),
+            None => Self::none(),
+        }
+    }
+}
+
+impl<T: PartialEq> PartialEq for Maybe<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_option() == other.as_option()
+    }
+}
+
+impl<T: Eq> Eq for Maybe<T> {}
+
+impl<T: fmt::Debug> fmt::Debug for Maybe<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(&self.as_option(), f)
+    }
+}
+
+impl<T> From<Option<T>> for Maybe<T> {
+    fn from(value: Option<T>) -> Self {
+        match value {
+            Some(value) => Self::some(value),
+            None => Self::none(),
+        }
+    }
+}
+
+impl<T> From<Maybe<T>> for Option<T> {
+    fn from(value: Maybe<T>) -> Self {
+        value.into_option()
+    }
+}
+
+/// A run of `T` lent for `'a`: a pointer and a count, `#[repr(C)]`
+/// (docs/adr/0180, D2). A byte string a view reads is one of the frame's bytes
+/// ([`FrameBytes`]); a list a sender fills a codec's parts with is one of its
+/// entries' parts.
+#[repr(C)]
+pub struct FrameSlice<'a, T> {
+    ptr: NonNull<T>,
+    len: usize,
+    lent: PhantomData<&'a [T]>,
+}
+
+/// The bytes of a frame, lent for `'f`.
+pub type FrameBytes<'f> = FrameSlice<'f, u8>;
+
+impl<'a, T> FrameSlice<'a, T> {
+    /// The run `entries`.
+    pub const fn new(entries: &'a [T]) -> Self {
+        Self {
+            // SAFETY: a slice's pointer is never null.
+            ptr: unsafe { NonNull::new_unchecked(entries.as_ptr().cast_mut()) },
+            len: entries.len(),
+            lent: PhantomData,
+        }
+    }
+
+    /// The empty run.
+    pub const fn empty() -> Self {
+        Self::new(&[])
+    }
+
+    /// The run, as the slice it was made from.
+    pub fn as_slice(&self) -> &'a [T] {
+        // SAFETY: the pointer and the count are a slice's, borrowed for `'a`.
+        unsafe { core::slice::from_raw_parts(self.ptr.as_ptr(), self.len) }
+    }
+
+    /// How many entries the run holds.
+    pub const fn len(&self) -> usize {
+        self.len
+    }
+
+    /// Whether the run holds none.
+    pub const fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// The run's first entry, as a byte address, and its count: how the encode
+    /// reads a run whose entry it knows by its table alone.
+    pub(crate) fn raw_parts(&self) -> (NonNull<u8>, usize) {
+        (self.ptr.cast(), self.len)
+    }
+}
+
+impl<T> Clone for FrameSlice<'_, T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for FrameSlice<'_, T> {}
+
+impl<T> Default for FrameSlice<'_, T> {
+    fn default() -> Self {
+        Self::empty()
+    }
+}
+
+impl<T: PartialEq> PartialEq for FrameSlice<'_, T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl<T: Eq> Eq for FrameSlice<'_, T> {}
+
+impl<T: fmt::Debug> fmt::Debug for FrameSlice<'_, T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(self.as_slice(), f)
+    }
+}
+
+impl<'a, T> From<&'a [T]> for FrameSlice<'a, T> {
+    fn from(entries: &'a [T]) -> Self {
+        Self::new(entries)
+    }
+}
+
+impl<T> core::ops::Deref for FrameSlice<'_, T> {
+    type Target = [T];
+
+    fn deref(&self) -> &[T] {
+        self.as_slice()
+    }
+}
+
+// SAFETY: a run lends its entries shared, as `&'a [T]` does.
+unsafe impl<T: Sync> Send for FrameSlice<'_, T> {}
+// SAFETY: as above.
+unsafe impl<T: Sync> Sync for FrameSlice<'_, T> {}
+
+/// A text of a frame, lent for `'f`: its UTF-8 bytes, `#[repr(C)]` over
+/// [`FrameBytes`].
+#[repr(C)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub struct FrameText<'f> {
+    bytes: FrameBytes<'f>,
+}
+
+impl<'f> FrameText<'f> {
+    /// The text `text`.
+    pub const fn new(text: &'f str) -> Self {
+        Self {
+            bytes: FrameSlice::new(text.as_bytes()),
+        }
+    }
+
+    /// The text, as the `str` it was made from.
+    pub fn as_str(&self) -> &'f str {
+        // SAFETY: the bytes are a `str`'s, made by `new` alone.
+        unsafe { core::str::from_utf8_unchecked(self.bytes.as_slice()) }
+    }
+}
+
+impl fmt::Debug for FrameText<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(self.as_str(), f)
+    }
+}
+
+impl core::ops::Deref for FrameText<'_> {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+/// A type a [`Scalar`] place states: the place of a number of its kind.
+///
+/// # Safety
+///
+/// [`Self::SCALAR`] is the scalar whose writes produce a valid value of the
+/// type at its place.
+pub unsafe trait StatedScalar: Copy {
+    /// The scalar the type is.
+    const SCALAR: Scalar;
+}
+
+macro_rules! stated_int {
+    ($($t:ty),*) => {$(
+        // SAFETY: an integer of its size takes every bit pattern of it.
+        unsafe impl StatedScalar for $t {
+            const SCALAR: Scalar = Scalar::Int { bytes: core::mem::size_of::<$t>() as u8 };
+        }
+    )*};
+}
+
+stated_int!(u8, u16, u32, u64, i8, i16, i32, i64);
+
+// SAFETY: the walker writes a `bool` as one.
+unsafe impl StatedScalar for bool {
+    const SCALAR: Scalar = Scalar::Bool;
+}
+
+// SAFETY: a float takes every bit pattern of its width.
+unsafe impl StatedScalar for f32 {
+    const SCALAR: Scalar = Scalar::Float { bytes: 4 };
+}
+
+// SAFETY: as above.
+unsafe impl StatedScalar for f64 {
+    const SCALAR: Scalar = Scalar::Float { bytes: 8 };
+}
+
+/// A container whose layout this runtime or `sce-portable-bytes` states, and
+/// how a table's row holds it (docs/adr/0180, D2). A profile that answers for a
+/// field with a container of its own implements no such trait, so a table's
+/// layout impl bounded by it does not compile at that profile, whose build
+/// names the codec printed.
+///
+/// # Safety
+///
+/// [`Self::HELD`] is how the type is laid out: its storage and its `N`.
+pub unsafe trait StatedContainer {
+    /// How a row holds the type.
+    const HELD: Held;
+}
+
+// SAFETY: an inline list is laid out as `sce_portable_bytes::raw` states,
+// with `N` slots.
+unsafe impl<T, const N: usize> StatedContainer for BoundedList<T, N, Inline> {
+    const HELD: Held = Held::Inline { capacity: N };
+}
+
+// SAFETY: a text is its byte string, `#[repr(transparent)]`.
+unsafe impl<const N: usize> StatedContainer for SceString<N, Inline> {
+    const HELD: Held = Held::Inline { capacity: N };
+}
+
+// SAFETY: a heap list is laid out as `sce_portable_bytes::raw` states, of at
+// most `N` elements.
+#[cfg(feature = "alloc")]
+unsafe impl<T, const N: usize> StatedContainer for BoundedList<T, N, Heap> {
+    const HELD: Held = Held::Heap { capacity: N };
+}
+
+// SAFETY: a text is its byte string, `#[repr(transparent)]`.
+#[cfg(feature = "alloc")]
+unsafe impl<const N: usize> StatedContainer for SceString<N, Heap> {
+    const HELD: Held = Held::Heap { capacity: N };
+}
+
+// SAFETY: a run is laid out as `FrameSlice`, `#[repr(C)]`.
+unsafe impl<T> StatedContainer for FrameSlice<'_, T> {
+    const HELD: Held = Held::Frame;
+}
+
+// SAFETY: a text of a frame is its bytes, `#[repr(C)]`.
+unsafe impl StatedContainer for FrameText<'_> {
+    const HELD: Held = Held::Frame;
+}
+
+/// A type whose layout a codec's table states, and that table: the owned type
+/// at a profile, the view and the parts of a codec (docs/adr/0180, D3).
+/// Implemented by generated code alone: the trait is `unsafe`, and its
+/// supertrait is in the runtime's `__private` module, which only generated code
+/// names. It is parameterised by the frame's lifetime, and a type that borrows
+/// implements it for its own lifetime alone, so a safe read cannot answer a
+/// view that outlives its frame.
+///
+/// # Safety
+///
+/// [`Self::TABLE`] states the type: its offsets are the type's own
+/// (`core::mem::offset_of!`), the place at each offset has the type its row's
+/// form writes, no field of the type is outside the table, and every place a
+/// row lends (`Held::Frame`) borrows for `'f`. The generated impl discharges
+/// the second with a `const` of type `fn(&Self) -> &P` per row and the third
+/// with an exhaustive destructure of `Self`; the size, the alignment and the
+/// offsets are checked by [`CodecTable::new`] and [`Self::LAID_OUT`].
+pub unsafe trait TableLayout<'f>: crate::__private::Sealed + Sized {
+    /// The type's table.
+    const TABLE: &'static CodecTable;
+
+    /// The table states the type's size and alignment: named by every entry
+    /// point, so a type whose table does not is a build error where it is read
+    /// or written.
+    #[doc(hidden)]
+    const LAID_OUT: () = laid_out(
+        Self::TABLE,
+        core::mem::size_of::<Self>(),
+        core::mem::align_of::<Self>(),
+    );
+}
+
+/// Check that `table` states a type of `size` bytes at `align`.
+const fn laid_out(table: &CodecTable, size: usize, align: usize) {
+    assert!(
+        table.layout().size() == size && table.layout().align() == align,
+        "a codec's table states its type's size and alignment"
+    );
+}

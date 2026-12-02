@@ -1,0 +1,998 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+
+//! A codec's table: the layout of its value and its wire, one row per field in
+//! wire order, `static` data read and written by the runtime's one decoder and
+//! one encoder (docs/adr/0180, D2 and D3).
+//!
+//! A row says where its field is in the value (an offset and the kind of place
+//! there, [`Form`]), how it is on the wire, whether it is there
+//! ([`Presence`]), the number it keeps for the rows after it, and what its
+//! encode derives into it ([`Derivation`]). The numbers a row reads are bit
+//! ranges ([`Bits`]) of a number an earlier row kept, at one of the walker's
+//! [`KEPT_NUMBERS`] slots, or of an input the codec is handed
+//! ([`Source::Input`]).
+//!
+//! A table is checked when it is made ([`CodecTable::new`], in the `static`
+//! that holds it), so a table that breaks a rule of the walker does not
+//! compile: every number a row reads is one a row before it kept, every place
+//! lies inside the value at its alignment and no two places overlap, every
+//! form is one the walker reads, and every bound of the walker's frame holds.
+
+use core::alloc::Layout;
+
+use sce_portable_bytes::raw;
+
+use super::layout::FrameSlice;
+use super::{Bits, Gate, Source, ROW_INPUTS};
+
+/// How many numbers the walker keeps for the rows after the ones that read
+/// them: the slots a row's [`CodecRow::keep`] names. A codec that keeps more is
+/// printed (docs/adr/0180, D1).
+pub const KEPT_NUMBERS: usize = 16;
+
+/// The most bytes of an entry read and not held: a list's entry past what its
+/// storage holds (docs/adr/0077 §7) is read into a place of this many bytes in
+/// the walker's frame and dropped there. A list whose entries are larger, and
+/// whose storage holds fewer than its bound, is printed (docs/adr/0180, D1).
+pub const SHOWN_ENTRY_BYTES: usize = 256;
+
+/// The alignment of the place [`SHOWN_ENTRY_BYTES`] measures.
+pub const SHOWN_ENTRY_ALIGN: usize = 16;
+
+/// Which of a codec's value types a table states (docs/adr/0180, D2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TableForm {
+    /// The owned type at the storage profile `profile` names: one document's
+    /// codec at two profiles is two types of two layouts, and two keys.
+    Owned {
+        /// The profile's name.
+        profile: &'static str,
+    },
+    /// The view a frame is read as.
+    View,
+    /// The parts a sender fills (docs/adr/0180, D5), which an encode alone
+    /// reads.
+    Parts,
+}
+
+/// The identity of the type a table states: the digest of its document
+/// (docs/adr/0174, D2), its codec's name and its form. A key, not an address,
+/// names a type, since Rust promises no distinct address to two equal
+/// constants (docs/adr/0180, D3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TableKey {
+    /// The document's digest, its `SCE_DOCUMENT_DIGEST`.
+    pub document: u64,
+    /// The codec's name in its document.
+    pub codec: &'static str,
+    /// Which of the codec's types it is.
+    pub form: TableForm,
+}
+
+/// The order of the bytes of a fixed integer on the wire.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Order {
+    /// The most significant byte first.
+    Big,
+    /// The least significant byte first.
+    Little,
+    /// The target's own order: a native field.
+    Native,
+}
+
+/// A place that holds one number: what a row of a number writes its number
+/// into.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scalar {
+    /// An integer of `bytes` bytes, 1, 2, 4 or 8, signed or unsigned: the low
+    /// bytes of the number.
+    Int {
+        /// The integer's size.
+        bytes: u8,
+    },
+    /// A `bool`: whether the number is not zero.
+    Bool,
+    /// An IEEE float of `bytes` bytes, 4 or 8, as the bits of its width.
+    Float {
+        /// The float's size.
+        bytes: u8,
+    },
+    /// A declared enum, `#[repr(uN)]` of `bytes` bytes with explicit
+    /// discriminants: the number is written only where `values` holds it, and
+    /// otherwise the read refuses it as `UndeclaredEnumValue` (docs/adr/0099)
+    /// and writes `total`, the value a total read answers. An enum of an open
+    /// set is its carrier's integer, [`Scalar::Int`].
+    Enum {
+        /// The carrier's size.
+        bytes: u8,
+        /// The declared values, ascending.
+        values: &'static [u64],
+        /// The value a refused read writes: one of `values`.
+        total: u64,
+    },
+}
+
+/// Where the count of a byte string's bytes, a text's bytes, a list's entries
+/// or a nested body's bytes is read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Count {
+    /// A number an earlier row kept, and what the count is beside it
+    /// (`sce:length-arith`): the count is `of + plus`, and one the arithmetic
+    /// takes below zero is refused.
+    Kept {
+        /// The number.
+        of: Bits,
+        /// What the count adds to it.
+        plus: i8,
+    },
+    /// A ZInt held to `bits` (16, 32 or 64) right before the field, which the
+    /// row reads and writes itself.
+    Prefix {
+        /// The width the ZInt is held to.
+        bits: u8,
+    },
+    /// A count the document fixes.
+    Fixed(u64),
+    /// Every byte left in the frame; of a list, entries up to the frame's end.
+    Rest,
+}
+
+/// The fewest and the most a count may be (docs/adr/0077; docs/adr/0065 §6, R7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Bound {
+    /// The fewest.
+    pub least: u64,
+    /// The most.
+    pub most: u64,
+}
+
+impl Bound {
+    /// The bound of `least` to `most`.
+    pub const fn new(least: u64, most: u64) -> Self {
+        Self { least, most }
+    }
+
+    /// The bound of none to `most`.
+    pub const fn most(most: u64) -> Self {
+        Self { least: 0, most }
+    }
+}
+
+/// Where a byte string, a text or a list keeps what it holds: a type whose
+/// layout this runtime or `sce-portable-bytes` states (docs/adr/0180, D2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Held {
+    /// Lent by the frame or by the sender: a byte string as a
+    /// [`super::FrameBytes`], a text as a [`super::FrameText`], a list as a
+    /// [`super::FrameSlice`] of its entries, which an encode alone reads.
+    Frame,
+    /// `SceBytes`, `SceString` or `BoundedList` at the `Inline` storage, of
+    /// `capacity` elements (its `N`).
+    Inline {
+        /// The storage's `N`.
+        capacity: usize,
+    },
+    /// `SceBytes`, `SceString` or `BoundedList` at the `Heap` storage, of at
+    /// most `capacity` elements (its `N`).
+    #[cfg(feature = "alloc")]
+    Heap {
+        /// The storage's `N`.
+        capacity: usize,
+    },
+}
+
+impl Held {
+    /// The layout of the place that holds elements of `element`'s layout this
+    /// way; `None` where none can.
+    const fn layout(self, element: Layout) -> Option<Layout> {
+        match self {
+            Held::Frame => Some(Layout::new::<FrameSlice<'static, u8>>()),
+            Held::Inline { capacity } => raw::inline_layout(element, capacity),
+            #[cfg(feature = "alloc")]
+            Held::Heap { .. } => Some(raw::HEAP_LAYOUT),
+        }
+    }
+
+    /// How many elements the place holds; `u64::MAX` for a lent one.
+    const fn capacity(self) -> u64 {
+        match self {
+            Held::Frame => u64::MAX,
+            Held::Inline { capacity } => capacity as u64,
+            #[cfg(feature = "alloc")]
+            Held::Heap { capacity } => capacity as u64,
+        }
+    }
+
+    /// Whether the place owns an allocation its drop releases.
+    const fn allocates(self) -> bool {
+        match self {
+            Held::Frame | Held::Inline { .. } => false,
+            #[cfg(feature = "alloc")]
+            Held::Heap { .. } => true,
+        }
+    }
+}
+
+/// How a field is on the wire, and the kind of place it is written into.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Form {
+    /// An integer of `bytes` bytes (1, 2, 4 or 8) in `order`, sign-extended
+    /// where `signed` to the number the row keeps, written into `into`, or
+    /// held by no place (a flags carrier, a count, which the walker keeps in its
+    /// frame of numbers alone).
+    Fixed {
+        /// The integer's size.
+        bytes: u8,
+        /// The order of its bytes.
+        order: Order,
+        /// Whether it is two's complement.
+        signed: bool,
+        /// Its place, if the value holds it.
+        into: Option<Scalar>,
+    },
+    /// A field of a fixed layout: the bit range `of` of a number an earlier
+    /// row kept, which reads no byte. Its encode is the word's: the row that
+    /// writes the word derives the range from this row's place
+    /// ([`DerivedFrom::Value`]).
+    Bits {
+        /// The range.
+        of: Bits,
+        /// Its place.
+        into: Scalar,
+    },
+    /// A ZInt held to `bits`, 16, 32 or 64: a wider value is
+    /// `VleWidthOverflow`.
+    ZInt {
+        /// The width the ZInt is held to.
+        bits: u8,
+        /// Its place, if the value holds it.
+        into: Option<Scalar>,
+    },
+    /// A byte string of `count` bytes within `bound` (`LengthOutOfRange`
+    /// outside it), kept as `held` says.
+    Bytes {
+        /// Where the count is read.
+        count: Count,
+        /// The fewest and the most bytes.
+        bound: Bound,
+        /// Its place.
+        held: Held,
+    },
+    /// A text: [`Form::Bytes`] that are UTF-8, or `InvalidUtf8`.
+    Text {
+        /// Where the count of bytes is read.
+        count: Count,
+        /// The fewest and the most bytes.
+        bound: Bound,
+        /// Its place.
+        held: Held,
+    },
+    /// A nested codec, read by its own table into a place of its type, handed
+    /// `inputs`; where `length` is stated, it is read within that many bytes.
+    Nested {
+        /// The nested codec's table.
+        table: &'static CodecTable,
+        /// The count of bytes the body occupies, where the wire says one.
+        length: Option<Count>,
+        /// What the body is handed, at most [`ROW_INPUTS`].
+        inputs: &'static [Bits],
+    },
+    /// A list of `count` entries within `bound` (`TooManyElements` past the
+    /// most, `NeedMoreBytes` below the fewest), each read by `entry`'s table,
+    /// handed `inputs`, and kept as `held` says.
+    List {
+        /// The entry's table.
+        entry: &'static CodecTable,
+        /// Where the count of entries is read.
+        count: Count,
+        /// The fewest and the most entries.
+        bound: Bound,
+        /// Its place.
+        held: Held,
+        /// What each entry is handed, at most [`ROW_INPUTS`].
+        inputs: &'static [Bits],
+    },
+}
+
+impl Form {
+    /// Whether the value holds a place for the field: all but a number the
+    /// wire carries and the value does not hold.
+    pub(crate) const fn holds_place(self) -> bool {
+        !matches!(
+            self,
+            Form::Fixed { into: None, .. } | Form::ZInt { into: None, .. }
+        )
+    }
+
+    /// The layout of the place the form writes into; `None` where the value
+    /// holds no place for the field.
+    const fn place(self) -> Option<Layout> {
+        match self {
+            Form::Fixed {
+                into: Some(scalar), ..
+            }
+            | Form::ZInt {
+                into: Some(scalar), ..
+            }
+            | Form::Bits { into: scalar, .. } => Some(scalar_layout(scalar)),
+            Form::Fixed { into: None, .. } | Form::ZInt { into: None, .. } => None,
+            Form::Bytes { held, .. } | Form::Text { held, .. } => {
+                match held.layout(Layout::new::<u8>()) {
+                    Some(layout) => Some(layout),
+                    None => panic!("a byte string's storage is no larger than a type can be"),
+                }
+            }
+            Form::Nested { table, .. } => Some(table.layout),
+            Form::List { entry, held, .. } => match held.layout(entry.layout) {
+                Some(layout) => Some(layout),
+                None => panic!("a list's storage is no larger than a type can be"),
+            },
+        }
+    }
+}
+
+/// The layout of a scalar's place.
+const fn scalar_layout(scalar: Scalar) -> Layout {
+    match scalar {
+        Scalar::Int { bytes } | Scalar::Enum { bytes, .. } => int_layout(bytes),
+        Scalar::Bool => Layout::new::<bool>(),
+        Scalar::Float { bytes: 4 } => Layout::new::<f32>(),
+        Scalar::Float { bytes: 8 } => Layout::new::<f64>(),
+        Scalar::Float { .. } => panic!("a float is 4 or 8 bytes"),
+    }
+}
+
+/// The layout of an integer of `bytes` bytes.
+const fn int_layout(bytes: u8) -> Layout {
+    match bytes {
+        1 => Layout::new::<u8>(),
+        2 => Layout::new::<u16>(),
+        4 => Layout::new::<u32>(),
+        8 => Layout::new::<u64>(),
+        _ => panic!("an integer is 1, 2, 4 or 8 bytes"),
+    }
+}
+
+/// Whether a field is on the wire.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Presence {
+    /// Always.
+    Always,
+    /// Where `gate` is open (`sce:present-if`): a bit of a kept number, its
+    /// complement or a disjunction of such bits. The field's place is a
+    /// [`super::Maybe`] of the form's place, whose value is `value_at` bytes
+    /// past its flag (`Maybe::<P>::VALUE_OFFSET`).
+    Gated {
+        /// The gate.
+        gate: Gate,
+        /// The offset of the `Maybe`'s value from its flag.
+        value_at: usize,
+    },
+}
+
+/// What the encode computes a number of a row from (docs/adr/0058), by the
+/// index of the row it reads in the same table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DerivedFrom {
+    /// 1 where the gated field of the row is present, 0 where it is absent.
+    Present(u16),
+    /// 0 where the gated field of the row is present, 1 where it is absent: the
+    /// flag of a field present where the flag is clear.
+    Absent(u16),
+    /// The count of the byte string, the text or the list of the row, less what
+    /// its count adds to the number ([`Count::Kept`]).
+    Count(u16),
+    /// The count of bytes the nested body of the row writes, less what its
+    /// length adds to the number ([`Count::Kept`]).
+    Length(u16),
+    /// The number the place of the row holds: a field of a fixed layout
+    /// ([`Form::Bits`]) written into its word.
+    Value(u16),
+}
+
+/// A number the encode writes into the bits `shift` to `shift + width` of a
+/// row's number, computed from `from`: refused as `LengthOutOfRange` where it
+/// does not fit them, and as `InconsistentSource` where two derivations of one
+/// range disagree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Derivation {
+    /// The lowest bit of the range.
+    pub shift: u8,
+    /// The range's width, 1 to 64.
+    pub width: u8,
+    /// What it is computed from.
+    pub from: DerivedFrom,
+}
+
+/// One field of a codec's table: where it is in the value, how it is on the
+/// wire, whether it is there, the slot of the number it keeps and what its
+/// encode derives into its number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CodecRow {
+    /// The offset of the field's place in the value (`core::mem::offset_of!`);
+    /// zero where the form holds no place.
+    pub at: usize,
+    /// How it is on the wire and the kind of its place.
+    pub form: Form,
+    /// Whether it is on the wire.
+    pub presence: Presence,
+    /// The slot of the walker's frame the row's number is kept in, below
+    /// [`KEPT_NUMBERS`]: of a number, the number; of a byte string, a text or
+    /// a list, its count; of a nested body, zero.
+    pub keep: Option<u8>,
+    /// What the encode derives into the row's number.
+    pub derive: &'static [Derivation],
+}
+
+impl CodecRow {
+    /// The row of the field at `at` of the form `form`, always present,
+    /// keeping nothing and deriving nothing.
+    pub const fn new(at: usize, form: Form) -> Self {
+        Self {
+            at,
+            form,
+            presence: Presence::Always,
+            keep: None,
+            derive: &[],
+        }
+    }
+
+    /// The row present where `gate` is open, its place a `Maybe` whose value is
+    /// `value_at` bytes past its flag.
+    pub const fn gated(mut self, gate: Gate, value_at: usize) -> Self {
+        self.presence = Presence::Gated { gate, value_at };
+        self
+    }
+
+    /// The row keeping its number in the slot `slot`.
+    pub const fn keeping(mut self, slot: u8) -> Self {
+        self.keep = Some(slot);
+        self
+    }
+
+    /// The row whose encode derives `derive` into its number.
+    pub const fn deriving(mut self, derive: &'static [Derivation]) -> Self {
+        self.derive = derive;
+        self
+    }
+
+    /// The layout of the row's whole place, a `Maybe` where it is gated;
+    /// `None` where the value holds none.
+    const fn whole_place(&self) -> Option<Layout> {
+        let place = match self.form.place() {
+            Some(place) => place,
+            None => return None,
+        };
+        match self.presence {
+            Presence::Always => Some(place),
+            Presence::Gated { value_at, .. } => {
+                // `#[repr(C)]` of a `bool` and the place: the value at the
+                // place's alignment past the flag, the whole a multiple of it.
+                assert!(
+                    value_at == place.align(),
+                    "a gated field's place is a Maybe, its value at Maybe::<P>::VALUE_OFFSET"
+                );
+                let end = value_at + place.size();
+                let size = (end + place.align() - 1) & !(place.align() - 1);
+                match Layout::from_size_align(size, place.align()) {
+                    Ok(layout) => Some(layout),
+                    Err(_) => panic!("a Maybe is no larger than a type can be"),
+                }
+            }
+        }
+    }
+}
+
+/// The layout of a codec's value and its wire: the type's size and
+/// alignment, its key, its depth and its rows in wire order (docs/adr/0180,
+/// D2). Made by [`CodecTable::new`] only, which checks it, in the `static`
+/// that holds it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CodecTable {
+    key: TableKey,
+    layout: Layout,
+    depth: u16,
+    least: u64,
+    owns: bool,
+    decodable: bool,
+    rows: &'static [CodecRow],
+}
+
+impl CodecTable {
+    /// The table of the type `key` names, of `size` bytes at `align`, whose
+    /// fields are `rows` in wire order, checked:
+    ///
+    /// - every number a row reads is kept by a row before it, at a slot below
+    ///   [`KEPT_NUMBERS`], or is an input below [`ROW_INPUTS`], and a row
+    ///   hands a body at most [`ROW_INPUTS`] numbers;
+    /// - every form is one the walker reads (the widths, the bounds, the counts),
+    ///   and a scalar's place holds the number its wire carries;
+    /// - every place lies inside the value at its alignment, a gated one a
+    ///   `Maybe` of it, and no two places overlap;
+    /// - every derivation is of a row that holds what it computes from, and
+    ///   fits a number;
+    /// - a list read to the frame's end has entries of a byte or more, and a
+    ///   list whose storage holds fewer entries than its bound has entries the
+    ///   walker's frame holds ([`SHOWN_ENTRY_BYTES`]).
+    ///
+    /// A table that breaks one of these does not compile. Its depth, the
+    /// nesting the walker recurses through, is computed here from the tables
+    /// its rows name, which a cycle of tables could not be.
+    pub const fn new(key: TableKey, size: usize, align: usize, rows: &'static [CodecRow]) -> Self {
+        let layout = match Layout::from_size_align(size, align) {
+            Ok(layout) => layout,
+            Err(_) => panic!("a codec's type has a size and a power-of-two alignment"),
+        };
+        assert!(
+            size % align == 0,
+            "a codec's type's size is a multiple of its alignment"
+        );
+        let mut depth: u16 = 1;
+        let mut least: u64 = 0;
+        let mut owns = false;
+        let mut decodable = true;
+        let mut at = 0;
+        while at < rows.len() {
+            let row = &rows[at];
+            check_row(rows, at, layout);
+            let nested = match row.form {
+                Form::Nested { table, .. } | Form::List { entry: table, .. } => Some(table),
+                _ => None,
+            };
+            if let Some(table) = nested {
+                assert!(
+                    table.depth < u16::MAX,
+                    "a codec nests fewer tables than a depth counts"
+                );
+                if table.depth + 1 > depth {
+                    depth = table.depth + 1;
+                }
+                owns = owns || table.owns;
+                decodable = decodable && table.decodable;
+            }
+            match row.form {
+                Form::Bytes { held, .. } | Form::Text { held, .. } => {
+                    owns = owns || held.allocates();
+                }
+                Form::List { held, .. } => {
+                    owns = owns || held.allocates();
+                    decodable = decodable && !matches!(held, Held::Frame);
+                }
+                _ => {}
+            }
+            if matches!(row.presence, Presence::Always) {
+                least = least.saturating_add(least_bytes(row.form));
+            }
+            at += 1;
+        }
+        check_disjoint(rows);
+        Self {
+            key,
+            layout,
+            depth,
+            least,
+            owns,
+            decodable,
+            rows,
+        }
+    }
+
+    /// The key of the type the table states.
+    pub const fn key(&self) -> &TableKey {
+        &self.key
+    }
+
+    /// The size and alignment of the type the table states.
+    pub const fn layout(&self) -> Layout {
+        self.layout
+    }
+
+    /// How many tables deep a read of this one recurses, this one counted: an
+    /// image's stack bound is this times the walker's frame, plus the deepest
+    /// sink or hook method it calls.
+    pub const fn depth(&self) -> u16 {
+        self.depth
+    }
+
+    /// The fewest bytes a frame of this codec occupies.
+    pub const fn least_bytes(&self) -> u64 {
+        self.least
+    }
+
+    /// Whether a value of the type owns an allocation its drop releases: a
+    /// byte string, a text or a list at the `Heap` storage, here or in a table
+    /// it names.
+    pub const fn owns(&self) -> bool {
+        self.owns
+    }
+
+    /// Whether a frame is read into the type: false for a type that holds a
+    /// list lent by its sender ([`Held::Frame`] of a list), which an encode
+    /// alone reads.
+    pub const fn decodable(&self) -> bool {
+        self.decodable
+    }
+
+    /// The rows, in wire order.
+    pub const fn rows(&self) -> &'static [CodecRow] {
+        self.rows
+    }
+}
+
+/// The fewest bytes a field of `form` occupies on the wire.
+const fn least_bytes(form: Form) -> u64 {
+    match form {
+        Form::Fixed { bytes, .. } => bytes as u64,
+        Form::Bits { .. } => 0,
+        Form::ZInt { .. } => 1,
+        Form::Bytes { count, bound, .. } | Form::Text { count, bound, .. } => {
+            prefix_bytes(count).saturating_add(fewest(count, bound))
+        }
+        Form::Nested { table, length, .. } => match length {
+            Some(Count::Fixed(n)) => n,
+            Some(count) => prefix_bytes(count).saturating_add(table.least),
+            None => table.least,
+        },
+        Form::List {
+            entry,
+            count,
+            bound,
+            ..
+        } => prefix_bytes(count).saturating_add(fewest(count, bound).saturating_mul(entry.least)),
+    }
+}
+
+/// The byte of a ZInt prefix a count is read from, where it is one.
+const fn prefix_bytes(count: Count) -> u64 {
+    match count {
+        Count::Prefix { .. } => 1,
+        _ => 0,
+    }
+}
+
+/// The fewest a count of `count` within `bound` is.
+const fn fewest(count: Count, bound: Bound) -> u64 {
+    match count {
+        Count::Fixed(n) => n,
+        Count::Rest => 0,
+        Count::Kept { .. } | Count::Prefix { .. } => bound.least,
+    }
+}
+
+/// Whether the number `bits` reads is kept by a row before the row at `at`, or
+/// is an input the codec is handed.
+const fn reads_before(bits: Bits, rows: &[CodecRow], at: usize) -> bool {
+    match bits.from {
+        Source::Row(slot) => {
+            let mut before = 0;
+            while before < at {
+                if let Some(kept) = rows[before].keep {
+                    if kept == slot {
+                        return true;
+                    }
+                }
+                before += 1;
+            }
+            false
+        }
+        Source::Input(input) => (input as usize) < ROW_INPUTS,
+    }
+}
+
+/// Whether every number `gate` reads is kept before the row at `at`, each
+/// clause of a disjunction a flag and the disjunction of one clause or more.
+const fn gate_before(gate: Gate, rows: &[CodecRow], at: usize) -> bool {
+    match gate {
+        Gate::Always => true,
+        Gate::Set(bits) | Gate::Clear(bits) => reads_before(bits, rows, at),
+        Gate::Any(clauses) => {
+            let mut c = 0;
+            while c < clauses.len() {
+                match clauses[c] {
+                    Gate::Set(bits) | Gate::Clear(bits) => {
+                        if !reads_before(bits, rows, at) {
+                            return false;
+                        }
+                    }
+                    Gate::Always | Gate::Any(_) => return false,
+                }
+                c += 1;
+            }
+            !clauses.is_empty()
+        }
+    }
+}
+
+/// Whether every number `inputs` reads is kept before the row at `at`, and
+/// they are at most [`ROW_INPUTS`].
+const fn inputs_before(inputs: &[Bits], rows: &[CodecRow], at: usize) -> bool {
+    if inputs.len() > ROW_INPUTS {
+        return false;
+    }
+    let mut i = 0;
+    while i < inputs.len() {
+        if !reads_before(inputs[i], rows, at) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Whether a count is one the walker reads, before the row at `at`.
+const fn count_valid(count: Count, bound: Bound, rows: &[CodecRow], at: usize) -> bool {
+    bound.least <= bound.most
+        && match count {
+            Count::Kept { of, .. } => reads_before(of, rows, at),
+            Count::Prefix { bits } => matches!(bits, 16 | 32 | 64),
+            Count::Fixed(n) => {
+                if n < bound.least {
+                    false
+                } else {
+                    n <= bound.most
+                }
+            }
+            Count::Rest => true,
+        }
+}
+
+/// The most a number of `bits` bits is.
+const fn bits_most(bits: u32) -> u64 {
+    if bits >= 64 {
+        u64::MAX
+    } else {
+        (1u64 << bits) - 1
+    }
+}
+
+/// The most an integer of `bytes` bytes holds.
+const fn bytes_most(bytes: u8) -> u64 {
+    bits_most(bytes as u32 * 8)
+}
+
+/// Whether an enum's declared values are ascending, each at most `most`, and
+/// its total one of them.
+const fn enum_valid(values: &[u64], total: u64, most: u64) -> bool {
+    let mut found = false;
+    let mut v = 0;
+    while v < values.len() {
+        if values[v] > most || (v > 0 && values[v - 1] >= values[v]) {
+            return false;
+        }
+        if values[v] == total {
+            found = true;
+        }
+        v += 1;
+    }
+    found
+}
+
+/// Whether `scalar` is a place a fixed integer of `bytes` bytes is written
+/// into: an integer, an enum's carrier or a float of its width, or a `bool`.
+/// A place of the wire's own width is what the encode reads back whole.
+const fn fixed_place(scalar: Scalar, bytes: u8) -> bool {
+    match scalar {
+        Scalar::Int { bytes: held } | Scalar::Float { bytes: held } => held == bytes,
+        Scalar::Enum {
+            bytes: held,
+            values,
+            total,
+        } => held == bytes && enum_valid(values, total, bytes_most(held)),
+        Scalar::Bool => true,
+    }
+}
+
+/// Whether `scalar` is a place every number up to `most` a ZInt or a range of
+/// a word carries is written into: an integer at least as wide, an enum whose
+/// declared values its carrier and the wire hold, or a `bool`.
+const fn number_place(scalar: Scalar, most: u64) -> bool {
+    match scalar {
+        Scalar::Int { bytes } => bytes_most(bytes) >= most,
+        Scalar::Enum {
+            bytes,
+            values,
+            total,
+        } => {
+            let carrier = bytes_most(bytes);
+            enum_valid(values, total, if carrier < most { carrier } else { most })
+        }
+        Scalar::Float { .. } => false,
+        Scalar::Bool => true,
+    }
+}
+
+/// Check the row at `at` of `rows`, of a value of `value`'s layout.
+const fn check_row(rows: &[CodecRow], at: usize, value: Layout) {
+    let row = &rows[at];
+    if let Some(slot) = row.keep {
+        assert!(
+            (slot as usize) < KEPT_NUMBERS,
+            "a row keeps its number at a slot below KEPT_NUMBERS"
+        );
+    }
+    if let Presence::Gated { gate, .. } = row.presence {
+        assert!(
+            gate_before(gate, rows, at),
+            "a row's gate reads numbers kept before it, each clause a flag"
+        );
+    }
+    match row.form {
+        Form::Fixed { bytes, into, .. } => {
+            assert!(
+                matches!(bytes, 1 | 2 | 4 | 8),
+                "a fixed integer is 1, 2, 4 or 8 bytes"
+            );
+            if let Some(scalar) = into {
+                assert!(
+                    fixed_place(scalar, bytes),
+                    "a fixed integer's place is of its width"
+                );
+            }
+        }
+        Form::Bits { of, into } => {
+            assert!(
+                reads_before(of, rows, at),
+                "a field of a fixed layout reads a word kept before it"
+            );
+            assert!(
+                number_place(into, of.mask),
+                "a field of a fixed layout's place holds every number of its range"
+            );
+        }
+        Form::ZInt { bits, into } => {
+            assert!(
+                matches!(bits, 16 | 32 | 64),
+                "a ZInt is held to 16, 32 or 64 bits"
+            );
+            if let Some(scalar) = into {
+                assert!(
+                    number_place(scalar, bits_most(bits as u32)),
+                    "a ZInt's place holds every number of its width"
+                );
+            }
+        }
+        Form::Bytes { count, bound, .. } | Form::Text { count, bound, .. } => {
+            assert!(
+                count_valid(count, bound, rows, at),
+                "a byte string's count is read before it, within its bound"
+            );
+        }
+        Form::Nested { length, inputs, .. } => {
+            if let Some(count) = length {
+                assert!(
+                    count_valid(count, Bound::most(u64::MAX), rows, at),
+                    "a nested body's length is read before it"
+                );
+            }
+            assert!(
+                inputs_before(inputs, rows, at),
+                "a nested body is handed at most ROW_INPUTS numbers kept before it"
+            );
+        }
+        Form::List {
+            entry,
+            count,
+            bound,
+            held,
+            inputs,
+        } => {
+            assert!(
+                count_valid(count, bound, rows, at),
+                "a list's count is read before it, within its bound"
+            );
+            assert!(
+                inputs_before(inputs, rows, at),
+                "a list's entry is handed at most ROW_INPUTS numbers kept before it"
+            );
+            assert!(
+                !matches!(count, Count::Rest) || entry.least >= 1,
+                "a list read to the frame's end has entries of a byte or more"
+            );
+            assert!(
+                held.capacity() >= bound.most
+                    || (entry.layout.size() <= SHOWN_ENTRY_BYTES
+                        && entry.layout.align() <= SHOWN_ENTRY_ALIGN),
+                "a list held below its bound has entries the walker's frame holds"
+            );
+        }
+    }
+    if let Some(place) = row.whole_place() {
+        assert!(
+            row.at % place.align() == 0,
+            "a field's place is at its alignment"
+        );
+        assert!(
+            row.at <= value.size() && place.size() <= value.size() - row.at,
+            "a field's place lies inside the value"
+        );
+    }
+    let mut d = 0;
+    while d < row.derive.len() {
+        check_derivation(rows, at, row.derive[d]);
+        d += 1;
+    }
+}
+
+/// Check a derivation of the row at `at`.
+const fn check_derivation(rows: &[CodecRow], at: usize, derivation: Derivation) {
+    assert!(
+        derivation.width >= 1 && derivation.shift as u32 + derivation.width as u32 <= 64,
+        "a derived number is written into a range of 1 to 64 bits of a number"
+    );
+    let from = match derivation.from {
+        DerivedFrom::Present(row)
+        | DerivedFrom::Absent(row)
+        | DerivedFrom::Count(row)
+        | DerivedFrom::Length(row)
+        | DerivedFrom::Value(row) => row as usize,
+    };
+    assert!(
+        from < rows.len(),
+        "a derived number is computed from a row of the table"
+    );
+    let source = &rows[from];
+    match derivation.from {
+        DerivedFrom::Present(_) | DerivedFrom::Absent(_) => assert!(
+            matches!(source.presence, Presence::Gated { .. }) && source.form.place().is_some(),
+            "a presence is derived from a gated field the value holds"
+        ),
+        DerivedFrom::Count(_) => assert!(
+            matches!(
+                source.form,
+                Form::Bytes {
+                    count: Count::Kept { .. },
+                    ..
+                } | Form::Text {
+                    count: Count::Kept { .. },
+                    ..
+                } | Form::List {
+                    count: Count::Kept { .. },
+                    ..
+                }
+            ),
+            "a count is derived from a byte string, a text or a list counted by a kept number"
+        ),
+        DerivedFrom::Length(_) => match source.form {
+            Form::Nested {
+                length: Some(Count::Kept { .. }),
+                inputs,
+                ..
+            } => assert!(
+                inputs_before(inputs, rows, at),
+                "a length is derived from a body handed numbers kept before the row that writes it"
+            ),
+            _ => panic!("a length is derived from a nested body whose length is a kept number"),
+        },
+        DerivedFrom::Value(_) => assert!(
+            matches!(
+                source.form,
+                Form::Bits { .. }
+                    | Form::Fixed { into: Some(_), .. }
+                    | Form::ZInt { into: Some(_), .. }
+            ),
+            "a value is derived from a field that holds a number"
+        ),
+    }
+}
+
+/// Check that no two places of `rows` overlap.
+const fn check_disjoint(rows: &[CodecRow]) {
+    let mut a = 0;
+    while a < rows.len() {
+        if let Some(first) = rows[a].whole_place() {
+            let mut b = a + 1;
+            while b < rows.len() {
+                if let Some(second) = rows[b].whole_place() {
+                    let apart = first.size() == 0
+                        || second.size() == 0
+                        || rows[a].at + first.size() <= rows[b].at
+                        || rows[b].at + second.size() <= rows[a].at;
+                    assert!(apart, "no two fields of a value overlap");
+                }
+                b += 1;
+            }
+        }
+        a += 1;
+    }
+}
