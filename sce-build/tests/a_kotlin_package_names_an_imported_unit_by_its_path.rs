@@ -154,7 +154,15 @@ fn a_kotlin_unit_imports_the_name_its_enum_declares_its_digest_by() {
         "{}",
         sibling.1
     );
-    assert!(!sibling.1.contains("SCE_DOCUMENT_DIGEST_"), "{}", sibling.1);
+    // Every unit declares its own digest by name; the sibling imports none.
+    assert!(
+        !sibling
+            .1
+            .lines()
+            .any(|line| line.starts_with("import ") && line.contains("SCE_DOCUMENT_DIGEST_")),
+        "{}",
+        sibling.1
+    );
 
     let Some(kotlinc) = sce_build::toolchain::require_any_or_skip(
         &["kotlinc"],
