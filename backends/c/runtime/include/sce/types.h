@@ -376,6 +376,50 @@ SCE_C_UNUSED static inline bool sce_parse_delay_ms(const char *text, uint64_t *o
     return true;
 }
 
+/* A `<send>`'s delay where the send runs: its milliseconds when it is a time,
+   and `is_time` false when it is none, the argument error of §scxml-6.2. */
+typedef struct {
+    bool is_time;
+    uint64_t ms;
+} sce_delay_ms_t;
+
+/* The milliseconds one of each unit a count may be joined to is: `ms` and `s`,
+   either case (tests/durations/count_unit.json). */
+#define SCE_DELAY_UNIT_MS 1u
+#define SCE_DELAY_UNIT_S 1000u
+
+/* The delay of a `delayexpr` that is any text, read by the one reader. */
+SCE_C_UNUSED static inline sce_delay_ms_t sce_delay_of_text(const char *text) {
+    sce_delay_ms_t delay = {false, 0u};
+    delay.is_time = sce_parse_delay_ms(text, &delay.ms);
+    return delay;
+}
+
+/* The delay of a `delayexpr` that joins an unsigned integer to the unit it
+   counts (`wait + 'ms'`), computed from the integer with no text in between
+   (docs/adr/0134, decision 1). The text such a join spells is the integer's
+   decimal digits followed by the unit, which sce_parse_delay_ms reads as the
+   count times `unit_ms` when that fits SCE_MAX_DELAY_MS and as no time
+   otherwise; this answers the same for every count. */
+SCE_C_UNUSED static inline sce_delay_ms_t sce_delay_of_unsigned_count(uint64_t count, uint64_t unit_ms) {
+    sce_delay_ms_t delay = {false, 0u};
+    if (count <= SCE_MAX_DELAY_MS / unit_ms) {
+        delay.is_time = true;
+        delay.ms = count * unit_ms;
+    }
+    return delay;
+}
+
+/* The same of a signed integer: a negative count spells a sign, which is no
+   time. */
+SCE_C_UNUSED static inline sce_delay_ms_t sce_delay_of_signed_count(int64_t count, uint64_t unit_ms) {
+    if (count < 0) {
+        const sce_delay_ms_t none = {false, 0u};
+        return none;
+    }
+    return sce_delay_of_unsigned_count((uint64_t)count, unit_ms);
+}
+
 /* §scxml-5.10 `_event.data`: copy the text `src` (NULL for none) whole into
    `dst` of `cap` bytes, or refuse it: false, and `dst` left as it was, when it
    does not fit. An event's data is never cut, since a cut payload parses as

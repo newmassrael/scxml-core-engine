@@ -1508,16 +1508,18 @@ SCE_SM_FN static SCE_C_UNUSED void {{ csym_prefix }}{{ model.name }}_perform_hos
                    never sees the act. */
 {% if resolved_delay %}
                 const uint64_t _host_delay_ms = {{ resolved_delay }};
-{% elif action.native_delay %}
-                /* The wait is a string the machine computed from its own
-                   fields (`Action::native_delay`), read by the same duration
-                   reader; an operation that fails, or a value that is not a
-                   CSS2 time, is the W3C SCXML 6.2 argument error. */
+{% elif action.native_delay_ms %}
+                /* docs/adr/0134: the wait is the milliseconds the machine
+                   computed from its own fields (`Action::native_delay_ms`), an
+                   integer joined to its unit from the integer, any other delay
+                   its text read by the same duration reader; an operation that
+                   fails, or a value that is not a CSS2 time, is the W3C SCXML
+                   6.2 argument error. */
                 uint64_t _host_delay_ms = 0u;
                 {
                     sce_forge_algorithm_failure_t sce_failure_ = {0};
-                    const char *_host_delay_text = {{ action.native_delay }};
-                    if (sce_failure_.failed || !sce_parse_delay_ms(_host_delay_text, &_host_delay_ms)) {
+                    const sce_delay_ms_t _host_delay = {{ action.native_delay_ms }};
+                    if (sce_failure_.failed || !_host_delay.is_time) {
                         {{ csym_prefix }}{{ model.name }}_raise_platform_error_with_send_id(
                             sm, {{ csym_prefix | upper }}{{ model.name | upper }}_EVENT_ERROR_EXECUTION, sce_failure_.failed ? ERROR_REASON_EXPRESSION_FAILED : ERROR_REASON_SEND_DELAY_INVALID,
                             sce_failure_.failed ? {{ reason("send_delayexpr_unevaluated") }}
@@ -1525,6 +1527,7 @@ SCE_SM_FN static SCE_C_UNUSED void {{ csym_prefix }}{{ model.name }}_perform_hos
                             _host_req.send_id);
                         return;
                     }
+                    _host_delay_ms = _host_delay.ms;
                 }
 {% elif action.delayexpr %}
                 /* The wait is read by the one duration reader every engine
@@ -1839,17 +1842,18 @@ SCE_SM_FN static SCE_C_UNUSED void {{ csym_prefix }}{{ model.name }}_perform_hos
             }
 {% endif %}
 {% endif %}
-{% if action.native_delay %}
-            /* The wait is a string the machine computed from its own fields
-               (`Action::native_delay`) and read by the same duration reader; an
-               operation that fails, and a value that is not a CSS2 time, are
-               both the argument error: nothing is scheduled under some default
-               wait. */
+{% if action.native_delay_ms %}
+            /* docs/adr/0134: the wait is the milliseconds the machine computed
+               from its own fields (`Action::native_delay_ms`), an integer joined
+               to its unit from the integer, any other delay its text read by the
+               same duration reader; an operation that fails, and a value that is
+               not a CSS2 time, are both the argument error: nothing is scheduled
+               under some default wait. */
             uint64_t _send_delay_ms = 0u;
             {
                 sce_forge_algorithm_failure_t sce_failure_ = {0};
-                const char *_send_delay_text = {{ action.native_delay }};
-                if (sce_failure_.failed || !sce_parse_delay_ms(_send_delay_text, &_send_delay_ms)) {
+                const sce_delay_ms_t _send_delay = {{ action.native_delay_ms }};
+                if (sce_failure_.failed || !_send_delay.is_time) {
                     {{ P }}_raise_platform_error_with_send_id(
                         sm, {{ PU }}_EVENT_ERROR_EXECUTION, sce_failure_.failed ? ERROR_REASON_EXPRESSION_FAILED : ERROR_REASON_SEND_DELAY_INVALID,
                         sce_failure_.failed ? {{ reason("send_delayexpr_unevaluated") }}
@@ -1857,6 +1861,7 @@ SCE_SM_FN static SCE_C_UNUSED void {{ csym_prefix }}{{ model.name }}_perform_hos
                         {{ send_id_c }});
                     return;
                 }
+                _send_delay_ms = _send_delay.ms;
             }
 {% elif action.delayexpr %}
             /* W3C SCXML 6.2 (test175): the wait is named by an expression

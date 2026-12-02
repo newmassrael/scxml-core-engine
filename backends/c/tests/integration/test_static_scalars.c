@@ -2356,8 +2356,9 @@ STATIC_SCENARIO(static_send_type, send_type_states, send_type_variables, NULL, n
 // static_send_delay: the `delayexpr` of a `<send>` is the string `wait + 'ms'`, a
 // number joined to its unit, computed when the send runs and read as the CSS2 time
 // it must be; a value that is no time, and an operation that fails, send nothing.
-// The join is written into a buffer sized from the bounds the data model declares
-// (`SCE_FORGE_CONCAT`), and the machine's sends wait on a clock the scenario owns.
+// The join of a count and its unit is computed from the count with no text in
+// between (docs/adr/0134, decision 1), any other delay is its text read by the one
+// reader, and the machine's sends wait on a clock the scenario owns.
 VARIABLE_READER(static_send_delay, wait)
 VARIABLE_READER(static_send_delay, beats)
 VARIABLE_READER(static_send_delay, refusals)

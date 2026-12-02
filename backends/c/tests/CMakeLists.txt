@@ -6234,6 +6234,28 @@ set_tests_properties(c11_unit_duration PROPERTIES
     LABELS "unit;c11"
 )
 
+# ─── Delay count unit test ──────────────────────────────────────────
+#
+# docs/adr/0134, decision 1: a delay that joins an integer to the unit it
+# counts is computed from the integer, and answers what the one reader answers
+# for the text the join spells, over every literal of
+# tests/durations/count_unit.json the build reads as a unit. Header-only code,
+# so the test needs nothing a configuration can leave out.
+add_executable(sce_c_delay_count_unit_test unit/delay_count_test.c)
+target_link_libraries(sce_c_delay_count_unit_test PRIVATE sce_c_runtime sce_c_text)
+target_compile_definitions(sce_c_delay_count_unit_test PRIVATE
+    SCE_COUNT_UNIT_TABLE="${CMAKE_SOURCE_DIR}/tests/durations/count_unit.json")
+set_target_properties(sce_c_delay_count_unit_test PROPERTIES
+    C_STANDARD 11
+    C_STANDARD_REQUIRED ON
+    C_EXTENSIONS OFF
+)
+add_test(NAME c11_unit_delay_count COMMAND sce_c_delay_count_unit_test)
+set_tests_properties(c11_unit_delay_count PROPERTIES
+    TIMEOUT 10
+    LABELS "unit;c11"
+)
+
 # ─── Document stem unit test ────────────────────────────────────────
 #
 # The runtime's one reader of the value a hybrid `<invoke srcexpr>` computes,
