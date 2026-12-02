@@ -21,6 +21,7 @@
   CBMC for the harnesses generated from the contracts of a Rust and of a C11 seam. They are pinned and installed, and
   `bx.toml` declares them for the judges ADR 0156 plans; no judge runs them yet, and each runner joins D4 with its
   step.
+- Amended by: ADR 0179 (2026-12-02, the owner): D4 gains the TLAPS runner, `sce-codegen formal theorems`.
 - Date: 2026-11-26
 - Also amends `SCE_ERROR_CONTRACT.md` (the stage `formal`, its three codes, and the exit status 15) and
   `docs/SCE_ACCEPTED_SUBSET.md` (its appendix of codes).
