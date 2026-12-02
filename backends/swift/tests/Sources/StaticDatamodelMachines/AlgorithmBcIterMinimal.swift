@@ -1,5 +1,5 @@
 // SCE-GENERATED — DO NOT EDIT
-// source-hash: 7dfcfbf77165cdd41695da916ed2746610d6a2a7e21ec00f360f06bf35b248a0
+// source-hash: 6930b48ed2a60b1dcc57165a9534a95e286d94826febe8a6e5b2f05b9f7ea5c2
 // source: algorithm_bc_iter_minimal.scxml
 // source: local_sub_table.scxml
 // source: subscription_entry.scxml
@@ -18,7 +18,7 @@
 public enum AlgorithmBcIterMinimal {
     /// The digest of the document this unit is generated from (docs/adr/0174): a unit
     /// that names this one by its path is held to it.
-    public static let sceDocumentDigest: UInt64 = 0x7dfcfbf77165cdd4
+    public static let sceDocumentDigest: UInt64 = 0x6930b48ed2a60b1d
 
     public static func algorithmBcIterMinimal(_ target: UInt32, _ subs: LocalSubTable) -> UInt16 {
         for sceSlotIdx in 0..<LocalSubTable.capacity {
