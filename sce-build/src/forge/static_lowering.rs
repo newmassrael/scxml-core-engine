@@ -33293,7 +33293,7 @@ mod tests {
         <sce:append target="picked" expr="v"/>
       </foreach>
       <foreach array="picked" item="v" index="i">
-        <if cond="i == 0">
+        <if cond="i === 0">
           <sce:append target="picked" expr="v"/>
         </if>
       </foreach>
