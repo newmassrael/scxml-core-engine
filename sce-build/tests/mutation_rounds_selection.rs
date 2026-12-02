@@ -1960,6 +1960,21 @@ struct RoundArgv {
     log: String,
 }
 
+/// Make `command` a run of the gate where the runner is, whatever the test
+/// itself runs in.
+///
+/// `SCE_GATE_CONTAINER` says a run is already in an image (`gate_in_container`
+/// in scripts/gate sets it, ADR 0145), and the lanes run this suite in one. A
+/// gate this test starts inherits it and runs as in the image: it configures a
+/// CMake tree and installs the rev-pinned validator, and the copy of the tree a
+/// fixture holds has neither the build nor the workflow that pins the
+/// validator. `gate_shell` keeps the variable, since it says where the test
+/// runs; a fixture whose scenario is the run where the runner is says so here,
+/// and one whose scenario is the image names the image (`image_rounds`).
+fn where_the_runner_is(command: &mut Command) {
+    command.env_remove("SCE_GATE_CONTAINER");
+}
+
 /// Run the gate over a named selection with the harness replaced by a shim
 /// that records its whole command line.
 ///
@@ -2008,6 +2023,7 @@ fn round_argv(rounds: &[&str], shard: Option<&str>) -> RoundArgv {
     }
 
     let mut command = gate_shell();
+    where_the_runner_is(&mut command);
     command
         .arg("scripts/gates/mutation-rounds.sh")
         .current_dir(root)
@@ -2105,6 +2121,8 @@ fn image_rounds(gate: &str, image: Option<&str>, rounds: &[&str]) -> ImageRun {
         .env("SCE_SHIM_LOG", &shim_log);
     if let Some(image) = image {
         command.env("SCE_GATE_CONTAINER", image);
+    } else {
+        where_the_runner_is(&mut command);
     }
     let out = command.output().expect("run the gate");
     let lines = |path: &Path| -> Vec<String> {
@@ -2751,7 +2769,9 @@ fn rounds_observed(rounds: &[&str]) -> RoundsRun {
         assert!(out.status.success(), "git {args:?} failed in the fixture");
     }
 
-    let out = gate_shell()
+    let mut command = gate_shell();
+    where_the_runner_is(&mut command);
+    let out = command
         .arg("scripts/gates/mutation-rounds.sh")
         .current_dir(root)
         .env("SCE_MUTATION_ROUNDS", rounds.join(","))
