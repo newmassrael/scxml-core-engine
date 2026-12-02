@@ -114,6 +114,11 @@ fn no_ci_lane_asks_the_runner_to_choose_an_order() {
     // That is held here rather than remembered, because it is load-bearing: a
     // lane that handed the runner a set would put a warm-derived order in
     // charge of a cold run, and nothing else would notice.
+    //
+    // A step may still hand the runner an option that selects nothing beside
+    // its one slug (`--change-set`, how the formal-isolation lane hands its
+    // gate the commits it judges): `names_one_gate` reads the words as the
+    // runner does.
     let dir = repo_root().join(".github/workflows");
     // Anything the shell would end the command at. A slug never looks like one.
     const ENDS_THE_COMMAND: [&str; 6] = ["|", ";", "&&", "||", ">", "2>&1"];
@@ -155,7 +160,7 @@ fn no_ci_lane_asks_the_runner_to_choose_an_order() {
                 path.file_name().expect("named file").to_string_lossy(),
                 n + 1
             );
-            if args.len() != 1 || args[0].starts_with('-') {
+            if !names_one_gate(&args) {
                 violations.push(format!("{where_}: scripts/gate {}", args.join(" ")));
             }
         }
@@ -174,6 +179,62 @@ fn no_ci_lane_asks_the_runner_to_choose_an_order() {
         "a CI lane hands the runner a gate SET, so a warm-measured cost_s \
          would decide the order of a cold run: {violations:?}"
     );
+}
+
+/// The runner's options that take one value and select no gate (`scripts/gate`'s
+/// usage): the release (`--rust`), the commit (`--at`), the part of a sharded
+/// gate (`--shard`) and the ranges a named gate reads (`--change-set`). Every
+/// other option either selects (`--all`, `--changed-in`, `--changed-from`) or
+/// is no CI lane's to pass, so it is read as asking for a set.
+const TAKES_A_VALUE_AND_SELECTS_NOTHING: [&str; 4] = ["--rust", "--at", "--shard", "--change-set"];
+
+/// Whether the words after `scripts/gate` name exactly one gate, read as the
+/// runner reads them: an option of `TAKES_A_VALUE_AND_SELECTS_NOTHING` with its
+/// value is passed over, any other option is a selection, and every other word
+/// is a slug. A word the shell would expand into options (`${R:+--change-set`)
+/// is a word here, so a step that hides its options from the reader is refused.
+fn names_one_gate(args: &[&str]) -> bool {
+    let mut slugs = 0usize;
+    let mut words = args.iter();
+    while let Some(word) = words.next() {
+        if TAKES_A_VALUE_AND_SELECTS_NOTHING.contains(word) {
+            if words.next().is_none() {
+                return false;
+            }
+        } else if word.starts_with('-') {
+            return false;
+        } else {
+            slugs += 1;
+        }
+    }
+    slugs == 1
+}
+
+#[test]
+fn the_order_scan_reads_the_runners_options_as_the_runner_does() {
+    // The lane's own shape, and the shapes that would put the runner in
+    // charge of an order or hide what the step passes.
+    let one: [&[&str]; 4] = [
+        &["formal-isolation"],
+        &["formal-isolation", "--change-set", "\"$RANGE\""],
+        &["--change-set", "a..b", "formal-isolation"],
+        &["--rust", "1.91.0", "--at", "abc", "clippy"],
+    ];
+    for args in one {
+        assert!(names_one_gate(args), "{args:?} names one gate");
+    }
+    let not_one: [&[&str]; 7] = [
+        &[],
+        &["clippy", "rust-version"],
+        &["--all"],
+        &["--changed-in", "a..b"],
+        &["formal-isolation", "--change-set"],
+        &["formal-isolation", "--landing"],
+        &["formal-isolation", "${RANGE:+--change-set", "\"$RANGE\"}"],
+    ];
+    for args in not_one {
+        assert!(!names_one_gate(args), "{args:?} does not name one gate");
+    }
 }
 
 #[test]
