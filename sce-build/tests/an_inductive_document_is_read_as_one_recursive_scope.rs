@@ -56,6 +56,16 @@ fn checked(name: &str) -> Result<(), Located<ForgeError>> {
     inductive::check(&parsed, &fixture_dir(), name)
 }
 
+/// The 1-based row of the fixture `name` that writes `<data id="{id}"`, where a
+/// refusal of the field's type is placed (SCE_ERROR_CONTRACT.md §2.2).
+fn row_of_data(name: &str, id: &str) -> Option<u32> {
+    let text = std::fs::read_to_string(fixture(name)).expect("the fixture reads");
+    let written = format!("<data id=\"{id}\"");
+    text.lines()
+        .position(|line| line.contains(&written))
+        .map(|at| u32::try_from(at + 1).expect("a row fits a u32"))
+}
+
 fn code_of(error: &ForgeError) -> DiagnosticCode {
     error.to_diagnostics()[0].code
 }
@@ -417,6 +427,9 @@ fn a_node_bound_below_the_least_value_is_refused() {
         "{:?}",
         code_of(&error.error)
     );
+    // Placed on the field whose type writes the bound, so the bound it names
+    // is found on that row and not searched for in the whole document.
+    assert_eq!(error.location.line, row_of_data("pair_field.scxml", "pair"));
     match validation(error.error) {
         ValidationError::InductiveBoundBelowLeastValue {
             member,
@@ -573,6 +586,10 @@ fn a_member_that_holds_a_map_stands_in_no_wire_position() {
         ),
         "{:?}",
         code_of(&error.error)
+    );
+    assert_eq!(
+        error.location.line,
+        row_of_data("trie_field.scxml", "routes")
     );
 }
 

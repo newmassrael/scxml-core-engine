@@ -1395,6 +1395,13 @@ pub struct ForgeField<T = SceType> {
     /// part of the IR this export writes.
     #[serde(skip)]
     pub valid_time: bool,
+    /// The 1-based row the field's `<data>` element starts on, where a refusal
+    /// of the field as a whole (its type and the bounds its type writes) is
+    /// placed (SCE_ERROR_CONTRACT.md §2.2). `None` for a field no document row
+    /// wrote: one a build derives, or one read back from a page. Skipped from
+    /// serialization, as every position on this model is.
+    #[serde(skip)]
+    pub line: Option<u32>,
 }
 
 /// How a field of an event schema is redacted where a record of the schema is
@@ -1589,6 +1596,7 @@ impl<T> ForgeField<T> {
             default_spelling: self.default_spelling.clone(),
             sensitivity: self.sensitivity,
             valid_time: self.valid_time,
+            line: self.line,
         }
     }
 

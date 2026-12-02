@@ -3101,6 +3101,7 @@ mod tests {
             default_spelling: None,
             sensitivity: None,
             valid_time: false,
+            line: None,
         }
     }
 

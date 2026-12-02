@@ -4502,6 +4502,7 @@ mod tests {
             default_spelling: None,
             sensitivity: None,
             valid_time: false,
+            line: None,
         };
         assert_eq!(
             target
@@ -4594,6 +4595,7 @@ mod tests {
             default_spelling: None,
             sensitivity: None,
             valid_time: false,
+            line: None,
         };
         assert_eq!(
             target

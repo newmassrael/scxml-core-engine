@@ -18818,6 +18818,7 @@ fn parse_field_body<T>(
         // `sce:sensitivity` for its own fields (docs/adr/0109, D14).
         sensitivity: None,
         valid_time: false,
+        line: Some(row_of(data)),
     })
 }
 
