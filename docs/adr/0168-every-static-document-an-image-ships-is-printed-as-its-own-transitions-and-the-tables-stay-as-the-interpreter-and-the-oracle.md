@@ -727,6 +727,11 @@ and stage 3's, as a walk over the struct of its tables' machine.
 - **A defect found on the way.** The C11 tables' machine took an event handed to a run its host had stopped off its
   queue and counted it as discarded, where the Rust engine counts it as unseen. Its main loop now ends a stopped run
   as it ends one at a top-level `<final>` (`test_unseen_event_is_reported.c`, with a mutation case).
+- **A second defect found on the way.** The C11 lowering kept every `delayexpr` as its text, so the plan, judged on
+  the model C11 renders, could prove no computed delay a time, and the two leases of the class (`lease_keeper`,
+  `lease_ranged`) were printed over their tables on C11 alone. The C11 target now computes the milliseconds of a count
+  joined to its unit as ADR 0134's first decision does (amended there), so the class and the plan are the Rust
+  backend's, and `sce-build/tests/a_c11_delay_is_computed_from_its_count.rs` holds both leases to it.
 - **The proof.** `backends/c/tests/integration/test_a_compiled_machine_runs_as_its_engine_does.c` drives both forms of
   `reactive_session`, `flat_lifecycle` and `nested_lifecycle` (lean), and of the walked documents of
   `tests/integration/static_class` (each of the class but `invoke_talk`), side by side, the tables'
