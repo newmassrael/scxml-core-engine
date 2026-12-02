@@ -7,20 +7,31 @@
 //! nothing else and gives its reason. What says it is read out of the commit's
 //! PARENT, so that a commit cannot say that something is no check any more:
 //!
-//! - an abstract module beside the models manifest (a promise), whole;
+//! - an abstract module beside the models manifest (a promise), whole, and the
+//!   module a theorem names for what it assumes (docs/adr/0179, D4), whole, as a
+//!   promise is;
 //! - in any other module, the definition of each property a holding run checks,
 //!   and what only those are made of;
 //! - in a configuration, the properties it checks; a configuration that is taken
 //!   out;
 //! - in the models manifest, a model, a run, a part, a promise, a progress, what
-//!   must stay possible, and what a run must answer; in the proofs manifest, a
-//!   proof, a change it must refuse, and fewer functions verified;
+//!   must stay possible, and what a run must answer; a theorem, and what it
+//!   states: the specification it is of, what it refines, what it assumes, the
+//!   properties it implies, and the part its proof must need; in the proofs
+//!   manifest, a proof, a change it must refuse, and fewer functions verified;
 //! - in a file that is proved, the contracts and the checked callers;
 //! - a specification file a proof includes (docs/adr/0165, D8), whole, as a
 //!   promise is.
 //!
 //! What is ADDED is no change of a check: a new module, property, run, part, or a
 //! file that had no contract. A comment is none either.
+//!
+//! A theorem's proof is no check: its invariant and its parts, its type
+//! invariant, its actions, its hints and the modules of its lemmas may change
+//! beside anything, for tlapm proves every obligation of them and the judge of
+//! theorems refuses what a proof takes on trust, so no edit of a proof passes a
+//! theorem that is false. The count of obligations a theorem must prove moves by
+//! itself, as the count of states a run must find does.
 //!
 //! A commit that changes one of these may carry documents beside it (`docs/**.md`)
 //! and nothing more: not the rest of the same module, the counts of states a run
@@ -505,8 +516,12 @@ fn contract_of(source: &str) -> (String, String) {
     (squeezed(&contract), squeezed(&code))
 }
 
+/// The keys of a theorem that say what it states: a change of any is a change
+/// of the check. What it implies is judged by what it says less.
+const THEOREM_STATES: [&str; 4] = ["spec", "refines", "assumptions", "without"];
+
 /// What the models manifest says less or otherwise, and what a run must find
-/// that moved.
+/// or a theorem must prove that moved.
 fn models_changed(before: &Value, after: &Value, name_of: &str) -> (Vec<String>, Vec<String>) {
     let mut spec = Vec::new();
     let mut judged = Vec::new();
@@ -519,7 +534,7 @@ fn models_changed(before: &Value, after: &Value, name_of: &str) -> (Vec<String>,
         };
         if let Some(fields) = model.as_object() {
             for (key, value) in fields {
-                if ["runs", "parts", "progress", "possible"].contains(&key.as_str()) {
+                if ["runs", "parts", "progress", "possible", "theorems"].contains(&key.as_str()) {
                     continue;
                 }
                 if Some(value) != new.get(key) {
@@ -561,6 +576,37 @@ fn models_changed(before: &Value, after: &Value, name_of: &str) -> (Vec<String>,
             }
             if run.get("states") != now_run.get("states") {
                 judged.push(format!("{name_of}: {config}: the states it must find"));
+            }
+        }
+        let theorems = listed(new, "theorems");
+        for theorem in listed(model, "theorems") {
+            let proved = shown(theorem.get("module"));
+            let Some(now_theorem) = theorems
+                .iter()
+                .find(|t| t.get("module") == theorem.get("module"))
+            else {
+                spec.push(format!("{name_of}: theorem {proved} is taken out"));
+                continue;
+            };
+            for key in THEOREM_STATES {
+                if theorem.get(key) != now_theorem.get(key) {
+                    spec.push(format!("{name_of}: theorem {proved}: {key}"));
+                }
+            }
+            let kept = listed(now_theorem, "implies");
+            for lost in listed(theorem, "implies")
+                .iter()
+                .filter(|p| !kept.contains(p))
+            {
+                spec.push(format!(
+                    "{name_of}: theorem {proved}: implies {}",
+                    shown(Some(lost))
+                ));
+            }
+            if theorem.get("obligations") != now_theorem.get("obligations") {
+                judged.push(format!(
+                    "{name_of}: theorem {proved}: the obligations it must prove"
+                ));
             }
         }
     }
@@ -629,6 +675,8 @@ fn judged_commit(
     let mut checked: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut behaviour: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut proof: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut assumed: BTreeSet<String> = BTreeSet::new();
+    let mut lemmas: BTreeSet<String> = BTreeSet::new();
     for model in listed(&models, "models") {
         let module = shown(model.get("module"));
         for run in listed(model, "runs") {
@@ -666,6 +714,41 @@ fn judged_commit(
                 ["invariant", "types"]
                     .into_iter()
                     .filter_map(|key| stated.get(key).and_then(Value::as_str))
+                    .map(str::to_string),
+            );
+        }
+        // Level 4 (docs/adr/0179): what a theorem implies is the specification,
+        // as an inductive invariant's theorems are; its invariant, the parts of
+        // it and its type invariant are the proof, which tlapm checks. What it
+        // assumes is a promise; its lemmas are proof alone.
+        for theorem in listed(model, "theorems") {
+            checked.entry(module.clone()).or_default().extend(
+                listed(theorem, "implies")
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string),
+            );
+            let invariant = theorem.get("invariant");
+            proof.entry(module.clone()).or_default().extend(
+                invariant
+                    .and_then(|i| i.get("name"))
+                    .into_iter()
+                    .chain(invariant.map(|i| listed(i, "parts")).unwrap_or_default())
+                    .chain(theorem.get("type_invariant"))
+                    .filter_map(Value::as_str)
+                    .map(str::to_string),
+            );
+            assumed.extend(
+                theorem
+                    .get("assumptions")
+                    .and_then(|a| a.get("module"))
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+            );
+            lemmas.extend(
+                listed(theorem, "lemmas")
+                    .iter()
+                    .filter_map(Value::as_str)
                     .map(str::to_string),
             );
         }
@@ -720,6 +803,15 @@ fn judged_commit(
                 file_name(&declared.proofs),
             ));
         } else if path.starts_with(&formal) && path.ends_with(".tla") {
+            if assumed.contains(module) {
+                if layout_free(&uncommented(&old)) != layout_free(&uncommented(new_text)) {
+                    spec.push(format!("{path}: what a theorem assumes"));
+                }
+                continue;
+            }
+            if lemmas.contains(module) {
+                continue;
+            }
             if abstract_module(module) {
                 if layout_free(&uncommented(&old)) != layout_free(&uncommented(new_text)) {
                     spec.push(format!("{path}: a promise"));
@@ -1409,5 +1501,139 @@ mod tests {
         let found = definitions(module);
         assert!(found.contains_key("Pair"), "{found:?}");
         assert!(!found.contains_key("y"), "{found:?}");
+    }
+    const THEOREM_MODELS: &str = r#"{"models": [{"module": "M", "parts": {"P": "TRUE"}, "progress": ["Ends"], "runs": [{"config": "M.cfg", "expect": "holds", "states": 7}], "theorems": [{"module": "MProof", "spec": {"name": "Spec", "init": "Init", "next": "Next", "vars": "x"}, "invariant": {"name": "Inv", "parts": ["Safe"]}, "actions": [{"name": "Step", "params": []}], "assumptions": {"module": "MA", "facts": ["A"]}, "lemmas": ["ML"], "implies": ["Safe", "Bound"], "without": "Safe", "obligations": 12}]}, {"module": "S", "abstract": true, "runs": []}]}"#;
+    const ASSUMED: &str = "---- MODULE MA ----\nEXTENDS M\nASSUME A == TRUE\n====\n";
+    const LEMMA: &str = "---- MODULE ML ----\nEXTENDS M\nLEMMA L == TRUE\n  OBVIOUS\n====\n";
+
+    /// The fixture with a theorem of M declared, its assumptions module, its
+    /// lemma module, and a property only the theorem implies.
+    fn proving() -> Fixture {
+        let f = Fixture::new();
+        f.put(DEFAULT_MODELS, THEOREM_MODELS);
+        f.put("docs/formal/MA.tla", ASSUMED);
+        f.put("docs/formal/ML.tla", LEMMA);
+        f.swap("docs/formal/M.tla", "Next ==", "Bound == x < 5\nNext ==");
+        f.commit("feat: Prove");
+        f
+    }
+
+    /// Turns red if a recorded count of obligations moved by itself is judged
+    /// a change of what a theorem states.
+    #[test]
+    fn a_count_of_obligations_moved_alone_is_no_change_of_a_check() {
+        let f = proving();
+        f.swap(
+            DEFAULT_MODELS,
+            r#""obligations": 12"#,
+            r#""obligations": 13"#,
+        );
+        f.swap("docs/formal/M.tla", "x' = x", "x' = x + 1");
+        assert_eq!(f.judged(PLAIN), "");
+    }
+
+    /// Turns red if a count of obligations moved beside a property is not
+    /// refused, as a count of states is.
+    #[test]
+    fn a_count_of_obligations_moved_with_a_property_is_refused() {
+        let f = proving();
+        f.swap(
+            DEFAULT_MODELS,
+            r#""obligations": 12"#,
+            r#""obligations": 13"#,
+        );
+        f.swap("docs/formal/M.tla", "x < 3", "x < 9");
+        let found = f.judged(REASONED);
+        assert!(
+            found.contains("theorem MProof: the obligations it must prove"),
+            "{found}"
+        );
+    }
+
+    /// Turns red if a theorem's statement (the part its proof must need, a
+    /// property it implies) changes and is not seen, or the theorem taken out
+    /// is not.
+    #[test]
+    fn what_a_theorem_states_is_a_check() {
+        let f = proving();
+        f.swap(
+            DEFAULT_MODELS,
+            r#""without": "Safe""#,
+            r#""without": "Other""#,
+        );
+        f.swap(DEFAULT_MODELS, r#"["Safe", "Bound"]"#, r#"["Safe"]"#);
+        f.swap(
+            DEFAULT_MODELS,
+            r#""facts": ["A"]"#,
+            r#""facts": ["A", "B"]"#,
+        );
+        let found = f.judged(PLAIN);
+        assert!(found.contains("theorem MProof: without"), "{found}");
+        assert!(found.contains("theorem MProof: implies Bound"), "{found}");
+        assert!(found.contains("theorem MProof: assumptions"), "{found}");
+        assert!(found.contains("gives no reason"), "{found}");
+
+        let f = proving();
+        f.put(
+            DEFAULT_MODELS,
+            &THEOREM_MODELS.replace(
+                &THEOREM_MODELS[THEOREM_MODELS
+                    .find(r#"{"module": "MProof""#)
+                    .expect("a theorem")
+                    ..THEOREM_MODELS
+                        .find(r#"]}, {"module": "S""#)
+                        .expect("the end")],
+                "",
+            ),
+        );
+        let found = f.judged(PLAIN);
+        assert!(found.contains("theorem MProof is taken out"), "{found}");
+    }
+
+    /// Turns red if a property only a theorem implies is not a check, as a
+    /// property a run checks is.
+    #[test]
+    fn a_property_a_theorem_implies_is_a_check() {
+        let f = proving();
+        f.swap("docs/formal/M.tla", "x < 5", "x < 50");
+        f.put("code.rs", "fn f() {}");
+        let found = f.judged(REASONED);
+        assert!(found.contains("M.tla: Bound"), "{found}");
+    }
+
+    /// Turns red if a theorem's proof (its invariant's parts, its lemmas) is
+    /// held beside a property, or if a module of its lemmas is read as the
+    /// model.
+    #[test]
+    fn a_theorems_proof_may_change_beside_what_it_proves() {
+        let f = proving();
+        f.swap("docs/formal/M.tla", "x < 3", "x < 9");
+        f.swap(
+            DEFAULT_MODELS,
+            r#""parts": ["Safe"]"#,
+            r#""parts": ["Safe", "Bound"]"#,
+        );
+        f.swap(
+            "docs/formal/ML.tla",
+            "LEMMA L == TRUE",
+            "LEMMA L == TRUE /\\ TRUE",
+        );
+        f.put("docs/adr/1.md", "why");
+        assert_eq!(f.judged(REASONED), "");
+    }
+
+    /// Turns red if what a theorem assumes is not held as a promise: changed
+    /// beside code, or without a reason.
+    #[test]
+    fn what_a_theorem_assumes_is_a_promise() {
+        let f = proving();
+        f.swap("docs/formal/MA.tla", "A == TRUE", "A == x = 0");
+        f.put("code.rs", "fn f() {}");
+        let found = f.judged(REASONED);
+        assert!(
+            found.contains("docs/formal/MA.tla: what a theorem assumes"),
+            "{found}"
+        );
+        assert!(found.contains("code.rs"), "{found}");
     }
 }
