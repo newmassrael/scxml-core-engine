@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  Invocations of a document of the compiled class cancelled by the exit of
+  their state (docs/adr/0168, stage 2, step 5). `working` starts `job`, which
+  says `job.started` as it starts and `job.left` from its <onexit>; leaving
+  `working` on `abandon` exits and drops the running child, so what its exit
+  sent is dropped with it and `heard_left` is never called, and a new entry
+  starts a new child. `passing` leaves again on an eventless transition in the
+  macrostep that entered it, so its invocation is cancelled before it starts:
+  `passer` never says `passer.started`. `passer` has an empty <finalize>,
+  which runs nothing.
+
+  Held by backends/rust/tests/tests/a_compiled_machine_runs_as_its_engine_does.rs,
+  which drives the printed body and Engine<P> side by side, by
+  sce-build/tests/the_effect_plan_does_what_the_class_walker_does.rs and by
+  sce-build/tests/the_class_walker_runs_as_the_general_interpreter_does.rs.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       name="invoke_cancel"
+       initial="idle"
+       datamodel="sce-static">
+  <state id="idle">
+    <transition event="go" target="working"/>
+    <transition event="pass" target="passing"/>
+  </state>
+  <state id="working">
+    <invoke type="scxml" id="job">
+      <content>
+        <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+               version="1.0" initial="waiting" datamodel="sce-static">
+          <state id="waiting">
+            <onentry>
+              <send target="#_parent" event="job.started"/>
+            </onentry>
+            <onexit>
+              <send target="#_parent" event="job.left"/>
+            </onexit>
+            <transition event="never" target="gone"/>
+          </state>
+          <final id="gone"/>
+        </scxml>
+      </content>
+    </invoke>
+    <transition event="job.started">
+      <sce:action name="heard_started" effect="notice"/>
+    </transition>
+    <transition event="job.left">
+      <sce:action name="heard_left" effect="notice"/>
+    </transition>
+    <transition event="abandon" target="idle">
+      <sce:action name="abandoned" effect="notice"/>
+    </transition>
+  </state>
+  <state id="passing">
+    <invoke type="scxml" id="passer">
+      <finalize/>
+      <content>
+        <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+               version="1.0" initial="up" datamodel="sce-static">
+          <state id="up">
+            <onentry>
+              <send target="#_parent" event="passer.started"/>
+            </onentry>
+          </state>
+        </scxml>
+      </content>
+    </invoke>
+    <transition event="passer.started">
+      <sce:action name="heard_passer" effect="notice"/>
+    </transition>
+    <transition target="idle">
+      <sce:action name="passed" effect="notice"/>
+    </transition>
+  </state>
+</scxml>

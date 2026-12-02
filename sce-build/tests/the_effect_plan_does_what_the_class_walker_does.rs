@@ -21,6 +21,15 @@
 //! initial configuration and the exit of a stopped run are held the same way.
 //! The states and events are finite, so for each document this is a proof and
 //! not a sample.
+//!
+//! A state that invokes (docs/adr/0168, stage 2, step 5) defers its
+//! invocations in its entry and cancels them in its exit, which the journal
+//! holds as that state's entry and exit; the plan names those states
+//! (`EffectPlan::invoking`), held here to be exactly the states that invoke in
+//! the model, and the journal already holds that every step that leaves one
+//! exits it. The starts
+//! themselves happen once the macrostep is complete, outside the one step
+//! this proof takes, and are held by the runtime's differential test.
 
 mod common;
 
@@ -244,6 +253,8 @@ fn the_plan_of_every_document_of_the_class_does_what_the_class_walker_does() {
     // docs/adr/0168, stage 2, step 4: documents of the class a `<final>` of
     // which raises its parent's done event, and the steps that raised one.
     let (mut done_documents, mut done_steps) = (0usize, 0usize);
+    // docs/adr/0168, stage 2, step 5: documents of the class that invoke.
+    let mut invoking_documents = 0usize;
     let (mut taken, mut contents, mut by_default, mut ended) = (0usize, 0usize, 0usize, 0usize);
     for path in &corpus {
         let Some(model) = runtime_tables::generatable(path) else {
@@ -385,6 +396,32 @@ fn the_plan_of_every_document_of_the_class_does_what_the_class_walker_does() {
         macrosteps += usize::from(plan.macrostep);
         eventless_documents += usize::from(eventless);
         done_documents += usize::from(plan.finals.iter().any(|entry| entry.done_of.is_some()));
+        // The states the plan defers and cancels invocations in are exactly
+        // those that invoke, and a machine with one keeps time and completes
+        // macrosteps, which its children's starts and ticks need.
+        let invoking_in_model: Vec<u16> = doc
+            .states
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| {
+                model
+                    .states
+                    .get(&row.id)
+                    .is_some_and(|state| !state.invokes.is_empty())
+            })
+            .map(|(number, _)| u16::try_from(number).expect("a StateId is a u16"))
+            .collect();
+        assert_eq!(
+            plan.invoking, invoking_in_model,
+            "{name}: the states whose entry defers an invocation"
+        );
+        if !plan.invoking.is_empty() {
+            assert!(
+                plan.keeps_time && plan.macrostep,
+                "{name}: a machine that invokes keeps time and completes macrosteps"
+            );
+            invoking_documents += 1;
+        }
     }
     // The plan was held over real documents: the consumer-shaped document of
     // the class among them, and transitions taken, content run, states entered
@@ -423,6 +460,15 @@ fn the_plan_of_every_document_of_the_class_does_what_the_class_walker_does() {
     assert!(
         done_documents >= 2 && done_steps >= 2,
         "{done_documents} documents of the class raise a done event, in {done_steps} steps"
+    );
+    // A state may invoke a child session: the children heard from, cancelled,
+    // talked to and started in order of tests/integration/static_class. (The
+    // child heard from as it ends writes the id of its start to an
+    // `idlocation`, which is of the class once the static lowering wrote it,
+    // which the generator does and this test's models are not.)
+    assert!(
+        invoking_documents >= 3,
+        "{invoking_documents} documents of the class invoke"
     );
     assert!(
         documents >= 3,

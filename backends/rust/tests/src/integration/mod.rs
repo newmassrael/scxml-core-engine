@@ -85,7 +85,13 @@
 //! class that enter a `<final>` below a state or carry `<donedata>`
 //! (docs/adr/0168, stage 2, step 4), there and driven there too;
 //! `done_data_fails`, the twenty-seventh, carries `<donedata>` that can fail,
-//! held there outside the class.
+//! held there outside the class. `invoke_done`, `invoke_cancel`, `invoke_talk`
+//! and `invoke_order` are the twenty-eighth to thirty-first, documents of the
+//! class that invoke child sessions (docs/adr/0168, stage 2, step 5), there and
+//! driven there too, each directory holding the machines of the children its
+//! document writes inline; `invoke_argument_fails`, the thirty-second, invokes
+//! with an argument that can fail as its child starts, held there outside the
+//! class.
 
 // One module per directory the trees placed under src/integration, each read
 // from its `mod.rs` in OUT_DIR: `#[path]` cannot take `env!("OUT_DIR")`, so

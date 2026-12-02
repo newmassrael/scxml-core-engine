@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A child session invoked by a document of the compiled class (docs/adr/0168,
+  stage 2, step 5), heard from as it starts and as it ends. Entering
+  `working` defers the start of `job` to the end of the macrostep, handing it
+  `start`, the 7 `seed` holds, and writing the id of this start to `job_id`.
+  The child sends `job.ready` to its parent from its first <onentry>, and
+  ends at once where it reads the 7 it was handed, carrying it as its
+  <donedata>. Its parent takes `job.ready` and then `done.invoke.job` off its
+  external queue, in the call that entered `working`; the first start is
+  `working.1.job`, which the first transition on the done event reads, and a
+  second start is `working.2.job`, which only the second takes. A child that
+  was handed nothing never ends, and leaves its parent in `working`.
+
+  Held by backends/rust/tests/tests/a_compiled_machine_runs_as_its_engine_does.rs,
+  which drives the printed body and Engine<P> side by side, by
+  sce-build/tests/the_effect_plan_does_what_the_class_walker_does.rs and by
+  sce-build/tests/the_class_walker_runs_as_the_general_interpreter_does.rs.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       name="invoke_done"
+       initial="idle"
+       datamodel="sce-static">
+  <datamodel>
+    <data id="seed" sce:type="uint32" expr="7"/>
+    <data id="job_id" sce:type="string[64]" expr="''"/>
+  </datamodel>
+  <state id="idle">
+    <transition event="go" target="working"/>
+    <transition event="stop" target="end"/>
+  </state>
+  <state id="working">
+    <invoke type="scxml" id="job" idlocation="job_id">
+      <param name="start" expr="seed"/>
+      <content>
+        <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+               version="1.0" initial="checking" datamodel="sce-static">
+          <datamodel>
+            <data id="start" sce:type="uint32" expr="0"/>
+          </datamodel>
+          <state id="checking">
+            <onentry>
+              <send target="#_parent" event="job.ready"/>
+            </onentry>
+            <transition cond="start === 7" target="finished"/>
+          </state>
+          <final id="finished">
+            <donedata>
+              <param name="got" expr="start"/>
+            </donedata>
+          </final>
+        </scxml>
+      </content>
+    </invoke>
+    <transition event="job.ready">
+      <sce:action name="heard_ready" effect="notice"/>
+    </transition>
+    <transition event="done.invoke.job" cond="job_id === 'working.1.job'" target="idle">
+      <sce:action name="first_done" effect="notice"/>
+    </transition>
+    <transition event="done.invoke.job" target="idle">
+      <sce:action name="later_done" effect="notice"/>
+    </transition>
+    <transition event="stop" target="end"/>
+  </state>
+  <final id="end"/>
+</scxml>
