@@ -1,0 +1,116 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
+
+{%- import '_macros/sce_map_marker.jinja2' as sce_map %}
+{{ sce_map.source_marker(source_location, "c", module_level=true, symbol_artifact=sce_artifact.forge_body) }}
+
+/* SCE Forge: Auto-generated from Extended SCXML (sce:kind="seam") */
+/* Runtime: {{ runtime_dep }} */
+/* Do not edit — regenerate from the source SCXML file. */
+
+#ifndef {{ guard }}
+#define {{ guard }}
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+{# docs/adr/0170, D2, the C11 row (forge::generator::seam_interface). A byte
+   string is held in the buffer of its bound a `sce-static` machine holds one
+   in, whose fill function reads the runtime's view (`sce/forge/bytes.h`); each
+   enumeration a type names through the header of its document, and only the
+   enumerations the types name. #}{% if holds_bytes %}
+#include "sce/forge/bytes.h"
+{% endif %}
+{% for line in c_type_includes %}
+{{ line }}
+{% endfor %}
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+{% for def in bytes_defs %}
+
+{{ def }}
+{% endfor %}
+{% for a in arrays %}
+
+/* A `{{ a.written }}`: its {{ a.bound }} elements held in a struct, so it is passed and returned as one value. */
+typedef struct {
+    {{ a.elem }} items[{{ a.bound }}];
+} {{ a.ident }};
+{% endfor %}
+
+/* The world below the seam `{{ seam_name }}` (docs/adr/0170, D1 and D2): the calls an
+ * implementation makes, each a precondition it keeps and a postcondition it may
+ * assume. A deployment completes `struct {{ prefix }}_world` and defines each call, an
+ * adapter to its stack below the seam.
+{% if world_state %}
+ *
+ * The world state its contracts read:
+{% for line in world_state %}
+ * - {{ line }}
+{% endfor %}
+{% endif %}
+ */
+typedef struct {{ prefix }}_world {{ world_type }};
+{% for h in handles %}
+
+/* The handle `{{ h.name }}`: a value the world gives and takes back, a pointer to the
+ * struct only the world completes, NULL where an optional handle is none. An
+ * implementation holds it and neither reads through it nor computes with it. */
+typedef struct {{ h.tag }} *{{ h.ident }};
+{% endfor %}
+{% for item in calls %}
+
+{% for line in item.doc %}
+{{ line }}
+{% endfor %}
+{{ item.decl }}
+{% endfor %}
+
+/* The implementation of the seam `{{ seam_name }}` (docs/adr/0170, D1 and D2), which a
+ * deployment completes as `struct {{ prefix }}`: its fields are handles, NULL for none,
+ * fixed arrays of them and values of the abstract state's bounded types. */
+typedef struct {{ prefix }} {{ impl_type }};
+{% for item in operations %}
+
+{% for line in item.doc %}
+{{ line }}
+{% endfor %}
+{{ item.decl }}
+{% endfor %}
+{% if has_state %}
+
+/* The abstract state of the seam `{{ seam_name }}` (docs/adr/0170, D1), what its
+ * contracts read of an implementation's state:
+{% for line in state_lines %}
+ * - {{ line }}
+{% endfor %}
+ */
+typedef struct {{ prefix }}_state {
+{% for field in state_fields %}
+    {{ field }}
+{% endfor %}
+} {{ state_type }};
+
+/* The abstract state before the first operation, each field's `initial`. */
+static inline {{ state_type }} {{ prefix }}_initial_state(void) {
+    {{ state_type }} state = {{ initial_state }};
+    return state;
+}
+
+/* `abs` (docs/adr/0170, D3): the abstract state the implementation's state stands
+ * for. It reads only fields of the production build. */
+{{ state_type }} {{ prefix }}_abstract(const {{ impl_type }} *self);
+{% endif %}
+
+/* `inv` (docs/adr/0170, D3): whether the implementation's state is one a run of
+ * it reaches, the representation invariant; an implementation that needs none
+ * answers true. It reads only fields of the production build. */
+bool {{ prefix }}_invariant(const {{ impl_type }} *self);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif  /* {{ guard }} */

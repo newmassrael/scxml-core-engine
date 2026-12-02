@@ -437,12 +437,12 @@ pub const INDUCTIVE_BACKENDS: &[Language] = &[];
 /// the amendment of order step 2, item 9): the operations trait or prototypes,
 /// the world's, the handle types, the abstract state's type and the
 /// abstraction. Rust and C11, the languages of the checkers that prove a
-/// seam's body (Kani, CBMC), are its lanes, and each joins this list in the
-/// change that gives it the template of the interface and the dispatch arm
-/// that renders it, and in no other change. No other backend joins it: each,
-/// and the Interpreter, refuses a seam by name (`generate/unsupported-feature`,
-/// [`crate::forge::seam::document_ungenerated`]).
-pub const SEAM_BACKENDS: &[Language] = &[];
+/// seam's body (Kani, CBMC), are its lanes: each has the template of the
+/// interface (`forge/rust/seam.rs.jinja2`, `forge/c/seam.h.jinja2`) and the
+/// dispatch arm that renders it (`forge::generator::seam_interface`). No other
+/// backend joins it: each, and the Interpreter, refuses a seam by name
+/// (`generate/unsupported-feature`, [`crate::forge::seam::document_ungenerated`]).
+pub const SEAM_BACKENDS: &[Language] = &[Language::Rust, Language::C11];
 
 /// The backends that lower a view (docs/adr/0151, D11): Rust, native and on
 /// `wasm32-unknown-unknown`, is the lane, and joins this list in the change
