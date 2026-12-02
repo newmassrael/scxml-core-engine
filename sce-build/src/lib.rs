@@ -3493,6 +3493,51 @@ pub fn compile_forge_file(
     Ok(output)
 }
 
+/// The contract module of the seam at `path` and the configuration of the run
+/// that explores it (docs/adr/0170, D4), read as `compile_forge_file` reads the
+/// seam: expanded, parsed, and held to every rule `generate` holds it to. Those
+/// rules are judged before a backend is chosen, so the judgment of the first
+/// lane of a seam is the document's, and the interface it writes is not kept.
+/// `None` for a document that is no seam, and for a seam of no abstract state
+/// and no world state ([`formal::seam_model::write`]).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn seam_contract_module_file(
+    path: &Path,
+    include_dirs: &[PathBuf],
+    options: &ForgeCompileOptions,
+) -> Result<
+    Option<formal::seam_model::ContractModule>,
+    forge::error::Located<forge::error::ForgeError>,
+> {
+    use forge::error::Located;
+
+    let loaded = load_forge_source(path, include_dirs)?;
+    let path_text = path.to_string_lossy();
+    let label = DocumentLabel::for_input_path(&path_text);
+    let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
+    let Some(parsed) = forge::parser::parse_forge_with_imports(loaded.text(), label)
+        .map_err(|err| loaded.positions.authored(err))?
+    else {
+        return Ok(None);
+    };
+    if !matches!(parsed.document, forge::model::ForgeDocument::Seam(_)) {
+        return Ok(None);
+    }
+    compile_forge_from_parsed(
+        &parsed,
+        label,
+        forge::codegen_matrix::SEAM_BACKENDS[0],
+        base_dir,
+        options,
+    )
+    .map_err(|err| loaded.positions.authored(err))?;
+    formal::seam_model::write(&parsed, base_dir, label.diagnostic_label).map_err(|err| {
+        loaded
+            .positions
+            .authored(Located::in_file(err, label.diagnostic_label))
+    })
+}
+
 /// The roles of the elements of the codec at `path` — which a value presents and
 /// which the encoding derives (docs/adr/0058 §1) — read as `compile_forge_file`
 /// reads it: expanded, parsed, its imports resolved and enriched, which is what

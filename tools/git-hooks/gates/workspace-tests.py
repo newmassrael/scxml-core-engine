@@ -223,6 +223,12 @@
         "docs/spec/*/.atomic/workspace.atomic.json",
         "docs/sce-ledger/*/mnemosyne.toml",
         "docs/sce-ledger/*/.atomic/workspace.atomic.json",
+        # The contract module of the standard library's seam and the
+        # configuration of its run, which
+        # `a_seam_has_the_contract_module_tlc_explores` holds to what
+        # `sce-codegen contract-module` writes.
+        "docs/formal/LinkTx.tla",
+        "docs/formal/LinkTx.cfg",
         # The generated diff's renderer and the locator it resolves the
         # generator through, which
         # `a_change_shows_what_it_does_to_the_generated_code` copies into

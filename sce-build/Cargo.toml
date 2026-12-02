@@ -2351,5 +2351,12 @@ name = "a_seam_is_read_as_its_operations_world_and_contracts"
 path = "tests/a_seam_is_read_as_its_operations_world_and_contracts.rs"
 required-features = ["cli"]
 
+# Spawns `sce-codegen contract-module` to write a seam's contract module and its
+# configuration, so it carries the `cli` gate.
+[[test]]
+name = "a_seam_has_the_contract_module_tlc_explores"
+path = "tests/a_seam_has_the_contract_module_tlc_explores.rs"
+required-features = ["cli"]
+
 [lints]
 workspace = true
