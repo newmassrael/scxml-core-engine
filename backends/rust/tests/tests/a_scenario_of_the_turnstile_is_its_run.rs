@@ -42,7 +42,7 @@ use sce_build::run_trace::{Input, InputKind, RunTrace as Scenario, Step};
 use sce_rust_runtime::trace_port::{RunTrace, TraceStep};
 use sce_rust_runtime::{Engine, IScriptEngine, SceClock, StatePolicy};
 use sce_rust_tests::integration::formal_turnstile::TurnstilePolicy;
-use sce_rust_tests::integration::formal_turnstile_altered::TurnstilePolicy as AlteredPolicy;
+use sce_rust_tests::integration::formal_turnstile_altered::TurnstileAlteredPolicy;
 
 /// A directory of the turnstile's scenarios and of each lane's run of them:
 /// `scenarios`, a property's, or `paths`, its suite of paths.
@@ -294,7 +294,11 @@ fn a_path_through_a_transition_taken_out_parts_on_the_rust_lane() {
         if takes(&scenario, "unlocked", 1) {
             taking.insert(name.clone());
         }
-        let trace = replay_on(AlteredPolicy::new(script_engine()), &name, &scenario.inputs);
+        let trace = replay_on(
+            TurnstileAlteredPolicy::new(script_engine()),
+            &name,
+            &scenario.inputs,
+        );
         let run =
             Scenario::from_json(&trace.to_json()).expect("the lane writes the run trace form");
         if parting(&scenario, &run).is_some() {
