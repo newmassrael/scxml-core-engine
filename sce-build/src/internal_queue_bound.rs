@@ -1690,24 +1690,59 @@ mod tests {
     }
 
     /// A transition on the error a statement raises takes it off the internal
-    /// queue and starts a microstep, which can raise again.
+    /// queue and starts a microstep, which raises it again where it runs the
+    /// failing statement: in the `<onentry>` of a state it enters, in the
+    /// `<onexit>` of one it exits, or in its own content.
     #[test]
-    fn a_transition_on_error_execution_is_not_proven() {
-        let doc = Doc::new()
+    fn a_transition_on_error_execution_that_runs_the_failing_content_is_not_proven() {
+        let reentering = Doc::new()
             .names("error.execution")
             .state("a", None)
             .state("b", None)
             .entry("a", vec![failing_assign()])
-            .transition("a", on("error.execution", "b", Vec::new()));
-        not_proven_because(&doc.bound(), "error.execution");
+            .transition("a", on("error.execution", "a", Vec::new()));
+        not_proven_because(&reentering.bound(), "error.execution");
 
         let wildcard = Doc::new()
             .names("error.execution")
             .state("a", None)
             .state("b", None)
             .entry("a", vec![failing_assign()])
-            .transition("a", on("error.*", "b", Vec::new()));
+            .transition("a", on("error.*", "a", Vec::new()));
         not_proven_because(&wildcard.bound(), "error.execution");
+
+        let exiting = Doc::new()
+            .names("error.execution")
+            .state("a", None)
+            .state("b", None)
+            .exit("a", vec![failing_assign()])
+            .transition("a", on("error.execution", "b", Vec::new()));
+        not_proven_because(&exiting.bound(), "error.execution");
+
+        let in_content = Doc::new()
+            .names("error.execution")
+            .state("a", None)
+            .state("b", None)
+            .entry("a", vec![failing_assign()])
+            .transition("a", on("error.execution", "b", vec![failing_assign()]));
+        not_proven_because(&in_content.bound(), "error.execution");
+    }
+
+    /// A transition on `error.execution` that leaves the state whose
+    /// `<onentry>` raised it does not run that entry again, and `b` runs
+    /// nothing that fails: the error leads nowhere further, and the queue
+    /// holds the one error the entry raised.
+    #[test]
+    fn a_transition_on_error_execution_that_leaves_the_failing_entry_is_proven() {
+        for event in ["error.execution", "error.*"] {
+            let doc = Doc::new()
+                .names("error.execution")
+                .state("a", None)
+                .state("b", None)
+                .entry("a", vec![failing_assign()])
+                .transition("a", on(event, "b", Vec::new()));
+            assert_eq!(doc.bound(), chain(1, 0), "a transition on `{event}`");
+        }
     }
 
     /// The same transition in a document where nothing can fail takes no
