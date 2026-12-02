@@ -1434,7 +1434,8 @@ mod tests {
         // A line of values is held the same way, each part and the list.
         let values = |line: &[u8], max_size: Option<usize>, max_values: Option<usize>| {
             on(line, |p| {
-                let mut out: crate::heapless::Vec<InlineStr<4>, 2> = crate::heapless::Vec::new();
+                let mut out =
+                    crate::storage::BoundedList::<InlineStr<4>, 2, crate::portable::Inline>::new();
                 p.read_strings_into(b',', false, max_size, max_values, &mut out)
                     .map(|()| {
                         out.iter()

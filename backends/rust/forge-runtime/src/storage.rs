@@ -78,8 +78,9 @@ pub use sce_portable_bytes::{BoundedList, SceBytes};
 
 /// A bounded or growable sequence of `T`, as a codec's owned list field.
 ///
-/// `N` lives on the *type* (`heapless::Vec<T, N>`) rather than on the trait,
-/// so the growable implementation is free of a capacity it does not enforce.
+/// `N` lives on the *type* (`BoundedList<T, N, Inline>`) rather than on the
+/// trait, so the growable implementation is free of a capacity it does not
+/// enforce.
 pub trait SceList<T>: Sized {
     /// An empty list. The fixed-capacity implementation reserves `N` inline.
     fn empty() -> Self;
@@ -662,9 +663,8 @@ impl<T, const N: usize, S: sce_portable_bytes::ListStorage> HeldList for Bounded
     type Entry = T;
 }
 
-// The fixed-capacity list, `heapless::Vec<T, N>`, is a `SceList` in
-// `crate::fixed_list`: its push and its removal are one body each for every
-// entry type and capacity, over the list's raw parts (docs/adr/0141).
+// No other fixed-capacity list is a `SceList`: the language's list is the one a
+// profile holds a codec's list in, and `crate::held_list` says why.
 
 // ── text containers ──────────────────────────────────────────────
 
@@ -834,6 +834,17 @@ impl<const CAP: usize> SceByteBuf for ArrayBytes<CAP> {
 /// The inverse direction (owned→borrowed) is
 /// [`crate::codec::try_project_bounded`], which always targets the borrowed
 /// view's inline list and so is capacity-checked on every profile.
+///
+/// The source is taken by value and the first error ends the projection, as a
+/// collect of an iterator of `Result`s into a `Result` ends: an entry's
+/// projection consumes the entry (a held codec's own `try_into_owned_in` takes
+/// it by value), so a projection by reference would copy each entry first, and
+/// a walk drained to its end before the error is returned drops the same
+/// entries one at a time and is still dropped after. The entries not reached
+/// are dropped with the source's walk, which is the list's own: every list a
+/// profile holds a codec's list in is the language's `BoundedList`, whose walk
+/// by value and its drop index no slice, so neither the path that reaches the
+/// end nor the one that stops holds a bounds check (`crate::held_list`).
 pub fn try_collect_list<L, T, U>(
     src: impl IntoIterator<Item = T>,
     mut f: impl FnMut(T) -> Result<U, CodecError>,
@@ -854,15 +865,16 @@ mod tests {
 
     #[test]
     fn inline_list_is_bounded_at_its_declared_capacity() {
-        let full: Result<heapless::Vec<u8, 2>, _> = try_collect_list([1u8, 2], Ok);
+        type List = BoundedList<u8, 2, sce_portable_bytes::Inline>;
+        let full: Result<List, _> = try_collect_list([1u8, 2], Ok);
         assert!(full.is_ok());
-        let over: Result<heapless::Vec<u8, 2>, _> = try_collect_list([1u8, 2, 3], Ok);
+        let over: Result<List, _> = try_collect_list([1u8, 2, 3], Ok);
         assert_eq!(over, Err(CodecError::CapacityExceeded));
     }
 
     #[test]
     fn projection_error_propagates_before_capacity() {
-        let out: Result<heapless::Vec<u8, 8>, _> =
+        let out: Result<BoundedList<u8, 8, sce_portable_bytes::Inline>, _> =
             try_collect_list([1u8, 2], |_| Err(CodecError::InvalidUtf8));
         assert_eq!(out, Err(CodecError::InvalidUtf8));
     }

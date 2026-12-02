@@ -776,7 +776,7 @@ mod tests {
     rule!(FlagAt2, ChainEnd::Flag, Some(2));
     rule!(FlagAny, ChainEnd::Flag, None);
 
-    type List = heapless::Vec<Entry, 4>;
+    type List = crate::storage::BoundedList<Entry, 4, sce_portable_bytes::Inline>;
 
     /// The list a chain was read into, the reader's verdict and what the
     /// routine answered.
@@ -934,7 +934,7 @@ mod tests {
     #[test]
     fn a_chain_past_its_list_reads_on_and_answers_its_capacity_once_read_whole() {
         let mut r = SceReader::new(&[2, 4, 6]);
-        let mut list: heapless::Vec<Entry, 1> = heapless::Vec::new();
+        let mut list = crate::storage::BoundedList::<Entry, 1, sce_portable_bytes::Inline>::new();
         let answer = read_chain_into::<FrameAny, _, 1>(&mut r, &mut list, [0], &mut []);
         assert_eq!(answer, Err(CodecError::CapacityExceeded));
         // The frame is well formed and read to its end; the list holds what it can.
@@ -979,7 +979,7 @@ mod tests {
     fn the_kinds_of_every_entry_read_are_found_held_or_not() {
         let mut found = [false; 2];
         let mut r = SceReader::new(&[2, 4]);
-        let mut list: heapless::Vec<Entry, 1> = heapless::Vec::new();
+        let mut list = crate::storage::BoundedList::<Entry, 1, sce_portable_bytes::Inline>::new();
         let answer = read_chain_into::<Kinded, _, 1>(&mut r, &mut list, [0], &mut found);
         assert_eq!(answer, Err(CodecError::CapacityExceeded));
         // The second entry, the only one of the first kind, was read past the

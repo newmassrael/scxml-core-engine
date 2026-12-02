@@ -818,6 +818,9 @@ impl<I: Iterator> Iterator for SkipAt<I> {
 mod tests {
     use super::*;
 
+    /// A list of at most `N` entries held in the value, the inline profile's.
+    type List<T, const N: usize> = crate::storage::BoundedList<T, N, sce_portable_bytes::Inline>;
+
     /// The kind of an even number, over a number and over a reference to one,
     /// as a generated kind is over every form of its entry.
     struct Even;
@@ -876,9 +879,9 @@ mod tests {
         // The walk keeps the entries and their kinds.
         let chain = Chain::<&[u8], (Even,), (Small,), 3>::new(&[5, 4][..]).expect("a chain");
         assert!(chain.iter().into_inner().eq([&5, &4]));
-        let list = heapless::Vec::<u8, 4>::from_slice(&[3, 4]).expect("two");
+        let list = List::<u8, 4>::from_slice(&[3, 4]).expect("two");
         assert!(Chain::<_, (Even,), (Small,), 4>::from_list(list).is_some());
-        let list = heapless::Vec::<u8, 4>::from_slice(&[3, 4]).expect("two");
+        let list = List::<u8, 4>::from_slice(&[3, 4]).expect("two");
         assert!(Chain::<_, (Small,), (), 4>::from_list(list).is_none());
     }
 
@@ -910,11 +913,11 @@ mod tests {
 
     #[test]
     fn a_decoded_chain_is_placed_at_its_first_entry_of_the_kind() {
-        let list = heapless::Vec::<u8, 4>::from_slice(&[1, 2, 3, 4]).expect("four");
+        let list = List::<u8, 4>::from_slice(&[1, 2, 3, 4]).expect("four");
         let placed = place_first::<_, Even, 4>(list).expect("an even entry");
         assert_eq!(placed.place(), 1);
         assert_eq!(placed.rest().as_slice(), &[1u8, 3, 4][..]);
-        let odd = heapless::Vec::<u8, 4>::from_slice(&[1, 3]).expect("two");
+        let odd = List::<u8, 4>::from_slice(&[1, 3]).expect("two");
         assert!(place_first::<_, Even, 4>(odd).is_err());
     }
 
@@ -947,7 +950,7 @@ mod tests {
         assert_eq!(having.iter().into_inner().len(), 3);
         assert!(Chain::<&[u8], (Even,), (), 3>::new(&[1, 3][..]).is_none());
         assert!(Chain::<&[u8], (Even,), (), 2>::new(&[1, 4, 3][..]).is_none());
-        let list = heapless::Vec::<u8, 4>::from_slice(&[3, 2]).expect("two");
+        let list = List::<u8, 4>::from_slice(&[3, 2]).expect("two");
         assert!(Chain::<_, (Even,), (), 4>::from_list(list).is_some());
     }
 
@@ -957,7 +960,7 @@ mod tests {
         assert!(alone.slots().eq([Slot::<&u8>::Named]));
     }
 
-    type Entries4 = heapless::Vec<u8, 4>;
+    type Entries4 = List<u8, 4>;
 
     /// A value whose arms the chain's even entries decide, as a generated
     /// group of one membership is: the chain whole with an even entry, or the
@@ -1078,7 +1081,7 @@ mod tests {
 
     /// A list that holds more entries than the chain's bound, so the bound is
     /// what refuses.
-    type Entries8 = heapless::Vec<u8, 8>;
+    type Entries8 = List<u8, 8>;
 
     #[derive(Debug, PartialEq, Default)]
     enum Narrow {
@@ -1160,7 +1163,7 @@ mod tests {
 
     /// A list of two entries, below the chain's bound of four: a profile that
     /// holds less than the protocol does.
-    type Entries2 = heapless::Vec<u8, 2>;
+    type Entries2 = List<u8, 2>;
 
     #[derive(Debug, PartialEq)]
     enum ByEvenScant {
@@ -1301,7 +1304,7 @@ mod tests {
     }
 
     /// A list of one entry, below the number of kinds an arm asks for.
-    type Entries1 = heapless::Vec<u8, 1>;
+    type Entries1 = List<u8, 1>;
 
     #[derive(Debug, PartialEq)]
     enum ByBothInOne {

@@ -119,8 +119,10 @@ const KIT_EXTENSIONS: usize = 16;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Kit;
 
-/// The list [`Kit`] holds each extension chain in.
-type KitList<T> = sce_forge_runtime::heapless::Vec<T, KIT_EXTENSIONS>;
+/// The list [`Kit`] holds each extension chain in: the language's list, held in
+/// the value, as every list a profile holds a codec's list in is.
+type KitList<T> =
+    sce_forge_runtime::codec::BoundedList<T, KIT_EXTENSIONS, sce_forge_runtime::portable::Inline>;
 
 impl HoldsList<CodecZenohResponseExtensionsField> for Kit {
     type List<T>

@@ -62,9 +62,10 @@ pub mod filter;
 /// The library of the graph statements (docs/adr/0165): searches over vertex
 /// numbers, proved against the specification of a graph, with no allocator.
 pub mod graph;
-// The fixed-capacity list's push and removal, one body each for every entry type
-// and capacity, and its `SceList` impl around them (docs/adr/0141).
-mod fixed_list;
+// The tests of the lists a profile holds a codec's list in, as the runtime
+// writes and projects them, run under Miri.
+#[cfg(test)]
+mod held_list;
 pub mod interpolation;
 /// Lists whose entries say their inputs by a law (docs/adr/0065 §6 R8),
 /// re-exported from [`codec`].
@@ -107,11 +108,12 @@ extern crate self as sce_forge_runtime;
 #[cfg(test)]
 mod view_generated;
 
-// Re-export `heapless` so generated codec output can spell its bounded
-// inline list type as `sce_forge_runtime::heapless::Vec<T, N>` without a
-// separate dependency edge — one pinned version, owned by this runtime.
-// `heapless` is `#![no_std]` and heap-free, so this does not weaken the
-// crate's pure no_std no-alloc baseline.
+// Re-export `heapless` so a generated bounded collection can spell its backing
+// as `sce_forge_runtime::heapless::Vec<T, N>` without a separate dependency
+// edge, one pinned version, owned by this runtime. A codec's list is never one:
+// it is the language's `BoundedList` (`portable`, below). `heapless` is
+// `#![no_std]` and heap-free, so this does not weaken the crate's pure no_std
+// no-alloc baseline.
 pub use heapless;
 
 // Re-export the language's bounded collections and their storages, so a

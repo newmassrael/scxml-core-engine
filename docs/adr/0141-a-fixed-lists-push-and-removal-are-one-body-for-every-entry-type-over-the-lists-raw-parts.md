@@ -8,6 +8,11 @@
 - Related: ADR 0065 section 6 R6 (the kinds a chain's gates ask for), ADR 0136 (a chain is read by one routine, each
   test of a kind a call by name), ADR 0138 (one function out of line where a generic copy bought nothing).
 - Requested by: a downstream bare-metal consumer, 2026-11-26.
+- Amended by: ADR 0180 D2 (2026-12-03). The inline profile holds a list in the language's `BoundedList`, whose push
+  and removal are one body each over its stated layout (`sce_portable_bytes::raw`), the decision of this ADR kept.
+  `heapless::Vec` is no list a profile holds a codec's list in any more: its walk by value indexes its slots in its
+  drop, a bounds check in every owned projection. `fixed_list.rs`, its bodies and its impl are gone; its tests hold
+  the language's list in `held_list.rs`, under Miri as `held_list::`.
 
 ## Context
 

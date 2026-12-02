@@ -2554,7 +2554,7 @@ mod tests {
         ChainTable::new(end, depth, Span::range(7, 1), &[], 1)
     }
 
-    type List = heapless::Vec<Entry, 4>;
+    type List = crate::storage::BoundedList<Entry, 4, sce_portable_bytes::Inline>;
 
     /// The list a chain was read into, the reader's verdict and what the
     /// routine answered.

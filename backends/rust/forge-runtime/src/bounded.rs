@@ -10,8 +10,8 @@
 //! bound, so a source made of them cannot present a list the encode would have to
 //! refuse.
 //!
-//! [`Bounded`] holds a list in memory (a slice, a `heapless::Vec`, a profile's
-//! owned list, a view's list over bytes) and is checked once, by [`Bounded::new`].
+//! [`Bounded`] holds a list in memory (a slice, a profile's owned list, a
+//! view's list over bytes) and is checked once, by [`Bounded::new`].
 //! [`BoundedIter`] is what a codec's source interface returns: the entries in
 //! order with their count, which the codec writes as the count field or reads
 //! for each entry's continuation bit, and does not count again.
@@ -51,21 +51,6 @@ pub trait Entries {
 impl<'a, T> Entries for &'a [T] {
     type Iter<'s>
         = core::slice::Iter<'a, T>
-    where
-        Self: 's;
-
-    fn entry_count(&self) -> usize {
-        self.len()
-    }
-
-    fn entries(&self) -> Self::Iter<'_> {
-        self.iter()
-    }
-}
-
-impl<T, const N: usize> Entries for heapless::Vec<T, N> {
-    type Iter<'s>
-        = core::slice::Iter<'s, T>
     where
         Self: 's;
 
@@ -275,19 +260,6 @@ impl<L: Fewest, const MAX: usize, const MIN: usize> Default for Bounded<L, MAX, 
     }
 }
 
-impl<T: Default, const N: usize> Fewest for heapless::Vec<T, N> {
-    fn fewest<const MIN: usize>() -> Self {
-        const { assert!(MIN <= N, "the list cannot hold its fewest entries") };
-        let mut list = heapless::Vec::new();
-        for _ in 0..MIN {
-            if list.push(T::default()).is_err() {
-                unreachable!("a list whose capacity is its fewest holds them");
-            }
-        }
-        list
-    }
-}
-
 #[cfg(feature = "alloc")]
 impl<T: Default> Fewest for alloc::vec::Vec<T> {
     fn fewest<const MIN: usize>() -> Self {
@@ -430,20 +402,6 @@ impl<T, const CAP: usize, S: sce_portable_bytes::ListStorage> FromEntries<T>
     }
 }
 
-impl<T, const CAP: usize> FromEntries<T> for heapless::Vec<T, CAP> {
-    fn from_entries<const N: usize>(entries: [T; N]) -> Self {
-        const { assert!(N <= CAP, "the list cannot hold the array's entries") };
-        let mut list = heapless::Vec::new();
-        for entry in entries {
-            // At most `CAP` entries, which the build checked, so no push is refused.
-            if list.push(entry).is_err() {
-                break;
-            }
-        }
-        list
-    }
-}
-
 impl<const CAP: usize> FromEntries<u8> for crate::storage::ArrayBytes<CAP> {
     fn from_entries<const N: usize>(entries: [u8; N]) -> Self {
         Self::from_array(entries)
@@ -543,12 +501,13 @@ impl<'a, T, const N: usize, const MAX: usize, const MIN: usize> From<&'a [T; N]>
     }
 }
 
-impl<T, const N: usize, const MAX: usize> From<heapless::Vec<T, N>>
-    for Bounded<heapless::Vec<T, N>, MAX>
+impl<T, const N: usize, S: sce_portable_bytes::ListStorage, const MAX: usize>
+    From<sce_portable_bytes::BoundedList<T, N, S>>
+    for Bounded<sce_portable_bytes::BoundedList<T, N, S>, MAX>
 {
-    /// A `heapless::Vec` that cannot hold more than `MAX`, which the build checks
-    /// from its capacity.
-    fn from(list: heapless::Vec<T, N>) -> Self {
+    /// A list that cannot hold more than `MAX`, which the build checks from its
+    /// bound.
+    fn from(list: sce_portable_bytes::BoundedList<T, N, S>) -> Self {
         const { assert!(N <= MAX, "the list's capacity is past the list's bound") };
         Self(list)
     }
@@ -562,26 +521,26 @@ impl<L, const MAX: usize, const MIN: usize> Bounded<L, MAX, MIN> {
     /// `From<&[T; N]>`.
     ///
     /// ```
-    /// use sce_forge_runtime::codec::Bounded;
-    /// use sce_forge_runtime::heapless::Vec;
-    /// let chain = Bounded::<Vec<u8, 4>, 4, 1>::proven([1, 2, 3]);
+    /// use sce_forge_runtime::codec::{Bounded, BoundedList};
+    /// use sce_forge_runtime::portable::Inline;
+    /// let chain = Bounded::<BoundedList<u8, 4, Inline>, 4, 1>::proven([1, 2, 3]);
     /// assert_eq!(chain.as_slice(), &[1, 2, 3][..]);
     /// ```
     ///
     /// An array of fewer entries than the list's fewest does not build:
     ///
     /// ```compile_fail,E0080
-    /// use sce_forge_runtime::codec::Bounded;
-    /// use sce_forge_runtime::heapless::Vec;
-    /// let _ = Bounded::<Vec<u8, 4>, 4, 2>::proven([1]);
+    /// use sce_forge_runtime::codec::{Bounded, BoundedList};
+    /// use sce_forge_runtime::portable::Inline;
+    /// let _ = Bounded::<BoundedList<u8, 4, Inline>, 4, 2>::proven([1]);
     /// ```
     ///
     /// nor does one the list's capacity cannot hold, inside the bounds or not:
     ///
     /// ```compile_fail,E0080
-    /// use sce_forge_runtime::codec::Bounded;
-    /// use sce_forge_runtime::heapless::Vec;
-    /// let _ = Bounded::<Vec<u8, 2>, 4, 1>::proven([1, 2, 3]);
+    /// use sce_forge_runtime::codec::{Bounded, BoundedList};
+    /// use sce_forge_runtime::portable::Inline;
+    /// let _ = Bounded::<BoundedList<u8, 2, Inline>, 4, 1>::proven([1, 2, 3]);
     /// ```
     pub fn proven<T, const N: usize>(entries: [T; N]) -> Self
     where
@@ -607,18 +566,18 @@ impl<L, const MAX: usize, const MIN: usize> Bounded<L, MAX, MIN> {
     /// its first entry, with no check ([`Self::proven`]).
     ///
     /// ```
-    /// use sce_forge_runtime::codec::Bounded;
-    /// use sce_forge_runtime::heapless::Vec;
-    /// let chain = Bounded::<Vec<u8, 4>, 4, 1>::one(7);
+    /// use sce_forge_runtime::codec::{Bounded, BoundedList};
+    /// use sce_forge_runtime::portable::Inline;
+    /// let chain = Bounded::<BoundedList<u8, 4, Inline>, 4, 1>::one(7);
     /// assert_eq!(chain.as_slice(), &[7][..]);
     /// ```
     ///
     /// A list whose bound holds no entry has no list of one:
     ///
     /// ```compile_fail,E0080
-    /// use sce_forge_runtime::codec::Bounded;
-    /// use sce_forge_runtime::heapless::Vec;
-    /// let _ = Bounded::<Vec<u8, 4>, 0>::one(7);
+    /// use sce_forge_runtime::codec::{Bounded, BoundedList};
+    /// use sce_forge_runtime::portable::Inline;
+    /// let _ = Bounded::<BoundedList<u8, 4, Inline>, 0>::one(7);
     /// ```
     pub fn one<T>(entry: T) -> Self
     where
@@ -1251,17 +1210,18 @@ pub struct BoundedIter<I, const MAX: usize, const MIN: usize = 0> {
     remaining: usize,
 }
 
-impl<'s, T, const N: usize, const MAX: usize> From<&'s heapless::Vec<T, N>>
+impl<'s, T, const N: usize, S: sce_portable_bytes::ListStorage, const MAX: usize>
+    From<&'s sce_portable_bytes::BoundedList<T, N, S>>
     for BoundedIter<core::slice::Iter<'s, T>, MAX>
 {
-    /// The entries of a `heapless::Vec` that cannot hold more than `MAX`, which
-    /// the build checks from its capacity: a decoded list, whose capacity is its
-    /// bound.
-    fn from(list: &'s heapless::Vec<T, N>) -> Self {
+    /// The entries of a list that cannot hold more than `MAX`, which the build
+    /// checks from its bound: a decoded list, whose bound is the codec's.
+    fn from(list: &'s sce_portable_bytes::BoundedList<T, N, S>) -> Self {
         const { assert!(N <= MAX, "the list's capacity is past the list's bound") };
+        let entries = list.as_slice();
         Self {
-            iter: list.iter(),
-            remaining: list.len(),
+            iter: entries.iter(),
+            remaining: entries.len(),
         }
     }
 }
@@ -1544,6 +1504,10 @@ mod tests {
     use super::*;
     use crate::codec::SceSink;
 
+    /// A list of at most `N` entries held in the value, the inline profile's.
+    type List<T, const N: usize> =
+        sce_portable_bytes::BoundedList<T, N, sce_portable_bytes::Inline>;
+
     #[test]
     fn two_lists_of_one_count_are_held_and_two_of_different_counts_are_not() {
         let three = Bounded::<&[u8], 4>::new(&[1, 2, 3]).expect("within the bound");
@@ -1557,19 +1521,19 @@ mod tests {
         let (first, second) = walks.expect("a walk keeps its list's count").into_parts();
         assert!(first.eq([&1, &2, &3]));
         assert!(second.eq([&4, &5, &6]));
-        assert!(Aligned::new(&[1u8][..], heapless::Vec::<u16, 2>::new()).is_none());
+        assert!(Aligned::new(&[1u8][..], List::<u16, 2>::new()).is_none());
         // The default holds two empty lists, whose counts agree.
-        let empty = Aligned::<heapless::Vec<u8, 4>, heapless::Vec<u16, 8>>::default();
+        let empty = Aligned::<List<u8, 4>, List<u16, 8>>::default();
         assert!(empty.is_empty());
     }
 
-    type Pair = Aligned<Bounded<heapless::Vec<u8, 4>, 4>, Bounded<heapless::Vec<u16, 4>, 2>>;
+    type Pair = Aligned<Bounded<List<u8, 4>, 4>, Bounded<List<u16, 4>, 2>>;
 
     /// A fill that pushes `entries`, as a generated list decode pushes each
     /// entry it reads.
     fn pushing<T: Copy>(
         entries: &[T],
-    ) -> impl FnOnce(&mut heapless::Vec<T, 4>) -> Result<(), crate::codec::CodecError> + '_ {
+    ) -> impl FnOnce(&mut List<T, 4>) -> Result<(), crate::codec::CodecError> + '_ {
         move |list| {
             for entry in entries {
                 crate::storage::SceList::try_push(list, *entry)?;
@@ -1628,7 +1592,7 @@ mod tests {
     #[test]
     fn a_list_read_past_its_capacity_keeps_the_entries_it_held() {
         use crate::codec::CodecError;
-        let mut list = Bounded::<heapless::Vec<u8, 4>, 4, 1>::default();
+        let mut list = Bounded::<List<u8, 4>, 4, 1>::default();
         assert_eq!(
             list.refill(|v| {
                 crate::storage::SceList::try_push(v, 7u8)?;
@@ -1669,23 +1633,23 @@ mod tests {
 
     #[test]
     fn an_owned_array_is_held_whole_where_its_length_lies_in_the_bounds() {
-        let three = Bounded::<heapless::Vec<u8, 4>, 4, 1>::proven([1, 2, 3]);
+        let three = Bounded::<List<u8, 4>, 4, 1>::proven([1, 2, 3]);
         assert_eq!(three.as_slice(), &[1u8, 2, 3][..]);
         assert_eq!(three.len(), 3);
         // A list whose capacity is exactly the array's holds every entry.
-        let full = Bounded::<heapless::Vec<u8, 3>, 3, 3>::proven([4, 5, 6]);
+        let full = Bounded::<List<u8, 3>, 3, 3>::proven([4, 5, 6]);
         assert_eq!(full.as_slice(), &[4u8, 5, 6][..]);
         // A list of none, where the bounds admit none.
-        let none = Bounded::<heapless::Vec<u8, 2>, 2>::proven([0u8; 0]);
+        let none = Bounded::<List<u8, 2>, 2>::proven([0u8; 0]);
         assert!(none.is_empty());
     }
 
     #[test]
     fn a_list_of_one_entry_is_made_without_a_check() {
-        let chain = Bounded::<heapless::Vec<u16, 4>, 4, 1>::one(7);
+        let chain = Bounded::<List<u16, 4>, 4, 1>::one(7);
         assert_eq!(chain.as_slice(), &[7u16][..]);
         // A capacity and a bound of one hold it too.
-        let only = Bounded::<heapless::Vec<u16, 1>, 1, 1>::one(9);
+        let only = Bounded::<List<u16, 1>, 1, 1>::one(9);
         assert_eq!(only.as_slice(), &[9u16][..]);
         // A walk of it counts the one entry, as a codec writes it.
         assert_eq!(chain.list_iter::<u16>().len(), 1);
@@ -1711,8 +1675,8 @@ mod tests {
         let same: Bounded<&[u8], 4, 2> = Bounded::widened(narrow);
         assert_eq!(same, narrow);
         // An owned list keeps its entries where they are.
-        let chain = Bounded::<heapless::Vec<u8, 4>, 4, 1>::one(8);
-        let wider: Bounded<heapless::Vec<u8, 4>, 8> = Bounded::widened(chain);
+        let chain = Bounded::<List<u8, 4>, 4, 1>::one(8);
+        let wider: Bounded<List<u8, 4>, 8> = Bounded::widened(chain);
         assert_eq!(wider.as_slice(), &[8u8][..]);
     }
 
@@ -1834,10 +1798,10 @@ mod tests {
     }
 
     #[test]
-    fn a_heapless_list_converts_where_its_capacity_is_inside_the_bound() {
-        let mut list = heapless::Vec::<u8, 4>::new();
+    fn a_bounded_list_converts_where_its_bound_is_inside_the_bound() {
+        let mut list = List::<u8, 4>::new();
         list.push(5).unwrap();
-        let bounded: Bounded<heapless::Vec<u8, 4>, 4> = list.into();
+        let bounded: Bounded<List<u8, 4>, 4> = list.into();
         assert_eq!(bounded.iter().copied().next(), Some(5));
     }
 
@@ -1857,13 +1821,13 @@ mod tests {
 
     #[test]
     fn the_default_of_a_list_of_one_entry_or_more_is_one_default_entry() {
-        let one = Bounded::<heapless::Vec<u8, 4>, 4, 1>::default();
+        let one = Bounded::<List<u8, 4>, 4, 1>::default();
         assert_eq!(one.as_slice(), &[0u8][..]);
     }
 
     #[test]
     fn a_refill_keeps_the_list_inside_its_bounds() {
-        let mut list = Bounded::<heapless::Vec<u8, 4>, 4, 1>::default();
+        let mut list = Bounded::<List<u8, 4>, 4, 1>::default();
         list.refill(|v| {
             v.push(7)
                 .and_then(|()| v.push(8))

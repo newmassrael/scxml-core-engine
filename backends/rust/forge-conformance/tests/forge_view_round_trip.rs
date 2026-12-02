@@ -623,7 +623,7 @@ struct Scant;
 
 impl<Tag> HoldsList<Tag> for Scant {
     type List<T>
-        = sce_forge_runtime::heapless::Vec<T, 1>
+        = sce_forge_runtime::codec::BoundedList<T, 1, sce_forge_runtime::portable::Inline>
     where
         T: Default + core::fmt::Debug + Clone + PartialEq;
 }

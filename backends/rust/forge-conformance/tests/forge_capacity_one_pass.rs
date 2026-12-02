@@ -94,7 +94,7 @@ struct Tight;
 
 impl<Tag> HoldsList<Tag> for Tight {
     type List<T>
-        = sce_forge_runtime::heapless::Vec<T, 2>
+        = sce_forge_runtime::codec::BoundedList<T, 2, sce_forge_runtime::portable::Inline>
     where
         T: Default + core::fmt::Debug + Clone + PartialEq;
 }

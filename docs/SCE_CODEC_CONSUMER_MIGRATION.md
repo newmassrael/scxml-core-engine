@@ -4958,3 +4958,23 @@ What a codec reads, refuses and writes does not change in either.
 - **A tree generated with `--inline-decode-for` holds `unsafe`**: each table's impl is an `unsafe impl`. A crate
   that includes such a tree and writes `#![forbid(unsafe_code)]` does not compile; it writes
   `#![deny(unsafe_code)]` and allows `unsafe_code` on the module that holds the tree.
+
+## A codec's list is the language's list in every profile; `heapless::Vec` is no longer one
+
+Landing: the commits that add this section. No generated tree changes and nothing is regenerated: every tree
+already names `BoundedList` (ADR 0180, step 3). What changes is a profile a consumer wrote by hand.
+
+- **`heapless::Vec<T, N>` is no longer a list a profile can hold a codec's list in.** The runtime no longer gives it
+  `SceList`, `HeldList`, `Entries`, `Fewest` or `FromEntries`, so a deployment's `HoldsList` impl that
+  answers `type List<T> = sce_forge_runtime::heapless::Vec<T, N>` stops compiling. Answer
+  `sce_forge_runtime::codec::BoundedList<T, N, sce_forge_runtime::portable::Inline>` (or `portable::Heap`), which
+  holds the same entries at the same capacity and refuses past it alike.
+- **Why**: a decoded value's owned projection takes each list by value and stops at the first entry whose projection
+  fails, dropping the rest of the list's walk. `heapless::Vec`'s walk by value indexes its slots in its drop, so
+  every `try_into_owned_in` of a codec with a list held a bounds check and the panic it calls. The language's list
+  reads each slot by its position past the slots' address, and its walk and drop hold no bounds check.
+- **`Bounded` and `BoundedIter` convert from the language's list where they converted from `heapless::Vec`**:
+  `Bounded::<BoundedList<T, N, S>, MAX>::from(list)` and `BoundedIter::from(&list)`, `N <= MAX` checked when
+  the call compiles, as before.
+- `sce_forge_runtime::heapless` is still re-exported, for a generated bounded collection's backing and a content
+  line's text.

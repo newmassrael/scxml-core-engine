@@ -592,6 +592,9 @@ where
 mod tests {
     use super::*;
 
+    /// A list of at most `N` entries held in the value, the inline profile's.
+    type List<T, const N: usize> = crate::storage::BoundedList<T, N, sce_portable_bytes::Inline>;
+
     /// An entry that says one input, and has an identifier.
     #[derive(Debug, Clone, Copy, Default, PartialEq)]
     struct Entry {
@@ -819,16 +822,16 @@ mod tests {
 
     #[test]
     fn a_default_follows_from_its_first_entry() {
-        let set: Lawful<Bounded<heapless::Vec<Entry, 4>, 4, 1>, Every> = Lawful::default();
+        let set: Lawful<Bounded<List<Entry, 4>, 4, 1>, Every> = Lawful::default();
         assert!(!set.start());
         assert_eq!(set.len(), 1);
-        let after: Lawful<Bounded<heapless::Vec<Entry, 4>, 4, 1>, After> = Lawful::default();
+        let after: Lawful<Bounded<List<Entry, 4>, 4, 1>, After> = Lawful::default();
         assert_eq!(after.len(), 1);
     }
 
     #[test]
     fn a_refill_that_breaks_the_law_leaves_the_default() {
-        let mut list: Lawful<Bounded<heapless::Vec<Entry, 4>, 4>, Every> = Lawful::default();
+        let mut list: Lawful<Bounded<List<Entry, 4>, 4>, Every> = Lawful::default();
         let filled = list.refill_from(true, |v| {
             v.push(e(true, 1))
                 .map_err(|_| CodecError::TooManyElements)?;

@@ -3,8 +3,8 @@
 
 //! The list of a generated codec view (ADR 0049).
 //!
-//! A decoded `{Codec}<'a>` holds a bounded list as a `heapless::Vec<E, N>`: a
-//! length and an uninitialised array of `N` entries, so the record is as large
+//! A decoded `{Codec}<'a>` holds a bounded list as a `BoundedList<E, N, Inline>`:
+//! a length and an uninitialised array of `N` entries, so the record is as large
 //! as its list can be whatever the wire held, and moving it copies all of it.
 //! A [`ListView`] holds the same list as the bytes its entries occupy, how many
 //! there are, and what a walk needs to read them again, so its size depends on
