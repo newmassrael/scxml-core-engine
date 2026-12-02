@@ -66,6 +66,8 @@ pub(crate) mod test_template_walk;
 /// the element types an algorithm iterates. See [`printed_codec`].
 pub use printed_codec::PrintedCodec;
 pub use seam_harness::{BodyFields, HarnessTarget, HARNESS_MODULE};
+pub(crate) use seam_interface::seam_rust_names;
+pub use seam_interface::SeamRustNames;
 
 /// A replay scenario as a C11 table, for an image that reads no file
 /// (docs/adr/0110, D3 item 3).
