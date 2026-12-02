@@ -1,0 +1,314 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+//
+//! The Kani harness of an implementation of a seam is written from the seam's
+//! contracts (docs/adr/0170, D3 and D4, and the amendment of order step 3,
+//! items 1 and 3 to 7).
+//!
+//! # What is held
+//!
+//! - The world asserts each call's precondition, chooses the result and the
+//!   fields the postcondition names, and assumes the postcondition, each name
+//!   read where its place puts it: an integer as `i128`, a byte string as its
+//!   bytes, `old(e)` as the snapshot before the call.
+//! - The init starts from the world's initial state and holds a success to
+//!   `inv` and the initial abstract state, a failure to a declared one, and
+//!   both to the postcondition and the world's frame.
+//! - Each operation starts from any state `inv` admits, any world state and
+//!   any arguments under its precondition, and is held to `inv`, its
+//!   postcondition and the frame of the fields it does not name; each variant
+//!   of an enumerated result is covered.
+//! - The body is written of any value of each field, named, positional or
+//!   none, and the unwinding bound is one past the largest loop of the body or
+//!   length of a value of the seam.
+//! - A name of the harness that a name of the seam's unit or a parameter would
+//!   take is refused by name.
+
+use std::path::{Path, PathBuf};
+
+use sce_build::forge::generator::{BodyFields, HarnessTarget};
+use sce_build::{seam_harness_file, ForgeCompileOptions};
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("sce-build has a parent")
+        .to_path_buf()
+}
+
+/// An implementation at `crate::generated::<seam>` of the type `body`.
+fn target(seam: &str, body: &str, fields: BodyFields, body_loop_bound: u64) -> HarnessTarget {
+    HarnessTarget {
+        interface: format!("crate::generated::{seam}"),
+        body: body.to_string(),
+        fields,
+        body_loop_bound,
+    }
+}
+
+/// The harness of `target` for the seam at `path`, or the refusal.
+fn harness(path: &Path, target: &HarnessTarget) -> Result<String, String> {
+    seam_harness_file(path, &[], &ForgeCompileOptions::default(), target)
+        .map_err(|e| e.error.to_string())
+        .map(|written| written.expect("the document is a seam"))
+}
+
+/// The standard library's seam, the example docs/adr/0170 writes.
+fn link_tx() -> PathBuf {
+    repo_root().join("stdlib/link/link_tx.scxml")
+}
+
+/// The fixture of every form a seam's interface writes.
+fn every_form() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/seam/every_form.scxml")
+}
+
+/// Assert that `text` holds each of `lines`.
+fn holds(text: &str, lines: &[&str]) {
+    for line in lines {
+        assert!(text.contains(line), "missing `{line}` in:\n{text}");
+    }
+}
+
+/// The seam `probe` of `body` in a directory of its own, importing the two
+/// standard enumerations a case may name; the directory lives as long as the
+/// path is read.
+fn probe(name: &str, body: &str) -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().expect("a directory");
+    let path = dir.path().join(format!("{name}.scxml"));
+    std::fs::write(
+        &path,
+        format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="seam" name="{name}">
+  <sce:import kind="enum" src="sce:std/link/tx_result.scxml" as="tx_result"/>
+  <sce:import kind="enum" src="sce:std/seam/init_outcome.scxml" as="init_outcome"/>
+{body}
+</scxml>
+"#
+        ),
+    )
+    .expect("write the seam");
+    (dir, path)
+}
+
+#[test]
+fn the_world_of_link_tx_assumes_what_transmit_ensures() {
+    let written = harness(
+        &link_tx(),
+        &target(
+            "link_tx",
+            "CopyingLinkTx",
+            BodyFields::Named(vec!["staged".into()]),
+            0,
+        ),
+    )
+    .expect("link_tx has a harness");
+    holds(
+        &written,
+        &[
+            "use crate::generated::link_tx::*;",
+            "use crate::generated::tx_result;",
+            "use crate::generated::init_outcome;",
+            "impl LinkTxWorld for HarnessWorld {",
+            "    type FrameBuffer = FrameBufferHandle;",
+            "    fn transmit(&mut self, bytes: &LinkTxBytes64) -> tx_result::TxResult {",
+            "        let old = self.state.clone();",
+            "        self.state.sent = Any::any();",
+            "        let result: tx_result::TxResult = Any::any();",
+            "        kani::assume((if (result == tx_result::TxResult::Sent) { \
+             (self.state.sent.as_slice() == bytes.as_slice()) } else { \
+             (self.state.sent.as_slice() == old.sent.as_slice()) }));",
+            "impl Any for tx_result::TxResult {",
+            "            tx_result::TxResult::Dropped,",
+            "pub struct FrameBufferHandle(u32);",
+            "            sent: LinkTxBytes64::new(),",
+        ],
+    );
+}
+
+#[test]
+fn the_init_of_link_tx_is_held_to_the_initial_state_and_the_world_s_frame() {
+    let written = harness(
+        &link_tx(),
+        &target(
+            "link_tx",
+            "CopyingLinkTx",
+            BodyFields::Named(vec!["staged".into()]),
+            0,
+        ),
+    )
+    .expect("link_tx has a harness");
+    holds(
+        &written,
+        &[
+            "#[kani::proof]\n#[kani::unwind(65)]\nfn init() {",
+            "        state: HarnessWorldState::initial(),",
+            "    kani::cover!(true, \"init reached\");",
+            "    let (body, result) = match <Body as LinkTx<W>>::init(&mut world) {",
+            "        Ok(body) => (Some(body), init_outcome::InitOutcome::Ready),",
+            "            assert!(matches!(result, init_outcome::InitOutcome::Refused), \
+             \"the init fails with a failure it declares\");",
+            "    assert!(world.state.sent == world_before.sent, \
+             \"the init leaves `sent` as it was\");",
+            "        kani::cover!(true, \"init succeeds\");",
+            "            <Body as LinkTxAbstraction>::abstract_state(&body) == LinkTxState::initial(),",
+        ],
+    );
+}
+
+#[test]
+fn the_operation_of_link_tx_starts_from_any_state_inv_admits() {
+    let written = harness(
+        &link_tx(),
+        &target(
+            "link_tx",
+            "CopyingLinkTx",
+            BodyFields::Named(vec!["staged".into()]),
+            0,
+        ),
+    )
+    .expect("link_tx has a harness");
+    holds(
+        &written,
+        &[
+            "type Body = super::CopyingLinkTx;",
+            "    Body { staged: Any::any() }",
+            "fn operation_tx() {",
+            "    let mut world = HarnessWorld { state: Any::any() };",
+            "    kani::assume(<Body as LinkTxAbstraction>::invariant(&body));",
+            "    let before = <Body as LinkTxAbstraction>::abstract_state(&body);",
+            "    let frame: LinkTxBytes64 = Any::any();",
+            "    kani::assume(before.open);",
+            "    kani::cover!(true, \"tx reached\");",
+            "    let result = <Body as LinkTx<W>>::tx(&mut body, &mut world, &frame);",
+            "    assert!(<Body as LinkTxAbstraction>::invariant(&body), \
+             \"the operation `tx` keeps the invariant\");",
+            "    let after = <Body as LinkTxAbstraction>::abstract_state(&body);",
+            "    assert!((if (result == tx_result::TxResult::Sent) { \
+             (world.state.sent.as_slice() == frame.as_slice()) } else { \
+             (world.state.sent.as_slice() == world_before.sent.as_slice()) }), ",
+            "    assert!(after.open == before.open, \
+             \"the operation `tx` leaves `open` as it was\");",
+            "    kani::cover!(result == tx_result::TxResult::Sent, \"tx answers `sent`\");",
+            "    kani::cover!(result == tx_result::TxResult::Dropped, \"tx answers `dropped`\");",
+        ],
+    );
+    assert!(
+        !written.contains("world.state.sent == world_before.sent, \"the operation"),
+        "tx names world.sent, so its frame leaves it out:\n{written}"
+    );
+}
+
+#[test]
+fn every_form_reads_each_name_where_its_place_puts_it() {
+    let written = harness(
+        &every_form(),
+        &target("every_form", "Body0", BodyFields::Tuple(2), 0),
+    )
+    .expect("every_form has a harness");
+    holds(
+        &written,
+        &[
+            "    fn borrow(&mut self) -> Option<Self::FrameBuffer> {",
+            "        self.state.lent = Any::any();",
+            "        let result: Option<Self::FrameBuffer> = Any::any();",
+            "        kani::assume(((self.state.lent as i128) >= (old.lent as i128)));",
+            "    fn release(&mut self, buffer: Self::FrameBuffer) {",
+            "        assert!(((self.state.lent as i128) > 0i128), \
+             \"the world call `release` requires `lent > 0`\");",
+            "        kani::assume((((self.state.lent as i128) + 1i128) == (old.lent as i128)));",
+            "    let budget: u32 = Any::any();",
+            "    kani::assume(((budget as i128) > 0i128));",
+            "match <Body as EveryForm<W>>::init(&mut world, budget) {",
+            "    assert!((if (result == init_outcome::InitOutcome::Ready) { \
+             ((world.state.lent as i128) == 0i128) } else { true }), ",
+            "    kani::assume((before.open && ((frame.as_slice().len() as i128) > 2i128)));",
+            "((&world.state.sent.as_slice()[(0i128) as usize..(2i128) as usize]) == \
+             (&frame.as_slice()[(0i128) as usize..(2i128) as usize]))",
+            "    assert!(((after.last == result) && \
+             ((after.count as i128) == ((before.count as i128) + 1i128))), ",
+            "    assert!(after.marks == before.marks, ",
+            "    assert!(world.state.lent == world_before.lent, ",
+            "    <Body as EveryForm<W>>::close(&mut body, &mut world);",
+            "    assert!((!after.open), ",
+            "    Body { 0: Any::any(), 1: Any::any() }",
+            "#[kani::unwind(17)]",
+        ],
+    );
+}
+
+#[test]
+fn the_unwinding_bound_is_one_past_the_largest_loop() {
+    let longer = harness(
+        &link_tx(),
+        &target("link_tx", "BlockingLinkTx", BodyFields::Unit, 100),
+    )
+    .expect("link_tx has a harness");
+    holds(&longer, &["#[kani::unwind(101)]", "    Body {}"]);
+    assert!(!longer.contains("#[kani::unwind(65)]"), "{longer}");
+    let shorter = harness(
+        &link_tx(),
+        &target("link_tx", "BlockingLinkTx", BodyFields::Unit, 3),
+    )
+    .expect("link_tx has a harness");
+    holds(&shorter, &["#[kani::unwind(65)]"]);
+}
+
+#[test]
+fn a_seam_of_no_init_and_no_state_has_neither_harness_part() {
+    let (_dir, path) = probe(
+        "probe",
+        r#"  <sce:operation name="tx" result="enum:tx_result">
+    <sce:param name="frame" type="bytes[8]"/>
+  </sce:operation>"#,
+    );
+    let written =
+        harness(&path, &target("probe", "P", BodyFields::Unit, 0)).expect("probe has a harness");
+    for absent in ["fn init()", "abstract_state", "let before", "let after"] {
+        assert!(!written.contains(absent), "{absent}:\n{written}");
+    }
+    holds(
+        &written,
+        &[
+            "fn operation_tx() {",
+            "    kani::assume(<Body as ProbeAbstraction>::invariant(&body));",
+            "#[kani::unwind(9)]",
+        ],
+    );
+}
+
+#[test]
+fn a_seam_whose_unit_takes_a_name_of_the_harness_is_refused() {
+    let (_dir, path) = probe("harness", r#"  <sce:operation name="tx"/>"#);
+    let why = harness(&path, &target("harness", "H", BodyFields::Unit, 0))
+        .expect_err("HarnessWorld is the seam's trait and the harness's world");
+    assert!(
+        why.contains("seam 'harness'")
+            && why.contains(
+                "`HarnessWorld` of the seam's unit and the harness's world are both \
+                 `HarnessWorld` in Rust"
+            ),
+        "{why}"
+    );
+}
+
+#[test]
+fn a_parameter_a_harness_local_takes_is_refused() {
+    let (_dir, path) = probe(
+        "probe",
+        r#"  <sce:operation name="tx">
+    <sce:param name="before" type="uint8"/>
+  </sce:operation>"#,
+    );
+    let why = harness(&path, &target("probe", "P", BodyFields::Unit, 0))
+        .expect_err("before is the harness's abstract state before the call");
+    assert!(
+        why.contains(
+            "the harness's abstract state before the call and the parameter `before` of \
+             the operation `tx` are both `before` in Rust"
+        ),
+        "{why}"
+    );
+}
