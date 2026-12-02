@@ -559,3 +559,100 @@ textbook in its foundations, general, never a workaround), with the source each 
 14. **The fixture of the tools** is `tests/formal/seam_tools/`: a miniature of `link_tx` in Rust and C11 with the
     harnesses D4 writes, and a README of each command and what it must print on the pinned Kani 0.68 and CBMC 6.11.
     It is run by hand, once, before step 3; each of its rows that does not hold is an amendment here.
+
+## Amended in order step 3 (2026-12-02)
+
+Order step 3 writes the Rust harness, the Rust condition of D5, `formal::kani` and `sce-codegen formal seams`, and
+meets questions this record leaves open. Each is decided here by the same standing rule as the amendments of order
+step 2, with the source each rests on.
+
+1. **The harness is a module of the body's own.** A harness that builds the state `c` of obligation 2 from any value
+   of the body's fields has to name those fields, which Rust lets only the module that declares them and its
+   descendants do. So the judge stages the crate in a directory of its own (the work tree's files linked, the body's
+   file and the directories above it copied) and appends to the copy of the body's file the one line
+   `#[cfg(kani)] #[path = "<harness>"] mod sce_seam_proof;`; the tree is never written. The harness names the body's
+   fields as the rule reads them from the expanded program (item 8), and writes nothing a person would.
+2. **The seams manifest** (`docs/formal/seams.json`, `schemas/sce-formal-seams.v1.schema.json`) is `{"v": 1,
+   "implementations": [...]}`; an implementation is its `seam` (the document, from the work tree's root), its
+   `lane`, its `crate` (the package's directory), its `type` (the implementing type as the body's module writes it,
+   `W` naming the world where the type is generic over it), its `file` (the file of its body), its `interface` (the
+   path of the module the seam's Rust unit is, whose siblings are the units of the seam's enumerations, as D2
+   generates them), and its `mutants` (`breaks`, `from`, `to`, as the proofs manifest's are). A key it does not
+   know is refused. The lane `c11` is order step 4's, and until then a declaration of it is refused by name.
+3. **Obligation 2 starts from any state its invariant admits, not from the reachable table.** The table TLC writes
+   (item 10 of order step 2) is cut by the run's bounds, so wherever a contract holds an integer or a byte string it
+   holds fewer abstract states than a run reaches. Assumed by a harness, it would make the proof of a step hold of
+   fewer states than the body reaches, which is unsound. The harness assumes `inv(c)` alone, any world state, and
+   any arguments under the precondition. A fact of the reachable states a body needs is stated in `inv`, which
+   obligation 1 establishes and obligation 2 keeps: Hoare's representation invariant is that fact (Hoare 1972). The
+   contract module stays the seam's promise to a machine's model (ADR 0156 D8).
+4. **The generated world.** Each call asserts its precondition, chooses its result and the world-state fields its
+   postcondition names outside `old` as any values, assumes the postcondition, and leaves every other field as it
+   was (the frame condition). A handle is a value of a type the harness defines and `kani::any` reaches whole (the
+   fixture's row `a_handle_is_any_value`).
+5. **A byte string is any byte string.** An argument, a field and a result of `bytes[N]` are every length up to `N`
+   and every value of each byte: the harness is symbolic, so it needs no premise of data independence of the body,
+   and a body that computes with a byte is proved as well. Data independence remains the premise of the contract
+   module's domain of two byte values (item 10 of order step 2), which every contract keeps (item 3 of it).
+6. **What is covered.** The init reached and its success; each operation reached with its precondition true, and
+   each variant of an operation's result when the result is an enumeration. A declared failure of the init is not
+   covered: a world that never refuses is a world the body may meet, and an init that never fails keeps its
+   contract. Kani reports a cover no execution reaches as `UNSATISFIABLE` and still reports the harness successful
+   (the fixture's row `a_cover_nothing_reaches`), so the judge reads the status of each cover.
+7. **The unwinding bound** is one more than the largest of every constant bound of a loop of the body as the rule
+   reads it (item 8) and every bound of a byte string and length of a fixed array the seam writes: copying, comparing
+   and slicing a value of those types are loops of those lengths in the library that implements them, which the rule
+   admits. Unwinding assertions are on, so a bound that does not suffice is a refusal (the fixture's row
+   `an_unwinding_one_short_fails`).
+8. **D5 in Rust, as the rule reads it.** The rule reads the module of the body's file in the crate as
+   `-Zunpretty=expanded` of the pinned toolchain prints it; the operations are the methods of
+   `impl <Seam><W> for <type>`. A text it cannot read (an expansion that fails, a module it cannot find, a text `syn`
+   cannot parse) is a refusal.
+   - Clause 1: each field is of D2's types as written (`bool`, a fixed-width integer, an enumeration of the seam, a
+     `<Seam>Bytes<N>`, a handle `W::<Handle>`, an `Option` of one, a fixed array of these); no body names a
+     `static` of the crate or declares one, and none holds `unsafe`.
+   - Clause 2: a `for` over a range whose ends are integer literals or constants of the crate written as integer
+     literals is allowed, its bound their difference; any other loop is refused, and so is a cycle of calls among
+     the operations.
+   - Clause 3: the condition of an `if`, a `match`, an `if let`, a `?` and the left side of `&&` and `||` reads at
+     least one result of a world call and nothing but such results, literals and constants, through `let`
+     bindings and patterns; a local any definition of which is not so is not. A branch whose every other arm
+     panics is no decision (`assert!`, `panic!` and `unreachable!` as they expand, a `match` arm that panics).
+   - Clause 4: a call is a world call on the world parameter, an operation of the seam on `self` or `Self`, a
+     constructor (`Ok`, `Err`, `Some`, `Self`), `new` or `from_slice` of the seam's byte strings,
+     `core::mem::{replace, swap, take}`, a panic of the core library, or a method of a closed list (`clone`,
+     `clone_from`, `as_slice`, `len`, `is_empty`, `copy_from_slice`, `unwrap`, `expect`, `is_some`, `is_none`,
+     `is_ok`, `is_err`, `take`, `replace`, `eq`, `ne`): each copies, measures, compares or moves a value, allocates
+     nothing, and fails only by a panic the harness proves unreachable. A closure, a macro left after expansion (but
+     `format_args!` in a panic's message) and every other call are refused.
+   - Clause 5: `unsafe impl Sync` or `Send` for the type is refused; clause 1's types leave no interior mutability
+     to share through. A body refused by it is listed as an unjudged premise as well.
+   - D3's restriction is read in the body's file as written, since the expansion drops what `cfg(kani)` keeps: no
+     item but `impl <Seam>Abstraction` is under `cfg(kani)`, and `kani::assume` is nowhere in the file.
+9. **`formal::kani` and the verdicts.** `cargo kani` runs every harness of the implementation in one build, with
+   unwinding assertions on and the process's data bounded as tlapm's is. An implementation is `complete` when the
+   rule admits it, `init` and `step` when each harness is reported `VERIFICATION:- SUCCESSFUL`, and `covered` when
+   each harness reports every cover satisfied. A mutant is refused by the rule, by a harness that fails, or by a
+   cover not satisfied; a mutant whose text is not in the file once, or that does not build, shows nothing and is
+   refused as a declaration. Every output is kept whole under `formal/kani` of the build's target directory.
+10. **The discharge cache** keeps an implementation that discharged every obligation, under `Discharger::Kani`
+    (ADR 0169 D6), keyed by the seam document and every document it imports, the generated harness, every tracked
+    file of the packages the crate is built from in the work tree, `Cargo.lock`, the Kani pin, and the version of
+    the rule and the reader of Kani's output. A refused mutant is a refutation, which the store never keeps, so a
+    mutant is judged on every run.
+11. **`--list`** writes one line for each seam document the work tree tracks and each implementation the manifest
+    names of it, `<document> <lane> <crate> <type>`, and a document no implementation names alone on its line: the
+    list ADR 0169 D14's allowlist checker reads.
+12. **`Link` in this step.** The transmit side of `sce_link_runtime::Link` is the generated `link_tx`, with its
+    enumerations, committed in `backends/rust/link-runtime/src/generated` as the tree `link-runtime`
+    (`tools/codegen/trees/link-runtime.toml`), which the regeneration step of its name writes and
+    `regen-reproduces` holds. `Link` keeps `rx` and `poll`, the receive side of the world below a link, until the
+    seam `link_rx` declares them, and `tx` leaves it. `Driver<T, W>` is the one place a body meets its world:
+    `Driver::new(world)` is `T::init`, and `Driver::tx` hands a frame to `T::tx` as a `LinkTxBytes64`, a longer
+    frame refused before the body (`LinkError::Oversize`) and `dropped` answered as `LinkError::Backpressure`. A
+    generated link holds a `Driver<T, W>` for `T: LinkTx<W>` and `W: LinkTxWorld + Link`.
+13. **The first bodies** are `sce_link_runtime::link_tx_bodies`: `PassThroughLinkTx` (`StubLink`'s transmit, which
+    hands the stack the frame as given), `CopyingLinkTx` (the loopback copying driver's, which stages a copy and
+    hands the copy), and `BlockingLinkTx` (the consumer's case 5, `send_blocking`: a constant number of tries,
+    `sent` at the first the world sends and `dropped` when every try is dropped, so with no peer it answers
+    `dropped`). `StubLink` and the loopback of `forge_link_events` become worlds.
