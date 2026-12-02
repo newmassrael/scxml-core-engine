@@ -1011,12 +1011,16 @@ Where D17 and its amendments are silent, step 2a decided as follows; each decisi
    recorded run TLC accepts as a behaviour is searched by Apalache to the length of the behaviour TLC printed, and is
    accepted only where Apalache too finds a behaviour that finishes it.
 8. **No recursion.** Each recursion of the recommendation is a fold of `Apalache.tla` over a sequence the tables fix.
-   The set a microstep enters is computed in closed form, one fold over the document order deciding each state from
-   its parent's decision, an attribute evaluated in preorder (Knuth 1968): a state is entered where a target, a
-   history's value or default, or an initial target reaches it, where it lies between one of those and the state
-   they are entered under, or where it is a child of an entered parallel state none of whose descendants is otherwise
-   entered. It is the recommendation's set given `TablesHold` and a selection without conflicts, and the runs that
-   take `EnterAncestors` and `FillParallel` out must still find what they break.
+   What the tables fix alone (each state's ancestors, the rows it writes, its initial and default row) is folded
+   once, by `StructureOf` in `DocumentTables.tla`, in a document's own module, and given to `AppendixD` as
+   `Structure`, which `TablesHold` holds to be so: TLC evaluates a definition of a module instantiated with
+   parameters again wherever it is read, and a fold there ran at every test of ancestry. The set a microstep enters
+   is computed in closed form, one fold over the document order deciding each state from its parent's decision, an
+   attribute evaluated in preorder (Knuth 1968): a state is entered where a target, a history's value or default, or
+   an initial target reaches it, where it lies between one of those and the state they are entered under, or where it
+   is a child of an entered parallel state none of whose descendants is otherwise entered. It is the recommendation's
+   set given `TablesHold` and a selection without conflicts, and the runs that take `EnterAncestors` and
+   `FillParallel` out must still find what they break.
 9. **The library is staged whole.** `Variants.tla` is fetched with `Apalache.tla` from the pinned release (amendment
    8); `sce-codegen formal install` refuses a place that holds the release without both, and the CI caches of the
    pinned tools are keyed by the script that unpacks them, so a cache made before this step is not reused.

@@ -16,13 +16,16 @@
 (*                                                                         *)
 (* No operator is recursive: each recursion of the recommendation is a     *)
 (* fold of Apalache.tla over a sequence the tables fix (ApaFoldSeqLeft,    *)
-(* Repeat), whose definitions TLC evaluates. The ancestors of every state  *)
-(* are one fold over the document order, parents before children. The set *)
-(* a microstep enters is computed in closed form, by one fold over the     *)
-(* document order that decides each state from its parent's decision, an  *)
-(* attribute evaluated in preorder (Knuth, "Semantics of context-free      *)
-(* languages", Mathematical Systems Theory 2, 1968): a state is entered    *)
-(* where a target, a history's value or default, or an initial target of a *)
+(* Repeat), whose definitions TLC evaluates. What the tables fix alone,    *)
+(* the ancestors of every state, the rows each writes and the initial and  *)
+(* default row of each, is the document's Structure, derived from the      *)
+(* tables once (DocumentTables.tla, StructureOf) and held to be so by      *)
+(* TablesHold, so that no step derives it again. The set a microstep       *)
+(* enters is computed in closed form, by one fold over the document order  *)
+(* that decides each state from its parent's decision, an attribute        *)
+(* evaluated in preorder (Knuth, "Semantics of context-free languages",    *)
+(* Mathematical Systems Theory 2, 1968): a state is entered where a        *)
+(* target, a history's value or default, or an initial target of a         *)
 (* compound state it descends into reaches it, where it lies between one   *)
 (* of those and the state they are entered under, or where it is a child   *)
 (* of an entered parallel state none of whose descendants is otherwise     *)
@@ -31,18 +34,19 @@
 (* of one microstep conflict, which removeConflictingTransitions makes so. *)
 (*                                                                         *)
 (* A document brings tables, written in the words of DocumentTables.tla:   *)
-(* its states with their kind, parent and document order, its history     *)
+(* its states with their kind, parent and document order, its history      *)
 (* kinds, its transitions by row (source, event descriptors, condition,    *)
 (* targets, type, content), the initial transitions and the default        *)
-(* transition of each history being rows too, the blocks of each state's  *)
+(* transition of each history being rows too, the blocks of each state's   *)
 (* <onentry> and <onexit> handlers, its datamodel and the block that binds *)
 (* it, its conditions (Guard) and blocks (Execute), the table of its       *)
-(* events' names (EventName), its event of no name (NoEvent) and the done  *)
-(* event of each state (Done). A module of one document extends            *)
-(* DocumentTables.tla and Effects.tla, writes its tables, and instantiates *)
-(* this module with them: INSTANCE AppendixD WITH Guard <- DocGuard,       *)
-(* Execute <- DocExecute, and the rest. Its types are the document's: the  *)
-(* aliases $data, $event and $call, which the document's module defines.   *)
+(* events' names (EventName), its event of no name (NoEvent), the done     *)
+(* event of each state (Done), and the structure StructureOf derives from  *)
+(* them (Structure). A module of one document extends DocumentTables.tla   *)
+(* and Effects.tla, writes its tables, and instantiates this module with   *)
+(* them: INSTANCE AppendixD WITH Guard <- DocGuard, Execute <- DocExecute, *)
+(* and the rest. Its types are the document's: the aliases $data, $event   *)
+(* and $call, which the document's module defines.                         *)
 (*                                                                         *)
 (* An event is a variant of Variants.tla, its tag the event's name as the  *)
 (* document's table of names gives it and its value its data, UNIT where   *)
@@ -168,6 +172,9 @@ CONSTANTS
     \* [States -> done.state.<id>]
     \* @type: Str -> $event;
     Done,
+    \* StructureOf the tables above, which the document's module defines once
+    \* @type: $structure;
+    Structure,
     \* the events that may come from outside
     \* @type: Set($event);
     Outside,
@@ -258,13 +265,6 @@ Histories == {s \in States : Kind[s] = "history"}
 \* @type: Set(Int);
 Rows == DOMAIN Transitions
 
-\* The numbers of the rows, in order.
-\* @type: Seq(Int);
-RowSeq ==
-    LET \* @type: (Seq(Int), $row) => Seq(Int);
-        Number(numbers, row) == Append(numbers, Len(numbers) + 1)
-    IN ApaFoldSeqLeft(Number, <<>>, Transitions)
-
 \* §scxml-D-getChildStates: the <state>, <final> and <parallel> children.
 \* @type: Str -> Set(Str);
 ChildrenOf == [s \in States \cup {Root} |->
@@ -284,16 +284,12 @@ IsAtomic(s) == IsFinal(s) \/ (Kind[s] = "state" /\ ChildrenOf[s] = {})
 IsCompoundOrScxml(s) == s = Root \/ IsCompound(s)
 
 \* The proper ancestors of each state, its parent first and the scxml element
-\* last: one fold over the document order, which holds a parent before its
-\* children.
+\* last, and the set of them, as the document's structure holds them.
 \* @type: Str -> Seq(Str);
-PathOf ==
-    LET \* @type: (Str -> Seq(Str), Str) => Str -> Seq(Str);
-        Descend(path, s) == [path EXCEPT ![s] = <<Parent[s]>> \o path[Parent[s]]]
-    IN ApaFoldSeqLeft(Descend, [s \in States \cup {Root} |-> <<>>], DocumentOrder)
+PathOf == Structure.path
 
 \* @type: Str -> Set(Str);
-AncestorsOf == [s \in States \cup {Root} |-> Range(PathOf[s])]
+AncestorsOf == Structure.ancestors
 
 \* §scxml-D-isDescendant
 \* @type: (Str, Str) => Bool;
@@ -334,37 +330,26 @@ HistoryOrder == InDocumentOrder(Histories)
 
 \* s.transition.sort(documentOrder), of each state.
 \* @type: Str -> Seq(Int);
-RowsBySource ==
-    [s \in States \cup {Root} |->
-        LET \* @type: Int => Bool;
-            Written(r) == Transitions[r].source = s /\ Transitions[r].kind = "transition"
-        IN SelectSeq(RowSeq, Written)]
+RowsBySource == Structure.rows
 
 \* @type: Str => Seq(Int);
 TransitionsOf(s) == RowsBySource[s]
 
-\* The first row of kind k whose source is s, or 0.
-\* @type: (Str, Str) => Int;
-RowOf(s, k) ==
-    LET \* @type: ({seen: Int, found: Int}, $row) => {seen: Int, found: Int};
-        Look(acc, row) ==
-            [seen |-> acc.seen + 1,
-             found |-> IF acc.found = 0 /\ row.kind = k /\ row.source = s
-                       THEN acc.seen + 1 ELSE acc.found]
-    IN ApaFoldSeqLeft(Look, [seen |-> 0, found |-> 0], Transitions).found
-
 \* @type: Set(Str);
 Compounds == {x \in States : IsCompound(x)}
 
+\* The row of the initial transition of each state and of the document, and
+\* of the default transition of each history, or 0.
 \* @type: Str -> Int;
-InitialOf == [s \in Compounds \cup {Root} |-> RowOf(s, "initial")]
+InitialOf == Structure.initial
 \* @type: Str -> Int;
-DefaultOf == [h \in Histories |-> RowOf(h, "default")]
+DefaultOf == Structure.default
 
 \* What a module that instantiates this one assumes of the tables it gives:
-\* well formed, every compound state and the document with an initial
-\* transition, every history with a default one, no row whose targets are
-\* one another's ancestors, and the empty name of NoEvent.
+\* well formed, the structure derived from them, every compound state and
+\* the document with an initial transition, every history with a default
+\* one, no row whose targets are one another's ancestors, and the empty name
+\* of NoEvent.
 \* @type: Bool;
 TablesHold ==
     /\ Root \notin States
@@ -383,6 +368,7 @@ TablesHold ==
     /\ DOMAIN OnExit = States
     /\ DOMAIN Done = States
     /\ \A r \in Rows : Transitions[r].source \in States \cup {Root}
+    /\ Structure = StructureOf(States, Parent, DocumentOrder, Transitions, Root)
     /\ \A s \in Compounds \cup {Root} : InitialOf[s] # 0
     /\ \A h \in Histories : DefaultOf[h] # 0
     /\ \A r \in Rows : \A i, j \in DOMAIN Transitions[r].target :
