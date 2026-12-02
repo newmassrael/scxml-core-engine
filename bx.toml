@@ -1372,6 +1372,70 @@ inputs = [
 ]
 outputs = ["backends/c/runtime/include/sce/generated/**"]
 
+# The Link runtime's transmit seam tree (tools/codegen/trees/link-runtime.toml), written under the
+# crate's `src`. The only other action that compiles the crate, capture-cbor-pin, names its
+# hand-written sources (`src/*.rs`) rather than the whole crate, so that it reads none of this
+# output; the tree is a function of the generator's block, which that action reads already.
+[actions.regen-link-runtime]
+run = 'scripts/regen_all_committed_trees.sh link-runtime'
+inputs = [
+    ".cargo/**",
+    "Cargo.toml",
+    "Cargo.lock",
+    "rust-toolchain.toml",
+    "backends/rust/*/Cargo.toml",
+    "sce-build-wasm/Cargo.toml",
+    "sce-revision/Cargo.toml",
+    "sce-specs/Cargo.toml",
+    "sce-ttcn3-validator/Cargo.toml",
+    "sce-build/**",
+    "tools/codegen/**",
+    "stdlib/**",
+    "schemas/**",
+    "apis/**",
+    "kind-examples/**",
+    "docs/SCE_ACCEPTED_SUBSET.md",
+    "SCE_ERROR_CONTRACT.md",
+    "SCE_MESH.md",
+    "sce/include/*.h",
+    "sce/include/actions/**",
+    "sce/include/backends/**",
+    "sce/include/common/**",
+    "sce/include/core/**",
+    "sce/include/dispatchers/**",
+    "sce/include/events/**",
+    "sce/include/factory/**",
+    "sce/include/host/**",
+    "sce/include/mesh/**",
+    "sce/include/model/**",
+    "sce/include/parsing/**",
+    "sce/include/runtime/**",
+    "sce/include/saved/**",
+    "sce/include/scripting/**",
+    "sce/include/static/**",
+    "sce/include/test/**",
+    "sce/include/wrappers/**",
+    "backends/c/forge-runtime/include/**",
+    "backends/rust/runtime/src/**",
+    "backends/python/runtime/pyproject.toml",
+    "backends/python/runtime/sce_runtime/*.py",
+    "backends/python/runtime/sce_runtime/scripting/**",
+    "backends/python/runtime/sce_runtime/testprofile/**",
+    "backends/rust/tests/src/harness.rs",
+    "backends/go/tests/harness/**",
+    "backends/go/tests/go.sum",
+    "backends/python/tests/conftest.py",
+    "backends/kotlin/tests/src/test/kotlin/com/sce/w3c/VirtualDrive.kt",
+    "backends/kotlin/tests/src/test/kotlin/com/sce/w3c/W3CHttpTestBase.kt",
+    "backends/kotlin/tests/src/test/kotlin/com/sce/w3c/W3CTestBase.kt",
+    "tests/fixtures/**",
+    "tests/forge/resources/**",
+    "tests/mesh/**",
+    "scripts/lib/**",
+    "scripts/regen_all_committed_trees.sh",
+]
+outputs = ["backends/rust/link-runtime/src/generated/**"]
+
 [actions.regen-kotlin-tests]
 run = 'scripts/regen_all_committed_trees.sh kotlin-tests'
 inputs = [
@@ -2494,7 +2558,8 @@ outputs = [
 # Its inputs are the generator's block, as every action's that runs the generator, and what the seven
 # drivers build against: the Rust conformance crate and the forge runtime of each backend, the Gradle
 # build that compiles the Kotlin driver, the hand-written C runtime headers (not sce/generated, which
-# regen-runtime-c writes), the pin's own files and the documents it pins, which the generator's block
+# regen-runtime-c writes), the Link runtime's hand-written sources (not src/generated, which
+# regen-link-runtime writes), the pin's own files and the documents it pins, which the generator's block
 # and tests/forge/conformance/** already name. Nothing a regen action writes is read or written here,
 # so it chains no step (`no_regen_action_reads_or_writes_what_another_writes`). captured.json is read
 # as well as written: the hold reads it.
@@ -2570,7 +2635,8 @@ inputs = [
     "backends/python/forge-runtime/**",
     "backends/rust/forge-runtime/**",
     "backends/rust/forge-conformance/**",
-    "backends/rust/link-runtime/**",
+    # The crate's hand-written sources, not `src/generated`, which regen-link-runtime writes.
+    "backends/rust/link-runtime/src/*.rs",
     "backends/rust/portable-bytes/**",
     "backends/rust/decimal/**",
     "backends/rust/regexp/**",

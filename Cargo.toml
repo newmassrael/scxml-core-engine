@@ -84,7 +84,9 @@ warnings = "deny"
 # every other build from reading the cfg as a typo.
 # `cfg(verus_only)` is set only by Verus, which reads the contracts of the host
 # core's proved files (docs/adr/0115, D13).
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(loom)', 'cfg(verus_only)'] }
+# `cfg(kani)` is set only by Kani, which compiles the abstraction of a body of
+# a seam and the harness that proves the body (docs/adr/0170, D3).
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(loom)', 'cfg(verus_only)', 'cfg(kani)'] }
 
 [workspace.dependencies]
 # Logging facade — matches C++ spdlog conditional logging pattern

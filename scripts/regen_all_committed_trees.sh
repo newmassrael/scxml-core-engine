@@ -147,6 +147,19 @@ step_runtime_c() {
     "$CODEGEN" materialize runtime-c --into "$REPO_ROOT" --replace
 }
 
+# ── link-runtime: the transmit side of the Link runtime ─────────────────
+#
+# A declared tree (tools/codegen/trees/link-runtime.toml): the seam
+# stdlib/link/link_tx.scxml and the enumerations it imports, generated for
+# Rust into backends/rust/link-runtime/src/generated, the interface the
+# crate's bodies implement and `formal seams` proves them against
+# (docs/adr/0170, the amendment of order step 3, item 12).
+step_link_runtime() {
+    require_codegen
+    stage "Link runtime's transmit seam tree"
+    "$CODEGEN" materialize link-runtime --into "$REPO_ROOT" --replace
+}
+
 # The Rust test trees (tools/codegen/trees/rust-w3c.toml, rust-integration.toml,
 # rust-static-datamodel.toml) have no step: the build scripts of the crates
 # that compile them write them into OUT_DIR (ADR 0097, landing 1).
