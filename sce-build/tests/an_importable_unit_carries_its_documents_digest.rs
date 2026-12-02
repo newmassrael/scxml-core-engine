@@ -154,6 +154,42 @@ fn every_importable_unit_carries_its_documents_digest_on_every_lane() {
     }
 }
 
+/// Kotlin and Swift compare no two constants as they compile, so a unit of either declares
+/// its digest a second time by a name that carries it, which an importer that names the
+/// unit by its path imports: a constant of the unit's package in Kotlin, a type of the
+/// module in Swift, named for the document as well since a module's units share its names.
+#[test]
+fn a_kotlin_and_a_swift_unit_declare_their_digest_by_a_name_that_carries_it() {
+    let dir = TempDir::new().expect("a scratch directory");
+    let documents = [
+        ("what_am_i", written(dir.path(), "what_am_i", ENUM)),
+        ("supply_set", written(dir.path(), "supply_set", SCHEMA)),
+        ("is_first", written(dir.path(), "is_first", ALGORITHM)),
+    ];
+    for (document, path) in &documents {
+        let digest = document_digest::of(path, &[]).expect("the digest is read");
+        let literal = document_digest::literal(digest);
+        let kotlin = generated(path, Language::Kotlin);
+        let declared = format!(
+            "const val {}: ULong = {literal}uL",
+            document_digest::kotlin_marker(digest)
+        );
+        assert!(
+            kotlin.lines().any(|line| line == declared),
+            "the Kotlin unit of {document} does not declare `{declared}`:\n{kotlin}"
+        );
+        let swift = generated(path, Language::Swift);
+        let declared = format!(
+            "public enum {} {{}}",
+            document_digest::swift_marker(document, digest)
+        );
+        assert!(
+            swift.lines().any(|line| line == declared),
+            "the Swift unit of {document} does not declare `{declared}` at its top:\n{swift}"
+        );
+    }
+}
+
 /// How a lane whose list buffer is a type it imports writes the unit's top: the line that
 /// imports the buffer's type, how every import line starts, and how each declaration at the
 /// top of the unit starts.
