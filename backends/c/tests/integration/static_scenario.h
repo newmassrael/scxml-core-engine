@@ -16,7 +16,8 @@
 // `expect` for any other object that spelled `state`. It reads what a step
 // carries — `event`, an event's `data` as the compact JSON text every producer
 // fills it with, whether the step `dropped` it, `expect.state`, `expect.ended`,
-// `expect.variables`, `expect.host_calls`, `expect.child_hosts`, `expect.sent` — and stops, naming it,
+// `expect.variables`, `expect.host_calls`, `expect.child_hosts`, `expect.sent`, the `inputs` the host
+// holds — and stops, naming it,
 // at what it does not, rather than passing a scenario it did not replay.
 //
 // A number spelled with a fraction or an exponent (`0.0`, `0.5`, `1e21`) is a
@@ -34,6 +35,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+// One value of a flat JSON object: a bool or an integer, a string, or `null`.
+typedef struct {
+    bool is_text;
+    bool is_null;
+    int64_t number;
+    char text[128];
+} sce_scenario_value_t;
 
 // One generated machine as a scenario sees it: events and states by their
 // document name, and the published variables by theirs.
@@ -172,6 +181,21 @@ typedef struct {
     // the call is a machine that could not be saved, which fails the step. Unset for a
     // driver that reads its variables through the readers above.
     const char *(*saved)(void *sm);
+    // Write what the host holds for the input `name` (`<data sce:direction="in">`,
+    // docs/adr/0172) from the next turn on, with no call into the machine, as a host
+    // writes its own row: a bool or an integer as `number`, an enum's value by its
+    // declared name as `text`. False for a name the machine declares no input of, or a
+    // value its host cannot hold. A scenario states it as `inputs`: at its top, what the
+    // host holds before the machine starts, and in a step, what it holds from that step
+    // on, before the step's event or time. Unset for a driver whose machine declares no
+    // input, and a scenario that gives one then fails.
+    bool (*input)(void *sm, const char *name, const sce_scenario_value_t *value);
+    // Start the machine: enter its initial configuration, the first turn, which samples
+    // the inputs the scenario's top `inputs` gave its host (docs/adr/0172, D2). Set by a
+    // driver whose machine the replay starts, once those are given; unset for one the
+    // driver started before the replay, and a scenario that gives inputs at its top then
+    // fails.
+    bool (*start)(void *sm);
 } sce_scenario_driver_t;
 
 // `index` of a record that is a variable of its own, not an element of a list.
@@ -605,14 +629,6 @@ static bool sce_scenario_at_null(sce_scenario_cursor_t *c) {
            after == '\r' || after == '\t';
 }
 
-// One value of a flat JSON object: a bool or an integer, a string, or `null`.
-typedef struct {
-    bool is_text;
-    bool is_null;
-    int64_t number;
-    char text[128];
-} sce_scenario_value_t;
-
 static bool sce_scenario_read_value(sce_scenario_cursor_t *c, sce_scenario_value_t *value) {
     sce_scenario_space(c);
     value->is_null = false;
@@ -641,6 +657,43 @@ static bool sce_scenario_same_value(const sce_scenario_value_t *have, const sce_
         return false;
     }
     return want->is_text ? strcmp(have->text, want->text) == 0 : have->number == want->number;
+}
+
+// The object at `c`, a scenario's `inputs`, given to the machine's host, each input
+// through the driver's `input` (docs/adr/0172, D4): what the host holds for it from
+// the next turn on. Fails the step at the first value no input of the machine takes.
+static int sce_scenario_give_inputs(sce_scenario_cursor_t *c, const sce_scenario_driver_t *d, int step) {
+    char name[64];
+    if (!sce_scenario_take(c, '{')) {
+        return sce_scenario_fail(d, step, "`inputs` is not an object");
+    }
+    if (sce_scenario_take(c, '}')) {
+        return 0;
+    }
+    if (d->input == NULL) {
+        return sce_scenario_fail(d, step,
+                                 "this driver gives its machine's host no inputs, so it cannot replay `inputs`");
+    }
+    for (;;) {
+        sce_scenario_value_t value;
+        if (!sce_scenario_string(c, name, sizeof(name)) || !sce_scenario_take(c, ':')) {
+            return sce_scenario_fail(d, step, "`inputs` has a member with no name");
+        }
+        if (!sce_scenario_read_value(c, &value) || value.is_null) {
+            return sce_scenario_fail(d, step, "an input is a bool, an integer or an enum's name");
+        }
+        if (!d->input(d->sm, name, &value)) {
+            char message[128];
+            (void)snprintf(message, sizeof(message), "the host holds no input `%s` of that value", name);
+            return sce_scenario_fail(d, step, message);
+        }
+        if (sce_scenario_take(c, '}')) {
+            return 0;
+        }
+        if (!sce_scenario_take(c, ',')) {
+            return sce_scenario_fail(d, step, "`inputs` is not well formed");
+        }
+    }
 }
 
 // What a step states of a place that may hold an optional value (docs/adr/0055):
@@ -1392,6 +1445,9 @@ static int sce_scenario_step_holding(sce_scenario_cursor_t *c, const sce_scenari
     bool has_invoke = false;
     // The step saves the machine and restores it from the text before anything else it states.
     bool restore = false;
+    // What the host holds from this step on (docs/adr/0172), given after a restore and
+    // before the step's event or time, so the first turn either opens samples it.
+    sce_scenario_cursor_t inputs = {NULL};
     sce_scenario_cursor_t expect = {NULL};
     if (!sce_scenario_take(c, '{')) {
         return sce_scenario_fail(d, step, "a step is not an object");
@@ -1445,6 +1501,12 @@ static int sce_scenario_step_holding(sce_scenario_cursor_t *c, const sce_scenari
                     return sce_scenario_fail(d, step, "`data` could not be held");
                 }
                 has_data = true;
+            } else if (strcmp(key, "inputs") == 0) {
+                sce_scenario_space(c);
+                inputs = *c;
+                if (!sce_scenario_skip_value(c)) {
+                    return sce_scenario_fail(d, step, "`inputs` is not well formed");
+                }
             } else if (strcmp(key, "expect") == 0) {
                 sce_scenario_space(c);
                 expect = *c;
@@ -1474,6 +1536,12 @@ static int sce_scenario_step_holding(sce_scenario_cursor_t *c, const sce_scenari
         }
         if (!d->restore(d->sm)) {
             return sce_scenario_fail(d, step, "the machine could not be saved and restored");
+        }
+    }
+    if (inputs.at != NULL) {
+        const int refused = sce_scenario_give_inputs(&inputs, d, step);
+        if (refused != 0) {
+            return refused;
         }
     }
     if (has_invoke) {
@@ -1568,6 +1636,9 @@ static int sce_scenario_replay(const char *path, const sce_scenario_driver_t *d,
     sce_scenario_cursor_t c = {text};
     char key[64];
     int bad = 0;
+    // A driver the replay starts the machine of starts it at `steps`, once the host
+    // holds what the scenario's top `inputs` gives it, which the first turn samples.
+    bool started = d->start == NULL;
     *replayed = 0;
     if (!sce_scenario_take(&c, '{')) {
         return sce_scenario_fail(d, 0, "the scenario is not an object");
@@ -1604,7 +1675,22 @@ static int sce_scenario_replay(const char *path, const sce_scenario_driver_t *d,
                 return sce_scenario_fail(d, 0,
                                          "the scenario gives the machine no Mesh router, and this driver gave it one");
             }
+        } else if (strcmp(key, "inputs") == 0) {
+            if (started) {
+                return sce_scenario_fail(d, 0,
+                                         "the machine started before the scenario's `inputs`, which its start samples");
+            }
+            const int refused = sce_scenario_give_inputs(&c, d, 0);
+            if (refused != 0) {
+                return refused;
+            }
         } else if (strcmp(key, "steps") == 0) {
+            if (!started) {
+                if (!d->start(d->sm)) {
+                    return sce_scenario_fail(d, 0, "the machine did not start");
+                }
+                started = true;
+            }
             if (!sce_scenario_take(&c, '[')) {
                 return sce_scenario_fail(d, 0, "`steps` is not an array");
             }

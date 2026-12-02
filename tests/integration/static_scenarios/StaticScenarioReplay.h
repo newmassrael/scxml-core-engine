@@ -139,7 +139,13 @@ private:
 ///   std::optional<json> hostCalls();   // what the host was asked since the last call
 ///   std::optional<json> childHosts();  // the child hosts asked for since the last call
 ///
-/// `std::nullopt` from either is a host that does not record that.
+/// `std::nullopt` from either is a host that does not record that. The host of a machine
+/// that declares an input (`<data sce:direction="in">`, docs/adr/0172) has one more,
+///
+///   bool setInput(const std::string &name, const json &value);
+///
+/// which writes what the host holds for the input `name` from the next turn on, with no
+/// call into the machine, and answers false for a name the machine declares no input of.
 template <typename Machine> struct ScenarioHosts {
     std::unique_ptr<Machine> make() {
         return std::make_unique<Machine>();
@@ -180,6 +186,13 @@ template <typename Machine> void settleRounds(Machine &machine) {
     }
 }
 
+/// Whether a machine's host is given inputs (`ScenarioHosts::setInput`).
+template <typename H, typename = void> struct TakesInputs : std::false_type {};
+
+template <typename H>
+struct TakesInputs<H, std::void_t<decltype(std::declval<H &>().setInput(
+                          std::declval<const std::string &>(), std::declval<const json &>()))>> : std::true_type {};
+
 /// Whether a generated machine can be saved. A machine a saved state cannot hold whole is
 /// generated without the save API (`saved_shape` in sce-build/src/forge/static_lowering.rs),
 /// and such a machine has no scenario: the replay reads every machine through its save.
@@ -204,8 +217,12 @@ public:
     ///
     /// The machine runs on a manual clock, so a delayed send waits exactly the time a step
     /// names (`advance_ms`) and not the time the test happened to take.
-    explicit Replay(bool routed) : machine_(hosts_.make()), routed_(routed) {
+    ///
+    /// `inputs` is what the host holds for each input before the machine starts, which
+    /// its first turn samples (docs/adr/0172, D2).
+    Replay(bool routed, const json &inputs) : machine_(hosts_.make()), routed_(routed) {
         prepare();
+        give(inputs);
         // A `datamodel="sce-static"` machine has no script session whose
         // failure could refuse its start (docs/adr/0096), so the start answers
         // nothing.
@@ -231,6 +248,23 @@ public:
         machine_->setClock(std::make_shared<::SCE::ManualClock>(0));
         machine_->restoreAt(saved, kSavedAtMs);
         attachLinks();
+    }
+
+    /// The host holds each value of `inputs` for the input of its name from the next turn
+    /// on, written with no call into the machine, as a host writes its own row
+    /// (docs/adr/0172, D4). A machine whose host is given no inputs fails a scenario that
+    /// gives one, and so does a name the machine declares no input of.
+    void give(const json &inputs) {
+        if (inputs.empty()) {
+            return;
+        }
+        if constexpr (TakesInputs<ScenarioHosts<Machine>>::value) {
+            for (const auto &[input, value] : inputs.items()) {
+                EXPECT_TRUE(hosts_.setInput(input, value)) << "the machine declares no input '" << input << "'";
+            }
+        } else {
+            ADD_FAILURE() << "this machine's host is given no inputs, so no scenario can give one";
+        }
     }
 
     /// The machine's time moves on by `ms`, and what that made due runs.
@@ -339,7 +373,7 @@ template <typename Machine> void replay(const std::string &name) {
     const json scenario = readScenario(name);
     ASSERT_TRUE(scenario.contains("steps")) << name;
     ASSERT_FALSE(scenario["steps"].empty()) << name << ": a scenario with no steps judges nothing";
-    Replay<Machine> machine(scenario.value("router", true));
+    Replay<Machine> machine(scenario.value("router", true), scenario.value("inputs", json::object()));
     int index = 0;
     for (const auto &step : scenario["steps"]) {
         SCOPED_TRACE(name + " step " + std::to_string(index++) + ": " + step.value("note", std::string{}));
@@ -351,6 +385,11 @@ template <typename Machine> void replay(const std::string &name) {
             ASSERT_FALSE(machine.hostCalls().has_value() || machine.childHosts().has_value())
                 << "a machine whose hosts' records a step reads is not restored by this replay";
             machine.restore();
+        }
+        // What the host holds from this step on, before the step's time and event, so
+        // the first turn either opens samples it.
+        if (step.contains("inputs")) {
+            machine.give(step["inputs"]);
         }
         if (step.contains("advance_ms")) {
             machine.advance(step["advance_ms"].get<std::uint64_t>());

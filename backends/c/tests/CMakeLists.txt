@@ -3321,6 +3321,15 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         SCXML_FILE "${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/static_datamodel/static_host_duty.scxml"
     )
 
+    # A lease re-armed lazily (docs/adr/0172, D1 to D4): its host answers the input
+    # `heard_ms`, which the machine samples as each turn opens beside the turn's
+    # instant, `_x.now_ms`; the scenarios below start it on a manual clock once the
+    # host holds what the scenario gives it.
+    sce_generate_static_integration_c_test(static_lease
+        "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        SCXML_FILE "${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/static_datamodel/static_lease.scxml"
+    )
+
     # A child that states a duty, beside the C++ suite that drives the same
     # document, for the reason `static_host_call_arguments` sits beside it: only
     # the cases of the realization read it.
@@ -3448,6 +3457,7 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         ${INTEGRATION_C_TEST_static_history_SOURCES}
         ${INTEGRATION_C_TEST_static_host_call_SOURCES}
         ${INTEGRATION_C_TEST_static_host_duty_SOURCES}
+        ${INTEGRATION_C_TEST_static_lease_SOURCES}
         ${INTEGRATION_C_TEST_static_child_host_SOURCES}
         ${INTEGRATION_C_TEST_static_child_host_hybrid_SOURCES}
         ${INTEGRATION_C_TEST_static_child_mesh_SOURCES}
