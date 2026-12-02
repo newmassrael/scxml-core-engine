@@ -17416,26 +17416,23 @@ fn cmd_formal(judge: FormalCommand) {
             memory,
             suite,
         } => {
-            use crate::formal::{paths, properties as judged};
-            let documents = match judged::read(&properties, &exploration) {
+            use crate::formal::{paths, properties as judged_properties};
+            let documents = match judged_properties::read(&properties, &exploration) {
                 Ok(documents) => documents,
-                Err(judged::Unread::Document(refused)) => {
+                Err(judged_properties::Unread::Document(refused)) => {
                     current_error_format().emit_and_exit(&*refused, "")
                 }
-                Err(judged::Unread::Formal(err)) => leave(err),
+                Err(judged_properties::Unread::Formal(err)) => leave(err),
             };
-            let mut out = |line: &str| out_line(line);
-            let mut detail = |text: &str| eprintln!("{text}");
-            let mut report = models::Report {
-                out: &mut out,
-                detail: &mut detail,
-            };
-            let chosen =
-                paths::choose(&documents, memory, &mut report).unwrap_or_else(|err| leave(err));
-            if let Err(err) = paths::write_suite(&suite, &chosen) {
+            let choosing = judged(|report| -> Result<(), FormalError> {
+                let chosen = paths::choose(&documents, memory, report)?;
+                paths::write_suite(&suite, &chosen)?;
+                (report.out)(&chosen.suite.summary());
+                Ok(())
+            });
+            if let Err(err) = choosing {
                 leave(err);
             }
-            out_line(&chosen.suite.summary());
         }
         FormalCommand::Quantities {
             manifest,
