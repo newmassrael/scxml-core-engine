@@ -24,9 +24,9 @@ unsafe impl ::sce_forge_runtime::table::StatesList<{{ tag }}> for {{ profile }} 
     `tag`: in a container of `field.capacity` whose layout `sce-portable-bytes`
     states, so a codec's table can address it (docs/adr/0180, D2). `Inline` in
     the tree and a deployment in its own file both answer through this one form,
-    and where the build states the codec's layout (`stated`), state a list's
-    container to its table beside it (`states_list`). #}
-{%- macro holds(runtime, profile, tag, field, stated) %}
+    and where the build makes tables (`layouts`), state a list's container to
+    a table beside it (`states_list`). #}
+{%- macro holds(runtime, profile, tag, field, layouts) %}
 impl {{ runtime }}::Holds{{ field.kind }}<{{ tag }}> for {{ profile }} {
 {% if field.kind == "List" %}
     type List<T> = {{ runtime }}::BoundedList<T, {{ field.capacity }}, ::sce_forge_runtime::portable::Inline> where T: Default + ::core::fmt::Debug + Clone + PartialEq;
@@ -36,7 +36,7 @@ impl {{ runtime }}::Holds{{ field.kind }}<{{ tag }}> for {{ profile }} {
     type Bytes = {{ runtime }}::SceBytes<{{ field.capacity }}, ::sce_forge_runtime::portable::Inline>;
 {% endif %}
 }
-{% if stated and field.kind == "List" %}
+{% if layouts and field.kind == "List" %}
 {{ states_list(runtime, profile, tag) }}
 {% endif %}
 {%- endmacro %}
@@ -45,7 +45,7 @@ impl {{ runtime }}::Holds{{ field.kind }}<{{ tag }}> for {{ profile }} {
     limit, or the field's bound where it gives none), and refused past it as an
     inline node refuses past its array; growing where the protocol states no
     bound and the deployment no limit. #}
-{%- macro holds_on_heap(runtime, profile, tag, field, stated) %}
+{%- macro holds_on_heap(runtime, profile, tag, field, layouts) %}
 impl {{ runtime }}::Holds{{ field.kind }}<{{ tag }}> for {{ profile }} {
 {% if field.kind == "List" %}
 {% if field.capacity is not none %}
@@ -59,11 +59,11 @@ impl {{ runtime }}::Holds{{ field.kind }}<{{ tag }}> for {{ profile }} {
     type Bytes = {% if field.capacity is not none %}{{ runtime }}::CappedBytes<{{ field.capacity }}>{% else %}{{ runtime }}::GrowBytes{% endif %};
 {% endif %}
 }
-{% if stated and field.kind == "List" %}
+{% if layouts and field.kind == "List" %}
 {{ states_list(runtime, profile, tag) }}
 {% endif %}
 {%- endmacro %}
-{%- macro declare(struct_name, runtime, fields, gated, bound, lent_bound, from_bound, stated) %}
+{%- macro declare(struct_name, runtime, fields, gated, bound, lent_bound, from_bound, stated_bound, layouts) %}
 {% for field in fields %}
 /// The field `{{ field.id }}` of `{{ struct_name }}`, which a storage profile
 /// answers for by this type.
@@ -71,7 +71,7 @@ impl {{ runtime }}::Holds{{ field.kind }}<{{ tag }}> for {{ profile }} {
 pub struct {{ field.tag }};
 
 {% if field.capacity is not none %}
-{{ holds(runtime, runtime ~ "::Inline", field.tag, field, stated) }}
+{{ holds(runtime, runtime ~ "::Inline", field.tag, field, layouts) }}
 
 {% else %}
 // `Inline` does not answer for `{{ field.id }}`: the protocol states no bound of
@@ -123,6 +123,20 @@ pub trait {{ child.helper }}From<'f> {}
 {{ child.cfg_off }}
 impl<S> {{ child.helper }}From<'_> for S {}
 
+{{ child.cfg }}
+#[allow(dead_code)]
+pub trait {{ child.helper }}Stated: {{ child.stated_bound }} {}
+
+{{ child.cfg }}
+impl<S: {{ child.stated_bound }}> {{ child.helper }}Stated for S {}
+
+{{ child.cfg_off }}
+#[allow(dead_code)]
+pub trait {{ child.helper }}Stated {}
+
+{{ child.cfg_off }}
+impl<S> {{ child.helper }}Stated for S {}
+
 {% endfor %}
 /// What `{{ struct_name }}In` and the codecs it holds ask of a storage profile.
 #[allow(dead_code)]
@@ -144,6 +158,16 @@ impl<D: {{ lent_bound }}> {{ struct_name }}LentStorage for D {}
 pub trait {{ struct_name }}From<'f>: {{ from_bound }} {}
 
 impl<'f, S: {{ from_bound }}> {{ struct_name }}From<'f> for S {}
+
+/// What a table of `{{ struct_name }}In`, or of a codec it holds, asks of a
+/// storage profile beside {{ struct_name }}Storage: that the profile and the
+/// container of each field state their layouts (docs/adr/0180, D2). A read or
+/// a write through a table asks it where it is; the profile holds every codec
+/// its build keeps printed without it.
+#[allow(dead_code)]
+pub trait {{ struct_name }}Stated: {{ stated_bound }} {}
+
+impl<S: {{ stated_bound }}> {{ struct_name }}Stated for S {}
 {% endmacro %}
 {#- What the origin projection of a codec's owned form asks of a storage profile
     (`--owned-origin`, docs/adr/0077 §7): what `{Codec}Storage` asks, an origin

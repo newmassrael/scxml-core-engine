@@ -4938,10 +4938,15 @@ mod tests {
 /// table of its value's layout (docs/adr/0180, D3), at the default profile and
 /// at a deployment's: each frame decodes to the value whose encode is the frame
 /// again, a ZInt its carrier's flag opens, a byte string a length counts, a
-/// list of a codec of its own table a count counts and a text to the frame's end
-/// each read where the printed body reads them, and a frame short, past a bound
-/// or not UTF-8 is refused. The deployment given the build's lists states
-/// itself to the tables, and the set compiles with it.
+/// list of a codec of its own table a count counts, a text a length counts and
+/// bytes to the frame's end each read where the printed body reads them, and a
+/// frame short, past a bound or not UTF-8 is refused. A codec the build keeps
+/// printed holds the record and reads it by the record's read. What the tables
+/// ask of a profile is each codec's `{Codec}Stated`, declared beside its
+/// storage traits, which ask nothing of it (docs/adr/0180, D2), and only a read
+/// or a write through a table, or a read of a codec that holds one, asks it.
+/// The deployment given the build's lists states itself to the tables, and the
+/// set compiles with it.
 #[test]
 fn a_cold_codec_read_by_its_table_writes_its_frames_back_at_each_profile() {
     const ENTRY: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -4969,8 +4974,21 @@ fn a_cold_codec_read_by_its_table_writes_its_frames_back_at_each_profile() {
     <sce:field id="count" sce:type="uint8" sce:byte="4" sce:bit-size="8"/>
     <sce:repeat id="entries" type="codec_table_entry" sce:byte="5"
                 count="count" max-count="4"/>
-    <sce:field id="rest" sce:type="string" sce:byte="6" sce:bit-size="tail"
+    <sce:field id="note_len" sce:type="uint16" sce:byte="6" sce:bit-size="vle"/>
+    <sce:field id="note" sce:type="string" sce:byte="7" sce:bit-size="length-ref"
+               sce:length-field="note_len" sce:max-size="16"/>
+    <sce:field id="rest" sce:type="bytes" sce:byte="8" sce:bit-size="tail"
                sce:max-size="16"/>
+  </datamodel>
+</scxml>
+"#;
+    const HOLDER: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="big" name="codec_table_holder">
+  <sce:import src="codec_table_record.scxml" kind="codec" as="codec_table_record"/>
+  <datamodel>
+    <sce:field id="tag" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:embed id="record" type="codec_table_record" sce:byte="1"/>
   </datamodel>
 </scxml>
 "#;
@@ -4985,6 +5003,7 @@ fn a_cold_codec_read_by_its_table_writes_its_frames_back_at_each_profile() {
     const HARNESS: &str = r#"// Injected by a_cold_codec_read_by_its_table_writes_its_frames_back_at_each_profile.
 #[cfg(test)]
 mod tests {
+    use crate::codec_table_holder::{CodecTableHolder, CodecTableHolderIn};
     use crate::codec_table_record::{CodecTableRecord, CodecTableRecordIn};
     use crate::narrow::Narrow;
     use ::sce_forge_runtime::codec::{CodecError, Maybe, SceCursor, SliceSink};
@@ -5007,9 +5026,9 @@ mod tests {
     }
 
     const FRAMES: [&[u8]; 3] = [
-        &[0x00, 0x00, 0x00],
-        &[0x01, 0x2A, 0x02, 0xAA, 0xBB, 0x01, 0x07, 0x12, 0x34, b'h', b'i'],
-        &[0x00, 0x00, 0x02, 0x01, 0x00, 0x01, 0x02, 0x00, 0x02],
+        &[0x00, 0x00, 0x00, 0x00],
+        &[0x01, 0x2A, 0x02, 0xAA, 0xBB, 0x01, 0x07, 0x12, 0x34, 0x02, b'h', b'i', 0xCC],
+        &[0x00, 0x00, 0x02, 0x01, 0x00, 0x01, 0x02, 0x00, 0x02, 0x00],
     ];
 
     #[test]
@@ -5033,13 +5052,32 @@ mod tests {
             let written = sink.position();
             assert_eq!(&window[..written], frame, "{frame:x?}");
         }
-        let frame: &[u8] = &[0x01, 0x2A, 0x02, 0xAA, 0xBB, 0x01, 0x07, 0x12, 0x34, b'h', b'i'];
+        let frame: &[u8] = &[0x01, 0x2A, 0x02, 0xAA, 0xBB, 0x01, 0x07, 0x12, 0x34, 0x02, b'h', b'i', 0xCC];
         let held = CodecTableRecordIn::<Narrow>::decode(&mut SceCursor::new(frame)).expect("decode");
         assert_eq!((held.header, held.id, held.key_len, held.count), (0x01, Maybe::some(42), 2, 1));
         assert_eq!(&held.key[..], &[0xAA, 0xBB][..]);
         let entries = held.entries.as_slice();
         assert_eq!((entries.len(), entries[0].kind, entries[0].value), (1, 7, 0x1234));
-        assert_eq!(held.rest.as_str(), "hi");
+        assert_eq!((held.note_len, held.note.as_str()), (2, "hi"));
+        assert_eq!(&held.rest[..], &[0xCC][..]);
+    }
+
+    #[test]
+    fn a_printed_holder_reads_and_writes_the_record_by_its_table() {
+        for frame in FRAMES {
+            let mut framed = vec![0x05];
+            framed.extend_from_slice(frame);
+            let read = CodecTableHolder::decode(&mut SceCursor::new(&framed)).expect("decode");
+            let record = CodecTableRecord::decode(&mut SceCursor::new(frame)).expect("decode");
+            assert_eq!((read.tag, &read.record), (0x05, &record), "{framed:x?}");
+            assert_eq!(read.encode_to_vec().written(), framed, "{framed:x?}");
+            let held = CodecTableHolderIn::<Narrow>::decode(&mut SceCursor::new(&framed)).expect("decode");
+            let mut window = [0u8; 64];
+            let mut sink = SliceSink::new(&mut window[..]);
+            held.encode(&mut sink).expect("the frame fits the window");
+            let written = sink.position();
+            assert_eq!(&window[..written], &framed[..], "{framed:x?}");
+        }
     }
 
     #[test]
@@ -5052,7 +5090,7 @@ mod tests {
         assert!(CodecTableRecord::decode(&mut SceCursor::new(&long_key)).is_err());
         let many = [0x00, 0x00, 0x05, 1, 0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5, 0, 5];
         assert!(CodecTableRecord::decode(&mut SceCursor::new(&many)).is_err());
-        let not_text = [0x00, 0x00, 0x00, 0xFF];
+        let not_text = [0x00, 0x00, 0x00, 0x01, 0xFF];
         assert!(CodecTableRecord::decode(&mut SceCursor::new(&not_text)).is_err());
     }
 }
@@ -5064,8 +5102,9 @@ mod tests {
         "codec_table_root.scxml",
         "codec_table_entry.scxml",
         "codec_table_record.scxml",
+        "codec_table_holder.scxml",
     ];
-    for (name, text) in names.iter().zip([ROOT, ENTRY, RECORD]) {
+    for (name, text) in names.iter().zip([ROOT, ENTRY, RECORD, HOLDER]) {
         std::fs::write(dir.join(name), text).expect("a document of the set");
     }
     let documents: Vec<String> = names
@@ -5074,8 +5113,8 @@ mod tests {
         .collect();
     let sites = BodyReadSites::of_documents(&documents, &[], |_| false);
     let hot = sites
-        .hot_codecs(["codec_table_root"])
-        .unwrap_or_else(|e| panic!("codec_table_root is a codec of the set: {e}"));
+        .build_lists(["codec_table_root"], ["codec_table_holder"])
+        .unwrap_or_else(|e| panic!("the build's lists name codecs of the set: {e}"));
     let mut opts = golden_options(sce_build::generator::Language::Rust);
     opts.inline_decode = InlineDecode::Codecs(hot);
     opts.body_reads = sites;
@@ -5107,6 +5146,52 @@ mod tests {
             "{codec} is not read by the table of its value's layout"
         );
     }
+    let code_of = |codec: &str| -> &str {
+        files
+            .iter()
+            .find(|(file, _)| file.starts_with(codec))
+            .map(|(_, code)| code.as_str())
+            .unwrap_or_else(|| panic!("the set writes {codec}"))
+    };
+    let record = code_of("codec_table_record");
+    let holder = code_of("codec_table_holder");
+    for (codec, code) in [("CodecTableRecord", record), ("CodecTableHolder", holder)] {
+        let storage = code
+            .lines()
+            .find(|line| line.starts_with(&format!("pub trait {codec}Storage:")))
+            .unwrap_or_else(|| panic!("{codec} declares its storage trait"));
+        assert!(
+            !storage.contains("StatedProfile"),
+            "{codec}'s storage trait asks what only a table asks: {storage}"
+        );
+        assert!(
+            code.contains(&format!("pub trait {codec}Stated: {codec}Storage + ::sce_forge_runtime::table::StatedProfile")),
+            "{codec} does not declare what its table asks of a profile"
+        );
+        assert!(
+            code.contains(&format!(
+                " where S: {codec}From<'f> + {codec}Stated + ::sce_forge_runtime::table::LendsFor<'f> {{"
+            )),
+            "a read of {codec}, or of the record it holds, does not ask what the table asks"
+        );
+    }
+    let holder_stated = holder
+        .lines()
+        .find(|line| line.starts_with("pub trait CodecTableHolderStated:"))
+        .expect("the holder declares what a table asks of a profile");
+    assert!(
+        holder_stated.contains("::CodecTableRecordStated"),
+        "the holder's stated trait does not ask what the record's asks: {holder_stated}"
+    );
+    assert!(
+        record.contains("S: CodecTableRecordStated {"),
+        "the record's write through its table does not ask what the table asks"
+    );
+    assert!(
+        !holder.contains("TableType for CodecTableHolderIn")
+            && !holder.contains("S: CodecTableHolderStated {"),
+        "the holder the build keeps printed is written through a table"
+    );
     assert!(
         stated.files.iter().any(|(_, code)| code
             .contains("unsafe impl ::sce_forge_runtime::table::StatedProfile for Narrow")),

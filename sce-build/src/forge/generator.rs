@@ -627,6 +627,15 @@ pub struct ImportContext {
     #[serde(skip)]
     pub rust_laid_out: bool,
 
+    /// docs/adr/0180, D2: `true` when a read of the imported codec's Rust value
+    /// asks its profile to state itself in the build the generation is for
+    /// ([`rust_codec_read_asks_stated`]): the build reads it by its table, or
+    /// it holds a codec whose read asks that, so a read of a codec that holds
+    /// it asks the same. `false` for non-codec imports, on every other backend,
+    /// and for a build that generates no table.
+    #[serde(skip)]
+    pub rust_read_asks_stated: bool,
+
     /// docs/adr/0081 step 4: what a reader knows of the imported codec where
     /// the backend the generation is for prints it from its plan
     /// ([`PrintedCodec`]), so its value presents its elements through
@@ -2033,6 +2042,7 @@ fn resolve_single_import(
         codec_inline_holds: false,
         codec_lent_holds: false,
         rust_laid_out: false,
+        rust_read_asks_stated: false,
         printed: None,
         cpp_unlowered: None,
         python_printed: false,
@@ -12351,6 +12361,39 @@ pub(crate) fn rust_codec_laid_out(
         && rust_table::lower(m, imports).is_ok()
 }
 
+/// Whether a read of the Rust value of the codec `m`, whose imports are
+/// `imports`, asks its profile to state itself in the build `options`
+/// (docs/adr/0180, D2): the value takes a profile, and the build reads it by
+/// its table or it holds a codec whose read asks that. What an importer reads
+/// of it ([`ImportContext::rust_read_asks_stated`]), answered as `m` is
+/// generated.
+pub(crate) fn rust_codec_read_asks_stated(
+    m: &CodecModel,
+    imports: &[ImportContext],
+    options: &crate::ForgeCompileOptions,
+) -> bool {
+    let read_by_table = options
+        .inline_decode
+        .forms(&m.name, &options.body_reads)
+        .with_cold_codecs(options.cold_codecs)
+        .table
+        && rust_codec_laid_out(m, imports, options);
+    rust_read_asks_stated(codec_self_borrowed(m, imports), read_by_table, imports)
+}
+
+/// Whether a read of a value that takes a profile where `borrowed`, read by
+/// its table where `read_by_table` and holding the codecs `imports` names,
+/// asks its profile to state itself (docs/adr/0180, D2): a read through a
+/// table asks it, and so does every read that reads such a value, which reads
+/// the value by its read.
+fn rust_read_asks_stated(borrowed: bool, read_by_table: bool, imports: &[ImportContext]) -> bool {
+    borrowed
+        && (read_by_table
+            || imports
+                .iter()
+                .any(|i| i.kind == "codec" && i.codec_is_borrowed && i.rust_read_asks_stated))
+}
+
 /// Whether the imported codec aliased `alias` has a Rust view with a `<'a>`
 /// lifetime (ADR 0049); reads [`ImportContext::codec_view_is_borrowed`].
 fn import_codec_view_borrowed(imports: &[ImportContext], alias: &str) -> bool {
@@ -12691,6 +12734,13 @@ pub(crate) fn rust_storage_trait(codec: &str) -> String {
     format!("{}Storage", filters::to_pascal_case(codec.to_string()))
 }
 
+/// The trait a table of the codec `codec`'s value, and a read or a write
+/// through one, asks of a storage profile (docs/adr/0180, D2;
+/// [`insert_rust_storage`] says what).
+pub(crate) fn rust_stated_trait(codec: &str) -> String {
+    format!("{}Stated", filters::to_pascal_case(codec.to_string()))
+}
+
 /// The trait the origin projection of the codec `codec` names for what it asks
 /// of a storage profile (`--owned-origin`; [`insert_rust_storage`] says what).
 pub(crate) fn rust_origin_trait(codec: &str) -> String {
@@ -12774,12 +12824,16 @@ fn rust_owned_list(m: &CodecModel, f: &CodecField, entry: &str) -> String {
 /// (docs/adr/0077 §7): a byte string with no bound asks nothing of `D`, so the
 /// lent form at `Inline` holds a codec of one.
 ///
-/// Where the codec's value states its layout to the runtime's interpreter
-/// (`stated`, docs/adr/0180, D3), `{Codec}Storage` asks besides that the
-/// profile is stated and states the container of each field, and
-/// `{Codec}From<'f>` that the profile takes a frame of `'f`: what the table's
-/// impls ask, said by the traits every site already names, so a printed parent
-/// holds a table's value as any other.
+/// `{Codec}Stated` is what a table of the value, or of a codec it holds, asks
+/// of a profile besides `{Codec}Storage` (docs/adr/0180, D2): that the profile
+/// is stated and states the container of each field, and that each codec in
+/// `children` is stated. It is declared in every build and asks the same
+/// whatever the build makes a table, so no public type depends on the build's
+/// lists; a table's impls and a read or a write through one ask it where they
+/// are, so a profile that answers with a container of its own still holds every
+/// codec its build keeps printed. Where the build makes tables (`layouts`),
+/// `Inline` states the container of each list it answers for, since a read
+/// through a table at `Inline` or at `Lent` over it asks that.
 ///
 /// It also says what `{Codec}Origin` asks, the trait the origin projection
 /// names (`--owned-origin`, [`OWNED_IN_ORIGIN_FN`]) and which only that option
@@ -12793,19 +12847,17 @@ pub(crate) fn insert_rust_storage(
     codec: &str,
     fields: Vec<serde_json::Value>,
     children: &[(String, Option<String>)],
-    stated: bool,
+    layouts: bool,
 ) {
     let name = filters::to_pascal_case(codec.to_string());
     let derives = "::core::fmt::Debug + Clone + PartialEq".to_string();
     let mut bound = vec![derives.clone()];
     let mut lent_bound = vec![derives];
     let mut from_bound = vec![format!("{name}Storage")];
-    if stated {
-        let profile = format!("{}::StatedProfile", rust_table::RUNTIME_TABLE);
-        bound.push(profile.clone());
-        lent_bound.push(profile);
-        from_bound.push(format!("{}::LendsFor<'f>", rust_table::RUNTIME_TABLE));
-    }
+    let mut stated_bound = vec![
+        format!("{name}Storage"),
+        format!("{}::StatedProfile", rust_table::RUNTIME_TABLE),
+    ];
     // The origin is named by `OriginStorage` itself, so a codec with no byte
     // string or text of its own still has the origin's type to take.
     let mut origin_bound = vec![
@@ -12816,17 +12868,12 @@ pub(crate) fn insert_rust_storage(
         let kind = f["kind"].as_str().unwrap_or_default();
         let tag = f["tag"].as_str().unwrap_or_default();
         bound.push(format!("{RUNTIME_CODEC}::Holds{kind}<{tag}>"));
-        if stated {
-            bound.push(format!(
-                "{}::States{kind}<{tag}>",
-                rust_table::RUNTIME_TABLE
-            ));
-        }
+        stated_bound.push(format!(
+            "{}::States{kind}<{tag}>",
+            rust_table::RUNTIME_TABLE
+        ));
         if kind == "List" {
             lent_bound.push(format!("{RUNTIME_CODEC}::HoldsList<{tag}>"));
-            if stated {
-                lent_bound.push(format!("{}::StatesList<{tag}>", rust_table::RUNTIME_TABLE));
-            }
         } else {
             from_bound.push(format!("{RUNTIME_CODEC}::Stores{kind}<'f, {tag}>"));
             origin_bound.push(format!("{RUNTIME_CODEC}::Origin{kind}<{tag}>"));
@@ -12838,12 +12885,14 @@ pub(crate) fn insert_rust_storage(
         let child_lent = format!("{child}LentStorage");
         let child_from = format!("{child}From<'f>");
         let child_origin = format!("{child}Origin");
+        let child_stated = format!("{child}Stated");
         match cfg {
             None => {
                 bound.push(child_bound);
                 lent_bound.push(child_lent);
                 from_bound.push(child_from);
                 origin_bound.push(child_origin);
+                stated_bound.push(child_stated);
             }
             Some(cfg) => {
                 let helper = format!("{name}GatedChild{i}");
@@ -12851,12 +12900,14 @@ pub(crate) fn insert_rust_storage(
                 lent_bound.push(format!("{helper}Lent"));
                 from_bound.push(format!("{helper}From<'f>"));
                 origin_bound.push(format!("{helper}Origin"));
+                stated_bound.push(format!("{helper}Stated"));
                 gated.push(serde_json::json!({
                     "helper": helper,
                     "bound": child_bound,
                     "lent_bound": child_lent,
                     "from_bound": child_from,
                     "origin_bound": child_origin,
+                    "stated_bound": child_stated,
                     "cfg": cfg,
                     "cfg_off": cfg
                         .strip_prefix("#[cfg(")
@@ -12867,7 +12918,11 @@ pub(crate) fn insert_rust_storage(
         }
     }
     ctx.insert("runtime_codec".into(), RUNTIME_CODEC.into());
-    ctx.insert("storage_stated".into(), stated.into());
+    ctx.insert("storage_layouts".into(), layouts.into());
+    ctx.insert(
+        "storage_stated_bound".into(),
+        stated_bound.join(" + ").into(),
+    );
     ctx.insert("storage_fields".into(), fields.into());
     ctx.insert("storage_gated".into(), gated.into());
     ctx.insert("storage_bound".into(), bound.join(" + ").into());
@@ -15279,7 +15334,7 @@ fn render_codec(
                 imports,
             )?;
         }
-        let mut text = crate::forge::content_line_codec::render(env, m, imports, lang)?;
+        let mut text = crate::forge::content_line_codec::render(env, m, imports, lang, options)?;
         // ADR 0058: the component's properties are what a value says.
         if matches!(lang, crate::generator::Language::Rust) {
             let l = LangCtx::new(lang, imports);
@@ -16160,6 +16215,10 @@ fn render_codec(
                                 entry_type: &rust_held_entry(imports, alias, &body_type),
                                 body_type: &stored_body(lang, imports, alias, &body_type),
                                 entry_borrowed: import_codec_borrowed(imports, alias),
+                                entry_asks_stated: imports
+                                    .iter()
+                                    .find(|i| i.alias == alias)
+                                    .is_some_and(|i| i.rust_read_asks_stated),
                                 inputs: &entry_thread.inputs,
                                 entry_binds: &entry_binds,
                                 max_depth: *max_depth,
@@ -18902,18 +18961,6 @@ fn render_codec(
             if self_borrowed { "<'f>" } else { "" }.into(),
         );
         ctx.insert(
-            "decode_where".into(),
-            if self_borrowed {
-                format!(
-                    " where {STORAGE_PARAM}: {}From<'f>",
-                    filters::to_pascal_case(m.name.clone())
-                )
-            } else {
-                String::new()
-            }
-            .into(),
-        );
-        ctx.insert(
             "variant_lifetime".into(),
             if variant_borrowed { "<'a>" } else { "" }.into(),
         );
@@ -19102,14 +19149,50 @@ fn render_codec(
         };
         let laid_out = matches!(layout, Some(Ok(_)));
         ctx.insert("table_route".into(), (laid_out && body_read.table).into());
+        // docs/adr/0180, D2: a read through a table, the value's own or that of
+        // a codec it holds, asks the profile to state itself and to take a
+        // frame of the read's lifetime (`{Codec}Stated`, `LendsFor<'f>`), and a
+        // write through the value's own table asks the first. Each asks it
+        // where it is, so no public type and no read or write printed in full
+        // asks it.
+        let stated_trait = rust_stated_trait(&m.name);
+        let read_asks_stated =
+            rust_read_asks_stated(self_borrowed, laid_out && body_read.table, imports);
+        ctx.insert(
+            "decode_where".into(),
+            if !self_borrowed {
+                String::new()
+            } else if read_asks_stated {
+                format!(
+                    " where {STORAGE_PARAM}: {}From<'f> + {stated_trait} + {}::LendsFor<'f>",
+                    filters::to_pascal_case(m.name.clone()),
+                    rust_table::RUNTIME_TABLE
+                )
+            } else {
+                format!(
+                    " where {STORAGE_PARAM}: {}From<'f>",
+                    filters::to_pascal_case(m.name.clone())
+                )
+            }
+            .into(),
+        );
+        ctx.insert(
+            "encode_stated".into(),
+            if self_borrowed && laid_out && body_read.table {
+                format!("{STORAGE_PARAM}: {stated_trait}")
+            } else {
+                String::new()
+            }
+            .into(),
+        );
         match layout {
             Some(Ok(layout)) => {
                 let (generics, args, lends, profile) = if self_borrowed {
                     (
-                        format!("<{STORAGE_PARAM}: {storage_trait}>"),
+                        format!("<{STORAGE_PARAM}: {stated_trait}>"),
                         format!("<{STORAGE_PARAM}>"),
                         format!(
-                            "<'f, {STORAGE_PARAM}: {storage_trait} + {}::LendsFor<'f>>",
+                            "<'f, {STORAGE_PARAM}: {stated_trait} + {}::LendsFor<'f>>",
                             rust_table::RUNTIME_TABLE
                         ),
                         format!(
@@ -19154,7 +19237,7 @@ fn render_codec(
             &m.name,
             rust_storage_fields(m),
             &children,
-            laid_out,
+            options.inline_decode.states_layouts(options.cold_codecs),
         );
         ctx.insert(
             "default_profile_holds".into(),
@@ -23560,6 +23643,22 @@ fn rust_chain_rule_name(codec: &str, field: &str) -> String {
     )
 }
 
+/// What a chain's rule asks of the holder's profile besides what the holder's
+/// decode asks, for the holder `holder` (in Pascal case): where a read of the
+/// entry asks its profile to state itself (`asks`), that the profile is
+/// stated for the holder, which it is for each codec the holder holds, and
+/// takes a frame of the read's lifetime (docs/adr/0180, D2); else nothing.
+fn rust_chain_entry_stated(holder: &str, asks: bool) -> String {
+    if asks {
+        format!(
+            " + {holder}Stated + {}::LendsFor<'f>",
+            rust_table::RUNTIME_TABLE
+        )
+    } else {
+        String::new()
+    }
+}
+
 /// What [`rust_chain_rule_item`] declares a chain's rule by.
 struct RustChainRule<'a> {
     /// The name the rule is declared as ([`rust_chain_rule_name`]).
@@ -23575,6 +23674,10 @@ struct RustChainRule<'a> {
     /// Whether the entry takes the holder's storage profile
     /// ([`import_codec_borrowed`]), so the rule is one for every profile.
     entry_borrowed: bool,
+    /// Whether a read of the entry asks its profile to state itself
+    /// ([`ImportContext::rust_read_asks_stated`], docs/adr/0180, D2), so the
+    /// rule asks what the holder's read asks of it.
+    entry_asks_stated: bool,
     /// What the entry's read is handed after the reader, in the order the entry
     /// declares its inputs ([`embed_flag_bind_thread_args_supplying`]).
     inputs: &'a [ThreadInput],
@@ -23611,6 +23714,7 @@ fn rust_chain_rule_item(ctx: &RustChainRule<'_>) -> String {
         entry_type,
         body_type,
         entry_borrowed,
+        entry_asks_stated,
         inputs,
         entry_binds,
         max_depth,
@@ -23658,7 +23762,10 @@ fn rust_chain_rule_item(ctx: &RustChainRule<'_>) -> String {
     };
     let (read_generics, kinds_generics) = if entry_borrowed {
         (
-            format!("<'f, {STORAGE_PARAM}: {holder}From<'f>>"),
+            format!(
+                "<'f, {STORAGE_PARAM}: {holder}From<'f>{}>",
+                rust_chain_entry_stated(&holder, entry_asks_stated)
+            ),
             format!("<{STORAGE_PARAM}: {holder}Storage>"),
         )
     } else {
@@ -23740,6 +23847,7 @@ fn rust_held_chain_rule_item(ctx: &RustChainRule<'_>, held: &str) -> String {
         entry_type,
         body_type,
         entry_borrowed,
+        entry_asks_stated,
         inputs,
         entry_binds,
         entry_flag_acc,
@@ -23770,7 +23878,10 @@ fn rust_held_chain_rule_item(ctx: &RustChainRule<'_>, held: &str) -> String {
         )
     };
     let read_generics = if entry_borrowed {
-        format!("<'f, {STORAGE_PARAM}: {holder}From<'f>>")
+        format!(
+            "<'f, {STORAGE_PARAM}: {holder}From<'f>{}>",
+            rust_chain_entry_stated(&holder, entry_asks_stated)
+        )
     } else {
         "<'f>".to_string()
     };
@@ -56225,6 +56336,7 @@ mod tests {
             codec_inline_holds: false,
             codec_lent_holds: false,
             rust_laid_out: false,
+            rust_read_asks_stated: false,
             printed: None,
             cpp_unlowered: None,
             python_printed: false,
@@ -57183,6 +57295,7 @@ mod tests {
                 codec_inline_holds: false,
                 codec_lent_holds: false,
                 rust_laid_out: false,
+                rust_read_asks_stated: false,
                 printed: None,
                 cpp_unlowered: None,
                 python_printed: false,
@@ -57270,6 +57383,7 @@ mod tests {
                 codec_inline_holds: false,
                 codec_lent_holds: false,
                 rust_laid_out: false,
+                rust_read_asks_stated: false,
                 printed: None,
                 cpp_unlowered: None,
                 python_printed: false,
@@ -57469,5 +57583,60 @@ for src in sys.argv[1:]:
                 "the interpreter and the rule disagree about {source:?}"
             );
         }
+    }
+
+    /// A read asks its profile to state itself where it reads a value that
+    /// takes one by its table, or reads a codec that takes the same profile and
+    /// whose read asks it (docs/adr/0180, D2); a value with no profile asks
+    /// nothing, and neither does a codec that holds a non-codec import or one
+    /// that takes no profile.
+    #[test]
+    fn a_read_asks_its_profile_to_state_itself_where_a_table_is_read() {
+        let held = |kind: &str, borrowed: bool, asks: bool| ImportContext {
+            kind: kind.to_string(),
+            codec_is_borrowed: borrowed,
+            rust_read_asks_stated: asks,
+            ..import_with_enum_qualified("held", "held")
+        };
+        assert!(rust_read_asks_stated(true, true, &[]));
+        assert!(!rust_read_asks_stated(true, false, &[]));
+        assert!(!rust_read_asks_stated(false, true, &[]));
+        assert!(rust_read_asks_stated(
+            true,
+            false,
+            &[held("codec", true, true)]
+        ));
+        assert!(!rust_read_asks_stated(
+            true,
+            false,
+            &[held("codec", true, false)]
+        ));
+        assert!(!rust_read_asks_stated(
+            true,
+            false,
+            &[held("codec", false, true)]
+        ));
+        assert!(!rust_read_asks_stated(
+            true,
+            false,
+            &[held("enum", true, true)]
+        ));
+        assert!(!rust_read_asks_stated(
+            false,
+            false,
+            &[held("codec", true, true)]
+        ));
+    }
+
+    /// A chain's rule asks of the holder's profile what the holder's read asks
+    /// where a read of its entry asks the profile to state itself, and nothing
+    /// besides the holder's decode otherwise (docs/adr/0180, D2).
+    #[test]
+    fn a_chain_rule_asks_what_a_read_of_its_entry_asks() {
+        assert_eq!(
+            rust_chain_entry_stated("CodecHolder", true),
+            " + CodecHolderStated + ::sce_forge_runtime::table::LendsFor<'f>"
+        );
+        assert_eq!(rust_chain_entry_stated("CodecHolder", false), "");
     }
 }

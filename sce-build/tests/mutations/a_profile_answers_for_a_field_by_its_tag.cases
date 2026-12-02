@@ -29,20 +29,20 @@ mutation_case "a storage trait asks nothing of the codecs it holds" <<'PY'
 edit("sce-build/src/forge/generator.rs",
      r'''            rust_storage_fields(m),
             &children,
-            laid_out,''',
+            options.inline_decode.states_layouts(options.cold_codecs),''',
      r'''            rust_storage_fields(m),
             &children[..0],
-            laid_out,''')
+            options.inline_decode.states_layouts(options.cold_codecs),''')
 PY
 
 mutation_case "a gated arm's storage trait is a plain supertrait" <<'PY'
 edit("sce-build/src/forge/generator.rs",
-     r'''                from_bound.push(child_from);
-                origin_bound.push(child_origin);
+     r'''                origin_bound.push(child_origin);
+                stated_bound.push(child_stated);
             }
             Some(cfg) => {''',
-     r'''                from_bound.push(child_from);
-                origin_bound.push(child_origin);
+     r'''                origin_bound.push(child_origin);
+                stated_bound.push(child_stated);
             }
             Some(_) if i < usize::MAX => {
                 bound.push(child_bound);
