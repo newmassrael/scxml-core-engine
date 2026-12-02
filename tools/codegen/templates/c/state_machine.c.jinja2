@@ -5874,10 +5874,12 @@ SCE_SM_FN static void run_main_event_loop({{ csym_prefix }}{{ model.name }}_t *s
             }
         }
 
-        if ({{ csym_prefix }}{{ model.name }}_is_in_final_state(sm)) {
+        if (!sm->is_running || {{ csym_prefix }}{{ model.name }}_is_in_final_state(sm)) {
             /* §scxml-D-mainEventLoop ends here, and whatever the host put on
                the external queue ends with it. That is the clause: a machine
-               that reached a top-level final state has exited the interpreter.
+               that reached a top-level final state has exited the interpreter,
+               and so has one its host stopped (`_stop`, §scxml-D-exitInterpreter),
+               whose configuration is empty and which takes no event after it.
                Saying nothing about it is not the clause — see
                `_unseen_external_events`. What other contexts posted before
                this boundary is applied first, as a direct call would be now, so

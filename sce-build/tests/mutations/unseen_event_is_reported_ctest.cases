@@ -155,6 +155,21 @@ edit("tools/codegen/templates/c/state_machine.c.jinja2",
             /* §scxml-D-exitInterpreter: the loop is over""")
 PY
 
+# ── C11: the queue of a run its host stopped ───────────────────────
+#
+# A run its host stopped has ended as one that reached its final state has.
+# Without the first test of the condition the loop takes what the host handed
+# the stopped run off the queue, matches it against the empty configuration and
+# counts it as a discard, which the driver's stopped-run block reads.
+
+mutation_case "the c11 loop looks at the queue of a stopped run" <<'PY'
+edit("tools/codegen/templates/c/state_machine.c.jinja2",
+     """        if (!sm->is_running || {{ csym_prefix }}{{ model.name }}_is_in_final_state(sm)) {
+            /* §scxml-D-mainEventLoop ends here""",
+     """        if ({{ csym_prefix }}{{ model.name }}_is_in_final_state(sm)) {
+            /* §scxml-D-mainEventLoop ends here""")
+PY
+
 # ── C11: naming an event that was never refused ────────────────────
 #
 # The "nothing has been refused yet" arm is what catches an accessor that

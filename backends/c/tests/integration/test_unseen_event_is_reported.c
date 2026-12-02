@@ -199,6 +199,48 @@ int main(void) {
         unseen_event_is_reported_destroy(&sm);
     }
 
+    // A run its host stopped has ended as one that reached its final state has
+    // (W3C SCXML Appendix D's exitInterpreter): its configuration is empty and
+    // its main event loop is over, so what the host hands it after is never
+    // looked at. Counted as unseen, not as a discard of an event matched
+    // against nothing.
+    {
+        unseen_event_is_reported_t sm;
+        REQUIRE_STARTED(unseen_event_is_reported_init(&sm), UNSEEN_EVENT_IS_REPORTED_START_OK);
+        unseen_event_is_reported_stop(&sm);
+
+        deliver(&sm, UNSEEN_EVENT_IS_REPORTED_EVENT_POKE);
+        if (unseen_event_is_reported_unseen_external_events(&sm) != 1u) {
+            fprintf(stderr, "unseen_event_is_reported: FAIL - the host stopped the run and "
+                            "then handed it `poke`; the loop was over, so the event was never "
+                            "looked at, and the count did not say so.\n");
+            rc = 1;
+        }
+        if (unseen_event_is_reported_discarded_external_events(&sm) != 0u) {
+            fprintf(stderr, "unseen_event_is_reported: FAIL - an event handed to a stopped run "
+                            "was taken off the queue and discarded against the empty "
+                            "configuration, as though the run were still looking.\n");
+            rc = 1;
+        }
+        int64_t pokes = -1;
+        (void)unseen_event_is_reported_pokes(&sm, &pokes);
+        if (pokes != 0) {
+            fprintf(stderr,
+                    "unseen_event_is_reported: FAIL - the stopped run ran `poke`'s "
+                    "transition (pokes=%lld).\n",
+                    (long long)pokes);
+            rc = 1;
+        }
+        unseen_event_is_reported_event_t named = UNSEEN_EVENT_IS_REPORTED_EVENT_FINISH;
+        if (!unseen_event_is_reported_last_unseen_event(&sm, &named) || named != UNSEEN_EVENT_IS_REPORTED_EVENT_POKE) {
+            fprintf(stderr, "unseen_event_is_reported: FAIL - the stopped run counted a refusal "
+                            "but cannot say which event it refused.\n");
+            rc = 1;
+        }
+
+        unseen_event_is_reported_destroy(&sm);
+    }
+
     if (rc == 0) {
         printf("unseen_event_is_reported: PASS\n");
     }
