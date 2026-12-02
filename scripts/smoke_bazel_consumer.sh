@@ -14,11 +14,14 @@
 # and Bazel 7 and 8 accept the same files. Every step's output goes to a log
 # that is printed when the step fails.
 #
-# SCE_BAZEL_SODIUM_PREFIX, when set, names an installed libsodium (`include/`
-# and `lib/`, and `bin/` for a DLL: vcpkg's layout). The src_tree consumer then
-# names it to sce_local_repository (`sodium`) and also builds and runs
-# //app:cose_probe, through @sce//:sce_host_cose. Unset, the COSE probe is not
-# built, which this script says.
+# SCE_BAZEL_SODIUM_PREFIX, when set, names the prefix of an installed libsodium:
+# its headers in `include/`, its library in `lib/` (and its DLL in `bin/`, as
+# vcpkg lays it out) or, on a multiarch system (Debian, Ubuntu), in
+# `lib/<triplet>/`. The src_tree consumer then names it to
+# sce_local_repository (`sodium`) and also builds and runs //app:cose_probe,
+# through @sce//:sce_host_cose. Unset, the COSE probe is not built, which this
+# script says, in its verdict line too: a probe not built is not reported as a
+# pass. A gate that runs this smoke where a libsodium is installed names it.
 #
 # It runs where bash does, a Windows machine's Git Bash among them: a path
 # written into a MODULE.bazel is given in the form the native Bazel reads.
@@ -62,7 +65,50 @@ native_path() {
     fi
 }
 
-# The BUILD file of a repository over the libsodium installed under $1: a
+# stage_sodium <prefix> <dir>: copy the libsodium installed under <prefix> into
+# <dir>, which becomes the repository Bazel reads: its headers to include/ and
+# its library to lib/, a DLL to bin/. The library is taken from <prefix>/lib or,
+# when that holds none, from <prefix>/lib/<triplet>, the multiarch directory
+# the C compiler names (`cc -print-multiarch`). The copy holds libsodium alone,
+# so its include/ is a directory of libsodium's headers and nothing else, where
+# a prefix such as /usr holds every header of the system. Status 1 when
+# <prefix> holds no libsodium headers or library.
+stage_sodium() {
+    local prefix="$1" dir="$2" libdir="" candidate triplet file found=0
+    if [[ ! -f "${prefix}/include/sodium.h" || ! -d "${prefix}/include/sodium" ]]; then
+        return 1
+    fi
+    local -a libdirs=("${prefix}/lib")
+    triplet="$(cc -print-multiarch 2>/dev/null || true)"
+    if [[ -n "${triplet}" ]]; then
+        libdirs+=("${prefix}/lib/${triplet}")
+    fi
+    for candidate in "${libdirs[@]}"; do
+        for file in libsodium.lib libsodium.so libsodium.a; do
+            if [[ -f "${candidate}/${file}" ]]; then
+                libdir="${candidate}"
+                break 2
+            fi
+        done
+    done
+    if [[ -z "${libdir}" ]]; then
+        return 1
+    fi
+    mkdir -p "${dir}/include" "${dir}/lib" "${dir}/bin"
+    cp -R "${prefix}/include/sodium.h" "${prefix}/include/sodium" "${dir}/include/"
+    for file in libsodium.lib libsodium.so libsodium.a; do
+        if [[ -f "${libdir}/${file}" ]]; then
+            cp -L "${libdir}/${file}" "${dir}/lib/"
+            found=1
+        fi
+    done
+    if [[ -f "${prefix}/bin/libsodium.dll" ]]; then
+        cp "${prefix}/bin/libsodium.dll" "${dir}/bin/"
+    fi
+    (( found ))
+}
+
+# The BUILD file of a repository over the libsodium staged under $1: a
 # cc_import of its library in the form the installation holds it (a DLL with
 # its import library, a static library, or a shared object) and a cc_library
 # that carries its headers. A static libsodium on Windows needs SODIUM_STATIC
@@ -130,9 +176,11 @@ EOF
 SODIUM_REPOSITORY=""
 SODIUM_ATTRIBUTE=""
 if [[ -n "${SCE_BAZEL_SODIUM_PREFIX:-}" ]]; then
-    if ! sodium_build="$(sodium_build_file "${SCE_BAZEL_SODIUM_PREFIX}")"; then
+    if ! stage_sodium "${SCE_BAZEL_SODIUM_PREFIX}" "${WORK}/libsodium" ||
+        ! sodium_build="$(sodium_build_file "${WORK}/libsodium")"; then
         echo "smoke_bazel_consumer: SCE_BAZEL_SODIUM_PREFIX=${SCE_BAZEL_SODIUM_PREFIX} holds no libsodium" \
-            "(lib/libsodium.lib, lib/libsodium.so or lib/libsodium.a)" >&2
+            "(include/sodium.h and include/sodium/, and libsodium.lib, libsodium.so or libsodium.a" \
+            "in lib/ or lib/<triplet>/)" >&2
         exit 1
     fi
     SODIUM_REPOSITORY="
@@ -140,7 +188,7 @@ new_local_repository = use_repo_rule(\"@bazel_tools//tools/build_defs/repo:local
 
 new_local_repository(
     name = \"libsodium\",
-    path = \"$(native_path "${SCE_BAZEL_SODIUM_PREFIX}")\",
+    path = \"$(native_path "${WORK}/libsodium")\",
     build_file_content = \"\"\"
 ${sodium_build}
 \"\"\",
@@ -166,6 +214,7 @@ ${SODIUM_ATTRIBUTE}
 EOF
 
 failures=0
+not_built=""
 # A Bazel label is handed to Bazel with the shell's rewriting of a native
 # program's arguments turned off for that one call: Git Bash and MSYS2 read
 # `//app:probe` as a path and pass `/app:probe`, which Bazel refuses as a
@@ -188,6 +237,7 @@ for consumer in consumer_embed consumer_src_tree; do
             run_probe "${consumer}" //app:cose_probe
         else
             echo "Bazel ${SCE_BAZEL_VERSION}: ${consumer} — //app:cose_probe not built: SCE_BAZEL_SODIUM_PREFIX names no libsodium"
+            not_built="; //app:cose_probe not built (SCE_BAZEL_SODIUM_PREFIX names no libsodium)"
         fi
     fi
     (cd "${WORK}/${consumer}" && bazel shutdown >/dev/null 2>&1) || true
@@ -197,4 +247,4 @@ if [ "${failures}" -ne 0 ]; then
     echo "smoke_bazel_consumer: ${failures} channel(s) failed" >&2
     exit 1
 fi
-echo "smoke_bazel_consumer: PASS (embed + src_tree, Bazel ${SCE_BAZEL_VERSION})"
+echo "smoke_bazel_consumer: PASS (embed + src_tree, Bazel ${SCE_BAZEL_VERSION})${not_built}"

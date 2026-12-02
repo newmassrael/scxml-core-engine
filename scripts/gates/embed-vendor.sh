@@ -57,11 +57,26 @@ part_consumers() {
     # checkout through scripts/sce_repo.bzl, both at the pinned Bazel. Bazel 9
     # removed the native C++ rules, so a BUILD file that does not load them from
     # rules_cc fails here and not in a consumer's build.
-    sce_gate_step "Bazel consumers through both channels"
+    sce_gate_step "Bazel consumers through both channels, the COSE probe on the image's libsodium"
+    # The checkout channel's COSE probe (@sce//:sce_host_cose) is built on the
+    # libsodium the image installs (libsodium-dev, tools/ci-images/host/
+    # Containerfile), at the prefix its pkg-config file names. The image is the
+    # environment this gate chose, so inside it a libsodium missing is the
+    # image's failure and fails the gate; outside one (the gate run by hand) it
+    # is a check that could not run. Either way the probe is never left unbuilt
+    # under a pass.
+    local sodium_prefix=""
+    sodium_prefix="$(pkg-config --variable=prefix libsodium 2>/dev/null)" || sodium_prefix=""
+    if [[ -z "$sodium_prefix" ]]; then
+        if [[ -n "${SCE_GATE_CONTAINER:-}" ]]; then
+            sce_gate_fail "the image of $SCE_GATE_CONTAINER holds no libsodium that pkg-config finds; the Bazel COSE probe builds on it"
+        fi
+        sce_gate_cannot_run "no libsodium that pkg-config finds on this machine; the Bazel COSE probe builds on it"
+    fi
     # The smoke ends 3 when no Bazel is on the machine: nothing was measured, which
     # is "could not run", never the tree's failure.
     local bazel_rc=0
-    bash scripts/smoke_bazel_consumer.sh || bazel_rc=$?
+    SCE_BAZEL_SODIUM_PREFIX="$sodium_prefix" bash scripts/smoke_bazel_consumer.sh || bazel_rc=$?
     case "$bazel_rc" in
         0) ;;
         3) sce_gate_cannot_run "no Bazel on this machine (bx installs the pinned one: [platform.linux.tools.bazel] in bx.toml)" ;;
