@@ -17,10 +17,14 @@
 // steps no choice, so the two recorded runs differ only in their lane, or the
 // judge refuses one.
 //
-// The replay of a scenario (test_a_scenario_of_the_turnstile_is_its_run.c)
-// records its runs with the same functions, `SCE_FORMAL_TRACES_DIR` naming the
-// directory of its scenarios; a scenario's run ends where the model's did, in
-// no final state, so it holds none to `run_trace_starts_and_stops_in_pass`.
+// A driver of docs/formal's runs defines `SCE_FORMAL_TRACES_DIR`, the directory
+// its recorded runs are in. The replay of a scenario
+// (test_a_scenario_of_the_turnstile_is_its_run.c) records its runs with the same
+// functions, each beside its own scenario, in the directory the scenario's path
+// names (`run_trace_holds_to_the_recorded_run_in`): a property's scenarios and a
+// suite of paths are two directories one program replays. A scenario's run ends
+// where the model's did, in no final state, so it holds none to
+// `run_trace_starts_and_stops_in_pass`.
 //
 // Recording again, after a change that moves a run on purpose:
 //   UPDATE_EXPECT=1 ctest -R c11_a_run_of_test_
@@ -38,10 +42,6 @@
 
 #include <sce/trace_json.h>
 #include <sce/trace_port.h>
-
-#ifndef SCE_FORMAL_TRACES_DIR
-#error "SCE_FORMAL_TRACES_DIR names docs/formal/traces; the build defines it"
-#endif
 
 // Room for a whole recorded run: the longest of the Rust lane's is under 3 KiB.
 #define RUN_TRACE_CAP 65536u
@@ -105,9 +105,9 @@ static inline int run_trace_starts_and_stops_in_pass(void) {
     return bad;
 }
 
-// Hold the run told to the recorded run of `model`, or record it again when
-// `UPDATE_EXPECT` is set. 0 when it holds, or was recorded.
-static int run_trace_holds_to_the_recorded_run(const char *model) {
+// Hold the run told to the recorded run of `model` in the directory `dir`, or
+// record it again when `UPDATE_EXPECT` is set. 0 when it holds, or was recorded.
+static int run_trace_holds_to_the_recorded_run_in(const char *dir, const char *model) {
     if (!sce_trace_json_run_end(&run_trace)) {
         (void)fprintf(stderr,
                       "run trace: FAIL - the run of %s was not written whole (a step lost a name, or it is past "
@@ -116,7 +116,7 @@ static int run_trace_holds_to_the_recorded_run(const char *model) {
         return 1;
     }
     char path[1024];
-    const int path_len = snprintf(path, sizeof(path), "%s/%s.c11.json", SCE_FORMAL_TRACES_DIR, model);
+    const int path_len = snprintf(path, sizeof(path), "%s/%s.c11.json", dir, model);
     if (path_len < 0 || (size_t)path_len >= sizeof(path)) {
         (void)fprintf(stderr, "run trace: FAIL - the path of the recorded run of %s does not fit\n", model);
         return 1;
@@ -139,8 +139,8 @@ static int run_trace_holds_to_the_recorded_run(const char *model) {
     FILE *in = fopen(path, "rb");
     if (in == NULL) {
         (void)fprintf(stderr,
-                      "run trace: FAIL - %s cannot be read: record it with 'UPDATE_EXPECT=1 ctest -R "
-                      "c11_a_run_of_test_'\n",
+                      "run trace: FAIL - %s cannot be read: record it by running this program with "
+                      "UPDATE_EXPECT=1 set\n",
                       path);
         return 1;
     }
@@ -160,5 +160,13 @@ static int run_trace_holds_to_the_recorded_run(const char *model) {
     }
     return 0;
 }
+
+#ifdef SCE_FORMAL_TRACES_DIR
+// Hold the run told to the recorded run of `model` in docs/formal/traces.
+// Inline, so a driver that records beside its scenarios is not warned of it.
+static inline int run_trace_holds_to_the_recorded_run(const char *model) {
+    return run_trace_holds_to_the_recorded_run_in(SCE_FORMAL_TRACES_DIR, model);
+}
+#endif
 
 #endif

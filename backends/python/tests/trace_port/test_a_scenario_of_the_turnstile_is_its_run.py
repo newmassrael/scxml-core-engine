@@ -31,8 +31,11 @@ either.
 The machine is the formal fixture's (the python-integration tree's directory
 ``integration/formal_turnstile``); the scenarios are written by
 ``sce-codegen formal properties --scenarios
-sce-build/tests/fixtures/formal_properties/scenarios``. Recording the lane's
-runs again, after a change that moves a run on purpose:
+sce-build/tests/fixtures/formal_properties/scenarios``, and the paths the model
+gives as the turnstile's tests (docs/adr/0156, D16), replayed the same way, by
+``sce-codegen formal paths --suite
+sce-build/tests/fixtures/formal_properties/paths``. Recording the lane's runs
+again, after a change that moves a run on purpose:
   UPDATE_EXPECT=1 python -m pytest backends/python/tests/trace_port/test_a_scenario_of_the_turnstile_is_its_run.py
 
 Fixture: ``sce-build/tests/fixtures/formal_properties/turnstile.scxml``
@@ -50,7 +53,10 @@ from typing import List
 
 _TESTS = Path(__file__).resolve().parents[1]
 _REPO_ROOT = Path(__file__).resolve().parents[4]
-_SCENARIOS = _REPO_ROOT / "sce-build" / "tests" / "fixtures" / "formal_properties" / "scenarios"
+_FIXTURES = _REPO_ROOT / "sce-build" / "tests" / "fixtures" / "formal_properties"
+_SCENARIOS = _FIXTURES / "scenarios"
+# The turnstile's suite of paths (docs/adr/0156, D16).
+_PATHS = _FIXTURES / "paths"
 sys.path.insert(0, str(_TESTS.parent / "runtime"))
 
 from sce_runtime.trace_port import RunTrace  # noqa: E402
@@ -87,15 +93,15 @@ def _turnstile() -> ModuleType:
     return importlib.import_module("turnstile_sm")
 
 
-def _scenario_names() -> List[str]:
-    """Each scenario of the turnstile, by its name, in the order of the names."""
-    assert _SCENARIOS.is_dir(), (
-        f"{_SCENARIOS} is no directory: write the scenarios with "
-        "`sce-codegen formal properties --scenarios`"
+def _scenario_names(directory: Path, writer: str) -> List[str]:
+    """Each scenario in ``directory``, by its name, in the order of the names;
+    ``writer`` names the command that writes them."""
+    assert directory.is_dir(), (
+        f"{directory} is no directory: write the scenarios with `{writer}`"
     )
     return sorted(
         path.name[: -len(_SCENARIO_SUFFIX)]
-        for path in _SCENARIOS.iterdir()
+        for path in directory.iterdir()
         if path.name.endswith(_SCENARIO_SUFFIX) and len(path.name) > len(_SCENARIO_SUFFIX)
     )
 
@@ -166,13 +172,23 @@ def _holds_to_the_recorded_run(path: Path, trace: RunTrace) -> None:
     assert text == recorded, f"the run of {path} is not the recorded one the replay judge reads"
 
 
-def test_each_scenario_of_the_turnstile_is_its_run_on_the_python_lane() -> None:
-    names = _scenario_names()
-    assert names, (
-        f"{_SCENARIOS} holds no scenario: write them with `sce-codegen formal properties --scenarios`"
-    )
+def _each_scenario_is_its_run(directory: Path, writer: str) -> None:
+    """Replay each scenario in ``directory`` and hold its run to the recorded
+    one; ``writer`` names the command that writes the scenarios."""
+    names = _scenario_names(directory, writer)
+    assert names, f"{directory} holds no scenario: write them with `{writer}`"
     machine = _turnstile()
     for name in names:
-        text = (_SCENARIOS / f"{name}{_SCENARIO_SUFFIX}").read_text(encoding="utf-8")
+        text = (directory / f"{name}{_SCENARIO_SUFFIX}").read_text(encoding="utf-8")
         trace = _replay(machine, name, _inputs(name, text))
-        _holds_to_the_recorded_run(_SCENARIOS / f"{name}.python.json", trace)
+        _holds_to_the_recorded_run(directory / f"{name}.python.json", trace)
+
+
+def test_each_scenario_of_the_turnstile_is_its_run_on_the_python_lane() -> None:
+    _each_scenario_is_its_run(_SCENARIOS, "sce-codegen formal properties --scenarios")
+
+
+def test_each_path_of_the_turnstile_is_its_run_on_the_python_lane() -> None:
+    """Each path of the turnstile's suite, the model's own test of it
+    (docs/adr/0156, D16), is its run on the Python lane."""
+    _each_scenario_is_its_run(_PATHS, "sce-codegen formal paths --suite")

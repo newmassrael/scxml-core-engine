@@ -19,23 +19,58 @@
 //! Here every recorded run is held to be its scenario's, step for step, and
 //! every scenario to have a run of each lane, so a scenario added without its
 //! replays, or a replay that parts from the model, is seen without TLC.
+//!
+//! The same harnesses replay the turnstile's paths, the suite
+//! `sce-codegen formal paths --suite` chose of its model as its tests
+//! (docs/adr/0156, D16), in `paths/` beside the scenarios; a lane that
+//! replayed none of them is refused by name.
 
 use std::path::{Path, PathBuf};
 
+use sce_build::formal::paths::{judge_replays, Digests};
 use sce_build::formal::replay::judge_dir;
 use sce_build::generator::Language;
 
+fn fixtures_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/formal_properties")
+}
+
 fn scenarios_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/formal_properties/scenarios")
+    fixtures_dir().join("scenarios")
+}
+
+/// Every backend's harness replays a scenario, under its canonical name.
+fn lanes() -> Vec<&'static str> {
+    Language::ALL
+        .iter()
+        .map(|lang| lang.canonical_name())
+        .collect()
 }
 
 #[test]
 fn every_scenario_of_the_turnstile_is_the_run_of_every_lane() {
-    // Every backend's harness replays a scenario, under its canonical name.
-    let lanes: Vec<&str> = Language::ALL
-        .iter()
-        .map(|lang| lang.canonical_name())
-        .collect();
-    let problems = judge_dir(&scenarios_dir(), &lanes);
+    let problems = judge_dir(&scenarios_dir(), &lanes());
     assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// docs/adr/0156, D16: every path of the turnstile's suite is the run of every
+/// lane, the suite is of the documents as they are, and no lane replayed none
+/// of it. Turns red if a lane's harness stops replaying the suite, a path's
+/// run parts from the model's, or the turnstile, its properties or its
+/// exploration move without the paths chosen again.
+#[test]
+fn every_path_of_the_turnstile_is_the_run_of_every_lane() {
+    let documents = sce_build::formal::properties::read(
+        &fixtures_dir().join("turnstile_properties.scxml"),
+        &fixtures_dir().join("turnstile_exploration.scxml"),
+    )
+    .unwrap_or_else(|_| panic!("the turnstile's documents read"));
+    let lanes = lanes();
+    let judged = judge_replays(
+        &fixtures_dir().join("paths"),
+        &Digests::of(&documents),
+        &lanes,
+    )
+    .unwrap_or_else(|refused| panic!("{refused}"));
+    assert!(judged >= lanes.len(), "{judged} runs judged");
 }

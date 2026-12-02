@@ -24,7 +24,10 @@
 // first, is a run no clock replays, and the runs part there.
 //
 // The scenarios are written by `sce-codegen formal properties --scenarios
-// sce-build/tests/fixtures/formal_properties/scenarios`. Recording the lane's
+// sce-build/tests/fixtures/formal_properties/scenarios`, and the paths the
+// model gives as the turnstile's tests (docs/adr/0156, D16), replayed the same
+// way, by `sce-codegen formal paths --suite
+// sce-build/tests/fixtures/formal_properties/paths`. Recording the lane's
 // runs again, after a change that moves a run on purpose:
 //   UPDATE_EXPECT=1 cargo test -p sce-rust-tests --test a_scenario_of_the_turnstile_is_its_run
 
@@ -37,10 +40,12 @@ use sce_rust_runtime::trace_port::{RunTrace, TraceStep};
 use sce_rust_runtime::{Engine, IScriptEngine, SceClock};
 use sce_rust_tests::integration::formal_turnstile::TurnstilePolicy;
 
-/// The directory of the turnstile's scenarios and of each lane's run of them.
-fn scenarios_dir() -> PathBuf {
+/// A directory of the turnstile's scenarios and of each lane's run of them:
+/// `scenarios`, a property's, or `paths`, its suite of paths.
+fn fixture_dir(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../sce-build/tests/fixtures/formal_properties/scenarios")
+        .join("../../../sce-build/tests/fixtures/formal_properties")
+        .join(name)
 }
 
 fn script_engine() -> Arc<dyn IScriptEngine> {
@@ -197,13 +202,13 @@ fn two_sends_of_one_deadline_come_due_with_one_move_of_the_clock() {
     assert_eq!(parting(&scenario, &run), None);
 }
 
-#[test]
-fn each_scenario_of_the_turnstile_is_its_run_on_the_rust_lane() {
-    let dir = scenarios_dir();
-    let found = scenarios(&dir);
+/// Replay each scenario in `dir` and hold the run to the model's and to the
+/// recorded one; `writer` names the command that writes the scenarios.
+fn each_scenario_is_its_run(dir: &Path, writer: &str) {
+    let found = scenarios(dir);
     assert!(
         !found.is_empty(),
-        "{} holds no scenario: write them with `sce-codegen formal properties --scenarios`",
+        "{} holds no scenario: write them with `{writer}`",
         dir.display()
     );
     for (name, path) in found {
@@ -218,4 +223,21 @@ fn each_scenario_of_the_turnstile_is_its_run_on_the_rust_lane() {
         }
         holds_to_the_recorded_run(&dir.join(format!("{name}.rust.json")), &trace);
     }
+}
+
+#[test]
+fn each_scenario_of_the_turnstile_is_its_run_on_the_rust_lane() {
+    each_scenario_is_its_run(
+        &fixture_dir("scenarios"),
+        "sce-codegen formal properties --scenarios",
+    );
+}
+
+/// docs/adr/0156, D16: each path of the turnstile's suite, the model's own
+/// test of it, is its run on this lane. Turns red if the suite is not
+/// replayed here, which the every-lane judge refuses as a lane that replayed
+/// none of it.
+#[test]
+fn each_path_of_the_turnstile_is_its_run_on_the_rust_lane() {
+    each_scenario_is_its_run(&fixture_dir("paths"), "sce-codegen formal paths --suite");
 }

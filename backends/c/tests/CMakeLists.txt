@@ -485,22 +485,26 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
     # recorded run beside the scenario (integration/run_trace_recording.h), which
     # `sce_build::formal::replay` judges to be the scenario's. The scenarios are
     # the program's arguments, globbed when the tree is configured, and are
-    # written by `sce-codegen formal properties --scenarios`. Named through
+    # written by `sce-codegen formal properties --scenarios`; the paths the
+    # model gives as the turnstile's tests (docs/adr/0156, D16), written by
+    # `sce-codegen formal paths --suite`, are a second test of the same
+    # program, each run recorded beside its own scenario. Named through
     # SCXML_FILE: the machine is the formal fixture's, which no other channel
     # contract holds. Recording again, after a change that moves a run on
-    # purpose: `UPDATE_EXPECT=1 ctest -R c11_a_scenario_of_the_turnstile`.
+    # purpose: `UPDATE_EXPECT=1 ctest -R 'c11_a_(scenario|path)_of_the_turnstile'`.
     sce_generate_static_integration_c_test(turnstile "${SCE_C_INTEGRATION_GENERATED_DIR}"
         SCXML_FILE "${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/formal_properties/turnstile.scxml"
     )
     set(_formal_scenarios_dir "${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/formal_properties/scenarios")
     file(GLOB _formal_turnstile_scenarios CONFIGURE_DEPENDS "${_formal_scenarios_dir}/*.scenario.json")
+    set(_formal_paths_dir "${CMAKE_SOURCE_DIR}/sce-build/tests/fixtures/formal_properties/paths")
+    file(GLOB _formal_turnstile_paths CONFIGURE_DEPENDS "${_formal_paths_dir}/*.scenario.json")
     add_executable(sce_c_a_scenario_of_the_turnstile_is_its_run
         integration/test_a_scenario_of_the_turnstile_is_its_run.c
         ${INTEGRATION_C_TEST_turnstile_SOURCES}
     )
     target_compile_definitions(sce_c_a_scenario_of_the_turnstile_is_its_run PRIVATE
         SCE_TRACE_PORT=1
-        SCE_FORMAL_TRACES_DIR="${_formal_scenarios_dir}"
     )
     sce_c_link_runtime(sce_c_a_scenario_of_the_turnstile_is_its_run)
     target_include_directories(sce_c_a_scenario_of_the_turnstile_is_its_run PRIVATE
@@ -515,6 +519,13 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         COMMAND sce_c_a_scenario_of_the_turnstile_is_its_run ${_formal_turnstile_scenarios}
     )
     set_tests_properties(c11_a_scenario_of_the_turnstile_is_its_run PROPERTIES
+        TIMEOUT 30
+        LABELS "integration;c11;aot"
+    )
+    add_test(NAME c11_a_path_of_the_turnstile_is_its_run
+        COMMAND sce_c_a_scenario_of_the_turnstile_is_its_run ${_formal_turnstile_paths}
+    )
+    set_tests_properties(c11_a_path_of_the_turnstile_is_its_run PROPERTIES
         TIMEOUT 30
         LABELS "integration;c11;aot"
     )

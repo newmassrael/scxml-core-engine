@@ -24,7 +24,9 @@
 // no clock replays either.
 //
 // The machine is the formal fixture's (the swift-ecmascript tree); the scenarios are written by
-// `sce-codegen formal properties --scenarios sce-build/tests/fixtures/formal_properties/scenarios`.
+// `sce-codegen formal properties --scenarios sce-build/tests/fixtures/formal_properties/scenarios`,
+// and the paths the model gives as the turnstile's tests (docs/adr/0156, D16), replayed the same
+// way, by `sce-codegen formal paths --suite sce-build/tests/fixtures/formal_properties/paths`.
 // Recording the lane's runs again, after a change that moves a run on purpose:
 //   UPDATE_EXPECT=1 swift test --filter AScenarioOfTheTurnstileIsItsRun
 // in backends/swift/tests.
@@ -39,15 +41,32 @@ import Testing
 /// What a scenario's file is named by after its name (`sce_build::formal::replay::SCENARIO_SUFFIX`).
 private let scenarioSuffix = ".scenario.json"
 
-/// The directory of the turnstile's scenarios and of each lane's run of them:
-/// `<root>/sce-build/tests/fixtures/formal_properties/scenarios`, the root found from this file's own
-/// path, `<root>/backends/swift/tests/Tests/EcmaScriptMachinesTests/<this file>`.
-private func scenariosDirectory(file: String = #filePath) -> URL {
+/// A directory of the turnstile's scenarios and of each lane's run of them:
+/// `<root>/sce-build/tests/fixtures/formal_properties/<name>`, `scenarios` for a property's and
+/// `paths` for its suite of paths, the root found from this file's own path,
+/// `<root>/backends/swift/tests/Tests/EcmaScriptMachinesTests/<this file>`.
+private func fixtureDirectory(_ name: String, file: String = #filePath) -> URL {
     var url = URL(fileURLWithPath: file)
     for _ in 0..<6 {
         url.deleteLastPathComponent()
     }
-    return url.appendingPathComponent("sce-build/tests/fixtures/formal_properties/scenarios")
+    return url.appendingPathComponent("sce-build/tests/fixtures/formal_properties").appendingPathComponent(name)
+}
+
+/// Replays each scenario in `directory` and holds its run to the recorded one; `writer` names the
+/// command that writes the scenarios.
+private func eachScenarioIsItsRun(_ directory: URL, writer: String) throws {
+    let files = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+    let names = files
+        .filter { $0.hasSuffix(scenarioSuffix) && $0.count > scenarioSuffix.count }
+        .map { String($0.dropLast(scenarioSuffix.count)) }
+        .sorted()
+    try #require(!names.isEmpty, "\(directory.path) holds no scenario: write them with `\(writer)`")
+    for name in names {
+        let data = try Data(contentsOf: directory.appendingPathComponent(name + scenarioSuffix))
+        let trace = try replay(name, try scenarioInputs(name, data))
+        try holdsToTheRecordedRun(directory.appendingPathComponent("\(name).\(traceLane).json"), trace)
+    }
 }
 
 /// One event the environment put on the external queue during a scenario, `after` the count of
@@ -157,20 +176,12 @@ private func holdsToTheRecordedRun(_ url: URL, _ trace: RunTrace) throws {
 
 @Suite struct AScenarioOfTheTurnstileIsItsRun {
     @Test func eachScenarioOfTheTurnstileIsItsRunOnTheSwiftLane() throws {
-        let directory = scenariosDirectory()
-        let files = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
-        let names = files
-            .filter { $0.hasSuffix(scenarioSuffix) && $0.count > scenarioSuffix.count }
-            .map { String($0.dropLast(scenarioSuffix.count)) }
-            .sorted()
-        try #require(
-            !names.isEmpty,
-            "\(directory.path) holds no scenario: write them with `sce-codegen formal properties --scenarios`"
-        )
-        for name in names {
-            let data = try Data(contentsOf: directory.appendingPathComponent(name + scenarioSuffix))
-            let trace = try replay(name, try scenarioInputs(name, data))
-            try holdsToTheRecordedRun(directory.appendingPathComponent("\(name).\(traceLane).json"), trace)
-        }
+        try eachScenarioIsItsRun(
+            fixtureDirectory("scenarios"), writer: "sce-codegen formal properties --scenarios")
+    }
+
+    /// Each path of the turnstile's suite, the model's own test of it (docs/adr/0156, D16).
+    @Test func eachPathOfTheTurnstileIsItsRunOnTheSwiftLane() throws {
+        try eachScenarioIsItsRun(fixtureDirectory("paths"), writer: "sce-codegen formal paths --suite")
     }
 }

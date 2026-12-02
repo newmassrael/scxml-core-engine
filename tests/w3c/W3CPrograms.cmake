@@ -458,7 +458,9 @@ if(NOT EMSCRIPTEN)
     # run `<name>.cpp.json` beside the scenario, byte for byte
     # (w3c/run_traces/AScenarioOfTheTurnstileIsItsRunTest.cpp), which
     # `sce_build::formal::replay` judges to be the scenario's. The scenarios are
-    # written by `sce-codegen formal properties --scenarios` and read at run time.
+    # written by `sce-codegen formal properties --scenarios`, and the paths the
+    # model gives as the turnstile's tests (docs/adr/0156, D16) by
+    # `sce-codegen formal paths --suite`; both are read at run time.
     # The machine is the formal fixture's, which no W3C document and no channel
     # contract holds, so it is generated here alone, with SCE_TRACE_PORT=1 in the one
     # program that compiles it. Under the label of the W3C programs, as the recorded
@@ -483,7 +485,8 @@ if(NOT EMSCRIPTEN)
         "${_formal_turnstile_dir}")
     target_compile_definitions(${_scenario_test} PRIVATE
         SCE_TRACE_PORT=1
-        SCE_FORMAL_SCENARIOS_DIR="${_formal_properties_dir}/scenarios")
+        SCE_FORMAL_SCENARIOS_DIR="${_formal_properties_dir}/scenarios"
+        SCE_FORMAL_PATHS_DIR="${_formal_properties_dir}/paths")
     target_link_libraries(${_scenario_test} PRIVATE sce_runtime GTest::gtest_main pthread)
     apply_sce_test_policies(${_scenario_test})
     list(APPEND W3C_CPP_PROGRAMS ${_scenario_test})
