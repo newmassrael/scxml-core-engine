@@ -229,6 +229,9 @@ fn every_document_of_the_class_runs_on_the_class_walker_as_on_the_general_interp
                     .map(|_| rng.below(3) == 0)
                     .collect(),
                 raises: raises.clone(),
+                // No `<parallel>` in the class.
+                completes: Vec::new(),
+                tables: None,
                 answers: Answers::Seeded(rng.draw()),
             };
             let events: Vec<u16> = if names.is_empty() {

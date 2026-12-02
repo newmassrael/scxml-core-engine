@@ -10,7 +10,11 @@
 //! Two suites drive it: the class walker against the general interpreter
 //! (docs/adr/0135, decision 4), whose guards answer from a seed, and the plan
 //! of a compiled machine against the class walker (docs/adr/0159), whose
-//! guards answer from a list that the suite runs through every value of.
+//! guards answer from a list that the suite runs through every value of. The
+//! second also holds the plan of a document with a `<parallel>` or a
+//! `<history>` against the general interpreter (docs/adr/0168, stage 3), for
+//! which the machine keeps what each `<history>` recorded and journals the
+//! default content of a `<history>` it runs.
 
 #![allow(dead_code)]
 
@@ -18,8 +22,8 @@ use std::collections::VecDeque;
 use std::mem::MaybeUninit;
 
 use sce_build::document_tables::{DocumentTables, StateKind};
-use sce_rust_runtime::helpers::microstep::{Behaviour, Scratch, WalkStep};
-use sce_rust_runtime::helpers::run_store::RunStoreMut;
+use sce_rust_runtime::helpers::microstep::{is_in_final_state, Behaviour, Scratch, WalkStep};
+use sce_rust_runtime::helpers::run_store::{RunStoreMut, RunStoreRef};
 use sce_rust_runtime::helpers::state_set::Word;
 use sce_rust_runtime::helpers::tables as rt;
 use sce_rust_runtime::{state_scratch, state_words};
@@ -52,6 +56,8 @@ pub enum Call {
     Content(rt::TransitionId),
     /// A state's `<onentry>`, and whether it was entered by default.
     Enter(rt::StateId, bool),
+    /// A `<history>`'s default content, run after its parent's entry.
+    HistoryContent(rt::HistoryId),
 }
 
 /// Where what a guarded transition's guard answers comes from.
@@ -73,6 +79,15 @@ pub struct Hooks {
     /// For each state, the event its entry raises: `done.state.<parent>` for
     /// a `<final>` child of a compound state, where the machine numbers it.
     pub raises: Vec<Option<u16>>,
+    /// For each state, the `<parallel>` its entry may complete and that
+    /// state's done event: a `<final>` whose grandparent is a `<parallel>`
+    /// whose `done.state` event the machine numbers, raised after its
+    /// parent's when every region of the `<parallel>` is in a final state
+    /// (`parallel_completions`). Empty where nothing is asked of it.
+    pub completes: Vec<Option<(u16, u16)>>,
+    /// The tables Appendix D's isInFinalState is read from, for a document
+    /// with a `completes` entry.
+    pub tables: Option<&'static rt::DocumentTables<'static>>,
     /// What every guarded transition's guard answers.
     pub answers: Answers,
 }
@@ -101,7 +116,8 @@ impl Hooks {
 pub struct Machine<'h> {
     pub hooks: &'h Hooks,
     pub configuration: Vec<Word>,
-    /// No `<history>` in the class, so nothing is recorded.
+    /// What each `<history>` recorded, one set after another: none for a
+    /// machine made by [`Machine::new`], whose document has no `<history>`.
     pub records: Vec<Word>,
     pub recorded: Vec<bool>,
     pub internal: VecDeque<u16>,
@@ -119,6 +135,33 @@ impl<'h> Machine<'h> {
             internal: VecDeque::new(),
             journal: Vec::new(),
             asked: 0,
+        }
+    }
+
+    /// A machine of `hooks` over a document of `states` states and
+    /// `histories` `<history>` elements, none of which has recorded.
+    pub fn with_histories(hooks: &'h Hooks, states: usize, histories: usize) -> Self {
+        Self {
+            records: vec![0; state_words(states) * histories],
+            recorded: vec![false; histories],
+            ..Self::new(hooks, states)
+        }
+    }
+
+    /// What `history` recorded, in document order; `None` before its parent
+    /// was ever exited.
+    pub fn record_of(&self, history: u16) -> Option<Vec<u16>> {
+        RunStoreRef::new(&self.configuration, &self.records, &self.recorded)
+            .history_value(rt::HistoryId(history))
+            .map(|record| record.iter().map(|state| state.0).collect())
+    }
+
+    /// Make `states` what `history` recorded.
+    pub fn record(&mut self, history: u16, states: &[u16]) {
+        let mut store = self.store();
+        let (_, mut record) = store.record_history(rt::HistoryId(history));
+        for &state in states {
+            record.insert(rt::StateId(state));
         }
     }
 
@@ -169,10 +212,26 @@ impl Behaviour for Machine<'_> {
         if let Some(event) = self.hooks.raises[state.index()] {
             self.internal.push_back(event);
         }
+        // Appendix D's enterStates: a `<final>` whose grandparent is a
+        // `<parallel>` raises that state's done event once every region of
+        // it is in a final state, the configuration read with the `<final>`
+        // in it, as a generated entry hook asks the engine.
+        if let Some(&Some((parallel, event))) = self.hooks.completes.get(state.index()) {
+            let tables = self
+                .hooks
+                .tables
+                .expect("a machine asked to complete a <parallel> has its tables");
+            let configuration =
+                RunStoreRef::new(&self.configuration, &self.records, &self.recorded)
+                    .configuration();
+            if is_in_final_state(tables, rt::StateId(parallel), configuration) {
+                self.internal.push_back(event);
+            }
+        }
     }
 
-    fn execute_history_default_content(&mut self, _history: rt::HistoryId) {
-        panic!("a document of the class has no <history>")
+    fn execute_history_default_content(&mut self, history: rt::HistoryId) {
+        self.journal.push(Call::HistoryContent(history));
     }
 }
 
@@ -194,6 +253,27 @@ pub fn done_state_events(doc: &DocumentTables, names: &[String]) -> Vec<Option<u
                 .iter()
                 .position(|name| *name == done)
                 .map(|event| event as u16)
+        })
+        .collect()
+}
+
+/// For each state of `doc`, the `<parallel>` its entry may complete and that
+/// state's done event: a `<final>` whose grandparent is a `<parallel>`, where
+/// the machine whose events are `names` numbers `done.state.<parallel>`.
+pub fn parallel_completions(doc: &DocumentTables, names: &[String]) -> Vec<Option<(u16, u16)>> {
+    doc.states
+        .iter()
+        .map(|row| {
+            if row.kind != StateKind::Final {
+                return None;
+            }
+            let grandparent = doc.states[usize::from(row.parent?)].parent?;
+            if doc.states[usize::from(grandparent)].kind != StateKind::Parallel {
+                return None;
+            }
+            let done = format!("done.state.{}", doc.states[usize::from(grandparent)].id);
+            let event = names.iter().position(|name| *name == done)?;
+            Some((grandparent, event as u16))
         })
         .collect()
 }
