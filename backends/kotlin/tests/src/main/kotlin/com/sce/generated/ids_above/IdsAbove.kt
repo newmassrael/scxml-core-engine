@@ -20,6 +20,8 @@ package com.sce.generated.ids_above
 
 /** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
 const val SCE_DOCUMENT_DIGEST: ULong = 0x78a4af41fcfe4b9fuL
+/** The digest again, by name (docs/adr/0174): Kotlin compares no two constants as it compiles, so a unit that names this one by its path imports this name, which a unit of another revision of the document does not declare. */
+const val SCE_DOCUMENT_DIGEST_78a4af41fcfe4b9f: ULong = 0x78a4af41fcfe4b9fuL
 
 fun idsAbove(ids: UIntArray, floor: UInt): Boolean {
     var above: Boolean = false

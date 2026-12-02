@@ -13,6 +13,8 @@ import com.sce.generated.union_shape.*
 
 /** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
 const val SCE_DOCUMENT_DIGEST: ULong = 0x3f4753152b9b5118uL
+/** The digest again, by name (docs/adr/0174): Kotlin compares no two constants as it compiles, so a unit that names this one by its path imports this name, which a unit of another revision of the document does not declare. */
+const val SCE_DOCUMENT_DIGEST_3f4753152b9b5118: ULong = 0x3f4753152b9b5118uL
 
 /** The event this schema types (`sce:event-name`), as a host names it. */
 const val EVENT_NAME: String = "shapes.rowed"

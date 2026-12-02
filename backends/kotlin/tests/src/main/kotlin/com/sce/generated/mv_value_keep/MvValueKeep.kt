@@ -21,6 +21,8 @@ import com.sce.generated.mv_value.*
 
 /** The digest of the document this unit is generated from (docs/adr/0174): a unit that names this one by its path is held to it. */
 const val SCE_DOCUMENT_DIGEST: ULong = 0x8a6652fee47941d9uL
+/** The digest again, by name (docs/adr/0174): Kotlin compares no two constants as it compiles, so a unit that names this one by its path imports this name, which a unit of another revision of the document does not declare. */
+const val SCE_DOCUMENT_DIGEST_8a6652fee47941d9: ULong = 0x8a6652fee47941d9uL
 
 fun mvValueKeep(values: List<MvValuePayload>, held: MvValuePayload): com.sce.forge.runtime.AlgorithmResult<List<MvValuePayload>> {
     // SCE_FORGE.md §3.4.1: a checked operation throws its failure, and this
