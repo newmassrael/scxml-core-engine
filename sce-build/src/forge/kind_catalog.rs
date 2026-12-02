@@ -1045,7 +1045,8 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
             notes: &[
                 "one <sce:machine src>; any number of <sce:observer id src>, each a statechart \
                  that takes every observation as its event and remembers what a property needs; \
-                 at most one <sce:assume> and one <sce:guarantee>",
+                 at most one <sce:assume> and one <sce:guarantee>, which a document that \
+                 declares a refinement may leave out",
                 "an assumption may also hold <sce:arrival when=\"settled\"/>: the host gives the \
                  next event from outside only to a settled machine, and the machine must settle \
                  again",
@@ -1055,6 +1056,11 @@ pub const fn guide(kind: ForgeKind) -> KindGuide {
                 "a condition reads In('s') of the machine, a value the machine publishes by its \
                  <data> id, the name of the event the macrostep took as _event.name, and an \
                  observer as id.In('s') or id.x; an assumption reads only the event that comes",
+                "at most one <sce:refines req src spec> names a promise module its user writes and \
+                 maps each of its constants and variables by <sce:map name expr|value>, or by \
+                 <sce:case when> elements and an <sce:otherwise>; a map may read every <data> and \
+                 prophecy('id') of a <sce:prophecy id predicts when>; <sce:clause action> exports \
+                 a step of the promise (docs/adr/0156, D6)",
                 "a declaration: it emits nothing; sce-codegen formal properties judges it with \
                  an exploration of the same machine",
             ],

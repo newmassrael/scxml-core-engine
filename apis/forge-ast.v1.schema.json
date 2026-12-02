@@ -4875,7 +4875,7 @@
               "type": "array"
             },
             "guarantees": {
-              "description": "The properties of `<sce:guarantee>` in document order: what the machine guarantees while its assumptions hold.",
+              "description": "The properties of `<sce:guarantee>` in document order: what the machine guarantees while its assumptions hold. Empty only where the document declares a refinement, which is then all it guarantees.",
               "items": {
                 "$ref": "#/definitions/Property"
               },
@@ -4900,6 +4900,17 @@
                 "$ref": "#/definitions/PropertyObserver"
               },
               "type": "array"
+            },
+            "refinement": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/PropertyRefinement"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`<sce:refines>`: the promise module the machine refines, and the map of each of its constants and variables (docs/adr/0156, D6)."
             },
             "source_location": {
               "anyOf": [
@@ -7674,6 +7685,59 @@
       ],
       "type": "object"
     },
+    "PropertyRefinement": {
+      "description": "`<sce:refines req src spec>` of a [`PropertiesModel`] (docs/adr/0156, D6): the machine refines a promise module its user writes, under a map of each of the promise's constants and variables (Abadi and Lamport 1991). Which names the promise declares, and what a map reads, are judged where the promise is in hand (`crate::formal::properties`).",
+      "properties": {
+        "clauses": {
+          "description": "The `<sce:clause>` elements in document order: the actions of the promise whose steps of the mapped state are exported (D16).",
+          "items": {
+            "$ref": "#/definitions/RefinementClause"
+          },
+          "type": "array"
+        },
+        "line": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "maps": {
+          "description": "The `<sce:map>` elements in document order.",
+          "items": {
+            "$ref": "#/definitions/RefinementMap"
+          },
+          "type": "array"
+        },
+        "prophecies": {
+          "description": "The `<sce:prophecy>` elements in document order: the prophecy variables a map may read.",
+          "items": {
+            "$ref": "#/definitions/RefinementProphecy"
+          },
+          "type": "array"
+        },
+        "req": {
+          "description": "The `sce:req` token the refinement states, which names it.",
+          "type": "string"
+        },
+        "spec": {
+          "description": "The definition of the promise that is its specification.",
+          "type": "string"
+        },
+        "src": {
+          "description": "The promise module, relative to the properties document.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "maps",
+        "req",
+        "spec",
+        "src"
+      ],
+      "type": "object"
+    },
     "Quantity": {
       "description": "Triple `(scale, offset, unit)` declared on a numeric field. The physical interpretation of a raw value `x` is `x * scale + offset`, carrying unit `unit`. The base numeric type stays in the field's `SceType`; this struct only carries the conversion metadata.",
       "properties": {
@@ -7906,6 +7970,150 @@
         "name"
       ],
       "type": "object"
+    },
+    "RefinementCase": {
+      "description": "One `<sce:case when>` of a [`RefinementMap`].",
+      "properties": {
+        "then": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/RefinementValue"
+            }
+          ],
+          "description": "The value it gives."
+        },
+        "when": {
+          "description": "The condition under which the case gives its value.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "then",
+        "when"
+      ],
+      "type": "object"
+    },
+    "RefinementClause": {
+      "description": "One `<sce:clause action>` of a [`PropertyRefinement`].",
+      "properties": {
+        "action": {
+          "description": "The action of the promise, a definition that takes no parameter.",
+          "type": "string"
+        },
+        "line": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "type": "object"
+    },
+    "RefinementMap": {
+      "description": "One `<sce:map name>` of a [`PropertyRefinement`]: the value a constant or a variable of the promise takes, the value of the first case whose condition holds, else `otherwise`.",
+      "properties": {
+        "cases": {
+          "description": "The `<sce:case>` elements in document order.",
+          "items": {
+            "$ref": "#/definitions/RefinementCase"
+          },
+          "type": "array"
+        },
+        "line": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "The constant or variable of the promise it gives.",
+          "type": "string"
+        },
+        "otherwise": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/RefinementValue"
+            }
+          ],
+          "description": "The value where no case holds: the map's own `expr` or `value`, or its `<sce:otherwise>`."
+        }
+      },
+      "required": [
+        "name",
+        "otherwise"
+      ],
+      "type": "object"
+    },
+    "RefinementProphecy": {
+      "description": "One `<sce:prophecy id predicts when>` of a [`PropertyRefinement`]: a boolean that guesses the value `predicts` has at the next observation where `when` holds, or at the next observation where `when` is absent (Lamport and Merz 2022).",
+      "properties": {
+        "id": {
+          "description": "The name a map reads it by (`prophecy('id')`).",
+          "type": "string"
+        },
+        "line": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "predicts": {
+          "description": "The condition it predicts.",
+          "type": "string"
+        },
+        "when": {
+          "description": "The condition of the observation it predicts; every observation where absent.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "predicts"
+      ],
+      "type": "object"
+    },
+    "RefinementValue": {
+      "description": "A value of a [`RefinementMap`], as the document writes it.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "`expr`: an expression of the observation, the observers and the prophecies.",
+          "properties": {
+            "expr": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "expr"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "`value`: a text, which the promise reads as a string.",
+          "properties": {
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "type": "object"
+        }
+      ]
     },
     "Rejected": {
       "description": "A kind the author considered and did not choose.",

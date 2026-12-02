@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0156, D6: the turnstile refines the promise it is written
+     against: open while unlocked, and paid the coins it counted. Each coin
+     is a step of Pay and each lock a step of Shut, so the judge must find it
+     holding, within the most events from outside, and not vacuous. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="turnstile_refines_properties">
+  <sce:machine src="turnstile.scxml"/>
+  <sce:refines req="REF-1" src="TurnstileService.tla" spec="Spec">
+    <sce:map name="open">
+      <sce:case when="In('unlocked')" expr="true"/>
+      <sce:otherwise expr="false"/>
+    </sce:map>
+    <sce:map name="paid" expr="coins"/>
+    <sce:clause action="Pay"/>
+    <sce:clause action="Shut"/>
+  </sce:refines>
+</scxml>

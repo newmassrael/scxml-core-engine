@@ -3700,9 +3700,320 @@ fn read_arrival(block: &roxmltree::Node, doc: &str) -> Result<bool, Located<Forg
     Ok(true)
 }
 
+/// Read the one value of an element of a refinement (docs/adr/0156, D6):
+/// `expr`, an expression, or `value`, a text taken as written; `None` where
+/// it writes neither, and refused where it writes both.
+fn refinement_value(
+    node: &roxmltree::Node,
+    element: &str,
+    doc: &str,
+) -> Result<Option<RefinementValue>, Located<ForgeError>> {
+    match (node.attribute("expr"), node.attribute("value")) {
+        (Some(_), Some(value)) => Err(located(
+            node,
+            doc,
+            ValidationError::AttributeRuleViolated {
+                element: element.into(),
+                attr: "value".into(),
+                value: value.to_string(),
+                rule: "a value is an expression (expr) or a text (value), never both".into(),
+            },
+        )),
+        (Some(_), None) => Ok(Some(RefinementValue::Expr(required_text(
+            node, element, "expr", doc,
+        )?))),
+        (None, Some(value)) => Ok(Some(RefinementValue::Text(value.to_string()))),
+        (None, None) => Ok(None),
+    }
+}
+
+/// The value of `attr` on `node`, required, as a name a TLA+ module or a
+/// map reads: an identifier ([`is_observer_name`]).
+fn refinement_name(
+    node: &roxmltree::Node,
+    element: &str,
+    attr: &str,
+    doc: &str,
+) -> Result<String, Located<ForgeError>> {
+    let name = required_text(node, element, attr, doc)?;
+    if !is_observer_name(&name) {
+        return Err(located(
+            node,
+            doc,
+            ValidationError::AttributeRuleViolated {
+                element: element.into(),
+                attr: attr.into(),
+                value: name,
+                rule: "an identifier: an ASCII letter or an underscore, then letters, digits and \
+                       underscores"
+                    .into(),
+            },
+        ));
+    }
+    Ok(name)
+}
+
+/// The refusal of an element of a refinement written in the wrong place or
+/// number, by the rule it breaks.
+fn refinement_shape(
+    node: &roxmltree::Node,
+    element: &str,
+    rule: &str,
+    doc: &str,
+) -> Located<ForgeError> {
+    located(
+        node,
+        doc,
+        ValidationError::AttributeRuleViolated {
+            element: element.into(),
+            attr: "(element)".into(),
+            value: String::new(),
+            rule: rule.into(),
+        },
+    )
+}
+
+/// Read the one `<sce:map name>` `node` of a refinement: its own `expr` or
+/// `value`, or its cases and the `<sce:otherwise>` after them.
+fn read_refinement_map(
+    node: &roxmltree::Node,
+    doc: &str,
+) -> Result<RefinementMap, Located<ForgeError>> {
+    let name = refinement_name(node, "<sce:map>", "name", doc)?;
+    let case_nodes: Vec<roxmltree::Node> = sce_children(node, "case").collect();
+    let otherwise_nodes: Vec<roxmltree::Node> = sce_children(node, "otherwise").collect();
+    let own = refinement_value(node, "<sce:map>", doc)?;
+    let otherwise = match (own, otherwise_nodes.as_slice()) {
+        (Some(value), []) if case_nodes.is_empty() => value,
+        (Some(_), _) => {
+            return Err(refinement_shape(
+                node,
+                "<sce:map>",
+                "a map gives its value by expr or value, or by its cases and an otherwise, \
+                 never both",
+                doc,
+            ))
+        }
+        (None, [last]) => {
+            if case_nodes.is_empty() {
+                return Err(refinement_shape(
+                    last,
+                    "<sce:otherwise>",
+                    "an otherwise follows at least one case: a map with one value writes it as \
+                     its expr or value",
+                    doc,
+                ));
+            }
+            if case_nodes
+                .iter()
+                .any(|case| case.range().start > last.range().start)
+            {
+                return Err(refinement_shape(
+                    last,
+                    "<sce:otherwise>",
+                    "the otherwise comes after every case: the cases are taken in order",
+                    doc,
+                ));
+            }
+            refinement_value(last, "<sce:otherwise>", doc)?.ok_or_else(|| {
+                located(
+                    last,
+                    doc,
+                    ValidationError::MissingAttribute {
+                        element: "<sce:otherwise>".into(),
+                        attr: "expr".into(),
+                    },
+                )
+            })?
+        }
+        (None, []) if case_nodes.is_empty() => {
+            return Err(located(
+                node,
+                doc,
+                ValidationError::MissingAttribute {
+                    element: "<sce:map>".into(),
+                    attr: "expr".into(),
+                },
+            ))
+        }
+        (None, []) => {
+            return Err(refinement_shape(
+                node,
+                "<sce:map>",
+                "a map with cases ends with one <sce:otherwise>, its value where no case holds",
+                doc,
+            ))
+        }
+        (None, [_, second, ..]) => {
+            return Err(refinement_shape(
+                second,
+                "<sce:otherwise>",
+                "exactly one otherwise per map with cases",
+                doc,
+            ))
+        }
+    };
+    let mut cases = Vec::with_capacity(case_nodes.len());
+    for case in &case_nodes {
+        let when = required_text(case, "<sce:case>", "when", doc)?;
+        let then = refinement_value(case, "<sce:case>", doc)?.ok_or_else(|| {
+            located(
+                case,
+                doc,
+                ValidationError::MissingAttribute {
+                    element: "<sce:case>".into(),
+                    attr: "expr".into(),
+                },
+            )
+        })?;
+        cases.push(RefinementCase { when, then });
+    }
+    Ok(RefinementMap {
+        name,
+        cases,
+        otherwise,
+        line: Some(row_of(node)),
+    })
+}
+
+/// Read the `<sce:refines>` of a properties document (docs/adr/0156, D6), at
+/// most one: the promise module, its specification, the map of each of its
+/// names, the prophecies the maps read and the clauses exported. Its `req` is
+/// one no property of the document states (`seen`).
+fn read_refinement(
+    root: &roxmltree::Node,
+    doc: &str,
+    seen: &mut std::collections::BTreeSet<String>,
+) -> Result<Option<PropertyRefinement>, Located<ForgeError>> {
+    let kind = ForgeKind::Properties;
+    let blocks: Vec<roxmltree::Node> = sce_children(root, "refines").collect();
+    if let Some(second) = blocks.get(1) {
+        return Err(refinement_shape(
+            second,
+            "<sce:refines>",
+            "at most one <sce:refines> per properties document: a machine is judged against one \
+             promise at a time",
+            doc,
+        ));
+    }
+    let Some(block) = blocks.first() else {
+        return Ok(None);
+    };
+    let element = "<sce:refines>";
+    let req = required_text(block, element, "req", doc)?;
+    if req.chars().any(char::is_whitespace) {
+        return Err(located(
+            block,
+            doc,
+            ValidationError::AttributeRuleViolated {
+                element: element.into(),
+                attr: "req".into(),
+                value: req,
+                rule: "one sce:req token, which names the refinement: no whitespace".into(),
+            },
+        ));
+    }
+    if !seen.insert(req.clone()) {
+        return Err(located(
+            block,
+            doc,
+            ValidationError::DuplicateId {
+                kind,
+                what: "property".into(),
+                id: req,
+            },
+        ));
+    }
+    let src = required_text(block, element, "src", doc)?;
+    let spec = refinement_name(block, element, "spec", doc)?;
+
+    let mut maps: Vec<RefinementMap> = Vec::new();
+    for node in sce_children(block, "map") {
+        let map = read_refinement_map(&node, doc)?;
+        if maps.iter().any(|known| known.name == map.name) {
+            return Err(located(
+                &node,
+                doc,
+                ValidationError::DuplicateId {
+                    kind,
+                    what: "map".into(),
+                    id: map.name,
+                },
+            ));
+        }
+        maps.push(map);
+    }
+    if maps.is_empty() {
+        return Err(refinement_shape(
+            block,
+            element,
+            "at least one <sce:map>: a promise with nothing mapped says nothing of the machine",
+            doc,
+        ));
+    }
+
+    let mut prophecies: Vec<RefinementProphecy> = Vec::new();
+    for node in sce_children(block, "prophecy") {
+        let id = refinement_name(&node, "<sce:prophecy>", "id", doc)?;
+        if prophecies.iter().any(|known| known.id == id) {
+            return Err(located(
+                &node,
+                doc,
+                ValidationError::DuplicateId {
+                    kind,
+                    what: "prophecy".into(),
+                    id,
+                },
+            ));
+        }
+        let predicts = required_text(&node, "<sce:prophecy>", "predicts", doc)?;
+        let when = match node.attribute("when") {
+            Some(_) => Some(required_text(&node, "<sce:prophecy>", "when", doc)?),
+            None => None,
+        };
+        prophecies.push(RefinementProphecy {
+            id,
+            predicts,
+            when,
+            line: Some(row_of(&node)),
+        });
+    }
+
+    let mut clauses: Vec<RefinementClause> = Vec::new();
+    for node in sce_children(block, "clause") {
+        let action = refinement_name(&node, "<sce:clause>", "action", doc)?;
+        if clauses.iter().any(|known| known.action == action) {
+            return Err(located(
+                &node,
+                doc,
+                ValidationError::DuplicateId {
+                    kind,
+                    what: "clause".into(),
+                    id: action,
+                },
+            ));
+        }
+        clauses.push(RefinementClause {
+            action,
+            line: Some(row_of(&node)),
+        });
+    }
+
+    Ok(Some(PropertyRefinement {
+        req,
+        src,
+        spec,
+        maps,
+        prophecies,
+        clauses,
+        line: Some(row_of(block)),
+    }))
+}
+
 /// Read a `sce:kind="properties"` document (docs/adr/0115, D15): the machine
-/// it is of, its observers, its assumptions and its guarantees. A refusal is
-/// placed on the element that shows it.
+/// it is of, its observers, its assumptions, its guarantees and the
+/// refinement it declares (docs/adr/0156, D6). A refusal is placed on the
+/// element that shows it.
 fn parse_properties(
     root: &roxmltree::Node,
     label: DocumentLabel<'_>,
@@ -3790,16 +4101,7 @@ fn parse_properties(
     };
 
     let guarantee_blocks: Vec<roxmltree::Node> = sce_children(root, "guarantee").collect();
-    let Some(block) = guarantee_blocks.first() else {
-        return Err(located(
-            root,
-            doc,
-            ValidationError::MissingElement {
-                kind,
-                element: "sce:guarantee".into(),
-            },
-        ));
-    };
+    let declares_refinement = sce_children(root, "refines").next().is_some();
     if let Some(second) = guarantee_blocks.get(1) {
         return Err(located(
             second,
@@ -3814,20 +4116,40 @@ fn parse_properties(
             },
         ));
     }
-    let guarantees = read_properties_of(block, label, &mut seen)?;
-    if guarantees.is_empty() {
-        return Err(located(
-            block,
-            doc,
-            ValidationError::AttributeRuleViolated {
-                element: "<sce:guarantee>".into(),
-                attr: "(element)".into(),
-                value: String::new(),
-                rule: "at least one property: a document that guarantees nothing claims nothing"
-                    .into(),
-            },
-        ));
-    }
+    // docs/adr/0156, D6: a document that declares a refinement guarantees
+    // that, and may guarantee nothing more.
+    let guarantees = match guarantee_blocks.first() {
+        Some(block) => {
+            let guarantees = read_properties_of(block, label, &mut seen)?;
+            if guarantees.is_empty() {
+                return Err(located(
+                    block,
+                    doc,
+                    ValidationError::AttributeRuleViolated {
+                        element: "<sce:guarantee>".into(),
+                        attr: "(element)".into(),
+                        value: String::new(),
+                        rule: "at least one property: a document that guarantees nothing claims \
+                               nothing"
+                            .into(),
+                    },
+                ));
+            }
+            guarantees
+        }
+        None if declares_refinement => Vec::new(),
+        None => {
+            return Err(located(
+                root,
+                doc,
+                ValidationError::MissingElement {
+                    kind,
+                    element: "sce:guarantee".into(),
+                },
+            ))
+        }
+    };
+    let refinement = read_refinement(root, doc, &mut seen)?;
 
     Ok(PropertiesModel {
         name: label.identifier.to_string(),
@@ -3836,6 +4158,7 @@ fn parse_properties(
         assumptions,
         arrives_settled,
         guarantees,
+        refinement,
         source_location: forge_source_location_of(root, doc),
     })
 }

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0156, D6: a mapping no step of the turnstile changes: the
+     gate always shut and nothing ever paid. It meets the promise's start,
+     and every step maps to a step that changes nothing, so it refines the
+     promise and says nothing of the machine; the judge must refuse it as
+     vacuous by name. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="turnstile_still_refines_properties">
+  <sce:machine src="turnstile.scxml"/>
+  <sce:refines req="STILL-1" src="TurnstileService.tla" spec="Spec">
+    <sce:map name="open" expr="false"/>
+    <sce:map name="paid" expr="0"/>
+  </sce:refines>
+</scxml>

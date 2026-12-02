@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0156, D6: a refinement that leaves a variable of the promise
+     unmapped, which the judge must refuse naming `paid`. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0" sce:kind="properties" name="turnstile_unmapped_refines_properties">
+  <sce:machine src="turnstile.scxml"/>
+  <sce:refines req="UNMAPPED-1" src="TurnstileService.tla" spec="Spec">
+    <sce:map name="open">
+      <sce:case when="In('unlocked')" expr="true"/>
+      <sce:otherwise expr="false"/>
+    </sce:map>
+  </sce:refines>
+</scxml>

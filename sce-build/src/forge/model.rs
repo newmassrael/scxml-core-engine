@@ -8037,8 +8037,10 @@ impl ForgeDocument {
 /// src>`, each a statechart that takes every observation as its event and
 /// remembers what a property needs; at most one `<sce:assume>`, what the
 /// machine assumes of its environment, which may also hold one `<sce:arrival
-/// when="settled"/>`; and one `<sce:guarantee>`, what the machine guarantees
-/// under it. Each holds properties in the five forms of D15
+/// when="settled"/>`; one `<sce:guarantee>`, what the machine guarantees
+/// under it; and at most one `<sce:refines>`, a promise module the machine
+/// refines (docs/adr/0156, D6), without which the guarantee is required. The
+/// blocks hold properties in the five forms of D15
 /// ([`PropertyForm`]), each named by the `sce:req` token it states. The
 /// parser holds the document to its shape; what a condition reads, and which
 /// forms the model has a translation for, are judged where the machine is in
@@ -8064,8 +8066,13 @@ pub struct PropertiesModel {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub arrives_settled: bool,
     /// The properties of `<sce:guarantee>` in document order: what the machine
-    /// guarantees while its assumptions hold.
+    /// guarantees while its assumptions hold. Empty only where the document
+    /// declares a refinement, which is then all it guarantees.
     pub guarantees: Vec<Property>,
+    /// `<sce:refines>`: the promise module the machine refines, and the map
+    /// of each of its constants and variables (docs/adr/0156, D6).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refinement: Option<PropertyRefinement>,
     /// Post-preprocessor source position of the `<scxml sce:kind="properties">`
     /// root element, which a refusal of the document as a whole names.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -8135,6 +8142,103 @@ impl PropertyForm {
             PropertyForm::Possible { .. } => "possible",
         }
     }
+}
+
+/// `<sce:refines req src spec>` of a [`PropertiesModel`] (docs/adr/0156, D6):
+/// the machine refines a promise module its user writes, under a map of each
+/// of the promise's constants and variables (Abadi and Lamport 1991). Which
+/// names the promise declares, and what a map reads, are judged where the
+/// promise is in hand (`crate::formal::properties`).
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct PropertyRefinement {
+    /// The `sce:req` token the refinement states, which names it.
+    pub req: String,
+    /// The promise module, relative to the properties document.
+    pub src: String,
+    /// The definition of the promise that is its specification.
+    pub spec: String,
+    /// The `<sce:map>` elements in document order.
+    pub maps: Vec<RefinementMap>,
+    /// The `<sce:prophecy>` elements in document order: the prophecy
+    /// variables a map may read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub prophecies: Vec<RefinementProphecy>,
+    /// The `<sce:clause>` elements in document order: the actions of the
+    /// promise whose steps of the mapped state are exported (D16).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub clauses: Vec<RefinementClause>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
+}
+
+/// One `<sce:map name>` of a [`PropertyRefinement`]: the value a constant or a
+/// variable of the promise takes, the value of the first case whose condition
+/// holds, else `otherwise`.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct RefinementMap {
+    /// The constant or variable of the promise it gives.
+    pub name: String,
+    /// The `<sce:case>` elements in document order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cases: Vec<RefinementCase>,
+    /// The value where no case holds: the map's own `expr` or `value`, or
+    /// its `<sce:otherwise>`.
+    pub otherwise: RefinementValue,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
+}
+
+/// One `<sce:case when>` of a [`RefinementMap`].
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct RefinementCase {
+    /// The condition under which the case gives its value.
+    pub when: String,
+    /// The value it gives.
+    pub then: RefinementValue,
+}
+
+/// A value of a [`RefinementMap`], as the document writes it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum RefinementValue {
+    /// `expr`: an expression of the observation, the observers and the
+    /// prophecies.
+    Expr(String),
+    /// `value`: a text, which the promise reads as a string.
+    Text(String),
+}
+
+/// One `<sce:prophecy id predicts when>` of a [`PropertyRefinement`]: a
+/// boolean that guesses the value `predicts` has at the next observation where
+/// `when` holds, or at the next observation where `when` is absent
+/// (Lamport and Merz 2022).
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct RefinementProphecy {
+    /// The name a map reads it by (`prophecy('id')`).
+    pub id: String,
+    /// The condition it predicts.
+    pub predicts: String,
+    /// The condition of the observation it predicts; every observation where
+    /// absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
+}
+
+/// One `<sce:clause action>` of a [`PropertyRefinement`].
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct RefinementClause {
+    /// The action of the promise, a definition that takes no parameter.
+    pub action: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
 }
 
 /// Exploration document — docs/adr/0115, D15: the finite values a search of
