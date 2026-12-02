@@ -316,7 +316,7 @@ pub struct Transition {
 
 /// The eleven legal transitions, verbatim from spec §synth-5-E lines
 /// 1141-1156. Every emitted slot operation maps to one entry; the
-/// FSM is total per spec line 1159 ("every emitted operation that
+/// FSM is total per spec line 1156 ("every emitted operation that
 /// touches a slot maps to a transition").
 pub const TRANSITIONS: [Transition; 11] = [
     Transition {
@@ -466,7 +466,7 @@ pub fn author_callable_transitions() -> impl Iterator<Item = &'static Transition
 /// dma-armed-{tx,rx}` are author-callable, so a pool with no seam
 /// can be drained but never refilled: `dma-busy-tx → free` and
 /// `dma-busy-rx → cpu-ref` are the only paths back to the freelist
-/// and both live here. Spec line 1159 states the FSM is total over
+/// and both live here. Spec line 1156 states the FSM is total over
 /// emitted operations, which is only true of an emit that carries
 /// every edge.
 ///
