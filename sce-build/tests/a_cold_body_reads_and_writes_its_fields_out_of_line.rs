@@ -5,8 +5,8 @@
 //! names, that is printed reads each byte, ZInt and byte string through one
 //! function of the runtime out of line, and writes each through one
 //! (`sce_forge_runtime::cold`, docs/adr/0173 decision 3): a cold codec that is no
-//! table, a cold table's write kept printed, and the same codecs printed with
-//! no table. The hot closure keeps the field forms ADR 0140 holds in place, and
+//! table, a cold table read and written by the runtime's one walker, and the
+//! same codecs printed with no table. The hot closure keeps the field forms ADR 0140 holds in place, and
 //! a build that names no hot root, or asks every read inlined, calls none of
 //! the cold forms, so no golden moves.
 
@@ -74,8 +74,9 @@ const SET: [&str; 11] = [
 /// With the put named hot, no codec of its closure calls a cold form, and the
 /// put keeps its fields in place; every cold codec printed with no table calls
 /// them, and so does the cold request, which dispatches a variant and is no
-/// table, with views and without. The key expression's table is written by
-/// the walker (docs/adr/0173 decision 2), which calls no cold form.
+/// table, with views and without. The key expression, which its caller hands
+/// an input, is no table (docs/adr/0180, D1): a build that asks for tables
+/// prints it cold as the build that keeps it printed does.
 #[test]
 fn a_cold_printed_body_calls_the_cold_forms_and_no_hot_body_does() {
     for views in [false, true] {
@@ -148,23 +149,38 @@ fn a_cold_printed_body_calls_the_cold_forms_and_no_hot_body_does() {
                 "the cold codec_zenoh_request holds `{held}` in place (views: {views}):\n{request}"
             );
         }
-        // The key expression is read and written by its table, handed the
-        // input its value says: neither calls a cold form.
-        let wireexpr = rust_with("codec_zenoh_wireexpr", &tables);
-        assert!(
-            wireexpr.contains("::sce_forge_runtime::codec::write_table(w, ")
-                && !wireexpr.contains("::sce_forge_runtime::cold::put_"),
-            "codec_zenoh_wireexpr is not written by its table (views: {views}):\n{wireexpr}"
-        );
-        // Printed with no table, the key expression takes its text out of line
-        // and the query writes its parameters, a run of slices, one slice at a
-        // time by the cold write.
-        let wireexpr = rust_with("codec_zenoh_wireexpr", &printed);
-        assert!(
-            wireexpr.contains("let raw = ::sce_forge_runtime::cold::take_slice(cursor, _n);")
-                && !wireexpr.contains("cursor.take_slice("),
-            "the printed codec_zenoh_wireexpr takes its text in place (views: {views}):\n{wireexpr}"
-        );
+        // The key expression is handed an input by its caller, which no table
+        // reads, so it is no table: whatever the build asks of tables it says
+        // why, is read and written by its printed body and takes its text out
+        // of line.
+        for (options, build) in [(&tables, "tables"), (&printed, "printed")] {
+            let wireexpr = rust_with("codec_zenoh_wireexpr", options);
+            assert!(
+                wireexpr.contains(
+                    "// its caller hands it flag inputs, which no table reads, so every build \
+                     reads and writes it by its printed body."
+                ),
+                "codec_zenoh_wireexpr does not say why it is no table ({build}, views: \
+                 {views}):\n{wireexpr}"
+            );
+            for table in [
+                "::sce_forge_runtime::table::read",
+                "::sce_forge_runtime::table::write(",
+            ] {
+                assert!(
+                    !wireexpr.contains(table),
+                    "codec_zenoh_wireexpr, no table, calls `{table}` ({build}, views: \
+                     {views}):\n{wireexpr}"
+                );
+            }
+            assert!(
+                wireexpr.contains("let raw = ::sce_forge_runtime::cold::take_slice(cursor, _n);")
+                    && !wireexpr.contains("cursor.take_slice("),
+                "codec_zenoh_wireexpr takes its text in place ({build}, views: {views}):\n{wireexpr}"
+            );
+        }
+        // Printed with no table, the query writes its parameters, a run of
+        // slices, one slice at a time by the cold write.
         let query = rust_with("codec_zenoh_query", &printed);
         for cold in [
             "Some(::sce_forge_runtime::cold::take_slice(cursor, _n))",
