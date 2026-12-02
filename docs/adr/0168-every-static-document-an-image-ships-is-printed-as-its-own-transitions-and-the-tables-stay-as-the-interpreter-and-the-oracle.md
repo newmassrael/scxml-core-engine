@@ -226,7 +226,9 @@ specialised too, carrying only the parts of the loop the document uses. Stage 2 
   the measurement has now rejected.
 - **The class grows one feature at a time, each step measured on the six criteria**: payload guards first (the
   consumer's scouting machine), then the data model's content and delayed sends (its transport chart), then internal
-  events and eventless transitions, then `<donedata>` and invokes.
+  events and eventless transitions, then a `<final>` below the `<scxml>` element with `<donedata>` (step 4), then
+  invokes (step 5). (Amended 2026-12-02: "then `<donedata>` and invokes" was one step, and is two, so that each
+  feature is measured alone. The done events are what `<donedata>` rides on; invokes add a child's lifecycle.)
 - **The engine-hosted printed step is not continued.** Parts of it serve the new form and are taken by cherry-pick
   where they do: content called by name, the shipped tables without the walker's rows beside the oracle's, and the
   MCU gate's checks of which walk an image links. The rest is abandoned on the record.
@@ -361,6 +363,54 @@ worse", which the rows above meet. The two rows the consumer cannot take are SCE
 its compiled form's image of one machine, of one more and its worst-case stack, each against the budget the lane pins
 (step 2's 200,326, 386 and 16 B). The `nostd-mcu` lane of the commit that landed the step (3c2b0a85920) read all three
 unchanged, so the step meets every criterion.
+
+##### Step 4, done events and `<donedata>`, as built (2026-12-02)
+
+Recorded as built, before its measurement; it states no verdict.
+
+- **The split.** The step list's "then `<donedata>` and invokes" is two steps: step 4 is a `<final>` below the `<scxml>`
+  element and `<donedata>`, step 5 is invokes. Each feature is measured alone. The done events are what `<donedata>`
+  rides on, and they are of the macrostep step 3 printed. An invoke adds a child's lifecycle: its start after the
+  macrostep, its `<finalize>`, the events it forwards and its `done.invoke`.
+- **Entered the class.** A `<final>` below a state: entering it raises its parent's `done.state` event on the
+  internal queue after its `<onentry>`, as Appendix D's enterStates does and as the engine's entry hook does.
+  `<parallel>` stays outside by stage 2's rule (the row walk), so the parent is always a compound state, and no
+  `<parallel>` completes. `<donedata>` that cannot fail: `<param>`s the static lowering wrote as native code and
+  proved computed, a `<content expr>` it wrote as one value and proved computed, and inline `<content>` (the text the
+  build finished, or, in a data model that evaluates no expression, the text as written). Below a state it is the
+  done event's data. On a top-level `<final>` it is kept as the run's done data, in the policy's `DoneData` slot,
+  which `CompiledRun` holds as a fifth parameter (`NoDoneData`, of no size, for any other document) and answers as
+  `donedata_at_final`, as `EngineState` does. A new start keeps it, as `Engine::initialize` keeps it.
+- **One body for both forms.** What a `<final>`'s entry does after its `<onentry>` is one template,
+  `rust/final_entry.rs.jinja2`, which the engine's entry hook includes and the compiled form's entry function of the
+  `<final>` includes. Its `engine` is the `EngineState` in the one and the run in the other, which answers `raise`
+  and `stash_donedata_at_final` by the engine's names. So the done event's place is the engine's by construction:
+  after what the transition's content raised and after what the `<final>`'s `<onentry>` raised. The effect plan
+  says which `<final>` raises which state's done event (`EffectPlan::finals`), and decision 6's proof at build time
+  holds the done events each step raises, in order, to the class walker's. The runtime's
+  `DocumentTables::compiled_class` admits a `<final>` below a state; `reactive_class` does not.
+- **A guard that reads a done event's data.** The static data model types no done event's data: an event schema
+  cannot name `done.state.*`, so `_event.data` of a done event is no value a guard of `sce-static` reads, in the
+  engine or in the printed body, and the step has nothing of it to mirror. A guard of a transition on a done event
+  reads the data model, which the `<final>`'s `<onentry>` may have written before the event was raised. Typing a
+  done event's data is a change of the static data model and of every backend's lowering, not of this step.
+- **The depth analysis.** ADR 0076's bound counts a `<final>`'s done events and `<donedata>` errors only in a
+  microstep that can enter it (the states from a target up to the domain, every state below a target, and the
+  regions of a `<parallel>` among them), so the transition that takes a done event and leaves its `<final>` enqueues
+  nothing. Where the microstep a dequeued internal event starts enqueues more, the queue is still bounded when what
+  those microsteps raise cannot lead back to an event before it: with `r` the most one dequeued event's microstep
+  enqueues (summed over every transition that takes it) and `L` the longest chain of internal events each raised by
+  the one before, the depth is `R x (1 + D) x r^L`, which for a chain of done events is `R x (1 + D)`. A chain that
+  can lead back is not proven. The eventless microsteps and the guards keep step 3's conditions.
+- **Still refused, by name.** `<donedata>` that can fail (`OutsideClass::DoneData`), content that can fail
+  (`error.execution`), `<foreach>`, a raise or send of an error event, a send at once with no target, a send
+  carrying data, a guard of an eventless transition that reads a payload, invocations (step 5), `<parallel>` and
+  `<history>` (stage 3), and a document whose internal queue has no proven depth: one whose internal events lead back
+  to themselves, or one with an eventless transition that raises beside a transition that takes an internal event,
+  an eventless transition into a `<final>` below a state among them.
+- **The documents.** `tests/integration/static_class/{done_in_order,done_chain,done_nested_data,done_top_data}` are
+  driven in both forms, and `done_data_fails` is held to be printed over its tables. `raise_unproven` now raises an
+  event that leads back to itself: the raise that led nowhere further is proven by the widened bound.
 
 ##### Why the shell is shared
 
