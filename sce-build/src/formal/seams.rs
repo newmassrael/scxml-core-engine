@@ -1,0 +1,1645 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+//
+//! The judge of a seams manifest, `sce-codegen formal seams` (docs/adr/0170, D6,
+//! and the amendment of order step 3, items 1, 2 and 8 to 11): every
+//! implementation of a seam the manifest names, proved against the seam's
+//! contracts by the harness the generator writes of them.
+//!
+//! - COMPLETE: the rule of D5 admits the body, read in its crate as the Rust
+//!   release Kani runs on expands it ([`super::seam_rule`]). A body it refuses
+//!   is `formal/seam-harness-incomplete`, and no harness of it runs: a harness
+//!   unwound to constant bounds would be no complete proof of it.
+//! - INIT and STEP: the harness of the init, and that of each operation, each
+//!   reported `VERIFICATION:- SUCCESSFUL` by the pinned Kani.
+//! - COVERED: every cover of every harness satisfied, read by its status.
+//! - Each MUTANT, a change of the body that breaks what a user relies on, is
+//!   refused: by the rule, by a harness that fails, or by a cover not
+//!   satisfied. A mutant whose text is not in the file once, or that does not
+//!   build, shows nothing, and is refused as a declaration.
+//!
+//! Each implementation is judged in a copy of the work tree of its own (item
+//! 1): every entry linked, the directories above the body's file made and the
+//! body's file and the lock files written, so the harness is the child module
+//! of the copy of the body's file and the tree is never written.
+//!
+//! An implementation whose every verdict held is kept in the discharge cache
+//! under [`Discharger::Kani`] (item 10), and a later run whose every input is
+//! the same reads it instead of running Kani; a refused mutant is a
+//! refutation, which the store never keeps, so every mutant is judged on every
+//! run.
+//!
+//! `--list` writes every seam document the work tree holds and each
+//! implementation the manifest names of it (item 11).
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Component, Path, PathBuf};
+use std::process::Command;
+use std::sync::LazyLock;
+
+use regex::Regex;
+use serde::Deserialize;
+use serde_json::Value;
+
+use super::discharge::{self, Discharger, Key, KeyInputs, Record, Store};
+use super::kani::{self, Kani};
+use super::models::Report;
+use super::seam_rule;
+use super::toolchain::{self, KaniPin};
+use super::{FormalError, WorkDir};
+use crate::forge::generator::{HarnessTarget, HARNESS_MODULE};
+
+/// The surface's stability (docs/adr/0146, D5; `SCE_WIRE_CONTRACTS.md`), which the
+/// header of `schemas/sce-formal-seams.v1.schema.json` repeats.
+pub const SEAMS_SCHEMA_STATUS: &str = "pre-release";
+
+const IMPLEMENTATION_KEYS: &[&str] = &[
+    "seam",
+    "lane",
+    "crate",
+    "type",
+    "file",
+    "interface",
+    "mutants",
+];
+/// The keys of an implementation that each name one thing by a text.
+const NAMING_KEYS: &[&str] = &["seam", "lane", "crate", "type", "file", "interface"];
+/// The keys a list line is written of, which hold no space.
+const LISTED_KEYS: &[&str] = &["seam", "crate", "type"];
+const MUTANT_KEYS: &[&str] = &["breaks", "from", "to"];
+
+/// The lane whose implementations this judge proves.
+pub const RUST: &str = "rust";
+/// The lane of order step 4 of docs/adr/0170, refused by name until then.
+const C11: &str = "c11";
+
+/// The start tag of a seam document.
+static SEAM_KIND: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"<scxml\b[^>]*\bsce:kind\s*=\s*"seam""#).expect("a valid expression")
+});
+static IDENT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[A-Za-z_][A-Za-z0-9_]*$").expect("a valid expression"));
+
+/// A seams manifest, as `schemas/sce-formal-seams.v1.schema.json` describes it.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Manifest {
+    #[serde(default)]
+    pub v: Option<Value>,
+    #[serde(default)]
+    pub implementations: Vec<BTreeMap<String, Value>>,
+    #[serde(flatten)]
+    pub other: BTreeMap<String, Value>,
+}
+
+/// One declared implementation, read from its entry once the declaration
+/// holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Implementation {
+    /// The seam document, from the work tree's root.
+    pub seam: String,
+    pub lane: String,
+    /// The package's directory, from the work tree's root.
+    pub krate: String,
+    /// The implementing type as the body's module writes it.
+    pub ty: String,
+    /// The file of its body, from the work tree's root.
+    pub file: String,
+    /// The path of the module the seam's Rust unit is.
+    pub interface: String,
+    pub mutants: Vec<Mutant>,
+}
+
+impl Implementation {
+    /// What a report names it by.
+    pub fn label(&self) -> String {
+        format!("{} of {}", self.ty, self.seam)
+    }
+}
+
+/// One change of a body that the judge must refuse.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mutant {
+    pub breaks: String,
+    pub from: String,
+    pub to: String,
+}
+
+/// How to judge a manifest's implementations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Options {
+    /// The megabytes of data Kani and each process it starts may use.
+    pub megabytes: u64,
+}
+
+/// Read a manifest's text.
+pub fn parse(text: &str) -> Result<Manifest, String> {
+    serde_json::from_str(text).map_err(|e| format!("not a seams manifest: {e}"))
+}
+
+fn text_of(entry: &BTreeMap<String, Value>, key: &str) -> Option<String> {
+    entry.get(key).and_then(Value::as_str).map(str::to_string)
+}
+
+/// The path of the module `file` is of the library of the crate at `krate`,
+/// from the crate's root: `src/lib.rs` is the root, and `src/a/b.rs` and
+/// `src/a/b/mod.rs` are `a::b`. None for a file that is no module of the
+/// library: one outside `src`, no Rust file, `src/main.rs` or one under
+/// `src/bin`.
+pub fn module_path(krate: &str, file: &str) -> Option<Vec<String>> {
+    let relative = Path::new(file)
+        .strip_prefix(Path::new(krate).join("src"))
+        .ok()?;
+    if relative.extension().and_then(|ext| ext.to_str()) != Some("rs") {
+        return None;
+    }
+    let mut parts = relative
+        .with_extension("")
+        .components()
+        .map(|part| match part {
+            Component::Normal(part) => part.to_str().map(str::to_string),
+            _ => None,
+        })
+        .collect::<Option<Vec<String>>>()?;
+    match parts.as_slice() {
+        [only] if only == "lib" => return Some(Vec::new()),
+        [only] if only == "main" => return None,
+        [first, ..] if first == "bin" => return None,
+        _ => {}
+    }
+    if parts.last().is_some_and(|last| last == "mod") {
+        parts.pop();
+    }
+    (!parts.is_empty() && parts.iter().all(|part| IDENT.is_match(part))).then_some(parts)
+}
+
+/// What the manifest and the files it names get wrong, with no Kani.
+pub fn declared(manifest: &Manifest, root: &Path) -> Vec<String> {
+    let mut problems = Vec::new();
+    if manifest.v != Some(Value::from(1)) {
+        let given = manifest
+            .v
+            .as_ref()
+            .map_or("none".to_string(), Value::to_string);
+        problems.push(format!(
+            "the manifest is of version {given}, and this judge reads version 1 (\"v\": 1)"
+        ));
+    }
+    for key in manifest.other.keys() {
+        problems.push(format!(
+            "the manifest names {key:?}, which it does not declare: a tool is pinned by the judge (docs/adr/0146, D3)"
+        ));
+    }
+    let mut seen: BTreeSet<(String, String)> = BTreeSet::new();
+    for entry in &manifest.implementations {
+        let ty = text_of(entry, "type").unwrap_or_default();
+        let seam = text_of(entry, "seam").unwrap_or_default();
+        let name = format!("{} of {}", or_unknown(&ty), or_unknown(&seam));
+        for key in IMPLEMENTATION_KEYS {
+            if !entry.contains_key(*key) {
+                problems.push(format!("{name}: missing key {key}"));
+            }
+        }
+        for key in entry.keys() {
+            if !IMPLEMENTATION_KEYS.contains(&key.as_str()) {
+                problems.push(format!("{name}: unknown key {key}"));
+            }
+        }
+        for key in NAMING_KEYS {
+            if entry
+                .get(*key)
+                .is_some_and(|given| given.as_str().is_none_or(str::is_empty))
+            {
+                problems.push(format!("{name}: {key} is a text of at least one character"));
+            }
+        }
+        for key in LISTED_KEYS {
+            if text_of(entry, key).is_some_and(|given| given.contains(char::is_whitespace)) {
+                problems.push(format!(
+                    "{name}: {key} holds a space, which the lines of --list are split at"
+                ));
+            }
+        }
+        let lane = text_of(entry, "lane").unwrap_or_default();
+        if lane == C11 {
+            problems.push(format!(
+                "{name}: the lane c11 is judged from order step 4 of docs/adr/0170 on, and a declaration of it is refused until then"
+            ));
+        } else if !lane.is_empty() && lane != RUST {
+            problems.push(format!(
+                "{name}: {lane:?} is no lane an implementation of a seam is judged in"
+            ));
+        }
+        if !seam.is_empty() {
+            match std::fs::read_to_string(root.join(&seam)) {
+                Err(_) => problems.push(format!("{name}: {seam}: no such file")),
+                Ok(text) if !SEAM_KIND.is_match(&text) => problems.push(format!(
+                    "{name}: {seam} is no seam document (sce:kind=\"seam\")"
+                )),
+                Ok(_) => {}
+            }
+        }
+        let krate = text_of(entry, "crate").unwrap_or_default();
+        if !krate.is_empty() && !root.join(&krate).join("Cargo.toml").is_file() {
+            problems.push(format!("{name}: {krate} holds no Cargo.toml"));
+        }
+        let file = text_of(entry, "file").unwrap_or_default();
+        let mut body = None;
+        if !file.is_empty() && !krate.is_empty() {
+            if module_path(&krate, &file).is_none() {
+                problems.push(format!(
+                    "{name}: {file} is no module of the library of {krate}: a Rust file under {krate}/src, but its main.rs and its bin"
+                ));
+            } else {
+                match std::fs::read_to_string(root.join(&file)) {
+                    Ok(text) => body = Some(text),
+                    Err(_) => problems.push(format!("{name}: {file}: no such file")),
+                }
+            }
+        }
+        let interface = text_of(entry, "interface").unwrap_or_default();
+        if !interface.is_empty() {
+            let segments: Vec<&str> = interface.split("::").collect();
+            if segments.len() < 2 || !segments.iter().all(|segment| IDENT.is_match(segment)) {
+                problems.push(format!(
+                    "{name}: {interface} is no path of a module: two segments or more, each a name"
+                ));
+            }
+        }
+        if !file.is_empty() && !ty.is_empty() && !seen.insert((file.clone(), ty.clone())) {
+            problems.push(format!("{name}: {file} is declared twice of it"));
+        }
+        let mutants = entry
+            .get("mutants")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        if mutants.is_empty() {
+            problems.push(format!(
+                "{name}: no mutant, so nothing shows that its proof can fail"
+            ));
+        }
+        for mutant in &mutants {
+            let mut keys: Vec<String> = mutant
+                .as_object()
+                .map(|o| o.keys().cloned().collect())
+                .unwrap_or_default();
+            keys.sort();
+            let whole = keys.len() == MUTANT_KEYS.len()
+                && MUTANT_KEYS.iter().all(|key| {
+                    keys.iter().any(|k| k == key) && mutant.get(*key).is_some_and(Value::is_string)
+                });
+            if !whole {
+                problems.push(format!("{name}: a mutant has the keys {keys:?}"));
+                continue;
+            }
+            let field = |key: &str| mutant[key].as_str().unwrap_or("").to_string();
+            let (breaks, from, to) = (field("breaks"), field("from"), field("to"));
+            if breaks.is_empty() {
+                problems.push(format!("{name}: a mutant does not say what it breaks"));
+            }
+            if let Some(text) = &body {
+                let times = text.matches(from.as_str()).count();
+                if from.is_empty() || times != 1 {
+                    problems.push(format!(
+                        "{name}: mutant \"{breaks}\": its text is there {times} times"
+                    ));
+                }
+            }
+            if from == to {
+                problems.push(format!("{name}: mutant \"{breaks}\": changes nothing"));
+            }
+        }
+    }
+    problems
+}
+
+fn or_unknown(text: &str) -> &str {
+    if text.is_empty() {
+        "?"
+    } else {
+        text
+    }
+}
+
+fn implementations_of(manifest: &Manifest) -> Vec<Implementation> {
+    manifest
+        .implementations
+        .iter()
+        .map(|entry| Implementation {
+            seam: text_of(entry, "seam").unwrap_or_default(),
+            lane: text_of(entry, "lane").unwrap_or_default(),
+            krate: text_of(entry, "crate").unwrap_or_default(),
+            ty: text_of(entry, "type").unwrap_or_default(),
+            file: text_of(entry, "file").unwrap_or_default(),
+            interface: text_of(entry, "interface").unwrap_or_default(),
+            mutants: entry
+                .get("mutants")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .map(|m| Mutant {
+                    breaks: m["breaks"].as_str().unwrap_or("").to_string(),
+                    from: m["from"].as_str().unwrap_or("").to_string(),
+                    to: m["to"].as_str().unwrap_or("").to_string(),
+                })
+                .collect(),
+        })
+        .collect()
+}
+
+/// The manifest at `manifest_path`, read and held to its declaration, and
+/// the root of the work tree its paths are read from.
+fn read_manifest(manifest_path: &Path) -> Result<(Manifest, PathBuf), FormalError> {
+    let shown = manifest_path.display().to_string();
+    let text = std::fs::read_to_string(manifest_path).map_err(|e| FormalError::Declaration {
+        manifest: shown.clone(),
+        problems: vec![format!("cannot be read: {e}")],
+    })?;
+    let manifest = parse(&text).map_err(|problem| FormalError::Declaration {
+        manifest: shown.clone(),
+        problems: vec![problem],
+    })?;
+    let root = super::work_tree_root(manifest_path, "a seams manifest")?;
+    Ok((manifest, root))
+}
+
+/// The lines of `--list` (the amendment of order step 3, item 11): each
+/// implementation of each document, `<document> <lane> <crate> <type>`, and a
+/// document no implementation names alone on its line.
+pub fn listing(documents: &BTreeSet<String>, implementations: &[Implementation]) -> Vec<String> {
+    documents
+        .iter()
+        .flat_map(|document| {
+            let named: Vec<String> = implementations
+                .iter()
+                .filter(|implementation| &implementation.seam == document)
+                .map(|implementation| {
+                    format!(
+                        "{document} {} {} {}",
+                        implementation.lane, implementation.krate, implementation.ty
+                    )
+                })
+                .collect();
+            if named.is_empty() {
+                vec![document.clone()]
+            } else {
+                named
+            }
+        })
+        .collect()
+}
+
+/// Every seam document of the work tree at `root`: each file Git tracks, or
+/// would track, whose start tag names the seam kind.
+pub fn seam_documents(root: &Path) -> Result<BTreeSet<String>, FormalError> {
+    let ran = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args([
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "--",
+            "*.scxml",
+        ])
+        .output()
+        .map_err(|e| FormalError::ToolUnavailable {
+            tool: "git".to_string(),
+            detail: format!("cannot run git ls-files in {}: {e}", root.display()),
+        })?;
+    if !ran.status.success() {
+        return Err(FormalError::ToolUnavailable {
+            tool: "git".to_string(),
+            detail: format!(
+                "git ls-files: {}",
+                String::from_utf8_lossy(&ran.stderr).trim()
+            ),
+        });
+    }
+    Ok(String::from_utf8_lossy(&ran.stdout)
+        .split('\0')
+        .filter(|path| !path.is_empty())
+        .filter(|path| {
+            std::fs::read_to_string(root.join(path)).is_ok_and(|text| SEAM_KIND.is_match(&text))
+        })
+        .map(str::to_string)
+        .collect())
+}
+
+/// The list of `--list` of the manifest at `manifest_path`, once its
+/// declaration holds.
+pub fn list(manifest_path: &Path) -> Result<Vec<String>, FormalError> {
+    let (manifest, root) = read_manifest(manifest_path)?;
+    let problems = declared(&manifest, &root);
+    if !problems.is_empty() {
+        return Err(FormalError::Declaration {
+            manifest: manifest_path.display().to_string(),
+            problems,
+        });
+    }
+    let implementations = implementations_of(&manifest);
+    let mut documents = seam_documents(&root)?;
+    documents.extend(implementations.iter().map(|i| i.seam.clone()));
+    Ok(listing(&documents, &implementations))
+}
+
+/// Lay the work tree at `root` out in `into` for the body at `file` (the
+/// amendment of order step 3, item 1): each entry linked, but the directories
+/// above the body's file, which are made, and the body's file and each lock
+/// file of those directories, which are copied, since cargo writes a lock file
+/// and the work tree is never written. The work tree's `.git` and `target` are
+/// left out.
+pub fn stage(root: &Path, into: &Path, file: &str) -> std::io::Result<()> {
+    let above: Vec<PathBuf> = Path::new(file)
+        .ancestors()
+        .skip(1)
+        .map(Path::to_path_buf)
+        .collect();
+    for dir in &above {
+        let made = into.join(dir);
+        std::fs::create_dir_all(&made)?;
+        for entry in std::fs::read_dir(root.join(dir))? {
+            let name = entry?.file_name();
+            let relative = dir.join(&name);
+            let at_root = dir.as_os_str().is_empty();
+            if at_root && (name == ".git" || name == "target") {
+                continue;
+            }
+            if above.contains(&relative) {
+                continue;
+            }
+            if relative == Path::new(file) || name == "Cargo.lock" {
+                std::fs::copy(root.join(&relative), made.join(&name))?;
+                continue;
+            }
+            link(&root.join(&relative), &made.join(&name))?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn link(original: &Path, link: &Path) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(original, link)
+}
+
+#[cfg(windows)]
+fn link(original: &Path, link: &Path) -> std::io::Result<()> {
+    if original.is_dir() {
+        std::os::windows::fs::symlink_dir(original, link)
+    } else {
+        std::os::windows::fs::symlink_file(original, link)
+    }
+}
+
+/// The line appended to the copy of the body's file (item 1).
+fn harness_line(harness: &Path) -> String {
+    format!(
+        "\n#[cfg(kani)]\n#[path = {:?}]\nmod {HARNESS_MODULE};\n",
+        harness.display().to_string()
+    )
+}
+
+/// The harnesses of a seam whose Rust unit `names` spells, each by its function
+/// and by what its verdict names it: the init's, then each operation's.
+fn harnesses_of(names: &crate::forge::generator::SeamRustNames) -> Vec<(String, String)> {
+    names
+        .operations
+        .iter()
+        .map(|operation| {
+            if operation == "init" {
+                ("init".to_string(), "init".to_string())
+            } else {
+                (
+                    format!("operation_{operation}"),
+                    format!("step {operation}"),
+                )
+            }
+        })
+        .collect()
+}
+
+/// Each verdict of one run of the harnesses (the amendment of order step 3,
+/// item 9), in order: what it names (`init`, `step <op>`, `covered`), and
+/// why it did not hold, or None.
+pub fn verdicts(
+    reading: &kani::Reading,
+    harnesses: &[(String, String)],
+) -> Vec<(String, Option<String>)> {
+    let mut verdicts = Vec::new();
+    let mut uncovered = Vec::new();
+    for (function, what) in harnesses {
+        let harness = reading.harness(&format!("{HARNESS_MODULE}::{function}"));
+        let why = match harness {
+            None => Some("Kani checked no harness of it".to_string()),
+            Some(harness) => match harness.verified {
+                Some(true) => None,
+                Some(false) if harness.failed.is_empty() => Some("refused".to_string()),
+                Some(false) => Some(format!("refused: {}", harness.failed.join("; "))),
+                None => Some("Kani printed no verdict of it".to_string()),
+            },
+        };
+        verdicts.push((what.clone(), why));
+        match harness {
+            Some(harness) if harness.covered() => {}
+            Some(harness) if !harness.unsatisfied.is_empty() => {
+                uncovered.push(format!("{function}: {}", harness.unsatisfied.join(", ")))
+            }
+            Some(harness) => uncovered.push(format!(
+                "{function}: {} of {} covers satisfied",
+                harness.covers.map_or(0, |(satisfied, _)| satisfied),
+                harness.covers.map_or(0, |(_, held)| held)
+            )),
+            None => uncovered.push(format!("{function}: not run")),
+        }
+    }
+    verdicts.push((
+        "covered".to_string(),
+        (!uncovered.is_empty()).then(|| format!("not satisfied: {}", uncovered.join("; "))),
+    ));
+    verdicts
+}
+
+/// What became of the implementations judged so far.
+#[derive(Debug, Default)]
+struct Outcome {
+    /// What the declaration gets wrong that only a run finds: a mutant that
+    /// does not build, a seam that cannot be read.
+    declaration: Vec<String>,
+    /// The rule's refusals.
+    incomplete: Vec<String>,
+    /// The verdicts not as declared.
+    failures: Vec<String>,
+    runs: usize,
+}
+
+impl Outcome {
+    /// Refuse the declaration for `problem`, found by a run.
+    fn refuse(&mut self, report: &mut Report<'_>, problem: String) {
+        (report.out)(&format!("FAIL {problem}"));
+        self.declaration.push(problem);
+    }
+}
+
+/// One implementation's copy of the work tree, and where its runs are kept.
+struct Staged {
+    _dir: WorkDir,
+    tree: PathBuf,
+    crate_dir: PathBuf,
+    body: PathBuf,
+    harness: PathBuf,
+    target: PathBuf,
+}
+
+/// What the rule read of one text of the body.
+enum Read {
+    /// The crate did not expand; what cargo and the compiler said.
+    Unexpanded(String),
+    /// The rule refused the body, one line per refusal.
+    Refused(Vec<String>),
+    /// The rule admitted the body; its harness, or why none could be written.
+    Admitted(Result<String, String>),
+}
+
+/// The judge of one manifest's implementations.
+struct Judge<'a> {
+    root: &'a Path,
+    kani: &'a Kani,
+    pin: &'a KaniPin,
+    store: Option<&'a Store>,
+    logs: &'a Path,
+}
+
+impl Judge<'_> {
+    /// Stage the work tree for `implementation`.
+    fn staged(&self, implementation: &Implementation) -> Result<Staged, FormalError> {
+        let dir = WorkDir::new("kani-seam")?;
+        let tree = dir.path().join("tree");
+        stage(self.root, &tree, &implementation.file).map_err(|e| {
+            FormalError::ToolUnavailable {
+                tool: "a working directory".to_string(),
+                detail: format!(
+                    "cannot lay the work tree out for {} in {}: {e}",
+                    implementation.file,
+                    tree.display()
+                ),
+            }
+        })?;
+        Ok(Staged {
+            crate_dir: tree.join(&implementation.krate),
+            body: tree.join(&implementation.file),
+            harness: dir.path().join(format!("{HARNESS_MODULE}.rs")),
+            target: dir.path().join("target"),
+            tree,
+            _dir: dir,
+        })
+    }
+
+    /// Write `text` as the body's file, expand the crate and read the body
+    /// against the rule; where it admits the body, write its harness.
+    fn read(
+        &self,
+        staged: &Staged,
+        implementation: &Implementation,
+        reading: &crate::SeamReading,
+        text: &str,
+    ) -> Result<(Read, String), FormalError> {
+        let written = format!("{text}{}", harness_line(&staged.harness));
+        std::fs::write(&staged.body, written).map_err(|e| FormalError::ToolUnavailable {
+            tool: "a working directory".to_string(),
+            detail: format!("cannot write {}: {e}", staged.body.display()),
+        })?;
+        let expansion = self.kani.expand(&staged.crate_dir, &staged.target)?;
+        let Some(expanded) = expansion.expanded else {
+            return Ok((
+                Read::Unexpanded(expansion.messages.clone()),
+                expansion.messages,
+            ));
+        };
+        let module = module_path(&implementation.krate, &implementation.file).unwrap_or_default();
+        let body = seam_rule::Body {
+            file: &implementation.file,
+            module: &module,
+            type_spelling: &implementation.ty,
+        };
+        let admitted = match seam_rule::judge(&expanded, text, &body, &reading.names) {
+            Err(refusals) => return Ok((Read::Refused(refusals), expansion.messages)),
+            Ok(admitted) => admitted,
+        };
+        let target = HarnessTarget {
+            interface: implementation.interface.clone(),
+            body: implementation.ty.clone(),
+            fields: admitted.fields,
+            body_loop_bound: admitted.loop_bound,
+        };
+        let harness = match crate::seam_harness_file(
+            &self.root.join(&implementation.seam),
+            &[],
+            &crate::ForgeCompileOptions::default(),
+            &target,
+        ) {
+            Ok(Some(harness)) => harness,
+            Ok(None) => {
+                return Ok((
+                    Read::Admitted(Err(format!("{} is no seam", implementation.seam))),
+                    expansion.messages,
+                ))
+            }
+            Err(err) => return Ok((Read::Admitted(Err(err.to_string())), expansion.messages)),
+        };
+        std::fs::write(&staged.harness, &harness).map_err(|e| FormalError::ToolUnavailable {
+            tool: "a working directory".to_string(),
+            detail: format!("cannot write {}: {e}", staged.harness.display()),
+        })?;
+        Ok((Read::Admitted(Ok(harness)), expansion.messages))
+    }
+
+    /// Keep `output` whole for the `run`th run of `implementation` (0 for
+    /// the body as it stands, `n` for its `n`th mutant), and answer where.
+    fn keep(
+        &self,
+        implementation: &Implementation,
+        run: usize,
+        output: &str,
+    ) -> Result<PathBuf, FormalError> {
+        let name: String = implementation
+            .ty
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect();
+        let kept = match run {
+            0 => self
+                .logs
+                .join(format!("{}.{name}.log", implementation.file)),
+            n => self
+                .logs
+                .join(format!("{}.{name}-{n}.log", implementation.file)),
+        };
+        super::proofs::keep(&kept, output).map_err(|e| FormalError::ToolUnavailable {
+            tool: "a working directory".to_string(),
+            detail: format!("cannot keep the output of Kani in {}: {e}", kept.display()),
+        })?;
+        Ok(kept)
+    }
+
+    /// What a discharge of `implementation` is a function of in the work tree:
+    /// every file of the packages its crate is built from, by its path from the
+    /// root, and the lock file of its workspace. None where a package it is
+    /// built from lies outside the work tree, which no key covers.
+    fn built_from(&self, staged: &Staged) -> Result<Option<BuiltFrom>, FormalError> {
+        let metadata = self.kani.metadata(&staged.crate_dir, &staged.target)?;
+        let Some(dirs) = local_packages(&metadata, &staged.crate_dir, &staged.tree) else {
+            return Ok(None);
+        };
+        let mut args: Vec<String> = [
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "--",
+        ]
+        .iter()
+        .map(|arg| arg.to_string())
+        .collect();
+        args.extend(dirs.iter().map(|dir| {
+            if dir.as_os_str().is_empty() {
+                ".".to_string()
+            } else {
+                dir.to_string_lossy().into_owned()
+            }
+        }));
+        let ran = Command::new("git")
+            .arg("-C")
+            .arg(self.root)
+            .args(&args)
+            .output()
+            .map_err(|e| FormalError::ToolUnavailable {
+                tool: "git".to_string(),
+                detail: format!("cannot run git ls-files in {}: {e}", self.root.display()),
+            })?;
+        if !ran.status.success() {
+            return Err(FormalError::ToolUnavailable {
+                tool: "git".to_string(),
+                detail: format!(
+                    "git ls-files: {}",
+                    String::from_utf8_lossy(&ran.stderr).trim()
+                ),
+            });
+        }
+        let paths: BTreeSet<String> = String::from_utf8_lossy(&ran.stdout)
+            .split('\0')
+            .filter(|path| !path.is_empty())
+            .map(str::to_string)
+            .collect();
+        let files = paths
+            .into_iter()
+            .map(|path| {
+                let bytes = std::fs::read(self.root.join(&path)).unwrap_or_default();
+                (path, bytes)
+            })
+            .collect();
+        let lock = metadata
+            .get("workspace_root")
+            .and_then(Value::as_str)
+            .and_then(|workspace| std::fs::read(Path::new(workspace).join("Cargo.lock")).ok())
+            .unwrap_or_default();
+        Ok(Some(BuiltFrom { files, lock }))
+    }
+
+    /// Judge one implementation: the body as the tree holds it, then each
+    /// mutant.
+    fn implementation(
+        &self,
+        implementation: &Implementation,
+        outcome: &mut Outcome,
+        report: &mut Report<'_>,
+    ) -> Result<(), FormalError> {
+        let label = implementation.label();
+        let reading = match crate::seam_reading_file(
+            &self.root.join(&implementation.seam),
+            &[],
+            &crate::ForgeCompileOptions::default(),
+        ) {
+            Ok(Some(reading)) => reading,
+            Ok(None) => {
+                outcome.refuse(
+                    report,
+                    format!("{label}: {} is no seam", implementation.seam),
+                );
+                return Ok(());
+            }
+            Err(err) => {
+                outcome.refuse(report, format!("{label}: {}: {err}", implementation.seam));
+                return Ok(());
+            }
+        };
+        let source = match std::fs::read_to_string(self.root.join(&implementation.file)) {
+            Ok(source) => source,
+            Err(e) => {
+                outcome.refuse(
+                    report,
+                    format!("{label}: {}: cannot be read: {e}", implementation.file),
+                );
+                return Ok(());
+            }
+        };
+        let staged = self.staged(implementation)?;
+        let harnesses = harnesses_of(&reading.names);
+
+        outcome.runs += 1;
+        let (read, messages) = self.read(&staged, implementation, &reading, &source)?;
+        let harness = match read {
+            Read::Unexpanded(messages) => {
+                let kept = self.keep(implementation, 0, &messages)?;
+                let refusal = format!(
+                    "{}: {}: the rule: the crate does not expand, so the rule reads nothing of the body (the whole output: {})",
+                    implementation.file,
+                    implementation.ty,
+                    kept.display()
+                );
+                (report.out)(&format!("FAIL {label}: complete"));
+                (report.detail)(&format!("     {refusal}"));
+                outcome.incomplete.push(refusal);
+                return Ok(());
+            }
+            Read::Refused(refusals) => {
+                (report.out)(&format!(
+                    "FAIL {label}: complete: {} refusal(s)",
+                    refusals.len()
+                ));
+                for refusal in &refusals {
+                    (report.detail)(&format!("     {refusal}"));
+                    if refusal.contains(": clause 5: ") {
+                        (report.out)(&format!("--   an unjudged premise: {refusal}"));
+                    }
+                }
+                outcome.incomplete.extend(refusals);
+                return Ok(());
+            }
+            Read::Admitted(Err(why)) => {
+                outcome.refuse(
+                    report,
+                    format!("{label}: its harness cannot be written: {why}"),
+                );
+                return Ok(());
+            }
+            Read::Admitted(Ok(harness)) => harness,
+        };
+        (report.out)(&format!("ok   {label}: complete"));
+
+        let key = match self.built_from(&staged)? {
+            Some(built) => Some(key_of(self.pin, implementation, &reading, &harness, &built)),
+            None => {
+                (report.detail)(&format!(
+                    "     {label}: a package it is built from lies outside the work tree, so the discharge cache is not used"
+                ));
+                None
+            }
+        };
+        let cached = key
+            .as_ref()
+            .zip(self.store)
+            .and_then(|(key, store)| store.get(key, Discharger::Kani));
+        if cached.is_some() {
+            for (what, _) in &harnesses {
+                (report.out)(&format!("ok   {label}: {what} (cached)"));
+            }
+            (report.out)(&format!("ok   {label}: covered (cached)"));
+        } else {
+            let filter = format!("{HARNESS_MODULE}::");
+            let (proved, output) = self
+                .kani
+                .prove(&staged.crate_dir, &staged.target, &filter)?;
+            let kept = self.keep(implementation, 0, &format!("{messages}\n{output}"))?;
+            let judged = if proved.built() {
+                verdicts(&proved, &harnesses)
+            } else {
+                vec![(
+                    "built".to_string(),
+                    Some(
+                        "Kani built nothing: the crate with its harness does not compile"
+                            .to_string(),
+                    ),
+                )]
+            };
+            let mut held = true;
+            for (what, why) in &judged {
+                match why {
+                    None => (report.out)(&format!("ok   {label}: {what}")),
+                    Some(why) => {
+                        held = false;
+                        (report.out)(&format!("FAIL {label}: {what}: {why}"));
+                        outcome.failures.push(format!("{label}: {what}: {why}"));
+                    }
+                }
+            }
+            if !held {
+                (report.detail)(&format!(
+                    "the whole output: {}\n{}",
+                    kept.display(),
+                    tail(&output)
+                ));
+            }
+            if let (true, Some(key), Some(store)) = (held, &key, self.store) {
+                let record = record_of(key, self.pin, &label, &proved, &harnesses, &output);
+                if let Err(problem) = store.put(&record) {
+                    (report.detail)(&format!("the discharge cache was not written: {problem}"));
+                }
+            }
+        }
+
+        for (n, mutant) in implementation.mutants.iter().enumerate() {
+            outcome.runs += 1;
+            let run = n + 1;
+            let what = format!("{label}: refused: {}", mutant.breaks);
+            let text = source.replacen(&mutant.from, &mutant.to, 1);
+            let (read, messages) = self.read(&staged, implementation, &reading, &text)?;
+            let by = match read {
+                Read::Unexpanded(messages) => {
+                    let kept = self.keep(implementation, run, &messages)?;
+                    outcome.refuse(
+                        report,
+                        format!(
+                            "{label}: mutant \"{}\": does not build, so it shows nothing (the whole output: {})",
+                            mutant.breaks,
+                            kept.display()
+                        ),
+                    );
+                    continue;
+                }
+                Read::Refused(refusals) => Some(format!(
+                    "by the rule: {}",
+                    refusals.first().map_or("", String::as_str)
+                )),
+                Read::Admitted(Err(why)) => {
+                    outcome.refuse(
+                        report,
+                        format!(
+                            "{label}: mutant \"{}\": its harness cannot be written: {why}",
+                            mutant.breaks
+                        ),
+                    );
+                    continue;
+                }
+                Read::Admitted(Ok(_)) => {
+                    let filter = format!("{HARNESS_MODULE}::");
+                    let (proved, output) =
+                        self.kani
+                            .prove(&staged.crate_dir, &staged.target, &filter)?;
+                    let kept = self.keep(implementation, run, &format!("{messages}\n{output}"))?;
+                    if !proved.built() {
+                        outcome.refuse(
+                            report,
+                            format!(
+                                "{label}: mutant \"{}\": does not build, so it shows nothing (the whole output: {})",
+                                mutant.breaks,
+                                kept.display()
+                            ),
+                        );
+                        continue;
+                    }
+                    verdicts(&proved, &harnesses)
+                        .into_iter()
+                        .find_map(|(verdict, why)| why.map(|why| format!("by {verdict}: {why}")))
+                }
+            };
+            match by {
+                Some(by) => (report.out)(&format!("ok   {what} ({by})")),
+                None => {
+                    let why = "the proof holds of it, so it says nothing of what the mutant breaks";
+                    (report.out)(&format!("FAIL {what}: {why}"));
+                    outcome.failures.push(format!("{what}: {why}"));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The last lines of `output`, which a failure's report shows.
+fn tail(output: &str) -> String {
+    let lines: Vec<&str> = output.lines().collect();
+    lines[lines.len().saturating_sub(30)..].join("\n")
+}
+
+/// The files of the work tree a discharge is a function of.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BuiltFrom {
+    /// Every file of the packages the crate is built from, by its path from
+    /// the work tree's root, with its bytes.
+    pub files: Vec<(String, Vec<u8>)>,
+    /// The lock file of the crate's workspace.
+    pub lock: Vec<u8>,
+}
+
+/// The directories of the packages the crate at `crate_dir` is built from
+/// that are no package of a registry, each from `tree`, the root of the copy
+/// of the work tree, as `cargo metadata` describes them. None where one lies
+/// outside the copy, or the crate is not found.
+pub fn local_packages(
+    metadata: &Value,
+    crate_dir: &Path,
+    tree: &Path,
+) -> Option<BTreeSet<PathBuf>> {
+    let roots: Vec<PathBuf> = [tree.to_path_buf(), tree.canonicalize().unwrap_or_default()]
+        .into_iter()
+        .filter(|root| !root.as_os_str().is_empty())
+        .collect();
+    let within = |path: &Path| -> Option<PathBuf> {
+        roots
+            .iter()
+            .find_map(|root| path.strip_prefix(root).ok().map(Path::to_path_buf))
+    };
+    let wanted = within(&crate_dir.join("Cargo.toml"))?;
+    let packages = metadata.get("packages")?.as_array()?;
+    // Each local package's directory from the tree, by its id; None for one
+    // outside it.
+    let mut local: BTreeMap<String, Option<PathBuf>> = BTreeMap::new();
+    let mut start = None;
+    for package in packages {
+        let id = package.get("id")?.as_str()?.to_string();
+        let manifest = Path::new(package.get("manifest_path")?.as_str()?);
+        let inside = within(manifest);
+        if inside.as_deref() == Some(wanted.as_path()) {
+            start = Some(id.clone());
+        }
+        if package.get("source").is_none_or(Value::is_null) {
+            local.insert(
+                id,
+                inside.map(|manifest| manifest.parent().map(Path::to_path_buf).unwrap_or_default()),
+            );
+        }
+    }
+    let nodes: BTreeMap<String, Vec<String>> = metadata
+        .get("resolve")?
+        .get("nodes")?
+        .as_array()?
+        .iter()
+        .filter_map(|node| {
+            let id = node.get("id")?.as_str()?.to_string();
+            let deps = node
+                .get("deps")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|dep| dep.get("pkg").and_then(Value::as_str).map(str::to_string))
+                .collect();
+            Some((id, deps))
+        })
+        .collect();
+    let mut dirs = BTreeSet::new();
+    let mut seen = BTreeSet::new();
+    let mut next = vec![start?];
+    while let Some(id) = next.pop() {
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+        if let Some(dir) = local.get(&id) {
+            dirs.insert(dir.clone()?);
+            next.extend(nodes.get(&id).into_iter().flatten().cloned());
+        }
+    }
+    Some(dirs)
+}
+
+/// The key of a discharge of `implementation` (the amendment of order step 3,
+/// item 10): the pinned Kani and the Rust release it runs on, this reader and
+/// the rule, the implementation as declared, the seam's documents, its
+/// harness, and the files of the work tree it is built from.
+fn key_of(
+    pin: &KaniPin,
+    implementation: &Implementation,
+    reading: &crate::SeamReading,
+    harness: &str,
+    built: &BuiltFrom,
+) -> Key {
+    let mut inputs = KeyInputs::of(Discharger::Kani)
+        .field("tool.version", pin.version.as_bytes())
+        .field("tool.sha256", pin.sha256.as_bytes())
+        .field("tool.toolchain", pin.toolchain.as_bytes())
+        .field("reader", kani::READER.as_bytes())
+        .field("rule", seam_rule::RULE_VERSION.to_string().as_bytes())
+        .field("lane", implementation.lane.as_bytes())
+        .field("crate", implementation.krate.as_bytes())
+        .field("type", implementation.ty.as_bytes())
+        .field("file", implementation.file.as_bytes())
+        .field("interface", implementation.interface.as_bytes())
+        .field("harness", harness.as_bytes())
+        .field("lock", &built.lock);
+    for (name, text) in &reading.documents {
+        inputs = inputs.field(&format!("document {name}"), text.as_bytes());
+    }
+    for (path, bytes) in &built.files {
+        inputs = inputs.field(&format!("built from {path}"), bytes);
+    }
+    inputs.key()
+}
+
+/// The record of a discharge: the harnesses Kani verified and the covers each
+/// satisfied.
+fn record_of(
+    key: &Key,
+    pin: &KaniPin,
+    label: &str,
+    proved: &kani::Reading,
+    harnesses: &[(String, String)],
+    output: &str,
+) -> Record {
+    let covers: Vec<(String, u64)> = harnesses
+        .iter()
+        .map(|(function, _)| {
+            let held = proved
+                .harness(&format!("{HARNESS_MODULE}::{function}"))
+                .and_then(|harness| harness.covers)
+                .map_or(0, |(_, held)| held);
+            (function.clone(), held)
+        })
+        .collect();
+    let entries: Vec<Value> = covers
+        .iter()
+        .map(|(function, held)| serde_json::json!({"name": function, "covers": held}))
+        .collect();
+    let result = serde_json::json!({ "harnesses": entries });
+    Record::discharged(
+        key,
+        Discharger::Kani,
+        label,
+        discharge::Tool {
+            name: "kani".to_string(),
+            version: pin.version.clone(),
+            sha256: pin.sha256.clone(),
+        },
+        BTreeMap::from([
+            ("harnesses".to_string(), covers.len() as u64),
+            (
+                "covers".to_string(),
+                covers.iter().map(|(_, held)| held).sum(),
+            ),
+        ]),
+        output.as_bytes(),
+        result,
+    )
+}
+
+/// Judge every implementation `manifest_path` declares. Each verdict's line
+/// goes to `report` as it is reached.
+pub fn check(
+    manifest_path: &Path,
+    options: &Options,
+    report: &mut Report<'_>,
+) -> Result<(), FormalError> {
+    let shown = manifest_path.display().to_string();
+    let (manifest, root) = read_manifest(manifest_path)?;
+    let problems = declared(&manifest, &root);
+    if !problems.is_empty() {
+        for problem in &problems {
+            (report.out)(&format!("FAIL {problem}"));
+        }
+        return Err(FormalError::Declaration {
+            manifest: shown,
+            problems,
+        });
+    }
+    let pin = toolchain::pinned().kani;
+    let kani = Kani::admitted(&pin, options.megabytes)?;
+    let store = match Store::local() {
+        Ok(store) => Some(store),
+        Err(err) => {
+            (report.detail)(&format!("the discharge cache is not used: {err}"));
+            None
+        }
+    };
+    let logs = super::log_dir_of(
+        &root,
+        std::env::var_os("CARGO_TARGET_DIR").as_deref(),
+        "kani",
+    );
+    (report.out)(&format!(
+        "kani {} on Rust {}: {} megabytes of data for each process",
+        pin.version, pin.toolchain, options.megabytes
+    ));
+    let judge = Judge {
+        root: &root,
+        kani: &kani,
+        pin: &pin,
+        store: store.as_ref(),
+        logs: &logs,
+    };
+    let mut outcome = Outcome::default();
+    for implementation in implementations_of(&manifest) {
+        judge.implementation(&implementation, &mut outcome, report)?;
+    }
+    if !outcome.declaration.is_empty() {
+        return Err(FormalError::Declaration {
+            manifest: shown,
+            problems: outcome.declaration,
+        });
+    }
+    if !outcome.incomplete.is_empty() {
+        return Err(FormalError::SeamHarnessIncomplete {
+            manifest: shown,
+            refusals: outcome.incomplete,
+        });
+    }
+    if !outcome.failures.is_empty() {
+        return Err(FormalError::Verdict {
+            manifest: shown,
+            runs: outcome.runs,
+            failures: outcome.failures,
+        });
+    }
+    (report.out)("every implementation is as declared");
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// One change of a manifest, by what it breaks.
+    type Mutation = (&'static str, fn(&mut Value));
+
+    const SEAM: &str = "<scxml xmlns=\"http://www.w3.org/2005/07/scxml\" \
+                        xmlns:sce=\"http://sce.dev/ext\"\n       version=\"1.0\" \
+                        sce:kind=\"seam\" name=\"link_tx\">\n</scxml>\n";
+    const BODY: &str = "pub struct CopyingLinkTx;\n\nfn tx() {\n    send(staged.as_slice());\n}\n";
+    const NAME: &str = "CopyingLinkTx of seams/link_tx.scxml";
+
+    fn schema() -> Value {
+        serde_json::from_str(include_str!(
+            "../../../schemas/sce-formal-seams.v1.schema.json"
+        ))
+        .expect("the seams schema is JSON")
+    }
+
+    fn validator(schema: &Value) -> jsonschema::JSONSchema {
+        jsonschema::JSONSchema::options()
+            .with_draft(jsonschema::Draft::Draft7)
+            .compile(schema)
+            .expect("the seams schema compiles")
+    }
+
+    /// A manifest the declaration admits of [`Fixture`]'s tree.
+    fn example() -> Value {
+        json!({"v": 1, "implementations": [{
+            "seam": "seams/link_tx.scxml",
+            "lane": "rust",
+            "crate": "bodies",
+            "type": "CopyingLinkTx",
+            "file": "bodies/src/link_tx_bodies.rs",
+            "interface": "crate::generated::link_tx",
+            "mutants": [{
+                "breaks": "the frame is sent, not the copy",
+                "from": "staged.as_slice()",
+                "to": "frame.as_slice()"
+            }]
+        }]})
+    }
+
+    /// A work tree of one seam and one crate holding a body of it.
+    struct Fixture {
+        dir: WorkDir,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            let fixture = Self {
+                dir: WorkDir::new("test-seams").expect("a working directory"),
+            };
+            fixture.put("seams/link_tx.scxml", SEAM);
+            fixture.put("bodies/Cargo.toml", "[package]\nname = \"bodies\"\n");
+            fixture.put("bodies/src/link_tx_bodies.rs", BODY);
+            fixture
+        }
+
+        fn root(&self) -> &Path {
+            self.dir.path()
+        }
+
+        fn put(&self, name: &str, text: &str) {
+            let path = self.root().join(name);
+            std::fs::create_dir_all(path.parent().expect("a directory")).expect("made");
+            std::fs::write(path, text).expect("written");
+        }
+
+        fn declared(&self, manifest: &Value) -> Vec<String> {
+            declared(
+                &parse(&manifest.to_string()).expect("a manifest"),
+                self.root(),
+            )
+        }
+    }
+
+    #[test]
+    fn schema_file_declares_status() {
+        assert_eq!(
+            schema()["x-sce-schema-status"].as_str(),
+            Some(SEAMS_SCHEMA_STATUS),
+            "schemas/sce-formal-seams.v1.schema.json x-sce-schema-status disagrees with \
+             SEAMS_SCHEMA_STATUS; SCE_WIRE_CONTRACTS.md requires one commit to move both",
+        );
+    }
+
+    /// Turns red if a manifest the judge admits leaves its schema: a key
+    /// renamed on one side, a lane spelled otherwise, or the version moved on
+    /// one side alone.
+    #[test]
+    fn a_seams_manifest_validates_against_the_wire_schema() {
+        let fixture = Fixture::new();
+        assert_eq!(
+            fixture.declared(&example()),
+            Vec::<String>::new(),
+            "the control: the declaration admits the manifest"
+        );
+        let schema = schema();
+        let validator = validator(&schema);
+        let manifest = example();
+        let found: Vec<String> = match validator.validate(&manifest) {
+            Ok(()) => Vec::new(),
+            Err(errors) => errors.map(|e| e.to_string()).collect(),
+        };
+        assert!(found.is_empty(), "{found:?}");
+        assert_eq!(schema["properties"]["v"]["const"], json!(1));
+    }
+
+    /// Turns red if the schema accepts a manifest the judge refuses: each
+    /// case changes one thing of a manifest first shown valid.
+    #[test]
+    fn the_seams_schema_rejects_what_the_judge_refuses() {
+        let schema = schema();
+        let validator = validator(&schema);
+        let whole = example();
+        assert!(
+            validator.validate(&whole).is_ok(),
+            "the control manifest must be valid, or a refusal below shows nothing"
+        );
+        let cases: [Mutation; 11] = [
+            ("a tool pinned in it", |v| {
+                v["kani"] = json!({"version": "0.68.0"})
+            }),
+            ("another version", |v| v["v"] = json!(2)),
+            ("the lane of order step 4", |v| {
+                v["implementations"][0]["lane"] = json!("c11")
+            }),
+            ("an unknown key of an implementation", |v| {
+                v["implementations"][0]["owner"] = json!("x")
+            }),
+            ("no mutant", |v| {
+                v["implementations"][0]["mutants"] = json!([])
+            }),
+            ("a mutant of no text", |v| {
+                v["implementations"][0]["mutants"][0]["from"] = json!("")
+            }),
+            ("a mutant that does not say what it breaks", |v| {
+                v["implementations"][0]["mutants"][0]["breaks"] = json!("")
+            }),
+            ("an interface of one segment", |v| {
+                v["implementations"][0]["interface"] = json!("link_tx")
+            }),
+            ("a type that holds a space", |v| {
+                v["implementations"][0]["type"] = json!("Generic<A, B>")
+            }),
+            ("a body that is no Rust file", |v| {
+                v["implementations"][0]["file"] = json!("bodies/src/link_tx_bodies.c")
+            }),
+            ("an implementation that names no interface", |v| {
+                v["implementations"][0]
+                    .as_object_mut()
+                    .expect("an object")
+                    .remove("interface");
+            }),
+        ];
+        for (case, change) in cases {
+            let mut changed = whole.clone();
+            change(&mut changed);
+            assert!(
+                validator.validate(&changed).is_err(),
+                "{case} must be refused"
+            );
+        }
+    }
+
+    /// Turns red if the declaration lets through a manifest the judge cannot
+    /// prove, or refuses it for another reason than the one it has.
+    #[test]
+    fn the_declaration_refuses_what_the_judge_cannot_prove() {
+        let fixture = Fixture::new();
+        let refused = |change: fn(&mut Value)| {
+            let mut manifest = example();
+            change(&mut manifest);
+            fixture.declared(&manifest)
+        };
+        assert_eq!(
+            refused(|v| v["implementations"][0]["lane"] = json!("c11")),
+            [format!(
+                "{NAME}: the lane c11 is judged from order step 4 of docs/adr/0170 on, and a \
+                 declaration of it is refused until then"
+            )]
+        );
+        assert_eq!(
+            refused(|v| v["implementations"][0]["mutants"][0]["from"] = json!("frame.len()")),
+            [format!(
+                "{NAME}: mutant \"the frame is sent, not the copy\": its text is there 0 times"
+            )]
+        );
+        assert_eq!(
+            refused(|v| v["implementations"][0]["file"] = json!("bodies/src/main.rs")),
+            [format!(
+                "{NAME}: bodies/src/main.rs is no module of the library of bodies: a Rust file \
+                 under bodies/src, but its main.rs and its bin"
+            )]
+        );
+        assert_eq!(
+            refused(|v| v["implementations"][0]["seam"] = json!("bodies/Cargo.toml")),
+            [
+                "CopyingLinkTx of bodies/Cargo.toml: bodies/Cargo.toml is no seam document \
+                 (sce:kind=\"seam\")"
+            ]
+        );
+        assert_eq!(
+            refused(|v| v["implementations"][0]["interface"] = json!("link_tx")),
+            [format!(
+                "{NAME}: link_tx is no path of a module: two segments or more, each a name"
+            )]
+        );
+        assert_eq!(
+            refused(|v| v["implementations"][0]["note"] = json!("x")),
+            [format!("{NAME}: unknown key note")]
+        );
+        assert_eq!(
+            refused(|v| v["kani"] = json!("0.68.0")),
+            [
+                "the manifest names \"kani\", which it does not declare: a tool is pinned by \
+                 the judge (docs/adr/0146, D3)"
+            ]
+        );
+        assert_eq!(
+            refused(|v| v["implementations"][0]["mutants"] = json!([])),
+            [format!(
+                "{NAME}: no mutant, so nothing shows that its proof can fail"
+            )]
+        );
+        let mut twice = example();
+        let again = twice["implementations"][0].clone();
+        twice["implementations"]
+            .as_array_mut()
+            .expect("a list")
+            .push(again);
+        assert_eq!(
+            fixture.declared(&twice),
+            [format!(
+                "{NAME}: bodies/src/link_tx_bodies.rs is declared twice of it"
+            )]
+        );
+    }
+
+    /// Turns red if a file is read as another module of its crate than the
+    /// one Rust compiles it as, or a file that is no module of the library is
+    /// read as one.
+    #[test]
+    fn a_file_is_the_module_its_path_names_in_the_library() {
+        let path = |parts: &[&str]| Some(parts.iter().map(|p| p.to_string()).collect::<Vec<_>>());
+        assert_eq!(module_path("c", "c/src/lib.rs"), path(&[]));
+        assert_eq!(module_path("c", "c/src/a.rs"), path(&["a"]));
+        assert_eq!(module_path("c", "c/src/a/b/mod.rs"), path(&["a", "b"]));
+        assert_eq!(module_path("c", "c/src/main.rs"), None);
+        assert_eq!(module_path("c", "c/src/bin/tool.rs"), None);
+        assert_eq!(module_path("c", "c/tests/a.rs"), None);
+        assert_eq!(module_path("c", "c/src/a.c"), None);
+        assert_eq!(module_path("c", "c/src/link-tx.rs"), None);
+    }
+
+    /// Turns red if the copy of the work tree writes through to the tree, or
+    /// holds the work tree's build directories, or a lock file cargo would
+    /// write through a link.
+    #[cfg(unix)]
+    #[test]
+    fn the_copy_links_the_tree_and_writes_only_the_body_and_the_locks() {
+        let fixture = Fixture::new();
+        fixture.put("Cargo.lock", "# a lock\n");
+        fixture.put("bodies/src/other.rs", "pub fn other() {}\n");
+        fixture.put("target/debug/built", "built\n");
+        fixture.put(".git/HEAD", "ref: refs/heads/main\n");
+        let into = WorkDir::new("test-seams-stage").expect("a working directory");
+        stage(fixture.root(), into.path(), "bodies/src/link_tx_bodies.rs").expect("staged");
+        let kind = |name: &str| {
+            std::fs::symlink_metadata(into.path().join(name)).map(|found| found.file_type())
+        };
+        assert!(
+            kind("seams").expect("seams").is_symlink(),
+            "a directory beside is linked"
+        );
+        assert!(
+            kind("bodies").expect("bodies").is_dir(),
+            "a directory above is made"
+        );
+        assert!(kind("bodies/src").expect("src").is_dir());
+        assert!(kind("bodies/Cargo.toml")
+            .expect("the manifest")
+            .is_symlink());
+        assert!(kind("bodies/src/other.rs")
+            .expect("another file")
+            .is_symlink());
+        assert!(kind("bodies/src/link_tx_bodies.rs")
+            .expect("the body")
+            .is_file());
+        assert!(kind("Cargo.lock").expect("the lock").is_file());
+        assert!(
+            kind("target").is_err(),
+            "the work tree's target is left out"
+        );
+        assert!(kind(".git").is_err(), "the work tree's .git is left out");
+        std::fs::write(into.path().join("bodies/src/link_tx_bodies.rs"), "changed")
+            .expect("written");
+        assert_eq!(
+            std::fs::read_to_string(fixture.root().join("bodies/src/link_tx_bodies.rs"))
+                .expect("read"),
+            BODY,
+            "the work tree is never written"
+        );
+    }
+
+    /// Turns red if a package of the tree the crate is built from leaves the
+    /// key, a package of a registry or one the crate is not built from enters
+    /// it, or a package outside the copy is keyed as if the copy held it.
+    #[test]
+    fn the_key_covers_every_package_of_the_tree_the_crate_is_built_from() {
+        let tree = Path::new("/stage/tree");
+        let metadata = json!({
+            "packages": [
+                {"id": "bodies", "manifest_path": "/stage/tree/bodies/Cargo.toml", "source": null},
+                {"id": "bytes", "manifest_path": "/stage/tree/libs/bytes/Cargo.toml", "source": null},
+                {"id": "other", "manifest_path": "/stage/tree/other/Cargo.toml", "source": null},
+                {
+                    "id": "serde",
+                    "manifest_path": "/home/someone/.cargo/registry/serde/Cargo.toml",
+                    "source": "registry+https://github.com/rust-lang/crates.io-index"
+                }
+            ],
+            "resolve": {"nodes": [
+                {"id": "bodies", "deps": [{"pkg": "bytes"}, {"pkg": "serde"}]},
+                {"id": "bytes", "deps": []},
+                {"id": "other", "deps": []},
+                {"id": "serde", "deps": []}
+            ]}
+        });
+        assert_eq!(
+            local_packages(&metadata, &tree.join("bodies"), tree),
+            Some(BTreeSet::from([
+                PathBuf::from("bodies"),
+                PathBuf::from("libs/bytes")
+            ]))
+        );
+        let mut outside = metadata.clone();
+        outside["packages"][1]["manifest_path"] = json!("/elsewhere/bytes/Cargo.toml");
+        assert_eq!(
+            local_packages(&outside, &tree.join("bodies"), tree),
+            None,
+            "a package outside the copy is in no key"
+        );
+    }
+
+    /// Turns red if a document no implementation names leaves the list, or an
+    /// implementation is listed otherwise than `<document> <lane> <crate> <type>`.
+    #[test]
+    fn the_list_names_each_implementation_and_each_seam_none_implements() {
+        let manifest = parse(&example().to_string()).expect("a manifest");
+        let implementations = implementations_of(&manifest);
+        let documents = BTreeSet::from([
+            "seams/link_rx.scxml".to_string(),
+            "seams/link_tx.scxml".to_string(),
+        ]);
+        assert_eq!(
+            listing(&documents, &implementations),
+            [
+                "seams/link_rx.scxml",
+                "seams/link_tx.scxml rust bodies CopyingLinkTx"
+            ]
+        );
+    }
+
+    /// Kani reports a harness successful whose cover nothing reaches. Turns
+    /// red if such a run is read as covered, or a harness Kani did not run is
+    /// read as held.
+    #[test]
+    fn each_verdict_is_read_from_its_harness_and_every_cover() {
+        let printed = "\
+Checking harness m::sce_seam_proof::init...
+ ** 2 of 2 cover properties satisfied
+VERIFICATION:- SUCCESSFUL
+Checking harness m::sce_seam_proof::operation_tx...
+Check 3: m::sce_seam_proof::operation_tx.cover.2
+\t - Status: UNSATISFIABLE
+\t - Description: \"tx answers `dropped`\"
+ ** 1 of 2 cover properties satisfied
+VERIFICATION:- SUCCESSFUL
+";
+        let harnesses = [
+            ("init".to_string(), "init".to_string()),
+            ("operation_tx".to_string(), "step tx".to_string()),
+            ("operation_rx".to_string(), "step rx".to_string()),
+        ];
+        assert_eq!(
+            verdicts(&kani::read_output(printed), &harnesses),
+            [
+                ("init".to_string(), None),
+                ("step tx".to_string(), None),
+                (
+                    "step rx".to_string(),
+                    Some("Kani checked no harness of it".to_string())
+                ),
+                (
+                    "covered".to_string(),
+                    Some(
+                        "not satisfied: operation_tx: tx answers `dropped`; operation_rx: not run"
+                            .to_string()
+                    )
+                ),
+            ]
+        );
+    }
+}

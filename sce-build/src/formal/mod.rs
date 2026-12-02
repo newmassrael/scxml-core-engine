@@ -23,6 +23,11 @@
 //!   models manifest declares: `sce-codegen formal theorems` (ADR 0179, D4
 //!   and D5).
 //! - [`proofs`]: the judge of a proofs manifest, by Verus (ADR 0115, D10 and D13).
+//! - [`kani`]: the one runner of Kani, and the reading of what it prints
+//!   (docs/adr/0170, D4 and D6).
+//! - [`seams`]: the judge of a seams manifest, every implementation of a seam
+//!   read against the completeness condition and proved by its generated
+//!   harness: `sce-codegen formal seams` (docs/adr/0170, D5 and D6).
 //! - [`isolation`]: the judge of what changes a check, commit by commit over
 //!   the ranges it is given (ADR 0115, D11).
 //! - [`document_model`]: the model of one document over Appendix D, which
@@ -79,6 +84,7 @@ pub mod document_model;
 pub mod error;
 pub mod inductive;
 pub mod isolation;
+pub mod kani;
 pub mod models;
 pub mod outside;
 pub mod paths;
@@ -89,6 +95,7 @@ pub mod replay;
 pub mod schedules;
 pub mod seam_model;
 pub mod seam_rule;
+pub mod seams;
 pub mod storm;
 pub mod theorems;
 pub mod tla_lex;
@@ -227,6 +234,117 @@ pub(crate) fn stage_modules(
         std::fs::write(into.join(name), text).map_err(copy_failed)?;
     }
     Ok(())
+}
+
+/// The status the shell that bounds a process leaves with when it cannot set
+/// the bound, before the tool runs.
+const BOUND_REFUSED: i32 = 125;
+
+/// What one process printed and how it ended.
+pub(crate) struct Ran {
+    pub(crate) status: Option<i32>,
+    pub(crate) stdout: String,
+    pub(crate) stderr: String,
+}
+
+/// Run `program` with `args`, its data and that of every process it starts
+/// bounded by `megabytes` (`ulimit -d`, which every process it starts
+/// inherits): tlapm and its back ends are run so, and Kani with the compiler and
+/// the checker it starts. `prepare` gives the run its directory and its
+/// environment; `tool` names the program where it cannot run.
+pub(crate) fn run_bounded(
+    tool: &str,
+    program: &std::path::Path,
+    args: &[String],
+    megabytes: u64,
+    prepare: impl FnOnce(&mut std::process::Command),
+) -> Result<Ran, FormalError> {
+    let kilobytes = megabytes.saturating_mul(1024);
+    let mut command = std::process::Command::new("/bin/sh");
+    command
+        .arg("-c")
+        .arg("ulimit -d \"$1\" || exit 125; shift; exec \"$@\"")
+        .arg("sce-formal")
+        .arg(kilobytes.to_string())
+        .arg(program)
+        .args(args)
+        .stdin(std::process::Stdio::null());
+    prepare(&mut command);
+    let output = command.output().map_err(|e| FormalError::ToolUnavailable {
+        tool: tool.to_string(),
+        detail: format!("cannot run {}: {e}", program.display()),
+    })?;
+    match output.status.code() {
+        Some(BOUND_REFUSED) => Err(FormalError::ToolUnavailable {
+            tool: "a bound on memory".to_string(),
+            detail: format!("the shell refused ulimit -d {kilobytes}"),
+        }),
+        Some(126 | 127) => Err(FormalError::ToolUnavailable {
+            tool: tool.to_string(),
+            detail: format!(
+                "{} could not be run: {}",
+                program.display(),
+                String::from_utf8_lossy(&output.stderr).trim()
+            ),
+        }),
+        status => Ok(Ran {
+            status,
+            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        }),
+    }
+}
+
+/// The root of the Git work tree that holds `manifest`, which the paths of a
+/// manifest are read from; `read_as` names the manifest in the refusal of one
+/// that is in no work tree.
+pub(crate) fn work_tree_root(
+    manifest: &std::path::Path,
+    read_as: &str,
+) -> Result<std::path::PathBuf, FormalError> {
+    let dir = manifest
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or(std::path::Path::new("."));
+    let ran = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["rev-parse", "--show-toplevel"])
+        .output()
+        .map_err(|e| FormalError::ToolUnavailable {
+            tool: "git".to_string(),
+            detail: format!(
+                "cannot run git to find the work tree of {}: {e}",
+                manifest.display()
+            ),
+        })?;
+    if !ran.status.success() {
+        return Err(FormalError::Declaration {
+            manifest: manifest.display().to_string(),
+            problems: vec![format!(
+                "is in no Git work tree, and {read_as} is read from the root of the one that holds it: {}",
+                String::from_utf8_lossy(&ran.stderr).trim()
+            )],
+        });
+    }
+    Ok(std::path::PathBuf::from(
+        String::from_utf8_lossy(&ran.stdout).trim(),
+    ))
+}
+
+/// Where the whole output of each run of `tool` is kept: `formal/<tool>` under
+/// the build's target directory, the one `CARGO_TARGET_DIR` names, or the work
+/// tree's `target` where it names none.
+pub(crate) fn log_dir_of(
+    root: &std::path::Path,
+    target: Option<&std::ffi::OsStr>,
+    tool: &str,
+) -> std::path::PathBuf {
+    target
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| root.join("target"))
+        .join("formal")
+        .join(tool)
 }
 
 impl Drop for WorkDir {

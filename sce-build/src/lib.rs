@@ -3538,18 +3538,30 @@ pub fn seam_contract_module_file(
     })
 }
 
-/// The Kani harness of `target`, an implementation of the seam at `path`
-/// (docs/adr/0170, D4, and the amendment of order step 3, items 1 and 3 to 7),
-/// read as [`seam_contract_module_file`] reads the seam: expanded, parsed, and
-/// held to every rule `generate` holds it to, its imports resolved as the Rust
-/// lane resolves them. `None` for a document that is no seam.
+/// A seam as the Rust lane reads it: what [`read_seam_rust`] hands its reader.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn seam_harness_file(
+struct SeamRust<'a> {
+    parsed: &'a forge::model::ParsedForge,
+    model: &'a forge::model::SeamModel,
+    imports: &'a [forge::generator::ImportContext],
+    base_dir: &'a Path,
+    /// What a refusal names the document by.
+    label: &'a str,
+    /// The document's text as it was read, expanded.
+    text: &'a str,
+}
+
+/// Read the seam at `path` as [`seam_contract_module_file`] reads it (expanded,
+/// parsed, and held to every rule `generate` holds it to), its imports resolved
+/// and enriched as the Rust lane resolves them, and answer what `read` reads of
+/// it. `None` for a document that is no seam.
+#[cfg(not(target_arch = "wasm32"))]
+fn read_seam_rust<R>(
     path: &Path,
     include_dirs: &[PathBuf],
     options: &ForgeCompileOptions,
-    target: &forge::generator::HarnessTarget,
-) -> Result<Option<String>, forge::error::Located<forge::error::ForgeError>> {
+    read: impl FnOnce(&SeamRust<'_>) -> Result<R, forge::error::Located<forge::error::ForgeError>>,
+) -> Result<Option<R>, forge::error::Located<forge::error::ForgeError>> {
     use forge::error::Located;
 
     let loaded = load_forge_source(path, include_dirs)?;
@@ -3567,12 +3579,6 @@ pub fn seam_harness_file(
     let language = generator::Language::Rust;
     compile_forge_from_parsed(&parsed, label, language, base_dir, options)
         .map_err(|err| loaded.positions.authored(err))?;
-    let template_base = locate_template_base().map_err(|missing| {
-        Located::in_file(
-            forge::error::ForgeError::from(forge::error::GenerateError::from(missing)),
-            label.diagnostic_label,
-        )
-    })?;
     let mut import_ctx = forge::generator::resolve_imports(&parsed.imports, &language, options)
         .map_err(|e| Located::in_file(e, label.diagnostic_label))?;
     validate_and_enrich_imports(
@@ -3584,17 +3590,85 @@ pub fn seam_harness_file(
         label.diagnostic_label,
     )
     .map_err(|err| loaded.positions.authored(err))?;
-    let enums = forge::seam::enumerations(&parsed, base_dir);
-    forge::generator::render_rust_seam_harness(
-        &template_base,
-        options,
+    read(&SeamRust {
+        parsed: &parsed,
         model,
-        &import_ctx,
-        &enums,
-        target,
-    )
+        imports: &import_ctx,
+        base_dir,
+        label: label.diagnostic_label,
+        text: loaded.text(),
+    })
     .map(Some)
-    .map_err(|err| Located::in_file(err, label.diagnostic_label))
+}
+
+/// What `sce-codegen formal seams` reads of a seam before it reads a body
+/// (docs/adr/0170, D6, and the amendment of order step 3, items 8 and 10): the
+/// names of its Rust unit, and every document its proof is a function of.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeamReading {
+    /// The names the rule reads a body by.
+    pub names: forge::generator::SeamRustNames,
+    /// The seam's text as it was read, by its path, then the text of each
+    /// document it imports, by its `src`.
+    pub documents: Vec<(String, String)>,
+}
+
+/// The seam at `path` as [`seam_harness_file`] reads it, and what a body of it
+/// is read and keyed by ([`SeamReading`]). `None` for a document that is no
+/// seam.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn seam_reading_file(
+    path: &Path,
+    include_dirs: &[PathBuf],
+    options: &ForgeCompileOptions,
+) -> Result<Option<SeamReading>, forge::error::Located<forge::error::ForgeError>> {
+    read_seam_rust(path, include_dirs, options, |seam| {
+        let mut documents = vec![(seam.label.to_string(), seam.text.to_string())];
+        for import in &seam.parsed.imports {
+            let source = forge::import_source::ImportSource::read(seam.base_dir, import)
+                .map_err(|e| forge::error::Located::in_file(e.into(), seam.label))?;
+            documents.push((import.src.clone(), source.content));
+        }
+        Ok(SeamReading {
+            names: forge::generator::seam_rust_names(seam.model, seam.imports),
+            documents,
+        })
+    })
+}
+
+/// The Kani harness of `target`, an implementation of the seam at `path`
+/// (docs/adr/0170, D4, and the amendment of order step 3, items 1 and 3 to 7),
+/// the seam read as `read_seam_rust` reads it: expanded, parsed, held to every
+/// rule `generate` holds it to, its imports resolved as the Rust lane resolves
+/// them. `None` for a document that is no seam.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn seam_harness_file(
+    path: &Path,
+    include_dirs: &[PathBuf],
+    options: &ForgeCompileOptions,
+    target: &forge::generator::HarnessTarget,
+) -> Result<Option<String>, forge::error::Located<forge::error::ForgeError>> {
+    use forge::error::Located;
+
+    read_seam_rust(path, include_dirs, options, |seam| {
+        let template_base = locate_template_base().map_err(|missing| {
+            Located::in_file(
+                forge::error::ForgeError::from(forge::error::GenerateError::from(missing)),
+                seam.label,
+            )
+        })?;
+        let enums = forge::seam::enumerations(seam.parsed, seam.base_dir);
+        forge::generator::render_rust_seam_harness(
+            &template_base,
+            options,
+            seam.model,
+            seam.imports,
+            &enums,
+            target,
+        )
+        .map_err(|err| Located::in_file(err, seam.label))
+    })
 }
 
 /// The roles of the elements of the codec at `path` — which a value presents and

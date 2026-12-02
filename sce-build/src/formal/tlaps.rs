@@ -43,7 +43,6 @@
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 
@@ -57,7 +56,7 @@ use super::tla_lex;
 use super::tlaps_skeleton::{self, Skeleton};
 use super::tlc;
 use super::toolchain::{self, TlapsOutput, TlapsPin};
-use super::{stage_modules, FormalError, MemoryLimit, WorkDir};
+use super::{run_bounded, stage_modules, FormalError, MemoryLimit, Ran, WorkDir};
 
 /// The version of this reading of tlapm's output, a part of every key: a
 /// reader that reads the same output otherwise is another key.
@@ -69,10 +68,6 @@ pub const PROCESS_FLOOR_MB: u64 = 1024;
 
 /// The megabytes `auto` sets aside for each process it runs at once.
 pub const AUTO_MB_PER_JOB: u64 = 4096;
-
-/// The status the shell that bounds a process leaves with when it cannot set
-/// the bound, before the tool runs.
-const BOUND_REFUSED: i32 = 125;
 
 /// What a run of tlapm prints when it ran out of the memory it was given:
 /// OCaml's runtime, the C library and the C++ one of a back end.
@@ -531,52 +526,14 @@ struct Prover<'a> {
 /// it could not be run.
 type Proved = Result<(Reading, String), FormalError>;
 
-/// What one process printed and how it ended.
-struct Ran {
-    status: Option<i32>,
-    stdout: String,
-    stderr: String,
-}
-
 impl Prover<'_> {
     /// Run the tool with `args` in `dir`, its data, and that of every
-    /// process it starts, bounded by the budget's megabytes (`ulimit -d`,
-    /// which every process the tool starts inherits).
+    /// process it starts, bounded by the budget's megabytes
+    /// ([`run_bounded`]).
     fn bounded(&self, dir: &Path, args: &[String]) -> Result<Ran, FormalError> {
-        let kilobytes = self.budget.megabytes.saturating_mul(1024);
-        let output = Command::new("/bin/sh")
-            .arg("-c")
-            .arg("ulimit -d \"$1\" || exit 125; shift; exec \"$@\"")
-            .arg("sce-tlaps")
-            .arg(kilobytes.to_string())
-            .arg(self.tool)
-            .args(args)
-            .current_dir(dir)
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|e| FormalError::ToolUnavailable {
-                tool: "TLAPS".to_string(),
-                detail: format!("cannot run {}: {e}", self.tool.display()),
-            })?;
-        match output.status.code() {
-            Some(BOUND_REFUSED) => Err(FormalError::ToolUnavailable {
-                tool: "a bound on memory".to_string(),
-                detail: format!("the shell refused ulimit -d {kilobytes}"),
-            }),
-            Some(126 | 127) => Err(FormalError::ToolUnavailable {
-                tool: "TLAPS".to_string(),
-                detail: format!(
-                    "{} could not be run: {}",
-                    self.tool.display(),
-                    String::from_utf8_lossy(&output.stderr).trim()
-                ),
-            }),
-            status => Ok(Ran {
-                status,
-                stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-                stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-            }),
-        }
+        run_bounded("TLAPS", self.tool, args, self.budget.megabytes, |command| {
+            command.current_dir(dir);
+        })
     }
 
     /// Run tlapm on one module, in a directory of its own staged with the
