@@ -783,6 +783,13 @@ impl ViewList<'_> {
     }
 }
 
+/// The most entries a list of a view holds: a
+/// [`ListView`](sce_forge_runtime::view::ListView) counts them in a
+/// `u32`. A list the protocol bounds past it, or by nothing, is refused past
+/// it with `TooManyElements`, by the printed scan as by the table's walker,
+/// so the two forms of a view refuse one set of frames (docs/adr/0180, D2).
+const VIEW_LIST_MOST: u64 = u32::MAX as u64;
+
 /// What the scan of any list begins with: the frame from the list's first
 /// entry on, which is what the walk reads from, and the entry count.
 const SCAN_OPEN: &str = "let _rest = cursor.rest();\n            \
@@ -807,11 +814,14 @@ const SCAN_COUNT: &str = "_count += u32::from(!cursor.failed());";
 /// (docs/adr/0077 §2), and a list read to the end of the frame refuses the
 /// entry past its bound before it reads it, as the eager decode does: a frame
 /// cut short there is refused for its count, not for its missing bytes. A view
-/// stores no entry, so it reads to the bound and no capacity holds it (§7).
+/// stores no entry, so it reads to the bound and no capacity holds it (§7);
+/// its list counts the entries in a `u32`, so the bound is met with
+/// [`VIEW_LIST_MOST`], as the table's walker meets it (docs/adr/0180, D2).
 pub(super) fn repeat_decode_stmt(list: &ViewList) -> String {
     use crate::generator::Language;
     let field = list.field;
-    let max_count = crate::forge::codec_totality::list_bound(field, list.fields);
+    let max_count = crate::forge::codec_totality::list_bound(field, list.fields)
+        .map_or(VIEW_LIST_MOST, |most| most.min(VIEW_LIST_MOST));
     let id = list.id();
     let entry = list.entry;
     let decode_arg = list.decode_arg;
@@ -834,17 +844,13 @@ pub(super) fn repeat_decode_stmt(list: &ViewList) -> String {
         } else {
             format!("{call};")
         };
-        // A list the protocol bounds by nothing has no entry past its bound
-        // (docs/adr/0077 §7).
-        let past = max_count
-            .map(|max_count| {
-                format!(
-                    "if _count == {max_count} {{\n{indent}        \
-                         cursor.fail(CodecError::TooManyElements);\n{indent}    \
-                     }}\n{indent}    "
-                )
-            })
-            .unwrap_or_default();
+        // A list the protocol bounds by nothing is bounded by what its count
+        // holds (`VIEW_LIST_MOST`).
+        let past = format!(
+            "if _count == {max_count} {{\n{indent}        \
+                 cursor.fail(CodecError::TooManyElements);\n{indent}    \
+             }}\n{indent}    "
+        );
         // The loop is left where the frame has failed, so a count read before
         // the refusal makes no loop of reads that read nothing (docs/adr/0128).
         format!(
@@ -865,12 +871,13 @@ pub(super) fn repeat_decode_stmt(list: &ViewList) -> String {
                 CountRef::LengthField(len_field) => {
                     let count = filters::to_snake_case(len_field.clone());
                     (
-                        super::repeat_count_guard(
+                        super::repeat_count_guard_within(
                             field,
                             list.fields,
                             &count,
                             Language::Rust,
                             "            ",
+                            Some(VIEW_LIST_MOST),
                         ),
                         format!("for _ in 0..{count}"),
                     )
@@ -897,12 +904,13 @@ pub(super) fn repeat_decode_stmt(list: &ViewList) -> String {
                     } else {
                         format!("let _n = {count};\n            ")
                     };
-                    let guard = super::repeat_count_guard(
+                    let guard = super::repeat_count_guard_within(
                         field,
                         list.fields,
                         "_n",
                         Language::Rust,
                         "            ",
+                        Some(VIEW_LIST_MOST),
                     );
                     (
                         rust_gated_head(&test, gated.then_some(count.as_str()), "_n"),
@@ -1606,5 +1614,66 @@ mod tests {
             entry_carriers_context(&codec("codec_chain_prev_carrier").fields),
             serde_json::json!({ "arms": [{ "place": 0, "id": "head" }] })
         );
+    }
+
+    /// The scan of the list `field` of the codec `m`, read at an entry point.
+    fn scan_of(m: &CodecModel, field: &CodecField) -> String {
+        repeat_decode_stmt(&ViewList {
+            field,
+            fields: &m.fields,
+            entry: "CodecRepeatElemView",
+            inputs: &[],
+            decode_arg: "",
+            law: None,
+            site: ReadSite::Entry,
+        })
+    }
+
+    /// A view's list counts its entries in a `u32`, so its scan refuses a
+    /// count past it, and an entry past it of a list read to the end of the
+    /// frame, as past the list's bound, the refusal the table's walker gives
+    /// (docs/adr/0180, D2); a list the protocol bounds within a `u32` is
+    /// refused past its own bound and no other.
+    #[test]
+    fn a_views_list_is_refused_past_the_entries_its_count_holds() {
+        let zbuf = codec("codec_zenoh_value_zbuf");
+        let slices = zbuf
+            .fields
+            .iter()
+            .find(|f| f.id == "slices")
+            .expect("codec_zenoh_value_zbuf declares slices");
+        let scan = scan_of(&zbuf, slices);
+        assert!(
+            scan.contains(
+                "if _n > 4294967295 {\n                cursor.fail(CodecError::TooManyElements);"
+            ),
+            "a count of a u64 past a u32 is read as entries:\n{scan}"
+        );
+
+        let to_end = codec("codec_until_eof_basic");
+        let msgs = to_end
+            .fields
+            .iter()
+            .find(|f| f.id == "msgs")
+            .expect("codec_until_eof_basic declares msgs");
+        let scan = scan_of(&to_end, msgs);
+        assert!(scan.contains("if _count == 64 {"), "{scan}");
+        assert!(!scan.contains("4294967295"), "{scan}");
+        let mut unbounded = msgs.clone();
+        unbounded.max_count = None;
+        let scan = scan_of(&to_end, &unbounded);
+        assert!(
+            scan.contains("if _count == 4294967295 {"),
+            "a list read to the end of the frame is read past a u32 of entries:\n{scan}"
+        );
+
+        let counted = codec("codec_repeat_unconditional_count");
+        let links = counted
+            .fields
+            .iter()
+            .find(|f| f.id == "links")
+            .expect("codec_repeat_unconditional_count declares links");
+        let scan = scan_of(&counted, links);
+        assert!(!scan.contains("4294967295"), "{scan}");
     }
 }

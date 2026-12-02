@@ -942,7 +942,7 @@ const fn check_row(rows: &[CodecRow], at: usize, value: Layout) {
                 "a list held below its bound has entries the walker's frame holds"
             );
             if let Held::Span { args } = held {
-                check_span(entry, bound, inputs, args, shown);
+                check_span(entry, inputs, args, shown);
             }
         }
     }
@@ -963,10 +963,11 @@ const fn check_row(rows: &[CodecRow], at: usize, value: Layout) {
     }
 }
 
-/// Check a list a view reads ([`Held::Span`]) of `entry`'s type within
-/// `bound`, each entry handed `inputs`, its walk starting with `args`
-/// values; `shown` where an entry fits the walker's frame.
-const fn check_span(entry: &CodecTable, bound: Bound, inputs: &[Bits], args: u8, shown: bool) {
+/// Check a list a view reads ([`Held::Span`]) of `entry`'s type, each entry
+/// handed `inputs`, its walk starting with `args` values; `shown` where an
+/// entry fits the walker's frame. Its count is a `u32` whatever its bound,
+/// and the walker refuses a list past it as one past its bound.
+const fn check_span(entry: &CodecTable, inputs: &[Bits], args: u8, shown: bool) {
     assert!(
         shown,
         "a list a view reads has entries the walker's frame holds"
@@ -974,10 +975,6 @@ const fn check_span(entry: &CodecTable, bound: Bound, inputs: &[Bits], args: u8,
     assert!(
         entry.decodable,
         "a list a view reads has entries a frame is read into"
-    );
-    assert!(
-        bound.most <= u32::MAX as u64,
-        "a list a view reads counts its entries in a u32"
     );
     assert!(
         args as usize == inputs.len(),

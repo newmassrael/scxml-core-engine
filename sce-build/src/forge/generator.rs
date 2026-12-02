@@ -12351,6 +12351,16 @@ pub(crate) fn rust_codec_laid_out(
         && rust_table::lower(m, imports).is_ok()
 }
 
+/// The places of a table's rows as the layout macro of the Rust template names
+/// them: each field's name and the type of its place (docs/adr/0180, D3).
+fn table_places(layout: &rust_table::Layout) -> Vec<serde_json::Value> {
+    layout
+        .places
+        .iter()
+        .map(|place| serde_json::json!({ "id": place.id, "ty": place.ty }))
+        .collect()
+}
+
 /// Whether the imported codec aliased `alias` has a Rust view with a `<'a>`
 /// lifetime (ADR 0049); reads [`ImportContext::codec_view_is_borrowed`].
 fn import_codec_view_borrowed(imports: &[ImportContext], alias: &str) -> bool {
@@ -19117,6 +19127,57 @@ fn render_codec(
         };
         let laid_out = matches!(layout, Some(Ok(_)));
         ctx.insert("table_route".into(), (laid_out && body_read.table).into());
+        // docs/adr/0180, D2: a view of its own (one that holds a list, an
+        // embedded body or a variant) is stated by the same rows at its own
+        // places, each field of the type the view's declaration names, and is
+        // read and written by its table where the value is.
+        let view_layout = if laid_out && emit_views && m.has_own_view() {
+            let declared_fields = ctx
+                .get("fields")
+                .and_then(serde_json::Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let declared = |id: &str| -> Option<String> {
+                declared_fields
+                    .iter()
+                    .find(|f| f.get("id").and_then(serde_json::Value::as_str) == Some(id))
+                    .and_then(|f| f.get("view_rs_type"))
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_string)
+            };
+            Some(
+                rust_table::lower_view(m, imports, &declared)
+                    .expect("the rows that state a codec's owned type state its view"),
+            )
+        } else {
+            None
+        };
+        ctx.insert(
+            "view_table_route".into(),
+            (view_layout.is_some() && body_read.table).into(),
+        );
+        if let Some(view) = view_layout {
+            let (generics, frame, lends) = if codec_self_view_borrowed(m, imports) {
+                ("<'a>", "'a", "<'a>")
+            } else {
+                ("", "'f", "<'f>")
+            };
+            ctx.insert(
+                "view_table_layout".into(),
+                serde_json::json!({
+                    "codec": m.name,
+                    "view": true,
+                    "owned": false,
+                    "generics": generics,
+                    "args": generics,
+                    "lends": lends,
+                    "frame": frame,
+                    "form": format!("{}::TableForm::View", rust_table::RUNTIME_TABLE),
+                    "rows": view.rows,
+                    "places": table_places(&view),
+                }),
+            );
+        }
         // docs/adr/0180, D1: why no table states the codec, said from what the
         // codec is whatever the build's lists, a codec it holds counted as one
         // a table states, since one that is not says why in its own unit.
@@ -19163,22 +19224,22 @@ fn render_codec(
                     "\"\"".to_string(),
                 )
             };
-            let places: Vec<serde_json::Value> = layout
-                .places
-                .iter()
-                .map(|place| serde_json::json!({ "id": place.id, "ty": place.ty }))
-                .collect();
             ctx.insert(
                 "table_layout".into(),
                 serde_json::json!({
                     "codec": m.name,
+                    "view": false,
                     "owned": self_borrowed,
                     "generics": generics,
                     "args": args,
                     "lends": lends,
-                    "profile": profile,
+                    "frame": "'f",
+                    "form": format!(
+                        "{}::TableForm::Owned {{ profile: {profile} }}",
+                        rust_table::RUNTIME_TABLE
+                    ),
                     "rows": layout.rows,
-                    "places": places,
+                    "places": table_places(&layout),
                 }),
             );
         }
@@ -26831,17 +26892,30 @@ fn repeat_count_guard(
     lang: crate::generator::Language,
     indent: &str,
 ) -> String {
+    repeat_count_guard_within(field, fields, count, lang, indent, None)
+}
+
+/// [`repeat_count_guard`] of a list held in a type that counts to `most` at
+/// most, where `most` is `Some`: a count past it is refused as one past the
+/// list's bound ([`length_guard::Guard::within`]).
+fn repeat_count_guard_within(
+    field: &CodecField,
+    fields: &[CodecField],
+    count: &str,
+    lang: crate::generator::Language,
+    indent: &str,
+    most: Option<u64>,
+) -> String {
     let Some(name) = length_guard::repeat_count_field(field) else {
         return String::new();
     };
-    length_guard::Guard::of(field, fields)
-        .expect("a repeat has a count bound")
-        .stmt(
-            lang,
-            count,
-            length_guard::carried_held(name, fields, lang),
-            indent,
-        )
+    let guard = length_guard::Guard::of(field, fields).expect("a repeat has a count bound");
+    most.map_or(guard, |most| guard.within(most)).stmt(
+        lang,
+        count,
+        length_guard::carried_held(name, fields, lang),
+        indent,
+    )
 }
 
 /// The check, inside an until-the-end repeat's loop, that the entry about to

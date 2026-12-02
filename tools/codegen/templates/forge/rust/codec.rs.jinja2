@@ -1048,10 +1048,16 @@ impl{{ view_lifetime }} {{ struct_name }}View{{ view_lifetime }} {
 {% endif %}
 {% endif %}
     pub fn read_with{{ form }}{{ view_hook_generics }}(cursor: &mut SceReader<{{ view_hook_cursor_lifetime }}>{{ params_after_first_arg }}{{ dispatch_tag_param_decl }}, _hook: &mut H) -> Self {
+{% if view_table_route %}
+{# docs/adr/0180, D3: the view is read by its table, which reaches no chain,
+   so the hook is shown nothing. #}
+        ::sce_forge_runtime::table::read(cursor)
+{% else %}
 {% set view_decode = true %}
 {% with fields = (held_fields if form else fields), wire_fields = (held_wire_fields if form else wire_fields), site_suffix = form %}
 {% include '_macros/forge_rust_codec_decode_body.jinja2' %}
 {% endwith %}
+{% endif %}
     }
 
 {% endfor %}
@@ -1138,7 +1144,11 @@ impl{{ view_lifetime }} {{ struct_name }}View{{ view_lifetime }} {
     /// not passed on as it came.
 {% if encode_may_fail %}
     pub fn encode<S: SceSink>(&self, w: &mut S{{ encode_params_after_first_arg }}) -> Result<(), CodecError> where CodecError: From<S::Error> {
+{% if view_table_route %}
+        ::sce_forge_runtime::table::write(self, w)
+{% else %}
         {{ struct_name }}Wire::encode_source(self, w{{ encode_args_with_comma }})
+{% endif %}
     }
 
     /// Heap-backed convenience facade over [`Self::encode`], which refuses a
@@ -1152,7 +1162,11 @@ impl{{ view_lifetime }} {{ struct_name }}View{{ view_lifetime }} {
     }
 {% else %}
     pub fn encode<S: SceSink>(&self, w: &mut S{{ encode_params_after_first_arg }}) -> Result<(), S::Error> {
+{% if view_table_route %}
+        ::sce_forge_runtime::table::write_total(self, w)
+{% else %}
         {{ struct_name }}Wire::encode_source(self, w{{ encode_args_with_comma }})
+{% endif %}
     }
 
     /// Heap-backed convenience facade over [`Self::encode`], which refuses no
@@ -1169,6 +1183,11 @@ impl{{ view_lifetime }} {{ struct_name }}View{{ view_lifetime }} {
 {{ flags.accessors(fields, false) }}
 {% endif %}
 }
+{# docs/adr/0180, D2: the table of the view's layout, where the value has one. #}
+{% if view_table_layout is defined %}
+
+{{ layout_table.layout(struct_name ~ "View", view_table_layout, document_digest) }}
+{% endif %}
 {# docs/adr/0130 §1: a codec that is one variant dispatching on a peeked byte,
     with no field of its own and no argument to any read, is the head of a frame
     a sequence holds one after another (a batch's network messages), and is read

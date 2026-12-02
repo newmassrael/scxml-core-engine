@@ -1680,6 +1680,116 @@ fn a_list_a_view_reads_whose_run_lacks_its_count_is_refused() {
     assert_eq!(refused(&value), CodecError::InconsistentSource);
 }
 
+/// An entry of one byte of a list a view reads.
+#[repr(C)]
+#[derive(Debug, Clone, PartialEq)]
+struct Tick {
+    v: u8,
+}
+
+const TICK_ROWS: [CodecRow; 1] = [CodecRow::new(
+    offset_of!(Tick, v),
+    fixed(1, Order::Big, u8::SCALAR),
+)];
+const TICK: CodecTable = CodecTable::new(
+    TableKey {
+        document: DOCUMENT,
+        codec: "Tick",
+        form: TableForm::View,
+    },
+    size_of::<Tick>(),
+    align_of::<Tick>(),
+    &TICK_ROWS,
+);
+laid_out!(Tick, TICK);
+
+/// The walk of a list of [`Tick`]s.
+struct TickWalk;
+
+impl crate::view::ListWalk<0> for TickWalk {
+    type Entry<'b> = Tick;
+
+    fn read<'b>(reader: &mut SceReader<'b>, _args: &[u8; 0]) -> Tick {
+        Tick {
+            v: reader.take_slice(1).first().copied().unwrap_or(0),
+        }
+    }
+
+    fn advance(_entry: &Tick, _args: &mut [u8; 0]) {}
+}
+
+type Ticks<'f> = crate::view::ListView<'f, TickWalk, 0>;
+
+/// A view of a ZInt that counts the ticks after it, a list that states no
+/// bound.
+#[repr(C)]
+#[derive(Debug, PartialEq)]
+struct Tally<'f> {
+    count: u64,
+    ticks: Ticks<'f>,
+}
+
+const TICKS_COUNT: [Derivation; 1] = [Derivation {
+    shift: 0,
+    width: 64,
+    from: DerivedFrom::Count(1),
+}];
+const TALLY_ROWS: [CodecRow; 2] = [
+    CodecRow::new(
+        offset_of!(Tally<'static>, count),
+        Form::ZInt {
+            bits: 64,
+            into: Some(u64::SCALAR),
+        },
+    )
+    .keeping(0)
+    .deriving(&TICKS_COUNT),
+    CodecRow::new(
+        offset_of!(Tally<'static>, ticks),
+        Form::List {
+            entry: &TICK,
+            count: kept(0),
+            bound: Bound::new(0, u64::MAX),
+            held: <Ticks<'static> as StatedContainer>::HELD,
+            inputs: &[],
+        },
+    ),
+];
+const TALLY: CodecTable = CodecTable::new(
+    TableKey {
+        document: DOCUMENT,
+        codec: "Tally",
+        form: TableForm::View,
+    },
+    size_of::<Tally<'static>>(),
+    align_of::<Tally<'static>>(),
+    &TALLY_ROWS,
+);
+impl Sealed for Tally<'_> {}
+// SAFETY: as `laid_out!`'s.
+unsafe impl TableType for Tally<'_> {
+    const TABLE: &'static CodecTable = &TALLY;
+}
+// SAFETY: the list's run borrows the frame of `'f`.
+unsafe impl<'f> TableLayout<'f> for Tally<'f> {}
+
+// A list a view reads counts its entries in a `u32` whatever its bound: a
+// count past it is refused as a list past its bound, before an entry is read.
+#[test]
+fn a_list_a_view_reads_past_a_u32_of_entries_is_refused() {
+    // 2^32 as a ZInt, then one entry.
+    let mut reader = SceReader::new(&[0x80, 0x80, 0x80, 0x80, 0x10, 7]);
+    let view: Tally<'_> = read(&mut reader);
+    assert_eq!(reader.verdict(), Err(CodecError::TooManyElements));
+    assert!(view.ticks.is_empty());
+
+    let mut reader = SceReader::new(&[1, 7]);
+    let view: Tally<'_> = read(&mut reader);
+    assert_eq!(reader.verdict(), Ok(()));
+    assert_eq!(view.ticks.get(0), Some(Tick { v: 7 }));
+    round_trips(&view, &[1, 7]);
+}
+
 // ── the heap storage ────────────────────────────────────────────────────────
 
 #[cfg(feature = "alloc")]

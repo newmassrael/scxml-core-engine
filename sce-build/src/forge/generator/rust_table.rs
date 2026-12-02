@@ -15,6 +15,11 @@
 //! states no layout. Each row's place is named twice, by its offset and by the
 //! type its form writes ([`Place`]), so a value whose field is not of that
 //! type is a build error where the table is made.
+//!
+//! The owned type and the view are two types of one wire, so their tables are
+//! one lowering whose rows differ only in the places' types ([`TypeStated`]):
+//! a view holds its byte strings and texts as the frame's, its bodies as their
+//! views and its lists as spans of the frame (docs/adr/0180, D2).
 
 use super::*;
 use crate::forge::codec_roles::ElementId;
@@ -50,6 +55,16 @@ pub(crate) struct Layout {
     pub(crate) places: Vec<Place>,
 }
 
+/// Which type of a codec a table states (docs/adr/0180, D2).
+pub(crate) enum TypeStated<'t> {
+    /// The owned type, at the profile `S` of its impl.
+    Owned,
+    /// The view a frame is read as: the type of each field as the view's
+    /// declaration names it, by the field's name, an `Option` where it is
+    /// gated.
+    View(&'t dyn Fn(&str) -> Option<String>),
+}
+
 /// What a row of a field reads, before the field's gate, keep and derivations.
 enum RowRead {
     /// A number of `bytes` bytes in `order`, held as a value of `scalar`.
@@ -83,12 +98,36 @@ enum RowRead {
 /// `imports`, or why no table states it: a codec it holds is read by its table
 /// where its value states its layout in this build.
 pub(crate) fn lower(m: &CodecModel, imports: &[ImportContext]) -> Result<Layout, NotATable> {
-    lower_with(m, imports, &|alias: &str| {
+    lower_with(m, imports, &laid_out_in(imports), &TypeStated::Owned)
+}
+
+/// The table of the view of the positional codec `m`, whose imports are
+/// `imports`, each field of the type `declared` names it by in the view
+/// (`None` for a field the view does not hold), or why no table states it:
+/// where [`lower`] states the owned type, the same rows state the view. A
+/// body the view holds is read by the table of its own view.
+pub(crate) fn lower_view(
+    m: &CodecModel,
+    imports: &[ImportContext],
+    declared: &dyn Fn(&str) -> Option<String>,
+) -> Result<Layout, NotATable> {
+    lower_with(
+        m,
+        imports,
+        &laid_out_in(imports),
+        &TypeStated::View(declared),
+    )
+}
+
+/// Whether the codec imported as an alias of `imports` states its layout in
+/// the build it is generated in ([`ImportContext::rust_laid_out`]).
+fn laid_out_in(imports: &[ImportContext]) -> impl Fn(&str) -> bool + '_ {
+    |alias: &str| {
         imports
             .iter()
             .find(|i| i.alias == alias)
             .is_some_and(|i| i.rust_laid_out)
-    })
+    }
 }
 
 /// Why no table states the forms of `m` whatever its build's lists, or `None`
@@ -96,15 +135,16 @@ pub(crate) fn lower(m: &CodecModel, imports: &[ImportContext]) -> Result<Layout,
 /// it holds is counted as one a table states: one that is not says why in its
 /// own unit, and whether it is one in a build depends on that build's lists.
 pub(crate) fn why_not_a_table(m: &CodecModel, imports: &[ImportContext]) -> Option<NotATable> {
-    lower_with(m, imports, &|_: &str| true).err()
+    lower_with(m, imports, &|_: &str| true, &TypeStated::Owned).err()
 }
 
-/// [`lower`], a codec it holds, by its alias, read by its table where `held`
-/// says its value states its layout.
+/// [`lower`] of the type `stated`, a codec it holds, by its alias, read by
+/// its table where `held` says its value states its layout.
 fn lower_with(
     m: &CodecModel,
     imports: &[ImportContext],
     held: &dyn Fn(&str) -> bool,
+    stated: &TypeStated<'_>,
 ) -> Result<Layout, NotATable> {
     let no = |why: String| Err(NotATable(why));
     if m.encoding != CodecEncoding::Positional {
@@ -158,18 +198,36 @@ fn lower_with(
             Some(predicate) => Some(clauses(m, at, predicate)?),
             None => None,
         };
-        let (owned, _) = rust_owned_field_keys(f, m, &plan.roles, imports, &l, false, None)
-            .map_err(|e| NotATable(format!("the field `{}` has no owned type: {e}", f.id)))?;
+        let declared = match stated {
+            TypeStated::Owned => {
+                rust_owned_field_keys(f, m, &plan.roles, imports, &l, false, None)
+                    .map_err(|e| NotATable(format!("the field `{}` has no owned type: {e}", f.id)))?
+                    .0
+            }
+            TypeStated::View(declared) => declared(&l.codec_field_id(&f.id))
+                .ok_or_else(|| NotATable(format!("the view holds no field `{}`", f.id)))?,
+        };
         let inner = if gate.is_some() {
-            owned
+            declared
                 .strip_prefix("Option<")
                 .and_then(|held| held.strip_suffix('>'))
-                .unwrap_or(&owned)
+                .unwrap_or(&declared)
                 .to_string()
         } else {
-            owned.clone()
+            declared.clone()
         };
-        let (read, counted) = read_of(m, imports, &plan, &l, f, &inner, held)?;
+        let (read, counted) = read_of(
+            FieldOf {
+                m,
+                imports,
+                plan: &plan,
+                l: &l,
+                f,
+            },
+            &inner,
+            held,
+            stated,
+        )?;
         if let Some(counted) = &counted {
             let Some(carrier) = index(&counted.field) else {
                 return no(format!("the count of `{}` names no field", f.id));
@@ -451,19 +509,33 @@ fn gate_of(clauses: &[GateClause], slot: &dyn Fn(usize) -> usize) -> String {
     }
 }
 
-/// How the row of the field `f` of `m`, whose place holds `inner` where the
-/// field is present, reads the field, and the number its count is read off; a
-/// codec the field holds, by its alias, is read by its table where `laid_out`
-/// says its value states its layout.
+/// A field of a codec, with what its row is lowered from: the codec, its
+/// imports, its plan and the language's names.
+struct FieldOf<'r, 'm> {
+    m: &'r CodecModel,
+    imports: &'r [ImportContext],
+    plan: &'r EncodePlan<'m>,
+    l: &'r LangCtx,
+    f: &'r CodecField,
+}
+
+/// How the row of the field `at.f`, whose place in the type `stated` holds
+/// `inner` where the field is present, reads the field, and the number its
+/// count is read off; a codec the field holds, by its alias, is read by its
+/// table where `laid_out` says its value states its layout.
 fn read_of(
-    m: &CodecModel,
-    imports: &[ImportContext],
-    plan: &EncodePlan<'_>,
-    l: &LangCtx,
-    f: &CodecField,
+    at: FieldOf<'_, '_>,
     inner: &str,
     laid_out: &dyn Fn(&str) -> bool,
+    stated: &TypeStated<'_>,
 ) -> Result<(RowRead, Option<Counted>), NotATable> {
+    let FieldOf {
+        m,
+        imports,
+        plan,
+        l,
+        f,
+    } = at;
     let no = |why: String| Err(NotATable(why));
     match &f.bit_size {
         BitSize::Fixed { bits } => {
@@ -552,19 +624,27 @@ fn read_of(
             {
                 return no(format!("the length of `{}` is offset past a byte", f.id));
             }
-            let tag = rust_storage_tag(&m.name, &f.id);
-            let (states, constant) = if text {
-                ("StatesStr", "STR")
-            } else {
-                ("StatesBytes", "BYTES")
+            // The owned type holds it as its profile states it; a view holds
+            // the frame's, which states itself.
+            let held = match stated {
+                TypeStated::Owned => {
+                    let tag = rust_storage_tag(&m.name, &f.id);
+                    let (states, constant) = if text {
+                        ("StatesStr", "STR")
+                    } else {
+                        ("StatesBytes", "BYTES")
+                    };
+                    format!("<{STORAGE_PARAM} as {RUNTIME_TABLE}::{states}<{tag}>>::{constant}")
+                }
+                TypeStated::View(_) => {
+                    format!("<{inner} as {RUNTIME_TABLE}::StatedContainer>::HELD")
+                }
             };
             Ok((
                 RowRead::String {
                     text,
                     bound: bound(crate::forge::encode_plan::byte_bound(f, &m.fields)),
-                    held: format!(
-                        "<{STORAGE_PARAM} as {RUNTIME_TABLE}::{states}<{tag}>>::{constant}"
-                    ),
+                    held,
                 },
                 counted,
             ))
@@ -602,8 +682,30 @@ fn read_of(
                     f.id
                 ));
             }
-            let (entry, _) = rust_owned_list_entry(f, &m.name, imports, l, false)
-                .map_err(|e| NotATable(format!("the list `{}` has no entry type: {e}", f.id)))?;
+            let no_entry =
+                |e: ForgeError| NotATable(format!("the list `{}` has no entry type: {e}", f.id));
+            // The owned type holds its entries owned, in the list its profile
+            // states; a view holds them as the span of the frame they were
+            // read from, each read again as its entry's view.
+            let (entry, held) = match stated {
+                TypeStated::Owned => {
+                    let (entry, _) =
+                        rust_owned_list_entry(f, &m.name, imports, l, false).map_err(no_entry)?;
+                    let tag = rust_storage_tag(&m.name, &f.id);
+                    (
+                        entry,
+                        format!("<{STORAGE_PARAM} as {RUNTIME_TABLE}::StatesList<{tag}>>::LIST"),
+                    )
+                }
+                TypeStated::View(_) => {
+                    let body = resolve_repeat_body_type(&m.name, alias, imports, l.lang)
+                        .map_err(no_entry)?;
+                    (
+                        rust_view::view_type(imports, alias, &body),
+                        format!("<{inner} as {RUNTIME_TABLE}::StatedContainer>::HELD"),
+                    )
+                }
+            };
             let counted = match count_ref {
                 CountRef::LengthField(reference) => Some(Counted::of(m, reference)?),
                 CountRef::UntilEof => {
@@ -616,12 +718,11 @@ fn read_of(
                     None
                 }
             };
-            let tag = rust_storage_tag(&m.name, &f.id);
             Ok((
                 RowRead::List {
                     entry: format!("<{entry} as {RUNTIME_TABLE}::TableType>::TABLE"),
                     bound: bound(crate::forge::encode_plan::list_bound(f, &m.fields)),
-                    held: format!("<{STORAGE_PARAM} as {RUNTIME_TABLE}::StatesList<{tag}>>::LIST"),
+                    held,
                 },
                 counted,
             ))
@@ -879,6 +980,58 @@ mod tests {
             layout.rows[4].contains(&format!("{t}::Form::Bytes {{ count: {t}::Count::Rest, ")),
             "{}",
             layout.rows[4]
+        );
+    }
+
+    /// The view of the same codec is the same rows at the view's own places:
+    /// its text and its bytes are the frame's, each stating itself, and every
+    /// other row is the owned type's.
+    #[test]
+    fn a_view_is_the_owned_types_rows_at_its_own_places() {
+        let model = model_of("", FORMS);
+        let text = format!("{RUNTIME_CODEC}::Text<'a, 64>");
+        let bytes = format!("{RUNTIME_CODEC}::Bytes<'a, 32>");
+        let declared = |id: &str| -> Option<String> {
+            Some(match id {
+                "header" => "u8".to_string(),
+                "id" => "Option<u32>".to_string(),
+                "name_len" => "u16".to_string(),
+                "name" => text.clone(),
+                "rest" => bytes.clone(),
+                _ => return None,
+            })
+        };
+        let view = lower_view(&model, &[], &declared).expect("a table states the view");
+        let owned = lower(&model, &[]).expect("a table states the codec");
+        let types: Vec<&str> = view.places.iter().map(|p| p.ty.as_str()).collect();
+        let maybe = format!("{RUNTIME_CODEC}::Maybe<u32>");
+        assert_eq!(
+            types,
+            ["u8", maybe.as_str(), "u16", text.as_str(), bytes.as_str()]
+        );
+        assert_eq!(view.rows[..3], owned.rows[..3]);
+        let t = RUNTIME_TABLE;
+        assert!(
+            view.rows[3].ends_with(&format!("held: <{text} as {t}::StatedContainer>::HELD }})")),
+            "{}",
+            view.rows[3]
+        );
+        assert!(
+            view.rows[4].ends_with(&format!(
+                "held: <{bytes} as {t}::StatedContainer>::HELD }})"
+            )),
+            "{}",
+            view.rows[4]
+        );
+    }
+
+    /// A view that declares no field the codec has states no layout: its
+    /// table would leave the field out.
+    #[test]
+    fn a_view_that_holds_no_field_of_its_codec_is_no_table() {
+        assert_eq!(
+            lower_view(&model_of("", FORMS), &[], &|_: &str| None),
+            Err(NotATable("the view holds no field `header`".into()))
         );
     }
 

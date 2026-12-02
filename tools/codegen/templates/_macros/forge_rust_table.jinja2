@@ -11,7 +11,9 @@
     a value that is not what its table states is a build error where the table
     is made. `value_type` is
     the value as the module names it, at the profile `S` where it takes one
-    (`table.owned`). #}
+    (`table.owned`), or the view a frame is read as (`table.view`), which
+    borrows the frame of its own lifetime (`table.frame`); `table.form` is
+    the form its key names. #}
 {%- macro layout(value_type, table, document) %}
 #[allow(dead_code)]
 impl{{ table.generics }} {{ value_type }}{{ table.args }} {
@@ -43,7 +45,7 @@ unsafe impl{{ table.generics }} ::sce_forge_runtime::table::TableType for {{ val
             ::sce_forge_runtime::table::TableKey {
                 document: {{ document if document else "0" }},
                 codec: "{{ table.codec }}",
-                form: ::sce_forge_runtime::table::TableForm::Owned { profile: {{ table.profile }} },
+                form: {{ table.form }},
             },
             ::core::mem::size_of::<Self>(),
             ::core::mem::align_of::<Self>(),
@@ -52,7 +54,14 @@ unsafe impl{{ table.generics }} ::sce_forge_runtime::table::TableType for {{ val
     };
 }
 
-{% if table.owned %}
+{% if table.view and table.args %}
+// SAFETY: every place the table writes as lent is a byte string, a text or a
+// list of the view, here and in each view it holds, which borrows the frame of
+// `{{ table.frame }}`, the view's own lifetime.
+{% elif table.view %}
+// SAFETY: the view holds no byte string, text or list, here or in a view it
+// holds, so its table writes no place as lent.
+{% elif table.owned %}
 // SAFETY: every place the table writes as lent is a byte string or a text of
 // the profile `S`, here and in each codec the value holds, and `S` takes a
 // frame of `'f` (`LendsFor<'f>`).
@@ -60,5 +69,5 @@ unsafe impl{{ table.generics }} ::sce_forge_runtime::table::TableType for {{ val
 // SAFETY: the value holds no byte string, text or list, here or in a codec it
 // holds, so its table writes no place as lent.
 {% endif %}
-unsafe impl{{ table.lends }} ::sce_forge_runtime::table::TableLayout<'f> for {{ value_type }}{{ table.args }} {}
+unsafe impl{{ table.lends }} ::sce_forge_runtime::table::TableLayout<{{ table.frame }}> for {{ value_type }}{{ table.args }} {}
 {%- endmacro %}

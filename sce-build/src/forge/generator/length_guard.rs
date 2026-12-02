@@ -68,6 +68,24 @@ impl Guard {
         })
     }
 
+    /// This check met with `most`: a value past what the type the decode holds
+    /// it in counts is refused as one past the bound, as a view's list, which
+    /// counts its entries in a `u32`, refuses a count past it (docs/adr/0180,
+    /// D2). A carrier that cannot say more than `most` is checked as before.
+    pub(super) fn within(self, most: u64) -> Self {
+        let bound = LengthBound {
+            max: Some(self.bound.max.map_or(most, |max| max.min(most))),
+            ..self.bound
+        };
+        let (lo, hi) = bound.carried_range();
+        Self {
+            lo,
+            hi,
+            bound,
+            ..self
+        }
+    }
+
     /// Whether every length the guard accepts is at most `i32::MAX`, so the
     /// host's narrowest length type holds it without a check of its own.
     pub(super) fn fits_host(&self) -> bool {

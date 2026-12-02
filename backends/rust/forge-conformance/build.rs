@@ -963,7 +963,8 @@ fn owning_value(code: &str, name: &str) -> String {
 /// and `trees_tables.rs`, each the modules of its form that the codecs `laid_out`
 /// lays out and every module they name, read from `codes`; and one line for each
 /// such codec the sweeps drive, `table_differential!` in `differential.rs` and
-/// `table_round_trip!` in `round_trip.rs`, each beside the list of them.
+/// `table_round_trip!` in `round_trip.rs`, each beside the list of them, and a
+/// second `table_differential!` of the view of each that has one of its own.
 fn write_table_forms(
     dir: &Path,
     sweeps: &[SourceSweep],
@@ -1008,13 +1009,29 @@ fn write_table_forms(
     );
     let mut differential = format!("// Written by build.rs (Step 2b).\n{list}");
     let mut round_trip = differential.clone();
+    // A codec whose view is a type of its own lays the view out too, which is
+    // held to the printed view as the value is (docs/adr/0180, D2).
+    let views: Vec<String> = swept
+        .iter()
+        .filter(|sweep| sweep.view)
+        .map(|sweep| format!("{:?}", sweep.name))
+        .collect();
+    differential.push_str(&format!(
+        "/// The codecs of the catalog whose own view the table form lays out.\nconst VIEWS_LAID_OUT: &[&str] = &[{}];\n",
+        views.join(", ")
+    ));
     for sweep in &swept {
         let ty = sce_build::filters::to_pascal_case(sweep.name.clone());
         let (name, value) = (&sweep.name, &sweep.value);
         let (pool, seeds) = (sweep.pool(), sweep.seeds_literal());
         differential.push_str(&format!(
-            "table_differential!({name}, printed::{name}::{value}, printed::{name}::{ty}Wire, tables::{name}::{value}, &{pool:?}, vec![{seeds}]);\n"
+            "table_differential!({name}, {name}, printed::{name}::{value}, printed::{name}::{ty}Wire, tables::{name}::{value}, &{pool:?}, vec![{seeds}]);\n"
         ));
+        if sweep.view {
+            differential.push_str(&format!(
+                "table_differential!({name}_view, {name}, printed::{name}::{ty}View, printed::{name}::{ty}Wire, tables::{name}::{ty}View, &{pool:?}, vec![{seeds}]);\n"
+            ));
+        }
         let owning = codes
             .get(name.as_str())
             .map(|code| owning_value(code, name))

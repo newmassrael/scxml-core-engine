@@ -33,6 +33,21 @@
   with `--printed`, and a deployment takes the build's lists, stating its profile only where its tree states layouts;
   ADR 0155's printing is retired in this step, ahead of step 7, its cold codecs printed until their tables land. No
   row is a pad, a chain or a variant yet: a codec that needs one stays printed until step 5.
+- Step 4 built (2026-12-03): `Bytes` and `Text` are `Bounded` over `FrameBytes` and `FrameText`; a view of its own
+  is `#[repr(C)]` with each gated field a `Maybe`, and its lists are `ListView`s, which a row holds as
+  `Held::Span`; the generator prints the view's table beside the value's, the same rows at the view's places, and a
+  view reads and writes by it wherever the value does; `forge_table_differential` holds each such view of the
+  catalog to its printed form. Where the text left a shape open the code reads it this way: a view's list is read by
+  reading each entry into the walker's spare place and keeping the frame from the first entry, the count of entries
+  read whole and the inputs they were handed, and is written by reading each entry again from that run, a run that
+  holds fewer entries than its count refused as `InconsistentSource`; the count is a `u32`, so a count past it is
+  refused as one past the bound, whatever bound the list states, by the printed scan of a view as by the walker, so
+  the two forms refuse one set of frames; a codec is a table where each of its forms is
+  (D1), so a view of its own has a table wherever its value has one; an entry of a view's list too large for the
+  walker's spare place is refused by the table's own check where the build compiles, and that build names the codec
+  printed, the generator stating no layout of its own; a table reaches no chain until step 5, so a view read by its
+  table shows its hook nothing; `NonEmptyListView`, the list of a chain closed by an entry flag, is stated with the
+  chains in step 5.
 - Date: 2026-12-02
 - Supersedes: ADR 0155 (a cold codec is a table of its fields, read and written by one walker), which is the Rust
   backend's alone, so it is superseded whole rather than amended for one backend. Its decisions 2 and 3 (a value

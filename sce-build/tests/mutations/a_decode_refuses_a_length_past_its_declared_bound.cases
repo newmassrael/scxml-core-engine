@@ -29,8 +29,8 @@ mutation_oracles tests/forge/conformance/numerical_reference.json
 
 mutation_case "a length past its bound is accepted" <<'PY'
 edit("sce-build/src/forge/generator/length_guard.rs",
-     r'''        let above = self.hi.map(|hi| format!("{value} > {}", literal(hi)));''',
-     r'''        let above: Option<String> = None;''')
+     r'''        let above = self.hi.map(|hi| match (lang, held) {''',
+     r'''        let above = self.hi.filter(|_| false).map(|hi| match (lang, held) {''')
 PY
 
 mutation_case "a length one past its bound is accepted" <<'PY'
@@ -65,13 +65,15 @@ PY
 
 mutation_case "a list's count past its bound is not judged before its entries" <<'PY'
 edit("sce-build/src/forge/generator.rs",
-     r'''            length_guard::carried_held(name, fields, lang),
-            indent,
-        )''',
-     r'''            length_guard::carried_held(name, fields, lang),
-            indent,
-        )
-        .replace("if ", "if false && ")''')
+     r'''        length_guard::carried_held(name, fields, lang),
+        indent,
+    )
+}''',
+     r'''        length_guard::carried_held(name, fields, lang),
+        indent,
+    )
+    .replace("if ", "if false && ")
+}''')
 PY
 
 mutation_case "a list read to the end reads the entry past its bound" <<'PY'

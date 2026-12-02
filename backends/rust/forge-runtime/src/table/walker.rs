@@ -629,7 +629,8 @@ unsafe fn decode_list<'f>(
 /// as a printed view's scan reads them, and write the list at `place`: the
 /// frame's bytes from its first entry to the frame's end, the count of the
 /// entries read whole and the `args` values the entries were handed, which a
-/// walk of it starts with. Answers the count read.
+/// walk of it starts with. Answers the count read. The list counts its entries
+/// in a `u32`, so a count past it is refused as one past the bound.
 ///
 /// # Safety
 ///
@@ -644,6 +645,10 @@ unsafe fn decode_span<'f>(
     bound: Bound,
     (reader, handed, hook): EntryRead<'_, 'f>,
 ) -> u64 {
+    let most = bound.most.min(u64::from(u32::MAX));
+    if said.is_some_and(|n| n > most) {
+        reader.fail(CodecError::TooManyElements);
+    }
     let span = reader.rest();
     let mut read: u64 = 0;
     loop {
@@ -657,7 +662,7 @@ unsafe fn decode_span<'f>(
         if done {
             break;
         }
-        if said.is_none() && read >= bound.most {
+        if said.is_none() && read >= most {
             reader.fail(CodecError::TooManyElements);
             break;
         }

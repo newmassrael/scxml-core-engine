@@ -4978,3 +4978,32 @@ already names `BoundedList` (ADR 0180, step 3). What changes is a profile a cons
   the call compiles, as before.
 - `sce_forge_runtime::heapless` is still re-exported, for a generated bounded collection's backing and a content
   line's text.
+
+## A Rust view of its own is a table of its layout too (ADR 0180, step 4)
+
+Landing: the commits that add this section; the Rust goldens and generated trees are regenerated after them. Every
+Rust codec with a byte string, a text or a view changes a public type, so a consumer regenerates. What a codec reads,
+refuses and writes does not change, but for the one refusal the bullet on a view's list names.
+
+- **`Bytes` and `Text` hold the frame's runs in every build**: `Bytes<'a, MAX, MIN>` is
+  `Bounded<table::FrameBytes<'a>, MAX, MIN>` and `Text<'a, MAX, MIN>` is `Bounded<table::FrameText<'a>, MAX, MIN>`,
+  a pointer and a length `#[repr(C)]` in place of a slice and a `&str`. A value made by hand takes them by
+  `Bounded::try_from(slice)` or `Bounded::try_from(text)`, which answers `CodecError::LengthOutOfRange` outside
+  the bounds, where it called `Bounded::new(slice)`; code that read one by `into_inner()` reads `.as_slice()` or
+  `.as_str()`, and `into_inner()` answers the `FrameBytes` or `FrameText`, which deref to `[u8]` and `str`.
+  `into_lent`, `lent_bytes` and `lent_text` are gone: `as_bytes` and `as_text` answer what the last two did.
+- **A view of its own is `#[repr(C)]` and holds a gated field in `Maybe`**, as the value does since step 3: code that
+  wrote `view.id.map(..)` writes `view.id.as_option().map(..)`, and `view.id.is_none()`, `is_some` and
+  `into_option` read it as before. The parts a sender fills and a gate group's members keep `Option`; the step 3
+  section's "a view keeps `Option`" no longer holds.
+- **A view's list is a `ListView` laid out `#[repr(C)]`**: the frame's run of its entries, their count and the values
+  each entry is handed. Its count is a `u32`, so a frame that says more entries than that, of a list the protocol
+  bounds past it or by nothing, is refused with `TooManyElements` before an entry is read, by the printed view and by
+  its table alike; a list read to the end of the frame is refused at the entry past it. A frame that said such a
+  count was refused before, if at all, for the bytes it lacked (`NeedMoreBytes`).
+- **A view is read and written by its table wherever its value is**: a build that gives `--inline-decode-for`
+  prints, beside the value's table, the view's, the same rows at the view's places, with `table::TableType` and
+  `table::TableLayout<'a>` and `TableForm::View` in its key; the view's `read_with` and `encode` are then one call
+  of an entry point each. A view read by its table shows its hook nothing, since a table reaches no chain until step
+  5. A view whose list's entry is larger than the walker's place for an entry (256 bytes, aligned to 16) does not
+  compile in such a build: the build names the codec in `--printed`.

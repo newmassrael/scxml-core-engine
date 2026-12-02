@@ -84,13 +84,15 @@ macro_rules! agree_forms {
     }};
 }
 
-/// One generated test: the codec `$name`, printed as `$printed` with its wire
-/// `$wire` and laid out as `$table`, swept from `$seeds` and `$pool`.
+/// One generated test, `$test`: a form of the codec `$name` (its value, or
+/// its view), printed as `$printed` with its wire `$wire` and laid out as
+/// `$table`, swept from `$seeds` and `$pool` and the frames the corpus holds
+/// for the codec.
 macro_rules! table_differential {
-    ($name:ident, $printed:ty, $wire:ty, $table:ty, $pool:expr, $seeds:expr) => {
+    ($test:ident, $name:ident, $printed:ty, $wire:ty, $table:ty, $pool:expr, $seeds:expr) => {
         #[test]
         #[allow(non_snake_case)]
-        fn $name() {
+        fn $test() {
             let mut given: Vec<Vec<u8>> = $seeds;
             given.extend(corpus_frames(stringify!($name)));
             let mut by_default = Vec::new();
@@ -107,7 +109,7 @@ macro_rules! table_differential {
             assert!(
                 accepted > 0,
                 "no frame of {} was accepted, so nothing was compared",
-                stringify!($name)
+                stringify!($test)
             );
         }
     };
@@ -120,4 +122,14 @@ include!(concat!(env!("OUT_DIR"), "/table_forms/differential.rs"));
 #[test]
 fn the_catalog_holds_codecs_read_by_their_tables() {
     assert!(!LAID_OUT.is_empty(), "no codec of the catalog is a table");
+}
+
+/// The catalog holds codecs whose own view the table build lays out, so a
+/// view read and written by its table is compared at all (docs/adr/0180, D2).
+#[test]
+fn the_catalog_holds_views_read_by_their_tables() {
+    assert!(
+        !VIEWS_LAID_OUT.is_empty(),
+        "no view of the catalog is a table"
+    );
 }
