@@ -58,7 +58,7 @@ use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::Path;
 use std::process::Command;
 
-use super::{stage_modules, FormalError, WorkDir};
+use super::{stage_modules, FormalError, MemoryLimit, WorkDir};
 
 /// TLC's exit status for a run that found no violation.
 pub const HOLDS: i32 = 0;
@@ -233,7 +233,8 @@ pub fn available_memory() -> Memory {
 /// The megabytes this process may use, from what it reads of its cgroup
 /// (`/proc/self/cgroup` and each `memory.max` from its cgroup's directory up
 /// to `/sys/fs/cgroup`) and of `/proc/meminfo`; none where nothing is read.
-fn read_allowed_megabytes() -> Option<u64> {
+/// The runner of TLAPS divides it among the processes it runs at once.
+pub(crate) fn read_allowed_megabytes() -> Option<u64> {
     let root = Path::new("/sys/fs/cgroup");
     let mut limits = Vec::new();
     let membership = std::fs::read_to_string("/proc/self/cgroup").ok();
@@ -377,8 +378,10 @@ fn answer(
     if ran_out_of_memory(&output) {
         return Err(FormalError::OutOfMemory {
             tool: "TLC".to_string(),
-            heap_mb: memory.heap_mb(),
-            direct_mb: memory.direct_mb(),
+            limit: MemoryLimit::Jvm {
+                heap_mb: memory.heap_mb(),
+                direct_mb: memory.direct_mb(),
+            },
         });
     }
     Ok(Answer {
@@ -582,13 +585,15 @@ mod tests {
         };
         assert_eq!(refused.exit_code(), 15, "{refused:?}");
         match &refused {
-            FormalError::OutOfMemory {
-                tool,
-                heap_mb,
-                direct_mb,
-            } => {
+            FormalError::OutOfMemory { tool, limit } => {
                 assert_eq!(tool, "TLC");
-                assert_eq!((*heap_mb, *direct_mb), (2458, 1229));
+                assert_eq!(
+                    *limit,
+                    MemoryLimit::Jvm {
+                        heap_mb: 2458,
+                        direct_mb: 1229
+                    }
+                );
             }
             other => panic!("not formal/tool-out-of-memory: {other:?}"),
         }

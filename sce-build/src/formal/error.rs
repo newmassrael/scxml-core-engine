@@ -45,20 +45,14 @@ pub enum FormalError {
     ToolUnavailable { tool: String, detail: String },
 
     /// The tool ran out of the memory the judge gave it
-    /// (`formal/tool-out-of-memory`): `heap_mb` megabytes of heap and
-    /// `direct_mb` off the heap. The run ended before its search did, so
-    /// there is no verdict about the manifest; the judge is given more with
-    /// `--memory`.
+    /// (`formal/tool-out-of-memory`), as `limit` says. The run ended before
+    /// its search did, so there is no verdict about the manifest; the judge is
+    /// given more with `--memory`.
     #[error(
-        "{tool} ran out of the memory the judge gave it ({heap_mb} megabytes of heap, \
-         {direct_mb} off the heap), so the run judged nothing: give the judge more with \
-         --memory"
+        "{tool} ran out of the memory the judge gave it ({limit}), so the run judged \
+         nothing: give the judge more with --memory"
     )]
-    OutOfMemory {
-        tool: String,
-        heap_mb: u64,
-        direct_mb: u64,
-    },
+    OutOfMemory { tool: String, limit: MemoryLimit },
 
     /// A commit changes what a formal check says beside what the check judges,
     /// or without naming its reason (`formal/isolation`; docs/adr/0115, D11).
@@ -113,6 +107,72 @@ pub enum FormalError {
     /// reason, in the order found.
     #[error("{subject}: no path is run: {}", why.join("; "))]
     NoPaths { subject: String, why: Vec<String> },
+    /// A module of a theorem takes a formula on trust (`formal/proof-unsound`;
+    /// docs/adr/0179, D4): an `OMITTED` step or proof, an `AXIOM`, or an
+    /// `ASSUME` outside the module the theorem names for its assumptions. A
+    /// proof that takes something on trust proves nothing, so it is refused
+    /// before tlapm runs. `findings` names each, with its module and line.
+    #[error(
+        "{manifest}: {} thing(s) a proof takes on trust: {}",
+        findings.len(),
+        findings.join("; ")
+    )]
+    ProofUnsound {
+        manifest: String,
+        findings: Vec<String>,
+    },
+
+    /// tlapm left an obligation of a theorem unproved
+    /// (`formal/proof-incomplete`; docs/adr/0179, D4): one it reports failed,
+    /// one it did not attempt or did not finish, a proof missing or omitted, or
+    /// a module it could not read. `failures` names each module, theorem and
+    /// step.
+    #[error(
+        "{manifest}: {} obligation(s) of a theorem are not proved: {}",
+        failures.len(),
+        failures.join("; ")
+    )]
+    ProofIncomplete {
+        manifest: String,
+        failures: Vec<String>,
+    },
+}
+
+/// The memory a judge gave a tool, as the tool was given it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemoryLimit {
+    /// A Java virtual machine's (TLC, Apalache): `heap_mb` megabytes of heap
+    /// and `direct_mb` off the heap.
+    Jvm { heap_mb: u64, direct_mb: u64 },
+    /// A process's and each it starts (tlapm and its back ends): `megabytes`
+    /// of data each, the limit `ulimit -d` sets.
+    Process { megabytes: u64 },
+}
+
+impl MemoryLimit {
+    /// The arguments the tool was run with that set the limit, which a record
+    /// carries as what was given.
+    pub fn arguments(self) -> String {
+        match self {
+            MemoryLimit::Jvm { heap_mb, direct_mb } => {
+                format!("-Xmx{heap_mb}m -XX:MaxDirectMemorySize={direct_mb}m")
+            }
+            MemoryLimit::Process { megabytes } => format!("ulimit -d {}", megabytes * 1024),
+        }
+    }
+}
+
+impl std::fmt::Display for MemoryLimit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            MemoryLimit::Jvm { heap_mb, direct_mb } => {
+                write!(f, "{heap_mb} megabytes of heap, {direct_mb} off the heap")
+            }
+            MemoryLimit::Process { megabytes } => {
+                write!(f, "{megabytes} megabytes of data for each process")
+            }
+        }
+    }
 }
 
 impl FormalError {
@@ -135,7 +195,9 @@ impl ToDiagnostics for FormalError {
             | FormalError::Verdict { .. }
             | FormalError::Isolation { .. }
             | FormalError::PropertyRefused { .. }
-            | FormalError::NoPaths { .. } => Self::EXIT_ANSWER_NO,
+            | FormalError::NoPaths { .. }
+            | FormalError::ProofUnsound { .. }
+            | FormalError::ProofIncomplete { .. } => Self::EXIT_ANSWER_NO,
             FormalError::ToolUnavailable { .. } | FormalError::OutOfMemory { .. } => {
                 Self::EXIT_TOOL_UNAVAILABLE
             }
@@ -173,18 +235,12 @@ impl SingleDiagnostic for FormalError {
                 vec![tool.clone()],
                 Some(detail.clone()),
             ),
-            // The arguments the virtual machine was given, as the judge gave
-            // them: the record names no document, so the invocation is it.
-            FormalError::OutOfMemory {
-                tool,
-                heap_mb,
-                direct_mb,
-            } => (
+            // The arguments the tool was given its memory by, as the judge
+            // gave them: the record names no document, so the invocation is it.
+            FormalError::OutOfMemory { tool, limit } => (
                 DiagnosticCode::FormalToolOutOfMemory,
                 vec![tool.clone()],
-                Some(format!(
-                    "-Xmx{heap_mb}m -XX:MaxDirectMemorySize={direct_mb}m"
-                )),
+                Some(limit.arguments()),
             ),
             FormalError::NoTranslation { document, refusals } => (
                 DiagnosticCode::FormalNoTranslation,
@@ -200,6 +256,16 @@ impl SingleDiagnostic for FormalError {
                 DiagnosticCode::FormalNoPaths,
                 why.clone(),
                 Some(subject.clone()),
+            ),
+            FormalError::ProofUnsound { manifest, findings } => (
+                DiagnosticCode::FormalProofUnsound,
+                findings.clone(),
+                Some(manifest.clone()),
+            ),
+            FormalError::ProofIncomplete { manifest, failures } => (
+                DiagnosticCode::FormalProofIncomplete,
+                failures.clone(),
+                Some(manifest.clone()),
             ),
         };
         DiagnosticPayload {

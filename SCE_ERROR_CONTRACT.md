@@ -1404,6 +1404,8 @@ references against a real document and drift silently.
 | `formal/isolation` | `formal` | no | ADR 0115 D11 |
 | `formal/no-paths` | `formal` | no | ADR 0156 D16 |
 | `formal/no-translation` | `formal` | no | ADR 0115 D7 |
+| `formal/proof-incomplete` | `formal` | no | ADR 0179 D4 |
+| `formal/proof-unsound` | `formal` | no | ADR 0179 D4 |
 | `formal/property-refused` | `formal` | no | ADR 0115 D15 |
 | `formal/tool-out-of-memory` | `formal` | no | ADR 0146 D1 |
 | `formal/tool-unavailable` | `formal` | no | ADR 0146 D1 |
@@ -1433,7 +1435,7 @@ would have to guess; `cli/query-no-match` is the case that exists.
 | Code | Meaning |
 |---|---|
 | `0` | Success. |
-| `1` | `cli/query-no-match` — a well-formed query against a well-formed artifact that matched nothing. Not a failure of the run: the tool looked and the answer was "none". Separate from `20` so a build gate can assert "this state lowered to something" without a JSON parser. `test-profile/trace-text`, `test-profile/trace-test-case`, `test-profile/trace-port`, `test-profile/trace-type`, `test-profile/trace-value` — `check-trace` read the suite and the trace, and the trace does not fit the suite (docs/SCE_TTCN3_LANE.md §10.2): the same class of answer, the inputs read and the answer no, as `grep` and `diff` exit 1. `formal/declaration`, `formal/verdict` — a formal judge read its manifest and the tree it describes, and the answer is no: the manifest is not as the tree is, or a run answered otherwise than declared (docs/adr/0146, D1). `formal/isolation` — `sce-codegen formal isolation` read the commits of the ranges it was given, and one changes what a check says beside what the check judges, or names no reason for it (docs/adr/0115, D11). `formal/property-refused` — `sce-codegen formal properties` read a machine's properties, and a property says nothing it can be held to: an assumption about the machine itself, or a guarantee that reads nothing of the machine or holds though a part of it is made stronger (docs/adr/0115, D15). `formal/no-paths` — `sce-codegen formal paths` read a machine's documents, or a suite of its paths and the lanes' runs of it, and the answer is that no path runs: the selection came back empty, or a lane replayed none of the suite (docs/adr/0156, D16). |
+| `1` | `cli/query-no-match` — a well-formed query against a well-formed artifact that matched nothing. Not a failure of the run: the tool looked and the answer was "none". Separate from `20` so a build gate can assert "this state lowered to something" without a JSON parser. `test-profile/trace-text`, `test-profile/trace-test-case`, `test-profile/trace-port`, `test-profile/trace-type`, `test-profile/trace-value` — `check-trace` read the suite and the trace, and the trace does not fit the suite (docs/SCE_TTCN3_LANE.md §10.2): the same class of answer, the inputs read and the answer no, as `grep` and `diff` exit 1. `formal/declaration`, `formal/verdict` — a formal judge read its manifest and the tree it describes, and the answer is no: the manifest is not as the tree is, or a run answered otherwise than declared (docs/adr/0146, D1). `formal/isolation` — `sce-codegen formal isolation` read the commits of the ranges it was given, and one changes what a check says beside what the check judges, or names no reason for it (docs/adr/0115, D11). `formal/property-refused` — `sce-codegen formal properties` read a machine's properties, and a property says nothing it can be held to: an assumption about the machine itself, or a guarantee that reads nothing of the machine or holds though a part of it is made stronger (docs/adr/0115, D15). `formal/no-paths` — `sce-codegen formal paths` read a machine's documents, or a suite of its paths and the lanes' runs of it, and the answer is that no path runs: the selection came back empty, or a lane replayed none of the suite (docs/adr/0156, D16). `formal/proof-unsound`, `formal/proof-incomplete` — `sce-codegen formal theorems` read a theorem's modules, and a module takes a formula on trust (an `OMITTED` step, an `AXIOM`, or an `ASSUME` outside the theorem's assumptions module), or tlapm left an obligation unproved (docs/adr/0179, D4). |
 | `2` | `xml/*` |
 | `3` | `validation/*` |
 | `4` | `expression/*` |
@@ -1446,7 +1448,7 @@ would have to guess; `cli/query-no-match` is the case that exists.
 | `12` | `mesh/codegen-*` |
 | `13` | `mesh/io` |
 | `14` | `mesh/external-*` |
-| `15` | `formal/tool-*` — a formal judge could not run: a pinned tool or its runtime is missing, or is not the one pinned (`formal/tool-unavailable`), or ran out of the memory the judge gave it (`formal/tool-out-of-memory`; the judge is given more with `--memory`) (docs/adr/0146, D1). No verdict about the manifest. |
+| `15` | `formal/tool-*` — a formal judge could not run: a pinned tool or its runtime is missing, or is not the one pinned (`formal/tool-unavailable`), or ran out of the memory the judge gave it (`formal/tool-out-of-memory`; the judge is given more with `--memory`, a Java tool as its heap and the memory off it, tlapm as a bound on each process) (docs/adr/0146, D1; docs/adr/0179, D5). No verdict about the manifest. |
 | `20` | `cli/*` (CLI-boundary errors), including `cli/usage` — the command line itself did not parse |
 
 ## 7. Determinism guarantees
