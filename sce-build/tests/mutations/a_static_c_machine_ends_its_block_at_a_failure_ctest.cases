@@ -30,7 +30,7 @@
 
 mutation_ctest --test-dir build -R '^c11_integration_static_(scalars|host_call)$'
 mutation_targets tools/codegen/templates/c/state_machine.c.jinja2 sce-build/src/forge/static_lowering.rs backends/c/forge-runtime/include/sce/forge/wire.h
-mutation_targets sce-build/src/forge/generator.rs
+mutation_targets sce-build/src/forge/generator.rs tools/codegen/templates/c/guard_macros.jinja2
 mutation_oracles backends/c/tests/integration/test_static_scalars.c backends/c/tests/integration/static_scenario.h backends/c/tests/integration/test_static_host_call.c
 mutation_oracles sce-build/tests/fixtures/static_datamodel/scenarios/static_foreach.json backends/c/tests/integration_resources/static_payload_other_event/static_payload_other_event.scxml
 
@@ -61,9 +61,9 @@ PY
 # ── A guard is the lowered expression ──────────────────────────────
 
 mutation_case "a transition's native guard is not asked" <<'PY'
-edit("tools/codegen/templates/c/state_machine.c.jinja2",
-     "            if ({{ native_guard_expr | to_in_predicate_c11(csym_prefix ~ model.name, model.history_states | list) }}) {",
-     "            if (true) {")
+edit("tools/codegen/templates/c/guard_macros.jinja2",
+     "{%- if trans.native_guard -%}{{ trans.native_guard | to_in_predicate_c11(machine, history_states) }}",
+     "{%- if trans.native_guard -%}true")
 PY
 
 # ── A lowered statement runs ───────────────────────────────────────
