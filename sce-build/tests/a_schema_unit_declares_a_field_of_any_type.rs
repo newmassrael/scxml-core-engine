@@ -43,9 +43,12 @@ const BATCH: [&str; 4] = [
 ];
 
 /// What `sce-codegen <args> <document>` writes, each file by its name, with the
-/// directories of the run and every source hash taken out; and the records it
-/// wrote on its error stream. `document` is written into the run's directory,
-/// beside the batch fixtures, as `name`.
+/// directories of the run, every source hash and the document's digest taken
+/// out; and the records it wrote on its error stream. `document` is written into
+/// the run's directory, beside the batch fixtures, as `name`. The digest is the
+/// head of the document's source hash (docs/adr/0174, D2), so two spellings of
+/// one meaning carry two, as they carry two hashes; each run's own digest is the
+/// one taken out, so a unit that wrote another number still differs.
 fn run(
     args: &[&str],
     name: &str,
@@ -65,11 +68,18 @@ fn run(
         .args(args)
         .arg(dir.path().join(name));
     // `generate` writes a tree; `check` writes nothing.
-    if args.first() == Some(&"generate") {
+    let generates = args.first() == Some(&"generate");
+    if generates {
         command
             .args(["--go-module-prefix", "example.test/generated", "-o"])
             .arg(out.path());
     }
+    let digest = generates.then(|| {
+        sce_build::forge::document_digest::literal(
+            sce_build::forge::document_digest::of(&dir.path().join(name), &[])
+                .expect("the document's digest"),
+        )
+    });
     let output = command.output().expect("invoke sce-codegen");
     let places = [
         dir.path().to_string_lossy().into_owned(),
@@ -87,6 +97,9 @@ fn run(
             let mut text = std::fs::read_to_string(&path).unwrap_or_default();
             for place in &places {
                 text = text.replace(place.as_str(), "<dir>");
+            }
+            if let Some(digest) = &digest {
+                text = text.replace(digest.as_str(), "<digest>");
             }
             let relative = path
                 .strip_prefix(out.path())

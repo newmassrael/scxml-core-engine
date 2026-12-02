@@ -841,11 +841,19 @@ fn without_hashes(text: &str) -> String {
     out
 }
 
-/// What `sce-codegen generate -l rust` writes for `document`, file by file.
+/// What `sce-codegen generate -l rust` writes for `document`, file by file, with
+/// the run's directories, the source hashes and the document's digest taken out.
+/// The digest is the head of the document's source hash (docs/adr/0174, D2), so
+/// two documents of one meaning carry two digests, as they carry two hashes; each
+/// side's own digest is the one taken out, so a unit that wrote another number
+/// still differs.
 fn generated(document: &str) -> Vec<(String, String)> {
     let dir = tempfile::tempdir().expect("tempdir");
     let out = tempfile::tempdir().expect("tempdir");
     let path = written(dir.path(), "probe.scxml", document);
+    let digest = sce_build::forge::document_digest::literal(
+        sce_build::forge::document_digest::of(&path, &[]).expect("the document's digest"),
+    );
     let run = codegen()
         .arg("generate")
         .arg(&path)
@@ -872,6 +880,7 @@ fn generated(document: &str) -> Vec<(String, String)> {
             for place in &places {
                 text = text.replace(place.as_str(), "<dir>");
             }
+            text = text.replace(digest.as_str(), "<digest>");
             (
                 path.file_name()
                     .expect("a name")
