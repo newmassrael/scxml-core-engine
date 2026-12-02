@@ -153,6 +153,21 @@ pub enum FormalError {
         schedules: Vec<String>,
         refusals: Vec<String>,
     },
+
+    /// A body of a seam the rule refuses before any harness runs
+    /// (`formal/seam-harness-incomplete`; docs/adr/0170, D5): a harness unwound
+    /// to constant bounds would be no complete proof of it. `refusals` names
+    /// each body, the place and the clause it breaks.
+    #[error(
+        "{manifest}: {} bod(y/ies) are refused before any harness runs, since a harness would \
+         not prove them complete: {}",
+        refusals.len(),
+        refusals.join("; ")
+    )]
+    SeamHarnessIncomplete {
+        manifest: String,
+        refusals: Vec<String>,
+    },
 }
 
 /// The memory a judge gave a tool, as the tool was given it.
@@ -215,7 +230,8 @@ impl ToDiagnostics for FormalError {
             | FormalError::NoPaths { .. }
             | FormalError::ProofUnsound { .. }
             | FormalError::ProofIncomplete { .. }
-            | FormalError::ScheduleNotABehaviour { .. } => Self::EXIT_ANSWER_NO,
+            | FormalError::ScheduleNotABehaviour { .. }
+            | FormalError::SeamHarnessIncomplete { .. } => Self::EXIT_ANSWER_NO,
             FormalError::ToolUnavailable { .. } | FormalError::OutOfMemory { .. } => {
                 Self::EXIT_TOOL_UNAVAILABLE
             }
@@ -295,6 +311,11 @@ impl SingleDiagnostic for FormalError {
                 DiagnosticCode::FormalScheduleNotABehaviour,
                 refusals.clone(),
                 Some(schedules.join(", ")),
+            ),
+            FormalError::SeamHarnessIncomplete { manifest, refusals } => (
+                DiagnosticCode::FormalSeamHarnessIncomplete,
+                refusals.clone(),
+                Some(manifest.clone()),
             ),
         };
         DiagnosticPayload {
