@@ -4747,8 +4747,31 @@ consumer regenerates; what a unit holds and does does not change.
   `check`, a tree's `[extern]` table and `ForgeCompileOptions::externs`). In Rust the path is the module that holds
   the unit (`what_am_i=::codecs::what_am_i`); in C11 and C++ it is the header to include. The importer then asserts
   at compile time that the unit at the path carries the digest of the document it was generated against, so a unit
-  generated from another revision does not compile. Go, Kotlin, Python and Swift, and a statechart's
-  imports, refuse `--extern` by name.
+  generated from another revision does not compile. Go, Kotlin, Python and Swift refused `--extern` by name until
+  ADR 0174 step 5 (the next section); a statechart's imports still do.
+
+## Go, Python, Kotlin and Swift name an imported unit by its path too (ADR 0174 step 5)
+
+Landing: ADR 0174 step 5 (2026-12-02). Every generated Kotlin and Swift enum, event schema and algorithm changes, so
+a consumer regenerates; what a unit holds and does does not change.
+
+- **A Kotlin unit of an importable document also declares its digest by a name that carries it**,
+  `const val SCE_DOCUMENT_DIGEST_<digits>: ULong`, and a Swift unit a top-level
+  `public enum SceDocumentDigest_<Document>_<digits> {}`: the name an importer in another package or module imports.
+  Neither language compares two constants as it compiles, so a unit of another revision of the document, which
+  declares another name, leaves that import unresolved. Two Kotlin units in one package already collide on
+  `SCE_DOCUMENT_DIGEST` (the section above); the Swift name carries the document's, so the units of one module do not.
+- **`--extern` is taken by every lane.** Go: the package's import path (`what_am_i=example.com/generated/kinds`),
+  imported under the document's name where its last element is another. Python: the module, absolute or relative
+  (`what_am_i=kinds.what_am_i`). Kotlin: the package the document's unit is generated in, which is fixed by the
+  document (`what_am_i=com.sce.generated.what_am_i`); any other package is refused. Swift: the module the unit is
+  compiled into (`what_am_i=Kinds`), imported whole beside the import of the digest's enum.
+- **How the importer is held to the document**: a Go importer writes, after its import block, a blank function whose
+  array index is out of range unless the digests agree, so `go build` stops on it; a Python importer raises
+  `ImportError` naming both digests as it is imported; a Kotlin or Swift importer does not compile.
+- **A Go, Kotlin, Python or Swift run given `--extern` was refused with `generate/unsupported-feature`**; it is now
+  taken, and a path the lane cannot spell is `generate/extern-path-malformed`. A statechart's imports still refuse
+  the mapping with `generate/unsupported-feature`.
 
 ## A Rust machine is built where it lives: its policy, a restore and a child (ADR 0175)
 

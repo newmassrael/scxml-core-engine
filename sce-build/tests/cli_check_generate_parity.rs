@@ -273,9 +273,9 @@ const GENERATE_FLAGS: &[FlagFacts] = &[
         None,
         "rust",
         "names where an imported document's unit lives (docs/adr/0174): a \
-         backend that cannot name a unit by its path, a document no importer \
-         names so and a name no document of the run imports are refused, so \
-         the same document is accepted or not by it; present on `check`",
+         path the backend cannot spell, a document no importer names so and a \
+         name no document of the run imports are refused, so the same \
+         document is accepted or not by it; present on `check`",
     ),
     f(
         "--features",

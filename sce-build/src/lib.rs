@@ -5046,8 +5046,8 @@ pub struct ForgeCompileOptions {
     /// the one reader: every import line of a document named here names its
     /// path in place of the sibling a build would otherwise write, and the
     /// importer asserts the unit there is generated from the document it read
-    /// ([`forge::extern_unit::guarded`]). A lane that cannot spell a path yet
-    /// refuses a mapping by name ([`forge::extern_unit::check`]).
+    /// ([`forge::extern_unit::guarded`]). A path the lane cannot spell is
+    /// refused where it is given ([`forge::extern_unit::check`]).
     ///
     /// ⚠ Like [`Self::body_reads`] it is a property of a SET of documents:
     /// whether some document of the build imports each name is the set's
