@@ -56,6 +56,17 @@
 //! document. Every other document's run holds [`Uninvoked`], which is of no
 //! size.
 //!
+//! A document with a `<parallel>` or a `<history>` (docs/adr/0168, stage 3)
+//! has a configuration of more than one path down the tree: the run holds it
+//! as a [`Configured`] bit set of the document's states, one bit per state in
+//! document order, and what each `<history>` recorded, a bit set each. The
+//! printed selection asks each active atomic state's candidates, the run's
+//! [`Enabled`] set removes the conflicting transitions by the relation the
+//! generator computed, and the printed microstep exits, records, runs the
+//! content and enters over the bit set, keeping it as the engine keeps its
+//! configuration. Every other document's run holds [`Unconfigured`], which is
+//! of no size.
+//!
 //! The generated machine derefs to a [`CompiledRun`], as an `Engine` derefs
 //! to its [`EngineState`], so a host reads both by the same names. The methods
 //! marked hidden are the printed body's own and are not a host's to call.
@@ -126,8 +137,20 @@ pub enum MachineForm {
 /// [`DoneData`](StatePolicy::DoneData), [`NoDoneData`], of no size, for a
 /// document none of whose top-level `<final>`s carries `<donedata>`. `I` is
 /// what it keeps of invocations: [`Uninvoked`], of no size, for a document
-/// that invokes nothing, and `CompiledInvokes` for one that does.
-pub struct CompiledRun<S, E, T = Untimed, Q = Unqueued, D = NoDoneData, I = Uninvoked> {
+/// that invokes nothing, and `CompiledInvokes` for one that does. `C` is what
+/// it keeps of the configuration: [`Unconfigured`], of no size, for a document
+/// with no `<parallel>` and no `<history>`, whose configuration is its atomic
+/// state and that state's ancestors, and [`Configured`] for one with either
+/// (docs/adr/0168, stage 3).
+pub struct CompiledRun<
+    S,
+    E,
+    T = Untimed,
+    Q = Unqueued,
+    D = NoDoneData,
+    I = Uninvoked,
+    C = Unconfigured,
+> {
     /// The atomic state the machine is in: the default state before it starts,
     /// and the top-level `<final>` it ended in once it has ended.
     current: S,
@@ -156,10 +179,19 @@ pub struct CompiledRun<S, E, T = Untimed, Q = Unqueued, D = NoDoneData, I = Unin
     donedata_at_final: D,
     /// What the run keeps of the invocations it starts.
     invokes: I,
+    /// What the run keeps of the configuration.
+    configuration: C,
 }
 
-impl<S: Copy, E: Copy, T: RunClock, Q: RunQueue, D: DoneDataStorage, I: RunInvokes>
-    CompiledRun<S, E, T, Q, D, I>
+impl<
+        S: Copy,
+        E: Copy,
+        T: RunClock,
+        Q: RunQueue,
+        D: DoneDataStorage,
+        I: RunInvokes,
+        C: RunConfiguration,
+    > CompiledRun<S, E, T, Q, D, I, C>
 {
     /// A run that has not started, naming `default_state` as its state, as an
     /// engine that has not started names its tables' default state.
@@ -182,6 +214,7 @@ impl<S: Copy, E: Copy, T: RunClock, Q: RunQueue, D: DoneDataStorage, I: RunInvok
             macrostep: Q::NEW,
             donedata_at_final: D::EMPTY,
             invokes: I::NEW,
+            configuration: C::NEW,
         }
     }
 
@@ -331,7 +364,8 @@ impl<S: Copy, E: Copy, T: RunClock, Q: RunQueue, D: DoneDataStorage, I: RunInvok
     /// run armed or raised waits for it, as `Engine::initialize` empties the
     /// delayed-send queue (docs/adr/0132) and the internal queue; the
     /// macrostep the start begins has its whole budget, and no error chain is
-    /// under way. The printed body's.
+    /// under way; no state is active, and what each `<history>` recorded is
+    /// kept, as `Engine::initialize` keeps it. The printed body's.
     #[doc(hidden)]
     pub fn start(&mut self) {
         self.running = true;
@@ -339,6 +373,7 @@ impl<S: Copy, E: Copy, T: RunClock, Q: RunQueue, D: DoneDataStorage, I: RunInvok
         self.time.restart();
         self.macrostep.restart();
         self.invokes.restart();
+        self.configuration.restart();
     }
 
     /// The microstep brought the machine into `state`. The printed body's.
@@ -442,13 +477,16 @@ pub trait RunClock: sealed::Sealed {
     fn restart(&mut self);
 }
 
-/// The seal of [`RunClock`], [`RunQueue`] and [`RunInvokes`]: no type of
-/// another crate implements any of them.
+/// The seal of [`RunClock`], [`RunQueue`], [`RunInvokes`],
+/// [`RunConfiguration`] and [`ConfigurationBits`]: no type of another crate
+/// implements any of them.
 mod sealed {
     /// Implemented by [`Untimed`](super::Untimed),
     /// [`CompiledClock`](super::CompiledClock), [`Unqueued`](super::Unqueued),
-    /// [`CompiledQueue`](super::CompiledQueue), [`Uninvoked`](super::Uninvoked)
-    /// and `CompiledInvokes` alone.
+    /// [`CompiledQueue`](super::CompiledQueue), [`Uninvoked`](super::Uninvoked),
+    /// `CompiledInvokes`, [`Unconfigured`](super::Unconfigured),
+    /// [`Configured`](super::Configured) and the unsigned integers from `u8`
+    /// to `u128` alone.
     pub trait Sealed {}
 }
 
@@ -691,7 +729,7 @@ impl<P: StatePolicy> CompiledClock<P> {
     }
 }
 
-impl<S, E, P: StatePolicy, Q, D, I> CompiledRun<S, E, CompiledClock<P>, Q, D, I> {
+impl<S, E, P: StatePolicy, Q, D, I, C> CompiledRun<S, E, CompiledClock<P>, Q, D, I, C> {
     /// Where this machine reads "now" from, as
     /// [`EngineState::clock`](crate::EngineState::clock) answers.
     pub fn clock(&self) -> SceClock {
@@ -899,7 +937,7 @@ impl<P: StatePolicy> RunQueue for CompiledQueue<P> {
     }
 }
 
-impl<S: Copy, E: Copy, T, P, D, I: RunInvokes> CompiledRun<S, E, T, CompiledQueue<P>, D, I>
+impl<S: Copy, E: Copy, T, P, D, I: RunInvokes, C> CompiledRun<S, E, T, CompiledQueue<P>, D, I, C>
 where
     P: StatePolicy<State = S, Event = E>,
 {
@@ -1169,8 +1207,8 @@ impl<P: StatePolicy> RunInvokes for CompiledInvokes<P> {
 /// its parent's clock and is ticked by it), completes macrosteps (a child
 /// starts once one is complete) and keeps its invocations' external queue.
 #[cfg(feature = "std")]
-impl<S: Copy, E: Copy, P, D>
-    CompiledRun<S, E, CompiledClock<P>, CompiledQueue<P>, D, CompiledInvokes<P>>
+impl<S: Copy, E: Copy, P, D, C>
+    CompiledRun<S, E, CompiledClock<P>, CompiledQueue<P>, D, CompiledInvokes<P>, C>
 where
     P: StatePolicy<State = S, Event = E>,
     D: DoneDataStorage,
@@ -1296,8 +1334,8 @@ where
 /// invocations ask of the session that invoked a child by the engine's names
 /// (docs/adr/0168, stage 2, step 5).
 #[cfg(feature = "std")]
-impl<S: Copy, E: Copy, P, D> InvokingSession
-    for CompiledRun<S, E, CompiledClock<P>, CompiledQueue<P>, D, CompiledInvokes<P>>
+impl<S: Copy, E: Copy, P, D, C> InvokingSession
+    for CompiledRun<S, E, CompiledClock<P>, CompiledQueue<P>, D, CompiledInvokes<P>, C>
 where
     P: StatePolicy<State = S, Event = E>,
     D: DoneDataStorage,
@@ -1306,7 +1344,7 @@ where
 
     /// An error an invocation raised, on the internal queue.
     fn raise(&mut self, event: SessionEvent<Self>) {
-        CompiledRun::<S, E, CompiledClock<P>, CompiledQueue<P>, D, CompiledInvokes<P>>::raise(
+        CompiledRun::<S, E, CompiledClock<P>, CompiledQueue<P>, D, CompiledInvokes<P>, C>::raise(
             self, event,
         );
     }
@@ -1346,6 +1384,279 @@ where
     /// child's to enter, as an engine whose host made no inbox opens none a
     /// host can reach.
     fn share_tree_inboxes_with<Q: StatePolicy>(&self, _child: &mut crate::Engine<Q>) {}
+}
+
+/// What the run of a machine printed as its own transition body keeps of its
+/// configuration, when its document has no `<parallel>` and no `<history>`:
+/// nothing apart from its state. Such a configuration is one atomic state and
+/// that state's ancestors, which the run's state names (docs/adr/0168, stage
+/// 2), and the run is no larger for the configuration a document of another
+/// form keeps.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Unconfigured;
+
+/// What a [`CompiledRun`] keeps of the configuration: [`Unconfigured`] or
+/// [`Configured`], the only two types that implement it. The printed body's.
+#[doc(hidden)]
+pub trait RunConfiguration: sealed::Sealed {
+    /// What a run that has not started keeps, as a constant: a bare-metal
+    /// program places a machine in a `static`.
+    const NEW: Self;
+
+    /// A run starts: no state is active, and what each `<history>` recorded
+    /// is kept, as `Engine::initialize` keeps it.
+    fn restart(&mut self);
+}
+
+impl sealed::Sealed for Unconfigured {}
+
+impl RunConfiguration for Unconfigured {
+    const NEW: Self = Unconfigured;
+
+    #[inline]
+    fn restart(&mut self) {}
+}
+
+/// A set of a document's states, one bit for each state at the position of its
+/// `StateId`, in the smallest unsigned integer that holds a bit for every state
+/// and every `<history>` of the document, which the generator chooses
+/// (docs/adr/0168, stage 3). Implemented by `u8`, `u16`, `u32`, `u64` and
+/// `u128` alone, so a document of more than 128 states or `<history>`
+/// elements has no compiled form.
+pub trait ConfigurationBits: Copy + Eq + sealed::Sealed {
+    /// The empty set.
+    const EMPTY: Self;
+
+    /// Whether the set holds the state numbered `index`.
+    fn has(self, index: u16) -> bool;
+}
+
+/// [`ConfigurationBits`] for each unsigned integer named.
+macro_rules! configuration_bits {
+    ($($bits:ty),*) => {$(
+        impl sealed::Sealed for $bits {}
+
+        impl ConfigurationBits for $bits {
+            const EMPTY: Self = 0;
+
+            #[inline]
+            fn has(self, index: u16) -> bool {
+                self.checked_shr(u32::from(index))
+                    .is_some_and(|bits| bits & 1 != 0)
+            }
+        }
+    )*};
+}
+
+configuration_bits!(u8, u16, u32, u64, u128);
+
+/// The states of a document whose machine is printed with a configuration of
+/// its own (docs/adr/0168, stage 3), as the machine names them: implemented by
+/// the generated state type of such a document, so its run answers what the
+/// engine answers of a configuration.
+pub trait ConfiguredStates: Copy {
+    /// The bit set one configuration of the document is held in.
+    type Bits: ConfigurationBits;
+
+    /// The state's `StateId`: the position of its bit.
+    fn index(self) -> u16;
+
+    /// Appendix D's isInFinalState of the state over `active`: for a
+    /// compound state, whether one of its `<final>` children is in `active`;
+    /// for a `<parallel>`, whether every one of its child states is in a final
+    /// state, a child that is a `<parallel>` once all of its own are; never for
+    /// any other state. The answer the engine gives over its configuration,
+    /// computed by the generator as one test of bits for each state.
+    fn is_in_final_state(self, active: Self::Bits) -> bool;
+}
+
+/// What the run of a machine printed as its own transition body keeps of the
+/// configuration of a document with a `<parallel>` or a `<history>`
+/// (docs/adr/0168, stage 3): the active states, as a bit set of `S`'s, and for
+/// each of the document's `H` `<history>` elements, by `HistoryId`, what it
+/// recorded when its parent was last exited, the empty set before that.
+///
+/// The printed body keeps the active states as the engine keeps its
+/// configuration at every point a state's content runs: a state is added
+/// before its `<onentry>` runs, and removed after its `<onexit>` has run. A
+/// start empties them, and keeps what the histories recorded, as
+/// `Engine::initialize` does.
+pub struct Configured<S: ConfiguredStates, const H: usize> {
+    active: S::Bits,
+    records: [S::Bits; H],
+}
+
+impl<S: ConfiguredStates, const H: usize> sealed::Sealed for Configured<S, H> {}
+
+impl<S: ConfiguredStates, const H: usize> RunConfiguration for Configured<S, H> {
+    const NEW: Self = Self {
+        active: <S::Bits as ConfigurationBits>::EMPTY,
+        records: [<S::Bits as ConfigurationBits>::EMPTY; H],
+    };
+
+    #[inline]
+    fn restart(&mut self) {
+        self.active = <S::Bits as ConfigurationBits>::EMPTY;
+    }
+}
+
+/// The run of a machine whose document has a `<parallel>` or a `<history>`
+/// answers the engine's questions of its configuration from its bit set
+/// (docs/adr/0168, stage 3).
+impl<S: ConfiguredStates, E, T, Q, D, I, const H: usize>
+    CompiledRun<S, E, T, Q, D, I, Configured<S, H>>
+{
+    /// Whether `state` is active, as `Engine::is_active` answers: what
+    /// `In()` of the state reads.
+    pub fn is_active(&self, state: S) -> bool {
+        self.configuration.active.has(state.index())
+    }
+
+    /// Appendix D's isInFinalState for `state` over the configuration, as
+    /// `Engine::is_state_in_final_state` answers: what the entry of a
+    /// `<final>` asks of the `<parallel>` it may complete.
+    pub fn is_state_in_final_state(&self, state: S) -> bool {
+        state.is_in_final_state(self.configuration.active)
+    }
+
+    /// The active states, as a bit set. The printed body's.
+    #[doc(hidden)]
+    #[inline]
+    pub fn configuration_bits(&self) -> S::Bits {
+        self.configuration.active
+    }
+
+    /// The active states are `active` from now on. The printed body's.
+    #[doc(hidden)]
+    #[inline]
+    pub fn set_configuration_bits(&mut self, active: S::Bits) {
+        self.configuration.active = active;
+    }
+
+    /// What the `<history>` numbered `history` recorded when its parent was
+    /// last exited, the empty set before that. The printed body's.
+    #[doc(hidden)]
+    #[inline]
+    pub fn history_record(&self, history: usize) -> S::Bits {
+        self.configuration.records[history]
+    }
+
+    /// The `<history>` numbered `history` records `record`, as its parent is
+    /// exited. The printed body's.
+    #[doc(hidden)]
+    #[inline]
+    pub fn set_history_record(&mut self, history: usize, record: S::Bits) {
+        self.configuration.records[history] = record;
+    }
+}
+
+/// How two transitions one selection enabled stand to each other in Appendix
+/// D's removeConflictingTransitions, the one kept so far and a later
+/// candidate (docs/adr/0168, stage 3): the relation the generator computed
+/// for the pair. The printed body's.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Conflict {
+    /// Their exit sets are apart: both are kept.
+    Apart,
+    /// Their exit sets meet and the candidate's source does not lie below the
+    /// kept one's: the candidate is preempted.
+    KeptWins,
+    /// Their exit sets meet and the candidate's source lies below the kept
+    /// one's: the kept one is removed, unless another preempts the candidate.
+    CandidateWins,
+}
+
+/// The transitions one selection of a machine printed with a configuration of
+/// its own enabled (docs/adr/0168, stage 3), by `TransitionId`, in selection
+/// order and each once: at most `N`, the most atomic states one configuration
+/// of its document holds. The printed body's.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy)]
+pub struct Enabled<const N: usize> {
+    transitions: [u16; N],
+    len: usize,
+}
+
+impl<const N: usize> Default for Enabled<N> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<const N: usize> Enabled<N> {
+    /// No transition enabled.
+    pub const fn new() -> Self {
+        Self {
+            transitions: [0; N],
+            len: 0,
+        }
+    }
+
+    /// The transitions enabled, in selection order.
+    #[inline]
+    pub fn as_slice(&self) -> &[u16] {
+        &self.transitions[..self.len]
+    }
+
+    /// Whether no transition is enabled.
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// `transition` is enabled, unless it already is: Appendix D's enabled set
+    /// is ordered and a set, and two atomic states under one ancestor both reach
+    /// its transition, which is one transition, taken once.
+    ///
+    /// # Panics
+    ///
+    /// When `N` transitions are enabled already: the generator sized the set
+    /// by the most atomic states one configuration holds, each of which
+    /// enables one transition at most.
+    pub fn add_once(&mut self, transition: u16) {
+        if !self.as_slice().contains(&transition) {
+            self.transitions[self.len] = transition;
+            self.len += 1;
+        }
+    }
+
+    /// Appendix D's removeConflictingTransitions, over the set itself, with
+    /// `conflict` the relation of a kept transition to a later candidate: a
+    /// candidate is preempted by a kept transition that wins against it, and
+    /// otherwise every kept transition it conflicts with is removed and the
+    /// candidate kept. What remains is in selection order, as the engine's
+    /// `remove_conflicting_transitions` leaves it.
+    pub fn remove_conflicting(&mut self, conflict: fn(u16, u16) -> Conflict) {
+        // The kept transitions are the front of the array the candidates are
+        // read from: a candidate is read before the slot a kept one is
+        // written to, which is never past it.
+        let mut kept = 0;
+        let mut next = 0;
+        while next < self.len {
+            let t1 = self.transitions[next];
+            next += 1;
+            let preempted = self.transitions[..kept]
+                .iter()
+                .any(|&t2| conflict(t2, t1) == Conflict::KeptWins);
+            if preempted {
+                continue;
+            }
+            let mut surviving = 0;
+            let mut index = 0;
+            while index < kept {
+                let t2 = self.transitions[index];
+                index += 1;
+                if conflict(t2, t1) == Conflict::Apart {
+                    self.transitions[surviving] = t2;
+                    surviving += 1;
+                }
+            }
+            self.transitions[surviving] = t1;
+            kept = surviving + 1;
+        }
+        self.len = kept;
+    }
 }
 
 /// What the door of a delivery made of it, for a machine printed as its own
@@ -1421,4 +1732,128 @@ pub fn door<'d, P: StatePolicy>(_event: P::Event, lent: Option<P::EventData<'d>>
         Some(event_data) => CurrentEventData::Lent(event_data),
         None => CurrentEventData::Queued(P::Payload::default()),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bit_set_holds_the_states_whose_bits_are_set_and_none_past_its_width() {
+        assert!(0b101u8.has(0));
+        assert!(!0b101u8.has(1));
+        assert!(0b101u8.has(2));
+        assert!(!u8::MAX.has(8), "a u8 holds no ninth state");
+        assert!((1u128 << 127).has(127));
+        assert!(!u128::MAX.has(128), "a u128 holds no 129th state");
+    }
+
+    #[test]
+    fn a_transition_two_atomic_states_reach_is_enabled_once_in_selection_order() {
+        let mut enabled = Enabled::<3>::new();
+        assert!(enabled.is_empty());
+        enabled.add_once(7);
+        enabled.add_once(2);
+        enabled.add_once(7);
+        assert_eq!(enabled.as_slice(), [7, 2]);
+        assert!(!enabled.is_empty());
+    }
+
+    /// `transitions` enabled in this order, with conflicts removed by
+    /// `conflict`.
+    fn without_conflicts(transitions: &[u16], conflict: fn(u16, u16) -> Conflict) -> Enabled<4> {
+        let mut enabled = Enabled::<4>::new();
+        for &transition in transitions {
+            enabled.add_once(transition);
+        }
+        enabled.remove_conflicting(conflict);
+        enabled
+    }
+
+    #[test]
+    fn a_conflict_is_removed_as_appendix_d_removes_it() {
+        // Apart: both stay, in selection order.
+        assert_eq!(
+            without_conflicts(&[10, 20], |_, _| Conflict::Apart).as_slice(),
+            [10, 20]
+        );
+        // The one selected first wins over a candidate that does not lie
+        // below it.
+        assert_eq!(
+            without_conflicts(&[10, 20], |kept, candidate| match (kept, candidate) {
+                (10, 20) => Conflict::KeptWins,
+                _ => Conflict::Apart,
+            })
+            .as_slice(),
+            [10]
+        );
+        // A candidate whose source lies below the kept one's replaces it.
+        assert_eq!(
+            without_conflicts(&[10, 20], |kept, candidate| match (kept, candidate) {
+                (10, 20) => Conflict::CandidateWins,
+                _ => Conflict::Apart,
+            })
+            .as_slice(),
+            [20]
+        );
+        // What survives keeps its order, the candidate after it.
+        assert_eq!(
+            without_conflicts(&[10, 20, 30], |kept, candidate| match (kept, candidate) {
+                (10, 30) => Conflict::CandidateWins,
+                _ => Conflict::Apart,
+            })
+            .as_slice(),
+            [20, 30]
+        );
+        // A candidate any kept transition preempts removes nothing, even one
+        // it would have won against.
+        assert_eq!(
+            without_conflicts(&[10, 20, 30], |kept, candidate| match (kept, candidate) {
+                (10, 30) => Conflict::CandidateWins,
+                (20, 30) => Conflict::KeptWins,
+                _ => Conflict::Apart,
+            })
+            .as_slice(),
+            [10, 20]
+        );
+    }
+
+    /// Two states of a document: `A`, a compound state whose `<final>` child is
+    /// `B`.
+    #[derive(Clone, Copy)]
+    enum Two {
+        A,
+        B,
+    }
+
+    impl ConfiguredStates for Two {
+        type Bits = u8;
+
+        fn index(self) -> u16 {
+            self as u16
+        }
+
+        fn is_in_final_state(self, active: u8) -> bool {
+            matches!(self, Two::A) && active & 0b10 != 0
+        }
+    }
+
+    /// The run of a machine of `Two` with one `<history>`.
+    type TwoRun =
+        CompiledRun<Two, u8, Untimed, Unqueued, NoDoneData, Uninvoked, Configured<Two, 1>>;
+
+    #[test]
+    fn a_start_empties_the_configuration_and_keeps_what_each_history_recorded() {
+        let mut run = TwoRun::new(Two::A);
+        assert!(!run.is_active(Two::A), "nothing is active before the start");
+        run.set_configuration_bits(0b11);
+        run.set_history_record(0, 0b10);
+        assert!(run.is_active(Two::A) && run.is_active(Two::B));
+        assert!(run.is_state_in_final_state(Two::A));
+        assert!(!run.is_state_in_final_state(Two::B));
+        run.start();
+        assert!(!run.is_active(Two::A) && !run.is_active(Two::B));
+        assert_eq!(run.configuration_bits(), 0);
+        assert_eq!(run.history_record(0), 0b10, "a start keeps the record");
+    }
 }

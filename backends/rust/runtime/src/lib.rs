@@ -607,10 +607,12 @@ pub use clock::SceClock;
 #[cfg(feature = "std")]
 pub use compiled::CompiledInvokes;
 /// docs/adr/0159: what a machine printed as its own transition body keeps
-/// beside its policy, and the form the generator printed a machine in; and
-/// what its run keeps of time (docs/adr/0168, stage 2).
+/// beside its policy, and the form the generator printed a machine in; what
+/// its run keeps of time (docs/adr/0168, stage 2); and what it keeps of a
+/// configuration of more than one path down the tree (docs/adr/0168, stage 3).
 pub use compiled::{
-    CompiledClock, CompiledQueue, CompiledRun, MachineForm, Uninvoked, Unqueued, Untimed,
+    CompiledClock, CompiledQueue, CompiledRun, ConfigurationBits, Configured, ConfiguredStates,
+    MachineForm, Unconfigured, Uninvoked, Unqueued, Untimed,
 };
 pub use donedata_storage::{DoneDataStorage, NoDoneData};
 pub use engine::PullScheduler;

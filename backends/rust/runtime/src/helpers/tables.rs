@@ -968,6 +968,20 @@ impl DocumentTables<'_> {
         self.history.is_none() && self.parallel.is_none() && self.candidates.is_some()
     }
 
+    /// Whether a machine of these tables can be printed as its own transition
+    /// body with a configuration of its own (docs/adr/0168, stage 3) as far
+    /// as its document decides it: it has a `<history>` or a `<parallel>`,
+    /// and its tables carry the selection rows the printed selection was made
+    /// from. The rest of stage 2's class is the policy's, as for
+    /// [`compiled_class`](Self::compiled_class), and so are the refusals of
+    /// stage 3 the tables cannot see (a history target whose domain depends on
+    /// its record among them).
+    ///
+    /// A `const fn`, as `compiled_class` is.
+    pub const fn configured_class(&self) -> bool {
+        (self.history.is_some() || self.parallel.is_some()) && self.selection.is_some()
+    }
+
     /// Whether every `<final>` of these tables is a child of the `<scxml>`
     /// element, whose entry ends the run, so that none raises a `done.state`
     /// event.
