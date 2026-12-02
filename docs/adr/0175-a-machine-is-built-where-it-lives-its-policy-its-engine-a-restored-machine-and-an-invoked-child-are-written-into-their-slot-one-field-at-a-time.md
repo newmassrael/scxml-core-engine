@@ -127,6 +127,19 @@ the event, and held every event's payload temporaries at once (measured in the s
 2026-12-02: a frame of 237,576 bytes for the record list, where its machine is about 400 KiB). Each event's payload is
 made by the maker `place::try_assign` calls (2026-12-02), so the lift's frame holds none of them.
 
+Raised events are built out of line (2026-12-02). Each `<raise>`, each `<send>` that queues its event in this
+session, each `done.state` and each `error.*` the generated content raises built an `EventWithMetadata` in the
+content's own frame, and that value holds the machine's whole payload sum, a list at its bound. A debug build gives
+each of them a slot of its own, so content that raises many times held the sum of them (measured with gdb in D7's
+test, debug, 2026-12-02: `sce_transition_content_9` of the record list, a frame of 308 KB, where its machine is about
+400 KB and the thread's stack the machine less one page). The engine builds the event in a call of its own, out of
+line in a build with debug assertions as `place::put` is: `EngineState::raise_event(event)`, `raise_with(event,
+fill)`, whose closure writes the event's metadata (its data), `raise_external_with(event, fill)` for a send to the
+session's own external queue (its send id, its origin, its data), `raise_platform_error(event, reason, detail)` and
+`raise_platform_error_for_send(send_id, event, reason, detail)`; `CompiledRun` has the first two for a printed
+body. Generated content calls only these, so its frame holds no event, and a test holds the Rust templates to that
+(`no_rust_template_builds_the_event_it_raises`, `sce-build/src/generator.rs`).
+
 ### D9. A list a call returns is held once, in its destination (2026-12-02)
 
 A statechart's `<assign location="x" expr="f(x, ...)"/>` takes into a list variable the list a generated algorithm
