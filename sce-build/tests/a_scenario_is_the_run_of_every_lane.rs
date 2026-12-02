@@ -77,10 +77,15 @@ fn every_path_of_the_turnstile_is_the_run_of_every_lane() {
     assert!(judged >= lanes.len(), "{judged} runs judged");
 }
 
-/// The model of a document of the fixtures, written under one label so two
-/// documents' models compare by what they say.
+/// The model of a document of the fixtures, written under one label and one
+/// module name so two documents' models compare by what they say: a machine
+/// is named by its file's stem, and the altered turnstile's file is its own.
 fn model_of(model: &sce_build::model::SCXMLModel) -> String {
-    document_model::write(model, "turnstile.scxml", document_model::Options::default())
+    let options = document_model::Options {
+        module: Some("turnstile"),
+        ..document_model::Options::default()
+    };
+    document_model::write(model, "turnstile.scxml", options)
         .unwrap_or_else(|e| panic!("the turnstile's model is written: {e}"))
         .text
 }

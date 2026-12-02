@@ -3,7 +3,7 @@
      taken out as sce_build::formal::coverage takes it out, its condition
      made false, line for line: a push no longer locks the turnstile. -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
-       datamodel="ecmascript" name="turnstile" initial="locked">
+       datamodel="ecmascript" name="turnstile_altered" initial="locked">
   <datamodel>
     <data id="coins" expr="0"/>
   </datamodel>
