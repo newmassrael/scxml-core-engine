@@ -618,6 +618,15 @@ fixes, and adds what the design left to the code.
   (`RefusedConfiguration`, through `OutsideClass::Configuration`): `TooWide`, `HistoryBelowSource`,
   `HistoryAmongTargets` and `UnfixedDefault`. A `<history>`'s default content is judged as content of its
   parent's, by the function that judges the rest.
+- **One walk of the content.** Every pass of the generator that asks which actions a document carries reads one
+  walk, `SCXMLModel::content_blocks` (`sce-build/src/model.rs`): state by state, each state's `<onentry>`s, its
+  `<onexit>`s, its `<initial>` content, the default transition of each `<history>` it holds, then its
+  transitions. A default transition is held once, in the history's record, whatever enters the history. Before
+  it, the parser copied a default transition's content onto the parent only when the parent's `initial` named
+  the history, and most passes read the copy: the content of a history a transition targets was in no host
+  interface and was lowered to no call, so `history_in_region`'s machine had no
+  `HistoryInRegionActionsCall::LeftRememberedNothing` to make. Both Rust forms already ran the content where
+  Appendix D runs it; the passes that missed it were the generator's.
 - **Masks.** The generator prints each set as a literal of the integer it chose. An empty set prints nothing, so no
   value is ever tested against a mask of zero.
 - **Selection.** One `match` on the event; each atomic state that answers it is one test of its bit and a labelled
