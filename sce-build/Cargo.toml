@@ -2344,5 +2344,12 @@ name = "a_document_declares_its_parameters_and_an_import_passes_their_arguments"
 path = "tests/a_document_declares_its_parameters_and_an_import_passes_their_arguments.rs"
 required-features = ["cli"]
 
+# Spawns `sce-codegen` to check a seam and the refusals of every rule it is held
+# to, so it carries the `cli` gate.
+[[test]]
+name = "a_seam_is_read_as_its_operations_world_and_contracts"
+path = "tests/a_seam_is_read_as_its_operations_world_and_contracts.rs"
+required-features = ["cli"]
+
 [lints]
 workspace = true
