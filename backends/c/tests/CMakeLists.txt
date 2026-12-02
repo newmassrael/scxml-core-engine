@@ -592,7 +592,8 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
     # each printed as a machine of its own; and the documents of the class
     # printed as a walk over the tables' machine (docs/adr/0168, stages 2 and
     # 3), whose content is host calls, raised events, typed assignments,
-    # <donedata> and delayed sends on a clock the host owns.
+    # <donedata> and delayed sends on a clock the host owns, and whose guards
+    # read typed payloads.
     foreach(_walked IN ITEMS
             reactive_session
             eventless_chain eventless_raise eventless_after_raise eventless_budget
@@ -602,6 +603,13 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
             fragment_slot keep_alive settle_timer)
         sce_generate_static_integration_c_test(${_walked} "${SCE_C_INTEGRATION_GENERATED_DIR}"
             SCXML_FILE "${CMAKE_SOURCE_DIR}/tests/integration/static_class/${_walked}.scxml"
+        )
+    endforeach()
+    # The two scouts import the schema of the payload their guards read.
+    foreach(_scout IN ITEMS payload_scout payload_scout_answered)
+        sce_generate_static_integration_c_test(${_scout} "${SCE_C_INTEGRATION_GENERATED_DIR}"
+            SCXML_FILE "${CMAKE_SOURCE_DIR}/tests/integration/static_class/${_scout}.scxml"
+            STAGE_ALSO schema_scout_start.scxml
         )
     endforeach()
 
@@ -628,6 +636,8 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         ${INTEGRATION_C_TEST_fragment_slot_SOURCES}
         ${INTEGRATION_C_TEST_keep_alive_SOURCES}
         ${INTEGRATION_C_TEST_settle_timer_SOURCES}
+        ${INTEGRATION_C_TEST_payload_scout_SOURCES}
+        ${INTEGRATION_C_TEST_payload_scout_answered_SOURCES}
     )
     sce_c_link_runtime(sce_c_integration_a_compiled_machine_runs_as_its_engine_does)
     target_include_directories(sce_c_integration_a_compiled_machine_runs_as_its_engine_does PRIVATE

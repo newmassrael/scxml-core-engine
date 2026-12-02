@@ -34,7 +34,8 @@
 // done events in order and in a chain, regions that step together and one
 // that preempts a transition leaving its `<parallel>`, a `<parallel>` that
 // completes, a shallow and deep `<history>`, one of them in a region, the
-// `<donedata>` of a top-level and a nested `<final>`, and, on a clock the
+// `<donedata>` of a top-level and a nested `<final>`, guards that read a typed
+// payload and a delivery whose payload the door refuses, and, on a clock the
 // host owns, delayed sends and their cancels.
 
 #include <stdbool.h>
@@ -123,9 +124,17 @@ typedef struct {
     bool (*last_discarded)(int *out);
     uint32_t (*unseen)(void);
     bool (*last_unseen)(int *out);
+    // `event` delivered with `data`; NULL for a document whose deliveries carry none.
+    void (*deliver_data)(int event, const char *data);
     // Host-owned time moved on by `ms`; NULL for a machine that keeps no time.
     void (*advance)(uint64_t ms);
 } form_t;
+
+// An event delivered with data, a typed payload as JSON.
+typedef struct {
+    const char *event;
+    const char *data;
+} delivery_t;
 
 typedef struct {
     const char *name;
@@ -135,6 +144,8 @@ typedef struct {
     bool (*resolve)(const char *name, int *out);
     const char *const *events;
     size_t event_count;
+    const delivery_t *deliveries;
+    size_t delivery_count;
     form_t tables;
     form_t compiled;
 } document_t;
@@ -217,7 +228,7 @@ typedef struct {
         transition_told(&compiled_observed, (int)source, index);                                                       \
     }
 
-#define DOCUMENT_WITH(P, UPPER, EVENTS, TABLES_ADVANCE, COMPILED_ADVANCE)                                              \
+#define DOCUMENT_WITH(P, UPPER, EVENTS, DELIVERIES, DELIVERY_COUNT, DATA_VIA, ADVANCE_VIA)                             \
     {                                                                                                                  \
         .name = #P,                                                                                                    \
         .form = UPPER##_FORM,                                                                                          \
@@ -226,6 +237,8 @@ typedef struct {
         .resolve = P##_resolve,                                                                                        \
         .events = EVENTS,                                                                                              \
         .event_count = sizeof(EVENTS) / sizeof(EVENTS[0]),                                                             \
+        .deliveries = DELIVERIES,                                                                                      \
+        .delivery_count = DELIVERY_COUNT,                                                                              \
         .tables =                                                                                                      \
             {                                                                                                          \
                 .start = P##_via_tables_start,                                                                         \
@@ -239,7 +252,8 @@ typedef struct {
                 .last_discarded = P##_via_tables_last_discarded,                                                       \
                 .unseen = P##_via_tables_unseen,                                                                       \
                 .last_unseen = P##_via_tables_last_unseen,                                                             \
-                .advance = TABLES_ADVANCE,                                                                             \
+                .deliver_data = DATA_VIA(P, tables),                                                                   \
+                .advance = ADVANCE_VIA(P, tables),                                                                     \
             },                                                                                                         \
         .compiled =                                                                                                    \
             {                                                                                                          \
@@ -254,14 +268,22 @@ typedef struct {
                 .last_discarded = P##_via_compiled_last_discarded,                                                     \
                 .unseen = P##_via_compiled_unseen,                                                                     \
                 .last_unseen = P##_via_compiled_last_unseen,                                                           \
-                .advance = COMPILED_ADVANCE,                                                                           \
+                .deliver_data = DATA_VIA(P, compiled),                                                                 \
+                .advance = ADVANCE_VIA(P, compiled),                                                                   \
             },                                                                                                         \
     }
 
-// A document whose machine keeps no time, and one whose host owns its time.
-#define DOCUMENT(P, UPPER, EVENTS) DOCUMENT_WITH(P, UPPER, EVENTS, NULL, NULL)
-#define TIMED_DOCUMENT(P, UPPER, EVENTS)                                                                               \
-    DOCUMENT_WITH(P, UPPER, EVENTS, P##_via_tables_advance, P##_via_compiled_advance)
+// A form's door that the document has, and one it has not.
+#define VIA_DATA(P, FORM) P##_via_##FORM##_deliver_data
+#define VIA_ADVANCE(P, FORM) P##_via_##FORM##_advance
+#define VIA_NONE(P, FORM) NULL
+
+// A document whose events carry no data and whose machine keeps no time; one
+// whose host owns its time; and one some of whose deliveries carry a payload.
+#define DOCUMENT(P, UPPER, EVENTS) DOCUMENT_WITH(P, UPPER, EVENTS, NULL, 0u, VIA_NONE, VIA_NONE)
+#define TIMED_DOCUMENT(P, UPPER, EVENTS) DOCUMENT_WITH(P, UPPER, EVENTS, NULL, 0u, VIA_NONE, VIA_ADVANCE)
+#define PAYLOAD_DOCUMENT(P, UPPER, EVENTS, DELIVERIES)                                                                 \
+    DOCUMENT_WITH(P, UPPER, EVENTS, DELIVERIES, sizeof(DELIVERIES) / sizeof(DELIVERIES[0]), VIA_DATA, VIA_NONE)
 
 // ── The documents ──────────────────────────────────────────────────────────
 
@@ -286,6 +308,8 @@ DOCUMENT_FORMS(done_nested_data)
 DOCUMENT_FORMS(fragment_slot)
 DOCUMENT_FORMS(keep_alive)
 DOCUMENT_FORMS(settle_timer)
+DOCUMENT_FORMS(payload_scout)
+DOCUMENT_FORMS(payload_scout_answered)
 PRINTED_MACHINE_OBSERVER(flat_lifecycle)
 PRINTED_MACHINE_OBSERVER(nested_lifecycle)
 PRINTED_MACHINE_OBSERVER(reactive_session)
@@ -327,6 +351,26 @@ PRINTED_MACHINE_OBSERVER(reactive_session)
     }                                                                                                                  \
     static void P##_via_compiled_advance(uint64_t ms) {                                                                \
         P##_machine_advance_time_ms(&P##_compiled_sm, ms);                                                             \
+    }
+
+// A document some of whose deliveries carry a payload: each form handed the
+// event with its data as a host hands it, then stepped.
+#define PAYLOAD_FORMS(P)                                                                                               \
+    static void P##_via_tables_deliver_data(int event, const char *data) {                                             \
+        P##_event_with_meta_t carrier;                                                                                 \
+        memset(&carrier, 0, sizeof carrier);                                                                           \
+        carrier.event = (P##_event_t)event;                                                                            \
+        carrier.data = data;                                                                                           \
+        P##_raise_external(&P##_tables_sm, &carrier);                                                                  \
+        P##_step(&P##_tables_sm);                                                                                      \
+    }                                                                                                                  \
+    static void P##_via_compiled_deliver_data(int event, const char *data) {                                           \
+        P##_event_with_meta_t carrier;                                                                                 \
+        memset(&carrier, 0, sizeof carrier);                                                                           \
+        carrier.event = (P##_event_t)event;                                                                            \
+        carrier.data = data;                                                                                           \
+        P##_machine_raise_external(&P##_compiled_sm, &carrier);                                                        \
+        P##_machine_step(&P##_compiled_sm);                                                                            \
     }
 
 BARE_STARTS(flat_lifecycle, FLAT_LIFECYCLE)
@@ -698,6 +742,62 @@ static settle_timer_actions_t settle_timer_host(calls_t *calls) {
 
 TIMED_HOSTED_STARTS(settle_timer, SETTLE_TIMER)
 
+// The deliveries of `scout.start` with data, which the two scouts share: a
+// payload each guard answers both ways on, and one whose peer is past its
+// bound, which the door refuses.
+static const delivery_t scout_deliveries[] = {
+    {"scout.start", "{\"exit_on_first\":1,\"peer\":\"home\"}"},
+    {"scout.start", "{\"exit_on_first\":0,\"peer\":\"home\"}"},
+    {"scout.start", "{\"exit_on_first\":0,\"peer\":\"away\"}"},
+    {"scout.start", "{\"exit_on_first\":1,\"peer\":\"far_too_long\"}"},
+};
+
+PAYLOAD_FORMS(payload_scout)
+
+RECORDING_ACT(payload_scout, note_idle)
+RECORDING_ACT(payload_scout, start_once)
+RECORDING_ACT(payload_scout, start_sweep)
+RECORDING_ACT(payload_scout, stop_scouting)
+RECORDING_ACT(payload_scout, narrow)
+RECORDING_ACT(payload_scout, note_restart)
+RECORDING_ACT(payload_scout, probe_once)
+RECORDING_ACT(payload_scout, released)
+
+static payload_scout_actions_t payload_scout_host(calls_t *calls) {
+    payload_scout_actions_t host;
+    memset(&host, 0, sizeof host);
+    host.note_idle = payload_scout_record_note_idle;
+    host.start_once = payload_scout_record_start_once;
+    host.start_sweep = payload_scout_record_start_sweep;
+    host.stop_scouting = payload_scout_record_stop_scouting;
+    host.narrow = payload_scout_record_narrow;
+    host.note_restart = payload_scout_record_note_restart;
+    host.probe_once = payload_scout_record_probe_once;
+    host.released = payload_scout_record_released;
+    host.user_data = calls;
+    return host;
+}
+
+HOSTED_STARTS(payload_scout, PAYLOAD_SCOUT)
+
+PAYLOAD_FORMS(payload_scout_answered)
+
+RECORDING_ACT(payload_scout_answered, start_once)
+RECORDING_ACT(payload_scout_answered, start_sweep)
+RECORDING_ACT(payload_scout_answered, note_refused)
+
+static payload_scout_answered_actions_t payload_scout_answered_host(calls_t *calls) {
+    payload_scout_answered_actions_t host;
+    memset(&host, 0, sizeof host);
+    host.start_once = payload_scout_answered_record_start_once;
+    host.start_sweep = payload_scout_answered_record_start_sweep;
+    host.note_refused = payload_scout_answered_record_note_refused;
+    host.user_data = calls;
+    return host;
+}
+
+HOSTED_STARTS(payload_scout_answered, PAYLOAD_SCOUT_ANSWERED)
+
 static const char *const flat_lifecycle_events[] = {"start", "ping", "pause", "tick", "resume", "stop"};
 static const char *const nested_lifecycle_events[] = {"abort",  "pause",      "reset",       "done",
                                                       "resume", "data.ready", "data.failed", "go"};
@@ -723,6 +823,8 @@ static const char *const fragment_slot_events[] = {"fragment.first", "fragment.n
                                                    "slot.timeout",   "slot.reset",    "slot.release"};
 static const char *const keep_alive_events[] = {"start", "traffic", "pause", "close"};
 static const char *const settle_timer_events[] = {"signal", "reset"};
+static const char *const payload_scout_events[] = {"scout.start", "found", "shutdown"};
+static const char *const payload_scout_answered_events[] = {"scout.start", "reset"};
 
 static const document_t documents[] = {
     DOCUMENT(flat_lifecycle, FLAT_LIFECYCLE, flat_lifecycle_events),
@@ -746,6 +848,8 @@ static const document_t documents[] = {
     DOCUMENT(fragment_slot, FRAGMENT_SLOT, fragment_slot_events),
     TIMED_DOCUMENT(keep_alive, KEEP_ALIVE, keep_alive_events),
     TIMED_DOCUMENT(settle_timer, SETTLE_TIMER, settle_timer_events),
+    PAYLOAD_DOCUMENT(payload_scout, PAYLOAD_SCOUT, payload_scout_events, scout_deliveries),
+    PAYLOAD_DOCUMENT(payload_scout_answered, PAYLOAD_SCOUT_ANSWERED, payload_scout_answered_events, scout_deliveries),
 };
 
 // ── Holding the two forms to each other ────────────────────────────────────
@@ -847,29 +951,40 @@ static int start_both(const document_t *d) {
 // settle and three its 80 ms give-up, so a run reaches each order of them.
 #define ADVANCE_MS 30u
 
-// The inputs a run is driven by: each event, then, for a machine that keeps
-// time, moving its clock on by `ADVANCE_MS`.
+// The inputs a run is driven by: each event without data, then each delivery
+// with data, then, for a machine that keeps time, moving its clock on by
+// `ADVANCE_MS`.
 static size_t input_count(const document_t *d) {
-    return d->event_count + (d->tables.advance != NULL ? 1u : 0u);
+    return d->event_count + d->delivery_count + (d->tables.advance != NULL ? 1u : 0u);
 }
 
 static int send_both(const document_t *d, size_t which) {
-    if (which == d->event_count) {
+    if (which >= d->event_count + d->delivery_count) {
         forget_the_call();
         trail_add("<advance>");
         d->tables.advance(ADVANCE_MS);
         d->compiled.advance(ADVANCE_MS);
         return hold(d);
     }
+    const bool with_data = which >= d->event_count;
+    const char *const name = with_data ? d->deliveries[which - d->event_count].event : d->events[which];
     int event = 0;
-    if (!d->resolve(d->events[which], &event)) {
-        (void)fprintf(stderr, "%s: FAIL - the machine has no event %s\n", d->name, d->events[which]);
+    if (!d->resolve(name, &event)) {
+        (void)fprintf(stderr, "%s: FAIL - the machine has no event %s\n", d->name, name);
         return 1;
     }
     forget_the_call();
-    trail_add(d->events[which]);
-    d->tables.deliver(event);
-    d->compiled.deliver(event);
+    if (with_data) {
+        const char *const data = d->deliveries[which - d->event_count].data;
+        trail_add(name);
+        trail_add(data);
+        d->tables.deliver_data(event, data);
+        d->compiled.deliver_data(event, data);
+    } else {
+        trail_add(name);
+        d->tables.deliver(event);
+        d->compiled.deliver(event);
+    }
     return hold(d);
 }
 
