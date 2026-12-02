@@ -171,6 +171,14 @@ sce_gate_tested -- env PATH="$NIGHTLY_PATH" cargo miri test -p sce-rust-runtime 
 # or provenance-less read not at all.
 sce_gate_tested -- env PATH="$NIGHTLY_PATH" cargo miri test -p sce-forge-runtime --lib fixed_list:: \
     || sce_gate_fail "Rust forge fixed-capacity list under Miri"
+# A list taken by value, in each storage, walked from either end and dropped
+# with elements left: the inline walk reads each slot by its position past the
+# slots' address, which `cargo test` cannot see read twice, read uninitialised
+# or dropped twice where no test counts it. A codec's owned projection drops
+# such a walk when an entry's projection fails.
+sce_gate_tested -- env PATH="$NIGHTLY_PATH" cargo miri test -p sce-portable-bytes \
+    --features alloc --lib taken_by_value \
+    || sce_gate_fail "Rust bounded list taken by value under Miri"
 # `-Zbuild-std` because ThreadSanitizer needs the standard library
 # instrumented too, or every use of a std lock or channel reads as a race. Its
 # own target directory, so the flag does not invalidate the ordinary build.

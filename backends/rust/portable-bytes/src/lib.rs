@@ -329,6 +329,14 @@ mod list_storage {
     }
 
     /// The elements of an inline storage, taken by value, in order.
+    ///
+    /// The slots move into the iterator, and the iterator moves wherever its
+    /// caller puts it, so it holds positions and not pointers: a pointer into
+    /// its own slots would point at where the iterator stood before a move.
+    /// Each access adds a position to the slots' address where the iterator
+    /// stands; none is an index of a slice, so the walk and its drop hold no
+    /// bounds check, and the count of what is left is a subtraction that
+    /// cannot fail (its `left`), so no build of them holds a panic.
     pub struct InlineIntoIter<T, const N: usize> {
         slots: MaybeUninit<[T; N]>,
         /// The first element not taken.
@@ -338,6 +346,15 @@ mod list_storage {
     }
 
     impl<T, const N: usize> InlineIntoIter<T, N> {
+        /// How many elements are not taken. `next` never passes `end`: each
+        /// step moves one of them only where `next` is below `end`. So this
+        /// is `end - next`, written as a subtraction that cannot overflow,
+        /// since the compiler does not see that across calls and a build that
+        /// checks overflow would hold a panic here otherwise.
+        fn left(&self) -> usize {
+            self.end.saturating_sub(self.next)
+        }
+
         /// The element at `index`, moved out.
         ///
         /// # Safety
@@ -380,7 +397,7 @@ mod list_storage {
         }
 
         fn size_hint(&self) -> (usize, Option<usize>) {
-            let left = self.end - self.next;
+            let left = self.left();
             (left, Some(left))
         }
     }
@@ -401,7 +418,7 @@ mod list_storage {
 
     impl<T, const N: usize> Drop for InlineIntoIter<T, N> {
         fn drop(&mut self) {
-            let left = self.end - self.next;
+            let left = self.left();
             // SAFETY: the slots from `next` to `end` hold the elements not
             // taken, each dropped once.
             unsafe {
@@ -598,6 +615,9 @@ mod list_storage {
         }
     }
 
+    /// The standard library's walk of a `Vec` by value: a range of pointers
+    /// into the allocation, which does not move with the iterator, and whose
+    /// drop drops what is left with no index.
     #[cfg(feature = "alloc")]
     impl<T> IntoIterator for HeapElements<T> {
         type Item = T;
@@ -1279,6 +1299,154 @@ mod tests {
         }
         owned::<Inline>();
         owned::<Heap>();
+    }
+
+    // A list taken by value hands out each element once and drops each one it
+    // did not hand out once, wherever its walk stops: what a caller that stops
+    // at the first error relies on when it drops the walk with elements left
+    // (the codec runtime's `try_collect_list`). Run under Miri by the
+    // `forge-rust` gate, which sees a slot read twice, read uninitialised, or
+    // dropped twice where a count of drops does not.
+    mod taken_by_value {
+        use super::*;
+        use core::cell::Cell;
+
+        /// An element that counts its drops in the cell of its position.
+        struct Marked<'d> {
+            at: usize,
+            drops: &'d [Cell<u8>],
+        }
+
+        impl Drop for Marked<'_> {
+            fn drop(&mut self) {
+                if let Some(cell) = self.drops.get(self.at) {
+                    cell.set(cell.get() + 1);
+                }
+            }
+        }
+
+        /// The drops each position counted.
+        fn counts<const K: usize>(drops: &[Cell<u8>; K]) -> [u8; K] {
+            core::array::from_fn(|at| drops.get(at).map_or(0, Cell::get))
+        }
+
+        /// A list of `K` marked elements, in a list of at most `N`.
+        fn marked<const K: usize, const N: usize, S: ListStorage>(
+            drops: &[Cell<u8>; K],
+        ) -> BoundedList<Marked<'_>, N, S> {
+            let mut list = BoundedList::new();
+            for at in 0..K {
+                assert!(
+                    list.push(Marked { at, drops }).is_ok(),
+                    "the elements fit the list"
+                );
+            }
+            list
+        }
+
+        #[test]
+        fn a_walk_dropped_part_way_drops_each_element_it_did_not_hand_out_once() {
+            fn part_way<S: ListStorage>() {
+                let drops: [Cell<u8>; 5] = Default::default();
+                let mut walk = marked::<5, 6, S>(&drops).into_iter();
+                assert_eq!(walk.next().map(|m| m.at), Some(0));
+                assert_eq!(walk.next().map(|m| m.at), Some(1));
+                assert_eq!(walk.size_hint(), (3, Some(3)));
+                assert_eq!(counts(&drops), [1, 1, 0, 0, 0]);
+                drop(walk);
+                assert_eq!(counts(&drops), [1; 5]);
+            }
+            part_way::<Inline>();
+            #[cfg(feature = "alloc")]
+            part_way::<Heap>();
+        }
+
+        #[test]
+        fn a_walk_of_a_full_list_dropped_part_way_drops_the_rest_once() {
+            fn full<S: ListStorage>() {
+                let drops: [Cell<u8>; 3] = Default::default();
+                let mut walk = marked::<3, 3, S>(&drops).into_iter();
+                assert_eq!(walk.next().map(|m| m.at), Some(0));
+                drop(walk);
+                assert_eq!(counts(&drops), [1; 3]);
+            }
+            full::<Inline>();
+            #[cfg(feature = "alloc")]
+            full::<Heap>();
+        }
+
+        #[test]
+        fn a_walk_to_its_end_then_dropped_drops_nothing_more() {
+            fn to_the_end<S: ListStorage>() {
+                let drops: [Cell<u8>; 4] = Default::default();
+                let mut walk = marked::<4, 4, S>(&drops).into_iter();
+                let mut last = None;
+                for (at, element) in walk.by_ref().enumerate() {
+                    assert_eq!(element.at, at);
+                    last = Some(at);
+                }
+                assert_eq!(last, Some(3));
+                assert!(walk.next().is_none());
+                assert_eq!(walk.size_hint(), (0, Some(0)));
+                drop(walk);
+                assert_eq!(counts(&drops), [1; 4]);
+            }
+            to_the_end::<Inline>();
+            #[cfg(feature = "alloc")]
+            to_the_end::<Heap>();
+        }
+
+        #[test]
+        fn a_walk_of_an_empty_list_dropped_drops_nothing() {
+            fn empty<S: ListStorage>() {
+                let drops: [Cell<u8>; 0] = [];
+                let mut walk = marked::<0, 2, S>(&drops).into_iter();
+                assert_eq!(walk.size_hint(), (0, Some(0)));
+                assert!(walk.next().is_none());
+                drop(walk);
+            }
+            empty::<Inline>();
+            #[cfg(feature = "alloc")]
+            empty::<Heap>();
+        }
+
+        // The inline walk from both ends: the ends meet, and what lies between
+        // them when the walk is dropped is dropped once.
+        #[test]
+        fn an_inline_walk_from_both_ends_drops_what_lies_between_them_once() {
+            let drops: [Cell<u8>; 5] = Default::default();
+            let mut walk = marked::<5, 5, Inline>(&drops).into_iter();
+            assert_eq!(walk.next_back().map(|m| m.at), Some(4));
+            assert_eq!(walk.next().map(|m| m.at), Some(0));
+            assert_eq!(walk.next_back().map(|m| m.at), Some(3));
+            assert_eq!(walk.len(), 2);
+            assert_eq!(counts(&drops), [1, 0, 0, 1, 1]);
+            drop(walk);
+            assert_eq!(counts(&drops), [1; 5]);
+
+            let drops: [Cell<u8>; 2] = Default::default();
+            let mut walk = marked::<2, 3, Inline>(&drops).into_iter();
+            assert_eq!(walk.next_back().map(|m| m.at), Some(1));
+            assert_eq!(walk.next_back().map(|m| m.at), Some(0));
+            assert!(walk.next().is_none());
+            assert!(walk.next_back().is_none());
+            assert_eq!(walk.len(), 0);
+            drop(walk);
+            assert_eq!(counts(&drops), [1; 2]);
+        }
+
+        // An element of no size is counted as any other, and its slots are
+        // addresses that never move.
+        #[test]
+        fn an_inline_walk_of_elements_of_no_size_counts_them() {
+            let units =
+                BoundedList::<(), 3, Inline>::from_slice(&[(), (), ()]).expect("three of three");
+            let mut walk = units.into_iter();
+            assert_eq!(walk.next(), Some(()));
+            assert_eq!(walk.len(), 2);
+            assert_eq!(walk.next_back(), Some(()));
+            assert_eq!(walk.count(), 1);
+        }
     }
 
     #[test]
