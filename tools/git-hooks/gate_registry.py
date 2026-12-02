@@ -1446,6 +1446,13 @@ INERT = [
     # Before the entry the path was unclassified and an edit to it took the
     # Rule 1 branch, buying every gate for a script none of them runs.
     "tools/diagram/gen_font_metrics.py",
+    # The fixture that confirms on the pinned Kani and CBMC each feature the
+    # harnesses of a seam use (docs/adr/0170, order step 2), run by hand from
+    # its README: no gate, workflow or test builds or reads it. Checked
+    # 2026-12-02: `git grep seam_tools` finds the fixture and this line alone.
+    # Its Rust crate is detached from the workspace (its own `[workspace]`), so
+    # no workspace build or lint reaches it either.
+    "tests/formal/seam_tools/**",
 ]
 
 # Entries here list only TRACKED paths, because a changed path comes from
