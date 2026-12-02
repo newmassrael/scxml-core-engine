@@ -960,7 +960,8 @@ impl DocumentTables<'_> {
     /// (docs/adr/0168, stage 2, step 4): the reactive class
     /// ([`reactive_class`](Self::reactive_class)) is this one with neither.
     /// The policy adds what its tables do not say: an internal queue of proven
-    /// depth, and no invocation.
+    /// depth, and invocations of child sessions alone, none a host runs
+    /// (docs/adr/0168, stage 2, step 5).
     ///
     /// A `const fn`, as `reactive_class` is.
     pub const fn compiled_class(&self) -> bool {

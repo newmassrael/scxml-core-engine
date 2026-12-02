@@ -44,6 +44,18 @@
 //! the slot of the policy's own type the engine keeps it in, which the run
 //! answers by the engine's name.
 //!
+//! A document that invokes (docs/adr/0168, stage 2, step 5) starts the
+//! invocations of the states a macrostep entered once the macrostep is
+//! complete, and takes the events its children send it and their
+//! `done.invoke` events off an external queue, as the engine's main loop does:
+//! the run holds a `CompiledInvokes` (a `std` build's: a `no_std` build
+//! invokes nothing), that queue and the engine's count of the error chains it
+//! cut off, and answers what the policy's invocations ask of the session that
+//! invoked a child by the engine's names (`InvokingSession`). The children
+//! themselves are the policy's, each hosted by an `Engine` of its own
+//! document. Every other document's run holds [`Uninvoked`], which is of no
+//! size.
+//!
 //! The generated machine derefs to a [`CompiledRun`], as an `Engine` derefs
 //! to its [`EngineState`], so a host reads both by the same names. The methods
 //! marked hidden are the printed body's own and are not a host's to call.
@@ -56,12 +68,17 @@ use crate::clock::SceClock;
 use crate::donedata_storage::{DoneDataStorage, NoDoneData};
 #[cfg(feature = "std")]
 use crate::engine::ScheduledAct;
+#[cfg(feature = "std")]
+use crate::engine::MAX_ERROR_CASCADE_DEPTH;
 use crate::engine::{
     EngineState, SchedTimePoint, MAX_EXTERNAL_EVENTS_PER_CALL, MAX_MACROSTEP_MICROSTEPS,
 };
 use crate::event::EventWithMetadata;
 use crate::hal::Hal;
 use crate::helpers::event_queue::EventQueueStorage;
+#[cfg(feature = "std")]
+use crate::helpers::invoke_processing::{InvokingSession, ParentEventQueue, SessionEvent};
+use crate::helpers::tables::EventId;
 use crate::policy::{CurrentEventData, StatePolicy};
 use crate::scheduler_storage::sealed::SchedulerOps;
 
@@ -107,8 +124,10 @@ pub enum MachineForm {
 /// one that takes eventless transitions or raises events for itself. `D` is
 /// where it keeps the done data of a top-level `<final>`: the policy's
 /// [`DoneData`](StatePolicy::DoneData), [`NoDoneData`], of no size, for a
-/// document none of whose top-level `<final>`s carries `<donedata>`.
-pub struct CompiledRun<S, E, T = Untimed, Q = Unqueued, D = NoDoneData> {
+/// document none of whose top-level `<final>`s carries `<donedata>`. `I` is
+/// what it keeps of invocations: [`Uninvoked`], of no size, for a document
+/// that invokes nothing, and `CompiledInvokes` for one that does.
+pub struct CompiledRun<S, E, T = Untimed, Q = Unqueued, D = NoDoneData, I = Uninvoked> {
     /// The atomic state the machine is in: the default state before it starts,
     /// and the top-level `<final>` it ended in once it has ended.
     current: S,
@@ -135,9 +154,13 @@ pub struct CompiledRun<S, E, T = Untimed, Q = Unqueued, D = NoDoneData> {
     /// The payload of the `<donedata>` of the top-level `<final>` the run
     /// entered last, as `EngineState` keeps it.
     donedata_at_final: D,
+    /// What the run keeps of the invocations it starts.
+    invokes: I,
 }
 
-impl<S: Copy, E: Copy, T: RunClock, Q: RunQueue, D: DoneDataStorage> CompiledRun<S, E, T, Q, D> {
+impl<S: Copy, E: Copy, T: RunClock, Q: RunQueue, D: DoneDataStorage, I: RunInvokes>
+    CompiledRun<S, E, T, Q, D, I>
+{
     /// A run that has not started, naming `default_state` as its state, as an
     /// engine that has not started names its tables' default state.
     pub const fn new(default_state: S) -> Self {
@@ -158,6 +181,7 @@ impl<S: Copy, E: Copy, T: RunClock, Q: RunQueue, D: DoneDataStorage> CompiledRun
             time: T::NEW,
             macrostep: Q::NEW,
             donedata_at_final: D::EMPTY,
+            invokes: I::NEW,
         }
     }
 
@@ -306,13 +330,15 @@ impl<S: Copy, E: Copy, T: RunClock, Q: RunQueue, D: DoneDataStorage> CompiledRun
     /// The run starts: it goes on, and has not ended, and nothing an earlier
     /// run armed or raised waits for it, as `Engine::initialize` empties the
     /// delayed-send queue (docs/adr/0132) and the internal queue; the
-    /// macrostep the start begins has its whole budget. The printed body's.
+    /// macrostep the start begins has its whole budget, and no error chain is
+    /// under way. The printed body's.
     #[doc(hidden)]
     pub fn start(&mut self) {
         self.running = true;
         self.ended_in = None;
         self.time.restart();
         self.macrostep.restart();
+        self.invokes.restart();
     }
 
     /// The microstep brought the machine into `state`. The printed body's.
@@ -416,12 +442,13 @@ pub trait RunClock: sealed::Sealed {
     fn restart(&mut self);
 }
 
-/// The seal of [`RunClock`] and [`RunQueue`]: no type of another crate
-/// implements either.
+/// The seal of [`RunClock`], [`RunQueue`] and [`RunInvokes`]: no type of
+/// another crate implements any of them.
 mod sealed {
     /// Implemented by [`Untimed`](super::Untimed),
-    /// [`CompiledClock`](super::CompiledClock), [`Unqueued`](super::Unqueued)
-    /// and [`CompiledQueue`](super::CompiledQueue) alone.
+    /// [`CompiledClock`](super::CompiledClock), [`Unqueued`](super::Unqueued),
+    /// [`CompiledQueue`](super::CompiledQueue), [`Uninvoked`](super::Uninvoked)
+    /// and `CompiledInvokes` alone.
     pub trait Sealed {}
 }
 
@@ -565,15 +592,7 @@ impl<P: StatePolicy> CompiledClock<P> {
     /// turn takes is judged against one instant. The printed body's.
     #[doc(hidden)]
     pub fn pop_due(&mut self, due_now: &mut u32) -> Option<P::Event> {
-        let now = self.now();
-        if let Some((due, _)) = self.scheduler.next_ready_at_with_event(now) {
-            if due == now {
-                if *due_now >= MAX_EXTERNAL_EVENTS_PER_CALL {
-                    return None;
-                }
-                *due_now += 1;
-            }
-        }
+        let now = self.due_reading(due_now)?;
         #[cfg(feature = "std")]
         let popped = match self.scheduler.pop_ready_act_at(now)? {
             ScheduledAct::Raise { event, .. } => event,
@@ -585,6 +604,58 @@ impl<P: StatePolicy> CompiledClock<P> {
         #[cfg(not(feature = "std"))]
         let popped = self.scheduler.pop_ready_event_at(now)?;
         Some(P::event_of(popped))
+    }
+
+    /// [`pop_due`](Self::pop_due), for a machine that takes its delayed
+    /// events off an external queue (docs/adr/0168, stage 2, step 5): the event
+    /// with the metadata `Engine::tick` queues it with, the send's id, its
+    /// sender, the name it was sent under and its data, which an
+    /// `autoforward` child is handed a copy of. The printed body's.
+    #[doc(hidden)]
+    #[cfg(feature = "std")]
+    pub fn pop_due_arrival(
+        &mut self,
+        due_now: &mut u32,
+    ) -> Option<EventWithMetadata<P::Event, P::Payload>> {
+        let now = self.due_reading(due_now)?;
+        match self.scheduler.pop_ready_act_at(now)? {
+            ScheduledAct::Raise {
+                event,
+                event_data,
+                send_id,
+                sender,
+                name,
+            } => Some(EngineState::<P>::delayed_arrival(
+                event,
+                &event_data,
+                &send_id,
+                &sender,
+                name,
+            )),
+            _ => unreachable!(
+                "a machine printed as its own transition body arms only its own events \
+                 (CompiledClock::schedule_event_as)"
+            ),
+        }
+    }
+
+    /// The turn's reading, against which the next delayed event is judged
+    /// due, or `None` when the engine's budget of events due at the reading
+    /// itself is spent: `due_now` counts the entries taken that came due AT
+    /// the reading, as `Engine::tick` counts them (ARCHITECTURE.md
+    /// "External-Event Budget", rule 5).
+    #[inline]
+    fn due_reading(&mut self, due_now: &mut u32) -> Option<SchedTimePoint> {
+        let now = self.now();
+        if let Some((due, _)) = self.scheduler.next_ready_at_with_event(now) {
+            if due == now {
+                if *due_now >= MAX_EXTERNAL_EVENTS_PER_CALL {
+                    return None;
+                }
+                *due_now += 1;
+            }
+        }
+        Some(now)
     }
 
     /// Arm `event` to come due `delay` after the turn's reading, under
@@ -620,7 +691,7 @@ impl<P: StatePolicy> CompiledClock<P> {
     }
 }
 
-impl<S, E, P: StatePolicy, Q, D> CompiledRun<S, E, CompiledClock<P>, Q, D> {
+impl<S, E, P: StatePolicy, Q, D, I> CompiledRun<S, E, CompiledClock<P>, Q, D, I> {
     /// Where this machine reads "now" from, as
     /// [`EngineState::clock`](crate::EngineState::clock) answers.
     pub fn clock(&self) -> SceClock {
@@ -828,7 +899,7 @@ impl<P: StatePolicy> RunQueue for CompiledQueue<P> {
     }
 }
 
-impl<S: Copy, E: Copy, T, P, D> CompiledRun<S, E, T, CompiledQueue<P>, D>
+impl<S: Copy, E: Copy, T, P, D, I: RunInvokes> CompiledRun<S, E, T, CompiledQueue<P>, D, I>
 where
     P: StatePolicy<State = S, Event = E>,
 {
@@ -857,12 +928,22 @@ where
     /// Put `event`, which the machine raises for itself, on its
     /// internal queue, by the function [`EngineState::raise`] queues it by: the
     /// call a printed `<raise>` and a printed `<send>` to `#_internal` make,
-    /// whose content is handed the run as the engine it calls. The engine's
-    /// refusal of an error raised by a failing error handler has nothing to
-    /// refuse here: the document of a compiled machine raises no error event.
-    /// The printed body's.
+    /// whose content is handed the run as the engine it calls. An error event
+    /// raised while an error is answered is refused once the chain is
+    /// `MAX_ERROR_CASCADE_DEPTH` long, as the engine refuses it, by a run that
+    /// answers errors: one of a document that invokes, whose sends to an
+    /// invocation that is not running raise `error.communication`
+    /// (docs/adr/0168, stage 2, step 5). Any other compiled machine's document
+    /// raises no error event, and its run has nothing to refuse. The printed
+    /// body's.
     #[doc(hidden)]
     pub fn raise(&mut self, event: EventWithMetadata<E, P::Payload>) {
+        if I::ANSWERS_ERRORS {
+            let id = P::event_id(event.event);
+            if self.invokes.refuses_error(P::TABLES.is_error_event(id), id) {
+                return;
+            }
+        }
         EngineState::<P>::enqueue_internal(&mut self.macrostep.queue, event);
     }
 
@@ -960,6 +1041,313 @@ where
     }
 }
 
+/// What the run of a machine whose document invokes nothing keeps of
+/// invocations: nothing. It starts no child, so its run holds no external
+/// queue for what children send and raises no error event for one, and is no
+/// larger for the invocations a document of the same form may start
+/// (docs/adr/0168, stage 2, step 5).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Uninvoked;
+
+/// What a [`CompiledRun`] keeps of invocations: [`Uninvoked`] or, on a `std`
+/// build, `CompiledInvokes`, the only two types that implement it. The
+/// printed body's.
+#[doc(hidden)]
+pub trait RunInvokes: sealed::Sealed {
+    /// What a run that has not started keeps, as a constant: a bare-metal
+    /// program places a machine in a `static`.
+    const NEW: Self;
+
+    /// Whether the run answers error events its document raises: whether
+    /// [`refuses_error`](Self::refuses_error) is asked at each raise. A
+    /// constant, so a run that answers none has the question folded away.
+    const ANSWERS_ERRORS: bool;
+
+    /// A run starts: no error chain is under way.
+    fn restart(&mut self);
+
+    /// `event`, an error event when `is_error`, is about to be raised for the
+    /// machine itself: whether it is refused, as `Engine::raise` refuses an
+    /// error an error handler raises once the chain is
+    /// `MAX_ERROR_CASCADE_DEPTH` long.
+    fn refuses_error(&mut self, is_error: bool, event: EventId) -> bool;
+}
+
+impl sealed::Sealed for Uninvoked {}
+
+impl RunInvokes for Uninvoked {
+    const NEW: Self = Uninvoked;
+    const ANSWERS_ERRORS: bool = false;
+
+    #[inline]
+    fn restart(&mut self) {}
+
+    #[inline]
+    fn refuses_error(&mut self, _is_error: bool, _event: EventId) -> bool {
+        false
+    }
+}
+
+/// What the run of a machine printed as its own transition body keeps of the
+/// invocations its document starts (docs/adr/0168, stage 2, step 5): the
+/// external queue the events its children send it and their `done.invoke`
+/// events wait on, and the engine's account of the error events it answers.
+///
+/// The children are the policy's, each in a slot of its own, hosted by an
+/// `Engine` of its document as the table form hosts it, so what a child does
+/// is its engine's in both forms of its parent. A host hands the machine
+/// events one call at a time, so the queue holds only what children sent and
+/// what a call's budget of external events left (`Engine`'s
+/// `MAX_EXTERNAL_EVENTS_PER_CALL`), each with the metadata the engine queues
+/// it with. A start keeps the queue, as `Engine::initialize` keeps its
+/// external queue, and clears the error chain under way; the counts of chains
+/// cut off are kept over the machine's life, as the engine keeps them.
+#[cfg(feature = "std")]
+pub struct CompiledInvokes<P: StatePolicy> {
+    /// The external events waiting to be taken, oldest first.
+    external: std::collections::VecDeque<EventWithMetadata<P::Event, P::Payload>>,
+    /// Whether the event being answered is an error event: one taken off the
+    /// internal queue, or the `error.execution` a door took in a refused
+    /// delivery's place.
+    handling_error: bool,
+    /// The errors raised while errors were answered, since the internal queue
+    /// last emptied.
+    cascade_depth: u32,
+    /// The error events refused at the end of such a chain.
+    cascade_events: u32,
+    /// The error event refused last.
+    last_cascade_event: Option<EventId>,
+}
+
+#[cfg(feature = "std")]
+impl<P: StatePolicy> sealed::Sealed for CompiledInvokes<P> {}
+
+#[cfg(feature = "std")]
+impl<P: StatePolicy> RunInvokes for CompiledInvokes<P> {
+    const NEW: Self = Self {
+        external: std::collections::VecDeque::new(),
+        handling_error: false,
+        cascade_depth: 0,
+        cascade_events: 0,
+        last_cascade_event: None,
+    };
+    const ANSWERS_ERRORS: bool = true;
+
+    /// `Engine::initialize` clears the error chain; it keeps the external
+    /// queue and the counts.
+    #[inline]
+    fn restart(&mut self) {
+        self.handling_error = false;
+        self.cascade_depth = 0;
+    }
+
+    /// `Engine::raise`'s refusal, read on the same three facts: an error
+    /// raised while an error is answered lengthens the chain, and one that
+    /// makes it `MAX_ERROR_CASCADE_DEPTH` long is refused and counted.
+    fn refuses_error(&mut self, is_error: bool, event: EventId) -> bool {
+        if !(self.handling_error && is_error) {
+            return false;
+        }
+        self.cascade_depth = self.cascade_depth.saturating_add(1);
+        if self.cascade_depth < MAX_ERROR_CASCADE_DEPTH {
+            return false;
+        }
+        self.cascade_events = self.cascade_events.saturating_add(1);
+        self.last_cascade_event = Some(event);
+        if self.cascade_events == 1 {
+            crate::sce_log_error!(
+                "CompiledRun::raise: an error handler has raised an error {} times over; \
+                 refusing to feed the chain: the document's error handling is failing",
+                MAX_ERROR_CASCADE_DEPTH
+            );
+        }
+        true
+    }
+}
+
+/// The run of a machine whose document invokes: it keeps time (a child reads
+/// its parent's clock and is ticked by it), completes macrosteps (a child
+/// starts once one is complete) and keeps its invocations' external queue.
+#[cfg(feature = "std")]
+impl<S: Copy, E: Copy, P, D>
+    CompiledRun<S, E, CompiledClock<P>, CompiledQueue<P>, D, CompiledInvokes<P>>
+where
+    P: StatePolicy<State = S, Event = E>,
+    D: DoneDataStorage,
+{
+    /// How many error events the machine refused because an error handler
+    /// kept raising errors, as [`EngineState::error_cascade_events`] counts
+    /// them.
+    pub fn error_cascade_events(&self) -> u32 {
+        self.invokes.cascade_events
+    }
+
+    /// The most recent error event
+    /// [`error_cascade_events`](Self::error_cascade_events) counted, as
+    /// [`EngineState::last_error_cascade_event`] answers.
+    pub fn last_error_cascade_event(&self) -> Option<E> {
+        self.invokes.last_cascade_event.map(P::event_of)
+    }
+
+    /// Queue `event`, which its host told the machine with no data or with
+    /// data lent for the call, behind what already waits, with the metadata
+    /// `Engine::process_event` and `Engine::process_event_with` queue it
+    /// with: no data on the wire and naming no party. The printed body's.
+    #[doc(hidden)]
+    pub fn queue_delivery(&mut self, event: E) {
+        self.invokes
+            .external
+            .push_back(EngineState::<P>::external_arrived_as(event, "", ""));
+    }
+
+    /// Queue `event`, a delayed event that came due, with the metadata the
+    /// send armed it with ([`CompiledClock::pop_due_arrival`]). The printed
+    /// body's.
+    #[doc(hidden)]
+    pub fn queue_arrival(&mut self, event: EventWithMetadata<E, P::Payload>) {
+        self.invokes.external.push_back(event);
+    }
+
+    /// How many external events wait to be taken. The printed body's.
+    #[doc(hidden)]
+    #[inline]
+    pub fn external_waiting(&self) -> usize {
+        self.invokes.external.len()
+    }
+
+    /// The next external event Appendix D's main event loop takes, or `None`
+    /// when none waits or `taken`, the external events this call took, has
+    /// reached the engine's budget of one call, which leaves the rest waiting
+    /// for the next (ARCHITECTURE.md "External-Event Budget"). The printed
+    /// body's.
+    #[doc(hidden)]
+    pub fn take_external(&mut self, taken: &mut u32) -> Option<EventWithMetadata<E, P::Payload>> {
+        if self.invokes.external.is_empty() || *taken >= MAX_EXTERNAL_EVENTS_PER_CALL {
+            return None;
+        }
+        *taken += 1;
+        self.invokes.external.pop_front()
+    }
+
+    /// The run ended or was stopped: every external event still waiting is
+    /// counted as never looked at and dropped, as `Engine`'s main loop drops
+    /// its external queue where the run ends. The printed body's.
+    #[doc(hidden)]
+    pub fn refuse_waiting(&mut self) {
+        while let Some(waiting) = self.invokes.external.pop_front() {
+            self.refuse(waiting.event);
+        }
+    }
+
+    /// Whether an event waits on the internal queue: what the invocations
+    /// started at a macrostep's end raised, which the main event loop takes
+    /// before it looks at the external queue. The printed body's.
+    #[doc(hidden)]
+    #[inline]
+    pub fn has_internal(&self) -> bool {
+        self.macrostep.queue.has_events()
+    }
+
+    /// The internal queue is empty where the macrostep ends: the error chain
+    /// under way, refused or merely finished, is over, as `Engine` ends it
+    /// there. The printed body's.
+    #[doc(hidden)]
+    #[inline]
+    pub fn end_error_chain(&mut self) {
+        self.invokes.cascade_depth = 0;
+    }
+
+    /// `event` was taken off the internal queue, to be answered as `untaken`
+    /// says where no transition takes it: an error event is answered by an
+    /// error handler, whose errors lengthen the chain, and is counted as
+    /// unhandled where nothing takes it, as `Engine` counts it. The printed
+    /// body's.
+    #[doc(hidden)]
+    pub fn handle_internal(&mut self, event: E, untaken: Untaken) -> Untaken {
+        let is_error = P::TABLES.is_error_event(P::event_id(event));
+        self.invokes.handling_error = is_error;
+        if is_error {
+            Untaken::Unhandled
+        } else {
+            untaken
+        }
+    }
+
+    /// The `error.execution` a door took in a refused external delivery's
+    /// place is answered, by an error handler as one off the internal queue
+    /// is. The printed body's.
+    #[doc(hidden)]
+    #[inline]
+    pub fn handle_in_place(&mut self) {
+        self.invokes.handling_error = true;
+    }
+
+    /// The event [`handle_internal`](Self::handle_internal) or
+    /// [`handle_in_place`](Self::handle_in_place) began answering is
+    /// answered. The printed body's.
+    #[doc(hidden)]
+    #[inline]
+    pub fn end_internal(&mut self) {
+        self.invokes.handling_error = false;
+    }
+}
+
+/// The run of a machine whose document invokes answers what its policy's
+/// invocations ask of the session that invoked a child by the engine's names
+/// (docs/adr/0168, stage 2, step 5).
+#[cfg(feature = "std")]
+impl<S: Copy, E: Copy, P, D> InvokingSession
+    for CompiledRun<S, E, CompiledClock<P>, CompiledQueue<P>, D, CompiledInvokes<P>>
+where
+    P: StatePolicy<State = S, Event = E>,
+    D: DoneDataStorage,
+{
+    type Policy = P;
+
+    /// An error an invocation raised, on the internal queue.
+    fn raise(&mut self, event: SessionEvent<Self>) {
+        CompiledRun::<S, E, CompiledClock<P>, CompiledQueue<P>, D, CompiledInvokes<P>>::raise(
+            self, event,
+        );
+    }
+
+    /// What a child sent `#_parent`, or its `done.invoke`, on the external
+    /// queue, behind what waits there.
+    fn raise_external_with_meta(&mut self, event: SessionEvent<Self>) {
+        self.invokes.external.push_back(event);
+    }
+
+    /// The run's clock, which a child started now reads.
+    fn clock(&self) -> SceClock {
+        self.time.clock
+    }
+
+    /// A new buffer, as `EngineState::get_external_queue_handle` makes one.
+    fn get_external_queue_handle(&self) -> ParentEventQueue {
+        crate::helpers::invoke_processing::new_parent_event_queue()
+    }
+
+    /// A compiled machine holds no factory of its children's Mesh routers, so
+    /// a child it starts is given none, as an engine whose host registered no
+    /// factory gives none.
+    fn start_child_mesh<Q: StatePolicy>(
+        &mut self,
+        _child: &mut crate::Engine<Q>,
+        _invoke_id: &str,
+        _document: &str,
+    ) {
+    }
+
+    /// A compiled machine holds no host invokers, so a child it starts is
+    /// handed none, as an engine whose host registered none hands an empty set.
+    fn share_host_invokers_with<Q: StatePolicy>(&self, _child: &mut crate::Engine<Q>) {}
+
+    /// A compiled machine has no inbox, so its tree has no directory for the
+    /// child's to enter, as an engine whose host made no inbox opens none a
+    /// host can reach.
+    fn share_tree_inboxes_with<Q: StatePolicy>(&self, _child: &mut crate::Engine<Q>) {}
+}
+
 /// What the door of a delivery made of it, for a machine printed as its own
 /// transition body: the event its body takes and the data its guards read, as
 /// `Engine` binds them (docs/adr/0086, section 4.2; docs/adr/0124, D2). The
@@ -989,9 +1377,25 @@ pub enum Door<'d, P: StatePolicy> {
 #[cfg(feature = "std")]
 #[inline]
 pub fn door<'d, P: StatePolicy>(event: P::Event, lent: Option<P::EventData<'d>>) -> Door<'d, P> {
+    door_from_wire::<P>(event, lent, "")
+}
+
+/// [`door`], for an event that carries `wire`, the data on the wire it was
+/// queued with: what a child sent its parent, a child's `done.invoke` with
+/// its done data, and a delayed send's data, which the engine's door reads the
+/// payload from where no data is lent (docs/adr/0168, stage 2, step 5). The
+/// printed body's.
+#[doc(hidden)]
+#[cfg(feature = "std")]
+#[inline]
+pub fn door_from_wire<'d, P: StatePolicy>(
+    event: P::Event,
+    lent: Option<P::EventData<'d>>,
+    wire: &str,
+) -> Door<'d, P> {
     use crate::door::Admission;
     let mut payload = P::Payload::default();
-    match crate::door::admit::<P>(event, lent, "", &mut payload) {
+    match crate::door::admit::<P>(event, lent, wire, &mut payload) {
         Admission::Admitted => Door::Delivered(match lent {
             Some(event_data) => CurrentEventData::Lent(event_data),
             None => CurrentEventData::Queued(payload),

@@ -610,10 +610,16 @@ pub mod transition_observer;
 /// root because every generated host interface that states a duty spells it.
 pub use action_realization::ActionRealization;
 pub use clock::SceClock;
+/// docs/adr/0168, stage 2, step 5: what the run of a compiled machine whose
+/// document invokes keeps of its invocations. `std` only, as `<invoke>` is.
+#[cfg(feature = "std")]
+pub use compiled::CompiledInvokes;
 /// docs/adr/0159: what a machine printed as its own transition body keeps
 /// beside its policy, and the form the generator printed a machine in; and
 /// what its run keeps of time (docs/adr/0168, stage 2).
-pub use compiled::{CompiledClock, CompiledQueue, CompiledRun, MachineForm, Unqueued, Untimed};
+pub use compiled::{
+    CompiledClock, CompiledQueue, CompiledRun, MachineForm, Uninvoked, Unqueued, Untimed,
+};
 pub use donedata_storage::{DoneDataStorage, NoDoneData};
 pub use engine::PullScheduler;
 /// §scxml-6.2.4: why [`Engine::initialize_as_root`] refused a start.

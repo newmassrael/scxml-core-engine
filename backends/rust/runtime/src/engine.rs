@@ -2257,11 +2257,14 @@ impl<P: StatePolicy> Engine<P> {
                         // §scxml-5.10.1 + §scxml-C-1: the metadata the
                         // immediate send stamps, restored when the wait ends,
                         // and §scxml-5.10: the name it was sent under.
-                        let mut meta = EventWithMetadata::new(P::event_of(event));
-                        meta.metadata = EventMetadata::sent_by_session(&send_id, &sender);
-                        meta.metadata.name = name;
-                        meta.set_event_data(&event_data);
-                        self.state.raise_external_with_meta(meta);
+                        self.state
+                            .raise_external_with_meta(EngineState::<P>::delayed_arrival(
+                                event,
+                                &event_data,
+                                &send_id,
+                                &sender,
+                                name,
+                            ));
                     }
                     // §scxml-6.2: to the target the send named when it was made.
                     ScheduledAct::Routed {
@@ -4312,7 +4315,28 @@ impl<P: StatePolicy> EngineState<P> {
     #[cfg(feature = "std")]
     pub fn get_external_queue_handle(&self) -> Arc<Mutex<Vec<(String, String)>>> {
         // Each call creates a new shared queue; the generated policy stores it.
-        Arc::new(Mutex::new(Vec::new()))
+        crate::helpers::invoke_processing::new_parent_event_queue()
+    }
+
+    /// The external event a delayed send to this session queues when its wait
+    /// is over: `event` with the metadata the immediate send stamps, restored
+    /// (its id `send_id`, and its sender, whose published location is the
+    /// origin), the name it was sent under and its data. One body for
+    /// `Engine::tick` and the tick of a compiled machine that takes its delayed
+    /// events off an external queue (docs/adr/0168, stage 2, step 5).
+    #[cfg(feature = "std")]
+    pub(crate) fn delayed_arrival(
+        event: EventId,
+        event_data: &str,
+        send_id: &str,
+        sender: &str,
+        name: SceString,
+    ) -> EventWithMetadata<P::Event, P::Payload> {
+        let mut meta = EventWithMetadata::new(P::event_of(event));
+        meta.metadata = EventMetadata::sent_by_session(send_id, sender);
+        meta.metadata.name = name;
+        meta.set_event_data(event_data);
+        meta
     }
 
     // ════════════════════════════════════════
@@ -4570,7 +4594,9 @@ impl<P: StatePolicy> EngineState<P> {
 
     /// The external event [`raise_external_arrived_as`](Self::raise_external_arrived_as)
     /// queues: `event`, carrying `event_data`, arrived under `arrival_name`.
-    fn external_arrived_as(
+    /// The queue of a compiled machine whose document invokes takes its host's
+    /// deliveries with it too (docs/adr/0168, stage 2, step 5).
+    pub(crate) fn external_arrived_as(
         event: P::Event,
         event_data: &str,
         arrival_name: &str,

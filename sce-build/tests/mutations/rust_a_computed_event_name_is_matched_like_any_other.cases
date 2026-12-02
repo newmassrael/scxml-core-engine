@@ -67,8 +67,8 @@ PY
 
 mutation_case "a delayed external send is raised without the name its entry carried" <<'PY'
 edit("backends/rust/runtime/src/engine.rs",
-     "                        meta.metadata.name = name;\n                        meta.set_event_data(&event_data);",
-     "                        let _ = name;\n                        meta.set_event_data(&event_data);")
+     "        meta.metadata.name = name;\n        meta.set_event_data(event_data);\n        meta\n",
+     "        let _ = name;\n        meta.set_event_data(event_data);\n        meta\n")
 PY
 
 mutation_case "a delayed internal send is raised without the name its entry carried" <<'PY'

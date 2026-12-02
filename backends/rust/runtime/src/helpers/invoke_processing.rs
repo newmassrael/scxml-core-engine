@@ -9,6 +9,8 @@
 //! Provides higher-level helpers used by generated invoke code:
 //! - [`drain_and_raise_child_events`]: drain child-to-parent event queue and raise with metadata
 //! - [`raise_done_invoke`]: generate done.invoke.{id} event when child completes
+//! - [`InvokingSession`]: what the generated invocations ask of the session
+//!   that invoked the child, the engine's state or a compiled machine's run
 //! - [`HandedValues`]: the values a parent handed a child, which the child's
 //!   start takes by the ids of its top-level `<data>`
 //!
@@ -23,7 +25,8 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use crate::event::EventMetadata;
+use crate::clock::SceClock;
+use crate::event::{EventMetadata, EventWithMetadata};
 use crate::invoke::ChildSession;
 use crate::policy::StatePolicy;
 use crate::{Engine, EngineState};
@@ -32,6 +35,106 @@ use crate::{Engine, EngineState};
 ///
 /// Matches the `parent_external_queue` field on generated policies.
 pub type ParentEventQueue = Arc<Mutex<Vec<(String, String)>>>;
+
+/// The buffer a child just built sends its `#_parent` events into, which its
+/// parent drains after every drive of it: one for each child, made empty.
+pub fn new_parent_event_queue() -> ParentEventQueue {
+    Arc::new(Mutex::new(Vec::new()))
+}
+
+/// The event an invoking session queues, of its policy's types.
+pub type SessionEvent<H> = EventWithMetadata<
+    <<H as InvokingSession>::Policy as StatePolicy>::Event,
+    <<H as InvokingSession>::Policy as StatePolicy>::Payload,
+>;
+
+/// What the generated invocations of a session ask of the session that invoked
+/// the child: the queues the child's events and its errors reach,
+/// and what a child is given when it starts. One interface for the two hosts a
+/// generated policy runs under, `EngineState` and the run of a machine printed
+/// as its own transition body (`CompiledRun`, docs/adr/0168, stage 2, step 5),
+/// so the policy's starts, ticks and drains of its children are one body for
+/// both forms of its machine. The method names are the engine's own, which the
+/// templates call them by.
+///
+/// A session that answers it is one that invokes: a host has no use for it.
+pub trait InvokingSession {
+    /// The policy of the session that invoked the child.
+    type Policy: StatePolicy;
+
+    /// Put `event`, an error the invocation raised for this session, on its
+    /// internal queue, as [`EngineState::raise`] does.
+    fn raise(&mut self, event: SessionEvent<Self>);
+
+    /// Put `event`, an event the child sent `#_parent` or its
+    /// `done.invoke.<id>`, on this session's external queue, as
+    /// [`EngineState::raise_external_with_meta`] does.
+    fn raise_external_with_meta(&mut self, event: SessionEvent<Self>);
+
+    /// The clock a child started now reads, this session's own, as
+    /// [`EngineState::clock`] answers.
+    fn clock(&self) -> SceClock;
+
+    /// The buffer the child about to start sends its `#_parent` events into,
+    /// as [`EngineState::get_external_queue_handle`] makes it.
+    fn get_external_queue_handle(&self) -> ParentEventQueue;
+
+    /// Give `child`, which the invoke `invoke_id` is starting from the
+    /// document whose stem is `document`, the Mesh router this session's
+    /// factory answers, as [`EngineState::start_child_mesh`] does.
+    fn start_child_mesh<Q: StatePolicy>(
+        &mut self,
+        child: &mut Engine<Q>,
+        invoke_id: &str,
+        document: &str,
+    );
+
+    /// Hand `child` the host invokers of this session's tree, as
+    /// [`EngineState::share_host_invokers_with`] does.
+    fn share_host_invokers_with<Q: StatePolicy>(&self, child: &mut Engine<Q>);
+
+    /// Put `child`'s inbox in this session's tree's directory, as
+    /// [`EngineState::share_tree_inboxes_with`] does.
+    fn share_tree_inboxes_with<Q: StatePolicy>(&self, child: &mut Engine<Q>);
+}
+
+/// The engine's state answers every call by its own method of the same name.
+impl<P: StatePolicy> InvokingSession for EngineState<P> {
+    type Policy = P;
+
+    fn raise(&mut self, event: SessionEvent<Self>) {
+        EngineState::<P>::raise(self, event);
+    }
+
+    fn raise_external_with_meta(&mut self, event: SessionEvent<Self>) {
+        EngineState::<P>::raise_external_with_meta(self, event);
+    }
+
+    fn clock(&self) -> SceClock {
+        EngineState::<P>::clock(self)
+    }
+
+    fn get_external_queue_handle(&self) -> ParentEventQueue {
+        EngineState::<P>::get_external_queue_handle(self)
+    }
+
+    fn start_child_mesh<Q: StatePolicy>(
+        &mut self,
+        child: &mut Engine<Q>,
+        invoke_id: &str,
+        document: &str,
+    ) {
+        EngineState::<P>::start_child_mesh(self, child, invoke_id, document);
+    }
+
+    fn share_host_invokers_with<Q: StatePolicy>(&self, child: &mut Engine<Q>) {
+        EngineState::<P>::share_host_invokers_with(self, child);
+    }
+
+    fn share_tree_inboxes_with<Q: StatePolicy>(&self, child: &mut Engine<Q>) {
+        EngineState::<P>::share_tree_inboxes_with(self, child);
+    }
+}
 
 /// docs/adr/0045, section 3: refuse the save of the child the invoke
 /// `invoke_id` started while an event it sent to `#_parent` is still in its
@@ -72,12 +175,13 @@ const PARENT_QUEUE_HELD: &str =
 /// - `queue`: child's `parent_external_queue` (populated by child's `#_parent` send)
 /// - `active_invokes`: parent's active invoke tracking map
 /// - `invoke_key`: invoke element ID (e.g., `"_invoke_0"`) to look up metadata
-/// - `engine`: parent's engine for `raise_external_with_meta`
-pub fn drain_and_raise_child_events<P: StatePolicy>(
+/// - `engine`: the parent's session, the engine's state or a compiled run,
+///   for `raise_external_with_meta`
+pub fn drain_and_raise_child_events<H: InvokingSession>(
     queue: &Option<ParentEventQueue>,
     active_invokes: &HashMap<String, ChildSession>,
     invoke_key: &str,
-    engine: &mut EngineState<P>,
+    engine: &mut H,
 ) {
     let parent_events: Vec<(String, String)> = if let Some(ref q) = queue {
         let mut locked = q.lock().unwrap();
@@ -98,7 +202,7 @@ pub fn drain_and_raise_child_events<P: StatePolicy>(
         let mut metadata = EventMetadata::sent_by_session("", sender);
         metadata.data = ev_data;
         metadata.invoke_id = child.map_or_else(String::new, |cs| cs.invoke_id.clone());
-        if let Some(meta) = EngineState::<P>::arriving_event(&ev_name, metadata) {
+        if let Some(meta) = EngineState::<H::Policy>::arriving_event(&ev_name, metadata) {
             engine.raise_external_with_meta(meta);
         }
     }
@@ -112,12 +216,9 @@ pub fn drain_and_raise_child_events<P: StatePolicy>(
 /// `donedata` is the child's stashed top-level `<final>` payload (from
 /// [`EngineState::donedata_at_final`](crate::EngineState::donedata_at_final)). It is
 /// lifted onto `_event.data` per §scxml-5.5 + 6.3.1. Pass an empty string
-/// when the child has no `<donedata>`.
-pub fn raise_done_invoke<P: StatePolicy>(
-    invoke_id: &str,
-    donedata: String,
-    engine: &mut EngineState<P>,
-) {
+/// when the child has no `<donedata>`. `engine` is the parent's session, the
+/// engine's state or a compiled run.
+pub fn raise_done_invoke<H: InvokingSession>(invoke_id: &str, donedata: String, engine: &mut H) {
     let specific = format!("done.invoke.{}", invoke_id);
     // §scxml-5.10: `_event.name` is the specific name, whichever descriptor of the
     // document (`done.invoke.<id>`, `done.invoke`, `done`) it was matched through.
@@ -126,7 +227,7 @@ pub fn raise_done_invoke<P: StatePolicy>(
         data: donedata,
         ..Default::default()
     };
-    if let Some(meta) = EngineState::<P>::arriving_event(&specific, metadata) {
+    if let Some(meta) = EngineState::<H::Policy>::arriving_event(&specific, metadata) {
         engine.raise_external_with_meta(meta);
     }
 }
