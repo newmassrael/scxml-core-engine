@@ -331,6 +331,20 @@ on trust either, and a commit that changes one is judged as a commit that change
 refuse may be made in one of those files, which the mutant names (`in`): a lemma of a specification shows it says
 something by a change of the specification it refuses, as a contract does by a change of the code.
 
+The bodies of a seam are `seams.json`'s, judged by `sce-codegen formal seams --manifest docs/formal/seams.json`
+(docs/adr/0170, the amendment of order step 3) with the pinned Kani. An implementation names its seam document, its
+lane (`rust`; `c11` is refused by name until order step 4), its crate, its type, the file of its body and the module of
+the seam's generated interface. The judge judges each in a copy of the work tree of its own, whose copy of the body's
+file holds the harness written from the seam's contracts as its child module: it reads the body against the condition
+that makes the bounded proof a proof of the body (D5) as the pinned toolchain expands it, refusing a body it does not
+admit (`formal/seam-harness-incomplete`), then proves the init and each operation and requires every cover of an
+enumerated result to be reached (`formal/verdict`). Each mutant, a change of the body that breaks what a user relies
+on, must be refused by the condition, a harness or a cover. A body whose every verdict held is kept in the discharge
+cache under `kani` and is not run again while what it reads is the same; a mutant is judged on every run. `--list`
+names every seam document of the tree and each implementation of it. The first seam is `stdlib/link/link_tx.scxml`,
+whose bodies `PassThroughLinkTx`, `CopyingLinkTx` and `BlockingLinkTx` the Link runtime gives
+(`backends/rust/link-runtime/src/link_tx_bodies.rs`); no gate runs the judge yet.
+
 What a check says (a promise, a property, a contract, what a run must answer) is changed by a commit of its own with its
 reason; `sce-codegen formal isolation <base>..<head>` refuses another (ADR 0115 D11), in the gate `formal-isolation`,
 which a push's plan and the lane `formal-isolation.yml` hand the ranges they judge.
