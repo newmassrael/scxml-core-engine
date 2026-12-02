@@ -27,7 +27,7 @@
 
 use std::path::{Path, PathBuf};
 
-use sce_build::forge::body_reads::{BodyReadSites, BodyReads, InlineDecode};
+use sce_build::forge::body_reads::{BodyReadSites, BodyReads, BuildCodecList, InlineDecode};
 use sce_build::forge::error::{ForgeError, GenerateError};
 use sce_build::generator::Language;
 use sce_build::{DocumentLabel, ForgeCompileOptions};
@@ -1207,11 +1207,13 @@ fn a_codec_is_named_by_its_stem_or_an_import_alias_and_a_name_of_two_is_refused(
     let ForgeError::Generate(boxed) = &refusal else {
         panic!("the refusal is not a generation error: {refusal:?}");
     };
-    let GenerateError::CodegenInlineDecodeCodecAmbiguous { name, codecs } = boxed.as_ref() else {
+    let GenerateError::CodegenInlineDecodeCodecAmbiguous { name, codecs, list } = boxed.as_ref()
+    else {
         panic!("the refusal is not codegen/inline-decode-codec-ambiguous: {refusal:?}");
     };
     assert_eq!(name, "body");
     assert_eq!(codecs, &["body".to_string(), "other".to_string()]);
+    assert_eq!(*list, BuildCodecList::HotRoots);
 }
 
 /// A frame that embeds the codec `body` under the alias `codec_x_body` and the
@@ -1269,10 +1271,12 @@ fn a_name_that_is_no_codec_of_the_set_is_refused() {
     let ForgeError::Generate(boxed) = &refusal else {
         panic!("the refusal is not a generation error: {refusal:?}");
     };
-    let GenerateError::CodegenInlineDecodeCodecNotInSet { codec, set } = boxed.as_ref() else {
+    let GenerateError::CodegenInlineDecodeCodecNotInSet { codec, set, list } = boxed.as_ref()
+    else {
         panic!("the refusal is not codegen/inline-decode-codec-not-in-set: {refusal:?}");
     };
     assert_eq!(codec, "codec_zenoh_ext_untit");
+    assert_eq!(*list, BuildCodecList::HotRoots);
     for held in [
         "codec_zenoh_oam",
         "codec_zenoh_ext_entry",
@@ -1297,6 +1301,58 @@ fn a_name_that_is_no_codec_of_the_set_is_refused() {
     assert!(
         refusal.to_string().ends_with("it holds no codec"),
         "the refusal does not say the set holds no codec: {refusal}"
+    );
+}
+
+/// The codecs a build keeps printed off its hot path are a list of the set's
+/// codecs checked as its hot roots are, and a refusal names the list
+/// (docs/adr/0180, D1). A codec is a table where it is neither in the hot
+/// closure nor kept printed, and a list of hot roots that names no codec makes
+/// no read hot, so every codec not kept printed is a table.
+#[test]
+fn a_build_names_the_codecs_it_keeps_printed_and_every_other_cold_codec_is_a_table() {
+    let sites = sites_of(&["codec_zenoh_oam.scxml"], false);
+
+    let lists = sites
+        .build_lists(["codec_zenoh_ext_entry"], ["codec_zenoh_oam"])
+        .unwrap_or_else(|e| panic!("both lists name codecs of the set: {e}"));
+    assert!(lists.is_hot("codec_zenoh_ext_entry") && !lists.is_table("codec_zenoh_ext_entry"));
+    assert!(lists.printed("codec_zenoh_oam") && !lists.is_table("codec_zenoh_oam"));
+    assert!(!lists.is_hot("codec_zenoh_oam"));
+
+    // No hot root and no codec kept printed: every codec of the set is a table.
+    let none = sites
+        .build_lists(core::iter::empty::<&str>(), core::iter::empty::<&str>())
+        .unwrap_or_else(|e| panic!("two empty lists are a declaration: {e}"));
+    for codec in [
+        "codec_zenoh_oam",
+        "codec_zenoh_ext_entry",
+        "codec_zenoh_ext_unit",
+    ] {
+        assert!(
+            none.is_table(codec),
+            "{codec} is not a table with no list naming it"
+        );
+    }
+    let forms = InlineDecode::Codecs(none).forms("codec_zenoh_oam", &sites);
+    assert!(forms.table && forms.cold_fields && !forms.hot);
+
+    let refusal = sites
+        .build_lists(["codec_zenoh_oam"], ["codec_zenoh_ext_untit"])
+        .expect_err("a codec kept printed that is no codec of the set is refused");
+    let ForgeError::Generate(boxed) = &refusal else {
+        panic!("the refusal is not a generation error: {refusal:?}");
+    };
+    let GenerateError::CodegenInlineDecodeCodecNotInSet { codec, list, .. } = boxed.as_ref() else {
+        panic!("the refusal is not codegen/inline-decode-codec-not-in-set: {refusal:?}");
+    };
+    assert_eq!(codec, "codec_zenoh_ext_untit");
+    assert_eq!(*list, BuildCodecList::Printed);
+    assert!(
+        refusal
+            .to_string()
+            .starts_with("the build names the codec 'codec_zenoh_ext_untit' to be kept printed off its hot path (--printed)"),
+        "the refusal does not name the list it was given in: {refusal}"
     );
 }
 

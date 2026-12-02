@@ -378,6 +378,26 @@ const GENERATE_FLAGS: &[FlagFacts] = &[
          set, or names two, is refused before anything is written, which is a \
          refusal of the build's argument, not of a document",
     ),
+    // The probe gives the list of hot roots naming no codec, which is a list
+    // too, and keeps the one codec of the set printed (docs/adr/0180, D1).
+    f(
+        "--printed",
+        Reach::Emission,
+        Some(&[
+            "--with-imports",
+            "--inline-decode-for",
+            "--printed",
+            "codec_simple_frame",
+            "tests/forge/resources/codec_simple_frame.scxml",
+        ]),
+        "rust",
+        "keeps the codecs a Rust set names printed off its hot path rather than \
+         tables of their values' layouts (docs/adr/0180, D1); what is written \
+         changes and what is accepted does not, and it is ignored for other \
+         languages, so `check` needs no counterpart. A name that is no codec of the \
+         set, or names two, is refused before anything is written, as a name of the \
+         hot roots is",
+    ),
     f(
         "--limit",
         Reach::Verdict,

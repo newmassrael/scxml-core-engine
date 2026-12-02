@@ -129,7 +129,8 @@ impl BodyReadSites {
 
     /// The codecs of the set named by `names`, which a build names because its
     /// hot path reads them, and every codec a hot body reads, transitively
-    /// (docs/adr/0139, docs/adr/0140): the one way a [`HotCodecs`] is made, so
+    /// (docs/adr/0139, docs/adr/0140), with no codec kept printed: what
+    /// [`Self::build_lists`] makes, the one way a [`HotCodecs`] is made, so
     /// a name reaches a generation only once the set it names a codec of has
     /// been asked.
     ///
@@ -147,9 +148,30 @@ impl BodyReadSites {
         I: IntoIterator,
         I::Item: AsRef<str>,
     {
+        self.build_lists(names, core::iter::empty::<&str>())
+    }
+
+    /// The build's two lists of the set's codecs (docs/adr/0180, D1): its hot
+    /// roots `hot`, as [`Self::hot_codecs`] reads them, and the codecs
+    /// `printed` it keeps printed off its hot path, checked against the set as
+    /// the hot roots are, each refusal naming the list the name was given in
+    /// ([`BuildCodecList`]). Every other codec of the set is a table where its
+    /// forms allow ([`HotCodecs::is_table`]). A list of hot roots that names no
+    /// codec is a declaration too: no read of the set is hot.
+    pub fn build_lists<I, J>(&self, hot: I, printed: J) -> Result<HotCodecs, ForgeError>
+    where
+        I: IntoIterator,
+        I::Item: AsRef<str>,
+        J: IntoIterator,
+        J::Item: AsRef<str>,
+    {
         let mut named = BTreeSet::new();
-        for name in names {
-            named.insert(self.resolve(name.as_ref())?);
+        for name in hot {
+            named.insert(self.resolve(name.as_ref(), BuildCodecList::HotRoots)?);
+        }
+        let mut kept_printed = BTreeSet::new();
+        for name in printed {
+            kept_printed.insert(self.resolve(name.as_ref(), BuildCodecList::Printed)?);
         }
         // The hot bodies: the codecs named, and each codec a hot body reads.
         let mut bodies: BTreeSet<String> = BTreeSet::new();
@@ -175,13 +197,14 @@ impl BodyReadSites {
             named,
             bodies,
             sites,
+            printed: kept_printed,
         })
     }
 
     /// The one codec of the set `name` names, its document's stem or an alias
     /// an import of the set gives it, or the refusal of a name that names none
     /// or two.
-    fn resolve(&self, name: &str) -> Result<String, ForgeError> {
+    fn resolve(&self, name: &str, list: BuildCodecList) -> Result<String, ForgeError> {
         let mut named: BTreeSet<&str> = self
             .aliases
             .get(name)
@@ -197,12 +220,14 @@ impl BodyReadSites {
                 GenerateError::CodegenInlineDecodeCodecNotInSet {
                     codec: name.to_string(),
                     set: self.codecs.iter().cloned().collect(),
+                    list,
                 },
             )),
             (Some(_), Some(_)) => Err(ForgeError::from(
                 GenerateError::CodegenInlineDecodeCodecAmbiguous {
                     name: name.to_string(),
                     codecs: named.iter().map(|codec| (*codec).to_string()).collect(),
+                    list,
                 },
             )),
         }
@@ -405,6 +430,40 @@ pub struct HotCodecs {
     /// The sites of the hot bodies that read each codec's body; a codec no hot
     /// body reads has no entry.
     sites: BTreeMap<String, BodyReads>,
+    /// The codecs the build keeps printed off its hot path (`--printed`,
+    /// docs/adr/0180, D1), by their documents' stems.
+    printed: BTreeSet<String>,
+}
+
+/// Which of a build's lists of the set's codecs a name is given in
+/// (docs/adr/0139, docs/adr/0180, D1): both are checked against the set alike,
+/// and a refusal names the list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BuildCodecList {
+    /// The hot roots, whose closure is printed in forms held in place
+    /// (`--inline-decode-for`).
+    HotRoots,
+    /// The codecs kept printed off the hot path, their fields out of line
+    /// (`--printed`).
+    Printed,
+}
+
+impl BuildCodecList {
+    /// The flag the list is given by.
+    pub fn flag(self) -> &'static str {
+        match self {
+            Self::HotRoots => "--inline-decode-for",
+            Self::Printed => "--printed",
+        }
+    }
+
+    /// What the build names a codec in the list for, as a refusal says it.
+    pub fn purpose(self) -> &'static str {
+        match self {
+            Self::HotRoots => "for its body reads to be inlined",
+            Self::Printed => "to be kept printed off its hot path",
+        }
+    }
 }
 
 impl HotCodecs {
@@ -424,6 +483,20 @@ impl HotCodecs {
     pub fn sites_of(&self, codec: &str) -> BodyReads {
         self.sites.get(codec).copied().unwrap_or_default()
     }
+
+    /// Whether the build keeps the codec `codec` printed off its hot path
+    /// (`--printed`, docs/adr/0180, D1).
+    pub fn printed(&self, codec: &str) -> bool {
+        self.printed.contains(codec)
+    }
+
+    /// Whether the codec `codec` is generated as a table (docs/adr/0180, D1):
+    /// its body is not read on the hot path and the build does not keep it
+    /// printed. A codec whose forms a table does not state stays printed
+    /// whatever this says, and its generation names why.
+    pub fn is_table(&self, codec: &str) -> bool {
+        !self.is_hot(codec) && !self.printed(codec)
+    }
 }
 
 /// How the generation of one codec prints the functions that read its body
@@ -440,18 +513,19 @@ pub struct BodyReadForms {
     /// which read them by their forms held in place. No entry point calls a
     /// form held in place.
     pub hot: bool,
-    /// Whether the build names its hot roots and the body is not read on its
-    /// hot path ([`InlineDecode::Codecs`]): read once per event, so where its
-    /// fields allow it the body is read by the runtime's one walker over a
-    /// table of its fields (docs/adr/0155). Never set with [`Self::hot`].
-    pub cold: bool,
+    /// Whether the build names its hot roots, the body is not read on its hot
+    /// path and the build does not keep the codec printed
+    /// ([`HotCodecs::is_table`]): the codec is a table of its value's layout,
+    /// read and written by the runtime's one interpreter, where its forms allow
+    /// (docs/adr/0180, D1). Never set with [`Self::hot`].
+    pub table: bool,
     /// Whether the build names its hot roots and the body is not read on its
     /// hot path, whatever the build asks of tables ([`ColdCodecs`]): each field
     /// a body of the codec that is printed reads or writes goes through the
     /// runtime's field forms out of line (`sce_forge_runtime::cold`,
     /// docs/adr/0173 decision 3), and the forms ADR 0140 holds in place are the
-    /// hot closure's. Never set with [`Self::hot`]; [`Self::cold`] is it where
-    /// the build asks for tables.
+    /// hot closure's, a codec the build keeps printed among them. Never set
+    /// with [`Self::hot`].
     pub cold_fields: bool,
     /// Whether every entry point is asked inlined (`--inline-decode`,
     /// [`InlineDecode::Every`]).
@@ -465,29 +539,27 @@ pub struct BodyReadForms {
 
 impl BodyReadForms {
     /// The forms of a body a build that names its hot roots generates its cold
-    /// codecs by `cold` (docs/adr/0155 section 1): a body that is not read on
-    /// the hot path is read by the walker over its table only where the build
-    /// asks for tables. Its fields are read out of line either way
-    /// ([`Self::cold_fields`]).
+    /// codecs by `cold` (docs/adr/0180, D1): a codec that would be a table is
+    /// one only where the build asks for tables. A printed body's fields are
+    /// read out of line either way ([`Self::cold_fields`]).
     pub fn with_cold_codecs(self, cold: ColdCodecs) -> Self {
         Self {
-            cold: self.cold && cold == ColdCodecs::Tables,
+            table: self.table && cold == ColdCodecs::Tables,
             ..self
         }
     }
 }
 
 /// How a build that names its hot roots generates the codecs outside their
-/// closure (docs/adr/0155 section 1). A build that names none generates every
-/// codec printed whatever this says.
+/// closure that it does not keep printed (docs/adr/0180, D1). A build that
+/// names none generates every codec printed whatever this says.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ColdCodecs {
-    /// Each cold codec whose every field is of a kind a row states is read and
-    /// written by the runtime's one walker over the table of its fields. The
-    /// default.
+    /// Each such codec whose forms a table states is a table of its value's
+    /// layout, read and written by the runtime's one interpreter. The default.
     #[default]
     Tables,
-    /// Each cold codec is printed as a build that names its hot roots prints
+    /// Each such codec is printed as a build that names its hot roots prints
     /// it with no table (docs/adr/0140), its fields read and written out of
     /// line as every cold printed body's are (docs/adr/0173 decision 3): the
     /// build the tables are measured against, whose public declarations are
@@ -545,7 +617,7 @@ impl InlineDecode {
             },
             Self::Codecs(hot) => BodyReadForms {
                 hot: hot.is_hot(codec),
-                cold: !hot.is_hot(codec),
+                table: hot.is_table(codec),
                 cold_fields: !hot.is_hot(codec),
                 every: false,
                 entry: all.but(hot.sites_of(codec)),

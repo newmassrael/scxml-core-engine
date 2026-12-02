@@ -2225,16 +2225,37 @@ struct GenerateArgs {
     /// gives it; the flag takes a list separated by commas and may be given
     /// again. A name that is no codec of the set, or names two, is refused
     /// before anything is written (`codegen/inline-decode-codec-not-in-set`,
-    /// `codegen/inline-decode-codec-ambiguous`). Not with `--inline-decode`,
-    /// which already asks every body read inlined; ignored for other languages.
+    /// `codegen/inline-decode-codec-ambiguous`). Given with no codec
+    /// (`--inline-decode-for` followed by another flag, or
+    /// `--inline-decode-for=`) it is a list that names none: no read of the set
+    /// is hot. A set whose build gives the list generates every codec outside
+    /// the hot closure that `--printed` does not name as a table of its value's
+    /// layout where its forms allow (docs/adr/0180, D1); a set that gives none
+    /// prints every codec. Not with `--inline-decode`, which already asks every
+    /// body read inlined; ignored for other languages.
     #[arg(
         long,
         value_name = "CODEC",
         value_delimiter = ',',
+        num_args = 0..=1,
         requires = "with_imports",
         conflicts_with = "inline_decode"
     )]
-    inline_decode_for: Vec<String>,
+    inline_decode_for: Option<Vec<String>>,
+    /// Rust only, with `--inline-decode-for`: the codecs the build keeps
+    /// printed off its hot path, each field read and written out of line,
+    /// rather than tables (docs/adr/0180, D1). A build names one where its
+    /// measured table reads larger than the printed body. Named and checked
+    /// against the set as `--inline-decode-for` names its codecs, each refusal
+    /// naming this list; the flag takes a list separated by commas and may be
+    /// given again; ignored for other languages.
+    #[arg(
+        long,
+        value_name = "CODEC",
+        value_delimiter = ',',
+        requires = "inline_decode_for"
+    )]
+    printed: Vec<String>,
     /// Path to a .clang-format file for C++ output formatting.
     /// When omitted, the built-in default style is used.
     #[arg(long)]
@@ -8141,14 +8162,21 @@ fn cmd_generate_with_imports(args: GenerateArgs, error_format: ErrorFormat) {
     // refused before any document of it is generated (docs/adr/0139).
     let documents: Vec<String> = units.iter().map(|unit| unit.document.clone()).collect();
     let sites = BodyReadSites::of_documents(&documents, &include_dirs, |_| args.views);
-    let hot = if args.inline_decode_for.is_empty() {
-        None
-    } else {
-        match sites.hot_codecs(&args.inline_decode_for) {
-            Ok(hot) => Some(hot),
-            Err(refusal) => error_format.emit_and_exit(&refusal, "Forge codegen error: "),
-        }
-    };
+    // A build that gives its list of hot roots declares both its lists, one
+    // that names no codec among them (docs/adr/0180, D1); an empty name is
+    // what `--inline-decode-for=` gives, and names no codec.
+    let hot = args.inline_decode_for.as_ref().map(|roots| {
+        let named = |names: &[String]| -> Vec<String> {
+            names
+                .iter()
+                .filter(|name| !name.is_empty())
+                .cloned()
+                .collect()
+        };
+        sites
+            .build_lists(named(roots), named(&args.printed))
+            .unwrap_or_else(|refusal| error_format.emit_and_exit(&refusal, "Forge codegen error: "))
+    });
     // SCE_FORGE.md §4.12: the functions of the set a document of it calls,
     // read from the walk that found the set; only a Rust template reads it.
     let calls = if matches!(lang, Language::Rust) {
@@ -8422,8 +8450,9 @@ fn cmd_generate(
         with_imports: _,
         children: _,
         // Checked against the set by `cmd_generate_with_imports`, and handed
-        // here as `set.hot` (docs/adr/0139).
+        // here as `set.hot` (docs/adr/0139, docs/adr/0180).
         inline_decode_for: _,
+        printed: _,
     } = args;
     // `--inline-decode` asks every body read inlined; otherwise the set names
     // the codecs whose reads are, if any (docs/adr/0136, docs/adr/0139).
