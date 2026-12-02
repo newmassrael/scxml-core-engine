@@ -13,6 +13,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use sce_build::generator::Language;
 use tempfile::tempdir;
 
 fn sce_codegen_bin() -> PathBuf {
@@ -420,9 +421,21 @@ fn generated_sources(dir: &Path, extensions: &[&str]) -> String {
         .collect()
 }
 
-/// `generate -l <lane>` of `doc`: whether it passed, what it printed, and the source it
-/// wrote for the lanes this file reads the machine of, Rust, C11, C++, Go, Python, Kotlin
-/// and Swift (empty for any other lane).
+/// The extensions of the sources `generate` writes a `language` machine into.
+fn machine_sources(language: Language) -> &'static [&'static str] {
+    match language {
+        Language::Rust => &["rs"],
+        Language::C11 => &["h", "c"],
+        Language::Cpp => &["h", "inl"],
+        Language::Go => &["go"],
+        Language::Python => &["py"],
+        Language::Kotlin => &["kt"],
+        Language::Swift => &["swift"],
+    }
+}
+
+/// `generate -l <lane>` of `doc`: whether it passed, what it printed, and the sources it
+/// wrote of the machine ([`machine_sources`]).
 fn generate(lane: &str, doc: &str) -> (bool, String, String) {
     generate_beside(lane, doc, &[])
 }
@@ -436,17 +449,12 @@ fn generate_beside(lane: &str, doc: &str, beside: &[&str]) -> (bool, String, Str
         args.extend(["--go-module-prefix", "example.test/generated"]);
     }
     let (ok, out) = run_beside(&args, doc, beside);
-    let extensions: &[&str] = match lane {
-        "rust" => &["rs"],
-        "c11" => &["h", "c"],
-        "cpp" => &["h", "inl"],
-        "go" => &["go"],
-        "python" => &["py"],
-        "kotlin" => &["kt"],
-        "swift" => &["swift"],
-        _ => &[],
-    };
-    (ok, out, generated_sources(out_dir.path(), extensions))
+    let language: Language = lane.parse().expect("a lane the generator has");
+    (
+        ok,
+        out,
+        generated_sources(out_dir.path(), machine_sources(language)),
+    )
 }
 
 /// The lease with its input taken out and its guard reading the instant alone.
@@ -539,35 +547,35 @@ fn a_rust_machine_holds_only_the_sample_it_reads() {
     }
 }
 
-/// docs/adr/0172, D7: every generated lane whose machine takes no sample of a turn yet,
-/// all but Rust, C11, C++, Go, Python, Kotlin and Swift, refuses an input and a read of the instant by
-/// name, naming the record.
+/// docs/adr/0172, D7: no lane refuses an input or a read of the instant. Every lane the
+/// generator has lowers the document that reads both, the one that reads its input
+/// alone and the one that reads the instant alone: its machine asks its host for the
+/// input by the input's method, and reads the instant from the turn's sample.
 #[test]
-fn every_other_lane_refuses_an_input_and_the_instant_by_name() {
-    use sce_build::generator::Language;
-    for (doc, named) in [(input_only(), "heard_ms"), (instant_only(), "_x.now_ms")] {
-        for &language in Language::ALL {
-            if matches!(
-                language,
-                Language::Rust
-                    | Language::C11
-                    | Language::Cpp
-                    | Language::Go
-                    | Language::Python
-                    | Language::Kotlin
-                    | Language::Swift
-            ) {
-                continue;
+fn every_lane_lowers_an_input_and_the_instant() {
+    for &language in Language::ALL {
+        let lane = language.canonical_name();
+        // The method the lane's host interface answers `heard_ms` by, and the place its
+        // machine holds the turn's instant in.
+        let (asks, instant) = match language {
+            Language::Rust => ("heard_ms", "sce_now_ms"),
+            Language::Cpp => ("heardMs", "sce_now_ms_"),
+            Language::C11 => ("heard_ms", "turn_now_ms"),
+            Language::Go => ("HeardMs", "sceNowMs"),
+            Language::Python => ("heard_ms", "_sce_now_ms"),
+            Language::Kotlin | Language::Swift => ("heardMs", "sceNowMs"),
+        };
+        for (doc, input, now) in [
+            (well_formed(), Some(asks), Some(instant)),
+            (input_only(), Some(asks), None),
+            (instant_only(), None, Some(instant)),
+        ] {
+            let (ok, out, source) = generate(lane, &doc);
+            assert!(ok, "{lane} lowers the machine:\n{out}");
+            assert!(!out.contains("(docs/adr/0172, D7)"), "{lane}:\n{out}");
+            for read in [input, now].into_iter().flatten() {
+                assert!(source.contains(read), "{lane}: no `{read}` in:\n{source}");
             }
-            let lane = language.canonical_name();
-            let (ok, out, _) = generate(lane, &doc);
-            assert!(!ok, "{lane} lowers no {named} yet:\n{out}");
-            assert!(
-                out.contains("\"code\":\"generate/unsupported-feature\"")
-                    && out.contains(named)
-                    && out.contains("(docs/adr/0172, D7)"),
-                "{lane}:\n{out}"
-            );
         }
     }
 }

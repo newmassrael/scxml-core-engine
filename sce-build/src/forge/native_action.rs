@@ -1502,12 +1502,10 @@ struct HostInput {
     ty_def: Option<String>,
 }
 
-/// The inputs `model` declares, as `lang`'s host interface answers each; none for
-/// a backend whose machine takes no sample of a turn yet
-/// ([`crate::forge::static_lowering::StaticTarget::turn_sample`]), which refuses an
-/// input by name where it lowers the model
-/// ([`crate::forge::static_lowering::refuse_turn_sample`]). `symbol` is what C's
-/// symbols of the machine begin with, its suite prefix and its name, which a ranged
+/// The inputs `model` declares, as `lang`'s host interface answers each (docs/adr/0172,
+/// D4): every lane's machine samples its inputs as a turn opens
+/// ([`crate::forge::static_lowering::StaticTarget::turn_sample`]). `symbol` is what
+/// C's symbols of the machine begin with, its suite prefix and its name, which a ranged
 /// input's type of its own is named from in C; Go, Python, Kotlin and Swift name it
 /// from `machine_name`, as every other type of the machine.
 fn host_inputs(
@@ -1519,9 +1517,6 @@ fn host_inputs(
     let Some(target) = crate::forge::static_lowering::target_for(lang) else {
         return Vec::new();
     };
-    if target.turn_sample().is_none() {
-        return Vec::new();
-    }
     crate::forge::turn_sample::inputs(model)
         .filter_map(|input| {
             let held = input.value_type.as_ref()?.scalar()?;

@@ -878,11 +878,11 @@ impl StaticTarget for JsTarget {
     // docs/adr/0172, D2 and D3: the Interpreter writes the turn's sample as each turn
     // opens, the instant and what the host answered for each input
     // ([`TURN_SAMPLE`]).
-    fn turn_sample(&self) -> Option<TurnSamplePlaces> {
-        Some(TurnSamplePlaces {
+    fn turn_sample(&self) -> TurnSamplePlaces {
+        TurnSamplePlaces {
             instant: TURN_INSTANT_READ,
             inputs: TURN_INPUTS_READ,
-        })
+        }
     }
     // The script engine holds what the host answered and no type, so a read of an
     // input holds the answer to the input's type through the library's `input`,
