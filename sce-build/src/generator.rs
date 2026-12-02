@@ -5591,12 +5591,12 @@ fn c11_configured_walk(
     let history_numbers =
         (0..tables.histories.len()).filter_map(|number| u16::try_from(number).ok());
     // The states of a set, in document order.
-    let states_of = |set: u128| -> Vec<&str> {
+    let states_of = |set: u128| {
         state_numbers
             .clone()
             .filter(|&state| set & (1u128 << state) != 0)
             .map(id)
-            .collect()
+            .collect::<Vec<&str>>()
     };
     let histories_of = |set: u128| -> Vec<u16> {
         history_numbers
