@@ -7,7 +7,9 @@
 // numbered below:
 //
 //   - every fixture listed in tests/forge/conformance/fixtures.json, compiled
-//     by compile_forge_with_imports() (Steps 1-2);
+//     by compile_forge_with_imports() (Steps 1-2), and again in the two forms
+//     of docs/adr/0180, D8, every codec printed and every codec a table
+//     (Step 2b);
 //
 //   - the per-fixture test harness, rendered from
 //     tools/codegen/templates/forge/rust/conformance/harness.rs.jinja2 into
@@ -28,12 +30,14 @@
 // consumer's build — none of which read a byte of it. Here it runs only
 // when these tests are built.
 
+use sce_build::forge::body_reads::{BodyReadSites, ColdCodecs, InlineDecode};
 use sce_build::{
     compile_forge_with_imports,
     conformance::{self, Manifest},
     generator::Language,
     load_forge_source, DocumentLabel, ForgeCompileOptions,
 };
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 fn main() {
@@ -89,6 +93,52 @@ fn main() {
     };
     let mut sweeps: Vec<SourceSweep> = Vec::new();
     let mut codec_modules: Vec<String> = Vec::new();
+
+    // Step 2b input: the catalog read as one set with a list of hot roots that
+    // names no codec (docs/adr/0180, D1, D8), so every codec is off the hot
+    // path, generated once with every codec printed (`ColdCodecs::Printed`) and
+    // once with every codec a table where a table states its forms
+    // (`ColdCodecs::Tables`). `forge_table_differential` holds the two to one
+    // answer and `forge_table_round_trip` holds the tables to their frames.
+    let documents: Vec<String> = manifest
+        .fixtures
+        .iter()
+        .filter(|fixture| {
+            conformance::lang_supports_fixture(fixture, Language::Rust, &resource_dir)
+                .unwrap_or_else(|e| panic!("schedule {}: {e}", fixture.name))
+        })
+        .map(|fixture| fixture.document_path(&resource_dir).display().to_string())
+        .collect();
+    let sites = BodyReadSites::of_documents(&documents, &[], |_| true);
+    let none_hot = sites
+        .hot_codecs(core::iter::empty::<&str>())
+        .unwrap_or_else(|e| panic!("a list that names no codec is a list: {e}"));
+    let table_forms_dir = Path::new(&out_dir).join("table_forms");
+    let table_form_options: Vec<(&str, ForgeCompileOptions)> = [
+        ("printed", ColdCodecs::Printed),
+        ("tables", ColdCodecs::Tables),
+    ]
+    .into_iter()
+    .map(|(form, cold_codecs)| {
+        let dir = table_forms_dir.join(form);
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("create {}: {e}", dir.display()));
+        (
+            form,
+            ForgeCompileOptions {
+                views: true,
+                inline_decode: InlineDecode::Codecs(none_hot.clone()),
+                body_reads: sites.clone(),
+                cold_codecs,
+                ..ForgeCompileOptions::default()
+            },
+        )
+    })
+    .collect();
+    // The modules of both forms by name, and the codecs whose value states its
+    // layout in the table form.
+    let mut form_codes: BTreeMap<String, String> = BTreeMap::new();
+    let mut laid_out: BTreeSet<String> = BTreeSet::new();
+
     for fixture in &manifest.fixtures {
         // A fixture Rust refuses by name is not scheduled for it, and the harness
         // rendered in Step 3 does not ask for its code: the one answer the
@@ -139,6 +189,42 @@ fn main() {
             &options,
         )
         .unwrap_or_else(|e| panic!("sce-build codegen failed for {}: {e}", fixture.name));
+
+        // Step 2b: the same document in the two forms of docs/adr/0180, D8, each
+        // in a directory of its own.
+        for (form, form_options) in &table_form_options {
+            let generated = compile_forge_with_imports(
+                loaded.text(),
+                DocumentLabel::symmetric(&fixture.name),
+                Language::Rust,
+                &base_dir,
+                form_options,
+            )
+            .unwrap_or_else(|e| {
+                panic!(
+                    "sce-build codegen ({form}) failed for {}: {e}",
+                    fixture.name
+                )
+            });
+            for (filename, code) in generated.files {
+                let Some(stem) = filename
+                    .strip_suffix(".rs")
+                    .filter(|stem| !stem.ends_with("_test"))
+                else {
+                    continue;
+                };
+                if *form == "tables" && code.contains(TABLE_IMPL) {
+                    laid_out.insert(stem.to_string());
+                }
+                form_codes
+                    .entry(stem.to_string())
+                    .or_default()
+                    .push_str(&code);
+                let target = table_forms_dir.join(form).join(&filename);
+                std::fs::write(&target, strip_inner_doc(&code))
+                    .unwrap_or_else(|e| panic!("write {}: {e}", target.display()));
+            }
+        }
 
         // Step 7 input: a codec with a source interface is swept against its own
         // `encode`, from the frames its document holds as test vectors.
@@ -260,6 +346,9 @@ fn main() {
     codec_modules.sort();
     codec_modules.dedup();
     write_source_sweeps(&out_dir, &codec_modules, &sweeps);
+    // Step 2b output: the two forms' trees and one line for each codec the
+    // table form lays out, of those the sweeps drive.
+    write_table_forms(&table_forms_dir, &sweeps, &laid_out, &form_codes);
 
     // The documents of this crate's own tests that the catalog does not list.
     let source_fixtures = Path::new(&manifest_dir).join("fixtures");
@@ -698,6 +787,32 @@ struct SourceSweep {
     value: String,
 }
 
+impl SourceSweep {
+    /// The bytes a one-byte change of a seed is drawn from: the bytes the seeds
+    /// hold, and the values a flag or a length takes at its edges.
+    fn pool(&self) -> Vec<u8> {
+        let mut pool: Vec<u8> = vec![0x00, 0x01, 0x02, 0x03, 0x80, 0x81, 0xff];
+        for seed in &self.seeds {
+            for &b in seed {
+                if !pool.contains(&b) {
+                    pool.push(b);
+                }
+            }
+        }
+        pool.sort_unstable();
+        pool
+    }
+
+    /// The seeds as the literal of a `Vec<Vec<u8>>`'s entries.
+    fn seeds_literal(&self) -> String {
+        self.seeds
+            .iter()
+            .map(|s| format!("vec!{s:?}"))
+            .collect::<Vec<String>>()
+            .join(", ")
+    }
+}
+
 /// The forms the generated `files` of the codec `name` hold: whether a view
 /// type of its own and an owned type, and the value type a sweep names.
 fn forms(files: &[(String, String)], name: &str) -> (bool, bool, String) {
@@ -779,18 +894,8 @@ fn write_source_sweeps(out_dir: &str, modules: &[String], sweeps: &[SourceSweep]
     text.push_str("}\n\n");
     for sweep in sweeps {
         let ty = sce_build::filters::to_pascal_case(sweep.name.clone());
-        // The bytes a one-byte change of a seed is drawn from: the bytes the seeds
-        // hold, and the values a flag or a length takes at its edges.
-        let mut pool: Vec<u8> = vec![0x00, 0x01, 0x02, 0x03, 0x80, 0x81, 0xff];
-        for seed in &sweep.seeds {
-            for &b in seed {
-                if !pool.contains(&b) {
-                    pool.push(b);
-                }
-            }
-        }
-        pool.sort_unstable();
-        let seeds: Vec<String> = sweep.seeds.iter().map(|s| format!("vec!{s:?}")).collect();
+        let pool = sweep.pool();
+        let seeds = sweep.seeds_literal();
         // The view and the party it is read as to be compared with the eager
         // decode, which reads as an observer: `decode`, with no hook, where no
         // chain states its admission, and the observer's hook where one does.
@@ -813,11 +918,95 @@ fn write_source_sweeps(out_dir: &str, modules: &[String], sweeps: &[SourceSweep]
             "sweep_codec!({name}, codecs::{name}::{value}, codecs::{name}::{ty}Wire, &{pool:?}, vec![{seeds}], [{view}], [{owned}]);\n",
             name = sweep.name,
             value = sweep.value,
-            seeds = seeds.join(", ")
         ));
     }
     let target = Path::new(out_dir).join("source_sweeps.rs");
     std::fs::write(&target, text).unwrap_or_else(|e| panic!("write {}: {e}", target.display()));
+}
+
+/// What a generated unit holds where its codec's value states its layout
+/// (docs/adr/0180, D3): the sealed impl of the runtime's `TableType`.
+const TABLE_IMPL: &str = "::sce_forge_runtime::table::TableType for";
+
+/// The modules a generated unit names as its siblings (`super::<module>`),
+/// which an include of it needs beside it.
+fn siblings(code: &str) -> impl Iterator<Item = &str> + '_ {
+    code.match_indices("super::")
+        .filter_map(move |(at, prefix)| {
+            let rest = &code[at + prefix.len()..];
+            let end = rest
+                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                .unwrap_or(rest.len());
+            if end > 0 {
+                Some(&rest[..end])
+            } else {
+                None
+            }
+        })
+}
+
+/// Write the two forms of docs/adr/0180, D8 under `dir`: `trees_printed.rs`
+/// and `trees_tables.rs`, each the modules of its form that the codecs `laid_out`
+/// lays out and every module they name, read from `codes`; and one line for each
+/// such codec the sweeps drive, `table_differential!` in `differential.rs` and
+/// `table_round_trip!` in `round_trip.rs`, each beside the list of them.
+fn write_table_forms(
+    dir: &Path,
+    sweeps: &[SourceSweep],
+    laid_out: &BTreeSet<String>,
+    codes: &BTreeMap<String, String>,
+) {
+    let swept: Vec<&SourceSweep> = sweeps
+        .iter()
+        .filter(|sweep| laid_out.contains(&sweep.name))
+        .collect();
+    let mut modules: BTreeSet<&str> = BTreeSet::new();
+    let mut pending: Vec<&str> = swept.iter().map(|sweep| sweep.name.as_str()).collect();
+    while let Some(module) = pending.pop() {
+        if !modules.insert(module) {
+            continue;
+        }
+        if let Some(code) = codes.get(module) {
+            pending.extend(siblings(code).filter(|sibling| codes.contains_key(*sibling)));
+        }
+    }
+    let write = |name: &str, text: String| {
+        let target = dir.join(name);
+        std::fs::write(&target, text).unwrap_or_else(|e| panic!("write {}: {e}", target.display()));
+    };
+    for form in ["printed", "tables"] {
+        let mut text = format!("// Written by build.rs (Step 2b).\npub mod {form} {{\n");
+        for module in &modules {
+            text.push_str(&format!(
+                "    pub mod {module} {{\n        include!(concat!(env!(\"OUT_DIR\"), \"/table_forms/{form}/{module}.rs\"));\n    }}\n"
+            ));
+        }
+        text.push_str("}\n");
+        write(&format!("trees_{form}.rs"), text);
+    }
+    let listed: Vec<String> = swept
+        .iter()
+        .map(|sweep| format!("{:?}", sweep.name))
+        .collect();
+    let list = format!(
+        "/// The codecs of the catalog the table form lays out (docs/adr/0180, D8).\nconst LAID_OUT: &[&str] = &[{}];\n",
+        listed.join(", ")
+    );
+    let mut differential = format!("// Written by build.rs (Step 2b).\n{list}");
+    let mut round_trip = differential.clone();
+    for sweep in &swept {
+        let ty = sce_build::filters::to_pascal_case(sweep.name.clone());
+        let (name, value) = (&sweep.name, &sweep.value);
+        let (pool, seeds) = (sweep.pool(), sweep.seeds_literal());
+        differential.push_str(&format!(
+            "table_differential!({name}, printed::{name}::{value}, printed::{name}::{ty}Wire, tables::{name}::{value}, &{pool:?}, vec![{seeds}]);\n"
+        ));
+        round_trip.push_str(&format!(
+            "table_round_trip!({name}, tables::{name}::{value}, &{pool:?}, vec![{seeds}]);\n"
+        ));
+    }
+    write("differential.rs", differential);
+    write("round_trip.rs", round_trip);
 }
 
 /// Generate each named forge SCXML to Rust into `OUT_DIR`, stripping the
