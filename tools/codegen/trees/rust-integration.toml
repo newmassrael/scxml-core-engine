@@ -218,6 +218,16 @@ arguments = ["generate", "sce-build/tests/fixtures/formal_properties/turnstile.s
 place = "backends/rust/tests/src/integration/formal_turnstile"
 keep = ["*.rs"]
 
+# The same turnstile with one transition taken out, as the coverage judge
+# takes it out (docs/adr/0156, D16): each path of the turnstile's suite that
+# takes that transition parts from this machine's run, which
+# tests/a_scenario_of_the_turnstile_is_its_run.rs holds. Named `turnstile` as
+# the fixture is, so its types are the fixture's.
+[[generation]]
+arguments = ["generate", "sce-build/tests/fixtures/formal_properties/turnstile_altered.scxml", "-l", "rust", "-o", "{out}"]
+place = "backends/rust/tests/src/integration/formal_turnstile_altered"
+keep = ["*.rs"]
+
 # Each directory's module index: a machine is a private module re-exported
 # whole, a transition function a public module of its own.
 [[index]]

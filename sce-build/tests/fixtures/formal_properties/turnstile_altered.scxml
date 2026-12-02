@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- docs/adr/0156, D16: turnstile.scxml with transition 1 of `unlocked`
+     taken out as sce_build::formal::coverage takes it out, its condition
+     made false, line for line: a push no longer locks the turnstile. -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
+       datamodel="ecmascript" name="turnstile" initial="locked">
+  <datamodel>
+    <data id="coins" expr="0"/>
+  </datamodel>
+  <state id="locked">
+    <transition event="coin" target="unlocked">
+      <assign location="coins" expr="coins + 1"/>
+    </transition>
+  </state>
+  <state id="unlocked">
+    <onentry>
+      <send event="relock" delay="5s"/>
+    </onentry>
+    <transition event="coin">
+      <assign location="coins" expr="coins + 1"/>
+    </transition>
+    <transition event="push" cond="false" target="locked"/>
+    <transition event="relock" target="locked"/>
+  </state>
+</scxml>
