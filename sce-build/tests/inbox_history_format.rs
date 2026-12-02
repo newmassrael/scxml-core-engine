@@ -17,8 +17,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use sce_build::inbox_history::{
-    check, Delivery, Door, History, OwnerCall, OwnerOperation, Post, Refusal, Source, Verdict,
-    HISTORY_FORMAT_VERSION,
+    check, check_ending, Delivery, Door, Ending, History, OwnerCall, OwnerOperation, Post, Refusal,
+    Source, Verdict, HISTORY_FORMAT_VERSION,
 };
 
 fn repo_root() -> PathBuf {
@@ -474,6 +474,44 @@ fn a_taken_input_enters_once_and_a_refused_one_never() {
         posters: vec![vec![post(0, 1, Delivery::Refused(Refusal::Ended), 3, 4)]],
     };
     assert!(is_not_linearizable(&refused_entered));
+}
+
+/// A run cut short may end holding an input a post took, which a whole run
+/// may not; what it did before it was cut short is held as a whole run's is.
+#[test]
+fn a_run_cut_short_may_end_holding_what_it_took() {
+    let held = History {
+        sessions: vec![0],
+        closes: false,
+        capacity: Some(2),
+        owner: vec![],
+        posters: vec![vec![post(0, 1, Delivery::Taken, 1, 2)]],
+    };
+    assert!(
+        is_not_linearizable(&held),
+        "a whole run enters what it took"
+    );
+    assert_eq!(check(&held), check_ending(&held, Ending::Whole));
+    assert_eq!(check_ending(&held, Ending::CutShort), Verdict::Linearizable);
+    let entered_twice = History {
+        owner: vec![
+            enqueue(0, 1, Source::Posted, 3, 4),
+            enqueue(0, 1, Source::Posted, 5, 6),
+        ],
+        ..held.clone()
+    };
+    assert!(matches!(
+        check_ending(&entered_twice, Ending::CutShort),
+        Verdict::NotLinearizable { .. }
+    ));
+    let refused_as_full_when_empty = History {
+        posters: vec![vec![post(0, 1, Delivery::Refused(Refusal::Full), 1, 2)]],
+        ..held
+    };
+    assert!(matches!(
+        check_ending(&refused_as_full_when_empty, Ending::CutShort),
+        Verdict::NotLinearizable { .. }
+    ));
 }
 
 /// A post is refused only once its session has ended, and only by a runtime
