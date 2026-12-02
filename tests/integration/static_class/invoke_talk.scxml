@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A document of the compiled class talking with the child it invokes
+  (docs/adr/0168, stage 2, step 5). `echo` answers `ping` with `pong` and
+  `poke` with `poked`, each sent to `#_parent`, says `echo.beat` when the
+  50 ms it armed as it started have passed, and ends on `bye`. The parent
+  sends `ping` on `ask` and `bye` on `finish` to `#_echo`, and forwards a
+  copy of every external event it takes to it (`autoforward`), `poke` among
+  them, which the child takes when its parent next drives it: at the next tick
+  or the next send. The child's deadline is its parent's: the parent ticks
+  it, and its host is told the child's 50 ms as the time until the next tick.
+  Once the child ended, a send to `#_echo` reaches nobody and raises
+  `error.communication`, answered in `talking`; in `idle` nothing answers it,
+  and it is counted as an unhandled error.
+
+  Held by backends/rust/tests/tests/a_compiled_machine_runs_as_its_engine_does.rs,
+  which drives the printed body and Engine<P> side by side, by
+  sce-build/tests/the_effect_plan_does_what_the_class_walker_does.rs and by
+  sce-build/tests/the_class_walker_runs_as_the_general_interpreter_does.rs.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       name="invoke_talk"
+       initial="main"
+       datamodel="sce-static">
+  <state id="main" initial="idle">
+    <transition event="ask">
+      <send target="#_echo" event="ping"/>
+    </transition>
+    <state id="idle">
+      <transition event="go" target="talking"/>
+    </state>
+    <state id="talking">
+      <invoke type="scxml" id="echo" autoforward="true">
+        <content>
+          <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+               version="1.0" initial="listening" datamodel="sce-static">
+            <state id="listening">
+              <onentry>
+                <send event="beat" delay="50ms"/>
+              </onentry>
+              <transition event="beat">
+                <send target="#_parent" event="echo.beat"/>
+              </transition>
+              <transition event="ping">
+                <send target="#_parent" event="pong"/>
+              </transition>
+              <transition event="poke">
+                <send target="#_parent" event="poked"/>
+              </transition>
+              <transition event="bye" target="over"/>
+            </state>
+            <final id="over"/>
+          </scxml>
+        </content>
+      </invoke>
+      <transition event="pong">
+        <sce:action name="heard_pong" effect="notice"/>
+      </transition>
+      <transition event="poke">
+        <sce:action name="poked_self" effect="notice"/>
+      </transition>
+      <transition event="poked">
+        <sce:action name="heard_poked" effect="notice"/>
+      </transition>
+      <transition event="echo.beat">
+        <sce:action name="heard_beat" effect="notice"/>
+      </transition>
+      <transition event="finish">
+        <send target="#_echo" event="bye"/>
+      </transition>
+      <transition event="done.invoke.echo">
+        <sce:action name="echo_done" effect="notice"/>
+      </transition>
+      <transition event="error.communication">
+        <sce:action name="unreachable" effect="notice"/>
+      </transition>
+      <transition event="leave" target="idle"/>
+    </state>
+  </state>
+</scxml>

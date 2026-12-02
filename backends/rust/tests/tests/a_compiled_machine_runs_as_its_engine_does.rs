@@ -64,11 +64,26 @@
 // across a new start too. One document whose <donedata> can fail is held to be
 // printed over its tables.
 //
+// Four documents of the class invoke child sessions (docs/adr/0168, stage 2,
+// step 5), each child an Engine of its own document in both forms of its
+// parent: a child heard from as it starts and as it ends, handed an argument
+// and named by the id its start writes; children cancelled by the exit of
+// their state, after they started and before; a child talked to, forwarded a
+// copy of every external event and ticked on its parent's manual clock, whose
+// deadline is its parent's, with sends to it once it ended raising
+// error.communication, answered in one state and counted as unhandled in
+// another; and children started in the order their states were entered. Both
+// forms run on a manual clock from 0, and after every call they must show the
+// same instant, deadlines and counts besides the host calls. One document
+// whose invocation's argument can fail as its child starts is held to be
+// printed over its tables.
+//
 // Fixtures: tests/integration/static_class/{reactive_session,payload_scout,
 // payload_scout_answered,lease_keeper,lease_ranged,keep_alive,settle_timer,
 // eventless_chain,raise_in_turn,eventless_raise,eventless_after_raise,
 // eventless_budget,raise_at_end,raise_unproven,done_in_order,done_chain,
-// done_nested_data,done_top_data,done_data_fails}.scxml and
+// done_nested_data,done_top_data,done_data_fails,invoke_done,invoke_cancel,
+// invoke_talk,invoke_order,invoke_argument_fails}.scxml and
 // integration_resources/{flat_lifecycle,nested_lifecycle,
 // late_tick_honours_cancel}/*.scxml.
 //
@@ -115,6 +130,23 @@ use sce_rust_tests::integration::eventless_raise::{
 };
 use sce_rust_tests::integration::flat_lifecycle::{
     FlatLifecycleMachine, FlatLifecyclePolicy, FLAT_LIFECYCLE_FORM,
+};
+use sce_rust_tests::integration::invoke_argument_fails::INVOKE_ARGUMENT_FAILS_FORM;
+use sce_rust_tests::integration::invoke_cancel::{
+    InvokeCancelActionsCall, InvokeCancelMachine, InvokeCancelPolicy, InvokeCancelState,
+    RecordingInvokeCancelActions, INVOKE_CANCEL_FORM,
+};
+use sce_rust_tests::integration::invoke_done::{
+    InvokeDoneActionsCall, InvokeDoneMachine, InvokeDonePolicy, InvokeDoneState,
+    RecordingInvokeDoneActions, INVOKE_DONE_FORM,
+};
+use sce_rust_tests::integration::invoke_order::{
+    InvokeOrderActionsCall, InvokeOrderMachine, InvokeOrderPolicy, InvokeOrderState,
+    RecordingInvokeOrderActions, INVOKE_ORDER_FORM,
+};
+use sce_rust_tests::integration::invoke_talk::{
+    InvokeTalkActionsCall, InvokeTalkMachine, InvokeTalkPolicy, InvokeTalkState,
+    RecordingInvokeTalkActions, INVOKE_TALK_FORM,
 };
 use sce_rust_tests::integration::keep_alive::{
     KeepAliveActionsCall, KeepAliveMachine, KeepAlivePolicy, KeepAliveState,
@@ -514,6 +546,15 @@ fn the_documents_of_the_class_are_printed_as_their_own_transition_body() {
     // A <donedata> whose value can fail raises error.execution as its final is
     // entered, which the printed body does not run.
     assert_eq!(DONE_DATA_FAILS_FORM, MachineForm::Tables);
+    // An invocation of a child session whose start raises nothing keeps no
+    // document out: the printed body defers, starts and cancels it by the
+    // policy's own code (docs/adr/0168, stage 2, step 5).
+    assert_eq!(INVOKE_DONE_FORM, MachineForm::Compiled);
+    assert_eq!(INVOKE_CANCEL_FORM, MachineForm::Compiled);
+    assert_eq!(INVOKE_TALK_FORM, MachineForm::Compiled);
+    assert_eq!(INVOKE_ORDER_FORM, MachineForm::Compiled);
+    // An argument that can fail raises error.execution as the child starts.
+    assert_eq!(INVOKE_ARGUMENT_FAILS_FORM, MachineForm::Tables);
 }
 
 #[test]
@@ -1902,5 +1943,243 @@ fn a_compiled_run_keeps_its_top_level_donedata_as_its_engine_does() {
     assert_eq!(
         machine.policy().actions().calls(),
         [Call::Ticked, Call::EnteredDone]
+    );
+}
+
+#[test]
+fn a_compiled_parent_hears_its_child_start_and_end_as_its_engine_does() {
+    type Host = RecordingInvokeDoneActions;
+    type Policy = InvokeDonePolicy<Host>;
+    let engine = form!(
+        Engine<Policy>,
+        on_manual_clock!(Engine::new(InvokeDonePolicy::new(Host::default()))),
+        |m| m.policy().actions().calls().to_vec(),
+        timed_tell!(Engine<Policy>, |machine, _word| {}),
+        |t| Some(clock_of!(t))
+    );
+    let compiled = form!(
+        InvokeDoneMachine<Host>,
+        on_manual_clock!(InvokeDoneMachine::new(InvokeDonePolicy::new(
+            Host::default()
+        ))),
+        |m| m.policy().actions().calls().to_vec(),
+        timed_tell!(InvokeDoneMachine<Host>, |machine, _word| {}),
+        |t| Some(clock_of!(t))
+    );
+    let inputs = timed_inputs(<Policy as StatePolicy>::EVENTS, &[]);
+    let driven = drive("invoke_done", &engine, &compiled, &inputs);
+    assert!(driven.pairs >= 2 * inputs.len(), "{driven:?}");
+    assert!(driven.host_calls >= 2, "{driven:?}");
+    assert!(driven.ended >= 1, "{driven:?}");
+    assert!(driven.discarded >= 1 && driven.unseen >= 1, "{driven:?}");
+
+    // One run, written out. Entering `working` starts `job` once the
+    // macrostep is complete, handing it the 7 it ends on; its `job.ready` and
+    // then its `done.invoke.job` are taken in the call that entered
+    // `working`. The first start is `working.1.job`, which the first
+    // transition on the done event reads; the second is `working.2.job`.
+    let names = <Policy as StatePolicy>::get_event_from_name;
+    let event = |name: &str| names(name).expect("the machine numbers the event");
+    let mut machine = on_manual_clock!(InvokeDoneMachine::new(InvokeDonePolicy::new(
+        Host::default()
+    )));
+    let Ok(()) = machine.initialize();
+    machine.process_event(event("go"));
+    assert_eq!(machine.get_current_state(), InvokeDoneState::Idle);
+    machine.process_event(event("go"));
+    assert_eq!(machine.get_current_state(), InvokeDoneState::Idle);
+    assert_eq!(machine.discarded_external_events(), 0);
+    use InvokeDoneActionsCall as Call;
+    assert_eq!(
+        machine.policy().actions().calls(),
+        [
+            Call::HeardReady,
+            Call::FirstDone,
+            Call::HeardReady,
+            Call::LaterDone,
+        ]
+    );
+}
+
+#[test]
+fn a_compiled_parent_cancels_its_children_with_their_state_as_its_engine_does() {
+    type Host = RecordingInvokeCancelActions;
+    type Policy = InvokeCancelPolicy<Host>;
+    let engine = form!(
+        Engine<Policy>,
+        on_manual_clock!(Engine::new(InvokeCancelPolicy::new(Host::default()))),
+        |m| m.policy().actions().calls().to_vec(),
+        timed_tell!(Engine<Policy>, |machine, _word| {}),
+        |t| Some(clock_of!(t))
+    );
+    let compiled = form!(
+        InvokeCancelMachine<Host>,
+        on_manual_clock!(InvokeCancelMachine::new(InvokeCancelPolicy::new(
+            Host::default()
+        ))),
+        |m| m.policy().actions().calls().to_vec(),
+        timed_tell!(InvokeCancelMachine<Host>, |machine, _word| {}),
+        |t| Some(clock_of!(t))
+    );
+    let inputs = timed_inputs(<Policy as StatePolicy>::EVENTS, &[]);
+    let driven = drive("invoke_cancel", &engine, &compiled, &inputs);
+    assert!(driven.pairs >= 2 * inputs.len(), "{driven:?}");
+    assert!(driven.host_calls >= 2, "{driven:?}");
+    assert!(driven.discarded >= 1 && driven.unseen >= 1, "{driven:?}");
+
+    // One run, written out. `abandon` exits `working` and the running child
+    // with it, whose `job.left` is dropped with it; `passing` is left in the
+    // macrostep that entered it, so `passer` never starts; a new entry of
+    // `working` starts a new child, which a stop exits.
+    let names = <Policy as StatePolicy>::get_event_from_name;
+    let event = |name: &str| names(name).expect("the machine numbers the event");
+    let mut machine = on_manual_clock!(InvokeCancelMachine::new(InvokeCancelPolicy::new(
+        Host::default()
+    )));
+    let Ok(()) = machine.initialize();
+    machine.process_event(event("go"));
+    assert_eq!(machine.get_current_state(), InvokeCancelState::Working);
+    machine.process_event(event("abandon"));
+    machine.process_event(event("pass"));
+    assert_eq!(machine.get_current_state(), InvokeCancelState::Idle);
+    machine.process_event(event("go"));
+    machine.stop();
+    assert_eq!(machine.discarded_external_events(), 0);
+    use InvokeCancelActionsCall as Call;
+    assert_eq!(
+        machine.policy().actions().calls(),
+        [
+            Call::HeardStarted,
+            Call::Abandoned,
+            Call::Passed,
+            Call::HeardStarted,
+        ]
+    );
+}
+
+#[test]
+fn a_compiled_parent_talks_with_its_child_as_its_engine_does() {
+    type Host = RecordingInvokeTalkActions;
+    type Policy = InvokeTalkPolicy<Host>;
+    let engine = form!(
+        Engine<Policy>,
+        on_manual_clock!(Engine::new(InvokeTalkPolicy::new(Host::default()))),
+        |m| m.policy().actions().calls().to_vec(),
+        timed_tell!(Engine<Policy>, |machine, _word| {}),
+        |t| Some(clock_of!(t))
+    );
+    let compiled = form!(
+        InvokeTalkMachine<Host>,
+        on_manual_clock!(InvokeTalkMachine::new(InvokeTalkPolicy::new(
+            Host::default()
+        ))),
+        |m| m.policy().actions().calls().to_vec(),
+        timed_tell!(InvokeTalkMachine<Host>, |machine, _word| {}),
+        |t| Some(clock_of!(t))
+    );
+    let inputs = timed_inputs(<Policy as StatePolicy>::EVENTS, &[]);
+    let driven = drive("invoke_talk", &engine, &compiled, &inputs);
+    assert!(driven.pairs >= 3 * inputs.len(), "{driven:?}");
+    assert!(driven.host_calls >= 4, "{driven:?}");
+    assert!(driven.discarded >= 1 && driven.unseen >= 1, "{driven:?}");
+    assert!(driven.unhandled >= 1, "{driven:?}");
+
+    // One run, written out. The child's 50 ms are its parent's deadline.
+    // `ask` sends `ping` and its `pong` is taken in the same call; `poke` is
+    // the parent's own and its copy waits in the child until the tick at 50,
+    // which takes it before the beat that came due. Once the child ended, a
+    // send to it raises error.communication, answered in `talking` and
+    // counted as unhandled in `idle`.
+    let names = <Policy as StatePolicy>::get_event_from_name;
+    let event = |name: &str| names(name).expect("the machine numbers the event");
+    let mut machine = on_manual_clock!(InvokeTalkMachine::new(InvokeTalkPolicy::new(
+        Host::default()
+    )));
+    let Ok(()) = machine.initialize();
+    machine.process_event(event("go"));
+    assert_eq!(machine.get_current_state(), InvokeTalkState::Talking);
+    assert_eq!(machine.time_until_next_scheduled_ms(), Some(50));
+    assert_eq!(
+        machine.next_ready_at(),
+        None,
+        "the parent arms nothing of its own"
+    );
+    machine.process_event(event("ask"));
+    machine.process_event(event("poke"));
+    machine.advance_time_ms(50);
+    assert_eq!(machine.time_until_next_scheduled_ms(), None);
+    machine.process_event(event("finish"));
+    machine.process_event(event("ask"));
+    assert_eq!(machine.get_current_state(), InvokeTalkState::Talking);
+    assert_eq!(machine.unhandled_error_events(), 0);
+    machine.process_event(event("leave"));
+    machine.process_event(event("ask"));
+    assert_eq!(machine.get_current_state(), InvokeTalkState::Idle);
+    assert_eq!(machine.unhandled_error_events(), 1);
+    assert_eq!(machine.error_cascade_events(), 0);
+    use InvokeTalkActionsCall as Call;
+    assert_eq!(
+        machine.policy().actions().calls(),
+        [
+            Call::HeardPong,
+            Call::PokedSelf,
+            Call::HeardPoked,
+            Call::HeardBeat,
+            Call::EchoDone,
+            Call::Unreachable,
+        ]
+    );
+}
+
+#[test]
+fn a_compiled_parent_starts_its_children_in_the_order_its_engine_does() {
+    type Host = RecordingInvokeOrderActions;
+    type Policy = InvokeOrderPolicy<Host>;
+    let engine = form!(
+        Engine<Policy>,
+        on_manual_clock!(Engine::new(InvokeOrderPolicy::new(Host::default()))),
+        |m| m.policy().actions().calls().to_vec(),
+        timed_tell!(Engine<Policy>, |machine, _word| {}),
+        |t| Some(clock_of!(t))
+    );
+    let compiled = form!(
+        InvokeOrderMachine<Host>,
+        on_manual_clock!(InvokeOrderMachine::new(InvokeOrderPolicy::new(
+            Host::default()
+        ))),
+        |m| m.policy().actions().calls().to_vec(),
+        timed_tell!(InvokeOrderMachine<Host>, |machine, _word| {}),
+        |t| Some(clock_of!(t))
+    );
+    let inputs = timed_inputs(<Policy as StatePolicy>::EVENTS, &[]);
+    let driven = drive("invoke_order", &engine, &compiled, &inputs);
+    assert!(driven.pairs >= 2 * inputs.len(), "{driven:?}");
+    assert!(driven.host_calls >= 5, "{driven:?}");
+    assert!(driven.discarded >= 1 && driven.unseen >= 1, "{driven:?}");
+
+    // One run, written out. `outer`'s child starts before `inner`'s, and
+    // `inner`'s two in document order; each one's hello is taken before the
+    // done event of the one that ended, and both before the next child's.
+    let names = <Policy as StatePolicy>::get_event_from_name;
+    let event = |name: &str| names(name).expect("the machine numbers the event");
+    let mut machine = on_manual_clock!(InvokeOrderMachine::new(InvokeOrderPolicy::new(
+        Host::default()
+    )));
+    let Ok(()) = machine.initialize();
+    machine.process_event(event("go"));
+    assert_eq!(machine.get_current_state(), InvokeOrderState::Inner);
+    machine.process_event(event("reset"));
+    assert_eq!(machine.get_current_state(), InvokeOrderState::Idle);
+    assert_eq!(machine.discarded_external_events(), 0);
+    use InvokeOrderActionsCall as Call;
+    assert_eq!(
+        machine.policy().actions().calls(),
+        [
+            Call::HeardA,
+            Call::HeardB,
+            Call::BDone,
+            Call::HeardC,
+            Call::CDone,
+        ]
     );
 }

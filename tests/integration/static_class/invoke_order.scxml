@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  The invocations a macrostep's entry deferred, started in the order their
+  states were entered and, within a state, in document order (docs/adr/0168,
+  stage 2, step 5). `go` enters `outer` and then `inner`: `a`, invoked by
+  `outer`, starts first, then `b` and `c`, invoked by `inner` in that
+  order. Each child says its name as it starts, and `b` and `c` end at once,
+  so the parent takes `a.hello`, `b.hello`, `done.invoke.b`, `c.hello` and
+  `done.invoke.c` off its external queue in that order, in the call that
+  entered them. `a` keeps running until `reset` leaves `outer`.
+
+  Held by backends/rust/tests/tests/a_compiled_machine_runs_as_its_engine_does.rs,
+  which drives the printed body and Engine<P> side by side, by
+  sce-build/tests/the_effect_plan_does_what_the_class_walker_does.rs and by
+  sce-build/tests/the_class_walker_runs_as_the_general_interpreter_does.rs.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       name="invoke_order"
+       initial="idle"
+       datamodel="sce-static">
+  <state id="idle">
+    <transition event="go" target="inner"/>
+  </state>
+  <state id="outer" initial="inner">
+    <invoke type="scxml" id="a">
+      <content>
+        <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+               version="1.0" initial="saying" datamodel="sce-static">
+          <state id="saying">
+            <onentry>
+              <send target="#_parent" event="a.hello"/>
+            </onentry>
+          </state>
+        </scxml>
+      </content>
+    </invoke>
+    <transition event="a.hello">
+      <sce:action name="heard_a" effect="notice"/>
+    </transition>
+    <transition event="b.hello">
+      <sce:action name="heard_b" effect="notice"/>
+    </transition>
+    <transition event="c.hello">
+      <sce:action name="heard_c" effect="notice"/>
+    </transition>
+    <transition event="done.invoke.b">
+      <sce:action name="b_done" effect="notice"/>
+    </transition>
+    <transition event="done.invoke.c">
+      <sce:action name="c_done" effect="notice"/>
+    </transition>
+    <transition event="reset" target="idle"/>
+    <state id="inner">
+      <invoke type="scxml" id="b">
+        <content>
+        <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+               version="1.0" initial="saying" datamodel="sce-static">
+          <state id="saying">
+            <onentry>
+              <send target="#_parent" event="b.hello"/>
+            </onentry>
+            <transition target="said"/>
+          </state>
+          <final id="said"/>
+        </scxml>
+        </content>
+      </invoke>
+      <invoke type="scxml" id="c">
+        <content>
+        <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+               version="1.0" initial="saying" datamodel="sce-static">
+          <state id="saying">
+            <onentry>
+              <send target="#_parent" event="c.hello"/>
+            </onentry>
+            <transition target="said"/>
+          </state>
+          <final id="said"/>
+        </scxml>
+        </content>
+      </invoke>
+    </state>
+  </state>
+</scxml>

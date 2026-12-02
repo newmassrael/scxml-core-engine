@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  An invocation whose start can raise an error on the internal queue keeps its
+  document out of the compiled class (docs/adr/0168, stage 2, step 5): the
+  argument `big + 1` overflows the `uint32` it is computed in, which raises
+  `error.execution` as the child starts, at the end of the macrostep. The
+  generator prints its machine over its tables alone.
+
+  Held by backends/rust/tests/tests/a_compiled_machine_runs_as_its_engine_does.rs.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       name="invoke_argument_fails"
+       initial="running"
+       datamodel="sce-static">
+  <datamodel>
+    <data id="big" sce:type="uint32" expr="4294967295"/>
+  </datamodel>
+  <state id="running">
+    <invoke type="scxml" id="job">
+      <param name="start" expr="big + 1"/>
+      <content>
+        <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+               version="1.0" initial="waiting" datamodel="sce-static">
+          <datamodel>
+            <data id="start" sce:type="uint32" expr="5"/>
+          </datamodel>
+          <state id="waiting"/>
+        </scxml>
+      </content>
+    </invoke>
+    <transition event="error.execution">
+      <sce:action name="failed" effect="notice"/>
+    </transition>
+  </state>
+</scxml>

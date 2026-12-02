@@ -11,7 +11,7 @@
 //! configuration from the selection rows and computes the sets. Both are one
 //! copy in the runtime, reached through the tables.
 //!
-//! For every generatable document of the corpus in the class, the twenty-three
+//! For every generatable document of the corpus in the class, the twenty-eight
 //! consumer-shaped documents of `tests/integration/static_class` among them,
 //! the tables are built twice from one model, as the generator builds them:
 //! the row walk's and the general walk's. Seeded random sequences of the
@@ -267,11 +267,11 @@ fn every_document_of_the_class_runs_on_the_class_walker_as_on_the_general_interp
             consumer_shaped += 1;
         }
     }
-    // The twenty-three consumer-shaped documents were run, and the class was run
+    // The twenty-eight consumer-shaped documents were run, and the class was run
     // over real documents and not over none: many documents, many steps,
     // guards asked, done.state events raised and runs that ended.
     assert_eq!(
-        consumer_shaped, 23,
+        consumer_shaped, 28,
         "the documents of tests/integration/static_class"
     );
     assert!(

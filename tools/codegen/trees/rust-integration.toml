@@ -100,7 +100,12 @@ keep = ["*.rs"]
 # <final> below a state or carry <donedata>: done events raised in order after
 # their final's entry, a chain of done events, <donedata> by params and by
 # content on a final below a state, and <donedata> kept as a top-level final's
-# done data; one whose <donedata> can fail is printed over its tables. Only the Rust backend prints that body, so
+# done data; one whose <donedata> can fail is printed over its tables. Four
+# invoke child sessions: heard from as they start and as they end, with their
+# done data; cancelled by the exit of their state, before and after they
+# start; talked to, forwarded to and ticked; and started in the order their
+# states were entered; one whose argument can fail as its child starts is
+# printed over its tables. Only the Rust backend prints that body, so
 # no document here is a stem of the seven channels; they sit with the other
 # documents of their class in tests/integration/static_class.
 [[generation]]
@@ -126,6 +131,11 @@ each = { list = [
     "done_nested_data",
     "done_top_data",
     "done_data_fails",
+    "invoke_done",
+    "invoke_cancel",
+    "invoke_talk",
+    "invoke_order",
+    "invoke_argument_fails",
 ], as = "document" }
 arguments = ["generate", "tests/integration/static_class/{document}.scxml", "-l", "rust", "-o", "{out}", "--children"]
 place = "backends/rust/tests/src/integration/{document}"
