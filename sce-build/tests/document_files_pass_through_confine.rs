@@ -196,6 +196,10 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
         Why::Installation,
         &[("search_template_base", 2)],
     ),
+    // The deployment a refusal of it is placed in, read again for the row of the key the
+    // refusal names: the operator's descriptor, as `load_deploy_config` reads it, for
+    // `generate --deploy` and the set a deployment places alike.
+    ("src/lib.rs", Why::Operator, &[("place_mesh_refusal", 1)]),
     ("src/requirement_manifest.rs", Why::Operator, &[("load", 1)]),
     // Every read of the generator's template tree and of its schemas: the tree on disk, or the
     // copies compiled in, placed where libxml2 resolves the forge schema's import.
@@ -247,7 +251,9 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
         &[
             ("read", 1),
             ("unshown", 1),
-            ("declared", 2),
+            // `declared` also reads each model's module for the events from outside it the
+            // manifest states.
+            ("declared", 3),
             ("files_with", 2),
             ("check", 1),
         ],
@@ -255,9 +261,10 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
     (
         "src/formal/proofs.rs",
         Why::Operator,
-        // `declared` also looks for each specification file a proof includes, and `staged`
-        // copies each of them for Verus.
-        &[("declared", 3), ("check", 2), ("staged", 1)],
+        // `declared` also looks for each specification file a proof includes and reads the one
+        // a mutant is made in, `check` reads that one to make the mutant, and `staged_changed`
+        // (which `staged` is) copies each of them for Verus.
+        &[("declared", 4), ("check", 3), ("staged_changed", 1)],
     ),
     // `run` reads back the graph TLC wrote in the run's scratch.
     ("src/formal/tlc.rs", Why::Operator, &[("run", 1)]),
@@ -268,8 +275,14 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
         Why::Host,
         &[("read_allowed_megabytes", 3)],
     ),
-    // The one copy of the operator's modules into a run's scratch, for TLC and Apalache alike.
-    ("src/formal/mod.rs", Why::Operator, &[("stage_modules", 1)]),
+    // The one copy of the operator's modules into a run's scratch, for TLC and Apalache alike,
+    // and the look, before it, at each module of the operator's directory that bears the name of
+    // one of the semantics the judge carries.
+    (
+        "src/formal/mod.rs",
+        Why::Operator,
+        &[("stage_modules", 1), ("semantics_problems", 1)],
+    ),
     // The properties and exploration documents the operator names on the command line,
     // read whole before they are parsed as documents of their kinds.
     (
@@ -282,7 +295,9 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
     (
         "src/formal/quantities.rs",
         Why::Operator,
-        &[("runs_of", 1), ("declared", 4), ("check", 1)],
+        // `declared` also reads a model's module for the events from outside it a declaration
+        // states.
+        &[("runs_of", 1), ("declared", 5), ("check", 1)],
     ),
     // The state space Storm exported into the judge's own scratch (ADR 0119, D4.1).
     ("src/formal/storm.rs", Why::Operator, &[("build", 1)]),
@@ -337,9 +352,6 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
         Why::Operator,
         &[
             ("load_deploy_config", 1),
-            // The deployment a refusal of it is placed in, read again for the row of the key
-            // the refusal names: the operator's descriptor, as `load_deploy_config` reads it.
-            ("cmd_generate", 1),
             ("cmd_check", 1),
             ("cmd_read_metadata", 1),
             ("cmd_manifest", 1),
