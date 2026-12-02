@@ -9681,7 +9681,12 @@ fn static_input(
                         reference.alias
                     ))
                 })?;
-            let unsampled = format!("{ty}::{first}");
+            // C names a variant by a constant of its own, which carries the enum's name;
+            // every other language scopes it under its type.
+            let unsampled = match target.expr_target().language() {
+                Some(Language::C11) => first,
+                _ => format!("{ty}::{first}"),
+            };
             (ty, unsampled)
         }
         SceType::Bool => (target.scalar_type(held), "false".to_string()),
@@ -15177,6 +15182,15 @@ impl StaticTarget for CppTarget {
     }
     fn name(&self) -> &'static str {
         "C++"
+    }
+    // The policy holds the turn's sample, which `openTurn` takes as the engine opens
+    // the turn (docs/adr/0172, D2 and D3): the instant in `sce_now_ms_` and each
+    // input in the field of its name of `sce_inputs_`.
+    fn turn_sample(&self) -> Option<TurnSamplePlaces> {
+        Some(TurnSamplePlaces {
+            instant: "sce_now_ms_",
+            inputs: "sce_inputs_",
+        })
     }
     fn callee(&self, callee: &StaticCallee) -> Option<Callee> {
         Some(generated_callee(Language::Cpp, callee, None))
@@ -21159,6 +21173,16 @@ impl CTarget {
 impl StaticTarget for CTarget {
     fn name(&self) -> &'static str {
         "C11"
+    }
+    // The machine holds the turn's sample, which `begin_turn` takes as the turn opens
+    // (docs/adr/0172, D2 and D3): the instant in `turn_now_ms`, the clock reading the
+    // scheduler times its sends by, and each input in the field of its name of
+    // `sce_inputs`.
+    fn turn_sample(&self) -> Option<TurnSamplePlaces> {
+        Some(TurnSamplePlaces {
+            instant: "sm->turn_now_ms",
+            inputs: "sm->sce_inputs",
+        })
     }
     // The start is deferred to the macrostep's end by the entry of the state, which
     // formats the id it generates, `<state>.<start>.<invoke>`, into the char buffer

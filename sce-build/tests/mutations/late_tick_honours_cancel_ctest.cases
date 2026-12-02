@@ -134,8 +134,7 @@ edit("sce/include/static/StaticExecutionEngine.h",
      """        if (turnNowMs_.has_value()) {
             return false;
         }
-        turnNowMs_ = clock_->elapsedMs();
-        return true;""",
+        turnNowMs_ = clock_->elapsedMs();""",
      """        return false;""")
 PY
 
@@ -172,14 +171,9 @@ PY
 
 mutation_case "the c11 turn never opens" <<'PY'
 edit("tools/codegen/templates/c/state_machine.c.jinja2",
-     """    if (sm->in_turn) {
-        return false;
-    }
-    sm->turn_now_ms = sce_clock_read(&sm->clock);
-    sm->in_turn = true;
+     """    sm->in_turn = true;
     return true;""",
-     """    (void)sm;
-    return false;""")
+     """    return false;""")
 PY
 
 mutation_case "the c11 turn latch is never released" <<'PY'

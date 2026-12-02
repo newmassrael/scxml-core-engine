@@ -98,6 +98,11 @@
 {# A test component's `<log>` shows its value through `sceLogName` and the
    forge runtime's `presentText` whether or not the machine holds a variable
    (docs/SCE_TEST_PROFILE.md §4.8). #}
+{% if turn_sample and (turn_sample.inputs | selectattr('ranged') | list) %}
+{# docs/adr/0172, D1a: an input that declares a range is answered by the host in
+   the runtime's ranged integer, which the host interface names. #}
+#include <sce/forge/ranged.h>
+{% endif %}
 {% if static_fields or deployment or model.test_component %}
 {# SCE Accepted Subset §2.15, docs/adr/0045: a record's and an enum's saved form is two
    functions beside the type (`static_type_defs`), which write and read a value as the
@@ -1060,6 +1065,40 @@ struct {{ model.name }}Policy {
     // transition matcher reads the policy from a const method.
     mutable {{ native_actions_interface }} *actions_ = nullptr;
     {% endif %}
+{% if turn_sample %}
+{% if turn_sample.reads_instant %}
+
+    // docs/adr/0172, D3: the clock reading the current turn opened at, which
+    // `_x.now_ms` reads, given by the engine as it opens the turn (`openTurn`).
+    uint64_t sce_now_ms_ = 0;
+{% endif %}
+{% if turn_sample.inputs %}
+
+    // docs/adr/0172, D2: each input as the host held it when the current turn
+    // opened, read by every guard and expression of the turn; a ranged input is
+    // held as its number. No value before the first turn, which nothing reads.
+    struct SceInputs {
+{% for input in turn_sample.inputs %}
+        {{ input.ty }} {{ input.name }} = {{ input.unsampled }};
+{% endfor %}
+    };
+    SceInputs sce_inputs_;
+{% endif %}
+
+    // docs/adr/0172, D2 and D3: the turn's sample, taken once as the engine opens
+    // the turn (`StaticExecutionEngine::beginTurn`), from the clock reading every
+    // deadline of the turn is judged against: the instant, and each input as the
+    // host holds it now; an input that declares a range is answered in the
+    // runtime's ranged integer, and the sample holds its number (D1a).
+    void openTurn(uint64_t{% if turn_sample.reads_instant %} nowMs{% endif %}) {
+{% if turn_sample.reads_instant %}
+        sce_now_ms_ = nowMs;
+{% endif %}
+{% for input in turn_sample.inputs %}
+        sce_inputs_.{{ input.name }} = actions_->{{ input.method }}(){% if input.ranged %}.get(){% endif %};
+{% endfor %}
+    }
+{% endif %}
     {% if host_duty_children.any %}
     // docs/adr/0038: the opt-in the caller gave this machine's constructor for
     // a host that only simulates. A child this machine builds with the host

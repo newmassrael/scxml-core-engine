@@ -5189,6 +5189,8 @@ fn render_cpp(
         // docs/adr/0109, D12: the values the deployment supplies, which the
         // machine is built from; none for a machine that declares none.
         deployment => minijinja::Value::from_serialize(&static_lowering.deployment),
+        // docs/adr/0172, D2 and D3: what the policy samples as each turn opens.
+        turn_sample => minijinja::Value::from_serialize(&static_lowering.turn_sample),
         // docs/SCE_TEST_PROFILE.md §12.3: the doors a test component's machine
         // reaches its runtime through, which the component the runtime drives
         // registers and delivers the snapshot by.
@@ -5362,6 +5364,20 @@ fn render_c11(
     // ([`crate::forge::native_action`] reaches only what a backend lowers).
     let static_lowering =
         crate::forge::static_lowering::lower_c11(&mut model_lowered, &csym_prefix)?;
+    // docs/adr/0172, D3: `_x.now_ms` reads the clock reading a turn opens at, which
+    // a C machine takes from the clock its scheduler holds, so a machine that reads it
+    // holds that clock whether or not it delays a send.
+    if static_lowering
+        .turn_sample
+        .as_ref()
+        .is_some_and(|sample| sample.reads_instant)
+    {
+        model_lowered.needs_event_scheduler = Some(true);
+    }
+    // A machine opens a turn (`begin_turn`) to read the clock once for it, and to
+    // sample its inputs once for it (docs/adr/0172, D2).
+    let takes_turns =
+        model_lowered.needs_event_scheduler == Some(true) || static_lowering.turn_sample.is_some();
     // docs/SCE_TEST_PROFILE.md §11.5: what each module parameter of a test
     // component starts at before the component reads the suite's value into it.
     let module_parameter_starts =
@@ -5546,6 +5562,9 @@ fn render_c11(
         // calls that take their caller's, whether or not it holds a map.
         static_seeds_algorithms => static_lowering.seeds_algorithms,
         module_parameter_starts => &module_parameter_starts,
+        // docs/adr/0172, D2 and D3: what the machine samples as each turn opens.
+        turn_sample => minijinja::Value::from_serialize(&static_lowering.turn_sample),
+        takes_turns => takes_turns,
         // docs/SCE_TEST_PROFILE.md §12.3: the doors a test component's machine
         // reaches its runtime through, which the component the runtime drives
         // registers and delivers the snapshot by.
@@ -5630,6 +5649,9 @@ fn render_c11(
             .find(|line| line.as_str() == crate::forge::static_lowering::C11_OPTIONAL_INCLUDE)
             .cloned()
             .unwrap_or_default(),
+        // docs/adr/0172, D2 and D3: what the machine samples as each turn opens.
+        turn_sample => minijinja::Value::from_serialize(&static_lowering.turn_sample),
+        takes_turns => takes_turns,
     };
     let header_code = header_tmpl.render(&header_ctx).map_err(render_error)?;
 
