@@ -583,6 +583,44 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         LABELS "integration;c11;aot"
     )
 
+    # docs/adr/0168, step 8: a document of the compiled class is printed twice,
+    # as the machine over its tables and as its own transitions behind
+    # `<machine>_machine_t`. The program drives both forms of each document side
+    # by side and holds them to the same host calls, observed transitions,
+    # active states and counts: the session document whose every effect is a
+    # host call, and the two lifecycles above, whose generations it shares.
+    sce_generate_static_integration_c_test(reactive_session "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        SCXML_FILE "${CMAKE_SOURCE_DIR}/tests/integration/static_class/reactive_session.scxml"
+    )
+
+    add_executable(sce_c_integration_a_compiled_machine_runs_as_its_engine_does
+        integration/test_a_compiled_machine_runs_as_its_engine_does.c
+        ${INTEGRATION_C_TEST_reactive_session_SOURCES}
+        ${INTEGRATION_C_TEST_flat_lifecycle_SOURCES}
+        ${INTEGRATION_C_TEST_nested_lifecycle_SOURCES}
+    )
+    sce_c_link_runtime(sce_c_integration_a_compiled_machine_runs_as_its_engine_does)
+    target_include_directories(sce_c_integration_a_compiled_machine_runs_as_its_engine_does PRIVATE
+        "${SCE_C_INTEGRATION_GENERATED_DIR}"
+    )
+    # Both forms tell the host the transitions they take, so the program holds
+    # the printed machine to the rows the tables' machine takes.
+    target_compile_definitions(sce_c_integration_a_compiled_machine_runs_as_its_engine_does PRIVATE
+        SCE_TRANSITION_OBSERVER=1
+    )
+    set_target_properties(sce_c_integration_a_compiled_machine_runs_as_its_engine_does PROPERTIES
+        C_STANDARD 11
+        C_STANDARD_REQUIRED ON
+        C_EXTENSIONS OFF
+    )
+    add_test(NAME c11_integration_a_compiled_machine_runs_as_its_engine_does
+        COMMAND sce_c_integration_a_compiled_machine_runs_as_its_engine_does
+    )
+    set_tests_properties(c11_integration_a_compiled_machine_runs_as_its_engine_does PROPERTIES
+        TIMEOUT 30
+        LABELS "integration;c11;aot"
+    )
+
     # W3C SCXML 6.4 autoforward carries `done.invoke.<id>`. Appendix D
     # `mainEventLoop` forwards every event dequeued from the external queue to each
     # autoforward child and excludes only the cancel event; §6.4.2 puts
