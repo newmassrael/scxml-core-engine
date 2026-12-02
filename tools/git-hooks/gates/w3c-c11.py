@@ -87,11 +87,11 @@
               # status it holds the host's to (docs/adr/0178).
               "tests/forge/conformance/sim_host/**",
               "schemas/sce-sim-schedule.v1.schema.json",
-              # The session document of the compiled class, which the build
+              # The documents of the compiled class, which the build
               # generates for
               # `c11_integration_a_compiled_machine_runs_as_its_engine_does`
               # (docs/adr/0168, step 8).
-              "tests/integration/static_class/reactive_session.scxml"],
+              "tests/integration/static_class/**"],
     "deps": ["codegen-build"],
     "ci_only": "391s inside a push, measured 2026-08-23 — and that number "
                "is the point. The same 245 tests read 85s and 95s run on "
