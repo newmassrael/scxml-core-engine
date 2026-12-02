@@ -3295,6 +3295,12 @@ pub enum DiagnosticCode {
     /// left unfinished, or a proof missing or omitted (docs/adr/0179, D4).
     #[serde(rename = "formal/proof-incomplete")]
     FormalProofIncomplete,
+    /// A simulation host's schedule whose door is not a behaviour of the
+    /// promise it is held to, `docs/formal/InboxService.tla`, which
+    /// `sce-codegen formal schedules` refuses with the schedule that made it
+    /// (docs/adr/0178, D7).
+    #[serde(rename = "formal/schedule-not-a-behaviour")]
+    FormalScheduleNotABehaviour,
     // ── Type parameters of a generic document (docs/adr/0166) ──
     /// A parameter declared by a document of a kind that takes none
     /// (docs/adr/0166, D1).
@@ -4876,6 +4882,7 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         FormalNoPaths,
         FormalProofUnsound,
         FormalProofIncomplete,
+        FormalScheduleNotABehaviour,
         // ADR 0166, D1 to D3 and D6: a generic's declarations and arguments
         TypeParamKindNotParametric,
         TypeParamUnknownParameter,
@@ -5279,6 +5286,7 @@ impl DiagnosticCode {
             FormalPropertyRefused => Some("ADR 0115 D15"),
             FormalNoPaths => Some("ADR 0156 D16"),
             FormalProofUnsound | FormalProofIncomplete => Some("ADR 0179 D4"),
+            FormalScheduleNotABehaviour => Some("ADR 0178 D7"),
 
             // ── Type parameters of a generic document (docs/adr/0166) ──
             TypeParamKindNotParametric | TypeParamUnknownParameter | TypeParamParameterUnused => {
@@ -6767,6 +6775,7 @@ impl DiagnosticCode {
             | FormalNoPaths
             | FormalProofUnsound
             | FormalProofIncomplete
+            | FormalScheduleNotABehaviour
             | TypeParamKindNotParametric
             | TypeParamUnknownParameter
             | TypeParamParameterUnused
@@ -7473,6 +7482,7 @@ impl DiagnosticCode {
             FormalNoPaths => "formal/no-paths",
             FormalProofUnsound => "formal/proof-unsound",
             FormalProofIncomplete => "formal/proof-incomplete",
+            FormalScheduleNotABehaviour => "formal/schedule-not-a-behaviour",
             TypeParamKindNotParametric => "type-param/kind-not-parametric",
             TypeParamUnknownParameter => "type-param/unknown-parameter",
             TypeParamParameterUnused => "type-param/parameter-unused",
@@ -22645,6 +22655,16 @@ mod tests {
                 },
                 r#"{"v":1,"id":"fnv1a:0539e2f96d328ef3","code":"formal/proof-incomplete","stage":"formal","spec":"ADR 0179 D4","message":"docs/formal/models.json: 1 obligation(s) of a theorem are not proved: MutexProofStepAcquire, theorem StepAcquire, step <1>2 (line 12): failed","actual":"docs/formal/models.json"}"#,
             ),
+            (
+                "formal/schedule-not-a-behaviour",
+                FormalError::ScheduleNotABehaviour {
+                    schedules: vec!["uniform_seed_0.schedule.json".into()],
+                    refusals: vec![
+                        "uniform_seed_0.schedule.json: entry 9: actor 3 decides the post of input 4, which it has not begun".into(),
+                    ],
+                },
+                r#"{"v":1,"id":"fnv1a:ce9829932e2fa6e8","code":"formal/schedule-not-a-behaviour","stage":"formal","spec":"ADR 0178 D7","message":"uniform_seed_0.schedule.json: not a behaviour of the promise their door is held to: uniform_seed_0.schedule.json: entry 9: actor 3 decides the post of input 4, which it has not begun","actual":"uniform_seed_0.schedule.json"}"#,
+            ),
         ]
     }
 
@@ -24182,6 +24202,9 @@ mod tests {
             // a hint where a cell does not discharge: no candidate list.
             | FormalProofUnsound
             | FormalProofIncomplete
+            // The repair is in the host, the generated world or the runtime
+            // that wrote the schedule: no candidate list.
+            | FormalScheduleNotABehaviour
             // docs/adr/0166: the repair of each is the author's (which
             // parameter to declare, use or give an argument): no candidate list.
             | TypeParamKindNotParametric
@@ -25157,6 +25180,7 @@ mod tests {
                 | FormalNoTranslation | FormalIsolation | FormalPropertyRefused
                 | FormalNoPaths
                 | FormalProofUnsound | FormalProofIncomplete
+                | FormalScheduleNotABehaviour
                 | TypeParamKindNotParametric | TypeParamUnknownParameter
                 | TypeParamParameterUnused | TypeParamAlgorithmParamContract
                 | TypeParamArgumentMissing | TypeParamArgumentUnknown
@@ -25396,9 +25420,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            634,
+            635,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 634 distinct variants to match the DiagnosticCode \
+             expected 635 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -26363,6 +26387,9 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             // no statechart this harness drives.
             | FormalProofUnsound
             | FormalProofIncomplete
+            // The judge of a host's schedules reads schedules and the
+            // deployments they ran, no statechart this harness drives.
+            | FormalScheduleNotABehaviour
             // docs/adr/0166: a generic's declarations and an import's arguments,
             // read on forge documents; a statechart refuses a declaration at
             // its root, which no anchored statechart writes yet.

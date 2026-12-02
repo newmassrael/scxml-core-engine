@@ -136,6 +136,23 @@ pub enum FormalError {
         manifest: String,
         failures: Vec<String>,
     },
+
+    /// A simulation host's schedule whose door, read through
+    /// `docs/formal/sim_schedule_inbox_service.json`, is not a behaviour of
+    /// the promise `docs/formal/InboxService.tla`
+    /// (`formal/schedule-not-a-behaviour`; docs/adr/0178, D7): a defect of the
+    /// host, the generated world or the runtime, never a verdict about the
+    /// documents. `schedules` names each schedule refused, and `refusals`
+    /// says why of each, by the name of its file, in the order judged.
+    #[error(
+        "{}: not a behaviour of the promise their door is held to: {}",
+        schedules.join(", "),
+        refusals.join("; ")
+    )]
+    ScheduleNotABehaviour {
+        schedules: Vec<String>,
+        refusals: Vec<String>,
+    },
 }
 
 /// The memory a judge gave a tool, as the tool was given it.
@@ -197,7 +214,8 @@ impl ToDiagnostics for FormalError {
             | FormalError::PropertyRefused { .. }
             | FormalError::NoPaths { .. }
             | FormalError::ProofUnsound { .. }
-            | FormalError::ProofIncomplete { .. } => Self::EXIT_ANSWER_NO,
+            | FormalError::ProofIncomplete { .. }
+            | FormalError::ScheduleNotABehaviour { .. } => Self::EXIT_ANSWER_NO,
             FormalError::ToolUnavailable { .. } | FormalError::OutOfMemory { .. } => {
                 Self::EXIT_TOOL_UNAVAILABLE
             }
@@ -266,6 +284,17 @@ impl SingleDiagnostic for FormalError {
                 DiagnosticCode::FormalProofIncomplete,
                 failures.clone(),
                 Some(manifest.clone()),
+            ),
+            // The schedules' paths ride `actual`; each refusal names its
+            // schedule by the file's name, so the same refusal on another
+            // checkout is the same diagnostic.
+            FormalError::ScheduleNotABehaviour {
+                schedules,
+                refusals,
+            } => (
+                DiagnosticCode::FormalScheduleNotABehaviour,
+                refusals.clone(),
+                Some(schedules.join(", ")),
             ),
         };
         DiagnosticPayload {
