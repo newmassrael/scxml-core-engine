@@ -181,19 +181,23 @@ fn a_go_package_imports_the_enum_the_build_names_and_holds_it_to_its_document() 
     // The enum's document moves and the algorithm alone is generated again: the package
     // at the path is still the one of the old document.
     write(&enum_path, &ENUM.replace("value=\"1\"", "value=\"2\""));
-    write(
-        &module.join("is_first/is_first.go"),
-        &unit(&algorithm_path, &naming_the_enum()),
-    );
+    let moved = unit(&algorithm_path, &naming_the_enum());
+    write(&module.join("is_first/is_first.go"), &moved);
     let refused = build(&go, &module);
     let message = said(&refused);
     assert!(
         !refused.status.success(),
         "the importer built against a package generated from another revision of its enum"
     );
+    // The compiler names the line it refuses; how it spells the folded index differs
+    // between Go releases, so the line of the check is what is held.
+    let check_line = moved[..moved.find("\t_ = x[").expect("the check")]
+        .matches('\n')
+        .count()
+        + 1;
     assert!(
-        message.contains("is_first.go") && message.contains("SceDocumentDigest"),
-        "the compiler's refusal does not point at the check:\n{message}"
+        message.contains(&format!("is_first/is_first.go:{check_line}:")),
+        "the compiler's refusal does not point at the check on line {check_line}:\n{message}"
     );
 }
 
