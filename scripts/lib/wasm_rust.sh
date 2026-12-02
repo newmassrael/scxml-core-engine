@@ -64,7 +64,7 @@ sce_wasm_rust_present() {
 sce_wasm_rust_missing() {
     local missing=()
     sce_wasm_rust_release_has_target \
-        || missing+=("the $SCE_WASM_RUST_TARGET target of $(rustc --version 2>/dev/null || echo 'the Rust on PATH') (the pinned release carries it: scripts/install_rust.sh --declared $SCE_RUST_RELEASE)")
+        || missing+=("the $SCE_WASM_RUST_TARGET target of $(rustc --version 2>/dev/null || echo 'the Rust on PATH') (the pinned release carries it: .github/actions/install-rust in a hosted lane, scripts/install_rust.sh --declared $SCE_RUST_RELEASE elsewhere)")
     if [ "$1" = "ON" ] && ! sce_wasm_rust_nightly_present; then
         missing+=("Rust $SCE_WASM_RUST_NIGHTLY with rust-src and the $SCE_WASM_RUST_TARGET target at $(sce_rust_toolchain_dir "$SCE_WASM_RUST_NIGHTLY") (scripts/install_rust.sh --declared $SCE_WASM_RUST_NIGHTLY)")
     fi
@@ -72,13 +72,13 @@ sce_wasm_rust_missing() {
     printf '%s\n' "${missing[*]+${missing[*]}}" | sed 's/;/; /g'
 }
 
-# Install what is missing for a tree with (`ON`) or without (`OFF`) threads, on
-# a hosted runner only (`sce_gate_prepare_wasm_rust` in scripts/gates/lib.sh):
-# the target onto the lane's own release with the lane's rustup, and the
-# declared nightly with its declared install.
-sce_wasm_rust_install() {
-    sce_wasm_rust_release_has_target || rustup target add "$SCE_WASM_RUST_TARGET" || return 1
-    [ "$1" = "ON" ] || return 0
+# Install the declared nightly with its declared install, on a hosted runner
+# only (`sce_gate_prepare_wasm_rust` in scripts/gates/lib.sh). The target of
+# the release is never added here: it is part of the release's declaration
+# (`[platform.linux.tools.rust]` in bx.toml), which a hosted lane installs
+# whole (.github/actions/install-rust), and a gate in an image runs on that
+# release mounted read-only with no rustup beside it.
+sce_wasm_rust_install_nightly() {
     sce_wasm_rust_nightly_present && return 0
     bash "$(dirname "${BASH_SOURCE[0]}")/../install_rust.sh" --declared "$SCE_WASM_RUST_NIGHTLY"
 }

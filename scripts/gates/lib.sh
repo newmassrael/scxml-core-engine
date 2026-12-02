@@ -1221,21 +1221,23 @@ SCE_WASM_WEB_BUILD_DIR="build_wasm_web"
 # (scripts/lib/wasm_rust.sh says which, and why the tree with threads needs a
 # pinned nightly). Both trees link that frontend, so both configures ask here.
 #
-# Where it is missing, a hosted runner installs it, as every gate's missing
-# toolchain is installed there (`sce_gate_require_rust` below), and anywhere
-# else the configure is refused with what is missing and the command for it:
-# a build machine has every declared toolchain before a unit runs, and on a
-# developer's machine installing a toolchain is not a side effect of a
-# configure. It lives in the gate rather than in each workflow so that every
-# lane, the pre-push gate and a local `scripts/build_wasm.sh` get the same
-# answer from one place.
+# The target is part of the release the runner chose, as every part of it is
+# (see "The Rust a gate needs beyond the release the runner chose" below), and
+# is never added here. Where the declared nightly is missing, a hosted runner
+# installs it, as every gate's missing toolchain is installed there
+# (`sce_gate_require_rust` below), and anywhere else the configure is refused
+# with what is missing and the command for it: a build machine has every
+# declared toolchain before a unit runs, and on a developer's machine
+# installing a toolchain is not a side effect of a configure. It lives in the
+# gate rather than in each workflow so that every lane, the pre-push gate and a
+# local `scripts/build_wasm.sh` get the same answer from one place.
 sce_gate_prepare_wasm_rust() {
     local threads="$1"
     # shellcheck disable=SC1091
     source "$SCE_REPO_ROOT/scripts/lib/wasm_rust.sh"
     sce_wasm_rust_present "$threads" && return 0
-    if sce_rust_on_hosted_runner; then
-        sce_wasm_rust_install "$threads" || return 1
+    if sce_wasm_rust_release_has_target && sce_rust_on_hosted_runner; then
+        sce_wasm_rust_install_nightly || return 1
         sce_wasm_rust_present "$threads" && return 0
     fi
     echo "the emscripten trees build the ECMAScript frontend with Rust: $(sce_wasm_rust_missing "$threads")" >&2
@@ -1297,12 +1299,17 @@ sce_gate_configure_wasm_web_tree() {
 # concurrently in one home left a toolchain half installed (2026-10-20).
 #
 # A hosted runner is one job in one account, and its toolchain is the lane's
-# own setup: what is missing is installed there, a toolchain by its declared
+# own setup. A TOOLCHAIN that is missing is installed there by its declared
 # install (`scripts/install_rust.sh --declared`, into ~/.local/rust/ with a
-# rustup home of its own) and a target or component with the lane's rustup,
-# onto the lane's release. Anywhere else a missing one ends the gate with 3,
-# "could not run", naming the command that installs it: what is missing is the
-# machine's, not the tree's.
+# rustup home of its own). A TARGET or COMPONENT is never added by a gate: the
+# lane installs the release with every part its declaration lists
+# (.github/actions/install-rust reads the install line of
+# `[platform.linux.tools.rust]`), and a gate in an image (docs/adr/0145) runs
+# on that release mounted read-only with no rustup beside it, where the
+# `rustup target add` these functions ran ended the emscripten gates with
+# "command not found". Anywhere a missing one ends the gate with 3, "could not
+# run", naming what installs it: what is missing is the machine's, not the
+# tree's.
 
 # Sets SCE_GATE_RUST_BIN to the `bin/` of declared toolchain `$1` (`1.87.0`,
 # `nightly-2026-10-08`), for a command that runs on it:
@@ -1339,27 +1346,16 @@ sce_gate_rust_has_target() {
 sce_gate_require_rust_target() {
     local target="$1"
     sce_gate_rust_has_target "$target" && return 0
-    # shellcheck disable=SC1091
-    source "$SCE_REPO_ROOT/scripts/lib/rust_toolchains.sh"
-    if sce_rust_on_hosted_runner; then
-        sce_gate_step "Rust target $target: added to the lane's toolchain"
-        rustup target add "$target" >&2 || sce_gate_fail "rustup target add $target"
-        sce_gate_rust_has_target "$target" && return 0
-    fi
-    sce_gate_cannot_run "the $target standard library is not part of $(rustc --version 2>/dev/null || echo 'the Rust on PATH'). The pinned release carries it ([platform.linux.tools.rust] of bx.toml): a build machine gets it from bx-provision <alias> --apply, anywhere else from scripts/install_rust.sh --declared <the SCE_RUST_RELEASE of scripts/lib/rust_toolchains.sh>"
+    sce_gate_cannot_run "the $target standard library is not part of $(rustc --version 2>/dev/null || echo 'the Rust on PATH'). The pinned release carries it ([platform.linux.tools.rust] of bx.toml): a build machine gets it from bx-provision <alias> --apply, a hosted lane from .github/actions/install-rust, anywhere else from scripts/install_rust.sh --declared <the SCE_RUST_RELEASE of scripts/lib/rust_toolchains.sh>"
 }
 
 # The path of LLVM tool `$1` (`llvm-size`, `llvm-objdump`) that ships in the
 # `llvm-tools` component of the Rust on PATH, or nothing when that toolchain
-# has no such component.
+# has no such component. The pinned release carries it on a build machine and
+# in a hosted lane alike (`[platform.linux.tools.rust]` of bx.toml).
 sce_gate_rust_llvm_tool() {
     local candidate
-    # shellcheck disable=SC1091
-    source "$SCE_REPO_ROOT/scripts/lib/rust_toolchains.sh"
     candidate="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin/$1"
-    if [[ ! -x "$candidate" ]] && sce_rust_on_hosted_runner; then
-        rustup component add llvm-tools >/dev/null 2>&1 || true
-    fi
     [[ -x "$candidate" ]] && printf '%s\n' "$candidate"
 }
 

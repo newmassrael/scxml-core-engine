@@ -2784,10 +2784,19 @@ def moving_rust_failures(repo_root: Path) -> list[str]:
     """Where a lane or a script installs or names a Rust that moves."""
     failures: list[str] = []
     action = repo_root / RUST_INSTALL_ACTION
-    if not action.is_file() or RUST_TOOLCHAIN_FILE not in action.read_text(encoding="utf-8"):
+    action_text = action.read_text(encoding="utf-8") if action.is_file() else ""
+    if RUST_TOOLCHAIN_FILE not in action_text:
         failures.append(f"{RUST_INSTALL_ACTION} does not install what "
                         f"{RUST_TOOLCHAIN_FILE} pins, and every lane installs Rust "
                         f"through it")
+    # A gate in an image runs on the lane's release mounted read-only, with no
+    # rustup to add a part it lacks, so the lane installs every part the
+    # release every gate runs on declares.
+    if "[platform.linux.tools.rust]" not in action_text:
+        failures.append(f"{RUST_INSTALL_ACTION} does not read the components and "
+                        "targets of [platform.linux.tools.rust] in bx.toml, so a "
+                        "gate that runs in an image on the lane's release finds "
+                        f"only the parts {RUST_TOOLCHAIN_FILE} lists")
     swept = 0
     lanes = 0
     upstream_pins = 0
