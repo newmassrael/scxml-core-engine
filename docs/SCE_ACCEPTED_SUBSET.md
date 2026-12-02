@@ -5863,8 +5863,9 @@ writes `stream` and `observed`, and a `<param>` of either is
 `sce:std/host/journal_read_result.scxml`: `horizon`, `as_of_position`, and
 `entries`, a list of at most `journal_page` (64, which `--limit` moves) entries,
 each its `position`, `recorded_ms`, `holds_ms` (when the fact holds from),
-`origin` (the id another system gave it, empty for a session's) and `fact`, a value
-of `U`; as for any payload that holds a union, the statechart imports the
+`origin` (the id another system gave it, empty for a session's, at most
+`journal_origin` (256) bytes, which `--limit` moves; docs/adr/0114, D6) and
+`fact`, a value of `U`; as for any payload that holds a union, the statechart imports the
 enum of `U`'s tag and the schema of each record its cases hold, so the machine
 holds a type for each. The host answers the page
 as its deterministic CBOR, within

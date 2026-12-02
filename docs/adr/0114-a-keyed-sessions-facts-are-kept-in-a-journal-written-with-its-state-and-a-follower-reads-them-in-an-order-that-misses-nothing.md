@@ -4,7 +4,8 @@
   2026-11-22 by the owner: D1 (how an entry is typed, what its send does, deciding and applying, a variable held to the
   facts) and D4 (a machine does not follow itself). Amended on landing step 4 (2026-11-27): D2 (a session's row is the
   machine and the key) and D4 (the reader's mark, the order of a key's entries, a follower that does not end). Amended
-  2026-11-28 by the owner, at a consumer's request: D4 (a follower that keeps one session, `key_from: none`).
+  2026-11-28 by the owner, at a consumer's request: D4 (a follower that keeps one session, `key_from: none`). Amended
+  2026-12-02: D6 (an origin id has a bound of its own, `journal_origin`, 256 bytes).
 - Landed (2026-11-28): every step of "Order of work". The store (step 2) is `sce-rust-session-store`'s
   `JournalStore` in `MemoryStore` and `SqliteStore`, sealed by `sce-rust-crypto`'s `Sealed`; the build (step 3) is
   `sce-build`'s; the pool's writes and its follower (step 4) are `sce-rust-mesh`'s `pool` and `pool::follow`; and each
@@ -196,6 +197,19 @@ id), answering the one it holds for a repeat. A session that asks the other syst
 entry that says the system accepted it, and does not take its own request for the fact. (ADR 0093's "taken in once
 accepted" is the same thought for a shared list's copy; it is an analogy and no part of this contract.) The adapter, its
 credentials and its retries are not SCE's.
+
+**Amended 2026-12-02: an origin id has a bound of its own.** No bound of the origin id was declared, and the build bounded
+the derived entry's `origin` by the page's bytes (`journal_page_bytes`, 65536): a page of `journal_page` (64) entries
+was a value of more than four megabytes wherever a machine held the read's completion, and a debug build overflowed its
+main thread's stack lifting one. The origin id is an external id, and its bound is `journal_origin` (256 bytes), declared
+once in the build beside `journal_page` (`forge::journal::ORIGIN_LIMIT`) and moved by `--limit` as it is. The bound is
+used by the derived entry, by the page's description that the host writes it by and the machine opens it by
+(`sce_rust_runtime::journal::write_page` and `open_page` take it as a parameter, which the Rust lift passes), and by
+the host (`NamedBounds::journal_origin`). The store refuses at `observe` an id past its own bound,
+`sce_rust_session_store::ORIGIN_BYTES` (256), whatever the stream holds (`OriginPastBound`), and every store is held
+to it by the journal kit (`an_origin_id_is_held_to_its_bound`). A deployment that moves `journal_origin` below the
+store's bound answers a page that holds a longer id `response_too_large`; one that moves it above makes the machine's
+record larger and lets no longer id in.
 
 ### D7. The protocol is a model before it is code
 

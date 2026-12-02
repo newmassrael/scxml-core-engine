@@ -4827,3 +4827,18 @@ codec that holds one changes its encode.
   `{Log}GivenFlags` (`Publish(publisher, &element, given)`). The item a read returns still holds every flag in
   `{Log}Flags`. A log over a printed element that says a flag only through a codec it holds, or in some of its
   values only, is refused by name at its `<sce:element-type>` row.
+
+## A journal entry's origin id has a bound of its own (ADR 0114 D6, amended 2026-12-02)
+
+Landing: the commits that add this section. No committed generated tree reads a page of the journal, so none is
+regenerated; a consumer regenerates the Rust machines that do, whose lift passes one argument more.
+
+- The derived entry of a read of the journal bounds `origin` by `journal_origin` (256 bytes, which `--limit` moves),
+  no longer by `journal_page_bytes`.
+- `sce_rust_runtime::journal::page_description`, `write_page` and `open_page` take the bound of an origin id after
+  the page's bytes: `write_page(&entries, 64, 65536, 256)`.
+- `sce_rust_host_features::NamedBounds` has `journal_origin` (a literal that names every field adds it, or ends in
+  `..NamedBounds::LIBRARY`).
+- `sce_rust_session_store::JournalStore::observe` refuses an origin id past `ORIGIN_BYTES` (256) as
+  `OriginPastBound`; a store written elsewhere judges it with `OriginPastBound::judge` and runs
+  `journal_conformance::an_origin_id_is_held_to_its_bound`.

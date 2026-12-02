@@ -199,3 +199,35 @@ fn the_documents_state_what_the_reader_and_the_store_hold() {
         unstated.join("\n  ")
     );
 }
+
+/// docs/adr/0114, D6 (amended 2026-12-02): the record and the documents that state the entry a
+/// page holds state the bound of its origin id as the build declares it. Red if the number moves
+/// in the build and not in a document.
+#[test]
+fn the_documents_state_the_bound_of_an_origin_id() {
+    let named = format!(
+        "`{}` ({})",
+        super::ORIGIN_LIMIT,
+        super::ORIGIN_LIMIT_WRITTEN
+    );
+    let in_record = format!(
+        "`{}` ({} bytes)",
+        super::ORIGIN_LIMIT,
+        super::ORIGIN_LIMIT_WRITTEN
+    );
+    let statements = [
+        ("ADR 0114", RECORD, in_record),
+        ("docs/SCE_ACCEPTED_SUBSET.md", SUBSET, named.clone()),
+        ("docs/SCE_HOST_FEATURES.md", HOST_FEATURES, named),
+    ];
+    let unstated: Vec<String> = statements
+        .iter()
+        .filter(|(_, text, statement)| !text.contains(statement.as_str()))
+        .map(|(name, _, statement)| format!("{name}: {statement:?}"))
+        .collect();
+    assert!(
+        unstated.is_empty(),
+        "documents that do not state the bound of an origin id:\n  {}",
+        unstated.join("\n  ")
+    );
+}

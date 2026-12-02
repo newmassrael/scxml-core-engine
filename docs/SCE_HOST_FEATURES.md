@@ -1497,7 +1497,8 @@ other lane refuses a machine that reads one.
 
 Failure codes: `unavailable` (the store could not be read) and
 `response_too_large` (the page's bytes pass `journal_page_bytes`: ask again for
-fewer entries).
+fewer entries; or an entry's origin id passes `journal_origin`, which only a
+build that moved it below the store's bound meets).
 
 Refusal (`invalid_argument`): an empty `stream` or one past its bound, a `key` on
 an observed stream, a number that is none, a `limit` of 0 or past `journal_page`
@@ -1516,7 +1517,8 @@ the answer names the position read as of, which the next page passes;
 (`sce_rust_session_store::JournalStore`). A page shorter than its limit is the
 last one up to the horizon. `entries` is the page's deterministic CBOR
 (`sce_rust_runtime::journal::page_description`): each entry's `position`,
-`recorded_ms`, `holds_ms`, `origin`, `schema`, `revision` and its fact's bytes.
+`recorded_ms`, `holds_ms`, `origin` (at most `journal_origin` (256) bytes,
+docs/adr/0114, D6), `schema`, `revision` and its fact's bytes.
 
 **The machine reads facts, never bytes.** `sce:journal="m"` or `sce:stream="s"`
 names the stream, which the build writes into `stream` and `observed`, and
@@ -1533,5 +1535,7 @@ machine follows, which the build generated with its deployment holds it to.
 memory and empty unless the embedding gives the store its keyed pool's sessions
 keep their facts in, the session store's SQLite file, `SqliteStore` from layout
 8, sealed under `Sealed` on a server). Its bounds are the build's
-(`ReferenceHost::set_named_bounds`, `journal_page` and `journal_page_bytes`).
+(`ReferenceHost::set_named_bounds`, `journal_page`, `journal_page_bytes` and
+`journal_origin`). The store refuses an observation whose origin id passes its
+own bound, `sce_rust_session_store::ORIGIN_BYTES` (256), as `OriginPastBound`.
 `backends/rust/host-features/tests/journal.rs` holds the host to a reading.
