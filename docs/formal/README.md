@@ -293,6 +293,13 @@ is, again wherever it is read. So `AppendixD` folds over no table: it is given t
 defines as `StructureOf` its own tables (`DocumentTables.tla`) and `TablesHold` holds to be so. A fold there ran at
 every test of ancestry, at the bottom of a step, and `W3CTest388`'s step to its deep history ran TLC out of stack.
 
+A document's module declares each table `AppendixD` reads (`States`, `Kind`, ..., `Structure`) as a constant of its
+own, with its type, and instantiates `AppendixD` with its two operators alone (`Guard <- DocGuard`,
+`Execute <- DocExecute`); its configuration gives each table by the definition the module writes (`Kind <- DocKind`).
+TLC evaluates such a definition once, before it explores. Apalache writes a definition out wherever it is used, a table
+substituted into an instance among them, and the module it flattens grew past any memory it was given; a constant is
+read by its name (`no_instance_of_appendix_d_in_a_documents_module_substitutes_a_table`).
+
 ## Running them
 
 `sce-codegen formal models --manifest docs/formal/models.json` (`--only <module>` for one, `--shard k/N` for a part)
