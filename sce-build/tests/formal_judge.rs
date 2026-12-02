@@ -1028,7 +1028,9 @@ fn every_schedule_the_sim_host_kit_holds_is_a_behaviour_of_its_promise() {
 
 /// A schedule whose door is not a behaviour of the promise is refused, with
 /// the schedule that made it and the entry the promise has no place for
-/// (docs/adr/0178, D7); a schedule beside it is still judged.
+/// (docs/adr/0178, D7); a schedule beside it is still judged, which the
+/// human form reports on stderr since a refusal keeps stdout empty
+/// (SCE_ERROR_CONTRACT.md §10).
 #[test]
 fn a_schedule_that_is_not_a_behaviour_is_refused_by_name_with_exit_1() {
     let kit = sim_host_kit();
@@ -1045,9 +1047,23 @@ fn a_schedule_that_is_not_a_behaviour_is_refused_by_name_with_exit_1() {
         Path::new(""),
     );
     assert_eq!(status, Some(1), "{stdout}");
+    assert_eq!(stdout, "", "a refusal prints nothing on stdout");
+    let human = Command::new(env!("CARGO_BIN_EXE_sce-codegen"))
+        .arg("formal")
+        .args([
+            "schedules",
+            "--deployments",
+            shown(&kit),
+            shown(&good),
+            shown(&script),
+        ])
+        .output()
+        .expect("sce-codegen runs");
+    let judged = String::from_utf8_lossy(&human.stderr);
+    assert_eq!(human.status.code(), Some(1), "{judged}");
     assert!(
-        stdout.contains("ok   ") && stdout.contains("uniform_seed_0.schedule.json"),
-        "the schedule beside the refused one is still judged: {stdout}"
+        judged.contains("ok   ") && judged.contains("uniform_seed_0.schedule.json"),
+        "the schedule beside the refused one is still judged: {judged}"
     );
     let record = record.expect("a diagnostic record");
     assert_eq!(
