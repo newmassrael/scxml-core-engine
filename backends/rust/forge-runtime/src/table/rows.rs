@@ -394,7 +394,8 @@ pub enum DerivedFrom {
 /// A number the encode writes into the bits `shift` to `shift + width` of a
 /// row's number, computed from `from`: refused as `LengthOutOfRange` where it
 /// does not fit them, and as `InconsistentSource` where two derivations of one
-/// range disagree.
+/// range disagree. A count, a length or a value of a field the value does not
+/// hold writes nothing, and the range keeps the bits the row's place holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Derivation {
     /// The lowest bit of the range.

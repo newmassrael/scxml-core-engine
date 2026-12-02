@@ -1062,7 +1062,10 @@ unsafe fn load_scalar(place: NonNull<u8>, scalar: Scalar) -> u64 {
 }
 
 /// The row's number as the encode writes it: what its place holds, with each
-/// derivation of the row written into its range.
+/// derivation of the row written into its range. A derivation from content
+/// the value does not hold writes nothing, and its range keeps what the place
+/// holds, as a printed encode keeps the bits of a flag it derives from
+/// content that may be absent.
 ///
 /// # Safety
 ///
@@ -1080,6 +1083,9 @@ unsafe fn row_number(
     for derivation in row.derive {
         // SAFETY: the caller's contract.
         let computed = unsafe { derived(table, derivation.from, value, numbers)? };
+        let Some(computed) = computed else {
+            continue;
+        };
         let room = most_of(u32::from(derivation.width));
         if computed > room {
             return Err(CodecError::LengthOutOfRange);
@@ -1096,7 +1102,8 @@ unsafe fn row_number(
     Ok(number)
 }
 
-/// The number `from` computes over `value`, a value of `table`'s type.
+/// The number `from` computes over `value`, a value of `table`'s type, or
+/// `None` where `from` counts or measures a field `value` does not hold.
 ///
 /// # Safety
 ///
@@ -1106,7 +1113,7 @@ unsafe fn derived(
     from: DerivedFrom,
     value: NonNull<u8>,
     numbers: Numbers<'_>,
-) -> Result<u64, CodecError> {
+) -> Result<Option<u64>, CodecError> {
     let index = match from {
         DerivedFrom::Present(row)
         | DerivedFrom::Absent(row)
@@ -1116,26 +1123,28 @@ unsafe fn derived(
     };
     // `CodecTable::new` holds every derivation to a row of its table.
     let Some(source) = table.rows().get(index) else {
-        return Ok(0);
+        return Ok(None);
     };
     // SAFETY: the caller's contract.
     let place = unsafe { held_place(source, value) };
     match from {
-        DerivedFrom::Present(_) => Ok(u64::from(place.is_some())),
-        DerivedFrom::Absent(_) => Ok(u64::from(place.is_none())),
+        DerivedFrom::Present(_) => Ok(Some(u64::from(place.is_some()))),
+        DerivedFrom::Absent(_) => Ok(Some(u64::from(place.is_none()))),
         DerivedFrom::Count(_) => {
-            let count = match place {
-                // SAFETY: the source's place, present.
-                Some(place) => unsafe { own_number(source.form, place) },
-                None => 0,
+            let Some(place) = place else {
+                return Ok(None);
             };
+            // SAFETY: the source's place, present.
+            let count = unsafe { own_number(source.form, place) };
             let plus = match source.form {
                 Form::Bytes { count, .. } | Form::Text { count, .. } | Form::List { count, .. } => {
                     plus_of(count)
                 }
                 _ => 0,
             };
-            less_plus(count, plus).ok_or(CodecError::LengthOutOfRange)
+            less_plus(count, plus)
+                .map(Some)
+                .ok_or(CodecError::LengthOutOfRange)
         }
         DerivedFrom::Length(_) => match (source.form, place) {
             (
@@ -1149,15 +1158,20 @@ unsafe fn derived(
                 let mut tally = Tally(0);
                 // SAFETY: the source's place, a value of the body's type.
                 unsafe { emit(body, place, &numbers.hand(wanted), &mut tally)? };
-                less_plus(widen_usize(tally.0), plus_of(length)).ok_or(CodecError::LengthOutOfRange)
+                less_plus(widen_usize(tally.0), plus_of(length))
+                    .map(Some)
+                    .ok_or(CodecError::LengthOutOfRange)
             }
-            _ => Ok(0),
+            (_, None) => Ok(None),
+            _ => Ok(Some(0)),
         },
-        DerivedFrom::Value(_) => Ok(match place {
+        DerivedFrom::Value(_) => {
+            let Some(place) = place else {
+                return Ok(None);
+            };
             // SAFETY: the source's place, present.
-            Some(place) => unsafe { own_number(source.form, place) },
-            None => 0,
-        }),
+            Ok(Some(unsafe { own_number(source.form, place) }))
+        }
     }
 }
 
