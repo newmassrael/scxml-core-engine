@@ -3397,9 +3397,9 @@ mod tests {
         assert!(blocks["onentry a"].raised.is_empty() && blocks["onentry a"].sent.is_empty());
         let (_, semantics) = SEMANTICS_MODULES[0];
         for threaded in [
-            "!.calls = @ \\o r.call",
-            "called |-> entered.m.calls",
-            "!.called = ran.calls",
+            "!.calls = @ \\o blockEffect.call",
+            "called |-> enteredStep.m.calls",
+            "!.called = stopped.calls",
         ] {
             assert!(semantics.contains(threaded), "AppendixD lost {threaded:?}");
         }
