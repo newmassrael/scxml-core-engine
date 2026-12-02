@@ -266,6 +266,10 @@ on:
       # holds to what `sce-codegen contract-module` writes.
       - 'docs/formal/LinkTx.tla'
       - 'docs/formal/LinkTx.cfg'
+      # The seams manifest, which
+      # `this_repositorys_seams_manifest_validates_and_is_declared` holds to its
+      # schema and to the judge's declaration.
+      - 'docs/formal/seams.json'
       # The generated diff's renderer and the locator it resolves the
       # generator through, which
       # `a_change_shows_what_it_does_to_the_generated_code` runs.
@@ -488,6 +492,10 @@ on:
       # holds to what `sce-codegen contract-module` writes.
       - 'docs/formal/LinkTx.tla'
       - 'docs/formal/LinkTx.cfg'
+      # The seams manifest, which
+      # `this_repositorys_seams_manifest_validates_and_is_declared` holds to its
+      # schema and to the judge's declaration.
+      - 'docs/formal/seams.json'
       # The generated diff's renderer and the locator it resolves the
       # generator through, which
       # `a_change_shows_what_it_does_to_the_generated_code` runs.
