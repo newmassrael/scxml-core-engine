@@ -230,17 +230,12 @@ fn every_document_of_the_class_runs_on_the_class_walker_as_on_the_general_interp
         });
         assert_eq!(reactive, by_model, "{name}: the tables' reactive class");
         // docs/adr/0168, stage 2: the class a machine is printed in with
-        // Appendix D's macrostep is the row walk with every <final> a child of
-        // the <scxml> element, eventless transitions and all; the general
-        // walk's tables, which carry no candidate rows, are not of it.
-        let compiled_by_model = model
-            .states
-            .values()
-            .all(|state| !state.is_final || state.parent.is_none());
-        assert_eq!(
+        // Appendix D's macrostep is the row walk, eventless transitions and a
+        // <final> below a state among it (step 4); the general walk's tables,
+        // which carry no candidate rows, are not of it.
+        assert!(
             class.compiled_class(),
-            compiled_by_model,
-            "{name}: the tables' compiled class"
+            "{name}: the row walk's tables are of the compiled class"
         );
         assert!(
             !general.compiled_class(),
