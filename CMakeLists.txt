@@ -424,6 +424,7 @@ add_subdirectory(sce)                 # Unified SCE library with integrated pars
 # SCE_ENABLE_MESH, and after the warning options above, which they compile with.
 include(cmake/SCEMeshHttps.cmake)
 add_subdirectory(backends/c/runtime)       # C11 heapless runtime (RFC §5.J.1)
+add_subdirectory(backends/c/sim)           # C11 simulation host (docs/adr/0178)
 
 # Tools - TXML conversion (code generation is handled by sce-codegen Rust binary)
 # TXML converter (Native builds only - requires filesystem operations)
