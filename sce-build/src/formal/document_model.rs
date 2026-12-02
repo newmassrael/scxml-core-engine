@@ -1625,7 +1625,7 @@ impl<'m> Writer<'m> {
                 .iter()
                 .map(|(id, ty)| format!("{id}: {}", ty.snowcat()))
                 .collect();
-            format!("[{}]", fields.join(", "))
+            format!("{{{}}}", fields.join(", "))
         };
         let events: Vec<String> = self
             .events
@@ -1805,7 +1805,7 @@ impl<'m> Writer<'m> {
             "Str -> $event",
             &function("s", &states, &done, &no_event),
         );
-        let condition = "[holds: Bool, raise: Seq($event), cut: Bool]";
+        let condition = "{holds: Bool, raise: Seq($event), cut: Bool}";
         let guard_type = format!("(Str, $data, $event, Set(Str)) => {condition}");
         if self.guards.is_empty() {
             text.push_str("\\* No transition of the document has a condition.\n");
@@ -1834,8 +1834,8 @@ impl<'m> Writer<'m> {
                 &case_text(&arms),
             );
         }
-        let effect = "[data: $data, raise: Seq($event), send: Seq($event), delay: Seq($event), \
-                      call: Seq($call), ended: Bool, cut: Bool]";
+        let effect = "{data: $data, raise: Seq($event), send: Seq($event), delay: Seq($event), \
+                      call: Seq($call), ended: Bool, cut: Bool}";
         let execute_type = format!("(Str, $data, $event, Set(Str)) => {effect}");
         if self.blocks.is_empty() {
             text.push_str("\\* The document has no executable content.\n");
@@ -2689,7 +2689,7 @@ fn module_parameters() -> String {
          currentEvent,\n    \
          \\* @type: Str;\n    \
          phase,\n    \
-         \\* @type: [exited: Seq(Str), fired: Seq(Int), entered: Seq(Str), called: Seq($call)];\n    \
+         \\* @type: {exited: Seq(Str), fired: Seq(Int), entered: Seq(Str), called: Seq($call)};\n    \
          told,\n    \
          \\* @type: Int;\n    \
          arrived,\n    \
@@ -2947,7 +2947,7 @@ mod tests {
         let text = written(PARALLEL, Options::default());
         for expected in [
             "EXTENDS DocumentTables, Effects\n",
-            "@typeAlias: data = [n: Int, ok: Bool];",
+            "@typeAlias: data = {n: Int, ok: Bool};",
             "DocData0 == [n |-> 0, ok |-> TRUE]",
             r#"    InternalTransition("a", {<<"go">>}, NoCond, <<"a2">>, "states.a.transitions[0]"),"#,
             r#"    Transition("b", {<<"done", "state", "a">>, <<"error">>}, "ok || n == 0", <<"end">>, NoContent),"#,
@@ -3814,6 +3814,37 @@ mod tests {
         }
         assert_eq!(shared, Vec::<String>::new());
         assert!(seen.contains_key("AddUtf8Width") && seen.contains_key("Add"));
+    }
+
+    /// Every annotation of `text`, from `@type:` or `@typeAlias:` to the `;`
+    /// that ends it.
+    fn annotations_of(text: &str) -> Vec<String> {
+        let annotation = regex::Regex::new(r"@type(?:Alias)?:[^;]*;").expect("a pattern");
+        annotation
+            .find_iter(text)
+            .map(|found| found.as_str().to_string())
+            .collect()
+    }
+
+    /// Turns red if an annotation of the semantics or of a document's module
+    /// writes a record as `[field: T]`, the record of no row that Apalache's
+    /// type system 1.2 refuses as imprecise, in place of `{field: T}`.
+    #[test]
+    fn every_record_type_is_written_as_a_row() {
+        let written_module = written(PARALLEL, Options::default());
+        let mut annotations: Vec<String> = SEMANTICS_MODULES
+            .iter()
+            .flat_map(|(_, module)| annotations_of(module))
+            .collect();
+        annotations.extend(annotations_of(&written_module));
+        assert!(annotations
+            .iter()
+            .any(|annotation| annotation == "@typeAlias: data = {n: Int, ok: Bool};"));
+        let imprecise: Vec<&String> = annotations
+            .iter()
+            .filter(|annotation| annotation.contains('[') || annotation.contains(']'))
+            .collect();
+        assert!(imprecise.is_empty(), "{imprecise:?}");
     }
 
     /// Turns red if the assignments of two blocks are written as LET
