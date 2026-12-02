@@ -4,6 +4,8 @@
   textbook in its foundations, cost ignored. The main session reviews it and accepts it, or returns it with its
   amendments. Amended before review (2026-11-29) by six additions the owner approved, relayed by the main session: D10
   to D15.
+- Amended by: ADR 0179 (2026-12-02, the owner): D6's cache holds a TLAPS module's per-obligation statuses, keyed by
+  the digest of the module, of every module it reads, and of the pinned tlapm and its back ends.
 - Date: 2026-11-29
 - Requested by: the owner, after the incident the Context states, who asked for the long-term, textbook structure,
   whatever it costs.

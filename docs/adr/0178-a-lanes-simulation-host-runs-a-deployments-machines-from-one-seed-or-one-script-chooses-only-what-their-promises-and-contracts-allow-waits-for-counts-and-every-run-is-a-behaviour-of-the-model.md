@@ -1,0 +1,252 @@
+# ADR 0178 — A lane's simulation host runs a deployment's machines from one seed or one script, chooses only what their connectors' promises and their seams' contracts allow, waits for counts, and every run it makes is a behaviour of the model
+
+- Status: Accepted (2026-12-02, by the owner): "비용무시하고 가장장기적으로 올바르고, 학술적으로 교과서적이고, 궁극적인
+  구조로 설계하고 R5까지 진행해" (cost ignored, the most long-term correct structure, textbook in its academic
+  foundations, the ultimate structure: design it and carry it through R5). R2 of the request below is this record.
+- Date: 2026-12-02
+- Requested by: a downstream consumer, 2026-12-02, as R2 of five requirements for tests written as test-profile
+  documents and seams with no logic, proved with TLA+: (a) the door's interleavings (ADR 0084) as choices of a seed,
+  (b) ADR 0111's in-memory link, its transmit side, (c) a simulated seam bound to its seam's contract, (d) a C11 lane
+  host, needed first because the consumer's system under test is a C ABI library.
+- Amends, each in the landing that moves it (each amended document gains an "Amended by: ADR 0178" line there):
+  - ADR 0156 D15 and order step 10a: D15 names "the seam-contract record of D7, which takes the simulation host as its
+    second half". ADR 0170 is that record and decided the seam's form, harness and judge; it does not take the host.
+    This record is D15's record, and D15's decisions stand as this record's premises;
+  - `backends/rust/world`: its virtual time, its seed and its counted guards become the Rust lane's host under the
+    choice vocabulary and log of D2 and D3;
+  - `SCE_WIRE_CONTRACTS.md`: the schedule (D3) is a `pre-release` surface.
+- Related: ADR 0084 (one door), ADR 0111 (links), ADR 0115 D4 and D8 (a run read against a model), ADR 0147 (the door
+  proved linearizable), ADR 0156 D1, D2, D5, D8, D15 and D16, ADR 0169 D10 to D13 (a seam is the environment), ADR
+  0170 (a seam's document, its world and its contract).
+
+## Context
+
+ADR 0156 D15 decided what a simulation host is: one per lane, a product surface, owning the clock, the in-memory
+implementation of every connector and seam a deployment uses, and the schedule; its choices exactly the promise's,
+drawn from a seed or given by a script; a guard a count; a simulated seam held to the contract of the seam it stands
+for. It left the record that builds it to ADR 0170, which did not take it: ADR 0170's review reconciled it with ADR
+0169 and kept it to the seam's form, harness and judge. So the host has decisions and no record, and its order step
+(10a) has nothing to build from. The consumer asks for it now, C11 first.
+
+### What the tree holds, at `25a48f4af85`
+
+- `backends/rust/world` runs several generated Rust machines on Mesh endpoints over a network it owns: every engine on
+  `SceClock::Manual` and one shared clock only the world moves; every random choice (a delay, a loss, a duplicate, a
+  reordering, an endpoint's ids and jitter) drawn from one seed by SplitMix64; guards that count (`PUMP_LIMIT`,
+  `SETTLE_TICKS`); and a run read back one machine at a time as the scenarios every backend replays. It runs every
+  machine on one thread and posts to an engine by calling it, so the door is not among its choices.
+- Each lane has a manual clock: Rust's `SceClock::Manual`, C11's `sce_clock_t` with `manual` set
+  (`backends/c/runtime/include/sce/clock.h`), Go's `clock.go`. The C11 tests link `no_wall_clock.c`, which ends a
+  test whose machine reads the wall clock.
+- ADR 0147 proved the door: `InboxService.tla` is its promise, `EngineInbox.tla` its protocol, and every runtime's
+  inbox history is linearizable to the promise (`sce-build/src/inbox_history.rs`); its atomics are GenMC's.
+- The choices a run made are not recorded anywhere as such. A run is recorded per machine (the run trace,
+  `sce-build/src/run_trace.rs`), so two runs of the world with the same machine traces may have taken different
+  schedules, and no judge reads the schedule.
+- ADR 0170 has not landed its seam kind; ADR 0111's transmit side (order steps 3 and 3a) has not started.
+
+## The textbook structure
+
+- **A simulation that owns every source of nondeterminism is a function of its inputs.** Controlled scheduling makes
+  every choice the program does not make itself (which thread runs, which message arrives, when time moves) a choice
+  of the tester (Musuvathi et al., CHESS, OSDI 2008), and a run is then reproduced by the choices alone. The same
+  discipline, applied to time and the network, is what deterministic simulation testing names (FoundationDB;
+  TigerBeetle's simulator); this record relies on the scheduling literature for its claims and on those systems only
+  as practice.
+- **Time advances to the next event.** A discrete-event simulation keeps a clock that moves only when nothing can
+  happen at the present instant, and then to the time of the earliest pending event (next-event time advance; Law and
+  Kelton, *Simulation Modeling and Analysis*).
+- **A linearizable object can be replaced by its atomic specification.** A client of a linearizable object cannot
+  tell its executions from executions of the sequential specification in which each operation takes effect at one
+  instant, and linearizability is local (Herlihy and Wing, TOPLAS 1990). The door is proved linearizable (ADR 0147),
+  so a host that drives the door's operations one at a time, in an order it chooses, reaches every outcome a
+  concurrent client could observe of it.
+- **A random scheduler can carry a guarantee.** Probabilistic concurrency testing gives each run a probability, at
+  least 1/(n k^(d-1)) for n actors and k steps, of exposing any bug of depth d (Burckhardt, Kothari, Musuvathi and
+  Nagarakatte, ASPLOS 2010); a uniform choice carries none such.
+- **A generator whose output is checked need not be trusted** (Pnueli, Siegel and Singerman 1998), and a run is
+  checked against a model by trace validation (Cirstea, Kuppe, Loillier, Merz and Rinaldi, 2024; ADR 0115 D4): the
+  run is mapped to a behaviour and the model is asked whether it has it.
+- **A test double generated from the contract is the contract's most general environment** (Jones 1983; Abadi and
+  Lamport 1995; ADR 0169 D10): it answers every value the contract admits and no other, so a test that passes against
+  it passes against every implementation that keeps the contract, and a hand-written double tests only the answers its
+  author thought of.
+- **One pseudo-random generator on every lane.** SplitMix64 (Steele, Lea and Flood, OOPSLA 2014) is a 64-bit state, an
+  addition and a mixing function; every lane computes it bit for bit, so one seed gives one sequence of draws in every
+  language.
+
+## Decision
+
+### D1. One host per lane runtime, a product surface
+
+- **A host per lane runtime**, written once in that lane's language beside its runtime, runs the machines of any
+  deployment (ADR 0156 D1: the documents, their connectors, their seams) a repository gives it. Rust's is
+  `backends/rust/world`, amended by this record; C11's is `backends/c/sim`, the library `sce_c_sim`; the other lanes
+  follow (D8).
+- **It owns**: the clock, which only it moves; the actors (each machine's macrostep, each poster's door operation,
+  each world's upcall, each connector's delivery); the in-memory implementation of every connector and seam the
+  deployment uses (the door, a link of ADR 0111, a Mesh binding, a host invocation, a seam's world); and the schedule.
+- **It is not a test framework.** A test gives the host a deployment, a seed or a script and the counts it waits for,
+  and reads what the run did; its assertions are the model's (ADR 0156 D16), its own observers' (ADR 0115 D15), or a
+  count. A test that asserts a value it wrote by hand is a second statement of the specification (ADR 0156, "The
+  textbook structure") and is not what the host is for.
+
+### D2. Every choice is one of a closed list, and each is an action of a promise or a contract
+
+The host makes a choice where, and only where, the deployment's specification leaves one. The list is closed:
+
+| Choice | Offered when | The action it is |
+|---|---|---|
+| which actor takes the next step | more than one actor is runnable at the present instant | the interleaving of the composed model (ADR 0156 D8) |
+| a door operation's order | a poster's post and the owner's drain are both runnable | an action of `InboxService.tla` (Begin, a decision, Take), D5 |
+| a link's delivery, loss, duplicate or reordering | ADR 0111's link promise allows it | an action of `LinkChannel.tla`, once ADR 0111 order step 3 lands it |
+| a Mesh binding's network event | as `backends/rust/world` draws them now | an action of the binding's promise, once ADR 0156 D2 writes it; until then a named assumption |
+| a world call's answer | a seam's body calls its world | a value the call's `<sce:ensure>` admits from the world state (ADR 0170 D1, ADR 0169 D10) |
+| a world's upcall | an operation of a seam the world invokes (a completion, a received frame) has its precondition true | the operation's action in the seam's contract module |
+| a host invocation's completion | the invocation is running | a value of its result schema, or a failure it declares (ADR 0169 D10) |
+| time | no actor is runnable at the present instant | the clock moves to the earliest due instant (next-event time advance); a script may move it by a tick |
+
+- **Nothing else varies.** An actor's step is deterministic given its inputs (a machine is deterministic in its events,
+  its moments and its host's answers: ADR 0115 D15), so a run is a function of the choices.
+- **Each choice names its action**: its kind, the actor, the promise or contract module, the action's name and its
+  arguments. That is what lets a run be read as a behaviour of the model (D7), and what a script gives back (D3).
+- **A choice the promise does not allow is never offered.** A simulated link loses only where its promise lets a link
+  lose; a world call answers only what its contract admits. Where a connector has no promise module yet, its choices
+  are a named assumption of every verdict the run supports, never silently trusted.
+
+### D3. The choices come from a seed or a script, and every run writes its schedule
+
+- **A seed** draws each choice by SplitMix64 under a named strategy: `uniform`, or `pct` with a depth `d` and a bound
+  on steps `k` (Burckhardt et al. 2010), whose priorities and change points are drawn from the same seed. A failing
+  run prints its seed and its strategy, and they reproduce it.
+- **A script** is a schedule: the list of choices, each as D2 names it. Replaying a script makes exactly its choices;
+  a script whose next choice is not offered at that point (an actor not runnable, an answer the contract does not
+  admit) ends the run as refused by name, not as a pass.
+- **Every run writes its schedule**, whether its choices came from a seed or a script, in one format: the schedule
+  surface `sce-sim-schedule.v1`, registered `pre-release` in `SCE_WIRE_CONTRACTS.md` with its JSON schema. So a
+  seeded run that failed becomes a script, a script is a test, and ADR 0156 D16's path of a deployment is a script.
+- **The same seed gives the same schedule on every lane.** Draws are taken in the order D2's list fixes and the actors
+  are numbered as the deployment orders them, so the C11 and the Rust host make the same choices for one seed. The
+  hosts' conformance kit (D8) holds them to it.
+
+### D4. A guard is a count, and a run ends at quiescence or at a named bound
+
+- **A test waits for a number** of steps, deliveries, ticks or schedule entries, never for a duration. No host reads
+  the wall clock, and a machine in a host that reads it ends the run: C11 links `no_wall_clock.c`; every other lane's
+  host gives its machines only the manual clock and refuses another.
+- **Quiescence ends a run**: no actor runnable and no event due. A run also ends at a bound the test names (steps, ticks,
+  schedule length); a run that ends at a bound reports which bound, as a verdict names a bound (ADR 0115 D15), and is
+  neither a pass nor a failure of what it did not reach.
+- **A machine that keeps itself runnable** past the bound on its own steps (`PUMP_LIMIT` now) is reported as a loop,
+  with the schedule that reached it.
+
+### D5. The door is driven at its linearization points
+
+- The host drives each machine's real door (ADR 0084) on one thread: a poster is an actor whose step is one door
+  operation (begin a post, its decision, the owner's drain and take), and D2's choice orders them. Because the door is
+  linearizable to `InboxService.tla` (ADR 0147), every outcome a concurrent client of the door could observe is the
+  outcome of some order of these operations (Herlihy and Wing 1990), so the host's choices reach all of them.
+- What the host does not reach is below the door's linearization points: the memory order of its atomics, judged by
+  GenMC (ADR 0147 D5) and loom, and outside this record.
+- A poster's post that the promise may refuse as `full` is offered both outcomes where the promise allows both, so a
+  test sees the refusal a real schedule can give.
+
+### D6. A simulated seam or connector is generated from its contract
+
+- **A seam's simulated world is generated from the seam document** (ADR 0170 D1 and D2): an implementation of the
+  generated `<Seam>World` trait (Rust) or the world prototypes (C11) whose every call answers a value the host
+  chooses (D2) among those the call's `<sce:ensure>` admits from the world state, and updates the world state as the
+  contract says. Every type a contract speaks of is bounded (ADR 0170 D1), so the admitted answers are a finite set
+  the generated world enumerates and filters by the contract's predicate, which the generator compiles once for the
+  lane. The contents of `bytes[N]` a contract only copies, slices and compares are drawn as the data-independence
+  argument of ADR 0156 D5 allows: a few distinct values stand for all.
+- **A world's upcalls** (a completion, a received frame: operations of the seam the world invokes) are actors whose
+  steps the host offers where the operation's precondition holds.
+- **A consumer's hand-written double** of a seam is a library seam of its own (ADR 0170 D8): its body is proved against
+  the seam's contract by the generated harness (ADR 0170 D4), and its runs are read against the contract module (D7).
+  It is accepted, and it is not what this record calls a simulated seam: a double that answers less than the contract
+  admits passes defects through (ADR 0156 D15, "One body with D7").
+- **A connector's in-memory implementation** (a link of ADR 0111, a Mesh binding) draws its choices from the host under
+  its promise (D2). The in-memory link is ADR 0111's lending driver with its choices drawn from the host, and comes
+  after that record's order steps 3 and 3a.
+
+### D7. Every run is a behaviour of the model, or the host is wrong
+
+- A run's schedule (D3) and each machine's run trace (ADR 0115 D8) are read together as a behaviour of the composed
+  model: the machines' models with their connectors' promise modules and their seams' contract modules (ADR 0156 D8,
+  ADR 0170 D2). Until ADR 0156 D8 composes a deployment, each projection is read alone: each machine's trace against
+  its model (`sce-codegen formal traces`), and the schedule's choices of each connector or seam against that
+  connector's promise or that seam's contract module.
+- A run that is not a behaviour is a defect of the host, the generated world or the runtime, never a verdict about the
+  documents, and is reported with the schedule that made it (`formal/schedule-not-a-behaviour`).
+- This is what makes the host's choices "exactly the promise's" checkable rather than asserted: a host that offered a
+  choice the promise forbids produces a schedule the model refuses.
+
+### D8. Lanes, and the kit that holds them to one another
+
+- **C11 first**, then Rust's existing world moved onto D2 and D3, then C++, Go, Kotlin, Python and Swift. C11 comes
+  first because the first consumer's system under test is a C ABI library, and its host is the smallest: no
+  allocation (the deployment's actors and queues are sized by the build, ADR 0110), one thread, the manual clock.
+- **A conformance kit of schedules**, as the pool contract is for pools (`tests/forge/conformance/buffer_pool/`):
+  a set of deployments with seeds and scripts, each with the schedule and the machine traces every host must
+  produce. A host that differs from the kit on any entry is wrong. The same kit, run on two lanes, is the cross-lane
+  test of D3.
+
+### D9. What the host does not decide
+
+- Real threads, real sockets and the wall clock are absent by construction, so a defect that needs them is outside
+  every run: the memory order (GenMC, loom), a transport's bytes (the conformance kits), and the time a step takes.
+- The probability a seeded run finds a defect is PCT's bound where the strategy is `pct` and nothing where it is
+  `uniform`. A verdict for every schedule is the model's (TLC, Apalache, TLAPS), never the host's.
+
+## Consequences
+
+- A test of a deployment is its documents, its seams' documents, a seed or a script, and counts: no hand-written mock
+  logic, no sleeps, no retries. A failure is reproduced by its seed on any lane.
+- The consumer's adapter tests (its socket API as the world of a seam, open, send, recv and close as world calls, its
+  callbacks as upcalls) are written against the seam document once ADR 0170 step 2 lands; until then the consumer
+  writes its seam documents to ADR 0170 D1's form and runs them on the C11 host's door and clock.
+- ADR 0156 D16's paths of a deployment run on this host as scripts.
+- `backends/rust/world` keeps what it does and gains a schedule; its seed's draws move to D2's order, so its recorded
+  seeds produce other runs after the change and are recorded again.
+
+## Alternatives rejected
+
+- **The host in ADR 0170 as a second half.** One record, one subject: the seam's form, harness and judge is one, and a
+  runtime product that runs deployments is another, with its own lanes, order and kit.
+- **Real threads under a stress harness.** A failure is then not reproducible, and its schedule is not recorded; the
+  door's linearizability (ADR 0147) is what lets one thread reach every outcome a client can see.
+- **Hand-written doubles as the simulated seams.** They answer what their author thought of; the generated world
+  answers what the contract admits (D6).
+- **A wall-clock timeout as a guard.** It makes a test's outcome depend on the machine it runs on; a count does not.
+- **A per-lane generator.** The draws would differ between lanes and the cross-lane kit could not hold them to one
+  schedule.
+
+## Order of work
+
+1. This record; ADR 0156 D15 and order step 10a marked amended.
+2. The schedule format `sce-sim-schedule.v1`, its schema and its registration; SplitMix64 and the strategies
+   (`uniform`, `pct`) specified to the bit; the conformance kit's first entries.
+3. The C11 host (`backends/c/sim`): actors, the door at its linearization points (D5), the manual clock with
+   next-event advance, counted guards and quiescence, seed and script, the schedule written; fixtures of two machines
+   and two posters over the door; the same seed giving the same schedule; a script replayed; a wall-clock read ending
+   the run; the schedule's door choices read against `InboxService.tla` (D7).
+4. Rust: `backends/rust/world` on D2 and D3; the kit run on C11 and Rust, each entry the same schedule and traces.
+5. The generated simulated worlds of seam documents (D6) for Rust and C11, after ADR 0170 order step 2; held to the
+   contract by ADR 0170 order steps 3 and 4.
+6. The in-memory link (D6), after ADR 0111 order steps 3 and 3a.
+7. Host invocations completed by the host's choice or a script.
+8. The other lanes, each joining the kit.
+9. ADR 0156 D16's paths of a deployment as scripts, after ADR 0156 D8.
+
+## Sources
+
+Musuvathi, Qadeer, Ball, Basler, Nainar and Neamtiu, *Finding and Reproducing Heisenbugs in Concurrent Programs*,
+OSDI 2008; Burckhardt, Kothari, Musuvathi and Nagarakatte, *A Randomized Scheduler with Probabilistic Guarantees of
+Finding Bugs*, ASPLOS 2010; Herlihy and Wing, *Linearizability: A Correctness Condition for Concurrent Objects*, TOPLAS
+1990; Law and Kelton, *Simulation Modeling and Analysis*; Steele, Lea and Flood, *Fast Splittable Pseudorandom Number
+Generators*, OOPSLA 2014; Jones 1983 and Abadi and Lamport 1995 (rely and guarantee; conjoining specifications), as ADR
+0169 cites them; Pnueli, Siegel and Singerman 1998; Cirstea, Kuppe, Loillier, Merz and Rinaldi, *Validating Traces of
+Distributed Programs Against TLA+ Specifications*, 2024. **Not checked against their texts for this record, and to be
+checked before a step relies on them:** the PCT bound's exact form; the trace-validation paper's method beyond its
+summary in ADR 0115 D4; what FoundationDB and TigerBeetle publish of their simulators.

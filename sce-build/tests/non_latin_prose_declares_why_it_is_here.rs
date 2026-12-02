@@ -213,6 +213,22 @@ const THE_SCRIPT_IS_THE_SUBJECT: &[(&str, &str)] = &[
          reading against them needs the sentence, which an escape would hide \
          and a paraphrase would replace with the writer's reading",
     ),
+    (
+        "docs/adr/0178-a-lanes-simulation-host-runs-a-deployments-machines-from-one-seed-or-one-script-chooses-only-what-their-promises-and-contracts-allow-waits-for-counts-and-every-run-is-a-behaviour-of-the-model.md",
+        "quotes word for word the owner's sentence that accepted the record, \
+         beside an English reading: an acceptance is evidenced by the owner's \
+         own words, and a reader who checks the reading against them needs the \
+         sentence, which an escape would hide and a paraphrase would replace \
+         with the writer's reading",
+    ),
+    (
+        "docs/adr/0179-a-theorem-for-every-size-is-proved-by-tlaps-on-a-skeleton-the-judge-generates-one-module-per-action-from-the-invariant-the-assumptions-and-the-lemmas-a-person-writes.md",
+        "quotes word for word the owner's sentence that accepted the record, \
+         beside an English reading: an acceptance is evidenced by the owner's \
+         own words, and a reader who checks the reading against them needs the \
+         sentence, which an escape would hide and a paraphrase would replace \
+         with the writer's reading",
+    ),
 ];
 
 // ⚠ This gate is NOT in the list above, and that is deliberate. Its own

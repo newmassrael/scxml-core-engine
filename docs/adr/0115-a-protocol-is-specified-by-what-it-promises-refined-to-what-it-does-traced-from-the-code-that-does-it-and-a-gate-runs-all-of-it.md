@@ -42,6 +42,8 @@
   scenarios carry their data at every step; TLC's 32-bit integers are a bound named `integer-range`, and a loop with no
   measure one named `loop-passes`. Apalache judges each width's whole range once `AppendixD.tla` is read by it, ADR
   0156's order step 2a.
+- Amended by: ADR 0179 (2026-12-02, the owner): D3's theorem for every size is proved by TLAPS on a skeleton the
+  judge generates from a `theorems` entry of the models manifest.
 - Date: 2026-11-22
 - Written under the owner's standing rule (the most long-term correct structure, textbook in its foundations, cost
   ignored) at the owner's question whether TLA+ can be designed and applied so, and whether SCE can meet what a survey

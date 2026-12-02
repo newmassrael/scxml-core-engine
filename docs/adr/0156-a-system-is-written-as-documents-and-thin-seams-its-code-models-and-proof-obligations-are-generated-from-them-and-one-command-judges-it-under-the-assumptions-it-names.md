@@ -21,6 +21,11 @@
 - Amended by: ADR 0167 (accepted 2026-11-29), D3: the list gains, before the finite domains, the step that has the
   model read a `sce-static` document, lifting `Construct::Datamodel`; ADR 0167's model of an event's data, a branch, a
   loop and a host call depends on it.
+- Amended by: ADR 0178 (2026-12-02, the owner): D15 is built by that record, the record D15 named ("the seam-contract
+  record of D7, which takes the simulation host as its second half"), since ADR 0170 took the seam's form, harness and
+  judge and not the host; order step 10a reads it.
+- Amended by: ADR 0179 (2026-12-02, the owner): D9's TLAPS half, a skeleton the judge generates, one module per action,
+  from the invariant, the assumptions and the lemmas a person writes; its first theorem stays the follower.
 - Requested by: the owner, relayed the same day by a session of a downstream consumer, which is the first reference
   case and not the scope. The owner's words: "sce와 얇은 seam을 이용해 만드는걸 산업표준으로 만들고 싶어, 증명도
   최대한 쉽고 기계적으로 될수있게해야해" (I want building with SCE and thin seams to become an industry standard, and
