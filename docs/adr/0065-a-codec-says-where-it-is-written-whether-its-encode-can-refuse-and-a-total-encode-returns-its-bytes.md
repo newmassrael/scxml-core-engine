@@ -622,6 +622,17 @@ tree, and the declarations it makes untrue are removed in the same commit, as §
   refusal does not move. The eager decode and the source interface are unchanged: their lists are held in memory, and
   `Lawful::new` runs over them without decoding anything.
 
+  *Amended 2026-12-02: the law's step is one function for each law.* The consumer measured the typed scan of its
+  query value's chain, whose list is held to the law of the entry before, at 242 B (`walk_chain<.., Judging<..>>`)
+  where the same scan with no law was 116 B. Read from the code, the step of the law, the `Option` of its state and
+  its count of the entries stepped were inlined into the scan's loop, and the loop tested the frame once to judge the
+  entry and again to count it. `Judging::step` is now `#[inline(never)]`: one copy for each law and form of entry,
+  which every scan of a list held to that law calls (a chain's scan, by its rule as a type or as data, a repeat's
+  loop, and the form held in place for a hot body). `walk_chain` and `walk_chain_with` test the frame once after
+  the entry's show, and count and judge the entry in that branch. `Judging` keeps its count of the entries stepped,
+  inside the step, so `Judging::lawful` still holds the list to the number of entries it judged; a scan that judges
+  is the scan that counts and one call for each entry it counts. What a frame reads and refuses does not move.
+
 A source made of refined types cannot be refused, but the refinement leaves the trait shape alone. A consumer that
 implements `XSource` on its own type returns refined values from the same accessors.
 

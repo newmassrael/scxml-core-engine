@@ -352,7 +352,15 @@ impl<A: LawOver<E>, E: ?Sized> Judging<A, E> {
 
     /// The step of the law over `entry`, the next entry of the list; once an
     /// entry breaks the law, every later step leaves it broken.
-    #[inline]
+    ///
+    /// One function out of line for each law and form of entry, which every
+    /// scan of a list held to the law calls: a chain's scan, by its rule as a
+    /// type or as data, a repeat's loop, and the form of either held in place
+    /// for a hot body. What each entry says, the automaton's step and the
+    /// count of the entries stepped are this function's alone, so a scan that
+    /// judges its entries is the scan that only counts them and one call for
+    /// each entry it counts (docs/adr/0065 §6 R8).
+    #[inline(never)]
     pub fn step(&mut self, entry: &E) {
         self.state = self.state.and_then(|state| A::step(state, entry));
         self.judged += 1;
@@ -677,6 +685,36 @@ mod tests {
         assert!(judging.lawful(&two[..]).is_none());
         // A list with no law judges nothing.
         Judge::<Entry>::judge(&mut (), &e(true, 1));
+    }
+
+    /// An entry that breaks the law breaks the judgement for good: no later
+    /// entry mends it, though each is stepped and counted.
+    #[test]
+    fn a_judgement_an_entry_breaks_stays_broken_through_every_later_step() {
+        // The second entry says the bound flag clear; the third says it set
+        // again.
+        let entries = [e(true, 1), e(false, 2), e(true, 3)];
+        let mut judging = Judging::<Every, Entry>::new(true);
+        for entry in &entries {
+            judging.step(entry);
+        }
+        assert!(judging.lawful(&entries[..]).is_none());
+        // The first entry says set where the entry before says clear; each
+        // entry after it says what the one before it asks.
+        let entries = [e(true, 4), e(true, 1), e(false, 2)];
+        let mut judging = Judging::<After, Entry>::new(());
+        for entry in &entries {
+            Judge::judge(&mut judging, entry);
+        }
+        assert!(judging.lawful(&entries[..]).is_none());
+        // The same law over entries that each say what the one before asks is
+        // held.
+        let after_marker = [e(false, 4), e(true, 1), e(false, 2)];
+        let mut judging = Judging::<After, Entry>::new(());
+        for entry in &after_marker {
+            judging.step(entry);
+        }
+        assert!(judging.lawful(&after_marker[..]).is_some());
     }
 
     #[test]

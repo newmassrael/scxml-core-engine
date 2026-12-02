@@ -4804,6 +4804,8 @@ consumer regenerates; what a view reads, refuses, shows a hook and holds does no
 - **A scan table states no carry**: `ChainScanTable::new` refuses a `ChainTable` that carries, at compile time, and
   the scan hands each entry what the walk's `advance` carries, as `walk_chain` does. A table the generator wrote
   never carried. `ChainAdmit::new` refuses an identity outside the bits its `id` reads, at compile time.
+- **`Judging::step` is one function out of line for each law**, which every scan of the list calls; the scans count
+  and judge an entry in one test of the frame.
 
 ## A printed Go codec reads a flag input its group says, and hands a printed codec none it says (ADR 0081 step 4)
 
