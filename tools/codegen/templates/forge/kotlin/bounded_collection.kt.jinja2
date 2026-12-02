@@ -9,14 +9,14 @@
 // Do not edit — regenerate from the source SCXML file.
 //
 // SCE Protocol-Synthesis RFC §synth-5-L bounded-collection — typed fixed-capacity
-// container whose occupancy varies at runtime. Spec line 2578 emit
+// container whose occupancy varies at runtime. Spec line 2595 emit
 // shape: `Array<T?>(N)` storage + `BooleanArray(N)` occupancy +
 // `IntArray(N)` generation counter + `var len: Int`. The Handle is
 // a `@JvmInline value class` over `UInt` (Kotlin 2.1 stable feature)
 // so the type-safe wrapper costs zero allocation at runtime while
 // preserving ABI-parity with the C11 / Cpp `uint32_t` emit.
 //
-// Operations contract (spec lines 2609-2619):
+// Operations contract (spec lines 2626-2636):
 //   insert / remove / get / findByIndex (if index-by set) / iter
 //   (via `Iterable<T>` conformance) / len / capacity.
 
@@ -38,7 +38,7 @@ import {{ element_snake | kotlin_forge_package }}.{{ element_pascal }}
 
 /// Slot capacity (`<sce:capacity>`). For `source="deploy"` the value
 /// is resolved from `machines.<m>.limits.<k>` at codegen time per
-/// RFC §synth-5-L lines 2583-2585; for `const="N"` the value comes from
+/// RFC §synth-5-L lines 2600-2602; for `const="N"` the value comes from
 /// the SCXML.
 const val CAPACITY: Int = {{ capacity }}
 
@@ -56,7 +56,7 @@ const val SLOT_MASK: UInt = 0xFFFFu
 const val GEN_MASK: UInt = 0xFFFFu
 
 /// Stable `UInt`-wide handle into `{{ pascal }}` (spec lines
-/// 2621-2622). Inline value class so the type-safe wrapper costs
+/// 2638-2639). Inline value class so the type-safe wrapper costs
 /// zero allocation at runtime — Kotlin/JVM lowers it to the
 /// underlying `Int`. ABI-parity with C11 / Cpp `uint32_t` emit.
 /// Each `remove → insert` reuse in the same slot increments the
@@ -78,13 +78,13 @@ value class {{ pascal }}Handle(val raw: UInt) {
 }
 
 /// `{{ pascal }}` insert result, mirroring the Rust
-/// `Result<Handle, OverflowError>` spec line 2612 shape. Under
+/// `Result<Handle, OverflowError>` spec line 2629 shape. Under
 /// `<sce:on-overflow>oldest-wins</sce:on-overflow>` the variant is
 /// always `Ok` (the table evicts the oldest entry to make room);
 /// under `reject` / `diagnostic-event` it surfaces `Err` when the
 /// table is full. The diagnostic-event runtime firing into the
 /// SCXML engine event queue is a separate concern — γ3 emits `Err`
-/// uniformly for both policies per spec line 2612.
+/// uniformly for both policies per spec line 2629.
 sealed class {{ pascal }}InsertResult {
     data class Ok(val handle: {{ pascal }}Handle) : {{ pascal }}InsertResult()
     object Err : {{ pascal }}InsertResult()
@@ -101,16 +101,16 @@ class {{ pascal }} : Iterable<{{ element_pascal }}> {
     private val generation: IntArray = IntArray(CAPACITY)
     private var count: Int = 0
 
-    /// Occupied slot count (spec line 2617).
+    /// Occupied slot count (spec line 2634).
     fun len(): Int = count
 
     /// `true` when no slot is occupied.
     fun isEmpty(): Boolean = count == 0
 
-    /// Compile-time capacity (spec line 2618).
+    /// Compile-time capacity (spec line 2635).
     fun capacity(): Int = CAPACITY
 
-    /// Insert `elem` (spec line 2612). Returns `Ok` with a fresh
+    /// Insert `elem` (spec line 2629). Returns `Ok` with a fresh
     /// handle when a slot is free; `Err` when the table is full
     /// under `reject` / `diagnostic-event`. Under `oldest-wins`
     /// the oldest-occupied slot is evicted and reused — the result
@@ -145,7 +145,7 @@ class {{ pascal }} : Iterable<{{ element_pascal }}> {
 {% endif %}
     }
 
-    /// Remove the entry referenced by `handle` (spec line 2613).
+    /// Remove the entry referenced by `handle` (spec line 2630).
     /// Returns `false` when the slot is already free OR when the
     /// handle's generation does not match the slot's current
     /// generation (use-after-remove detection).
@@ -161,7 +161,7 @@ class {{ pascal }} : Iterable<{{ element_pascal }}> {
         return true
     }
 
-    /// Look up the entry referenced by `handle` (spec line 2614).
+    /// Look up the entry referenced by `handle` (spec line 2631).
     /// Returns `null` when the slot is free OR when the handle's
     /// generation does not match (use-after-remove detection).
     fun get(handle: {{ pascal }}Handle): {{ element_pascal }}? {
@@ -188,7 +188,7 @@ class {{ pascal }} : Iterable<{{ element_pascal }}> {
     }
 {% if has_index_by %}
     /// Find the first occupied slot whose `<sce:index-by field="{{ index_by_field }}"/>`
-    /// equals `key` (spec line 2615). Linear scan bounded by
+    /// equals `key` (spec line 2632). Linear scan bounded by
     /// `CAPACITY` (build-time constant) — satisfies §synth-5-A `max-iter`
     /// requirement when this method is called from algorithm
     /// bodies.
@@ -205,7 +205,7 @@ class {{ pascal }} : Iterable<{{ element_pascal }}> {
     }
 {% endif %}
     /// Iterate occupied entries in slot-index order (spec line
-    /// 2616). The iterator skips unoccupied slots via the
+    /// 2633). The iterator skips unoccupied slots via the
     /// `BooleanArray` on every `next()`. Under
     /// `<sce:ordering>insertion</sce:ordering>` the slot order
     /// matches insertion order (validated by parse-time gates).

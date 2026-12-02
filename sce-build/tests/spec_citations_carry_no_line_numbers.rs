@@ -98,8 +98,13 @@ const SPEC_DOCS: &[&str] = &["SCE_MESH.md"];
 /// 4715 until the per-file input closure went into sections 5.O and 6.2.6
 /// and the ZInt64 decode rule into Appendix B, with the citations past
 /// line 3248 re-pointed: `§synth-8 Q8` 4404 to 4420, the sourcemap and
-/// `addr2sce` lines of 5.O by one, the C11 items of section 7 (+31).
-const SYNTH_RFC_LINES: usize = 4746;
+/// `addr2sce` lines of 5.O by one, the C11 items of section 7 (+31);
+/// 4746 until the amendments of 2026-11-28 and 2026-11-29 (ADR 0166 into
+/// 5.G, ADR 0164 and 0165 into 5.H, ADR 0086 section 16 into 5.P, the
+/// order amendment into section 7), with the corrections above 5.G
+/// re-wrapped to give their lines back and every citation past the old
+/// line 1676 re-pointed to the text it named (+58).
+const SYNTH_RFC_LINES: usize = 4804;
 
 /// The document the exclusion above is granted to.
 const SYNTH_RFC: &str = "docs/spec/synth/rfc-sce-protocol-synthesis.md";

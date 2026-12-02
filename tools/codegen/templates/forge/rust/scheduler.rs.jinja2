@@ -6,11 +6,11 @@
 // Machine: {{ machine_name }}
 // Do not edit — regenerate from deploy.yaml + the source forge link docs.
 //
-// SCE Protocol-Synthesis RFC §synth-5-N lines 3050-3055 (item C10, MCU path).
+// SCE Protocol-Synthesis RFC §synth-5-N lines 3067-3072 (item C10, MCU path).
 // The cooperative scheduler's tick loop polls each link's
-// `Link::poll(deadline_us)` in a fixed round-robin per spec line 3050;
+// `Link::poll(deadline_us)` in a fixed round-robin per spec line 3067;
 // the per-link work cap is `per_link_budget_us = {{ per_link_budget_us }}` µs.
-// Starvation guarantee (spec line 3053-3055): no link can starve
+// Starvation guarantee (spec line 3070-3072): no link can starve
 // another because the round-robin order is deterministic and the budget
 // caps per-link work per tick.
 
@@ -34,7 +34,7 @@ pub const PER_LINK_BUDGET_US: u32 = {{ per_link_budget_us }};
 
 /// Round-robin link order. Codegen pins the visit order to deploy
 /// declaration order so the starvation guarantee is reproducible
-/// across rebuilds. Spec line 3053 verbatim: "Scheduler emits a
+/// across rebuilds. Spec line 3070 verbatim: "Scheduler emits a
 /// round-robin visit-order invariant: no link can starve another."
 pub const LINK_ORDER: &[&str] = &[
 {% for link in links %}    "{{ link.name }}",

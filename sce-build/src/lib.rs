@@ -4049,7 +4049,7 @@ pub fn compile_forge_with_deploy(
     // deploy.yaml `extern_symbols.target_plugin: <path>` (a
     // path-pointed YAML). Plugin entries extend
     // the §synth-5-I baseline registry; baseline-shadowing surfaces as
-    // `extern/target-plugin-symbol-conflict` (spec line 1852 verbatim).
+    // `extern/target-plugin-symbol-conflict` (spec line 1869 verbatim).
     // Absent deploy or absent extern_symbols ⇒ baseline-only registry,
     // matching the plugin-free baseline semantics.
     let plugin_symbols = match deploy {
@@ -4058,7 +4058,7 @@ pub fn compile_forge_with_deploy(
     };
 
     // C13 deferred-2: stateless_accept extern allowlist (SCE Protocol-Synthesis
-    // RFC §synth-5-K line 2466-2469). Single-doc path runs the same
+    // RFC §synth-5-K line 2483-2486). Single-doc path runs the same
     // allowlist check the orchestrator runs, against the same composed
     // (baseline ∪ plugin_symbols) registry. Failure short-circuits
     // before parse so callers that hit `compile_forge_with_deploy`
@@ -4408,7 +4408,7 @@ pub fn compile_forge_with_deploy(
 
         // ── Bounded-collection deploy-time capacity resolution ──
         //
-        // RFC §synth-5-L lines 2583-2585: `<sce:capacity source="deploy"
+        // RFC §synth-5-L lines 2600-2602: `<sce:capacity source="deploy"
         // key="machines.<m>.limits.<k>"/>` resolves at codegen time to
         // a per-language compile-time constant from the named limit
         // under `machines.<m>.limits:` in deploy.yaml. Fires
@@ -4734,7 +4734,7 @@ pub fn compile_forge_with_deploy(
 /// Failure mapping (one spec-verbatim code):
 ///
 /// - `BaselineConflict` → [`forge::error::ValidationError::ExternTargetPluginSymbolConflict`]
-///   (spec line 1852 verbatim).
+///   (spec line 1869 verbatim).
 /// - `ReadFile` / `Yaml` / `UnknownAbi` → [`forge::error::ForgeError::Io`]
 ///   (existing `io/filesystem` code). The plugin file lives outside
 ///   the SCXML pipeline; treating its load failures as I/O on the
@@ -5140,7 +5140,7 @@ pub struct ForgeCompileOptions {
     /// [`compile_scxml_with_imports`] alone: a forge document is never written
     /// against a feature model.
     pub features: Option<Vec<String>>,
-    /// SCE Protocol-Synthesis RFC §synth-5-C lines 802-833 + §synth-5-M lines 2771-2828
+    /// SCE Protocol-Synthesis RFC §synth-5-C lines 802-833 + §synth-5-M lines 2788-2845
     /// (item C10) — sorted set of `<sce:link>` doc names whose
     /// orchestrator-resolved (deploy `domain_attrs.trust_class:
     /// session_arming` × machine source SCXML `Accepting.*`
@@ -5225,13 +5225,13 @@ pub struct CachePlatformInfo {
 /// — the BC render layer simply reads what it needs and raises
 /// `InvalidConfig` when a declared schema feature has no resolution.
 ///
-/// `capacity` covers spec lines 2583-2585: `<sce:capacity
+/// `capacity` covers spec lines 2600-2602: `<sce:capacity
 /// source="deploy" key=...>` resolves to a `u32` value from
 /// `machines.<m>.limits.<k>`. For `<sce:capacity const="N">` the
 /// upstream populator copies the literal so the render layer treats
 /// both sources uniformly.
 ///
-/// `index_by_field_sce_type` covers spec line 2615: when
+/// `index_by_field_sce_type` covers spec line 2632: when
 /// `<sce:index-by field="...">` is declared, the orchestrator
 /// extracts the abstract [`forge::model::SceType`] of that field
 /// from the resolved element-type doc (codec field type / procedure
@@ -5243,7 +5243,7 @@ pub struct CachePlatformInfo {
 /// dropping the emit.
 #[derive(Clone, Debug)]
 pub struct BoundedCollectionResolution {
-    /// Resolved capacity (spec lines 2571 + 2583-2585). For deploy-key
+    /// Resolved capacity (spec lines 2588 + 2600-2602). For deploy-key
     /// BCs this is the lookup result; for compile-const BCs this is
     /// the literal `<sce:capacity const="N">` value copied through
     /// for uniform render handling.
@@ -6891,10 +6891,10 @@ fn compile_document_set(
     //   1. `validate_links_cross_doc` (§synth-5-K) — every forge
     //      `<sce:link name=X>` must have a `deploy.machines.<n>.links.X`
     //      counterpart, and vice versa.
-    //   2. `validate_links_burst_invariants` (§synth-5-K lines 2489-2500) —
+    //   2. `validate_links_burst_invariants` (§synth-5-K lines 2506-2517) —
     //      RX pool drain capacity vs declared `burst_pps` per the
     //      cooperative tick window.
-    //   3. `validate_reassembly_cross_doc` (§synth-5-M lines 2946-2995) —
+    //   3. `validate_reassembly_cross_doc` (§synth-5-M lines 2963-3012) —
     //      slot_size vs mtu, reassembly fragment count, trust class,
     //      stage-copy WCET.
     //
@@ -7000,7 +7000,7 @@ fn compile_document_set(
         .map_err(|e| Located::new(e.into(), deploy_label, None, None))?;
 
         // C13 deferred-2: stateless_accept hmac_extern / rng_extern
-        // allowlist (SCE Protocol-Synthesis RFC §synth-5-K line 2466-2469). The
+        // allowlist (SCE Protocol-Synthesis RFC §synth-5-K line 2483-2486). The
         // sorted union of §synth-5-I baseline + target_plugin-loaded symbols
         // is the closed candidate set. The orchestrator path loads
         // plugin_symbols here (mirroring `compile_forge_with_deploy`'s
@@ -7031,7 +7031,7 @@ fn compile_document_set(
 
         // ── link/inbound-event-queue-unsized (§synth-5-N) ──
         //
-        // SCE Protocol-Synthesis RFC §synth-5-N line 3062 verbatim — for every link
+        // SCE Protocol-Synthesis RFC §synth-5-N line 3079 verbatim — for every link
         // carrying `<sce:inbound>` events, the build must observe an
         // event-queue capacity binding from one of two sources:
         // SCXML per-instance `sce:capacity="N"` on the
@@ -7534,7 +7534,7 @@ fn compile_document_set(
 
     // ── Per-machine concurrency artifacts (§synth-5-N) ──
     //
-    // SCE Protocol-Synthesis RFC §synth-5-N lines 3041-3055. Iterate
+    // SCE Protocol-Synthesis RFC §synth-5-N lines 3058-3072. Iterate
     // `deploy.machines` and emit per-machine AP `LinkBus` + MCU
     // round-robin scheduler artifacts alongside the per-doc outputs
     // above. The emit fires only on Rust + C11 and
@@ -8954,7 +8954,7 @@ fn validate_and_enrich_imports(
             if let forge::model::ForgeDocument::Queue(qm) = &doc {
                 ctx.queue_consumers_many = qm.consumers == forge::model::QueueCardinality::Many;
             }
-            // RFC §synth-5-A line 311 + §synth-5-L line 2642-2647 (C7-lowering
+            // RFC §synth-5-A line 311 + §synth-5-L line 2659-2664 (C7-lowering
             // 2026-05-13): bounded-collection imports carry their
             // element-type snake form forward so the algorithm-over-BC
             // iter emit can name the codec's `<element_snake>_t`
@@ -9857,8 +9857,8 @@ fn validate_worker_outbox_references(
 /// SCE Protocol-Synthesis RFC §synth-5-L — parse a
 /// `<sce:capacity source="deploy" key>` body into its
 /// `(machine_segment, limit_name)` components, matching the
-/// `machines.<machine>.limits.<limit>` shape from spec line 2570 +
-/// 2583-2585. Returns `None` when the key has fewer than four
+/// `machines.<machine>.limits.<limit>` shape from spec line 2587 +
+/// 2600-2602. Returns `None` when the key has fewer than four
 /// dot-separated segments OR doesn't start with `machines.` / contain
 /// `.limits.`, signalling the validator to silent-skip
 /// (malformed keys are tolerated at this layer
@@ -10579,7 +10579,7 @@ fn extract_bounded_collection_index_field_sce_type(
 /// 2026-05-13: separate forge-doc map for codec/procedure
 /// element-type candidates; Q2 user direction: build-wide cross-doc
 /// scan for atomic intrinsic imports). Three failure axes per spec
-/// lines 2566-2567 + 2615 + 2560-2562:
+/// lines 2583-2584 + 2632 + 2577-2579:
 ///
 /// * `collection/element-type-not-a-kind` — body text of
 ///   `<sce:element-type>NAME` does not resolve in `element_type_candidates`
@@ -11507,7 +11507,7 @@ fn discover_stateful_member_methods(
         | ForgeDocument::BufferPool(_)
         | ForgeDocument::Worker(_)
         // RFC §synth-5-L BoundedCollection: methods insert/remove/get/
-        // find_by_index/iter/len/capacity per spec lines 2609-2619 are
+        // find_by_index/iter/len/capacity per spec lines 2626-2636 are
         // emitted by the bounded-collection codegen. Until the first
         // `<sce:call alias.insert(...)>` consumer surfaces, member
         // method discovery returns empty.
@@ -12847,7 +12847,7 @@ pub fn inject_server_model_mutations(
 /// to a model whose per-instance `<scxml sce:capacity="N">` is
 /// absent.
 ///
-/// Resolution rule (spec line 1993):
+/// Resolution rule (spec line 2010):
 ///   - per-instance attribute wins (`model.event_queue_capacity`
 ///     already set by parser ⇒ this function is a no-op),
 ///   - fallback to deploy.yaml `default_event_queue_capacity` when
@@ -13690,7 +13690,7 @@ fn validate_no_std_compatibility_impl(
         .map(str::to_string)
         .unwrap_or_else(|| document.clone());
 
-    // SCE Protocol-Synthesis RFC §synth-5-J-2 lines 1989-1994: the
+    // SCE Protocol-Synthesis RFC §synth-5-J-2 lines 2006-2011: the
     // no_std variant has zero alloc dependency. Filesystem-coupled
     // helpers in `backends/rust/runtime/src/helpers/datamodel_init.rs` are
     // gated to `!no_std`; reject `<data src="...">` up-front so the
@@ -18473,7 +18473,7 @@ topology:
 /* C5: cache-policy: maintain emits sce_dcache_*_by_addr calls in
  * link_arm_tx + link_arm_rx. Provide host-side no-op stubs so the
  * gcc link finds the symbols. On bare-metal targets these come from
- * sce_intrinsics_runtime per spec §synth-5-I lines 1707-1711. */
+ * sce_intrinsics_runtime per spec §synth-5-I lines 1724-1728. */
 void sce_dcache_clean_by_addr(const void *start, size_t len) {
     (void)start; (void)len;
 }

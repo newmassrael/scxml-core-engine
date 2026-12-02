@@ -106,26 +106,23 @@ extension of it:
 
 - **A general-purpose embedded framework.** The extensions are
   wire-protocol-synthesis-shaped, not RTOS-shaped.
-- **A replacement for `sce_runtime`.** The interpreter path remains
-  untouched. This RFC only adds new AOT-generatable kinds.
-- **Turing-completeness in `algorithm` kind.** `<sce:while>` accepts
-  a `max-iter` attribute enforced at build time when feasible and at
-  runtime otherwise; unbounded recursion is permanently forbidden.
-  (§5.H's bounded recursive data, decided by ADR 0164, is not the
-  same as general recursion.)
-- **Dynamic memory allocation on MCU.** The no-heap invariant is a
-  physical constraint of the MCU target class, not a preference.
-  Bounded-dynamic via declared `bounded-collection` (§5.L) is
-  permitted; heap is not.
-- **Script engines on MCU targets.** `sce_scripting` remains
-  forbidden when `platform.class = mcu`. AP may use `sce_scripting`
-  orthogonally.
-- **Router-mode synthesis on MCU.** Global topology state grows with
-  the network, not with the device. Every table is bounded by a
-  declared quota and refused at it (ADR 0086 section 16), and an MCU's
-  quota is too small for a router whose correctness asks it to hold a
-  route for every peer, so router mode stays off the MCU. (Amended
-  2026-11-29: a table is never unbounded; the reason is its quota.)
+- **A replacement for `sce_runtime`.** The interpreter path remains untouched.
+  This RFC only adds new AOT-generatable kinds.
+- **Turing-completeness in `algorithm` kind.** `<sce:while>` accepts a
+  `max-iter` attribute enforced at build time when feasible and at runtime
+  otherwise; unbounded recursion is permanently forbidden. (§5.H's bounded
+  recursive data, decided by ADR 0164, is not the same as general recursion.)
+- **Dynamic memory allocation on MCU.** The no-heap invariant is a physical
+  constraint of the MCU target class, not a preference. Bounded-dynamic via
+  declared `bounded-collection` (§5.L) is permitted; heap is not.
+- **Script engines on MCU targets.** `sce_scripting` remains forbidden when
+  `platform.class = mcu`. AP may use `sce_scripting` orthogonally.
+- **Router-mode synthesis on MCU.** Global topology state grows with the
+  network, not with the device. Every table is bounded by a declared quota and
+  refused at it (ADR 0086 section 16), and an MCU's quota is too small for a
+  router whose correctness asks it to hold a route for every peer, so router
+  mode stays off the MCU. (Amended 2026-11-29: a table is never unbounded; the
+  reason is its quota.)
 
 ### §2.2 MVP deferrals (with migration paths)
 
@@ -1673,10 +1670,9 @@ Instantiation happens at import site:
 ```
 
 **Deferred to Phase 2** (withdrawn 2026-11-28, below) because v1
-(non-parametric) suffices for the
-crc/vle/keyexpr MVP (write three near-identical files; clean up once
-generics land). Worth pre-planning the XSD and IR shape so §5.A's body
-does not need rework.
+(non-parametric) suffices for the crc/vle/keyexpr MVP (write three
+near-identical files; clean up once generics land). Worth pre-planning
+the XSD and IR shape so §5.A's body does not need rework.
 
 **Decided by ADR 0166** (`docs/adr/0166-a-document-may-take-types-and-bounds-as-parameters-checked-once-under-their-classes-and-each-import-generates-the-document-its-arguments-make.md`, accepted
 2026-11-29; `SCE_FORGE.md` §3.7). A document of the `algorithm`,

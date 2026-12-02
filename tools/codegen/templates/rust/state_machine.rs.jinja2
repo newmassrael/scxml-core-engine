@@ -100,7 +100,7 @@
 {# SCE Protocol-Synthesis RFC §synth-5-O: per-backend SCE-MAP marker
    anchoring the generated module to the `<scxml>` root element's
    post-preprocessor source position. Both forms emitted per spec
-   lines 3135-3136 — the `#![doc]` form survives in rustdoc, the
+   lines 3152-3153 — the `#![doc]` form survives in rustdoc, the
    `//` form survives as a stable comment grep target. #}
 {{ sce_map.source_marker(model.source_location, "rust", module_level=true, symbol_artifact=sce_artifact.machine) }}
 

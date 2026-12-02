@@ -10,7 +10,7 @@
 //
 // SCE Protocol-Synthesis RFC §synth-5-L bounded-collection — typed fixed-capacity
 // container whose occupancy varies at runtime. Backing storage, chosen by the
-// consuming crate's own `std` feature (spec line 2571):
+// consuming crate's own `std` feature (spec line 2588):
 //   - with `std`:    `Vec<Option<T>>` capped at CAPACITY.
 //   - without `std`: `heapless::Vec<Option<T>, CAPACITY>`.
 // The feature only adds, as `sce-rust-runtime`'s does (docs/adr/0053): the
@@ -20,11 +20,11 @@
 // `[u32; (CAPACITY + 31)/32]` occupancy bitmap turn the linear backing
 // into a slot-table with use-after-remove detection.
 //
-// Operations contract (spec lines 2609-2619):
+// Operations contract (spec lines 2626-2636):
 //   insert / remove / get / find_by_index (if index-by set) / iter /
 //   len / capacity.
 //
-// Handle (spec lines 2621-2622): tuple newtype over u32 carrying
+// Handle (spec lines 2638-2639): tuple newtype over u32 carrying
 // slot index (low 16 bits) + generation counter (high 16 bits).
 
 #![allow(clippy::all)]
@@ -32,7 +32,7 @@
 #![allow(unused_variables)]
 #![allow(dead_code)]
 
-{# Cross-doc element-type import (spec lines 2566-2567). The
+{# Cross-doc element-type import (spec lines 2583-2584). The
    `collection/element-type-not-a-kind` validator guarantees this
    name resolves to a codec/procedure kind before reaching here. #}
 use super::{{ element_snake }}::{{ element_import }};
@@ -42,7 +42,7 @@ use super::{{ element_snake }}::{{ element_import }};
 
 /// Slot capacity (`<sce:capacity>`). For `source="deploy"` the value
 /// is resolved from `machines.<m>.limits.<k>` at codegen time per
-/// RFC §synth-5-L lines 2583-2585; for `const="N"` the value comes
+/// RFC §synth-5-L lines 2600-2602; for `const="N"` the value comes
 /// straight from the SCXML.
 pub const CAPACITY: usize = {{ capacity }};
 
@@ -58,7 +58,7 @@ const GEN_BITS: u32 = 16;
 const SLOT_MASK: u32 = (1u32 << SLOT_BITS) - 1;
 const GEN_MASK: u32 = (1u32 << GEN_BITS) - 1;
 
-/// Stable `u32`-wide handle into `{{ pascal }}` (spec lines 2621-2622).
+/// Stable `u32`-wide handle into `{{ pascal }}` (spec lines 2638-2639).
 /// Carries slot index (low {{ '{' }}SLOT_BITS{{ '}' }} bits) + generation counter
 /// (high {{ '{' }}GEN_BITS{{ '}' }} bits). Each `remove → insert` reuse in the same
 /// slot increments the generation counter so a stale handle's
@@ -86,15 +86,15 @@ impl {{ pascal }}Handle {
 }
 
 /// Overflow error returned by `insert()` when the table is full
-/// (spec line 2612). Fires under `<sce:on-overflow>reject</sce:on-overflow>`
+/// (spec line 2629). Fires under `<sce:on-overflow>reject</sce:on-overflow>`
 /// AND `<sce:on-overflow>diagnostic-event</sce:on-overflow>` policies.
 /// The diagnostic-event runtime firing into the SCXML engine event
 /// queue is a separate concern — γ2 emits this Err uniformly for both
-/// policies per spec line 2612 ("Result<Handle, OverflowError>").
+/// policies per spec line 2629 ("Result<Handle, OverflowError>").
 {{ overflow_error_derives_attr }}
 pub struct {{ pascal }}OverflowError;
 
-{# cfg-conditional backing storage per spec line 2571. The
+{# cfg-conditional backing storage per spec line 2588. The
    #![cfg_attr(...)] form keeps the type alias visible to both
    feature configurations so generated test code doesn't need
    feature-aware imports.
@@ -156,12 +156,12 @@ impl {{ pascal }} {
         }
     }
 
-    /// Compile-time capacity (spec line 2618).
+    /// Compile-time capacity (spec line 2635).
     pub const fn capacity() -> usize {
         CAPACITY
     }
 
-    /// Occupied slot count (spec line 2617).
+    /// Occupied slot count (spec line 2634).
     pub fn len(&self) -> usize {
         self.count as usize
     }
@@ -216,7 +216,7 @@ impl {{ pascal }} {
         None
     }
 {% endif %}
-    /// Insert `elem` (spec line 2612). Returns a fresh handle on
+    /// Insert `elem` (spec line 2629). Returns a fresh handle on
     /// success, `Err({{ pascal }}OverflowError)` when the table is
     /// full under `<sce:on-overflow>reject</sce:on-overflow>` or
     /// `<sce:on-overflow>diagnostic-event</sce:on-overflow>`. Under
@@ -248,7 +248,7 @@ impl {{ pascal }} {
 {% endif %}
     }
 
-    /// Remove the entry referenced by `handle` (spec line 2613).
+    /// Remove the entry referenced by `handle` (spec line 2630).
     /// Returns `false` when the slot is already free OR when the
     /// handle's generation does not match the slot's current
     /// generation (use-after-remove detection).
@@ -270,7 +270,7 @@ impl {{ pascal }} {
         true
     }
 
-    /// Look up the entry referenced by `handle` (spec line 2614).
+    /// Look up the entry referenced by `handle` (spec line 2631).
     /// Returns `None` when the slot is free OR when the handle's
     /// generation does not match (use-after-remove detection).
     pub fn get(&self, handle: {{ pascal }}Handle) -> Option<&{{ element_stored }}> {
@@ -307,7 +307,7 @@ impl {{ pascal }} {
     }
 {% if has_index_by %}
     /// Find the first occupied slot whose `<sce:index-by field="{{ index_by_field }}"/>`
-    /// equals `key` (spec line 2615). Linear scan bounded by
+    /// equals `key` (spec line 2632). Linear scan bounded by
     /// `CAPACITY` (build-time constant) — satisfies §synth-5-A `max-iter`
     /// requirement when this method is called from algorithm
     /// bodies.
@@ -325,7 +325,7 @@ impl {{ pascal }} {
         None
     }
 {% endif %}
-    /// Iterate occupied entries in slot-index order (spec line 2616).
+    /// Iterate occupied entries in slot-index order (spec line 2633).
     /// Under `<sce:ordering>insertion</sce:ordering>` the slot order
     /// matches insertion order (validated by parse-time gates).
     pub fn iter(&self) -> impl Iterator<Item = &{{ element_stored }}> {

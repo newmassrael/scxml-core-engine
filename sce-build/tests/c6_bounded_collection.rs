@@ -1,16 +1,16 @@
 //! Bounded-collection kind schema + parse + 2 parse-time
 //! structure validators.
 //!
-//! Per SCE Protocol-Synthesis RFC §synth-5-L lines 2540-2655: the schema vertical
+//! Per SCE Protocol-Synthesis RFC §synth-5-L lines 2557-2672: the schema vertical
 //! slice covers `<sce:element-type>` + `<sce:capacity>` (deploy-key OR
 //! compile-const) + `<sce:index-by>` + `<sce:on-overflow>` +
 //! `<sce:ordering>` + `<sce:concurrency>`, and the two parse-time
 //! structure validators fire:
-//!   1. `collection/ordering-sorted-requires-index-by` (spec line 2559)
+//!   1. `collection/ordering-sorted-requires-index-by` (spec line 2576)
 //!      — `<sce:ordering>sorted-by(index-by)</sce:ordering>` declared
 //!      without an accompanying `<sce:index-by field="..."/>`.
 //!   2. `collection/overflow-policy-oldest-wins-requires-ordering-
-//!      insertion` (spec line 2655) — `oldest-wins` overflow paired
+//!      insertion` (spec line 2672) — `oldest-wins` overflow paired
 //!      with `sorted-by(index-by)` ordering (the explicit anti-pattern).
 //!
 //! Cross-doc element-type kind resolution (`collection/element-type-not-
@@ -209,7 +209,7 @@ fn capacity_no_source_rejects() {
 }
 
 /// Spec-named diagnostic #1 — `collection/ordering-sorted-requires-
-/// index-by` (RFC §synth-5-L line 2559): `<sce:ordering>sorted-by(index-by)
+/// index-by` (RFC §synth-5-L line 2576): `<sce:ordering>sorted-by(index-by)
 /// </sce:ordering>` declared without an `<sce:index-by>` element.
 #[test]
 fn ordering_sorted_without_index_by_fires_spec_code() {
@@ -243,7 +243,7 @@ fn ordering_sorted_without_index_by_fires_spec_code() {
 }
 
 /// Spec-named diagnostic #2 — `collection/overflow-policy-oldest-wins-
-/// requires-ordering-insertion` (RFC §synth-5-L line 2655): `oldest-wins`
+/// requires-ordering-insertion` (RFC §synth-5-L line 2672): `oldest-wins`
 /// overflow paired with `sorted-by(index-by)` ordering — the explicit
 /// anti-pattern (no temporal "oldest" defined when iteration order is
 /// comparator-derived).

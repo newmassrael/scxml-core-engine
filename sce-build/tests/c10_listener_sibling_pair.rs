@@ -1,7 +1,7 @@
 //! Listener-link sibling-pair + its 2 diagnostic codes.
 //!
 //! Per SCE Protocol-Synthesis RFC §synth-5-C lines 802-833 + 849-856 + §synth-5-M lines
-//! 2771-2828 + 2982-2994: a `<sce:link>` whose deploy-resolved
+//! 2788-2845 + 2999-3011: a `<sce:link>` whose deploy-resolved
 //! `domain_attrs.trust_class: session_arming` × machine source SCXML
 //! `Accepting.*` substate-present pair makes it a listener; codegen
 //! models the listener as two logical link-instances sharing one

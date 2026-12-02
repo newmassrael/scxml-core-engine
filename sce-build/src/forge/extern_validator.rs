@@ -7,7 +7,7 @@
 // closed-enum precedent).
 //
 // Returns four distinct failure shapes — one per spec diagnostic
-// (§synth-5-I lines 1846-1850):
+// (§synth-5-I lines 1863-1867):
 //
 //   - [`ExternFailure::NotInWhitelist`]      → `extern/symbol-not-in-whitelist`
 //   - [`ExternFailure::AbiMismatch`]          → `extern/abi-mismatch`
@@ -72,7 +72,7 @@ pub enum ExternFailure {
         actual: String,
     },
     /// Atomic-family base name written without the ordering + width
-    /// suffix (spec line 1850: "atomic intrinsic invoked without
+    /// suffix (spec line 1867: "atomic intrinsic invoked without
     /// explicit ordering suffix"). Carries the legal completions so
     /// the diagnostic's `Fix::ReplaceOneOf` can list them. Distinct
     /// from `NotInWhitelist` because the repair shape is "pick a

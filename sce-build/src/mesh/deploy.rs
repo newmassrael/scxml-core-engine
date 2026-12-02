@@ -87,7 +87,7 @@ pub struct DeployConfig {
     /// absent key means "permissive".
     #[serde(default)]
     pub distributability: Option<DistributabilityMode>,
-    /// SCE Protocol-Synthesis RFC §synth-5-I lines 1761-1764 — target-plugin path
+    /// SCE Protocol-Synthesis RFC §synth-5-I lines 1778-1781 — target-plugin path
     /// pointer for `<sce:extern>` whitelist extension: a path-pointed
     /// YAML file (loaded via
     /// [`crate::forge::target_plugin::parse_target_plugin_yaml`]),
@@ -257,7 +257,7 @@ impl StaticAnalyzer {
 }
 
 /// `extern_symbols:` block in deploy.yaml. Today carries one field.
-/// `ordering_default` (spec line 1851) is absent because the per-symbol
+/// `ordering_default` (spec line 1868) is absent because the per-symbol
 /// `ordering` it would default is already required at every declaration
 /// site — a default has nothing to fill in until that requirement is
 /// relaxed.
@@ -265,7 +265,7 @@ impl StaticAnalyzer {
 #[serde(deny_unknown_fields)]
 pub struct ExternSymbolsConfig {
     /// Path (deploy-relative or absolute) to the target plugin YAML
-    /// file extending the §synth-5-I whitelist. Spec line 1761-1762
+    /// file extending the §synth-5-I whitelist. Spec line 1778-1779
     /// verbatim: `extern_symbols.target_plugin: <path>`.
     pub target_plugin: Option<PathBuf>,
 }
@@ -707,18 +707,18 @@ pub struct PlatformConfig {
     /// platform may offer fewer, a wider one.
     #[serde(default)]
     pub atomic_rmw_width: Option<AtomicRmwWidth>,
-    /// Core clock frequency in MHz (SCE Protocol-Synthesis RFC §synth-5-K line 2185).
+    /// Core clock frequency in MHz (SCE Protocol-Synthesis RFC §synth-5-K line 2202).
     /// Drives the stage-copy WCET formula (`expected_p99_bytes ×
     /// memcpy_cycles_per_byte / clock_freq_mhz`) gated by
     /// `reassembly/stage-copy-wcet-exceeds-slot-budget` (RFC §synth-5-M line
-    /// 2995, §synth-5-M reassembly consumer) and the §synth-5-B aggregate WCET
+    /// 3012, §synth-5-M reassembly consumer) and the §synth-5-B aggregate WCET
     /// roll-up. Optional at parse time; the reassembly cross-doc
     /// validators require it when a reassembly-variant buffer pool is
     /// bound to a link on this machine.
     #[serde(default)]
     pub clock_freq_mhz: Option<u32>,
     /// Per-target memcpy cost in cycles-per-byte (SCE Protocol-Synthesis RFC
-    /// §synth-5-K line 2188-2192). Architecture defaults per spec:
+    /// §synth-5-K line 2205-2209). Architecture defaults per spec:
     /// M0/M0+ = 4.0, M3/M4 = 2.0, M7 = 1.0, A-class = 0.5. Used by the
     /// §synth-5-M `reassembly/stage-copy-wcet-exceeds-slot-budget` consumer
     /// alongside `clock_freq_mhz`. Optional at parse time;
@@ -726,7 +726,7 @@ pub struct PlatformConfig {
     /// reassembly-variant pool is bound.
     #[serde(default)]
     pub memcpy_cycles_per_byte: Option<f32>,
-    /// Per-byte VLE decode cost (SCE Protocol-Synthesis RFC §synth-5-K line 2193-2200).
+    /// Per-byte VLE decode cost (SCE Protocol-Synthesis RFC §synth-5-K line 2210-2217).
     /// Architecture defaults per spec: M0/M0+ = 12.0, M3/M4 = 8.0,
     /// M7 = 6.0, A-class = 3.0. REQUIRED at the §synth-5-B aggregate WCET
     /// consumer when any codec on the deploy contains a `vle_*` field
@@ -735,7 +735,7 @@ pub struct PlatformConfig {
     #[serde(default)]
     pub vle_decode_cycles_per_byte: Option<f32>,
     /// Fixed cost per TLV chain entry in microseconds (SCE Protocol-Synthesis
-    /// RFC §synth-5-K line 2201-2208). id-byte + length VLE + dispatch.
+    /// RFC §synth-5-K line 2218-2225). id-byte + length VLE + dispatch.
     /// Architecture defaults per spec: M0/M0+ = 1.5, M3/M4 = 0.8,
     /// M7 = 0.5, A-class = 0.2. REQUIRED at §synth-5-B aggregate WCET when
     /// any codec on the deploy contains a `tlv-chain` AND
@@ -818,7 +818,7 @@ pub struct C11SectionAttribute {
 }
 
 /// Trust-class enum for `machines.<n>.links.<name>.domain_attrs.trust_class`
-/// (SCE Protocol-Synthesis RFC §synth-5-K line 2265 + §synth-5-M line 2716-2732). Three
+/// (SCE Protocol-Synthesis RFC §synth-5-K line 2282 + §synth-5-M line 2733-2749). Three
 /// values determine what traffic the link may carry and whether
 /// reassembly pools may bind to it:
 /// - `untrusted` — Scout / Hello only (small, never fragmented). Pool
@@ -836,13 +836,13 @@ pub struct C11SectionAttribute {
 #[serde(rename_all = "snake_case")]
 pub enum TrustClass {
     /// Scout / Hello traffic only. Reassembly-pool binding raises
-    /// `reassembly/untrusted-link-binding` (RFC §synth-5-M line 2964).
+    /// `reassembly/untrusted-link-binding` (RFC §synth-5-M line 2981).
     Untrusted,
     /// INIT / OPEN handshake traffic. Anti-flood fields apply.
     /// Reassembly-pool binding raises `reassembly/untrusted-link-binding`.
     SessionArming,
     /// Post-handshake Frame / data plane traffic. ONLY trust class
-    /// eligible for reassembly-pool binding (RFC §synth-5-M line 2731).
+    /// eligible for reassembly-pool binding (RFC §synth-5-M line 2748).
     EstablishedSession,
 }
 
@@ -910,7 +910,7 @@ impl LinkRole {
 }
 
 /// RX-dispatch policy for `machines.<n>.links.<name>.rx_dispatch`
-/// (SCE Protocol-Synthesis RFC §synth-5-K line 2254-2262).
+/// (SCE Protocol-Synthesis RFC §synth-5-K line 2271-2279).
 ///
 /// - `isr_to_pool` — RX-complete IRQ immediately re-arms next slot
 ///   from descriptor ring (wire-rate absorption). Required when
@@ -918,7 +918,7 @@ impl LinkRole {
 /// - `worker_tick` — RX only progresses on cooperative tick (simpler,
 ///   lower wire-rate ceiling).
 ///
-/// Conditional default per spec line 2261: `IsrToPool`
+/// Conditional default per spec line 2278: `IsrToPool`
 /// when `burst_pps` declared, `WorkerTick` otherwise. Applied at the
 /// field-resolver layer (post-parse), not parser-tier — same pattern
 /// as the queue placement resolver.
@@ -933,7 +933,7 @@ pub enum RxDispatch {
 }
 
 /// Machine-wide stage-copy policy enum (SCE Protocol-Synthesis RFC §synth-5-K
-/// lines 2351-2369). Drives the policy promotion of
+/// lines 2368-2386). Drives the policy promotion of
 /// `reassembly/expected-fragmentation-rate-high` (warning under
 /// `warn`) to `pool/stage-copy-policy-error` (hard error under
 /// `error` / `forbid`), and gates the per-link `<sce:accept-stage-
@@ -941,7 +941,7 @@ pub enum RxDispatch {
 /// rejected outright under `forbid` via `pool/stage-copy-accept-
 /// rejected-under-forbid`).
 ///
-/// Default = `Warn` (spec line 2351 default). The default applies
+/// Default = `Warn` (spec line 2368 default). The default applies
 /// only when both `pool_defaults` and `pool_defaults.stage_copy_policy`
 /// are present in declaration syntax but treated as their literal
 /// default; absence of `pool_defaults` entirely keeps the validator's
@@ -949,16 +949,16 @@ pub enum RxDispatch {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StageCopyPolicy {
-    /// Spec line 2352-2357: default. §synth-5-M / ARCHITECTURE §9.3
+    /// Spec line 2369-2374: default. §synth-5-M / ARCHITECTURE §9.3
     /// stage-copy-rate gate emits `reassembly/expected-fragmentation-
     /// rate-high` as a warning; the per-link
     /// `<sce:accept-stage-copy-rate>` opt-out suppresses it.
     Warn,
-    /// Spec line 2358-2361: warning is promoted to hard error
+    /// Spec line 2375-2378: warning is promoted to hard error
     /// (`pool/stage-copy-policy-error`). The per-link opt-out is
     /// still honored.
     Error,
-    /// Spec line 2362-2367: same promotion as `Error` AND
+    /// Spec line 2379-2384: same promotion as `Error` AND
     /// `<sce:accept-stage-copy-rate>` itself is rejected via
     /// `pool/stage-copy-accept-rejected-under-forbid`. For
     /// safety-critical deploys (medical / automotive / aerospace)
@@ -980,14 +980,14 @@ impl StageCopyPolicy {
         }
     }
     /// Closed-set repair candidates for
-    /// `deploy/stage-copy-policy-unknown`. Spec line 2518-2519 lists
+    /// `deploy/stage-copy-policy-unknown`. Spec line 2535-2536 lists
     /// {warn, error, forbid} verbatim — this method is the single
     /// source of truth for the diagnostic's `Fix::ReplaceOneOf`.
     pub const ALL: &'static [&'static str] = &["warn", "error", "forbid"];
 }
 
 /// Machine-wide pool-defaults block (SCE Protocol-Synthesis RFC §synth-5-K
-/// lines 2350-2369). Today carries only `stage_copy_policy`, which is
+/// lines 2367-2386). Today carries only `stage_copy_policy`, which is
 /// the one pool default the RFC names with a defined effect. Further
 /// fields land here additively; the block exists precisely so that
 /// adding one is a field rather than a new schema shape.
@@ -1004,11 +1004,11 @@ impl StageCopyPolicy {
 /// `validate_pool_defaults` could fire the spec-named
 /// `deploy/stage-copy-policy-unknown` diagnostic; the String shape
 /// lets the post-parse validator surface that typo guard verbatim
-/// (RFC §synth-5-K line 2517-2519).
+/// (RFC §synth-5-K line 2534-2536).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PoolDefaults {
-    /// Spec line 2351: warn (default) | error | forbid.
+    /// Spec line 2368: warn (default) | error | forbid.
     /// Validated by [`validate_pool_defaults`] which fires
     /// `deploy/stage-copy-policy-unknown` on closed-set miss; typed
     /// access via [`MachineConfig::resolved_stage_copy_policy`] which
@@ -1039,21 +1039,21 @@ impl StageCopyPolicy {
 }
 
 /// HMAC primitive used by the `stateless_accept` cookie scheme
-/// (SCE Protocol-Synthesis RFC §synth-5-K lines 2325-2330). Today's MVP variant is
+/// (SCE Protocol-Synthesis RFC §synth-5-K lines 2342-2347). Today's MVP variant is
 /// `cookie_hmac_sha256`; alternative primitives (e.g. Blake2s for
 /// SoCs without SHA-256 acceleration) land as new enum values when
-/// the need is concrete per spec line 2326-2330 — not preemptively.
+/// the need is concrete per spec line 2343-2347 — not preemptively.
 /// Serde rejects unknown values with the generic "unknown variant"
 /// error, which surfaces as `DeployError::Yaml` at parse time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HmacMode {
-    /// HMAC-SHA-256 truncated to 32 bytes (spec line 2325).
+    /// HMAC-SHA-256 truncated to 32 bytes (spec line 2342).
     CookieHmacSha256,
 }
 
 /// Per-peer tracking table parameters (SCE Protocol-Synthesis RFC §synth-5-K line
-/// 2460-2462 + §synth-5-M lines 2705-2706). Author-declared capacity of the
+/// 2477-2479 + §synth-5-M lines 2722-2723). Author-declared capacity of the
 /// peer-tracking table the FSM maintains for anti-flood and per-peer
 /// quota accounting. C13 deferred-2 carries only `capacity`; future
 /// per-peer parameters (e.g. eviction policy) land alongside their
@@ -1064,9 +1064,9 @@ pub enum HmacMode {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PeerTable {
-    /// Spec line 2460-2462 + §synth-5-M lines 2705-2706 — capacity of the
+    /// Spec line 2477-2479 + §synth-5-M lines 2722-2723 — capacity of the
     /// per-peer tracking table. Build invariant per §synth-5-K line
-    /// 2460-2462: `session_arming_quota × max_handshake_time_s ≤
+    /// 2477-2479: `session_arming_quota × max_handshake_time_s ≤
     /// peer_table.capacity` (else
     /// `deploy/session-arming-quota-vs-peer-table-invariant-violated`
     /// fires). Required when the `peer_table` block is declared.
@@ -1074,7 +1074,7 @@ pub struct PeerTable {
 }
 
 /// Stateless-accept cookie scheme block (SCE Protocol-Synthesis RFC §synth-5-K
-/// lines 2320-2349). REQUIRED when `LinkDomainAttrs.untrusted_source`
+/// lines 2337-2366). REQUIRED when `LinkDomainAttrs.untrusted_source`
 /// is `true`; optional but recommended on `trust_class:
 /// session_arming` links facing >0 untrusted peers.
 ///
@@ -1084,38 +1084,38 @@ pub struct PeerTable {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StatelessAccept {
-    /// Spec line 2325 — single MVP variant, see [`HmacMode`].
+    /// Spec line 2342 — single MVP variant, see [`HmacMode`].
     pub mode: HmacMode,
-    /// Spec line 2331-2333 — cookie validity window in milliseconds.
+    /// Spec line 2348-2350 — cookie validity window in milliseconds.
     /// After this, an echoing OpenSyn is silently rejected (runtime
     /// emits `session/cookie-rejected` with `reason=expired`).
     pub cookie_lifetime_ms: u32,
-    /// Spec line 2334-2338 — HMAC key rotation interval in seconds.
+    /// Spec line 2351-2355 — HMAC key rotation interval in seconds.
     /// Previous key honored for one additional `cookie_lifetime_ms`
     /// window after rotation. Build-time invariant per spec line
-    /// 2470-2473: `key_rotation_s × 1000 > 2 × cookie_lifetime_ms`
+    /// 2487-2490: `key_rotation_s × 1000 > 2 × cookie_lifetime_ms`
     /// (else `stateless-accept-key-rotation-shorter-than-lifetime`
     /// fires).
     pub key_rotation_s: u32,
-    /// Spec line 2339-2344 — symbol name from the §synth-5-I baseline
+    /// Spec line 2356-2361 — symbol name from the §synth-5-I baseline
     /// intrinsics whitelist OR a loaded `target_plugin` entry.
     /// Cross-doc allowlist validator
     /// (`deploy/stateless-accept-extern-not-whitelisted`) fires when
     /// the symbol is in neither set (C13 deferred-2).
     pub hmac_extern: String,
-    /// Spec line 2345-2349 — CSPRNG symbol used to seed key
+    /// Spec line 2362-2366 — CSPRNG symbol used to seed key
     /// material at FSM-instance startup. Plugin authors are
     /// responsible for the entropy source. Same allowlist check
     /// surface as `hmac_extern`.
     pub rng_extern: String,
-    /// Spec §synth-5-K line 2460-2462 — per-peer tracking table parameters
+    /// Spec §synth-5-K line 2477-2479 — per-peer tracking table parameters
     /// (peer-tracking shape is anti-flood / DoS-hardening state).
     /// Optional at parse time; absence silent-skips the invariant
     /// check (`deploy/session-arming-quota-vs-peer-table-invariant-
     /// violated`) per the absent-input silent-skip discipline.
     #[serde(default)]
     pub peer_table: Option<PeerTable>,
-    /// Spec §synth-5-K line 2460-2462 — per-handshake time budget in
+    /// Spec §synth-5-K line 2477-2479 — per-handshake time budget in
     /// seconds. Build invariant `session_arming_quota ×
     /// max_handshake_time_s ≤ peer_table.capacity` (an attacker
     /// churning the quota cannot evict a slow legitimate handshake).
@@ -1127,27 +1127,27 @@ pub struct StatelessAccept {
     pub max_handshake_time_s: Option<u32>,
 }
 
-/// Per-link domain attributes (SCE Protocol-Synthesis RFC §synth-5-K line 2263-2271).
+/// Per-link domain attributes (SCE Protocol-Synthesis RFC §synth-5-K line 2280-2288).
 ///
 /// When declared, `trust_class` is REQUIRED — spec
-/// line 2731 makes `established_session` the explicit gating intent
+/// line 2748 makes `established_session` the explicit gating intent
 /// for reassembly; defaulting would mask author confusion.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LinkDomainAttrs {
     /// `untrusted | session_arming | established_session` (required
     /// when `domain_attrs` declared, no default). Spec line
-    /// 2265.
+    /// 2282.
     pub trust_class: TrustClass,
     /// `true` when the link is exposed to a network the deployment
     /// does not control (public Internet, untrusted LAN). When
     /// `true`, `stateless_accept` becomes REQUIRED (anti-flood consumer).
-    /// Spec line 2266-2271. Defaults to `false`.
+    /// Spec line 2283-2288. Defaults to `false`.
     #[serde(default)]
     pub untrusted_source: bool,
 }
 
-/// Per-link configuration entry (SCE Protocol-Synthesis RFC §synth-5-K line 2232-2349).
+/// Per-link configuration entry (SCE Protocol-Synthesis RFC §synth-5-K line 2249-2366).
 ///
 /// Only `bind` + `driver` are required at the schema
 /// level; every other field is `Option` because spec mandates them
@@ -1171,13 +1171,13 @@ pub struct LinkDomainAttrs {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LinkConfig {
-    /// `bind:` (spec line 2234) — endpoint address. Wire format is
+    /// `bind:` (spec line 2251) — endpoint address. Wire format is
     /// driver-specific (UDP: `host:port`, TCP: `host:port`, multicast:
     /// `224.x.x.x:port`); parser-side is opaque `String`. Parse-time
     /// validators don't normalize or split — driver-level parsing
     /// belongs to the link-driver runtime.
     pub bind: String,
-    /// `driver:` (spec line 2235) — link-driver kind name,
+    /// `driver:` (spec line 2252) — link-driver kind name,
     /// kept as `String` (not Rust enum) so forge `<sce:link>` author-
     /// declared drivers extend organically without freezing the set.
     /// Closed-allowlist validator (`deploy/link-driver-unknown`) rejects
@@ -1202,37 +1202,37 @@ pub struct LinkConfig {
     /// rejects `role: listener` on any non-`session_arming` link.
     #[serde(default)]
     pub role: Option<LinkRole>,
-    /// `mtu_bytes:` (spec line 2236-2242) — link-layer MTU. REQUIRED
+    /// `mtu_bytes:` (spec line 2253-2259) — link-layer MTU. REQUIRED
     /// for fragmenting links (per the `reassembly/max-fragments-
-    /// insufficient-for-mtu` consumer, RFC §synth-5-M line 2947). Optional at
+    /// insufficient-for-mtu` consumer, RFC §synth-5-M line 2964). Optional at
     /// parse time; when missing on a Fragment-FSM-bound link, the
     /// consumer raises `deploy/link-mtu-missing-on-fragmenting-link`.
     #[serde(default)]
     pub mtu_bytes: Option<u32>,
-    /// `expected_p99_bytes:` (spec line 2243-2247) — declared application
+    /// `expected_p99_bytes:` (spec line 2260-2264) — declared application
     /// p99 payload size. Drives the stage-copy rate warning
     /// (`reassembly/expected-fragmentation-rate-high`, RFC §synth-5-M line
-    /// 2950) and the stage-copy WCET check (`reassembly/stage-copy-
-    /// wcet-exceeds-slot-budget`, RFC §synth-5-M line 2995). Optional; when
+    /// 2967) and the stage-copy WCET check (`reassembly/stage-copy-
+    /// wcet-exceeds-slot-budget`, RFC §synth-5-M line 3012). Optional; when
     /// absent, the build assumes `p99 = mtu_bytes` (no warning).
     #[serde(default)]
     pub expected_p99_bytes: Option<u32>,
-    /// `burst_pps:` (spec line 2248-2253) — declared peak inbound
+    /// `burst_pps:` (spec line 2265-2270) — declared peak inbound
     /// packets-per-second. Drives the RX pool sizing check
     /// (`deploy/link-burst-absorption-insufficient`, RFC §synth-5-K line
-    /// 2489-2495). For multicast: derive from worst peer count × per-
+    /// 2506-2512). For multicast: derive from worst peer count × per-
     /// peer rate. REQUIRED when `rx_dispatch: isr_to_pool` per spec
-    /// line 2261-2262 (conditional `rx_dispatch` default).
+    /// line 2278-2279 (conditional `rx_dispatch` default).
     #[serde(default)]
     pub burst_pps: Option<u32>,
-    /// `rx_dispatch:` (spec line 2254-2262) — `isr_to_pool` for IRQ-
+    /// `rx_dispatch:` (spec line 2271-2279) — `isr_to_pool` for IRQ-
     /// driven wire-rate absorption, `worker_tick` for cooperative-tick-
     /// driven RX. Conditional default: `IsrToPool` when `burst_pps`
     /// declared, `WorkerTick` otherwise. Default applied by the
     /// field-resolver layer (post-parse).
     #[serde(default)]
     pub rx_dispatch: Option<RxDispatch>,
-    /// `domain_attrs:` (spec line 2263-2271) — trust-class + untrusted-
+    /// `domain_attrs:` (spec line 2280-2288) — trust-class + untrusted-
     /// source flag. Optional at parse time; presence opens reassembly cross-
     /// doc validator paths (`reassembly/{untrusted-link-binding,
     /// trust-class-missing-on-fragmenting-link}`).
@@ -1240,7 +1240,7 @@ pub struct LinkConfig {
     pub domain_attrs: Option<LinkDomainAttrs>,
 
     // ── Anti-flood + stateless_accept (RFC §synth-5-K lines
-    //    2272-2349 + 2449-2473). All five anti-flood fields plus the
+    //    2289-2366 + 2466-2490). All five anti-flood fields plus the
     //    stateless_accept block are conditionally required when
     //    `domain_attrs.trust_class: session_arming` (the listener
     //    half of a handshake-bearing link). When the link is
@@ -1248,11 +1248,11 @@ pub struct LinkConfig {
     //    fields fires `deploy/session-arming-fields-on-non-arming-link`
     //    — Accepting.* is never instantiated on those classes so the
     //    fields would be dead config. ──
-    /// Spec line 2279-2289 — max concurrent half-open `Accepting.*`
+    /// Spec line 2296-2306 — max concurrent half-open `Accepting.*`
     /// slots per link. MCU default 8, AP default 32 (not auto-applied
     /// — validator fires `session-arming-quota-missing` on absence
     /// when `trust_class: session_arming`). Build invariant per spec
-    /// line 2460-2462: `session_arming_quota × max_handshake_time_s
+    /// line 2477-2479: `session_arming_quota × max_handshake_time_s
     /// ≤ peer_table.capacity` (validator
     /// `deploy/session-arming-quota-vs-peer-table-invariant-violated`
     /// fires when violated; both sibling fields live on the
@@ -1260,19 +1260,19 @@ pub struct LinkConfig {
     /// stateless_accept presence — absent-input silent-skip).
     #[serde(default)]
     pub session_arming_quota: Option<u32>,
-    /// Spec line 2290-2299 — token-bucket refill rate per (link,
+    /// Spec line 2307-2316 — token-bucket refill rate per (link,
     /// src_addr). MCU default 4, AP default 16. Validator fires
     /// `accept-rate-config-missing` on absence when `trust_class:
     /// session_arming`.
     #[serde(default)]
     pub accept_rate_per_sec: Option<u32>,
-    /// Spec line 2300-2302 — token-bucket capacity per (link,
+    /// Spec line 2317-2319 — token-bucket capacity per (link,
     /// src_addr). Default `2 × accept_rate_per_sec` (not auto-
     /// applied — validator fires `accept-rate-config-missing` on
     /// absence when `trust_class: session_arming`).
     #[serde(default)]
     pub accept_rate_burst: Option<u32>,
-    /// Spec line 2303-2311 — capacity of the per-source token-bucket
+    /// Spec line 2320-2328 — capacity of the per-source token-bucket
     /// table. Default `4 × session_arming_quota`. Spike from many
     /// src_addrs falls through to a single shared bucket (degraded
     /// mode) emitting runtime `session/accept-rate-table-saturated`.
@@ -1280,15 +1280,15 @@ pub struct LinkConfig {
     /// runtime informational only).
     #[serde(default)]
     pub accept_rate_table_capacity: Option<u32>,
-    /// Spec line 2312-2319 — bound on the worst-case
+    /// Spec line 2329-2336 — bound on the worst-case
     /// `Accepting.AwaitingInitSyn` / `Accepting.SentInitAck` hold
     /// time. Optional; downstream FSM consumer enforces.
     #[serde(default)]
     pub accepting_inactivity_timeout_ms: Option<u32>,
-    /// Spec line 2320-2349 — HMAC cookie stateless accept block.
+    /// Spec line 2337-2366 — HMAC cookie stateless accept block.
     /// REQUIRED when `domain_attrs.untrusted_source: true`
     /// (validator fires `stateless-accept-required-on-untrusted-source`).
-    /// Optional otherwise. Per spec line 2466-2469, the
+    /// Optional otherwise. Per spec line 2483-2486, the
     /// `hmac_extern` + `rng_extern` symbol allowlist check
     /// (`deploy/stateless-accept-extern-not-whitelisted`) consumes
     /// the loaded target_plugin set + the §synth-5-I baseline whitelist;
@@ -1300,7 +1300,7 @@ pub struct LinkConfig {
 
 impl LinkConfig {
     /// Conditional default resolution: `IsrToPool` when
-    /// `burst_pps` is declared, `WorkerTick` otherwise. Spec line 2261
+    /// `burst_pps` is declared, `WorkerTick` otherwise. Spec line 2278
     /// verbatim. Returns the explicit author value when present.
     pub fn resolved_rx_dispatch(&self) -> RxDispatch {
         match (self.rx_dispatch, self.burst_pps.is_some()) {
@@ -1312,16 +1312,16 @@ impl LinkConfig {
 }
 
 /// Per-machine scheduler descriptor (SCE Mesh §mesh-14, SCE Protocol-Synthesis RFC
-/// §synth-5-K lines 2209-2222).
+/// §synth-5-K lines 2226-2239).
 ///
 /// Three knobs are REQUIRED when `kind: cooperative`:
 /// - `worker_stack_budget` ([`validate_scheduler_cooperative_stack_budget`])
-///   — TLV-decode recursion bound (spec line 2426 `deploy/worker-stack-budget-missing`).
+///   — TLV-decode recursion bound (spec line 2443 `deploy/worker-stack-budget-missing`).
 /// - `worker_slot_budget_us` ([`validate_worker_slot_budget_required_when_cooperative`])
-///   — per-slot WCET ceiling, microseconds (spec line 2428-2429
+///   — per-slot WCET ceiling, microseconds (spec line 2445-2446
 ///   `deploy/worker-slot-budget-missing`).
 /// - `keepalive_jitter_budget_us` ([`validate_keepalive_jitter_required_when_cooperative`])
-///   — keepalive emission jitter ceiling (spec line 2430-2431
+///   — keepalive emission jitter ceiling (spec line 2447-2448
 ///   `deploy/keepalive-jitter-budget-missing`).
 ///
 /// `tick_period_us` is optional at parse time; when present alongside
@@ -1329,7 +1329,7 @@ impl LinkConfig {
 /// per-tick slot capacity (`floor(tick_period_us / worker_slot_budget_us)`).
 /// The derived count is the ceiling enforced by
 /// [`validate_machine_scheduler_worker_capacity`]
-/// (spec line 2423 `deploy/scheduler-incompatible-with-worker-count`).
+/// (spec line 2440 `deploy/scheduler-incompatible-with-worker-count`).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MachineSchedulerConfig {
@@ -1340,7 +1340,7 @@ pub struct MachineSchedulerConfig {
     /// the host runtime, not a build-time bound).
     #[serde(default)]
     pub worker_stack_budget: Option<u32>,
-    /// Cooperative scheduler tick period in microseconds (spec line 2211).
+    /// Cooperative scheduler tick period in microseconds (spec line 2228).
     /// Together with `worker_slot_budget_us` derives the per-tick slot
     /// capacity used by [`validate_machine_scheduler_worker_capacity`].
     /// Optional at parse time; required for the worker-count vs slot-count
@@ -1348,15 +1348,15 @@ pub struct MachineSchedulerConfig {
     /// absent-input precedent).
     #[serde(default)]
     pub tick_period_us: Option<u32>,
-    /// Per-slot WCET ceiling in microseconds (spec line 2213). REQUIRED
-    /// when `kind: cooperative` per spec line 2428-2429
+    /// Per-slot WCET ceiling in microseconds (spec line 2230). REQUIRED
+    /// when `kind: cooperative` per spec line 2445-2446
     /// `deploy/worker-slot-budget-missing`. Used by the codec / algorithm
     /// aggregate-WCET check (§synth-5-B + §synth-5-A) and by the cooperative slot-count
     /// derivation in [`validate_machine_scheduler_worker_capacity`].
     #[serde(default)]
     pub worker_slot_budget_us: Option<u32>,
-    /// Keepalive emission jitter ceiling in microseconds (spec line 2218).
-    /// REQUIRED when `kind: cooperative` per spec line 2430-2431
+    /// Keepalive emission jitter ceiling in microseconds (spec line 2235).
+    /// REQUIRED when `kind: cooperative` per spec line 2447-2448
     /// `deploy/keepalive-jitter-budget-missing`. Sum of worst-case slot
     /// budgets in one tick window MUST fit inside this bound; the
     /// downstream check lands with the §synth-5-B aggregate WCET consumer.
@@ -1387,7 +1387,7 @@ pub struct MachineSchedulerConfig {
     /// no_std codegen path has nothing to source the literal from.
     #[serde(default)]
     pub default_event_queue_capacity: Option<u32>,
-    /// SCE Protocol-Synthesis RFC §synth-5-N line 3056-3057 — per-link
+    /// SCE Protocol-Synthesis RFC §synth-5-N line 3073-3074 — per-link
     /// work cap inside one cooperative scheduler tick. Unit:
     /// microseconds. Optional at parse time; required for both
     /// §synth-5-N codes that consume it
@@ -3344,7 +3344,7 @@ pub struct MachineConfig {
     /// Absent ⇒ machine declares no workers; the slot-count check
     /// silent-skips. Present ⇒ slot-count check fires when
     /// `workers.len() > derived_slot_count`
-    /// (spec line 2423 `deploy/scheduler-incompatible-with-worker-count`).
+    /// (spec line 2440 `deploy/scheduler-incompatible-with-worker-count`).
     #[serde(default)]
     pub workers: HashMap<String, WorkerDeployConfig>,
 
@@ -3380,7 +3380,7 @@ pub struct MachineConfig {
     pub queues: HashMap<String, QueueDeployConfig>,
 
     /// Per-machine dynamic-state capacity ceilings (SCE Protocol-Synthesis RFC
-    /// §synth-5-L lines 2570-2585 + 2649). Keyed by limit name —
+    /// §synth-5-L lines 2587-2602 + 2666). Keyed by limit name —
     /// the dotted suffix of a `<sce:capacity source="deploy"
     /// key="machines.<machine>.limits.<limit>">` reference on a
     /// bounded-collection doc. Value is the compile-time slot count
@@ -3409,7 +3409,7 @@ pub struct MachineConfig {
     pub limits: HashMap<String, u32>,
 
     /// Per-machine link configuration registry (SCE Protocol-Synthesis RFC §synth-5-K
-    /// line 2232-2349). Keyed by link name (joined against forge
+    /// line 2249-2366). Keyed by link name (joined against forge
     /// `<scxml sce:kind="link" name="X">` document names via the
     /// cross-doc validator pair `deploy/{link-not-declared-in-deploy,
     /// link-not-declared-in-forge}`).
@@ -3430,7 +3430,7 @@ pub struct MachineConfig {
     pub links: HashMap<String, LinkConfig>,
 
     /// Machine-wide pool-defaults block (SCE Protocol-Synthesis RFC §synth-5-K
-    /// lines 2350-2369). Today carries only
+    /// lines 2367-2386). Today carries only
     /// `stage_copy_policy` — the one pool default the RFC gives a
     /// defined effect; further fields land additively. Absent ⇒
     /// `stage_copy_policy = Warn` (existing
@@ -4445,7 +4445,7 @@ fn check_extra_keys<'a>(
 // exists to catch (`topci`, `kye`), where the shared prefix is 1 or 2.
 use crate::near_miss::edit_distance;
 
-/// SCE Protocol-Synthesis RFC §synth-5-K line 2517-2519 parse-time typo guard
+/// SCE Protocol-Synthesis RFC §synth-5-K line 2534-2536 parse-time typo guard
 /// (`deploy/stage-copy-policy-unknown`). Walks every machine's
 /// `pool_defaults.stage_copy_policy` String field and rejects values
 /// outside the closed set [`StageCopyPolicy::ALL`] = {warn, error,
@@ -4475,7 +4475,7 @@ fn validate_pool_defaults(cfg: &DeployConfig) -> Result<(), DeployError> {
 
 /// `machines.<n>.links.<name>` parse-time validators (§synth-5-K).
 ///
-/// Five intra-link checks (RFC §synth-5-K lines 2421-2503):
+/// Five intra-link checks (RFC §synth-5-K lines 2438-2520):
 ///   1. `deploy/link-driver-unknown` — driver in known baseline or
 ///      forge cross-doc registry. Cross-doc lookup runs in the
 ///      orchestrator pass; this parse-time pass only checks the
@@ -4492,7 +4492,7 @@ fn validate_pool_defaults(cfg: &DeployConfig) -> Result<(), DeployError> {
 ///   5. `deploy/link-mtu-missing-on-fragmenting-link` — if
 ///      `domain_attrs.trust_class == EstablishedSession` (the only
 ///      class permitted to carry Fragment traffic per RFC §synth-5-M line
-///      2731) AND `mtu_bytes.is_none()`, fire.
+///      2748) AND `mtu_bytes.is_none()`, fire.
 ///
 /// The cross-doc validators `deploy/link-not-declared-in-deploy` +
 /// `deploy/link-not-declared-in-forge` need the forge
@@ -4508,7 +4508,7 @@ fn validate_pool_defaults(cfg: &DeployConfig) -> Result<(), DeployError> {
 ///
 /// Single source of truth for the driver allowlist. Each core driver
 /// implements exactly one protocol class (per RFC §synth-5-C lines 765-771 +
-/// §synth-8 Q8 line 4420); co-locating the class with the driver name
+/// §synth-8 Q8 line 4474); co-locating the class with the driver name
 /// keeps `KNOWN_DRIVERS` the authoritative source — no parallel map
 /// to drift against.
 ///
@@ -4519,7 +4519,7 @@ fn validate_pool_defaults(cfg: &DeployConfig) -> Result<(), DeployError> {
 ///     encapsulation floor as `lwip_tcp`; the per-frame
 ///     WebSocket header is application-protocol framing
 ///     carried by the §synth-5-B framer codec, not by the driver
-///     MTU floor. Spec §synth-8 Q8 line 4420 names the driver;
+///     MTU floor. Spec §synth-8 Q8 line 4474 names the driver;
 ///     spec §synth-5-C row 4 (line 770) names the class).
 ///
 /// Non-IP drivers carry floor `0` to mark "skip floor check"
@@ -4644,20 +4644,20 @@ fn validate_links(cfg: &DeployConfig) -> Result<(), DeployError> {
                 // ── Anti-flood + stateless_accept ──
                 //
                 // The five checks below mirror the spec-section walk
-                // order of `RFC §synth-5-K lines 2449-2473`:
-                //  - 6. Dead-config rejection (line 2454-2459) —
+                // order of `RFC §synth-5-K lines 2466-2490`:
+                //  - 6. Dead-config rejection (line 2471-2476) —
                 //    anti-flood / stateless_accept on a non-arming
                 //    link. Surfaced FIRST in deterministic walk order
                 //    because the diagnostic names a class of error
                 //    that supersedes the missing-field codes: if the
                 //    trust_class is wrong, "*-missing" advice would
                 //    mislead the author.
-                //  - 7. session_arming_quota-missing (line 2449-2451).
-                //  - 8. accept_rate config missing (line 2452-2453).
+                //  - 7. session_arming_quota-missing (line 2466-2468).
+                //  - 8. accept_rate config missing (line 2469-2470).
                 //  - 9. stateless_accept required on untrusted_source
-                //    (line 2463-2465).
+                //    (line 2480-2482).
                 //  - 10. stateless_accept key-rotation vs lifetime
-                //    invariant (line 2470-2473).
+                //    invariant (line 2487-2490).
                 let trust_class = link.domain_attrs.as_ref().map(|d| d.trust_class);
                 let untrusted_source = link
                     .domain_attrs
@@ -4718,7 +4718,7 @@ fn validate_links(cfg: &DeployConfig) -> Result<(), DeployError> {
 
                 // 8. accept-rate-config-missing — fires when
                 // `trust_class: session_arming` AND any of the two
-                // load-bearing fields are missing (spec line 2453
+                // load-bearing fields are missing (spec line 2470
                 // names `accept_rate_per_sec` OR `accept_rate_burst`).
                 if is_session_arming {
                     let mut missing: Vec<&str> = Vec::new();
@@ -4746,7 +4746,7 @@ fn validate_links(cfg: &DeployConfig) -> Result<(), DeployError> {
                 }
 
                 // 10. stateless-accept-key-rotation-shorter-than-lifetime.
-                // Spec line 2470-2473 invariant verbatim:
+                // Spec line 2487-2490 invariant verbatim:
                 //   `key_rotation_s × 1000 > 2 × cookie_lifetime_ms`
                 if let Some(sa) = link.stateless_accept.as_ref() {
                     let rotation_ms = sa.key_rotation_s as u64 * 1000;
@@ -4764,7 +4764,7 @@ fn validate_links(cfg: &DeployConfig) -> Result<(), DeployError> {
                 }
 
                 // 11. session-arming-quota-vs-peer-table-invariant-violated.
-                // Spec line 2460-2462 invariant verbatim:
+                // Spec line 2477-2479 invariant verbatim:
                 //   `session_arming_quota × max_handshake_time_s ≤
                 //    peer_table.capacity`
                 // (else a slow legitimate handshake can be evicted under
@@ -4878,7 +4878,7 @@ pub fn validate_links_cross_doc(
     Ok(())
 }
 
-/// SCE Protocol-Synthesis RFC §synth-5-C lines 765-771 + §synth-8 Q8 line 4420 cross-
+/// SCE Protocol-Synthesis RFC §synth-5-C lines 765-771 + §synth-8 Q8 line 4474 cross-
 /// doc consistency check between forge `<sce:link-class>` and the
 /// deploy.yaml `driver:` allowlist entry.
 ///
@@ -4970,7 +4970,7 @@ pub fn resolve_link_rx_pool_slot_count<'a>(
     Some((rx_pool_ref, pool.slot_count, &pool.variant))
 }
 
-/// SCE Protocol-Synthesis RFC §synth-5-K lines 2489-2500 (`deploy/link-burst-
+/// SCE Protocol-Synthesis RFC §synth-5-K lines 2506-2517 (`deploy/link-burst-
 /// absorption-insufficient` + `deploy/link-rx-dispatch-worker-tick-
 /// on-high-burst`) — cross-doc validators that consume
 /// [`resolve_link_rx_pool_slot_count`] to check the cooperative-tick
@@ -4982,7 +4982,7 @@ pub fn resolve_link_rx_pool_slot_count<'a>(
 ///   - `link.burst_pps` (no declared burst rate to test against)
 ///   - `scheduler.tick_period_us` (no cooperative tick to bound the
 ///     drain capacity by; the failure mode is only meaningful for
-///     `kind: cooperative` per spec line 2489)
+///     `kind: cooperative` per spec line 2506)
 ///   - cross-doc join (forge link / rx_pool / BufferPoolModel) per
 ///     [`resolve_link_rx_pool_slot_count`]
 ///
@@ -5013,7 +5013,7 @@ pub fn validate_links_burst_invariants(
                 };
 
                 // ── `deploy/link-burst-absorption-insufficient` ──
-                // Spec verbatim (line 2489-2495):
+                // Spec verbatim (line 2506-2512):
                 //   `slot_count × ticks_per_second / burst_pps < 1.0`
                 //   with safety factor 2.0
                 // ticks_per_second = 1_000_000 / tick_period_us.
@@ -5047,7 +5047,7 @@ pub fn validate_links_burst_invariants(
                 }
 
                 // ── `deploy/link-rx-dispatch-worker-tick-on-high-burst` ──
-                // Spec verbatim (line 2496-2500):
+                // Spec verbatim (line 2513-2517):
                 //   `rx_dispatch: worker_tick` declared AND
                 //   `burst_pps × tick_period_us > slot_count` (one tick
                 //   of arrivals overruns the pool).
@@ -5077,7 +5077,7 @@ pub fn validate_links_burst_invariants(
     Ok(())
 }
 
-/// SCE Protocol-Synthesis RFC §synth-5-M lines 2946-2999 cross-doc validators for
+/// SCE Protocol-Synthesis RFC §synth-5-M lines 2963-3016 cross-doc validators for
 /// reassembly-variant buffer pools bound to deploy-declared links.
 ///
 /// Six codes ride through this one entry point;
@@ -5099,7 +5099,7 @@ pub fn validate_links_burst_invariants(
 /// [`crate::forge::model::BufferPoolVariant::Reassembly`] config; the
 /// "regular RX pool" axis (codes #3 expected-fragmentation-rate-high
 /// uses `(expected_p99 - regular_pool.slot_size) / expected_p99 >
-/// 0.25` per spec line 2902) walks every `BufferPoolVariant::Default`
+/// 0.25` per spec line 2919) walks every `BufferPoolVariant::Default`
 /// pool bound to the link by scanning both rx_pool and tx_pool refs
 /// for completeness, but silent-skips when no Default
 /// pool is bound to the link — the formula references "the regular
@@ -5115,7 +5115,7 @@ pub fn validate_reassembly_cross_doc(
     // session_arming branch of the #4 check below: when the bound
     // link is a listener, the binding silently rebinds to the
     // synthesized `established_session` sibling (RFC §synth-5-C lines
-    // 802-803 + 821-825 + 2782-2783); when it is not, the binding
+    // 802-803 + 821-825 + 2799-2800); when it is not, the binding
     // has no valid landing site and the validator fires
     // `reassembly/binding-on-unpaired-listener` in place of the
     // historic `reassembly/untrusted-link-binding` for the
@@ -5135,7 +5135,7 @@ pub fn validate_reassembly_cross_doc(
     for device in cfg.topology.values() {
         for (machine_name, machine) in device.machines.iter() {
             // Scheduler-derived inputs for #6 stage-copy-wcet (spec
-            // line 2995-2999). Silent-skip when any input absent.
+            // line 3012-3016). Silent-skip when any input absent.
             let worker_slot_budget_us = machine
                 .scheduler
                 .as_ref()
@@ -5172,7 +5172,7 @@ pub fn validate_reassembly_cross_doc(
                 let slot_size = pool.slot_size;
 
                 // ── #1 mem/reassembly-slot-size-below-declared-mtu ──
-                // Spec line 2946. Applies to ANY RX-bound pool (the
+                // Spec line 2963. Applies to ANY RX-bound pool (the
                 // happy-path datagram must fit in a single slot,
                 // regardless of variant). Silent-skip when mtu_bytes
                 // is absent — the under-approximation already lives
@@ -5193,7 +5193,7 @@ pub fn validate_reassembly_cross_doc(
                 }
 
                 // ── Reassembly-variant-only checks (#2/#4/#5) ──
-                // Spec lines 2947-2949 + 2964-2969 + 2970-2975 apply
+                // Spec lines 2964-2966 + 2981-2986 + 2987-2992 apply
                 // only when the bound pool carries the
                 // `BufferPoolVariant::Reassembly` discriminator. The
                 // `Default` arm silent-skips them entirely; this
@@ -5203,7 +5203,7 @@ pub fn validate_reassembly_cross_doc(
                 // pathways.
                 if let BufferPoolVariant::Reassembly(reassembly_cfg) = variant {
                     // ── #2 reassembly/max-fragments-insufficient-for-mtu ──
-                    // Spec line 2947-2949 verbatim. Silent-skip when
+                    // Spec line 2964-2966 verbatim. Silent-skip when
                     // link.mtu_bytes absent (same reasoning as #1).
                     if let Some(mtu_bytes) = link.mtu_bytes {
                         let required = (reassembly_cfg.max_fragments_per_message as u64
@@ -5228,10 +5228,10 @@ pub fn validate_reassembly_cross_doc(
                     // ── #4 reassembly/untrusted-link-binding +
                     //    reassembly/binding-on-unpaired-listener ──
                     //
-                    // Spec line 2964-2969 frames `untrusted-link-
+                    // Spec line 2981-2986 frames `untrusted-link-
                     // binding` as the rejection for non-
                     // `established_session` bindings; spec lines
-                    // 2982-2994 (`binding-on-unpaired-listener`)
+                    // 2999-3011 (`binding-on-unpaired-listener`)
                     // narrows the `session_arming` subcase to the
                     // listener-pair-aware path. Routing:
                     //
@@ -5263,7 +5263,7 @@ pub fn validate_reassembly_cross_doc(
                                     // EstablishedSession instance,
                                     // so the binding has no valid
                                     // landing site. RFC §synth-5-M lines
-                                    // 2982-2994.
+                                    // 2999-3011.
                                     return Err(Box::new(
                                         ValidationError::ReassemblyBindingOnUnpairedListener {
                                             pool_name: pool_name.to_string(),
@@ -5293,7 +5293,7 @@ pub fn validate_reassembly_cross_doc(
                         }
                     } else {
                         // ── #5 reassembly/trust-class-missing-on-fragmenting-link ──
-                        // Spec line 2970-2975:
+                        // Spec line 2987-2992:
                         // domain_attrs absent on a reassembly-bound
                         // link triggers the diagnostic; the
                         // "declared without trust_class" case is
@@ -5312,7 +5312,7 @@ pub fn validate_reassembly_cross_doc(
                     // ── Declared-consumption — reassembly/
                     //    per-peer-quota-build-invariant-violated ──
                     //
-                    // Spec line 2841-2861 verbatim:
+                    // Spec line 2858-2878 verbatim:
                     //   `peer_table.capacity × per-peer-quota ≥ slot_count`
                     //
                     // This check lives here (rather than a
@@ -5361,7 +5361,7 @@ pub fn validate_reassembly_cross_doc(
                 }
 
                 // ── pool/stage-copy-accept-rejected-under-forbid ──
-                // Spec line 2512-2516 — under `forbid` policy, the
+                // Spec line 2529-2533 — under `forbid` policy, the
                 // mere presence of `<sce:accept-stage-copy-rate>` on
                 // a link source is a hard error regardless of whether
                 // the rate gate would fire. Checked before #3 + #6
@@ -5384,7 +5384,7 @@ pub fn validate_reassembly_cross_doc(
                 // ── #3 reassembly/expected-fragmentation-rate-high ──
                 //     (or its policy promotion `pool/stage-copy-policy-error`)
                 //
-                // Spec line 2950-2952 verbatim — the formula references
+                // Spec line 2967-2969 verbatim — the formula references
                 // "the regular RX pool's slot_size", which is the
                 // `BufferPoolVariant::Default` pool bound to the link.
                 // Silent-skip when no Default pool
@@ -5392,13 +5392,13 @@ pub fn validate_reassembly_cross_doc(
                 // path the formula can reference. When the resolved
                 // pool IS the Default variant, use its slot_size.
                 //
-                // Policy promotion semantics (RFC §synth-5-K lines 2358-2367):
+                // Policy promotion semantics (RFC §synth-5-K lines 2375-2384):
                 //   - `Warn` (default): #3 fires unless the link
                 //     declares `<sce:accept-stage-copy-rate>` (opt-out
-                //     suppresses the warning per spec line 2356-2357).
+                //     suppresses the warning per spec line 2373-2374).
                 //   - `Error`: warning promoted to
                 //     `pool/stage-copy-policy-error`; opt-out still
-                //     suppresses (spec line 2358-2361).
+                //     suppresses (spec line 2375-2378).
                 //   - `Forbid`: same promotion as `Error`; opt-out
                 //     itself was already rejected above, so reaching
                 //     this point with `Forbid` implies no opt-out
@@ -5415,7 +5415,7 @@ pub fn validate_reassembly_cross_doc(
                                 let opt_out = forge_link.is_some_and(|l| l.accept_stage_copy_rate);
                                 // Opt-out suppresses the diagnostic
                                 // under `warn` and `error` per spec
-                                // line 2356-2361. Under `forbid` the
+                                // line 2373-2378. Under `forbid` the
                                 // opt-out was rejected above so this
                                 // branch is unreachable with opt-out
                                 // = true on `forbid`.
@@ -5451,7 +5451,7 @@ pub fn validate_reassembly_cross_doc(
                 }
 
                 // ── #6 reassembly/stage-copy-wcet-exceeds-slot-budget ──
-                // Spec line 2995-2999 verbatim. Four inputs required:
+                // Spec line 3012-3016 verbatim. Four inputs required:
                 // expected_p99_bytes (link), memcpy_cycles_per_byte +
                 // clock_freq_mhz (platform), worker_slot_budget_us
                 // (scheduler). Silent-skip on any absence — the
@@ -5497,7 +5497,7 @@ pub fn validate_reassembly_cross_doc(
     Ok(())
 }
 
-/// SCE Protocol-Synthesis RFC §synth-5-K line 2466-2469 — stateless_accept extern
+/// SCE Protocol-Synthesis RFC §synth-5-K line 2483-2486 — stateless_accept extern
 /// allowlist (C13 deferred-2). For each link with a `stateless_accept`
 /// block, the `hmac_extern` + `rng_extern` symbol names must be
 /// present in the §synth-5-I baseline intrinsics whitelist
@@ -5590,7 +5590,7 @@ fn validate_platform_class_os_consistency(cfg: &DeployConfig) -> Result<(), Depl
     Ok(())
 }
 
-/// SCE Mesh §mesh-14 (SCE Protocol-Synthesis RFC §synth-5-K, line 2160-2164) — when a
+/// SCE Mesh §mesh-14 (SCE Protocol-Synthesis RFC §synth-5-K, line 2177-2181) — when a
 /// machine's scheduler runs in cooperative mode, `worker_stack_budget`
 /// is REQUIRED. The cooperative worker drives `<send>` queue draining
 /// inside a fixed stack frame; without an authored bound the codegen
@@ -5617,7 +5617,7 @@ fn validate_scheduler_cooperative_stack_budget(cfg: &DeployConfig) -> Result<(),
     Ok(())
 }
 
-/// SCE Protocol-Synthesis RFC §synth-5-K line 2428-2429 (`deploy/worker-slot-budget-missing`)
+/// SCE Protocol-Synthesis RFC §synth-5-K line 2445-2446 (`deploy/worker-slot-budget-missing`)
 /// — when a machine's scheduler runs in cooperative mode,
 /// `worker_slot_budget_us` is REQUIRED. The per-slot WCET ceiling feeds
 /// the §synth-5-B aggregate WCET check and the cooperative slot-count
@@ -5644,7 +5644,7 @@ fn validate_worker_slot_budget_required_when_cooperative(
     Ok(())
 }
 
-/// SCE Protocol-Synthesis RFC §synth-5-K line 2430-2431
+/// SCE Protocol-Synthesis RFC §synth-5-K line 2447-2448
 /// (`deploy/keepalive-jitter-budget-missing`) — when a machine's
 /// scheduler runs in cooperative mode, `keepalive_jitter_budget_us` is
 /// REQUIRED. The sum of worst-case slot budgets in one tick window must
@@ -5753,7 +5753,7 @@ fn validate_queryables(cfg: &DeployConfig) -> Result<(), DeployError> {
     Ok(())
 }
 
-/// SCE Protocol-Synthesis RFC §synth-5-K line 2423
+/// SCE Protocol-Synthesis RFC §synth-5-K line 2440
 /// (`deploy/scheduler-incompatible-with-worker-count`) — when a machine
 /// declares more workers than the cooperative scheduler can host in one
 /// tick window, raise the deploy-side anchor for the over-subscription.
@@ -5772,12 +5772,12 @@ fn validate_queryables(cfg: &DeployConfig) -> Result<(), DeployError> {
 /// when a Worker doc compiles against a machine without an entry for
 /// itself in `machines.<m>.workers` (signals: undeclared worker, scheduler
 /// cannot account for it).
-/// SCE Protocol-Synthesis RFC §synth-5-N lines 3060-3061 — paired
+/// SCE Protocol-Synthesis RFC §synth-5-N lines 3077-3078 — paired
 /// validators for the multi-link concurrency contract on the
 /// cooperative-scheduler path.
 ///
 /// **#1 `link/concurrent-count-exceeds-scheduler-slots`** (MCU-only
-/// per spec line 3060 prose, gated on `platform.class: mcu`). The
+/// per spec line 3077 prose, gated on `platform.class: mcu`). The
 /// per-tick slot ceiling is
 /// `floor(tick_period_us / per_link_budget_us)`,
 /// mirroring [`validate_machine_scheduler_worker_capacity`]. Fires
@@ -5815,7 +5815,7 @@ fn validate_machine_scheduler_link_concurrency(cfg: &DeployConfig) -> Result<(),
             };
 
             // ── #2 `link/per-link-budget-exceeds-tick-period` ──
-            // Spec line 3061 verbatim. All cooperative-scheduled
+            // Spec line 3078 verbatim. All cooperative-scheduled
             // platforms, regardless of class. Single-link sanity
             // check (literal code-name reading).
             if per_link_budget_us > tick_period_us {
@@ -5827,9 +5827,9 @@ fn validate_machine_scheduler_link_concurrency(cfg: &DeployConfig) -> Result<(),
             }
 
             // ── #1 `link/concurrent-count-exceeds-scheduler-slots` ──
-            // Spec line 3060 verbatim, MCU-only. AP cooperative
+            // Spec line 3077 verbatim, MCU-only. AP cooperative
             // schedulers (rare) use `tokio::spawn` per link per spec
-            // line 3046-3049 — no slot accounting. Silent-skip when
+            // line 3063-3066 — no slot accounting. Silent-skip when
             // platform.class != mcu OR platform entirely absent.
             let is_mcu = machine
                 .platform
@@ -15100,8 +15100,8 @@ topology:
     #[test]
     fn scheduler_cooperative_with_budget_parses() {
         // The required-when-cooperative set: stack budget,
-        // slot budget (line 2428-9), keepalive jitter budget
-        // (line 2430-1). All three must be present for the cooperative
+        // slot budget (line 2445-6), keepalive jitter budget
+        // (line 2447-8). All three must be present for the cooperative
         // arm to parse without error.
         let yaml = r##"
 version: "1.0"

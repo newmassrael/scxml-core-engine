@@ -1210,7 +1210,7 @@ pub enum DiagnosticCode {
     AlgorithmReturnMissing,
 
     // ── Algorithm-over-BC dispatch (RFC §synth-5-A line 311 + §synth-5-L lines
-    //    2611-2618 + 2642-2647, C7-lowering 2026-05-13). Six codes wire
+    //    2628-2635 + 2659-2664, C7-lowering 2026-05-13). Six codes wire
     //    the `<sce:foreach in="<bc>">` + `<sce:call
     //    target="alias.method">` lowering surface that lets an
     //    algorithm body iterate a bounded-collection import and
@@ -1492,7 +1492,7 @@ pub enum DiagnosticCode {
     #[serde(rename = "scxml/accept-side-states-without-role-declaration")]
     ScxmlAcceptSideStatesWithoutRoleDeclaration,
     // ── Declared-consumption invariant (SCE Protocol-Synthesis RFC §synth-5-M
-    //    lines 2841-2861) — `peer_table.capacity × per_peer_quota ≥
+    //    lines 2858-2878) — `peer_table.capacity × per_peer_quota ≥
     //    slot_count` invariant. Forge buffer-pool declares its quota
     //    + slot count; deploy.yaml link declares its peer-table
     //    capacity; cross-doc validator catches violations. Closes
@@ -1940,7 +1940,7 @@ pub enum DiagnosticCode {
     //    Producer: `cmd_generate` walks the parsed SCXML model when
     //    `--no-std` is passed to `sce-codegen generate -l rust` and
     //    rejects documents that depend on std-coupled runtime
-    //    features. SCE Protocol-Synthesis RFC §synth-5-J-2 line 1989 prescribes
+    //    features. SCE Protocol-Synthesis RFC §synth-5-J-2 line 2006 prescribes
     //    `zero alloc dependency`; the `sce-rust-runtime` profiles
     //    encode the same: the script engine seam and the BasicHTTP
     //    processor exist only with its `std` feature (docs/adr/0053).
@@ -1952,7 +1952,7 @@ pub enum DiagnosticCode {
     #[serde(rename = "codegen/no-std-http-not-supported")]
     CodegenNoStdHttpNotSupported,
     // Item C3: <data src="..."> requires PathBuf + std::fs::read_to_string,
-    // both alloc/OS-coupled. RFC §synth-5-J-2 lines 1989-1994 forbid alloc paths in
+    // both alloc/OS-coupled. RFC §synth-5-J-2 lines 2006-2011 forbid alloc paths in
     // generated no_std code.
     #[serde(rename = "codegen/no-std-fs-load-not-supported")]
     CodegenNoStdFsLoadNotSupported,
@@ -2352,7 +2352,7 @@ pub enum DiagnosticCode {
     /// validation passes (silent-skip when deploy.yaml is
     /// unavailable). Partial-line cache_invalidate_by_addr corrupts
     /// adjacent slot data on the start side. RFC §synth-5-E line 1544 +
-    /// §synth-5-I lines 1742-1744 spec anchor.
+    /// §synth-5-I lines 1759-1761 spec anchor.
     #[serde(rename = "mem/cache-line-alignment")]
     MemCacheLineAlignment,
 
@@ -2361,7 +2361,7 @@ pub enum DiagnosticCode {
     /// — fires only via [`compile_forge_with_deploy`]. Load-bearing for
     /// the rules around it, which divide by this value and rely on a
     /// line size no larger than an alignment dividing it. RFC
-    /// §synth-5-E line 1544 + §synth-5-I lines 1742-1744 spec anchor.
+    /// §synth-5-E line 1544 + §synth-5-I lines 1759-1761 spec anchor.
     #[serde(rename = "mem/dcache-line-size-not-power-of-two")]
     MemDcacheLineSizeNotPowerOfTwo,
 
@@ -2543,7 +2543,7 @@ pub enum DiagnosticCode {
     //    the worker doc's own `<sce:import>` declarations
     //    (precedent: `validate_link_pool_framer_resolution` resolves
     //    framer codec aliases the same way). The 2 ordering codes
-    //    cover §synth-5-I lines 1752-1758: every SPSC inbox must declare
+    //    cover §synth-5-I lines 1769-1775: every SPSC inbox must declare
     //    acquire/release vs relaxed; relaxed-across-cores is a
     //    codegen-invariant guard against unsafe cross-cache-coherency
     //    pairing. Diagnostic names preserve spec wording verbatim per
@@ -2588,7 +2588,7 @@ pub enum DiagnosticCode {
     /// (`worker/scheduler-unsupported` — "worker count exceeds scheduler
     /// slot count"). The deploy-side anchor for the sum check is
     /// [`MeshDeploySchedulerIncompatibleWithWorkerCount`] (spec §synth-5-K
-    /// line 2423); this forge-side code fires when
+    /// line 2440); this forge-side code fires when
     /// [`crate::compile_forge_with_deploy`] sees a Worker doc whose
     /// `name` is absent from the resolved machine's `workers` map,
     /// signaling the worker was not budgeted into the cooperative
@@ -2632,7 +2632,7 @@ pub enum DiagnosticCode {
 
     /// `<sce:outbox ref>` declares a suffix other than `inbox`
     /// (including missing dot entirely). Spec §synth-5-D line 895 example
-    /// writes `session_fsm.inbox`; spec line 1998 codegen table fixes
+    /// writes `session_fsm.inbox`; spec line 2015 codegen table fixes
     /// the recipient queue name to `inbox`. Repair is deterministic:
     /// keep the authored owner segment, replace the suffix with
     /// `inbox`. `Fix::ReplaceWith` carries `"{owner}.inbox"`. Single-
@@ -2643,7 +2643,7 @@ pub enum DiagnosticCode {
     WorkerOutboxTargetSuffixInvalid,
 
     // ── §synth-5-M Fragment-reassembly buffer-pool variant diagnostics
-    //    (SCE Protocol-Synthesis RFC §synth-5-M lines 2944-2945, item C9). The two
+    //    (SCE Protocol-Synthesis RFC §synth-5-M lines 2961-2962, item C9). The two
     //    parse-level structure codes live here; the cross-doc
     //    validators that reference §synth-5-K `links.<name>.{mtu_bytes,
     //    expected_p99_bytes, domain_attrs.trust_class}`
@@ -2658,12 +2658,12 @@ pub enum DiagnosticCode {
     //    template-regression check. Listener-link sibling-split
     //    (`link/listener-link-not-paired-with-established-sibling` +
     //    `reassembly/binding-on-unpaired-listener`) is a §synth-5-C codegen
-    //    contract (spec line 2820-2824). Backend coverage reuses
-    //    `codegen/mcu-class-kind-on-non-mcu-language` per spec line 2664
+    //    contract (spec line 2837-2841). Backend coverage reuses
+    //    `codegen/mcu-class-kind-on-non-mcu-language` per spec line 2681
     //    verbatim — no new MCU-class code minted here. ──
     /// `<sce:variant>reassembly</sce:variant>` declared on a buffer-pool
     /// without an accompanying `<sce:max-fragments-per-message>` sibling.
-    /// RFC §synth-5-M line 2944 names this code. Spec line 2688 fixes the
+    /// RFC §synth-5-M line 2961 names this code. Spec line 2705 fixes the
     /// fragment-index bitmap width per slot to the
     /// `max-fragments-per-message` value; without it codegen has no
     /// upper bound on the per-slot fragment-ID tracking. The single
@@ -2676,7 +2676,7 @@ pub enum DiagnosticCode {
 
     /// `<sce:variant>reassembly</sce:variant>` declared on a buffer-pool
     /// without an accompanying `<sce:reassembly-timeout-ms>` sibling.
-    /// RFC §synth-5-M line 2945 names this code. Spec line 2689 + line 2696
+    /// RFC §synth-5-M line 2962 names this code. Spec line 2706 + line 2713
     /// fix the per-slot deadline field to this value; without it the
     /// reassembly FSM has no `Receiving → TimedOut` edge timer
     /// (`docs/reassembly-fsm.md` §2.4.5). The single recoverable
@@ -2688,7 +2688,7 @@ pub enum DiagnosticCode {
     MemReassemblyPoolVariantMissingTimeout,
 
     // ── §synth-5-M Fragment-reassembly cross-doc validators (items C9 +
-    //    C13, SCE Protocol-Synthesis RFC §synth-5-M lines 2946-2995).
+    //    C13, SCE Protocol-Synthesis RFC §synth-5-M lines 2963-3012).
     //    Each fires from a cross-doc resolver that walks
     //    `deploy.links.<X>` → forge `<sce:link name=X>` → its
     //    `<sce:rx-pool ref=Y>` → `ForgePoolRegistry`'s BufferPoolModel
@@ -2701,7 +2701,7 @@ pub enum DiagnosticCode {
     //    that are author-domain decisions rather than closed
     //    candidate sets. ──
     /// `<sce:rx-pool ref>` bound to a link whose `mtu_bytes` exceeds
-    /// the pool's `<sce:slot-size>`. RFC §synth-5-M line 2946 names this
+    /// the pool's `<sce:slot-size>`. RFC §synth-5-M line 2963 names this
     /// code. The slot cannot hold a single full-MTU datagram; even
     /// the non-fragmented happy path fails to admit one wire frame.
     /// Repair is multi-axis: raise `<sce:slot-size>` on the pool,
@@ -2713,7 +2713,7 @@ pub enum DiagnosticCode {
     /// Reassembly-variant pool's `<sce:slot-size>` cannot hold the
     /// worst-case reassembled message implied by
     /// `<sce:max-fragments-per-message>` and the bound link's
-    /// `mtu_bytes`. RFC §synth-5-M line 2947-2949 verbatim: `slot_size <
+    /// `mtu_bytes`. RFC §synth-5-M line 2964-2966 verbatim: `slot_size <
     /// max-fragments-per-message × mtu_bytes`. Hard error — worst-case
     /// message cannot complete reassembly within declared bounds.
     /// Repair: raise `<sce:slot-size>`, lower
@@ -2721,7 +2721,7 @@ pub enum DiagnosticCode {
     #[serde(rename = "reassembly/max-fragments-insufficient-for-mtu")]
     ReassemblyMaxFragmentsInsufficientForMtu,
 
-    /// Build-time stage-copy rate gate. RFC §synth-5-M line 2950-2952
+    /// Build-time stage-copy rate gate. RFC §synth-5-M line 2967-2969
     /// verbatim: `(expected_p99_bytes - rx_pool.slot_size) /
     /// expected_p99_bytes > 0.25`. The 25% threshold is the spec's
     /// default warning point — beyond it, the link runs the
@@ -2737,11 +2737,11 @@ pub enum DiagnosticCode {
 
     /// Reassembly pool bound to a link whose
     /// `domain_attrs.trust_class` is `untrusted` or `session_arming`.
-    /// RFC §synth-5-M line 2964-2969 verbatim: hard error. Fragmentation
+    /// RFC §synth-5-M line 2981-2986 verbatim: hard error. Fragmentation
     /// on these links is forbidden; only `established_session` links
     /// may carry fragmented traffic. The constraint defends against
     /// UDP source-IP spoofing exhausting per-peer quota space (the
-    /// fragment-flood attack vector named at spec line 2962-2963).
+    /// fragment-flood attack vector named at spec line 2979-2980).
     /// Repair: change `trust_class` to `established_session` (only if
     /// the link is in fact post-handshake), or remove the
     /// reassembly-pool binding from this link.
@@ -2750,7 +2750,7 @@ pub enum DiagnosticCode {
 
     /// Reassembly pool bound to a link, but the link has no
     /// `domain_attrs` block at all (so `trust_class` is implicitly
-    /// undeclared). RFC §synth-5-M line 2970-2975 verbatim: hard error;
+    /// undeclared). RFC §synth-5-M line 2987-2992 verbatim: hard error;
     /// build cannot decide whether the binding is safe. Absence of
     /// the `domain_attrs` block is
     /// the trigger — when `domain_attrs` is declared without
@@ -2763,7 +2763,7 @@ pub enum DiagnosticCode {
     ReassemblyTrustClassMissingOnFragmentingLink,
 
     /// Stage-copy WCET vs cooperative slot budget. RFC §synth-5-M line
-    /// 2995-2999 verbatim: `expected_p99_bytes ×
+    /// 3012-3016 verbatim: `expected_p99_bytes ×
     /// memcpy_cycles_per_byte / clock_freq_mhz >
     /// worker_slot_budget_us`. When triggered, the implicit memcpy in
     /// the stage-copy path alone blows the cooperative slot, starving
@@ -2779,7 +2779,7 @@ pub enum DiagnosticCode {
     /// Codegen self-check: the emitted reassembly-variant pool's
     /// per-slot peer-id is not the 16-byte ZID signature mandated for
     /// `trust_class: established_session` bindings. RFC §synth-5-M line
-    /// 2976-2981 verbatim: "internal codegen invariant: per-peer quota
+    /// 2993-2998 verbatim: "internal codegen invariant: per-peer quota
     /// check on an `established_session` link must use ZID (handshake-
     /// derived) as the peer key, not the wire source address. Codegen
     /// guard against template regression that would silently fall back
@@ -2832,7 +2832,7 @@ pub enum DiagnosticCode {
     /// Author-facing hard error: a reassembly-pool binding has
     /// resolved to a `session_arming` link instance whose paired
     /// `established_session` sibling does not exist. SCE Protocol-Synthesis
-    /// RFC §synth-5-M lines 2982-2994 verbatim: "a reassembly-pool binding
+    /// RFC §synth-5-M lines 2999-3011 verbatim: "a reassembly-pool binding
     /// has resolved to a `session_arming` link instance whose paired
     /// `established_session` sibling does not exist. Hard error. In
     /// well-formed codegen this is unreachable (the listener-link
@@ -2861,7 +2861,7 @@ pub enum DiagnosticCode {
     #[serde(rename = "reassembly/binding-on-unpaired-listener")]
     MeshDeployReassemblyBindingOnUnpairedListener,
 
-    /// SCE Protocol-Synthesis RFC §synth-5-N line 3060 verbatim
+    /// SCE Protocol-Synthesis RFC §synth-5-N line 3077 verbatim
     /// (`link/concurrent-count-exceeds-scheduler-slots`) — MCU-only
     /// cooperative-scheduler accounting: more links than the
     /// scheduler can accommodate within one tick. Hard error.
@@ -2878,7 +2878,7 @@ pub enum DiagnosticCode {
     #[serde(rename = "link/concurrent-count-exceeds-scheduler-slots")]
     LinkConcurrentCountExceedsSchedulerSlots,
 
-    /// SCE Protocol-Synthesis RFC §synth-5-N line 3061 verbatim
+    /// SCE Protocol-Synthesis RFC §synth-5-N line 3078 verbatim
     /// (`link/per-link-budget-exceeds-tick-period`). Per-link budget
     /// must fit inside one cooperative tick:
     /// `per_link_budget_us > tick_period_us` is the single-link
@@ -2890,7 +2890,7 @@ pub enum DiagnosticCode {
     #[serde(rename = "link/per-link-budget-exceeds-tick-period")]
     LinkPerLinkBudgetExceedsTickPeriod,
 
-    /// SCE Protocol-Synthesis RFC §synth-5-N line 3062 verbatim
+    /// SCE Protocol-Synthesis RFC §synth-5-N line 3079 verbatim
     /// (`link/inbound-event-queue-unsized`). A `<sce:link>` declares
     /// at least one `<sce:inbound>` event but the downstream FSM's
     /// event queue depth is undeclared. Hard error.
@@ -2911,13 +2911,13 @@ pub enum DiagnosticCode {
     LinkInboundEventQueueUnsized,
 
     // ── §synth-5-L Bounded-collection kind diagnostics (SCE Protocol-Synthesis RFC
-    //    §synth-5-L lines 2540-2655, item C6). Two structure-only parse-time
+    //    §synth-5-L lines 2557-2672, item C6). Two structure-only parse-time
     //    codes, three cross-doc codes (element-type-not-a-kind /
     //    index-by-field-missing / multi-writer-without-atomics), and
     //    one deploy-time code (capacity-unresolved). ──
     /// `<sce:ordering>sorted-by(index-by)</sce:ordering>` declared
     /// without an accompanying `<sce:index-by field="..."/>` element.
-    /// Spec line 2559 fixes the SortedByIndex iteration order to the
+    /// Spec line 2576 fixes the SortedByIndex iteration order to the
     /// `index-by` field; without that field there is no comparator
     /// the codegen can lower. The single recoverable repair is to add
     /// an `<sce:index-by>` element naming a field of the element-type
@@ -2929,7 +2929,7 @@ pub enum DiagnosticCode {
 
     /// `<sce:on-overflow>oldest-wins</sce:on-overflow>` declared together
     /// with `<sce:ordering>sorted-by(index-by)</sce:ordering>`. Spec line
-    /// 2655 lists this combination as the explicit anti-pattern: the
+    /// 2672 lists this combination as the explicit anti-pattern: the
     /// `oldest-wins` policy presumes a temporal ordering (insertion
     /// timestamp) that the `sorted-by` mode replaces with the
     /// `index-by` field comparator, so "oldest" has no defined meaning.
@@ -2941,7 +2941,7 @@ pub enum DiagnosticCode {
 
     /// `<sce:element-type>NAME</sce:element-type>` body text does not
     /// resolve to a codec-kind struct or procedure-kind state record
-    /// anywhere in the build's forge-doc set. Spec line 2566-2567
+    /// anywhere in the build's forge-doc set. Spec line 2583-2584
     /// restricts element types to these two kinds. The cross-doc
     /// validator consumes the orchestrator-assembled element-type
     /// candidate map (`HashMap<String, ForgeDocument>` populated only
@@ -2952,7 +2952,7 @@ pub enum DiagnosticCode {
 
     /// `<sce:index-by field="X"/>` names a field that does not exist
     /// on the resolved element-type struct (codec.fields or
-    /// procedure.inputs + internals). Spec line 2615 fixes
+    /// procedure.inputs + internals). Spec line 2632 fixes
     /// `find_by_index` to a declared struct field. Closed candidate
     /// set (sorted field names from the resolved element type) rides
     /// `Fix::ReplaceOneOf` ⇒ FixCarriesCandidates non_overlap_class.
@@ -2961,7 +2961,7 @@ pub enum DiagnosticCode {
 
     /// `<sce:concurrency>multi-writer</sce:concurrency>` declared
     /// without any §synth-5-I atomic intrinsic having been imported via
-    /// `<sce:extern>` anywhere in the build. Spec lines 2560-2562 fix
+    /// `<sce:extern>` anywhere in the build. Spec lines 2577-2579 fix
     /// multi-writer codegen to acquire/release atomics on head/tail;
     /// the build's `<sce:extern>` trust-surface must acknowledge
     /// atomic intrinsics. No closed candidate set — the C4 baseline
@@ -2973,7 +2973,7 @@ pub enum DiagnosticCode {
     /// `<sce:capacity source="deploy" key="machines.<machine>.limits.<limit>"/>`
     /// names a deploy-key whose `<limit>` segment is not declared
     /// under `machines.<machine>.limits:` in deploy.yaml. Spec lines
-    /// 2583-2585 fix `<sce:capacity source="deploy">` to a per-machine
+    /// 2600-2602 fix `<sce:capacity source="deploy">` to a per-machine
     /// limit lookup whose unresolved state blocks the codegen-time
     /// compile-time constant lowering. Fires only on the
     /// `compile_forge_with_deploy` path (deploy + target_machine both
@@ -3010,7 +3010,7 @@ pub enum DiagnosticCode {
 
     // ── §synth-5-I `<sce:extern>` whitelisted intrinsic registry
     //    (SCE Protocol-Synthesis RFC §synth-5-I, item C4). Four spec-verbatim
-    //    codes (lines 1847-1850) that fire at parse-time on
+    //    codes (lines 1864-1867) that fire at parse-time on
     //    `<sce:extern>` declarations. The 101-symbol baseline lives
     //    in `crate::forge::intrinsic_registry::BASELINE_SYMBOLS`;
     //    closed-set lookup is in `extern_validator::validate_extern`.
@@ -3051,7 +3051,7 @@ pub enum DiagnosticCode {
 
     /// Target plugin YAML (`extern_symbols.target_plugin: <path>`)
     /// declares a symbol whose `name` already exists in the §synth-5-I
-    /// baseline registry. Spec line 1852 verbatim semantic: "target
+    /// baseline registry. Spec line 1869 verbatim semantic: "target
     /// plugin redefines a core whitelist symbol". Additive-
     /// composition rule — plugin entries extend, never
     /// override. Repair surface is non-algorithmic (`fix: None`):
@@ -3537,7 +3537,7 @@ pub enum DiagnosticCode {
     // §14 per-machine platform/scheduler schema (RFC §synth-5-K, item A2)
     #[serde(rename = "mesh/deploy-platform-class-os-mismatch")]
     MeshDeployPlatformClassOsMismatch,
-    /// SCE Protocol-Synthesis RFC §synth-5-K line 2426 verbatim
+    /// SCE Protocol-Synthesis RFC §synth-5-K line 2443 verbatim
     /// (`deploy/worker-stack-budget-missing`). Cooperative scheduler
     /// declared without `worker_stack_budget`. Renamed from the
     /// SCE-Mesh-prefix wire (`mesh/deploy-scheduler-cooperative-missing-stack-budget`)
@@ -3545,14 +3545,14 @@ pub enum DiagnosticCode {
     /// continues to anchor to the same variant.
     #[serde(rename = "deploy/worker-stack-budget-missing")]
     MeshDeploySchedulerCooperativeMissingStackBudget,
-    /// SCE Protocol-Synthesis RFC §synth-5-K line 2428-2429 verbatim
+    /// SCE Protocol-Synthesis RFC §synth-5-K line 2445-2446 verbatim
     /// (`deploy/worker-slot-budget-missing`). Cooperative scheduler
     /// declared without `worker_slot_budget_us`. Validator
     /// [`crate::mesh::deploy::validate_worker_slot_budget_required_when_cooperative`]
     /// fires at deploy.yaml parse time.
     #[serde(rename = "deploy/worker-slot-budget-missing")]
     MeshDeploySchedulerCooperativeMissingSlotBudget,
-    /// SCE Protocol-Synthesis RFC §synth-5-K line 2430-2431 verbatim
+    /// SCE Protocol-Synthesis RFC §synth-5-K line 2447-2448 verbatim
     /// (`deploy/keepalive-jitter-budget-missing`). Cooperative
     /// scheduler declared without `keepalive_jitter_budget_us`.
     /// Validator
@@ -3610,7 +3610,7 @@ pub enum DiagnosticCode {
     /// `actual` carries the path of the field.
     #[serde(rename = "deploy/queryable-document-invalid")]
     MeshDeployQueryableDocumentInvalid,
-    /// SCE Protocol-Synthesis RFC §synth-5-K line 2423 verbatim
+    /// SCE Protocol-Synthesis RFC §synth-5-K line 2440 verbatim
     /// (`deploy/scheduler-incompatible-with-worker-count`). Cooperative
     /// scheduler's derived slot count (`floor(tick_period_us /
     /// worker_slot_budget_us)`) is less than the number of workers
@@ -3624,9 +3624,9 @@ pub enum DiagnosticCode {
     MeshDeploySchedulerIncompatibleWithWorkerCount,
 
     // ── §synth-5-K `links:` block parse-time + cross-doc validators
-    //    (SCE Protocol-Synthesis RFC §synth-5-K lines 2232-2540, item C13). 9 codes:
-    //    7 spec-named (`link-driver-unknown` at line 2421, `link-mtu-*`
-    //    at lines 2440-2448, `link-burst-*` at lines 2489-2503) plus 2
+    //    (SCE Protocol-Synthesis RFC §synth-5-K lines 2249-2557, item C13). 9 codes:
+    //    7 spec-named (`link-driver-unknown` at line 2438, `link-mtu-*`
+    //    at lines 2457-2465, `link-burst-*` at lines 2506-2520) plus 2
     //    cross-doc joins that pair forge `<sce:link name>`
     //    documents against deploy.yaml `machines.<n>.links.<name>`
     //    entries. The anti-flood / stateless_accept codes and the 6
@@ -3636,7 +3636,7 @@ pub enum DiagnosticCode {
     //    binding, trust-class-missing-on-fragmenting-link, stage-copy-
     //    wcet-exceeds-slot-budget}`) are declared in their own
     //    sections. ──
-    /// SCE Protocol-Synthesis RFC §synth-5-K line 2421 verbatim
+    /// SCE Protocol-Synthesis RFC §synth-5-K line 2438 verbatim
     /// (`deploy/link-driver-unknown`). `machines.<n>.links.<name>.driver`
     /// value is not in the known-driver baseline (currently
     /// `{lwip_udp, lwip_tcp}`; extends as new forge link-kind docs
@@ -3649,7 +3649,7 @@ pub enum DiagnosticCode {
     #[serde(rename = "deploy/link-driver-unknown")]
     MeshDeployLinkDriverUnknown,
 
-    /// SCE Protocol-Synthesis RFC §synth-5-K line 2440-2442 verbatim
+    /// SCE Protocol-Synthesis RFC §synth-5-K line 2457-2459 verbatim
     /// (`deploy/link-mtu-missing-on-fragmenting-link`). A
     /// `machines.<n>.links.<name>` entry is bound to a forge
     /// `<sce:link name="...">` whose FSM emits/consumes Fragment codec
@@ -3659,14 +3659,14 @@ pub enum DiagnosticCode {
     /// — it fires for every `domain_attrs.trust_class:
     /// established_session` link missing `mtu_bytes`, since
     /// `established_session` is the only trust class permitted to carry
-    /// Fragment traffic per RFC §synth-5-M line 2731. The §synth-5-M
+    /// Fragment traffic per RFC §synth-5-M line 2748. The §synth-5-M
     /// reassembly-pool-bound-to-link cross-doc validator performs the
     /// precise Fragment-FSM detection; the parse-time
     /// under-approximation surfaces the same author error class earlier.
     #[serde(rename = "deploy/link-mtu-missing-on-fragmenting-link")]
     MeshDeployLinkMtuMissingOnFragmentingLink,
 
-    /// SCE Protocol-Synthesis RFC §synth-5-K line 2443-2445 verbatim
+    /// SCE Protocol-Synthesis RFC §synth-5-K line 2460-2462 verbatim
     /// (`deploy/link-mtu-below-driver-floor`). `mtu_bytes` declared
     /// smaller than the driver's minimum payload (e.g. UDP/IPv6's
     /// 56-byte floor); driver default would override silently. The
@@ -3677,7 +3677,7 @@ pub enum DiagnosticCode {
     #[serde(rename = "deploy/link-mtu-below-driver-floor")]
     MeshDeployLinkMtuBelowDriverFloor,
 
-    /// SCE Protocol-Synthesis RFC §synth-5-C lines 765-771 + §synth-8 Q8 line 4420
+    /// SCE Protocol-Synthesis RFC §synth-5-C lines 765-771 + §synth-8 Q8 line 4474
     /// (`deploy/link-driver-class-mismatch`). The forge
     /// `<sce:link-class>` value on the link doc does not match the
     /// protocol class implied by the deploy.yaml `driver:` allowlist
@@ -3695,7 +3695,7 @@ pub enum DiagnosticCode {
     #[serde(rename = "deploy/link-driver-class-mismatch")]
     MeshDeployLinkDriverClassMismatch,
 
-    /// SCE Protocol-Synthesis RFC §synth-5-K line 2446-2448 verbatim
+    /// SCE Protocol-Synthesis RFC §synth-5-K line 2463-2465 verbatim
     /// (`deploy/link-expected-p99-exceeds-mtu`). `expected_p99_bytes >
     /// mtu_bytes` AND no reassembly pool is bound to the link (this
     /// parse-time detector fires the warning whenever
@@ -3707,7 +3707,7 @@ pub enum DiagnosticCode {
     #[serde(rename = "deploy/link-expected-p99-exceeds-mtu")]
     MeshDeployLinkExpectedP99ExceedsMtu,
 
-    /// SCE Protocol-Synthesis RFC §synth-5-K line 2489-2495 verbatim
+    /// SCE Protocol-Synthesis RFC §synth-5-K line 2506-2512 verbatim
     /// (`deploy/link-burst-absorption-insufficient`). `burst_pps × 1s`
     /// of worst-case inbound exceeds the RX pool's drain rate within
     /// one cooperative tick window: `slot_count × ticks_per_second /
@@ -3724,7 +3724,7 @@ pub enum DiagnosticCode {
     #[serde(rename = "deploy/link-burst-absorption-insufficient")]
     MeshDeployLinkBurstAbsorptionInsufficient,
 
-    /// SCE Protocol-Synthesis RFC §synth-5-K line 2496-2500 verbatim
+    /// SCE Protocol-Synthesis RFC §synth-5-K line 2513-2517 verbatim
     /// (`deploy/link-rx-dispatch-worker-tick-on-high-burst`).
     /// `rx_dispatch: worker_tick` declared but `burst_pps ×
     /// tick_period_us / 1_000_000 > slot_count` (one tick window of
@@ -3740,10 +3740,10 @@ pub enum DiagnosticCode {
     MeshDeployLinkRxDispatchWorkerTickOnHighBurst,
 
     // ── §synth-5-K pool_defaults.stage_copy_policy (RFC §synth-5-K lines
-    //    2350-2369 + 2504-2519, item C13). Three codes wire the policy enum
+    //    2367-2386 + 2521-2536, item C13). Three codes wire the policy enum
     //    plus the per-link `<sce:accept-stage-copy-rate>` opt-out
     //    semantics. ──
-    /// SCE Protocol-Synthesis RFC §synth-5-K line 2504-2511 verbatim
+    /// SCE Protocol-Synthesis RFC §synth-5-K line 2521-2528 verbatim
     /// (`pool/stage-copy-policy-error`). `pool_defaults.stage_copy_policy:
     /// error` (or `forbid`) AND the §synth-5-M / ARCHITECTURE §9.3
     /// stage-copy-rate gate fires. The warning that would have
@@ -3757,7 +3757,7 @@ pub enum DiagnosticCode {
     #[serde(rename = "pool/stage-copy-policy-error")]
     PoolStageCopyPolicyError,
 
-    /// SCE Protocol-Synthesis RFC §synth-5-K line 2512-2516 verbatim
+    /// SCE Protocol-Synthesis RFC §synth-5-K line 2529-2533 verbatim
     /// (`pool/stage-copy-accept-rejected-under-forbid`).
     /// `pool_defaults.stage_copy_policy: forbid` AND a link source
     /// carries `<sce:accept-stage-copy-rate>`. The opt-out is rejected
@@ -3768,7 +3768,7 @@ pub enum DiagnosticCode {
     #[serde(rename = "pool/stage-copy-accept-rejected-under-forbid")]
     PoolStageCopyAcceptRejectedUnderForbid,
 
-    /// SCE Protocol-Synthesis RFC §synth-5-K line 2517-2519 verbatim
+    /// SCE Protocol-Synthesis RFC §synth-5-K line 2534-2536 verbatim
     /// (`deploy/stage-copy-policy-unknown`).
     /// `pool_defaults.stage_copy_policy` declared with a value other
     /// than `warn` / `error` / `forbid`. Hard error (typo guard).
@@ -3778,31 +3778,31 @@ pub enum DiagnosticCode {
     MeshDeployStageCopyPolicyUnknown,
 
     // ── §synth-5-K anti-flood + stateless_accept (RFC §synth-5-K lines
-    //    2272-2349 + 2449-2473, item C13). Five codes wire the
+    //    2289-2366 + 2466-2490, item C13). Five codes wire the
     //    conditional requirement, dead-config rejection, opt-out
     //    requirement, and key-rotation invariant, plus two siblings:
     //      - `deploy/session-arming-quota-vs-peer-table-invariant-violated`
-    //        (line 2460-2462) — rides the `peer_table` +
+    //        (line 2477-2479) — rides the `peer_table` +
     //        `max_handshake_time_s` schema fields on the
     //        `stateless_accept` block (validator wired into
     //        `validate_links` per per-link invariant scope).
     //      - `deploy/stateless-accept-extern-not-whitelisted`
-    //        (line 2466-2469) — lives at the orchestrator level
+    //        (line 2483-2486) — lives at the orchestrator level
     //        where the §synth-5-I baseline + loaded `target_plugin`
     //        symbols converge, mirroring the
     //        `extern/target-plugin-symbol-conflict` precedent.
-    /// SCE Protocol-Synthesis RFC §synth-5-K line 2449-2451 verbatim
+    /// SCE Protocol-Synthesis RFC §synth-5-K line 2466-2468 verbatim
     /// (`deploy/session-arming-quota-missing`). Link declares
     /// `trust_class: session_arming` but no `session_arming_quota`.
     /// Hard error; without a cap an attacker can fill every
     /// `Accepting.*` slot. Repair: declare a concrete u32 value
-    /// (MCU default 8, AP default 32 per spec line 2282).
+    /// (MCU default 8, AP default 32 per spec line 2299).
     /// NeutralOrDeterministic — author-domain value, no closed
     /// candidate set.
     #[serde(rename = "deploy/session-arming-quota-missing")]
     MeshDeploySessionArmingQuotaMissing,
 
-    /// SCE Protocol-Synthesis RFC §synth-5-K line 2452-2453 verbatim
+    /// SCE Protocol-Synthesis RFC §synth-5-K line 2469-2470 verbatim
     /// (`deploy/accept-rate-config-missing`). `trust_class:
     /// session_arming` link missing `accept_rate_per_sec` or
     /// `accept_rate_burst`. Hard error.
@@ -3810,7 +3810,7 @@ pub enum DiagnosticCode {
     #[serde(rename = "deploy/accept-rate-config-missing")]
     MeshDeployAcceptRateConfigMissing,
 
-    /// SCE Protocol-Synthesis RFC §synth-5-K line 2454-2459 verbatim
+    /// SCE Protocol-Synthesis RFC §synth-5-K line 2471-2476 verbatim
     /// (`deploy/session-arming-fields-on-non-arming-link`). Anti-
     /// flood / stateless_accept fields declared on a `trust_class:
     /// untrusted` or `established_session` link where `Accepting.*`
@@ -3821,7 +3821,7 @@ pub enum DiagnosticCode {
     #[serde(rename = "deploy/session-arming-fields-on-non-arming-link")]
     MeshDeploySessionArmingFieldsOnNonArmingLink,
 
-    /// SCE Protocol-Synthesis RFC §synth-5-K line 2463-2465 verbatim
+    /// SCE Protocol-Synthesis RFC §synth-5-K line 2480-2482 verbatim
     /// (`deploy/stateless-accept-required-on-untrusted-source`).
     /// Link with `domain_attrs.untrusted_source: true` but no
     /// `stateless_accept` block. Hard error.
@@ -3829,7 +3829,7 @@ pub enum DiagnosticCode {
     #[serde(rename = "deploy/stateless-accept-required-on-untrusted-source")]
     MeshDeployStatelessAcceptRequiredOnUntrustedSource,
 
-    /// SCE Protocol-Synthesis RFC §synth-5-K line 2470-2473 verbatim
+    /// SCE Protocol-Synthesis RFC §synth-5-K line 2487-2490 verbatim
     /// (`deploy/stateless-accept-key-rotation-shorter-than-lifetime`).
     /// `key_rotation_s × 1000 ≤ 2 × cookie_lifetime_ms`. The
     /// previous-key honor window cannot bridge a rotation, so
@@ -3840,7 +3840,7 @@ pub enum DiagnosticCode {
     #[serde(rename = "deploy/stateless-accept-key-rotation-shorter-than-lifetime")]
     MeshDeployStatelessAcceptKeyRotationShorterThanLifetime,
 
-    /// SCE Protocol-Synthesis RFC §synth-5-K line 2460-2462 verbatim
+    /// SCE Protocol-Synthesis RFC §synth-5-K line 2477-2479 verbatim
     /// (`deploy/session-arming-quota-vs-peer-table-invariant-violated`).
     /// `session_arming_quota × max_handshake_time_s > peer_table.capacity`.
     /// A slow legitimate handshake can be evicted under attack when
@@ -3855,7 +3855,7 @@ pub enum DiagnosticCode {
     #[serde(rename = "deploy/session-arming-quota-vs-peer-table-invariant-violated")]
     MeshDeploySessionArmingQuotaVsPeerTableInvariantViolated,
 
-    /// SCE Protocol-Synthesis RFC §synth-5-K line 2466-2469 verbatim
+    /// SCE Protocol-Synthesis RFC §synth-5-K line 2483-2486 verbatim
     /// (`deploy/stateless-accept-extern-not-whitelisted`).
     /// `hmac_extern` or `rng_extern` symbol not present in the
     /// `sce_intrinsics_runtime` core whitelist AND not declared in
@@ -3870,7 +3870,7 @@ pub enum DiagnosticCode {
     #[serde(rename = "deploy/stateless-accept-extern-not-whitelisted")]
     MeshDeployStatelessAcceptExternNotWhitelisted,
 
-    /// SCE Protocol-Synthesis RFC §synth-5-K line 2501-2503 verbatim
+    /// SCE Protocol-Synthesis RFC §synth-5-K line 2518-2520 verbatim
     /// (`deploy/link-burst-pps-missing-on-isr-dispatch`). The resolved
     /// `rx_dispatch` (per [`super::super::mesh::deploy::LinkConfig::resolved_rx_dispatch`])
     /// is `IsrToPool` but `burst_pps` is not declared. ISR fast-path
@@ -4070,7 +4070,7 @@ pub enum DiagnosticCode {
     ForgeGeneratedOutputChanged,
 
     // ── Traceability §synth-5-O IR provenance pre-emit guard
-    //    (SCE Protocol-Synthesis RFC §synth-5-O lines 3286-3291 verbatim:
+    //    (SCE Protocol-Synthesis RFC §synth-5-O lines 3303-3308 verbatim:
     //    "XInclude / sce:template composition MUST track per-element
     //    (file_id, line, column) and attach it to every IR node.
     //    Codegen failure ... surfaced via
@@ -4089,7 +4089,7 @@ pub enum DiagnosticCode {
     TraceabilityScxmlLineRangeMissing,
 
     // ── Traceability §synth-5-O symbol mangling collision
-    //    detector. Spec lines 3055-3057 fix the per-symbol mangling
+    //    detector. Spec lines 3072-3074 fix the per-symbol mangling
     //    pattern (`<machine>__<state_path>__<artifact>`); XInclude or
     //    `sce:template` composition can produce two distinct IR nodes
     //    whose triples mangle to the same C identifier. The dual-
@@ -4108,7 +4108,7 @@ pub enum DiagnosticCode {
     TraceabilitySymbolNameExceedsCIdentifierLimit,
 
     // ── Traceability §synth-5-O — sourcemap `source_hash` drift
-    //    against the §synth-6.2.6 header. Spec lines 3322-3325 require
+    //    against the §synth-6.2.6 header. Spec lines 3339-3342 require
     //    byte-equality between the sourcemap JSON's `source_hash`
     //    field and the per-file `// source-hash:` header value;
     //    drift indicates the sourcemap was emitted from a stale
@@ -4475,7 +4475,7 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         AlgorithmLvalueUnsupported,
         AlgorithmReturnMissing,
         // Algorithm-over-BC dispatch (RFC §synth-5-A line 311 + §synth-5-L lines
-        // 2611-2618 + 2642-2647, C7-lowering 2026-05-13)
+        // 2628-2635 + 2659-2664, C7-lowering 2026-05-13)
         AlgorithmForeachSourceNotIterable,
         AlgorithmCallTargetUnknown,
         AlgorithmCallTargetMethodUnknown,
@@ -4936,7 +4936,7 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         MeshDistributabilityR2CrossRegionTransition,
         MeshDeployPlatformClassOsMismatch,
         MeshDeploySchedulerCooperativeMissingStackBudget,
-        // Scheduler-capacity axis (SCE Protocol-Synthesis RFC §synth-5-K lines 2423/2428-9/2430-1)
+        // Scheduler-capacity axis (SCE Protocol-Synthesis RFC §synth-5-K lines 2440/2445-6/2447-8)
         MeshDeploySchedulerCooperativeMissingSlotBudget,
         MeshDeploySchedulerCooperativeMissingKeepaliveJitterBudget,
         MeshDeploySchedulerIncompatibleWithWorkerCount,
@@ -4950,7 +4950,7 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         MeshDeployQueryableNameInvalid,
         MeshDeployQueryableReplyInvalid,
         MeshDeployQueryableDocumentInvalid,
-        // §synth-5-K `links:` block schema + parse-time + cross-doc (RFC §synth-5-K lines 2232-2540)
+        // §synth-5-K `links:` block schema + parse-time + cross-doc (RFC §synth-5-K lines 2249-2557)
         MeshDeployLinkDriverUnknown,
         MeshDeployLinkMtuMissingOnFragmentingLink,
         MeshDeployLinkMtuBelowDriverFloor,
@@ -4959,20 +4959,20 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         MeshDeployLinkBurstPpsMissingOnIsrDispatch,
         MeshDeployLinkNotDeclaredInDeploy,
         MeshDeployLinkNotDeclaredInForge,
-        // Cross-doc RX pool burst invariants (RFC §synth-5-K lines 2489-2500)
+        // Cross-doc RX pool burst invariants (RFC §synth-5-K lines 2506-2517)
         MeshDeployLinkBurstAbsorptionInsufficient,
         MeshDeployLinkRxDispatchWorkerTickOnHighBurst,
-        // pool_defaults.stage_copy_policy (RFC §synth-5-K lines 2350-2369 + 2504-2519)
+        // pool_defaults.stage_copy_policy (RFC §synth-5-K lines 2367-2386 + 2521-2536)
         PoolStageCopyPolicyError,
         PoolStageCopyAcceptRejectedUnderForbid,
         MeshDeployStageCopyPolicyUnknown,
-        // Anti-flood + stateless_accept (RFC §synth-5-K lines 2272-2349 + 2449-2473)
+        // Anti-flood + stateless_accept (RFC §synth-5-K lines 2289-2366 + 2466-2490)
         MeshDeploySessionArmingQuotaMissing,
         MeshDeployAcceptRateConfigMissing,
         MeshDeploySessionArmingFieldsOnNonArmingLink,
         MeshDeployStatelessAcceptRequiredOnUntrustedSource,
         MeshDeployStatelessAcceptKeyRotationShorterThanLifetime,
-        // Peer-table invariant + extern allowlist (RFC §synth-5-K lines 2460-2462 + 2466-2469)
+        // Peer-table invariant + extern allowlist (RFC §synth-5-K lines 2477-2479 + 2483-2486)
         MeshDeploySessionArmingQuotaVsPeerTableInvariantViolated,
         MeshDeployStatelessAcceptExternNotWhitelisted,
         // Mesh External config
@@ -5039,11 +5039,11 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         ForgeSourceHashWalkUnbounded,
         ForgeGeneratedOutputChanged,
         // Traceability §synth-5-O — IR provenance pre-emit guard
-        // (SCE Protocol-Synthesis RFC §synth-5-O lines 3290-3291).
+        // (SCE Protocol-Synthesis RFC §synth-5-O lines 3307-3308).
         TraceabilityScxmlLineRangeMissing,
         // Traceability §synth-5-O — symbol mangling + sourcemap
-        // contract (SCE Protocol-Synthesis RFC §synth-5-O lines 3055-3057, 3219-3243,
-        // 3322-3325, OQ-W16 a/b locks).
+        // contract (SCE Protocol-Synthesis RFC §synth-5-O lines 3072-3074, 3236-3260,
+        // 3339-3342, OQ-W16 a/b locks).
         TraceabilityStateIdCollision,
         TraceabilitySymbolNameExceedsCIdentifierLimit,
         TraceabilitySourcemapSourceHashMismatch,
@@ -5555,7 +5555,7 @@ impl DiagnosticCode {
             | AlgorithmReturnMissing => Some("SCE Protocol-Synthesis RFC §5.A"),
 
             // ── Algorithm-over-BC dispatch (C7-lowering: RFC §synth-5-A
-            //    line 311 + §synth-5-L lines 2611-2618 + 2642-2647). Six
+            //    line 311 + §synth-5-L lines 2628-2635 + 2659-2664). Six
             //    codes share the cross-section anchor that names both
             //    the algorithm `Call`/`Foreach` IR shape and the BC
             //    public-method roster. ─────────────────────────────
@@ -5685,8 +5685,8 @@ impl DiagnosticCode {
 
             // ── Worker scheduler-capacity axis (RFC §synth-5-D + §synth-5-K) ──
             //    Forge-side anchor (line 912) lives in §synth-5-D worker
-            //    domain; the three deploy-side anchors (line 2423 /
-            //    2428-9 / 2430-1) live in §synth-5-K deploy.yaml domain.
+            //    domain; the three deploy-side anchors (line 2440 /
+            //    2445-6 / 2447-8) live in §synth-5-K deploy.yaml domain.
             WorkerSchedulerUnsupported
             | TimerPeriodBelowTickRate
             | TimerSlotOverflow => Some("SCE Protocol-Synthesis RFC §5.D"),
@@ -5701,16 +5701,16 @@ impl DiagnosticCode {
             | WorkerOutboxTargetSuffixInvalid => Some("SCE Protocol-Synthesis RFC §5.D"),
 
             // ── §synth-5-L Bounded-collection kind parse-time structure
-            //    validators (SCE Protocol-Synthesis RFC §synth-5-L lines 2540-2655,
+            //    validators (SCE Protocol-Synthesis RFC §synth-5-L lines 2557-2672,
             //    item C6). The parse-time codes are XML-structure-only
             //    — the sorted ordering requires an explicit
-            //    `<sce:index-by>` field (spec line 2559), and
+            //    `<sce:index-by>` field (spec line 2576), and
             //    `oldest-wins` overflow requires `insertion` ordering
-            //    (spec line 2655). The cross-doc
+            //    (spec line 2672). The cross-doc
             //    codes cover element-type kind resolution
-            //    (lines 2566-2567), index-by field enumeration
-            //    (line 2615), multi-writer atomic-import surface
-            //    (lines 2560-2562). All five sit on §synth-5-L.
+            //    (lines 2583-2584), index-by field enumeration
+            //    (line 2632), multi-writer atomic-import surface
+            //    (lines 2577-2579). All five sit on §synth-5-L.
             CollectionOrderingSortedRequiresIndexBy
             | CollectionOverflowPolicyOldestWinsRequiresOrderingInsertion
             | CollectionElementTypeNotAKind
@@ -5740,17 +5740,17 @@ impl DiagnosticCode {
             | QueueSegmentedNeedsAlloc => Some("SCE Protocol-Synthesis RFC §5.P"),
 
             // ── §synth-5-M Fragment-reassembly variant parse-time structure
-            //    validators (SCE Protocol-Synthesis RFC §synth-5-M lines 2944-2945,
+            //    validators (SCE Protocol-Synthesis RFC §synth-5-M lines 2961-2962,
             //    item C9). Both codes fire when
             //    `<sce:variant>reassembly</sce:variant>` is declared
             //    without one of its required sibling elements
-            //    (max-fragments-per-message at spec line 2688,
-            //    reassembly-timeout-ms at spec line 2689). The
+            //    (max-fragments-per-message at spec line 2705,
+            //    reassembly-timeout-ms at spec line 2706). The
             //    cross-doc / cross-link / codegen-side reassembly
             //    diagnostics are anchored below.
             MemReassemblyPoolVariantMissingMaxFragments
             | MemReassemblyPoolVariantMissingTimeout
-            // Cross-doc validators (RFC §synth-5-M lines 2946-2995).
+            // Cross-doc validators (RFC §synth-5-M lines 2963-3012).
             // The 6 cross-doc reassembly codes share §synth-5-M spec anchor.
             | MemReassemblySlotSizeBelowDeclaredMtu
             | ReassemblyMaxFragmentsInsufficientForMtu
@@ -5758,10 +5758,10 @@ impl DiagnosticCode {
             | ReassemblyUntrustedLinkBinding
             | ReassemblyTrustClassMissingOnFragmentingLink
             | ReassemblyStageCopyWcetExceedsSlotBudget
-            // Codegen self-check (RFC §synth-5-M lines 2976-2981).
+            // Codegen self-check (RFC §synth-5-M lines 2993-2998).
             | ReassemblyPeerIdNotZidOnEstablishedSession
             // Reassembly side of the listener-pair (RFC §synth-5-M
-            // lines 2982-2994). Shares §synth-5-M anchor with the
+            // lines 2999-3011). Shares §synth-5-M anchor with the
             // codegen self-check + the 6 cross-doc
             // reassembly codes.
             | MeshDeployReassemblyBindingOnUnpairedListener => {
@@ -5775,7 +5775,7 @@ impl DiagnosticCode {
             }
 
             // Multi-link concurrency contract (RFC §synth-5-N lines
-            // 3031-3062, item C10). All three codes share the §synth-5-N anchor —
+            // 3048-3079, item C10). All three codes share the §synth-5-N anchor —
             // distinct §synth-5 section from §synth-5-C (B6 link kind) and §synth-5-M
             // (reassembly variant) so the spec table-of-contents stays
             // readable.
@@ -5899,7 +5899,7 @@ impl DiagnosticCode {
             | MeshDeployPlatformClassOsMismatch => Some("SCE Mesh §14"),
 
             // ── Scheduler-capacity deploy-side anchors
-            //    (SCE Protocol-Synthesis RFC §synth-5-K lines 2423 / 2426 / 2428-9 / 2430-1).
+            //    (SCE Protocol-Synthesis RFC §synth-5-K lines 2440 / 2443 / 2445-6 / 2447-8).
             //    The stack-budget variant was renamed
             //    from the SCE-Mesh-prefix wire to the deploy-prefix
             //    wire (`deploy/worker-stack-budget-missing`); the spec
@@ -5909,9 +5909,9 @@ impl DiagnosticCode {
             | MeshDeploySchedulerCooperativeMissingSlotBudget
             | MeshDeploySchedulerCooperativeMissingKeepaliveJitterBudget
             | MeshDeploySchedulerIncompatibleWithWorkerCount
-            // §synth-5-K `links:` block (RFC §synth-5-K lines 2232-2540) +
+            // §synth-5-K `links:` block (RFC §synth-5-K lines 2249-2557) +
             // cross-doc RX-pool burst invariants (RFC §synth-5-K
-            // lines 2489-2500).
+            // lines 2506-2517).
             | MeshDeployLinkDriverUnknown
             | MeshDeployLinkMtuMissingOnFragmentingLink
             | MeshDeployLinkMtuBelowDriverFloor
@@ -5923,19 +5923,19 @@ impl DiagnosticCode {
             | MeshDeployLinkRxDispatchWorkerTickOnHighBurst
             | MeshDeployLinkDriverClassMismatch
             // pool_defaults.stage_copy_policy (RFC §synth-5-K lines
-            // 2350-2369 + 2504-2519). Three codes share §synth-5-K anchor.
+            // 2367-2386 + 2521-2536). Three codes share §synth-5-K anchor.
             | PoolStageCopyPolicyError
             | PoolStageCopyAcceptRejectedUnderForbid
             | MeshDeployStageCopyPolicyUnknown
             // Anti-flood + stateless_accept (RFC §synth-5-K lines
-            // 2272-2349 + 2449-2473). Five codes share §synth-5-K anchor.
+            // 2289-2366 + 2466-2490). Five codes share §synth-5-K anchor.
             | MeshDeploySessionArmingQuotaMissing
             | MeshDeployAcceptRateConfigMissing
             | MeshDeploySessionArmingFieldsOnNonArmingLink
             | MeshDeployStatelessAcceptRequiredOnUntrustedSource
             | MeshDeployStatelessAcceptKeyRotationShorterThanLifetime
             // Peer-table invariant (RFC §synth-5-K line
-            // 2460-2462) + extern allowlist (RFC §synth-5-K line 2466-2469).
+            // 2477-2479) + extern allowlist (RFC §synth-5-K line 2483-2486).
             | MeshDeploySessionArmingQuotaVsPeerTableInvariantViolated
             | MeshDeployStatelessAcceptExternNotWhitelisted
                 => Some("SCE Protocol-Synthesis RFC §5.K"),
@@ -5976,8 +5976,8 @@ impl DiagnosticCode {
             //    Both rejections anchor on the SCE Protocol-Synthesis RFC
             //    section that defines the no_std variant of the Rust
             //    backend; the script-engine incompatibility is line
-            //    1989 ("zero alloc dependency") and the http-send
-            //    incompatibility is line 1983 ("`sce-rust-runtime`
+            //    2006 ("zero alloc dependency") and the http-send
+            //    incompatibility is line 2000 ("`sce-rust-runtime`
             //    grows a `no_std` feature gate").
             CodegenNoStdScriptNotSupported
             | CodegenNoStdHttpNotSupported
@@ -6004,7 +6004,7 @@ impl DiagnosticCode {
             ForgeGeneratedOutputChanged => Some("SCE Protocol-Synthesis RFC §6.2.6"),
 
             // ── §synth-5-O traceability IR provenance pre-emit
-            //    guard. Spec lines 3288-3291 verbatim: "Codegen failure
+            //    guard. Spec lines 3305-3308 verbatim: "Codegen failure
             //    ... surfaced via `traceability/scxml-line-range-
             //    missing` (codegen-internal)". Anchors the diagnostic
             //    against the per-IR-node `(file_id, line, column)`
@@ -6014,9 +6014,9 @@ impl DiagnosticCode {
 
             // ── §synth-5-O symbol mangling + sourcemap contract.
             //    All 4 anchor at SCE Protocol-Synthesis RFC §synth-5-O (the same
-            //    section heading): spec lines 3055-3057
-            //    (mangling pattern), 3219-3243 (sourcemap JSON shape),
-            //    3322-3325 (source_hash byte-equality), OQ-W16 a/b
+            //    section heading): spec lines 3072-3074
+            //    (mangling pattern), 3236-3260 (sourcemap JSON shape),
+            //    3339-3342 (source_hash byte-equality), OQ-W16 a/b
             //    (escape encoding + `#[doc]` preservation).
             TraceabilityStateIdCollision
             | TraceabilitySymbolNameExceedsCIdentifierLimit
@@ -17540,7 +17540,7 @@ mod tests {
                     product: 8,
                 }
                 .into(),
-                r#"{"v":1,"id":"fnv1a:3c94c473897424b8","code":"reassembly/per-peer-quota-build-invariant-violated","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.M","message":"reassembly-variant buffer-pool 'rx_reassembly_pool' (slot_count=16) bound to machine 'mcu_node' link 'udp_listener' violates the per-peer-quota build invariant: `peer_table.capacity (2) × per_peer_quota (4) = 8` < `slot_count (16)`. RFC §5.M lines 2841-2861 — without this bound a peer storm can occupy more slots than the per-peer cap permits, silently degrading per-peer accounting into shared-pool contention. Repair: raise `peer_table.capacity` on the link's `stateless_accept`, raise `per_peer_quota` on the pool, or lower `slot_count` on the pool."}"#,
+                r#"{"v":1,"id":"fnv1a:3c94c473897424b8","code":"reassembly/per-peer-quota-build-invariant-violated","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.M","message":"reassembly-variant buffer-pool 'rx_reassembly_pool' (slot_count=16) bound to machine 'mcu_node' link 'udp_listener' violates the per-peer-quota build invariant: `peer_table.capacity (2) × per_peer_quota (4) = 8` < `slot_count (16)`. RFC §5.M lines 2858-2878 — without this bound a peer storm can occupy more slots than the per-peer cap permits, silently degrading per-peer accounting into shared-pool contention. Repair: raise `peer_table.capacity` on the link's `stateless_accept`, raise `per_peer_quota` on the pool, or lower `slot_count` on the pool."}"#,
             ),
             (
                 // RFC §synth-5-E sample-callback: on-sample subscriber on a
@@ -17733,7 +17733,7 @@ mod tests {
                 }
                 .into(),
                 // Hash placeholder — patched by byte-stability assertion.
-                r#"{"v":1,"id":"fnv1a:a8a2cabe814a473a","code":"worker/outbox-target-suffix-invalid","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.D","message":"worker 'rx_loop': <sce:outbox ref=\"session_fsm.inbx\"> declares suffix 'inbx' but the only legal suffix is 'inbox' (RFC §5.D line 895 example: `<owner>.inbox`; spec line 1998 codegen table fixes the recipient queue name to `inbox`). Replace with `session_fsm.inbox`.","actual":"session_fsm.inbx","fix":{"kind":"replace_with","to":"session_fsm.inbox"}}"#,
+                r#"{"v":1,"id":"fnv1a:a8a2cabe814a473a","code":"worker/outbox-target-suffix-invalid","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.D","message":"worker 'rx_loop': <sce:outbox ref=\"session_fsm.inbx\"> declares suffix 'inbx' but the only legal suffix is 'inbox' (RFC §5.D line 895 example: `<owner>.inbox`; spec line 2015 codegen table fixes the recipient queue name to `inbox`). Replace with `session_fsm.inbox`.","actual":"session_fsm.inbx","fix":{"kind":"replace_with","to":"session_fsm.inbox"}}"#,
             ),
             (
                 // RFC §synth-5-D line 909 C1: forge-side anchor. Per-doc
@@ -17753,7 +17753,7 @@ mod tests {
             ),
             // ── §synth-5-L Bounded-collection parse-time structure validators (item C6) ──
             (
-                // RFC §synth-5-L line 2559: sorted-by ordering with no
+                // RFC §synth-5-L line 2576: sorted-by ordering with no
                 // <sce:index-by> field — codegen has no comparator
                 // to lower. NeutralOrDeterministic, no Fix payload.
                 "forge/collection-ordering-sorted-requires-index-by",
@@ -17762,10 +17762,10 @@ mod tests {
                 }
                 .into(),
                 // Hash placeholder — byte-stability assertion patches.
-                r#"{"v":1,"id":"fnv1a:e42ff124e4f1930b","code":"collection/ordering-sorted-requires-index-by","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.L","message":"bounded-collection 'local_sub_table': <sce:ordering>sorted-by(index-by)</sce:ordering> declared without <sce:index-by field=\"...\"/>. SCE Protocol-Synthesis RFC §5.L line 2559 fixes sorted iteration to the `index-by` field; without it the codegen has no comparator to lower. Repair: add an `<sce:index-by field=\"FIELD\"/>` element naming a field of the element-type struct, or change `<sce:ordering>` to `insertion`."}"#,
+                r#"{"v":1,"id":"fnv1a:e42ff124e4f1930b","code":"collection/ordering-sorted-requires-index-by","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.L","message":"bounded-collection 'local_sub_table': <sce:ordering>sorted-by(index-by)</sce:ordering> declared without <sce:index-by field=\"...\"/>. SCE Protocol-Synthesis RFC §5.L line 2576 fixes sorted iteration to the `index-by` field; without it the codegen has no comparator to lower. Repair: add an `<sce:index-by field=\"FIELD\"/>` element naming a field of the element-type struct, or change `<sce:ordering>` to `insertion`."}"#,
             ),
             (
-                // RFC §synth-5-L line 2655: oldest-wins policy paired with
+                // RFC §synth-5-L line 2672: oldest-wins policy paired with
                 // sorted-by ordering — "oldest" has no meaning when
                 // iteration order is comparator-derived. Two equally
                 // valid repairs → NeutralOrDeterministic, no Fix.
@@ -17775,38 +17775,38 @@ mod tests {
                 }
                 .into(),
                 // Hash placeholder — byte-stability assertion patches.
-                r#"{"v":1,"id":"fnv1a:31723798e4ccd410","code":"collection/overflow-policy-oldest-wins-requires-ordering-insertion","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.L","message":"bounded-collection 'local_sub_table': <sce:on-overflow>oldest-wins</sce:on-overflow> requires <sce:ordering>insertion</sce:ordering>, but ordering is `sorted-by(index-by)`. SCE Protocol-Synthesis RFC §5.L line 2655 lists this combination as the explicit anti-pattern: `oldest-wins` presumes a temporal ordering that `sorted-by` replaces with the `index-by` field comparator. Repair: change `<sce:ordering>` to `insertion` (keeps the oldest-wins policy), or change `<sce:on-overflow>` to `reject` / `diagnostic-event`."}"#,
+                r#"{"v":1,"id":"fnv1a:31723798e4ccd410","code":"collection/overflow-policy-oldest-wins-requires-ordering-insertion","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.L","message":"bounded-collection 'local_sub_table': <sce:on-overflow>oldest-wins</sce:on-overflow> requires <sce:ordering>insertion</sce:ordering>, but ordering is `sorted-by(index-by)`. SCE Protocol-Synthesis RFC §5.L line 2672 lists this combination as the explicit anti-pattern: `oldest-wins` presumes a temporal ordering that `sorted-by` replaces with the `index-by` field comparator. Repair: change `<sce:ordering>` to `insertion` (keeps the oldest-wins policy), or change `<sce:on-overflow>` to `reject` / `diagnostic-event`."}"#,
             ),
             // ── §synth-5-M Fragment-reassembly variant parse-time structure validators (item C9) ──
             (
-                // RFC §synth-5-M line 2944: <sce:variant>reassembly with no
+                // RFC §synth-5-M line 2961: <sce:variant>reassembly with no
                 // <sce:max-fragments-per-message> sibling — codegen has
                 // no fragment-index bitmap width to lower per spec line
-                // 2688. NeutralOrDeterministic, no Fix payload.
+                // 2705. NeutralOrDeterministic, no Fix payload.
                 "forge/mem-reassembly-pool-variant-missing-max-fragments",
                 ValidationError::MemReassemblyPoolVariantMissingMaxFragments {
                     pool_name: "rx_reassembly_pool".into(),
                 }
                 .into(),
                 // Hash placeholder — byte-stability assertion patches.
-                r#"{"v":1,"id":"fnv1a:02053e3d69a3f3f4","code":"mem/reassembly-pool-variant-missing-max-fragments","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.M","message":"buffer-pool 'rx_reassembly_pool': <sce:variant>reassembly</sce:variant> declared without <sce:max-fragments-per-message>N</sce:max-fragments-per-message>. SCE Protocol-Synthesis RFC §5.M line 2688 fixes the per-slot fragment-index bitmap width to this value; without it codegen has no upper bound on the per-slot fragment-ID tracking. Repair: add an `<sce:max-fragments-per-message>N</sce:max-fragments-per-message>` element with a positive integer N derived from the wire framer's per-message maximum."}"#,
+                r#"{"v":1,"id":"fnv1a:02053e3d69a3f3f4","code":"mem/reassembly-pool-variant-missing-max-fragments","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.M","message":"buffer-pool 'rx_reassembly_pool': <sce:variant>reassembly</sce:variant> declared without <sce:max-fragments-per-message>N</sce:max-fragments-per-message>. SCE Protocol-Synthesis RFC §5.M line 2705 fixes the per-slot fragment-index bitmap width to this value; without it codegen has no upper bound on the per-slot fragment-ID tracking. Repair: add an `<sce:max-fragments-per-message>N</sce:max-fragments-per-message>` element with a positive integer N derived from the wire framer's per-message maximum."}"#,
             ),
             (
-                // RFC §synth-5-M line 2945: <sce:variant>reassembly with no
+                // RFC §synth-5-M line 2962: <sce:variant>reassembly with no
                 // <sce:reassembly-timeout-ms> sibling — the reassembly
                 // FSM has no Receiving → TimedOut edge timer per spec
-                // line 2689. NeutralOrDeterministic, no Fix payload.
+                // line 2706. NeutralOrDeterministic, no Fix payload.
                 "forge/mem-reassembly-pool-variant-missing-timeout",
                 ValidationError::MemReassemblyPoolVariantMissingTimeout {
                     pool_name: "rx_reassembly_pool".into(),
                 }
                 .into(),
                 // Hash placeholder — byte-stability assertion patches.
-                r#"{"v":1,"id":"fnv1a:1c6a61294467efab","code":"mem/reassembly-pool-variant-missing-timeout","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.M","message":"buffer-pool 'rx_reassembly_pool': <sce:variant>reassembly</sce:variant> declared without <sce:reassembly-timeout-ms>N</sce:reassembly-timeout-ms>. SCE Protocol-Synthesis RFC §5.M line 2689 fixes the per-slot deadline field to this value; without it the reassembly FSM has no `Receiving → TimedOut` edge timer (`docs/reassembly-fsm.md` §2.4.5). Repair: add an `<sce:reassembly-timeout-ms>N</sce:reassembly-timeout-ms>` element with a positive integer N (milliseconds) derived from link latency budget and acceptable hold time."}"#,
+                r#"{"v":1,"id":"fnv1a:1c6a61294467efab","code":"mem/reassembly-pool-variant-missing-timeout","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.M","message":"buffer-pool 'rx_reassembly_pool': <sce:variant>reassembly</sce:variant> declared without <sce:reassembly-timeout-ms>N</sce:reassembly-timeout-ms>. SCE Protocol-Synthesis RFC §5.M line 2706 fixes the per-slot deadline field to this value; without it the reassembly FSM has no `Receiving → TimedOut` edge timer (`docs/reassembly-fsm.md` §2.4.5). Repair: add an `<sce:reassembly-timeout-ms>N</sce:reassembly-timeout-ms>` element with a positive integer N (milliseconds) derived from link latency budget and acceptable hold time."}"#,
             ),
             // ── §synth-5-M Fragment-reassembly cross-doc validators (items C9 + C13) ──
             (
-                // RFC §synth-5-M line 2946: rx-pool slot_size < link mtu_bytes.
+                // RFC §synth-5-M line 2963: rx-pool slot_size < link mtu_bytes.
                 // NeutralOrDeterministic, no Fix payload (multi-axis
                 // repair: raise slot_size, lower mtu, bind different pool).
                 "forge/mem-reassembly-slot-size-below-declared-mtu",
@@ -17818,10 +17818,10 @@ mod tests {
                     link_name: "udp_data".into(),
                 }
                 .into(),
-                r#"{"v":1,"id":"fnv1a:eba6a0d43209c75a","code":"mem/reassembly-slot-size-below-declared-mtu","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.M","message":"buffer-pool 'rx_data_pool' is bound as RX pool for link 'udp_data' on machine 'mcu_node', but `<sce:slot-size>256</sce:slot-size>` is smaller than the link's `mtu_bytes: 512`. SCE Protocol-Synthesis RFC §5.M line 2946 — the slot cannot admit a single full-MTU datagram, so even the non-fragmented happy path fails. Repair: raise `<sce:slot-size>` on pool 'rx_data_pool' to >= 512, lower `mtu_bytes` on link 'udp_data', or bind a different (larger) pool.","expected":["512"],"actual":"256"}"#,
+                r#"{"v":1,"id":"fnv1a:eba6a0d43209c75a","code":"mem/reassembly-slot-size-below-declared-mtu","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.M","message":"buffer-pool 'rx_data_pool' is bound as RX pool for link 'udp_data' on machine 'mcu_node', but `<sce:slot-size>256</sce:slot-size>` is smaller than the link's `mtu_bytes: 512`. SCE Protocol-Synthesis RFC §5.M line 2963 — the slot cannot admit a single full-MTU datagram, so even the non-fragmented happy path fails. Repair: raise `<sce:slot-size>` on pool 'rx_data_pool' to >= 512, lower `mtu_bytes` on link 'udp_data', or bind a different (larger) pool.","expected":["512"],"actual":"256"}"#,
             ),
             (
-                // RFC §synth-5-M line 2947-2949: reassembly slot_size < max-fragments × mtu.
+                // RFC §synth-5-M line 2964-2966: reassembly slot_size < max-fragments × mtu.
                 // Hard error; multi-axis repair (raise slot_size / lower
                 // max-fragments / lower mtu). NeutralOrDeterministic.
                 "forge/reassembly-max-fragments-insufficient-for-mtu",
@@ -17835,10 +17835,10 @@ mod tests {
                     link_name: "udp_data".into(),
                 }
                 .into(),
-                r#"{"v":1,"id":"fnv1a:3460f145fdcb9f41","code":"reassembly/max-fragments-insufficient-for-mtu","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.M","message":"reassembly-variant buffer-pool 'rx_reassembly_pool' is bound to link 'udp_data' on machine 'mcu_node', but `<sce:slot-size>1024</sce:slot-size>` cannot hold the worst-case reassembled message: `<sce:max-fragments-per-message>8</sce:max-fragments-per-message> × link.mtu_bytes (512) = 4096` bytes required. SCE Protocol-Synthesis RFC §5.M line 2947-2949 verbatim: `slot_size >= max-fragments-per-message × mtu_bytes` — worst-case message must complete reassembly within declared bounds. Repair: raise `<sce:slot-size>` on pool 'rx_reassembly_pool' to >= 4096, lower `<sce:max-fragments-per-message>`, or lower link `mtu_bytes`.","expected":["4096"],"actual":"1024"}"#,
+                r#"{"v":1,"id":"fnv1a:3460f145fdcb9f41","code":"reassembly/max-fragments-insufficient-for-mtu","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.M","message":"reassembly-variant buffer-pool 'rx_reassembly_pool' is bound to link 'udp_data' on machine 'mcu_node', but `<sce:slot-size>1024</sce:slot-size>` cannot hold the worst-case reassembled message: `<sce:max-fragments-per-message>8</sce:max-fragments-per-message> × link.mtu_bytes (512) = 4096` bytes required. SCE Protocol-Synthesis RFC §5.M line 2964-2966 verbatim: `slot_size >= max-fragments-per-message × mtu_bytes` — worst-case message must complete reassembly within declared bounds. Repair: raise `<sce:slot-size>` on pool 'rx_reassembly_pool' to >= 4096, lower `<sce:max-fragments-per-message>`, or lower link `mtu_bytes`.","expected":["4096"],"actual":"1024"}"#,
             ),
             (
-                // RFC §synth-5-M line 2950-2952: expected_p99 vs rx_pool slot_size
+                // RFC §synth-5-M line 2967-2969: expected_p99 vs rx_pool slot_size
                 // implies > 25% stage-copy rate. Warning (multi-axis repair).
                 // NeutralOrDeterministic.
                 "forge/reassembly-expected-fragmentation-rate-high",
@@ -17851,10 +17851,10 @@ mod tests {
                     link_name: "udp_data".into(),
                 }
                 .into(),
-                r#"{"v":1,"id":"fnv1a:79cd242c82f712e0","code":"reassembly/expected-fragmentation-rate-high","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.M","message":"link 'udp_data' on machine 'mcu_node': `expected_p99_bytes: 1024` exceeds RX pool 'rx_data_pool' `<sce:slot-size>700</sce:slot-size>` by more than the 25% default stage-copy threshold (rate = 31%). SCE Protocol-Synthesis RFC §5.M line 2950-2952 — `(expected_p99_bytes - rx_pool.slot_size) / expected_p99_bytes > 0.25` triggers the warning. Repair: raise `<sce:slot-size>` on pool 'rx_data_pool', lower `expected_p99_bytes` (with justification), or add `<sce:accept-stage-copy-rate>` on the link source.","expected":["25"],"actual":"31"}"#,
+                r#"{"v":1,"id":"fnv1a:79cd242c82f712e0","code":"reassembly/expected-fragmentation-rate-high","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.M","message":"link 'udp_data' on machine 'mcu_node': `expected_p99_bytes: 1024` exceeds RX pool 'rx_data_pool' `<sce:slot-size>700</sce:slot-size>` by more than the 25% default stage-copy threshold (rate = 31%). SCE Protocol-Synthesis RFC §5.M line 2967-2969 — `(expected_p99_bytes - rx_pool.slot_size) / expected_p99_bytes > 0.25` triggers the warning. Repair: raise `<sce:slot-size>` on pool 'rx_data_pool', lower `expected_p99_bytes` (with justification), or add `<sce:accept-stage-copy-rate>` on the link source.","expected":["25"],"actual":"31"}"#,
             ),
             (
-                // RFC §synth-5-M line 2964-2969: reassembly pool bound to a
+                // RFC §synth-5-M line 2981-2986: reassembly pool bound to a
                 // link with trust_class != established_session. Hard error.
                 // NeutralOrDeterministic (two valid
                 // repairs: change trust_class OR remove binding).
@@ -17866,10 +17866,10 @@ mod tests {
                     link_name: "udp_listener".into(),
                 }
                 .into(),
-                r#"{"v":1,"id":"fnv1a:9f94349333d3b9ad","code":"reassembly/untrusted-link-binding","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.M","message":"reassembly-variant buffer-pool 'rx_reassembly_pool' is bound to link 'udp_listener' on machine 'mcu_node', but the link declares `trust_class: session_arming`. SCE Protocol-Synthesis RFC §5.M line 2964-2969 — only `trust_class: established_session` links may carry fragmented traffic; reassembly on `untrusted` / `session_arming` links exposes the per-peer quota space to source-IP spoofing. Repair: change link 'udp_listener' to `trust_class: established_session` (only if the link is in fact post-handshake), or remove the reassembly-pool binding.","actual":"session_arming"}"#,
+                r#"{"v":1,"id":"fnv1a:9f94349333d3b9ad","code":"reassembly/untrusted-link-binding","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.M","message":"reassembly-variant buffer-pool 'rx_reassembly_pool' is bound to link 'udp_listener' on machine 'mcu_node', but the link declares `trust_class: session_arming`. SCE Protocol-Synthesis RFC §5.M line 2981-2986 — only `trust_class: established_session` links may carry fragmented traffic; reassembly on `untrusted` / `session_arming` links exposes the per-peer quota space to source-IP spoofing. Repair: change link 'udp_listener' to `trust_class: established_session` (only if the link is in fact post-handshake), or remove the reassembly-pool binding.","actual":"session_arming"}"#,
             ),
             (
-                // RFC §synth-5-M line 2970-2975: domain_attrs absent on a
+                // RFC §synth-5-M line 2987-2992: domain_attrs absent on a
                 // link with reassembly-pool binding. Hard error.
                 // NeutralOrDeterministic (two valid repairs).
                 "forge/reassembly-trust-class-missing-on-fragmenting-link",
@@ -17879,10 +17879,10 @@ mod tests {
                     link_name: "udp_data".into(),
                 }
                 .into(),
-                r#"{"v":1,"id":"fnv1a:d09ad5b8d7cdc514","code":"reassembly/trust-class-missing-on-fragmenting-link","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.M","message":"reassembly-variant buffer-pool 'rx_reassembly_pool' is bound to link 'udp_data' on machine 'mcu_node', but the link does not declare `domain_attrs.trust_class`. SCE Protocol-Synthesis RFC §5.M line 2970-2975 — build cannot decide whether the binding is safe without a declared trust class. Repair: declare `domain_attrs: { trust_class: established_session }` on link 'udp_data' (data-plane links), or remove the reassembly-pool binding (control-plane links)."}"#,
+                r#"{"v":1,"id":"fnv1a:d09ad5b8d7cdc514","code":"reassembly/trust-class-missing-on-fragmenting-link","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.M","message":"reassembly-variant buffer-pool 'rx_reassembly_pool' is bound to link 'udp_data' on machine 'mcu_node', but the link does not declare `domain_attrs.trust_class`. SCE Protocol-Synthesis RFC §5.M line 2987-2992 — build cannot decide whether the binding is safe without a declared trust class. Repair: declare `domain_attrs: { trust_class: established_session }` on link 'udp_data' (data-plane links), or remove the reassembly-pool binding (control-plane links)."}"#,
             ),
             (
-                // RFC §synth-5-M line 2995-2999: stage-copy WCET vs slot budget.
+                // RFC §synth-5-M line 3012-3016: stage-copy WCET vs slot budget.
                 // NeutralOrDeterministic (multi-axis repair).
                 "forge/reassembly-stage-copy-wcet-exceeds-slot-budget",
                 ValidationError::ReassemblyStageCopyWcetExceedsSlotBudget {
@@ -17895,10 +17895,10 @@ mod tests {
                     stage_copy_wcet_us: 1365,
                 }
                 .into(),
-                r#"{"v":1,"id":"fnv1a:c41a9b3397849183","code":"reassembly/stage-copy-wcet-exceeds-slot-budget","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.M","message":"link 'udp_data' on machine 'mcu_node': stage-copy WCET (1365 µs) exceeds `scheduler.worker_slot_budget_us: 200`. SCE Protocol-Synthesis RFC §5.M line 2995-2999 — `expected_p99_bytes (16384) × memcpy_cycles_per_byte (4) / clock_freq_mhz (48) > worker_slot_budget_us`. The stage copy alone starves Keepalive and parallel-region timers (ARCHITECTURE §9.3 + §3.4). Repair: raise `worker_slot_budget_us` (and re-validate every algorithm), lower `expected_p99_bytes` so stage copy is never invoked at that size, or raise the bound pool's `<sce:slot-size>` to absorb p99 without invoking stage copy.","expected":["200"],"actual":"1365"}"#,
+                r#"{"v":1,"id":"fnv1a:c41a9b3397849183","code":"reassembly/stage-copy-wcet-exceeds-slot-budget","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.M","message":"link 'udp_data' on machine 'mcu_node': stage-copy WCET (1365 µs) exceeds `scheduler.worker_slot_budget_us: 200`. SCE Protocol-Synthesis RFC §5.M line 3012-3016 — `expected_p99_bytes (16384) × memcpy_cycles_per_byte (4) / clock_freq_mhz (48) > worker_slot_budget_us`. The stage copy alone starves Keepalive and parallel-region timers (ARCHITECTURE §9.3 + §3.4). Repair: raise `worker_slot_budget_us` (and re-validate every algorithm), lower `expected_p99_bytes` so stage copy is never invoked at that size, or raise the bound pool's `<sce:slot-size>` to absorb p99 without invoking stage copy.","expected":["200"],"actual":"1365"}"#,
             ),
             (
-                // RFC §synth-5-M line 2976-2981: codegen self-check —
+                // RFC §synth-5-M line 2993-2998: codegen self-check —
                 // reassembly variant must emit ZID-shaped per-slot
                 // peer-id. NeutralOrDeterministic; pure template-
                 // regression guard (mirrors
@@ -17909,7 +17909,7 @@ mod tests {
                     language: "rust".into(),
                 }
                 .into(),
-                r#"{"v":1,"id":"fnv1a:c88b0fe4fe0b1ff7","code":"reassembly/peer-id-not-zid-on-established-session","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.M","message":"reassembly-variant buffer-pool 'rx_reassembly_pool' (rust backend): emitted per-slot peer-id is not the 16-byte ZID signature required for `trust_class: established_session` bindings. SCE Protocol-Synthesis RFC §5.M line 2976-2981 — codegen invariant violation: per-peer quota check must use the handshake-derived ZID as the peer key, not the wire source address (defends against UDP source-IP spoofing on `established_session` links). In well-formed templates the reassembly variant always emits the 16-byte ZID typedef (the cross-doc validator `reassembly/untrusted-link-binding` gates non-`established_session` bindings upstream), so this diagnostic fires only on template regression; report at https://github.com/newmassrael/scxml-core-engine/issues"}"#,
+                r#"{"v":1,"id":"fnv1a:c88b0fe4fe0b1ff7","code":"reassembly/peer-id-not-zid-on-established-session","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.M","message":"reassembly-variant buffer-pool 'rx_reassembly_pool' (rust backend): emitted per-slot peer-id is not the 16-byte ZID signature required for `trust_class: established_session` bindings. SCE Protocol-Synthesis RFC §5.M line 2993-2998 — codegen invariant violation: per-peer quota check must use the handshake-derived ZID as the peer key, not the wire source address (defends against UDP source-IP spoofing on `established_session` links). In well-formed templates the reassembly variant always emits the 16-byte ZID typedef (the cross-doc validator `reassembly/untrusted-link-binding` gates non-`established_session` bindings upstream), so this diagnostic fires only on template regression; report at https://github.com/newmassrael/scxml-core-engine/issues"}"#,
             ),
             (
                 // RFC §synth-5-C lines 849-856: codegen self-check —
@@ -17927,7 +17927,7 @@ mod tests {
                 r#"{"v":1,"id":"fnv1a:1018399a1345bb35","code":"link/listener-link-not-paired-with-established-sibling","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.C","message":"link 'udp_listener' (rust backend): listener-link sibling emission missing the `established_session` half. SCE Protocol-Synthesis RFC §5.C lines 849-856 — codegen invariant violation: every `session_arming` listener must emit its paired `established_session` sibling so per-peer dispatch retains a stable codegen-time identity (re-introduces OQ-W22 if dropped). In well-formed templates the diagnostic never fires (the per-language link template emits both halves unconditionally when `listener_links` contains this name); report at https://github.com/newmassrael/scxml-core-engine/issues"}"#,
             ),
             (
-                // RFC §synth-5-M lines 2982-2994: reassembly binding on
+                // RFC §synth-5-M lines 2999-3011: reassembly binding on
                 // session_arming link without paired sibling.
                 // NeutralOrDeterministic; two valid repair paths under
                 // the explicit-role contract (declare explicit role on both sides
@@ -17940,10 +17940,10 @@ mod tests {
                 }
                 .into(),
                 // Hash placeholder — patched by byte-stability assertion.
-                r#"{"v":1,"id":"fnv1a:c9d90099f8ed9a01","code":"reassembly/binding-on-unpaired-listener","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.M","message":"reassembly-variant buffer-pool 'rx_reassembly_pool' is bound to link 'udp_listener' on machine 'mcu_node'; the link declares `trust_class: session_arming` but its machine source SCXML did not pair with a listener-role declaration (deploy `role: listener` + SCXML `<sce:session-role kind=\"accept-side\"/>`), so codegen cannot synthesize the paired `established_session` sibling. SCE Protocol-Synthesis RFC §5.M lines 2982-2994 — only listeners (the explicit deploy/SCXML role pair) auto-rebind a `session_arming` reassembly binding to the `established_session` sibling; without that pairing the binding has no valid landing site. Repair: declare `role: listener` on the deploy link AND add `<sce:session-role kind=\"accept-side\"/>` to machine 'mcu_node's source SCXML (making link 'udp_listener' a real listener so the sibling auto-synthesizes), or remove the reassembly-pool binding from link 'udp_listener'."}"#,
+                r#"{"v":1,"id":"fnv1a:c9d90099f8ed9a01","code":"reassembly/binding-on-unpaired-listener","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.M","message":"reassembly-variant buffer-pool 'rx_reassembly_pool' is bound to link 'udp_listener' on machine 'mcu_node'; the link declares `trust_class: session_arming` but its machine source SCXML did not pair with a listener-role declaration (deploy `role: listener` + SCXML `<sce:session-role kind=\"accept-side\"/>`), so codegen cannot synthesize the paired `established_session` sibling. SCE Protocol-Synthesis RFC §5.M lines 2999-3011 — only listeners (the explicit deploy/SCXML role pair) auto-rebind a `session_arming` reassembly binding to the `established_session` sibling; without that pairing the binding has no valid landing site. Repair: declare `role: listener` on the deploy link AND add `<sce:session-role kind=\"accept-side\"/>` to machine 'mcu_node's source SCXML (making link 'udp_listener' a real listener so the sibling auto-synthesizes), or remove the reassembly-pool binding from link 'udp_listener'."}"#,
             ),
             (
-                // RFC §synth-5-N line 3062: cross-doc link has inbound
+                // RFC §synth-5-N line 3079: cross-doc link has inbound
                 // events but no FSM event-queue capacity reaches it.
                 // NeutralOrDeterministic — two-axis repair (per-
                 // instance sce:capacity vs per-machine
@@ -17955,11 +17955,11 @@ mod tests {
                     inbound_event_count: 3,
                 }
                 .into(),
-                r#"{"v":1,"id":"fnv1a:d927379bfa06a12a","code":"link/inbound-event-queue-unsized","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.N","message":"link 'udp_listener' on machine 'mcu_node': declares 3 inbound event(s) but no downstream FSM event-queue capacity is bound. SCE Protocol-Synthesis RFC §5.N line 3062 — link declared but downstream FSM inbox depth unset. Repair: add `<scxml sce:capacity=\"N\">` to machine 'mcu_node's source SCXML (per-instance), or add `scheduler.default_event_queue_capacity: N` under `machines.mcu_node` (per-machine fallback).","actual":"3"}"#,
+                r#"{"v":1,"id":"fnv1a:d927379bfa06a12a","code":"link/inbound-event-queue-unsized","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.N","message":"link 'udp_listener' on machine 'mcu_node': declares 3 inbound event(s) but no downstream FSM event-queue capacity is bound. SCE Protocol-Synthesis RFC §5.N line 3079 — link declared but downstream FSM inbox depth unset. Repair: add `<scxml sce:capacity=\"N\">` to machine 'mcu_node's source SCXML (per-instance), or add `scheduler.default_event_queue_capacity: N` under `machines.mcu_node` (per-machine fallback).","actual":"3"}"#,
             ),
             // ── §synth-5-K stage-copy policy promotion + opt-out rejection ──
             (
-                // RFC §synth-5-K line 2504-2511: warning promoted to hard error.
+                // RFC §synth-5-K line 2521-2528: warning promoted to hard error.
                 // NeutralOrDeterministic; multi-axis repair.
                 "forge/pool-stage-copy-policy-error",
                 ValidationError::PoolStageCopyPolicyError {
@@ -17972,10 +17972,10 @@ mod tests {
                     policy: "error".into(),
                 }
                 .into(),
-                r#"{"v":1,"id":"fnv1a:c91f1db81740d284","code":"pool/stage-copy-policy-error","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.K","message":"link 'udp_data' on machine 'mcu_node': `expected_p99_bytes: 1024` vs RX pool 'rx_data_pool' `<sce:slot-size>700</sce:slot-size>` triggers stage-copy rate 31% (> 25% threshold), promoted to hard error under `pool_defaults.stage_copy_policy: error`. SCE Protocol-Synthesis RFC §5.K line 2504-2511 — author resolution: raise `<sce:slot-size>` on pool 'rx_data_pool', lower `expected_p99_bytes`, or add `<sce:accept-stage-copy-rate>` on link 'udp_data' (last option unavailable under `forbid`).","expected":["25"],"actual":"31"}"#,
+                r#"{"v":1,"id":"fnv1a:c91f1db81740d284","code":"pool/stage-copy-policy-error","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.K","message":"link 'udp_data' on machine 'mcu_node': `expected_p99_bytes: 1024` vs RX pool 'rx_data_pool' `<sce:slot-size>700</sce:slot-size>` triggers stage-copy rate 31% (> 25% threshold), promoted to hard error under `pool_defaults.stage_copy_policy: error`. SCE Protocol-Synthesis RFC §5.K line 2521-2528 — author resolution: raise `<sce:slot-size>` on pool 'rx_data_pool', lower `expected_p99_bytes`, or add `<sce:accept-stage-copy-rate>` on link 'udp_data' (last option unavailable under `forbid`).","expected":["25"],"actual":"31"}"#,
             ),
             (
-                // RFC §synth-5-K line 2512-2516: forbid rejects the opt-out outright.
+                // RFC §synth-5-K line 2529-2533: forbid rejects the opt-out outright.
                 // NeutralOrDeterministic; two valid repair paths.
                 "forge/pool-stage-copy-accept-rejected-under-forbid",
                 ValidationError::PoolStageCopyAcceptRejectedUnderForbid {
@@ -17983,11 +17983,11 @@ mod tests {
                     link_name: "udp_data".into(),
                 }
                 .into(),
-                r#"{"v":1,"id":"fnv1a:c4ce58defa7ffd7f","code":"pool/stage-copy-accept-rejected-under-forbid","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.K","message":"link 'udp_data' on machine 'mcu_node': `<sce:accept-stage-copy-rate>` declared but `pool_defaults.stage_copy_policy: forbid` rejects the opt-out outright. SCE Protocol-Synthesis RFC §5.K line 2512-2516 — only structural fixes (raise `<sce:slot-size>` or lower `expected_p99_bytes`) are accepted under `forbid`. Repair: remove `<sce:accept-stage-copy-rate>` from link 'udp_data', or change `pool_defaults.stage_copy_policy` to `error` (which permits the opt-out).","actual":"accept-stage-copy-rate"}"#,
+                r#"{"v":1,"id":"fnv1a:c4ce58defa7ffd7f","code":"pool/stage-copy-accept-rejected-under-forbid","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.K","message":"link 'udp_data' on machine 'mcu_node': `<sce:accept-stage-copy-rate>` declared but `pool_defaults.stage_copy_policy: forbid` rejects the opt-out outright. SCE Protocol-Synthesis RFC §5.K line 2529-2533 — only structural fixes (raise `<sce:slot-size>` or lower `expected_p99_bytes`) are accepted under `forbid`. Repair: remove `<sce:accept-stage-copy-rate>` from link 'udp_data', or change `pool_defaults.stage_copy_policy` to `error` (which permits the opt-out).","actual":"accept-stage-copy-rate"}"#,
             ),
             // ── §synth-5-L Bounded-collection cross-doc resolution (item C6) ──
             (
-                // RFC §synth-5-L lines 2566-2567: element-type body text does
+                // RFC §synth-5-L lines 2583-2584: element-type body text does
                 // not resolve to a codec-kind struct or procedure-kind
                 // state record. FixCarriesCandidates — sorted codec +
                 // procedure name union rides Fix::ReplaceOneOf.
@@ -18002,10 +18002,10 @@ mod tests {
                 }
                 .into(),
                 // Hash placeholder — patched by byte-stability assertion.
-                r#"{"v":1,"id":"fnv1a:653bda4f395fa2f4","code":"collection/element-type-not-a-kind","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.L","message":"bounded-collection 'local_sub_table': <sce:element-type>subscrription_entry</sce:element-type> does not name a codec-kind struct or procedure-kind state record in this build. SCE Protocol-Synthesis RFC §5.L line 2566-2567 — element types must reference another forge kind by name (codec for byte-encoded structs, procedure for stateful records). Declare the element type as a separate `.scxml` document (codec: `<scxml sce:kind=\"codec\" name=\"subscrription_entry\">`; procedure: `<scxml sce:kind=\"procedure\" name=\"subscrription_entry\">`), or replace the body text with one of the registered candidates: router_handle, subscription_entry.","actual":"subscrription_entry","fix":{"kind":"replace_one_of","candidates":["router_handle","subscription_entry"]}}"#,
+                r#"{"v":1,"id":"fnv1a:653bda4f395fa2f4","code":"collection/element-type-not-a-kind","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.L","message":"bounded-collection 'local_sub_table': <sce:element-type>subscrription_entry</sce:element-type> does not name a codec-kind struct or procedure-kind state record in this build. SCE Protocol-Synthesis RFC §5.L line 2583-2584 — element types must reference another forge kind by name (codec for byte-encoded structs, procedure for stateful records). Declare the element type as a separate `.scxml` document (codec: `<scxml sce:kind=\"codec\" name=\"subscrription_entry\">`; procedure: `<scxml sce:kind=\"procedure\" name=\"subscrription_entry\">`), or replace the body text with one of the registered candidates: router_handle, subscription_entry.","actual":"subscrription_entry","fix":{"kind":"replace_one_of","candidates":["router_handle","subscription_entry"]}}"#,
             ),
             (
-                // RFC §synth-5-L line 2615: index-by field absent from the
+                // RFC §synth-5-L line 2632: index-by field absent from the
                 // resolved element-type struct (codec.fields[].id or
                 // procedure.inputs[].id + internals[].id enumeration).
                 // FixCarriesCandidates over the sorted field name list.
@@ -18022,10 +18022,10 @@ mod tests {
                 }
                 .into(),
                 // Hash placeholder — patched by byte-stability assertion.
-                r#"{"v":1,"id":"fnv1a:4a9fd47c8aae2381","code":"collection/index-by-field-missing","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.L","message":"bounded-collection 'local_sub_table': <sce:index-by field=\"key_id\"/> names a field that does not exist on element-type 'subscription_entry' (codec kind). SCE Protocol-Synthesis RFC §5.L line 2615 — the `index-by` field enables `find_by_index(IndexKey)` and must name an actual struct field of the element type. Replace `field=\"key_id\"` with one of the subscription_entry's declared fields: callback_id, key_expr_id.","actual":"key_id","fix":{"kind":"replace_one_of","candidates":["callback_id","key_expr_id"]}}"#,
+                r#"{"v":1,"id":"fnv1a:4a9fd47c8aae2381","code":"collection/index-by-field-missing","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.L","message":"bounded-collection 'local_sub_table': <sce:index-by field=\"key_id\"/> names a field that does not exist on element-type 'subscription_entry' (codec kind). SCE Protocol-Synthesis RFC §5.L line 2632 — the `index-by` field enables `find_by_index(IndexKey)` and must name an actual struct field of the element type. Replace `field=\"key_id\"` with one of the subscription_entry's declared fields: callback_id, key_expr_id.","actual":"key_id","fix":{"kind":"replace_one_of","candidates":["callback_id","key_expr_id"]}}"#,
             ),
             (
-                // RFC §synth-5-L lines 2560-2562: multi-writer concurrency
+                // RFC §synth-5-L lines 2577-2579: multi-writer concurrency
                 // declared without any §synth-5-I atomic intrinsic imported
                 // via `<sce:extern>` anywhere in the build. No closed
                 // candidate set — the C4 baseline atomic family is too
@@ -18037,11 +18037,11 @@ mod tests {
                 }
                 .into(),
                 // Hash placeholder — patched by byte-stability assertion.
-                r#"{"v":1,"id":"fnv1a:b944cb27eabbfac8","code":"collection/multi-writer-without-atomics","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.L","message":"bounded-collection 'local_sub_table': <sce:concurrency>multi-writer</sce:concurrency> requires at least one §5.I atomic intrinsic to be declared via <sce:extern> somewhere in this build. SCE Protocol-Synthesis RFC §5.L lines 2560-2562 — multi-writer codegen lowers to acquire/release atomics on head/tail; the build's <sce:extern> trust-surface must acknowledge atomic intrinsics for codegen to emit them. Repair: either declare an atomic intrinsic via <sce:extern> (e.g. `<sce:extern name=\"sce_atomic_load_acquire_u32\" sig=\"(*const u32) -> u32\" abi=\"c\"/>` in any forge doc in this build), or change `<sce:concurrency>` to `single-writer`."}"#,
+                r#"{"v":1,"id":"fnv1a:b944cb27eabbfac8","code":"collection/multi-writer-without-atomics","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.L","message":"bounded-collection 'local_sub_table': <sce:concurrency>multi-writer</sce:concurrency> requires at least one §5.I atomic intrinsic to be declared via <sce:extern> somewhere in this build. SCE Protocol-Synthesis RFC §5.L lines 2577-2579 — multi-writer codegen lowers to acquire/release atomics on head/tail; the build's <sce:extern> trust-surface must acknowledge atomic intrinsics for codegen to emit them. Repair: either declare an atomic intrinsic via <sce:extern> (e.g. `<sce:extern name=\"sce_atomic_load_acquire_u32\" sig=\"(*const u32) -> u32\" abi=\"c\"/>` in any forge doc in this build), or change `<sce:concurrency>` to `single-writer`."}"#,
             ),
             // ── §synth-5-L Bounded-collection deploy-time capacity resolution (item C6) ──
             (
-                // RFC §synth-5-L lines 2583-2585: `<sce:capacity source="deploy"
+                // RFC §synth-5-L lines 2600-2602: `<sce:capacity source="deploy"
                 // key=…/>` references an undeclared limit under
                 // `machines.<machine>.limits:`. FixCarriesCandidates —
                 // sorted declared limit names ride Fix::ReplaceOneOf.
@@ -18058,11 +18058,11 @@ mod tests {
                 }
                 .into(),
                 // Hash placeholder — patched by byte-stability assertion.
-                r#"{"v":1,"id":"fnv1a:4604decf96012397","code":"collection/capacity-unresolved","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.L","message":"bounded-collection 'local_sub_table': <sce:capacity source=\"deploy\" key=\"machines.mcu_node.limits.local_subscriptions\"/> references limit 'local_subscriptions' on machine 'mcu_node', but deploy.yaml does not declare `machines.mcu_node.limits.local_subscriptions`. SCE Protocol-Synthesis RFC §5.L lines 2583-2585 — `<sce:capacity source=\"deploy\">` resolves at codegen time to a per-language compile-time constant from `machines.<machine>.limits.<limit>:`; an unresolved limit blocks emission. Repair: declare `local_subscriptions: <count>` under `machines.mcu_node.limits:` in deploy.yaml (declared limits today: in_flight_reassembly, subscription_table), or switch the BC's `<sce:capacity>` to `const=\"N\"`.","actual":"machines.mcu_node.limits.local_subscriptions","fix":{"kind":"replace_one_of","candidates":["in_flight_reassembly","subscription_table"]}}"#,
+                r#"{"v":1,"id":"fnv1a:4604decf96012397","code":"collection/capacity-unresolved","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.L","message":"bounded-collection 'local_sub_table': <sce:capacity source=\"deploy\" key=\"machines.mcu_node.limits.local_subscriptions\"/> references limit 'local_subscriptions' on machine 'mcu_node', but deploy.yaml does not declare `machines.mcu_node.limits.local_subscriptions`. SCE Protocol-Synthesis RFC §5.L lines 2600-2602 — `<sce:capacity source=\"deploy\">` resolves at codegen time to a per-language compile-time constant from `machines.<machine>.limits.<limit>:`; an unresolved limit blocks emission. Repair: declare `local_subscriptions: <count>` under `machines.mcu_node.limits:` in deploy.yaml (declared limits today: in_flight_reassembly, subscription_table), or switch the BC's `<sce:capacity>` to `const=\"N\"`.","actual":"machines.mcu_node.limits.local_subscriptions","fix":{"kind":"replace_one_of","candidates":["in_flight_reassembly","subscription_table"]}}"#,
             ),
             // ── §synth-5-I `<sce:extern>` whitelisted intrinsic registry ──
             (
-                // RFC §synth-5-I line 1847: symbol absent from the §synth-5-I baseline
+                // RFC §synth-5-I line 1864: symbol absent from the §synth-5-I baseline
                 // registry. Closest-match candidates ride `Fix::ReplaceOneOf`
                 // so authors see suggestions without paging through the
                 // 101-symbol baseline.
@@ -18079,7 +18079,7 @@ mod tests {
                 r#"{"v":1,"id":"fnv1a:173e706863ec82de","code":"extern/symbol-not-in-whitelist","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.I","message":"<sce:extern name=\"sce_atomic_compare_exchange_u32\"> references a symbol that is not on the §5.I baseline whitelist. Choose a registry-listed name (closest matches: sce_atomic_cas_strong_acq_rel_u32, sce_atomic_cas_weak_acq_rel_u32) or extend the whitelist via a target plugin (deploy.yaml `extern_symbols.target_plugin`).","actual":"sce_atomic_compare_exchange_u32","fix":{"kind":"replace_one_of","candidates":["sce_atomic_cas_strong_acq_rel_u32","sce_atomic_cas_weak_acq_rel_u32"]}}"#,
             ),
             (
-                // RFC §synth-5-I line 1848: ABI mismatch — closed two-element
+                // RFC §synth-5-I line 1865: ABI mismatch — closed two-element
                 // repair set [`c`, `rust`] rides `Fix::ReplaceOneOf`.
                 "forge/extern-abi-mismatch",
                 ValidationError::ExternAbiMismatch {
@@ -18092,7 +18092,7 @@ mod tests {
                 r#"{"v":1,"id":"fnv1a:c41d4f3a5258039c","code":"extern/abi-mismatch","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.I","message":"<sce:extern name=\"sce_atomic_load_acquire_u32\" abi=\"rust\"> uses a non-canonical ABI; the registry entry requires `abi=\"c\"`. The accepted set is [\"c\", \"rust\"].","actual":"rust","fix":{"kind":"replace_with","to":"c"}}"#,
             ),
             (
-                // RFC §synth-5-I line 1849: signature mismatch — `Fix::ReplaceWith`
+                // RFC §synth-5-I line 1866: signature mismatch — `Fix::ReplaceWith`
                 // carries the canonical sig (registry is source of truth).
                 "forge/extern-signature-mismatch",
                 ValidationError::ExternSignatureMismatch {
@@ -18105,7 +18105,7 @@ mod tests {
                 r#"{"v":1,"id":"fnv1a:36a8a1a0fbe59da6","code":"extern/signature-mismatch","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.I","message":"<sce:extern name=\"sce_atomic_load_acquire_u32\" sig=\"(*const u32) -> u64\"> declares a signature that does not match the registry entry. Replace with `sig=\"(*const u32) -> u32\"`.","actual":"(*const u32) -> u64","fix":{"kind":"replace_with","to":"(*const u32) -> u32"}}"#,
             ),
             (
-                // RFC §synth-5-I line 1850: atomic-family base without ordering
+                // RFC §synth-5-I line 1867: atomic-family base without ordering
                 // suffix (e.g. `sce_atomic_load`). Suffix-bearing
                 // completions ride `Fix::ReplaceOneOf`.
                 "forge/extern-ordering-unspecified",
@@ -18121,7 +18121,7 @@ mod tests {
                 r#"{"v":1,"id":"fnv1a:4e511900e9aed2c8","code":"extern/ordering-unspecified","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.I","message":"<sce:extern name=\"sce_atomic_load\"> is an atomic-family base without an explicit ordering + width suffix. Pick one of: sce_atomic_load_acquire_u32, sce_atomic_load_relaxed_u32.","actual":"sce_atomic_load","fix":{"kind":"replace_one_of","candidates":["sce_atomic_load_acquire_u32","sce_atomic_load_relaxed_u32"]}}"#,
             ),
             (
-                // RFC §synth-5-I line 1852: target plugin redefines
+                // RFC §synth-5-I line 1869: target plugin redefines
                 // a baseline whitelist symbol. Additive-
                 // composition rule — plugins extend, never override.
                 // Repair is non-algorithmic (`fix: None`); plugin author
@@ -19388,7 +19388,7 @@ mod tests {
                 r#"{"v":1,"id":"fnv1a:e2582bd483bbf621","code":"algorithm/return-missing","stage":"validation","spec":"SCE Protocol-Synthesis RFC §5.A","message":"algorithm: signature declares return type but a path reaches the end of the body without <sce:return>"}"#,
             ),
             // ── C7-lowering: algorithm-over-BC dispatch goldens
-            //    (RFC §synth-5-A line 311 + §synth-5-L lines 2611-2618 + 2642-2647).
+            //    (RFC §synth-5-A line 311 + §synth-5-L lines 2628-2635 + 2659-2664).
             //    Hash placeholders — patched by byte-stability assertion.
             (
                 "forge/algorithm-foreach-source-not-iterable",
@@ -21484,7 +21484,7 @@ mod tests {
                     machine: "mcu_node".into(),
                 }
                 .into(),
-                r#"{"v":1,"id":"fnv1a:936f4785a68e36b5","code":"deploy/worker-stack-budget-missing","stage":"mesh-deploy","spec":"SCE Protocol-Synthesis RFC §5.K","message":"machine 'mcu_node': scheduler.kind 'cooperative' requires scheduler.worker_stack_budget (bytes). SCE Protocol-Synthesis RFC §5.K line 2426 (`deploy/worker-stack-budget-missing`) — cooperative drives the `<send>` queue inside a fixed stack frame; a missing budget would let TLV-decode recursion silently overflow. Repair: add `worker_stack_budget: <bytes>` under `scheduler:` (e.g. 4096), or change `kind:` to `tokio` / `rt` to inherit the host runtime's stack defaults.","actual":"mcu_node"}"#,
+                r#"{"v":1,"id":"fnv1a:936f4785a68e36b5","code":"deploy/worker-stack-budget-missing","stage":"mesh-deploy","spec":"SCE Protocol-Synthesis RFC §5.K","message":"machine 'mcu_node': scheduler.kind 'cooperative' requires scheduler.worker_stack_budget (bytes). SCE Protocol-Synthesis RFC §5.K line 2443 (`deploy/worker-stack-budget-missing`) — cooperative drives the `<send>` queue inside a fixed stack frame; a missing budget would let TLV-decode recursion silently overflow. Repair: add `worker_stack_budget: <bytes>` under `scheduler:` (e.g. 4096), or change `kind:` to `tokio` / `rt` to inherit the host runtime's stack defaults.","actual":"mcu_node"}"#,
             ),
             (
                 "deploy/worker-slot-budget-missing",
@@ -21492,7 +21492,7 @@ mod tests {
                     machine: "mcu_node".into(),
                 }
                 .into(),
-                r#"{"v":1,"id":"fnv1a:c7e272ab44356ef1","code":"deploy/worker-slot-budget-missing","stage":"mesh-deploy","spec":"SCE Protocol-Synthesis RFC §5.K","message":"machine 'mcu_node': scheduler.kind 'cooperative' requires scheduler.worker_slot_budget_us (microseconds). SCE Protocol-Synthesis RFC §5.K line 2428-2429 (`deploy/worker-slot-budget-missing`) — per-slot WCET ceiling drives the §5.B aggregate WCET check and the cooperative slot-count derivation. Repair: add `worker_slot_budget_us: <us>` under `scheduler:` (e.g. 200), or change `kind:` to `tokio` / `rt` to skip the WCET check.","actual":"mcu_node"}"#,
+                r#"{"v":1,"id":"fnv1a:c7e272ab44356ef1","code":"deploy/worker-slot-budget-missing","stage":"mesh-deploy","spec":"SCE Protocol-Synthesis RFC §5.K","message":"machine 'mcu_node': scheduler.kind 'cooperative' requires scheduler.worker_slot_budget_us (microseconds). SCE Protocol-Synthesis RFC §5.K line 2445-2446 (`deploy/worker-slot-budget-missing`) — per-slot WCET ceiling drives the §5.B aggregate WCET check and the cooperative slot-count derivation. Repair: add `worker_slot_budget_us: <us>` under `scheduler:` (e.g. 200), or change `kind:` to `tokio` / `rt` to skip the WCET check.","actual":"mcu_node"}"#,
             ),
             (
                 "deploy/keepalive-jitter-budget-missing",
@@ -21500,7 +21500,7 @@ mod tests {
                     machine: "mcu_node".into(),
                 }
                 .into(),
-                r#"{"v":1,"id":"fnv1a:79db8ea5ee156731","code":"deploy/keepalive-jitter-budget-missing","stage":"mesh-deploy","spec":"SCE Protocol-Synthesis RFC §5.K","message":"machine 'mcu_node': scheduler.kind 'cooperative' requires scheduler.keepalive_jitter_budget_us (microseconds). SCE Protocol-Synthesis RFC §5.K line 2430-2431 (`deploy/keepalive-jitter-budget-missing`) — sum of worst-case slot budgets in one tick window must fit inside this bound. Repair: add `keepalive_jitter_budget_us: <us>` under `scheduler:` (recommended default: 0.5 × min lease), or change `kind:` to `tokio` / `rt` to inherit host runtime jitter.","actual":"mcu_node"}"#,
+                r#"{"v":1,"id":"fnv1a:79db8ea5ee156731","code":"deploy/keepalive-jitter-budget-missing","stage":"mesh-deploy","spec":"SCE Protocol-Synthesis RFC §5.K","message":"machine 'mcu_node': scheduler.kind 'cooperative' requires scheduler.keepalive_jitter_budget_us (microseconds). SCE Protocol-Synthesis RFC §5.K line 2447-2448 (`deploy/keepalive-jitter-budget-missing`) — sum of worst-case slot budgets in one tick window must fit inside this bound. Repair: add `keepalive_jitter_budget_us: <us>` under `scheduler:` (recommended default: 0.5 × min lease), or change `kind:` to `tokio` / `rt` to inherit host runtime jitter.","actual":"mcu_node"}"#,
             ),
             (
                 "deploy/scheduler-incompatible-with-worker-count",
@@ -21512,7 +21512,7 @@ mod tests {
                     worker_slot_budget_us: 300,
                 }
                 .into(),
-                r#"{"v":1,"id":"fnv1a:f26a225afadc7a9a","code":"deploy/scheduler-incompatible-with-worker-count","stage":"mesh-deploy","spec":"SCE Protocol-Synthesis RFC §5.K","message":"machine 'mcu_node': declared 5 workers under machines.mcu_node.workers, but cooperative scheduler can host only 3 per tick window (derived from tick_period_us 1000 / worker_slot_budget_us 300). SCE Protocol-Synthesis RFC §5.K line 2423 (`deploy/scheduler-incompatible-with-worker-count`). Repair: raise `tick_period_us`, lower `worker_slot_budget_us`, remove excess workers, or switch `scheduler.kind:` to a preemptive host (`tokio` / `rt`).","expected":["3"],"actual":"5"}"#,
+                r#"{"v":1,"id":"fnv1a:f26a225afadc7a9a","code":"deploy/scheduler-incompatible-with-worker-count","stage":"mesh-deploy","spec":"SCE Protocol-Synthesis RFC §5.K","message":"machine 'mcu_node': declared 5 workers under machines.mcu_node.workers, but cooperative scheduler can host only 3 per tick window (derived from tick_period_us 1000 / worker_slot_budget_us 300). SCE Protocol-Synthesis RFC §5.K line 2440 (`deploy/scheduler-incompatible-with-worker-count`). Repair: raise `tick_period_us`, lower `worker_slot_budget_us`, remove excess workers, or switch `scheduler.kind:` to a preemptive host (`tokio` / `rt`).","expected":["3"],"actual":"5"}"#,
             ),
             (
                 "deploy/scheduler-session-runtime-not-applicable",
@@ -21601,7 +21601,7 @@ mod tests {
                 .into(),
                 r#"{"v":1,"id":"fnv1a:4ad710d19056a542","code":"deploy/queryable-document-invalid","stage":"mesh-deploy","spec":"SCE Protocol-Synthesis RFC §5.R","message":"machine 'admin': queryable 'cfg', document field 'endpoints': `max_items` is required and is not declared. SCE Protocol-Synthesis RFC §5.R (Queryables a machine serves, `deploy/queryable-document-invalid`). Repair: give every field a code-identifier `name` and a type, every `string` a `max_len`, every `array` a `max_items` and `items`, and every `object` its `fields`.","actual":"endpoints"}"#,
             ),
-            // ── §synth-5-K `links:` block (RFC §synth-5-K lines 2232-2540) ──
+            // ── §synth-5-K `links:` block (RFC §synth-5-K lines 2249-2557) ──
             (
                 "deploy/link-driver-unknown",
                 DeployError::LinkDriverUnknown {
@@ -21611,7 +21611,7 @@ mod tests {
                     candidates: vec!["lwip_tcp".into(), "lwip_udp".into()],
                 }
                 .into(),
-                r#"{"v":1,"id":"fnv1a:29690d741179d6f1","code":"deploy/link-driver-unknown","stage":"mesh-deploy","spec":"SCE Protocol-Synthesis RFC §5.K","message":"machine 'mcu_node': link 'udp_data' declares driver 'foo_udp' which is unknown. SCE Protocol-Synthesis RFC §5.K line 2421 (`deploy/link-driver-unknown`) — the build's closed-allowlist + forge `<sce:link>` cross-doc registry union does not contain this driver. Repair: pick one of [lwip_tcp, lwip_udp].","actual":"foo_udp","fix":{"kind":"replace_one_of","candidates":["lwip_tcp","lwip_udp"]}}"#,
+                r#"{"v":1,"id":"fnv1a:29690d741179d6f1","code":"deploy/link-driver-unknown","stage":"mesh-deploy","spec":"SCE Protocol-Synthesis RFC §5.K","message":"machine 'mcu_node': link 'udp_data' declares driver 'foo_udp' which is unknown. SCE Protocol-Synthesis RFC §5.K line 2438 (`deploy/link-driver-unknown`) — the build's closed-allowlist + forge `<sce:link>` cross-doc registry union does not contain this driver. Repair: pick one of [lwip_tcp, lwip_udp].","actual":"foo_udp","fix":{"kind":"replace_one_of","candidates":["lwip_tcp","lwip_udp"]}}"#,
             ),
             (
                 "deploy/link-mtu-missing-on-fragmenting-link",
@@ -21620,7 +21620,7 @@ mod tests {
                     link_name: "udp_data".into(),
                 }
                 .into(),
-                r#"{"v":1,"id":"fnv1a:863c8c160c2fe018","code":"deploy/link-mtu-missing-on-fragmenting-link","stage":"mesh-deploy","spec":"SCE Protocol-Synthesis RFC §5.K","message":"machine 'mcu_node': link 'udp_data' declares `domain_attrs.trust_class: established_session` but `mtu_bytes:` is absent. SCE Protocol-Synthesis RFC §5.K line 2440-2442 (`deploy/link-mtu-missing-on-fragmenting-link`) — only `established_session` trust class carries Fragment traffic (RFC §5.M line 2731) and the build cannot size reassembly pool slots without the link-layer MTU. Repair: add `mtu_bytes: <bytes>` under this link entry (e.g. 1472 for UDP/IPv4 over Ethernet)."}"#,
+                r#"{"v":1,"id":"fnv1a:863c8c160c2fe018","code":"deploy/link-mtu-missing-on-fragmenting-link","stage":"mesh-deploy","spec":"SCE Protocol-Synthesis RFC §5.K","message":"machine 'mcu_node': link 'udp_data' declares `domain_attrs.trust_class: established_session` but `mtu_bytes:` is absent. SCE Protocol-Synthesis RFC §5.K line 2457-2459 (`deploy/link-mtu-missing-on-fragmenting-link`) — only `established_session` trust class carries Fragment traffic (RFC §5.M line 2748) and the build cannot size reassembly pool slots without the link-layer MTU. Repair: add `mtu_bytes: <bytes>` under this link entry (e.g. 1472 for UDP/IPv4 over Ethernet)."}"#,
             ),
             (
                 "deploy/link-mtu-below-driver-floor",
@@ -21632,7 +21632,7 @@ mod tests {
                     driver_floor: 28,
                 }
                 .into(),
-                r#"{"v":1,"id":"fnv1a:b923c818f30343df","code":"deploy/link-mtu-below-driver-floor","stage":"mesh-deploy","spec":"SCE Protocol-Synthesis RFC §5.K","message":"machine 'mcu_node': link 'udp_data' declares `mtu_bytes: 20` which is below driver 'lwip_udp's minimum payload floor (28). SCE Protocol-Synthesis RFC §5.K line 2443-2445 (`deploy/link-mtu-below-driver-floor`) — the driver's default minimum would override the declared value silently. Repair: raise `mtu_bytes` to >= 28, or change the driver to one with a smaller header floor.","expected":["28"],"actual":"20"}"#,
+                r#"{"v":1,"id":"fnv1a:b923c818f30343df","code":"deploy/link-mtu-below-driver-floor","stage":"mesh-deploy","spec":"SCE Protocol-Synthesis RFC §5.K","message":"machine 'mcu_node': link 'udp_data' declares `mtu_bytes: 20` which is below driver 'lwip_udp's minimum payload floor (28). SCE Protocol-Synthesis RFC §5.K line 2460-2462 (`deploy/link-mtu-below-driver-floor`) — the driver's default minimum would override the declared value silently. Repair: raise `mtu_bytes` to >= 28, or change the driver to one with a smaller header floor.","expected":["28"],"actual":"20"}"#,
             ),
             (
                 // C11-WebSocket follow-up sibling — driver↔class
@@ -21653,7 +21653,7 @@ mod tests {
                     },
                 ))
                 .into(),
-                r#"{"v":1,"id":"fnv1a:4ac5fbe980bb4938","code":"deploy/link-driver-class-mismatch","stage":"mesh-deploy","spec":"SCE Protocol-Synthesis RFC §5.K","message":"machine 'mcu_node': link 'ws_control' declares forge `<sce:link-class>websocket</sce:link-class>` but deploy.yaml binds `driver: lwip_tcp` which implements class 'tcp'. SCE Protocol-Synthesis RFC §5.C lines 765-771 + §8 Q8 line 4420 (`deploy/link-driver-class-mismatch`) — each core driver implements exactly one protocol class. Repair: change `driver:` to the entry matching the declared class, or change `<sce:link-class>` to match the bound driver.","actual":"lwip_tcp","fix":{"kind":"replace_one_of","candidates":["websocket_tcp"]}}"#,
+                r#"{"v":1,"id":"fnv1a:4ac5fbe980bb4938","code":"deploy/link-driver-class-mismatch","stage":"mesh-deploy","spec":"SCE Protocol-Synthesis RFC §5.K","message":"machine 'mcu_node': link 'ws_control' declares forge `<sce:link-class>websocket</sce:link-class>` but deploy.yaml binds `driver: lwip_tcp` which implements class 'tcp'. SCE Protocol-Synthesis RFC §5.C lines 765-771 + §8 Q8 line 4474 (`deploy/link-driver-class-mismatch`) — each core driver implements exactly one protocol class. Repair: change `driver:` to the entry matching the declared class, or change `<sce:link-class>` to match the bound driver.","actual":"lwip_tcp","fix":{"kind":"replace_one_of","candidates":["websocket_tcp"]}}"#,
             ),
             (
                 "deploy/link-expected-p99-exceeds-mtu",
@@ -21664,7 +21664,7 @@ mod tests {
                     mtu_bytes: 1472,
                 }
                 .into(),
-                r#"{"v":1,"id":"fnv1a:04a20137542a8e63","code":"deploy/link-expected-p99-exceeds-mtu","stage":"mesh-deploy","spec":"SCE Protocol-Synthesis RFC §5.K","message":"machine 'mcu_node': link 'udp_data' declares `expected_p99_bytes: 2048` which exceeds `mtu_bytes: 1472`. SCE Protocol-Synthesis RFC §5.K line 2446-2448 (`deploy/link-expected-p99-exceeds-mtu`) — the p99 message would always fragment. Repair: lower `expected_p99_bytes` to <= `mtu_bytes`, or raise `mtu_bytes` (driver permitting), or bind a reassembly pool to this link via a forge `<sce:link>` declaration.","expected":["1472"],"actual":"2048"}"#,
+                r#"{"v":1,"id":"fnv1a:04a20137542a8e63","code":"deploy/link-expected-p99-exceeds-mtu","stage":"mesh-deploy","spec":"SCE Protocol-Synthesis RFC §5.K","message":"machine 'mcu_node': link 'udp_data' declares `expected_p99_bytes: 2048` which exceeds `mtu_bytes: 1472`. SCE Protocol-Synthesis RFC §5.K line 2463-2465 (`deploy/link-expected-p99-exceeds-mtu`) — the p99 message would always fragment. Repair: lower `expected_p99_bytes` to <= `mtu_bytes`, or raise `mtu_bytes` (driver permitting), or bind a reassembly pool to this link via a forge `<sce:link>` declaration.","expected":["1472"],"actual":"2048"}"#,
             ),
             (
                 "deploy/link-burst-pps-missing-on-isr-dispatch",
@@ -21673,7 +21673,7 @@ mod tests {
                     link_name: "udp_data".into(),
                 }
                 .into(),
-                r#"{"v":1,"id":"fnv1a:ae5e6142a2e8c826","code":"deploy/link-burst-pps-missing-on-isr-dispatch","stage":"mesh-deploy","spec":"SCE Protocol-Synthesis RFC §5.K","message":"machine 'mcu_node': link 'udp_data' resolves to `rx_dispatch: isr_to_pool` but `burst_pps` is not declared. SCE Protocol-Synthesis RFC §5.K line 2501-2503 (`deploy/link-burst-pps-missing-on-isr-dispatch`) — ISR fast-path requires `burst_pps` to size the descriptor ring and validate the stack budget. Repair: declare `burst_pps: <pps>`, or explicitly set `rx_dispatch: worker_tick` to opt into the slower cooperative-tick path."}"#,
+                r#"{"v":1,"id":"fnv1a:ae5e6142a2e8c826","code":"deploy/link-burst-pps-missing-on-isr-dispatch","stage":"mesh-deploy","spec":"SCE Protocol-Synthesis RFC §5.K","message":"machine 'mcu_node': link 'udp_data' resolves to `rx_dispatch: isr_to_pool` but `burst_pps` is not declared. SCE Protocol-Synthesis RFC §5.K line 2518-2520 (`deploy/link-burst-pps-missing-on-isr-dispatch`) — ISR fast-path requires `burst_pps` to size the descriptor ring and validate the stack budget. Repair: declare `burst_pps: <pps>`, or explicitly set `rx_dispatch: worker_tick` to opt into the slower cooperative-tick path."}"#,
             ),
             (
                 // Cross-doc: declared burst_pps overruns RX
@@ -21689,7 +21689,7 @@ mod tests {
                     drain_per_second: 16_000,
                 }
                 .into(),
-                r#"{"v":1,"id":"fnv1a:149ee464a43d20f6","code":"deploy/link-burst-absorption-insufficient","stage":"mesh-deploy","spec":"SCE Protocol-Synthesis RFC §5.K","message":"machine 'mcu_node': link 'udp_data' declares `burst_pps: 50000` against RX pool 'rx_data_pool' with `<sce:slot-count>16</sce:slot-count>` and scheduler `tick_period_us: 1000`. Effective drain capacity is 16000 pps (with the 2.0 safety factor required by SCE Protocol-Synthesis RFC §5.K line 2489-2495), insufficient for the declared burst. Repair: raise `<sce:slot-count>` on pool 'rx_data_pool', lower `scheduler.tick_period_us`, or switch `rx_dispatch: isr_to_pool` when currently `worker_tick`.","expected":["16000"],"actual":"50000"}"#,
+                r#"{"v":1,"id":"fnv1a:149ee464a43d20f6","code":"deploy/link-burst-absorption-insufficient","stage":"mesh-deploy","spec":"SCE Protocol-Synthesis RFC §5.K","message":"machine 'mcu_node': link 'udp_data' declares `burst_pps: 50000` against RX pool 'rx_data_pool' with `<sce:slot-count>16</sce:slot-count>` and scheduler `tick_period_us: 1000`. Effective drain capacity is 16000 pps (with the 2.0 safety factor required by SCE Protocol-Synthesis RFC §5.K line 2506-2512), insufficient for the declared burst. Repair: raise `<sce:slot-count>` on pool 'rx_data_pool', lower `scheduler.tick_period_us`, or switch `rx_dispatch: isr_to_pool` when currently `worker_tick`.","expected":["16000"],"actual":"50000"}"#,
             ),
             (
                 // Cross-doc: rx_dispatch: worker_tick overruns
@@ -21705,7 +21705,7 @@ mod tests {
                     arrivals_per_tick: 100,
                 }
                 .into(),
-                r#"{"v":1,"id":"fnv1a:f396cb2184d51ea2","code":"deploy/link-rx-dispatch-worker-tick-on-high-burst","stage":"mesh-deploy","spec":"SCE Protocol-Synthesis RFC §5.K","message":"machine 'mcu_node': link 'udp_data' resolves to `rx_dispatch: worker_tick` but one tick window of arrivals overruns RX pool 'rx_data_pool'. `burst_pps × tick_period_us / 1_000_000 = 100` exceeds `<sce:slot-count>16</sce:slot-count>`. SCE Protocol-Synthesis RFC §5.K line 2496-2500 (`deploy/link-rx-dispatch-worker-tick-on-high-burst`). Repair: switch `rx_dispatch: isr_to_pool` (descriptor-ring re-arm absorbs the burst), raise `<sce:slot-count>` on pool 'rx_data_pool' to admit the per-tick arrivals, or lower `scheduler.tick_period_us` so each window admits fewer arrivals.","expected":["16"],"actual":"100"}"#,
+                r#"{"v":1,"id":"fnv1a:f396cb2184d51ea2","code":"deploy/link-rx-dispatch-worker-tick-on-high-burst","stage":"mesh-deploy","spec":"SCE Protocol-Synthesis RFC §5.K","message":"machine 'mcu_node': link 'udp_data' resolves to `rx_dispatch: worker_tick` but one tick window of arrivals overruns RX pool 'rx_data_pool'. `burst_pps × tick_period_us / 1_000_000 = 100` exceeds `<sce:slot-count>16</sce:slot-count>`. SCE Protocol-Synthesis RFC §5.K line 2513-2517 (`deploy/link-rx-dispatch-worker-tick-on-high-burst`). Repair: switch `rx_dispatch: isr_to_pool` (descriptor-ring re-arm absorbs the burst), raise `<sce:slot-count>` on pool 'rx_data_pool' to admit the per-tick arrivals, or lower `scheduler.tick_period_us` so each window admits fewer arrivals.","expected":["16"],"actual":"100"}"#,
             ),
             (
                 "deploy/link-not-declared-in-deploy",
@@ -21740,9 +21740,9 @@ mod tests {
                     ],
                 }
                 .into(),
-                r#"{"v":1,"id":"fnv1a:5ca8faec9e11c481","code":"deploy/stage-copy-policy-unknown","stage":"mesh-deploy","spec":"SCE Protocol-Synthesis RFC §5.K","message":"machine 'mcu_node': `pool_defaults.stage_copy_policy: errr` is not a known policy. SCE Protocol-Synthesis RFC §5.K line 2517-2519 (`deploy/stage-copy-policy-unknown`) — closed-set typo guard. Repair: pick one of [warn, error, forbid].","actual":"errr","fix":{"kind":"replace_one_of","candidates":["warn","error","forbid"]}}"#,
+                r#"{"v":1,"id":"fnv1a:5ca8faec9e11c481","code":"deploy/stage-copy-policy-unknown","stage":"mesh-deploy","spec":"SCE Protocol-Synthesis RFC §5.K","message":"machine 'mcu_node': `pool_defaults.stage_copy_policy: errr` is not a known policy. SCE Protocol-Synthesis RFC §5.K line 2534-2536 (`deploy/stage-copy-policy-unknown`) — closed-set typo guard. Repair: pick one of [warn, error, forbid].","actual":"errr","fix":{"kind":"replace_one_of","candidates":["warn","error","forbid"]}}"#,
             ),
-            // ── Anti-flood + stateless_accept (RFC §synth-5-K lines 2272-2349 + 2449-2473) ──
+            // ── Anti-flood + stateless_accept (RFC §synth-5-K lines 2289-2366 + 2466-2490) ──
             (
                 "deploy/session-arming-quota-missing",
                 DeployError::SessionArmingQuotaMissing {
@@ -21750,7 +21750,7 @@ mod tests {
                     link_name: "udp_listener".into(),
                 }
                 .into(),
-                r#"{"v":1,"id":"fnv1a:f5f597205aa5b0e5","code":"deploy/session-arming-quota-missing","stage":"mesh-deploy","spec":"SCE Protocol-Synthesis RFC §5.K","message":"machine 'mcu_node': link 'udp_listener' declares `trust_class: session_arming` but no `session_arming_quota`. SCE Protocol-Synthesis RFC §5.K line 2449-2451 — without a cap an attacker can fill every `Accepting.*` slot. Repair: declare `session_arming_quota: <count>` (MCU recommended 8, AP recommended 32 per spec line 2282)."}"#,
+                r#"{"v":1,"id":"fnv1a:f5f597205aa5b0e5","code":"deploy/session-arming-quota-missing","stage":"mesh-deploy","spec":"SCE Protocol-Synthesis RFC §5.K","message":"machine 'mcu_node': link 'udp_listener' declares `trust_class: session_arming` but no `session_arming_quota`. SCE Protocol-Synthesis RFC §5.K line 2466-2468 — without a cap an attacker can fill every `Accepting.*` slot. Repair: declare `session_arming_quota: <count>` (MCU recommended 8, AP recommended 32 per spec line 2299)."}"#,
             ),
             (
                 "deploy/accept-rate-config-missing",
@@ -21760,7 +21760,7 @@ mod tests {
                     missing_fields: "accept_rate_per_sec, accept_rate_burst".into(),
                 }
                 .into(),
-                r#"{"v":1,"id":"fnv1a:6fbd647f1bd1aeb1","code":"deploy/accept-rate-config-missing","stage":"mesh-deploy","spec":"SCE Protocol-Synthesis RFC §5.K","message":"machine 'mcu_node': link 'udp_listener' declares `trust_class: session_arming` but missing accept-rate config: accept_rate_per_sec, accept_rate_burst. SCE Protocol-Synthesis RFC §5.K line 2452-2453 — token-bucket rate-limit is required to prevent half-open quota saturation. Repair: declare both `accept_rate_per_sec` and `accept_rate_burst` (spec line 2290-2302 recommends defaults `accept_rate_per_sec: 4` MCU / `16` AP and `accept_rate_burst: 2 × accept_rate_per_sec`).","actual":"accept_rate_per_sec, accept_rate_burst"}"#,
+                r#"{"v":1,"id":"fnv1a:6fbd647f1bd1aeb1","code":"deploy/accept-rate-config-missing","stage":"mesh-deploy","spec":"SCE Protocol-Synthesis RFC §5.K","message":"machine 'mcu_node': link 'udp_listener' declares `trust_class: session_arming` but missing accept-rate config: accept_rate_per_sec, accept_rate_burst. SCE Protocol-Synthesis RFC §5.K line 2469-2470 — token-bucket rate-limit is required to prevent half-open quota saturation. Repair: declare both `accept_rate_per_sec` and `accept_rate_burst` (spec line 2307-2319 recommends defaults `accept_rate_per_sec: 4` MCU / `16` AP and `accept_rate_burst: 2 × accept_rate_per_sec`).","actual":"accept_rate_per_sec, accept_rate_burst"}"#,
             ),
             (
                 "deploy/session-arming-fields-on-non-arming-link",
@@ -21771,7 +21771,7 @@ mod tests {
                     offending_fields: "session_arming_quota".into(),
                 }
                 .into(),
-                r#"{"v":1,"id":"fnv1a:a981ec0d75389842","code":"deploy/session-arming-fields-on-non-arming-link","stage":"mesh-deploy","spec":"SCE Protocol-Synthesis RFC §5.K","message":"machine 'mcu_node': link 'udp_data' declares `trust_class: established_session` but anti-flood / stateless_accept fields are present (session_arming_quota). SCE Protocol-Synthesis RFC §5.K line 2454-2459 — `Accepting.*` is never instantiated on this trust class so the fields are dead config (suggests author confusion about which link is the listener). Repair: change `trust_class` to `session_arming` on link 'udp_data' if it is in fact the listener, or remove the dead fields.","actual":"established_session"}"#,
+                r#"{"v":1,"id":"fnv1a:a981ec0d75389842","code":"deploy/session-arming-fields-on-non-arming-link","stage":"mesh-deploy","spec":"SCE Protocol-Synthesis RFC §5.K","message":"machine 'mcu_node': link 'udp_data' declares `trust_class: established_session` but anti-flood / stateless_accept fields are present (session_arming_quota). SCE Protocol-Synthesis RFC §5.K line 2471-2476 — `Accepting.*` is never instantiated on this trust class so the fields are dead config (suggests author confusion about which link is the listener). Repair: change `trust_class` to `session_arming` on link 'udp_data' if it is in fact the listener, or remove the dead fields.","actual":"established_session"}"#,
             ),
             (
                 "deploy/stateless-accept-required-on-untrusted-source",
@@ -21780,7 +21780,7 @@ mod tests {
                     link_name: "udp_listener".into(),
                 }
                 .into(),
-                r#"{"v":1,"id":"fnv1a:06e17061b74e6486","code":"deploy/stateless-accept-required-on-untrusted-source","stage":"mesh-deploy","spec":"SCE Protocol-Synthesis RFC §5.K","message":"machine 'mcu_node': link 'udp_listener' declares `domain_attrs.untrusted_source: true` but no `stateless_accept` block. SCE Protocol-Synthesis RFC §5.K line 2463-2465 — links exposed to networks the deployment does not control must use HMAC cookies to prevent stateful spoofing. Repair: add a `stateless_accept:` block with `mode`, `cookie_lifetime_ms`, `key_rotation_s`, `hmac_extern`, `rng_extern` per spec line 2320-2349, or set `untrusted_source: false` if the link is on a controlled network."}"#,
+                r#"{"v":1,"id":"fnv1a:06e17061b74e6486","code":"deploy/stateless-accept-required-on-untrusted-source","stage":"mesh-deploy","spec":"SCE Protocol-Synthesis RFC §5.K","message":"machine 'mcu_node': link 'udp_listener' declares `domain_attrs.untrusted_source: true` but no `stateless_accept` block. SCE Protocol-Synthesis RFC §5.K line 2480-2482 — links exposed to networks the deployment does not control must use HMAC cookies to prevent stateful spoofing. Repair: add a `stateless_accept:` block with `mode`, `cookie_lifetime_ms`, `key_rotation_s`, `hmac_extern`, `rng_extern` per spec line 2337-2366, or set `untrusted_source: false` if the link is on a controlled network."}"#,
             ),
             (
                 "deploy/stateless-accept-key-rotation-shorter-than-lifetime",
@@ -21793,7 +21793,7 @@ mod tests {
                     lifetime_doubled: 60_000,
                 }
                 .into(),
-                r#"{"v":1,"id":"fnv1a:16e83b54ae5813fa","code":"deploy/stateless-accept-key-rotation-shorter-than-lifetime","stage":"mesh-deploy","spec":"SCE Protocol-Synthesis RFC §5.K","message":"machine 'mcu_node': link 'udp_listener' `stateless_accept.key_rotation_s: 30` × 1000 ≤ 2 × `cookie_lifetime_ms: 30000` (30000 ≤ 60000). SCE Protocol-Synthesis RFC §5.K line 2470-2473 — the previous-key honor window cannot bridge a rotation, so handshakes near rotation boundaries get spurious cookie rejection. Repair: raise `key_rotation_s` to > `2 × cookie_lifetime_ms / 1000`, or lower `cookie_lifetime_ms` to < `key_rotation_s × 500`.","expected":["60000"],"actual":"30000"}"#,
+                r#"{"v":1,"id":"fnv1a:16e83b54ae5813fa","code":"deploy/stateless-accept-key-rotation-shorter-than-lifetime","stage":"mesh-deploy","spec":"SCE Protocol-Synthesis RFC §5.K","message":"machine 'mcu_node': link 'udp_listener' `stateless_accept.key_rotation_s: 30` × 1000 ≤ 2 × `cookie_lifetime_ms: 30000` (30000 ≤ 60000). SCE Protocol-Synthesis RFC §5.K line 2487-2490 — the previous-key honor window cannot bridge a rotation, so handshakes near rotation boundaries get spurious cookie rejection. Repair: raise `key_rotation_s` to > `2 × cookie_lifetime_ms / 1000`, or lower `cookie_lifetime_ms` to < `key_rotation_s × 500`.","expected":["60000"],"actual":"30000"}"#,
             ),
             (
                 "deploy/session-arming-quota-vs-peer-table-invariant-violated",
@@ -21806,7 +21806,7 @@ mod tests {
                     product: 16,
                 }
                 .into(),
-                r#"{"v":1,"id":"fnv1a:4fea7d1c968b2879","code":"deploy/session-arming-quota-vs-peer-table-invariant-violated","stage":"mesh-deploy","spec":"SCE Protocol-Synthesis RFC §5.K","message":"machine 'mcu_node': link 'udp_listener' `session_arming_quota: 8` × `stateless_accept.max_handshake_time_s: 2` > `stateless_accept.peer_table.capacity: 8` (16 > 8). SCE Protocol-Synthesis RFC §5.K line 2460-2462 — a slow legitimate handshake can be evicted under attack when the attacker churns the quota faster than the per-peer table can absorb. Repair: raise `peer_table.capacity` to ≥ 16, or lower `session_arming_quota` or `max_handshake_time_s` so the product fits the table.","expected":["8"],"actual":"16"}"#,
+                r#"{"v":1,"id":"fnv1a:4fea7d1c968b2879","code":"deploy/session-arming-quota-vs-peer-table-invariant-violated","stage":"mesh-deploy","spec":"SCE Protocol-Synthesis RFC §5.K","message":"machine 'mcu_node': link 'udp_listener' `session_arming_quota: 8` × `stateless_accept.max_handshake_time_s: 2` > `stateless_accept.peer_table.capacity: 8` (16 > 8). SCE Protocol-Synthesis RFC §5.K line 2477-2479 — a slow legitimate handshake can be evicted under attack when the attacker churns the quota faster than the per-peer table can absorb. Repair: raise `peer_table.capacity` to ≥ 16, or lower `session_arming_quota` or `max_handshake_time_s` so the product fits the table.","expected":["8"],"actual":"16"}"#,
             ),
             (
                 "deploy/stateless-accept-extern-not-whitelisted",
@@ -21821,7 +21821,7 @@ mod tests {
                     ],
                 }
                 .into(),
-                r#"{"v":1,"id":"fnv1a:023288f561f5a592","code":"deploy/stateless-accept-extern-not-whitelisted","stage":"mesh-deploy","spec":"SCE Protocol-Synthesis RFC §5.K","message":"machine 'mcu_node': link 'udp_listener' `stateless_accept.hmac_extern: my_custom_hmac` not present in the §5.I baseline intrinsics whitelist AND not declared in any loaded `target_plugin`. SCE Protocol-Synthesis RFC §5.K line 2466-2469 — `hmac_extern` and `rng_extern` symbols must come from the baseline registry or a target-plugin entry. Repair: spell the symbol exactly as it appears in the baseline registry or add the symbol to a loaded target-plugin file.","actual":"my_custom_hmac","fix":{"kind":"replace_one_of","candidates":["__sce_intrinsic_cookie_hmac_sha256","__sce_intrinsic_csprng"]}}"#,
+                r#"{"v":1,"id":"fnv1a:023288f561f5a592","code":"deploy/stateless-accept-extern-not-whitelisted","stage":"mesh-deploy","spec":"SCE Protocol-Synthesis RFC §5.K","message":"machine 'mcu_node': link 'udp_listener' `stateless_accept.hmac_extern: my_custom_hmac` not present in the §5.I baseline intrinsics whitelist AND not declared in any loaded `target_plugin`. SCE Protocol-Synthesis RFC §5.K line 2483-2486 — `hmac_extern` and `rng_extern` symbols must come from the baseline registry or a target-plugin entry. Repair: spell the symbol exactly as it appears in the baseline registry or add the symbol to a loaded target-plugin file.","actual":"my_custom_hmac","fix":{"kind":"replace_one_of","candidates":["__sce_intrinsic_cookie_hmac_sha256","__sce_intrinsic_csprng"]}}"#,
             ),
             (
                 "timer/slot-overflow",
@@ -21834,7 +21834,7 @@ mod tests {
                 r#"{"v":1,"id":"fnv1a:f5757abc38261115","code":"timer/slot-overflow","stage":"mesh-deploy","spec":"SCE Protocol-Synthesis RFC §5.D","message":"machine 'mcu_node': declared 5 timers under machines.mcu_node.timers, but scheduler.timer_wheel_depth = 4 slots cannot accommodate them. SCE Protocol-Synthesis RFC §5.D line 910 (`timer/slot-overflow`) — the static timer wheel is sized at compile time. Repair: raise `scheduler.timer_wheel_depth`, remove excess timers, or switch to `scheduler.kind: tokio` / `rt` to inherit host runtime timer scheduling.","expected":["4"],"actual":"5"}"#,
             ),
             (
-                // RFC §synth-5-N line 3060: MCU cooperative scheduler slot
+                // RFC §synth-5-N line 3077: MCU cooperative scheduler slot
                 // overrun. NeutralOrDeterministic — three-axis repair
                 // (raise per_link_budget, lower tick_period, drop a
                 // link).
@@ -21848,10 +21848,10 @@ mod tests {
                 }
                 .into(),
                 // Hash placeholder — patched by byte-stability assertion.
-                r#"{"v":1,"id":"fnv1a:e23d9c6761cfacc7","code":"link/concurrent-count-exceeds-scheduler-slots","stage":"mesh-deploy","spec":"SCE Protocol-Synthesis RFC §5.N","message":"machine 'mcu_node' (MCU): 4 links declared but the cooperative scheduler accommodates only 2 per-tick slots (`floor(tick_period_us 1000 / per_link_budget_us 500) = 2`). SCE Protocol-Synthesis RFC §5.N line 3060 — more links than the cooperative scheduler can accommodate. Repair: raise `per_link_budget_us`, lower `tick_period_us`, or remove a link declaration from `machines.<m>.links`.","expected":["2"],"actual":"4"}"#,
+                r#"{"v":1,"id":"fnv1a:e23d9c6761cfacc7","code":"link/concurrent-count-exceeds-scheduler-slots","stage":"mesh-deploy","spec":"SCE Protocol-Synthesis RFC §5.N","message":"machine 'mcu_node' (MCU): 4 links declared but the cooperative scheduler accommodates only 2 per-tick slots (`floor(tick_period_us 1000 / per_link_budget_us 500) = 2`). SCE Protocol-Synthesis RFC §5.N line 3077 — more links than the cooperative scheduler can accommodate. Repair: raise `per_link_budget_us`, lower `tick_period_us`, or remove a link declaration from `machines.<m>.links`.","expected":["2"],"actual":"4"}"#,
             ),
             (
-                // RFC §synth-5-N line 3061: per-link budget can't fit one
+                // RFC §synth-5-N line 3078: per-link budget can't fit one
                 // tick. NeutralOrDeterministic — two-axis repair.
                 "link/per-link-budget-exceeds-tick-period",
                 DeployError::LinkPerLinkBudgetExceedsTickPeriod {
@@ -21860,7 +21860,7 @@ mod tests {
                     tick_period_us: 1000,
                 }
                 .into(),
-                r#"{"v":1,"id":"fnv1a:b3df0736b5b45af5","code":"link/per-link-budget-exceeds-tick-period","stage":"mesh-deploy","spec":"SCE Protocol-Synthesis RFC §5.N","message":"machine 'mcu_node': `scheduler.per_link_budget_us: 2000` exceeds `scheduler.tick_period_us: 1000`. SCE Protocol-Synthesis RFC §5.N line 3061 — a single link's budget cannot exceed the entire cooperative tick. Repair: lower `per_link_budget_us` to ≤ `tick_period_us`, or raise `tick_period_us`.","expected":["1000"],"actual":"2000"}"#,
+                r#"{"v":1,"id":"fnv1a:b3df0736b5b45af5","code":"link/per-link-budget-exceeds-tick-period","stage":"mesh-deploy","spec":"SCE Protocol-Synthesis RFC §5.N","message":"machine 'mcu_node': `scheduler.per_link_budget_us: 2000` exceeds `scheduler.tick_period_us: 1000`. SCE Protocol-Synthesis RFC §5.N line 3078 — a single link's budget cannot exceed the entire cooperative tick. Repair: lower `per_link_budget_us` to ≤ `tick_period_us`, or raise `tick_period_us`.","expected":["1000"],"actual":"2000"}"#,
             ),
             (
                 "mesh/external-read",
@@ -23202,7 +23202,7 @@ mod tests {
             // code.
             | BroadcastLogDeployLimitUnresolved
             // C7-lowering algorithm-over-BC dispatch (RFC §synth-5-A line 311
-            // + §synth-5-L line 2611-2618 + 2642-2647). Two of the six
+            // + §synth-5-L line 2628-2635 + 2659-2664). Two of the six
             // codes carry a closed candidate set:
             //   - `algorithm/call-target-unknown`: sorted alias roster
             //     from the algorithm doc's `<sce:import>` list.
@@ -23214,7 +23214,7 @@ mod tests {
             | AlgorithmCallTargetUnknown
             | AlgorithmCallTargetMethodUnknown
             // §synth-5-K `links:` block cross-doc + driver-unknown
-            // (RFC §synth-5-K line 2421). All three
+            // (RFC §synth-5-K line 2438). All three
             // ride `Fix::ReplaceOneOf`:
             //   - `deploy/link-driver-unknown`: closed candidate set =
             //     known-driver baseline + forge link-doc names (sorted).
@@ -23237,7 +23237,7 @@ mod tests {
             // the structured Fix per non-overlap invariant.
             | MeshDeployLinkDriverClassMismatch
             // deploy/stage-copy-policy-unknown — closed set
-            // {warn, error, forbid} (RFC §synth-5-K line 2351 + 2517-2519
+            // {warn, error, forbid} (RFC §synth-5-K line 2368 + 2534-2536
             // verbatim, single source of truth at
             // `StageCopyPolicy::ALL`). FixCarriesCandidates over the
             // three values.
@@ -23247,7 +23247,7 @@ mod tests {
             // `candidates[0]` is the likely intent behind a typo.
             | MeshDeployUnknownBindingField
             // deploy/stateless-accept-extern-not-
-            // whitelisted (RFC §synth-5-K line 2466-2469). Closed set =
+            // whitelisted (RFC §synth-5-K line 2483-2486). Closed set =
             // sorted union of §synth-5-I baseline intrinsics names + any
             // target-plugin-loaded symbol names; Fix::ReplaceOneOf
             // carries the union so authors get a single canonical
@@ -23640,14 +23640,14 @@ mod tests {
             // Worker doc; no closed candidate list.
             | WorkerSchedulerUnsupported
             // Worker outbox suffix-invalid axis: spec
-            // §synth-5-D line 895 + line 1998 fix the recipient queue name
+            // §synth-5-D line 895 + line 2015 fix the recipient queue name
             // to `inbox`, so the repair is deterministic
             // (`{owner}.inbox`) and rides `Fix::ReplaceWith`. The other
             // two outbox axes (unknown / wrong-kind) carry a closed
             // candidate set and live in FixCarriesCandidates above.
             | WorkerOutboxTargetSuffixInvalid
             // Bounded-collection parse-time structure validators
-            // (RFC §synth-5-L lines 2559 + 2655). Neither carries a closed
+            // (RFC §synth-5-L lines 2576 + 2672). Neither carries a closed
             // candidate set:
             // - `ordering-sorted-requires-index-by`: the repair is to
             //   author an `<sce:index-by>` element naming a field of
@@ -23662,7 +23662,7 @@ mod tests {
             | CollectionOrderingSortedRequiresIndexBy
             | CollectionOverflowPolicyOldestWinsRequiresOrderingInsertion
             // Fragment-reassembly variant parse-time structure
-            // validators (RFC §synth-5-M lines 2944-2945). Neither carries a
+            // validators (RFC §synth-5-M lines 2961-2962). Neither carries a
             // closed candidate set:
             // - `mem/reassembly-pool-variant-missing-max-fragments`: the
             //   repair is to add `<sce:max-fragments-per-message>N</sce:max-fragments-per-message>`
@@ -23676,7 +23676,7 @@ mod tests {
             | MemReassemblyPoolVariantMissingMaxFragments
             | MemReassemblyPoolVariantMissingTimeout
             // Fragment-reassembly cross-doc validators
-            // (RFC §synth-5-M lines 2946-2995). All
+            // (RFC §synth-5-M lines 2963-3012). All
             // six ride NeutralOrDeterministic. Every code has multi-axis
             // repair (raise slot_size / lower expected_p99 / change
             // max-fragments-per-message / lower mtu_bytes / change
@@ -23685,12 +23685,12 @@ mod tests {
             // `reassembly/untrusted-link-binding` could conceptually ride
             // `Fix::ReplaceWith` "established_session" (single-element
             // closed set), but the second repair "remove the pool
-            // binding entirely" is equally valid per spec line 2973-2975,
+            // binding entirely" is equally valid per spec line 2990-2992,
             // so the two-path repair shape lives in
             // NeutralOrDeterministic alongside its siblings.
             | ReassemblyUntrustedLinkBinding
             | ReassemblyTrustClassMissingOnFragmentingLink
-            // Reassembly codegen self-check (RFC §synth-5-M lines 2976-2981). Pure
+            // Reassembly codegen self-check (RFC §synth-5-M lines 2993-2998). Pure
             // template-regression guard with no author-domain repair —
             // "report the bug upstream" is the only path forward.
             // NeutralOrDeterministic mirrors the
@@ -23704,12 +23704,12 @@ mod tests {
             // shape. NeutralOrDeterministic.
             | LinkListenerLinkNotPairedWithEstablishedSibling
             // reassembly-binding-on-unpaired-listener (RFC §synth-5-M
-            // lines 2982-2994). Two valid repair paths (add
+            // lines 2999-3011). Two valid repair paths (add
             // `Accepting.*` substate vs remove the binding) — no
             // closed candidate set. NeutralOrDeterministic.
             | MeshDeployReassemblyBindingOnUnpairedListener
             // Multi-link concurrency codes (RFC §synth-5-N lines
-            // 3060-3062). All three are multi-axis author-domain
+            // 3077-3079). All three are multi-axis author-domain
             // repairs with no closed candidate sets:
             //   `concurrent-count-exceeds-scheduler-slots`: raise
             //   per_link_budget_us / lower tick_period_us / drop a
@@ -23733,7 +23733,7 @@ mod tests {
             | ExternSignatureMismatch
             | ExternAbiMismatch
             // `<sce:extern>` target-plugin baseline-shadowing (spec
-            // line 1852): plugin author must rename the conflicting
+            // line 1869): plugin author must rename the conflicting
             // entry; SCE cannot synthesize a candidate name. `fix: None`
             // ⇒ NeutralOrDeterministic non_overlap_class.
             | ExternTargetPluginSymbolConflict
@@ -24070,7 +24070,7 @@ mod tests {
             | MeshDeployPlatformClassOsMismatch
             | MeshDeploySchedulerCooperativeMissingStackBudget
             // Scheduler-capacity deploy-side anchors (RFC §synth-5-K
-            // lines 2423 / 2428-9 / 2430-1). Author repair = add the
+            // lines 2440 / 2445-6 / 2447-8). Author repair = add the
             // missing field or rebalance worker count; no closed
             // candidate list, so `fix: None` ⇒ NeutralOrDeterministic.
             | MeshDeploySchedulerCooperativeMissingSlotBudget
@@ -24087,7 +24087,7 @@ mod tests {
             | MeshDeployQueryableReplyInvalid
             | MeshDeployQueryableDocumentInvalid
             // §synth-5-K `links:` block parse-level + multi-axis repairs
-            // (RFC §synth-5-K lines 2440-2503). 6 of the 9 `links:` block codes
+            // (RFC §synth-5-K lines 2457-2520). 6 of the 9 `links:` block codes
             // carry author-domain or multi-axis repairs with no closed
             // candidate set — driver MTU floor is the LOWER bound (not
             // the exact author value), expected_p99 vs mtu has two

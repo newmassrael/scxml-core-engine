@@ -585,7 +585,7 @@ pub fn parse_forge_with_imports_and_plugin(
     let requirements = crate::parser::collect_sce_req(&root, || "<scxml>".to_string(), diag)?;
     let document = parse_forge_from_node(&root, label, kind)?;
 
-    // C5 auto-inject (spec §synth-5-E lines 1222-1227 + lines 1736-1740):
+    // C5 auto-inject (spec §synth-5-E lines 1222-1227 + lines 1753-1757):
     // a buffer-pool with `cache-policy: maintain` triggers FSM-driven
     // cache call sites in the buffer-pool template (link_arm_tx +
     // link_arm_rx). To keep `<sce:extern>` author-required for
@@ -946,7 +946,7 @@ fn parse_externs(
             ));
         }
 
-        // Closed-set lookup + abi/sig match per §synth-5-I lines 1846-1850.
+        // Closed-set lookup + abi/sig match per §synth-5-I lines 1863-1867.
         // Map each ExternFailure variant 1:1 onto its spec-verbatim
         // ValidationError variant (per `feedback_spec_mirror_parity.md`).
         // Plugin slice extends the lookup (additive composition);
@@ -1001,7 +1001,7 @@ fn parse_externs(
         // today). Plugin-source resolves to the plugin entry's optional
         // `crate` field, falling through to an empty string when the
         // plugin author left it unset (vendor crate already in the
-        // deploy's downstream `Cargo.toml`; spec lines 1772-1787 example
+        // deploy's downstream `Cargo.toml`; spec lines 1789-1804 example
         // plugin file omits `crate` on every entry). Empty string here
         // surfaces to downstream codegen consumers as "use the deploy's
         // ambient resolution".
@@ -14764,7 +14764,7 @@ fn parse_link(
         None => None,
     };
 
-    // RFC §synth-5-K lines 2356-2361 + 2509-2511 — per-link opt-out for
+    // RFC §synth-5-K lines 2373-2378 + 2526-2528 — per-link opt-out for
     // the §synth-5-M / ARCHITECTURE §9.3 stage-copy-rate gate. Item C13
     // recognizes the element's presence as the opt-out signal; body
     // text / `justification` attribute parsing defers until a
@@ -15002,7 +15002,7 @@ fn parse_buffer_pool(
 }
 
 /// Parse the `<sce:variant>` discriminator on a `<scxml sce:kind="buffer-pool">`
-/// document per RFC §synth-5-M lines 2676-2698 (item C9).
+/// document per RFC §synth-5-M lines 2693-2715 (item C9).
 ///
 /// **Closed enum body-text set**: `default` (or absent) → `Default` arm;
 /// `reassembly` → `Reassembly(ReassemblyConfig { ... })` arm with the
@@ -15025,9 +15025,9 @@ fn parse_buffer_pool(
 /// `MemReassemblyPoolVariantMissingMaxFragments`;
 /// `<sce:reassembly-timeout-ms>` absence fires
 /// `MemReassemblyPoolVariantMissingTimeout`. Both are the two spec-
-/// named codes at RFC §synth-5-M lines 2944-2945. `<sce:per-peer-quota>`
+/// named codes at RFC §synth-5-M lines 2961-2962. `<sce:per-peer-quota>`
 /// absence reuses the generic `MissingElement` per the [[feedback-no-versioning]]
-/// rule — spec line 2944-2945 names only the first two codes.
+/// rule — spec line 2961-2962 names only the first two codes.
 ///
 /// **Zero-value rejection**: any of the three siblings with `value == 0`
 /// raises generic `InvalidAttribute` (mirrors `slot-count`/`slot-size`/
@@ -15076,7 +15076,7 @@ fn parse_buffer_pool_variant(
 
     if !is_reassembly {
         // variant=Default — reassembly-only siblings forbidden. Spec
-        // line 2682 names <sce:variant>reassembly as the gate for the
+        // line 2699 names <sce:variant>reassembly as the gate for the
         // three extra fields; their presence outside that arm is an
         // author-misapplied configuration.
         for (name, node) in [
@@ -15137,7 +15137,7 @@ fn parse_buffer_pool_variant(
     } else {
         // Per RFC stub §3 commentary: the third reassembly-only
         // element reuses the generic MissingElement code; spec line
-        // 2944-2945 only names the first two reassembly-specific codes.
+        // 2961-2962 only names the first two reassembly-specific codes.
         return Err(located(
             root,
             label.diagnostic_label,
@@ -15474,12 +15474,12 @@ fn require_u32_body(
 // ── Bounded-collection kind parsing (RFC §synth-5-L) ────────────────
 
 /// Parse a `<scxml sce:kind="bounded-collection">` document body per
-/// SCE Protocol-Synthesis RFC §synth-5-L lines 2540-2655.
+/// SCE Protocol-Synthesis RFC §synth-5-L lines 2557-2672.
 ///
 /// Item C6 parse-time scope: schema + parse + 2 parse-time structure validators
-/// (`collection/ordering-sorted-requires-index-by` from spec line 2559 +
+/// (`collection/ordering-sorted-requires-index-by` from spec line 2576 +
 /// `collection/overflow-policy-oldest-wins-requires-ordering-insertion`
-/// from spec line 2655). The other four diagnostics listed in
+/// from spec line 2672). The other four diagnostics listed in
 /// the spec body (`collection/capacity-unresolved` deploy-time;
 /// `collection/element-type-not-a-kind` + `collection/index-by-field-
 /// missing` + `collection/multi-writer-without-atomics` cross-doc)
@@ -15497,10 +15497,10 @@ fn parse_bounded_collection(
 
     // ── Required: <sce:element-type>NAME</sce:element-type> ──
     //
-    // Spec line 2552 verbatim element form. The parser stores the body text
+    // Spec line 2569 verbatim element form. The parser stores the body text
     // as opaque String; cross-doc resolution against
     // `SceCrossDocRegistry` (verifying the name resolves AND is a
-    // codec/procedure kind per spec lines 2566-2567) is enforced by
+    // codec/procedure kind per spec lines 2583-2584) is enforced by
     // the orchestrator cross-doc pass behind
     // `collection/element-type-not-a-kind`.
     let element_type =
@@ -15578,7 +15578,7 @@ fn parse_bounded_collection(
         None => CollectionOrdering::Insertion,
         Some(n) => {
             let raw = n.text().unwrap_or("").trim();
-            // Spec line 2558-2559: `sorted-by(index-by)` is the
+            // Spec line 2575-2576: `sorted-by(index-by)` is the
             // canonical literal text; accept either the parenthesised
             // form or the bare `sorted-by` keyword for ergonomics.
             match raw {
@@ -15622,7 +15622,7 @@ fn parse_bounded_collection(
     };
 
     // ── Parse-time structure validator #1: sorted-by requires index-by ──
-    // Spec line 2559 — fires `collection/ordering-sorted-requires-index-by`.
+    // Spec line 2576 — fires `collection/ordering-sorted-requires-index-by`.
     if matches!(ordering, CollectionOrdering::SortedByIndex) && index_by.is_none() {
         return Err(located(
             root,
@@ -15634,7 +15634,7 @@ fn parse_bounded_collection(
     }
 
     // ── Parse-time structure validator #2: oldest-wins requires insertion ──
-    // Spec line 2655 — fires
+    // Spec line 2672 — fires
     // `collection/overflow-policy-oldest-wins-requires-ordering-insertion`.
     if matches!(on_overflow, OverflowPolicy::OldestWins)
         && !matches!(ordering, CollectionOrdering::Insertion)
@@ -16078,7 +16078,7 @@ fn read_capacity_source(
     // form, incomplete or naming a source other than `deploy`, is refused for
     // what it lacks or holds rather than as a choice of form.
     match node.attribute(const_attr) {
-        // `source="deploy" key="machines.X.limits.Y"` — spec lines 2553-2554.
+        // `source="deploy" key="machines.X.limits.Y"` — spec lines 2570-2571.
         None => {
             let key = match (node.attribute("source"), node.attribute("key")) {
                 (None, _) => {
@@ -16130,7 +16130,7 @@ fn read_capacity_source(
             }
             Ok(CapacitySource::DeployKey { key })
         }
-        // The constant — spec line 2602.
+        // The constant — spec line 2619.
         Some(c) => {
             let value: u32 = c.parse().map_err(|_| {
                 located(

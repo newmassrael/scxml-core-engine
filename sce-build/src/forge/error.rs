@@ -2313,7 +2313,7 @@ pub enum ValidationError {
     )]
     AlgorithmReturnMissing,
 
-    /// RFC §synth-5-A + §synth-5-L line 2642-2647 (item C7 lowering): `<sce:foreach
+    /// RFC §synth-5-A + §synth-5-L line 2659-2664 (item C7 lowering): `<sce:foreach
     /// in="X">` where X resolves to neither (a) an algorithm signature
     /// param of type `bytes` nor (b) an `<sce:import
     /// kind="bounded-collection" as="X">` alias. Codegen-time check,
@@ -2326,7 +2326,7 @@ pub enum ValidationError {
         candidates: Vec<String>,
     },
 
-    /// RFC §synth-5-A line 311 + §synth-5-L line 2642-2647 (item C7 lowering): `<sce:call
+    /// RFC §synth-5-A line 311 + §synth-5-L line 2659-2664 (item C7 lowering): `<sce:call
     /// target>` names nothing its form reaches — the `alias` of
     /// `alias.method` is no `<sce:import as="...">` of the enclosing
     /// algorithm doc, or a bare target is no imported algorithm's alias.
@@ -2341,7 +2341,7 @@ pub enum ValidationError {
         candidates: Vec<String>,
     },
 
-    /// RFC §synth-5-A line 311 + §synth-5-L line 2611-2618 (item C7 lowering): dotted
+    /// RFC §synth-5-A line 311 + §synth-5-L line 2628-2635 (item C7 lowering): dotted
     /// call's alias resolves but `method` is not in the kind's
     /// public-method set. For bounded-collection imports the closed
     /// callable set is `{find_by_index, get, get_by_slot, len,
@@ -2359,14 +2359,14 @@ pub enum ValidationError {
     },
 
     /// RFC §synth-5-A line 333 (algorithms are pure: no heap allocation, no
-    /// closures, no exceptions/panics) + §synth-5-L line 2611 (BC mutation
+    /// closures, no exceptions/panics) + §synth-5-L line 2628 (BC mutation
     /// API is `insert`/`remove`). Algorithm-body dispatch into a BC
     /// alias is read-only; `<sce:call target="bc_alias.insert">` or
     /// `bc_alias.remove` violates the purity contract.
     #[error("algorithm: <sce:call target=\"{target}\">: mutating bounded-collection method '{method}' is forbidden from algorithm body (algorithms are pure per RFC §5.A)")]
     AlgorithmBcMutationForbidden { target: String, method: String },
 
-    /// RFC §synth-5-A v1 + §synth-5-L line 2642-2647 (item C7 lowering): `<sce:foreach
+    /// RFC §synth-5-A v1 + §synth-5-L line 2659-2664 (item C7 lowering): `<sce:foreach
     /// in="<bc-alias>">` body declares a `<sce:var name="..."
     /// type="uint8">` — the legacy bytes-iteration pattern where the
     /// loop item is a `u8`. BC iteration carries the element-type, not
@@ -3481,7 +3481,7 @@ pub enum ValidationError {
     /// validation passes (silent-skip when deploy.yaml is
     /// unavailable). Author resolution: raise `<sce:alignment>` to at
     /// least the platform's `dcache_line_size`. RFC §synth-5-E line 1544 +
-    /// §synth-5-I line 1742-1744 spec anchor.
+    /// §synth-5-I line 1759-1761 spec anchor.
     #[error(
         "buffer-pool '{name}': alignment {pool_alignment} is smaller than target platform's `dcache_line_size` {dcache_line_size} on machine '{machine}' under `cache-policy: maintain`. Partial-line cache_invalidate_by_addr corrupts adjacent slot data on the start side. Raise <sce:alignment> to at least {dcache_line_size}."
     )]
@@ -3897,7 +3897,7 @@ pub enum ValidationError {
     },
 
     /// SCE Protocol-Synthesis RFC §synth-5-I `<sce:extern>` whitelist rejection
-    /// (spec line 1847): `<sce:extern name="...">` references a
+    /// (spec line 1864): `<sce:extern name="...">` references a
     /// symbol absent from the §synth-5-I baseline registry. `candidates`
     /// rides `Fix::ReplaceOneOf` so authors see closest-match
     /// suggestions without paging through 116 baseline entries.
@@ -3918,7 +3918,7 @@ pub enum ValidationError {
     },
 
     /// SCE Protocol-Synthesis RFC §synth-5-I `<sce:extern abi="...">` mismatch
-    /// (spec line 1848): the authored ABI does not match the
+    /// (spec line 1865): the authored ABI does not match the
     /// registry entry's canonical ABI, which rides `Fix::ReplaceWith`: the
     /// registry names one ABI, so the vocabulary `[c, rust]` is not the
     /// repair — half of it is the value just refused.
@@ -3935,7 +3935,7 @@ pub enum ValidationError {
     },
 
     /// SCE Protocol-Synthesis RFC §synth-5-I `<sce:extern sig="...">` mismatch
-    /// (spec line 1849): the authored signature does not byte-match
+    /// (spec line 1866): the authored signature does not byte-match
     /// the registry entry's canonical signature. `Fix::Replace`
     /// carries the canonical sig.
     #[error(
@@ -3951,7 +3951,7 @@ pub enum ValidationError {
     },
 
     /// SCE Protocol-Synthesis RFC §synth-5-I atomic-family ordering-suffix omission
-    /// (spec line 1850): the authored `name` is an atomic-family base
+    /// (spec line 1867): the authored `name` is an atomic-family base
     /// (`sce_atomic_load`, `sce_atomic_cas_weak`, …) without the
     /// required `_<ordering>_<width>` suffix. `Fix::ReplaceOneOf`
     /// carries the legal completions.
@@ -3970,7 +3970,7 @@ pub enum ValidationError {
     },
 
     /// SCE Protocol-Synthesis RFC §synth-5-I target-plugin baseline-shadowing
-    /// (spec line 1852 verbatim): a target plugin YAML
+    /// (spec line 1869 verbatim): a target plugin YAML
     /// (`extern_symbols.target_plugin: <path>`) declares a `name` that
     /// already appears in the §synth-5-I baseline registry.
     /// Additive-composition rule: plugins extend, never override; a
@@ -4130,7 +4130,7 @@ pub enum ValidationError {
     /// worker the scheduler cannot account for. The deploy-side anchor
     /// for the slot-count sum check is
     /// [`crate::mesh::error::DeployError::SchedulerIncompatibleWithWorkerCount`]
-    /// (spec §synth-5-K line 2423); the forge-side anchor here fires on the
+    /// (spec §synth-5-K line 2440); the forge-side anchor here fires on the
     /// per-doc miss.
     #[error(
         "worker '{worker_name}': not declared in deploy.yaml under \
@@ -4238,7 +4238,7 @@ pub enum ValidationError {
     /// strict-suffix rule. Spec line 895 example writes
     /// `session_fsm.inbox` exactly; codegen contract for both
     /// statechart and worker recipients is "deliver to the
-    /// heapless::spsc::Queue named `inbox`" (spec line 1998 codegen
+    /// heapless::spsc::Queue named `inbox`" (spec line 2015 codegen
     /// table), so other suffixes (`.event_loop`, `.inbx` typos, bare
     /// `<owner>` without dot, …) have no codegen contract today.
     ///
@@ -4252,7 +4252,7 @@ pub enum ValidationError {
     /// at-a-time wire policy then surfaces the owner failure on the
     /// next build cycle after the suffix is fixed.
     #[error(
-        "worker '{worker_name}': <sce:outbox ref=\"{outbox_value}\"> declares suffix '{suffix}' but the only legal suffix is 'inbox' (RFC §5.D line 895 example: `<owner>.inbox`; spec line 1998 codegen table fixes the recipient queue name to `inbox`). \
+        "worker '{worker_name}': <sce:outbox ref=\"{outbox_value}\"> declares suffix '{suffix}' but the only legal suffix is 'inbox' (RFC §5.D line 895 example: `<owner>.inbox`; spec line 2015 codegen table fixes the recipient queue name to `inbox`). \
          Replace with `{owner}.inbox`."
     )]
     WorkerOutboxTargetSuffixInvalid {
@@ -4299,16 +4299,16 @@ pub enum ValidationError {
         tick_period_us: u32,
     },
 
-    /// SCE Protocol-Synthesis RFC §synth-5-L line 2559
+    /// SCE Protocol-Synthesis RFC §synth-5-L line 2576
     /// (`collection/ordering-sorted-requires-index-by`) — a
     /// `<sce:ordering>sorted-by(index-by)</sce:ordering>` declaration
     /// without an accompanying `<sce:index-by field="..."/>` element.
-    /// Spec line 2559 fixes the SortedByIndex iteration order to the
+    /// Spec line 2576 fixes the SortedByIndex iteration order to the
     /// `index-by` field; without that field there is no comparator the
     /// codegen can lower. Parse-time structure check.
     #[error(
         "bounded-collection '{collection_name}': <sce:ordering>sorted-by(index-by)</sce:ordering> declared without <sce:index-by field=\"...\"/>. \
-         SCE Protocol-Synthesis RFC §5.L line 2559 fixes sorted iteration to the `index-by` field; without it the codegen has no comparator to lower. \
+         SCE Protocol-Synthesis RFC §5.L line 2576 fixes sorted iteration to the `index-by` field; without it the codegen has no comparator to lower. \
          Repair: add an `<sce:index-by field=\"FIELD\"/>` element naming a field of the element-type struct, or change `<sce:ordering>` to `insertion`."
     )]
     CollectionOrderingSortedRequiresIndexBy {
@@ -4596,18 +4596,18 @@ pub enum ValidationError {
         candidates: Vec<String>,
     },
 
-    /// SCE Protocol-Synthesis RFC §synth-5-L line 2655
+    /// SCE Protocol-Synthesis RFC §synth-5-L line 2672
     /// (`collection/overflow-policy-oldest-wins-requires-ordering-insertion`)
     /// — `<sce:on-overflow>oldest-wins</sce:on-overflow>` declared
     /// together with `<sce:ordering>sorted-by(index-by)</sce:ordering>`.
-    /// Spec line 2655 lists this combination as the explicit anti-
+    /// Spec line 2672 lists this combination as the explicit anti-
     /// pattern: the `oldest-wins` policy presumes a temporal ordering
     /// (insertion timestamp) that `sorted-by` mode replaces with the
     /// `index-by` field comparator, so "oldest" has no defined meaning.
     /// Parse-time structure check.
     #[error(
         "bounded-collection '{collection_name}': <sce:on-overflow>oldest-wins</sce:on-overflow> requires <sce:ordering>insertion</sce:ordering>, but ordering is `sorted-by(index-by)`. \
-         SCE Protocol-Synthesis RFC §5.L line 2655 lists this combination as the explicit anti-pattern: `oldest-wins` presumes a temporal ordering that `sorted-by` replaces with the `index-by` field comparator. \
+         SCE Protocol-Synthesis RFC §5.L line 2672 lists this combination as the explicit anti-pattern: `oldest-wins` presumes a temporal ordering that `sorted-by` replaces with the `index-by` field comparator. \
          Repair: change `<sce:ordering>` to `insertion` (keeps the oldest-wins policy), or change `<sce:on-overflow>` to `reject` / `diagnostic-event`."
     )]
     CollectionOverflowPolicyOldestWinsRequiresOrderingInsertion {
@@ -4615,16 +4615,16 @@ pub enum ValidationError {
         collection_name: String,
     },
 
-    /// SCE Protocol-Synthesis RFC §synth-5-M line 2944
+    /// SCE Protocol-Synthesis RFC §synth-5-M line 2961
     /// (`mem/reassembly-pool-variant-missing-max-fragments`) —
     /// `<sce:variant>reassembly</sce:variant>` declared on a buffer-pool
     /// without an accompanying `<sce:max-fragments-per-message>` sibling.
-    /// Spec line 2688 fixes the per-slot fragment-index bitmap width to
+    /// Spec line 2705 fixes the per-slot fragment-index bitmap width to
     /// this value; without it codegen has no upper bound on the per-slot
     /// fragment-ID tracking. Parse-time structure check.
     #[error(
         "buffer-pool '{pool_name}': <sce:variant>reassembly</sce:variant> declared without <sce:max-fragments-per-message>N</sce:max-fragments-per-message>. \
-         SCE Protocol-Synthesis RFC §5.M line 2688 fixes the per-slot fragment-index bitmap width to this value; without it codegen has no upper bound on the per-slot fragment-ID tracking. \
+         SCE Protocol-Synthesis RFC §5.M line 2705 fixes the per-slot fragment-index bitmap width to this value; without it codegen has no upper bound on the per-slot fragment-ID tracking. \
          Repair: add an `<sce:max-fragments-per-message>N</sce:max-fragments-per-message>` element with a positive integer N derived from the wire framer's per-message maximum."
     )]
     MemReassemblyPoolVariantMissingMaxFragments {
@@ -4632,17 +4632,17 @@ pub enum ValidationError {
         pool_name: String,
     },
 
-    /// SCE Protocol-Synthesis RFC §synth-5-M line 2945
+    /// SCE Protocol-Synthesis RFC §synth-5-M line 2962
     /// (`mem/reassembly-pool-variant-missing-timeout`) —
     /// `<sce:variant>reassembly</sce:variant>` declared on a buffer-pool
     /// without an accompanying `<sce:reassembly-timeout-ms>` sibling.
-    /// Spec line 2689 + line 2696 fix the per-slot deadline field to
+    /// Spec line 2706 + line 2713 fix the per-slot deadline field to
     /// this value; without it the reassembly FSM has no
     /// `Receiving → TimedOut` edge timer (`docs/reassembly-fsm.md`
     /// §2.4.5). Parse-time structure check.
     #[error(
         "buffer-pool '{pool_name}': <sce:variant>reassembly</sce:variant> declared without <sce:reassembly-timeout-ms>N</sce:reassembly-timeout-ms>. \
-         SCE Protocol-Synthesis RFC §5.M line 2689 fixes the per-slot deadline field to this value; without it the reassembly FSM has no `Receiving → TimedOut` edge timer (`docs/reassembly-fsm.md` §2.4.5). \
+         SCE Protocol-Synthesis RFC §5.M line 2706 fixes the per-slot deadline field to this value; without it the reassembly FSM has no `Receiving → TimedOut` edge timer (`docs/reassembly-fsm.md` §2.4.5). \
          Repair: add an `<sce:reassembly-timeout-ms>N</sce:reassembly-timeout-ms>` element with a positive integer N (milliseconds) derived from link latency budget and acceptable hold time."
     )]
     MemReassemblyPoolVariantMissingTimeout {
@@ -4650,7 +4650,7 @@ pub enum ValidationError {
         pool_name: String,
     },
 
-    /// SCE Protocol-Synthesis RFC §synth-5-M line 2946
+    /// SCE Protocol-Synthesis RFC §synth-5-M line 2963
     /// (`mem/reassembly-slot-size-below-declared-mtu`) — an `<sce:rx-pool
     /// ref>` binding resolved to a buffer-pool whose `<sce:slot-size>`
     /// is smaller than the bound link's `mtu_bytes`. The slot cannot
@@ -4660,7 +4660,7 @@ pub enum ValidationError {
     /// failure).
     #[error(
         "buffer-pool '{pool_name}' is bound as RX pool for link '{link_name}' on machine '{machine}', but `<sce:slot-size>{slot_size}</sce:slot-size>` is smaller than the link's `mtu_bytes: {mtu_bytes}`. \
-         SCE Protocol-Synthesis RFC §5.M line 2946 — the slot cannot admit a single full-MTU datagram, so even the non-fragmented happy path fails. \
+         SCE Protocol-Synthesis RFC §5.M line 2963 — the slot cannot admit a single full-MTU datagram, so even the non-fragmented happy path fails. \
          Repair: raise `<sce:slot-size>` on pool '{pool_name}' to >= {mtu_bytes}, lower `mtu_bytes` on link '{link_name}', or bind a different (larger) pool."
     )]
     MemReassemblySlotSizeBelowDeclaredMtu {
@@ -4676,7 +4676,7 @@ pub enum ValidationError {
         link_name: String,
     },
 
-    /// SCE Protocol-Synthesis RFC §synth-5-M line 2947-2949
+    /// SCE Protocol-Synthesis RFC §synth-5-M line 2964-2966
     /// (`reassembly/max-fragments-insufficient-for-mtu`) — reassembly-
     /// variant pool's `<sce:slot-size>` cannot hold the worst-case
     /// reassembled message implied by `<sce:max-fragments-per-message>`
@@ -4685,7 +4685,7 @@ pub enum ValidationError {
     /// error. Cross-doc consumer.
     #[error(
         "reassembly-variant buffer-pool '{pool_name}' is bound to link '{link_name}' on machine '{machine}', but `<sce:slot-size>{slot_size}</sce:slot-size>` cannot hold the worst-case reassembled message: `<sce:max-fragments-per-message>{max_fragments_per_message}</sce:max-fragments-per-message> × link.mtu_bytes ({mtu_bytes}) = {required}` bytes required. \
-         SCE Protocol-Synthesis RFC §5.M line 2947-2949 verbatim: `slot_size >= max-fragments-per-message × mtu_bytes` — worst-case message must complete reassembly within declared bounds. \
+         SCE Protocol-Synthesis RFC §5.M line 2964-2966 verbatim: `slot_size >= max-fragments-per-message × mtu_bytes` — worst-case message must complete reassembly within declared bounds. \
          Repair: raise `<sce:slot-size>` on pool '{pool_name}' to >= {required}, lower `<sce:max-fragments-per-message>`, or lower link `mtu_bytes`."
     )]
     ReassemblyMaxFragmentsInsufficientForMtu {
@@ -4698,7 +4698,7 @@ pub enum ValidationError {
         link_name: String,
     },
 
-    /// SCE Protocol-Synthesis RFC §synth-5-M line 2950-2952
+    /// SCE Protocol-Synthesis RFC §synth-5-M line 2967-2969
     /// (`reassembly/expected-fragmentation-rate-high`) — the bound
     /// link's `expected_p99_bytes` exceeds the regular RX pool's
     /// `<sce:slot-size>` such that more than 25% of inbound traffic
@@ -4711,7 +4711,7 @@ pub enum ValidationError {
     /// regular RX pool's slot_size" which does not exist for the link).
     #[error(
         "link '{link_name}' on machine '{machine}': `expected_p99_bytes: {expected_p99_bytes}` exceeds RX pool '{pool_name}' `<sce:slot-size>{slot_size}</sce:slot-size>` by more than the 25% default stage-copy threshold (rate = {rate_percent}%). \
-         SCE Protocol-Synthesis RFC §5.M line 2950-2952 — `(expected_p99_bytes - rx_pool.slot_size) / expected_p99_bytes > 0.25` triggers the warning. \
+         SCE Protocol-Synthesis RFC §5.M line 2967-2969 — `(expected_p99_bytes - rx_pool.slot_size) / expected_p99_bytes > 0.25` triggers the warning. \
          Repair: raise `<sce:slot-size>` on pool '{pool_name}', lower `expected_p99_bytes` (with justification), or add `<sce:accept-stage-copy-rate>` on the link source."
     )]
     ReassemblyExpectedFragmentationRateHigh {
@@ -4723,7 +4723,7 @@ pub enum ValidationError {
         link_name: String,
     },
 
-    /// SCE Protocol-Synthesis RFC §synth-5-M line 2964-2969
+    /// SCE Protocol-Synthesis RFC §synth-5-M line 2981-2986
     /// (`reassembly/untrusted-link-binding`) — reassembly-variant
     /// pool bound to a link with `trust_class: untrusted` or
     /// `session_arming`. Hard error: fragmentation on these links
@@ -4732,7 +4732,7 @@ pub enum ValidationError {
     /// exhausting per-peer quota space.
     #[error(
         "reassembly-variant buffer-pool '{pool_name}' is bound to link '{link_name}' on machine '{machine}', but the link declares `trust_class: {trust_class}`. \
-         SCE Protocol-Synthesis RFC §5.M line 2964-2969 — only `trust_class: established_session` links may carry fragmented traffic; reassembly on `untrusted` / `session_arming` links exposes the per-peer quota space to source-IP spoofing. \
+         SCE Protocol-Synthesis RFC §5.M line 2981-2986 — only `trust_class: established_session` links may carry fragmented traffic; reassembly on `untrusted` / `session_arming` links exposes the per-peer quota space to source-IP spoofing. \
          Repair: change link '{link_name}' to `trust_class: established_session` (only if the link is in fact post-handshake), or remove the reassembly-pool binding."
     )]
     ReassemblyUntrustedLinkBinding {
@@ -4742,14 +4742,14 @@ pub enum ValidationError {
         link_name: String,
     },
 
-    /// SCE Protocol-Synthesis RFC §synth-5-M line 2970-2975
+    /// SCE Protocol-Synthesis RFC §synth-5-M line 2987-2992
     /// (`reassembly/trust-class-missing-on-fragmenting-link`) —
     /// reassembly-variant pool bound to a link whose `domain_attrs`
     /// block is absent entirely. Build cannot
     /// decide whether the binding is safe.
     #[error(
         "reassembly-variant buffer-pool '{pool_name}' is bound to link '{link_name}' on machine '{machine}', but the link does not declare `domain_attrs.trust_class`. \
-         SCE Protocol-Synthesis RFC §5.M line 2970-2975 — build cannot decide whether the binding is safe without a declared trust class. \
+         SCE Protocol-Synthesis RFC §5.M line 2987-2992 — build cannot decide whether the binding is safe without a declared trust class. \
          Repair: declare `domain_attrs: {{ trust_class: established_session }}` on link '{link_name}' (data-plane links), or remove the reassembly-pool binding (control-plane links)."
     )]
     ReassemblyTrustClassMissingOnFragmentingLink {
@@ -4758,7 +4758,7 @@ pub enum ValidationError {
         link_name: String,
     },
 
-    /// SCE Protocol-Synthesis RFC §synth-5-M line 2995-2999
+    /// SCE Protocol-Synthesis RFC §synth-5-M line 3012-3016
     /// (`reassembly/stage-copy-wcet-exceeds-slot-budget`) — the
     /// implicit memcpy in the stage-copy path alone blows the
     /// cooperative slot. Formula verbatim: `expected_p99_bytes ×
@@ -4767,7 +4767,7 @@ pub enum ValidationError {
     /// absent (deploy-aware silent-skip precedent).
     #[error(
         "link '{link_name}' on machine '{machine}': stage-copy WCET ({stage_copy_wcet_us} µs) exceeds `scheduler.worker_slot_budget_us: {worker_slot_budget_us}`. \
-         SCE Protocol-Synthesis RFC §5.M line 2995-2999 — `expected_p99_bytes ({expected_p99_bytes}) × memcpy_cycles_per_byte ({memcpy_cycles_per_byte}) / clock_freq_mhz ({clock_freq_mhz}) > worker_slot_budget_us`. \
+         SCE Protocol-Synthesis RFC §5.M line 3012-3016 — `expected_p99_bytes ({expected_p99_bytes}) × memcpy_cycles_per_byte ({memcpy_cycles_per_byte}) / clock_freq_mhz ({clock_freq_mhz}) > worker_slot_budget_us`. \
          The stage copy alone starves Keepalive and parallel-region timers (ARCHITECTURE §9.3 + §3.4). \
          Repair: raise `worker_slot_budget_us` (and re-validate every algorithm), lower `expected_p99_bytes` so stage copy is never invoked at that size, or raise the bound pool's `<sce:slot-size>` to absorb p99 without invoking stage copy."
     )]
@@ -4781,7 +4781,7 @@ pub enum ValidationError {
         stage_copy_wcet_us: u32,
     },
 
-    /// SCE Protocol-Synthesis RFC §synth-5-M line 2976-2981 verbatim
+    /// SCE Protocol-Synthesis RFC §synth-5-M line 2993-2998 verbatim
     /// (`reassembly/peer-id-not-zid-on-established-session`) — internal
     /// codegen invariant: per-peer quota check on an
     /// `established_session` link must use ZID (handshake-derived) as
@@ -4804,7 +4804,7 @@ pub enum ValidationError {
     /// generator.rs:10225.
     #[error(
         "reassembly-variant buffer-pool '{pool_name}' ({language} backend): emitted per-slot peer-id is not the 16-byte ZID signature required for `trust_class: established_session` bindings. \
-         SCE Protocol-Synthesis RFC §5.M line 2976-2981 — codegen invariant violation: per-peer quota check must use the handshake-derived ZID as the peer key, not the wire source address (defends against UDP source-IP spoofing on `established_session` links). \
+         SCE Protocol-Synthesis RFC §5.M line 2993-2998 — codegen invariant violation: per-peer quota check must use the handshake-derived ZID as the peer key, not the wire source address (defends against UDP source-IP spoofing on `established_session` links). \
          In well-formed templates the reassembly variant always emits the 16-byte ZID typedef (the cross-doc validator `reassembly/untrusted-link-binding` gates non-`established_session` bindings upstream), so this diagnostic fires only on template regression; report at https://github.com/newmassrael/scxml-core-engine/issues"
     )]
     ReassemblyPeerIdNotZidOnEstablishedSession { pool_name: String, language: String },
@@ -4840,7 +4840,7 @@ pub enum ValidationError {
     )]
     LinkListenerLinkNotPairedWithEstablishedSibling { link_name: String, language: String },
 
-    /// SCE Protocol-Synthesis RFC §synth-5-M lines 2982-2994 verbatim
+    /// SCE Protocol-Synthesis RFC §synth-5-M lines 2999-3011 verbatim
     /// (`reassembly/binding-on-unpaired-listener`) — a reassembly-
     /// pool binding has resolved to a `session_arming` link instance
     /// whose paired `established_session` sibling does not exist.
@@ -4872,7 +4872,7 @@ pub enum ValidationError {
     /// synthesizes), or remove the reassembly-pool binding.
     #[error(
         "reassembly-variant buffer-pool '{pool_name}' is bound to link '{link_name}' on machine '{machine}'; the link declares `trust_class: session_arming` but its machine source SCXML did not pair with a listener-role declaration (deploy `role: listener` + SCXML `<sce:session-role kind=\"accept-side\"/>`), so codegen cannot synthesize the paired `established_session` sibling. \
-         SCE Protocol-Synthesis RFC §5.M lines 2982-2994 — only listeners (the explicit deploy/SCXML role pair) auto-rebind a `session_arming` reassembly binding to the `established_session` sibling; without that pairing the binding has no valid landing site. \
+         SCE Protocol-Synthesis RFC §5.M lines 2999-3011 — only listeners (the explicit deploy/SCXML role pair) auto-rebind a `session_arming` reassembly binding to the `established_session` sibling; without that pairing the binding has no valid landing site. \
          Repair: declare `role: listener` on the deploy link AND add `<sce:session-role kind=\"accept-side\"/>` to machine '{machine}'s source SCXML (making link '{link_name}' a real listener so the sibling auto-synthesizes), or remove the reassembly-pool binding from link '{link_name}'."
     )]
     ReassemblyBindingOnUnpairedListener {
@@ -4881,7 +4881,7 @@ pub enum ValidationError {
         link_name: String,
     },
 
-    /// SCE Protocol-Synthesis RFC §synth-5-N line 3062 verbatim
+    /// SCE Protocol-Synthesis RFC §synth-5-N line 3079 verbatim
     /// (`link/inbound-event-queue-unsized`) — cross-doc
     /// orchestrator-level check. A `<sce:link>` declares
     /// `<sce:inbound event="X"/>` rows but no FSM event-queue
@@ -4902,7 +4902,7 @@ pub enum ValidationError {
     /// per-machine size source).
     #[error(
         "link '{link_name}' on machine '{machine}': declares {inbound_event_count} inbound event(s) but no downstream FSM event-queue capacity is bound. \
-         SCE Protocol-Synthesis RFC §5.N line 3062 — link declared but downstream FSM inbox depth unset. \
+         SCE Protocol-Synthesis RFC §5.N line 3079 — link declared but downstream FSM inbox depth unset. \
          Repair: add `<scxml sce:capacity=\"N\">` to machine '{machine}'s source SCXML (per-instance), or add `scheduler.default_event_queue_capacity: N` under `machines.{machine}` (per-machine fallback)."
     )]
     LinkInboundEventQueueUnsized {
@@ -4911,7 +4911,7 @@ pub enum ValidationError {
         inbound_event_count: u32,
     },
 
-    /// SCE Protocol-Synthesis RFC §synth-5-K line 2504-2511 verbatim
+    /// SCE Protocol-Synthesis RFC §synth-5-K line 2521-2528 verbatim
     /// (`pool/stage-copy-policy-error`). `pool_defaults.stage_copy_policy:
     /// error` (or `forbid`) AND the §synth-5-M / ARCHITECTURE §9.3
     /// stage-copy-rate gate fires; the warning is promoted to hard
@@ -4919,7 +4919,7 @@ pub enum ValidationError {
     /// `MachineConfig::resolved_stage_copy_policy`.
     #[error(
         "link '{link_name}' on machine '{machine}': `expected_p99_bytes: {expected_p99_bytes}` vs RX pool '{pool_name}' `<sce:slot-size>{slot_size}</sce:slot-size>` triggers stage-copy rate {rate_percent}% (> 25% threshold), promoted to hard error under `pool_defaults.stage_copy_policy: {policy}`. \
-         SCE Protocol-Synthesis RFC §5.K line 2504-2511 — author resolution: raise `<sce:slot-size>` on pool '{pool_name}', lower `expected_p99_bytes`, or add `<sce:accept-stage-copy-rate>` on link '{link_name}' (last option unavailable under `forbid`)."
+         SCE Protocol-Synthesis RFC §5.K line 2521-2528 — author resolution: raise `<sce:slot-size>` on pool '{pool_name}', lower `expected_p99_bytes`, or add `<sce:accept-stage-copy-rate>` on link '{link_name}' (last option unavailable under `forbid`)."
     )]
     PoolStageCopyPolicyError {
         pool_name: String,
@@ -4931,7 +4931,7 @@ pub enum ValidationError {
         policy: String,
     },
 
-    /// SCE Protocol-Synthesis RFC §synth-5-K line 2512-2516 verbatim
+    /// SCE Protocol-Synthesis RFC §synth-5-K line 2529-2533 verbatim
     /// (`pool/stage-copy-accept-rejected-under-forbid`).
     /// `pool_defaults.stage_copy_policy: forbid` AND the link source
     /// carries `<sce:accept-stage-copy-rate>`. The opt-out itself is
@@ -4940,12 +4940,12 @@ pub enum ValidationError {
     /// `forbid` is the violation).
     #[error(
         "link '{link_name}' on machine '{machine}': `<sce:accept-stage-copy-rate>` declared but `pool_defaults.stage_copy_policy: forbid` rejects the opt-out outright. \
-         SCE Protocol-Synthesis RFC §5.K line 2512-2516 — only structural fixes (raise `<sce:slot-size>` or lower `expected_p99_bytes`) are accepted under `forbid`. \
+         SCE Protocol-Synthesis RFC §5.K line 2529-2533 — only structural fixes (raise `<sce:slot-size>` or lower `expected_p99_bytes`) are accepted under `forbid`. \
          Repair: remove `<sce:accept-stage-copy-rate>` from link '{link_name}', or change `pool_defaults.stage_copy_policy` to `error` (which permits the opt-out)."
     )]
     PoolStageCopyAcceptRejectedUnderForbid { machine: String, link_name: String },
 
-    /// SCE Protocol-Synthesis RFC §synth-5-L lines 2566-2567 +  2650
+    /// SCE Protocol-Synthesis RFC §synth-5-L lines 2583-2584 +  2667
     /// (`collection/element-type-not-a-kind`) — `<sce:element-type>NAME`
     /// body text does not resolve in the build's forge-doc registry to
     /// a codec-kind struct (§synth-5-B) or procedure-kind state record. The
@@ -4967,7 +4967,7 @@ pub enum ValidationError {
     /// shape.
     #[error(
         "bounded-collection '{collection_name}': <sce:element-type>{element_type}</sce:element-type> does not name a codec-kind struct or procedure-kind state record in this build. \
-         SCE Protocol-Synthesis RFC §5.L line 2566-2567 — element types must reference another forge kind by name (codec for byte-encoded structs, procedure for stateful records). \
+         SCE Protocol-Synthesis RFC §5.L line 2583-2584 — element types must reference another forge kind by name (codec for byte-encoded structs, procedure for stateful records). \
          Declare the element type as a separate `.scxml` document (codec: `<scxml sce:kind=\"codec\" name=\"{element_type}\">`; procedure: `<scxml sce:kind=\"procedure\" name=\"{element_type}\">`), or replace the body text with one of the registered candidates: {}.",
         crate::forge::error::joined_or_none(.candidates)
     )]
@@ -4984,7 +4984,7 @@ pub enum ValidationError {
         candidates: Vec<String>,
     },
 
-    /// SCE Protocol-Synthesis RFC §synth-5-L line 2615 + 2651
+    /// SCE Protocol-Synthesis RFC §synth-5-L line 2632 + 2668
     /// (`collection/index-by-field-missing`) — `<sce:index-by field="X"/>`
     /// names a field that does not exist on the resolved element-type
     /// struct. Fires only when [`Self::CollectionElementTypeNotAKind`]
@@ -5000,7 +5000,7 @@ pub enum ValidationError {
     /// list of field names from the resolved element-type kind.
     #[error(
         "bounded-collection '{collection_name}': <sce:index-by field=\"{field}\"/> names a field that does not exist on element-type '{element_type}' ({element_kind} kind). \
-         SCE Protocol-Synthesis RFC §5.L line 2615 — the `index-by` field enables `find_by_index(IndexKey)` and must name an actual struct field of the element type. \
+         SCE Protocol-Synthesis RFC §5.L line 2632 — the `index-by` field enables `find_by_index(IndexKey)` and must name an actual struct field of the element type. \
          Replace `field=\"{field}\"` with one of the {element_type}'s declared fields: {}.",
         crate::forge::error::joined_or_none(.candidates)
     )]
@@ -5022,7 +5022,7 @@ pub enum ValidationError {
         candidates: Vec<String>,
     },
 
-    /// SCE Protocol-Synthesis RFC §synth-5-L lines 2560-2562 + 2652
+    /// SCE Protocol-Synthesis RFC §synth-5-L lines 2577-2579 + 2669
     /// (`collection/multi-writer-without-atomics`) —
     /// `<sce:concurrency>multi-writer</sce:concurrency>` declared on a
     /// bounded-collection without any §synth-5-I atomic intrinsic having been
@@ -5049,7 +5049,7 @@ pub enum ValidationError {
     /// `fix: None`.
     #[error(
         "bounded-collection '{collection_name}': <sce:concurrency>multi-writer</sce:concurrency> requires at least one §5.I atomic intrinsic to be declared via <sce:extern> somewhere in this build. \
-         SCE Protocol-Synthesis RFC §5.L lines 2560-2562 — multi-writer codegen lowers to acquire/release atomics on head/tail; the build's <sce:extern> trust-surface must acknowledge atomic intrinsics for codegen to emit them. \
+         SCE Protocol-Synthesis RFC §5.L lines 2577-2579 — multi-writer codegen lowers to acquire/release atomics on head/tail; the build's <sce:extern> trust-surface must acknowledge atomic intrinsics for codegen to emit them. \
          Repair: either declare an atomic intrinsic via <sce:extern> (e.g. `<sce:extern name=\"sce_atomic_load_acquire_u32\" sig=\"(*const u32) -> u32\" abi=\"c\"/>` in any forge doc in this build), or change `<sce:concurrency>` to `single-writer`."
     )]
     CollectionMultiWriterWithoutAtomics {
@@ -5057,13 +5057,13 @@ pub enum ValidationError {
         collection_name: String,
     },
 
-    /// SCE Protocol-Synthesis RFC §synth-5-L lines 2583-2585 + 2649
+    /// SCE Protocol-Synthesis RFC §synth-5-L lines 2600-2602 + 2666
     /// (`collection/capacity-unresolved`) — `<sce:capacity source="deploy"
     /// key="machines.<machine>.limits.<limit>"/>` names a deploy-key
     /// whose `<limit>` segment is not declared under
     /// `machines.<machine>.limits:` in deploy.yaml. The codegen must
     /// lower the capacity into a per-language compile-time constant
-    /// (spec line 2570-2585), so an unresolved key blocks emit.
+    /// (spec line 2587-2602), so an unresolved key blocks emit.
     ///
     /// Fires only on the [`crate::compile_forge_with_deploy`] path
     /// (deploy + target_machine both Some) per the deploy-aware silent-
@@ -5081,7 +5081,7 @@ pub enum ValidationError {
     /// candidate sets). FixCarriesCandidates non_overlap_class.
     #[error(
         "bounded-collection '{collection_name}': <sce:capacity source=\"deploy\" key=\"{key}\"/> references limit '{limit}' on machine '{machine}', but deploy.yaml does not declare `machines.{machine}.limits.{limit}`. \
-         SCE Protocol-Synthesis RFC §5.L lines 2583-2585 — `<sce:capacity source=\"deploy\">` resolves at codegen time to a per-language compile-time constant from `machines.<machine>.limits.<limit>:`; an unresolved limit blocks emission. \
+         SCE Protocol-Synthesis RFC §5.L lines 2600-2602 — `<sce:capacity source=\"deploy\">` resolves at codegen time to a per-language compile-time constant from `machines.<machine>.limits.<limit>:`; an unresolved limit blocks emission. \
          Repair: declare `{limit}: <count>` under `machines.{machine}.limits:` in deploy.yaml (declared limits today: {}), or switch the BC's `<sce:capacity>` to `const=\"N\"`.",
         crate::forge::error::joined_or_none(.candidates)
     )]
@@ -5454,7 +5454,7 @@ pub enum ValidationError {
     },
 
     /// Reassembly declared-consumption invariant (SCE Protocol-Synthesis RFC
-    /// §synth-5-M lines 2841-2861):
+    /// §synth-5-M lines 2858-2878):
     /// the build-time invariant
     /// `peer_table.capacity × per_peer_quota >= slot_count` is
     /// violated for a reassembly-variant buffer-pool bound to a
@@ -5471,7 +5471,7 @@ pub enum ValidationError {
         "reassembly-variant buffer-pool '{pool_name}' (slot_count={slot_count}) bound to \
          machine '{machine}' link '{link_name}' violates the per-peer-quota build invariant: \
          `peer_table.capacity ({peer_table_capacity}) × per_peer_quota ({per_peer_quota}) = \
-         {product}` < `slot_count ({slot_count})`. RFC §5.M lines 2841-2861 — without this \
+         {product}` < `slot_count ({slot_count})`. RFC §5.M lines 2858-2878 — without this \
          bound a peer storm can occupy more slots than the per-peer cap permits, silently \
          degrading per-peer accounting into shared-pool contention. Repair: raise \
          `peer_table.capacity` on the link's `stateless_accept`, raise `per_peer_quota` on \
@@ -8101,7 +8101,7 @@ pub enum GenerateError {
     /// contains a `<script>` element. The script engine seam is part
     /// of the `sce-rust-runtime` `std` profile, and the bare-metal
     /// profile (the runtime without its `std` feature) has no
-    /// allocator per spec line 1989 ("zero `alloc` dependency"): a Lua
+    /// allocator per spec line 2006 ("zero `alloc` dependency"): a Lua
     /// or QuickJS interpreter cannot be linked into a target without a
     /// global allocator. Author repair is to remove every `<script>` from
     /// the document, or drop `--no-std` from this codegen call.
@@ -8138,7 +8138,7 @@ pub enum GenerateError {
     /// `<data src="...">` element. External-file loading requires
     /// `std::fs::read_to_string` plus `PathBuf` / `std::env::current_exe`,
     /// all of which are alloc- or OS-coupled and forbidden under the no_std
-    /// variant per spec line 1989-1994 ("no path from generated no_std code
+    /// variant per spec line 2006-2011 ("no path from generated no_std code
     /// into `alloc::*`"). Author repair is to inline the data via `expr` /
     /// element content or drop `--no-std`. `locations` is a single
     /// human-readable summary of the offending `<data>` sites.
@@ -8154,7 +8154,7 @@ pub enum GenerateError {
     /// `<invoke>` element. SCXML invoke binds child-session lifecycle to the
     /// parent statechart through `Arc<Mutex<Vec<…>>>` queues plus a
     /// `HashMap` of active sessions, all of which are alloc-coupled and
-    /// forbidden under the no_std variant per spec line 1989-1994. Author
+    /// forbidden under the no_std variant per spec line 2006-2011. Author
     /// repair is to remove the `<invoke>` (sub-statecharts are out of scope
     /// for the firmware profile) or drop `--no-std`. `locations` is a single
     /// human-readable summary of the offending `<invoke>` sites.

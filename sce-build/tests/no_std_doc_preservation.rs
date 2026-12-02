@@ -4,7 +4,7 @@
 // SCE Protocol-Synthesis RFC §synth-5-O — empirical preservation
 // guard for Rust's dual-emit SCE-MAP marker contract.
 //
-// Spec lines 3135-3136 (verbatim): "Rust MUST emit BOTH `#[doc =
+// Spec lines 3152-3153 (verbatim): "Rust MUST emit BOTH `#[doc =
 // \"SCE-MAP: …\"]` AND `// SCE-MAP: …`". The macro
 // (`tools/codegen/templates/_macros/sce_map_marker.jinja2`) emits both
 // forms unconditionally; this test pins the emission against a future
@@ -121,7 +121,7 @@ fn generate_rust_with_fixture(fixture_name: &str, fixture: &str, extra_args: &[&
 /// Assert the source carries both marker forms where the spec places
 /// them.
 ///
-/// Spec lines 3112-3137 draw the arrangement directly: a `#[doc]`
+/// Spec lines 3129-3154 draw the arrangement directly: a `#[doc]`
 /// attribute on the emitted item, immediately followed by its `//`
 /// twin, and — inside the function body, at a *different* source line
 /// — a bare `// SCE-MAP:` comment. The prose says why: the comment is
@@ -175,7 +175,7 @@ fn assert_dual_emit(body: &str, label: &str) {
     assert!(
         item_pairs >= 1,
         "{label}: no `#[doc = \"SCE-MAP: ...\"]` marker paired with its \
-         `// SCE-MAP:` twin. Spec lines 3135-3136 require BOTH forms on \
+         `// SCE-MAP:` twin. Spec lines 3152-3153 require BOTH forms on \
          an emitted item.\nbody:\n{}",
         body.chars().take(2000).collect::<String>(),
     );
@@ -188,7 +188,7 @@ fn assert_dual_emit(body: &str, label: &str) {
     assert!(
         statement_level >= 1,
         "{label}: no statement-level `// SCE-MAP:` marker. Spec lines \
-         3112-3124 place one inside the function body at its own source \
+         3129-3141 place one inside the function body at its own source \
          line; without it every marker in the file names the document \
          root and the file has no per-state attribution.",
     );

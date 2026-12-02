@@ -4,7 +4,7 @@
 // SCE Protocol-Synthesis RFC §synth-5-O — sourcemap JSON emit.
 //
 // Each emitted backend artifact writes a companion `sce_sourcemap.json`
-// in its output directory. The schema (spec lines 3219-3243):
+// in its output directory. The schema (spec lines 3236-3260):
 //
 //   {
 //     "version": 1,
@@ -85,7 +85,7 @@ pub struct Sourcemap {
 }
 
 /// One row of the symbol table. Field order matches the spec example
-/// (lines 3219-3243) so a `serde_json::to_string_pretty` matches the
+/// (lines 3236-3260) so a `serde_json::to_string_pretty` matches the
 /// hand-authored shape. Optional fields are skipped on `None` so the
 /// JSON stays tight where the runtime metadata is absent.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -111,7 +111,7 @@ pub struct SourceSymbol {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scxml_invoke_path: Option<String>,
     /// Best-effort XPath that round-trips to the originating XML node.
-    /// Spec lines 3219-3243 require a string; this implementation
+    /// Spec lines 3236-3260 require a string; this implementation
     /// synthesises an `//state[@id='<id>']`-style approximation from
     /// the state path so consumers always get a non-empty value.
     pub scxml_xpath: String,
@@ -127,7 +127,7 @@ pub struct SourceSymbol {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub event: Option<String>,
     /// Worst-case execution-time hint in microseconds (per spec line
-    /// 3232 `wcet_us`). Reserved for future profiler-fed values; the
+    /// 3249 `wcet_us`). Reserved for future profiler-fed values; the
     /// sourcemap emit never populates it (no profiler consumer yet;
     /// the field still ships because addr2sce wants the read-path
     /// live).
@@ -517,7 +517,7 @@ pub fn marker_payload(scxml_file: &str, scxml_line: u32, attribution: &[&str]) -
 ///
 /// The comment form a template writes into emitted source:
 /// `// SCE-MAP: <scxml_file>:<line>[ :: <state>] :: <artifact>` (`#` in
-/// Python). Spec lines 3117 / 3153 / 3158 fix the shape: the artifact is
+/// Python). Spec lines 3134 / 3170 / 3175 fix the shape: the artifact is
 /// always the last ` :: ` field, the state field precedes it only for a
 /// state-scoped symbol, and a C, C++ or Go module banner carries none.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -766,7 +766,7 @@ mod tests {
         // byte-equal. This is the foundation for the §synth-5-O cross-
         // backend identity (which the integration test pins).
         assert_eq!(json1, json2);
-        // Schema sanity: contains the keys spec lines 3219-3243 name.
+        // Schema sanity: contains the keys spec lines 3236-3260 name.
         assert!(json1.contains("\"version\": 1"));
         assert!(json1.contains("\"source_hash\": \"deadbeef\""));
         // Mangled symbol from the symbol-mangling helper appears in

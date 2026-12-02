@@ -235,7 +235,7 @@ impl<L: Link> {{ pascal_name }}<L> {
         self.driver.tx(TxFrame::new(bytes))
     }
 
-    /// Budget-aware tick hook (RFC §synth-5-N line 3050) — invoked once
+    /// Budget-aware tick hook (RFC §synth-5-N line 3067) — invoked once
     /// per cooperative-scheduler tick with `deadline_us` capped to
     /// the per-machine `PER_LINK_BUDGET_US`. Passthrough to the
     /// underlying `impl Link::poll`; see [`sce_link_runtime::Link::poll`]
@@ -338,7 +338,7 @@ impl<L: Link> {{ pascal_name }}EstablishedSession<L> {
         self.driver.tx(TxFrame::new(bytes))
     }
 
-    /// Budget-aware tick hook (RFC §synth-5-N line 3050) — invoked once
+    /// Budget-aware tick hook (RFC §synth-5-N line 3067) — invoked once
     /// per cooperative-scheduler tick with `deadline_us` capped to
     /// the per-machine `PER_LINK_BUDGET_US`. Passthrough to the
     /// underlying `impl Link::poll`.

@@ -9,14 +9,14 @@
 // Do not edit — regenerate from the source SCXML file.
 //
 // SCE Protocol-Synthesis RFC §synth-5-L bounded-collection — typed fixed-capacity
-// container per spec line 2579 emit shape: `[N]T` fixed array +
+// container per spec line 2596 emit shape: `[N]T` fixed array +
 // `[N]bool` occupancy mask + `[N]uint32` generation + `int count`.
 //
-// Operations contract (spec lines 2609-2619):
+// Operations contract (spec lines 2626-2636):
 //   Insert / Remove / Get / FindByIndex (if index-by set) / ForEach /
 //   Len / Capacity.
 //
-// Handle (spec lines 2621-2622): uint32 newtype carrying slot index
+// Handle (spec lines 2638-2639): uint32 newtype carrying slot index
 // (low 16 bits) + generation counter (high 16 bits). ABI-identical
 // to the Rust tuple newtype + Cpp POD + Kotlin @JvmInline value class
 // + C11 typedef'd struct emit — cross-backend Handle interop is
@@ -25,7 +25,7 @@
 //
 // Iteration (locked 2026-05-13): ForEach
 // callback iteration. The callback fires exactly once per occupied
-// slot in ascending slot-index order per spec line 2616 ("exposes
+// slot in ascending slot-index order per spec line 2633 ("exposes
 // only occupied slots"). Matches the `slices.Sort` / `slices.Index`
 // callback precedent.
 //
@@ -49,7 +49,7 @@ import (
 )
 
 // CAPACITY is the slot capacity per `<sce:capacity>` (spec lines
-// 2583-2585). For `source="deploy"` the value is resolved from
+// 2600-2602). For `source="deploy"` the value is resolved from
 // `machines.<m>.limits.<k>` at codegen time; for `const="N"` the
 // value comes from the SCXML.
 const {{ pascal }}Capacity = {{ capacity }}
@@ -71,7 +71,7 @@ const {{ pascal }}SlotMask uint32 = 0xFFFF
 const {{ pascal }}GenMask uint32 = 0xFFFF
 
 // {{ pascal }}Handle is the stable uint32-wide handle (spec lines
-// 2621-2622). Defined as a newtype over uint32 so the public API
+// 2638-2639). Defined as a newtype over uint32 so the public API
 // can carry the slot/generation accessors as receiver methods while
 // preserving 4-byte ABI parity with Rust / Cpp / Kotlin / C11.
 type {{ pascal }}Handle uint32
@@ -103,7 +103,7 @@ func New{{ pascal }}Handle(slot, generation uint32) {{ pascal }}Handle {
 var Err{{ pascal }}Overflow = errors.New(
 	"{{ snake }}: capacity {{ capacity }} exhausted")
 
-// {{ pascal }} is the bounded-collection storage (spec line 2579).
+// {{ pascal }} is the bounded-collection storage (spec line 2596).
 // Capacity `{{ capacity }}`, on-overflow `{{ on_overflow }}`,
 // ordering `{{ ordering }}`, concurrency `{{ concurrency }}`.
 type {{ pascal }} struct {
@@ -119,17 +119,17 @@ func New{{ pascal }}() *{{ pascal }} {
 	return &{{ pascal }}{}
 }
 
-// Len returns the number of occupied slots (spec line 2617).
+// Len returns the number of occupied slots (spec line 2634).
 func (t *{{ pascal }}) Len() int {
 	return t.count
 }
 
-// Capacity returns the compile-time capacity (spec line 2618).
+// Capacity returns the compile-time capacity (spec line 2635).
 func (t *{{ pascal }}) Capacity() int {
 	return {{ pascal }}Capacity
 }
 
-// Insert (spec line 2612). On overflow under reject/diagnostic-event
+// Insert (spec line 2629). On overflow under reject/diagnostic-event
 // returns (zero-value Handle, Err{{ pascal }}Overflow); under
 // oldest-wins evicts slot 0 (the lowest occupied index = oldest
 // entry under ordering="insertion") and returns a fresh handle
@@ -165,7 +165,7 @@ func (t *{{ pascal }}) Insert(elem {{ element_qualified }}) ({{ pascal }}Handle,
 {% endif %}
 }
 
-// Remove (spec line 2613). Returns false when the slot is already
+// Remove (spec line 2630). Returns false when the slot is already
 // free OR when the handle's generation no longer matches (stale
 // handle / use-after-remove). On success, the slot's generation is
 // incremented (masked to 16 bits) so any other Handle to the same
@@ -190,7 +190,7 @@ func (t *{{ pascal }}) Remove(handle {{ pascal }}Handle) bool {
 	return true
 }
 
-// Get (spec line 2614). Returns (nil, false) when the slot is free
+// Get (spec line 2631). Returns (nil, false) when the slot is free
 // OR when the handle's generation no longer matches.
 func (t *{{ pascal }}) Get(handle {{ pascal }}Handle) (*{{ element_qualified }}, bool) {
 	slot := handle.Slot()
@@ -227,7 +227,7 @@ func (t *{{ pascal }}) GetBySlot(slot uint32) (*{{ element_qualified }}, bool) {
 {% if has_index_by %}
 {# An element printed from its plan (docs/adr/0081 step 4) presents the index
    field through its method (`index_by_accessor`). #}
-// FindByIndex (spec line 2615). Linear scan over occupied slots
+// FindByIndex (spec line 2632). Linear scan over occupied slots
 // (CAPACITY upper bound is compile-time constant → satisfies §synth-5-A
 // `max-iter` requirement when called from algorithm bodies). On
 // miss, returns (zero-value Handle, false).
@@ -244,7 +244,7 @@ func (t *{{ pascal }}) FindByIndex(key {{ index_by_go_type }}) ({{ pascal }}Hand
 }
 {% endif %}
 
-// ForEach (spec line 2616). Invokes fn once per occupied slot in
+// ForEach (spec line 2633). Invokes fn once per occupied slot in
 // ascending slot-index order. The element is passed by value; the
 // callback cannot mutate the underlying slot through this argument.
 func (t *{{ pascal }}) ForEach(fn func({{ element_qualified }})) {

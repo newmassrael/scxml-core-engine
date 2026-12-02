@@ -109,9 +109,9 @@ extern "C" {
 
 {%- if needs_clean_extern or needs_invalidate_extern %}
 
-/* C5 cache-maintenance externs (spec §synth-5-I lines 1736-1740). The
+/* C5 cache-maintenance externs (spec §synth-5-I lines 1753-1757). The
  * implementations live in `sce_intrinsics_runtime` (or a target
- * plugin's vendor crate per RFC §synth-5-I lines 1760-1787). Forward
+ * plugin's vendor crate per RFC §synth-5-I lines 1777-1804). Forward
  * declarations also appear in the sidecar `{{ snake_name }}_externs.h`
  * for deploy-review transparency; both forward declarations are
  * legal and unify at link time because the symbols are identical.
@@ -142,29 +142,29 @@ extern void sce_dcache_invalidate_by_addr(void *start, size_t len);
 {%- if variant_reassembly %}
 
 /* ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
- * Reassembly variant per-slot state (RFC §synth-5-M lines 2680-2698
- * + 2864-2876). The reassembly variant of §synth-5-E extends the slot
+ * Reassembly variant per-slot state (RFC §synth-5-M lines 2697-2715
+ * + 2881-2893). The reassembly variant of §synth-5-E extends the slot
  * table with three additional per-slot fields the author-level
- * Fragment FSM (RFC §synth-5-M lines 2864-2876, lives in downstream SCXML
+ * Fragment FSM (RFC §synth-5-M lines 2881-2893, lives in downstream SCXML
  * statechart) consumes:
  *   - `bitmap[FRAGMENT_BITMAP_WORDS]` — fragment-index bitmap marking
  *     each received fragment; bitmap width derived from
- *     `<sce:max-fragments-per-message>` (RFC §synth-5-M line 2688 +
- *     2694-2698).
+ *     `<sce:max-fragments-per-message>` (RFC §synth-5-M line 2705 +
+ *     2711-2715).
  *   - `deadline` — per-slot reassembly deadline in raw ms ticks;
- *     `<sce:reassembly-timeout-ms>` (RFC §synth-5-M line 2689) drives the
+ *     `<sce:reassembly-timeout-ms>` (RFC §synth-5-M line 2706) drives the
  *     timer the FSM's `Receiving → TimedOut` edge consumes
  *     (`docs/reassembly-fsm.md` §2.4.5).
  *   - `peer_id[16]` — handshake-derived ZID (RFC §synth-5-M lines
- *     2700-2738). Reassembly is forbidden on non-`established_session`
+ *     2717-2755). Reassembly is forbidden on non-`established_session`
  *     links by the cross-doc validator
  *     `reassembly/untrusted-link-binding`, so the peer-id is always
  *     the 16-byte ZID — never the spoofable wire source address.
  *     The `reassembly/peer-id-not-zid-on-established-session`
  *     codegen self-check enforces this template invariant per RFC
- *     §synth-5-M lines 2976-2981.
+ *     §synth-5-M lines 2993-2998.
  *
- * Quota enforcement (RFC §synth-5-M lines 2848-2856) lives in the author
+ * Quota enforcement (RFC §synth-5-M lines 2865-2873) lives in the author
  * SCXML algorithm (`<scxml sce:kind="algorithm">`) that walks the
  * slot table at `Fragment.First` arrival — intentionally NOT emitted
  * from the pool template. Same for fragment-index marking and
@@ -178,22 +178,22 @@ extern void sce_dcache_invalidate_by_addr(void *start, size_t len);
 #define {{ upper_name }}_FRAGMENT_BITMAP_WORDS \
     ((size_t)(({{ max_fragments_per_message }} + 31) / 32))
 
-/* `<sce:max-fragments-per-message>` (RFC §synth-5-M line 2688) — the closed
+/* `<sce:max-fragments-per-message>` (RFC §synth-5-M line 2705) — the closed
  * cap a reassembled message's fragment count cannot exceed. */
 #define {{ upper_name }}_MAX_FRAGMENTS_PER_MESSAGE ((uint32_t){{ max_fragments_per_message }})
 
-/* `<sce:reassembly-timeout-ms>` (RFC §synth-5-M line 2689) — per-slot
+/* `<sce:reassembly-timeout-ms>` (RFC §synth-5-M line 2706) — per-slot
  * deadline value in milliseconds. */
 #define {{ upper_name }}_REASSEMBLY_TIMEOUT_MS ((uint32_t){{ reassembly_timeout_ms }})
 
-/* `<sce:per-peer-quota>` (RFC §synth-5-M lines 2690, 2841-2861) — caps
+/* `<sce:per-peer-quota>` (RFC §synth-5-M lines 2707, 2858-2878) — caps
  * the in-flight reassembly slots a single peer (keyed by ZID) may
  * hold. Consumed by the SCXML-side per-peer quota algorithm. */
 #define {{ upper_name }}_PER_PEER_QUOTA ((uint32_t){{ per_peer_quota }})
 
 /* Handshake-derived peer identifier — 16-byte Zenoh ZID (RFC §synth-5-M
- * lines 2708-2714). The `reassembly/peer-id-not-zid-on-established-
- * session` codegen self-check (RFC §synth-5-M lines 2976-2981) enforces
+ * lines 2725-2731). The `reassembly/peer-id-not-zid-on-established-
+ * session` codegen self-check (RFC §synth-5-M lines 2993-2998) enforces
  * that this typedef emits the `uint8_t[16]` byte-array shape on
  * every reassembly-variant pool — wire-source typedefs would
  * silently inherit UDP source-IP spoofing exposure.
@@ -203,7 +203,7 @@ extern void sce_dcache_invalidate_by_addr(void *start, size_t len);
 /* SCE-EMIT: kind=reassembly.peer-id-zid */
 typedef uint8_t {{ snake_name }}_peer_id_t[16];
 
-/* Per-slot reassembly state — RFC §synth-5-M lines 2680-2698. Author SCXML
+/* Per-slot reassembly state — RFC §synth-5-M lines 2697-2715. Author SCXML
  * FSM bodies (`docs/reassembly-fsm.md`) reach into `bitmap` and
  * `deadline` directly; `peer_id` is matched on `Fragment.Continue`
  * / `Final` to bind continuation fragments to the originating ZID. */
@@ -218,11 +218,11 @@ typedef struct {
  * bitmap type does not silently re-define the per-slot wire layout
  * the author FSM and cross-language tracing observe. */
 SCE_STATIC_ASSERT(sizeof(uint32_t) == 4,
-                  "fragment-index bitmap word is fixed to uint32_t (4 bytes) per RFC §synth-5-M line 2696");
+                  "fragment-index bitmap word is fixed to uint32_t (4 bytes) per RFC §synth-5-M line 2713");
 SCE_STATIC_ASSERT(sizeof(uint64_t) == 8,
-                  "reassembly slot deadline is fixed to uint64_t (8 bytes) per RFC §synth-5-M line 2697");
+                  "reassembly slot deadline is fixed to uint64_t (8 bytes) per RFC §synth-5-M line 2714");
 SCE_STATIC_ASSERT(sizeof({{ snake_name }}_peer_id_t) == 16,
-                  "reassembly slot peer-id is fixed to 16-byte ZID per RFC §synth-5-M lines 2708-2714");
+                  "reassembly slot peer-id is fixed to 16-byte ZID per RFC §synth-5-M lines 2725-2731");
 {%- endif %}
 
 /* `sce_slot_state_t` (the seven-state FSM enum + `SCE_SLOT_INVALID`

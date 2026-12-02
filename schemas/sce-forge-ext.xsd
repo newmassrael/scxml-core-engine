@@ -3481,8 +3481,8 @@
 
        TWO forms, and the parser takes exactly one of them:
        `source="deploy" key="machines.X.limits.Y"` reads the bound out of
-       the deployment (RFC §synth-5-L lines 2553-2554), `const="N"` fixes
-       it at build time (line 2602). All three attributes are therefore
+       the deployment (RFC §synth-5-L lines 2570-2571), `const="N"` fixes
+       it at build time (line 2619). All three attributes are therefore
        OPTIONAL here, and none carries a narrower type than `xs:string`.
        This grammar names the SURFACE — which attributes exist — and the
        parser judges the combination and the values, because that is

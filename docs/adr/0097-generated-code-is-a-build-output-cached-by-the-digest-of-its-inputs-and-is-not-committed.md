@@ -6,10 +6,10 @@
   network, cost ignored. Numbered 0097 because 0094 and 0096 are taken on branches.
 - Date: 2026-11-09
 - Amends:
-  - SCE Protocol-Synthesis RFC §synth-6.2.6 (`docs/spec/synth/rfc-sce-protocol-synthesis.md:4147-4167`): its
+  - SCE Protocol-Synthesis RFC §synth-6.2.6 (`docs/spec/synth/rfc-sce-protocol-synthesis.md:4170-4190`): its
     sentence "CI regenerates and diffs" becomes "CI generates twice and compares" (section 5); the header and the
     `manual edits to out/ are forbidden` policy are unchanged;
-  - the sourcemap paragraph of the same RFC (`rfc-sce-protocol-synthesis.md:3246-3251`), which says the sourcemap
+  - the sourcemap paragraph of the same RFC (`rfc-sce-protocol-synthesis.md:3263-3268`), which says the sourcemap
     "is checked into version control": it travels with its generated library, in a build directory or a released
     package, and is checked into version control only by a consumer that commits its own generated code;
   - `docs/SCE_INTEGRATION_FIXTURE_LAYOUT.md` "Axis 1 — Committed generated tree vs build-time generation"

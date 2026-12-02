@@ -1,7 +1,7 @@
 //! pool_defaults.stage_copy_policy promotion + opt-out
 //! rejection.
 //!
-//! Per SCE Protocol-Synthesis RFC §synth-5-K lines 2350-2369 + 2504-2519: machine-
+//! Per SCE Protocol-Synthesis RFC §synth-5-K lines 2367-2386 + 2521-2536: machine-
 //! wide `pool_defaults.stage_copy_policy` (warn | error | forbid)
 //! drives the cross-doc `reassembly/expected-fragmentation-rate-high`
 //! warning's promotion to hard error (`error` / `forbid`) plus the
@@ -319,7 +319,7 @@ fn error_policy_opt_out_suppresses_promotion() {
         &pool_view,
         &std::collections::BTreeSet::new(),
     )
-    .expect("opt-out under error ⇒ silent-skip per spec line 2358-2361");
+    .expect("opt-out under error ⇒ silent-skip per spec line 2375-2378");
 }
 
 // ── Forbid policy: opt-out rejection + promotion ────────────────
