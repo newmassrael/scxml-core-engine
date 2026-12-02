@@ -671,16 +671,39 @@ does not decide.
 
 #### C11, as built (2026-12-02)
 
-Recorded as built, before its measurement; it states no verdict. It is step 8's C11 part for the class the plan was
-first built for (ADR 0159, decision 1); stage 2's steps and stage 3 are not built for C11.
+Recorded as built, before its measurement; it states no verdict. It is step 8's C11 part: the class the plan was first
+built for (ADR 0159, decision 1) is printed as a machine of its own, and every other document of the class, stage 2's
+and stage 3's, as a walk over the struct of its tables' machine.
 
-- **The class.** `c11_compiled_machine` (`sce-build/src/generator.rs`) prints a document as its own transitions when
-  its plan is one of rows (`Plan::Rows`) whose machine keeps no time, completes no macrostep, raises no done event,
-  keeps no done data and starts nothing; every `<final>` of it is a child of the `<scxml>`; every statement of its
-  content is an `<sce:action>` call and every guard one the build decided (`c11_runs_host_calls_alone`); and it
-  reads no typed payload and holds no variable of the static data model. A guard the build did not decide and a
-  variable are read from the struct of the tables' machine, which the printed machine keeps none of, so they wait
-  for the steps that give the printed machine what they read.
+- **The lean class.** `c11_compiled_machine` (`sce-build/src/generator.rs`) prints a document as a machine of its
+  own (`c11_reactive_machine`, `lean`) when its plan is one of rows (`Plan::Rows`) whose machine keeps no time,
+  completes no macrostep, raises no done event, keeps no done data and starts nothing; every `<final>` of it is a
+  child of the `<scxml>`; every statement of its content is an `<sce:action>` call and every guard one the build
+  decided (`c11_runs_host_calls_alone`); and it reads no typed payload and holds no variable of the static data
+  model. A guard the build did not decide and a
+  variable are read from the struct of the tables' machine, which the lean machine keeps none of, so a document that
+  needs one is walked.
+- **The walk.** Every other document of the class (`CompiledPlan::of` answers a plan) is printed as a walk of the
+  transitions its plan names over the struct of its tables' machine (`tools/codegen/templates/c/compiled_walk.jinja2`):
+  a plan of rows by `c11_rows_walk` (stage 2: raised and internal events, eventless transitions and the macrostep's
+  budget, the static data model's content and guards, typed payloads, delayed sends and time, done events and
+  `<donedata>`, invokes), and a plan of a configuration by `c11_configured_walk` (stage 3: the configuration as the
+  tables' bitmap, the conflict relation, the history records and `<parallel>`). The walk prints what the tables'
+  walk computes at run time: which transition each atomic state's cell enables, the conflicts the plan names, which
+  states each transition exits and enters, in which order, what each `<history>` records and restores, and the
+  atomic state the machine stands in after (SCE Accepted Subset §2.15). A set of states is printed as a mask of the
+  tables' bitmap, whose bits follow the machine's own numbering, so a document of more than 32 states or
+  `<history>` elements stays its tables alone. Each state's entry and exit, each transition's content, each
+  `<initial>` content and each history default run through the tables' machine's own hooks
+  (`execute_entry_actions` and the others), which own the late binding, the deferral and cancel of invocations and
+  a `<final>`'s done events and `<donedata>`; a guard is written by the `guard_condition` the tables ask.
+- **One loop.** The main event loop (`c/main_event_loop.jinja2`, the queues, the macrostep's budget, `_step`,
+  `_tick`, `_advance_time_ms`, `_run`, `_stop`) and the starts (`c/initial_entry.jinja2`) are written once and
+  included twice, for the walk over the tables and for the printed walk (`walk`: the functions' and the doors'
+  names, the selected record and its capacity), so the walked form is `<machine>_compiled_t`, a name of
+  `<machine>_t`, with doors `<machine>_compiled_<door>` and the tables' readers. The printed walk tells the
+  tables' observer, `<machine>_observe_transition`; a host that observes both forms tells them apart by the machine
+  it is handed. Thirteen mutation casefiles whose anchors stood in the loop's text were re-aimed at the new template.
 - **One plan.** `CompiledPlan::of` makes the tables, the numbered events and the plan once, for the Rust and the C11
   backends; `rows_machine` spells a plan of rows for either template and lists for each state the states active
   while it is the atomic one (`active`), from which C11's `_in_state` answers. The Rust template does not read the
@@ -705,14 +728,18 @@ first built for (ADR 0159, decision 1); stage 2's steps and stage 3 are not buil
   queue and counted it as discarded, where the Rust engine counts it as unseen. Its main loop now ends a stopped run
   as it ends one at a top-level `<final>` (`test_unseen_event_is_reported.c`, with a mutation case).
 - **The proof.** `backends/c/tests/integration/test_a_compiled_machine_runs_as_its_engine_does.c` drives both forms of
-  `reactive_session`, `flat_lifecycle` and `nested_lifecycle` side by side, the tables' machine as the oracle:
-  every event from every configuration the tables' machine reaches, then eight seeded runs of events, stops and new
-  starts, compared after every call on the host calls in order, the transitions observed, the active states, the
-  end and the discarded and unseen counts with their last events. The build-time proof is the plan's, which the
-  Rust backend shares (`sce-build/tests/the_effect_plan_does_what_the_class_walker_does.rs`).
-- **Not built for C11.** Stage 2's steps (payload guards, the data model's content and delayed sends, internal
-  events and eventless transitions, done events and `<donedata>`, invokes) and stage 3: a document that needs one
-  is printed over its tables alone, as before. The C11 measurement on the footprint probe is owed.
+  `reactive_session`, `flat_lifecycle` and `nested_lifecycle` (lean), and of the walked documents of
+  `tests/integration/static_class` (each of the class but `invoke_talk`), side by side, the tables'
+  machine as the oracle: every input from every configuration the tables' machine reaches, then eight seeded runs
+  of inputs, stops and new starts, compared after every call on the host calls in order, the transitions observed,
+  the active states, the end and the discarded and unseen counts with their last events. An input is an event, an
+  event delivered with a typed payload as JSON, a word the host's row holds for an input the machine reads as a
+  turn opens, or, on a clock the host owns, moving that clock on. The observer is switched on per document
+  (`<MACHINE>_TRANSITION_OBSERVER`), so a child a document invokes observes nothing. The build-time proof is the
+  plan's, which the Rust backend shares (`sce-build/tests/the_effect_plan_does_what_the_class_walker_does.rs`).
+- **Not held yet.** `invoke_talk`: its child keeps time on a clock of its own, which the host of the parent does
+  not own, so the two forms cannot be held to the same instants. The C11 measurement on the footprint probe is
+  owed.
 
 ### 5. What is not a form of its own
 
