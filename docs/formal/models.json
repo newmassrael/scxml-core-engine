@@ -1205,7 +1205,8 @@
       "runs": [
         {
           "config": "ExitMoment.cfg",
-          "expect": "holds"
+          "expect": "holds",
+          "states": 3
         },
         {
           "config": "ExitMoment_without_exit_one_by_one.cfg",
@@ -1233,7 +1234,8 @@
       "runs": [
         {
           "config": "ValuesLaws.cfg",
-          "expect": "holds"
+          "expect": "holds",
+          "states": 189
         },
         {
           "config": "ValuesLaws_without_bytes.cfg",
@@ -1281,7 +1283,8 @@
       "runs": [
         {
           "config": "MapLaws.cfg",
-          "expect": "holds"
+          "expect": "holds",
+          "states": 186
         },
         {
           "config": "MapLaws_without_put_in_place.cfg",
@@ -1307,7 +1310,8 @@
       "runs": [
         {
           "config": "EffectsLaws.cfg",
-          "expect": "holds"
+          "expect": "holds",
+          "states": 32
         },
         {
           "config": "EffectsLaws_without_failure_ending.cfg",
