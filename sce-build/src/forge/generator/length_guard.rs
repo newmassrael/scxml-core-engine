@@ -109,7 +109,25 @@ impl Guard {
             ));
         }
         let below = self.lo.map(|lo| format!("{value} < {}", literal(lo)));
-        let above = self.hi.map(|hi| format!("{value} > {}", literal(hi)));
+        // A C or C++ host length is a `size_t`, whose width is the target's
+        // (C11 7.20.3 guarantees only 65535): `_n > 4294967295ULL` is decided
+        // by the type where it is 32 bits, a `-Wtype-limits` error. The most is
+        // asked of the runtime's helper, which takes it as a `uint64_t`, as the
+        // printed C codec asks it (docs/adr/0081), never compared where it is
+        // written; a length held in its own unsigned type is compared as it is,
+        // since a bound it cannot pass is dropped by `carried_range`.
+        let above = self.hi.map(|hi| match (lang, held) {
+            (Language::C11, Held::HostInt) => {
+                format!("!sce_forge_length_within_bound({value}, {})", literal(hi))
+            }
+            (Language::Cpp, Held::HostInt) => {
+                format!(
+                    "!::SCE::Forge::length_within_bound({value}, {})",
+                    literal(hi)
+                )
+            }
+            _ => format!("{value} > {}", literal(hi)),
+        });
         match (below, above) {
             (None, None) => None,
             (Some(c), None) | (None, Some(c)) => Some(c),
@@ -271,5 +289,59 @@ pub(super) fn repeat_count_field(field: &CodecField) -> Option<&str> {
             count_ref: CountRef::LengthField(name),
         } => Some(name.as_str()),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tail(lo: Option<u64>, hi: u64) -> Guard {
+        Guard {
+            lo,
+            hi: Some(hi),
+            excess: Excess::Length,
+            bound: LengthBound {
+                min: lo.unwrap_or(0),
+                max: Some(hi),
+                arith: 0,
+                carrier_largest: None,
+            },
+        }
+    }
+
+    /// A C or C++ `size_t` is never compared with a bound where it is
+    /// written: on a 32-bit host `_n > 4294967295ULL` is always false, a
+    /// `-Wtype-limits` error there. Red if [`Guard::stmt`] writes the
+    /// comparison bare again.
+    #[test]
+    fn a_host_length_is_asked_of_the_runtime_against_its_most() {
+        for (lang, helper) in [
+            (
+                Language::C11,
+                "!sce_forge_length_within_bound(_n, 4294967295ULL)",
+            ),
+            (
+                Language::Cpp,
+                "!::SCE::Forge::length_within_bound(_n, 4294967295ULL)",
+            ),
+        ] {
+            let wide = tail(Some(2), u64::from(u32::MAX)).stmt(lang, "_n", Held::HostInt, "    ");
+            assert!(
+                wide.starts_with(&format!("if (_n < 2 || {helper}) {{\n")),
+                "{lang:?}: {wide}"
+            );
+            assert!(!wide.contains("_n > "), "{lang:?}: {wide}");
+
+            // A value held in its own unsigned type is compared as it is.
+            let typed = tail(None, u64::from(u32::MAX)).stmt(lang, "v", Held::Unsigned(64), "    ");
+            assert!(
+                typed.starts_with("if (v > 4294967295ULL) {\n"),
+                "{lang:?}: {typed}"
+            );
+        }
+        // No other language's host length is narrower than the bound it is held to.
+        let rust = tail(None, 65_535).stmt(Language::Rust, "_n", Held::HostInt, "");
+        assert!(rust.starts_with("if _n > 65535 {\n"), "{rust}");
     }
 }

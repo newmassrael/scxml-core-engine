@@ -133,6 +133,15 @@ either (a `u8` length with `max-size="255"`), so a codec pays only for a check t
 A `<sce:repeat>` read until the end of the frame counts its entries and refuses the entry past `MAX` before
 decoding it.
 
+*Amended 2026-12-02.* A C or C++ host length is a `size_t`, and its width is the target's: the language guarantees
+only `SIZE_MAX >= 65535` (C11 7.20.3). A decode holding such a length to `MAX` (a `tail`'s remaining bytes, the
+entries of a list read to the end of the frame) asks the runtime, `sce_forge_length_within_bound` in C and
+`SCE::Forge::length_within_bound` in C++, as the printed C codec already asks it (docs/adr/0081), and never compares
+`MAX` where it is written: a bare `_n > 4294967295ULL` is always false where `size_t` is 32 bits, which
+`-Werror=type-limits` refuses. Both helpers take the bound as a 64-bit unsigned integer, so a bound past `SIZE_MAX` keeps
+its value and is never wrapped to a smaller one. The lower end and a length held in its own unsigned type are compared
+as before.
+
 ### 3. The encode cannot be handed a value outside the bound
 
 - **Rust:** R1 of ADR 0065 §6, with the bound of §1. `Bytes<'a, MIN, MAX>` and `Text<'a, MIN, MAX>` hold a borrowed

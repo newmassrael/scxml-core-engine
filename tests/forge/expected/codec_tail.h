@@ -146,7 +146,7 @@ struct CodecTail {
         if (raw == nullptr) return ::SCE::Forge::CodecError::NeedMoreBytes;
         uint8_t msgId = raw[0];
         uint8_t status = raw[1];
-        if ((_frame_len - 2) > 32) {
+        if (!::SCE::Forge::length_within_bound((_frame_len - 2), 32)) {
             return ::SCE::Forge::CodecError::LengthOutOfRange;
         }
         std::vector<uint8_t> payload = std::vector<uint8_t>(raw + 2, raw + _frame_len);

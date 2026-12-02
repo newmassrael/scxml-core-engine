@@ -133,7 +133,7 @@ struct CodecZenohFragment {
         std::vector<uint8_t> payload;
         {
             std::size_t _n = cursor.remaining();
-            if (_n > 65536) {
+            if (!::SCE::Forge::length_within_bound(_n, 65536)) {
                 return ::SCE::Forge::CodecError::LengthOutOfRange;
             }
             const std::uint8_t* raw = cursor.peek_slice(_n);

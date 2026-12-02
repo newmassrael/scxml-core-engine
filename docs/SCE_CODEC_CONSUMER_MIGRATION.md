@@ -4859,3 +4859,18 @@ regenerated; a consumer regenerates the Rust machines that do, whose lift passes
 - `sce_rust_session_store::JournalStore::observe` refuses an origin id past `ORIGIN_BYTES` (256) as
   `OriginPastBound`; a store written elsewhere judges it with `OriginPastBound::judge` and runs
   `journal_conformance::an_origin_id_is_held_to_its_bound`.
+
+## A C or C++ host length is held to its bound by the runtime (ADR 0077 §2, amended 2026-12-02)
+
+Landing: the commit that adds this section. It changes the decode of every codec that holds the bytes it has left
+(a `tail`) or the entries of a list read to the end of the frame to a bound, in C and in C++; a length read in its
+own unsigned type is compared as before.
+
+- `sce_forge_length_within_bound` in `sce/forge/codec.h` (C) takes its bound as a `uint64_t`:
+  `bool sce_forge_length_within_bound(size_t len, uint64_t bound)`. A call written with a `size_t` bound compiles
+  unchanged; a bound past the target's `SIZE_MAX` now keeps its value where it was wrapped to a smaller one before.
+- The C++ runtime gains `SCE::Forge::length_within_bound(std::size_t len, std::uint64_t bound)` in
+  `sce/forge/codec.h`, which the generated decode calls. Nothing a consumer wrote calls it.
+- A decode refuses the same frames as before. The generated code no longer writes `_n > 4294967295ULL`, which was
+  always false where `size_t` is 32 bits and an error under `-Werror=type-limits`; a build that turned that warning
+  off for SCE's headers may turn it back on.

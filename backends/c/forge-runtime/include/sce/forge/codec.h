@@ -489,14 +489,17 @@ static inline sce_forge_codec_status_t sce_forge_writer_write_u64_be(sce_forge_w
     return sce_forge_writer_write_bytes(w, buf, 8);
 }
 
-/* True when `len` is at most `bound`. A generated encode asks it of each length
- * its struct holds beside an array of `bound` members, before the first byte is
- * written. A function rather than a comparison written at the call site: the
- * member that holds the length may be of a type narrower than `bound`, and a
- * comparison the type already decides is a warning under -Wtype-limits. A
- * signed length that is negative is a huge `size_t` here, so it is above. */
-static inline bool sce_forge_length_within_bound(size_t len, size_t bound) {
-    return len <= bound;
+/* True when `len` is at most `bound`. A generated codec asks it of every host
+ * length it holds to a bound: a length its struct holds beside an array of
+ * `bound` members, before the first byte is written, and the bytes a decode has
+ * left, before it cuts them (docs/adr/0077 §2). A function rather than a
+ * comparison written at the call site: a `size_t` is as wide as the target
+ * makes it (C11 7.20.3 guarantees only 65535), and a comparison the type already
+ * decides is a warning under -Wtype-limits. The bound is a `uint64_t` so one
+ * past `SIZE_MAX` keeps its value rather than wrapping. A signed length that is
+ * negative is a huge `size_t` here, so it is above. */
+static inline bool sce_forge_length_within_bound(size_t len, uint64_t bound) {
+    return (uint64_t)len <= bound;
 }
 
 /* How a source presents the entries of a list or a chain to a generated encode

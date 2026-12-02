@@ -180,7 +180,7 @@ struct CodecZenohDeclExtKeyexprInner {
         std::optional<std::vector<uint8_t>> suffix;
         if ((inner_header & 0x01) != 0) {
             std::size_t _n = cursor.remaining();
-            if (_n > 65535) {
+            if (!::SCE::Forge::length_within_bound(_n, 65535)) {
                 return ::SCE::Forge::CodecError::LengthOutOfRange;
             }
             const std::uint8_t* raw = cursor.peek_slice(_n);

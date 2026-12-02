@@ -115,7 +115,7 @@ struct CodecUntilEofBasic {
         // every other field flows through `present_if_decode_stmt`.
         std::vector<::SCE::Generated::CodecRepeatElem::CodecRepeatElem> msgs;
         while (cursor.remaining() > 0) {
-            if (msgs.size() > 63) {
+            if (!::SCE::Forge::length_within_bound(msgs.size(), 63)) {
                 return ::SCE::Forge::CodecError::TooManyElements;
             }
             auto _elem = ::SCE::Generated::CodecRepeatElem::CodecRepeatElem::decode(cursor);

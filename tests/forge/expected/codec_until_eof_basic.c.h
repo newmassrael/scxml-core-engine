@@ -46,7 +46,7 @@ static inline sce_forge_codec_status_t codec_until_eof_basic_decode(sce_forge_cu
     {
         out->msgs_len = 0;
         while (sce_forge_cursor_remaining(cursor) > 0) {
-            if (out->msgs_len > 63) {
+            if (!sce_forge_length_within_bound(out->msgs_len, 63)) {
                 return SCE_FORGE_CODEC_TOO_MANY_ELEMENTS;
             }
             sce_forge_codec_status_t _st = codec_repeat_elem_decode(cursor, &out->msgs[out->msgs_len]);

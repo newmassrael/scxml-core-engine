@@ -240,6 +240,18 @@ private:
     std::variant<T, CodecError> state_;
 };
 
+/// Whether `len` is at most `bound`. A generated decode asks it of a host
+/// length it holds to a bound, the bytes it has left before it cuts them
+/// (docs/adr/0077 §2), as the C runtime's `sce_forge_length_within_bound` is
+/// asked. A function rather than a comparison written at the call site: a
+/// `std::size_t` is as wide as the target makes it, and a comparison its type
+/// already decides (`len > 4294967295ULL` where it is 32 bits) is a warning
+/// under -Wtype-limits. The bound is a `std::uint64_t`, so one past
+/// `SIZE_MAX` keeps its value.
+[[nodiscard]] constexpr bool length_within_bound(std::size_t len, std::uint64_t bound) noexcept {
+    return static_cast<std::uint64_t>(len) <= bound;
+}
+
 /// Read-only cursor over a borrowed input buffer. Decode bodies use
 /// `peek_slice` to bounds-check + read fixed-offset bytes positionally,
 /// then `advance` after the construction succeeds.
