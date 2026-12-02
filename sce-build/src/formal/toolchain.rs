@@ -1159,8 +1159,8 @@ mod tests {
         let tools = pins.as_object().expect("the pins are an object of tools");
         assert_eq!(
             tools.len(),
-            13,
-            "TLC, Verus, Apalache, Java, Storm, TLAPS and the five inputs of its build, Kani \
+            14,
+            "TLC, Verus, Apalache, Java, Storm, TLAPS and the six inputs of its build, Kani \
              and CBMC"
         );
         for (key, pin) in tools {
@@ -1234,15 +1234,16 @@ mod tests {
         assert!(INSTALLER.contains("/apalache-mc\" \"\\$@\""));
         for line in [
             "\"$opam\" switch import --switch tlapm \"$switch_export\"",
-            "\"$opam\" exec --switch tlapm -- make release RELEASE_VERSION=\"$version\"",
+            "dune build -p tlapm --promote-install-files=false @install",
+            "\"$opam\" exec --switch tlapm -- make -o build release RELEASE_VERSION=\"$version\"",
             "fetcher_program >\"$fetcher/wget\"",
             "PATH=\"$fetcher:$PATH\"",
             "HOME=\"$home\" OPAMROOT=\"$home/.opam\"",
         ] {
             assert!(
                 INSTALLER.contains(line),
-                "TLAPS is built by its own release build, in a home of its own, with the \
-                 fetcher of pinned inputs: {line}"
+                "TLAPS is built by its package's own build and its release steps, in a home \
+                 of its own, with the fetcher of pinned inputs: {line}"
             );
         }
     }

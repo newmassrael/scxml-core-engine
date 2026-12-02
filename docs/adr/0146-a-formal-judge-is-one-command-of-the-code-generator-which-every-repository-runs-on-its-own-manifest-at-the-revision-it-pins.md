@@ -145,8 +145,9 @@ is pinned by its source (amended 2026-12-02 by ADR 0179, "Amended 2026-12-02: tl
 stable release, 1.5.0, cannot parse the standard module `Apalache` every model extends, and its `1.6.0-pre` is a
 rolling pre-release whose asset is replaced, as TLC's `v1.8.0` is. Its pin is one commit of `tlaplus/tlapm` and the
 digest of GitHub's archive of it, which records the commit and is held to it; opam, the opam repository's commit, the
-exported switch of OCaml packages, Isabelle, Z3 and LS4 are pinned beside it. `formal install` builds it as its authors
-do (`make release`), which builds Isabelle's heaps, checks the basic proofs and the relocation of the installation,
+exported switch of OCaml packages, Isabelle, Z3, LS4 and the Community Modules are pinned beside it. `formal install`
+builds it as its authors do (the package's own opam build, then the steps of `make release`, ADR 0179), which builds
+Isabelle's heaps, checks the basic proofs and the relocation of the installation,
 with a `wget` that serves only pinned bytes and a home of its own, and unpacks the release, so the installation is
 whole where it is moved. Kani's pin names the bundle and the dated
 nightly the bundle was built against, which the bundle's `rust-toolchain-version` names and the installer holds it to.

@@ -31,11 +31,13 @@
 # TLAPS is built from the source of one commit of tlaplus/tlapm, which its pin
 # names by its full hash and by the digest of GitHub's archive of it, as tlapm's
 # own build documents (DEVELOPING.md, and its workflow ci.yml): its OCaml
-# packages installed by opam, then `make release`. Everything that build reads
+# packages installed by opam, the package built by the build its opam file
+# states, then the steps of `make release`. Everything that build reads
 # is fetched by a pin of its own and admitted by its digest: the opam program,
 # the opam repository at one commit, the packages of the switch exported beside
-# the pins (tlapm-switch.export), and the back ends tlapm's makefiles fetch,
-# which they are given by a `wget` that answers from the pins alone. It is built
+# the pins (tlapm-switch.export), and the back ends and Community Modules
+# tlapm's build fetches, which it is given by a `wget` that answers from the
+# pins alone. It is built
 # in a home of its own under the scratch, so nothing of the machine's own opam,
 # dune or Isabelle state is read or written.
 #
