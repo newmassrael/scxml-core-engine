@@ -87,11 +87,11 @@ pub fn request(ids: &mut Ids, event: &str, data: &str) -> Request {
     let wire_id = ids.draw();
     let bytes = Envelope {
         id: (&envelope_id).into(),
-        source: Bounded::new(CLIENT).expect("the client's name fits an envelope"),
-        event_type: Bounded::new(event).expect("an event name fits an envelope"),
+        source: Bounded::try_from(CLIENT).expect("the client's name fits an envelope"),
+        event_type: Bounded::try_from(event).expect("an event name fits an envelope"),
         pattern: PatternKind::RpcRequest,
         datacontenttype: PayloadCodec::Json,
-        data: Bounded::new(data.as_bytes()).expect("a request's data fits an envelope"),
+        data: Bounded::try_from(data.as_bytes()).expect("a request's data fits an envelope"),
         invoke_id: Some((&wire_id).into()),
         ..Envelope::new()
     }
@@ -133,7 +133,7 @@ pub fn read(bytes: Vec<u8>) -> Option<Seen> {
             envelope.pattern,
             envelope.rpc_status,
             envelope.invoke_id.map(<[u8; 16]>::from),
-            String::from_utf8_lossy(envelope.data.into_inner()).into_owned(),
+            String::from_utf8_lossy(envelope.data.as_slice()).into_owned(),
         )
     };
     Some(Seen {

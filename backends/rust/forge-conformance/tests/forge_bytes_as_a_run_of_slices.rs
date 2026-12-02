@@ -71,7 +71,7 @@ fn parameters_in_slices_are_written_and_counted_as_their_concatenation() {
     let rest = CodecZenohQueryParts {
         header: 0x03,
         consolidation: Some(1),
-        parameters: Some(Bytes::new(whole).expect("a field of no bound holds any bytes")),
+        parameters: Some(Bytes::try_from(whole).expect("a field of no bound holds any bytes")),
         extensions: None,
     };
     let gathered = GatheredParameters {
@@ -99,7 +99,7 @@ fn parameters_in_slices_are_written_and_counted_as_their_concatenation() {
     assert_eq!(CodecZenohQueryWire::count_source(&rest), by_whole.len());
     let view = CodecZenohQueryView::decode(&mut SceCursor::new(&by_slices))
         .unwrap_or_else(|e| panic!("the query refuses its own frame {by_slices:02x?}: {e:?}"));
-    assert_eq!(view.parameters.map(Bounded::into_inner), Some(whole));
+    assert_eq!(view.parameters.map(|p| p.as_slice()), Some(whole));
 }
 
 /// The payload of `codec_present_if_length_ref` as a run: the field holds at most
@@ -135,7 +135,7 @@ fn a_payload_in_slices_is_written_as_one_and_held_to_its_bound_by_its_bytes() {
     let parts = CodecPresentIfLengthRefParts {
         flags: 0,
         flags_has_payload: CodecPresentIfLengthRefFlagsHasPayload::HasPayload {
-            payload: Bytes::new(whole).expect("five bytes lie inside 32"),
+            payload: Bytes::try_from(whole).expect("five bytes lie inside 32"),
         },
     };
     let mut by_slices = Vec::new();

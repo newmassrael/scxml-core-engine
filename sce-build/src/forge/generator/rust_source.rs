@@ -1168,13 +1168,19 @@ fn literal_value(
             | SceType::Int32
             | SceType::Int64,
         ) => integer_value(json).map(|n| n.to_string()),
+        // A byte string and a text are held as what the frame lends
+        // (docs/adr/0180, D2), made of the literal.
         Value::Bytes(_) => {
             let bytes: Vec<String> = byte_values(json)?.iter().map(u8::to_string).collect();
-            Ok(bounded(format!("&[{}][..]", bytes.join(", "))))
+            Ok(bounded(format!(
+                "{}(&[{}][..])",
+                super::rust_frame_lend(false),
+                bytes.join(", ")
+            )))
         }
         Value::Text(_) => json
             .as_str()
-            .map(|s| bounded(format!("{s:?}")))
+            .map(|s| bounded(format!("{}({s:?})", super::rust_frame_lend(true))))
             .ok_or_else(|| "text is a JSON string".to_string()),
         // The variant the value holds, by the path the harness reaches the
         // enum's type by.

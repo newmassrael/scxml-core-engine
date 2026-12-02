@@ -336,7 +336,7 @@ impl<'a, const N: usize> From<Bytes<'a, N, N>> for &'a [u8; N] {
     /// Bytes of an exact length as the array they are: the type holds the
     /// length, so the conversion checks nothing.
     fn from(bytes: Bytes<'a, N, N>) -> Self {
-        match bytes.0.try_into() {
+        match bytes.0.as_slice().try_into() {
             Ok(array) => array,
             Err(_) => unreachable!("bytes of an exact length are that long"),
         }
@@ -772,7 +772,7 @@ impl<'a, const N: usize, const FEWEST: usize, const MAX: usize, const MIN: usize
                 "the sink's fewest bytes are below the field's"
             )
         };
-        Bounded(sink.as_slice())
+        Bounded(crate::table::FrameSlice::new(sink.as_slice()))
     }
 }
 
@@ -793,14 +793,46 @@ impl<'a> Entries for &'a str {
 }
 
 /// A byte string of at least `MIN` bytes and at most `MAX` (docs/adr/0077 §3):
-/// a codec's `bytes` field, borrowed. The bound is the one a list has, counted
-/// in bytes, so it is the same type: [`Bounded::new`] checks a slice once, and
-/// an array whose length lies in the bounds converts without a check.
-pub type Bytes<'a, const MAX: usize, const MIN: usize = 0> = Bounded<&'a [u8], MAX, MIN>;
+/// a codec's `bytes` field, lent by the frame a view reads or by the sender that
+/// fills a codec's parts. The bound is the one a list has, counted in bytes, so
+/// it is the same type: [`Bounded::new`] checks a run once, a slice is checked
+/// by its `TryFrom`, and an array whose length lies in the bounds converts
+/// without a check.
+///
+/// The bytes are held as [`FrameBytes`](crate::table::FrameBytes), a pointer
+/// and a length `#[repr(C)]`, since a slice's layout is the compiler's, so a
+/// codec's table states the place a view or a lent value holds them in
+/// (docs/adr/0180, D2). They read as the slice they borrow.
+pub type Bytes<'a, const MAX: usize, const MIN: usize = 0> =
+    Bounded<crate::table::FrameBytes<'a>, MAX, MIN>;
 
 /// A text of at least `MIN` and at most `MAX` UTF-8 bytes (docs/adr/0077 §3): a
-/// codec's `string` field, borrowed, bounded as [`Bytes`] is.
-pub type Text<'a, const MAX: usize, const MIN: usize = 0> = Bounded<&'a str, MAX, MIN>;
+/// codec's `string` field, lent as [`Bytes`] is and bounded as they are, held
+/// as [`FrameText`](crate::table::FrameText). It reads as the `str` it
+/// borrows.
+pub type Text<'a, const MAX: usize, const MIN: usize = 0> =
+    Bounded<crate::table::FrameText<'a>, MAX, MIN>;
+
+impl<'a, const MAX: usize, const MIN: usize> TryFrom<&'a [u8]> for Bytes<'a, MAX, MIN> {
+    type Error = crate::codec::CodecError;
+
+    /// The slice `bytes` lent within the bounds: `LengthOutOfRange` outside
+    /// them, the error a decode of the bytes gives.
+    fn try_from(bytes: &'a [u8]) -> Result<Self, Self::Error> {
+        Self::new(crate::table::FrameSlice::new(bytes))
+            .ok_or(crate::codec::CodecError::LengthOutOfRange)
+    }
+}
+
+impl<'a, const MAX: usize, const MIN: usize> TryFrom<&'a str> for Text<'a, MAX, MIN> {
+    type Error = crate::codec::CodecError;
+
+    /// The text `text` lent within the bounds, refused as a slice of bytes is.
+    fn try_from(text: &'a str) -> Result<Self, Self::Error> {
+        Self::new(crate::table::FrameText::new(text))
+            .ok_or(crate::codec::CodecError::LengthOutOfRange)
+    }
+}
 
 // Bytes and text compare with what they hold, as a `Vec` compares with a slice
 // and a `String` with a `str`: the bounds are a fact about the value, not more
@@ -907,9 +939,10 @@ impl<const MAX: usize, const MIN: usize> PartialEq<&str>
 /// Its length is its count of entries ([`Entries::entry_count`]), the bytes of
 /// every slice together, so [`Bounded::new`] holds a run to the field's bound in
 /// bytes, and [`Bounded::len`] is the number a length field is written as. A run
-/// of one slice, `&[u8]`, is what [`Bytes`] holds; [`Gathered`] holds several.
-/// A run is a borrowed account of bytes held elsewhere, so it is `Copy`, as
-/// `&[u8]` is: an encode reads it as often as it reads a slice.
+/// of one slice is `&[u8]` or the [`FrameBytes`](crate::table::FrameBytes)
+/// [`Bytes`] holds; [`Gathered`] holds several. A run is a borrowed account of
+/// bytes held elsewhere, so it is `Copy`, as `&[u8]` is: an encode reads it as
+/// often as it reads a slice.
 pub trait ByteRun: Entries + Copy {
     /// The slices in order. An empty slice adds no byte to the run.
     type Slices<'s>: Iterator<Item = &'s [u8]> + Clone
@@ -974,6 +1007,23 @@ impl ByteRun for &[u8] {
     /// The one slice, by one write.
     fn write_to<K: crate::codec::SceSink + ?Sized>(&self, w: &mut K) -> Result<(), K::Error> {
         w.write_bytes(self)
+    }
+}
+
+/// The bytes a frame or a sender lends, one slice, as [`Bytes`] holds them.
+impl ByteRun for crate::table::FrameBytes<'_> {
+    type Slices<'s>
+        = core::iter::Once<&'s [u8]>
+    where
+        Self: 's;
+
+    fn slices(&self) -> Self::Slices<'_> {
+        core::iter::once(self.as_slice())
+    }
+
+    /// The one slice, by one write.
+    fn write_to<K: crate::codec::SceSink + ?Sized>(&self, w: &mut K) -> Result<(), K::Error> {
+        w.write_bytes(self.as_slice())
     }
 }
 
@@ -1061,13 +1111,6 @@ impl<B: crate::storage::HeldBytes, const MAX: usize, const MIN: usize> Bounded<B
     /// The bytes, borrowed with their bounds: a value's source read, which
     /// needs no check since what holds them cannot change once it is held.
     pub fn as_bytes(&self) -> Bytes<'_, MAX, MIN> {
-        Bounded(self.0.held_bytes())
-    }
-
-    /// The bytes, lent with their bounds as the lent profile holds them
-    /// (docs/adr/0180, D2): an owned value's field re-borrowed into the lent
-    /// value, which checks nothing, as [`Self::as_bytes`] does not.
-    pub fn lent_bytes(&self) -> Bounded<crate::table::FrameBytes<'_>, MAX, MIN> {
         Bounded(crate::table::FrameSlice::new(self.0.held_bytes()))
     }
 
@@ -1095,50 +1138,13 @@ impl<'f, const MAX: usize, const MIN: usize> Bytes<'f, MAX, MIN> {
     where
         S: crate::storage::StoresBytes<'f, Tag>,
     {
-        S::store_bytes(self.0).map(Bounded)
-    }
-
-    /// These bytes of a frame as the lent profile holds them
-    /// ([`crate::table::FrameBytes`], docs/adr/0180, D2), for the frame's
-    /// lifetime: a view's field put in the value it fills. The bounds carry
-    /// over and nothing is checked.
-    pub fn into_lent(self) -> Bounded<crate::table::FrameBytes<'f>, MAX, MIN> {
-        Bounded(crate::table::FrameSlice::new(self.0))
-    }
-}
-
-impl<'f, const MAX: usize, const MIN: usize> Text<'f, MAX, MIN> {
-    /// This text of a frame as the profile `S` holds the field `Tag`, as
-    /// [`Bounded::store`] does for bytes.
-    pub fn store<S, Tag>(self) -> Result<Bounded<S::Str, MAX, MIN>, crate::codec::CodecError>
-    where
-        S: crate::storage::StoresStr<'f, Tag>,
-    {
-        S::store_str(self.0).map(Bounded)
-    }
-
-    /// This text of a frame as the lent profile holds it, as the bytes'
-    /// [`Bounded::into_lent`] does.
-    pub fn into_lent(self) -> Bounded<crate::table::FrameText<'f>, MAX, MIN> {
-        Bounded(crate::table::FrameText::new(self.0))
-    }
-}
-
-impl<'f, const MAX: usize, const MIN: usize> Bounded<crate::table::FrameBytes<'f>, MAX, MIN> {
-    /// These bytes a frame lends as the profile `S` holds the field `Tag`:
-    /// the lent value's bytes stored, as [`Bytes::store`] stores a slice of
-    /// the frame. The bounds carry over.
-    pub fn store<S, Tag>(self) -> Result<Bounded<S::Bytes, MAX, MIN>, crate::codec::CodecError>
-    where
-        S: crate::storage::StoresBytes<'f, Tag>,
-    {
         S::store_bytes(self.0.as_slice()).map(Bounded)
     }
 }
 
-impl<'f, const MAX: usize, const MIN: usize> Bounded<crate::table::FrameText<'f>, MAX, MIN> {
-    /// This text a frame lends as the profile `S` holds the field `Tag`, as
-    /// the lent bytes' `store` does.
+impl<'f, const MAX: usize, const MIN: usize> Text<'f, MAX, MIN> {
+    /// This text of a frame as the profile `S` holds the field `Tag`, as the
+    /// bytes' `store` does.
     pub fn store<S, Tag>(self) -> Result<Bounded<S::Str, MAX, MIN>, crate::codec::CodecError>
     where
         S: crate::storage::StoresStr<'f, Tag>,
@@ -1165,9 +1171,7 @@ impl<B: crate::storage::SceByteBuf, const MAX: usize, const MIN: usize> Bounded<
     /// profile whose capacity is below them. The buffer is the field's, so
     /// `payload: Bounded::from_slice(data)?` names no profile.
     pub fn from_slice(bytes: &[u8]) -> Result<Self, crate::codec::CodecError> {
-        let bytes =
-            Bytes::<'_, MAX, MIN>::new(bytes).ok_or(crate::codec::CodecError::LengthOutOfRange)?;
-        Self::copied(bytes)
+        Self::copied(Bytes::<'_, MAX, MIN>::try_from(bytes)?)
     }
 
     /// Bytes already inside the bounds, copied into the profile's buffer: the
@@ -1175,19 +1179,13 @@ impl<B: crate::storage::SceByteBuf, const MAX: usize, const MIN: usize> Bounded<
     /// check; the one error is the buffer's own capacity, on a profile whose
     /// capacity is below `MAX` ([`crate::storage::SceByteBuf::from_slice`]).
     pub fn copied(bytes: Bytes<'_, MAX, MIN>) -> Result<Self, crate::codec::CodecError> {
-        B::from_slice(bytes.0).map(Self)
+        B::from_slice(bytes.0.as_slice()).map(Self)
     }
 }
 
 impl<T: crate::storage::HeldStr, const MAX: usize, const MIN: usize> Bounded<T, MAX, MIN> {
     /// The text, borrowed with its bounds.
     pub fn as_text(&self) -> Text<'_, MAX, MIN> {
-        Bounded(self.0.held_str())
-    }
-
-    /// The text, lent with its bounds as the lent profile holds it, as
-    /// [`Bounded::lent_bytes`] lends bytes.
-    pub fn lent_text(&self) -> Bounded<crate::table::FrameText<'_>, MAX, MIN> {
         Bounded(crate::table::FrameText::new(self.0.held_str()))
     }
 
@@ -1219,15 +1217,13 @@ impl<T: crate::storage::SceStr, const MAX: usize, const MIN: usize> Bounded<T, M
     /// `text` copied into the profile's buffer, for an owned value built by
     /// hand, refused as [`Bounded::from_slice`] refuses bytes.
     pub fn from_text(text: &str) -> Result<Self, crate::codec::CodecError> {
-        let text =
-            Text::<'_, MAX, MIN>::new(text).ok_or(crate::codec::CodecError::LengthOutOfRange)?;
-        Self::copied_text(text)
+        Self::copied_text(Text::<'_, MAX, MIN>::try_from(text)?)
     }
 
     /// Text already inside the bounds, copied into the profile's buffer, as
     /// [`Bounded::copied`] copies bytes.
     pub fn copied_text(text: Text<'_, MAX, MIN>) -> Result<Self, crate::codec::CodecError> {
-        T::from_view(text.0).map(Self)
+        T::from_view(text.0.as_str()).map(Self)
     }
 }
 
@@ -1767,34 +1763,37 @@ mod tests {
     #[test]
     fn bytes_are_held_between_their_bounds_and_an_array_inside_them_costs_no_check() {
         let zid = [1u8; 16];
-        assert!(Bytes::<16, 1>::new(&zid[..]).is_some());
-        assert!(Bytes::<15, 1>::new(&zid[..]).is_none());
-        assert!(Bytes::<16, 1>::new(&[][..]).is_none());
+        assert!(Bytes::<16, 1>::try_from(&zid[..]).is_ok());
+        assert_eq!(
+            Bytes::<15, 1>::try_from(&zid[..]),
+            Err(crate::codec::CodecError::LengthOutOfRange)
+        );
+        assert!(Bytes::<16, 1>::try_from(&[][..]).is_err());
         let fixed: Bytes<'_, 16, 1> = (&zid).into();
         assert_eq!(fixed.len(), 16);
-        assert_eq!(*fixed, &zid[..]);
+        assert_eq!(fixed.as_slice(), &zid[..]);
         // It compares with what it holds, as a slice or an array.
         assert_eq!(fixed, &zid[..]);
         assert_eq!(fixed, zid);
         assert_eq!(fixed, &zid);
-        assert!(Text::<4>::new("ab").unwrap() == "ab");
+        assert!(Text::<4>::try_from("ab").unwrap() == "ab");
     }
 
     #[test]
     fn a_text_is_counted_in_the_bytes_the_wire_carries() {
         // Two characters, four UTF-8 bytes.
-        assert!(Text::<4>::new("\u{e9}\u{e9}").is_some());
-        assert!(Text::<3>::new("\u{e9}\u{e9}").is_none());
-        assert_eq!(Text::<4>::new("ab").map(|t| t.len()), Some(2));
+        assert!(Text::<4>::try_from("\u{e9}\u{e9}").is_ok());
+        assert!(Text::<3>::try_from("\u{e9}\u{e9}").is_err());
+        assert_eq!(Text::<4>::try_from("ab").map(|t| t.len()), Ok(2));
     }
 
     #[test]
     fn the_default_of_bytes_is_their_fewest_zero_bytes() {
-        assert_eq!(*Bytes::<'_, 16, 1>::default(), &[0u8][..]);
+        assert_eq!(Bytes::<'_, 16, 1>::default().as_slice(), &[0u8][..]);
         assert_eq!(Text::<'_, 8, 1>::default().len(), 1);
         assert!(Bytes::<'_, 16>::default().is_empty());
         // An exact length: that many zeros, and the array it is.
-        assert_eq!(*Bytes::<'_, 16, 16>::default(), &[0u8; 16][..]);
+        assert_eq!(Bytes::<'_, 16, 16>::default().as_slice(), &[0u8; 16][..]);
         let id = [7u8; 16];
         let exact: Bytes<'_, 16, 16> = (&id).into();
         assert_eq!(<[u8; 16]>::from(exact), id);
@@ -2058,23 +2057,31 @@ mod tests {
         assert!(!Gathered::new(&cut).same_bytes(&differs));
         assert_ne!(Gathered::new(&cut), Gathered::new(&[differs]));
         let gathered = Bounded::<Gathered<'_>, 8>::new(Gathered::new(&cut)).expect("four bytes");
-        let bytes = Bytes::<'_, 4>::new(whole).expect("four bytes");
+        let bytes = Bytes::<'_, 4>::try_from(whole).expect("four bytes");
         assert!(gathered.same_bytes(&bytes));
         assert!(bytes.same_bytes(&gathered));
     }
 
     #[test]
-    fn bytes_and_text_lent_to_the_lent_profile_read_as_what_they_borrow() {
+    fn bytes_and_text_read_as_what_they_borrow_and_lend_its_place() {
         let frame: &[u8] = &[1, 2, 3];
-        let bytes = Bytes::<'_, 4, 1>::new(frame)
-            .expect("three bytes")
-            .into_lent();
+        let bytes = Bytes::<'_, 4, 1>::try_from(frame).expect("three bytes");
         assert_eq!(bytes, frame);
         assert_eq!(bytes.as_slice().as_ptr(), frame.as_ptr());
         assert_eq!(bytes.len(), 3);
-        let text = Text::<'_, 4>::new("ab").expect("two bytes").into_lent();
+        let text = Text::<'_, 4>::try_from("ab").expect("two bytes");
         assert_eq!(text, "ab");
         assert_eq!(text.as_str(), "ab");
+        // A slice read as bytes lends what the frame holds: `FrameBytes` is the
+        // place a table writes, two words, whatever the compiler makes a slice.
+        assert_eq!(
+            core::mem::size_of::<Bytes<'_, 4>>(),
+            2 * core::mem::size_of::<usize>()
+        );
+        let mut buf = [0u8; 8];
+        let mut sink = crate::codec::SliceSink::new(&mut buf);
+        bytes.write_to(&mut sink).expect("room for three bytes");
+        assert_eq!(&sink.into_written()[..], frame);
         let id: Bounded<crate::table::FrameBytes<'_>, 2, 2> = (&[7u8, 8]).into();
         assert_eq!(id, [7, 8]);
     }

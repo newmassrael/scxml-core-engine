@@ -44,11 +44,11 @@ pub enum FrameError {
 /// other member of the group the link reaches.
 pub fn frame(envelope: &[u8], member: Option<&str>) -> Result<Vec<u8>, FrameError> {
     let member = member
-        .map(|name| Bounded::new(name).ok_or(FrameError::TooLarge))
+        .map(|name| Bounded::try_from(name).map_err(|_| FrameError::TooLarge))
         .transpose()?;
     Ok(LinkFrame {
         version: LinkVersion::Framed,
-        envelope: Bounded::new(envelope).ok_or(FrameError::TooLarge)?,
+        envelope: Bounded::try_from(envelope).map_err(|_| FrameError::TooLarge)?,
         member,
     }
     .encode_to_vec())
@@ -65,8 +65,8 @@ pub fn unframe(message: &[u8]) -> Result<Unframed<'_>, FrameError> {
         return Err(FrameError::Version(frame.version));
     }
     Ok(Unframed {
-        member: frame.member.map(Bounded::into_inner),
-        envelope: frame.envelope.into_inner(),
+        member: frame.member.map(|member| member.as_str()),
+        envelope: frame.envelope.as_slice(),
     })
 }
 
@@ -157,7 +157,7 @@ mod tests {
     fn a_frame_of_another_version_or_with_bytes_after_it_is_refused() {
         let bare = LinkFrame {
             version: LinkVersion::Bare,
-            envelope: Bounded::new(&[0x01u8][..]).expect("within the bound"),
+            envelope: Bounded::try_from(&[0x01u8][..]).expect("within the bound"),
             member: None,
         }
         .encode_to_vec();
@@ -214,8 +214,8 @@ mod tests {
         let id = [7u8; 16];
         let envelope = Envelope {
             id: (&id).into(),
-            source: Bounded::new("alice").expect("within the bound"),
-            event_type: Bounded::new("go").expect("within the bound"),
+            source: Bounded::try_from("alice").expect("within the bound"),
+            event_type: Bounded::try_from("go").expect("within the bound"),
             pattern: PatternKind::FireForget,
             datacontenttype: PayloadCodec::None,
             ..Envelope::new()

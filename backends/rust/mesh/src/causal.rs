@@ -1115,8 +1115,8 @@ mod tests {
         use sce_forge_runtime::codec::Bounded;
         Envelope {
             id: (&[7u8; 16]).into(),
-            source: Bounded::new("list").expect("a source within its bound"),
-            event_type: Bounded::new("").expect("an empty type"),
+            source: Bounded::try_from("list").expect("a source within its bound"),
+            event_type: Bounded::try_from("").expect("an empty type"),
             pattern: PatternKind::CausalVector,
             datacontenttype: PayloadCodec::None,
             ..Envelope::new()

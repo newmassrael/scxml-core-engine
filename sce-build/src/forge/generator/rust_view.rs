@@ -1330,14 +1330,13 @@ pub(super) fn chain_advance(list: &ViewList, entry_binds: &ChainEntryBinds) -> V
 /// `into_builder` of a field a view holds as the codec holds it (a number, a
 /// string, bytes, an enum, an optional of those): copied across, a `gated` one
 /// from the `Option` the view holds it in to the `Maybe` the value holds it in
-/// (docs/adr/0180, D2). A byte string or a text (`lent`) the view holds as the
-/// frame's slice is lent to the value as the lent profile holds it.
-pub(super) fn into_builder_plain(id: &str, gated: bool, lent: bool) -> String {
-    match (gated, lent) {
-        (true, true) => format!("_out.{id} = self.{id}.map(|_v| _v.into_lent()).into();"),
-        (true, false) => format!("_out.{id} = self.{id}.into();"),
-        (false, true) => format!("_out.{id} = self.{id}.into_lent();"),
-        (false, false) => format!("_out.{id} = self.{id};"),
+/// (docs/adr/0180, D2). A byte string or a text the view holds is the frame's,
+/// held as the lent profile holds it, so it is copied as a number is.
+pub(super) fn into_builder_plain(id: &str, gated: bool) -> String {
+    if gated {
+        format!("_out.{id} = self.{id}.into();")
+    } else {
+        format!("_out.{id} = self.{id};")
     }
 }
 
@@ -1440,8 +1439,6 @@ pub(super) fn into_builder_member(
         )
     } else if field.is_embed() {
         format!("{src}.into_builder(&mut {dest})?;")
-    } else if matches!(field.sce_type, SceType::Bytes | SceType::String) {
-        format!("{dest} = {src}.into_lent();")
     } else {
         format!("{dest} = *{src};")
     }

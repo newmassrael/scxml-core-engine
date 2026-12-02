@@ -48,7 +48,7 @@ fn entry(author: &str, seq: u64) -> Entry {
 fn value() -> CodecCborRecordList<'static> {
     CodecCborRecordList {
         id: (&ID).into(),
-        source: Bounded::new("n").expect("within the source's bound"),
+        source: Bounded::try_from("n").expect("within the source's bound"),
         seen: BoundedList::from_slice(&[entry(A, 1)]).expect("within the bound of two"),
         context: Some(
             BoundedList::from_slice(&[entry(A, 2), entry(B, 300)])

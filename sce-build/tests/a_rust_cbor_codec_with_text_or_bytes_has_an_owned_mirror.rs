@@ -216,9 +216,9 @@ fn the_view_holds_each_entry_within_its_bound_and_made_through_the_one_door() {
             "    /// Map key 4.\n    pub label: Option<::sce_forge_runtime::codec::Text<'a, 5>>,",
             "    /// Map key 5.\n    pub extra: Option<::sce_forge_runtime::codec::Bytes<'a, 6>>,",
             // The door's refusal is the error the read gives for the same value.
-            "note = Some(::sce_forge_runtime::codec::Bounded::new(cbor::read_text(&mut c, Some(8))?).ok_or(CodecError::CborOutOfRange)?);",
-            "blob = Some(::sce_forge_runtime::codec::Bounded::new(cbor::read_bytes(&mut c, Some(12))?).ok_or(CodecError::CborOutOfRange)?);",
-            "tag = Some(::sce_forge_runtime::codec::Bounded::new(cbor::read_bytes_exact(&mut c, 4)?).ok_or(CodecError::CborWrongLength)?);",
+            "note = Some(::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::codec::FrameText::new(cbor::read_text(&mut c, Some(8))?)).ok_or(CodecError::CborOutOfRange)?);",
+            "blob = Some(::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::codec::FrameBytes::new(cbor::read_bytes(&mut c, Some(12))?)).ok_or(CodecError::CborOutOfRange)?);",
+            "tag = Some(::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::codec::FrameBytes::new(cbor::read_bytes_exact(&mut c, 4)?)).ok_or(CodecError::CborWrongLength)?);",
         ],
     );
 }
@@ -352,8 +352,8 @@ fn the_origin_projection_builds_an_optional_entry_only_when_it_is_present() {
     assert_holds(
         &code,
         &[
-            "            label: self.label.map(|_v| ::sce_forge_runtime::codec::Bounded::from_built_text(<S as ::sce_forge_runtime::codec::OriginStr<ProbeCborLabelField>>::str_from(origin, _v.into_inner()))).transpose()?,",
-            "            extra: self.extra.map(|_v| ::sce_forge_runtime::codec::Bounded::from_built(<S as ::sce_forge_runtime::codec::OriginBytes<ProbeCborExtraField>>::bytes_from(origin, _v.into_inner()))).transpose()?,",
+            "            label: self.label.map(|_v| ::sce_forge_runtime::codec::Bounded::from_built_text(<S as ::sce_forge_runtime::codec::OriginStr<ProbeCborLabelField>>::str_from(origin, _v.into_inner().as_str()))).transpose()?,",
+            "            extra: self.extra.map(|_v| ::sce_forge_runtime::codec::Bounded::from_built(<S as ::sce_forge_runtime::codec::OriginBytes<ProbeCborExtraField>>::bytes_from(origin, _v.into_inner().as_slice()))).transpose()?,",
         ],
     );
 }

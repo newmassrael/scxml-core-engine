@@ -247,7 +247,7 @@ pub fn sent_to_the_hub(world: &World) -> Vec<(String, Value)> {
         }
         let envelope = Envelope::decode(&mut SceCursor::new(&line.bytes)).expect("an envelope");
         let data: Value =
-            serde_json::from_slice(envelope.data.into_inner()).expect("an event's data is JSON");
+            serde_json::from_slice(envelope.data.as_slice()).expect("an event's data is JSON");
         sent.push((envelope.event_type.to_string(), data));
     }
     sent
@@ -761,7 +761,7 @@ pub fn diagnosis(world: &mut World) -> String {
             let Ok(envelope) = Envelope::decode(&mut SceCursor::new(&line.bytes)) else {
                 continue;
             };
-            let Ok(data) = serde_json::from_slice::<Value>(envelope.data.into_inner()) else {
+            let Ok(data) = serde_json::from_slice::<Value>(envelope.data.as_slice()) else {
                 continue;
             };
             if envelope.event_type == "sheet.row" && whole(&data["key"]) == i128::from(*key) {
@@ -1060,7 +1060,7 @@ impl Monitor for ChangesSent {
             return;
         }
         let change: Value =
-            serde_json::from_slice(envelope.data.into_inner()).expect("a change's data is JSON");
+            serde_json::from_slice(envelope.data.as_slice()).expect("a change's data is JSON");
         let dot = (
             whole(&change["by"]),
             whole(&change["wallTime"]),

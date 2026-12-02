@@ -3680,7 +3680,7 @@ mod tests {
                         pattern: envelope.pattern,
                         status: envelope.rpc_status,
                         wire_id: envelope.invoke_id.map(Into::into),
-                        data: String::from_utf8_lossy(envelope.data.into_inner()).into_owned(),
+                        data: String::from_utf8_lossy(envelope.data.as_slice()).into_owned(),
                     }
                 })
                 .collect()

@@ -982,8 +982,8 @@ mod tests {
         let id = [id; 16];
         Envelope {
             id: (&id).into(),
-            source: Bounded::new(source).expect("a source within its bound"),
-            event_type: Bounded::new("evt").expect("an event type within its bound"),
+            source: Bounded::try_from(source).expect("a source within its bound"),
+            event_type: Bounded::try_from("evt").expect("an event type within its bound"),
             pattern,
             datacontenttype: PayloadCodec::None,
             sequence_no,
@@ -1377,8 +1377,8 @@ mod tests {
             let claimed = alloc::format!("s{n}");
             let bytes = Envelope {
                 id: (&id).into(),
-                source: Bounded::new(claimed.as_str()).expect("a short source"),
-                event_type: Bounded::new("evt").expect("an event type within its bound"),
+                source: Bounded::try_from(claimed.as_str()).expect("a short source"),
+                event_type: Bounded::try_from("evt").expect("an event type within its bound"),
                 pattern: PatternKind::FireForget,
                 datacontenttype: PayloadCodec::None,
                 ..Envelope::new()

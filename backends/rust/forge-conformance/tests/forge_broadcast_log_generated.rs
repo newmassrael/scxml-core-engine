@@ -309,7 +309,7 @@ fn an_element_larger_than_its_bound_is_refused_where_it_is_made_and_not_truncate
     // these bytes can be made, and none reaches the log to be cut short.
     let too_long = [0xAAu8; 20];
     assert!(
-        sce_forge_runtime::codec::Bytes::<'_, 8>::new(&too_long).is_none(),
+        sce_forge_runtime::codec::Bytes::<'_, 8>::try_from(&too_long[..]).is_err(),
         "a payload past its declared bound is refused where the record is made"
     );
     assert_eq!(log.head(), 0, "nothing was published");
@@ -748,10 +748,10 @@ use sce_forge_runtime::portable::SceString;
 /// map's own field types say which.
 fn made<'a>(label: &'a str, blob: &'a [u8], note: Option<&'a str>) -> Option<TextEvent<'a>> {
     Some(TextEvent {
-        label: Bounded::new(label)?,
-        blob: Bounded::new(blob)?,
+        label: Bounded::try_from(label).ok()?,
+        blob: Bounded::try_from(blob).ok()?,
         note: match note {
-            Some(note) => Some(Bounded::new(note)?),
+            Some(note) => Some(Bounded::try_from(note).ok()?),
             None => None,
         },
     })
@@ -902,7 +902,7 @@ fn the_owned_form_keeps_its_bound_on_every_profile() {
     // A text past the declared 8 has no frame, so neither the view nor the owned form
     // holds it: the bound is the type around the container (docs/adr/0077 §3), and a
     // growable profile's container is held to it as the inline one is.
-    assert!(Text::<'_, 8>::new("123456789").is_none());
+    assert!(Text::<'_, 8>::try_from("123456789").is_err());
     assert_eq!(
         Bounded::<SceString<8, sce_forge_runtime::portable::Heap>, 8>::from_text("123456789"),
         Err(CodecError::LengthOutOfRange)

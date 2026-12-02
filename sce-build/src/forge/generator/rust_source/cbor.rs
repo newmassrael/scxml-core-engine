@@ -116,12 +116,11 @@ fn write_value(input: &Input<'_>, plan: &CborPlan<'_>, item: &CborItem<'_>) -> S
     // A string or byte string is held within its bounds by its type
     // (docs/adr/0077 §3; every one states its bound, docs/adr/0101 section
     // 1.3), so there is nothing to check; the value written is the `str` or
-    // slice it holds.
-    let held = "v.into_inner()";
+    // slice it lends (docs/adr/0180, D2).
     match &item.value {
         CborShape::Bool => "cbor::write_bool(w, v)?;".to_string(),
-        CborShape::Text { .. } => format!("cbor::write_text(w, {held})?;"),
-        CborShape::Bytes { .. } => format!("cbor::write_bytes(w, {held})?;"),
+        CborShape::Text { .. } => "cbor::write_text(w, v.into_inner().as_str())?;".to_string(),
+        CborShape::Bytes { .. } => "cbor::write_bytes(w, v.into_inner().as_slice())?;".to_string(),
         CborShape::Enum(enumeration) => {
             let present = item
                 .entry
@@ -1044,10 +1043,17 @@ pub(crate) fn source_case(
     let held = |scalar: &Scalar| match scalar {
         Scalar::Bool(b) => b.to_string(),
         Scalar::Int(n) => n.to_string(),
-        Scalar::Text(text) => bounded(format!("{text:?}")),
+        Scalar::Text(text) => bounded(format!(
+            "{}({text:?})",
+            crate::forge::generator::rust_frame_lend(true)
+        )),
         Scalar::Bytes(bytes) => {
             let bytes: Vec<String> = bytes.iter().map(u8::to_string).collect();
-            bounded(format!("&[{}][..]", bytes.join(", ")))
+            bounded(format!(
+                "{}(&[{}][..])",
+                crate::forge::generator::rust_frame_lend(false),
+                bytes.join(", ")
+            ))
         }
     };
     let mut members = Vec::new();

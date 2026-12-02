@@ -339,12 +339,12 @@ fn take(instance: &str, number: u64, key: &str, tag: &str, id: u64) -> (Vec<u8>,
     let data = take_data(key, tag, &[]);
     let bytes = Envelope {
         id: (&envelope_id).into(),
-        source: Bounded::new(PHONE).expect("the machine's name fits an envelope"),
-        instance: Some(Bounded::new(instance).expect("an instance id fits an envelope")),
-        event_type: Bounded::new(TAKE).expect("an event name fits an envelope"),
+        source: Bounded::try_from(PHONE).expect("the machine's name fits an envelope"),
+        instance: Some(Bounded::try_from(instance).expect("an instance id fits an envelope")),
+        event_type: Bounded::try_from(TAKE).expect("an event name fits an envelope"),
         pattern: PatternKind::RpcRequest,
         datacontenttype: PayloadCodec::Json,
-        data: Bounded::new(data.as_bytes()).expect("a request's data fits an envelope"),
+        data: Bounded::try_from(data.as_bytes()).expect("a request's data fits an envelope"),
         invoke_id: Some((&wire_id).into()),
         sequence_no: Some(number),
         ..Envelope::new()

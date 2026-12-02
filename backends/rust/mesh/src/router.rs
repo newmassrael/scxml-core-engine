@@ -31,7 +31,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use sce_forge_runtime::algorithm::AlgorithmError;
-use sce_forge_runtime::codec::{Bounded, CodecError, Entries, SceCursor};
+use sce_forge_runtime::codec::{CodecError, SceCursor};
 use sce_rust_runtime::{HostInvokeRequest, HostSendRequest};
 
 use crate::causal::{
@@ -2240,9 +2240,7 @@ impl Router {
                 token: pending.token,
                 data: rpc::invoke_error_data(
                     status,
-                    envelope
-                        .rpc_error_message
-                        .map(|message| message.into_inner()),
+                    envelope.rpc_error_message.map(|message| message.as_str()),
                     Some(&source),
                     wire_id,
                 ),
@@ -2370,7 +2368,7 @@ pub use sce_rust_runtime::helpers::send::mesh_peer;
 /// no instance, or, on the link of an instance of an open machine, that
 /// machine and that instance (docs/adr/0113, D1).
 fn names_link(envelope: &Envelope<'_>, peer: &str) -> bool {
-    let instance = envelope.instance.map(|instance| instance.into_inner());
+    let instance = envelope.instance.map(|instance| instance.as_str());
     match instance_of(peer) {
         Some((machine, of)) => envelope.source == machine && instance == Some(of),
         None => envelope.source == peer && instance.is_none(),
@@ -2381,7 +2379,7 @@ fn names_link(envelope: &Envelope<'_>, peer: &str) -> bool {
 /// or the pair `<machine>/<instance>` when it names an instance.
 fn sender_of(envelope: &Envelope<'_>) -> String {
     match envelope.instance {
-        Some(instance) => instance_peer(envelope.source.into_inner(), instance.into_inner()),
+        Some(instance) => instance_peer(envelope.source.as_str(), instance.as_str()),
         None => envelope.source.to_string(),
     }
 }
@@ -2678,7 +2676,7 @@ fn payload_codec(event_data: &str) -> PayloadCodec {
 pub(crate) fn payload_text(envelope: &Envelope<'_>) -> Result<String, &'static str> {
     match envelope.datacontenttype {
         PayloadCodec::None => Ok(String::new()),
-        PayloadCodec::Json => core::str::from_utf8(envelope.data.into_inner())
+        PayloadCodec::Json => core::str::from_utf8(envelope.data.as_slice())
             .map(str::to_string)
             .map_err(|_| "json"),
         PayloadCodec::Cbor => Err("cbor"),
@@ -2687,14 +2685,13 @@ pub(crate) fn payload_text(envelope: &Envelope<'_>) -> Result<String, &'static s
     }
 }
 
-/// `value` as an envelope's text or byte string of at most `MAX` bytes. The
-/// envelope holds each within its bound (docs/adr/0077 §3), so a value past it
-/// has no envelope and is refused here, with the error its encode gave it
-/// before the type held the bound (`CodecError::CborOutOfRange`).
-pub(crate) fn within<L: Entries, const MAX: usize>(
-    value: L,
-) -> Result<Bounded<L, MAX>, RouterError> {
-    Bounded::new(value).ok_or(RouterError::Encode(CodecError::CborOutOfRange))
+/// `value`, a `str` or a slice of bytes, as an envelope's text or byte string,
+/// which lends it (`Text` or `Bytes`, docs/adr/0180, D2). The envelope holds
+/// each within its bound (docs/adr/0077 §3), so a value past it has no envelope
+/// and is refused here, with the error its encode gave it before the type held
+/// the bound (`CodecError::CborOutOfRange`).
+pub(crate) fn within<V, B: TryFrom<V>>(value: V) -> Result<B, RouterError> {
+    B::try_from(value).map_err(|_| RouterError::Encode(CodecError::CborOutOfRange))
 }
 
 /// The first value the request carries for the `<param>` `name`.
@@ -3762,7 +3759,7 @@ mod tests {
         for bytes in [note, asked] {
             let envelope = Envelope::decode(&mut SceCursor::new(&bytes)).unwrap();
             assert_eq!(envelope.source, "phone");
-            assert_eq!(envelope.instance.map(|id| id.into_inner()), Some("a1"));
+            assert_eq!(envelope.instance.map(|id| id.as_str()), Some("a1"));
             assert!(cloud.receive("phone/a1", bytes.clone(), 20).is_ok());
         }
     }

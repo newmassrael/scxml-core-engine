@@ -300,6 +300,19 @@ impl<T: PartialEq> PartialEq for FrameSlice<'_, T> {
 
 impl<T: Eq> Eq for FrameSlice<'_, T> {}
 
+impl<T: core::hash::Hash> core::hash::Hash for FrameSlice<'_, T> {
+    /// The entries' hash, as the slice's: a run equal to another hashes as it.
+    fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
+        self.as_slice().hash(state);
+    }
+}
+
+impl<T> AsRef<[T]> for FrameSlice<'_, T> {
+    fn as_ref(&self) -> &[T] {
+        self.as_slice()
+    }
+}
+
 impl<T: fmt::Debug> fmt::Debug for FrameSlice<'_, T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Debug::fmt(self.as_slice(), f)
@@ -328,7 +341,7 @@ unsafe impl<T: Sync> Sync for FrameSlice<'_, T> {}
 /// A text of a frame, lent for `'f`: its UTF-8 bytes, `#[repr(C)]` over
 /// [`FrameBytes`].
 #[repr(C)]
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct FrameText<'f> {
     bytes: FrameBytes<'f>,
 }
@@ -354,11 +367,30 @@ impl fmt::Debug for FrameText<'_> {
     }
 }
 
+impl fmt::Display for FrameText<'_> {
+    /// The text, as the `str` prints.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self.as_str(), f)
+    }
+}
+
 impl core::ops::Deref for FrameText<'_> {
     type Target = str;
 
     fn deref(&self) -> &str {
         self.as_str()
+    }
+}
+
+impl AsRef<str> for FrameText<'_> {
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl<'f> From<&'f str> for FrameText<'f> {
+    fn from(text: &'f str) -> Self {
+        Self::new(text)
     }
 }
 

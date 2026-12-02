@@ -267,8 +267,8 @@ mod through_the_host_core {
 
         let reply = Envelope {
             id: (&[0xAA; 16]).into(),
-            source: Bounded::new("motor").unwrap(),
-            event_type: Bounded::new("service.response.force").unwrap(),
+            source: Bounded::try_from("motor").unwrap(),
+            event_type: Bounded::try_from("service.response.force").unwrap(),
             pattern: PatternKind::RpcReply,
             datacontenttype: PayloadCodec::Json,
             data: b"\"ok\"".into(),

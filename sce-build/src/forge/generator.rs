@@ -12529,7 +12529,9 @@ fn rust_store_rebind(l: &LangCtx, f: &CodecField, m: &CodecModel) -> Option<Stri
 /// The statement that makes the decoded local of `f` a `Bytes` or `Text` of its
 /// bounds, through `Bounded::new` (docs/adr/0077 §3), for a Rust field whose
 /// type holds them; `None` for any other field or backend. A gated field's
-/// local is an `Option`, rebound inside it.
+/// local is an `Option`, rebound inside it. The frame's slice is lent as the
+/// `FrameBytes` or `FrameText` the type holds (docs/adr/0180, D2), so a view
+/// states its place.
 ///
 /// The decode's guard (§2) refused a length outside the bounds before it took
 /// the slice, in the length's own type, so `new` finds the slice inside them;
@@ -12542,11 +12544,24 @@ fn rust_bounded_rebind(l: &LangCtx, f: &CodecField, fields: &[CodecField]) -> Op
     let refusal = crate::forge::codec_failure::CodecFailure::LengthOutOfRange.symbol(l.lang);
     let id = l.codec_field_id(&f.id);
     let new = format!("{RUNTIME_CODEC}::Bounded::new");
+    let lent = rust_frame_lend(matches!(f.sce_type, SceType::String));
     Some(if f.present_if.is_some() {
-        format!("let {id} = cursor.settle({id}.map(|_v| {new}(_v).ok_or({refusal})).transpose());")
+        format!(
+            "let {id} = cursor.settle({id}.map(|_v| {new}({lent}(_v)).ok_or({refusal})).transpose());"
+        )
     } else {
-        format!("let {id} = cursor.settle({new}({id}).ok_or({refusal}));")
+        format!("let {id} = cursor.settle({new}({lent}({id})).ok_or({refusal}));")
     })
+}
+
+/// The constructor that lends a slice of a frame as what a Rust `Text` (where
+/// `text`) or `Bytes` holds (docs/adr/0180, D2): the path every emitter that
+/// makes one from a slice or a `str` names, so the held type is written once.
+pub(crate) fn rust_frame_lend(text: bool) -> String {
+    format!(
+        "{RUNTIME_CODEC}::{}::new",
+        if text { "FrameText" } else { "FrameBytes" }
+    )
 }
 
 /// Codec scalar field type. For Rust, a `Bytes` / `String` field decodes
@@ -14958,8 +14973,8 @@ fn rust_as_borrowed_field_into_stmt(
         (false, _) => format!("{self_ref}.{method}()"),
     };
     let expr = match f.sce_type {
-        SceType::Bytes => lend("lent_bytes"),
-        SceType::String => lend("lent_text"),
+        SceType::Bytes => lend("as_bytes"),
+        SceType::String => lend("as_text"),
         _ if by_ref => format!("*{self_ref}"),
         _ if opt => format!("{self_ref}.clone()"),
         _ => self_ref,
@@ -17130,7 +17145,6 @@ fn render_codec(
                         rust_view::into_builder_plain(
                             &codec_field_decode_local(&f.id, lang),
                             f.present_if.is_some(),
-                            matches!(f.sce_type, SceType::Bytes | SceType::String),
                         )
                         .into(),
                     );
@@ -54869,12 +54883,13 @@ fn render_codec_test_vector_sidecar(
                     format!("({rust_lit}).into()"),
                     format!("owned.{snake_field}.as_bytes()"),
                 ),
-                // The value holds its text as the lent profile does
+                // The value holds its text as what a frame lends
                 // (docs/adr/0180, D2).
                 (true, true) => (
                     format!(
-                        "{RUNTIME_CODEC}::Bounded::new({RUNTIME_CODEC}::FrameText::new({rust_lit})).expect(\"<sce:test-vector> \
+                        "{RUNTIME_CODEC}::Bounded::new({}({rust_lit})).expect(\"<sce:test-vector> \
                          at SCXML L{}: `{snake_field}` within its bound\")",
+                        rust_frame_lend(true),
                         tv.source_line
                     ),
                     format!("owned.{snake_field}.as_text()"),

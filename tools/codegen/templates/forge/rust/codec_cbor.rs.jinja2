@@ -42,7 +42,7 @@ cbor::read_uint_upto(&mut c, u64::from({{ e.value_type }}::MAX))? as {{ e.value_
     (docs/adr/0077 §3). #}
 {% macro held_value(e) -%}
 {%- if e.bounded_refusal is defined -%}
-::sce_forge_runtime::codec::Bounded::new({{ decode_value(e) }}).ok_or(CodecError::{{ e.bounded_refusal }})?
+::sce_forge_runtime::codec::Bounded::new({{ e.bounded_lend }}({{ decode_value(e) }})).ok_or(CodecError::{{ e.bounded_refusal }})?
 {%- else -%}
 {{ decode_value(e) }}
 {%- endif -%}

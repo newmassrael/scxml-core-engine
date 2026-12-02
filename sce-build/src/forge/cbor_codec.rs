@@ -683,9 +683,9 @@ pub(crate) fn rust_storage_fields(m: &CodecModel) -> Vec<serde_json::Value> {
 /// `try_into_owned_in` moves it. A fallible build is written with its `?`, so the
 /// expression is the field's value.
 fn rust_owned_origin_expr(m: &CodecModel, e: &CborEntry, field: &str) -> String {
-    let (kind, constructor, held) = match e.leaf_type() {
-        Some(SceType::String) => ("Str", "str_from", "from_built_text"),
-        Some(SceType::Bytes) => ("Bytes", "bytes_from", "from_built"),
+    let (kind, constructor, held, held_as) = match e.leaf_type() {
+        Some(SceType::String) => ("Str", "str_from", "from_built_text", "as_str"),
+        Some(SceType::Bytes) => ("Bytes", "bytes_from", "from_built", "as_slice"),
         _ => return field.to_string(),
     };
     // The container the profile holds the entry in builds itself from the
@@ -694,7 +694,7 @@ fn rust_owned_origin_expr(m: &CodecModel, e: &CborEntry, field: &str) -> String 
     let tag = rust_storage_tag(&m.name, &e.id);
     let build = |arg: &str| {
         format!(
-            "{RUST_RUNTIME_CODEC}::Bounded::{held}(<{RUST_STORAGE_PARAM} as {RUST_RUNTIME_CODEC}::Origin{kind}<{tag}>>::{constructor}({ORIGIN_PARAM}, {arg}.into_inner()))",
+            "{RUST_RUNTIME_CODEC}::Bounded::{held}(<{RUST_STORAGE_PARAM} as {RUST_RUNTIME_CODEC}::Origin{kind}<{tag}>>::{constructor}({ORIGIN_PARAM}, {arg}.into_inner().{held_as}()))",
         )
     };
     if e.is_required() {
@@ -1409,8 +1409,9 @@ fn rust_context(
             }
             .into();
             // A string or byte string held within its bounds is made through
-            // the type's one door once read, and the door's refusal is the
-            // error the read gives for the same value (docs/adr/0077 §3).
+            // the type's one door once read, as what the frame lends
+            // (docs/adr/0180, D2), and the door's refusal is the error the read
+            // gives for the same value (docs/adr/0077 §3).
             if rust_bound_args(e).is_some() {
                 let refusal = if kind(e) == "bytes_exact" {
                     "CborWrongLength"
@@ -1418,6 +1419,8 @@ fn rust_context(
                     "CborOutOfRange"
                 };
                 entry["bounded_refusal"] = refusal.into();
+                entry["bounded_lend"] =
+                    crate::forge::generator::rust_frame_lend(kind(e) == "text").into();
             }
         }
     }

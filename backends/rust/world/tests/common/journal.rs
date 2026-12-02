@@ -449,8 +449,8 @@ impl Hosted {
             {
                 continue;
             }
-            let change: Value = serde_json::from_slice(envelope.data.into_inner())
-                .expect("a change's data is JSON");
+            let change: Value =
+                serde_json::from_slice(envelope.data.as_slice()).expect("a change's data is JSON");
             return Made {
                 from: who.to_string(),
                 bytes: line.bytes.clone(),
@@ -650,7 +650,7 @@ pub fn changes_on_the_network(world: &World) -> Vec<Value> {
             continue;
         }
         let change: Value =
-            serde_json::from_slice(envelope.data.into_inner()).expect("a change's data is JSON");
+            serde_json::from_slice(envelope.data.as_slice()).expect("a change's data is JSON");
         let stamp = stamp_of(&change);
         if !seen.contains(&stamp) {
             seen.push(stamp);

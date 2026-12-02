@@ -6017,7 +6017,8 @@ mod tests {
             "CodecPresentIfBasicParts { flags: 254, seq: None }",
             "CodecFlagsBasicParts { header: 165 }",
             // Text held to its bound; a length gated with it is no member.
-            "CodecPresentIfStringParts { carrier: 1, text: Some(::sce_forge_runtime::codec::Bounded::new(\"abc\")",
+            "CodecPresentIfStringParts { carrier: 1, text: Some(::sce_forge_runtime::codec::Bounded::new(\
+             ::sce_forge_runtime::codec::FrameText::new(\"abc\"))",
             // A VLE at its largest, and a codec of no element.
             "CodecVleZintU64Parts { value: 18446744073709551615 }",
             "CodecZenohDelParts {  }",
@@ -6824,10 +6825,12 @@ mod tests {
         let literal = rust["literal"].as_str().expect("a literal");
         for fragment in [
             "fixtures::codec_cbor_map::CodecCborMap { source: \
-             ::sce_forge_runtime::codec::Bounded::new(\"node-a\").expect(\"the case is within \
-             its bound\"), id: ::sce_forge_runtime::codec::Bounded::new(&[0, 1, 2, 3, 4, 5, 6, \
-             7, 8, 9, 10, 11, 12, 13, 14, 15][..])",
-            "pattern: 3, payload: ::sce_forge_runtime::codec::Bounded::new(&[222, 173][..])",
+             ::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::codec::FrameText::new(\
+             \"node-a\")).expect(\"the case is within its bound\"), id: \
+             ::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::codec::FrameBytes::new(\
+             &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15][..]))",
+            "pattern: 3, payload: ::sce_forge_runtime::codec::Bounded::new(\
+             ::sce_forge_runtime::codec::FrameBytes::new(&[222, 173][..]))",
             "deadline: None, urgent: Some(true) }",
         ] {
             assert!(literal.contains(fragment), "{literal} lacks {fragment}");

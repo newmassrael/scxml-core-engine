@@ -42,7 +42,7 @@ const ID: [u8; 16] = [
 
 fn value() -> CodecCborMap<'static> {
     CodecCborMap {
-        source: Bounded::new("node-a").expect("within the source's bound"),
+        source: Bounded::try_from("node-a").expect("within the source's bound"),
         id: (&ID).into(),
         pattern: 3,
         payload: (&[0xde, 0xad]).into(),
@@ -189,8 +189,8 @@ fn the_mesh_envelope_writes_the_bytes_the_cpp_codec_writes() {
     ];
     let envelope = Envelope {
         id: (&SAMPLE_ID).into(),
-        source: Bounded::new("ecu").expect("within the source's bound"),
-        event_type: Bounded::new("evt").expect("within the event type's bound"),
+        source: Bounded::try_from("ecu").expect("within the source's bound"),
+        event_type: Bounded::try_from("evt").expect("within the event type's bound"),
         pattern: PatternKind::FireForget,
         datacontenttype: PayloadCodec::Json,
         data: (&[0xAA, 0xBB]).into(),
@@ -231,8 +231,8 @@ fn an_instance_is_key_21_of_the_mesh_envelope_and_absent_from_every_other() {
 
     let closed = Envelope {
         id: (&ID).into(),
-        source: Bounded::new("phone").expect("within the source's bound"),
-        event_type: Bounded::new("evt").expect("within the event type's bound"),
+        source: Bounded::try_from("phone").expect("within the source's bound"),
+        event_type: Bounded::try_from("evt").expect("within the event type's bound"),
         ..Envelope::default()
     };
     let plain = closed.encode_to_vec();
@@ -240,7 +240,7 @@ fn an_instance_is_key_21_of_the_mesh_envelope_and_absent_from_every_other() {
 
     for instance in ["a", "Z-9_.b", "x".repeat(64).as_str()] {
         let open = Envelope {
-            instance: Some(Bounded::new(instance).expect("within the instance's bound")),
+            instance: Some(Bounded::try_from(instance).expect("within the instance's bound")),
             ..closed.clone()
         };
         let mut golden = plain.clone();
@@ -274,11 +274,11 @@ fn an_instance_is_key_21_of_the_mesh_envelope_and_absent_from_every_other() {
 /// no map of it can be made (docs/adr/0077 §3). At the bound it is one.
 #[test]
 fn a_value_that_breaks_its_bound_cannot_be_made() {
-    assert!(Bytes::<'_, 16, 16>::new(&ID[..15]).is_none());
-    assert!(Bytes::<'_, 16, 16>::new(&ID[..]).is_some());
+    assert!(Bytes::<'_, 16, 16>::try_from(&ID[..15]).is_err());
+    assert!(Bytes::<'_, 16, 16>::try_from(&ID[..]).is_ok());
 
     let at_bound = "x".repeat(64);
-    assert!(Text::<'_, 64>::new(&at_bound).is_some());
+    assert!(Text::<'_, 64>::try_from(at_bound.as_str()).is_ok());
     let long = "x".repeat(65);
-    assert!(Text::<'_, 64>::new(&long).is_none());
+    assert!(Text::<'_, 64>::try_from(long.as_str()).is_err());
 }

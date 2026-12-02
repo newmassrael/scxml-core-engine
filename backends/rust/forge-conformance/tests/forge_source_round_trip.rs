@@ -517,7 +517,7 @@ mod parts {
     #[test]
     fn an_embedded_body_is_written_and_read_back() {
         let locator = CodecZenohLocatorParts {
-            locator: sce_forge_runtime::codec::Bounded::new("tcp/a:1")
+            locator: sce_forge_runtime::codec::Bounded::try_from("tcp/a:1")
                 .expect("within the locator's bound"),
         };
         let source = CodecEmbedBasicParts {
@@ -560,7 +560,7 @@ mod said_inputs {
     fn wireexpr(suffix: Option<&str>) -> CodecZenohWireexprParts<'_> {
         CodecZenohWireexprParts {
             id: 7,
-            suffix: suffix.map(|s| Bounded::new(s).expect("within the suffix's bound")),
+            suffix: suffix.map(|s| Bounded::try_from(s).expect("within the suffix's bound")),
         }
     }
 
@@ -688,7 +688,7 @@ mod every_arm_says {
     fn near(suffix: Option<&[u8]>) -> CodecEveryArmSaysNearParts<'_> {
         CodecEveryArmSaysNearParts {
             id: 7,
-            suffix: suffix.map(|s| Bounded::new(s).expect("within the suffix's bound")),
+            suffix: suffix.map(|s| Bounded::try_from(s).expect("within the suffix's bound")),
         }
     }
 

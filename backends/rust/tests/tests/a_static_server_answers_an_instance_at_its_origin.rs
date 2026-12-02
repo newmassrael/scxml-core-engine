@@ -126,9 +126,9 @@ fn engine(shared: &SharedEndpoint<Recorder, Fixed>) -> Engine<Policy> {
 fn ping_from(instance: &str, id: u8) -> Vec<u8> {
     Envelope {
         id: (&[id; 16]).into(),
-        source: Bounded::new("phone").unwrap(),
-        instance: Some(Bounded::new(instance).unwrap()),
-        event_type: Bounded::new("ping").unwrap(),
+        source: Bounded::try_from("phone").unwrap(),
+        instance: Some(Bounded::try_from(instance).unwrap()),
+        event_type: Bounded::try_from("ping").unwrap(),
         pattern: PatternKind::FireForget,
         datacontenttype: PayloadCodec::None,
         ..Envelope::new()

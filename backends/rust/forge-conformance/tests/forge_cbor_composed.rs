@@ -278,8 +278,9 @@ fn value(v: &Value) -> CodecCborComposed<'_> {
         choice: choice(&v["choice"]),
         choices: list(&v["choices"], choice),
         maybe: present(&v["maybe"]).map(choice),
-        note: present(&v["note"])
-            .map(|t| Bounded::new(t.as_str().expect("a text")).expect("within the note's bound")),
+        note: present(&v["note"]).map(|t| {
+            Bounded::try_from(t.as_str().expect("a text")).expect("within the note's bound")
+        }),
         revised: present(&v["revised"]).map(revised),
     }
 }

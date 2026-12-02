@@ -76,7 +76,7 @@ pub fn changes_carried_since(world: &World, mark: usize) -> Vec<Carried> {
             {
                 return None;
             }
-            let change: Value = serde_json::from_slice(envelope.data.into_inner()).ok()?;
+            let change: Value = serde_json::from_slice(envelope.data.as_slice()).ok()?;
             let dot = (
                 whole(&change["by"]),
                 whole(&change["wallTime"]),
@@ -141,7 +141,7 @@ pub fn no_dot_names_two_contents(world: &World) -> Result<(), String> {
         let Some(own) = tag.vector.first() else {
             continue;
         };
-        let data = envelope.data.into_inner().to_vec();
+        let data = envelope.data.as_slice().to_vec();
         match named.get(&(own.hi, own.lo, own.seq)) {
             Some(held) if *held != data => {
                 return Err(format!(
