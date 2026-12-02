@@ -1,22 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
 // SPDX-FileCopyrightText: Copyright (c) 2025 newmassrael
 //
-// SCE Link runtime — `Link` trait surface for byte-stream link
-// endpoints declared via `<scxml sce:kind="link">` (SCE Protocol-Synthesis
-// RFC §5.C). SCE owns the trait so every downstream `impl Link` in
-// `sce_link_runtime_lwip` / `sce_link_runtime_tokio` /
-// `sce_link_runtime_qnx` shares a single rust type identity, which
-// is what makes polymorphic adapters and trait-evolution audits
-// possible.
+// SCE Link runtime — the surface of byte-stream link endpoints declared via
+// `<scxml sce:kind="link">` (SCE Protocol-Synthesis RFC §5.C). SCE owns it so
+// every downstream world in `sce_link_runtime_lwip` / `sce_link_runtime_tokio`
+// / `sce_link_runtime_qnx` shares a single rust type identity, which is what
+// makes polymorphic adapters and trait-evolution audits possible.
 //
-// This crate ships the trait + `RxFrame` / `TxFrame` newtypes + a
-// `LinkError` enum + a no-op `StubLink` for ctest. Real per-OS
-// impls (lwIP DMA-aligned slot acquisition, tokio's `tokio_udp`
-// driver, QNX's `dispatch_create()` reactor binding) live downstream
-// as separate crates that depend on this crate
-// for type identity. The buffer-pool kind (RFC §5.E) lifts the
-// borrowed-slice surface to slot-backed without a trait change —
-// see the `RxFrame` / `TxFrame` doc-comments.
+// The receive side is the `Link` trait (`rx` and `poll`). The transmit side
+// is the seam `sce:std/link/link_tx.scxml` (docs/adr/0170, the amendment of
+// order step 3, item 12): its interface is generated into `generated`, the
+// bodies of it this crate gives are `link_tx_bodies`, each proved against the
+// seam's contracts by its Kani harness (`sce-codegen formal seams`), and
+// `Driver` is the one place a body meets the world below it. A downstream
+// crate gives the world (lwIP DMA-aligned slot acquisition, tokio's
+// `tokio_udp` driver, QNX's `dispatch_create()` reactor binding) and picks a
+// body; `StubLink` is the world of ctest. The buffer-pool kind (RFC §5.E)
+// lifts the borrowed-slice surface to slot-backed without a trait change —
+// see the `RxFrame` doc-comment.
 
 #![cfg_attr(not(test), no_std)]
 
@@ -47,21 +48,7 @@ impl<'a> RxFrame<'a> {
     }
 }
 
-/// Borrowed-slice frame queued for `impl Link::tx`. Same lifetime
-/// contract as `RxFrame`: the slice must outlive the call.
-#[derive(Debug, Clone, Copy)]
-pub struct TxFrame<'a> {
-    /// Encoded bytes ready for transmission.
-    pub data: &'a [u8],
-}
-
-impl<'a> TxFrame<'a> {
-    pub fn new(bytes: &'a [u8]) -> Self {
-        Self { data: bytes }
-    }
-}
-
-/// Error category for `Link::tx`. RFC §5.C does not pin a fixed
+/// Why [`Driver::tx`] did not send a frame. RFC §5.C does not pin a fixed
 /// taxonomy yet; the variants here cover the cases the SCE-side
 /// codegen needs (the per-OS downstream impls extend the set as
 /// real driver semantics surface — those extensions are additive,
@@ -71,16 +58,23 @@ pub enum LinkError {
     /// Driver-level send failure (socket closed, ENOBUFS, ECONNRESET,
     /// or platform-specific equivalents).
     Driver,
-    /// Outbound buffer is full and the link's `<sce:backpressure>`
-    /// policy is `block` or `drop` — the consumer must retry or the
-    /// frame is dropped per policy.
+    /// The body answered `dropped`: the world sent nothing of the frame,
+    /// under the link's `<sce:backpressure>` policy, which the body
+    /// chosen keeps (`BlockingLinkTx` tries a constant number of times
+    /// first) — the consumer must retry or the frame is dropped per
+    /// policy.
     Backpressure,
+    /// The frame is longer than the seam's byte string
+    /// ([`LinkTxBytes64`]), so it was refused before any body saw it.
+    Oversize,
 }
 
-/// Byte-stream link surface (SCE Protocol-Synthesis RFC §5.C). Implementations
-/// own the platform driver (lwIP / tokio / QNX) and route the framer
-/// codec's RX (decode) / TX (encode) calls through their I/O primitive.
-/// All implementations share this single rust type identity — the
+/// The receive side of the world below a link (SCE Protocol-Synthesis RFC
+/// §5.C), until a seam `link_rx` declares it. Implementations own the
+/// platform driver (lwIP / tokio / QNX) and route the framer codec's RX
+/// (decode) calls through their I/O primitive; their transmit is the world
+/// call `transmit` of [`LinkTxWorld`], which a [`Driver`] hands a proved
+/// body. All implementations share this single rust type identity — the
 /// per-OS crates (`sce_link_runtime_lwip` etc.) provide concrete impls,
 /// not their own copy of the trait.
 pub trait Link {
@@ -89,12 +83,6 @@ pub trait Link {
     /// pending bytes; the SCE-generated link module polls in the
     /// SCXML interpreter's idle slot.
     fn rx(&mut self) -> Option<RxFrame<'_>>;
-
-    /// Submit a frame for transmission. The implementation must
-    /// honor the link's `<sce:backpressure>` policy — `drop` returns
-    /// `Err(LinkError::Backpressure)` (the SCE side ignores it),
-    /// `block` blocks until the driver accepts the frame.
-    fn tx(&mut self, frame: TxFrame<'_>) -> Result<(), LinkError>;
 
     /// Budget-aware tick hook (SCE Protocol-Synthesis RFC §5.N line 3067).
     /// The cooperative scheduler invokes `poll(deadline_us)` once per
@@ -119,6 +107,82 @@ pub trait Link {
     /// RX from a separate task (tokio) or interrupt handler (lwIP);
     /// the `StubLink` in this crate is the no-op exemplar.
     fn poll(&mut self, deadline_us: u32);
+}
+
+// The units generated from the seam `sce:std/link/link_tx.scxml` and the two
+// enumerations it imports, committed as the tree `link-runtime`
+// (tools/codegen/trees/link-runtime.toml), which the regeneration step of that
+// name writes.
+pub mod generated;
+
+/// The bodies of the seam `link_tx` this crate gives (docs/adr/0170, the
+/// amendment of order step 3, item 13), each proved by its harness.
+pub mod link_tx_bodies;
+
+pub use generated::init_outcome::InitOutcome;
+pub use generated::link_tx::{LinkTx, LinkTxBytes64, LinkTxWorld};
+pub use generated::tx_result::TxResult;
+
+/// The one place a body of the seam `link_tx` meets its world (docs/adr/0170,
+/// the amendment of order step 3, item 12): the body `T` and the world `W`
+/// below it, made together by `T`'s init and handed every frame through
+/// [`Driver::tx`].
+///
+/// The seam's `tx` requires the link open. Init makes the state whose
+/// abstraction is the initial one, open, and `tx` leaves `open` as it was:
+/// both are what the harness of a body proves of it, so every state a driver
+/// holds is open and `tx` is always called within its precondition.
+///
+/// Over a world that is also the receive side ([`Link`]), the driver is a
+/// `Link` itself, so a generated link holds one driver for both sides.
+#[derive(Debug)]
+pub struct Driver<T, W> {
+    body: T,
+    world: W,
+}
+
+impl<T: LinkTx<W>, W: LinkTxWorld> Driver<T, W> {
+    /// `T::init` over `world`: the driver of the state it made, or the
+    /// declared failure the world refused it with.
+    pub fn new(mut world: W) -> Result<Self, InitOutcome> {
+        let body = T::init(&mut world)?;
+        Ok(Self { body, world })
+    }
+
+    /// Hand `frame` to the body as the seam's byte string. A frame longer
+    /// than [`LinkTxBytes64`] holds is refused before the body
+    /// ([`LinkError::Oversize`]), and `dropped` is answered as
+    /// [`LinkError::Backpressure`]. The body copies what it keeps, so
+    /// `frame` is free again when this returns, sent or not.
+    pub fn tx(&mut self, frame: &[u8]) -> Result<(), LinkError> {
+        let frame = LinkTxBytes64::from_slice(frame).map_err(|_| LinkError::Oversize)?;
+        match T::tx(&mut self.body, &mut self.world, &frame) {
+            TxResult::Sent => Ok(()),
+            TxResult::Dropped => Err(LinkError::Backpressure),
+        }
+    }
+
+    /// The world below the body.
+    pub fn world(&self) -> &W {
+        &self.world
+    }
+
+    /// The world below the body, to change what the body does not: what a
+    /// test stages for the receive side, say.
+    pub fn world_mut(&mut self) -> &mut W {
+        &mut self.world
+    }
+}
+
+/// The receive side of the driver is its world's.
+impl<T: LinkTx<W>, W: LinkTxWorld + Link> Link for Driver<T, W> {
+    fn rx(&mut self) -> Option<RxFrame<'_>> {
+        self.world.rx()
+    }
+
+    fn poll(&mut self, deadline_us: u32) {
+        self.world.poll(deadline_us);
+    }
 }
 
 // === Sample API ==================================================================
@@ -346,13 +410,7 @@ impl Default for LinkConfig {
 
 // === End Sample API =============================================================
 
-/// No-op `impl Link` for ctest of generated code. Records every
-/// transmitted frame into an internal buffer so tests can assert on
-/// TX behavior; `rx` always returns `None` since no driver is wired.
-/// Real impls (`sce_link_runtime_lwip::Link` etc.) live downstream.
-///
-/// `std`-only because it uses `Vec` for the recorded TX log —
-/// fixtures only exercise `std`, so no `no_std` stub is provided.
+// `StubLink` keeps its logs in `std`'s collections.
 #[cfg(any(feature = "std", test))]
 extern crate std;
 
@@ -370,6 +428,15 @@ pub mod json;
 #[cfg(all(any(feature = "std", test), unix))]
 pub mod busy_poll;
 
+/// The world of ctest of generated code (docs/adr/0170, the amendment of
+/// order step 3, item 13): its `transmit` sends every frame and records it,
+/// so tests can assert on what was sent, and its `rx` returns what a test
+/// pushed. Its transmit body is [`link_tx_bodies::PassThroughLinkTx`], which
+/// hands it each frame as given. Real worlds (`sce_link_runtime_lwip` etc.)
+/// live downstream.
+///
+/// `std`-only because it uses `Vec` for its logs — fixtures only
+/// exercise `std`, so no `no_std` stub is provided.
 #[cfg(any(feature = "std", test))]
 #[derive(Debug, Default)]
 pub struct StubLink {
@@ -391,8 +458,8 @@ impl StubLink {
         self.rx_queue.push_back(bytes.into());
     }
 
-    /// Inspect the bytes recorded by every `tx()` call so tests can
-    /// assert on the encoded wire form.
+    /// The bytes of every frame the stub transmitted, in order, so tests
+    /// can assert on the encoded wire form.
     pub fn tx_log(&self) -> &[std::vec::Vec<u8>] {
         &self.tx_log
     }
@@ -405,16 +472,24 @@ impl Link for StubLink {
         Some(RxFrame::new(&self.last_rx))
     }
 
-    fn tx(&mut self, frame: TxFrame<'_>) -> Result<(), LinkError> {
-        self.tx_log.push(frame.data.to_vec());
-        Ok(())
-    }
-
     /// No-op: the stub has no internal wire-drain logic — RX bytes
     /// are pushed directly into `rx_queue` via `push_rx` and consumed
     /// by `rx()`. Budget-aware drivers (lwIP, tokio) implement real
     /// internal work here.
     fn poll(&mut self, _deadline_us: u32) {}
+}
+
+#[cfg(any(feature = "std", test))]
+impl LinkTxWorld for StubLink {
+    /// The stub lends no frame buffer, so no value of its handle exists.
+    type FrameBuffer = core::convert::Infallible;
+
+    /// Sends every frame: what the world sent is `bytes`, as the call
+    /// ensures of `sent`.
+    fn transmit(&mut self, bytes: &LinkTxBytes64) -> TxResult {
+        self.tx_log.push(bytes.as_slice().to_vec());
+        TxResult::Sent
+    }
 }
 
 #[cfg(test)]
@@ -423,16 +498,136 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
     use std::sync::Arc;
 
+    use crate::link_tx_bodies::{BlockingLinkTx, CopyingLinkTx, PassThroughLinkTx, BLOCKING_TRIES};
+
     #[test]
     fn stub_round_trips_bytes() {
-        let mut link = StubLink::new();
-        link.push_rx(std::vec![0x01u8, 0x02, 0x03]);
+        let mut link = Driver::<PassThroughLinkTx, StubLink>::new(StubLink::new())
+            .expect("the pass-through body's init is never refused");
+        link.world_mut().push_rx(std::vec![0x01u8, 0x02, 0x03]);
         let frame = link.rx().expect("rx");
         assert_eq!(frame.data, &[0x01, 0x02, 0x03]);
         assert!(link.rx().is_none());
 
-        link.tx(TxFrame::new(&[0xAA, 0xBB])).expect("tx");
-        assert_eq!(link.tx_log(), &[std::vec![0xAA, 0xBB]]);
+        link.tx(&[0xAA, 0xBB]).expect("tx");
+        assert_eq!(link.world().tx_log(), &[std::vec![0xAA, 0xBB]]);
+    }
+
+    /// A world that answers each `transmit` with the next of `answers`, and
+    /// `dropped` once they run out, counting the calls and keeping the bytes
+    /// of each it sent.
+    #[derive(Debug, Default)]
+    struct Scripted {
+        answers: Vec<TxResult>,
+        tries: usize,
+        sent: Vec<Vec<u8>>,
+    }
+
+    impl Scripted {
+        fn answering(answers: &[TxResult]) -> Self {
+            Self {
+                answers: answers.to_vec(),
+                ..Self::default()
+            }
+        }
+    }
+
+    impl LinkTxWorld for Scripted {
+        type FrameBuffer = core::convert::Infallible;
+
+        fn transmit(&mut self, bytes: &LinkTxBytes64) -> TxResult {
+            let answer = self
+                .answers
+                .get(self.tries)
+                .copied()
+                .unwrap_or(TxResult::Dropped);
+            self.tries += 1;
+            if answer == TxResult::Sent {
+                self.sent.push(bytes.as_slice().to_vec());
+            }
+            answer
+        }
+    }
+
+    /// A body whose init the world always refuses, so none is ever made.
+    #[allow(dead_code)]
+    struct Refused;
+
+    impl<W: LinkTxWorld> LinkTx<W> for Refused {
+        fn init(_world: &mut W) -> Result<Self, InitOutcome> {
+            Err(InitOutcome::Refused)
+        }
+
+        fn tx(&mut self, world: &mut W, frame: &LinkTxBytes64) -> TxResult {
+            world.transmit(frame)
+        }
+    }
+
+    #[test]
+    fn a_frame_longer_than_the_seam_s_bytes_is_refused_before_the_body() {
+        let mut link =
+            Driver::<PassThroughLinkTx, Scripted>::new(Scripted::answering(&[TxResult::Sent]))
+                .expect("init");
+        assert_eq!(
+            link.tx(&[0u8; LinkTxBytes64::CAPACITY + 1]),
+            Err(LinkError::Oversize)
+        );
+        assert_eq!(link.world().tries, 0, "no body saw the longer frame");
+        assert_eq!(link.tx(&[7u8; LinkTxBytes64::CAPACITY]), Ok(()));
+        assert_eq!(link.world().sent, [std::vec![7u8; 64]]);
+    }
+
+    #[test]
+    fn a_dropped_frame_is_answered_as_backpressure() {
+        let mut link =
+            Driver::<PassThroughLinkTx, Scripted>::new(Scripted::default()).expect("init");
+        assert_eq!(link.tx(&[1, 2, 3]), Err(LinkError::Backpressure));
+        assert_eq!(link.world().tries, 1);
+        assert!(link.world().sent.is_empty());
+    }
+
+    #[test]
+    fn a_refused_init_makes_no_driver() {
+        assert!(matches!(
+            Driver::<Refused, Scripted>::new(Scripted::default()),
+            Err(InitOutcome::Refused)
+        ));
+    }
+
+    #[test]
+    fn the_copying_body_hands_the_world_a_copy_of_each_frame() {
+        let mut link = Driver::<CopyingLinkTx, Scripted>::new(Scripted::answering(&[
+            TxResult::Sent,
+            TxResult::Sent,
+        ]))
+        .expect("init");
+        link.tx(&[1, 2, 3]).expect("sent");
+        link.tx(&[4]).expect("sent");
+        assert_eq!(link.world().sent, [std::vec![1, 2, 3], std::vec![4]]);
+    }
+
+    /// The consumer's case 5, `send_blocking`: with no peer every try is
+    /// dropped, and the body answers `dropped` after its constant number of
+    /// tries.
+    #[test]
+    fn the_blocking_body_answers_dropped_after_every_try_with_no_peer() {
+        let mut link = Driver::<BlockingLinkTx, Scripted>::new(Scripted::default()).expect("init");
+        assert_eq!(link.tx(&[9]), Err(LinkError::Backpressure));
+        assert_eq!(link.world().tries, BLOCKING_TRIES as usize);
+        assert!(link.world().sent.is_empty());
+    }
+
+    #[test]
+    fn the_blocking_body_answers_sent_at_the_first_try_the_world_sends() {
+        let mut link = Driver::<BlockingLinkTx, Scripted>::new(Scripted::answering(&[
+            TxResult::Dropped,
+            TxResult::Sent,
+            TxResult::Sent,
+        ]))
+        .expect("init");
+        assert_eq!(link.tx(&[5, 6]), Ok(()));
+        assert_eq!(link.world().tries, 2, "no try after the one that sent");
+        assert_eq!(link.world().sent, [std::vec![5, 6]]);
     }
 
     // === Sample API tests ======================================================
