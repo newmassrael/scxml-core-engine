@@ -214,6 +214,14 @@ const THE_SCRIPT_IS_THE_SUBJECT: &[(&str, &str)] = &[
          and a paraphrase would replace with the writer's reading",
     ),
     (
+        "docs/adr/0170-a-seam-is-a-document-of-its-operations-its-abstract-state-its-world-and-their-contracts-and-a-generated-harness-proves-each-body-by-induction-under-a-checked-condition-that-makes-the-proof-complete.md",
+        "quotes word for word the owner's standing rule under which the \
+         record was accepted: an acceptance is evidenced by the owner's own \
+         words, and a reader who checks the record's reading of that rule \
+         needs the sentence, which an escape would hide and a paraphrase \
+         would replace with the writer's reading",
+    ),
+    (
         "docs/adr/0178-a-lanes-simulation-host-runs-a-deployments-machines-from-one-seed-or-one-script-chooses-only-what-their-promises-and-contracts-allow-waits-for-counts-and-every-run-is-a-behaviour-of-the-model.md",
         "quotes word for word the owner's sentence that accepted the record, \
          beside an English reading: an acceptance is evidenced by the owner's \
