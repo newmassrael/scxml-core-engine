@@ -272,9 +272,11 @@ A schedule's `door` entries and the `told` of its `machine` entries are, in orde
 `docs/formal/InboxService.tla` (ADR 0178 D7): `docs/formal/sim_schedule_inbox_service.json` maps each to
 the promise's action (`Begin`, `Post`, `Enter`, `Own`, `End`) and to the operation of an inbox history
 (`tests/forge/conformance/inbox_history.schema.json`) that `sce-codegen check-inbox-history` judges. The
-mapping is the data the judge reads a schedule through, to refuse one whose door is not a behaviour of the
-promise as `formal/schedule-not-a-behaviour`; that reading is a change of `sce-codegen` still to come (ADR 0178,
-amendment A12).
+mapping is the data the judge reads a schedule through: `sce-codegen formal schedules --deployments <file>
+<schedule>...` reads each schedule so, against the deployment it ran as a deployments file in the kit's form lists
+it, and refuses one whose door is not a behaviour of the promise as `formal/schedule-not-a-behaviour` (ADR 0178,
+amendments A12 and A22). A run that ends `quiescent` is read as a whole run, every input a post took entered; a
+run that ends otherwise was cut short, and is read as the start of a run, which may end holding inputs it took.
 
 The told `Enter` of the promise may take several inputs at once, and a machine's step tells each input it took as
 an `Enter` of its own, in the order they entered: a run of them is one `Enter` of the promise.

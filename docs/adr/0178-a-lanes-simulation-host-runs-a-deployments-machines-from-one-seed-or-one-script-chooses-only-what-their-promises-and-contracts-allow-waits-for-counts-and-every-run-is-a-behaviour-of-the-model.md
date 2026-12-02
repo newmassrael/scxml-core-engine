@@ -365,7 +365,22 @@ D9 and A1 to A15 leave a point open for a second lane, it is decided here:
 - **A21. A run the Rust host does not make is refused by name**: a second run of one host, a deployment of no actor,
   and `pct` of no depth or no steps. The C11 host's "another run is going on in this process" has no counterpart:
   the Rust host holds its run's state itself, and no process-wide slot.
-- **A22. A12's judge is not in this landing.** The second host's schedules are now there for it to read, and the
-  judge's reading of a schedule through `docs/formal/sim_schedule_inbox_service.json`, refusing one as
-  `formal/schedule-not-a-behaviour`, is still owed, the next change of order step 4: it is a change of `sce-codegen`
-  and of its diagnostics, which A12 assigns to that change and which this landing of the hosts does not make.
+- **A22. A12's judge comes with the second host.** `sce-codegen formal schedules --deployments <file> <schedule>...`
+  reads each schedule through `docs/formal/sim_schedule_inbox_service.json`, which is compiled into the judge and read
+  into the rule each row is, a row of a shape it does not read refusing the mapping, as an inbox history, and holds that
+  history to `InboxService.tla` with the checker `check-inbox-history` runs. One whose door is not a behaviour is
+  `formal/schedule-not-a-behaviour` (exit 1), with the schedule and the entries the promise has no place for. A
+  schedule names its deployment by id alone, so what the mapping reads of the deployment (which actors are machines and
+  which posters, the capacity of the machines' inboxes, how many inputs the posters post) comes from a deployments file
+  in the kit's form, `kit.json` itself for the kit. Every schedule and script the kit holds is judged a behaviour by
+  `sce-build/tests/formal_judge.rs`, but the script the hosts refuse for a refusal as full the door did not offer,
+  which the judge refuses too.
+- **A23. A run cut short is judged as the start of a run.** The history checker judges a whole run, in which every
+  input a post took has entered, and a run that ends at a bound, as a loop, refused at a script's entry, at a script's
+  end or at a read of the wall clock may end holding inputs it took. The mapping's `history.whole` names the ends of a
+  whole run, `quiescent` alone: at quiescence no machine is runnable, so no inbox holds an input. Any other end is read
+  as the start of a run (`inbox_history::check_ending` with `Ending::CutShort`), whose operations must still have one
+  order that is a run of the promise. A schedule the mapping cannot read (no schedule, an entry no row reads, a
+  deployment the file does not list) is `formal/declaration`, no verdict about the run; one it reads whose door is no
+  run's, a post decided by a poster that did not begin it or a post of an actor that is no poster among them, is
+  `formal/schedule-not-a-behaviour`.
