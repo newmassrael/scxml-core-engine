@@ -148,11 +148,19 @@ jobs:
         uses: ./.github/actions/gate-image
 
       # The range goes in as `--change-set`, as a push's plan hands it to the
-      # unit, and the runner hands it on to the gate.
+      # unit, and the runner hands it on to the gate. With no range the gate is
+      # named alone and says it was handed no commits. Each call is written out
+      # so that the line names its one gate in words a reader of the workflow
+      # (gate_registry_contract.rs) can take apart without expanding the shell.
       - name: Formal isolation gate
         env:
           RANGE: ${{ steps.range.outputs.range }}
-        run: scripts/gate formal-isolation ${RANGE:+--change-set "$RANGE"}
+        run: |
+          if [ -n "$RANGE" ]; then
+            scripts/gate formal-isolation --change-set "$RANGE"
+          else
+            scripts/gate formal-isolation
+          fi
 
       # What the compile cache answered of this job, and what it could not
       # (.github/actions/compile-cache).
