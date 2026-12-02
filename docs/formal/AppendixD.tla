@@ -202,6 +202,14 @@ Machine == [conf |-> configuration, hist |-> historyValue, data |-> datamodel,
             event |-> currentEvent, phase |-> phase, calls |-> <<>>]
 NoTold == [exited |-> <<>>, fired |-> <<>>, entered |-> <<>>, called |-> <<>>]
 
+\* The global variables at §scxml-D-interpret, before enterStates, as the one
+\* value Machine is: what Init gives the variables, and the record a
+\* statechart taken a macrostep at a time beside the machine starts from (an
+\* observer, docs/adr/0115, D15). It has every field Machine has.
+Unstarted == [conf |-> {}, hist |-> [h \in Histories |-> {}], data |-> Data0,
+              intq |-> <<>>, extq |-> <<>>, delayed |-> <<>>,
+              event |-> NoEvent, phase |-> "start", calls |-> <<>>]
+
 \* m as the variables keep it: the calls a step made are told, never kept.
 Kept(m) == [m EXCEPT !.calls = <<>>]
 
@@ -471,14 +479,14 @@ Becomes(r) ==
 
 \* §scxml-D-interpret, before enterStates.
 Init ==
-    /\ configuration = {}
-    /\ historyValue = [h \in Histories |-> {}]
-    /\ datamodel = Data0
-    /\ internalQueue = <<>>
-    /\ externalQueue = <<>>
-    /\ delayed = <<>>
-    /\ currentEvent = NoEvent
-    /\ phase = "start"
+    /\ configuration = Unstarted.conf
+    /\ historyValue = Unstarted.hist
+    /\ datamodel = Unstarted.data
+    /\ internalQueue = Unstarted.intq
+    /\ externalQueue = Unstarted.extq
+    /\ delayed = Unstarted.delayed
+    /\ currentEvent = Unstarted.event
+    /\ phase = Unstarted.phase
     /\ told = NoTold
     /\ arrived = 0
     /\ outcome = None
