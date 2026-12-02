@@ -191,6 +191,7 @@
 #include "static_invoke_string_sm.h"
 #include "static_invoke_tree_saved.h"
 #include "static_invoke_tree_sm.h"
+#include "static_lease_sm.h"
 #include "static_lift_list_saved.h"
 #include "static_lift_list_sm.h"
 #include "static_lift_sm.h"
@@ -2555,6 +2556,68 @@ static const variable_t host_duty_variables[] = {
 };
 STATIC_SCENARIO_HOSTED(static_host_duty, host_duty_states, host_duty_variables, host_duty_start(&sm), host_call_heard)
 
+// static_lease (docs/adr/0172, D1 to D4): a lease re-armed lazily. The host keeps the
+// instant its peer was last heard in its own row, `heard_ms`, which a scenario writes with
+// no call into the machine and the machine reads as each turn opens, beside the turn's
+// instant, `_x.now_ms`. The replay starts the machine on a manual clock once the host holds
+// what the scenario's top `inputs` gives it, so the first turn samples it; what the host
+// heard is handed back through the same `host_call_heard`.
+static uint64_t lease_heard_ms;
+
+static void lease_hears(void *user_data) {
+    (void)user_data;
+    host_hears("{\"action\":\"hear\",\"args\":[]}");
+}
+
+static uint64_t lease_heard(void *user_data) {
+    (void)user_data;
+    return lease_heard_ms;
+}
+
+/* The host holds nothing of a run before this one, and has heard nothing. */
+static void lease_prepare(void) {
+    lease_heard_ms = 0u;
+    host_heard.len = 0u;
+    host_heard.text[0] = '\0';
+}
+
+/* The host is installed with the machine, before its first turn samples it. */
+static bool lease_start(void *sm) {
+    static_lease_actions_t host;
+    memset(&host, 0, sizeof(host));
+    host.hear = lease_hears;
+    host.heard_ms = lease_heard;
+    return static_lease_init_with_clock((static_lease_t *)sm, sce_clock_manual(0u), &host) == STATIC_LEASE_START_OK;
+}
+
+/* The machine declares one input, a uint64. */
+static bool lease_input(void *sm, const char *name, const sce_scenario_value_t *value) {
+    (void)sm;
+    if (strcmp(name, "heard_ms") != 0 || value->is_text || value->number < 0) {
+        return false;
+    }
+    lease_heard_ms = (uint64_t)value->number;
+    return true;
+}
+
+VARIABLE_READER(static_lease, lease_ms)
+VARIABLE_READER(static_lease, rearmed)
+VARIABLE_READER(static_lease, expired_at)
+VARIABLE_READER(static_lease, before)
+VARIABLE_READER(static_lease, after)
+
+static const name_value_t lease_states[] = {
+    {"open", STATIC_LEASE_STATE_OPEN},
+    {"closed", STATIC_LEASE_STATE_CLOSED},
+};
+static const variable_t lease_variables[] = {
+    {"lease_ms", static_lease_read_lease_ms},     {"rearmed", static_lease_read_rearmed},
+    {"expired_at", static_lease_read_expired_at}, {"before", static_lease_read_before},
+    {"after", static_lease_read_after},
+};
+STATIC_SCENARIO_SAMPLED_TIMED(static_lease, lease_states, lease_variables, lease_prepare(), lease_start,
+                              host_call_heard, lease_input)
+
 // static_child_host and static_child_host_hybrid: a child that declares
 // `<sce:action>`s is begun with the table of the host that performs them, which its
 // parent's table answers each time the invocation starts, and the parent declares no
@@ -4084,6 +4147,7 @@ int main(void) {
     bad |= static_history_scenario("static_history", 17);
     bad |= static_host_call_scenario("static_host_call", 5);
     bad |= static_host_duty_scenario("static_host_duty", 4);
+    bad |= static_lease_scenario("static_lease", 6);
     bad |= static_child_host_scenario("static_child_host", 8);
     bad |= static_child_host_hybrid_scenario("static_child_host_hybrid", 3);
     bad |= static_child_mesh_scenario("static_child_mesh", 7);
