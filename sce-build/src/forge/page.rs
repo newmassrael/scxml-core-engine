@@ -218,6 +218,10 @@ pub enum Word {
     /// nested under it, so the line names the word a shape closes the block
     /// with.
     Inductive,
+    /// A record member of an inductive document (docs/adr/0164, D1). Its
+    /// fields are nested under it, so the line names the word a shape closes
+    /// the block with.
+    Record,
     /// The heads of the declaration kinds of the test profile
     /// (docs/SCE_TEST_PROFILE.md §11). What each declares is nested under
     /// it, so the line names the word a shape closes the block with.
@@ -288,6 +292,34 @@ pub enum Word {
     /// The variable a put or a remove writes what it did to (docs/adr/0108,
     /// D4).
     Outcome,
+    /// A properties document's head, its assumptions and its guarantees,
+    /// and the two forms of a property whose conditions are nested under it
+    /// (docs/adr/0115, D15). Each opens a block, so its line names the word a
+    /// shape closes it with.
+    Properties,
+    Assume,
+    Guarantee,
+    Recurs,
+    LeadsTo,
+    /// An exploration document's head and the events that come from outside
+    /// it (docs/adr/0115, D15), each opening the block of what it holds.
+    Exploration,
+    Outside,
+    /// A view's head, a table and who may read a row of it, the operators
+    /// of its query that hold lines of their own, and a relation and the
+    /// terms of its rewrite (docs/adr/0151, D1 and D5). Each opens a block,
+    /// so its line names the word a shape closes it with.
+    /// ⚠ `group by` is spelled with a space: it is one clause, and a
+    /// lexicon names the clause rather than half of it.
+    View,
+    Table,
+    Visible,
+    GroupBy,
+    Nest,
+    Select,
+    Relation,
+    ButNot,
+    All,
 }
 
 impl Word {
@@ -418,6 +450,7 @@ impl Word {
         Word::TextTemplate,
         Word::Union,
         Word::Inductive,
+        Word::Record,
         Word::TestTemplate,
         Word::TestPortType,
         Word::TestConfiguration,
@@ -449,6 +482,22 @@ impl Word {
         Word::Remove,
         Word::Key,
         Word::Outcome,
+        Word::Properties,
+        Word::Assume,
+        Word::Guarantee,
+        Word::Recurs,
+        Word::LeadsTo,
+        Word::Exploration,
+        Word::Outside,
+        Word::View,
+        Word::Table,
+        Word::Visible,
+        Word::GroupBy,
+        Word::Nest,
+        Word::Select,
+        Word::Relation,
+        Word::ButNot,
+        Word::All,
     ];
 }
 
@@ -609,6 +658,7 @@ fn en_word(w: Word) -> &'static str {
         Word::TextTemplate => "text-template",
         Word::Union => "union",
         Word::Inductive => "inductive",
+        Word::Record => "record",
         Word::TestTemplate => "test-template",
         Word::TestPortType => "test-port-type",
         Word::TestConfiguration => "test-configuration",
@@ -640,6 +690,22 @@ fn en_word(w: Word) -> &'static str {
         Word::Remove => "remove",
         Word::Key => "key",
         Word::Outcome => "outcome",
+        Word::Properties => "properties",
+        Word::Assume => "assume",
+        Word::Guarantee => "guarantee",
+        Word::Recurs => "recurs",
+        Word::LeadsTo => "leads-to",
+        Word::Exploration => "exploration",
+        Word::Outside => "outside",
+        Word::View => "view",
+        Word::Table => "table",
+        Word::Visible => "visible",
+        Word::GroupBy => "group by",
+        Word::Nest => "nest",
+        Word::Select => "select",
+        Word::Relation => "relation",
+        Word::ButNot => "but-not",
+        Word::All => "all",
     }
 }
 
@@ -1150,6 +1216,7 @@ fn ko_word(w: Word) -> &'static str {
         Word::TextTemplate => "텍스트템플릿",
         Word::Union => "합타입",
         Word::Inductive => "귀납형",
+        Word::Record => "레코드",
         Word::TestTemplate => "시험템플릿",
         Word::TestPortType => "시험포트형",
         Word::TestConfiguration => "시험구성",
@@ -1184,6 +1251,24 @@ fn ko_word(w: Word) -> &'static str {
         Word::Remove => "빼기",
         Word::Key => "키",
         Word::Outcome => "결과",
+        // `상정` rather than `가정`: `assumed` already spends `가정` for a
+        // traceability line, and the two must read apart.
+        Word::Properties => "성질",
+        Word::Assume => "상정",
+        Word::Guarantee => "보장",
+        Word::Recurs => "되풀이",
+        Word::LeadsTo => "이어짐",
+        Word::Exploration => "탐색",
+        Word::Outside => "외부",
+        Word::View => "뷰",
+        Word::Table => "테이블",
+        Word::Visible => "열람",
+        Word::GroupBy => "묶음기준",
+        Word::Nest => "중첩",
+        Word::Select => "선택",
+        Word::Relation => "관계",
+        Word::ButNot => "제외",
+        Word::All => "모두",
     }
 }
 
