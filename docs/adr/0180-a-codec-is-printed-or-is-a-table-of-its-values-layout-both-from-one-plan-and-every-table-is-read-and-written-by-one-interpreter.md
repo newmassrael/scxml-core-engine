@@ -22,7 +22,11 @@
   catalog to its printed form (D8). Where the text left a shape open the code reads it this way: the trait is two,
   `TableType`, which has no lifetime and through which a value is written and counted, and `TableLayout<'f>`, through
   which a frame of `'f` is read; a profile states its lists for each entry type (`StatesList`) as it states its byte
-  strings and texts, and `LendsFor<'f>` says which frames it reads; each row's place is checked by a `let` of
+  strings and texts, and `LendsFor<'f>` says which frames it reads; what a table asks of a profile is the codec's
+  `{Codec}Stated`, declared in every build beside its storage traits, which ask none of it, and a read or a write
+  through a table asks it in its `where` clause, as a read of a codec that holds one does, so no public type depends
+  on the build's lists and a profile with a container of its own holds every codec the build keeps printed (D2);
+  each row's place is checked by a `let` of
   function-pointer type, and the fields' exhaustiveness by a destructure, inside the impl's table; a codec whose forms
   no table states stays printed and its unit says why; a build names what it keeps printed with `--printed`, and a
   deployment takes the build's lists, stating its profile only where its tree states layouts; ADR 0155's printing is

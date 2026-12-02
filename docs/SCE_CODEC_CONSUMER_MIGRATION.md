@@ -4924,11 +4924,19 @@ What a codec reads, refuses and writes does not change in either.
 - **`--printed <codec,..>` (Rust, with `--inline-decode-for`) names the codecs a build keeps printed off its hot
   path**, checked against the set as the hot roots are. `--inline-decode-for=` with no codec names an empty hot set:
   every codec is then a table where its forms allow.
-- **In a build that states layouts, a codec's `{Codec}Storage` and `{Codec}From<'f>` ask more of a profile**:
-  `table::StatedProfile`, and `StatesBytes`, `StatesStr` or `StatesList` for each variable field's tag, and
-  `table::LendsFor<'f>` for a frame of `'f`. The runtime's `Heap`, `Inline` and `Lent` state themselves, and
-  a deployment generated for the tree states its own. A profile written by hand implements `StatedProfile` and
-  `LendsFor`, both `unsafe` to implement, under the safety conditions their docs give.
+- **Every codec that takes a profile declares `{Codec}Stated`**, what a table of its value, or of a codec it holds,
+  asks of a profile beside `{Codec}Storage`: `table::StatedProfile`, `StatesBytes`, `StatesStr` or `StatesList`
+  for each variable field's tag, and each held codec's `{Codec}Stated`. It is declared in every build, and
+  `{Codec}Storage`, `{Codec}LentStorage` and `{Codec}From<'f>` ask none of it, so no public type depends on the
+  build's lists. A read or a write through a table asks it where it is: the decode and read functions of a codec read
+  by its table, and of a codec that holds one, are bounded `where S: {Codec}From<'f> + {Codec}Stated +
+  table::LendsFor<'f>`, and the `encode` and `encode_to_vec` of a codec written by its table `where S:
+  {Codec}Stated`. Code generic over `S: {Codec}Storage` that calls them adds the same bound. The runtime's `Heap`,
+  `Inline` and `Lent` state themselves, and a deployment generated with the tree's lists states its own. A profile
+  written by hand that holds a table codec implements `StatedProfile` and `LendsFor`, both `unsafe` to implement,
+  under the safety conditions their docs give, and answers with containers whose layout is stated; one that answers
+  with a container of its own (ADR 0077 section 7) holds every codec its build keeps printed, so its build names the
+  codecs it holds in `--printed`.
 - **A table is two traits**: `table::TableType`, which has no lifetime and through which a value is written and
   counted (`table::write`, `table::measure`), and `table::TableLayout<'f>`, through which a frame of `'f` is
   read. Both are sealed: only generated code implements them. A consumer calls the codec's own methods, which are
