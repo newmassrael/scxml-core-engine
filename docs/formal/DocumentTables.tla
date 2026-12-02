@@ -75,7 +75,9 @@ HistoryDefault(history, target, content) ==
 \* fold over the rows.
 \*
 \* A module of one document defines its structure by a name of its own, from
-\* its own tables, and gives it to AppendixD (Structure). TLC evaluates once,
+\* its own tables, declares Structure as a constant AppendixD reads by name,
+\* and its configuration gives it by that definition
+\* (Structure <- DocStructure), as it gives each table. TLC evaluates once,
 \* before it explores, a constant definition of a module that is instantiated
 \* with no parameter, and evaluates a definition of AppendixD, which is
 \* instantiated with its parameters, again wherever it is read: a fold there
