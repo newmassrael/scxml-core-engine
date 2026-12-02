@@ -18,6 +18,7 @@
 
 #include "common/ForwardedEvent.h"
 
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <type_traits>
@@ -85,6 +86,15 @@ template <typename P, typename = void> struct HasCancellableChildrenTrait : std:
 
 template <typename P>
 struct HasCancellableChildrenTrait<P, std::void_t<decltype(std::declval<P &>().endChildrenAsCancelled())>>
+    : std::true_type {};
+
+// docs/adr/0172, D2 and D3: a policy that takes a sample as each turn opens, of the
+// inputs its host provides and of the turn's instant. Emitted for a machine that
+// declares an input or reads `_x.now_ms`, and asked only through this trait.
+template <typename P, typename = void> struct HasOpenTurnTrait : std::false_type {};
+
+template <typename P>
+struct HasOpenTurnTrait<P, std::void_t<decltype(std::declval<P &>().openTurn(std::declval<std::uint64_t>()))>>
     : std::true_type {};
 
 /// Policy supports autoforward to children (§scxml-6.4)
