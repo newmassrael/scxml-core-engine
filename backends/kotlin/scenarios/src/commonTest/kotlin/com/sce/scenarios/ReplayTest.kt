@@ -342,4 +342,64 @@ class ReplayTest {
         assertTrue(holds(json("""{"id": 1, "due": null}"""), json("""{"id": 1, "due": null}""")))
         assertFalse(holds(json("""{"id": 1, "due": "12"}"""), json("""{"id": 1, "due": null}""")))
     }
+
+    /**
+     * docs/adr/0172, D4: the scenario's `inputs` reach the host before the replay
+     * starts the machine, and a step's before its wait and its event, so every turn
+     * reads the host's word as the scenario states it. Red if the replay starts the
+     * machine before it gives the scenario's inputs, or gives a step's after its wait
+     * or its event.
+     */
+    @Test
+    fun inputsReachTheHostBeforeTheTurnsThatReadThem() {
+        val order = mutableListOf<String>()
+        val machine = Machine { name, _ -> order += "event $name" }
+        replay(
+            parseScenario(
+                """
+                {"machine": "fake", "inputs": {"heard_ms": 0}, "steps": [
+                  {"note": "start", "expect": {"state": "idle"}},
+                  {"note": "heard", "inputs": {"heard_ms": 40}, "advance_ms": 40, "event": "probe",
+                   "expect": {"state": "idle"}}
+                ]}
+                """,
+            ),
+            send = machine::send,
+            tick = { machine.ticks++ },
+            save = machine::save,
+            ended = { machine.ended },
+            advance = { ms -> order += "advance $ms" },
+            inputs = { name, value -> order += "input $name=$value" },
+            start = { order += "start" },
+        )
+        assertEquals(
+            listOf("input heard_ms=0", "start", "input heard_ms=40", "advance 40", "event probe"),
+            order,
+        )
+    }
+
+    /**
+     * A scenario that states what the host holds as the machine starts is refused
+     * by a driver that started its machine before the replay, whose start read none
+     * of it, and a step's `inputs` by a driver that writes none. Red if the replay
+     * passes either without judging it.
+     */
+    @Test
+    fun inputsTheDriverCannotGiveFailTheReplay() {
+        val started = assertFailsWith<ScenarioMismatch> {
+            replayOn(
+                Machine(),
+                """{"machine": "fake", "inputs": {"heard_ms": 0}, "steps": [{"note": "start", "expect": {"state": "idle"}}]}""",
+            )
+        }
+        assertNull(started.step)
+        val unwritten = assertFailsWith<ScenarioMismatch> {
+            replayOn(
+                Machine(),
+                """{"machine": "fake", "steps": [{"note": "heard", "inputs": {"heard_ms": 40}, "expect": {"state": "idle"}}]}""",
+            )
+        }
+        assertEquals(0, unwritten.step)
+        assertEquals("heard", unwritten.note)
+    }
 }
