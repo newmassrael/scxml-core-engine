@@ -1,0 +1,239 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
+
+{# docs/adr/0168, stage 2: a document of the compiled class outside the class of
+   a lean machine (`c11_compiled_machine` in sce-build/src/generator.rs) is
+   printed a second time as a walk over the struct of its tables' machine: the
+   selection and the effects its plan names, in place of the walk over its
+   tables (c/microstep.jinja2). The main event loop the tables' machine runs
+   (c/main_event_loop.jinja2) runs this walk under the doors `_compiled_*`
+   (c/compiled_machine.c.jinja2), so the two forms share every statement and
+   guard, the queues and the macrostep's budget, the clock and the scheduler,
+   the done events, the invocations and the trace port, and differ only in how
+   a transition is selected and taken. `compiled` is the plan, spelled by
+   `c11_rows_walk`.
+
+   Each state's entry and exit, each transition's content and each compound
+   state's `<initial>` content run through the tables' machine's own hooks
+   (`execute_entry_actions`, `execute_exit_actions`,
+   `execute_transition_actions`, `execute_initial_transition_content`), which
+   own what Appendix D does beside the content: the late binding of a state's
+   data, the deferral and the cancel of its invocations, a `<final>`'s done
+   events and `<donedata>`. A guard is written by the `guard_condition` the
+   tables' `first_enabled_transition` asks. What the walk prints of its own is
+   what the tables' walk computes at run time: which transition a state's
+   cell enables, and which states it exits and enters in which order.
+
+   Included by c/compiled_machine.c.jinja2 at the end of state_machine.c.jinja2,
+   after every function of the tables' machine, and read in its context. Every
+   function is `SCE_C_UNUSED` and names `sm` as used: an effect class or a
+   chain is written whether or not a selection reaches it, and the machine
+   compiles under `-Werror=unused-function` and, on some lanes, `-Wextra`. #}
+{% set _t = csym_prefix ~ model.name %}
+{% set _u = csym_prefix | upper ~ model.name | upper %}
+
+/* ── docs/adr/0168: the walk printed as the document's own transitions ── */
+
+/* One transition the printed selection enables: its source and its row among
+   the source's own transitions, which the observer and the trace port are
+   told and its content is run by, and the effect class taking it from the
+   atomic state it was selected in has. */
+typedef struct {{ _t }}_compiled_selected {
+    {{ _t }}_state_t source;
+    uint16_t index;
+    uint16_t effect;
+} {{ _t }}_compiled_selected_t;
+
+/* The most transitions one selection enables: a configuration of rows holds
+   one atomic state, which enables one transition at most. */
+#define {{ _u }}_COMPILED_MAX_SELECTED {{ compiled.capacity }}u
+{% for chain in compiled.exit_chains %}
+
+/* §scxml-D-exitStates: these states exited, in exit order: each one's onexit and
+   the cancel of its invocations, then out of the configuration. */
+SCE_SM_FN static SCE_C_UNUSED void compiled_exits_{{ loop.index0 }}({{ _t }}_t *sm) {
+    (void)sm;
+{% for state in chain %}
+#if {{ _u }}_TRACE_PORT
+    sce_trace_exited(&sm->trace, {{ _t }}_state_name({{ _u }}_STATE_{{ state | to_c11_upper_ident }}));
+#endif
+    execute_exit_actions(sm, {{ _u }}_STATE_{{ state | to_c11_upper_ident }});
+    sm->active &= ~state_bit({{ _u }}_STATE_{{ state | to_c11_upper_ident }});
+{% endfor %}
+}
+{% endfor %}
+{% for path in compiled.entry_paths %}
+
+/* §scxml-D-enterStates: these states entered, in entry order: each one into the
+   configuration, then its onentry, then its <initial> content when it is
+   entered by default. A top-level <final> records the run's end. */
+SCE_SM_FN static SCE_C_UNUSED void compiled_entries_{{ loop.index0 }}({{ _t }}_t *sm) {
+    (void)sm;
+{% for entry in path %}
+    sm->active |= state_bit({{ _u }}_STATE_{{ entry.id | to_c11_upper_ident }});
+#if {{ _u }}_TRACE_PORT
+    sce_trace_entered(&sm->trace, {{ _t }}_state_name({{ _u }}_STATE_{{ entry.id | to_c11_upper_ident }}));
+#endif
+    execute_entry_actions(sm, {{ _u }}_STATE_{{ entry.id | to_c11_upper_ident }});
+{% if entry.ends %}
+    sm->terminal_state = {{ _u }}_STATE_{{ entry.id | to_c11_upper_ident }};
+    sm->has_terminal_state = true;
+{% endif %}
+{% if entry.default %}
+    execute_initial_transition_content(sm, {{ _u }}_STATE_{{ entry.id | to_c11_upper_ident }});
+{% endif %}
+{% endfor %}
+}
+{% endfor %}
+{% for effect in compiled.effects %}
+
+/* §scxml-D-microstepProcedure: what taking a transition of this effect class
+   does from the atomic state it is taken in: its exits, its content and its
+   entries, the calls the plan names and nothing between them. */
+SCE_SM_FN static SCE_C_UNUSED void compiled_effect_{{ loop.index0 }}({{ _t }}_t *sm) {
+    (void)sm;
+{% if effect.exits is not none %}
+    compiled_exits_{{ effect.exits }}(sm);
+{% endif %}
+{% if effect.content is not none %}
+    execute_transition_actions(sm, {{ _u }}_STATE_{{ effect.content.source | to_c11_upper_ident }}, (uint16_t){{ effect.content.index }}u);
+{% endif %}
+{% if effect.entries is not none %}
+    compiled_entries_{{ effect.entries }}(sm);
+{% if static_saved_shape %}
+    /* SCE Accepted Subset §2.15: the atomic state the entry ends in. */
+    sm->policy.current_state = {{ _u }}_STATE_{{ effect.next | to_c11_upper_ident }};
+{% endif %}
+{% endif %}
+}
+{% endfor %}
+
+/* §scxml-D-selectTransitions, or §scxml-D-selectEventlessTransitions when
+   `event` is `_EVENT_NONE`: the atomic state's cell for the event, whose first
+   candidate with no guard or whose guard holds is enabled. Returns whether one
+   is. */
+SCE_SM_FN static SCE_C_UNUSED bool compiled_select_transitions({{ _t }}_t *sm, {{ _t }}_event_t event,
+                                                               {{ _t }}_compiled_selected_t *out, uint8_t *out_count) {
+    (void)event;
+    (void)out;
+    uint8_t count = 0u;
+{% for state in compiled.states %}
+{% if loop.first %}
+    if ((sm->active & state_bit({{ _u }}_STATE_{{ state.id | to_c11_upper_ident }})) != 0u) {
+{% else %}
+    } else if ((sm->active & state_bit({{ _u }}_STATE_{{ state.id | to_c11_upper_ident }})) != 0u) {
+{% endif %}
+        switch (event) {
+{% for cell in state.cells %}
+{% if cell.null %}
+        case {{ _u }}_EVENT_NONE:
+{% else %}
+        case {{ _u }}_EVENT_{{ cell.event | to_c11_upper_ident }}:
+{% endif %}
+{% set taken = namespace(always=false) %}
+{% for candidate in cell.candidates %}
+{% if not taken.always %}
+{% if candidate.guarded %}
+            if ({{ guards.guard_condition(model.states[candidate.source].transitions[candidate.index], _t, model.history_states | list) }}) {
+                out[0].source = {{ _u }}_STATE_{{ candidate.source | to_c11_upper_ident }};
+                out[0].index = (uint16_t){{ candidate.index }}u;
+                out[0].effect = (uint16_t){{ candidate.effect }}u;
+                count = 1u;
+                break;
+            }
+{% else %}
+{% set taken.always = true %}
+            out[0].source = {{ _u }}_STATE_{{ candidate.source | to_c11_upper_ident }};
+            out[0].index = (uint16_t){{ candidate.index }}u;
+            out[0].effect = (uint16_t){{ candidate.effect }}u;
+            count = 1u;
+            break;
+{% endif %}
+{% endif %}
+{% endfor %}
+{% if not taken.always %}
+            break;
+{% endif %}
+{% endfor %}
+        default:
+            break;
+        }
+{% if loop.last %}
+    }
+{% endif %}
+{% endfor %}
+    *out_count = count;
+    sm->transition_taken = count > 0u;
+    return count > 0u;
+}
+
+/* §scxml-D-microstepProcedure: the transitions selected, each told to the trace
+   port and the observer in selection order before the first exit, as the
+   tables' walk tells them, then each one's effect. */
+SCE_SM_FN static SCE_C_UNUSED void compiled_microstep({{ _t }}_t *sm, const {{ _t }}_compiled_selected_t *transitions,
+                                                      uint8_t count) {
+    if (count == 0u) {
+        return;
+    }
+#if {{ _u }}_TRACE_PORT
+    for (uint8_t i = 0u; i < count; ++i) {
+        sce_trace_fired(&sm->trace, {{ _t }}_state_name(transitions[i].source), (uint32_t)transitions[i].index);
+    }
+#endif
+#if {{ _u }}_TRANSITION_OBSERVER
+    for (uint8_t i = 0u; i < count; ++i) {
+        {{ _t }}_observe_transition(sm, transitions[i].source, (uint32_t)transitions[i].index);
+    }
+#endif
+    for (uint8_t i = 0u; i < count; ++i) {
+        switch (transitions[i].effect) {
+{% for effect in compiled.effects %}
+        case {{ loop.index0 }}u:
+            compiled_effect_{{ loop.index0 }}(sm);
+            break;
+{% endfor %}
+        default:
+            break;
+        }
+    }
+    /* The source a truncated macrostep names: a state on the chain that
+       could not settle. */
+    sm->policy.last_transition_source_state = transitions[count - 1u].source;
+}
+
+/* §scxml-D-interpret: the document's initial transition's effect. */
+SCE_SM_FN static SCE_C_UNUSED void compiled_enter_initial_configuration({{ _t }}_t *sm) {
+#if {{ _u }}_TRACE_PORT
+    sce_trace_begin(&sm->trace, SCE_TRACE_START, NULL);
+#endif
+    compiled_effect_{{ compiled.initial_effect }}(sm);
+#if {{ _u }}_TRACE_PORT
+    trace_port_end(sm);
+#endif
+}
+
+/* §scxml-D-exitInterpreter: every state still active exited, the atomic state
+   first, and the run stopped. The configuration it leaves is empty, so a
+   second call exits nothing. */
+SCE_SM_FN static SCE_C_UNUSED void compiled_exit_interpreter({{ _t }}_t *sm) {
+#if {{ _u }}_TRACE_PORT
+    if (sm->is_running) {
+        sce_trace_begin(&sm->trace, SCE_TRACE_STOP, NULL);
+    }
+#endif
+{% for stop in compiled.stops %}
+{% if loop.first %}
+    if ((sm->active & state_bit({{ _u }}_STATE_{{ stop.id | to_c11_upper_ident }})) != 0u) {
+{% else %}
+    } else if ((sm->active & state_bit({{ _u }}_STATE_{{ stop.id | to_c11_upper_ident }})) != 0u) {
+{% endif %}
+        compiled_exits_{{ stop.exits }}(sm);
+{% if loop.last %}
+    }
+{% endif %}
+{% endfor %}
+    sm->is_running = false;
+#if {{ _u }}_TRACE_PORT
+    trace_port_end(sm);
+#endif
+}

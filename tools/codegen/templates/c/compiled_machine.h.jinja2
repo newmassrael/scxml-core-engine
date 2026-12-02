@@ -2,13 +2,15 @@
 {# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
 
 {# docs/adr/0168, step 8: the declarations of a machine printed as its own
-   transitions (compiled_machine.c.jinja2), for a document of the class, and for
-   every machine the one name a host builds against (docs/adr/0159, decision 4).
+   transitions (compiled_machine.c.jinja2), for a document of the class, as a
+   machine of its own (`compiled.lean`) or as a walk over the struct of its
+   tables' machine, and for every machine the one name a host builds against
+   (docs/adr/0159, decision 4).
    Included at the end of state_machine.h.jinja2, inside its `extern "C"`, and
    read in its context (`init_rc`, `takes_simulated_host`). #}
 {% set _t = csym_prefix ~ model.name %}
 {% set _u = csym_prefix | upper ~ model.name | upper %}
-{% if compiled %}
+{% if compiled and compiled.lean %}
 /* ── docs/adr/0168: the machine printed as its own transitions ─────── */
 /* This document is of the class the C11 backend prints as its own transitions
    (docs/adr/0168, step 8): beside the machine over its tables above,
@@ -69,6 +71,54 @@ void {{ _t }}_compiled_observe_transition(const {{ _t }}_compiled_t *sm,
     {{ _t }}_state_t source, uint32_t index);
 #endif
 
+{% elif compiled %}
+/* ── docs/adr/0168: the walk printed as the document's own transitions ── */
+/* This document is of the class the C11 backend prints as its own transitions
+   (docs/adr/0168, stage 2): beside the walk over its tables, the machine above
+   is printed with a walk of the transitions its plan names
+   (c/compiled_walk.jinja2), which runs over the same struct and inside the same
+   main event loop. `{{ _t }}_compiled_t` is that struct, and each door
+   `{{ _t }}_compiled_<door>` below is the door `{{ _t }}_<door>` taken through the
+   printed walk; what a host reads of the machine it reads through the tables'
+   machine's readers, and the transition observer either walk tells is
+   `{{ _t }}_observe_transition`. */
+typedef {{ _t }}_t {{ _t }}_compiled_t;
+{% if has_native_actions %}
+SCE_WARN_UNUSED
+{{ init_rc }} {{ _t }}_compiled_init_with_actions({{ _t }}_compiled_t *sm,
+                                  const {{ native_actions_interface }} *actions{{ map_seed_param }});
+{% if takes_simulated_host %}
+SCE_WARN_UNUSED
+{{ init_rc }} {{ _t }}_compiled_init_with_simulated_actions({{ _t }}_compiled_t *sm,
+                                  const {{ native_actions_interface }} *actions{{ map_seed_param }});
+{% endif %}
+{% else %}
+SCE_WARN_UNUSED
+{{ init_rc }} {{ _t }}_compiled_init({{ _t }}_compiled_t *sm{{ map_seed_param }});
+{% endif %}
+{% if model.needs_event_scheduler %}
+SCE_WARN_UNUSED
+{{ init_rc }} {{ _t }}_compiled_init_with_clock({{ _t }}_compiled_t *sm, sce_clock_t clock{% if has_native_actions %},
+                                  const {{ native_actions_interface }} *actions{% endif %}{{ map_seed_param }});
+void {{ _t }}_compiled_tick({{ _t }}_compiled_t *sm);
+void {{ _t }}_compiled_advance_time_ms({{ _t }}_compiled_t *sm, uint64_t ms);
+{% endif %}
+void {{ _t }}_compiled_step({{ _t }}_compiled_t *sm);
+void {{ _t }}_compiled_run({{ _t }}_compiled_t *sm);
+void {{ _t }}_compiled_stop({{ _t }}_compiled_t *sm);
+/* Take `event`, which carries no data, as `_raise_external` and `_compiled_step`
+   take it. */
+void {{ _t }}_compiled_process_event({{ _t }}_compiled_t *sm, {{ _t }}_event_t event);
+#define {{ _t }}_compiled_destroy {{ _t }}_destroy
+#define {{ _t }}_compiled_in_state {{ _t }}_in_state
+#define {{ _t }}_compiled_is_in_final_state {{ _t }}_is_in_final_state
+#define {{ _t }}_compiled_terminal_state {{ _t }}_terminal_state
+#define {{ _t }}_compiled_ended_in {{ _t }}_ended_in
+#define {{ _t }}_compiled_discarded_external_events {{ _t }}_discarded_external_events
+#define {{ _t }}_compiled_last_discarded_event {{ _t }}_last_discarded_event
+#define {{ _t }}_compiled_unseen_external_events {{ _t }}_unseen_external_events
+#define {{ _t }}_compiled_last_unseen_event {{ _t }}_last_unseen_event
+
 {% endif %}
 /* ── docs/adr/0159, decision 4: the one name a host builds against ──── */
 {# Every machine names its form and an alias of it, so a host writes
@@ -111,5 +161,19 @@ SCE_C_UNUSED static inline void {{ _t }}_machine_process_event({{ _t }}_t *sm, {
 #define {{ _t }}_machine_last_discarded_event {{ _form }}_last_discarded_event
 #define {{ _t }}_machine_unseen_external_events {{ _form }}_unseen_external_events
 #define {{ _t }}_machine_last_unseen_event {{ _form }}_last_unseen_event
-#define {{ _t }}_machine_observe_transition {{ _form }}_observe_transition
+#define {{ _t }}_machine_observe_transition {{ _form if compiled and compiled.lean else _t }}_observe_transition
+{% if not (compiled and compiled.lean) %}
+{# A form that runs the main event loop names its doors too: the printed walk's
+   where the document is of the class, the tables' where it is not. #}
+#define {{ _t }}_machine_raise_external {{ _t }}_raise_external
+#define {{ _t }}_machine_step {{ _form }}_step
+#define {{ _t }}_machine_run {{ _form }}_run
+{% if model.needs_event_scheduler %}
+#define {{ _t }}_machine_init_with_clock {{ _form }}_init_with_clock
+#define {{ _t }}_machine_tick {{ _form }}_tick
+#define {{ _t }}_machine_advance_time_ms {{ _form }}_advance_time_ms
+#define {{ _t }}_machine_time_until_next_scheduled_ms {{ _t }}_time_until_next_scheduled_ms
+#define {{ _t }}_machine_now_ms {{ _t }}_now_ms
+{% endif %}
+{% endif %}
 

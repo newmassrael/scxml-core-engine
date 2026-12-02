@@ -5301,22 +5301,57 @@ fn c11_saves(model: &SCXMLModel) -> bool {
     !model.needs_script_engine
 }
 
-/// The machine of a document of the class the C11 backend prints as its own
-/// transitions beside its tables (docs/adr/0168, step 8): the plan
-/// [`CompiledPlan`] makes, spelled by [`rows_machine`] as the Rust
-/// template's is; `None` for a document outside the class, whose machine is
+/// The machine of a document the C11 backend prints as its own transitions
+/// beside its tables (docs/adr/0168, step 8), from the plan [`CompiledPlan`]
+/// makes; `None` for a document outside the compiled class, whose machine is
 /// its tables alone.
 ///
-/// The class is the one the plan was first built for (docs/adr/0159, decision
-/// 1): a plan of rows whose machine keeps no time, completes no macrostep,
-/// raises no done event, keeps no done data and starts nothing, every
-/// `<final>` of it a child of the `<scxml>` element, and whose content is
+/// A document of the class the plan was first built for is printed as a
+/// machine of its own ([`c11_reactive_machine`], `lean`). Any other document
+/// of the class is printed as a walk over the struct of its tables' machine
+/// (`lean` false, [`c11_rows_walk`]): the selection and the effects its plan
+/// names, run inside the main event loop the tables' machine runs
+/// (`c/main_event_loop.jinja2`), so the two forms share every statement,
+/// guard, queue, clock, done event and invocation, and differ only in how a
+/// transition is selected and taken.
+fn c11_compiled_machine(
+    model: &SCXMLModel,
+    lowered: &SCXMLModel,
+    carries_payload: bool,
+    holds_variables: bool,
+) -> Option<serde_json::Value> {
+    use crate::effect_plan::Plan;
+
+    let compiled = CompiledPlan::of(model, lowered)?;
+    if let Some(lean) = c11_reactive_machine(&compiled, lowered, carries_payload, holds_variables) {
+        return Some(lean);
+    }
+    match &compiled.plan {
+        Plan::Rows(plan) => c11_rows_walk(
+            &compiled.tables,
+            plan,
+            &compiled.events,
+            compiled.null_event,
+        ),
+        Plan::Configured(_) => None,
+    }
+}
+
+/// The machine of a document of the class the plan was first built for
+/// (docs/adr/0159, decision 1), printed by the C11 backend as a machine of its
+/// own, which keeps no queue, no clock and no variable: the plan of rows
+/// spelled by [`rows_machine`] as the Rust template's is, marked `lean`.
+/// `None` for any other document.
+///
+/// The class: a plan of rows whose machine keeps no time, completes no
+/// macrostep, raises no done event, keeps no done data and starts nothing,
+/// every `<final>` of it a child of the `<scxml>` element, and whose content is
 /// host calls alone ([`c11_runs_host_calls_alone`]). A machine that reads a
 /// typed payload (`carries_payload`) or holds a variable of the static data
 /// model (`holds_variables`) reads what the struct of its tables keeps, which
-/// the printed body keeps none of.
-fn c11_compiled_machine(
-    model: &SCXMLModel,
+/// the lean machine keeps none of.
+fn c11_reactive_machine(
+    compiled: &CompiledPlan<'_>,
     lowered: &SCXMLModel,
     carries_payload: bool,
     holds_variables: bool,
@@ -5327,7 +5362,6 @@ fn c11_compiled_machine(
     if carries_payload || holds_variables {
         return None;
     }
-    let compiled = CompiledPlan::of(model, lowered)?;
     let Plan::Rows(plan) = &compiled.plan else {
         return None;
     };
@@ -5344,13 +5378,171 @@ fn c11_compiled_machine(
     if !reacts || !ends_at_the_top || !c11_runs_host_calls_alone(lowered) {
         return None;
     }
-    rows_machine(
+    let mut machine = rows_machine(
         lowered,
         &compiled.tables,
         plan,
         &compiled.events,
         compiled.null_event,
-    )
+    )?;
+    machine
+        .as_object_mut()?
+        .insert("lean".to_owned(), serde_json::Value::Bool(true));
+    Some(machine)
+}
+
+/// The position of `item` in `pool`, which it joins at the end when it is not
+/// there yet: the pooled chains, paths and effect classes of a printed walk,
+/// each printed once however many effects name it.
+fn c11_pooled<T: PartialEq>(pool: &mut Vec<T>, item: T) -> usize {
+    match pool.iter().position(|known| *known == item) {
+        Some(position) => position,
+        None => {
+            pool.push(item);
+            pool.len() - 1
+        }
+    }
+}
+
+/// A plan of rows ([`EffectPlan`](crate::effect_plan::EffectPlan)) spelled
+/// for the C11 walk printed over the struct of the tables' machine
+/// (`c/compiled_walk.jinja2`, docs/adr/0168, stage 2), by the ids and names
+/// the template declares.
+///
+/// Every state an effect exits or enters is named, not only those with
+/// something to run: the walk keeps the configuration the tables' machine
+/// keeps, and tells the trace port of every exit and entry, as the tables'
+/// walk does. `exit_chains` are the distinct exit sequences, in exit order;
+/// `entry_paths` the distinct entry paths, in entry order, each state with
+/// whether it is entered by default (`default`) and whether its entry ends the
+/// run (`ends`); `effects` the distinct effects, each by its exit chain, the
+/// transition whose content runs and its entry path, with the atomic state the
+/// machine is in afterwards (`next`); `states` each atomic state that answers
+/// an event, with the candidates of each event it answers, the null event's
+/// among them; and `stops` the exit chain of each state the machine can be in.
+/// `None` for a plan whose content names a transition that is not written.
+fn c11_rows_walk(
+    tables: &crate::document_tables::DocumentTables,
+    plan: &crate::effect_plan::EffectPlan,
+    events: &[&str],
+    null_event: u16,
+) -> Option<serde_json::Value> {
+    use crate::document_tables::{StateKind, TransitionOrigin};
+    use serde_json::Value;
+
+    let id = |state: u16| tables.states[usize::from(state)].id.as_str();
+    // A `<final>` child of the `<scxml>` element, whose entry ends the run.
+    let ends = |state: u16| {
+        let row = &tables.states[usize::from(state)];
+        row.kind == StateKind::Final && row.parent.is_none()
+    };
+    // The source of a written transition and its row among the source's own
+    // transitions, by which the tables' machine runs its content.
+    let written = |transition: u16| -> Option<Value> {
+        let row = tables.transitions.get(usize::from(transition))?;
+        match (row.origin, row.source) {
+            (TransitionOrigin::Written { index_in_source }, Some(source)) => {
+                Some(serde_json::json!({ "source": id(source), "index": index_in_source }))
+            }
+            _ => None,
+        }
+    };
+    let mut exit_chains: Vec<Vec<&str>> = Vec::new();
+    let mut entry_paths: Vec<Vec<Value>> = Vec::new();
+    let mut effects: Vec<Value> = Vec::new();
+    let mut classes: Vec<usize> = Vec::with_capacity(plan.effects.len() + 1);
+    for effect in plan.effects.iter().chain(std::iter::once(&plan.initial)) {
+        let exits = (!effect.exits.is_empty()).then(|| {
+            c11_pooled(
+                &mut exit_chains,
+                effect.exits.iter().map(|&state| id(state)).collect(),
+            )
+        });
+        let content = match effect.content {
+            Some(transition) => Some(written(transition)?),
+            None => None,
+        };
+        let entries = (!effect.entries.is_empty()).then(|| {
+            let path: Vec<Value> = effect
+                .entries
+                .iter()
+                .map(|step| {
+                    serde_json::json!({
+                        "id": id(step.state),
+                        "default": step.by_default,
+                        "ends": ends(step.state),
+                    })
+                })
+                .collect();
+            c11_pooled(&mut entry_paths, path)
+        });
+        let printed = serde_json::json!({
+            "exits": exits,
+            "content": content,
+            "entries": entries,
+            "next": id(effect.next),
+        });
+        classes.push(c11_pooled(&mut effects, printed));
+    }
+    let initial_effect = classes.pop()?;
+    let states: Vec<Value> = plan
+        .states
+        .iter()
+        .filter(|state| !state.cells.is_empty())
+        .map(|state| {
+            let cells: Vec<Value> = state
+                .cells
+                .iter()
+                .map(|cell| {
+                    let candidates: Vec<Value> = cell
+                        .candidates
+                        .iter()
+                        .map(|candidate| {
+                            serde_json::json!({
+                                "source": id(candidate.source),
+                                "index": candidate.index_in_source,
+                                "guarded": candidate.guarded,
+                                "effect": classes[candidate.effect],
+                            })
+                        })
+                        .collect();
+                    // The null event's cell is the eventless selection's, and a
+                    // host that delivers the null event itself is answered by it.
+                    if cell.event == null_event {
+                        serde_json::json!({ "null": true, "candidates": candidates })
+                    } else {
+                        serde_json::json!({
+                            "event": events[usize::from(cell.event)],
+                            "candidates": candidates,
+                        })
+                    }
+                })
+                .collect();
+            serde_json::json!({ "id": id(state.state), "cells": cells })
+        })
+        .collect();
+    let stops: Vec<Value> = plan
+        .states
+        .iter()
+        .map(|state| {
+            let chain = c11_pooled(
+                &mut exit_chains,
+                state.stop_exits.iter().map(|&s| id(s)).collect(),
+            );
+            serde_json::json!({ "id": id(state.state), "exits": chain })
+        })
+        .collect();
+    Some(serde_json::json!({
+        "lean": false,
+        "configured": false,
+        "capacity": 1,
+        "states": states,
+        "stops": stops,
+        "effects": effects,
+        "initial_effect": initial_effect,
+        "exit_chains": exit_chains,
+        "entry_paths": entry_paths,
+    }))
 }
 
 /// Whether every statement of `lowered`'s content is an `<sce:action>` call,
@@ -11059,15 +11251,17 @@ mod tests {
         }
     }
 
-    /// docs/adr/0168, step 8: a document outside the C11 compiled class is its
-    /// tables' machine alone, which its alias names, and whose
-    /// `_machine_process_event` raises the event and steps the machine: one
-    /// that raises an event, one with an eventless transition, and one whose
-    /// `<final>` is a child of a compound state. Red if the class stops
-    /// refusing any of them.
+    /// docs/adr/0168, stage 2: a document of the C11 compiled class outside the
+    /// class of a lean machine is printed as a walk over the struct of its
+    /// tables' machine, which its alias names: the doors `_compiled_*` run the
+    /// main event loop over the printed selection and effects, and the readers
+    /// are the tables' machine's. One that raises an event, one with an
+    /// eventless transition, and one whose `<final>` is a child of a compound
+    /// state. Red if the class stops taking any of them, or the walk stops being
+    /// printed over the tables' machine's loop.
     #[test]
-    fn c11_prints_a_document_outside_the_class_over_its_tables_alone() {
-        let outside = [
+    fn c11_prints_a_document_of_the_class_as_a_walk_over_its_tables_machine() {
+        let walked = [
             (
                 "a raise",
                 r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" initial="a" datamodel="null">
@@ -11077,6 +11271,7 @@ mod tests {
   </state>
   <state id="b"/>
 </scxml>"#,
+                "case BRAKE_EVENT_GO:",
             ),
             (
                 "an eventless transition",
@@ -11084,6 +11279,7 @@ mod tests {
   <state id="a"><transition target="b"/></state>
   <state id="b"><transition event="back" target="a"/></state>
 </scxml>"#,
+                "case BRAKE_EVENT_NONE:",
             ),
             (
                 "a nested final",
@@ -11094,22 +11290,70 @@ mod tests {
   </state>
   <state id="q"/>
 </scxml>"#,
+                "execute_entry_actions(sm, BRAKE_STATE_F);",
             ),
         ];
-        for (what, content) in outside {
+        for (what, content, printed) in walked {
             let (header, source) = c11_machine_of(content);
             for declared in [
-                "#define BRAKE_FORM SCE_MACHINE_FORM_TABLES",
-                "typedef brake_t brake_machine_t;",
-                "SCE_C_UNUSED static inline void brake_machine_process_event(brake_t *sm, brake_event_t event) {",
+                "#define BRAKE_FORM SCE_MACHINE_FORM_COMPILED",
+                "typedef brake_t brake_compiled_t;",
+                "typedef brake_compiled_t brake_machine_t;",
+                "#define brake_machine_init brake_compiled_init",
+                "#define brake_machine_process_event brake_compiled_process_event",
+                "#define brake_machine_step brake_compiled_step",
+                "#define brake_compiled_in_state brake_in_state",
+                "#define brake_machine_observe_transition brake_observe_transition",
             ] {
-                assert!(header.contains(declared), "{what}: `{declared}` in:\n{header}");
+                assert!(
+                    header.contains(declared),
+                    "{what}: `{declared}` in:\n{header}"
+                );
+            }
+            for defined in [
+                "brake_compiled_step(brake_t *sm)",
+                "static void compiled_run_main_event_loop(brake_t *sm)",
+                "compiled_select_transitions(sm, evt.event, enabled, &count)",
+                "brake_compiled_selected_t enabled[BRAKE_COMPILED_MAX_SELECTED] = {0};",
+                printed,
+            ] {
+                assert!(
+                    source.contains(defined),
+                    "{what}: `{defined}` in:\n{source}"
+                );
             }
             assert!(
-                !header.contains("brake_compiled_t") && !source.contains("brake_compiled_"),
-                "{what}: a printed machine outside the class"
+                !header.contains("} brake_compiled_t;"),
+                "{what}: a lean machine of a document outside its class"
             );
         }
+    }
+
+    /// docs/adr/0168, step 8: a document outside the C11 compiled class is its
+    /// tables' machine alone, which its alias names, and whose
+    /// `_machine_process_event` raises the event and steps the machine: one
+    /// whose guard asks `In()` of the configuration, which no plan takes. Red if
+    /// the class stops refusing it.
+    #[test]
+    fn c11_prints_a_document_outside_the_class_over_its_tables_alone() {
+        let (header, source) = c11_machine_of(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" initial="a" datamodel="null">
+  <state id="a"><transition event="go" cond="In('a')" target="b"/></state>
+  <state id="b"/>
+</scxml>"#,
+        );
+        for declared in [
+            "#define BRAKE_FORM SCE_MACHINE_FORM_TABLES",
+            "typedef brake_t brake_machine_t;",
+            "SCE_C_UNUSED static inline void brake_machine_process_event(brake_t *sm, brake_event_t event) {",
+            "#define brake_machine_step brake_step",
+        ] {
+            assert!(header.contains(declared), "`{declared}` in:\n{header}");
+        }
+        assert!(
+            !header.contains("brake_compiled_t") && !source.contains("brake_compiled_"),
+            "a printed machine outside the class"
+        );
     }
 
     /// docs/adr/0168, step 8: the plan the C11 template prints names, for each
@@ -11144,7 +11388,82 @@ mod tests {
         assert_eq!(active("idle"), serde_json::json!(["idle"]));
         assert_eq!(active("inner"), serde_json::json!(["inner", "busy"]));
         assert_eq!(active("deep"), serde_json::json!(["deep", "mid", "busy"]));
-        assert!(c11_compiled_machine(&model, &model, true, false).is_none());
-        assert!(c11_compiled_machine(&model, &model, false, true).is_none());
+        assert_eq!(compiled["lean"], true);
+    }
+
+    /// docs/adr/0168, stage 2: a document of the class that reads a typed
+    /// payload or holds a variable of the static data model is printed as a
+    /// walk over its tables' machine, whose plan names every state an effect
+    /// exits and enters, in order, each with whether it is entered by default,
+    /// and the exits that stop the run in each state. Red if the walk stops
+    /// naming a state with nothing to run, or the lean class takes either.
+    #[test]
+    fn c11_rows_walk_names_every_state_an_effect_exits_and_enters() {
+        let mut model = parse(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" initial="idle" datamodel="null">
+  <state id="idle"><transition event="open" target="busy"/></state>
+  <state id="busy" initial="inner">
+    <transition event="close" target="idle"/>
+    <state id="inner"/>
+  </state>
+</scxml>"#,
+        );
+        crate::analyzer::analyze(&mut model, "");
+        for (carries_payload, holds_variables) in [(true, false), (false, true)] {
+            let walk = c11_compiled_machine(&model, &model, carries_payload, holds_variables)
+                .expect("of the class");
+            assert_eq!(walk["lean"], false, "{walk}");
+            let effect_of = |state: &str, event: &str| {
+                let cell = walk["states"]
+                    .as_array()
+                    .expect("states")
+                    .iter()
+                    .find(|s| s["id"] == state)
+                    .and_then(|s| {
+                        s["cells"]
+                            .as_array()
+                            .expect("cells")
+                            .iter()
+                            .find(|c| c["event"] == event)
+                            .cloned()
+                    })
+                    .unwrap_or_else(|| panic!("no cell of `{state}` for `{event}` in {walk}"));
+                let class = cell["candidates"][0]["effect"].as_u64().expect("an effect");
+                walk["effects"][usize::try_from(class).expect("an index")].clone()
+            };
+            let chain = |effect: &serde_json::Value, key: &str, pool: &str| {
+                let number = effect[key].as_u64().expect("a pooled chain");
+                walk[pool][usize::try_from(number).expect("an index")].clone()
+            };
+            let close = effect_of("inner", "close");
+            assert_eq!(
+                chain(&close, "exits", "exit_chains"),
+                serde_json::json!(["inner", "busy"])
+            );
+            assert_eq!(
+                chain(&close, "entries", "entry_paths"),
+                serde_json::json!([{ "id": "idle", "default": false, "ends": false }])
+            );
+            let open = effect_of("idle", "open");
+            assert_eq!(
+                chain(&open, "entries", "entry_paths"),
+                serde_json::json!([
+                    { "id": "busy", "default": true, "ends": false },
+                    { "id": "inner", "default": false, "ends": false },
+                ])
+            );
+            assert_eq!(open["next"], "inner");
+            let stop = walk["stops"]
+                .as_array()
+                .expect("stops")
+                .iter()
+                .find(|s| s["id"] == "inner")
+                .map(|s| s["exits"].as_u64().expect("a chain"))
+                .expect("a stop of `inner`");
+            assert_eq!(
+                walk["exit_chains"][usize::try_from(stop).expect("an index")],
+                serde_json::json!(["inner", "busy"])
+            );
+        }
     }
 }

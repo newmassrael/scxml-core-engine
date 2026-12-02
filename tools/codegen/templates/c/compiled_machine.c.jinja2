@@ -2,12 +2,15 @@
 {# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
 
 {# docs/adr/0168, step 8: a document of the class the C11 backend prints as its
-   own transitions (`c11_compiled_machine` in sce-build/src/generator.rs) is
-   printed a second time, below the machine over its tables: a function per
-   effect the plan of its effects names, and the selection as one switch on the
-   atomic state and the event, the twin of the Rust template's
-   (rust/compiled_machine.rs.jinja2). `compiled` is the plan, spelled by
-   `rows_machine`; a document outside the class prints nothing here.
+   own transitions as a machine of its own (`c11_reactive_machine` in
+   sce-build/src/generator.rs, `compiled.lean`) is printed a second time, below
+   the machine over its tables: a function per effect the plan of its effects
+   names, and the selection as one switch on the atomic state and the event, the
+   twin of the Rust template's (rust/compiled_machine.rs.jinja2). `compiled` is
+   the plan, spelled by `rows_machine`. Any other document of the class is
+   printed as a walk over the struct of its tables' machine
+   (c/compiled_walk.jinja2, the last branch below), and a document outside the
+   class prints nothing here.
 
    Included at the end of state_machine.c.jinja2, after every function of the
    tables' machine, and read in its context: each state's content is written by
@@ -26,7 +29,7 @@
    may call nothing, and some lanes compile the machine under `-Wextra`. #}
 {% set _t = csym_prefix ~ model.name %}
 {% set _u = csym_prefix | upper ~ model.name | upper %}
-{% if compiled %}
+{% if compiled and compiled.lean %}
 
 /* ── docs/adr/0168: the machine printed as its own transitions ─────── */
 {% for function in compiled.enter %}
@@ -317,5 +320,27 @@ SCE_SM_FN bool {{ _t }}_compiled_last_unseen_event(const {{ _t }}_compiled_t *sm
     }
     *out = ({{ _t }}_event_t)sm->run.last_unseen_event;
     return true;
+}
+{% elif compiled %}
+{% include 'c/compiled_walk.jinja2' %}
+{# The main event loop, the host's doors and the starts of the tables' machine,
+   over the printed walk: `_compiled_step`, `_compiled_run`, `_compiled_stop`,
+   `_compiled_tick` and `_compiled_advance_time_ms` where the machine keeps
+   time, and the starts `_compiled_init*`, each the door of the same name
+   without `_compiled` taken through the printed walk. #}
+{% with walk = {'fn': 'compiled_', 'api': '_compiled', 'selected': _t ~ '_compiled_selected_t', 'capacity': _u ~ '_COMPILED_MAX_SELECTED'} %}
+{% include 'c/main_event_loop.jinja2' %}
+{% include 'c/initial_entry.jinja2' %}
+{% endwith %}
+
+/* Take `event`, which carries no data, as the tables' machine's
+   `_machine_process_event` takes it: onto the external queue, then the main
+   event loop over the printed walk. */
+SCE_SM_FN void {{ _t }}_compiled_process_event({{ _t }}_compiled_t *sm, {{ _t }}_event_t event) {
+    {{ _t }}_event_with_meta_t evt;
+    memset(&evt, 0, sizeof(evt));
+    evt.event = event;
+    {{ _t }}_raise_external(sm, &evt);
+    {{ _t }}_compiled_step(sm);
 }
 {% endif %}
