@@ -1088,7 +1088,10 @@ mod tests {
         let digest = pins.tlaps_build().digest();
         assert_eq!(digest, pins.tlaps_build().digest());
         assert_eq!(digest.len(), 64);
-        let edits: [(&str, fn(&mut Toolchain)); 8] = [
+        /// One input of the build, by the name a failure gives it, and how
+        /// the test moves it.
+        type Moved = (&'static str, fn(&mut Toolchain));
+        let edits: [Moved; 8] = [
             ("the source's commit", |t| t.tlaps.commit = "f".repeat(40)),
             ("the source's digest", |t| t.tlaps.sha256 = "f".repeat(64)),
             ("opam", |t| t.opam.sha256 = "f".repeat(64)),
