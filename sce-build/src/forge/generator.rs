@@ -2519,13 +2519,20 @@ fn inject_source_location_global(env: &mut minijinja::Environment, doc: &ForgeDo
 /// The digest of the document a unit is generated from (docs/adr/0174, D2), as
 /// the template of an importable kind writes it: `document_digest`, the
 /// literal every lane spells it by, absent when the compile has none
-/// ([`crate::ForgeCompileOptions::document_digest`]); and
-/// `document_digest_macro`, the name a C or C++ header defines it under.
+/// ([`crate::ForgeCompileOptions::document_digest`]);
+/// `document_digest_macro`, the name a C or C++ header defines it under; and
+/// `document_digest_marker`, the name a Kotlin or a Swift unit declares it by
+/// as well, which an importer that names the unit by its path imports
+/// ([`crate::forge::document_digest::kotlin_marker`],
+/// [`crate::forge::document_digest::swift_marker`]), absent on every other
+/// lane and when the compile has no digest.
 fn inject_document_digest_global(
     env: &mut minijinja::Environment,
     doc: &ForgeDocument,
     options: &crate::ForgeCompileOptions,
+    lang: crate::generator::Language,
 ) {
+    use crate::generator::Language;
     let digest = match options.document_digest {
         Some(digest) => minijinja::Value::from(crate::forge::document_digest::literal(digest)),
         None => minijinja::Value::from(()),
@@ -2535,6 +2542,25 @@ fn inject_document_digest_global(
         "document_digest_macro",
         crate::forge::document_digest::c_macro(doc.name()),
     );
+    let marker = match (lang, options.document_digest) {
+        (Language::Kotlin, Some(digest)) => {
+            minijinja::Value::from(crate::forge::document_digest::kotlin_marker(digest))
+        }
+        (Language::Swift, Some(digest)) => minijinja::Value::from(
+            crate::forge::document_digest::swift_marker(doc.name(), digest),
+        ),
+        (
+            Language::Rust
+            | Language::Cpp
+            | Language::C11
+            | Language::Go
+            | Language::Python
+            | Language::Kotlin
+            | Language::Swift,
+            _,
+        ) => minijinja::Value::from(()),
+    };
+    env.add_global("document_digest_marker", marker);
 }
 
 /// The same template scope from disk or the embedded registry.
@@ -2623,7 +2649,7 @@ pub fn generate_cpp_with_imports_and_externs(
     )?;
     inject_runtime_dep_global(&mut env, doc);
     inject_source_location_global(&mut env, doc);
-    inject_document_digest_global(&mut env, doc, options);
+    inject_document_digest_global(&mut env, doc, options, crate::generator::Language::Cpp);
 
     let code = match doc {
         // Statechart documents flow through the SCXML pipeline
@@ -31685,7 +31711,7 @@ pub fn generate_kotlin_with_imports(
     )?;
     inject_runtime_dep_global(&mut env, doc);
     inject_source_location_global(&mut env, doc);
-    inject_document_digest_global(&mut env, doc, options);
+    inject_document_digest_global(&mut env, doc, options, crate::generator::Language::Kotlin);
 
     let code = match doc {
         // Statechart documents flow through the SCXML pipeline
@@ -31985,7 +32011,7 @@ pub fn generate_rust_with_imports_and_externs(
     )?;
     inject_runtime_dep_global(&mut env, doc);
     inject_source_location_global(&mut env, doc);
-    inject_document_digest_global(&mut env, doc, options);
+    inject_document_digest_global(&mut env, doc, options, crate::generator::Language::Rust);
 
     // docs/adr/0155 section 4: the table a cold codec's module prints, which
     // the set reads to find the codecs whose tables are one.
@@ -36675,7 +36701,7 @@ pub fn generate_go_with_imports(
     )?;
     inject_runtime_dep_global(&mut env, doc);
     inject_source_location_global(&mut env, doc);
-    inject_document_digest_global(&mut env, doc, options);
+    inject_document_digest_global(&mut env, doc, options, crate::generator::Language::Go);
 
     let code = match doc {
         // Statechart documents flow through the SCXML pipeline
@@ -36982,7 +37008,7 @@ pub fn generate_python_with_imports(
     )?;
     inject_runtime_dep_global(&mut env, doc);
     inject_source_location_global(&mut env, doc);
-    inject_document_digest_global(&mut env, doc, options);
+    inject_document_digest_global(&mut env, doc, options, crate::generator::Language::Python);
 
     let code = match doc {
         // Statechart documents flow through the SCXML pipeline
@@ -37431,7 +37457,7 @@ pub fn generate_swift_with_imports(
     load_forge_templates(&mut env, &forge_dir, Language::Swift, options)?;
     inject_runtime_dep_global(&mut env, doc);
     inject_source_location_global(&mut env, doc);
-    inject_document_digest_global(&mut env, doc, options);
+    inject_document_digest_global(&mut env, doc, options, crate::generator::Language::Swift);
     env.add_filter("swift_case", |pascal: String| swift_procedure_case(&pascal));
     let code = match doc {
         ForgeDocument::Algorithm(m) => {
@@ -38349,7 +38375,7 @@ pub fn generate_c11_with_imports_and_externs(
     )?;
     inject_runtime_dep_global(&mut env, doc);
     inject_source_location_global(&mut env, doc);
-    inject_document_digest_global(&mut env, doc, options);
+    inject_document_digest_global(&mut env, doc, options, crate::generator::Language::C11);
 
     // docs/adr/0111 D4: the header of a lending form, written beside the
     // document's own (`<pool>_over.h`, `<link>_over.h`), so that only a

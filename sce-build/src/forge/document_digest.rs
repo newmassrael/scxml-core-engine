@@ -74,6 +74,27 @@ pub fn literal(digest: u64) -> String {
     format!("0x{digest:016x}")
 }
 
+/// The name a Kotlin unit declares its digest under a second time (docs/adr/0174, D2),
+/// `SCE_DOCUMENT_DIGEST_<hex>`: Kotlin compares no two constants as it compiles, so an
+/// importer that names the unit by its path imports this name, which only a unit generated
+/// from the same revision of the document declares, and a unit of another revision leaves
+/// the import unresolved. A unit's package is its document's alone, so the name needs no
+/// more than the digest.
+pub fn kotlin_marker(digest: u64) -> String {
+    format!("SCE_DOCUMENT_DIGEST_{digest:016x}")
+}
+
+/// The type a Swift unit declares its digest by (docs/adr/0174, D2),
+/// `SceDocumentDigest_<Pascal>_<hex>`, as [`kotlin_marker`] is Kotlin's: Swift compares no
+/// two constants as it compiles, so an importer in another module imports this type by name.
+/// Every unit of a module shares the module's names, so the name carries the document's.
+pub fn swift_marker(document: &str, digest: u64) -> String {
+    format!(
+        "SceDocumentDigest_{}_{digest:016x}",
+        crate::filters::to_pascal_case(document.to_string())
+    )
+}
+
 /// The macro a C or C++ header of the document `document` defines its digest as,
 /// `SCE_DOCUMENT_DIGEST_<NAME>`: a header has no namespace a constant could be kept apart in,
 /// so the name carries the document's, as its include guard does.
@@ -158,6 +179,16 @@ mod tests {
     fn every_lane_writes_sixteen_hex_digits() {
         assert_eq!(literal(0xab), "0x00000000000000ab");
         assert_eq!(literal(u64::MAX), "0xffffffffffffffff");
+    }
+
+    #[test]
+    fn a_kotlin_and_a_swift_unit_name_their_digest_by_its_digits() {
+        assert_eq!(kotlin_marker(0xab), "SCE_DOCUMENT_DIGEST_00000000000000ab");
+        assert_eq!(
+            swift_marker("what_am_i", 0xab),
+            "SceDocumentDigest_WhatAmI_00000000000000ab"
+        );
+        assert_ne!(kotlin_marker(0xab), kotlin_marker(0xac));
     }
 
     #[test]
