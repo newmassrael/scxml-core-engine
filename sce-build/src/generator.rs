@@ -3196,31 +3196,89 @@ fn rust_candidate_rows(
 /// A document with a `<parallel>` or a `<history>` is planned by its
 /// configuration ([`Plan::Configured`](crate::effect_plan::Plan::Configured))
 /// and spelled by [`rust_configured_machine`] (docs/adr/0168, stage 3); one
-/// with neither is planned and spelled here as before it.
+/// with neither is planned as before it and spelled by [`rows_machine`].
 fn rust_compiled_machine(model: &SCXMLModel, lowered: &SCXMLModel) -> Option<serde_json::Value> {
-    use crate::document_tables::DocumentTables;
-    use crate::effect_plan::{Effect, Plan, PlanCell};
+    use crate::effect_plan::Plan;
 
-    let tables = DocumentTables::of(model).ok()?;
-    let events = rust_numbered_events(model);
-    let names: Vec<String> = events
-        .iter()
-        .map(|event| filters::event_wire_name((*event).to_string()))
-        .collect();
-    let names: Vec<&str> = names.iter().map(String::as_str).collect();
-    let selection = tables.selection(model, &names).ok()?;
-    let null_event = u16::try_from(events.len()).ok()?;
-    let plan = match Plan::of(lowered, &tables, &selection, null_event).ok()? {
-        Plan::Rows(plan) => plan,
-        Plan::Configured(plan) => {
-            return rust_configured_machine(lowered, &tables, &plan, &events, null_event);
-        }
-    };
+    let compiled = CompiledPlan::of(model, lowered)?;
+    match &compiled.plan {
+        Plan::Rows(plan) => rows_machine(
+            lowered,
+            &compiled.tables,
+            plan,
+            &compiled.events,
+            compiled.null_event,
+        ),
+        Plan::Configured(plan) => rust_configured_machine(
+            lowered,
+            &compiled.tables,
+            plan,
+            &compiled.events,
+            compiled.null_event,
+        ),
+    }
+}
+
+/// The plan of a document's machine as every backend that prints it as its
+/// own transitions reads it (docs/adr/0168, decision 2): the tables
+/// [`DocumentTables::of`](crate::document_tables::DocumentTables::of) makes
+/// of the model, the events [`rust_numbered_events`] numbers, the null
+/// event numbered after them, and the
+/// [`Plan`](crate::effect_plan::Plan) of the lowered model, so a backend
+/// judges its class on the one plan the others print and never analyses a
+/// document again.
+struct CompiledPlan<'m> {
+    tables: crate::document_tables::DocumentTables,
+    events: Vec<&'m str>,
+    null_event: u16,
+    plan: crate::effect_plan::Plan,
+}
+
+impl<'m> CompiledPlan<'m> {
+    /// The plan of `model`'s machine, judged on `lowered`, the model the
+    /// backend renders after lowering its guards and its `<sce:action>`
+    /// calls; `None` for a document outside the compiled class.
+    fn of(model: &'m SCXMLModel, lowered: &SCXMLModel) -> Option<Self> {
+        use crate::document_tables::DocumentTables;
+        use crate::effect_plan::Plan;
+
+        let tables = DocumentTables::of(model).ok()?;
+        let events = rust_numbered_events(model);
+        let names: Vec<String> = events
+            .iter()
+            .map(|event| filters::event_wire_name((*event).to_string()))
+            .collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let selection = tables.selection(model, &names).ok()?;
+        let null_event = u16::try_from(events.len()).ok()?;
+        let plan = Plan::of(lowered, &tables, &selection, null_event).ok()?;
+        Some(Self {
+            tables,
+            events,
+            null_event,
+            plan,
+        })
+    }
+}
+
+/// A plan of rows ([`EffectPlan`](crate::effect_plan::EffectPlan)) spelled
+/// for a template, by the ids and names the template declares: the keys
+/// [`rust_compiled_machine`] lists, which the Rust and the C11 templates both
+/// print (docs/adr/0168, step 8), and for each state the states active while
+/// it is the atomic one (`active`).
+fn rows_machine(
+    lowered: &SCXMLModel,
+    tables: &crate::document_tables::DocumentTables,
+    plan: &crate::effect_plan::EffectPlan,
+    events: &[&str],
+    null_event: u16,
+) -> Option<serde_json::Value> {
+    use crate::effect_plan::{Effect, PlanCell};
 
     let id = |state: u16| tables.states[usize::from(state)].id.as_str();
     let acts = CompiledActs {
         lowered,
-        tables: &tables,
+        tables,
         finals: &plan.finals,
         invoking: &plan.invoking,
     };
@@ -3350,11 +3408,15 @@ fn rust_compiled_machine(model: &SCXMLModel, lowered: &SCXMLModel) -> Option<ser
                 .find(|cell| cell.event == null_event)
                 .map(&candidates_of)
                 .unwrap_or_default();
+            // The states active while it is the atomic one: it and its
+            // ancestors, in exit order, each by its id.
+            let active: Vec<&str> = state.stop_exits.iter().map(|&s| id(s)).collect();
             serde_json::json!({
                 "id": id(state.state),
                 "cells": cells,
                 "eventless": eventless,
                 "stop_exits": exit_chain(&state.stop_exits),
+                "active": active,
             })
         })
         .collect();
@@ -5239,6 +5301,80 @@ fn c11_saves(model: &SCXMLModel) -> bool {
     !model.needs_script_engine
 }
 
+/// The machine of a document of the class the C11 backend prints as its own
+/// transitions beside its tables (docs/adr/0168, step 8): the plan
+/// [`CompiledPlan`] makes, spelled by [`rows_machine`] as the Rust
+/// template's is; `None` for a document outside the class, whose machine is
+/// its tables alone.
+///
+/// The class is the one the plan was first built for (docs/adr/0159, decision
+/// 1): a plan of rows whose machine keeps no time, completes no macrostep,
+/// raises no done event, keeps no done data and starts nothing, every
+/// `<final>` of it a child of the `<scxml>` element, and whose content is
+/// host calls alone ([`c11_runs_host_calls_alone`]). A machine that reads a
+/// typed payload (`carries_payload`) or holds a variable of the static data
+/// model (`holds_variables`) reads what the struct of its tables keeps, which
+/// the printed body keeps none of.
+fn c11_compiled_machine(
+    model: &SCXMLModel,
+    lowered: &SCXMLModel,
+    carries_payload: bool,
+    holds_variables: bool,
+) -> Option<serde_json::Value> {
+    use crate::document_tables::StateKind;
+    use crate::effect_plan::Plan;
+
+    if carries_payload || holds_variables {
+        return None;
+    }
+    let compiled = CompiledPlan::of(model, lowered)?;
+    let Plan::Rows(plan) = &compiled.plan else {
+        return None;
+    };
+    let reacts = !plan.keeps_time
+        && !plan.macrostep
+        && plan.finals.is_empty()
+        && !plan.keeps_done_data
+        && plan.invoking.is_empty();
+    let ends_at_the_top = compiled
+        .tables
+        .states
+        .iter()
+        .all(|row| row.kind != StateKind::Final || row.parent.is_none());
+    if !reacts || !ends_at_the_top || !c11_runs_host_calls_alone(lowered) {
+        return None;
+    }
+    rows_machine(
+        lowered,
+        &compiled.tables,
+        plan,
+        &compiled.events,
+        compiled.null_event,
+    )
+}
+
+/// Whether every statement of `lowered`'s content is an `<sce:action>` call,
+/// which the C11 printed body runs through the call site the backend lowered
+/// for it (`Action::native_action_rendered`), and every guard of it is one the
+/// build decided (`Transition::cond_constant`): what a body that keeps no
+/// variable, no queue and no payload can run (docs/adr/0168, step 8).
+fn c11_runs_host_calls_alone(lowered: &SCXMLModel) -> bool {
+    let decided = lowered
+        .states
+        .values()
+        .flat_map(|state| &state.transitions)
+        .all(|transition| {
+            transition.cond.is_empty()
+                || (transition.native_guard.is_empty() && transition.cond_constant.is_some())
+        });
+    let calls = lowered
+        .content_blocks()
+        .iter()
+        .flat_map(|block| block.actions())
+        .all(|action| action.action_type == "native_action");
+    decided && calls
+}
+
 fn render_c11(
     env: &mut Environment,
     model: &SCXMLModel,
@@ -5483,6 +5619,15 @@ fn render_c11(
         .copied()
         .map(RuntimeRequirement::wire_name)
         .collect();
+    // docs/adr/0168, step 8: a document of the class is printed as its own
+    // transitions beside its tables, from the plan of its effects; any other
+    // is printed over its tables alone.
+    let compiled = c11_compiled_machine(
+        model,
+        &model_lowered,
+        payload.active,
+        !static_lowering.fields.is_empty(),
+    );
     model_lowered.into_artifact_coordinates();
     let model_val = minijinja::Value::from_serialize(&model_lowered);
     let license_val = minijinja::Value::from_serialize(license_config());
@@ -5506,6 +5651,7 @@ fn render_c11(
         native_actions_interface => &native.interface_name,
         native_action_ops => &native.operation_names,
         csym_prefix => &csym_prefix,
+        compiled => minijinja::Value::from_serialize(&compiled),
         data_slot => &data_slot,
         host_invoker_defs => &host_invoker.defs,
         // docs/adr/0055: the wire writer a result's optional field is written
@@ -5568,6 +5714,7 @@ fn render_c11(
         native_actions_interface => &native.interface_name,
         native_action_ops => &native.operation_names,
         csym_prefix => &csym_prefix,
+        compiled => minijinja::Value::from_serialize(&compiled),
         data_slot => &data_slot,
         host_invocation_peak => crate::host_processor_analyzer::host_invocation_peak(model),
         host_invoker_decls => &host_invoker.decls,
@@ -10833,5 +10980,171 @@ mod tests {
                 "Candidate::new(TransitionId(0))"
             ])
         );
+    }
+
+    /// A document whose content is host calls alone, with no eventless
+    /// transition and its one `<final>` a child of the `<scxml>`: the compiled
+    /// class of the C11 backend (docs/adr/0168, step 8).
+    const C11_HOST_CALLS_SCXML: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext" version="1.0" initial="idle" datamodel="null">
+  <state id="idle">
+    <onentry><sce:action name="note_idle" effect="notice"/></onentry>
+    <transition event="open" target="busy"><sce:action name="dial" effect="notice"/></transition>
+  </state>
+  <state id="busy" initial="inner">
+    <onexit><sce:action name="hang_up" effect="notice"/></onexit>
+    <transition event="close" target="done"/>
+    <state id="inner"/>
+  </state>
+  <final id="done"/>
+</scxml>"#;
+
+    /// The header and the source C11 writes of `content`, a machine named `brake`.
+    fn c11_machine_of(content: &str) -> (String, String) {
+        let mut model = parse(content);
+        crate::analyzer::analyze(&mut model, "");
+        let output =
+            generate_c11(&model, &crate::find_template_base(), "compiled", None).expect("c11");
+        let file = |suffix: &str| {
+            output
+                .files
+                .iter()
+                .find(|(name, _)| name.ends_with(suffix))
+                .map(|(_, text)| text.clone())
+                .unwrap_or_else(|| panic!("no file ending {suffix}"))
+        };
+        (file("compiled_sm.h"), file("compiled_sm.c"))
+    }
+
+    /// docs/adr/0168, step 8, and docs/adr/0159, decision 4: a document of the
+    /// class is printed a second time as its own transitions, and the alias a
+    /// host builds against names that form; its host calls are the ones the
+    /// tables' machine makes, written by the same `emit_action`, and the
+    /// question of which state is active is answered from the atomic state.
+    /// Red if `render_c11` stops handing the templates the plan, or the
+    /// class refuses a document of host calls.
+    #[test]
+    fn c11_prints_a_document_of_host_calls_as_its_own_transitions() {
+        let (header, source) = c11_machine_of(C11_HOST_CALLS_SCXML);
+        for declared in [
+            "#define BRAKE_FORM SCE_MACHINE_FORM_COMPILED",
+            "} brake_compiled_t;",
+            "typedef brake_compiled_t brake_machine_t;",
+            "#define brake_machine_init_with_actions brake_compiled_init_with_actions",
+            "#define brake_machine_process_event brake_compiled_process_event",
+        ] {
+            assert!(header.contains(declared), "`{declared}` in:\n{header}");
+        }
+        assert!(
+            source.contains(
+                "SCE_SM_FN void brake_compiled_process_event(brake_compiled_t *sm, brake_event_t event) {"
+            ),
+            "{source}"
+        );
+        assert!(
+            source.contains("return s == BRAKE_STATE_INNER || s == BRAKE_STATE_BUSY;"),
+            "the states active under `inner`:\n{source}"
+        );
+        // Each call is written once for the tables' hooks and once for the
+        // printed machine's content.
+        for act in [
+            "sm->actions.note_idle(",
+            "sm->actions.dial(",
+            "sm->actions.hang_up(",
+        ] {
+            assert!(
+                source.matches(act).count() >= 2,
+                "`{act}` in both forms:\n{source}"
+            );
+        }
+    }
+
+    /// docs/adr/0168, step 8: a document outside the C11 compiled class is its
+    /// tables' machine alone, which its alias names, and whose
+    /// `_machine_process_event` raises the event and steps the machine: one
+    /// that raises an event, one with an eventless transition, and one whose
+    /// `<final>` is a child of a compound state. Red if the class stops
+    /// refusing any of them.
+    #[test]
+    fn c11_prints_a_document_outside_the_class_over_its_tables_alone() {
+        let outside = [
+            (
+                "a raise",
+                r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" initial="a" datamodel="null">
+  <state id="a">
+    <onentry><raise event="go"/></onentry>
+    <transition event="go" target="b"/>
+  </state>
+  <state id="b"/>
+</scxml>"#,
+            ),
+            (
+                "an eventless transition",
+                r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" initial="a" datamodel="null">
+  <state id="a"><transition target="b"/></state>
+  <state id="b"><transition event="back" target="a"/></state>
+</scxml>"#,
+            ),
+            (
+                "a nested final",
+                r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" initial="p" datamodel="null">
+  <state id="p" initial="f">
+    <final id="f"/>
+    <transition event="done.state.p" target="q"/>
+  </state>
+  <state id="q"/>
+</scxml>"#,
+            ),
+        ];
+        for (what, content) in outside {
+            let (header, source) = c11_machine_of(content);
+            for declared in [
+                "#define BRAKE_FORM SCE_MACHINE_FORM_TABLES",
+                "typedef brake_t brake_machine_t;",
+                "SCE_C_UNUSED static inline void brake_machine_process_event(brake_t *sm, brake_event_t event) {",
+            ] {
+                assert!(header.contains(declared), "{what}: `{declared}` in:\n{header}");
+            }
+            assert!(
+                !header.contains("brake_compiled_t") && !source.contains("brake_compiled_"),
+                "{what}: a printed machine outside the class"
+            );
+        }
+    }
+
+    /// docs/adr/0168, step 8: the plan the C11 template prints names, for each
+    /// atomic state, the states active while it is the one the run is in, in
+    /// exit order; a document that reads a typed payload or holds a variable
+    /// of the static data model is outside the class, whatever its plan. Red
+    /// if `rows_machine` stops listing `active`, or the class stops refusing
+    /// either.
+    #[test]
+    fn c11_compiled_machine_names_the_states_active_under_each_atomic_one() {
+        let mut model = parse(
+            r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" initial="idle" datamodel="null">
+  <state id="idle"><transition event="open" target="busy"/></state>
+  <state id="busy" initial="inner">
+    <transition event="close" target="idle"/>
+    <state id="inner"><transition event="deeper" target="deep"/></state>
+    <state id="mid" initial="deep"><state id="deep"/></state>
+  </state>
+</scxml>"#,
+        );
+        crate::analyzer::analyze(&mut model, "");
+        let compiled = c11_compiled_machine(&model, &model, false, false).expect("of the class");
+        let active = |id: &str| {
+            compiled["states"]
+                .as_array()
+                .expect("states")
+                .iter()
+                .find(|state| state["id"] == id)
+                .map(|state| state["active"].clone())
+                .unwrap_or_else(|| panic!("no state `{id}` in {compiled}"))
+        };
+        assert_eq!(active("idle"), serde_json::json!(["idle"]));
+        assert_eq!(active("inner"), serde_json::json!(["inner", "busy"]));
+        assert_eq!(active("deep"), serde_json::json!(["deep", "mid", "busy"]));
+        assert!(c11_compiled_machine(&model, &model, true, false).is_none());
+        assert!(c11_compiled_machine(&model, &model, false, true).is_none());
     }
 }

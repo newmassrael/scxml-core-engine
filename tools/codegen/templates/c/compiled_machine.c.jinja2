@@ -1,0 +1,321 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
+
+{# docs/adr/0168, step 8: a document of the class the C11 backend prints as its
+   own transitions (`c11_compiled_machine` in sce-build/src/generator.rs) is
+   printed a second time, below the machine over its tables: a function per
+   effect the plan of its effects names, and the selection as one switch on the
+   atomic state and the event, the twin of the Rust template's
+   (rust/compiled_machine.rs.jinja2). `compiled` is the plan, spelled by
+   `rows_machine`; a document outside the class prints nothing here.
+
+   Included at the end of state_machine.c.jinja2, after every function of the
+   tables' machine, and read in its context: each state's content is written by
+   the `emit_action` that writes the tables' hooks, a guard by the
+   `guard_condition` the tables' `first_enabled_transition` asks, and a host's
+   act table is judged by the `host_actions_accepted` every start of the tables'
+   machine calls, so the two forms cannot run two different statements, take a
+   transition under two answers or start under two judgements. The class runs
+   `<sce:action>` calls alone, so every statement `emit_action` writes here is
+   the call site the backend lowered, through `sm->actions`, which the printed
+   machine holds as the tables' machine does.
+
+   Every helper is `SCE_C_UNUSED`: an effect class's function is written whether
+   or not a start or a selection reaches it, and the machine compiles under
+   `-Werror=unused-function`. Each one names `sm` as used: a chain or a path
+   may call nothing, and some lanes compile the machine under `-Wextra`. #}
+{% set _t = csym_prefix ~ model.name %}
+{% set _u = csym_prefix | upper ~ model.name | upper %}
+{% if compiled %}
+
+/* ── docs/adr/0168: the machine printed as its own transitions ─────── */
+{% for function in compiled.enter %}
+
+/* The entry of `{{ function.id }}`: its <onentry> blocks, in document order. */
+SCE_SM_FN static SCE_C_UNUSED void compiled_enter_{{ function.number }}({{ _t }}_compiled_t *sm) {
+    (void)sm;
+{% for block in model.states[function.id].on_entry_blocks %}
+{% set block_flow = namespace(ended=false) %}
+{% for action in block %}
+{% if not block_flow.ended %}
+    {{ emit_action(action, flow=block_flow) }}
+{% endif %}
+{% endfor %}
+{% endfor %}
+}
+{% endfor %}
+{% for function in compiled.initial %}
+
+/* The content of `{{ function.id }}`'s <initial> transition, run when it is entered by default. */
+SCE_SM_FN static SCE_C_UNUSED void compiled_initial_{{ function.number }}({{ _t }}_compiled_t *sm) {
+    (void)sm;
+{% set block_flow = namespace(ended=false) %}
+{% for action in model.states[function.id].initial_transition_actions %}
+{% if not block_flow.ended %}
+    {{ emit_action(action, flow=block_flow) }}
+{% endif %}
+{% endfor %}
+}
+{% endfor %}
+{% for function in compiled.exit %}
+
+/* The exit of `{{ function.id }}`: its <onexit> blocks, in document order. */
+SCE_SM_FN static SCE_C_UNUSED void compiled_exit_{{ function.number }}({{ _t }}_compiled_t *sm) {
+    (void)sm;
+{% for block in model.states[function.id].on_exit_blocks %}
+{% set block_flow = namespace(ended=false) %}
+{% for action in block %}
+{% if not block_flow.ended %}
+    {{ emit_action(action, flow=block_flow) }}
+{% endif %}
+{% endfor %}
+{% endfor %}
+}
+{% endfor %}
+{% for function in compiled.contents %}
+
+/* The content of `{{ function.source }}`'s transition {{ function.index }}. */
+SCE_SM_FN static SCE_C_UNUSED void compiled_content_{{ function.number }}({{ _t }}_compiled_t *sm) {
+    (void)sm;
+{% set block_flow = namespace(ended=false) %}
+{% for action in model.states[function.source].transitions[function.index].actions %}
+{% if not block_flow.ended %}
+    {{ emit_action(action, flow=block_flow) }}
+{% endif %}
+{% endfor %}
+}
+{% endfor %}
+{% for function in compiled.guards %}
+
+/* The guard of `{{ function.source }}`'s transition {{ function.index }}. */
+SCE_SM_FN static SCE_C_UNUSED bool compiled_guard_{{ function.number }}(const {{ _t }}_compiled_t *sm) {
+    (void)sm;
+    return {{ guards.guard_condition(model.states[function.source].transitions[function.index], _t, model.history_states | list) }};
+}
+{% endfor %}
+{% for chain in compiled.exit_chains %}
+
+SCE_SM_FN static SCE_C_UNUSED void compiled_exits_{{ loop.index0 }}({{ _t }}_compiled_t *sm) {
+    (void)sm;
+{% for exit in chain %}
+    compiled_exit_{{ exit }}(sm);
+{% endfor %}
+}
+{% endfor %}
+{% for path in compiled.entry_paths %}
+
+SCE_SM_FN static SCE_C_UNUSED void compiled_entries_{{ loop.index0 }}({{ _t }}_compiled_t *sm) {
+    (void)sm;
+{% for entry in path %}
+{% if entry.enter %}
+    compiled_enter_{{ entry.state }}(sm);
+{% endif %}
+{% if entry.initial %}
+    compiled_initial_{{ entry.state }}(sm);
+{% endif %}
+{% endfor %}
+}
+{% endfor %}
+{% for effect in compiled.effects %}
+
+/* §scxml-D-microstepProcedure: what taking a transition of this effect class does, from
+   the atomic state it is taken in: exitStates, executeTransitionContent and
+   enterStates, the calls the plan names and nothing between them. A run that
+   enters a top-level <final> ends there and is exited, as
+   §scxml-D-exitInterpreter exits it. */
+SCE_SM_FN static SCE_C_UNUSED void compiled_effect_{{ loop.index0 }}({{ _t }}_compiled_t *sm) {
+{% if effect.exits is not none %}
+    compiled_exits_{{ effect.exits }}(sm);
+{% endif %}
+{% if effect.content is not none %}
+    compiled_content_{{ effect.content }}(sm);
+{% endif %}
+{% if effect.entries is not none %}
+    compiled_entries_{{ effect.entries }}(sm);
+{% endif %}
+    sce_compiled_run_enter(&sm->run, (uint32_t){{ _u }}_STATE_{{ effect.next | to_c11_upper_ident }});
+{% if effect.ends %}
+    sce_compiled_run_end_in(&sm->run, (uint32_t){{ _u }}_STATE_{{ effect.next | to_c11_upper_ident }});
+{% if effect.end_exits is not none %}
+    compiled_exits_{{ effect.end_exits }}(sm);
+{% endif %}
+    sce_compiled_run_exit(&sm->run);
+{% endif %}
+}
+{% endfor %}
+
+/* §scxml-D-interpret: the start. The host's act table is judged before anything
+   is touched, as the tables' machine judges it, and the initial configuration
+   is entered by the effect of the document's initial transition. */
+{% if has_native_actions %}
+SCE_SM_FN static {{ init_rc }} compiled_start({{ _t }}_compiled_t *sm, const {{ native_actions_interface }} *actions{% if has_native_duties %}, bool accept_simulated{% endif %}) {
+    if (!host_actions_accepted(actions{% if has_native_duties %}, accept_simulated{% endif %})) {
+        return {{ _u }}_START_HOST_ACTIONS_INCOMPLETE;
+    }
+    memset(sm, 0, sizeof(*sm));
+    sm->actions = *actions;
+{% else %}
+SCE_SM_FN static {{ init_rc }} compiled_start({{ _t }}_compiled_t *sm) {
+    memset(sm, 0, sizeof(*sm));
+{% endif %}
+    sce_compiled_run_start(&sm->run);
+    compiled_effect_{{ compiled.initial_effect }}(sm);
+    return {{ _u }}_START_OK;
+}
+
+{% if has_native_actions %}
+SCE_SM_FN {{ init_rc }} {{ _t }}_compiled_init_with_actions({{ _t }}_compiled_t *sm, const {{ native_actions_interface }} *actions) {
+    return compiled_start(sm, actions{% if has_native_duties %}, false{% endif %});
+}
+{% if takes_simulated_host %}
+
+/* docs/adr/0038: the same start, with the refusal of a table that says
+   `SCE_ACTION_SIMULATES` lifted, as `_init_with_simulated_actions` lifts it. */
+SCE_SM_FN {{ init_rc }} {{ _t }}_compiled_init_with_simulated_actions({{ _t }}_compiled_t *sm, const {{ native_actions_interface }} *actions) {
+    return compiled_start(sm, actions, true);
+}
+{% endif %}
+{% else %}
+SCE_SM_FN {{ init_rc }} {{ _t }}_compiled_init({{ _t }}_compiled_t *sm) {
+    return compiled_start(sm);
+}
+{% endif %}
+
+/* §scxml-D-mainEventLoop: take `event`, which carries no data, as the tables'
+   machine takes it off its external queue: the first candidate of the atomic
+   state's cell for it whose guard holds, told to the observer, then its effect.
+   An event no transition takes is counted as discarded, and one handed to a run
+   that is not running as unseen, as the tables' machine counts them. */
+SCE_SM_FN void {{ _t }}_compiled_process_event({{ _t }}_compiled_t *sm, {{ _t }}_event_t event) {
+    if (!sm->run.running) {
+        sce_compiled_run_refuse(&sm->run, (uint32_t)event);
+        return;
+    }
+    switch (({{ _t }}_state_t)sm->run.current) {
+{% for state in compiled.states %}
+{% if state.cells %}
+    case {{ _u }}_STATE_{{ state.id | to_c11_upper_ident }}:
+        switch (event) {
+{% for cell in state.cells %}
+{% if not cell.null %}
+        case {{ _u }}_EVENT_{{ cell.event | to_c11_upper_ident }}:
+{% set taken = namespace(always=false) %}
+{% for candidate in cell.candidates %}
+{% if not taken.always %}
+{% if candidate.guarded %}
+            if (compiled_guard_{{ candidate.transition }}(sm)) {
+#if {{ _u }}_COMPILED_TRANSITION_OBSERVER
+                {{ _t }}_compiled_observe_transition(sm, {{ _u }}_STATE_{{ candidate.source | to_c11_upper_ident }}, {{ candidate.index }}u);
+#endif
+                compiled_effect_{{ candidate.effect }}(sm);
+                return;
+            }
+{% else %}
+{% set taken.always = true %}
+#if {{ _u }}_COMPILED_TRANSITION_OBSERVER
+            {{ _t }}_compiled_observe_transition(sm, {{ _u }}_STATE_{{ candidate.source | to_c11_upper_ident }}, {{ candidate.index }}u);
+#endif
+            compiled_effect_{{ candidate.effect }}(sm);
+            return;
+{% endif %}
+{% endif %}
+{% endfor %}
+{% if not taken.always %}
+            break;
+{% endif %}
+{% endif %}
+{% endfor %}
+        default:
+            break;
+        }
+        break;
+{% endif %}
+{% endfor %}
+    default:
+        break;
+    }
+    sce_compiled_run_discard(&sm->run, (uint32_t)event);
+}
+
+/* §scxml-D-exitInterpreter: a run the host stops exits every active state, the
+   atomic state first, and takes no event after. A run that ended was exited
+   when it ended. */
+SCE_SM_FN void {{ _t }}_compiled_stop({{ _t }}_compiled_t *sm) {
+    if (sm->run.running) {
+        switch (({{ _t }}_state_t)sm->run.current) {
+{% for state in compiled.states %}
+{% if state.stop_exits is not none %}
+        case {{ _u }}_STATE_{{ state.id | to_c11_upper_ident }}:
+            compiled_exits_{{ state.stop_exits }}(sm);
+            break;
+{% endif %}
+{% endfor %}
+        default:
+            break;
+        }
+    }
+    sce_compiled_run_exit(&sm->run);
+}
+
+/* Nothing to release: the printed machine holds no session and no child. */
+SCE_SM_FN void {{ _t }}_compiled_destroy({{ _t }}_compiled_t *sm) {
+    (void)sm;
+}
+
+/* §scxml-3.2: whether `s` is active: the atomic state the run is in or one of
+   its ancestors, while it runs. A run that ended or was stopped has exited every
+   state, as the tables' machine's empty configuration says. */
+SCE_SM_FN bool {{ _t }}_compiled_in_state(const {{ _t }}_compiled_t *sm, {{ _t }}_state_t s) {
+    if (!sm->run.running) {
+        return false;
+    }
+    switch (({{ _t }}_state_t)sm->run.current) {
+{% for state in compiled.states %}
+    case {{ _u }}_STATE_{{ state.id | to_c11_upper_ident }}:
+        return {% for active in state.active %}{% if not loop.first %} || {% endif %}s == {{ _u }}_STATE_{{ active | to_c11_upper_ident }}{% endfor %};
+{% endfor %}
+    default:
+        return false;
+    }
+}
+
+SCE_SM_FN bool {{ _t }}_compiled_is_in_final_state(const {{ _t }}_compiled_t *sm) {
+    return sm->run.has_terminal_state;
+}
+
+SCE_SM_FN bool {{ _t }}_compiled_terminal_state(const {{ _t }}_compiled_t *sm, {{ _t }}_state_t *out) {
+    if (!sm->run.has_terminal_state) {
+        return false;
+    }
+    *out = ({{ _t }}_state_t)sm->run.terminal_state;
+    return true;
+}
+
+SCE_SM_FN bool {{ _t }}_compiled_ended_in(const {{ _t }}_compiled_t *sm, {{ _t }}_state_t s) {
+    return sm->run.has_terminal_state && sm->run.terminal_state == (uint32_t)s;
+}
+
+SCE_SM_FN uint32_t {{ _t }}_compiled_discarded_external_events(const {{ _t }}_compiled_t *sm) {
+    return sm->run.discarded_external_events;
+}
+
+SCE_SM_FN bool {{ _t }}_compiled_last_discarded_event(const {{ _t }}_compiled_t *sm, {{ _t }}_event_t *out) {
+    if (!sm->run.has_discarded_event) {
+        return false;
+    }
+    *out = ({{ _t }}_event_t)sm->run.last_discarded_event;
+    return true;
+}
+
+SCE_SM_FN uint32_t {{ _t }}_compiled_unseen_external_events(const {{ _t }}_compiled_t *sm) {
+    return sm->run.unseen_external_events;
+}
+
+SCE_SM_FN bool {{ _t }}_compiled_last_unseen_event(const {{ _t }}_compiled_t *sm, {{ _t }}_event_t *out) {
+    if (!sm->run.has_unseen_event) {
+        return false;
+    }
+    *out = ({{ _t }}_event_t)sm->run.last_unseen_event;
+    return true;
+}
+{% endif %}
