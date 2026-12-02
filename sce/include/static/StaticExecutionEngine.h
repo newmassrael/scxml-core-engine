@@ -1400,6 +1400,12 @@ private:
             return false;
         }
         turnNowMs_ = clock_->elapsedMs();
+        // docs/adr/0172, D2 and D3: a policy whose machine reads its host's inputs or
+        // the turn's instant takes its sample here, once as the turn opens, at the
+        // reading every deadline of the turn is judged against.
+        if constexpr (SCE::Core::HasOpenTurnTrait<StatePolicy>::value) {
+            policy_.openTurn(*turnNowMs_);
+        }
         return true;
     }
 
