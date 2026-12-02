@@ -669,6 +669,51 @@ takes the same plan next, then C++ and the others, each in a landing of its own 
 own measurement on the footprint probe. The plan is one producer for all of them (decision 2), so a backend prints and
 does not decide.
 
+#### C11, as built (2026-12-02)
+
+Recorded as built, before its measurement; it states no verdict. It is step 8's C11 part for the class the plan was
+first built for (ADR 0159, decision 1); stage 2's steps and stage 3 are not built for C11.
+
+- **The class.** `c11_compiled_machine` (`sce-build/src/generator.rs`) prints a document as its own transitions when
+  its plan is one of rows (`Plan::Rows`) whose machine keeps no time, completes no macrostep, raises no done event,
+  keeps no done data and starts nothing; every `<final>` of it is a child of the `<scxml>`; every statement of its
+  content is an `<sce:action>` call and every guard one the build decided (`c11_runs_host_calls_alone`); and it
+  reads no typed payload and holds no variable of the static data model. A guard the build did not decide and a
+  variable are read from the struct of the tables' machine, which the printed machine keeps none of, so they wait
+  for the steps that give the printed machine what they read.
+- **One plan.** `CompiledPlan::of` makes the tables, the numbered events and the plan once, for the Rust and the C11
+  backends; `rows_machine` spells a plan of rows for either template and lists for each state the states active
+  while it is the atomic one (`active`), from which C11's `_in_state` answers. The Rust template does not read the
+  added key, so its printed text is the same.
+- **The printed machine.** `tools/codegen/templates/c/compiled_machine.c.jinja2` and `compiled_machine.h.jinja2`,
+  included by the machine's templates, print `<machine>_compiled_t` beside `<machine>_t`: the host's act table and a
+  run (`sce_compiled_run_t`, `backends/c/runtime/include/sce/compiled.h`) of the atomic state, whether it runs, the
+  top-level `<final>` it ended in and the counts of discarded and unseen events. There is a function per
+  `<onentry>`, `<onexit>`, `<initial>` content, transition content and guard, one per distinct exit chain and entry
+  path and one per effect class, and `_compiled_process_event` is one `switch` on the atomic state and the event.
+  The content is written by the `emit_action` that writes the tables' hooks, a guard by `guard_condition`
+  (`c/guard_macros.jinja2`), which `first_enabled_transition` now asks too, and the act table is judged by
+  `host_actions_accepted`, which every start of the tables' machine now calls: the two forms share every
+  statement, guard and judgement. The printed machine's observer is `<machine>_compiled_observe_transition`, under
+  `<MACHINE>_COMPILED_TRANSITION_OBSERVER`, whose default is the tables' machine's switch.
+- **The one name** (ADR 0159, decision 4). Every machine defines `<MACHINE>_FORM` (`SCE_MACHINE_FORM_COMPILED` or
+  `SCE_MACHINE_FORM_TABLES`) and `<machine>_machine_t` with its functions, as macros onto the form the class
+  decides. The tables' form's `_machine_process_event` is a `static inline` of the header that raises the event and
+  steps, so a machine outside the class gains no function an image links unless its host names it; inside the class
+  the printed functions are `SCE_C_UNUSED` statics.
+- **A defect found on the way.** The C11 tables' machine took an event handed to a run its host had stopped off its
+  queue and counted it as discarded, where the Rust engine counts it as unseen. Its main loop now ends a stopped run
+  as it ends one at a top-level `<final>` (`test_unseen_event_is_reported.c`, with a mutation case).
+- **The proof.** `backends/c/tests/integration/test_a_compiled_machine_runs_as_its_engine_does.c` drives both forms of
+  `reactive_session`, `flat_lifecycle` and `nested_lifecycle` side by side, the tables' machine as the oracle:
+  every event from every configuration the tables' machine reaches, then eight seeded runs of events, stops and new
+  starts, compared after every call on the host calls in order, the transitions observed, the active states, the
+  end and the discarded and unseen counts with their last events. The build-time proof is the plan's, which the
+  Rust backend shares (`sce-build/tests/the_effect_plan_does_what_the_class_walker_does.rs`).
+- **Not built for C11.** Stage 2's steps (payload guards, the data model's content and delayed sends, internal
+  events and eventless transitions, done events and `<donedata>`, invokes) and stage 3: a document that needs one
+  is printed over its tables alone, as before. The C11 measurement on the footprint probe is owed.
+
 ### 5. What is not a form of its own
 
 The interpreter keeps its shell per machine as it is now. Making the table engine smaller is not on any axis of a
