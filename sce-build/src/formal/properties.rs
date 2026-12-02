@@ -574,6 +574,13 @@ impl PropertiesModule {
 /// translation, every property refused, or what of the exploration is not as
 /// the machine is.
 pub fn write(documents: &Documents) -> Result<PropertiesModule, FormalError> {
+    write_meeting(documents, &[])
+}
+
+/// The module of `documents`' properties as [`write`] writes it, with the
+/// history variable `met` keeping each kind of goal of `met` where it names
+/// any (docs/adr/0156, D16): the module paths are chosen over.
+pub fn write_meeting(documents: &Documents, met: &[Met]) -> Result<PropertiesModule, FormalError> {
     let machine_label = documents.machine.path.display().to_string();
     let (machine, facts) = document_model::write_with_facts(
         &documents.machine.model,
@@ -853,6 +860,7 @@ pub fn write(documents: &Documents) -> Result<PropertiesModule, FormalError> {
         recurring: &recurring,
         statements: &statements,
         refinement: refined.as_ref(),
+        met,
     });
     Ok(PropertiesModule {
         machine,
@@ -972,6 +980,79 @@ struct ModuleParts<'a> {
     statements: &'a str,
     /// The refinement the properties declare, written (docs/adr/0156, D6).
     refinement: Option<&'a refinement::Written>,
+    /// The kinds of goal the steps are kept by, where paths are chosen
+    /// (docs/adr/0156, D16); none where the properties are judged.
+    met: &'a [Met],
+}
+
+/// A kind of goal a path of the machine is chosen to meet (docs/adr/0156,
+/// D16), each kept by a field of the properties module's history variable
+/// `met`: what the steps since the machine was last quiet met of it. A kind
+/// added here is a field more, and changes nothing of the others.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Met {
+    /// The rows of the transition table a step takes, by their numbers from 1
+    /// ([`PropertiesModule::rows`]).
+    Rows,
+}
+
+impl Met {
+    /// The field of `met` that keeps it.
+    pub fn field(self) -> &'static str {
+        match self {
+            Met::Rows => "rows",
+        }
+    }
+
+    /// What one step of the interpreter meets of it: a set, over the
+    /// variables after the step.
+    fn of_step(self) -> &'static str {
+        match self {
+            Met::Rows => "{told'.fired[i] : i \\in 1..Len(told'.fired)}",
+        }
+    }
+}
+
+/// The name of the predicate of the properties module that holds where the
+/// machine is quiet, written where paths are chosen (docs/adr/0156, D16): it
+/// has settled, or its session has ended. A lane's run of a path's inputs
+/// ends there, since each lane's harness runs the machine to rest after the
+/// last input.
+pub const QUIET: &str = "Quiet";
+
+/// A record of TLA+ with one field per kind of goal in `met`, each `value`.
+fn met_record(met: &[Met], value: impl Fn(Met) -> String) -> String {
+    let fields: Vec<String> = met
+        .iter()
+        .map(|kind| format!("{} |-> {}", kind.field(), value(*kind)))
+        .collect();
+    format!("[{}]", fields.join(", "))
+}
+
+/// The definitions that keep what the steps meet, where paths are chosen
+/// (docs/adr/0156, D16), and the conjunct of the initial predicate that
+/// starts `met` with nothing met: both empty where `met` names no kind of
+/// goal, so the module the properties judge reads is unchanged.
+fn meeting_text(met: &[Met]) -> (String, String) {
+    if met.is_empty() {
+        return (String::new(), String::new());
+    }
+    let step = met_record(met, |kind| kind.of_step().to_string());
+    let since = met_record(met, |kind| {
+        format!("met.{0} \\cup StepMeets.{0}", kind.field())
+    });
+    let nothing = met_record(met, |_| "{}".to_string());
+    let definitions = format!(
+        "\\* The machine is quiet: it has settled, or its session has ended. A\n\
+         \\* lane's run of the same inputs ends there (docs/adr/0156, D16).\n\
+         {QUIET} == Settled \\/ phase = \"end\"\n\n\
+         \\* What one step of the interpreter meets of each kind of goal.\n\
+         StepMeets == {step}\n\n\
+         \\* The step of the history variable met, which holds what the steps since\n\
+         \\* the machine was last quiet met: it takes every step and refuses none.\n\
+         Meet == met' = IF {QUIET} THEN StepMeets ELSE {since}\n\n"
+    );
+    (definitions, format!("\n    /\\ met = {nothing}"))
 }
 
 /// The text of the properties module.
@@ -1029,11 +1110,19 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
         .refinement
         .map(|written| written.variables.as_slice())
         .unwrap_or_default();
-    let history: Vec<&str> = ["taking", "obs", "before", "observers"]
+    let unchanged: Vec<&str> = ["taking", "obs", "before", "observers"]
         .into_iter()
         .chain(prophecies.iter().map(String::as_str))
         .collect();
-    let history = history.join(", ");
+    let unchanged = unchanged.join(", ");
+    // docs/adr/0156, D16: where paths are chosen, the history variable `met`
+    // keeps what the steps since the machine was last quiet met. An arrival
+    // takes a step of it too, so it is not among the variables one leaves.
+    let history = if parts.met.is_empty() {
+        unchanged.clone()
+    } else {
+        format!("{unchanged}, met")
+    };
     text.push_str(&format!(
         "VARIABLES {history}\n\n\
          pvars == <<vars, {history}>>\n\n\
@@ -1055,6 +1144,13 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
     } else {
         " /\\ Prophesy"
     };
+    let meet = if parts.met.is_empty() {
+        ""
+    } else {
+        " /\\ Meet"
+    };
+    let kept = format!("{kept}{meet}");
+    let (meeting, met_at_start) = meeting_text(parts.met);
     text.push_str(
         "\\* The interpreter is at rest: about to leave, or with no eventless\n\
          \\* transition enabled and nothing on its internal queue. A step that brings\n\
@@ -1072,6 +1168,7 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
          /\\ observers' = ObserversTaking(observers, taking')\n    \
          ELSE UNCHANGED <<obs, before, observers>>\n\n",
     );
+    text.push_str(&meeting);
     if let Some(written) = parts.refinement {
         text.push_str(&written.prophecies);
     }
@@ -1085,7 +1182,7 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
          /\\ taking = NoEvent\n    \
          /\\ obs = NoObservation\n    \
          /\\ observers = ObserversAtStart\n    \
-         /\\ before = [observation |-> NoObservation, observers |-> ObserversAtStart]\n{guessed}\n\
+         /\\ before = [observation |-> NoObservation, observers |-> ObserversAtStart]{met_at_start}\n{guessed}\n\
          \\* Each kind of step of the interpreter, by a name of its own: TLC names each\n\
          \\* step of a behaviour it reports by the action it took, and a scenario is\n\
          \\* read from those names (sce-build/src/formal/behaviour.rs).\n\
@@ -1109,8 +1206,8 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
     text.push_str(&format!(
         "\\* What the assumptions let come from outside.\n\
          Assumed(e) == {assumed}\n\n\
-         PArrive(e) == Arrive(e) /\\ Assumed(e) /\\ UNCHANGED <<{history}>>\n\n\
-         PDue(i) == Due(i) /\\ UNCHANGED <<{history}>>\n\n\
+         PArrive(e) == Arrive(e) /\\ Assumed(e){meet} /\\ UNCHANGED <<{unchanged}>>\n\n\
+         PDue(i) == Due(i){meet} /\\ UNCHANGED <<{unchanged}>>\n\n\
          \\* A delayed send comes due: one action, whose name TLC reports, since the\n\
          \\* sends it chooses among are a variable's.\n\
          PDueAny == \\E i \\in 1..Len(delayed) : PDue(i)\n\n\
@@ -2930,5 +3027,58 @@ mod tests {
             possible.contains("[][PossibleNext]_<<pvars, sce_holds>>"),
             "{possible}"
         );
+    }
+
+    /// docs/adr/0156, D16: the history variable `met` is written only where
+    /// paths are chosen, so the module the properties judge reads is the same
+    /// with or without them. Turns red if `write` writes `met`, if a step of
+    /// the interpreter, an arrival or a due send does not keep what it meets,
+    /// if `met` starts with something met or is not reset where the machine
+    /// is quiet, or if anything else of the module moves where it is written.
+    #[test]
+    fn the_paths_history_is_written_only_where_paths_are_chosen() {
+        let documents = documents(EVERY_FORM, true, EXPLORATION);
+        let judged = write(&documents).expect("the properties are written");
+        let chosen = write_meeting(&documents, &[Met::Rows]).expect("the paths' module is written");
+        for absent in ["observers, met", "Meet", QUIET] {
+            assert!(
+                !judged.text.contains(absent),
+                "the judged module writes {absent:?}:\n{}",
+                judged.text
+            );
+        }
+        for line in [
+            "VARIABLES taking, obs, before, observers, met",
+            "pvars == <<vars, taking, obs, before, observers, met>>",
+            "Quiet == Settled \\/ phase = \"end\"",
+            "StepMeets == [rows |-> {told'.fired[i] : i \\in 1..Len(told'.fired)}]",
+            "Meet == met' = IF Quiet THEN StepMeets ELSE [rows |-> met.rows \\cup StepMeets.rows]",
+            "    /\\ met = [rows |-> {}]",
+            "PStart == Start /\\ taking' = Taking /\\ Observe /\\ Meet",
+            "PEventless == Eventless /\\ taking' = Taking /\\ Observe /\\ Meet",
+            "PInternal == Internal /\\ taking' = Taking /\\ Observe /\\ Meet",
+            "PExternal == External /\\ taking' = Taking /\\ Observe /\\ Meet",
+            "PStop == Stop /\\ taking' = Taking /\\ Observe /\\ Meet",
+            "PArrive(e) == Arrive(e) /\\ Assumed(e) /\\ Meet /\\ UNCHANGED <<taking, obs, before, observers>>",
+            "PDue(i) == Due(i) /\\ Meet /\\ UNCHANGED <<taking, obs, before, observers>>",
+        ] {
+            assert!(
+                chosen.text.lines().any(|written| written == line),
+                "missing {line:?} in\n{}",
+                chosen.text
+            );
+        }
+        let (definitions, at_start) = meeting_text(&[Met::Rows]);
+        let unmet = chosen
+            .text
+            .replace(&definitions, "")
+            .replace(&at_start, "")
+            .replace(" /\\ Meet", "")
+            .replace("observers, met", "observers");
+        assert_eq!(
+            unmet, judged.text,
+            "the paths' module moves more than `met`"
+        );
+        assert_eq!(chosen.rows, judged.rows);
     }
 }
