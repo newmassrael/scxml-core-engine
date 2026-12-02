@@ -1,0 +1,115 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
+
+{# docs/adr/0168, step 8: the declarations of a machine printed as its own
+   transitions (compiled_machine.c.jinja2), for a document of the class, and for
+   every machine the one name a host builds against (docs/adr/0159, decision 4).
+   Included at the end of state_machine.h.jinja2, inside its `extern "C"`, and
+   read in its context (`init_rc`, `takes_simulated_host`). #}
+{% set _t = csym_prefix ~ model.name %}
+{% set _u = csym_prefix | upper ~ model.name | upper %}
+{% if compiled %}
+/* ── docs/adr/0168: the machine printed as its own transitions ─────── */
+/* This document is of the class the C11 backend prints as its own transitions
+   (docs/adr/0168, step 8): beside the machine over its tables above,
+   `{{ _t }}_compiled_t` is the same machine as a function per effect the plan of
+   its effects names, which keeps no configuration, no queue and no table: the
+   host it calls and its run (`sce_compiled_run_t`, sce/compiled.h). Each
+   function below answers what the function of the tables' machine of the same
+   name answers, for every event without data. */
+typedef struct {{ _t }}_compiled {
+{% if has_native_actions %}
+    /* The host that performs the document's acts, copied in by the start. */
+    {{ native_actions_interface }} actions;
+{% endif %}
+    sce_compiled_run_t run;
+} {{ _t }}_compiled_t;
+
+{% if has_native_actions %}
+/* The start: the act table judged as `_init_with_actions` judges it, before
+   `sm` is touched, then the initial configuration entered. */
+SCE_WARN_UNUSED
+{{ init_rc }} {{ _t }}_compiled_init_with_actions({{ _t }}_compiled_t *sm,
+                                  const {{ native_actions_interface }} *actions);
+{% if takes_simulated_host %}
+/* docs/adr/0038: the start of a host that says it only simulates the duties. */
+SCE_WARN_UNUSED
+{{ init_rc }} {{ _t }}_compiled_init_with_simulated_actions({{ _t }}_compiled_t *sm,
+                                  const {{ native_actions_interface }} *actions);
+{% endif %}
+{% else %}
+/* The start: the initial configuration entered. */
+SCE_WARN_UNUSED
+{{ init_rc }} {{ _t }}_compiled_init({{ _t }}_compiled_t *sm);
+{% endif %}
+/* Take `event`, which carries no data, as `_raise_external` and `_step` take it. */
+void {{ _t }}_compiled_process_event({{ _t }}_compiled_t *sm, {{ _t }}_event_t event);
+void {{ _t }}_compiled_stop({{ _t }}_compiled_t *sm);
+void {{ _t }}_compiled_destroy({{ _t }}_compiled_t *sm);
+bool {{ _t }}_compiled_in_state(const {{ _t }}_compiled_t *sm, {{ _t }}_state_t s);
+bool {{ _t }}_compiled_is_in_final_state(const {{ _t }}_compiled_t *sm);
+bool {{ _t }}_compiled_terminal_state(const {{ _t }}_compiled_t *sm, {{ _t }}_state_t *out);
+bool {{ _t }}_compiled_ended_in(const {{ _t }}_compiled_t *sm, {{ _t }}_state_t s);
+uint32_t {{ _t }}_compiled_discarded_external_events(const {{ _t }}_compiled_t *sm);
+bool {{ _t }}_compiled_last_discarded_event(const {{ _t }}_compiled_t *sm, {{ _t }}_event_t *out);
+uint32_t {{ _t }}_compiled_unseen_external_events(const {{ _t }}_compiled_t *sm);
+bool {{ _t }}_compiled_last_unseen_event(const {{ _t }}_compiled_t *sm, {{ _t }}_event_t *out);
+
+{# The observer of the printed machine, under a switch of its own whose default
+   is the tables' machine's, so a build that observes the machine observes both
+   forms, and one may observe either alone. #}
+#ifndef {{ _u }}_COMPILED_TRANSITION_OBSERVER
+#define {{ _u }}_COMPILED_TRANSITION_OBSERVER {{ _u }}_TRANSITION_OBSERVER
+#endif
+#if {{ _u }}_COMPILED_TRANSITION_OBSERVER
+/* Defined by the host, and called by the printed machine for each transition it
+   takes, by the row of its transition table, where `_observe_transition` is
+   called for it: after the selection and before the first exit. */
+void {{ _t }}_compiled_observe_transition(const {{ _t }}_compiled_t *sm,
+    {{ _t }}_state_t source, uint32_t index);
+#endif
+
+{% endif %}
+/* ── docs/adr/0159, decision 4: the one name a host builds against ──── */
+{# Every machine names its form and an alias of it, so a host writes
+   `<machine>_machine_t` and its functions once and is handed the printed
+   machine where the document is of the class and the tables' machine where it
+   is not: the document's class decides, and no build option does
+   (docs/adr/0168, decision 1). The tables' machine takes an event without data
+   through `_raise_external` and `_step`, which its alias's `_process_event`
+   calls in that order; inline here, so a host that does not name it pays for
+   none of it. #}
+#define {{ _u }}_FORM {{ 'SCE_MACHINE_FORM_COMPILED' if compiled else 'SCE_MACHINE_FORM_TABLES' }}
+{% set _form = (_t ~ '_compiled') if compiled else _t %}
+typedef {{ _form }}_t {{ _t }}_machine_t;
+{% if has_native_actions %}
+#define {{ _t }}_machine_init_with_actions {{ _form }}_init_with_actions
+{% if takes_simulated_host %}
+#define {{ _t }}_machine_init_with_simulated_actions {{ _form }}_init_with_simulated_actions
+{% endif %}
+{% else %}
+#define {{ _t }}_machine_init {{ _form }}_init
+{% endif %}
+{% if compiled %}
+#define {{ _t }}_machine_process_event {{ _t }}_compiled_process_event
+{% else %}
+SCE_C_UNUSED static inline void {{ _t }}_machine_process_event({{ _t }}_t *sm, {{ _t }}_event_t event) {
+    {{ _t }}_event_with_meta_t evt;
+    memset(&evt, 0, sizeof(evt));
+    evt.event = event;
+    {{ _t }}_raise_external(sm, &evt);
+    {{ _t }}_step(sm);
+}
+{% endif %}
+#define {{ _t }}_machine_stop {{ _form }}_stop
+#define {{ _t }}_machine_destroy {{ _form }}_destroy
+#define {{ _t }}_machine_in_state {{ _form }}_in_state
+#define {{ _t }}_machine_is_in_final_state {{ _form }}_is_in_final_state
+#define {{ _t }}_machine_terminal_state {{ _form }}_terminal_state
+#define {{ _t }}_machine_ended_in {{ _form }}_ended_in
+#define {{ _t }}_machine_discarded_external_events {{ _form }}_discarded_external_events
+#define {{ _t }}_machine_last_discarded_event {{ _form }}_last_discarded_event
+#define {{ _t }}_machine_unseen_external_events {{ _form }}_unseen_external_events
+#define {{ _t }}_machine_last_unseen_event {{ _form }}_last_unseen_event
+#define {{ _t }}_machine_observe_transition {{ _form }}_observe_transition
+

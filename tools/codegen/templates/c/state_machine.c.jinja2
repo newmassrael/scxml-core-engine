@@ -9169,6 +9169,7 @@ SCE_STATIC_ASSERT(sizeof("{{ test_component_invoke_type | escape_c }}") <= (size
                   "SCE_MAX_ID_LEN too small for the type of the test-component invoker");
 {% endif %}
 {% endif %}
+{% include 'c/compiled_machine.c.jinja2' %}
 {# docs/adr/0086, sections 8.6 (b) and (c): last, after every reason the source
    emits. A reason that quotes a sentence of the runtime is sized by the bound
    the runtime publishes, and so is a slot that holds the data a host hands an

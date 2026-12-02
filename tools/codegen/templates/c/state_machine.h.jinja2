@@ -64,6 +64,12 @@
 #include <stddef.h>
 
 #include "sce/types.h"
+{# docs/adr/0168 and docs/adr/0159, decision 4: every machine names its form
+   (`sce_machine_form_t`), and a machine printed as its own transitions keeps
+   its run in `sce_compiled_run_t`; the alias of the tables' machine zeroes the
+   event it hands `_raise_external` with the core's own `memset`. #}
+#include "sce/compiled.h"
+#include "sce/mem.h"
 {# SCE Accepted Subset §2.15: a record and an enum a machine declares are written
    to a saved state and read back by functions its saved header declares
    (`<name>_saved.h`, docs/adr/0110, D2), which includes the saved-state runtime;
@@ -3153,6 +3159,7 @@ typedef struct {{ csym_prefix }}{{ model.name }}_component {
 sce_test_component_machine_t *{{ csym_prefix }}{{ model.name }}_component_make({{ csym_prefix }}{{ model.name }}_component_t *component);
 
 {% endif %}
+{% include 'c/compiled_machine.h.jinja2' %}
 /* ── Compile-time invariants ──────────────────────────────────────── */
 /* docs/adr/0090: every event this session sends carries its location as an
    address of `SCE_MAX_URI_LEN` bytes, and whichever machine of the build
