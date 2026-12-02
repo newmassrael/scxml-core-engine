@@ -9681,15 +9681,23 @@ fn static_input(
                         reference.alias
                     ))
                 })?;
-            // C names a variant by a constant of its own, which carries the enum's name;
-            // every other language scopes it under its type.
+            // C, Go and Swift name a variant by an identifier that carries its type
+            // ([`StaticTarget::enum_variant`]); Python and Kotlin scope it under its
+            // type with a dot, Rust and C++ with `::`.
             let unsampled = match target.expr_target().language() {
-                Some(Language::C11) => first,
+                Some(Language::C11 | Language::Go | Language::Swift) => first,
+                Some(Language::Python | Language::Kotlin) => format!("{ty}.{first}"),
                 _ => format!("{ty}::{first}"),
             };
             (ty, unsampled)
         }
-        SceType::Bool => (target.scalar_type(held), "false".to_string()),
+        SceType::Bool => {
+            let unsampled = match target.expr_target().language() {
+                Some(Language::Python) => "False",
+                _ => "false",
+            };
+            (target.scalar_type(held), unsampled.to_string())
+        }
         _ => (target.scalar_type(held), "0".to_string()),
     };
     // A generated backend's host interface answers an input by a method named as the
@@ -16973,6 +16981,15 @@ impl StaticTarget for GoTarget<'_> {
     fn name(&self) -> &'static str {
         "Go"
     }
+    // The policy holds the turn's sample, which `OpenTurn` takes as the engine opens
+    // the turn (`sce.TurnOpener`, docs/adr/0172, D2 and D3): the instant in `sceNowMs`
+    // and each input in the field of its name of `sceInputs`.
+    fn turn_sample(&self) -> Option<TurnSamplePlaces> {
+        Some(TurnSamplePlaces {
+            instant: "p.sceNowMs",
+            inputs: "p.sceInputs",
+        })
+    }
     fn callee(&self, callee: &StaticCallee) -> Option<Callee> {
         Some(generated_callee(Language::Go, callee, self.import_root))
     }
@@ -18690,6 +18707,15 @@ impl StaticTarget for PythonTarget {
     }
     fn name(&self) -> &'static str {
         "Python"
+    }
+    // The policy holds the turn's sample, which `open_turn` takes as the engine opens
+    // the turn (`StatePolicy.open_turn`, docs/adr/0172, D2 and D3): the instant in
+    // `_sce_now_ms` and each input in the attribute of its name of `_sce_inputs`.
+    fn turn_sample(&self) -> Option<TurnSamplePlaces> {
+        Some(TurnSamplePlaces {
+            instant: "self._sce_now_ms",
+            inputs: "self._sce_inputs",
+        })
     }
     // A statement that fails raises, which leaves the block: the lines follow one another.
     fn in_sequence(&self, parts: &[String]) -> String {

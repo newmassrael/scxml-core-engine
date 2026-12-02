@@ -29,8 +29,11 @@ import (
 
 	sce "github.com/newmassrael/sce-go-runtime"
 	sceerrorreason "github.com/newmassrael/sce-go-runtime/generated/error_reason"
-{% if static_fields %}
+{% if static_fields or turn_sample %}
 	scealgorithm "github.com/newmassrael/sce-forge-runtime/algorithm"
+{% endif %}
+{% if turn_sample and (turn_sample.inputs | selectattr('ranged') | list) %}
+	"github.com/newmassrael/sce-forge-runtime/ranged"
 {% endif %}
 {% if model.test_component %}
 	{{ test_runtime }} "{{ test_runtime_path }}"
@@ -49,7 +52,7 @@ var (
 	// Why an error.* event is raised (sce:std/engine/error_reason,
 	// docs/adr/0106 #111); a machine that raises none still imports it.
 	_ = sceerrorreason.ErrorReasonExpressionFailed
-{% if static_fields %}
+{% if static_fields or turn_sample %}
 	_ scealgorithm.Failure
 {% endif %}
 )
@@ -845,6 +848,17 @@ func (p *{{ machine_name }}Policy) SetHistoryValue(history sce.HistoryID, states
 // ── SCE Accepted Subset 2.12: typed host-run invoke interface ──────────
 {{ host_invoker_interface }}
 {% endif %}
+{% if turn_sample and turn_sample.inputs %}
+// sceInputs{{ machine_name }} is what the host provided for each input as the
+// turn opened (docs/adr/0172, D2), asked once per turn, which every read of the
+// turn sees; a ranged input is held as its number.
+type sceInputs{{ machine_name }} struct {
+{% for input in turn_sample.inputs %}
+	{{ input.name }} {{ input.ty }}
+{% endfor %}
+}
+
+{% endif %}
 // ======================================================================
 // Policy struct
 // ======================================================================
@@ -941,6 +955,18 @@ type {{ machine_name }}Policy struct {
 {% endif %}
 	{{ field.name }} {{ field.ty }}
 {% endfor %}
+{% endif %}
+{% if turn_sample %}
+{% if turn_sample.reads_instant %}
+	// docs/adr/0172, D3: the clock reading the current turn opened at, which
+	// `_x.now_ms` reads, given by the engine as it opens the turn (OpenTurn).
+	sceNowMs uint64
+{% endif %}
+{% if turn_sample.inputs %}
+	// docs/adr/0172, D2: each input as the host held it when the current turn
+	// opened, read by every guard and expression of the turn.
+	sceInputs sceInputs{{ machine_name }}
+{% endif %}
 {% endif %}
 {% if model.needs_script_engine %}
 	// W3C SCXML B.1: Script engine handle (per-instance, Path B+ Q1=(d) Go=interface ref)
@@ -1070,6 +1096,15 @@ func New{{ machine_name }}Policy() {{ machine_name }}Policy {
 {% for field in static_fields %}
 		{{ field.name }}: {{ field.name }},
 {% endfor %}
+{% if turn_sample and turn_sample.inputs %}
+		// docs/adr/0172, D2: no input has a value before the first turn, which
+		// nothing reads; each holds a value of its type until then.
+		sceInputs: sceInputs{{ machine_name }}{
+{% for input in turn_sample.inputs %}
+			{{ input.name }}: {{ input.unsampled }},
+{% endfor %}
+		},
+{% endif %}
 {% if model.has_parallel_states or model.uses_in_predicate %}
 		activeStates: make([]{{ machine_name }}State, 0),
 {% endif %}
@@ -1372,6 +1407,24 @@ func (p *{{ machine_name }}Policy) IsParentSession(sessionID string) bool {
 // ======================================================================
 // StatePolicy interface implementation
 // ======================================================================
+{% if turn_sample %}
+
+var _ sce.TurnOpener = (*{{ machine_name }}Policy)(nil)
+
+// OpenTurn takes the turn's sample as the engine opens the turn (sce.TurnOpener,
+// docs/adr/0172, D2 and D3), from the clock reading every deadline of the turn
+// is judged against: the instant, and each input as the host holds it now; an
+// input that declares a range is answered in its type of its own, and the sample
+// holds its number (D1a).
+func (p *{{ machine_name }}Policy) OpenTurn({% if turn_sample.reads_instant %}nowMs{% else %}_{% endif %} int64) {
+{% if turn_sample.reads_instant %}
+	p.sceNowMs = uint64(nowMs)
+{% endif %}
+{% for input in turn_sample.inputs %}
+	p.sceInputs.{{ input.name }} = p.actions.{{ input.method }}(){{ ".Get()" if input.ranged else "" }}
+{% endfor %}
+}
+{% endif %}
 
 // InitialState returns the initial state (W3C SCXML 3.3).
 func (p *{{ machine_name }}Policy) InitialState() {{ machine_name }}State {

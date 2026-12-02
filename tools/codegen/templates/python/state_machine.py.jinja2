@@ -118,7 +118,7 @@ from sce_runtime.scripting import (
 # session the script engine owns, rather than shadowing it on the policy.
 from sce_runtime import datamodel_read as _datamodel_read
 {% endif %}
-{% if static_fields %}
+{% if static_fields or turn_sample %}
 # SCE Accepted Subset §2.15: a checked integer operation raises
 # `AlgorithmFailure` in place of a value, which the statement around it
 # receives as `error.execution`.
@@ -132,6 +132,12 @@ import dataclasses as sce_dataclasses
 # typed payload imports it (docs/adr/0086, section 5.4; docs/adr/0092).
 import sce_runtime.event_payload as sce_event_payload
 {% endif %}
+{% endif %}
+{% if turn_sample and (turn_sample.inputs | selectattr('ranged') | list) %}
+# docs/adr/0172, D1a: an input that declares a range is answered by the host in
+# a class of its own over the runtime's ranged integer, which the host protocol
+# names.
+import sce_forge_runtime.ranged as sce_ranged
 {% endif %}
 {% if static_fields or static_saved_shape %}
 # SCE Accepted Subset §2.15: how each type of a datamodel is written into a saved
@@ -376,7 +382,7 @@ def _sce_log_name(value):
 
 
 {% endif %}
-{% if static_fields %}
+{% if static_fields or turn_sample %}
 # ======================================================================
 # SCE Accepted Subset §2.15: the types a `sce-static` datamodel holds
 # ======================================================================
@@ -419,6 +425,22 @@ class {{ machine_name }}InvokeParams:
 
 
 {% endif %}
+{% endif %}
+{% if turn_sample and turn_sample.inputs %}
+class _{{ machine_name }}Inputs:
+    """docs/adr/0172, D2: what the host provided for each input as the turn
+    opened, asked once per turn, which every read of the turn sees; a ranged
+    input is held as its number. Each holds a value of its type before the
+    first turn, which nothing reads."""
+
+    __slots__ = ({% for input in turn_sample.inputs %}"{{ input.name }}",{{ "" if loop.last else " " }}{% endfor %})
+
+    def __init__(self) -> None:
+{% for input in turn_sample.inputs %}
+        self.{{ input.name }}: {{ input.ty }} = {{ input.unsampled }}
+{% endfor %}
+
+
 {% endif %}
 # ======================================================================
 # Policy
@@ -522,6 +544,16 @@ class {{ machine_name }}Policy(StatePolicy[{{ machine_name }}State, {{ machine_n
         self.{{ field.name }} = {{ field.name }}
 {% endfor %}
 {% endif %}
+{% if turn_sample and turn_sample.reads_instant %}
+        # docs/adr/0172, D3: the clock reading the current turn opened at, which
+        # `_x.now_ms` reads, given by the engine as it opens the turn (`open_turn`).
+        self._sce_now_ms: int = 0
+{% endif %}
+{% if turn_sample and turn_sample.inputs %}
+        # docs/adr/0172, D2: each input as the host held it when the current turn
+        # opened, read by every guard and expression of the turn.
+        self._sce_inputs = _{{ machine_name }}Inputs()
+{% endif %}
 {% if model.test_component and model.test_component.module_parameters %}
 {% set parameter_fields = static_fields | selectattr('module_parameter') | list %}
 
@@ -620,7 +652,22 @@ class {{ machine_name }}Policy(StatePolicy[{{ machine_name }}State, {{ machine_n
         self.{{ field.name }} = {{ field.name }}
 {% endfor %}
 {% endif %}
-{% if static_fields %}
+{% if turn_sample %}
+
+    def open_turn(self, now_ms: int) -> None:
+        """docs/adr/0172, D2 and D3: the turn's sample, taken once as the engine
+        opens the turn, from the clock reading every deadline of the turn is
+        judged against: the instant, and each input as the host holds it now; an
+        input that declares a range is answered in its class of its own, and the
+        sample holds its number (D1a)."""
+{% if turn_sample.reads_instant %}
+        self._sce_now_ms = now_ms
+{% endif %}
+{% for input in turn_sample.inputs %}
+        self._sce_inputs.{{ input.name }} = self._actions.{{ input.method }}(){{ ".get()" if input.ranged else "" }}
+{% endfor %}
+{% endif %}
+{% if static_fields or turn_sample %}
 
     # ── SCE Accepted Subset §2.15: what a lowered statement calls ──────
 
@@ -1088,6 +1135,15 @@ SCE_HOST_NAMES = {
 {% endif %}
 {% endfor %}
     },
+{% if turn_sample and turn_sample.inputs %}
+    # docs/adr/0172, D4: the method of the host protocol that answers each input,
+    # keyed by the id the document wrote.
+    "inputs": {
+{% for input in turn_sample.inputs %}
+        "{{ input.id | escape_python }}": "{{ input.method | escape_python }}",
+{% endfor %}
+    },
+{% endif %}
 }
 
 __all__ = [
