@@ -9166,24 +9166,47 @@ impl SeamModel {
     /// once, in the order the document first names it.
     pub fn enum_aliases(&self) -> Vec<&str> {
         let mut aliases: Vec<&str> = Vec::new();
-        let mut add = |alias: Option<&str>| {
-            if let Some(alias) = alias {
-                if !aliases.contains(&alias) {
-                    aliases.push(alias);
-                }
-            }
-        };
-        for ty in self.types() {
-            add(ty.enum_alias());
-            if let Some(crate::forge::value_type::ValueType::List { elem, .. }) = ty.value() {
-                if let crate::forge::value_type::ValueType::Scalar(SceType::Enum(reference)) =
-                    &**elem
-                {
-                    add(Some(&reference.alias));
-                }
+        for alias in self
+            .value_types()
+            .into_iter()
+            .flat_map(|ty| ty.enum_aliases())
+        {
+            if !aliases.contains(&alias) {
+                aliases.push(alias);
             }
         }
         aliases
+    }
+
+    /// Every value type the document writes, borrowed from it, in the order
+    /// of [`Self::types`]; a handle is no value type.
+    pub fn value_types(&self) -> Vec<&crate::forge::value_type::ValueType> {
+        let mut all: Vec<&crate::forge::value_type::ValueType> =
+            self.world.state.iter().map(|f| &f.sce_type).collect();
+        for call in &self.world.calls {
+            all.extend(Self::slot_values(&call.params, call.result.as_ref()));
+        }
+        all.extend(self.state.iter().map(|f| &f.sce_type));
+        if let Some(init) = &self.init {
+            all.extend(Self::slot_values(&init.params, Some(&init.result)));
+        }
+        for op in &self.operations {
+            all.extend(Self::slot_values(&op.params, op.result.as_ref()));
+        }
+        all
+    }
+
+    /// The value types of the parameters `params` and the result `result` of
+    /// one call, in that order.
+    fn slot_values<'m>(
+        params: &'m [SeamParam],
+        result: Option<&'m SeamType>,
+    ) -> impl Iterator<Item = &'m crate::forge::value_type::ValueType> {
+        params
+            .iter()
+            .map(|p| &p.sce_type)
+            .chain(result)
+            .filter_map(SeamType::value)
     }
 
     /// Every type the document writes, in document order: the world state's
