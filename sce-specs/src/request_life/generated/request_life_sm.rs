@@ -2128,52 +2128,76 @@ impl StatePolicy for RequestLifePolicy {
         }
         match event {
             RequestLifeEvent::Claim => {
-                let fields = ::sce_rust_runtime::event_payload::PayloadFields::decode(data)?;
-                *payload = RequestLifePayload::Claim(RequestLifeClaimPayload {
-                    holder: fields.text("holder", 64)?,
-                    ttl: fields.unsigned64("ttl")?,
-                    resume: fields.truth("resume")?,
-                    offeredMatches: fields.truth("offeredMatches")?,
-                    laneOpen: fields.truth("laneOpen")?,
-                    now: fields.unsigned64("now")?,
-                });
+                ::sce_rust_runtime::place::try_assign(payload, || {
+                    let fields = ::sce_rust_runtime::event_payload::PayloadFields::decode(data)?;
+                    ::core::result::Result::Ok::<_, ::sce_rust_runtime::event_payload::PayloadRefusal>(
+                        RequestLifePayload::Claim(RequestLifeClaimPayload {
+                            holder: fields.text("holder", 64)?,
+                            ttl: fields.unsigned64("ttl")?,
+                            resume: fields.truth("resume")?,
+                            offeredMatches: fields.truth("offeredMatches")?,
+                            laneOpen: fields.truth("laneOpen")?,
+                            now: fields.unsigned64("now")?,
+                        }),
+                    )
+                })?;
             }
             RequestLifeEvent::Fail => {
-                let fields = ::sce_rust_runtime::event_payload::PayloadFields::decode(data)?;
-                *payload = RequestLifePayload::Fail(RequestLifeFailPayload {
-                    holder: fields.text("holder", 64)?,
-                    attempt: fields.unsigned::<u32>("attempt")?,
-                });
+                ::sce_rust_runtime::place::try_assign(payload, || {
+                    let fields = ::sce_rust_runtime::event_payload::PayloadFields::decode(data)?;
+                    ::core::result::Result::Ok::<_, ::sce_rust_runtime::event_payload::PayloadRefusal>(
+                        RequestLifePayload::Fail(RequestLifeFailPayload {
+                            holder: fields.text("holder", 64)?,
+                            attempt: fields.unsigned::<u32>("attempt")?,
+                        }),
+                    )
+                })?;
             }
             RequestLifeEvent::Heartbeat => {
-                let fields = ::sce_rust_runtime::event_payload::PayloadFields::decode(data)?;
-                *payload = RequestLifePayload::Heartbeat(RequestLifeHeartbeatPayload {
-                    holder: fields.text("holder", 64)?,
-                    attempt: fields.unsigned::<u32>("attempt")?,
-                    ttl: fields.unsigned64("ttl")?,
-                    now: fields.unsigned64("now")?,
-                });
+                ::sce_rust_runtime::place::try_assign(payload, || {
+                    let fields = ::sce_rust_runtime::event_payload::PayloadFields::decode(data)?;
+                    ::core::result::Result::Ok::<_, ::sce_rust_runtime::event_payload::PayloadRefusal>(
+                        RequestLifePayload::Heartbeat(RequestLifeHeartbeatPayload {
+                            holder: fields.text("holder", 64)?,
+                            attempt: fields.unsigned::<u32>("attempt")?,
+                            ttl: fields.unsigned64("ttl")?,
+                            now: fields.unsigned64("now")?,
+                        }),
+                    )
+                })?;
             }
             RequestLifeEvent::Normalize => {
-                let fields = ::sce_rust_runtime::event_payload::PayloadFields::decode(data)?;
-                *payload = RequestLifePayload::Normalize(RequestLifeNormalizePayload {
-                    now: fields.unsigned64("now")?,
-                });
+                ::sce_rust_runtime::place::try_assign(payload, || {
+                    let fields = ::sce_rust_runtime::event_payload::PayloadFields::decode(data)?;
+                    ::core::result::Result::Ok::<_, ::sce_rust_runtime::event_payload::PayloadRefusal>(
+                        RequestLifePayload::Normalize(RequestLifeNormalizePayload {
+                            now: fields.unsigned64("now")?,
+                        }),
+                    )
+                })?;
             }
             RequestLifeEvent::Publish => {
-                let fields = ::sce_rust_runtime::event_payload::PayloadFields::decode(data)?;
-                *payload = RequestLifePayload::Publish(RequestLifePublishPayload {
-                    holder: fields.text("holder", 64)?,
-                    attempt: fields.unsigned::<u32>("attempt")?,
-                    bundle: fields.text("bundle", 64)?,
-                });
+                ::sce_rust_runtime::place::try_assign(payload, || {
+                    let fields = ::sce_rust_runtime::event_payload::PayloadFields::decode(data)?;
+                    ::core::result::Result::Ok::<_, ::sce_rust_runtime::event_payload::PayloadRefusal>(
+                        RequestLifePayload::Publish(RequestLifePublishPayload {
+                            holder: fields.text("holder", 64)?,
+                            attempt: fields.unsigned::<u32>("attempt")?,
+                            bundle: fields.text("bundle", 64)?,
+                        }),
+                    )
+                })?;
             }
             RequestLifeEvent::Write => {
-                let fields = ::sce_rust_runtime::event_payload::PayloadFields::decode(data)?;
-                *payload = RequestLifePayload::Write(RequestLifeWritePayload {
-                    holder: fields.text("holder", 64)?,
-                    attempt: fields.unsigned::<u32>("attempt")?,
-                });
+                ::sce_rust_runtime::place::try_assign(payload, || {
+                    let fields = ::sce_rust_runtime::event_payload::PayloadFields::decode(data)?;
+                    ::core::result::Result::Ok::<_, ::sce_rust_runtime::event_payload::PayloadRefusal>(
+                        RequestLifePayload::Write(RequestLifeWritePayload {
+                            holder: fields.text("holder", 64)?,
+                            attempt: fields.unsigned::<u32>("attempt")?,
+                        }),
+                    )
+                })?;
             }
             _ => {}
         }

@@ -1445,11 +1445,15 @@ impl StatePolicy for ImportLifePolicy {
         }
         match event {
             ImportLifeEvent::Accept => {
-                let fields = ::sce_rust_runtime::event_payload::PayloadFields::decode(data)?;
-                *payload = ImportLifePayload::Accept(ImportLifeAcceptPayload {
-                    headMatches: fields.truth("headMatches")?,
-                    undecided: fields.unsigned::<u32>("undecided")?,
-                });
+                ::sce_rust_runtime::place::try_assign(payload, || {
+                    let fields = ::sce_rust_runtime::event_payload::PayloadFields::decode(data)?;
+                    ::core::result::Result::Ok::<_, ::sce_rust_runtime::event_payload::PayloadRefusal>(
+                        ImportLifePayload::Accept(ImportLifeAcceptPayload {
+                            headMatches: fields.truth("headMatches")?,
+                            undecided: fields.unsigned::<u32>("undecided")?,
+                        }),
+                    )
+                })?;
             }
             _ => {}
         }
