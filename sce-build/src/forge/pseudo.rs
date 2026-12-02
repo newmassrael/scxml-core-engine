@@ -2235,11 +2235,10 @@ fn render_feature_model(m: &FeaturesModel) -> Vec<Node> {
 /// name, and a form with two writes each under it.
 fn render_properties(m: &PropertiesModel) -> Vec<Node> {
     let mut out = Out::new();
-    out.line(&format!(
-        "properties {} of {}",
-        text(&m.name),
-        text(&m.machine)
-    ));
+    out.line_of(vec![
+        Part::Word(Word::Properties),
+        Part::Text(format!("{} of {}", text(&m.name), text(&m.machine))),
+    ]);
     out.nested(|out| {
         for observer in &m.observers {
             out.line(&format!(
@@ -2248,12 +2247,15 @@ fn render_properties(m: &PropertiesModel) -> Vec<Node> {
                 text(&observer.src)
             ));
         }
-        for (block, properties) in [("assume", &m.assumptions), ("guarantee", &m.guarantees)] {
-            let arrival = block == "assume" && m.arrives_settled;
+        for (block, properties) in [
+            (Word::Assume, &m.assumptions),
+            (Word::Guarantee, &m.guarantees),
+        ] {
+            let arrival = block == Word::Assume && m.arrives_settled;
             if properties.is_empty() && !arrival {
                 continue;
             }
-            out.line(block);
+            out.line_of(vec![Part::Word(block)]);
             out.nested(|out| {
                 if arrival {
                     out.line("arrival when settled");
@@ -2277,7 +2279,10 @@ fn render_property(out: &mut Out<'_>, property: &Property) {
             out.line(&format!("{head} cond {}", text(cond)));
         }
         PropertyForm::Recurs { cond, unless } => {
-            out.line(&head);
+            out.line_of(vec![
+                Part::Word(Word::Recurs),
+                Part::Text(text(&property.req).into_owned()),
+            ]);
             out.nested(|out| {
                 out.line(&format!("cond {}", text(cond)));
                 if let Some(unless) = unless {
@@ -2286,7 +2291,10 @@ fn render_property(out: &mut Out<'_>, property: &Property) {
             });
         }
         PropertyForm::LeadsTo { from, to } => {
-            out.line(&head);
+            out.line_of(vec![
+                Part::Word(Word::LeadsTo),
+                Part::Text(text(&property.req).into_owned()),
+            ]);
             out.nested(|out| {
                 out.line(&format!("from {}", text(from)));
                 out.line(&format!("to {}", text(to)));
@@ -2300,11 +2308,10 @@ fn render_property(out: &mut Out<'_>, property: &Property) {
 /// from outside where it names them, and one line per event that may come.
 fn render_exploration(m: &ExplorationModel) -> Vec<Node> {
     let mut out = Out::new();
-    out.line(&format!(
-        "exploration {} of {}",
-        text(&m.name),
-        text(&m.machine)
-    ));
+    out.line_of(vec![
+        Part::Word(Word::Exploration),
+        Part::Text(format!("{} of {}", text(&m.name), text(&m.machine))),
+    ]);
     out.nested(|out| {
         match &m.features {
             Some(features) if features.is_empty() => out.line("built with no feature"),
@@ -2312,8 +2319,11 @@ fn render_exploration(m: &ExplorationModel) -> Vec<Node> {
             None => {}
         }
         match m.most {
-            Some(most) => out.line(&format!("outside most {most}")),
-            None => out.line("outside"),
+            Some(most) => out.line_of(vec![
+                Part::Word(Word::Outside),
+                Part::Text(format!("most {most}")),
+            ]),
+            None => out.line_of(vec![Part::Word(Word::Outside)]),
         }
         out.nested(|out| {
             for event in &m.outside {
@@ -2331,7 +2341,10 @@ fn render_exploration(m: &ExplorationModel) -> Vec<Node> {
 /// and its result; or each relation and its rewrite.
 fn render_view(m: &ViewModel) -> Vec<Node> {
     let mut out = Out::new();
-    out.line(&format!("view {}", text(&m.name)));
+    out.line_of(vec![
+        Part::Word(Word::View),
+        Part::Text(text(&m.name).into_owned()),
+    ]);
     out.nested(|out| {
         if let Some(viewer) = &m.viewer {
             out.line(&format!("viewer {}", viewer.of.as_attr()));
@@ -2341,7 +2354,10 @@ fn render_view(m: &ViewModel) -> Vec<Node> {
                 ViewTableSource::Type(ty) => format!("type {}", text(&ty.to_string())),
                 ViewTableSource::View(alias) => format!("view {}", text(alias)),
             };
-            out.line(&format!("table {} {source}", text(&table.name)));
+            out.line_of(vec![
+                Part::Word(Word::Table),
+                Part::Text(format!("{} {source}", text(&table.name))),
+            ]);
             out.nested(|out| match &table.visibility {
                 Some(ViewVisibility::Public) => out.line("public"),
                 Some(ViewVisibility::Relation {
@@ -2350,12 +2366,15 @@ fn render_view(m: &ViewModel) -> Vec<Node> {
                     object,
                     at,
                 }) => {
-                    out.line(&format!(
-                        "visible {} {} object {}",
-                        text(relations),
-                        text(relation),
-                        text(object)
-                    ));
+                    out.line_of(vec![
+                        Part::Word(Word::Visible),
+                        Part::Text(format!(
+                            "{} {} object {}",
+                            text(relations),
+                            text(relation),
+                            text(object)
+                        )),
+                    ]);
                     if let Some(at) = at {
                         out.nested(|out| out.line(&format!("at {}", text(at))));
                     }
@@ -2367,11 +2386,14 @@ fn render_view(m: &ViewModel) -> Vec<Node> {
             ViewBody::Query(query) => render_view_query(out, query),
             ViewBody::Relations { relations } => {
                 for relation in relations {
-                    out.line(&format!(
-                        "relation {}#{}",
-                        text(&relation.object),
-                        text(&relation.name)
-                    ));
+                    out.line_of(vec![
+                        Part::Word(Word::Relation),
+                        Part::Text(format!(
+                            "{}#{}",
+                            text(&relation.object),
+                            text(&relation.name)
+                        )),
+                    ]);
                     out.nested(|out| render_rewrite(out, &relation.rewrite));
                 }
             }
@@ -2413,7 +2435,10 @@ fn render_view_query(out: &mut Out<'_>, query: &ViewQuery) {
     };
     match &query.shape {
         ViewShape::Group(group) => {
-            out.line(&format!("group by {}", text(&group.by.join(", "))));
+            out.line_of(vec![
+                Part::Word(Word::GroupBy),
+                Part::Text(text(&group.by.join(", ")).into_owned()),
+            ]);
             out.nested(|out| {
                 for output in &group.outputs {
                     match output {
@@ -2425,12 +2450,15 @@ fn render_view_query(out: &mut Out<'_>, query: &ViewQuery) {
                         ViewGroupOutput::Min(f) => field(out, "min", f),
                         ViewGroupOutput::Max(f) => field(out, "max", f),
                         ViewGroupOutput::Nest(nest) => {
-                            out.line(&format!(
-                                "nest {} record:{} bound {}",
-                                text(&nest.name),
-                                text(&nest.row),
-                                nest.bound
-                            ));
+                            out.line_of(vec![
+                                Part::Word(Word::Nest),
+                                Part::Text(format!(
+                                    "{} record:{} bound {}",
+                                    text(&nest.name),
+                                    text(&nest.row),
+                                    nest.bound
+                                )),
+                            ]);
                             out.nested(|out| {
                                 if !nest.order.is_empty() {
                                     out.line(&format!("order {}", text(&order_keys(&nest.order))));
@@ -2445,7 +2473,7 @@ fn render_view_query(out: &mut Out<'_>, query: &ViewQuery) {
             });
         }
         ViewShape::Select(select) => {
-            out.line("select");
+            out.line_of(vec![Part::Word(Word::Select)]);
             out.nested(|out| {
                 for f in &select.fields {
                     field(out, "field", f);
@@ -2498,13 +2526,13 @@ fn render_rewrite(out: &mut Out<'_>, rewrite: &RelationRewrite) {
                 out.line(&format!("through {} then {}", text(relation), text(then)))
             }
             RewriteTerm::All(inner) => {
-                out.line("all");
+                out.line_of(vec![Part::Word(Word::All)]);
                 out.nested(|out| render_rewrite(out, inner));
             }
         }
     }
     if let Some(excluded) = &rewrite.excluded {
-        out.line("but-not");
+        out.line_of(vec![Part::Word(Word::ButNot)]);
         out.nested(|out| render_rewrite(out, excluded));
     }
 }
@@ -2600,7 +2628,10 @@ fn render_inductive(m: &InductiveModel) -> Result<Vec<Node>, Unsupported> {
         for member in &m.members {
             match &member.body {
                 MemberBody::Record { fields } => {
-                    out.line(&format!("record {}", text(&member.name)));
+                    out.line_of(vec![
+                        Part::Word(Word::Record),
+                        Part::Text(text(&member.name).into_owned()),
+                    ]);
                     out.nested(|out| {
                         for f in fields {
                             render_typed_field(f, &f.sce_type.to_string(), out);
