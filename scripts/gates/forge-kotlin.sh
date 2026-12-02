@@ -105,9 +105,21 @@ if [ ! -d "$REPORTS" ]; then
     sce_gate_fail "Kotlin forge conformance produced no test-results directory"
 fi
 
-total=$(grep -rohE 'tests="[0-9]+"' "$REPORTS" | grep -oE '[0-9]+' | paste -sd+ | bc)
-failed=$(grep -rohE 'failures="[0-9]+"' "$REPORTS" | grep -oE '[0-9]+' | paste -sd+ | bc)
-errored=$(grep -rohE 'errors="[0-9]+"' "$REPORTS" | grep -oE '[0-9]+' | paste -sd+ | bc)
+# The sum of one attribute over every report, in the shell's own arithmetic.
+# The gate runs in the host image (docs/adr/0145), which carries no `bc`: a
+# `paste -sd+ | bc` here ended every run there with "bc: command not found"
+# after the suite had passed. `10#` reads a count as decimal whatever its
+# digits.
+report_sum() {
+    local sum=0 count
+    while read -r count; do
+        sum=$((sum + 10#$count))
+    done < <(grep -rohE "$1=\"[0-9]+\"" "$REPORTS" | grep -oE '[0-9]+')
+    printf '%s\n' "$sum"
+}
+total=$(report_sum tests)
+failed=$(report_sum failures)
+errored=$(report_sum errors)
 suites=$(find "$REPORTS" -name 'TEST-*.xml' | wc -l)
 echo "Kotlin forge conformance: ${total:-0} test(s) in ${suites} suite(s), ${failed:-0} failed, ${errored:-0} errored"
 
