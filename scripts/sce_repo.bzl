@@ -14,7 +14,8 @@ named by the checkout's third_party/dependencies.json (docs/adr/0176): the rule
 fetches each one's archive from the URLs of its entry, checked against the
 entry's SHA-256, with ctx.download_and_extract, so Bazel's repository cache
 keeps it by that hash and a later fetch offline is served from the cache (or
-from a --distdir holding the archive).
+from a --distdir holding the archive). The archive's type is given from the
+name its URLs give it, since the store holds an archive under its hash alone.
 
 The generated BUILD files load the C++ rules from `@rules_cc`, which Bazel 9
 requires (it removed the native `cc_library`) and Bazel 7 and 8 accept, so the
@@ -120,6 +121,13 @@ _THIRD_PARTY = {
     "nlohmann_json": _NLOHMANN_BUILD,
     "pugixml": _PUGIXML_BUILD,
 }
+
+# The archive types an entry's archive may have, as ctx.download_and_extract
+# names them in its `type`, a compound suffix before the last part of it. An
+# archive taken from the store is a file named by its hash alone, with no
+# suffix Bazel could read the type from, so the type is always given, read from
+# the name the entry's URLs give the archive.
+_ARCHIVE_TYPES = ("tar.gz", "tar.xz", "tar.bz2", "tar.zst", "tgz", "txz", "tbz", "tzst", "tar", "zip")
 
 # The files that make a directory the root of a repository to Bazel. An
 # upstream archive may carry them at its root, which is the root of a package
@@ -299,6 +307,20 @@ def _third_party_record(ctx, root):
     record = json.decode(ctx.read(path))
     return {entry["name"]: entry for entry in record["dependencies"]}
 
+def _archive_type(name, entry):
+    """The archive type of dependency `name`, read from its URLs' archive names."""
+    found = {}
+    for url in entry["urls"]:
+        archive = url.split("/")[-1]
+        for archive_type in _ARCHIVE_TYPES:
+            if archive.endswith("." + archive_type):
+                found[archive_type] = True
+                break
+    if len(found) != 1:
+        fail("sce_local_repository: the URLs of '%s' in third_party/dependencies.json " % name +
+             "name no one archive type of %s: %s" % (", ".join(_ARCHIVE_TYPES), entry["urls"]))
+    return found.keys()[0]
+
 def _fetch_third_party(ctx, record, name, output):
     """Fetches the archive of dependency `name` and extracts its tree to `output`."""
     entry = record.get(name)
@@ -325,6 +347,7 @@ def _fetch_third_party(ctx, record, name, output):
     ctx.download_and_extract(
         url = urls,
         sha256 = entry["sha256"],
+        type = _archive_type(name, entry),
         strip_prefix = entry["root"],
         output = output,
     )
