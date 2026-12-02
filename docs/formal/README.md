@@ -286,6 +286,13 @@ of one name, which Apalache refuses once it flattens the modules into one specif
 (`the_semantics_is_read_whole_by_both_checkers`). Each constant and variable carries Apalache's type in a comment
 (`@type:`), which TLC reads as a comment.
 
+What is derived from constants alone is defined where TLC evaluates it once. TLC evaluates a constant definition
+before it explores only in a module that is not instantiated with parameters, and a definition of `AppendixD`, which
+is, again wherever it is read. So `AppendixD` folds over no table: it is given the structure of a document's tables
+(`Structure`: each state's ancestors, the rows it writes, its initial and default row), which the document's module
+defines as `StructureOf` its own tables (`DocumentTables.tla`) and `TablesHold` holds to be so. A fold there ran at
+every test of ancestry, at the bottom of a step, and `W3CTest388`'s step to its deep history ran TLC out of stack.
+
 ## Running them
 
 `sce-codegen formal models --manifest docs/formal/models.json` (`--only <module>` for one, `--shard k/N` for a part)
