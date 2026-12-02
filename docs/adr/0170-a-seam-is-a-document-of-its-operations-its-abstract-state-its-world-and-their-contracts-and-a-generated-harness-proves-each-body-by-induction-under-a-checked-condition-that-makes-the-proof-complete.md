@@ -543,3 +543,18 @@ textbook in its foundations, general, never a workaround), with the source each 
     refuses such a name in the generated code. The abstract state's Rust type is compared exactly (`Debug`,
     `Clone`, `PartialEq`, `Eq`; `RustDeriveCategory::SeamAbstractState`) and is not `Copy`, since a
     `bytes[N]` field holds its buffer.
+13. **The contract module is written by `sce-codegen contract-module`**, and the configuration of its run by
+    `sce-codegen contract-module --config`, from the seam read and judged as `generate` judges it. Each construct
+    of a contract has one translation: `===` and `!==` are `=` and `#`, `&&`, `||` and `!` are `/\`, `\/` and `~`,
+    a conditional is `IF THEN ELSE`, `len` is `Len`, `slice(b, i, j)` is `SubSeq(b, i + 1, j)`, an element `x[i]`
+    is `x[i + 1]`, a variant is its name as a string, and `/` and `%` are the operators `Quot` and `Rem` the module
+    defines, truncated toward zero as the expression language's are and TLA+'s `\div` is not. A construct with no
+    translation (a bitwise operator, `??`) refuses the module by name, and so does a name the module or TLA+ takes
+    (an operation whose action would be `Next`, a parameter `vars`): never a module of part of the contract. A seam
+    of no abstract state and no world state has no module, since its contract is of its arguments alone. The
+    standard library's is committed as `docs/formal/LinkTx.tla` and `LinkTx.cfg`, written by the command, and
+    declared in `docs/formal/models.json` as a run that states no property; the count of states it records is the
+    one TLC must confirm.
+14. **The fixture of the tools** is `tests/formal/seam_tools/`: a miniature of `link_tx` in Rust and C11 with the
+    harnesses D4 writes, and a README of each command and what it must print on the pinned Kani 0.68 and CBMC 6.11.
+    It is run by hand, once, before step 3; each of its rows that does not hold is an amendment here.
