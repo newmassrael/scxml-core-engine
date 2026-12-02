@@ -205,6 +205,26 @@ scan_exclusions = [
     # (`sce:std/engine`). Measured 2026-11-19 over its 2 Rust sources: no citation of
     # any ledger; a section mark in them would come from the generator's templates.
     "backends/rust/runtime/generated/",
+    # The browser node (`sce-rust-browser-node`, ADR 0117 step 4): the Mesh HTTPS client
+    # compiled to WebAssembly for a page. Measured 2026-12-02 over its 2 Rust sources: no
+    # citation of any ledger.
+    "backends/rust/browser-node/",
+    # The value of `decimal(P, S)` and its arithmetic proved by Verus (`sce-decimal`, ADR
+    # 0162). Measured 2026-12-02 over its 9 Rust sources: no citation of any ledger.
+    "backends/rust/decimal/",
+    # The one writer of JSON text in the Rust crates (`sce-json-text`, ADR 0163). Measured
+    # 2026-12-02 over its 7 Rust sources: no citation of any ledger.
+    "backends/rust/json-text/",
+    # I-Regexp (RFC 9485) read, built into an automaton and matched (`sce-rust-regexp`, ADR
+    # 0149). Measured 2026-12-02 over its 19 Rust sources: no citation of any ledger.
+    "backends/rust/regexp/",
+    # The reference evaluator of a view (`sce-view-reference`, ADR 0151 D11). Measured
+    # 2026-12-02 over its 9 Rust sources: no citation of any ledger.
+    "backends/rust/view-reference/",
+    # The Verus specifications proved files include by path under `cfg(verus_only)` (ADR
+    # 0115 D11), nothing that runs. Measured 2026-12-02 over its 5 Rust sources: no
+    # citation of any ledger.
+    "backends/rust/formal-spec/",
 ]
 severity_missing = "reject"
 # Path B curated: every §bytesguard- cite is bound to a Section.implementations

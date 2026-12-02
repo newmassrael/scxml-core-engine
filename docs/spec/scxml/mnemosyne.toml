@@ -203,6 +203,33 @@ scan_exclusions = [
     # Measured 2026-11-28 over its 2 Rust sources: not one carries a `§` citation, so
     # excluding them swallows no section from this gate.
     "backends/rust/browser-node/",
+    # The value of `decimal(P, S)` and its arithmetic proved by Verus (`sce-decimal`, ADR
+    # 0162), which `sce-portable-bytes` re-exports for a generated unit. It implements no
+    # clause of the Recommendation. Measured 2026-12-02 over its 9 Rust sources: not one
+    # carries a `§` citation, so excluding them swallows no section from this gate.
+    "backends/rust/decimal/",
+    # The one writer of JSON text in the Rust crates (`sce-json-text`, ADR 0163): a string's
+    # escapes and a float's shortest digits. It implements no clause of the Recommendation.
+    # Measured 2026-12-02 over its 7 Rust sources: not one carries a `§` citation, so
+    # excluding them swallows no section from this gate.
+    "backends/rust/json-text/",
+    # I-Regexp (RFC 9485) read, built into an automaton and matched (`sce-rust-regexp`, ADR
+    # 0149). It implements no clause of the Recommendation. Measured 2026-12-02 over its 19
+    # Rust sources: not one carries a `§` citation, so excluding them swallows no section
+    # from this gate.
+    "backends/rust/regexp/",
+    # The reference evaluator of a view (`sce-view-reference`, ADR 0151 D11): what a view's
+    # plan means over a machine's tables, and the viewer's rules proved by Verus with T1
+    # (D7). A view is a read model of SCE's own, so the crate implements no clause of the
+    # Recommendation. Measured 2026-12-02 over its 9 Rust sources: not one carries a `§`
+    # citation, so excluding them swallows no section from this gate.
+    "backends/rust/view-reference/",
+    # The Verus specifications the crates above and the Forge runtime are proved against
+    # (ADR 0115 D11): specification functions and lemmas a proved file includes by path
+    # under `cfg(verus_only)`, nothing that runs and no crate of their own. Measured
+    # 2026-12-02 over its 5 Rust sources: not one carries a `§` citation, so excluding
+    # them swallows no section from this gate.
+    "backends/rust/formal-spec/",
     "backends/rust/lua/",
     "backends/rust/portable-bytes/",
     "backends/rust/probes/",
