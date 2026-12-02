@@ -79,6 +79,15 @@ struct Machine {
     /// The machine saved, discarded and made again from the text (docs/adr/0045): what a step marked `restore`
     /// carries on with. Nil for a machine this driver cannot save.
     var restored: (() throws -> Machine)? = nil
+
+    /// Writes what the machine's host holds for the input of a name (docs/adr/0172, D4): the host's own word,
+    /// which it writes with no call into the machine, and which the machine reads from the next turn it opens on.
+    /// Nil for a machine whose host the driver gives no inputs.
+    var input: ((String, JSONValue) -> Void)? = nil
+
+    /// Starts the machine, for one the replay starts once it has given the host the scenario's `inputs`, so the
+    /// start's turn reads them. Nil for a machine started before the replay.
+    var start: (() -> Void)? = nil
 }
 
 /// The child hosts a machine's host was asked for, in the order asked, and what each child
@@ -162,14 +171,18 @@ func startRecordingARefusal<Policy: StatePolicy>(_ engine: Engine<Policy>) {
 }
 
 /// Starts `policy` on a manual clock and returns it as a machine. `hostCalls` is how a
-/// machine whose host records reads what it was asked ([`Machine.hostCalls`]).
+/// machine whose host records reads what it was asked ([`Machine.hostCalls`]). A machine given
+/// `input`, the writer of what its host holds for each input ([`Machine.input`]), is not started
+/// here: the replay starts it ([`Machine.start`]) once it has given the host the scenario's inputs,
+/// which the start's turn reads (docs/adr/0172, D4).
 func drive<Policy: StatePolicy>(
     _ policy: Policy,
     variables: [String: () -> JSONValue],
     hostCalls: (() -> [JSONValue])? = nil,
     childHosts: (() -> [JSONValue])? = nil,
     peers: PeerRecorder? = nil,
-    start: (Engine<Policy>) -> Void = { startRecordingARefusal($0) }
+    input: ((String, JSONValue) -> Void)? = nil,
+    start: @escaping (Engine<Policy>) -> Void = { startRecordingARefusal($0) }
 ) -> Machine {
     let engine = Engine(policy: policy)
     engine.setClock(ManualClock())
@@ -180,7 +193,6 @@ func drive<Policy: StatePolicy>(
         engine.registerMeshRouter(peers.sends.router)
         engine.registerChildMeshRouters(peers.children.factory)
     }
-    start(engine)
     // `step` drains the queues and nothing else: a child session is run by the
     // parent's `tick`, so a machine that has one is driven by rounds of it.
     let settle = {
@@ -192,10 +204,16 @@ func drive<Policy: StatePolicy>(
             engine.tick()
         }
     }
-    // A machine that starts a child in its first state has that child running, and
-    // maybe ended, before any event arrives.
-    if policy.hasChildTick {
-        settle()
+    let begin = {
+        start(engine)
+        // A machine that starts a child in its first state has that child running, and
+        // maybe ended, before any event arrives.
+        if policy.hasChildTick {
+            settle()
+        }
+    }
+    if input == nil {
+        begin()
     }
     return Machine(
         send: { name, data in
@@ -215,7 +233,9 @@ func drive<Policy: StatePolicy>(
         deliverToChild: peers.map { recorder in
             { path, event, data in recorder.children.deliver(path: path, event: event, data: data) }
         },
-        settle: settle
+        settle: settle,
+        input: input,
+        start: input == nil ? nil : begin
     )
 }
 
@@ -331,6 +351,22 @@ func byKey(_ value: JSONValue) -> JSONValue {
     }
 }
 
+/// Hands the machine's host the value of each input `given` names, through the driver's writer
+/// ([`Machine.input`]); what failed, or nil. A driver that gives its host no inputs fails: a
+/// scenario that sets one describes a machine the driver would not run.
+private func giveInputs(_ given: JSONValue, _ machine: Machine) -> String? {
+    guard let input = machine.input else {
+        return "this driver gives its machine's host no inputs, so it cannot hold the machine to the ones stated"
+    }
+    guard case .object(let members) = given else {
+        return "`inputs` is an object of each input's value, not \(writeJSON(given))"
+    }
+    for (id, value) in members {
+        input(id, value)
+    }
+    return nil
+}
+
 /// Fails the test that is replaying, at the line of the test that asked for it.
 private func record(_ message: String, _ at: SourceLocation) {
     _ = Issue.record(Comment(rawValue: message), sourceLocation: at)
@@ -372,6 +408,22 @@ func replay(
         )
         return
     }
+    // docs/adr/0172, D4: what the host holds for each input as the machine starts, which
+    // the start's turn reads. A machine started before the replay read none of it.
+    if let start = machine.start {
+        if let given = scenario.member("inputs"), let failure = giveInputs(given, machine) {
+            record("scenario \(name), as the machine starts: \(failure)", sourceLocation)
+            return
+        }
+        start()
+    } else if scenario.member("inputs") != nil {
+        record(
+            "scenario \(name) states what the host holds as the machine starts, and this driver "
+                + "started its machine before the replay",
+            sourceLocation
+        )
+        return
+    }
     for (n, step) in steps.enumerated() {
         var note = ""
         if case .text(let text)? = step.member("note") {
@@ -386,6 +438,12 @@ func replay(
         }
         // The machine is saved, discarded and restored from the text before the step's event (docs/adr/0045).
         if case .bool(true)? = step.member("restore"), !skipping.contains("restore") {
+            // A restored machine is built with a host of its own, which holds none of what the
+            // scenario gave the first one's.
+            if machine.input != nil {
+                fail("a machine whose host this driver gives inputs is not restored by it")
+                return
+            }
             if let restored = machine.restored {
                 do {
                     machine = try restored()
@@ -396,6 +454,11 @@ func replay(
             } else {
                 fail("this driver cannot save this machine, so it cannot restore it")
             }
+        }
+        // docs/adr/0172, D4: what the host holds for an input from this step on, given before
+        // the step's time or event, so the turns the step opens read it.
+        if let given = step.member("inputs"), let failure = giveInputs(given, machine) {
+            fail(failure)
         }
         if case .number(let ms)? = step.member("advance_ms"), let by = Int64(ms) {
             machine.advance(by)

@@ -10,8 +10,10 @@
 // runs to quiescence: its current state, the set of its active states
 // (`configuration`), any of its variables, what it asked of its host
 // (`host_calls`), what each child session was given as its host and asked of it
-// (`child_hosts`) and what it sent its Mesh peers (`sent`). What the machine
-// holds is read from its saved state, the text every backend saves byte for
+// (`child_hosts`) and what it sent its Mesh peers (`sent`). A scenario and a step
+// may say what the machine's host holds for each of its inputs (`inputs`,
+// docs/adr/0172, D4), which the machine reads from the next turn it opens on.
+// What the machine holds is read from its saved state, the text every backend saves byte for
 // byte, so one scenario judges every backend by the same answer and needs no
 // per-type glue.
 
@@ -82,11 +84,24 @@ fun routed(scenario: JsonObject): Boolean = scenario["router"]?.jsonPrimitive?.b
  *   restored from the saved state it is given, a step's `"restore": true`: the
  *   closures above then read the new machine, so the driver holds it in a
  *   variable they all name.
+ * - [inputs] writes what the machine's host holds for the input of a name
+ *   (docs/adr/0172, D4): the host's own word, which it writes with no call into
+ *   the machine, and which the machine reads from the next turn it opens on. A
+ *   scenario's `inputs` are what the host holds as the machine starts, and a
+ *   step's are given before its wait and its event, so the turns the step opens
+ *   read them.
+ * - [start] starts the machine, for a driver that leaves its start to the
+ *   replay: the scenario's `inputs` are given first, so the start's turn reads
+ *   them. A driver that started its machine before the replay gives none.
  *
  * A step that states what the driver does not record (`host_calls` with no
  * [hostCalls], an `advance_ms` with no [advance], an `invoke` with no
- * [children], a `restore` with no [restore]) fails: a step that judged nothing
- * would pass. So does an `invoke` that names no running child.
+ * [children], a `restore` with no [restore], `inputs` with no [inputs]) fails:
+ * a step that judged nothing would pass. So does an `invoke` that names no
+ * running child, a scenario that states `inputs` to a driver that started its
+ * machine before the replay, whose start read none of them, and a step that
+ * restores a machine whose host the driver gives inputs, since the restored one
+ * is built with a host of its own.
  *
  * An event name no event of the machine matches is refused by the Rust and Go
  * twins, which ask the machine's own lookup unless the step says
@@ -110,6 +125,8 @@ fun replay(
     sent: (() -> List<JsonElement>)? = null,
     children: ChildRouters? = null,
     restore: ((SavedState) -> Unit)? = null,
+    inputs: ((String, JsonElement) -> Unit)? = null,
+    start: (() -> Unit)? = null,
 ) {
     val steps = scenario.getValue("steps").jsonArray
     if (steps.isEmpty()) {
@@ -124,10 +141,25 @@ fun replay(
             "the scenario gives the machine no Mesh router, and this driver gave it one",
         )
     }
+    // docs/adr/0172, D4: what the host holds for each input as the machine starts,
+    // which the start's turn reads.
+    if (start != null) {
+        scenario["inputs"]?.let { giveInputs(null, "", it, inputs) }
+        start()
+    } else if (scenario["inputs"] != null) {
+        throw ScenarioMismatch(
+            null,
+            "",
+            "this driver started its machine before the replay, so its start read none of the scenario's inputs",
+        )
+    }
     tick()
     steps.forEachIndexed { n, element ->
         val step = element.jsonObject
         val note = step["note"]?.jsonPrimitive?.content ?: ""
+        // docs/adr/0172, D4: what the host holds for an input from this step on,
+        // given before the step's time or event, so the turns the step opens read it.
+        step["inputs"]?.let { giveInputs(n, note, it, inputs) }
         // A step that moves the machine's time on, for a scenario of a delayed
         // send: the machine runs on a manual clock, so a wait is the one the
         // step names and not the one the caller happened to take.
@@ -152,6 +184,15 @@ fun replay(
                     n,
                     note,
                     "this driver restores no machine, so it cannot hold a step to a restored one",
+                )
+            }
+            // A restored machine is built with a host of its own, which holds none of
+            // what the scenario gave the first one's.
+            if (inputs != null) {
+                throw ScenarioMismatch(
+                    n,
+                    note,
+                    "a machine whose host this driver gives inputs is not restored by it",
                 )
             }
             restore(save())
@@ -241,6 +282,28 @@ fun replay(
             }
         }
     }
+}
+
+/**
+ * Hand the machine's host the value of each input [given] names, at step [n]
+ * (`null` for the scenario's own, as the machine starts), through the driver's
+ * [write]. A driver that gives its host no inputs fails: a scenario that sets one
+ * describes a machine the driver would not run.
+ */
+private fun giveInputs(
+    n: Int?,
+    note: String,
+    given: JsonElement,
+    write: ((String, JsonElement) -> Unit)?,
+) {
+    if (write == null) {
+        throw ScenarioMismatch(
+            n,
+            note,
+            "this driver gives its machine's host no inputs, so it cannot hold the machine to the ones stated",
+        )
+    }
+    given.jsonObject.forEach { (name, value) -> write(name, value) }
 }
 
 /**
