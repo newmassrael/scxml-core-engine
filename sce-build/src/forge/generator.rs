@@ -30,7 +30,6 @@ mod c11_test_template;
 mod cpp_source;
 mod cpp_test_tables;
 mod cpp_test_template;
-mod field_table;
 mod go_source;
 mod go_test_tables;
 mod go_test_template;
@@ -2716,8 +2715,6 @@ pub fn generate_cpp_with_imports_and_externs(
             imports,
             crate::generator::Language::Cpp,
             CodecForms::default(),
-            &crate::forge::shared_tables::SharedTables::default(),
-            &mut None,
             options,
         )?,
         ForgeDocument::Validator(m) => {
@@ -14885,122 +14882,6 @@ fn held_codec_import<'i>(imports: &'i [ImportContext], alias: &str) -> &'i Impor
         .unwrap_or_else(|| panic!("the type of the codec held as '{alias}' resolved its import"))
 }
 
-/// The arms of `m`'s variant as the lowering of its table reads them
-/// (docs/adr/0173 decision 1): each known arm in the order the document
-/// declares it, then the default, with the type the value holds its body as,
-/// the table the set states of its codec, and what binds each input its codec
-/// takes. Empty for a codec with no variant.
-fn cold_variant_arms(
-    m: &CodecModel,
-    imports: &[ImportContext],
-    lang: crate::generator::Language,
-    set_tables: &crate::forge::shared_tables::SharedTables,
-) -> Result<Vec<field_table::ArmInput>, ForgeError> {
-    let Some(v) = &m.variant else {
-        return Ok(Vec::new());
-    };
-    let plan = crate::forge::encode_plan::EncodePlan::of(m, imports);
-    // The arm `alias` names the arm, `body` imports its body; `held` says
-    // the arm holds a body its caller's tag dispatches some other way: the
-    // one inner arm a known arm's tag names, or a default held as a pair
-    // (docs/adr/0100 section 1.2).
-    let arm_of = |alias: &str,
-                  body: &str,
-                  tag: Option<u64>,
-                  feature: bool,
-                  held: bool|
-     -> Result<field_table::ArmInput, ForgeError> {
-        let body_type = resolve_variant_arm_body_type(&m.name, body, imports, lang)?;
-        let import = held_codec_import(imports, body);
-        Ok(field_table::ArmInput {
-            alias: alias.to_string(),
-            codec: import.document_name.clone(),
-            tag,
-            variant_name: variant_arm_name(tag.map(|_| body)),
-            stored_body: stored_body(lang, imports, body, &body_type),
-            table: set_tables.arm(&import.document_name),
-            binds: import
-                .codec_flag_inputs
-                .iter()
-                .map(|input| {
-                    import
-                        .flag_binds
-                        .iter()
-                        .find(|bind| bind.input == input.name)
-                        .map(|bind| bind.source.clone())
-                })
-                .collect(),
-            caller_tag: held || import.codec_variant_is_caller_tag,
-            feature,
-        })
-    };
-    let mut arms = Vec::new();
-    for arm in &v.arms {
-        let held = plan
-            .arms
-            .iter()
-            .find(|planned| planned.tag == Some(arm.value))
-            .is_some_and(|planned| planned.held() != arm.body_alias.as_str());
-        arms.push(arm_of(
-            &arm.body_alias,
-            &arm.body_alias,
-            Some(arm.value),
-            arm.feature.is_some(),
-            held,
-        )?);
-    }
-    if let Some(default) = &v.default_arm {
-        arms.push(arm_of(
-            "default",
-            &default.body_alias,
-            None,
-            default.feature.is_some(),
-            rust_source::held_default(&plan).is_some(),
-        )?);
-    }
-    Ok(arms)
-}
-
-/// The groups of fields one gate decides of `m`, the codec `struct_name`, as
-/// the lowering of its table reads them (docs/adr/0173 decision 2): the member
-/// of the value each is, its type, its fields, and whether a table reads and
-/// writes it a member at a time.
-fn cold_groups(
-    m: &CodecModel,
-    imports: &[ImportContext],
-    struct_name: &str,
-) -> Vec<field_table::GroupInput> {
-    crate::forge::codec_roles::classify(m, imports)
-        .groups
-        .iter()
-        .map(|group| field_table::GroupInput {
-            accessor: rust_source::group_accessor(group),
-            type_name: rust_source::group_type(struct_name, group),
-            fields: group.fields().into_iter().map(str::to_string).collect(),
-            numbers: rust_source::numbers_group(m, group),
-        })
-        .collect()
-}
-
-/// The adapter the writer over a cold codec's table reads a source of `m`
-/// through (`{Codec}Rows`), as another module of the set makes it, read off
-/// the adapter's `source` context; `None` where `source` names none.
-fn rows_adapter(
-    m: &CodecModel,
-    source: &serde_json::Value,
-) -> Option<crate::forge::shared_tables::RowsAdapter> {
-    let name = source.get("rows")?.as_str()?.to_string();
-    let overrides = source
-        .get("overrides")
-        .and_then(serde_json::Value::as_str)
-        .map(str::to_string);
-    Some(crate::forge::shared_tables::RowsAdapter {
-        module: filters::to_snake_case(m.name.clone()),
-        name,
-        overrides,
-    })
-}
-
 /// The C11 codec's flat-scope identifiers, one spelling for every C11 codec
 /// template — the positional one and `forge::cbor_codec`'s — derived from the
 /// codec's name: `<snake>_t`, `<snake>_decode`, `<snake>_encode`,
@@ -15192,23 +15073,16 @@ fn body_read_attribute(every: bool, sites: u32) -> &'static str {
     }
 }
 
-/// The text of the codec `m` for `lang`. A Rust codec of a set whose cold
-/// codecs' tables are written where `set_tables` says (docs/adr/0155 section
-/// 4) hands back, where it is cold, the table its module prints or why it
-/// prints none in `cold`, for the set to read; every other backend passes
-/// the default and prints none.
+/// The text of the codec `m` for `lang`.
 // The compile options reach the renderer for the import identity, which a
 // CBOR codec's lines of the documents it reaches are written by
 // (docs/adr/0174, D1); what is printed is chosen by `forms`.
-#[allow(clippy::too_many_arguments)]
 fn render_codec(
     env: &minijinja::Environment,
     m: &CodecModel,
     imports: &[ImportContext],
     lang: crate::generator::Language,
     forms: CodecForms,
-    set_tables: &crate::forge::shared_tables::SharedTables,
-    cold: &mut Option<crate::forge::shared_tables::ColdCodec>,
     options: &crate::ForgeCompileOptions,
 ) -> Result<String, ForgeError> {
     let CodecForms {
@@ -15233,20 +15107,6 @@ fn render_codec(
     // and judges it by nothing else (docs/adr/0077 §7, amendment of 2026-11-05),
     // so a list the protocol bounds by nothing needs no view, and a tree is
     // generated with or without views alike.
-    // docs/adr/0155 section 2: a codec that is not positional (a CBOR map, a
-    // content line) has no field a row reads; a cold one says so here, as it is
-    // rendered by its own module below.
-    if m.encoding != CodecEncoding::Positional
-        && matches!(lang, crate::generator::Language::Rust)
-        && body_read.cold
-    {
-        *cold = Some(crate::forge::shared_tables::ColdCodec::Printed {
-            codec: m.name.clone(),
-            why: crate::forge::shared_tables::NotATable::Codec(
-                crate::forge::shared_tables::CodecShape::NotPositional,
-            ),
-        });
-    }
     // SCE_FORGE.md §4.6: a CBOR codec has no positional field for anything
     // below to read, so it is rendered by its own module before any of it runs.
     if m.encoding == CodecEncoding::Cbor {
@@ -17344,45 +17204,6 @@ fn render_codec(
         Ok((stored, wire))
     };
     let (stored, wire) = stored_and_wire(fields)?;
-    // docs/adr/0155: a codec of a set whose build names its hot roots, outside
-    // their closure, is read once per event; where every field is of a kind a
-    // row states, it is read by the runtime's one walker over a table of its
-    // fields, and any other codec is printed as it is.
-    // Its write is lowered over the same table with its source interface,
-    // below, and the table is printed with what that write derives. A cold
-    // codec that is no table says why (section 2), which the set reads.
-    let cold_table = if matches!(lang, crate::generator::Language::Rust) && body_read.cold {
-        let lowered = if needs_streaming_path {
-            let struct_name = filters::to_pascal_case(m.name.clone());
-            let arms = cold_variant_arms(m, imports, lang, set_tables)?;
-            let groups = cold_groups(m, imports, &struct_name);
-            field_table::lower(&field_table::Input {
-                m,
-                stored: &stored,
-                wire: &wire,
-                struct_name: &struct_name,
-                owned: codec_self_borrowed(m, imports),
-                arms: &arms,
-                groups: &groups,
-            })
-        } else {
-            Err(crate::forge::shared_tables::NotATable::Codec(
-                crate::forge::shared_tables::CodecShape::FixedLayout,
-            ))
-        };
-        match lowered {
-            Ok(table) => Some(table),
-            Err(why) => {
-                *cold = Some(crate::forge::shared_tables::ColdCodec::Printed {
-                    codec: m.name.clone(),
-                    why,
-                });
-                None
-            }
-        }
-    } else {
-        None
-    };
     ctx.insert("fields".into(), serde_json::json!(stored));
     ctx.insert("wire_fields".into(), serde_json::json!(wire));
     // docs/adr/0140: the same fields as the forms held in place of a hot body
@@ -18932,7 +18753,6 @@ fn render_codec(
                     .then(|| rust_view::view_lifetime(codec_self_view_borrowed(m, imports))),
                 owned: self_borrowed,
                 inline_encode,
-                table: cold_table.as_ref(),
                 site: entry_site,
             })
             .map_err(|rust_source::Unsupported(why)| {
@@ -18944,48 +18764,7 @@ fn render_codec(
                     m.source_location.clone(),
                 ))
             })?;
-            // docs/adr/0155: the table of a cold codec, made with the numbers
-            // its write derives where the runtime's one writer writes it, and
-            // written where the set says: in the module of an earlier codec
-            // whose table is the same rows, or in its own (section 4).
-            if let Some(table) = &cold_table {
-                let rows = table.rows_key(&rendered.derived);
-                let home = set_tables.home(&m.name, &rows);
-                let mut context = table.context(&rendered.derived, &home);
-                // The adapter the writer reads a source through, where the
-                // codec is written by the table, printed with it: seen by the
-                // set's modules where a variant's arm writes this codec's body
-                // through it (docs/adr/0173 decision 1).
-                context["source"] = rendered.table_source.clone().unwrap_or_default();
-                context["named_by_arm"] = set_tables.named_by_arm(&m.name).into();
-                ctx.insert("field_table".into(), context);
-                // The adapter another codec's arm makes over a body of this
-                // one, where this codec is written by its table.
-                let adapter = rendered
-                    .table_source
-                    .as_ref()
-                    .and_then(|source| rows_adapter(m, source));
-                *cold = Some(crate::forge::shared_tables::ColdCodec::Table(Box::new(
-                    crate::forge::shared_tables::SetTable {
-                        codec: m.name.clone(),
-                        module: filters::to_snake_case(m.name.clone()),
-                        name: table.name.clone(),
-                        rows,
-                        not_written: rendered.not_written.clone(),
-                        // docs/adr/0155 section 2: a view of a type of its
-                        // own is built once from locals (docs/adr/0137) and
-                        // stays printed; a view that is the value is read by
-                        // the table with it.
-                        view: (emit_views && m.has_own_view())
-                            .then_some(crate::forge::shared_tables::NotATable::OwnView),
-                        // docs/adr/0173 decision 1: the codecs whose tables
-                        // its variant's arms name, which the set lends.
-                        arms: table.arm_codecs(),
-                        adapter,
-                    },
-                )));
-            }
-            ctx.insert("source_block".into(), rendered.text.into());
+            ctx.insert("source_block".into(), rendered.into());
         }
         // docs/adr/0065: whether the encode can refuse a value, which decides
         // what every form's `encode` and `encode_to_vec` return. Read from the
@@ -31801,8 +31580,6 @@ pub fn generate_kotlin_with_imports(
             imports,
             crate::generator::Language::Kotlin,
             CodecForms::default(),
-            &crate::forge::shared_tables::SharedTables::default(),
-            &mut None,
             options,
         )?,
         ForgeDocument::Validator(m) => {
@@ -32063,9 +31840,6 @@ pub fn generate_rust_with_imports_and_externs(
     inject_source_location_global(&mut env, doc);
     inject_document_digest_global(&mut env, doc, options, crate::generator::Language::Rust);
 
-    // docs/adr/0155 section 4: the table a cold codec's module prints, which
-    // the set reads to find the codecs whose tables are one.
-    let mut cold_codec = None;
     let code = match doc {
         // Statechart documents flow through the SCXML pipeline
         // (`classify_document` routes `sce:kind="statechart"` to
@@ -32104,8 +31878,6 @@ pub fn generate_rust_with_imports_and_externs(
                     .forms(&m.name, &options.body_reads)
                     .with_cold_codecs(options.cold_codecs),
             },
-            &options.shared_tables,
-            &mut cold_codec,
             options,
         )?,
         ForgeDocument::Validator(m) => {
@@ -32255,7 +32027,6 @@ pub fn generate_rust_with_imports_and_externs(
     }
     Ok(GeneratedOutput {
         files,
-        cold_codecs: cold_codec.into_iter().collect(),
         ..Default::default()
     })
 }
@@ -36779,8 +36550,6 @@ pub fn generate_go_with_imports(
             imports,
             crate::generator::Language::Go,
             CodecForms::default(),
-            &crate::forge::shared_tables::SharedTables::default(),
-            &mut None,
             options,
         )?,
         ForgeDocument::Validator(m) => {
@@ -37098,8 +36867,6 @@ pub fn generate_python_with_imports(
             imports,
             crate::generator::Language::Python,
             CodecForms::default(),
-            &crate::forge::shared_tables::SharedTables::default(),
-            &mut None,
             options,
         )?,
         ForgeDocument::Validator(m) => {
@@ -38481,8 +38248,6 @@ pub fn generate_c11_with_imports_and_externs(
             imports,
             crate::generator::Language::C11,
             CodecForms::default(),
-            &crate::forge::shared_tables::SharedTables::default(),
-            &mut None,
             options,
         )?,
         ForgeDocument::Validator(m) => {

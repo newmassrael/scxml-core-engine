@@ -36,8 +36,6 @@ use crate::forge::encode_plan::{
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::forge::shared_tables::{NotWrittenByTable, UnstatedDerive, UnwrittenField};
-
 pub(super) mod cbor;
 pub(super) mod content_line;
 
@@ -70,34 +68,11 @@ pub(super) struct Input<'a> {
     /// one, for the instructions and the call overhead they cost, at the price of
     /// text. Off, the output is as it was.
     pub(super) inline_encode: bool,
-    /// The table the codec is read by where it is cold (docs/adr/0155), which
-    /// its write is lowered over where every number its encode derives is a
-    /// derive of the table's rows; `None` for a codec read as printed.
-    pub(super) table: Option<&'a super::field_table::PrintedTable>,
     /// Where the codec's entry points stand ([`ReadSite::Entry`] or
     /// [`ReadSite::Cold`]), which its printed write stands at too: a cold body
     /// writes each field through the runtime's field forms out of line, as it
     /// reads each (docs/adr/0173 decision 3).
     pub(super) site: ReadSite,
-}
-
-/// The source interface of a codec, and what the generation of its table
-/// needs of it.
-pub(super) struct Rendered {
-    /// The text a codec file holds.
-    pub(super) text: String,
-    /// The numbers the encode derives, as derives of the rows of the codec's
-    /// table, where its write is the runtime's one writer over the table
-    /// (docs/adr/0155 section 3); empty where it is not, or derives none.
-    pub(super) derived: Vec<super::field_table::Derive>,
-    /// The adapter a source is read through by the runtime's one writer over
-    /// the codec's table (`{Codec}Rows`, docs/adr/0155 section 3), as the codec
-    /// template prints it; `None` where the write is printed.
-    pub(super) table_source: Option<serde_json::Value>,
-    /// Why a codec read by its table is written by its printed encode
-    /// (docs/adr/0155 section 3); `None` where it is written by the table, or
-    /// read by none.
-    pub(super) not_written: Option<NotWrittenByTable>,
 }
 
 /// What a function of a codec that writes into the sink `sink` returns, with
@@ -1559,39 +1534,11 @@ fn body_equal(
 
 /// The source interface of a codec, as the text a codec file holds, or why the
 /// codec has none yet.
-pub(super) fn render(input: &Input<'_>) -> Result<Rendered, Unsupported> {
+pub(super) fn render(input: &Input<'_>) -> Result<String, Unsupported> {
     let plan = Plan::of(input)?;
     let text = plan.text()?;
     plan.encode.totality.assert_all_written(&input.m.name);
-    let derived = plan
-        .table_write
-        .as_ref()
-        .map(|write| write.derived.clone())
-        .unwrap_or_default();
-    Ok(Rendered {
-        text,
-        derived,
-        table_source: plan.table_write.as_ref().map(|write| write.source.clone()),
-        not_written: plan.not_written.clone(),
-    })
-}
-
-/// The write of a cold codec by the runtime's one writer over the table its
-/// read reads (docs/adr/0155 section 3).
-struct TableWrite {
-    /// The numbers the encode derives, as derives of the table's rows.
-    derived: Vec<super::field_table::Derive>,
-    /// The body of `write_source`: the one call of the writer, or of the
-    /// entry of the arm the value holds.
-    call: String,
-    /// The body of the entry of each arm of the variant, in the order of
-    /// [`Plan::arms`]: the one call of the writer with that arm
-    /// (docs/adr/0173 decision 1); empty for a codec with no variant.
-    entries: Vec<String>,
-    /// The adapter of a source the writer reads the rows through
-    /// (`{Codec}Rows`) and its `TableSource`, as the codec template prints
-    /// them: the arms of each method by the index of each row.
-    source: serde_json::Value,
+    Ok(text)
 }
 
 /// The functions of the inherent impls of `ty` in `text`, by name: each `fn`
@@ -1859,13 +1806,6 @@ struct Plan<'a> {
     /// is set read the tag it is handed (its parameter `tag`), so that one
     /// that writes no tag of its own still takes it.
     fixed_tag_read: Cell<bool>,
-    /// The write of the codec by the runtime's one writer over its table,
-    /// where the codec is read by one ([`Input::table`]) and its write
-    /// lowers to it ([`Plan::lower_write`]); `None` where it is printed.
-    table_write: Option<TableWrite>,
-    /// Why the codec read by a table is written by its printed encode, where
-    /// its write does not lower to the table's rows ([`Plan::lower_write`]).
-    not_written: Option<NotWrittenByTable>,
 }
 
 /// Whether `m` has a source interface, given whether each codec it imports has
@@ -2218,22 +2158,21 @@ fn arm_condition(group: &GateGroup, values: &[bool]) -> String {
         .join(" and ")
 }
 
-/// Whether the gate group `group` of `m` is one a table reads and writes a
-/// member at a time (docs/adr/0173 decision 2): one arm the value holds or
-/// does not, no two lists of one count, and every member a number.
-pub(crate) fn numbers_group(m: &CodecModel, group: &GateGroup) -> bool {
-    !group.is_sum()
-        && group.absent.is_some()
-        && group.aligned.is_none()
-        && group.fields().into_iter().all(|id| {
-            m.fields.iter().find(|f| f.id == id).is_some_and(|f| {
-                !member_varies(f)
-                    && matches!(
-                        f.bit_size,
-                        crate::forge::model::BitSize::Fixed { .. }
-                            | crate::forge::model::BitSize::Vle { .. }
-                    )
-            })
+/// Whether `text` names the local `name`: an identifier of its own, not a
+/// member after a `.`. A `..` before it ends a range (`0..n`), which names
+/// the local as any other operand does.
+fn mentions(text: &str, name: &str) -> bool {
+    let ident = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    !name.is_empty()
+        && text.match_indices(name).any(|(at, _)| {
+            let head = &text[..at];
+            let member = head.ends_with('.') && !head.ends_with("..");
+            let joined = head
+                .chars()
+                .next_back()
+                .is_some_and(|c| ident(c) || c == '#');
+            let after = text[at + name.len()..].chars().next();
+            !member && !joined && !after.is_some_and(ident)
         })
 }
 
@@ -2328,26 +2267,14 @@ impl<'a> Plan<'a> {
                 .any(|i| i.alias == alias && i.kind == "codec" && i.codec_has_source)
         };
         check(input.m, &has_source)?;
-        let mut plan = Plan {
+        Ok(Plan {
             input,
             encode: EncodePlan::of(input.m, input.imports),
             trait_name: format!("{}Source", input.struct_name),
             envelope_reads: RefCell::new(None),
             fixed_arm: Cell::new(None),
             fixed_tag_read: Cell::new(false),
-            table_write: None,
-            not_written: None,
-        };
-        // docs/adr/0155 section 3: a codec read by a table is written by the
-        // one writer over it where its write lowers to the table's rows, and
-        // printed where it does not.
-        if let Some(table) = input.table {
-            match plan.lower_write(table) {
-                Ok(write) => plan.table_write = Some(write),
-                Err(why) => plan.not_written = Some(why),
-            }
-        }
-        Ok(plan)
+        })
     }
 
     /// Whether the encode can refuse a value (docs/adr/0065): it then returns
@@ -5234,16 +5161,12 @@ impl<'a> Plan<'a> {
     fn encode_impl(&self) -> Result<String, Unsupported> {
         // A codec whose writes before its variant's body are read off its
         // fields alone prints them as a function of their own (docs/adr/0126).
-        // A codec written by the runtime's one writer over its table holds the
-        // writer's call; the adapter the writer reads the value through is the
-        // codec template's, with the table (docs/adr/0155 section 3).
-        let (body, envelope, head) = match (&self.table_write, self.envelope_at()) {
-            (Some(table), _) => (table.call.clone(), String::new(), None),
-            (None, Some(at)) => {
+        let (body, envelope, head) = match self.envelope_at() {
+            Some(at) => {
                 let (body, function, call) = self.write_apart(at);
                 (body, function, Some(call))
             }
-            (None, None) => (self.write_body(), String::new(), None),
+            None => (self.write_body(), String::new(), None),
         };
         let write = self.write_functions(&body);
         // A list or an embedded body is written by the codec it holds, which
@@ -5317,510 +5240,6 @@ impl<'a> Plan<'a> {
         let own = inherent_functions(&assemble(""), &wire);
         let entries = self.arm_entries(head.as_deref(), own)?;
         Ok(assemble(&entries))
-    }
-
-    // ── the write over a table (docs/adr/0155 section 3) ────────────────
-
-    /// The adapter a source is read through by the runtime's one writer:
-    /// `{Codec}Rows`.
-    fn rows_name(&self) -> String {
-        format!("{}Rows", self.name())
-    }
-
-    /// The write of the codec by the runtime's one writer over `table`, the
-    /// table its read reads (docs/adr/0155 section 3), or why its write stays
-    /// printed.
-    ///
-    /// No codec with a row a disjunction gates is written by the table: the
-    /// writer opens a row by the flags of its gate, which for a disjunction do
-    /// not say alone whether the field is present.
-    ///
-    /// Only a codec whose encode refuses no value is written by the table: the
-    /// writer's one error is the sink's, so each byte string and text must be
-    /// held to its row's bound by its type, which is checked here, and no
-    /// refusal is left to the writer. Every number the encode derives is a
-    /// derive of a row ([`super::field_table::derives`]), a number the value
-    /// says is read off its accessor, and a body is written by the statement
-    /// the printed encode writes it by, handed the numbers its row hands.
-    fn lower_write(
-        &self,
-        table: &super::field_table::PrintedTable,
-    ) -> Result<TableWrite, NotWrittenByTable> {
-        use super::field_table::{DerivedFrom, Kind, Place};
-        let unwritten = |field: &CodecField, form| NotWrittenByTable::Field {
-            field: field.id.clone(),
-            form,
-        };
-        // A value can set a flag of a disjunction and hold its field absent;
-        // the writer would open the row by the flag and write a zero, so the
-        // reason is stated here whatever else the encode does.
-        if table.gates_by_disjunction() {
-            return Err(NotWrittenByTable::Disjunction);
-        }
-        if self.may_fail() {
-            return Err(NotWrittenByTable::MayRefuse);
-        }
-        if table.reads_kinds() {
-            return Err(NotWrittenByTable::ReadsKinds);
-        }
-        let lent = self.overridable();
-        if !lent.is_empty() && self.lowers_to_parts() {
-            return Err(NotWrittenByTable::LowersToParts);
-        }
-        // docs/adr/0173 decision 2: an input the value says is handed the
-        // writer as the value says it. One it says only in part, or says in a
-        // codec with a variant, whose arm's entry reads the fields beside the
-        // arm alone, stays printed.
-        let partly = self
-            .encode
-            .said
-            .iter()
-            .any(|said| self.encode.roles.says_input_partly(&said.input.name));
-        if partly
-            || (!self.encode.said.is_empty() && self.m().variant.is_some())
-            || self.encode.said.len() + self.encode.given.len() != self.m().flag_inputs.len()
-        {
-            return Err(NotWrittenByTable::SaysInput);
-        }
-        // A group of numbers one gate decides is read off its accessor a member
-        // at a time; any other group stays printed.
-        if !self
-            .encode
-            .roles
-            .groups
-            .iter()
-            .all(|group| numbers_group(self.m(), group))
-        {
-            return Err(NotWrittenByTable::Group);
-        }
-        // docs/adr/0173 decision 1: the body of each arm is written by its own
-        // table, through the adapter of its codec.
-        let variant = table.variant();
-        if let Some(variant) = &variant {
-            if let Some(arm) = variant
-                .arms
-                .iter()
-                .chain(variant.otherwise)
-                .find(|arm| arm.adapter.is_none())
-            {
-                return Err(NotWrittenByTable::ArmPrinted {
-                    arm: arm.alias.clone(),
-                });
-            }
-        }
-        if table.rows.len() != self.m().fields.len() + usize::from(variant.is_some()) {
-            return Err(NotWrittenByTable::RowNotField);
-        }
-        if !self
-            .encode
-            .program
-            .iter()
-            .all(|write| matches!(write, Write::Streamed { .. } | Write::Variant))
-        {
-            return Err(NotWrittenByTable::PositionalLayout);
-        }
-        let derived = super::field_table::derives(&self.encode, table)?;
-        // A row whose number is derived whole is written as derived, and
-        // read off no accessor.
-        let whole: BTreeSet<usize> = derived
-            .iter()
-            .filter_map(|derive| match derive.into.from {
-                Place::Row(row) if derive.into.width.is_none() => Some(row),
-                _ => None,
-            })
-            .collect();
-        // A flag a parent sets in place of the one the value presents (the end
-        // flag of a chain whose entries are this codec) is set over the number
-        // of its carrier, as the printed write sets it: in bits no derive
-        // writes, of a number the value says.
-        let mut overrides: BTreeMap<usize, Vec<serde_json::Value>> = BTreeMap::new();
-        for (carrier, def) in &lent {
-            let refused = || NotWrittenByTable::ParentFlag {
-                field: carrier.id.clone(),
-                flag: def.name.clone(),
-            };
-            let row = self
-                .m()
-                .fields
-                .iter()
-                .position(|f| f.id == carrier.id)
-                .ok_or_else(refused)?;
-            let derived_there = derived
-                .iter()
-                .any(|derive| derive.into.from == Place::Row(row) && derive.into.covers(def.bit));
-            if derived_there
-                || whole.contains(&row)
-                || !matches!(table.rows[row].kind, Kind::Uint { .. } | Kind::Zint { .. })
-            {
-                return Err(refused());
-            }
-            overrides.entry(row).or_default().push(serde_json::json!({
-                "member": self.override_member(carrier, &def.name),
-                "mask": format!("0x{:X}", 1u64 << def.bit),
-                "bit": def.bit,
-            }));
-        }
-        let mut numbers = Vec::new();
-        let mut bytes = Vec::new();
-        let mut writes = Vec::new();
-        for (at, (row, field)) in table.rows.iter().zip(&self.m().fields).enumerate() {
-            let accessor = self.accessor(field);
-            let optional = self.encode.presence(field).optional();
-            match &row.kind {
-                Kind::Uint { .. } | Kind::Zint { .. } => {
-                    if whole.contains(&at) {
-                        continue;
-                    }
-                    // A member of a group is read off the group, there while the
-                    // group is.
-                    if let Some(group) = self.encode.roles.group_of(&field.id) {
-                        numbers.push(serde_json::json!({
-                            "row": at,
-                            "accessor": group_accessor(group),
-                            "member": accessor,
-                            "optional": true,
-                            "overrides": overrides.remove(&at).unwrap_or_default(),
-                        }));
-                        continue;
-                    }
-                    if !self.has_accessor(field) {
-                        return Err(unwritten(field, UnwrittenField::NumberNotSaid));
-                    }
-                    numbers.push(serde_json::json!({
-                        "row": at,
-                        "accessor": accessor,
-                        "optional": optional,
-                        "overrides": overrides.remove(&at).unwrap_or_default(),
-                    }));
-                }
-                Kind::Counted { text, max, .. } => {
-                    if !self.has_accessor(field) {
-                        return Err(unwritten(field, UnwrittenField::BytesNotSaid));
-                    }
-                    // The writer cannot refuse a count past the row's bound: the
-                    // type the value holds the field in holds it there.
-                    let most = encode_plan::byte_bound(field, &self.m().fields).most;
-                    if max.is_some_and(|max| !most.is_some_and(|most| most <= max)) {
-                        return Err(unwritten(field, UnwrittenField::TypeBound));
-                    }
-                    bytes.push(serde_json::json!({
-                        "row": at,
-                        "accessor": accessor,
-                        "optional": optional,
-                        "text": text,
-                    }));
-                }
-                Kind::Body { handed, .. } => {
-                    let (bindings, statement) = self.body_write(field, handed)?;
-                    writes.push(serde_json::json!({
-                        "row": at,
-                        "bindings": bindings,
-                        "statement": statement,
-                    }));
-                }
-                // The variant is the row after the fields, and no field's.
-                Kind::Variant(_) => {}
-            }
-        }
-        let mut present: Vec<usize> = Vec::new();
-        for derive in &derived {
-            let DerivedFrom::Present(at) = derive.from else {
-                continue;
-            };
-            let field = &self.m().fields[at];
-            if !self.has_accessor(field) || !self.encode.presence(field).optional() {
-                return Err(unwritten(field, UnwrittenField::PresenceNotSaid));
-            }
-            if !present.contains(&at) {
-                present.push(at);
-            }
-        }
-        present.sort_unstable();
-        let present: Vec<serde_json::Value> = present
-            .into_iter()
-            .map(|at| {
-                serde_json::json!({
-                    "row": at,
-                    "accessor": self.accessor(&self.m().fields[at]),
-                })
-            })
-            .collect();
-        // Each number the value says through a body it holds, by the place of
-        // its derivation (docs/adr/0173 decision 2).
-        let mut said = Vec::new();
-        for derive in &derived {
-            let DerivedFrom::Said(index) = derive.from else {
-                continue;
-            };
-            said.push(self.said_number(index)?);
-        }
-        let rows = self.rows_name();
-        // The flags a parent sets are the adapter's to set over its carrier.
-        let (overrides, made) = if lent.is_empty() {
-            (None, format!("{rows}(src)"))
-        } else {
-            (Some(self.overrides_name()), format!("{rows}(src, over)"))
-        };
-        // The fields beside the arm are read through the envelope's trait, which
-        // the entry of an arm is handed (docs/adr/0171).
-        let trait_name = if variant.is_some() {
-            self.envelope_trait()
-        } else {
-            self.trait_name.clone()
-        };
-        let source = serde_json::json!({
-            "rows": rows,
-            "name": self.name(),
-            "table": table.name,
-            "trait_name": trait_name,
-            "overrides": overrides,
-            "number": numbers,
-            "present": present,
-            "bytes": bytes,
-            "write": writes,
-            "said": said,
-        });
-        // The arm the value holds, each written with the envelope by the one
-        // call of the arm's entry (docs/adr/0173 decision 1).
-        let entries = match &variant {
-            Some(variant) => self.arm_writes(table, variant, &made)?,
-            None => Vec::new(),
-        };
-        // The codec's inputs: each it is handed, and each the value says,
-        // read off the source (docs/adr/0173 decision 2).
-        let inputs = self
-            .m()
-            .flag_inputs
-            .iter()
-            .map(|input| {
-                let snake = Self::input_name(input);
-                if self
-                    .encode
-                    .said
-                    .iter()
-                    .any(|said| said.input.name == input.name)
-                {
-                    format!("u64::from(Self::input_{snake}(src))")
-                } else {
-                    format!("u64::from({snake})")
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(", ");
-        let call = match &variant {
-            Some(variant) => self.variant_write(table, variant, &made)?,
-            None => format!(
-                "\x20       {RUNTIME_CODEC}::write_table(w, &{}, &[{inputs}], &{made})\n",
-                table.name
-            ),
-        };
-        Ok(TableWrite {
-            derived,
-            call,
-            entries,
-            source,
-        })
-    }
-
-    /// The number the derivation at `index` is, an input an embedded body
-    /// says, as the arm of the adapter's `said` the codec template prints: the
-    /// body's accessor, whether the value may hold none, and the function of
-    /// the body's codec that answers the input (docs/adr/0173 decision 2). An
-    /// input the body says only in part answers no number of every value, and
-    /// the write stays printed.
-    fn said_number(&self, index: usize) -> Result<serde_json::Value, NotWrittenByTable> {
-        let planned = &self.encode.derivations[index];
-        let unstated = || NotWrittenByTable::Derive {
-            element: planned.element.to_string(),
-            form: UnstatedDerive::UnstatedMeasure,
-        };
-        let encode_plan::Derive::Number(number) = &planned.by else {
-            return Err(unstated());
-        };
-        let [measure] = number.measures.as_slice() else {
-            return Err(unstated());
-        };
-        let encode_plan::Measured::Says { body, codec, input } = &measure.of else {
-            return Err(unstated());
-        };
-        let partly = self.input.imports.iter().any(|i| {
-            i.alias == *codec && i.codec_partly_says_inputs.iter().any(|said| said == input)
-        });
-        if partly {
-            return Err(unstated());
-        }
-        Ok(serde_json::json!({
-            "row": index,
-            "accessor": self.accessor(body),
-            "optional": self.encode.presence(body).optional(),
-            "call": format!(
-                "{}::input_{}",
-                self.child_of_plan(codec).type_name,
-                filters::to_snake_case(input.clone())
-            ),
-        }))
-    }
-
-    /// The call of the runtime's writer over `table` whose variant `variant`
-    /// holds the arm `arm` (docs/adr/0173 decision 1): the fields beside the
-    /// arm read through `made`, the adapter of the codec's source, and the
-    /// arm's body, `body`, through the adapter of the arm's codec; a default
-    /// arm's tag is `tag`. An arm whose codec is written by its printed encode
-    /// has no adapter, and the variant's write stays printed.
-    fn arm_call(
-        &self,
-        table: &super::field_table::PrintedTable,
-        variant: &super::field_table::VariantOf<'_>,
-        arm: &Arm,
-        made: &str,
-        body: &str,
-        tag: &str,
-    ) -> Result<String, NotWrittenByTable> {
-        let printed = || NotWrittenByTable::ArmPrinted {
-            arm: arm.alias.clone(),
-        };
-        let (index, row, tag) = match arm.value {
-            Some(value) => {
-                let index = variant
-                    .arms
-                    .iter()
-                    .position(|row| row.tag == Some(value))
-                    .ok_or_else(printed)?;
-                (index, &variant.arms[index], value.to_string())
-            }
-            None => (
-                variant.arms.len(),
-                variant.otherwise.ok_or_else(printed)?,
-                format!("{RUNTIME_CODEC}::UnknownTag::widened({tag})"),
-            ),
-        };
-        let adapter = row.adapter.as_ref().ok_or_else(printed)?.made(body);
-        Ok(format!(
-            "{RUNTIME_CODEC}::write_table_arm(w, &{}, &[{}], &{made}, \
-             {RUNTIME_CODEC}::ArmAt {{ index: {index}, tag: {tag} }}, &{adapter})",
-            table.name, table.inputs
-        ))
-    }
-
-    /// The body of `write_source` of a codec with a variant written over its
-    /// table (docs/adr/0173 decision 1): the call of the writer with the arm
-    /// the value holds.
-    fn variant_write(
-        &self,
-        table: &super::field_table::PrintedTable,
-        variant: &super::field_table::VariantOf<'_>,
-        made: &str,
-    ) -> Result<String, NotWrittenByTable> {
-        let enum_name = self.body_enum();
-        let mut lines = vec!["\x20       match src.body() {".to_string()];
-        for arm in self.arms() {
-            let pattern = match arm.value {
-                Some(_) => format!("{enum_name}::{}(_b)", arm.variant_name),
-                None => self.default_of(&enum_name, "tag, body: _b"),
-            };
-            let call = self.arm_call(table, variant, &arm, made, "_b", "tag")?;
-            lines.push(format!("\x20           {pattern} => {call},"));
-        }
-        lines.push("\x20       }".to_string());
-        Ok(format!("{}\n", lines.join("\n")))
-    }
-
-    /// The body of the entry of each arm of a codec with a variant written
-    /// over its table, in the order of [`Self::arms`] (docs/adr/0173 decision
-    /// 1, docs/adr/0171 decision 2): the one call of the writer with that arm.
-    fn arm_writes(
-        &self,
-        table: &super::field_table::PrintedTable,
-        variant: &super::field_table::VariantOf<'_>,
-        made: &str,
-    ) -> Result<Vec<String>, NotWrittenByTable> {
-        self.arms()
-            .iter()
-            .map(|arm| self.arm_call(table, variant, arm, made, "body", "tag"))
-            .collect()
-    }
-
-    /// The write of the body `field`, a row of a table handed `handed`, as
-    /// the arm of the adapter's `write` the codec template prints: the
-    /// bindings of each number the statement reads, from what the row is handed,
-    /// and the statement the printed encode writes it by, indented as the arm.
-    /// A statement that reads a number the encode derives and the row does
-    /// not hand, or an input the row does not hand, is no arm.
-    fn body_write(
-        &self,
-        field: &CodecField,
-        handed: &[super::field_table::Handed],
-    ) -> Result<(Vec<String>, String), NotWrittenByTable> {
-        use super::field_table::{handed_binding, mentions, Place};
-        let unwritten = |form| NotWrittenByTable::Field {
-            field: field.id.clone(),
-            form,
-        };
-        let Some((guard, list)) = self.encode.program.iter().find_map(|write| match write {
-            Write::Streamed {
-                field: written,
-                guard,
-                list,
-            } if written.id == field.id => Some((*guard, list.as_ref())),
-            _ => None,
-        }) else {
-            return Err(unwritten(UnwrittenField::NoWrite));
-        };
-        let mut derived = Derived::default();
-        let mut bindings: Vec<String> = Vec::new();
-        let mut inputs: BTreeSet<usize> = BTreeSet::new();
-        for (i, h) in handed.iter().enumerate() {
-            match h.from {
-                // The carrier the row hands, with the bits the write derived:
-                // the statement reads it as a field derived whole.
-                Place::Row(row) => {
-                    let carrier = &self.m().fields[row];
-                    let local = format!("_h_{}", self.accessor(carrier));
-                    bindings.push(handed_binding(i, &local, h.ty));
-                    derived.fields.insert(carrier.id.clone(), local);
-                }
-                Place::Input(input) => {
-                    inputs.insert(input);
-                    bindings.push(handed_binding(i, &h.local, h.ty));
-                    bindings.push(format!("let _ = {};", h.local));
-                }
-            }
-        }
-        let mut lines = Vec::new();
-        self.streamed(field, guard, list, &derived, &mut lines);
-        let statement = indent(&lines, 16);
-        for planned in &self.encode.derivations {
-            if matches!(planned.by, Derive::ChainContinuation) {
-                continue;
-            }
-            let id = match &planned.element {
-                ElementId::Field(id) | ElementId::Flag { field: id, .. } => id,
-                ElementId::Variant => continue,
-            };
-            if derived.fields.contains_key(id) {
-                continue;
-            }
-            let Some(read) = self.m().fields.iter().find(|f| &f.id == id) else {
-                continue;
-            };
-            if statement.contains(&format!("src.{}()", self.accessor(read))) {
-                return Err(unwritten(UnwrittenField::ReadsDerived {
-                    named: id.clone(),
-                }));
-            }
-        }
-        for (at, input) in self.m().flag_inputs.iter().enumerate() {
-            if !inputs.contains(&at) && mentions(&statement, &Self::input_name(input)) {
-                return Err(unwritten(UnwrittenField::ReadsInput {
-                    named: input.name.clone(),
-                }));
-            }
-        }
-        // A chain whose entries end on a flag is written with its count.
-        if mentions(&statement, &self.count_local(field)) {
-            bindings.push(self.count_line(field));
-        }
-        Ok((bindings, statement.trim_end_matches('\n').to_string()))
     }
 
     /// `write_source`: the wire without the guard a parent has already made. A
@@ -6280,17 +5699,7 @@ impl<'a> Plan<'a> {
         // in which every read of the arm is the arm's (docs/adr/0171).
         let mut lines: Vec<String> = Vec::new();
         self.fixed_tag_read.set(false);
-        if let Some(entry) = self
-            .table_write
-            .as_ref()
-            .and_then(|write| write.entries.get(index))
-        {
-            // docs/adr/0173 decision 1: the entry is the one call of the
-            // writer over the codec's table with this arm, which reads the
-            // default arm's tag.
-            lines.push(entry.clone());
-            self.fixed_tag_read.set(true);
-        } else if self.lowers_to_parts() {
+        if self.lowers_to_parts() {
             // The parts hold a default arm's tag.
             lines.push(self.lowered_write(arm, "body"));
             self.fixed_tag_read.set(true);
@@ -6312,7 +5721,7 @@ impl<'a> Plan<'a> {
         if pair.is_some() {
             statements.push("let (tag, body) = (default.tag(), *default.body());".to_string());
         }
-        if !super::field_table::mentions(&lines.join("\n"), "src") {
+        if !mentions(&lines.join("\n"), "src") {
             statements.push("let _ = src;".to_string());
         }
         if arm.value.is_none() && !self.fixed_tag_read.get() {
@@ -7834,7 +7243,20 @@ fn shl(value: &str, bit: u32) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::domain_runs;
+    use super::{domain_runs, mentions};
+
+    /// A local is named where it stands alone, not as a member or a part of
+    /// another name.
+    #[test]
+    fn a_local_is_named_where_it_stands_alone() {
+        assert!(mentions("_out.header = header;", "header"));
+        assert!(!mentions("_out.header = 0;", "header"));
+        assert!(!mentions("let _n = len;", "n"));
+        assert!(mentions("read(cursor, n)", "n"));
+        assert!(mentions("for _ in 0..n {", "n"));
+        assert!(mentions("for _ in 0..=n {", "n"));
+        assert!(!mentions("for _ in 0.._out.n {", "n"));
+    }
 
     #[test]
     fn runs_with_no_tag_of_the_domain_between_them_are_one_run() {

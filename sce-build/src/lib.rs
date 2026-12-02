@@ -3014,7 +3014,6 @@ fn emit_lifted_artifacts<D: variant_dialect::Dialect>(
         files,
         deps,
         requires,
-        cold_codecs: Vec::new(),
     })
 }
 
@@ -5140,15 +5139,6 @@ pub struct ForgeCompileOptions {
     /// one document, which reads no body of its own, so no body read carries an
     /// attribute but the one [`Self::inline_decode`] asks for.
     pub body_reads: forge::body_reads::BodyReadSites,
-    /// Rust only: where the table of each cold codec of the generated set is
-    /// written (docs/adr/0155 section 4): a codec whose table is the same rows
-    /// as an earlier codec's of the set names that codec's `static`, found by
-    /// [`forge::shared_tables::SharedTables::of_documents`].
-    ///
-    /// Like [`Self::body_reads`] it is a property of a SET of documents, and
-    /// every document of the set is generated with the same value. Empty (the
-    /// default) writes each cold codec's table in its own module.
-    pub shared_tables: forge::shared_tables::SharedTables,
     /// Rust only: the documents of the generated set whose function another
     /// document of the set calls, found by
     /// [`forge::set_calls::SetCalls::of_units`] from the walk that finds the
