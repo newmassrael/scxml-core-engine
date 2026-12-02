@@ -1684,6 +1684,17 @@ enum Form {
 }
 
 impl Form {
+    /// The method that lends a gated field of this form as an `Option` of a
+    /// reference: the value and its owned form hold the field in the runtime's
+    /// `Maybe`, whose presence a codec's table states (docs/adr/0180, D2), and
+    /// a view in an `Option`.
+    fn lends_maybe(self) -> &'static str {
+        match self {
+            Form::Builder | Form::Owned => "as_option",
+            Form::View => "as_ref",
+        }
+    }
+
     /// What follows the codec's name in the name of its variant enum.
     fn variant_suffix(self) -> &'static str {
         match self {
@@ -5042,6 +5053,9 @@ impl<'a> Plan<'a> {
             }
             let accessor = self.accessor(field);
             let gated = field.present_if.is_some();
+            // What a gated field is read through: the value and its owned form
+            // hold it in a `Maybe` (docs/adr/0180, D2), a view in an `Option`.
+            let lend = form.lends_maybe();
             // A list or an embedded body is lent, a scalar copied or reborrowed.
             // An owned form holds its text, bytes and lists in the storage
             // profile's containers, which it reads through their traits.
@@ -5053,7 +5067,7 @@ impl<'a> Plan<'a> {
                 )
             } else if field.is_embed() {
                 if gated {
-                    format!("self.{accessor}.as_ref()")
+                    format!("self.{accessor}.{lend}()")
                 } else {
                     format!("&self.{accessor}")
                 }
@@ -5070,16 +5084,16 @@ impl<'a> Plan<'a> {
                 let walk = self.walk_of(field, false);
                 match (form, gated) {
                     (Form::Builder, true) if !builder_holds_bounded => {
-                        format!("self.{accessor}.as_ref().map({storage}::BoundedIter::from)")
+                        format!("self.{accessor}.{lend}().map({storage}::BoundedIter::from)")
                     }
                     (Form::Builder, false) if !builder_holds_bounded => {
                         format!("{storage}::BoundedIter::from(&self.{accessor})")
                     }
                     (Form::Owned, true) => {
-                        format!("self.{accessor}.as_ref().map(|_l| _l.{owned})")
+                        format!("self.{accessor}.{lend}().map(|_l| _l.{owned})")
                     }
                     (Form::Owned, false) => format!("self.{accessor}.{owned}"),
-                    (_, true) => format!("self.{accessor}.as_ref().map(|_l| _l.{walk})"),
+                    (_, true) => format!("self.{accessor}.{lend}().map(|_l| _l.{walk})"),
                     (_, false) => format!("self.{accessor}.{walk}"),
                 }
             } else if form == Form::Owned
@@ -5087,12 +5101,15 @@ impl<'a> Plan<'a> {
             {
                 if gated {
                     format!(
-                        "self.{accessor}.as_ref().map({})",
+                        "self.{accessor}.{lend}().map({})",
                         self.owned_text_read_fn(field)
                     )
                 } else {
                     self.owned_text_read(field, &format!("self.{accessor}"))
                 }
+            } else if gated && form != Form::View {
+                // A scalar is copied out of the `Maybe` that holds it.
+                format!("self.{accessor}.{lend}().copied()")
             } else {
                 format!("self.{accessor}")
             };
