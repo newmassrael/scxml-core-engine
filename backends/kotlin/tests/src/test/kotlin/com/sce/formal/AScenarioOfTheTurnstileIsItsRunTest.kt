@@ -31,8 +31,11 @@
 // The machine is the formal fixture's (the kotlin-integration tree's package
 // `com.sce.integration.turnstile`); the scenarios are written by
 // `sce-codegen formal properties --scenarios
-// sce-build/tests/fixtures/formal_properties/scenarios`. Recording the lane's
-// runs again, after a change that moves a run on purpose:
+// sce-build/tests/fixtures/formal_properties/scenarios`, and the paths the
+// model gives as the turnstile's tests (docs/adr/0156, D16), replayed the same
+// way, by `sce-codegen formal paths --suite
+// sce-build/tests/fixtures/formal_properties/paths`. Recording the lane's runs
+// again, after a change that moves a run on purpose:
 //   UPDATE_EXPECT=1 ./gradlew :sce-kotlin-tests:test --tests 'com.sce.formal.*'
 //
 // Fixture: sce-build/tests/fixtures/formal_properties/turnstile.scxml
@@ -72,11 +75,14 @@ class AScenarioOfTheTurnstileIsItsRunTest {
      */
     private data class Input(val kind: InputKind, val after: Int, val event: String)
 
-    /** The directory of the turnstile's scenarios and of each lane's run of them. */
-    private val scenarios = File("sce-build/tests/fixtures/formal_properties/scenarios")
+    /**
+     * A directory of the turnstile's scenarios and of each lane's run of them:
+     * `scenarios`, a property's, or `paths`, its suite of paths.
+     */
+    private fun fixtureDir(name: String) = File("sce-build/tests/fixtures/formal_properties", name)
 
     /** Each scenario in [scenarios], by its name, in the order of the names. */
-    private fun scenarioNames(): List<String> =
+    private fun scenarioNames(scenarios: File): List<String> =
         scenarios.listFiles().orEmpty()
             .map { file -> file.name }
             .filter { name -> name.length > SCENARIO_SUFFIX.length && name.endsWith(SCENARIO_SUFFIX) }
@@ -167,18 +173,32 @@ class AScenarioOfTheTurnstileIsItsRunTest {
         )
     }
 
-    @Test
-    fun eachScenarioOfTheTurnstileIsItsRunOnTheKotlinLane() {
-        val names = scenarioNames()
+    /**
+     * Replay each scenario in [scenarios] and hold its run to the recorded one;
+     * [writer] names the command that writes the scenarios.
+     */
+    private fun eachScenarioIsItsRun(scenarios: File, writer: String) {
+        val names = scenarioNames(scenarios)
         assertTrue(
             names.isNotEmpty(),
-            "${scenarios.path} holds no scenario: write them with `sce-codegen formal properties --scenarios`"
+            "${scenarios.path} holds no scenario: write them with `$writer`"
         )
         for (name in names) {
             val text = File(scenarios, name + SCENARIO_SUFFIX).readText()
             val trace = replay(name, inputsOf(name, text))
             holdsToTheRecordedRun(File(scenarios, "$name.kotlin.json"), trace)
         }
+    }
+
+    @Test
+    fun eachScenarioOfTheTurnstileIsItsRunOnTheKotlinLane() {
+        eachScenarioIsItsRun(fixtureDir("scenarios"), "sce-codegen formal properties --scenarios")
+    }
+
+    /** Each path of the turnstile's suite, the model's own test of it (docs/adr/0156, D16). */
+    @Test
+    fun eachPathOfTheTurnstileIsItsRunOnTheKotlinLane() {
+        eachScenarioIsItsRun(fixtureDir("paths"), "sce-codegen formal paths --suite")
     }
 
     private companion object {

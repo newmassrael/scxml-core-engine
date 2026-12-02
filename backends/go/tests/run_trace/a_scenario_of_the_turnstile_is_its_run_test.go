@@ -33,10 +33,13 @@
 // The machine is the formal fixture's (the go-integration tree's directory
 // integration/formal_turnstile); the scenarios are written by
 // `sce-codegen formal properties --scenarios
-// sce-build/tests/fixtures/formal_properties/scenarios`. Recording the lane's
-// runs again, after a change that moves a run on purpose, from backends/go/tests:
+// sce-build/tests/fixtures/formal_properties/scenarios`, and the paths the model
+// gives as the turnstile's tests (docs/adr/0156, D16), replayed the same way, by
+// `sce-codegen formal paths --suite
+// sce-build/tests/fixtures/formal_properties/paths`. Recording the lane's runs
+// again, after a change that moves a run on purpose, from backends/go/tests:
 //
-//	UPDATE_EXPECT=1 go test -tags sce_trace_port ./run_trace/ -run TestEachScenarioOfTheTurnstileIsItsRun -count=1
+//	UPDATE_EXPECT=1 go test -tags sce_trace_port ./run_trace/ -run 'TestEach(Scenario|Path)OfTheTurnstileIsItsRun' -count=1
 //
 // Fixture: sce-build/tests/fixtures/formal_properties/turnstile.scxml
 package run_trace
@@ -80,18 +83,20 @@ type scenarioDocument struct {
 	Cycle   *int              `json:"cycle"`
 }
 
-// scenariosDir is the directory of the turnstile's scenarios and of each
-// lane's run of them, from this package's directory.
-func scenariosDir() string {
-	return filepath.Join("..", "..", "..", "..", "sce-build", "tests", "fixtures", "formal_properties", "scenarios")
+// fixtureDir is a directory of the turnstile's scenarios and of each lane's run
+// of them, from this package's directory: scenarios, a property's, or paths, its
+// suite of paths.
+func fixtureDir(name string) string {
+	return filepath.Join("..", "..", "..", "..", "sce-build", "tests", "fixtures", "formal_properties", name)
 }
 
-// scenarioNames is each scenario in dir, by its name, in the order of the names.
-func scenarioNames(t *testing.T, dir string) []string {
+// scenarioNames is each scenario in dir, by its name, in the order of the
+// names; writer names the command that writes them.
+func scenarioNames(t *testing.T, dir, writer string) []string {
 	t.Helper()
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		t.Fatalf("%s cannot be read (%v): write the scenarios with `sce-codegen formal properties --scenarios`", dir, err)
+		t.Fatalf("%s cannot be read (%v): write the scenarios with `%s`", dir, err, writer)
 	}
 	var names []string
 	for _, entry := range entries {
@@ -175,20 +180,21 @@ func holdsToTheRecordedScenarioRun(t *testing.T, path string, trace *sce.RunTrac
 	recorded, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("%s cannot be read (%v): record it with `UPDATE_EXPECT=1 go test -tags sce_trace_port "+
-			"./run_trace/ -run TestEachScenarioOfTheTurnstileIsItsRun` in backends/go/tests", path, err)
+			"./run_trace/ -run 'TestEach(Scenario|Path)OfTheTurnstileIsItsRun'` in backends/go/tests", path, err)
 	}
 	if string(recorded) != text {
 		t.Fatalf("the run of %s is not the recorded one the replay judge reads.\nThe run:\n%s", path, text)
 	}
 }
 
-// Each scenario of the turnstile is its run on the Go lane: the machine, given
-// the scenario's inputs, tells its trace port the run recorded beside it.
-func TestEachScenarioOfTheTurnstileIsItsRun(t *testing.T) {
-	dir := scenariosDir()
-	names := scenarioNames(t, dir)
+// eachScenarioIsItsRun replays each scenario in dir: the machine, given the
+// scenario's inputs, tells its trace port the run recorded beside it. writer
+// names the command that writes the scenarios.
+func eachScenarioIsItsRun(t *testing.T, dir, writer string) {
+	t.Helper()
+	names := scenarioNames(t, dir, writer)
 	if len(names) == 0 {
-		t.Fatalf("%s holds no scenario: write them with `sce-codegen formal properties --scenarios`", dir)
+		t.Fatalf("%s holds no scenario: write them with `%s`", dir, writer)
 	}
 	for _, name := range names {
 		inputs, err := readInputs(filepath.Join(dir, name+scenarioSuffix))
@@ -198,4 +204,15 @@ func TestEachScenarioOfTheTurnstileIsItsRun(t *testing.T) {
 		trace := replay(t, name, inputs)
 		holdsToTheRecordedScenarioRun(t, filepath.Join(dir, name+".go.json"), trace)
 	}
+}
+
+// Each scenario of the turnstile is its run on the Go lane.
+func TestEachScenarioOfTheTurnstileIsItsRun(t *testing.T) {
+	eachScenarioIsItsRun(t, fixtureDir("scenarios"), "sce-codegen formal properties --scenarios")
+}
+
+// Each path of the turnstile's suite, the model's own test of it
+// (docs/adr/0156, D16), is its run on the Go lane.
+func TestEachPathOfTheTurnstileIsItsRun(t *testing.T) {
+	eachScenarioIsItsRun(t, fixtureDir("paths"), "sce-codegen formal paths --suite")
 }

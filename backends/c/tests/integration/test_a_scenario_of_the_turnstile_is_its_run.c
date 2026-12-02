@@ -6,8 +6,8 @@
 // of a violation or a witness, with the events its environment put on the
 // external queue; this program gives the machine those events, on a manual
 // clock, with its trace port on, and holds the run the port is told to the
-// recorded run `<name>.c11.json` beside the scenario, byte for byte
-// (run_trace_recording.h). `sce_build::formal::replay` judges each recorded
+// recorded run `<name>.c11.json` beside the scenario, in the scenario's own
+// directory, byte for byte (run_trace_recording.h). `sce_build::formal::replay` judges each recorded
 // run to be the scenario's, step for step, as it judges the Rust lane's.
 //
 // The harness gives an input once the machine has taken every step it can,
@@ -24,8 +24,13 @@
 // made due first, is a run no clock replays, and the judge finds the runs part.
 //
 // The scenarios are the arguments, as the build globs them
-// (backends/c/tests/CMakeLists.txt). Recording again, after a change that moves
-// a run on purpose: `UPDATE_EXPECT=1 ctest -R c11_a_scenario_of_the_turnstile`.
+// (backends/c/tests/CMakeLists.txt): a property's, written by `sce-codegen
+// formal properties --scenarios`, for `c11_a_scenario_of_the_turnstile_is_its_run`,
+// and the paths the model gives as the turnstile's tests (docs/adr/0156, D16),
+// written by `sce-codegen formal paths --suite`, for
+// `c11_a_path_of_the_turnstile_is_its_run`. Recording again, after a change
+// that moves a run on purpose:
+// `UPDATE_EXPECT=1 ctest -R 'c11_a_(scenario|path)_of_the_turnstile'`.
 //
 // Fixture: sce-build/tests/fixtures/formal_properties/turnstile.scxml
 
@@ -70,13 +75,38 @@ static int scenario_name(const char *path, char *out, size_t cap) {
     return 1;
 }
 
+// The directory of the scenario at `path`, where its recorded runs are.
+static int scenario_dir(const char *path, char *out, size_t cap) {
+    const char *slash = strrchr(path, '/');
+    if (slash == NULL) {
+        if (cap < 2u) {
+            return 0;
+        }
+        out[0] = '.';
+        out[1] = '\0';
+        return 1;
+    }
+    const size_t len = (size_t)(slash - path);
+    if (len >= cap) {
+        return 0;
+    }
+    memcpy(out, path, len);
+    out[len] = '\0';
+    return 1;
+}
+
 // Give the machine each input of the scenario at `path`, and hold the run to
 // its recorded one. 0 when it holds, or was recorded.
 static int replay(const char *path) {
     static scenario_t scenario;
     char name[256];
+    char dir[1024];
     if (!scenario_name(path, name, sizeof(name))) {
         (void)fprintf(stderr, "scenario: FAIL - %s is not named <name>%s\n", path, SCENARIO_SUFFIX);
+        return 1;
+    }
+    if (!scenario_dir(path, dir, sizeof(dir))) {
+        (void)fprintf(stderr, "scenario: FAIL - the directory of %s does not fit\n", path);
         return 1;
     }
     if (!scenario_read(path, &scenario)) {
@@ -126,7 +156,7 @@ static int replay(const char *path) {
         bad = 1;
     }
     if (!bad) {
-        bad = run_trace_holds_to_the_recorded_run(name);
+        bad = run_trace_holds_to_the_recorded_run_in(dir, name);
     }
     return bad;
 }
@@ -135,7 +165,8 @@ int main(int argc, char **argv) {
     if (argc < 2) {
         (void)fprintf(stderr,
                       "scenario: FAIL - no scenario was given: write them with 'sce-codegen formal properties "
-                      "--scenarios sce-build/tests/fixtures/formal_properties/scenarios' and configure again\n");
+                      "--scenarios sce-build/tests/fixtures/formal_properties/scenarios' or 'sce-codegen formal "
+                      "paths --suite sce-build/tests/fixtures/formal_properties/paths', and configure again\n");
         return 1;
     }
     int bad = 0;

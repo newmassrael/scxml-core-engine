@@ -29,8 +29,10 @@
 // either.
 //
 // The scenarios are written by `sce-codegen formal properties --scenarios
-// sce-build/tests/fixtures/formal_properties/scenarios`. Recording the lane's
-// runs again, after a change that moves a run on purpose:
+// sce-build/tests/fixtures/formal_properties/scenarios`, and the paths the model
+// gives as the turnstile's tests (docs/adr/0156, D16), replayed the same way, by
+// `sce-codegen formal paths --suite sce-build/tests/fixtures/formal_properties/paths`.
+// Recording the lane's runs again, after a change that moves a run on purpose:
 //   UPDATE_EXPECT=1 ctest -R cpp_a_scenario_of_the_turnstile_is_its_run
 //
 // Fixture: sce-build/tests/fixtures/formal_properties/turnstile.scxml
@@ -57,6 +59,9 @@
 
 #ifndef SCE_FORMAL_SCENARIOS_DIR
 #error "SCE_FORMAL_SCENARIOS_DIR names sce-build/tests/fixtures/formal_properties/scenarios; the build defines it"
+#endif
+#ifndef SCE_FORMAL_PATHS_DIR
+#error "SCE_FORMAL_PATHS_DIR names sce-build/tests/fixtures/formal_properties/paths; the build defines it"
 #endif
 
 namespace SCE::Tests {
@@ -206,15 +211,13 @@ void holdsToTheRecordedRun(const std::filesystem::path &path, const std::string 
     EXPECT_EQ(*recorded, text) << "the run of " << path.string() << " is not the recorded one the replay judge reads";
 }
 
-}  // namespace
-
-TEST(AScenarioOfTheTurnstileIsItsRun, EachScenarioOfTheTurnstileIsItsRunOnTheCppLane) {
-    const std::filesystem::path dir = SCE_FORMAL_SCENARIOS_DIR;
+/// Replay each scenario in `dir` and hold its run to the recorded one; `writer` names the command
+/// that writes the scenarios.
+void eachScenarioIsItsRun(const std::filesystem::path &dir, const std::string &writer) {
     ASSERT_TRUE(std::filesystem::is_directory(dir))
-        << dir.string() << " is no directory: write the scenarios with 'sce-codegen formal properties --scenarios'";
+        << dir.string() << " is no directory: write the scenarios with '" << writer << "'";
     const auto found = scenarios(dir);
-    ASSERT_FALSE(found.empty()) << dir.string()
-                                << " holds no scenario: write them with 'sce-codegen formal properties --scenarios'";
+    ASSERT_FALSE(found.empty()) << dir.string() << " holds no scenario: write them with '" << writer << "'";
     for (const auto &[name, path] : found) {
         SCOPED_TRACE(name);
         const std::optional<std::string> text = readFile(path);
@@ -224,14 +227,25 @@ TEST(AScenarioOfTheTurnstileIsItsRun, EachScenarioOfTheTurnstileIsItsRunOnTheCpp
         ASSERT_TRUE(inputs.has_value()) << "the inputs of " << path.string() << " are not read: " << why;
         std::string run;
         replay(name, *inputs, run);
-        if (HasFatalFailure()) {
+        if (::testing::Test::HasFatalFailure()) {
             return;
         }
         holdsToTheRecordedRun(dir / (name + ".cpp.json"), run);
-        if (HasFatalFailure()) {
+        if (::testing::Test::HasFatalFailure()) {
             return;
         }
     }
+}
+
+}  // namespace
+
+TEST(AScenarioOfTheTurnstileIsItsRun, EachScenarioOfTheTurnstileIsItsRunOnTheCppLane) {
+    eachScenarioIsItsRun(SCE_FORMAL_SCENARIOS_DIR, "sce-codegen formal properties --scenarios");
+}
+
+/// Each path of the turnstile's suite, the model's own test of it (docs/adr/0156, D16).
+TEST(AScenarioOfTheTurnstileIsItsRun, EachPathOfTheTurnstileIsItsRunOnTheCppLane) {
+    eachScenarioIsItsRun(SCE_FORMAL_PATHS_DIR, "sce-codegen formal paths --suite");
 }
 
 }  // namespace SCE::Tests
