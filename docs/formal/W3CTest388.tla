@@ -11,7 +11,7 @@
 EXTENDS DocumentTables, Effects
 
 (*
-  @typeAlias: data = [Var1: Int];
+  @typeAlias: data = {Var1: Int};
   @typeAlias: event =
           Ev_(UNIT)
         | Ev_done_2estate_2efail(UNIT)
@@ -89,7 +89,7 @@ VARIABLES
     currentEvent,
     \* @type: Str;
     phase,
-    \* @type: [exited: Seq(Str), fired: Seq(Int), entered: Seq(Str), called: Seq($call)];
+    \* @type: {exited: Seq(Str), fired: Seq(Int), entered: Seq(Str), called: Seq($call)};
     told,
     \* @type: Int;
     arrived,
@@ -207,14 +207,14 @@ DocDone == [s \in DocStates |->
       [] s = "fail" -> Variant("Ev_done_2estate_2efail", UNIT)
       [] OTHER -> DocNoEvent]
 
-\* @type: (Str, $data, $event, Set(Str)) => [holds: Bool, raise: Seq($event), cut: Bool];
+\* @type: (Str, $data, $event, Set(Str)) => {holds: Bool, raise: Seq($event), cut: Bool};
 DocGuard(cond, data, event, conf) ==
     CASE cond = "Var1 == 1" -> Holds(data.Var1 = 1)
       [] cond = "Var1 == 2" -> Holds(data.Var1 = 2)
       [] cond = "Var1 == 3" -> Holds(data.Var1 = 3)
       [] OTHER -> Holds(FALSE)
 
-\* @type: (Str, $data, $event, Set(Str)) => [data: $data, raise: Seq($event), send: Seq($event), delay: Seq($event), call: Seq($call), ended: Bool, cut: Bool];
+\* @type: (Str, $data, $event, Set(Str)) => {data: $data, raise: Seq($event), send: Seq($event), delay: Seq($event), call: Seq($call), ended: Bool, cut: Bool};
 DocExecute(block, data, event, conf) ==
     CASE block = "states.s0.transitions[0]" -> Effect(data, <<>>, <<>>, <<Variant("Ev_timeout", UNIT)>>, <<>>)
       [] block = "onentry s0" -> Effect([data EXCEPT !.Var1 = data.Var1 + 1], <<>>, <<>>, <<>>, <<>>)
