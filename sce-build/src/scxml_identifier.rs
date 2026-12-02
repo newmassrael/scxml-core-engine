@@ -1025,6 +1025,11 @@ fn spellings_of(
             ("flag", "name") => &FLAG,
             ("flag-input", "name") => &FLAG_INPUT,
             ("variant", "name") => &VARIANT,
+            // A seam's parameter is written by the seam's interface alone, in the
+            // lanes that generate it, and judged there, lane by lane, against what
+            // each reserves and what its scope of the interface holds
+            // (docs/adr/0170, the amendment of order step 2, item 12).
+            ("param", "name") if in_a_seam(node) => &NOT_DECLARED,
             // A parameter and a variable are names of one function, spelled by
             // one rule in every backend (`LangCtx::place_param`, `forge_local_id`).
             ("var" | "param", "name") => &VAR,
@@ -1037,6 +1042,15 @@ fn spellings_of(
         },
         _ => &NOT_DECLARED,
     }
+}
+
+/// Whether `node` is in a seam document (docs/adr/0170), whose names its
+/// interface spells and judges in each lane that generates it.
+fn in_a_seam(node: &roxmltree::Node) -> bool {
+    node.document()
+        .root_element()
+        .attribute((crate::forge::model::SCE_NAMESPACE, "kind"))
+        == Some(crate::forge::model::ForgeKind::Seam.as_attr())
 }
 
 /// Whether the `<scxml>` that owns `node` declares `datamodel="sce-static"`.
