@@ -796,35 +796,41 @@ fn the_model_names_every_variable_that_holds_a_tree() {
 #[test]
 fn every_lane_refuses_a_variable_that_holds_a_tree_by_name() {
     use sce_build::forge::static_lowering::{self as lowering, StaticLowering};
-    type Lower = fn(&mut sce_build::model::SCXMLModel) -> Result<StaticLowering, GenerateError>;
+    // The words of a lane's refusal by name, `None` where it lowered the
+    // document; any other failure is a defect of the lowering.
+    fn refusal(lowered: Result<StaticLowering, GenerateError>) -> Option<String> {
+        match lowered {
+            Ok(_) => None,
+            Err(GenerateError::UnsupportedFeature { detail, .. }) => Some(detail),
+            Err(other) => panic!("the lowering failed, not by name: {other:?}"),
+        }
+    }
+    type Lower = fn(&mut sce_build::model::SCXMLModel) -> Option<String>;
     let lanes: [(&str, Lower); 7] = [
-        ("Rust", |m| lowering::lower_rust(m, "M")),
-        ("C++", |m| lowering::lower_cpp(m, "M")),
-        ("Go", |m| lowering::lower_go(m, "M", None)),
-        ("Python", |m| lowering::lower_python(m, "M")),
-        ("Kotlin", |m| lowering::lower_kotlin(m, "M")),
-        ("Swift", |m| lowering::lower_swift(m, "M")),
-        ("C11", |m| lowering::lower_c11(m, "sce_")),
+        ("Rust", |m| refusal(lowering::lower_rust(m, "M"))),
+        ("C++", |m| refusal(lowering::lower_cpp(m, "M"))),
+        ("Go", |m| refusal(lowering::lower_go(m, "M", None))),
+        ("Python", |m| refusal(lowering::lower_python(m, "M"))),
+        ("Kotlin", |m| refusal(lowering::lower_kotlin(m, "M"))),
+        ("Swift", |m| refusal(lowering::lower_swift(m, "M"))),
+        ("C11", |m| refusal(lowering::lower_c11(m, "sce_"))),
     ];
     let path = fixture("tree_holder.scxml");
     for (lane, lower) in lanes {
         let mut model = sce_build::parser::SCXMLParser::new()
             .parse_file(&path.to_string_lossy())
             .unwrap_or_else(|e| panic!("the statechart parses: {e:?}"));
-        match lower(&mut model) {
-            // Red without the refusal of the variable in the lowering: it falls
-            // through to the refusal of a variable of no scalar type, which
-            // names neither the tree nor the decision that lands one.
-            Err(GenerateError::UnsupportedFeature { detail, .. }) => assert!(
-                detail.starts_with("<data id=\"tree\">")
-                    && detail.contains(sce_build::forge::value_type::INDUCTIVE_LANDING),
-                "{lane}: {detail}"
-            ),
-            other => panic!(
-                "{lane} lowered a variable that holds a tree: {:?}",
-                other.err()
-            ),
-        }
+        // Red without the refusal of the variable in the lowering: it falls
+        // through to a lane's refusal of a variable of no scalar type, which
+        // names neither the tree nor the decision that lands one.
+        let Some(detail) = lower(&mut model) else {
+            panic!("{lane} lowered a variable that holds a tree");
+        };
+        assert!(
+            detail.starts_with("<data id=\"tree\">")
+                && detail.contains(sce_build::forge::value_type::INDUCTIVE_LANDING),
+            "{lane}: {detail}"
+        );
     }
 }
 
