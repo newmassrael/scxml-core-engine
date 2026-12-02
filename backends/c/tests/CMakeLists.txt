@@ -4203,6 +4203,97 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         LABELS "integration;c11;aot"
     )
 
+    # docs/adr/0178: the C11 lane's simulation host (backends/c/sim), held to the
+    # hosts' conformance kit (tests/forge/conformance/sim_host/kit.json): the
+    # generator's vectors, each run's schedule byte for byte and each machine's
+    # steps, a seed run twice, a schedule replayed as a script, scripts refused by
+    # name, quiescence, the named bounds and a loop, and a machine that reads the
+    # wall clock, on which the host's link-time clock ends the run. The kit's two
+    # documents are generated with their inbox port on, so the host hears what
+    # enters a machine's external queue, and their trace port on, so the program
+    # holds each machine's steps; each inbox holds the two inputs the kit's
+    # deployments declare. The trap (`sce_c_sim_wall_clock_trap`) is the program's
+    # clock (`PROVIDES clock`), so no machine reads another.
+    sce_generate_static_integration_c_test(sim_door "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        SCXML_FILE "${CMAKE_SOURCE_DIR}/tests/forge/conformance/sim_host/sim_door.scxml"
+    )
+    sce_generate_static_integration_c_test(sim_spin "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        SCXML_FILE "${CMAKE_SOURCE_DIR}/tests/forge/conformance/sim_host/sim_spin.scxml"
+    )
+    set(_sce_sim_definitions
+        SCE_MAX_INBOX=2
+        SCE_INBOX_PORT=1
+        SCE_TRACE_PORT=1
+        SCE_SIM_KIT_DIR="${CMAKE_SOURCE_DIR}/tests/forge/conformance/sim_host"
+        SCE_SIM_SCHEMA_PATH="${CMAKE_SOURCE_DIR}/schemas/sce-sim-schedule.v1.schema.json"
+    )
+    add_executable(sce_c_a_simulation_host_runs_a_deployment_from_a_seed_or_a_script
+        integration/test_a_simulation_host_runs_a_deployment_from_a_seed_or_a_script.c
+        ${INTEGRATION_C_TEST_sim_door_SOURCES}
+        ${INTEGRATION_C_TEST_sim_spin_SOURCES}
+        "${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/tests/conformance/sce_atomic_host.c"
+    )
+    # The host, and its trap as the program's link-time clock.
+    target_link_libraries(sce_c_a_simulation_host_runs_a_deployment_from_a_seed_or_a_script PRIVATE
+        sce_c_sim_wall_clock_trap
+    )
+    sce_c_link_runtime(sce_c_a_simulation_host_runs_a_deployment_from_a_seed_or_a_script PROVIDES clock)
+    target_include_directories(sce_c_a_simulation_host_runs_a_deployment_from_a_seed_or_a_script PRIVATE
+        "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        "${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/include"
+    )
+    target_compile_definitions(sce_c_a_simulation_host_runs_a_deployment_from_a_seed_or_a_script PRIVATE
+        ${_sce_sim_definitions}
+    )
+    set_target_properties(sce_c_a_simulation_host_runs_a_deployment_from_a_seed_or_a_script PROPERTIES
+        C_STANDARD 11
+        C_STANDARD_REQUIRED ON
+        C_EXTENSIONS OFF
+    )
+    add_test(NAME c11_a_simulation_host_runs_a_deployment_from_a_seed_or_a_script
+        COMMAND sce_c_a_simulation_host_runs_a_deployment_from_a_seed_or_a_script
+    )
+    set_tests_properties(c11_a_simulation_host_runs_a_deployment_from_a_seed_or_a_script PROPERTIES
+        TIMEOUT 60
+        LABELS "integration;c11;aot"
+    )
+
+    # The same program with the host compiled into it, with room for one thing a
+    # machine step tells (SCE_SIM_MAX_TOLD=1, which sizes the host's state, so the
+    # library built for every other program is not linked): a step that tells two
+    # ends the run at the bound `told`, that step unwritten (docs/SCE_SIM_HOST.md
+    # section 5).
+    add_executable(sce_c_a_simulation_host_ends_a_run_at_its_room_for_what_a_step_tells
+        integration/test_a_simulation_host_runs_a_deployment_from_a_seed_or_a_script.c
+        ${INTEGRATION_C_TEST_sim_door_SOURCES}
+        ${INTEGRATION_C_TEST_sim_spin_SOURCES}
+        "${CMAKE_SOURCE_DIR}/backends/c/sim/src/sim.c"
+        "${CMAKE_SOURCE_DIR}/backends/c/sim/src/wall_clock_trap.c"
+        "${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/tests/conformance/sce_atomic_host.c"
+    )
+    sce_c_link_runtime(sce_c_a_simulation_host_ends_a_run_at_its_room_for_what_a_step_tells PROVIDES clock)
+    target_include_directories(sce_c_a_simulation_host_ends_a_run_at_its_room_for_what_a_step_tells PRIVATE
+        "${SCE_C_INTEGRATION_GENERATED_DIR}"
+        "${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/include"
+        "${CMAKE_SOURCE_DIR}/backends/c/sim/include"
+    )
+    target_compile_definitions(sce_c_a_simulation_host_ends_a_run_at_its_room_for_what_a_step_tells PRIVATE
+        ${_sce_sim_definitions}
+        SCE_SIM_MAX_TOLD=1
+    )
+    set_target_properties(sce_c_a_simulation_host_ends_a_run_at_its_room_for_what_a_step_tells PROPERTIES
+        C_STANDARD 11
+        C_STANDARD_REQUIRED ON
+        C_EXTENSIONS OFF
+    )
+    add_test(NAME c11_a_simulation_host_ends_a_run_at_its_room_for_what_a_step_tells
+        COMMAND sce_c_a_simulation_host_ends_a_run_at_its_room_for_what_a_step_tells
+    )
+    set_tests_properties(c11_a_simulation_host_ends_a_run_at_its_room_for_what_a_step_tells PROPERTIES
+        TIMEOUT 60
+        LABELS "integration;c11;aot"
+    )
+
     # SCE Accepted Subset §2.15: a delayed `<send>` the host serves, in a
     # `datamodel="sce-static"` machine — typed `<param>`s read from the machine's
     # own fields when the send is made, and carried by the wait. The document the
@@ -6168,6 +6259,7 @@ endif()
 set(_sce_cxx_scan_roots
     "${CMAKE_SOURCE_DIR}/backends/c/runtime/include/sce"
     "${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/include/sce/forge"
+    "${CMAKE_SOURCE_DIR}/backends/c/sim/include/sce"
     ${_sce_cxx_generated_roots}
 )
 list(JOIN _sce_cxx_scan_roots "|" _sce_cxx_scan_roots)
@@ -6178,7 +6270,7 @@ add_test(NAME c11_headers_are_cxx_consumable
         -DSCE_CXX_COMPILER=${CMAKE_CXX_COMPILER}
         -DSCE_CXX_STANDARD=17
         -DSCE_SCAN_ROOTS=${_sce_cxx_scan_roots}
-        -DSCE_INCLUDE_DIRS=${CMAKE_SOURCE_DIR}/backends/c/runtime/include|${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/include|${SCE_C_GENERATED_DIR}|${SCE_C_INTEGRATION_GENERATED_DIR}|${_sce_cxx_lua_dir}/src
+        -DSCE_INCLUDE_DIRS=${CMAKE_SOURCE_DIR}/backends/c/runtime/include|${CMAKE_SOURCE_DIR}/backends/c/forge-runtime/include|${CMAKE_SOURCE_DIR}/backends/c/sim/include|${SCE_C_GENERATED_DIR}|${SCE_C_INTEGRATION_GENERATED_DIR}|${_sce_cxx_lua_dir}/src
         -DSCE_WORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/cxx_consumption
         -P ${CMAKE_CURRENT_SOURCE_DIR}/cxx_consumption_gate.cmake
 )

@@ -79,7 +79,14 @@
               # recorded runs of them, which
               # `c11_a_scenario_of_the_turnstile_is_its_run` replays and
               # holds its runs to at run time (docs/adr/0115, D15).
-              "sce-build/tests/fixtures/formal_properties/**"],
+              "sce-build/tests/fixtures/formal_properties/**",
+              # The simulation hosts' conformance kit, its documents the
+              # build generates and the runs
+              # `c11_a_simulation_host_runs_a_deployment_from_a_seed_or_a_script`
+              # holds the C11 host to at run time, and the wire schema whose
+              # status it holds the host's to (docs/adr/0178).
+              "tests/forge/conformance/sim_host/**",
+              "schemas/sce-sim-schedule.v1.schema.json"],
     "deps": ["codegen-build"],
     "ci_only": "391s inside a push, measured 2026-08-23 — and that number "
                "is the point. The same 245 tests read 85s and 95s run on "
