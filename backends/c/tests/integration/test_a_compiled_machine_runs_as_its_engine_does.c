@@ -36,7 +36,8 @@
 // completes, a shallow and deep `<history>`, one of them in a region, the
 // `<donedata>` of a top-level and a nested `<final>`, guards that read a typed
 // payload and a delivery whose payload the door refuses, and, on a clock the
-// host owns, delayed sends and their cancels.
+// host owns, delayed sends and their cancels and two leases, which read the
+// instant and an input their host holds as each turn opens.
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -126,6 +127,9 @@ typedef struct {
     bool (*last_unseen)(int *out);
     // `event` delivered with `data`; NULL for a document whose deliveries carry none.
     void (*deliver_data)(int event, const char *data);
+    // The word the host's row holds for the machine's input set to `word`, which
+    // the machine reads as its next turn opens; NULL for a machine with no input.
+    void (*hold)(uint64_t word);
     // Host-owned time moved on by `ms`; NULL for a machine that keeps no time.
     void (*advance)(uint64_t ms);
 } form_t;
@@ -146,6 +150,8 @@ typedef struct {
     size_t event_count;
     const delivery_t *deliveries;
     size_t delivery_count;
+    const uint64_t *holds;
+    size_t hold_count;
     form_t tables;
     form_t compiled;
 } document_t;
@@ -228,7 +234,8 @@ typedef struct {
         transition_told(&compiled_observed, (int)source, index);                                                       \
     }
 
-#define DOCUMENT_WITH(P, UPPER, EVENTS, DELIVERIES, DELIVERY_COUNT, DATA_VIA, ADVANCE_VIA)                             \
+#define DOCUMENT_WITH(P, UPPER, EVENTS, DELIVERIES, DELIVERY_COUNT, HOLDS, HOLD_COUNT, DATA_VIA, HOLD_VIA,             \
+                      ADVANCE_VIA)                                                                                     \
     {                                                                                                                  \
         .name = #P,                                                                                                    \
         .form = UPPER##_FORM,                                                                                          \
@@ -239,6 +246,8 @@ typedef struct {
         .event_count = sizeof(EVENTS) / sizeof(EVENTS[0]),                                                             \
         .deliveries = DELIVERIES,                                                                                      \
         .delivery_count = DELIVERY_COUNT,                                                                              \
+        .holds = HOLDS,                                                                                                \
+        .hold_count = HOLD_COUNT,                                                                                      \
         .tables =                                                                                                      \
             {                                                                                                          \
                 .start = P##_via_tables_start,                                                                         \
@@ -253,6 +262,7 @@ typedef struct {
                 .unseen = P##_via_tables_unseen,                                                                       \
                 .last_unseen = P##_via_tables_last_unseen,                                                             \
                 .deliver_data = DATA_VIA(P, tables),                                                                   \
+                .hold = HOLD_VIA(P, tables),                                                                           \
                 .advance = ADVANCE_VIA(P, tables),                                                                     \
             },                                                                                                         \
         .compiled =                                                                                                    \
@@ -269,6 +279,7 @@ typedef struct {
                 .unseen = P##_via_compiled_unseen,                                                                     \
                 .last_unseen = P##_via_compiled_last_unseen,                                                           \
                 .deliver_data = DATA_VIA(P, compiled),                                                                 \
+                .hold = HOLD_VIA(P, compiled),                                                                         \
                 .advance = ADVANCE_VIA(P, compiled),                                                                   \
             },                                                                                                         \
     }
@@ -276,14 +287,22 @@ typedef struct {
 // A form's door that the document has, and one it has not.
 #define VIA_DATA(P, FORM) P##_via_##FORM##_deliver_data
 #define VIA_ADVANCE(P, FORM) P##_via_##FORM##_advance
+#define VIA_LEASE_ROW(P, FORM) lease_##FORM##_hold
 #define VIA_NONE(P, FORM) NULL
 
 // A document whose events carry no data and whose machine keeps no time; one
-// whose host owns its time; and one some of whose deliveries carry a payload.
-#define DOCUMENT(P, UPPER, EVENTS) DOCUMENT_WITH(P, UPPER, EVENTS, NULL, 0u, VIA_NONE, VIA_NONE)
-#define TIMED_DOCUMENT(P, UPPER, EVENTS) DOCUMENT_WITH(P, UPPER, EVENTS, NULL, 0u, VIA_NONE, VIA_ADVANCE)
+// whose host owns its time; one some of whose deliveries carry a payload; and
+// a lease, whose host owns its time and holds the instant its peer was last
+// heard in its row, which the machine reads as each turn opens.
+#define DOCUMENT(P, UPPER, EVENTS) DOCUMENT_WITH(P, UPPER, EVENTS, NULL, 0u, NULL, 0u, VIA_NONE, VIA_NONE, VIA_NONE)
+#define TIMED_DOCUMENT(P, UPPER, EVENTS)                                                                               \
+    DOCUMENT_WITH(P, UPPER, EVENTS, NULL, 0u, NULL, 0u, VIA_NONE, VIA_NONE, VIA_ADVANCE)
 #define PAYLOAD_DOCUMENT(P, UPPER, EVENTS, DELIVERIES)                                                                 \
-    DOCUMENT_WITH(P, UPPER, EVENTS, DELIVERIES, sizeof(DELIVERIES) / sizeof(DELIVERIES[0]), VIA_DATA, VIA_NONE)
+    DOCUMENT_WITH(P, UPPER, EVENTS, DELIVERIES, sizeof(DELIVERIES) / sizeof(DELIVERIES[0]), NULL, 0u, VIA_DATA,        \
+                  VIA_NONE, VIA_NONE)
+#define LEASE_DOCUMENT(P, UPPER, EVENTS)                                                                               \
+    DOCUMENT_WITH(P, UPPER, EVENTS, NULL, 0u, lease_words, sizeof(lease_words) / sizeof(lease_words[0]), VIA_NONE,     \
+                  VIA_LEASE_ROW, VIA_ADVANCE)
 
 // ── The documents ──────────────────────────────────────────────────────────
 
@@ -310,6 +329,8 @@ DOCUMENT_FORMS(keep_alive)
 DOCUMENT_FORMS(settle_timer)
 DOCUMENT_FORMS(payload_scout)
 DOCUMENT_FORMS(payload_scout_answered)
+DOCUMENT_FORMS(lease_keeper)
+DOCUMENT_FORMS(lease_ranged)
 PRINTED_MACHINE_OBSERVER(flat_lifecycle)
 PRINTED_MACHINE_OBSERVER(nested_lifecycle)
 PRINTED_MACHINE_OBSERVER(reactive_session)
@@ -345,7 +366,10 @@ PRINTED_MACHINE_OBSERVER(reactive_session)
     static bool P##_via_compiled_start(void) {                                                                         \
         const P##_actions_t host = P##_host(&compiled_calls);                                                          \
         return P##_machine_init_with_clock(&P##_compiled_sm, sce_clock_manual(0u), &host) == UPPER##_START_OK;         \
-    }                                                                                                                  \
+    }
+
+// The doors of a machine whose host owns its time: each form's clock moved on.
+#define CLOCK_FORMS(P)                                                                                                 \
     static void P##_via_tables_advance(uint64_t ms) {                                                                  \
         P##_advance_time_ms(&P##_tables_sm, ms);                                                                       \
     }                                                                                                                  \
@@ -723,6 +747,7 @@ static keep_alive_actions_t keep_alive_host(calls_t *calls) {
 }
 
 TIMED_HOSTED_STARTS(keep_alive, KEEP_ALIVE)
+CLOCK_FORMS(keep_alive)
 
 RECORDING_ACT(settle_timer, note_settled)
 RECORDING_ACT(settle_timer, note_signal)
@@ -741,6 +766,7 @@ static settle_timer_actions_t settle_timer_host(calls_t *calls) {
 }
 
 TIMED_HOSTED_STARTS(settle_timer, SETTLE_TIMER)
+CLOCK_FORMS(settle_timer)
 
 // The deliveries of `scout.start` with data, which the two scouts share: a
 // payload each guard answers both ways on, and one whose peer is past its
@@ -798,6 +824,97 @@ static payload_scout_answered_actions_t payload_scout_answered_host(calls_t *cal
 
 HOSTED_STARTS(payload_scout_answered, PAYLOAD_SCOUT_ANSWERED)
 
+// The row a lease's host keeps, one for each form: the instant its peer was
+// last heard, which a receipt moves with no call into the machine, and the log
+// of the calls the machine made of it, each read of an input among them
+// (docs/adr/0172, D2: one read as each turn opens).
+typedef struct {
+    calls_t *calls;
+    uint64_t heard_ms;
+} lease_row_t;
+
+static lease_row_t lease_tables_row;
+static lease_row_t lease_compiled_row;
+
+static void lease_tables_hold(uint64_t word) {
+    lease_tables_row.heard_ms = word;
+}
+
+static void lease_compiled_hold(uint64_t word) {
+    lease_compiled_row.heard_ms = word;
+}
+
+// A row as the start finds it: nothing heard yet, and calls logged in `calls`.
+static lease_row_t *lease_row_reset(lease_row_t *row, calls_t *calls) {
+    row->calls = calls;
+    row->heard_ms = 0u;
+    return row;
+}
+
+static void lease_note_held(void *user_data) {
+    call_made(((lease_row_t *)user_data)->calls, "note_held");
+}
+
+static void lease_expire(void *user_data) {
+    call_made(((lease_row_t *)user_data)->calls, "expire");
+}
+
+static uint64_t lease_heard_ms(void *user_data) {
+    lease_row_t *row = (lease_row_t *)user_data;
+    call_made(row->calls, "heard_ms");
+    return row->heard_ms;
+}
+
+// The ranged lease's lease, one value of its declared range (docs/adr/0172, D1a).
+static lease_ranged_input_lease_ms_t lease_ranged_lease_ms(void *user_data) {
+    call_made(((lease_row_t *)user_data)->calls, "lease_ms");
+    const lease_ranged_input_lease_ms_t lease = {.value = 100u};
+    return lease;
+}
+
+static lease_keeper_actions_t lease_keeper_host(lease_row_t *row) {
+    lease_keeper_actions_t host;
+    memset(&host, 0, sizeof host);
+    host.note_held = lease_note_held;
+    host.expire = lease_expire;
+    host.heard_ms = lease_heard_ms;
+    host.user_data = row;
+    return host;
+}
+
+static lease_ranged_actions_t lease_ranged_host(lease_row_t *row) {
+    lease_ranged_actions_t host;
+    memset(&host, 0, sizeof host);
+    host.note_held = lease_note_held;
+    host.expire = lease_expire;
+    host.heard_ms = lease_heard_ms;
+    host.lease_ms = lease_ranged_lease_ms;
+    host.user_data = row;
+    return host;
+}
+
+// The starts of a lease: each form on a clock its host owns, from 0 ms, with a
+// row of its own.
+#define LEASE_STARTS(P, UPPER)                                                                                         \
+    static bool P##_via_tables_start(void) {                                                                           \
+        const P##_actions_t host = P##_host(lease_row_reset(&lease_tables_row, &table_calls));                         \
+        return P##_init_with_clock(&P##_tables_sm, sce_clock_manual(0u), &host) == UPPER##_START_OK;                   \
+    }                                                                                                                  \
+    static bool P##_via_compiled_start(void) {                                                                         \
+        const P##_actions_t host = P##_host(lease_row_reset(&lease_compiled_row, &compiled_calls));                    \
+        return P##_machine_init_with_clock(&P##_compiled_sm, sce_clock_manual(0u), &host) == UPPER##_START_OK;         \
+    }
+
+LEASE_STARTS(lease_keeper, LEASE_KEEPER)
+CLOCK_FORMS(lease_keeper)
+LEASE_STARTS(lease_ranged, LEASE_RANGED)
+CLOCK_FORMS(lease_ranged)
+
+// The instants a lease's host is told its peer was heard at: in the past, at
+// the instant of a step and in the future, which the saturating elapsed time
+// reads as none.
+static const uint64_t lease_words[] = {0u, 60u, 500u};
+
 static const char *const flat_lifecycle_events[] = {"start", "ping", "pause", "tick", "resume", "stop"};
 static const char *const nested_lifecycle_events[] = {"abort",  "pause",      "reset",       "done",
                                                       "resume", "data.ready", "data.failed", "go"};
@@ -825,6 +942,8 @@ static const char *const keep_alive_events[] = {"start", "traffic", "pause", "cl
 static const char *const settle_timer_events[] = {"signal", "reset"};
 static const char *const payload_scout_events[] = {"scout.start", "found", "shutdown"};
 static const char *const payload_scout_answered_events[] = {"scout.start", "reset"};
+static const char *const lease_keeper_events[] = {"heard", "lease.check", "close"};
+static const char *const lease_ranged_events[] = {"lease.check", "close"};
 
 static const document_t documents[] = {
     DOCUMENT(flat_lifecycle, FLAT_LIFECYCLE, flat_lifecycle_events),
@@ -850,6 +969,8 @@ static const document_t documents[] = {
     TIMED_DOCUMENT(settle_timer, SETTLE_TIMER, settle_timer_events),
     PAYLOAD_DOCUMENT(payload_scout, PAYLOAD_SCOUT, payload_scout_events, scout_deliveries),
     PAYLOAD_DOCUMENT(payload_scout_answered, PAYLOAD_SCOUT_ANSWERED, payload_scout_answered_events, scout_deliveries),
+    LEASE_DOCUMENT(lease_keeper, LEASE_KEEPER, lease_keeper_events),
+    LEASE_DOCUMENT(lease_ranged, LEASE_RANGED, lease_ranged_events),
 };
 
 // ── Holding the two forms to each other ────────────────────────────────────
@@ -952,19 +1073,28 @@ static int start_both(const document_t *d) {
 #define ADVANCE_MS 30u
 
 // The inputs a run is driven by: each event without data, then each delivery
-// with data, then, for a machine that keeps time, moving its clock on by
-// `ADVANCE_MS`.
+// with data, then each word the host's row can hold, then, for a machine that
+// keeps time, moving its clock on by `ADVANCE_MS`.
 static size_t input_count(const document_t *d) {
-    return d->event_count + d->delivery_count + (d->tables.advance != NULL ? 1u : 0u);
+    return d->event_count + d->delivery_count + d->hold_count + (d->tables.advance != NULL ? 1u : 0u);
 }
 
 static int send_both(const document_t *d, size_t which) {
-    if (which >= d->event_count + d->delivery_count) {
+    const size_t sent = d->event_count + d->delivery_count;
+    if (which >= sent + d->hold_count) {
         forget_the_call();
         trail_add("<advance>");
         d->tables.advance(ADVANCE_MS);
         d->compiled.advance(ADVANCE_MS);
         return hold(d);
+    }
+    if (which >= sent) {
+        // The host's row moves and neither machine is called, so there is
+        // nothing to compare until the next turn reads it.
+        trail_add("<hold>");
+        d->tables.hold(d->holds[which - sent]);
+        d->compiled.hold(d->holds[which - sent]);
+        return 0;
     }
     const bool with_data = which >= d->event_count;
     const char *const name = with_data ? d->deliveries[which - d->event_count].event : d->events[which];

@@ -592,15 +592,15 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
     # each printed as a machine of its own; and the documents of the class
     # printed as a walk over the tables' machine (docs/adr/0168, stages 2 and
     # 3), whose content is host calls, raised events, typed assignments,
-    # <donedata> and delayed sends on a clock the host owns, and whose guards
-    # read typed payloads.
+    # <donedata> and delayed sends on a clock the host owns, inputs their host
+    # holds, and guards that read typed payloads.
     foreach(_walked IN ITEMS
             reactive_session
             eventless_chain eventless_raise eventless_after_raise eventless_budget
             raise_in_turn raise_at_end done_chain done_in_order
             regions_step_together region_preempts_leaving parallel_completes
             history_restores history_in_region done_top_data done_nested_data
-            fragment_slot keep_alive settle_timer)
+            fragment_slot keep_alive settle_timer lease_keeper lease_ranged)
         sce_generate_static_integration_c_test(${_walked} "${SCE_C_INTEGRATION_GENERATED_DIR}"
             SCXML_FILE "${CMAKE_SOURCE_DIR}/tests/integration/static_class/${_walked}.scxml"
         )
@@ -638,6 +638,8 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         ${INTEGRATION_C_TEST_settle_timer_SOURCES}
         ${INTEGRATION_C_TEST_payload_scout_SOURCES}
         ${INTEGRATION_C_TEST_payload_scout_answered_SOURCES}
+        ${INTEGRATION_C_TEST_lease_keeper_SOURCES}
+        ${INTEGRATION_C_TEST_lease_ranged_SOURCES}
     )
     sce_c_link_runtime(sce_c_integration_a_compiled_machine_runs_as_its_engine_does)
     target_include_directories(sce_c_integration_a_compiled_machine_runs_as_its_engine_does PRIVATE
