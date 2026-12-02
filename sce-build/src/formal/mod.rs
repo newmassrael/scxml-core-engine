@@ -3,7 +3,8 @@
 //
 //! The formal judges of ADR 0115, as one command of the code generator
 //! (docs/adr/0146): `sce-codegen formal models`, `theorems`, `proofs`,
-//! `traces`, `properties`, `paths`, `toolchain` and `install`, run by any
+//! `traces`, `properties`, `paths`, `schedules`, `toolchain` and `install`,
+//! run by any
 //! repository on a manifest or the documents it is given, this one included.
 //!
 //! - [`toolchain`]: the tools the judges run, pinned by the judge and compiled
@@ -58,6 +59,8 @@
 //!   (ADR 0156, D16).
 //! - [`traces`]: the judge of a traces manifest, every recorded run of the code
 //!   a behaviour of its model (ADR 0115, D4 and D8).
+//! - [`schedules`]: the judge of a simulation host's schedules, the door of
+//!   each run a behaviour of the promise it is held to (ADR 0178, D7).
 //! - [`outside`]: the events a manifest states may come from outside a
 //!   document's generated model, read and given to TLC once for every judge.
 //! - [`discharge`]: the discharge cache of ADR 0169, D6: what a discharger
@@ -81,6 +84,7 @@ pub mod proofs;
 pub mod properties;
 pub mod quantities;
 pub mod replay;
+pub mod schedules;
 pub mod seam_model;
 pub mod storm;
 pub mod theorems;

@@ -730,6 +730,24 @@ fn probes(fx: &Fixtures) -> Vec<(String, Vec<String>, Option<String>)> {
         ],
         None,
     );
+    // A host's schedule whose door is not a behaviour of the promise: the
+    // kit's script that decides a post as refused as full where the inbox is
+    // empty, which no run may do (docs/adr/0178, D7).
+    let sim_host = repo_root().join("tests/forge/conformance/sim_host");
+    add(
+        "formal/schedule-not-a-behaviour",
+        vec![
+            s("formal"),
+            s("schedules"),
+            s("--deployments"),
+            sim_host.join("kit.json").display().to_string(),
+            sim_host
+                .join("fixtures/a_refusal_as_full_the_door_did_not_offer.script.json")
+                .display()
+                .to_string(),
+        ],
+        None,
+    );
     add(
         "cli/check-trace-missing-trace",
         vec![s("check-trace"), runtime_suite, fx.path("nope.json")],

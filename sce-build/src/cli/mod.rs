@@ -4280,7 +4280,8 @@ enum Commands {
     /// it is given (docs/adr/0146): the TLA+ models a models manifest
     /// declares and the theorems it declares of them, the Verus proofs a
     /// proofs manifest declares, the recorded runs a traces manifest
-    /// declares, the tools they run, and the installation of those tools.
+    /// declares, the schedules a simulation host wrote, the tools they run,
+    /// and the installation of those tools.
     ///
     /// A judge prints one line per run and per problem of the declaration,
     /// and leaves through the exit statuses of `SCE_ERROR_CONTRACT.md` §6:
@@ -17031,6 +17032,32 @@ enum FormalCommand {
         #[arg(long, default_value = "auto", value_parser = crate::formal::tlc::memory_spec)]
         memory: crate::formal::tlc::Memory,
     },
+    /// Judge the schedules a simulation host wrote, the door of each run a
+    /// behaviour of the promise it is held to, `docs/formal/InboxService.tla`
+    /// (docs/adr/0178, D7 and A12).
+    ///
+    /// Each schedule (`schemas/sce-sim-schedule.v1.schema.json`) is read
+    /// through the mapping compiled into the judge
+    /// (`docs/formal/sim_schedule_inbox_service.json`) as an inbox history, and
+    /// judged as `check-inbox-history` judges one: as a whole run where the run
+    /// ended quiescent, and as the start of a run where it was cut short. Every
+    /// schedule is judged and a line printed for each. A schedule that cannot
+    /// be read so, or ran a deployment the deployments file does not list, is
+    /// `formal/declaration` (exit 1); one whose door is not a behaviour of the
+    /// promise is `formal/schedule-not-a-behaviour` (exit 1), a defect of the
+    /// host, the generated world or the runtime. No tool is run.
+    Schedules {
+        /// The deployments the schedules ran, in the form of the hosts'
+        /// conformance kit (`tests/forge/conformance/sim_host/kit.json`): its
+        /// `deployments`, each with its `id`, the `capacity` of its
+        /// machines' inboxes and its `actors` in the order the host numbers
+        /// them, each a `machine` or a `poster` with the `inputs` it posts.
+        #[arg(long)]
+        deployments: PathBuf,
+        /// The schedules to judge.
+        #[arg(required = true)]
+        schedules: Vec<PathBuf>,
+    },
     /// Judge the properties of one machine with the pinned TLC (docs/adr/0115,
     /// D15): every guarantee of a properties document over the machine's model,
     /// within the exploration of the same machine.
@@ -17364,6 +17391,21 @@ fn cmd_formal(judge: FormalCommand) {
                     report,
                 )
             }) {
+                leave(err);
+            }
+        }
+        FormalCommand::Schedules {
+            deployments,
+            schedules,
+        } => {
+            let mut out = |line: &str| out_line(line);
+            let mut detail = |text: &str| eprintln!("{text}");
+            let mut report = models::Report {
+                out: &mut out,
+                detail: &mut detail,
+            };
+            if let Err(err) = crate::formal::schedules::check(&deployments, &schedules, &mut report)
+            {
                 leave(err);
             }
         }

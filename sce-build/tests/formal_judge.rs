@@ -960,3 +960,134 @@ fn every_printed_form_is_the_formula_it_means() {
         "{module}\n{printed}"
     );
 }
+
+/// The hosts' conformance kit (docs/adr/0178, D8), whose schedules every
+/// lane's host must write byte for byte.
+fn sim_host_kit() -> PathBuf {
+    repo_root().join("tests/forge/conformance/sim_host/kit.json")
+}
+
+fn sim_host_fixture(name: &str) -> PathBuf {
+    repo_root()
+        .join("tests/forge/conformance/sim_host/fixtures")
+        .join(name)
+}
+
+/// Every schedule and every script the kit names: a script a host replays is
+/// a schedule too.
+fn sim_host_schedules() -> Vec<PathBuf> {
+    let kit = sim_host_kit();
+    let text = std::fs::read_to_string(&kit).expect("the kit");
+    let parsed: serde_json::Value = serde_json::from_str(&text).expect("the kit is JSON");
+    let dir = kit.parent().expect("its directory");
+    let mut named = Vec::new();
+    for run in parsed["runs"].as_array().expect("the kit lists its runs") {
+        for key in ["schedule", "script"] {
+            if let Some(file) = run.get(key).and_then(serde_json::Value::as_str) {
+                named.push(dir.join(file));
+            }
+        }
+    }
+    named
+}
+
+/// The script of the kit that decides a post as refused as full where its
+/// session's inbox is empty and no other post to it is under way, which the
+/// promise does not allow; the hosts refuse it at that entry.
+const NOT_A_BEHAVIOUR: &str = "a_refusal_as_full_the_door_did_not_offer.script.json";
+
+/// Every schedule the hosts' kit holds is a behaviour of the promise its door
+/// is held to (docs/adr/0178, D7), and so is every script it replays but the
+/// one whose refusal the promise does not allow. The judge runs no tool.
+#[test]
+fn every_schedule_the_sim_host_kit_holds_is_a_behaviour_of_its_promise() {
+    let schedules: Vec<PathBuf> = sim_host_schedules()
+        .into_iter()
+        .filter(|path| !path.ends_with(NOT_A_BEHAVIOUR))
+        .collect();
+    // Twelve runs, five of them from a script, less the one refused below.
+    assert!(
+        schedules.len() >= 16,
+        "the kit named only {} schedules",
+        schedules.len()
+    );
+    let kit = sim_host_kit();
+    let mut args = vec!["schedules", "--deployments", shown(&kit)];
+    args.extend(schedules.iter().map(PathBuf::as_path).map(shown));
+    let (status, stdout, record) = formal(&args, Path::new(""));
+    assert_eq!(status, Some(0), "{stdout}\n{record:?}");
+    assert_eq!(
+        stdout
+            .lines()
+            .filter(|line| line.starts_with("ok   "))
+            .count(),
+        schedules.len(),
+        "{stdout}"
+    );
+}
+
+/// A schedule whose door is not a behaviour of the promise is refused, with
+/// the schedule that made it and the entry the promise has no place for
+/// (docs/adr/0178, D7); a schedule beside it is still judged.
+#[test]
+fn a_schedule_that_is_not_a_behaviour_is_refused_by_name_with_exit_1() {
+    let kit = sim_host_kit();
+    let good = sim_host_fixture("uniform_seed_0.schedule.json");
+    let script = sim_host_fixture(NOT_A_BEHAVIOUR);
+    let (status, stdout, record) = formal(
+        &[
+            "schedules",
+            "--deployments",
+            shown(&kit),
+            shown(&good),
+            shown(&script),
+        ],
+        Path::new(""),
+    );
+    assert_eq!(status, Some(1), "{stdout}");
+    assert!(
+        stdout.contains("ok   ") && stdout.contains("uniform_seed_0.schedule.json"),
+        "the schedule beside the refused one is still judged: {stdout}"
+    );
+    let record = record.expect("a diagnostic record");
+    assert_eq!(
+        record["code"], "formal/schedule-not-a-behaviour",
+        "{record}"
+    );
+    assert_eq!(record["spec"], "ADR 0178 D7", "{record}");
+    let message = record["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains(NOT_A_BEHAVIOUR)
+            && message.contains("the post of actor 2 decided at entry 1"),
+        "{record}"
+    );
+}
+
+/// A schedule of a deployment the deployments file does not list is not read
+/// at all: the declaration is not as the files are (docs/adr/0146, D1).
+#[test]
+fn a_schedule_of_a_deployment_not_listed_is_refused_as_a_declaration_with_exit_1() {
+    let dir =
+        std::env::temp_dir().join(format!("sce-formal-schedules-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a directory");
+    let text = std::fs::read_to_string(sim_host_fixture("uniform_seed_0.schedule.json"))
+        .expect("the schedule")
+        .replace("\"two_machines_two_posters\"", "\"no_such_deployment\"");
+    let schedule = dir.join("elsewhere.schedule.json");
+    std::fs::write(&schedule, text).expect("written");
+    let kit = sim_host_kit();
+    let (status, stdout, record) = formal(
+        &["schedules", "--deployments", shown(&kit), shown(&schedule)],
+        Path::new(""),
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(status, Some(1), "{stdout}");
+    let record = record.expect("a diagnostic record");
+    assert_eq!(record["code"], "formal/declaration", "{record}");
+    assert!(
+        record["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("no_such_deployment")),
+        "{record}"
+    );
+}

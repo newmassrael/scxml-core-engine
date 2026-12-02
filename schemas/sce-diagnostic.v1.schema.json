@@ -454,6 +454,7 @@
         "formal/no-paths",
         "formal/proof-unsound",
         "formal/proof-incomplete",
+        "formal/schedule-not-a-behaviour",
         "type-param/kind-not-parametric",
         "type-param/unknown-parameter",
         "type-param/parameter-unused",

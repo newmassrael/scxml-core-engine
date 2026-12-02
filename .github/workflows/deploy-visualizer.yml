@@ -16,6 +16,7 @@ on:
       - 'sce-build/kind-examples/**'
       - 'sce-build/tests/fixtures/**'
       - 'docs/formal/AppendixD.tla'
+      - 'docs/formal/sim_schedule_inbox_service.json'
       - 'sce-build-wasm/**'
       - 'tests/w3c/InteractiveTestRunner.cpp'
       - 'examples/doom_wasm/**'
