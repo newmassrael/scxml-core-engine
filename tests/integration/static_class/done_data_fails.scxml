@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A <donedata> that can fail stays outside the compiled class (docs/adr/0168,
+  stage 2, step 4): `small + small` over a uint8 that holds 250 does not fit,
+  which raises error.execution as the <final> is entered, and the printed body
+  runs no content that can fail. Its machine is Engine over its tables.
+
+  Held by backends/rust/tests/tests/a_compiled_machine_runs_as_its_engine_does.rs,
+  which holds its form to the tables, and by
+  sce-build/tests/the_class_walker_runs_as_the_general_interpreter_does.rs.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       name="done_data_fails"
+       initial="counting"
+       datamodel="sce-static">
+  <datamodel>
+    <data id="small" sce:type="uint8" expr="250"/>
+  </datamodel>
+  <state id="counting">
+    <transition event="finish" target="done"/>
+  </state>
+  <final id="done">
+    <donedata>
+      <param name="overflow" expr="small + small"/>
+    </donedata>
+  </final>
+</scxml>

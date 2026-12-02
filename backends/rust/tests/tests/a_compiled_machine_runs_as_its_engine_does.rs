@@ -53,10 +53,22 @@
 // document whose internal queue has no proven depth is held to be printed over
 // its tables.
 //
+// Four documents of the class enter a <final> below a state or carry
+// <donedata> (docs/adr/0168, stage 2, step 4): a final whose done event is
+// raised after what its transition's content and its own <onentry> raised, and
+// taken in that order; a chain of done events, the transition on one entering
+// another final; <donedata> by params, by a <content expr> and by inline
+// content on finals below a state, with a guard on the done event reading what
+// the final's <onentry> wrote; and <donedata> on top-level finals, which both
+// forms keep as the run's done data and must show alike after every call,
+// across a new start too. One document whose <donedata> can fail is held to be
+// printed over its tables.
+//
 // Fixtures: tests/integration/static_class/{reactive_session,payload_scout,
 // payload_scout_answered,lease_keeper,lease_ranged,keep_alive,settle_timer,
 // eventless_chain,raise_in_turn,eventless_raise,eventless_after_raise,
-// eventless_budget,raise_at_end,raise_unproven}.scxml and
+// eventless_budget,raise_at_end,raise_unproven,done_in_order,done_chain,
+// done_nested_data,done_top_data,done_data_fails}.scxml and
 // integration_resources/{flat_lifecycle,nested_lifecycle,
 // late_tick_honours_cancel}/*.scxml.
 //
@@ -68,6 +80,23 @@ use std::fmt::Debug;
 use std::sync::{Arc, Mutex};
 
 use sce_rust_runtime::{Engine, MachineForm, RangedU64, SceClock, StatePolicy, TransitionTaken};
+use sce_rust_tests::integration::done_chain::{
+    DoneChainActionsCall, DoneChainMachine, DoneChainPolicy, DoneChainState,
+    RecordingDoneChainActions, DONE_CHAIN_FORM,
+};
+use sce_rust_tests::integration::done_data_fails::DONE_DATA_FAILS_FORM;
+use sce_rust_tests::integration::done_in_order::{
+    DoneInOrderActionsCall, DoneInOrderMachine, DoneInOrderPolicy, DoneInOrderState,
+    RecordingDoneInOrderActions, DONE_IN_ORDER_FORM,
+};
+use sce_rust_tests::integration::done_nested_data::{
+    DoneNestedDataActionsCall, DoneNestedDataMachine, DoneNestedDataPolicy, DoneNestedDataState,
+    RecordingDoneNestedDataActions, DONE_NESTED_DATA_FORM,
+};
+use sce_rust_tests::integration::done_top_data::{
+    DoneTopDataActionsCall, DoneTopDataMachine, DoneTopDataPolicy, DoneTopDataState,
+    RecordingDoneTopDataActions, DONE_TOP_DATA_FORM,
+};
 use sce_rust_tests::integration::eventless_after_raise::{
     EventlessAfterRaiseActionsCall, EventlessAfterRaiseMachine, EventlessAfterRaisePolicy,
     EventlessAfterRaiseState, RecordingEventlessAfterRaiseActions, EVENTLESS_AFTER_RAISE_FORM,
@@ -475,6 +504,16 @@ fn the_documents_of_the_class_are_printed_as_their_own_transition_body() {
     // A script engine keeps a document out of the class, eventless
     // transitions and all.
     assert_eq!(EVENTLESS_MACROSTEP_IS_BOUNDED_FORM, MachineForm::Tables);
+    // A <final> below a state, whose entry raises its parent's done event, and
+    // <donedata> that cannot fail keep no document out: the printed entry of a
+    // <final> does what the engine's does (docs/adr/0168, stage 2, step 4).
+    assert_eq!(DONE_IN_ORDER_FORM, MachineForm::Compiled);
+    assert_eq!(DONE_CHAIN_FORM, MachineForm::Compiled);
+    assert_eq!(DONE_NESTED_DATA_FORM, MachineForm::Compiled);
+    assert_eq!(DONE_TOP_DATA_FORM, MachineForm::Compiled);
+    // A <donedata> whose value can fail raises error.execution as its final is
+    // entered, which the printed body does not run.
+    assert_eq!(DONE_DATA_FAILS_FORM, MachineForm::Tables);
 }
 
 #[test]
@@ -1651,5 +1690,217 @@ fn a_compiled_machine_starts_again_with_none_of_the_events_an_ended_run_raised()
     assert_eq!(
         machine.policy().actions().calls(),
         [Call::Finished, Call::TookLeftover]
+    );
+}
+
+#[test]
+fn a_compiled_final_raises_its_done_event_after_its_entry_as_its_engine_does() {
+    type Host = RecordingDoneInOrderActions;
+    type Policy = DoneInOrderPolicy<Host>;
+    let engine = form!(
+        Engine<Policy>,
+        Engine::new(DoneInOrderPolicy::new(Host::default())),
+        |m| m.policy().actions().calls().to_vec()
+    );
+    let compiled = form!(
+        DoneInOrderMachine<Host>,
+        DoneInOrderMachine::new(DoneInOrderPolicy::new(Host::default())),
+        |m| m.policy().actions().calls().to_vec()
+    );
+    let events = <Policy as StatePolicy>::EVENTS;
+    let driven = drive("done_in_order", &engine, &compiled, events);
+    assert!(driven.pairs >= 3 * events.len(), "{driven:?}");
+    assert!(driven.host_calls >= 5, "{driven:?}");
+    assert!(driven.ended >= 1, "{driven:?}");
+    assert!(driven.discarded >= 1 && driven.unseen >= 1, "{driven:?}");
+
+    // One run, written out. `finish` raises `from_content` in its content and
+    // enters `finished`, whose <onentry> raises `from_entry`; the entry of the
+    // <final> raises `done.state.work` after it. The three are taken in the
+    // order raised, in the call that delivered `finish`, and the last leaves
+    // for `idle`.
+    let names = <Policy as StatePolicy>::get_event_from_name;
+    let event = |name: &str| names(name).expect("the machine numbers the event");
+    let mut machine = DoneInOrderMachine::new(DoneInOrderPolicy::new(Host::default()));
+    let Ok(()) = machine.initialize();
+    machine.process_event(event("go"));
+    assert_eq!(machine.get_current_state(), DoneInOrderState::Step);
+    machine.process_event(event("finish"));
+    assert_eq!(machine.get_current_state(), DoneInOrderState::Idle);
+    assert_eq!(machine.discarded_external_events(), 0);
+    use DoneInOrderActionsCall as Call;
+    assert_eq!(
+        machine.policy().actions().calls(),
+        [
+            Call::Finishing,
+            Call::EnteredFinished,
+            Call::TookContent,
+            Call::TookEntry,
+            Call::WorkDone,
+        ]
+    );
+}
+
+#[test]
+fn a_compiled_chain_of_done_events_runs_as_its_engines_does() {
+    type Host = RecordingDoneChainActions;
+    type Policy = DoneChainPolicy<Host>;
+    let engine = form!(
+        Engine<Policy>,
+        Engine::new(DoneChainPolicy::new(Host::default())),
+        |m| m.policy().actions().calls().to_vec()
+    );
+    let compiled = form!(
+        DoneChainMachine<Host>,
+        DoneChainMachine::new(DoneChainPolicy::new(Host::default())),
+        |m| m.policy().actions().calls().to_vec()
+    );
+    let events = <Policy as StatePolicy>::EVENTS;
+    let driven = drive("done_chain", &engine, &compiled, events);
+    assert!(driven.pairs >= 3 * events.len(), "{driven:?}");
+    assert!(driven.host_calls >= 5, "{driven:?}");
+    assert!(driven.discarded >= 1 && driven.unseen >= 1, "{driven:?}");
+
+    // One run, written out. `finish` enters `inner_done`, whose done event
+    // `outer`'s internal transition takes into `outer_done`, whose done event
+    // leaves for `after`: three microsteps in the call that delivered it.
+    let names = <Policy as StatePolicy>::get_event_from_name;
+    let event = |name: &str| names(name).expect("the machine numbers the event");
+    let mut machine = DoneChainMachine::new(DoneChainPolicy::new(Host::default()));
+    let Ok(()) = machine.initialize();
+    machine.process_event(event("go"));
+    assert_eq!(machine.get_current_state(), DoneChainState::Working);
+    machine.process_event(event("finish"));
+    assert_eq!(machine.get_current_state(), DoneChainState::After);
+    assert!(!machine.last_macrostep_truncated());
+    use DoneChainActionsCall as Call;
+    assert_eq!(
+        machine.policy().actions().calls(),
+        [
+            Call::InnerFinished,
+            Call::InnerReported,
+            Call::OuterFinished,
+            Call::OuterReported,
+            Call::EnteredAfter,
+        ]
+    );
+}
+
+#[test]
+fn a_compiled_final_below_a_state_carries_its_donedata_as_its_engine_does() {
+    type Host = RecordingDoneNestedDataActions;
+    type Policy = DoneNestedDataPolicy<Host>;
+    let engine = form!(
+        Engine<Policy>,
+        Engine::new(DoneNestedDataPolicy::new(Host::default())),
+        |m| m.policy().actions().calls().to_vec()
+    );
+    let compiled = form!(
+        DoneNestedDataMachine<Host>,
+        DoneNestedDataMachine::new(DoneNestedDataPolicy::new(Host::default())),
+        |m| m.policy().actions().calls().to_vec()
+    );
+    let events = <Policy as StatePolicy>::EVENTS;
+    let driven = drive("done_nested_data", &engine, &compiled, events);
+    assert!(driven.pairs >= 2 * events.len(), "{driven:?}");
+    assert!(driven.host_calls >= 1, "{driven:?}");
+    assert!(driven.discarded >= 1 && driven.unseen >= 1, "{driven:?}");
+
+    // One run, written out. Each <final> evaluates its <donedata> as it is
+    // entered and raises `done.state.job`; the guard of the first transition
+    // on it reads `passed`, which `succeeded`'s <onentry> wrote before the
+    // event was raised, and that transition clears it again.
+    let names = <Policy as StatePolicy>::get_event_from_name;
+    let event = |name: &str| names(name).expect("the machine numbers the event");
+    let mut machine = DoneNestedDataMachine::new(DoneNestedDataPolicy::new(Host::default()));
+    let Ok(()) = machine.initialize();
+    machine.process_event(event("tick"));
+    for ending in ["pass", "fail", "skip"] {
+        machine.process_event(event("go"));
+        assert_eq!(machine.get_current_state(), DoneNestedDataState::Working);
+        machine.process_event(event(ending));
+        assert_eq!(machine.get_current_state(), DoneNestedDataState::Idle);
+    }
+    assert_eq!(machine.discarded_external_events(), 0);
+    use DoneNestedDataActionsCall as Call;
+    assert_eq!(
+        machine.policy().actions().calls(),
+        [Call::JobPassed, Call::JobEnded, Call::JobEnded]
+    );
+}
+
+/// What a machine whose top-level `<final>`s carry `<donedata>` shows a host:
+/// each host call it made, and the done data its run keeps.
+#[derive(Debug, Clone, PartialEq)]
+enum Shown<C> {
+    Call(C),
+    DoneData(String),
+}
+
+/// `calls`, then `done_data`, as a `Shown` each.
+fn shown<C: Clone>(calls: &[C], done_data: &str) -> Vec<Shown<C>> {
+    calls
+        .iter()
+        .cloned()
+        .map(Shown::Call)
+        .chain([Shown::DoneData(done_data.to_string())])
+        .collect()
+}
+
+/// `text`, a done data, read as the JSON it is.
+fn json_of(text: &str) -> serde_json::Value {
+    serde_json::from_str(text).unwrap_or_else(|error| panic!("{text:?} is no JSON: {error}"))
+}
+
+#[test]
+fn a_compiled_run_keeps_its_top_level_donedata_as_its_engine_does() {
+    type Host = RecordingDoneTopDataActions;
+    type Policy = DoneTopDataPolicy<Host>;
+    let engine = form!(
+        Engine<Policy>,
+        Engine::new(DoneTopDataPolicy::new(Host::default())),
+        |m| shown(m.policy().actions().calls(), m.donedata_at_final())
+    );
+    let compiled = form!(
+        DoneTopDataMachine<Host>,
+        DoneTopDataMachine::new(DoneTopDataPolicy::new(Host::default())),
+        |m| shown(m.policy().actions().calls(), m.donedata_at_final())
+    );
+    let events = <Policy as StatePolicy>::EVENTS;
+    let driven = drive("done_top_data", &engine, &compiled, events);
+    // Every event a running machine is told is taken, so none is discarded.
+    assert!(driven.pairs >= 5 * events.len(), "{driven:?}");
+    assert!(driven.ended >= 4, "{driven:?}");
+    assert!(driven.unseen >= 1, "{driven:?}");
+
+    // One run, written out. `done`'s <donedata> pairs are read from the
+    // machine's fields as it is entered, after its <onentry>; a new start and a
+    // <final> with no <donedata> keep them, as the engine keeps them; inline
+    // <content> is the string it spells.
+    let names = <Policy as StatePolicy>::get_event_from_name;
+    let event = |name: &str| names(name).expect("the machine numbers the event");
+    let mut machine = DoneTopDataMachine::new(DoneTopDataPolicy::new(Host::default()));
+    let Ok(()) = machine.initialize();
+    assert_eq!(machine.donedata_at_final(), "");
+    machine.process_event(event("tick"));
+    machine.process_event(event("finish"));
+    assert_eq!(machine.terminal_state(), Some(DoneTopDataState::Done));
+    let kept = serde_json::json!({ "total": 7, "name": "tally", "ok": true });
+    assert_eq!(json_of(machine.donedata_at_final()), kept);
+    let Ok(()) = machine.initialize();
+    machine.process_event(event("abandon"));
+    assert_eq!(machine.terminal_state(), Some(DoneTopDataState::Abandoned));
+    assert_eq!(json_of(machine.donedata_at_final()), kept);
+    let Ok(()) = machine.initialize();
+    machine.process_event(event("finish_text"));
+    assert_eq!(machine.terminal_state(), Some(DoneTopDataState::Named));
+    assert_eq!(
+        json_of(machine.donedata_at_final()),
+        serde_json::json!("finished")
+    );
+    use DoneTopDataActionsCall as Call;
+    assert_eq!(
+        machine.policy().actions().calls(),
+        [Call::Ticked, Call::EnteredDone]
     );
 }

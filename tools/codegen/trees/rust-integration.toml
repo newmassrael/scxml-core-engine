@@ -96,7 +96,11 @@ keep = ["*.rs"]
 # inside an eventless transition, an eventless transition a raised event's
 # content enables, an eventless loop the macrostep's budget stops, and a run
 # that ends with an event it raised still queued; one raises events whose
-# queue has no proven depth and is printed over its tables. Only the Rust backend prints that body, so
+# queue has no proven depth and is printed over its tables. Four enter a
+# <final> below a state or carry <donedata>: done events raised in order after
+# their final's entry, a chain of done events, <donedata> by params and by
+# content on a final below a state, and <donedata> kept as a top-level final's
+# done data; one whose <donedata> can fail is printed over its tables. Only the Rust backend prints that body, so
 # no document here is a stem of the seven channels; they sit with the other
 # documents of their class in tests/integration/static_class.
 [[generation]]
@@ -117,6 +121,11 @@ each = { list = [
     "eventless_budget",
     "raise_at_end",
     "raise_unproven",
+    "done_in_order",
+    "done_chain",
+    "done_nested_data",
+    "done_top_data",
+    "done_data_fails",
 ], as = "document" }
 arguments = ["generate", "tests/integration/static_class/{document}.scxml", "-l", "rust", "-o", "{out}", "--children"]
 place = "backends/rust/tests/src/integration/{document}"

@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  <donedata> on a top-level <final> in the compiled class (docs/adr/0168, stage
+  2, step 4): evaluated as the <final> is entered, after its <onentry>, and kept
+  as the run's done data, which the host reads as `donedata_at_final` and a
+  parent would lift onto `done.invoke.<id>`. `done` carries <param>s read from
+  the machine's fields, `named` inline <content>, `valued` a <content expr>
+  that names one value, and `abandoned` none: entering it keeps what the run
+  before kept, as the engine keeps it, and so does a new start. Nothing is
+  raised for the machine itself, so it is of the reactive class, its run
+  keeping the done data alone.
+
+  Held by backends/rust/tests/tests/a_compiled_machine_runs_as_its_engine_does.rs,
+  which drives the printed body and Engine<P> side by side, and by
+  sce-build/tests/the_class_walker_runs_as_the_general_interpreter_does.rs.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       name="done_top_data"
+       initial="counting"
+       datamodel="sce-static">
+  <datamodel>
+    <data id="count" sce:type="uint32" expr="0"/>
+    <data id="label" sce:type="string[16]" expr="'tally'"/>
+    <data id="ready" sce:type="bool" expr="false"/>
+  </datamodel>
+  <state id="counting">
+    <transition event="tick" type="internal">
+      <assign location="count" expr="7"/>
+      <assign location="ready" expr="true"/>
+      <sce:action name="ticked" effect="notice"/>
+    </transition>
+    <transition event="finish" target="done"/>
+    <transition event="finish_text" target="named"/>
+    <transition event="finish_value" target="valued"/>
+    <transition event="abandon" target="abandoned"/>
+  </state>
+  <final id="done">
+    <onentry>
+      <sce:action name="entered_done" effect="notice"/>
+    </onentry>
+    <donedata>
+      <param name="total" expr="count"/>
+      <param name="name" location="label"/>
+      <param name="ok" expr="ready"/>
+    </donedata>
+  </final>
+  <final id="named">
+    <donedata>
+      <content>finished</content>
+    </donedata>
+  </final>
+  <final id="valued">
+    <donedata>
+      <content expr="count"/>
+    </donedata>
+  </final>
+  <final id="abandoned"/>
+</scxml>

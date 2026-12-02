@@ -241,6 +241,9 @@ fn the_plan_of_every_document_of_the_class_does_what_the_class_walker_does() {
     // docs/adr/0168, stage 2: documents of the class that complete a
     // macrostep, and those among them a state of which answers the null event.
     let (mut macrosteps, mut eventless_documents) = (0usize, 0usize);
+    // docs/adr/0168, stage 2, step 4: documents of the class a `<final>` of
+    // which raises its parent's done event, and the steps that raised one.
+    let (mut done_documents, mut done_steps) = (0usize, 0usize);
     let (mut taken, mut contents, mut by_default, mut ended) = (0usize, 0usize, 0usize, 0usize);
     for path in &corpus {
         let Some(model) = runtime_tables::generatable(path) else {
@@ -361,6 +364,7 @@ fn the_plan_of_every_document_of_the_class_does_what_the_class_walker_does() {
                         .filter(|call| matches!(call, Call::Enter(_, true)))
                         .count();
                     ended += usize::from(walk.ended);
+                    done_steps += usize::from(!walk.raised.is_empty());
                 }
             }
         }
@@ -380,6 +384,7 @@ fn the_plan_of_every_document_of_the_class_does_what_the_class_walker_does() {
         timed += usize::from(plan.keeps_time);
         macrosteps += usize::from(plan.macrostep);
         eventless_documents += usize::from(eventless);
+        done_documents += usize::from(plan.finals.iter().any(|entry| entry.done_of.is_some()));
     }
     // The plan was held over real documents: the consumer-shaped document of
     // the class among them, and transitions taken, content run, states entered
@@ -411,6 +416,13 @@ fn the_plan_of_every_document_of_the_class_does_what_the_class_walker_does() {
     assert!(
         macrosteps >= 4,
         "{macrosteps} documents of the class complete a macrostep"
+    );
+    // A `<final>` below a state may raise its parent's done event: the done
+    // events in order and the chain of done events of
+    // tests/integration/static_class.
+    assert!(
+        done_documents >= 2 && done_steps >= 2,
+        "{done_documents} documents of the class raise a done event, in {done_steps} steps"
     );
     assert!(
         documents >= 3,
