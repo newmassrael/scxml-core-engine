@@ -10,8 +10,9 @@ package conformance
 // An element's codec may take single-bit flag inputs on Encode and Decode, and a
 // variant with no tag field takes its tag on Decode. The log stores them in the
 // entry's context words, so every reader decodes an entry under what it was published
-// under: Publish takes the flags and returns them in the item, and takes the tag from
-// the element (its Tag()), which the element Read returns reports again. Here the package
+// under: Publish reads the flag the element's value says off the element (ADR 0065
+// section 6, R4a) and Read returns it in the item, and Publish takes the tag from the
+// element (its Tag()), which the element Read returns reports again. Here the package
 // the generator writes for each of the two logs is compiled over the element
 // packages it imports, and the typed Publish and Read are used on one goroutine: a
 // rename in the codec, a context word in the wrong place or a flag read under the
@@ -22,11 +23,9 @@ package conformance
 // generate.sh into the same tree as the other fixtures.
 
 import (
-	"errors"
 	"testing"
 
 	"github.com/newmassrael/sce-forge-runtime/broadcastlog"
-	"github.com/newmassrael/sce-forge-runtime/codec"
 	blogchoice "github.com/newmassrael/sce-forge-runtime/conformance/generated/broadcast_log_conformance_choice"
 	blogchoicelarge "github.com/newmassrael/sce-forge-runtime/conformance/generated/broadcast_log_conformance_choice_large"
 	blogchoicesmall "github.com/newmassrael/sce-forge-runtime/conformance/generated/broadcast_log_conformance_choice_small"
@@ -43,9 +42,9 @@ var (
 )
 
 // blogctxEvent is the element of the flagged log: a sensor id and a 16-bit value
-// that is on the wire only under the flag.
+// that is on the wire only under the flag, which the value says by being there.
 func blogctxEvent(sensorID uint8, value optional.Of[uint16]) blogflaggedevent.BroadcastLogConformanceFlaggedEvent {
-	return blogflaggedevent.BroadcastLogConformanceFlaggedEvent{SensorId: sensorID, Value: value}
+	return blogflaggedevent.MakeBroadcastLogConformanceFlaggedEvent(sensorID, value)
 }
 
 // blogctxSmall is the choice as its one-byte arm.
@@ -72,12 +71,13 @@ func blogctxPublisher(t *testing.T, log *broadcastlog.Log) *broadcastlog.Publish
 	return publisher
 }
 
-// blogctxPublishFlagged publishes element to the flagged log under hasValue.
-func blogctxPublishFlagged(t *testing.T, publisher *broadcastlog.Publisher, element blogflaggedevent.BroadcastLogConformanceFlaggedEvent, hasValue bool) uint64 {
+// blogctxPublishFlagged publishes element to the flagged log. The value says the flag,
+// so Publish takes none and stores the one the element says (ADR 0065 section 6, R4a).
+func blogctxPublishFlagged(t *testing.T, publisher *broadcastlog.Publisher, element blogflaggedevent.BroadcastLogConformanceFlaggedEvent) uint64 {
 	t.Helper()
-	seq, err := blogflagged.Publish(publisher, &element, blogflagged.BroadcastLogConformanceFlaggedFlags{HasValue: hasValue})
+	seq, err := blogflagged.Publish(publisher, &element)
 	if err != nil {
-		t.Fatalf("publishing %+v under has_value=%v: %v", element, hasValue, err)
+		t.Fatalf("publishing %+v: %v", element, err)
 	}
 	return seq
 }
@@ -126,7 +126,7 @@ func blogctxExpectFlagged(t *testing.T, log *blogflagged.BroadcastLogConformance
 	if err != nil || answer.Kind != broadcastlog.ReadItem || answer.Seq != seq || item == nil {
 		t.Fatalf("entry %d: %+v, %+v, %v, want the item of that sequence number", seq, answer, item, err)
 	}
-	if *item.Element != element {
+	if item.Element.SensorId() != element.SensorId() || !item.Element.Value().Equal(element.Value()) {
 		t.Fatalf("entry %d came back as %+v, want %+v", seq, *item.Element, element)
 	}
 	if item.Flags.HasValue != hasValue {
@@ -161,8 +161,8 @@ func TestBroadcastLogContextTheFlagIsStoredInTheContextWordAndTheBytesFollowIt(t
 	publisher := blogctxPublisher(t, log)
 	// Under the flag the element is three bytes (the id, then the value little-endian) and
 	// the context word is 1; without it the element is the id alone and the word is 0.
-	blogctxPublishFlagged(t, publisher, blogctxEvent(1, optional.Some(uint16(0x0203))), true)
-	blogctxPublishFlagged(t, publisher, blogctxEvent(2, optional.None[uint16]()), false)
+	blogctxPublishFlagged(t, publisher, blogctxEvent(1, optional.Some(uint16(0x0203))))
+	blogctxPublishFlagged(t, publisher, blogctxEvent(2, optional.None[uint16]()))
 
 	reader := log.ReaderOldest()
 	blogctxExpectWords(t, "entry 0", blogctxRawEntry(t, log, &reader), []uint64{3, 1, 0x020301})
@@ -179,8 +179,8 @@ func TestBroadcastLogContextAReaderGetsBackTheFlagAnEntryWasPublishedUnder(t *te
 	// and neither can be decoded under the other's flag.
 	with := blogctxEvent(1, optional.Some(uint16(0x0203)))
 	without := blogctxEvent(2, optional.None[uint16]())
-	blogctxPublishFlagged(t, publisher, with, true)
-	blogctxPublishFlagged(t, publisher, without, false)
+	blogctxPublishFlagged(t, publisher, with)
+	blogctxPublishFlagged(t, publisher, without)
 
 	blogctxExpectFlagged(t, log, &reader, 0, with, true)
 	blogctxExpectFlagged(t, log, &reader, 1, without, false)
@@ -196,8 +196,8 @@ func TestBroadcastLogContextEveryReaderOfAnEntryDecodesItUnderTheSameFlag(t *tes
 	late := log.ReaderOldest()
 	with := blogctxEvent(5, optional.Some(uint16(500)))
 	without := blogctxEvent(6, optional.None[uint16]())
-	blogctxPublishFlagged(t, publisher, with, true)
-	blogctxPublishFlagged(t, publisher, without, false)
+	blogctxPublishFlagged(t, publisher, with)
+	blogctxPublishFlagged(t, publisher, without)
 
 	for _, reader := range []*broadcastlog.Reader{&early, &late} {
 		blogctxExpectFlagged(t, log, reader, 0, with, true)
@@ -215,9 +215,9 @@ func TestBroadcastLogContextALappedReaderResumesAtAnEntryWithItsOwnFlag(t *testi
 	// at are 3 (no value), 4 (a value) and 5 (no value), each under its own flag.
 	for n := uint16(0); n < 6; n++ {
 		if n%2 == 0 {
-			blogctxPublishFlagged(t, publisher, blogctxEvent(9, optional.Some(n)), true)
+			blogctxPublishFlagged(t, publisher, blogctxEvent(9, optional.Some(n)))
 		} else {
-			blogctxPublishFlagged(t, publisher, blogctxEvent(9, optional.None[uint16]()), false)
+			blogctxPublishFlagged(t, publisher, blogctxEvent(9, optional.None[uint16]()))
 		}
 	}
 	answer, item, err := blogflagged.Read(log, &slow)
@@ -229,42 +229,32 @@ func TestBroadcastLogContextALappedReaderResumesAtAnEntryWithItsOwnFlag(t *testi
 	blogctxExpectFlagged(t, log, &slow, 5, blogctxEvent(9, optional.None[uint16]()), false)
 }
 
-func TestBroadcastLogContextAFlagItsElementContradictsIsRefusedByTheCodecAndNothingIsPublished(t *testing.T) {
-	// The codec's Encode checks a flag input against the field it gates before it writes a
-	// byte (codec.ErrPresentIfMismatch, as the Rust codec does). The log stores what the
-	// codec accepted and judges nothing of its own, so a contradiction never reaches an
-	// entry: nothing is published and no sequence number is taken.
+func TestBroadcastLogContextAnEntryIsStoredUnderTheFlagItsElementSays(t *testing.T) {
+	// The flag is read off the element, so the log cannot hold an entry whose bytes and
+	// flag disagree: there is no flag to give that could (ADR 0065 section 6, R4a). Each
+	// element is published, takes the next sequence number, and comes back under the flag
+	// its value says.
 	log := blogflagged.NewBroadcastLogConformanceFlagged()
 	publisher := blogctxPublisher(t, log)
-
-	cases := []struct {
-		name     string
-		element  blogflaggedevent.BroadcastLogConformanceFlaggedEvent
-		hasValue bool
-	}{
-		// The value is there and the flag says it is not.
-		{"a value under a flag that says it is absent", blogctxEvent(1, optional.Some(uint16(0x0203))), false},
-		// The value is absent and the flag says it is there.
-		{"an absent value under a flag that says it is there", blogctxEvent(2, optional.None[uint16]()), true},
-	}
-	for _, c := range cases {
-		element := c.element
-		_, err := blogflagged.Publish(publisher, &element, blogflagged.BroadcastLogConformanceFlaggedFlags{HasValue: c.hasValue})
-		if !errors.Is(err, codec.ErrPresentIfMismatch) {
-			t.Fatalf("%s: publish returned %v, want codec.ErrPresentIfMismatch", c.name, err)
-		}
-		if log.Head() != 0 {
-			t.Fatalf("%s: a refused flag publishes nothing, the head is %d", c.name, log.Head())
-		}
-	}
-
-	// An element and a flag that agree are published as the first entry.
-	agreeing := blogctxEvent(1, optional.Some(uint16(0x0203)))
-	if seq := blogctxPublishFlagged(t, publisher, agreeing, true); seq != 0 {
-		t.Fatalf("the first agreeing entry is number %d, want 0: the refusals took no number", seq)
-	}
 	reader := log.ReaderOldest()
-	blogctxExpectFlagged(t, log, &reader, 0, agreeing, true)
+
+	present := blogctxEvent(7, optional.Some(uint16(1)))
+	absent := blogctxEvent(7, optional.None[uint16]())
+	// The element's package reads the flag off any source of it, as its encode does.
+	if got := blogflaggedevent.BroadcastLogConformanceFlaggedEventInputHasValue(&present); got != 1 {
+		t.Fatalf("a present value says has_value=%d, want 1", got)
+	}
+	if got := blogflaggedevent.BroadcastLogConformanceFlaggedEventInputHasValue(&absent); got != 0 {
+		t.Fatalf("an absent value says has_value=%d, want 0", got)
+	}
+	if seq := blogctxPublishFlagged(t, publisher, present); seq != 0 {
+		t.Fatalf("a present value is published as entry %d, want 0", seq)
+	}
+	blogctxExpectFlagged(t, log, &reader, 0, present, true)
+	if seq := blogctxPublishFlagged(t, publisher, absent); seq != 1 {
+		t.Fatalf("an absent value is published as entry %d, want 1", seq)
+	}
+	blogctxExpectFlagged(t, log, &reader, 1, absent, false)
 }
 
 func TestBroadcastLogContextTheTagIsStoredInTheContextWordAndTheArmsBytesFollowIt(t *testing.T) {

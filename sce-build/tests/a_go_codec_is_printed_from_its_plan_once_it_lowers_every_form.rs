@@ -2056,6 +2056,87 @@ fn an_input_the_group_it_decides_says_is_read_off_the_value_and_not_handed() {
     );
 }
 
+/// A flag input the value says by the field gated on it alone (docs/adr/0065
+/// §6 R4a) is no parameter of the encode or of the value's `Encode`, and a
+/// function of the codec's package, `{Codec}Input{Name}`, reads it off any
+/// source: 1 where the field is there, or where it is absent for a field
+/// gated on the input's clear state. The decode is still handed it. A
+/// broadcast log over such an element reads the flag through that function.
+///
+/// Turns red where `go_source::positional_forms` names an input the field
+/// gated on it alone says, where `said_readers` stops declaring its reader
+/// or reads the field other than by its presence, or where the template's
+/// `Encode` takes the inputs the value says
+/// (`encode_params_after_first_arg`).
+#[test]
+fn an_input_the_field_gated_on_it_alone_says_is_read_off_the_value_and_not_handed() {
+    let dir = tempfile::tempdir().expect("a directory for the document");
+    let path = dir.path().join("go_said_gate.scxml");
+    std::fs::write(
+        &path,
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="little" name="go_said_gate">
+  <sce:flag-inputs>
+    <sce:flag-input name="has_value" width="1"/>
+  </sce:flag-inputs>
+  <datamodel>
+    <sce:field id="sensor_id" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <sce:field id="value" sce:type="uint16" sce:byte="1" sce:bit-size="16"
+               sce:present-if="has_value"/>
+  </datamodel>
+</scxml>
+"#,
+    )
+    .expect("the document is written");
+    let forms = unlowered_at(&path);
+    assert!(forms.is_empty(), "the printer lowers every form: {forms:?}");
+    let name = "go_said_gate";
+    let text = go_of_path(&path, name);
+    holds(
+        name,
+        &text,
+        &[
+            "func EncodeSource(src GoSaidGateSource, w codec.SceSink) error {\n",
+            "func GoSaidGateInputHasValue(src GoSaidGateSource) byte {\n\
+             \tif src.Value().IsPresent() {\n\
+             \t\treturn 1\n\
+             \t}\n\
+             \treturn 0\n\
+             }\n",
+            "func (s *GoSaidGate) Encode(w codec.SceSink) error {\n\treturn EncodeSource(s, w)\n",
+            "func DecodeGoSaidGate(cursor *codec.SceCursor, hasValue byte) (*GoSaidGate, error) {\n",
+        ],
+    );
+    holds_none(
+        name,
+        &text,
+        &[
+            "w codec.SceSink, hasValue byte",
+            "EncodeSource(s, w, hasValue)",
+        ],
+    );
+
+    // A field gated on the input's clear state says it set where it is absent.
+    let name = "codec_every_arm_says_far";
+    assert!(unlowered(name).is_empty(), "{name} is printed on Go");
+    let text = resource_go(name);
+    holds(
+        name,
+        &text,
+        &[
+            "func EncodeSource(src CodecEveryArmSaysFarSource, w codec.SceSink) error {\n",
+            "func CodecEveryArmSaysFarInputBare(src CodecEveryArmSaysFarSource) byte {\n\
+             \tif src.Route().IsPresent() {\n\
+             \t\treturn 0\n\
+             \t}\n\
+             \treturn 1\n\
+             }\n",
+        ],
+    );
+    holds_none(name, &text, &["w codec.SceSink, bare byte"]);
+}
+
 /// An extension entry whose tag leaves the flag a chain ends it on out of its
 /// header (docs/adr/0100 §1.1) is printed on Go from its plan where its known
 /// arm is a codec that says the entry's flag input: the entry's value says the

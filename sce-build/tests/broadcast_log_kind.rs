@@ -2254,23 +2254,43 @@ fn an_element_that_views_its_buffer_is_decoded_from_a_buffer_of_its_own() {
 
 #[test]
 fn go_stores_the_flag_inputs_an_element_asks_its_caller_for() {
-    // The codec `event_record` takes the flag input `S` from its caller on `Encode` and
-    // `Decode`, as a `byte` after the sink and the cursor. The log stores it in a context
-    // word of the entry, takes it on `Publish` as a bool, and gives it back in the item,
-    // so that every reader decodes the entry under what it was published under. The
-    // element is a `uint8` and an optional `uint8`: 2 bytes, an entry of 1 length word,
-    // 1 context word and 1 word of bytes.
+    // The codec `event_record` takes the flag input `S` from its caller on `Decode`, as
+    // a `byte` after the cursor, and its value says it (ADR 0065 §6 R4a): the field
+    // gated on it alone is there exactly where it is set. The Go printer prints it, so
+    // its `Encode` takes no `S`, and its package declares `EventRecordInputS`, which
+    // reads it off any source. The log reads it off the element through that function,
+    // stores it in a context word of the entry, and gives it back in the item, so that
+    // every reader decodes the entry under what it was published under. The element is
+    // a `uint8` and an optional `uint8`: 2 bytes, an entry of 1 length word, 1 context
+    // word and 1 word of bytes.
     let xml = event_ring();
     let codec = flag_input_codec();
-    let code = generated_go_log(
-        compile_documents(
-            Language::Go,
-            &[("event_ring.scxml", &xml), ("event_record.scxml", &codec)],
-        )
-        .expect("a log stores the flag input its element asks for"),
-    );
+    let files: Vec<(String, String)> = compile_documents(
+        Language::Go,
+        &[("event_ring.scxml", &xml), ("event_record.scxml", &codec)],
+    )
+    .expect("a log stores the flag input its element asks for")
+    .into_iter()
+    .flat_map(|(_, output)| output.files)
+    .collect();
+    let file = |name: &str| {
+        files
+            .iter()
+            .find(|(file, _)| file == name)
+            .map(|(_, code)| code.as_str())
+            .unwrap_or_else(|| panic!("the set generated no file `{name}`"))
+    };
+    let element = file("event_record.go");
     assert_holds(
-        &code,
+        element,
+        &[
+            "func EventRecordInputS(src EventRecordSource) byte {",
+            "func (s *EventRecord) Encode(w codec.SceSink) error {",
+        ],
+    );
+    let code = file("event_ring.go");
+    assert_holds(
+        code,
         &[
             "const MaxEncodedBytes = 2",
             "const ContextWords = 1",
@@ -2281,8 +2301,9 @@ fn go_stores_the_flag_inputs_an_element_asks_its_caller_for() {
             "\tElement *sce_event_record.EventRecord",
             "\tFlags   EventRingFlags",
             "func flagInput(on bool) byte {",
-            "func Publish(publisher *broadcastlog.Publisher, element *sce_event_record.EventRecord, flags EventRingFlags) (uint64, error) {",
-            "if err := element.Encode(sink, flagInput(flags.S)); err != nil {",
+            "func Publish(publisher *broadcastlog.Publisher, element *sce_event_record.EventRecord) (uint64, error) {",
+            "\tflags := EventRingFlags{\n\t\tS: sce_event_record.EventRecordInputS(element) != 0,\n\t}\n",
+            "if err := element.Encode(sink); err != nil {",
             "if flags.S {",
             "entry[1+0] |= uint64(1) << 0",
             "entry[2+index/8] |= uint64(value) << (8 * (index % 8))",
@@ -2295,7 +2316,112 @@ fn go_stores_the_flag_inputs_an_element_asks_its_caller_for() {
             "Flags:   flags,",
         ],
     );
+    assert!(
+        !code.contains("GivenFlags") && !code.contains("flags EventRingFlags"),
+        "`Publish` takes no flag the element says:\n{code}"
+    );
     assert!(!code.contains("Tag"), "the element has no tag:\n{code}");
+}
+
+/// The options of a single Go compile of `event_ring` over an element with `facts`,
+/// which the Go backend prints from its plan when `printed`.
+fn go_element_options(facts: BroadcastLogElementFacts, printed: bool) -> ForgeCompileOptions {
+    ForgeCompileOptions {
+        element_type_go_printed: printed
+            .then(|| std::collections::HashSet::from(["event_record".to_string()])),
+        ..go_resolution_options(None, 4, facts)
+    }
+}
+
+/// An element whose value says `S` by a field of its own and does not say `U`.
+fn said_and_given_flags() -> BroadcastLogElementFacts {
+    BroadcastLogElementFacts {
+        caller_flag_inputs: vec!["S".to_string(), "U".to_string()],
+        said_flag_inputs: vec!["S".to_string()],
+        said_by_own_elements: vec!["S".to_string()],
+        ..BroadcastLogElementFacts::default()
+    }
+}
+
+#[test]
+fn go_reads_a_flag_a_printed_element_says_off_it_and_takes_the_others() {
+    // A printed element's encode takes only `U`; `Publish` takes `U` from its caller in
+    // `EventRingGivenFlags`, reads `S` off the element through the reader its package
+    // declares, and stores both, in the bits of the signature's order.
+    let code = compile_single_as(
+        Language::Go,
+        "event_ring.go",
+        &event_ring(),
+        &go_element_options(said_and_given_flags(), true),
+    )
+    .expect("a log over a printed element that says one of its flags is generated");
+    assert_holds(
+        &code,
+        &[
+            "type EventRingGivenFlags struct {\n\tU bool\n}",
+            "func Publish(publisher *broadcastlog.Publisher, element *sce_event_record.EventRecord, given EventRingGivenFlags) (uint64, error) {",
+            "\tflags := EventRingFlags{\n\t\tS: sce_event_record.EventRecordInputS(element) != 0,\n\t\tU: given.U,\n\t}\n",
+            "if err := element.Encode(sink, flagInput(flags.U)); err != nil {",
+            "entry[1+0] |= uint64(1) << 0",
+            "entry[1+0] |= uint64(1) << 1",
+            "element, err := sce_event_record.DecodeEventRecord(&cursor, flagInput(flags.S), flagInput(flags.U))",
+            "Flags:   flags,",
+        ],
+    );
+
+    // The same facts over an element the Go backend does not print: its encode takes
+    // every flag, so `Publish` takes them all and reads none off the element.
+    let code = compile_single_as(
+        Language::Go,
+        "event_ring.go",
+        &event_ring(),
+        &go_element_options(said_and_given_flags(), false),
+    )
+    .expect("a log over an element the template writes is generated");
+    assert_holds(
+        &code,
+        &[
+            "func Publish(publisher *broadcastlog.Publisher, element *sce_event_record.EventRecord, flags EventRingFlags) (uint64, error) {",
+            "if err := element.Encode(sink, flagInput(flags.S), flagInput(flags.U)); err != nil {",
+        ],
+    );
+    assert!(
+        !code.contains("GivenFlags") && !code.contains("EventRecordInputS"),
+        "nothing is read off an element the template writes:\n{code}"
+    );
+}
+
+#[test]
+fn go_refuses_a_printed_element_that_says_a_flag_it_declares_no_reader_of() {
+    // A flag the element says only through a codec it holds, or in some of its values
+    // only (ADR 0065 §6 R4e), has no reader in the element's package: the log is refused
+    // naming the flag, at the element-type row, and not written with a call that does
+    // not build.
+    let held = BroadcastLogElementFacts {
+        caller_flag_inputs: vec!["S".to_string()],
+        said_flag_inputs: vec!["S".to_string()],
+        ..BroadcastLogElementFacts::default()
+    };
+    for (case, facts) in [("held", held), ("partly", partly_said_flag())] {
+        let xml = event_ring();
+        let located = compile_single_as(
+            Language::Go,
+            "event_ring.go",
+            &xml,
+            &go_element_options(facts, true),
+        )
+        .err()
+        .unwrap_or_else(|| panic!("{case}: the log is refused"));
+        assert!(
+            row_text(&located, &xml).contains("<sce:element-type>"),
+            "{case}: the refusal points at the element type"
+        );
+        let detail = unsupported_detail(located);
+        assert!(
+            detail.contains("the element 'event_record' says its flag input 'S'"),
+            "{case}: the refusal names the flag: {detail}"
+        );
+    }
 }
 
 #[test]

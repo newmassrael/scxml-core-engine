@@ -4797,7 +4797,7 @@ codecs whose value says a flag input by the group the input decides (`codec_zeno
 `codec_chain_flag_entry`), and those whose value says one through a codec it holds that no gate of theirs reads
 (`codec_zenoh_value_entry`); a template codec that holds such a codec (`codec_zenoh_query_value`, the
 `codec_chain_flag_*` and `codec_repeat_flag_*` parents) changes its encode. A codec whose input the one field
-gated on it alone says is unchanged.
+gated on it alone says was unchanged by them; the next section prints it.
 
 - The fields such an input decides are one group of the value, as a group of the codec's own flag is:
   `zbuf.ValueLen`, `zbuf.Encoding` and `zbuf.Slices` are read through `zbuf.AfterShm()`, a
@@ -4808,3 +4808,22 @@ gated on it alone says is unchanged.
   the decode still takes it, `pkg.DecodeZbuf(cursor, afterShm)`.
 - A parent hands such a codec's encode nothing for the input, a template's chain included: code that wrote
   `entry.Encode(w, afterShm)` writes `entry.Encode(w)`.
+
+## A printed Go codec reads a flag input the field gated on it alone says, and a log over it stores it (ADR 0081 step 4)
+
+Landing: the commit that adds this section; the Go goldens and every Go conformance tree are regenerated after it.
+The printed set grows by the positional codecs whose value says a flag input by the field gated on it alone and
+whose every other form the printer lowers (`broadcast_log_conformance_flagged_event` among them), and a template
+codec that holds one changes its encode.
+
+- `Encode`, `EncodeToBytes` and `EncodeSource` take no argument for such an input: `token.Encode(w, z)` is
+  `token.Encode(w)`. The decode still takes it, `pkg.DecodeToken(cursor, z)`.
+- The codec's package declares `{Codec}Input{Name}(src {Codec}Source) byte` for each input its value says by a field
+  or a group of its own: 1 where the field is there (where it is absent, for a field gated on the input's clear
+  state), or where the arm of the group the source presents sets it.
+- A broadcast log over such an element reads the flag off the element through that function on `Publish`, so no
+  entry is stored under a flag its bytes disagree with: `Publish(publisher, &element)` where it was
+  `Publish(publisher, &element, flags)`. A log whose element also takes a flag its value does not say takes those as
+  `{Log}GivenFlags` (`Publish(publisher, &element, given)`). The item a read returns still holds every flag in
+  `{Log}Flags`. A log over a printed element that says a flag only through a codec it holds, or in some of its
+  values only, is refused by name at its `<sce:element-type>` row.

@@ -5195,6 +5195,15 @@ pub struct ForgeCompileOptions {
     /// compile only; `None` elsewhere.
     pub element_type_c11_printed: Option<std::collections::HashSet<String>>,
 
+    /// docs/adr/0081 step 4: the element-type candidates the Go backend prints
+    /// from their encode plan, by the snake element name. Such an element's
+    /// encode takes no flag input its value says (docs/adr/0065 §6 R4a), and
+    /// its package declares a function that reads each one its value says by
+    /// its own elements off a value, so a broadcast log over it reads those off
+    /// the element and hands the encode only the others. Populated on a Go
+    /// compile only; `None` elsewhere.
+    pub element_type_go_printed: Option<std::collections::HashSet<String>>,
+
     /// Whether each element-type candidate emits a `{Codec}Owned` mirror,
     /// keyed by the snake element name. Decided by the same predicate the
     /// codec emit uses, so a bounded-collection storing the element names the
@@ -5392,6 +5401,13 @@ pub struct BroadcastLogElementFacts {
     /// it says it and what the caller gives where it does not, so the caller
     /// still gives them.
     pub partly_said_flag_inputs: Vec<String>,
+    /// The flag inputs among [`Self::said_flag_inputs`] that the element's
+    /// value says by its own elements: the one field gated on the input alone
+    /// is there, or the arm of the group the input decides sets it (ADR 0065
+    /// §6 R4a, R4b). The others it says through a codec it holds. A language
+    /// whose printed element declares a reader of a said input only for these
+    /// (Go) reads no other off the element.
+    pub said_by_own_elements: Vec<String>,
     /// The element is a variant whose tag the caller supplies, because the wire
     /// form carries no tag field. The tag is a `u8` on decode.
     pub caller_variant_tag: bool,
@@ -6517,7 +6533,8 @@ fn compile_document_set(
     // each byte string and text in the value class of its bound.
     let mut element_type_kotlin_printed: HashSet<String> = HashSet::new();
     // Likewise on a Go compile: a collection over such an element reads its
-    // index field through the element's method.
+    // index field through the element's method, and a log over such an element
+    // reads the flag inputs its value says off it (docs/adr/0065 §6 R4a).
     let mut element_type_go_printed: HashSet<String> = HashSet::new();
     // Likewise on a C11 compile: their encode reads the flag inputs the value
     // says off the value (docs/adr/0065 §6 R4a), so a log over such an element
@@ -7280,6 +7297,7 @@ fn compile_document_set(
         || !element_type_swift_printed.is_empty()
         || !element_type_python_printed.is_empty()
         || !element_type_c11_printed.is_empty()
+        || !element_type_go_printed.is_empty()
         || !element_type_owned_mirrors.is_empty()
         || queue_resolutions_override.is_some()
         || broadcast_log_resolutions_override.is_some()
@@ -7311,6 +7329,9 @@ fn compile_document_set(
         }
         if !element_type_c11_printed.is_empty() {
             overridden.element_type_c11_printed = Some(element_type_c11_printed);
+        }
+        if !element_type_go_printed.is_empty() {
+            overridden.element_type_go_printed = Some(element_type_go_printed);
         }
         if !element_type_owned_mirrors.is_empty() {
             overridden.element_type_owned_mirrors = Some(element_type_owned_mirrors);
@@ -8026,6 +8047,42 @@ fn codec_says_inputs_by_extent(
         always.into_iter().map(|(input, _)| input).collect(),
         partly.into_iter().map(|(input, _)| input).collect(),
     )
+}
+
+/// The inputs among `said`, inputs `cm` says in every value, that it says by
+/// its own elements (docs/adr/0065 §6 R4a, R4b): the one field gated on the
+/// input alone, or the group the input decides
+/// ([`forge::codec_roles::InputSource::Gate`], [`forge::codec_roles::InputSource::Group`]),
+/// read by the classification [`codec_says_inputs_by_extent`] reads, in the
+/// order of `said`.
+fn codec_says_inputs_by_its_own_elements(
+    cm: &forge::model::CodecModel,
+    imports: &[forge::model::ForgeImport],
+    base_dir: &Path,
+    said: &[String],
+) -> Vec<String> {
+    let inputs = forge::codec_roles::classify_with(
+        cm,
+        &[],
+        &mut UnresolvedImports {
+            imports,
+            base_dir,
+            visited: &mut HashSet::new(),
+        },
+    )
+    .inputs;
+    said.iter()
+        .filter(|input| {
+            matches!(
+                inputs.get(input.as_str()),
+                Some(
+                    forge::codec_roles::InputSource::Gate { .. }
+                        | forge::codec_roles::InputSource::Group
+                )
+            )
+        })
+        .cloned()
+        .collect()
 }
 
 /// `cm`'s variant arms whose body codec presents nothing, no field and no
@@ -10089,6 +10146,12 @@ fn broadcast_log_element_facts(
             .iter()
             .map(|input| input.name.clone())
             .collect(),
+        said_by_own_elements: codec_says_inputs_by_its_own_elements(
+            codec,
+            imports,
+            base_dir,
+            &said_flag_inputs,
+        ),
         said_flag_inputs,
         partly_said_flag_inputs,
         caller_variant_tag: codec
