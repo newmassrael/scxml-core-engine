@@ -472,7 +472,7 @@ pub(super) fn write_with_facts(
             construct: Construct::Tables(why.to_string()),
         }])
     })?;
-    let mut writer = Writer::new(model, &tables, Role::Machine);
+    let mut writer = Writer::new(model, &tables, Role::Machine, DOCUMENT_PREFIX);
     let module = options.module.unwrap_or(&model.name);
     writer.module_name(module);
     for name in options.events {
@@ -523,7 +523,7 @@ pub(super) fn observer_tables(
             construct: Construct::Tables(why.to_string()),
         }]
     })?;
-    let mut writer = Writer::new(model, &tables, Role::Observer);
+    let mut writer = Writer::new(model, &tables, Role::Observer, prefix);
     writer.events.extend(taken.iter().cloned());
     writer.whole_document();
     writer.state_ids();
@@ -941,12 +941,19 @@ struct Writer<'m> {
     /// Whether an expression needs the integers below zero (`Integers`).
     integers: bool,
     role: Role,
+    /// What every name the module defines begins with: [`DOCUMENT_PREFIX`]
+    /// for a machine, an observer's own beside it.
+    prefix: String,
+    /// The datamodels a block's assignments leave, numbered across the
+    /// module: each is a definition of a `LET`, and no two definitions of
+    /// the specification a checker flattens share a name.
+    assigned: usize,
     /// The tables and operators as values, gathered as the text is written.
     values: ModelTables,
 }
 
 impl<'m> Writer<'m> {
-    fn new(model: &'m SCXMLModel, tables: &'m DocumentTables, role: Role) -> Self {
+    fn new(model: &'m SCXMLModel, tables: &'m DocumentTables, role: Role, prefix: &str) -> Self {
         Self {
             model,
             tables,
@@ -959,6 +966,8 @@ impl<'m> Writer<'m> {
             calls: BTreeSet::new(),
             integers: false,
             role,
+            prefix: prefix.to_string(),
+            assigned: 0,
             values: ModelTables::default(),
         }
     }
@@ -1244,7 +1253,8 @@ impl<'m> Writer<'m> {
             match action.action_type.as_str() {
                 "assign" => {
                     if let Some((step, assigned)) = self.assignment(place, action, &current) {
-                        let name = format!("d{}", steps.len() + 1);
+                        self.assigned += 1;
+                        let name = format!("{}Assigned{}", self.prefix, self.assigned);
                         steps.push(format!("{name} == {step}"));
                         current = name;
                         made.assigns.push(assigned);
@@ -2942,9 +2952,9 @@ mod tests {
             r#"    InternalTransition("a", {<<"go">>}, NoCond, <<"a2">>, "states.a.transitions[0]"),"#,
             r#"    Transition("b", {<<"done", "state", "a">>, <<"error">>}, "ok || n == 0", <<"end">>, NoContent),"#,
             "CASE cond = \"ok || n == 0\" -> Holds(data.ok \\/ (data.n = 0))",
-            "(LET d1 == [data EXCEPT !.n = data.n - 1]\n",
-            "d2 == [d1 EXCEPT !.ok = ((d1.n < 0) /\\ (~d1.ok))]\n",
-            "IN Effect(d2, <<>>, <<>>, <<>>, <<>>))",
+            "(LET DocAssigned1 == [data EXCEPT !.n = data.n - 1]\n",
+            "DocAssigned2 == [DocAssigned1 EXCEPT !.ok = ((DocAssigned1.n < 0) /\\ (~DocAssigned1.ok))]\n",
+            "IN Effect(DocAssigned2, <<>>, <<>>, <<>>, <<>>))",
             "CASE s = \"p\" -> \"parallel\"",
         ] {
             assert!(text.contains(expected), "missing {expected:?} in\n{text}");
@@ -3748,5 +3758,99 @@ mod tests {
             found,
             ["the events the environment gives: the event `a..b` has an empty token"]
         );
+    }
+
+    /// A module's text with its comments taken out and each string emptied:
+    /// what a checker reads as definitions and numerals.
+    fn code_of_module(text: &str) -> String {
+        let blocks = regex::Regex::new(r"(?s)\(\*.*?\*\)").expect("a pattern");
+        let lines = regex::Regex::new(r"\\\*[^\n]*").expect("a pattern");
+        let strings = regex::Regex::new(r#""(?:[^"\\]|\\.)*""#).expect("a pattern");
+        let text = blocks.replace_all(text, " ");
+        let text = lines.replace_all(&text, "");
+        strings.replace_all(&text, "\"\"").into_owned()
+    }
+
+    /// The name of every definition of a module's code, a LET's among them.
+    fn definitions_of(code: &str) -> Vec<String> {
+        let definition = regex::Regex::new(
+            r"(?:^|[^A-Za-z0-9_!.])([A-Za-z_][A-Za-z0-9_]*)\s*(?:\((?:[^()]|\([^()]*\))*\))?\s*==(?:[^=]|$)",
+        )
+        .expect("a pattern");
+        definition
+            .captures_iter(code)
+            .map(|found| found[1].to_string())
+            .collect()
+    }
+
+    /// Turns red if a module of the semantics writes a numeral past TLC's
+    /// range, which TLC refuses as it reads the module whether or not it is
+    /// evaluated, or two definitions of the semantics, a LET's among them,
+    /// share a name, which Apalache refuses once it flattens the modules into
+    /// one specification.
+    #[test]
+    fn the_semantics_is_read_whole_by_both_checkers() {
+        let numeral = regex::Regex::new(r"\b[0-9]+\b").expect("a pattern");
+        let mut seen: BTreeMap<String, &str> = BTreeMap::new();
+        let mut shared = Vec::new();
+        for (module, text) in SEMANTICS_MODULES {
+            let code = code_of_module(text);
+            for found in numeral.find_iter(&code) {
+                let fits = found
+                    .as_str()
+                    .parse::<i64>()
+                    .is_ok_and(|n| n <= 2_147_483_647);
+                assert!(
+                    fits,
+                    "{module}.tla writes the numeral {} past TLC's range",
+                    found.as_str()
+                );
+            }
+            for name in definitions_of(&code) {
+                if let Some(first) = seen.insert(name.clone(), module) {
+                    shared.push(format!("{name}: {first} and {module}"));
+                }
+            }
+        }
+        assert_eq!(shared, Vec::<String>::new());
+        assert!(seen.contains_key("AddUtf8Width") && seen.contains_key("Add"));
+    }
+
+    /// Turns red if the assignments of two blocks are written as LET
+    /// definitions of one name, or a definition of a document's module takes
+    /// a name the semantics defines: Apalache refuses either in the
+    /// specification it flattens.
+    #[test]
+    fn every_definition_of_a_documents_module_has_a_name_of_its_own() {
+        let two_blocks = PARALLEL.replace(
+            r#"<state id="a1"/>"#,
+            r#"<state id="a1"><onentry><assign location="n" expr="n + 1"/><assign location="ok" expr="!ok"/></onentry></state>"#,
+        );
+        assert_ne!(two_blocks, PARALLEL);
+        let text = written(&two_blocks, Options::default());
+        let names = definitions_of(&code_of_module(&text));
+        for assigned in [
+            "DocAssigned1",
+            "DocAssigned2",
+            "DocAssigned3",
+            "DocAssigned4",
+        ] {
+            assert!(
+                names.iter().any(|name| name == assigned),
+                "{assigned} in\n{text}"
+            );
+        }
+        let mut seen = BTreeSet::new();
+        let twice: Vec<&String> = names.iter().filter(|name| !seen.insert(*name)).collect();
+        assert!(twice.is_empty(), "{twice:?} in\n{text}");
+        let semantics: BTreeSet<String> = SEMANTICS_MODULES
+            .iter()
+            .flat_map(|(_, module)| definitions_of(&code_of_module(module)))
+            .collect();
+        let taken: Vec<&String> = names
+            .iter()
+            .filter(|name| semantics.contains(*name))
+            .collect();
+        assert!(taken.is_empty(), "{taken:?} in\n{text}");
     }
 }
