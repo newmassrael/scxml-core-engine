@@ -604,8 +604,17 @@ fn every_guard_the_backends_emit_natively_has_a_value() {
                 Err(e) => panic!("{document} parsed as a string but not as a file: {e:?}"),
             };
             // Read before the lowering takes the model: whether the document
-            // declares a migration of a saved state.
+            // declares a migration of a saved state, and the refusal of one that
+            // reads the person an instance acts for.
             let declares_migration = !model.migrations.is_empty();
+            let principal_refusal =
+                match sce_build::forge::principal::refuse_backend(&model, "Kotlin") {
+                    Err(sce_build::forge::error::GenerateError::UnsupportedFeature {
+                        detail,
+                        ..
+                    }) => Some(detail),
+                    _ => None,
+                };
             // The machine name only names the record classes it declares,
             // which no guard reads.
             match sce_build::forge::static_lowering::lower_kotlin(&mut model, "Sweep") {
@@ -630,6 +639,15 @@ fn every_guard_the_backends_emit_natively_has_a_value() {
                 {
                     continue
                 }
+                // docs/adr/0116, D10: the person an instance acts for is held by
+                // the Rust host core alone, and every other backend refuses a
+                // document that reads one, by name, before it renders. Held to
+                // that refusal, worded as `principal::refuse_backend` words it
+                // for this document: a document that reads no person is never
+                // refused this way.
+                Err(sce_build::forge::error::GenerateError::UnsupportedFeature {
+                    detail, ..
+                }) if principal_refusal.as_deref() == Some(detail.as_str()) => continue,
                 Err(e) => panic!("{document}: Kotlin does not lower it: {e:?}"),
             }
             lowered.push(document.clone());
