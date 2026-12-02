@@ -111,9 +111,12 @@ judge_properties() {
     local properties="$PROPERTIES/$1" exploration="$PROPERTIES/$2" expected="$3"
     local status=0 report line
     shift 3
+    # Both streams: a judge that fails writes its report on stderr and leaves
+    # stdout empty (SCE_ERROR_CONTRACT.md §10.2), and a run that must fail is
+    # held to what its report says.
     report="$(target/debug/sce-codegen formal properties --workers 1 \
         --properties "$properties" --exploration "$exploration" \
-        ${PROPERTIES_FLAGS[@]+"${PROPERTIES_FLAGS[@]}"})" || status=$?
+        ${PROPERTIES_FLAGS[@]+"${PROPERTIES_FLAGS[@]}"} 2>&1)" || status=$?
     printf '%s\n' "$report"
     case "$status" in
         "$expected") ;;

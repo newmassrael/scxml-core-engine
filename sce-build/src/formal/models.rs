@@ -1023,6 +1023,56 @@ pub struct Report<'a> {
     pub detail: &'a mut dyn FnMut(&str),
 }
 
+/// The form a judge's caller asked failures in (`SCE_ERROR_CONTRACT.md`
+/// §10): lines a person reads, or diagnostic records alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReportForm {
+    /// The lines of the report, every one of them, as lines.
+    Human,
+    /// The diagnostic record of a failure alone on the standard error, which
+    /// carries what the report would have said of it.
+    Records,
+}
+
+/// Run `judge` with a report whose lines leave the process as
+/// `SCE_ERROR_CONTRACT.md` §10.2 has them, for every judge of `formal`
+/// alike: what the judge says on `out` is its answer, which is valid only
+/// where it passed, so it is kept until the judgement ends and written to
+/// `stdout` on a pass; on a failure `stdout` is left empty, and those lines
+/// go to `stderr` in the human form and nowhere in the form of records, whose
+/// record carries what they said. What the judge says on `detail` goes to
+/// `stderr` at once in the human form, so a long run is seen as it goes, and
+/// nowhere in the form of records, where `stderr` carries records alone.
+pub fn reported<T, E>(
+    form: ReportForm,
+    stdout: &mut dyn FnMut(&str),
+    stderr: &mut dyn FnMut(&str),
+    judge: impl FnOnce(&mut Report<'_>) -> Result<T, E>,
+) -> Result<T, E> {
+    let mut kept: Vec<String> = Vec::new();
+    let judged = {
+        let mut held = |line: &str| kept.push(line.to_string());
+        let mut detail = |line: &str| {
+            if form == ReportForm::Human {
+                stderr(line);
+            }
+        };
+        judge(&mut Report {
+            out: &mut held,
+            detail: &mut detail,
+        })
+    };
+    let passed = judged.is_ok();
+    for line in &kept {
+        match (passed, form) {
+            (true, _) => stdout(line),
+            (false, ReportForm::Human) => stderr(line),
+            (false, ReportForm::Records) => {}
+        }
+    }
+    judged
+}
+
 /// How to check a manifest.
 pub struct Options<'a> {
     pub only: Option<&'a str>,
@@ -2191,5 +2241,58 @@ mod tests {
             &[("RunToCompletion", "FALSE"), ("ArriveSettled", "FALSE")],
         );
         assert!(!f.finds(&manifest, needle), "{:?}", f.declared(&manifest));
+    }
+
+    /// Where each line of a judge's report went, by the stream.
+    fn streams(form: ReportForm, passes: bool) -> (Vec<String>, Vec<String>) {
+        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+        let judged = reported(
+            form,
+            &mut |line: &str| stdout.push(line.to_string()),
+            &mut |line: &str| stderr.push(line.to_string()),
+            |report| {
+                (report.out)("ok   a run");
+                (report.detail)("what the tool printed");
+                (report.out)("FAIL a run");
+                if passes {
+                    Ok(())
+                } else {
+                    Err("refused")
+                }
+            },
+        );
+        assert_eq!(judged.is_ok(), passes);
+        (stdout, stderr)
+    }
+
+    /// Turns red if a judge's answer reaches stdout on a failure, if a
+    /// failure in the form of records leaves anything but its record on
+    /// stderr, or if a pass loses its answer or a person loses what the
+    /// tool printed.
+    #[test]
+    fn a_report_leaves_stdout_empty_on_a_failure_and_records_alone_on_stderr() {
+        let lines = |all: &[&str]| all.iter().map(|l| l.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            streams(ReportForm::Human, true),
+            (
+                lines(&["ok   a run", "FAIL a run"]),
+                lines(&["what the tool printed"])
+            )
+        );
+        assert_eq!(
+            streams(ReportForm::Human, false),
+            (
+                Vec::new(),
+                lines(&["what the tool printed", "ok   a run", "FAIL a run"])
+            )
+        );
+        assert_eq!(
+            streams(ReportForm::Records, true),
+            (lines(&["ok   a run", "FAIL a run"]), Vec::new())
+        );
+        assert_eq!(
+            streams(ReportForm::Records, false),
+            (Vec::new(), Vec::new())
+        );
     }
 }

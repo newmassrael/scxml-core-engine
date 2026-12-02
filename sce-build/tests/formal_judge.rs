@@ -97,12 +97,15 @@ fn a_manifest_not_as_the_tree_is_is_refused_with_exit_1() {
         Some(1),
         "the declaration is judged before any tool is admitted"
     );
-    assert!(
-        stdout.contains("FAIL the manifest names \"tlc\""),
-        "{stdout}"
-    );
+    assert_eq!(stdout, "", "a failure writes nothing on stdout");
     let record = record.expect("a diagnostic record");
     assert_eq!(record["code"], "formal/declaration", "{record}");
+    assert!(
+        record["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("the manifest names \"tlc\"")),
+        "{record}"
+    );
 }
 
 #[test]
@@ -488,16 +491,25 @@ struct Judged {
 }
 
 impl Judged {
-    /// The record of a run that failed with `status` and `code`, having
-    /// written nothing on its standard output (`SCE_ERROR_CONTRACT.md`
-    /// §10.2) and said `line` on its standard error.
-    fn refused(&self, status: i32, code: &str, line: &str) -> &serde_json::Value {
+    /// Hold a run to having failed with `status` and `code`, run with
+    /// `--error-format=json`: nothing on its standard output and its records
+    /// alone on its standard error (`SCE_ERROR_CONTRACT.md` §10.2), the record
+    /// saying `said`.
+    fn refused(&self, status: i32, code: &str, said: &str) {
         assert_eq!(self.status, Some(status), "{}{}", self.stdout, self.stderr);
         assert_eq!(self.stdout, "", "a failure writes nothing on stdout");
-        assert!(self.stderr.contains(line), "{}", self.stderr);
+        for line in self.stderr.lines() {
+            assert!(
+                serde_json::from_str::<serde_json::Value>(line).is_ok(),
+                "stderr carries records alone: {line:?}"
+            );
+        }
         let record = self.record.as_ref().expect("a diagnostic record");
         assert_eq!(record["code"], code, "{record}");
-        record
+        assert!(
+            record["message"].as_str().is_some_and(|m| m.contains(said)),
+            "{record}"
+        );
     }
 }
 
@@ -638,13 +650,7 @@ fn the_theorems_judge_whose_tlaps_is_not_there_says_so_with_exit_15() {
     let manifest = theorems_copy("unavailable", &[]);
     let home = empty_home("unavailable");
     let ran = theorems(&["--manifest", shown(&manifest), "--record"], &home);
-    let record = ran.refused(15, "formal/tool-unavailable", "");
-    assert!(
-        record["message"]
-            .as_str()
-            .is_some_and(|m| m.contains("TLAPS")),
-        "{record}"
-    );
+    ran.refused(15, "formal/tool-unavailable", "TLAPS");
 }
 
 /// The fixture records no count of obligations (`0`, the place a count is
@@ -657,7 +663,7 @@ fn a_theorem_that_records_no_count_is_refused_with_exit_1() {
     theorems(&["--manifest", shown(&manifest)], &home).refused(
         1,
         "formal/declaration",
-        "FAIL MutexProof: records no count of obligations",
+        "MutexProof: records no count of obligations",
     );
 }
 
@@ -686,8 +692,8 @@ fn a_proof_taken_on_trust_is_refused_as_unsound_before_tlaps_runs() {
         let manifest = theorems_copy(name, &[("Mutex.tla", end, edited.as_str())]);
         let home = empty_home(name);
         let ran = theorems(&["--manifest", shown(&manifest), "--record"], &home);
-        ran.refused(1, "formal/proof-unsound", "FAIL Mutex.tla:");
-        assert!(ran.stderr.contains(finding), "{name}: {}", ran.stderr);
+        ran.refused(1, "formal/proof-unsound", "Mutex.tla:");
+        ran.refused(1, "formal/proof-unsound", finding);
     }
 }
 
