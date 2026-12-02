@@ -1,0 +1,306 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
+{#
+    The members of a machine printed as its own transition body whose document
+    has a `<parallel>` or a `<history>` (docs/adr/0168, stage 3), included by
+    rust/compiled_machine.rs.jinja2 inside the machine's `impl`, in place of
+    the effects, exit chains and entry paths of a plan of rows, with its names
+    (`machine_name`, `compiled_policy`, `compiled_event_data`, `engine_arg`,
+    `macrostep`, `configured_bits`).
+
+    `configured` is the plan of the document's configuration
+    (`sce_build::effect_plan::ConfiguredPlan`, spelled by
+    `rust_configured_machine` in generator.rs). Every set is a mask of the
+    run's bit set, one bit for each state at its `StateId` (or, for the
+    `<history>` elements owed their default content, at its `HistoryId`),
+    and an empty set is `none`, which nothing is tested against. This template
+    prints the plan and derives nothing of its own.
+#}
+
+    /// Enter the initial configuration: what the document's own initial
+    /// transition enters, which exits nothing and runs no content, in entry
+    /// order, and the state the machine is in afterwards.
+    fn sce_enter_initial(&mut self) {
+        self.sce_enter_set({{ configured.initial.enter }}, {{ configured.initial.by_default or 0 }}, 0);
+        self.sce_settle({{ configured.initial.enter }}, {{ configured.initial.from }});
+    }
+
+    /// Appendix D's selectTransitions for `event`, and its
+    /// selectEventlessTransitions for the null event: each active atomic state,
+    /// in document order, asks its candidates, its own transitions and then
+    /// each ancestor's, outward, and the first whose guard holds is enabled,
+    /// once however many states reach it; then the conflicts are removed, as
+    /// removeConflictingTransitions removes them.
+    fn sce_enabled(&mut self, event: {{ machine_name }}Event, sce_event_data: {{ compiled_event_data }}) -> ::sce_rust_runtime::compiled::Enabled<{{ configured.capacity }}> {
+        let sce_active = self.run.configuration_bits();
+        let mut sce_enabled = ::sce_rust_runtime::compiled::Enabled::<{{ configured.capacity }}>::new();
+        match event {
+{% for cell in configured.selection %}
+            {{ machine_name }}Event::{% if cell.null %}Null{% else %}{{ cell.event | to_event_variant }}{% endif %} => {
+{% for ask in cell.asks %}
+                if (sce_active & {{ ask.bit }}) != 0 {
+                    'sce_ask: {
+{% for candidate in ask.candidates %}
+{% if candidate.guarded %}
+                        if self.policy.sce_guard_{{ candidate.transition }}(sce_event_data) {
+                            sce_enabled.add_once({{ candidate.transition }});
+                            break 'sce_ask;
+                        }
+{% else %}
+                        sce_enabled.add_once({{ candidate.transition }});
+{% endif %}
+{% endfor %}
+                    }
+                }
+{% endfor %}
+            }
+{% endfor %}
+            _ => {}
+        }
+{% if configured.conflicts %}
+        sce_enabled.remove_conflicting(Self::sce_conflict);
+{% endif %}
+        sce_enabled
+    }
+{% if configured.conflicts %}
+
+    /// How a transition kept so far and a later candidate, both enabled by one
+    /// selection, stand to each other in Appendix D's
+    /// removeConflictingTransitions, as the generator computed it: their exit
+    /// sets meet, and the candidate is preempted unless its source lies below
+    /// the kept one's; apart for any pair not named.
+    fn sce_conflict(sce_kept: u16, sce_candidate: u16) -> ::sce_rust_runtime::compiled::Conflict {
+        match (sce_kept, sce_candidate) {
+{% for pair in configured.conflicts %}
+            ({{ pair.kept }}, {{ pair.candidate }}) => ::sce_rust_runtime::compiled::Conflict::{% if pair.kept_wins %}KeptWins{% else %}CandidateWins{% endif %},
+{% endfor %}
+            _ => ::sce_rust_runtime::compiled::Conflict::Apart,
+        }
+    }
+{% endif %}
+
+    /// Each transition of a microstep told the observer, in selection order,
+    /// by its source and its row of the emitted transition table, before the
+    /// microstep, as the engine tells it.
+    fn sce_observe(&mut self, sce_transitions: &[u16]) {
+        for &sce_transition in sce_transitions {
+            match sce_transition {
+{% for transition in configured.observed %}
+                {{ transition.transition }} => self.run.observe({{ machine_name }}State::{{ transition.source | to_state_variant }}, {{ transition.index }}),
+{% endfor %}
+                _ => {}
+            }
+        }
+    }
+
+    /// Appendix D's microstep over the transitions enabled, in selection
+    /// order: the exit set, the active states within the transitions' exit
+    /// scopes, with each `<history>` of a state in it recorded from the
+    /// configuration before the first exit, exited in reverse document order;
+    /// each transition's content in selection order; and the union of their
+    /// entries, a `<history>` target's read from its record, entered in
+    /// document order, then the state the machine is in, read down from the
+    /// first effective target of the last transition with targets.
+    fn sce_microstep(&mut self, sce_transitions: &[u16]) {
+        let sce_before = self.run.configuration_bits();
+        let mut sce_exit: {{ configured_bits }} = 0;
+{% if configured.scopes %}
+        for &sce_transition in sce_transitions {
+            match sce_transition {
+{% for scope in configured.scopes %}
+                {{ scope.transition }} => sce_exit |= {{ scope.exits }},
+{% endfor %}
+                _ => {}
+            }
+        }
+        sce_exit &= sce_before;
+{% endif %}
+{% if configured.record %}
+        self.sce_record(sce_before, sce_exit);
+{% endif %}
+        self.sce_exit_set(sce_exit);
+{% if configured.contents %}
+        for &sce_transition in sce_transitions {
+            match sce_transition {
+{% for transition in configured.contents %}
+                {{ transition }} => self.policy.sce_content_{{ transition }}({{ engine_arg }}),
+{% endfor %}
+                _ => {}
+            }
+        }
+{% endif %}
+        let mut sce_enter: {{ configured_bits }} = 0;
+        let mut sce_default: {{ configured_bits }} = 0;
+        let mut sce_owed: {{ configured_bits }} = 0;
+        let mut sce_from: {{ configured_bits }} = 0;
+{% if configured.entries %}
+        for &sce_transition in sce_transitions {
+            match sce_transition {
+{% for entry in configured.entries %}
+                {{ entry.transition }} => {
+{% if entry.fixed %}
+{% with fixed = entry.fixed %}
+                    sce_enter |= {{ fixed.enter }};
+{% if fixed.by_default is not none %}
+                    sce_default |= {{ fixed.by_default }};
+{% endif %}
+{% if fixed.owed is not none %}
+                    sce_owed |= {{ fixed.owed }};
+{% endif %}
+                    sce_from = {{ fixed.from }};
+{% endwith %}
+{% else %}
+{% with default_entry = entry.history.default, above_entry = entry.history.above %}
+                    let sce_record = self.run.history_record({{ entry.history.number }});
+                    if sce_record == 0 {
+                        sce_enter |= {{ default_entry.enter }};
+{% if default_entry.by_default is not none %}
+                        sce_default |= {{ default_entry.by_default }};
+{% endif %}
+{% if default_entry.owed is not none %}
+                        sce_owed |= {{ default_entry.owed }};
+{% endif %}
+                        sce_from = {{ default_entry.from }};
+                    } else {
+                        let (sce_restored, sce_restored_by_default) = Self::sce_restore_{{ entry.history.number }}(sce_record);
+                        sce_enter |= sce_restored;
+                        sce_default |= sce_restored_by_default;
+{% if above_entry.enter is not none %}
+                        sce_enter |= {{ above_entry.enter }};
+{% endif %}
+{% if above_entry.by_default is not none %}
+                        sce_default |= {{ above_entry.by_default }};
+{% endif %}
+                        sce_from = {{ above_entry.from }};
+                    }
+{% endwith %}
+{% endif %}
+                }
+{% endfor %}
+                _ => {}
+            }
+        }
+{% endif %}
+        if sce_enter != 0 {
+            self.sce_enter_set(sce_enter, sce_default, sce_owed);
+            self.sce_settle(sce_enter, sce_from);
+        }
+    }
+{% if configured.record %}
+
+    /// What each `<history>` whose parent is in `sce_exit` records, from
+    /// `sce_before`, the configuration before the first exit: its parent's
+    /// active children, for a shallow one, or the active atomic states below
+    /// it, for a deep one.
+    fn sce_record(&mut self, sce_before: {{ configured_bits }}, sce_exit: {{ configured_bits }}) {
+{% for history in configured.record %}
+        if (sce_exit & {{ history.parent }}) != 0 {
+            self.run.set_history_record({{ history.number }}, sce_before & {{ history.mask }});
+        }
+{% endfor %}
+    }
+{% endif %}
+{% for restore in configured.restores %}
+
+    /// What `sce_record`, the record of the `<history>` numbered
+    /// {{ restore.number }}, restores below its parent: the states entered, and
+    /// those among them entered by default.
+    fn sce_restore_{{ restore.number }}(sce_record: {{ configured_bits }}) -> ({{ configured_bits }}, {{ configured_bits }}) {
+        let mut sce_enter: {{ configured_bits }} = 0;
+        let mut sce_by_default: {{ configured_bits }} = 0;
+{% for step in restore.steps %}
+        if (sce_record & {{ step.when }}) != 0 {
+            sce_enter |= {{ step.enter }};
+{% if step.by_default is not none %}
+            sce_by_default |= {{ step.by_default }};
+{% endif %}
+        }
+{% endfor %}
+        (sce_enter, sce_by_default)
+    }
+{% endfor %}
+
+    /// The states of `sce_exit` exited in reverse document order, each with
+    /// something to run run while it is still active and every state exited
+    /// before it is not, then all of them removed from the configuration, as
+    /// Appendix D's exitStates and exitInterpreter remove them.
+    fn sce_exit_set(&mut self, sce_exit: {{ configured_bits }}) {
+{% for state in configured.exits %}
+        if (sce_exit & {{ state.bit }}) != 0 {
+{% if state.after is not none %}
+            let sce_active = self.run.configuration_bits() & !(sce_exit & {{ state.after }});
+            self.run.set_configuration_bits(sce_active);
+{% endif %}
+            self.policy.sce_exit_{{ state.number }}({{ engine_arg }});
+        }
+{% endfor %}
+        let sce_active = self.run.configuration_bits() & !sce_exit;
+        self.run.set_configuration_bits(sce_active);
+    }
+
+    /// The states of `sce_enter` entered in document order, each with
+    /// something to run run once it and every state entered before it are
+    /// active: its `<onentry>`, its `<initial>` content when it is in
+    /// `sce_default`, its invocations deferred, and the default content of a
+    /// `<history>` of it in `sce_owed`; then all of them added to the
+    /// configuration, as Appendix D's enterStates adds them.
+    fn sce_enter_set(&mut self, sce_enter: {{ configured_bits }}, sce_default: {{ configured_bits }}, sce_owed: {{ configured_bits }}) {
+{% for state in configured.enters %}
+        if (sce_enter & {{ state.bit }}) != 0 {
+            let sce_active = self.run.configuration_bits() | (sce_enter & {{ state.upto }});
+            self.run.set_configuration_bits(sce_active);
+{% if state.enter %}
+            self.policy.sce_enter_{{ state.number }}({{ engine_arg }});
+{% endif %}
+{% if state.initial %}
+            if (sce_default & {{ state.bit }}) != 0 {
+                self.policy.sce_initial_{{ state.number }}({{ engine_arg }});
+            }
+{% endif %}
+{% if state.invokes %}
+{% for invoke_info in model.states[state.id].invokes | scxml %}
+            self.policy.defer_invoke_{{ invoke_info.field_suffix }}(&mut self.run);
+{% endfor %}
+{% endif %}
+{% for history in state.histories %}
+            if (sce_owed & {{ history.bit }}) != 0 {
+                self.policy.sce_history_{{ history.number }}({{ engine_arg }});
+            }
+{% endfor %}
+        }
+{% endfor %}
+        let sce_active = self.run.configuration_bits() | sce_enter;
+        self.run.set_configuration_bits(sce_active);
+    }
+
+    /// The microstep that entered `sce_enter` brought the machine into the
+    /// first active atomic state of `sce_from`, the subtree of the first
+    /// effective target of its last transition with targets, as the engine
+    /// reads its current state down from that target; a run whose entry
+    /// reached a top-level `<final>` ends there, every active state exited as
+    /// Appendix D's exitInterpreter exits them.
+    fn sce_settle(&mut self, sce_enter: {{ configured_bits }}, sce_from: {{ configured_bits }}) {
+        let sce_current = self.run.configuration_bits() & sce_from & {{ configured.atomic }};
+        self.run.enter(<{{ compiled_policy }} as ::sce_rust_runtime::StatePolicy>::STATES[sce_current.trailing_zeros() as usize]);
+{% if configured.top_finals is not none %}
+        let sce_ended = sce_enter & {{ configured.top_finals }};
+        if sce_ended != 0 {
+            self.run.end_in(<{{ compiled_policy }} as ::sce_rust_runtime::StatePolicy>::STATES[sce_ended.trailing_zeros() as usize]);
+            let sce_all = self.run.configuration_bits();
+            self.sce_exit_set(sce_all);
+            self.run.exit();
+        }
+{% endif %}
+    }
+
+    /// Every active state, in document order, as `Engine::get_active_states`
+    /// answers: the configuration the run keeps.
+    pub fn get_active_states(&self) -> <{{ compiled_policy }} as ::sce_rust_runtime::StatePolicy>::Configuration {
+        let mut sce_active = <<{{ compiled_policy }} as ::sce_rust_runtime::StatePolicy>::Configuration as ::core::default::Default>::default();
+        for &sce_state in <{{ compiled_policy }} as ::sce_rust_runtime::StatePolicy>::STATES {
+            if self.run.is_active(sce_state) {
+                ::sce_rust_runtime::BoundedPush::push_bounded(&mut sce_active, sce_state);
+            }
+        }
+        sce_active
+    }

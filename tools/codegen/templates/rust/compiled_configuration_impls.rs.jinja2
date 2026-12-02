@@ -1,0 +1,53 @@
+{# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial #}
+{# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael #}
+{#
+    What a machine printed as its own transition body whose document has a
+    `<parallel>` or a `<history>` implements beside its own members
+    (docs/adr/0168, stage 3), included by rust/compiled_machine.rs.jinja2 after
+    the machine's `Deref`: the state type answers its bit and Appendix D's
+    isInFinalState over a bit set, for the run, and the machine answers its
+    snapshot from the configuration its run keeps, as `Engine` answers it.
+#}
+
+/// The states of the machine's document as its run keeps them, one bit for
+/// each at its `StateId` (docs/adr/0168, stage 3), with Appendix D's
+/// isInFinalState of each compound state and `<parallel>` as one test of
+/// bits the generator computed.
+impl ::sce_rust_runtime::ConfiguredStates for {{ machine_name }}State {
+    type Bits = {{ configured_bits }};
+
+    #[inline]
+    fn index(self) -> u16 {
+        self as u16
+    }
+
+    fn is_in_final_state(self, active: {{ configured_bits }}) -> bool {
+        match self {
+{% for state in configured.in_final %}
+            {{ machine_name }}State::{{ state.id | to_state_variant }} => {% if state.groups %}{% for group in state.groups %}{% if not loop.first %} && {% endif %}(active & {{ group }}) != 0{% endfor %}{% else %}true{% endif %},
+{% endfor %}
+            _ => false,
+        }
+    }
+}
+{% if static_datamodel %}
+
+impl{{ policy_generics_decl }} {{ machine_name }}Observe for {{ machine_name }}Compiled{{ policy_generics_use }} {
+    fn snapshot(&self) -> {{ machine_name }}Snapshot {
+{% if static_published %}
+        let policy = &self.policy;
+{% endif %}
+        {{ machine_name }}Snapshot {
+            configuration: self.get_active_states(),
+{% if static_published %}
+            data: {{ machine_name }}Data {
+{% for field in static_published %}
+                {{ field.name }}: policy.{{ field.name }}{% if field.view or (field.saved_kind == "optional" and field.saved_type in ["string", "bytes"]) %}.clone(){% endif %},
+{% endfor %}
+            },
+{% endif %}
+            truncated: {% if macrostep %}self.run.last_macrostep_truncated(){% else %}false{% endif %},
+        }
+    }
+}
+{% endif %}

@@ -51,6 +51,14 @@ use crate::model::{
     Action, Datamodel, DoneData, DoneDataContent, Invoke, SCXMLModel, State, Transition,
 };
 
+mod configured;
+
+pub use configured::{
+    members, ConfiguredAsk, ConfiguredCandidate, ConfiguredCell, ConfiguredPlan, PlanConflict,
+    PlanEntry, PlanHistory, PlanInFinal, PlanRestore, PlanTransition, RefusedConfiguration,
+    TransitionEntry, MOST_BITS,
+};
+
 /// The machine of a document of the compiled class, as its printed body takes
 /// each event.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -168,6 +176,13 @@ pub struct PlanFinal {
     /// of the done event it raises, or, for a child of the `<scxml>` element,
     /// the run's done data.
     pub donedata: bool,
+    /// The `StateId` of the `<parallel>` its entry may complete, whose
+    /// `done.state` event it raises after its parent's when every region of
+    /// the `<parallel>` is in a final state (Appendix D's isInFinalState):
+    /// its grandparent, where that is a `<parallel>` whose `done.state`
+    /// event the machine numbers (docs/adr/0168, stage 3). `None` elsewhere,
+    /// and in every document of the row walk, which has no `<parallel>`.
+    pub completes: Option<u16>,
 }
 
 /// One state the machine can be in.
@@ -315,6 +330,11 @@ pub enum OutsideClass {
         /// The state the content is written in.
         state: String,
     },
+    /// A document with a `<parallel>` or a `<history>` whose configuration
+    /// the printed body does not keep as the engine keeps it (docs/adr/0168,
+    /// stage 3).
+    #[error("{0} (docs/adr/0168, stage 3)")]
+    Configuration(RefusedConfiguration),
     /// A guard that can fail.
     #[error("transition {index} of state `{state}` has a guard that can fail")]
     Guard {
@@ -422,25 +442,8 @@ impl EffectPlan {
         let keeps_done_data = finals
             .iter()
             .any(|plan_final| plan_final.donedata && plan_final.done_of.is_none());
-        // docs/adr/0168, stage 2, step 5: the states whose entry defers an
-        // invocation and whose exit cancels it, in document order.
-        let invoking: Vec<u16> = tables
-            .states
-            .iter()
-            .enumerate()
-            .filter(|(_, row)| {
-                model
-                    .states
-                    .get(&row.id)
-                    .is_some_and(|state| !state.invokes.is_empty())
-            })
-            .filter_map(|(number, _)| u16::try_from(number).ok())
-            .collect();
-        let autoforward = model
-            .states
-            .values()
-            .flat_map(|state| &state.invokes)
-            .any(Invoke::autoforward);
+        let invoking = invoking_states(model, tables);
+        let autoforward = forwards(model);
         let invokes = !invoking.is_empty();
         Ok(Self {
             initial,
@@ -464,6 +467,37 @@ impl EffectPlan {
     /// than its `<onentry>`.
     pub fn final_entry(&self, state: u16) -> Option<&PlanFinal> {
         self.finals.iter().find(|plan| plan.state == state)
+    }
+}
+
+/// The plan of a document of the compiled class, in the form its tables
+/// take (docs/adr/0168): a document with neither a `<parallel>` nor a
+/// `<history>` is planned by its rows ([`EffectPlan`], stage 2), one with
+/// either by its configuration ([`ConfiguredPlan`], stage 3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Plan {
+    /// The plan of a document whose configuration is one path down the tree.
+    Rows(EffectPlan),
+    /// The plan of a document whose configuration is a set of states.
+    Configured(ConfiguredPlan),
+}
+
+impl Plan {
+    /// The plan of `model`'s machine, as [`EffectPlan::of`] and
+    /// [`ConfiguredPlan::of`] make it: the latter where the document has a
+    /// `<parallel>` or a `<history>`, the former elsewhere, so a document
+    /// with neither is judged and printed as it was before stage 3.
+    pub fn of(
+        model: &SCXMLModel,
+        tables: &DocumentTables,
+        selection: &Selection,
+        null_event: u16,
+    ) -> Result<Self, OutsideClass> {
+        if tables.uses_parallel() || tables.uses_history() {
+            ConfiguredPlan::of(model, tables, selection, null_event).map(Self::Configured)
+        } else {
+            EffectPlan::of(model, tables, selection, null_event).map(Self::Rows)
+        }
     }
 }
 
@@ -493,15 +527,60 @@ fn finals_of(model: &SCXMLModel, tables: &DocumentTables) -> Result<Vec<PlanFina
             .states
             .get(&row.id)
             .is_some_and(|written| written.donedata.is_some());
-        if done_of.is_some() || donedata {
+        // The `<parallel>` above its parent, whose regions its entry may
+        // complete (docs/adr/0168, stage 3).
+        let completes = row
+            .parent
+            .and_then(|parent| tables.states.get(usize::from(parent))?.parent)
+            .filter(|&above| {
+                tables
+                    .states
+                    .get(usize::from(above))
+                    .is_some_and(|above_row| {
+                        above_row.kind == StateKind::Parallel
+                            && model
+                                .events
+                                .contains(format!("done.state.{}", above_row.id).as_str())
+                    })
+            });
+        if done_of.is_some() || donedata || completes.is_some() {
             finals.push(PlanFinal {
                 state,
                 done_of,
                 donedata,
+                completes,
             });
         }
     }
     Ok(finals)
+}
+
+/// Every state that invokes, by `StateId`, in document order
+/// (docs/adr/0168, stage 2, step 5): the states whose entry defers an
+/// invocation and whose exit cancels it.
+fn invoking_states(model: &SCXMLModel, tables: &DocumentTables) -> Vec<u16> {
+    tables
+        .states
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| {
+            model
+                .states
+                .get(&row.id)
+                .is_some_and(|state| !state.invokes.is_empty())
+        })
+        .filter_map(|(number, _)| u16::try_from(number).ok())
+        .collect()
+}
+
+/// Whether one of `model`'s invocations forwards to its child a copy of every
+/// external event the machine takes.
+fn forwards(model: &SCXMLModel) -> bool {
+    model
+        .states
+        .values()
+        .flat_map(|state| &state.invokes)
+        .any(Invoke::autoforward)
 }
 
 /// Whether the transition `transition` of `tables` carries a guard, read from
@@ -720,6 +799,23 @@ fn judge_model(model: &SCXMLModel) -> Result<usize, OutsideClass> {
             if transition.content_reads_payload {
                 return Err(OutsideClass::Content { state: id() });
             }
+        }
+    }
+    // A `<history>`'s default transition's content runs as its parent is
+    // entered by the history's default (docs/adr/0168, stage 3), and is judged
+    // as any content of that parent.
+    for history in model.history_states.values() {
+        if !history
+            .default_actions
+            .iter()
+            .all(|action| admitted(action, &invoked))
+        {
+            return Err(OutsideClass::Content {
+                state: history.parent.clone(),
+            });
+        }
+        if history.default_actions.iter().any(binds_the_event) {
+            return Err(OutsideClass::EventBinding);
         }
     }
     // Last: the analysis walks every statement, and a document refused above
@@ -1034,6 +1130,11 @@ fn keeps_time(model: &SCXMLModel) -> bool {
                 .chain(state.transitions.iter().flat_map(|t| &t.actions))
                 .any(arms_or_cancels)
         })
+        || model
+            .history_states
+            .values()
+            .flat_map(|history| &history.default_actions)
+            .any(arms_or_cancels)
 }
 
 /// Whether `action`, or content nested in it, is a `<send>` that waits for a
@@ -1411,6 +1512,7 @@ mod tests {
                 state: 3,
                 done_of: Some(1),
                 donedata: false,
+                completes: None,
             }]
         );
         assert_eq!(plan.final_entry(3), Some(&plan.finals[0]));
@@ -1477,6 +1579,7 @@ mod tests {
                     state: 1,
                     done_of: None,
                     donedata: true,
+                    completes: None,
                 }]
             );
         }
@@ -1714,6 +1817,438 @@ mod tests {
         assert_eq!(
             refused(r#"<parallel id="idle"><state id="a"/><state id="b"/></parallel>"#),
             OutsideClass::NotRowWalk
+        );
+    }
+
+    /// The plan of `model`'s configuration, over the events the Rust machine
+    /// numbers (docs/adr/0168, stage 3).
+    fn configured_of(model: &SCXMLModel) -> Result<ConfiguredPlan, OutsideClass> {
+        let tables = DocumentTables::of(model).expect("tables");
+        let events = crate::generator::rust_numbered_events(model);
+        let selection = tables.selection(model, &events).expect("selection");
+        let null_event = u16::try_from(events.len()).expect("events");
+        ConfiguredPlan::of(model, &tables, &selection, null_event)
+    }
+
+    /// The `StateId` of the state `id` of `model`.
+    fn state_id(model: &SCXMLModel, id: &str) -> u16 {
+        DocumentTables::of(model)
+            .expect("tables")
+            .state_id(id)
+            .expect("a state")
+    }
+
+    /// The set of the states `ids` of `model`, one bit for each `StateId`.
+    fn states(model: &SCXMLModel, ids: &[&str]) -> u128 {
+        ids.iter()
+            .fold(0, |set, id| set | (1u128 << state_id(model, id)))
+    }
+
+    /// The `TransitionId` of the `index`-th transition written in `state`.
+    fn written_id(model: &SCXMLModel, state: &str, index: usize) -> u16 {
+        DocumentTables::of(model)
+            .expect("tables")
+            .transition_id(state, index)
+            .expect("a transition")
+    }
+
+    /// The `HistoryId` of the `<history>` `id` of `model`.
+    fn history_id(model: &SCXMLModel, id: &str) -> u16 {
+        DocumentTables::of(model)
+            .expect("tables")
+            .history_id(id)
+            .expect("a history")
+    }
+
+    /// A `<parallel>` of two regions that each take `go`.
+    const TWO_REGIONS: &str = r#"
+        <parallel id="idle">
+            <state id="r1" initial="a1">
+                <state id="a1"><transition event="go" target="a2"/></state>
+                <state id="a2"/>
+            </state>
+            <state id="r2" initial="b1">
+                <state id="b1"><transition event="go" target="b2"/></state>
+                <state id="b2"/>
+            </state>
+        </parallel>"#;
+
+    #[test]
+    fn a_document_with_a_parallel_or_a_history_is_planned_by_its_configuration() {
+        let flat = model_of(NESTED);
+        let tables = DocumentTables::of(&flat).expect("tables");
+        let events = crate::generator::rust_numbered_events(&flat);
+        let selection = tables.selection(&flat, &events).expect("selection");
+        let null_event = u16::try_from(events.len()).expect("events");
+        assert!(matches!(
+            Plan::of(&flat, &tables, &selection, null_event),
+            Ok(Plan::Rows(_))
+        ));
+
+        let parallel = model_of(TWO_REGIONS);
+        let tables = DocumentTables::of(&parallel).expect("tables");
+        let events = crate::generator::rust_numbered_events(&parallel);
+        let selection = tables.selection(&parallel, &events).expect("selection");
+        let null_event = u16::try_from(events.len()).expect("events");
+        assert!(matches!(
+            Plan::of(&parallel, &tables, &selection, null_event),
+            Ok(Plan::Configured(_))
+        ));
+    }
+
+    #[test]
+    fn the_initial_entry_enters_every_region_of_a_parallel_by_default() {
+        let model = model_of(TWO_REGIONS);
+        let plan = configured_of(&model).expect("of the class");
+        assert_eq!(plan.width, 8);
+        assert_eq!(
+            plan.initial,
+            PlanEntry {
+                enter: states(&model, &["idle", "r1", "a1", "r2", "b1"]),
+                by_default: states(&model, &["r1", "r2"]),
+                owed: 0,
+                from: states(&model, &["idle", "r1", "a1", "a2", "r2", "b1", "b2"]),
+            }
+        );
+        assert_eq!(plan.atomic, states(&model, &["a1", "a2", "b1", "b2"]));
+        assert_eq!(plan.top_finals, 0);
+    }
+
+    #[test]
+    fn two_regions_each_ask_for_one_event_and_do_not_conflict() {
+        let model = model_of(TWO_REGIONS);
+        let plan = configured_of(&model).expect("of the class");
+        let go = event(&model, "go");
+        let cell = plan
+            .cells
+            .iter()
+            .find(|cell| cell.event == go)
+            .expect("a cell");
+        let (in_a, in_b) = (written_id(&model, "a1", 0), written_id(&model, "b1", 0));
+        assert_eq!(
+            cell.asks,
+            [
+                ConfiguredAsk {
+                    state: state_id(&model, "a1"),
+                    candidates: vec![ConfiguredCandidate {
+                        transition: in_a,
+                        guarded: false
+                    }],
+                },
+                ConfiguredAsk {
+                    state: state_id(&model, "b1"),
+                    candidates: vec![ConfiguredCandidate {
+                        transition: in_b,
+                        guarded: false
+                    }],
+                },
+            ]
+        );
+        assert!(plan.conflicts.is_empty(), "each exits its own region");
+        let taken = plan.transition(in_a).expect("enabled");
+        assert_eq!(taken.exits, states(&model, &["a1", "a2"]));
+        assert_eq!(
+            taken.entry,
+            TransitionEntry::Fixed(PlanEntry {
+                enter: states(&model, &["a2"]),
+                by_default: 0,
+                owed: 0,
+                from: states(&model, &["a2"]),
+            })
+        );
+    }
+
+    #[test]
+    fn a_regions_transition_and_one_leaving_the_parallel_conflict() {
+        // Two regions apart: the transition selected first wins either way.
+        let apart = model_of(
+            r#"
+            <parallel id="idle">
+                <state id="r1" initial="a1">
+                    <state id="a1"><transition event="go" target="a2"/></state>
+                    <state id="a2"/>
+                </state>
+                <state id="r2" initial="b1">
+                    <state id="b1"><transition event="go" target="out"/></state>
+                </state>
+            </parallel>
+            <state id="out"/>"#,
+        );
+        let plan = configured_of(&apart).expect("of the class");
+        let (in_a, in_b) = (written_id(&apart, "a1", 0), written_id(&apart, "b1", 0));
+        assert_eq!(plan.conflict(in_a, in_b), Some(true));
+        assert_eq!(plan.conflict(in_b, in_a), Some(true));
+        assert_eq!(
+            plan.transition(in_b).expect("enabled").exits,
+            states(&apart, &["idle", "r1", "a1", "a2", "r2", "b1", "out"]),
+            "the <scxml> element is its domain"
+        );
+
+        // The <parallel>'s own transition, asked from the second region, is
+        // preempted by the first region's, selected before it; selected
+        // first, it would be removed by one whose source lies below it.
+        let above = model_of(
+            r#"
+            <parallel id="idle">
+                <transition event="go" target="out"/>
+                <state id="r1" initial="a1">
+                    <state id="a1"><transition event="go" target="a2"/></state>
+                    <state id="a2"/>
+                </state>
+                <state id="r2" initial="b1"><state id="b1"/></state>
+            </parallel>
+            <state id="out"/>"#,
+        );
+        let plan = configured_of(&above).expect("of the class");
+        let (in_a, leaving) = (written_id(&above, "a1", 0), written_id(&above, "idle", 0));
+        assert_eq!(plan.conflict(in_a, leaving), Some(true));
+        assert_eq!(plan.conflict(leaving, in_a), Some(false));
+    }
+
+    #[test]
+    fn a_final_in_each_region_completes_the_parallel() {
+        let model = model_of(
+            r#"
+            <state id="idle"><transition event="go" target="p"/></state>
+            <parallel id="p">
+                <transition event="done.state.p" target="out"/>
+                <state id="r1" initial="a1">
+                    <state id="a1"><transition event="go" target="f1"/></state>
+                    <final id="f1"/>
+                </state>
+                <state id="r2" initial="b1">
+                    <state id="b1"><transition event="go" target="f2"/></state>
+                    <final id="f2"/>
+                </state>
+                <state id="r3"/>
+            </parallel>
+            <final id="out"/>"#,
+        );
+        let plan = configured_of(&model).expect("of the class");
+        let in_final = |id: &str| {
+            plan.in_final
+                .iter()
+                .find(|state| state.state == state_id(&model, id))
+                .and_then(|state| state.groups.clone())
+        };
+        assert_eq!(
+            in_final("r1"),
+            Some(vec![states(&model, &["f1"])]),
+            "a compound state is in a final state when a <final> child is active"
+        );
+        assert_eq!(in_final("p"), None, "an atomic region is never in one");
+        let f1 = state_id(&model, "f1");
+        assert_eq!(
+            plan.final_entry(f1),
+            Some(&PlanFinal {
+                state: f1,
+                done_of: None,
+                donedata: false,
+                completes: Some(state_id(&model, "p")),
+            })
+        );
+        assert_eq!(plan.top_finals, states(&model, &["out"]));
+
+        let complete = model_of(
+            r#"
+            <state id="idle"><transition event="go" target="p"/></state>
+            <parallel id="p">
+                <transition event="done.state.p" target="out"/>
+                <state id="r1" initial="a1">
+                    <state id="a1"><transition event="go" target="f1"/></state>
+                    <final id="f1"/>
+                </state>
+                <state id="r2" initial="b1">
+                    <state id="b1"><transition event="go" target="f2"/></state>
+                    <final id="f2"/>
+                </state>
+            </parallel>
+            <final id="out"/>"#,
+        );
+        let plan = configured_of(&complete).expect("of the class");
+        let p = state_id(&complete, "p");
+        assert_eq!(
+            plan.in_final
+                .iter()
+                .find(|state| state.state == p)
+                .and_then(|state| state.groups.clone()),
+            Some(vec![states(&complete, &["f1"]), states(&complete, &["f2"])])
+        );
+    }
+
+    /// A shallow and a deep `<history>` of `idle`, and a state outside it
+    /// that returns through each.
+    const HISTORIES: &str = r#"
+        <state id="idle" initial="a">
+            <history id="hs" type="shallow"><transition target="a"/></history>
+            <history id="hd" type="deep"><transition target="a"/></history>
+            <transition event="leave" target="away"/>
+            <state id="a" initial="a1">
+                <state id="a1"><transition event="next" target="a2"/></state>
+                <state id="a2"/>
+            </state>
+            <state id="b"/>
+        </state>
+        <state id="away">
+            <transition event="shallow" target="hs"/>
+            <transition event="deep" target="hd"/>
+        </state>"#;
+
+    #[test]
+    fn a_shallow_history_restores_each_recorded_child_by_default() {
+        let model = model_of(HISTORIES);
+        let plan = configured_of(&model).expect("of the class");
+        let hs = &plan.histories[usize::from(history_id(&model, "hs"))];
+        assert!(!hs.deep);
+        assert_eq!(hs.parent, state_id(&model, "idle"));
+        assert_eq!(hs.records, states(&model, &["a", "b"]));
+        assert_eq!(
+            hs.restore,
+            [
+                PlanRestore {
+                    when: states(&model, &["a"]),
+                    enter: states(&model, &["a", "a1"]),
+                    by_default: states(&model, &["a"]),
+                },
+                PlanRestore {
+                    when: states(&model, &["b"]),
+                    enter: states(&model, &["b"]),
+                    by_default: 0,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_deep_history_restores_every_state_between_its_record_and_its_parent() {
+        let model = model_of(HISTORIES);
+        let plan = configured_of(&model).expect("of the class");
+        let hd = &plan.histories[usize::from(history_id(&model, "hd"))];
+        assert!(hd.deep);
+        assert_eq!(hd.records, states(&model, &["a1", "a2", "b"]));
+        let a = hd
+            .restore
+            .iter()
+            .find(|step| step.enter == states(&model, &["a"]))
+            .expect("a step that enters a");
+        assert_eq!(a.when, states(&model, &["a", "a1", "a2"]));
+        assert_eq!(a.by_default, 0, "a deep record enters nothing by default");
+        assert_eq!(hd.restore.len(), 4, "one step for each state below idle");
+    }
+
+    #[test]
+    fn a_transition_to_a_history_enters_its_default_or_its_record_above_the_parent() {
+        let model = model_of(HISTORIES);
+        let plan = configured_of(&model).expect("of the class");
+        let shallow = written_id(&model, "away", 0);
+        let hs = history_id(&model, "hs");
+        assert_eq!(
+            plan.transition(shallow).expect("enabled").entry,
+            TransitionEntry::History {
+                history: hs,
+                default: PlanEntry {
+                    enter: states(&model, &["idle", "a", "a1"]),
+                    by_default: states(&model, &["a"]),
+                    owed: 1u128 << hs,
+                    from: states(&model, &["a", "a1", "a2"]),
+                },
+                above: PlanEntry {
+                    enter: states(&model, &["idle"]),
+                    by_default: 0,
+                    owed: 0,
+                    from: states(&model, &["a", "a1", "a2", "b"]),
+                },
+            }
+        );
+    }
+
+    #[test]
+    fn what_a_configuration_cannot_fix_is_refused_by_name() {
+        let refusal = |body: &str| match configured_of(&model_of(body)) {
+            Err(OutsideClass::Configuration(refusal)) => refusal,
+            other => panic!("refused by its configuration, not {other:?}"),
+        };
+        assert_eq!(
+            refusal(
+                r#"
+                <state id="idle" initial="a">
+                    <history id="h"><transition target="a"/></history>
+                    <state id="a"><transition event="back" target="h"/></state>
+                </state>"#
+            ),
+            RefusedConfiguration::HistoryBelowSource {
+                state: "a".to_string(),
+                index: 0,
+            }
+        );
+        assert_eq!(
+            refusal(
+                r#"
+                <parallel id="idle">
+                    <state id="r1" initial="a">
+                        <history id="h"><transition target="a"/></history>
+                        <state id="a"/>
+                    </state>
+                    <state id="r2" initial="b"><state id="b"/></state>
+                </parallel>
+                <state id="away"><transition event="back" target="h b"/></state>"#
+            ),
+            RefusedConfiguration::HistoryAmongTargets {
+                state: "away".to_string(),
+                index: 0,
+            }
+        );
+        assert_eq!(
+            refusal(
+                r#"
+                <state id="idle" initial="h">
+                    <history id="h"><transition target="a"/></history>
+                    <state id="a"/>
+                </state>"#
+            ),
+            RefusedConfiguration::UnfixedDefault {
+                state: "idle".to_string(),
+            }
+        );
+        assert_eq!(
+            refusal(
+                r#"
+                <state id="idle" initial="a">
+                    <history id="h"><transition target="away"/></history>
+                    <state id="a"/>
+                </state>
+                <state id="away"/>"#
+            ),
+            RefusedConfiguration::UnfixedDefault {
+                state: "idle".to_string(),
+            }
+        );
+        let wide: String = std::iter::once(r#"<state id="idle"/>"#.to_string())
+            .chain((1..MOST_BITS + 1).map(|n| format!(r#"<state id="s{n}"/>"#)))
+            .collect();
+        assert_eq!(
+            refusal(&wide),
+            RefusedConfiguration::TooWide {
+                count: MOST_BITS + 1,
+            }
+        );
+    }
+
+    #[test]
+    fn a_historys_default_content_is_judged_as_its_parents_content() {
+        let refused = configured_of(&model_of(
+            r#"
+            <state id="idle" initial="a">
+                <history id="h"><transition target="a"><raise event="error.mine"/></transition></history>
+                <state id="a"/>
+            </state>
+            <state id="away"><transition event="back" target="h"/></state>"#,
+        ));
+        assert_eq!(
+            refused,
+            Err(OutsideClass::Content {
+                state: "idle".to_string(),
+            })
         );
     }
 }
