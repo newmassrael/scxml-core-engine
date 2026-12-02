@@ -1,0 +1,55 @@
+{
+  "v": 1,
+  "implementations": [
+    {
+      "seam": "stdlib/link/link_tx.scxml",
+      "lane": "rust",
+      "crate": "backends/rust/link-runtime",
+      "type": "PassThroughLinkTx",
+      "file": "backends/rust/link-runtime/src/link_tx_bodies.rs",
+      "interface": "crate::generated::link_tx",
+      "mutants": [
+        {
+          "breaks": "a frame the world dropped is answered sent",
+          "from": "world.transmit(frame)\n",
+          "to": "world.transmit(frame);\n        TxResult::Sent\n"
+        }
+      ]
+    },
+    {
+      "seam": "stdlib/link/link_tx.scxml",
+      "lane": "rust",
+      "crate": "backends/rust/link-runtime",
+      "type": "CopyingLinkTx",
+      "file": "backends/rust/link-runtime/src/link_tx_bodies.rs",
+      "interface": "crate::generated::link_tx",
+      "mutants": [
+        {
+          "breaks": "the world is handed the frame staged before, not this one",
+          "from": "        self.staged.clone_from(frame);\n        world.transmit(&self.staged)\n",
+          "to": "        let answer = world.transmit(&self.staged);\n        self.staged.clone_from(frame);\n        answer\n"
+        }
+      ]
+    },
+    {
+      "seam": "stdlib/link/link_tx.scxml",
+      "lane": "rust",
+      "crate": "backends/rust/link-runtime",
+      "type": "BlockingLinkTx",
+      "file": "backends/rust/link-runtime/src/link_tx_bodies.rs",
+      "interface": "crate::generated::link_tx",
+      "mutants": [
+        {
+          "breaks": "a frame every try dropped is answered sent",
+          "from": "        TxResult::Dropped\n",
+          "to": "        TxResult::Sent\n"
+        },
+        {
+          "breaks": "no try is made, so no frame is ever sent",
+          "from": "0..BLOCKING_TRIES",
+          "to": "0..0"
+        }
+      ]
+    }
+  ]
+}
