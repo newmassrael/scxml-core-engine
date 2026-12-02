@@ -1,0 +1,19 @@
+{
+  "format": "sce-sim-schedule",
+  "version": 1,
+  "deployment": "one_machine_that_answers_itself",
+  "strategy": {"kind": "uniform", "seed": "0000000000000000"},
+  "entries": [
+    {"kind": "door", "actor": 1, "module": "InboxService", "action": "Begin", "args": {"session": 0, "input": 0, "door": "handle"}, "offered": {"actors": 1, "alternatives": 1}},
+    {"kind": "door", "actor": 1, "module": "InboxService", "action": "Post", "args": {"session": 0, "input": 0, "door": "handle", "outcome": "taken"}, "offered": {"actors": 1, "alternatives": 1}},
+    {"kind": "machine", "actor": 0, "module": "AppendixD", "action": "Macrostep", "args": {}, "offered": {"actors": 1, "alternatives": 1}, "told": [{"action": "Enter", "input": 0}, {"action": "Own"}]},
+    {"kind": "machine", "actor": 0, "module": "AppendixD", "action": "Macrostep", "args": {}, "offered": {"actors": 1, "alternatives": 1}, "told": [{"action": "Own"}]},
+    {"kind": "machine", "actor": 0, "module": "AppendixD", "action": "Macrostep", "args": {}, "offered": {"actors": 1, "alternatives": 1}, "told": [{"action": "Own"}]},
+    {"kind": "machine", "actor": 0, "module": "AppendixD", "action": "Macrostep", "args": {}, "offered": {"actors": 1, "alternatives": 1}, "told": [{"action": "Own"}]},
+    {"kind": "machine", "actor": 0, "module": "AppendixD", "action": "Macrostep", "args": {}, "offered": {"actors": 1, "alternatives": 1}, "told": [{"action": "Own"}]},
+    {"kind": "machine", "actor": 0, "module": "AppendixD", "action": "Macrostep", "args": {}, "offered": {"actors": 1, "alternatives": 1}, "told": [{"action": "Own"}]},
+    {"kind": "machine", "actor": 0, "module": "AppendixD", "action": "Macrostep", "args": {}, "offered": {"actors": 1, "alternatives": 1}, "told": [{"action": "Own"}]},
+    {"kind": "machine", "actor": 0, "module": "AppendixD", "action": "Macrostep", "args": {}, "offered": {"actors": 1, "alternatives": 1}, "told": [{"action": "Own"}]}
+  ],
+  "end": {"reason": "loop", "actor": 0, "steps": 8}
+}

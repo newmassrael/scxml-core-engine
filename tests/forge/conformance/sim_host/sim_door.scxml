@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A machine of the simulation hosts' conformance kit (kit.json beside this
+  file; docs/adr/0178). `go` arms it: entering `armed` sends `settle` to
+  itself 5 ms later, which takes it back to `idle`. `poke` is taken in either
+  state, and `go` while it is armed, each where it stands. So a run of it
+  takes what its posters post, waits on the host's clock and drains its inbox,
+  and the order the host chose shows in the steps it took.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       version="1.0"
+       name="sim_door"
+       initial="idle"
+       datamodel="sce-static">
+  <state id="idle">
+    <transition event="go" target="armed"/>
+    <transition event="poke"/>
+  </state>
+  <state id="armed">
+    <onentry>
+      <send event="settle" delay="5ms"/>
+    </onentry>
+    <transition event="settle" target="idle"/>
+    <transition event="go"/>
+    <transition event="poke"/>
+  </state>
+</scxml>
