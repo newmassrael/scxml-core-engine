@@ -220,10 +220,38 @@ ASSUME TablesHold
 \* Appendix D with every part in, over the same tables: what each part taken
 \* out must break, beside the invariant it names.
 Promise == INSTANCE AppendixD WITH
-    ExitOrder <- TRUE, EntryOrder <- TRUE, RemoveConflicts <- TRUE,
-    EnterAncestors <- TRUE, FillParallel <- TRUE, RecordHistory <- TRUE,
-    DeepHistory <- TRUE, DoneCompound <- TRUE, DoneParallel <- TRUE,
-    RunToCompletion <- TRUE
+    States <- DocStates,
+    Kind <- DocKind,
+    Parent <- DocParent,
+    DocumentOrder <- DocOrder,
+    HistoryType <- DocHistoryType,
+    Transitions <- DocTransitions,
+    OnEntry <- DocOnEntry,
+    OnExit <- DocOnExit,
+    Data0 <- DocData0,
+    BindData <- DocBindData,
+    Guard <- DocGuard,
+    Execute <- DocExecute,
+    EventName <- DocEventName,
+    NoEvent <- DocNoEvent,
+    Done <- DocDone,
+    ExitOrder <- TRUE,
+    EntryOrder <- TRUE,
+    RemoveConflicts <- TRUE,
+    EnterAncestors <- TRUE,
+    FillParallel <- TRUE,
+    RecordHistory <- TRUE,
+    DeepHistory <- TRUE,
+    DoneCompound <- TRUE,
+    DoneParallel <- TRUE,
+    RunToCompletion <- TRUE,
+    ExitOneByOne <- TRUE,
+    BoundInBytes <- TRUE,
+    AdditionChecked <- TRUE,
+    TruncatedQuotient <- TRUE,
+    PutInPlace <- TRUE,
+    WalkInPutOrder <- TRUE,
+    FailureEndsBlock <- TRUE
 Refines == Promise!Spec
 
 \* The test's verdict: the session never ends in fail, and it ends in pass.
