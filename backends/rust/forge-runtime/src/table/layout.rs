@@ -653,33 +653,37 @@ mod tests {
             dropped_at: &dropped_at,
             _entries: [0; 64],
         };
-        let mut held = Maybe::some(make());
-        let at = place(&held);
-        held.set(make());
-        assert_eq!(
-            dropped_at.get(),
-            at,
-            "set moved the value it replaced out of its place"
-        );
-        let at = place(&held);
-        held.insert(make());
-        assert_eq!(
-            dropped_at.get(),
-            at,
-            "insert moved the value it replaced out of its place"
-        );
-        let at = place(&held);
-        let made = Cell::new(false);
-        held.get_or_insert_with(|| {
-            made.set(true);
-            make()
-        });
-        assert!(
-            !made.get(),
-            "get_or_insert_with made a value where one was held"
-        );
-        assert_eq!(place(&held), at);
-        drop(held);
+        // `held` ends with this block, dropped where it is held: `drop(held)`
+        // would move it into the call first.
+        let at = {
+            let mut held = Maybe::some(make());
+            let at = place(&held);
+            held.set(make());
+            assert_eq!(
+                dropped_at.get(),
+                at,
+                "set moved the value it replaced out of its place"
+            );
+            let at = place(&held);
+            held.insert(make());
+            assert_eq!(
+                dropped_at.get(),
+                at,
+                "insert moved the value it replaced out of its place"
+            );
+            let at = place(&held);
+            let made = Cell::new(false);
+            held.get_or_insert_with(|| {
+                made.set(true);
+                make()
+            });
+            assert!(
+                !made.get(),
+                "get_or_insert_with made a value where one was held"
+            );
+            assert_eq!(place(&held), at);
+            at
+        };
         assert_eq!(
             dropped_at.get(),
             at,
