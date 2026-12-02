@@ -1,0 +1,120 @@
+{
+  "record": "sce-formal-paths",
+  "v": 1,
+  "digests": {
+    "machine": "9fab600d38bc3681246089803044fc354d38e76438e20b89a84d84c98e771e7b",
+    "properties": "0312eac6686fd91746baee22643b325a8a2bb23a3397644a7ae9af9b14994915",
+    "exploration": "d9b85c3ee655b31a4cb3690386cbc3a1fc1377e0464fba513d80243d9846a68c"
+  },
+  "goals": [
+    {
+      "goal": {
+        "kind": "row",
+        "source": "locked",
+        "index": 0
+      },
+      "outcome": {
+        "kind": "taken",
+        "path": "row-locked-0",
+        "shortest": true
+      }
+    },
+    {
+      "goal": {
+        "kind": "row",
+        "source": "unlocked",
+        "index": 0
+      },
+      "outcome": {
+        "kind": "taken",
+        "path": "row-unlocked-0",
+        "shortest": true
+      }
+    },
+    {
+      "goal": {
+        "kind": "row",
+        "source": "unlocked",
+        "index": 1
+      },
+      "outcome": {
+        "kind": "taken",
+        "path": "row-unlocked-1",
+        "shortest": true
+      }
+    },
+    {
+      "goal": {
+        "kind": "row",
+        "source": "unlocked",
+        "index": 2
+      },
+      "outcome": {
+        "kind": "taken",
+        "path": "row-unlocked-2",
+        "shortest": true
+      }
+    }
+  ],
+  "paths": [
+    {
+      "name": "row-locked-0",
+      "length": 3,
+      "meets": [
+        {
+          "kind": "row",
+          "source": "locked",
+          "index": 0
+        }
+      ]
+    },
+    {
+      "name": "row-unlocked-0",
+      "length": 5,
+      "meets": [
+        {
+          "kind": "row",
+          "source": "locked",
+          "index": 0
+        },
+        {
+          "kind": "row",
+          "source": "unlocked",
+          "index": 0
+        }
+      ]
+    },
+    {
+      "name": "row-unlocked-1",
+      "length": 5,
+      "meets": [
+        {
+          "kind": "row",
+          "source": "locked",
+          "index": 0
+        },
+        {
+          "kind": "row",
+          "source": "unlocked",
+          "index": 1
+        }
+      ]
+    },
+    {
+      "name": "row-unlocked-2",
+      "length": 5,
+      "meets": [
+        {
+          "kind": "row",
+          "source": "locked",
+          "index": 0
+        },
+        {
+          "kind": "row",
+          "source": "unlocked",
+          "index": 2
+        }
+      ]
+    }
+  ]
+}

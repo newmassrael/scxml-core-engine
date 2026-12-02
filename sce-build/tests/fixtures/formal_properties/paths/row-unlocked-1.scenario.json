@@ -1,0 +1,65 @@
+{
+  "version": 1,
+  "lane": "model",
+  "steps": [
+    {
+      "kind": "start",
+      "entered": [
+        "locked"
+      ],
+      "configuration": [
+        "locked"
+      ]
+    },
+    {
+      "kind": "external",
+      "event": "coin",
+      "fired": [
+        {
+          "source": "locked",
+          "index": 0
+        }
+      ],
+      "exited": [
+        "locked"
+      ],
+      "entered": [
+        "unlocked"
+      ],
+      "configuration": [
+        "unlocked"
+      ]
+    },
+    {
+      "kind": "external",
+      "event": "push",
+      "fired": [
+        {
+          "source": "unlocked",
+          "index": 1
+        }
+      ],
+      "exited": [
+        "unlocked"
+      ],
+      "entered": [
+        "locked"
+      ],
+      "configuration": [
+        "locked"
+      ]
+    }
+  ],
+  "inputs": [
+    {
+      "kind": "arrive",
+      "after": 1,
+      "event": "coin"
+    },
+    {
+      "kind": "arrive",
+      "after": 2,
+      "event": "push"
+    }
+  ]
+}
