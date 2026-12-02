@@ -105,7 +105,13 @@ keep = ["*.rs"]
 # done data; cancelled by the exit of their state, before and after they
 # start; talked to, forwarded to and ticked; and started in the order their
 # states were entered; one whose argument can fail as its child starts is
-# printed over its tables. Only the Rust backend prints that body, so
+# printed over its tables. Five have a <parallel> or a <history>
+# (docs/adr/0168, stage 3), whose printed body keeps the configuration as a
+# set of bits: two regions taking one event, a region's transition against
+# one that leaves its <parallel>, a <parallel> its regions complete and a run
+# that ends, a shallow and a deep <history> restored, and a <history> inside
+# a region whose default transition has content. Only the Rust backend prints
+# that body, so
 # no document here is a stem of the seven channels; they sit with the other
 # documents of their class in tests/integration/static_class.
 [[generation]]
@@ -136,6 +142,11 @@ each = { list = [
     "invoke_talk",
     "invoke_order",
     "invoke_argument_fails",
+    "regions_step_together",
+    "region_preempts_leaving",
+    "parallel_completes",
+    "history_restores",
+    "history_in_region",
 ], as = "document" }
 arguments = ["generate", "tests/integration/static_class/{document}.scxml", "-l", "rust", "-o", "{out}", "--children"]
 place = "backends/rust/tests/src/integration/{document}"

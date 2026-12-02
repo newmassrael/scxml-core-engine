@@ -79,12 +79,28 @@
 // whose invocation's argument can fail as its child starts is held to be
 // printed over its tables.
 //
+// Five documents of the class have a <parallel> or a <history>
+// (docs/adr/0168, stage 3), whose printed body keeps the configuration as a
+// set of bits and what each <history> recorded as another: two regions taking
+// one event in one microstep, the events their contents raise taken in the
+// order raised; a region's transition against one that leaves its
+// <parallel>, each way Appendix D's removeConflictingTransitions settles it; a
+// <parallel> its regions complete, whose done event follows its last region's,
+// and a run that ends there after; a shallow and a deep <history> of one
+// state, each restored and each taking its default before it recorded; and a
+// <history> inside a region, whose default transition's content runs after
+// its parent's entry. After every call the two forms must also show the same
+// active states, by which the walk over every reachable pair tells two
+// configurations with one current state apart.
+//
 // Fixtures: tests/integration/static_class/{reactive_session,payload_scout,
 // payload_scout_answered,lease_keeper,lease_ranged,keep_alive,settle_timer,
 // eventless_chain,raise_in_turn,eventless_raise,eventless_after_raise,
 // eventless_budget,raise_at_end,raise_unproven,done_in_order,done_chain,
 // done_nested_data,done_top_data,done_data_fails,invoke_done,invoke_cancel,
-// invoke_talk,invoke_order,invoke_argument_fails}.scxml and
+// invoke_talk,invoke_order,invoke_argument_fails,regions_step_together,
+// region_preempts_leaving,parallel_completes,history_restores,
+// history_in_region}.scxml and
 // integration_resources/{flat_lifecycle,nested_lifecycle,
 // late_tick_honours_cancel}/*.scxml.
 //
@@ -132,6 +148,14 @@ use sce_rust_tests::integration::eventless_raise::{
 use sce_rust_tests::integration::flat_lifecycle::{
     FlatLifecycleMachine, FlatLifecyclePolicy, FLAT_LIFECYCLE_FORM,
 };
+use sce_rust_tests::integration::history_in_region::{
+    HistoryInRegionActionsCall, HistoryInRegionMachine, HistoryInRegionPolicy,
+    HistoryInRegionState, RecordingHistoryInRegionActions, HISTORY_IN_REGION_FORM,
+};
+use sce_rust_tests::integration::history_restores::{
+    HistoryRestoresActionsCall, HistoryRestoresMachine, HistoryRestoresPolicy,
+    HistoryRestoresState, RecordingHistoryRestoresActions, HISTORY_RESTORES_FORM,
+};
 use sce_rust_tests::integration::invoke_argument_fails::INVOKE_ARGUMENT_FAILS_FORM;
 use sce_rust_tests::integration::invoke_cancel::{
     InvokeCancelActionsCall, InvokeCancelMachine, InvokeCancelPolicy, InvokeCancelState,
@@ -168,6 +192,10 @@ use sce_rust_tests::integration::lease_unranged::LEASE_UNRANGED_FORM;
 use sce_rust_tests::integration::nested_lifecycle::{
     NestedLifecycleMachine, NestedLifecyclePolicy, NESTED_LIFECYCLE_FORM,
 };
+use sce_rust_tests::integration::parallel_completes::{
+    ParallelCompletesActionsCall, ParallelCompletesMachine, ParallelCompletesPolicy,
+    ParallelCompletesState, RecordingParallelCompletesActions, PARALLEL_COMPLETES_FORM,
+};
 use sce_rust_tests::integration::payload_scout::{
     PayloadScoutActionsCall, PayloadScoutEventData, PayloadScoutInject, PayloadScoutMachine,
     PayloadScoutPolicy, PayloadScoutScoutStartRef, PayloadScoutState, RecordingPayloadScoutActions,
@@ -190,6 +218,16 @@ use sce_rust_tests::integration::raise_unproven::RAISE_UNPROVEN_FORM;
 use sce_rust_tests::integration::reactive_session::{
     ReactiveSessionActionsCall, ReactiveSessionMachine, ReactiveSessionPolicy,
     RecordingReactiveSessionActions, REACTIVE_SESSION_FORM,
+};
+use sce_rust_tests::integration::region_preempts_leaving::{
+    RecordingRegionPreemptsLeavingActions, RegionPreemptsLeavingActionsCall,
+    RegionPreemptsLeavingMachine, RegionPreemptsLeavingPolicy, RegionPreemptsLeavingState,
+    REGION_PREEMPTS_LEAVING_FORM,
+};
+use sce_rust_tests::integration::regions_step_together::{
+    RecordingRegionsStepTogetherActions, RegionsStepTogetherActionsCall,
+    RegionsStepTogetherMachine, RegionsStepTogetherPolicy, RegionsStepTogetherState,
+    REGIONS_STEP_TOGETHER_FORM,
 };
 use sce_rust_tests::integration::settle_timer::{
     RecordingSettleTimerActions, SettleTimerActionsCall, SettleTimerMachine, SettleTimerPolicy,
@@ -220,6 +258,11 @@ struct Seen<S, E, C> {
     /// What a machine that keeps time shows of it; `None` for one that keeps
     /// none.
     time: Option<Clock>,
+    /// Every active state, in document order, of a machine whose document has
+    /// a `<parallel>` or a `<history>` (docs/adr/0168, stage 3); `None` for
+    /// one whose configuration is its current state and that state's
+    /// ancestors.
+    configuration: Option<Vec<S>>,
 }
 
 /// What a machine that keeps time shows a host of it: its instant, when its
@@ -261,9 +304,10 @@ struct Form<M, S, E, C, I> {
 /// The `Form` of a machine of type `$machine` built by `$build`, whose host
 /// calls so far `$calls` reads from `$m`, and which is told what a host hands
 /// it by `$tell`, or, without one, told an event with no data; for a machine
-/// that keeps time, `$time` reads its `Clock` from `$t`. One spelling for
-/// both forms: each call resolves on the type it is made on, `Engine` or the
-/// printed body.
+/// that keeps time, `$time` reads its `Clock` from `$t`; for one whose
+/// document has a `<parallel>` or a `<history>`, `$active` reads its active
+/// states from `$a`. One spelling for both forms: each call resolves on the
+/// type it is made on, `Engine` or the printed body.
 macro_rules! form {
     ($machine:ty, $build:expr, |$m:ident| $calls:expr) => {
         form!($machine, $build, |$m| $calls, |machine, event| {
@@ -274,6 +318,23 @@ macro_rules! form {
         form!($machine, $build, |$m| $calls, $tell, |_untimed| None)
     };
     ($machine:ty, $build:expr, |$m:ident| $calls:expr, $tell:expr, |$t:ident| $time:expr) => {
+        form!(
+            $machine,
+            $build,
+            |$m| $calls,
+            $tell,
+            |$t| $time,
+            |_unconfigured| None
+        )
+    };
+    (
+        $machine:ty,
+        $build:expr,
+        |$m:ident| $calls:expr,
+        $tell:expr,
+        |$t:ident| $time:expr,
+        |$a:ident| $active:expr
+    ) => {
         Form::<$machine, _, _, _, _> {
             build: || $build,
             initialize: |machine| {
@@ -294,6 +355,10 @@ macro_rules! form {
                 time: {
                     let $t = $m;
                     $time
+                },
+                configuration: {
+                    let $a = $m;
+                    $active
                 },
             },
             observe: |machine, log| {
@@ -438,9 +503,10 @@ where
 {
     let mut driven = Driven::default();
 
-    // Every state the run reaches, with whether it ended there, each by its
-    // shortest path of events from the start.
-    let mut reached: Vec<(S, bool, Vec<I>)> = Vec::new();
+    // Every state the run reaches, with whether it ended there and, for a
+    // document with a `<parallel>` or a `<history>`, every active state, each
+    // by its shortest path of events from the start.
+    let mut reached: Vec<(S, bool, Option<Vec<S>>, Vec<I>)> = Vec::new();
     {
         let mut pair = Pair::new(engine_form, compiled_form);
         // An event told a machine that has not started is unseen by both.
@@ -448,11 +514,11 @@ where
             pair.tell(first, &|| format!("{name}: before the start"));
         }
         let start = pair.initialize(&|| name.to_string());
-        reached.push((start.state, start.ended, Vec::new()));
+        reached.push((start.state, start.ended, start.configuration, Vec::new()));
     }
     let mut next = 0;
     while next < reached.len() {
-        let path = reached[next].2.clone();
+        let path = reached[next].3.clone();
         next += 1;
         for &event in events {
             let mut pair = Pair::new(engine_form, compiled_form);
@@ -463,13 +529,12 @@ where
             }
             let seen = pair.tell(event, &what);
             driven.pairs += 1;
-            if !reached
-                .iter()
-                .any(|(state, ended, _)| *state == seen.state && *ended == seen.ended)
-            {
+            if !reached.iter().any(|(state, ended, configuration, _)| {
+                *state == seen.state && *ended == seen.ended && *configuration == seen.configuration
+            }) {
                 let mut longer = path.clone();
                 longer.push(event);
-                reached.push((seen.state, seen.ended, longer));
+                reached.push((seen.state, seen.ended, seen.configuration, longer));
             }
             pair.stop(&what);
             // A machine told an event after it stopped looks at it no more.
@@ -556,6 +621,14 @@ fn the_documents_of_the_class_are_printed_as_their_own_transition_body() {
     assert_eq!(INVOKE_ORDER_FORM, MachineForm::Compiled);
     // An argument that can fail raises error.execution as the child starts.
     assert_eq!(INVOKE_ARGUMENT_FAILS_FORM, MachineForm::Tables);
+    // A <parallel> or a <history> keeps no document out: the printed body
+    // keeps the configuration as a set of bits, and what each <history>
+    // recorded as another (docs/adr/0168, stage 3).
+    assert_eq!(REGIONS_STEP_TOGETHER_FORM, MachineForm::Compiled);
+    assert_eq!(REGION_PREEMPTS_LEAVING_FORM, MachineForm::Compiled);
+    assert_eq!(PARALLEL_COMPLETES_FORM, MachineForm::Compiled);
+    assert_eq!(HISTORY_RESTORES_FORM, MachineForm::Compiled);
+    assert_eq!(HISTORY_IN_REGION_FORM, MachineForm::Compiled);
 }
 
 #[test]
@@ -2200,6 +2273,299 @@ fn a_compiled_parent_starts_its_children_in_the_order_its_engine_does() {
             Call::BDone,
             Call::HeardC,
             Call::CDone,
+        ]
+    );
+}
+
+/// The two forms of a document with a `<parallel>` or a `<history>`
+/// (docs/adr/0168, stage 3), `Engine<$policy<$host>>` and `$machine<$host>`:
+/// told events with no data, keeping no time, and read for every active state
+/// besides their host calls.
+macro_rules! configured_forms {
+    ($policy:ident, $machine:ident, $host:ty) => {
+        (
+            form!(
+                Engine<$policy<$host>>,
+                Engine::new($policy::new(<$host>::default())),
+                |m| m.policy().actions().calls().to_vec(),
+                |machine, event| machine.process_event(event),
+                |_untimed| None,
+                |a| Some(a.get_active_states())
+            ),
+            form!(
+                $machine<$host>,
+                $machine::new($policy::new(<$host>::default())),
+                |m| m.policy().actions().calls().to_vec(),
+                |machine, event| machine.process_event(event),
+                |_untimed| None,
+                |a| Some(a.get_active_states())
+            ),
+        )
+    };
+}
+
+#[test]
+fn compiled_regions_take_one_event_together_as_their_engine_does() {
+    type Host = RecordingRegionsStepTogetherActions;
+    type Policy = RegionsStepTogetherPolicy<Host>;
+    let (engine, compiled) =
+        configured_forms!(RegionsStepTogetherPolicy, RegionsStepTogetherMachine, Host);
+    let events = <Policy as StatePolicy>::EVENTS;
+    let driven = drive("regions_step_together", &engine, &compiled, events);
+    assert!(driven.pairs >= 4 * events.len(), "{driven:?}");
+    assert!(driven.host_calls >= 9, "{driven:?}");
+    assert!(driven.discarded >= 1 && driven.unseen >= 1, "{driven:?}");
+
+    // One run, written out. `step` in `left_a` and `right_a` takes a
+    // transition in each region in one microstep: the two atomic states are
+    // exited last first, the two contents run in the order selected, the two
+    // targets are entered in document order, and the machine is in the target
+    // of the last. The events the contents raised are taken in the order
+    // raised, each once by `both`, which both regions reach.
+    let names = <Policy as StatePolicy>::get_event_from_name;
+    let event = |name: &str| names(name).expect("the machine numbers the event");
+    let mut machine =
+        RegionsStepTogetherMachine::new(RegionsStepTogetherPolicy::new(Host::default()));
+    let Ok(()) = machine.initialize();
+    machine.process_event(event("go"));
+    use RegionsStepTogetherState as S;
+    assert_eq!(
+        machine.get_active_states(),
+        [S::Both, S::Left, S::LeftA, S::Right, S::RightA]
+    );
+    machine.process_event(event("step"));
+    assert_eq!(
+        machine.get_active_states(),
+        [S::Both, S::Left, S::LeftB, S::Right, S::RightB]
+    );
+    assert_eq!(machine.get_current_state(), S::RightB);
+    assert!(machine.is_active(S::LeftB) && !machine.is_active(S::LeftA));
+    use RegionsStepTogetherActionsCall as Call;
+    assert_eq!(
+        machine.policy().actions().calls(),
+        [
+            Call::EnteredBoth,
+            Call::RightAExited,
+            Call::LeftAExited,
+            Call::LeftStepped,
+            Call::RightStepped,
+            Call::LeftBEntered,
+            Call::RightBEntered,
+            Call::HeardLeft,
+            Call::HeardRight,
+        ]
+    );
+}
+
+#[test]
+fn a_compiled_region_and_a_transition_leaving_its_parallel_conflict_as_in_its_engine() {
+    type Host = RecordingRegionPreemptsLeavingActions;
+    type Policy = RegionPreemptsLeavingPolicy<Host>;
+    let (engine, compiled) = configured_forms!(
+        RegionPreemptsLeavingPolicy,
+        RegionPreemptsLeavingMachine,
+        Host
+    );
+    let events = <Policy as StatePolicy>::EVENTS;
+    let driven = drive("region_preempts_leaving", &engine, &compiled, events);
+    assert!(driven.pairs >= 4 * events.len(), "{driven:?}");
+    assert!(driven.host_calls >= 4, "{driven:?}");
+    assert!(driven.discarded >= 1 && driven.unseen >= 1, "{driven:?}");
+
+    // One run, written out. `split`: `left_a`'s own transition, selected
+    // first, preempts `both`'s, which `right_a` reached. `quit`: `both`'s,
+    // reached from `left_b` first, is removed by `right_a`'s own, whose
+    // source lies below it. `split` again: no region answers it, both reach
+    // `both`'s transition, and it leaves the <parallel>.
+    let names = <Policy as StatePolicy>::get_event_from_name;
+    let event = |name: &str| names(name).expect("the machine numbers the event");
+    let mut machine =
+        RegionPreemptsLeavingMachine::new(RegionPreemptsLeavingPolicy::new(Host::default()));
+    let Ok(()) = machine.initialize();
+    use RegionPreemptsLeavingState as S;
+    machine.process_event(event("split"));
+    assert_eq!(
+        machine.get_active_states(),
+        [S::Both, S::Left, S::LeftB, S::Right, S::RightA]
+    );
+    machine.process_event(event("quit"));
+    assert_eq!(
+        machine.get_active_states(),
+        [S::Both, S::Left, S::LeftB, S::Right, S::RightB]
+    );
+    machine.process_event(event("split"));
+    assert_eq!(machine.get_active_states(), [S::Out]);
+    assert_eq!(machine.get_current_state(), S::Out);
+    use RegionPreemptsLeavingActionsCall as Call;
+    assert_eq!(
+        machine.policy().actions().calls(),
+        [
+            Call::LeftSplit,
+            Call::RightQuit,
+            Call::LeftBothOnSplit,
+            Call::EnteredOut,
+        ]
+    );
+}
+
+#[test]
+fn a_compiled_parallel_completes_as_its_engine_does() {
+    type Host = RecordingParallelCompletesActions;
+    type Policy = ParallelCompletesPolicy<Host>;
+    let (engine, compiled) =
+        configured_forms!(ParallelCompletesPolicy, ParallelCompletesMachine, Host);
+    let events = <Policy as StatePolicy>::EVENTS;
+    let driven = drive("parallel_completes", &engine, &compiled, events);
+    assert!(driven.pairs >= 4 * events.len(), "{driven:?}");
+    assert!(driven.host_calls >= 5, "{driven:?}");
+    assert!(driven.ended >= 1, "{driven:?}");
+    assert!(driven.discarded >= 1 && driven.unseen >= 1, "{driven:?}");
+
+    // One run, written out. `finish_left` enters `left_done`, whose done
+    // event `both` notes; `finish_right` enters `right_done`, which
+    // completes `both`, whose done event leaves for `after`. `quit` enters
+    // `end`, which ends the run and exits every state.
+    let names = <Policy as StatePolicy>::get_event_from_name;
+    let event = |name: &str| names(name).expect("the machine numbers the event");
+    let mut machine = ParallelCompletesMachine::new(ParallelCompletesPolicy::new(Host::default()));
+    let Ok(()) = machine.initialize();
+    use ParallelCompletesState as S;
+    machine.process_event(event("go"));
+    machine.process_event(event("finish_left"));
+    assert_eq!(
+        machine.get_active_states(),
+        [S::Both, S::Left, S::LeftDone, S::Right, S::RightWork]
+    );
+    assert!(machine.is_state_in_final_state(S::Left));
+    assert!(!machine.is_state_in_final_state(S::Both));
+    machine.process_event(event("finish_right"));
+    assert_eq!(machine.get_active_states(), [S::After]);
+    machine.process_event(event("quit"));
+    assert!(machine.is_in_final_state());
+    assert!(machine.get_active_states().is_empty());
+    use ParallelCompletesActionsCall as Call;
+    assert_eq!(
+        machine.policy().actions().calls(),
+        [
+            Call::LeftFinished,
+            Call::LeftReported,
+            Call::RightFinished,
+            Call::BothReported,
+            Call::EnteredAfter,
+            Call::Ended,
+        ]
+    );
+}
+
+#[test]
+fn a_compiled_history_restores_what_it_recorded_as_its_engine_does() {
+    type Host = RecordingHistoryRestoresActions;
+    type Policy = HistoryRestoresPolicy<Host>;
+    let (engine, compiled) = configured_forms!(HistoryRestoresPolicy, HistoryRestoresMachine, Host);
+    let events = <Policy as StatePolicy>::EVENTS;
+    let driven = drive("history_restores", &engine, &compiled, events);
+    assert!(driven.pairs >= 4 * events.len(), "{driven:?}");
+    assert!(driven.host_calls >= 3, "{driven:?}");
+    assert!(driven.discarded >= 1 && driven.unseen >= 1, "{driven:?}");
+
+    // One run, written out. Before `work` was exited, `resume_shallow` takes
+    // its default transition. Each `pause` records the child of `work` that
+    // was active and the atomic state below it; `resume_deep` enters the
+    // atomic state, `resume_shallow` the child, by default.
+    let names = <Policy as StatePolicy>::get_event_from_name;
+    let event = |name: &str| names(name).expect("the machine numbers the event");
+    let mut machine = HistoryRestoresMachine::new(HistoryRestoresPolicy::new(Host::default()));
+    let Ok(()) = machine.initialize();
+    use HistoryRestoresState as S;
+    machine.process_event(event("resume_shallow"));
+    assert_eq!(
+        machine.get_active_states(),
+        [S::Work, S::PhaseOne, S::OneStart]
+    );
+    machine.process_event(event("next"));
+    machine.process_event(event("pause"));
+    machine.process_event(event("resume_deep"));
+    assert_eq!(
+        machine.get_active_states(),
+        [S::Work, S::PhaseOne, S::OneEnd]
+    );
+    machine.process_event(event("next"));
+    machine.process_event(event("next"));
+    machine.process_event(event("pause"));
+    machine.process_event(event("resume_deep"));
+    assert_eq!(
+        machine.get_active_states(),
+        [S::Work, S::PhaseTwo, S::TwoEnd]
+    );
+    assert_eq!(machine.get_current_state(), S::TwoEnd);
+    machine.process_event(event("pause"));
+    machine.process_event(event("resume_shallow"));
+    assert_eq!(
+        machine.get_active_states(),
+        [S::Work, S::PhaseTwo, S::TwoStart]
+    );
+    assert_eq!(machine.get_current_state(), S::TwoStart);
+    use HistoryRestoresActionsCall as Call;
+    assert_eq!(
+        machine.policy().actions().calls(),
+        [
+            Call::EnteredOneEnd,
+            Call::EnteredOneEnd,
+            Call::EnteredPhaseTwo,
+            Call::EnteredTwoStart,
+            Call::EnteredTwoEnd,
+            Call::EnteredPhaseTwo,
+            Call::EnteredTwoEnd,
+            Call::EnteredPhaseTwo,
+            Call::EnteredTwoStart,
+        ]
+    );
+}
+
+#[test]
+fn a_compiled_history_in_a_region_runs_its_default_as_its_engine_does() {
+    type Host = RecordingHistoryInRegionActions;
+    type Policy = HistoryInRegionPolicy<Host>;
+    let (engine, compiled) = configured_forms!(HistoryInRegionPolicy, HistoryInRegionMachine, Host);
+    let events = <Policy as StatePolicy>::EVENTS;
+    let driven = drive("history_in_region", &engine, &compiled, events);
+    assert!(driven.pairs >= 4 * events.len(), "{driven:?}");
+    assert!(driven.host_calls >= 3, "{driven:?}");
+    assert!(driven.discarded >= 1 && driven.unseen >= 1, "{driven:?}");
+
+    // One run, written out. With nothing recorded, `resume` takes the
+    // default transition of `left_memory`, whose content runs after `left`'s
+    // entry and before `left_two`'s, and enters `right` by default. Once
+    // `away` recorded `left_one`, `resume` enters it, with no content.
+    let names = <Policy as StatePolicy>::get_event_from_name;
+    let event = |name: &str| names(name).expect("the machine numbers the event");
+    let mut machine = HistoryInRegionMachine::new(HistoryInRegionPolicy::new(Host::default()));
+    let Ok(()) = machine.initialize();
+    use HistoryInRegionState as S;
+    machine.process_event(event("resume"));
+    assert_eq!(
+        machine.get_active_states(),
+        [S::Both, S::Left, S::LeftTwo, S::Right, S::RightOne]
+    );
+    assert_eq!(machine.get_current_state(), S::LeftTwo);
+    machine.process_event(event("flip"));
+    machine.process_event(event("turn"));
+    machine.process_event(event("away"));
+    assert_eq!(machine.get_active_states(), [S::Idle]);
+    machine.process_event(event("resume"));
+    assert_eq!(
+        machine.get_active_states(),
+        [S::Both, S::Left, S::LeftOne, S::Right, S::RightOne]
+    );
+    assert_eq!(machine.get_current_state(), S::LeftOne);
+    use HistoryInRegionActionsCall as Call;
+    assert_eq!(
+        machine.policy().actions().calls(),
+        [
+            Call::LeftRememberedNothing,
+            Call::EnteredLeftTwo,
+            Call::EnteredRight,
+            Call::EnteredRight,
         ]
     );
 }

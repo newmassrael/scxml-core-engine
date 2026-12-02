@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A <history> inside a region of a <parallel>, whose default transition has
+  content, in the compiled class (docs/adr/0168, stage 3). `resume` from
+  `idle` targets `left_memory`: with nothing recorded it takes the default
+  transition, entering `both`, `left` and `left_two`, the content running
+  after `left`'s entry and before `left_two`'s, as Appendix D's enterStates
+  runs it, and `right`, the other region, by default. Once `away` has exited
+  `both`, `left_memory` holds the child of `left` that was active, and
+  `resume` enters it in place of the default, with no content.
+
+  Held by backends/rust/tests/tests/a_compiled_machine_runs_as_its_engine_does.rs,
+  which drives the printed body and Engine<P> side by side, and by
+  sce-build/tests/the_effect_plan_does_what_the_class_walker_does.rs, which
+  holds the plan against the general interpreter.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       name="history_in_region"
+       initial="idle"
+       datamodel="sce-static">
+  <state id="idle">
+    <transition event="go" target="both"/>
+    <transition event="resume" target="left_memory"/>
+  </state>
+  <parallel id="both">
+    <transition event="away" target="idle"/>
+    <state id="left" initial="left_one">
+      <history id="left_memory" type="shallow">
+        <transition target="left_two">
+          <sce:action name="left_remembered_nothing" effect="notice"/>
+        </transition>
+      </history>
+      <state id="left_one">
+        <transition event="flip" target="left_two"/>
+      </state>
+      <state id="left_two">
+        <onentry>
+          <sce:action name="entered_left_two" effect="notice"/>
+        </onentry>
+        <transition event="flip" target="left_one"/>
+      </state>
+    </state>
+    <state id="right" initial="right_one">
+      <onentry>
+        <sce:action name="entered_right" effect="notice"/>
+      </onentry>
+      <state id="right_one">
+        <transition event="turn" target="right_two"/>
+      </state>
+      <state id="right_two"/>
+    </state>
+  </parallel>
+</scxml>

@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A shallow and a deep <history> of one state, in the compiled class
+  (docs/adr/0168, stage 3). `pause` exits `work`, and each history records
+  as Appendix D's exitStates records it, before the first exit: the shallow
+  one the child of `work` that was active, the deep one the atomic state
+  below it. `resume_shallow` enters that child by default, its initial state
+  and all; `resume_deep` enters the atomic state it recorded and the states
+  between it and `work`. Before `work` was ever exited, either takes its
+  default transition, into `phase_one`.
+
+  Held by backends/rust/tests/tests/a_compiled_machine_runs_as_its_engine_does.rs,
+  which drives the printed body and Engine<P> side by side, and by
+  sce-build/tests/the_effect_plan_does_what_the_class_walker_does.rs, which
+  holds the plan against the general interpreter.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       name="history_restores"
+       initial="idle"
+       datamodel="sce-static">
+  <state id="idle">
+    <transition event="go" target="work"/>
+    <transition event="resume_shallow" target="work_shallow"/>
+    <transition event="resume_deep" target="work_deep"/>
+  </state>
+  <state id="work" initial="phase_one">
+    <history id="work_shallow" type="shallow">
+      <transition target="phase_one"/>
+    </history>
+    <history id="work_deep" type="deep">
+      <transition target="phase_one"/>
+    </history>
+    <transition event="pause" target="idle"/>
+    <state id="phase_one" initial="one_start">
+      <state id="one_start">
+        <transition event="next" target="one_end"/>
+      </state>
+      <state id="one_end">
+        <onentry>
+          <sce:action name="entered_one_end" effect="notice"/>
+        </onentry>
+        <transition event="next" target="phase_two"/>
+      </state>
+    </state>
+    <state id="phase_two" initial="two_start">
+      <onentry>
+        <sce:action name="entered_phase_two" effect="notice"/>
+      </onentry>
+      <state id="two_start">
+        <onentry>
+          <sce:action name="entered_two_start" effect="notice"/>
+        </onentry>
+        <transition event="next" target="two_end"/>
+      </state>
+      <state id="two_end">
+        <onentry>
+          <sce:action name="entered_two_end" effect="notice"/>
+        </onentry>
+      </state>
+    </state>
+  </state>
+</scxml>

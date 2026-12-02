@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  Two regions of a <parallel> take one event in one microstep, in the compiled
+  class (docs/adr/0168, stage 3). In `left_a` and `right_a`, `step` enables
+  a transition in each region: the two atomic states are exited in reverse
+  document order, the two transitions' content runs in the order they were
+  selected, `left`'s first, and the two targets are entered in document order.
+  Each content raises an event; `both` takes each with a targetless
+  transition, which both atomic states reach and which is taken once, in the
+  order raised. The microsteps those events start raise nothing, so the
+  internal queue's depth is proven (docs/adr/0076): two.
+
+  Held by backends/rust/tests/tests/a_compiled_machine_runs_as_its_engine_does.rs,
+  which drives the printed body and Engine<P> side by side, and by
+  sce-build/tests/the_effect_plan_does_what_the_class_walker_does.rs, which
+  holds the plan against the general interpreter.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       name="regions_step_together"
+       initial="idle"
+       datamodel="sce-static">
+  <state id="idle">
+    <transition event="go" target="both"/>
+  </state>
+  <parallel id="both">
+    <onentry>
+      <sce:action name="entered_both" effect="notice"/>
+    </onentry>
+    <onexit>
+      <sce:action name="left_both" effect="notice"/>
+    </onexit>
+    <transition event="left_moved">
+      <sce:action name="heard_left" effect="notice"/>
+    </transition>
+    <transition event="right_moved">
+      <sce:action name="heard_right" effect="notice"/>
+    </transition>
+    <transition event="stop" target="idle"/>
+    <state id="left" initial="left_a">
+      <state id="left_a">
+        <onexit>
+          <sce:action name="left_a_exited" effect="notice"/>
+        </onexit>
+        <transition event="step" target="left_b">
+          <raise event="left_moved"/>
+          <sce:action name="left_stepped" effect="notice"/>
+        </transition>
+      </state>
+      <state id="left_b">
+        <onentry>
+          <sce:action name="left_b_entered" effect="notice"/>
+        </onentry>
+        <transition event="step" target="left_a"/>
+      </state>
+    </state>
+    <state id="right" initial="right_a">
+      <state id="right_a">
+        <onexit>
+          <sce:action name="right_a_exited" effect="notice"/>
+        </onexit>
+        <transition event="step" target="right_b">
+          <raise event="right_moved"/>
+          <sce:action name="right_stepped" effect="notice"/>
+        </transition>
+      </state>
+      <state id="right_b">
+        <onentry>
+          <sce:action name="right_b_entered" effect="notice"/>
+        </onentry>
+        <transition event="back" target="right_a"/>
+      </state>
+    </state>
+  </parallel>
+</scxml>
