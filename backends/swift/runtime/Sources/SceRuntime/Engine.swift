@@ -1641,6 +1641,8 @@ public final class Engine<Policy: StatePolicy> {
         }
         turnNowMs = clock().elapsedMs()
         inTurn = true
+        // docs/adr/0172, D2 and D3: the turn's sample, taken from the same reading.
+        policy.openTurn(nowMs: turnNowMs)
         return true
     }
 
