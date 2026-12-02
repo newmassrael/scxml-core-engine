@@ -511,7 +511,7 @@ needed_by = ["formal-arithmetic"]
 # bundle as `cargo kani setup` does, beside a link `toolchain` to the Rust release of the
 # `rust-kani` table below, and refuses a bundle built against another. `bin/kani` and
 # `bin/cargo-kani` under the entry run its driver with no rustup; `bin/kani` answers `--version` by
-# itself. No gate runs it yet, as TLAPS's table says.
+# itself. The gate `formal-seams` runs it (`scripts/gates/formal-seams.sh`, docs/adr/0170 D6).
 [platform.linux.tools.kani]
 version_file = "sce-build/src/formal/toolchain.json"
 version_pattern = '^  "kani": \{"version": "([0-9.]+)"'
@@ -527,7 +527,8 @@ needed_by = ["formal-seams"]
 # release's Ubuntu 24.04 package and unpacks it, never installing it. `bin/cbmc` under the entry runs
 # the package's program with the package's other programs first on the search path, and answers
 # `--version` by itself. It preprocesses C with gcc, which its package depends on. No gate runs it
-# yet, as TLAPS's table says.
+# yet: `needed_by` names the C11 half of the judge of seams, order step 4 of docs/adr/0170, which no
+# run's command line holds, so no run asks a machine for it, `formal-seams` among them.
 [platform.linux.tools.cbmc]
 version_file = "sce-build/src/formal/toolchain.json"
 version_pattern = '^  "cbmc": \{"version": "([0-9.]+)"'
@@ -537,7 +538,7 @@ prefix_link = "~/.local/cbmc/{version}"
 install = "bash sce-build/src/formal/install_tool.sh cbmc {prefix} {scratch}"
 install_inputs = ["sce-build/src/formal/install_tool.sh", "sce-build/src/formal/toolchain.json"]
 packages = ["gcc"]
-needed_by = ["formal-seams"]
+needed_by = ["formal-seams-c11"]
 
 # THE RUST RELEASE VERUS RUNS ON, the one it was built with: no package's and not this tree's, read
 # from the same pins, so a move of Verus moves it with it. Verus reads its compiler libraries and

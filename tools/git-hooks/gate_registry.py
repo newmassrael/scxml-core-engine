@@ -510,7 +510,11 @@ COST_MEASURED: dict[str, str] = {
 # 38 -> 39 the same day, the same direction: `formal-isolation` arrived when the
 # judge of what changes a check left the push hook for a gate unit handed the
 # push's ranges (docs/adr/0146, order step 5). Its first run reads it.
-UNMEASURED_COST_CEILING = 39
+# 39 -> 40 on 2026-12-02, the same direction: `formal-seams` arrived as the
+# first gate of the bodies of the seams under Kani (docs/adr/0170, D6), with
+# the judge's own run on a build machine for its cost and no timing of its
+# script. Its first run reads it.
+UNMEASURED_COST_CEILING = 40
 
 # ── Costs that are deliberately NOT the raw stopwatch reading ─────
 #
@@ -2600,6 +2604,9 @@ VERUS_JUDGE = "formal proofs --manifest"
 # The same file pins Kani and the dated nightly its bundle was built against
 # (docs/adr/0146, D3), which one table installs as it installs Verus's release.
 KANI_MANIFEST = VERUS_MANIFEST
+# The judge that runs Kani (docs/adr/0170, D6), which a gate body names to need
+# that nightly.
+KANI_JUDGE = "formal seams --manifest"
 # The one other place a release is linked: the directory of the run account's
 # rustup home where rustup's proxy finds the release rust-toolchain.toml pins,
 # so a cargo a run starts outside a gate unit installs nothing on its first use
@@ -3576,6 +3583,8 @@ def rust_toolchain_failures(repo_root: Path) -> list[str]:
             return "msrv"
         if VERUS_JUDGE in code:
             return "verus"
+        if KANI_JUDGE in code:
+            return "kani"
         if "sce_gate_require_rust " in code or "sce_gate_configure_wasm_tree" in code:
             return "nightly"
         return ""
@@ -3600,8 +3609,8 @@ def rust_toolchain_failures(repo_root: Path) -> list[str]:
         elif name == verus:
             want_kind = "verus"
         elif name == kani:
-            # No gate script runs Kani, so `asks` gives no gate this kind: no
-            # unit needs the table, and a unit its needed_by names is refused.
+            # A gate whose script runs the judge of seams (`KANI_JUDGE`)
+            # needs the nightly Kani runs on, and no other does.
             want_kind = "kani"
         else:
             want_kind = "msrv"
@@ -4159,6 +4168,20 @@ def self_test(repo_root: Path) -> int:
                         "implementation, so the case below read nothing")
     for path in seam_documents:
         check(f"formal-isolation-sees-{path}", [path], want_has=["formal-isolation"])
+    # formal-seams-sees-every-implementation. What a body's verdict reads, its
+    # seam, its file and its crate's manifest, selects the judge of seams, read
+    # from the manifest so a body declared tomorrow outside the gate's globs
+    # turns this red rather than leaving its proof unrun.
+    implementation_paths = sorted({path for implementation in declared_seams
+                                   for path in (implementation.get("seam"),
+                                                implementation.get("file"),
+                                                f"{implementation.get('crate')}/Cargo.toml")})
+    # The gate is `ci_only`, so no push selects it: the case asks that an
+    # update to main names it as hosted CI's to audit after landing.
+    for path in implementation_paths:
+        check(f"formal-seams-sees-{path}", [path], want_owed=["formal-seams"])
+    check("formal-seams-sees-its-manifest", ["docs/formal/seams.json"],
+          want_owed=["formal-seams"])
     check("formal-isolation-sees-a-model", ["docs/formal/EngineInbox.tla"],
           want_has=["formal-isolation"])
     # A ledger-only edit needs the citation gates, not the C++ build.

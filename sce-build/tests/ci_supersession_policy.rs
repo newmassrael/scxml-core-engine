@@ -379,6 +379,12 @@ const LANES: &[(&str, f64, u32, u32, u32)] = &[
     // into a cached home, so the median is a few minutes and below the gap either way. Replace it
     // after 25 runs of its own and delete this paragraph.
     ("formal-traces.yml", 4.0, 0, 0, 0),
+    // ⚠ STAND-IN, 2026-12-02, for a lane of no history: the judge alone took 1400 s on a build
+    // machine with one core busy (three bodies of one seam and four mutants under Kani), beside
+    // which a hosted runner builds the generator and installs the nightly Kani runs on, so the
+    // median is about half an hour and above the gap. Replace it after 25 runs of its own and
+    // delete this paragraph.
+    ("formal-seams.yml", 30.0, 0, 0, 0),
     // ⚠ STAND-IN, 2026-11-27, for a lane of no history: the gate builds the generator in the host
     // image and reads the commits of one range through git, so the median is the build's few
     // minutes and below the gap either way. Its range starts at the last run that reached a
