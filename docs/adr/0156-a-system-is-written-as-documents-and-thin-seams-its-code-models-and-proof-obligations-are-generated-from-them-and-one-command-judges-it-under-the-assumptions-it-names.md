@@ -235,6 +235,7 @@ the first reference case.
   prophecy, where one is needed, is named as one). The generator writes the instance and `Refines`, TLC checks it at
   the exploration, and D5 and D9 extend it.
 - **Amends** ADR 0115 D15 and D1. **Depends on** D3.
+- **Amended** 2026-12-02: the element, the mapping, the prophecy and the verdicts, section "Amended: D6 as built".
 
 ### D7. A seam declares its contract, a harness proves it, and a rule keeps it thin
 
@@ -868,6 +869,52 @@ the main session under the owner's standing rule, as D17 and order steps 2a to 2
 14. A text's scalar values are an obligation of `TypeOK`; Apalache's strings are uninterpreted.
 15. The trace port writes the variables' part of the saved form after each step, not `save()`; the seven lanes are
     named; a `<foreach>`'s bindings are the body's own.
+
+## Amended: D6 as built (2026-12-02)
+
+D6 left open how a refinement is written, what a mapping may read, how a prophecy is checked and what each outcome
+is called. Each is decided by the textbook reading named with it.
+
+1. **The element.** A properties document holds at most one `<sce:refines req src spec>`, beside its
+   `<sce:guarantee>`, which may then be absent. `src` is the promise module, relative to the document; its user
+   writes it, and nothing generates or edits it. Its `MODULE` name is its file's stem, as TLC finds a module, and is
+   none of the modules the judge writes. The modules it extends or instantiates that lie beside it are staged with it;
+   any other name is a standard module of TLC. `spec` names a definition of the promise, or of a module it extends
+   beside it, that takes no parameter. `req` is a token the document's properties do not state.
+2. **The mapping** (Abadi and Lamport 1991). One `<sce:map name>` per constant and per variable of the promise, with
+   `expr` (an expression of ADR 0115 D15's condition language) or `value` (a text, written as a TLA+ string), or with
+   one or more `<sce:case when>`, each with `expr` or `value`, and a last `<sce:otherwise>`: the first case whose
+   condition holds. A refinement mapping is a function of the implementation's whole state, so a map reads every
+   `<data>` of the machine, published or not, its states, its observers, `_event.name` and its prophecies; it never
+   reads `previous(...)`, the history the observers already hold. A constant's map reads nothing of the machine. The
+   module writes each map as an IF/ELSE chain, never as `CASE` arms that may overlap, and the cases of one map are of
+   one type. Before the first observation the map is taken of the observation that is not yet made (no state, the
+   initial data, no event), and the promise's initial predicate must hold there.
+3. **The prophecy** (Lamport and Merz 2022, the simple prophecy). `<sce:prophecy id predicts when>` is a boolean
+   variable `prophecy('id')` reads: chosen at the start, and again at each observation where `when` holds (each
+   observation, where `when` is absent), and at that observation it must equal `predicts`. A step that would break the
+   guess is not taken. The guess ranges over the booleans, so a right one always exists, which is the condition under
+   which the variable adds no behaviour of the machine and takes none away; a behaviour a wrong guess stops leaves a
+   step of the interpreter enabled and never taken, which its fairness excludes. A map that reads a prophecy no
+   `<sce:prophecy>` declares is refused.
+4. **The refusals**, each `formal/declaration`, each by name, all at once: a constant or variable of the promise no
+   map gives, a map of a name the promise does not declare, a prophecy no element declares, a `spec` or a clause's
+   `action` that is no definition or takes parameters, a module named otherwise than its file or as one the judge
+   writes, a constant's map that reads the machine, and a promise that declares no variable.
+5. **The check.** The generator writes `P == INSTANCE <Promise> WITH ...`, `Refines == P!<spec>`, and `Clause_<A> ==
+   <<P!<A>>>_RefinementMapped` for each `<sce:clause action>`, the steps D16 exports. TLC checks `Refines` as a
+   property of the machine with its observations and its fairness, where arrivals are counted, of the behaviours
+   that do not end at the most events from outside (`[]<>~BoundRefuses`): `[][A]_v` cannot stand under a
+   disjunction with `BoundReached`, and the safety part is checked over every reachable step whatever the
+   specification's fairness says. The verdict is one of ADR 0115 D15's: it holds of the whole space, holds within
+   the bound reached, or is violated, with the behaviour as the scenario every lane replays.
+6. **Vacuity.** A mapping no step changes refines any promise whose initial predicate it meets. The generator writes
+   `RefinementStill == [][RefinementMapped' = RefinementMapped]_pvars`, and a refinement that holds is vacuous where
+   TLC finds that this holds too: the steps of the promise replaced by false. A TLC run must find a mapped state
+   changing.
+7. **Limits.** A fairness of the promise asks TLC for `ENABLED` of an instantiated action; where TLC cannot compute
+   it, the run says so and the refinement is not judged. A clause's action takes no parameter; a promise quantifies
+   inside one definition instead. The digest of the properties covers every module of the promise.
 
 ## Sources
 
