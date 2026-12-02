@@ -80,6 +80,12 @@
 
 #define MAX_RECORDS 64
 
+// The transitions one call can tell the observer: a macrostep stopped at its
+// budget takes SCE_MAX_MACROSTEP_MICROSTEPS microsteps past the event's own,
+// each telling its transitions, so the log holds such a macrostep and the
+// transitions around it.
+#define MAX_TOLD (SCE_MAX_MACROSTEP_MICROSTEPS + MAX_RECORDS)
+
 // The host calls a form made, by the name of the act, in order.
 typedef struct {
     const char *act[MAX_RECORDS];
@@ -89,8 +95,8 @@ typedef struct {
 
 // The transitions a form told its observer of, by their row.
 typedef struct {
-    int source[MAX_RECORDS];
-    uint32_t index[MAX_RECORDS];
+    int source[MAX_TOLD];
+    uint32_t index[MAX_TOLD];
     size_t count;
     bool overflow;
 } observed_t;
@@ -109,7 +115,7 @@ static void call_made(calls_t *calls, const char *act) {
 }
 
 static void transition_told(observed_t *observed, int source, uint32_t index) {
-    if (observed->count == MAX_RECORDS) {
+    if (observed->count == MAX_TOLD) {
         observed->overflow = true;
         return;
     }
@@ -149,6 +155,11 @@ typedef struct {
     // The events due at the host's instant taken, the clock not moved; NULL for
     // a machine that keeps no time.
     void (*tick)(void);
+    // How many macrosteps the machine stopped at the budget of microsteps, and
+    // the state it stood in when it last stopped one; NULL for a document whose
+    // budget the test does not read.
+    uint32_t (*truncated_macrosteps)(void);
+    bool (*last_truncated_macrostep)(int *out);
 } form_t;
 
 // An event delivered with data, a typed payload as JSON.
@@ -252,7 +263,7 @@ typedef struct {
     }
 
 #define DOCUMENT_WITH(P, UPPER, EVENTS, DELIVERIES, DELIVERY_COUNT, HOLDS, HOLD_COUNT, DATA_VIA, HOLD_VIA,             \
-                      ADVANCE_VIA, TICK_VIA)                                                                           \
+                      ADVANCE_VIA, TICK_VIA, BUDGET_VIA)                                                               \
     {                                                                                                                  \
         .name = #P,                                                                                                    \
         .form = UPPER##_FORM,                                                                                          \
@@ -282,6 +293,8 @@ typedef struct {
                 .hold = HOLD_VIA(P, tables),                                                                           \
                 .advance = ADVANCE_VIA(P, tables),                                                                     \
                 .tick = TICK_VIA(P, tables),                                                                           \
+                .truncated_macrosteps = BUDGET_VIA(P, tables, truncated_macrosteps),                                   \
+                .last_truncated_macrostep = BUDGET_VIA(P, tables, last_truncated_macrostep),                           \
             },                                                                                                         \
         .compiled =                                                                                                    \
             {                                                                                                          \
@@ -300,6 +313,8 @@ typedef struct {
                 .hold = HOLD_VIA(P, compiled),                                                                         \
                 .advance = ADVANCE_VIA(P, compiled),                                                                   \
                 .tick = TICK_VIA(P, compiled),                                                                         \
+                .truncated_macrosteps = BUDGET_VIA(P, compiled, truncated_macrosteps),                                 \
+                .last_truncated_macrostep = BUDGET_VIA(P, compiled, last_truncated_macrostep),                         \
             },                                                                                                         \
     }
 
@@ -309,21 +324,27 @@ typedef struct {
 #define VIA_TICK(P, FORM) P##_via_##FORM##_tick
 #define VIA_LEASE_ROW(P, FORM) lease_##FORM##_hold
 #define VIA_NONE(P, FORM) NULL
+#define VIA_BUDGET(P, FORM, READER) P##_via_##FORM##_##READER
+#define VIA_NO_BUDGET(P, FORM, READER) NULL
 
 // A document whose events carry no data and whose machine keeps no time; one
-// whose host owns its time; one some of whose deliveries carry a payload; and
-// a lease, whose host owns its time and holds the instant its peer was last
-// heard in its row, which the machine reads as each turn opens.
+// whose loop no stable configuration ends, which the machine stops at its
+// budget of microsteps; one whose host owns its time; one some of whose
+// deliveries carry a payload; and a lease, whose host owns its time and holds
+// the instant its peer was last heard in its row, which the machine reads as
+// each turn opens.
 #define DOCUMENT(P, UPPER, EVENTS)                                                                                     \
-    DOCUMENT_WITH(P, UPPER, EVENTS, NULL, 0u, NULL, 0u, VIA_NONE, VIA_NONE, VIA_NONE, VIA_NONE)
+    DOCUMENT_WITH(P, UPPER, EVENTS, NULL, 0u, NULL, 0u, VIA_NONE, VIA_NONE, VIA_NONE, VIA_NONE, VIA_NO_BUDGET)
+#define BUDGET_DOCUMENT(P, UPPER, EVENTS)                                                                              \
+    DOCUMENT_WITH(P, UPPER, EVENTS, NULL, 0u, NULL, 0u, VIA_NONE, VIA_NONE, VIA_NONE, VIA_NONE, VIA_BUDGET)
 #define TIMED_DOCUMENT(P, UPPER, EVENTS)                                                                               \
-    DOCUMENT_WITH(P, UPPER, EVENTS, NULL, 0u, NULL, 0u, VIA_NONE, VIA_NONE, VIA_ADVANCE, VIA_TICK)
+    DOCUMENT_WITH(P, UPPER, EVENTS, NULL, 0u, NULL, 0u, VIA_NONE, VIA_NONE, VIA_ADVANCE, VIA_TICK, VIA_NO_BUDGET)
 #define PAYLOAD_DOCUMENT(P, UPPER, EVENTS, DELIVERIES)                                                                 \
     DOCUMENT_WITH(P, UPPER, EVENTS, DELIVERIES, sizeof(DELIVERIES) / sizeof(DELIVERIES[0]), NULL, 0u, VIA_DATA,        \
-                  VIA_NONE, VIA_NONE, VIA_NONE)
+                  VIA_NONE, VIA_NONE, VIA_NONE, VIA_NO_BUDGET)
 #define LEASE_DOCUMENT(P, UPPER, EVENTS)                                                                               \
     DOCUMENT_WITH(P, UPPER, EVENTS, NULL, 0u, lease_words, sizeof(lease_words) / sizeof(lease_words[0]), VIA_NONE,     \
-                  VIA_LEASE_ROW, VIA_ADVANCE, VIA_TICK)
+                  VIA_LEASE_ROW, VIA_ADVANCE, VIA_TICK, VIA_NO_BUDGET)
 
 // ── The documents ──────────────────────────────────────────────────────────
 
@@ -431,6 +452,31 @@ PRINTED_MACHINE_OBSERVER(reactive_session)
 BARE_STARTS(flat_lifecycle, FLAT_LIFECYCLE)
 BARE_STARTS(nested_lifecycle, NESTED_LIFECYCLE)
 BARE_STARTS(eventless_budget, EVENTLESS_BUDGET)
+
+// The readers of a machine's budget of microsteps, each form's. The walk runs
+// over the struct of the tables' machine, so both are read through the tables'
+// machine's readers, as a host reads them.
+#define BUDGET_FORMS(P)                                                                                                \
+    static uint32_t P##_via_tables_truncated_macrosteps(void) {                                                        \
+        return P##_truncated_macrosteps(&P##_tables_sm);                                                               \
+    }                                                                                                                  \
+    static uint32_t P##_via_compiled_truncated_macrosteps(void) {                                                      \
+        return P##_truncated_macrosteps(&P##_compiled_sm);                                                             \
+    }                                                                                                                  \
+    static bool P##_via_tables_last_truncated_macrostep(int *out) {                                                    \
+        P##_state_t state = (P##_state_t)0;                                                                            \
+        const bool has = P##_last_truncated_macrostep_state(&P##_tables_sm, &state);                                   \
+        *out = (int)state;                                                                                             \
+        return has;                                                                                                    \
+    }                                                                                                                  \
+    static bool P##_via_compiled_last_truncated_macrostep(int *out) {                                                  \
+        P##_state_t state = (P##_state_t)0;                                                                            \
+        const bool has = P##_last_truncated_macrostep_state(&P##_compiled_sm, &state);                                 \
+        *out = (int)state;                                                                                             \
+        return has;                                                                                                    \
+    }
+
+BUDGET_FORMS(eventless_budget)
 
 // The host of a document whose content calls its host: every act records its
 // name in the log its `user_data` names, one log for each form.
@@ -1042,7 +1088,7 @@ static const document_t documents[] = {
     DOCUMENT(eventless_chain, EVENTLESS_CHAIN, eventless_chain_events),
     DOCUMENT(eventless_raise, EVENTLESS_RAISE, eventless_raise_events),
     DOCUMENT(eventless_after_raise, EVENTLESS_AFTER_RAISE, eventless_after_raise_events),
-    DOCUMENT(eventless_budget, EVENTLESS_BUDGET, eventless_budget_events),
+    BUDGET_DOCUMENT(eventless_budget, EVENTLESS_BUDGET, eventless_budget_events),
     DOCUMENT(raise_in_turn, RAISE_IN_TURN, raise_in_turn_events),
     DOCUMENT(raise_at_end, RAISE_AT_END, raise_at_end_events),
     DOCUMENT(done_chain, DONE_CHAIN, done_chain_events),
@@ -1137,6 +1183,17 @@ static int hold(const document_t *d) {
     }
     if (d->tables.unseen() != d->compiled.unseen()) {
         return differ(d, "the count of unseen events");
+    }
+    if (d->tables.truncated_macrosteps != NULL) {
+        if (d->tables.truncated_macrosteps() != d->compiled.truncated_macrosteps()) {
+            return differ(d, "the count of macrosteps stopped at the budget");
+        }
+        table_value = -1;
+        compiled_value = -1;
+        if (d->tables.last_truncated_macrostep(&table_value) != d->compiled.last_truncated_macrostep(&compiled_value) ||
+            (d->tables.truncated_macrosteps() != 0u && table_value != compiled_value)) {
+            return differ(d, "the state the last macrostep stopped at the budget stood in");
+        }
     }
     table_value = -1;
     compiled_value = -1;
