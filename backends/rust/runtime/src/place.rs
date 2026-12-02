@@ -174,13 +174,20 @@ pub fn try_boxed<T, E>(
 /// `Box::new(MaybeUninit::uninit())` would hold the slot on the stack first in a
 /// debug build, which is the copy this module exists to avoid; the toolchain
 /// the crate supports has no `Box::new_uninit`.
+///
+/// No path of this function names a `MaybeUninit<T>` by value, the one for a
+/// value of no size included: a debug build gives the frame a slot for every
+/// value a path names, taken or not, so a `Box::new(MaybeUninit::uninit())`
+/// on the path a machine never takes would still hold a machine on the stack.
 #[cfg(feature = "std")]
 fn uninit_box<T>() -> Box<MaybeUninit<T>> {
     let layout = std::alloc::Layout::new::<MaybeUninit<T>>();
     if layout.size() == 0 {
-        // A value of no size takes no allocation, and its box holds an aligned
-        // address the allocator never handed out.
-        return Box::new(MaybeUninit::uninit());
+        let dangling = core::ptr::NonNull::<MaybeUninit<T>>::dangling();
+        // SAFETY: a value of no size takes no allocation: its box holds an
+        // aligned address that is not null, which a dangling pointer is, and
+        // dropping the box frees nothing.
+        return unsafe { Box::from_raw(dangling.as_ptr()) };
     }
     // SAFETY: the layout's size is not zero.
     let raw = unsafe { std::alloc::alloc(layout) };
