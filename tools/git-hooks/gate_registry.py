@@ -1074,11 +1074,15 @@ def image_release_failures(repo_root: Path) -> list[str]:
     held(host, args, "BAZEL_SHA256",
          first(r'"bazel-' + re.escape(bazel) + r'-linux-x86_64 ([0-9a-f]{64})"',
                read("scripts/install_bazel.sh")) if bazel else "", "scripts/install_bazel.sh")
-    mesh = read("scripts/install_mesh_transports.sh")
-    for name in ("CYCLONEDDS_TAG", "CYCLONEDDS_CXX_TAG", "VSOMEIP_TAG", "ZENOH_C_TAG",
-                 "ZENOH_CPP_TAG", "MESH_TRANSPORTS_REV"):
-        held(host, args, name, first(r'^' + name + r'="([^"]+)"', mesh),
-             "scripts/install_mesh_transports.sh")
+    # Every release the mesh transports' installer pins, read from its own `X_TAG` and `X_REV`
+    # lines rather than listed here, so a transport the installer adds is held on the day it does.
+    mesh_pins = re.findall(r'^([A-Z][A-Z0-9_]*_(?:TAG|REV))="([^"]+)"',
+                           read("scripts/install_mesh_transports.sh"), re.M)
+    if len(mesh_pins) < 6:
+        failures.append(f"image-releases: read only {len(mesh_pins)} release pin(s) from "
+                        f"scripts/install_mesh_transports.sh; the reader is broken")
+    for name, release in mesh_pins:
+        held(host, args, name, release, "scripts/install_mesh_transports.sh")
 
     def canonical(name: str) -> str:
         return re.sub(r"[-_.]+", "-", name).lower()

@@ -326,6 +326,19 @@ const IMPLEMENTED: &[Implemented] = &[
               The name appears because SCE produces the canonical text, not \
               because anything branches on the document.",
     },
+    Implemented {
+        token: "RFC 9485",
+        scope: &["sce-build/src/forge/error.rs"],
+        why: "SCE reads a regular expression a document writes as the \
+              I-Regexp that document defines (docs/adr/0149, D2): \
+              forge/regexp_literal.rs and the regexp runtime crate read it by \
+              that grammar and build its automaton. The build refuses a text \
+              the grammar stops on, and the refusal's message names the \
+              grammar it broke, which is why it is read as code. One file: \
+              the reader and the runtime name the document only in their own \
+              comments. The name appears because SCE consumes the grammar, \
+              not because anything branches on the document.",
+    },
 ];
 
 /// Modules implementing requirement closure, which no entry above may reach.
