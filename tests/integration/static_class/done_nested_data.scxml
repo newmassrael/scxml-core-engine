@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  <donedata> on a <final> below a state in the compiled class (docs/adr/0168,
+  stage 2, step 4): by <param>s read from the machine's fields (a number, a
+  string through a location and a bool), by a <content expr> that names one
+  value, and by inline <content>, each evaluated as its <final> is entered,
+  after its <onentry>, and handed to the `done.state.job` event it raises. None
+  of them can fail, so each is of the class.
+
+  The static data model types no done event's data (an event schema cannot
+  name `done.state.*`), so a guard reads the data model and not `_event.data`:
+  `succeeded`'s <onentry> sets `passed`, which the guard of `job`'s first
+  transition on the done event reads, so the done event is raised after the
+  write it follows, and that transition clears it again.
+
+  Held by backends/rust/tests/tests/a_compiled_machine_runs_as_its_engine_does.rs,
+  which drives the printed body and Engine<P> side by side, and by
+  sce-build/tests/the_class_walker_runs_as_the_general_interpreter_does.rs.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       name="done_nested_data"
+       initial="idle"
+       datamodel="sce-static">
+  <datamodel>
+    <data id="count" sce:type="uint32" expr="0"/>
+    <data id="label" sce:type="string[16]" expr="'tally'"/>
+    <data id="passed" sce:type="bool" expr="false"/>
+  </datamodel>
+  <state id="idle">
+    <transition event="tick" type="internal">
+      <assign location="count" expr="7"/>
+    </transition>
+    <transition event="go" target="job"/>
+  </state>
+  <state id="job" initial="working">
+    <transition event="done.state.job" cond="passed" target="idle">
+      <assign location="passed" expr="false"/>
+      <sce:action name="job_passed" effect="notice"/>
+    </transition>
+    <transition event="done.state.job" target="idle">
+      <sce:action name="job_ended" effect="notice"/>
+    </transition>
+    <state id="working">
+      <transition event="pass" target="succeeded"/>
+      <transition event="fail" target="failed"/>
+      <transition event="skip" target="skipped"/>
+    </state>
+    <final id="succeeded">
+      <onentry>
+        <assign location="passed" expr="true"/>
+      </onentry>
+      <donedata>
+        <param name="total" expr="count"/>
+        <param name="name" location="label"/>
+        <param name="ok" expr="passed"/>
+      </donedata>
+    </final>
+    <final id="failed">
+      <donedata>
+        <content expr="count"/>
+      </donedata>
+    </final>
+    <final id="skipped">
+      <donedata>
+        <content>skipped</content>
+      </donedata>
+    </final>
+  </state>
+</scxml>

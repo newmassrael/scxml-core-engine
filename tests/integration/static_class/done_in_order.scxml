@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A <final> below a state in the compiled class, whose entry raises its
+  parent's done event after its own <onentry> (docs/adr/0168, stage 2, step 4).
+  `finish` raises `from_content` in its content and enters `finished`, whose
+  <onentry> raises `from_entry`; entering the <final> then raises
+  `done.state.work`, as Appendix D's enterStates does after the state's
+  onentry. The three are taken off the internal queue in the order raised, in
+  the call that raised them: `work`'s targetless transitions note the first
+  two, and its transition on the done event leaves for `idle`. Taken in
+  another order, the host calls would say so. The done event's transition
+  enters no <final>, and what the microsteps the raised events start raise
+  leads back to none of them, so the internal queue's depth is proven
+  (docs/adr/0076).
+
+  Held by backends/rust/tests/tests/a_compiled_machine_runs_as_its_engine_does.rs,
+  which drives the printed body and Engine<P> side by side, by
+  sce-build/tests/the_effect_plan_does_what_the_class_walker_does.rs and by
+  sce-build/tests/the_class_walker_runs_as_the_general_interpreter_does.rs.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       name="done_in_order"
+       initial="idle"
+       datamodel="sce-static">
+  <state id="idle">
+    <transition event="go" target="work"/>
+    <transition event="stop" target="end"/>
+  </state>
+  <state id="work" initial="step">
+    <transition event="from_content">
+      <sce:action name="took_content" effect="notice"/>
+    </transition>
+    <transition event="from_entry">
+      <sce:action name="took_entry" effect="notice"/>
+    </transition>
+    <transition event="done.state.work" target="idle">
+      <sce:action name="work_done" effect="notice"/>
+    </transition>
+    <state id="step">
+      <transition event="finish" target="finished">
+        <raise event="from_content"/>
+        <sce:action name="finishing" effect="notice"/>
+      </transition>
+    </state>
+    <final id="finished">
+      <onentry>
+        <raise event="from_entry"/>
+        <sce:action name="entered_finished" effect="notice"/>
+      </onentry>
+    </final>
+  </state>
+  <final id="end"/>
+</scxml>

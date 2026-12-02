@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A chain of done events in the compiled class (docs/adr/0168, stage 2, step
+  4). `finish` enters `inner_done`, a <final> of `inner`, which raises
+  `done.state.inner`; `outer`'s internal transition on it enters
+  `outer_done`, a <final> of `outer`, which raises `done.state.outer`; and
+  `outer`'s transition on that one leaves for `after`. All three microsteps
+  are taken in the call that delivered `finish`. The internal queue's depth is
+  proven by the chain's length (docs/adr/0076): each done event taken raises
+  at most one more, and the chain ends at `done.state.outer`.
+
+  Held by backends/rust/tests/tests/a_compiled_machine_runs_as_its_engine_does.rs,
+  which drives the printed body and Engine<P> side by side, by
+  sce-build/tests/the_effect_plan_does_what_the_class_walker_does.rs and by
+  sce-build/tests/the_class_walker_runs_as_the_general_interpreter_does.rs.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       version="1.0"
+       name="done_chain"
+       initial="idle"
+       datamodel="sce-static">
+  <state id="idle">
+    <transition event="go" target="outer"/>
+  </state>
+  <state id="outer" initial="inner">
+    <transition event="done.state.inner" target="outer_done" type="internal">
+      <sce:action name="inner_reported" effect="notice"/>
+    </transition>
+    <transition event="done.state.outer" target="after">
+      <sce:action name="outer_reported" effect="notice"/>
+    </transition>
+    <state id="inner" initial="working">
+      <state id="working">
+        <transition event="finish" target="inner_done"/>
+      </state>
+      <final id="inner_done">
+        <onentry>
+          <sce:action name="inner_finished" effect="notice"/>
+        </onentry>
+      </final>
+    </state>
+    <final id="outer_done">
+      <onentry>
+        <sce:action name="outer_finished" effect="notice"/>
+      </onentry>
+    </final>
+  </state>
+  <state id="after">
+    <onentry>
+      <sce:action name="entered_after" effect="notice"/>
+    </onentry>
+    <transition event="back" target="idle"/>
+  </state>
+</scxml>

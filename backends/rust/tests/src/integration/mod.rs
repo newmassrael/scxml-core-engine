@@ -80,7 +80,12 @@
 //! D's macrostep on eventless transitions and events they raise for themselves
 //! (docs/adr/0168, stage 2), there and driven there too; `raise_unproven`,
 //! the twenty-second, raises events whose queue has no proven depth, held
-//! there outside the class.
+//! there outside the class. `done_in_order`, `done_chain`, `done_nested_data`
+//! and `done_top_data` are the twenty-third to twenty-sixth, documents of the
+//! class that enter a `<final>` below a state or carry `<donedata>`
+//! (docs/adr/0168, stage 2, step 4), there and driven there too;
+//! `done_data_fails`, the twenty-seventh, carries `<donedata>` that can fail,
+//! held there outside the class.
 
 // One module per directory the trees placed under src/integration, each read
 // from its `mod.rs` in OUT_DIR: `#[path]` cannot take `env!("OUT_DIR")`, so
