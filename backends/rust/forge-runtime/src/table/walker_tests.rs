@@ -1488,6 +1488,198 @@ fn a_maybe_reads_and_writes_as_an_option() {
     assert_eq!(held, Maybe::default());
 }
 
+// ── a list a view reads ─────────────────────────────────────────────────────
+
+/// An entry of a list a view reads: a byte, and a second one where the flag
+/// the list hands its entries is set.
+#[repr(C)]
+#[derive(Debug, Clone, PartialEq)]
+struct Pair {
+    a: u8,
+    b: Maybe<u8>,
+}
+
+const PAIR_ROWS: [CodecRow; 2] = [
+    CodecRow::new(offset_of!(Pair, a), fixed(1, Order::Big, u8::SCALAR)),
+    CodecRow::new(offset_of!(Pair, b), fixed(1, Order::Big, u8::SCALAR)).gated(
+        Gate::Set(Bits::range(Source::Input(0), 0, 1)),
+        Maybe::<u8>::VALUE_OFFSET,
+    ),
+];
+const PAIR: CodecTable = CodecTable::new(
+    TableKey {
+        document: DOCUMENT,
+        codec: "Pair",
+        form: TableForm::View,
+    },
+    size_of::<Pair>(),
+    align_of::<Pair>(),
+    &PAIR_ROWS,
+);
+laid_out!(Pair, PAIR);
+
+/// The walk of a list of [`Pair`]s, as a generated view's walk reads them.
+struct PairWalk;
+
+impl crate::view::ListWalk<1> for PairWalk {
+    type Entry<'b> = Pair;
+
+    fn read<'b>(reader: &mut SceReader<'b>, args: &[u8; 1]) -> Pair {
+        let a = reader.take_slice(1).first().copied().unwrap_or(0);
+        let b = if args[0] & 1 == 1 {
+            Maybe::some(reader.take_slice(1).first().copied().unwrap_or(0))
+        } else {
+            Maybe::none()
+        };
+        Pair { a, b }
+    }
+
+    fn advance(_entry: &Pair, _args: &mut [u8; 1]) {}
+}
+
+type Pairs<'f> = crate::view::ListView<'f, PairWalk, 1>;
+
+/// A view of a head whose high nibble counts the pairs and whose low bit says
+/// each pair holds its second byte, the pairs and a tail.
+#[repr(C)]
+#[derive(Debug, PartialEq)]
+struct Listed<'f> {
+    head: u8,
+    pairs: Pairs<'f>,
+    tail: u8,
+}
+
+const PAIRS_COUNT: [Derivation; 1] = [Derivation {
+    shift: 4,
+    width: 4,
+    from: DerivedFrom::Count(1),
+}];
+const HEAD_FLAG: [Bits; 1] = [Bits::range(Source::Row(0), 0, 1)];
+const LISTED_ROWS: [CodecRow; 3] = [
+    CodecRow::new(
+        offset_of!(Listed<'static>, head),
+        fixed(1, Order::Big, u8::SCALAR),
+    )
+    .keeping(0)
+    .deriving(&PAIRS_COUNT),
+    CodecRow::new(
+        offset_of!(Listed<'static>, pairs),
+        Form::List {
+            entry: &PAIR,
+            count: Count::Kept {
+                of: Bits::range(Source::Row(0), 4, 4),
+                plus: 0,
+            },
+            bound: Bound::most(3),
+            held: <Pairs<'static> as StatedContainer>::HELD,
+            inputs: &HEAD_FLAG,
+        },
+    ),
+    CodecRow::new(
+        offset_of!(Listed<'static>, tail),
+        fixed(1, Order::Big, u8::SCALAR),
+    ),
+];
+const LISTED: CodecTable = CodecTable::new(
+    TableKey {
+        document: DOCUMENT,
+        codec: "Listed",
+        form: TableForm::View,
+    },
+    size_of::<Listed<'static>>(),
+    align_of::<Listed<'static>>(),
+    &LISTED_ROWS,
+);
+impl Sealed for Listed<'_> {}
+// SAFETY: as `laid_out!`'s.
+unsafe impl TableType for Listed<'_> {
+    const TABLE: &'static CodecTable = &LISTED;
+}
+// SAFETY: the list's run borrows the frame of `'f`.
+unsafe impl<'f> TableLayout<'f> for Listed<'f> {}
+
+/// Two pairs, each with its second byte, and a tail.
+const LISTED_FRAME: [u8; 6] = [0x21, 5, 6, 7, 8, 9];
+
+// A list a view reads is the frame's bytes from its first entry, its count and
+// the flag its entries were handed: it walks the entries the scan read, and is
+// written back as the bytes it was read from.
+#[test]
+fn a_list_a_view_reads_walks_the_entries_its_scan_read_and_is_written_back() {
+    assert_eq!(
+        <Pairs<'static> as StatedContainer>::HELD,
+        Held::Span { args: 1 }
+    );
+    assert!(LISTED.decodable(), "a view's list is read from a frame");
+    assert!(!LISTED.owns(), "a view's list owns nothing");
+    let frame = LISTED_FRAME;
+    let mut reader = SceReader::new(&frame);
+    let view: Listed<'_> = read(&mut reader);
+    assert_eq!(reader.verdict(), Ok(()));
+    assert_eq!(view.head, 0x21);
+    assert_eq!(view.tail, 9);
+    assert_eq!(view.pairs.len(), 2);
+    let walked: [Option<Pair>; 3] = {
+        let mut walk = view.pairs.iter();
+        [walk.next(), walk.next(), walk.next()]
+    };
+    assert_eq!(
+        walked,
+        [
+            Some(Pair {
+                a: 5,
+                b: Maybe::some(6)
+            }),
+            Some(Pair {
+                a: 7,
+                b: Maybe::some(8)
+            }),
+            None,
+        ]
+    );
+    round_trips(&view, &LISTED_FRAME);
+    // The flag the entries were handed is the one the list carries: clear, each
+    // pair is one byte.
+    let mut reader = SceReader::new(&[0x20, 5, 7, 9]);
+    let view: Listed<'_> = read(&mut reader);
+    assert_eq!(reader.verdict(), Ok(()));
+    assert_eq!(
+        view.pairs.get(1),
+        Some(Pair {
+            a: 7,
+            b: Maybe::none()
+        })
+    );
+    round_trips(&view, &[0x20, 5, 7, 9]);
+}
+
+// A list a view reads past its bound, or cut inside an entry, is refused, and
+// counts only the entries read whole.
+#[test]
+fn a_list_a_view_reads_past_its_bound_or_cut_short_is_refused() {
+    let mut reader = SceReader::new(&[0x41, 1, 1, 2, 2, 3, 3, 4, 4, 9]);
+    let view: Listed<'_> = read(&mut reader);
+    assert_eq!(reader.verdict(), Err(CodecError::TooManyElements));
+    assert!(view.pairs.is_empty());
+
+    let mut reader = SceReader::new(&[0x21, 5, 6, 7]);
+    let view: Listed<'_> = read(&mut reader);
+    assert_eq!(reader.verdict(), Err(CodecError::NeedMoreBytes));
+    assert_eq!(view.pairs.len(), 1);
+}
+
+// A list whose run holds fewer entries than its count, which no scan made, is
+// refused by its write before a byte is written.
+#[test]
+fn a_list_a_view_reads_whose_run_lacks_its_count_is_refused() {
+    let value = Listed {
+        head: 0x21,
+        pairs: Pairs::new(&[5, 6], 2, [1]),
+        tail: 9,
+    };
+    assert_eq!(refused(&value), CodecError::InconsistentSource);
+}
+
 // ── the heap storage ────────────────────────────────────────────────────────
 
 #[cfg(feature = "alloc")]

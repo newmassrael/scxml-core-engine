@@ -42,11 +42,11 @@ use core::ptr::NonNull;
 
 use sce_portable_bytes::raw;
 
-use super::entry::TableHook;
+use super::entry::{NoHook, TableHook};
 use super::layout::{FrameBytes, FrameText};
 use super::rows::{
     Bound, CodecRow, CodecTable, Count, DerivedFrom, Form, Held, Order, Presence, Scalar,
-    KEPT_NUMBERS, SHOWN_ENTRY_ALIGN, SHOWN_ENTRY_BYTES,
+    KEPT_NUMBERS, SHOWN_ENTRY_ALIGN, SHOWN_ENTRY_BYTES, SPAN_ARGS_AT, SPAN_COUNT_AT,
 };
 use super::{Bits, Gate, Source, ROW_INPUTS};
 use crate::codec::{vle_len, widen_usize, CodecError, SceSink};
@@ -206,6 +206,7 @@ impl ListPlace {
                 Held::Inline { .. } => raw::inline_init(self.place),
                 #[cfg(feature = "alloc")]
                 Held::Heap { .. } => raw::heap_init(self.place, self.element),
+                Held::Span { args } => write_span(self.place, &[], 0, &[0; ROW_INPUTS], args),
             }
         }
     }
@@ -220,7 +221,7 @@ impl ListPlace {
         // SAFETY: the caller's contract.
         unsafe {
             match self.held {
-                Held::Frame => None,
+                Held::Frame | Held::Span { .. } => None,
                 Held::Inline { capacity } => raw::inline_spare(self.place, self.element, capacity),
                 #[cfg(feature = "alloc")]
                 Held::Heap { capacity } => raw::heap_spare(self.place, self.element, capacity),
@@ -237,7 +238,7 @@ impl ListPlace {
         // SAFETY: the caller's contract.
         unsafe {
             match self.held {
-                Held::Frame => {}
+                Held::Frame | Held::Span { .. } => {}
                 Held::Inline { .. } => raw::inline_commit(self.place),
                 #[cfg(feature = "alloc")]
                 Held::Heap { .. } => raw::heap_commit(self.place),
@@ -245,7 +246,9 @@ impl ListPlace {
         }
     }
 
-    /// The container's first element and how many it holds.
+    /// The container's first element and how many it holds; none for a list
+    /// a view reads, which holds none in place (its count is read by
+    /// [`span_count`]).
     ///
     /// # Safety
     ///
@@ -267,6 +270,7 @@ impl ListPlace {
                 ),
                 #[cfg(feature = "alloc")]
                 Held::Heap { .. } => (raw::heap_slots(self.place), raw::heap_len(self.place)),
+                Held::Span { .. } => (NonNull::dangling(), 0),
             }
         }
     }
@@ -281,7 +285,7 @@ impl ListPlace {
         // SAFETY: the caller's contract.
         unsafe {
             match self.held {
-                Held::Frame => {}
+                Held::Frame | Held::Span { .. } => {}
                 Held::Inline { .. } => raw::inline_forget(self.place),
                 #[cfg(feature = "alloc")]
                 Held::Heap { .. } => raw::heap_release(self.place, self.element),
@@ -300,6 +304,71 @@ const _: () = assert!(
         && core::mem::size_of::<Spare>() == SHOWN_ENTRY_BYTES,
     "the place of an entry read and not held is SHOWN_ENTRY_BYTES at SHOWN_ENTRY_ALIGN"
 );
+
+/// Write the list a view reads ([`Held::Span`]) at `place`: the run `span`,
+/// the count `count` and the first `args` of `carried`.
+///
+/// # Safety
+///
+/// `place` is valid for writes of a list a view reads whose walk starts with
+/// `args` values, at most [`ROW_INPUTS`], and may borrow for `'f`.
+unsafe fn write_span<'f>(
+    place: NonNull<u8>,
+    span: &'f [u8],
+    count: u32,
+    carried: &[u8; ROW_INPUTS],
+    args: u8,
+) {
+    // SAFETY: the caller's contract; the run is first, the count at
+    // `SPAN_COUNT_AT` and the values at `SPAN_ARGS_AT`, as `ListView` is laid
+    // out (`#[repr(C)]`, checked where it states its `Held`).
+    unsafe {
+        place
+            .cast::<FrameBytes<'f>>()
+            .as_ptr()
+            .write(FrameBytes::new(span));
+        offset(place, SPAN_COUNT_AT)
+            .cast::<u32>()
+            .as_ptr()
+            .write(count);
+        let values = offset(place, SPAN_ARGS_AT);
+        for (at, value) in carried.iter().take(usize::from(args)).enumerate() {
+            offset(values, at).as_ptr().write(*value);
+        }
+    }
+}
+
+/// The count of the list a view reads at `place`.
+///
+/// # Safety
+///
+/// `place` is an initialised list a view reads.
+unsafe fn span_count(place: NonNull<u8>) -> u32 {
+    // SAFETY: the caller's contract; the count is at `SPAN_COUNT_AT`.
+    unsafe { offset(place, SPAN_COUNT_AT).cast::<u32>().as_ptr().read() }
+}
+
+/// The run of the list a view reads at `place` and the values its walk
+/// starts with, the first `args` of them, each widened to the number an entry
+/// is handed.
+///
+/// # Safety
+///
+/// `place` is an initialised list a view reads whose walk starts with
+/// `args` values, at most [`ROW_INPUTS`].
+unsafe fn span_parts<'p>(place: NonNull<u8>, args: u8) -> (&'p [u8], Handed) {
+    let mut carried: Handed = [0; ROW_INPUTS];
+    // SAFETY: the caller's contract; the run is first and the values at
+    // `SPAN_ARGS_AT`, and the run's bytes outlive the list that lends them.
+    unsafe {
+        let span = place.cast::<FrameBytes<'p>>().as_ptr().read().as_slice();
+        let values = offset(place, SPAN_ARGS_AT);
+        for (at, slot) in carried.iter_mut().take(usize::from(args)).enumerate() {
+            *slot = u64::from(offset(values, at).as_ptr().read());
+        }
+        (span, carried)
+    }
+}
 
 /// Read every row of `table` from `reader` into the value at `out`, the table
 /// handed `inputs` and every chain it reaches shown to `hook`: the read of
@@ -471,9 +540,16 @@ unsafe fn decode_row<'f>(
                     }
                 }),
             };
-            // SAFETY: the caller's contract: the place is a list of `entry`'s
-            // type in the storage `held` says.
-            unsafe { decode_list(entry, list, said, bound, (reader, &handed, hook)) }
+            match held {
+                // SAFETY: the caller's contract: the place is a list a view
+                // reads of `entry`'s type.
+                Held::Span { args } => unsafe {
+                    decode_span(entry, place, args, said, bound, (reader, &handed, hook))
+                },
+                // SAFETY: the caller's contract: the place is a list of
+                // `entry`'s type in the storage `held` says.
+                _ => unsafe { decode_list(entry, list, said, bound, (reader, &handed, hook)) },
+            }
         }
     }
 }
@@ -545,6 +621,71 @@ unsafe fn decode_list<'f>(
     if read < bound.least {
         reader.fail(CodecError::NeedMoreBytes);
     }
+    read
+}
+
+/// Read the entries of a list a view reads ([`Held::Span`]) as
+/// [`decode_list`] reads them, each into the walker's frame and dropped there,
+/// as a printed view's scan reads them, and write the list at `place`: the
+/// frame's bytes from its first entry to the frame's end, the count of the
+/// entries read whole and the `args` values the entries were handed, which a
+/// walk of it starts with. Answers the count read.
+///
+/// # Safety
+///
+/// `place` is a list a view reads of `entry`'s type whose walk starts with
+/// `args` values, valid for writes; the frame lives for `'f`; `entry`'s type
+/// fits [`SHOWN_ENTRY_BYTES`] at [`SHOWN_ENTRY_ALIGN`] (`CodecTable::new`).
+unsafe fn decode_span<'f>(
+    entry: &'static CodecTable,
+    place: NonNull<u8>,
+    args: u8,
+    said: Option<u64>,
+    bound: Bound,
+    (reader, handed, hook): EntryRead<'_, 'f>,
+) -> u64 {
+    let span = reader.rest();
+    let mut read: u64 = 0;
+    loop {
+        if reader.failed() {
+            break;
+        }
+        let done = match said {
+            Some(n) => read >= n,
+            None => reader.remaining() == 0,
+        };
+        if done {
+            break;
+        }
+        if said.is_none() && read >= bound.most {
+            reader.fail(CodecError::TooManyElements);
+            break;
+        }
+        // SAFETY: the caller's contract.
+        unsafe { read_past(entry, reader, handed, hook) };
+        if reader.failed() {
+            break;
+        }
+        read = read.saturating_add(1);
+    }
+    if read < bound.least {
+        reader.fail(CodecError::NeedMoreBytes);
+    }
+    // The values an entry is handed are a byte each (`CodecTable::new`).
+    let mut carried = [0u8; ROW_INPUTS];
+    for (slot, number) in carried.iter_mut().zip(handed) {
+        *slot = *number as u8;
+    }
+    // SAFETY: the caller's contract; the run is the frame's, of `'f`.
+    unsafe {
+        write_span(
+            place,
+            span,
+            u32::try_from(read).unwrap_or(u32::MAX),
+            &carried,
+            args,
+        )
+    };
     read
 }
 
@@ -811,6 +952,11 @@ unsafe fn drop_value(table: &'static CodecTable, value: NonNull<u8>) {
             }
             // SAFETY: the place is a value of the nested table's type.
             Form::Nested { table: body, .. } => unsafe { drop_value(body, place) },
+            // A list a view reads holds none of its entries and owns nothing.
+            Form::List {
+                held: Held::Span { .. },
+                ..
+            } => {}
             Form::List { entry, held, .. } => {
                 let list = ListPlace {
                     place,
@@ -1027,6 +1173,10 @@ unsafe fn own_number(form: Form, place: NonNull<u8>) -> u64 {
                 };
                 widen_usize(string.entries().1)
             }
+            Form::List {
+                held: Held::Span { .. },
+                ..
+            } => u64::from(span_count(place)),
             Form::List { entry, held, .. } => {
                 let list = ListPlace {
                     place,
@@ -1278,6 +1428,20 @@ unsafe fn emit_row(
             held,
             inputs: wanted,
         } => {
+            if let Held::Span { args } = held {
+                // SAFETY: the caller's contract: an initialised list a view
+                // reads of `entry`'s type.
+                return unsafe {
+                    emit_span(
+                        entry,
+                        place,
+                        args,
+                        (count, bound),
+                        numbers.hand(wanted),
+                        sink,
+                    )
+                };
+            }
             let list = ListPlace {
                 place,
                 held,
@@ -1303,4 +1467,54 @@ unsafe fn emit_row(
             Ok(())
         }
     }
+}
+
+/// Write the list a view reads at `place`: its count, then each entry read
+/// again from the run where it lies, with the values the scan handed it, into
+/// the walker's frame, written there as a value of `entry`'s type handed
+/// `handed`, and dropped. An entry that does not read again is a list whose
+/// run does not hold the count it states, which no scan made:
+/// `InconsistentSource`, as a source whose walk is shorter than its count.
+///
+/// # Safety
+///
+/// `place` is an initialised list a view reads of `entry`'s type whose walk
+/// starts with `args` values; `entry`'s type fits [`SHOWN_ENTRY_BYTES`] at
+/// [`SHOWN_ENTRY_ALIGN`] (`CodecTable::new`).
+unsafe fn emit_span(
+    entry: &'static CodecTable,
+    place: NonNull<u8>,
+    args: u8,
+    (count, bound): (Count, Bound),
+    handed: Handed,
+    sink: &mut dyn SceSink<Error = CodecError>,
+) -> Result<(), CodecError> {
+    // SAFETY: the caller's contract.
+    let (len, (span, carried)) = unsafe { (span_count(place), span_parts(place, args)) };
+    let n = u64::from(len);
+    admitted(n, count, bound, CodecError::TooManyElements)?;
+    if let Count::Prefix { bits } = count {
+        sink.write_vle_inner(n, u32::from(bits))?;
+    }
+    let mut reader = SceReader::new(span);
+    for _ in 0..len {
+        let mut spare = Spare([MaybeUninit::uninit(); SHOWN_ENTRY_BYTES]);
+        // The bytes are the whole of `Spare`, at its alignment.
+        let at = NonNull::from(&mut spare.0).cast::<u8>();
+        // SAFETY: the caller's contract; the entry is written whole, read by
+        // the write and not through it, then dropped once, and the place is not
+        // read again.
+        let written = unsafe {
+            decode(entry, &mut reader, at, &carried, &mut NoHook);
+            let written = if reader.failed() {
+                Err(CodecError::InconsistentSource)
+            } else {
+                emit(entry, at, &handed, sink)
+            };
+            drop_value(entry, at);
+            written
+        };
+        written?;
+    }
+    Ok(())
 }

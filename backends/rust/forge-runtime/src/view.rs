@@ -23,6 +23,7 @@ use core::fmt;
 use core::marker::PhantomData;
 
 use crate::reader::SceReader;
+use crate::table::{FrameBytes, Held, StatedContainer, ROW_INPUTS, SPAN_ARGS_AT, SPAN_COUNT_AT};
 
 /// How the entries of one list are read: what a walk decodes each entry with, and
 /// how it updates the values it carries from one entry to the next.
@@ -81,19 +82,65 @@ pub trait ListWalkWith<'f, H, const K: usize>: ListWalk<K> {
 /// next. `W` says how an entry is read ([`ListWalk`]); it is a type and not a
 /// value, so a list is a span, a count and the carried values, and is covariant
 /// in `'a`.
+///
+/// It is `#[repr(C)]`, the span held as [`FrameBytes`], so a codec's table
+/// states the place a view holds it in ([`Held::Span`], docs/adr/0180, D2):
+/// the span first, the count at [`SPAN_COUNT_AT`] and the carried values at
+/// [`SPAN_ARGS_AT`].
+#[repr(C)]
 pub struct ListView<'a, W: ListWalk<K>, const K: usize> {
-    span: &'a [u8],
+    span: FrameBytes<'a>,
     count: u32,
     args: [u8; K],
     walk: PhantomData<fn() -> W>,
 }
+
+// SAFETY: a list a view reads is laid out as `Held::Span` of its `K` says,
+// which the build checks here for each `K` a table states, and below for the
+// offsets of its fields.
+unsafe impl<W: ListWalk<K>, const K: usize> StatedContainer for ListView<'_, W, K> {
+    const HELD: Held = {
+        assert!(
+            K <= ROW_INPUTS,
+            "a list a view reads carries at most ROW_INPUTS values"
+        );
+        let layout = crate::table::span_layout(K as u8);
+        assert!(
+            layout.size() == core::mem::size_of::<Self>()
+                && layout.align() == core::mem::align_of::<Self>(),
+            "a list a view reads is laid out as its table states"
+        );
+        Held::Span { args: K as u8 }
+    };
+}
+
+/// A walk of entries of nothing: the type the offsets of a list's fields are
+/// read off, which no list of a codec names.
+struct NoWalk;
+
+impl<const K: usize> ListWalk<K> for NoWalk {
+    type Entry<'b> = ();
+
+    fn read(_reader: &mut SceReader<'_>, _args: &[u8; K]) {}
+
+    fn advance(_entry: &(), _args: &mut [u8; K]) {}
+}
+
+/// The offsets of a list's fields are those its table writes ([`Held::Span`]):
+/// the span first, then the count, then the carried values.
+const _: () = {
+    assert!(core::mem::offset_of!(ListView<'static, NoWalk, ROW_INPUTS>, span) == 0);
+    assert!(core::mem::offset_of!(ListView<'static, NoWalk, ROW_INPUTS>, count) == SPAN_COUNT_AT);
+    assert!(core::mem::offset_of!(ListView<'static, NoWalk, ROW_INPUTS>, args) == SPAN_ARGS_AT);
+    assert!(core::mem::offset_of!(ListView<'static, NoWalk, 0>, count) == SPAN_COUNT_AT);
+};
 
 impl<'a, W: ListWalk<K>, const K: usize> ListView<'a, W, K> {
     /// A list of `count` entries read from `span`. The generated scan is the
     /// only caller: it has just decoded exactly these entries.
     pub const fn new(span: &'a [u8], count: u32, args: [u8; K]) -> Self {
         Self {
-            span,
+            span: FrameBytes::new(span),
             count,
             args,
             walk: PhantomData,
@@ -113,7 +160,7 @@ impl<'a, W: ListWalk<K>, const K: usize> ListView<'a, W, K> {
     /// The entries in order, each decoded as it is reached.
     pub fn iter(&self) -> ListIter<'a, W, K> {
         ListIter {
-            reader: SceReader::new(self.span),
+            reader: SceReader::new(self.span.as_slice()),
             left: self.count,
             args: self.args,
             walk: PhantomData,
@@ -194,7 +241,7 @@ impl<'a, W: ListWalk<K>, const K: usize> NonEmptyListView<'a, W, K> {
         if list.count == 0 {
             return None;
         }
-        let mut reader = SceReader::new(list.span);
+        let mut reader = SceReader::new(list.span.as_slice());
         let mut args = list.args;
         let first = W::read(&mut reader, &args);
         if reader.failed() {

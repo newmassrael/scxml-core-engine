@@ -180,6 +180,39 @@ pub enum Held {
         /// The storage's `N`.
         capacity: usize,
     },
+    /// A list a view reads ([`crate::view::ListView`], `#[repr(C)]`): the
+    /// frame's bytes from its first entry to the frame's end, the count of its
+    /// entries as a `u32` at [`SPAN_COUNT_AT`], and the `args` values each
+    /// walk of it starts with, a byte each, at [`SPAN_ARGS_AT`]. It holds no
+    /// entry: each is read where it lies, into the walker's frame
+    /// ([`SHOWN_ENTRY_BYTES`]), when the list is read and when it is written.
+    Span {
+        /// How many values a walk starts with: the list's `K`.
+        args: u8,
+    },
+}
+
+/// Where the count of a list a view reads ([`Held::Span`]) is, past the run
+/// of the frame's bytes its entries lie in.
+pub const SPAN_COUNT_AT: usize = core::mem::size_of::<FrameSlice<'static, u8>>();
+
+/// Where the values a walk of a list a view reads starts with are, past its
+/// count.
+pub const SPAN_ARGS_AT: usize = SPAN_COUNT_AT + core::mem::size_of::<u32>();
+
+/// The layout of a list a view reads whose walk starts with `args` values:
+/// the run, the count and the values, padded to the alignment of the run and
+/// of the count, as `#[repr(C)]` lays them out.
+pub(crate) const fn span_layout(args: u8) -> Layout {
+    let run = core::mem::align_of::<FrameSlice<'static, u8>>();
+    let count = core::mem::align_of::<u32>();
+    let align = if run > count { run } else { count };
+    let end = SPAN_ARGS_AT + args as usize;
+    let size = (end + align - 1) & !(align - 1);
+    match Layout::from_size_align(size, align) {
+        Ok(layout) => layout,
+        Err(_) => panic!("a list a view reads is no larger than a type can be"),
+    }
 }
 
 impl Held {
@@ -191,13 +224,15 @@ impl Held {
             Held::Inline { capacity } => raw::inline_layout(element, capacity),
             #[cfg(feature = "alloc")]
             Held::Heap { .. } => Some(raw::HEAP_LAYOUT),
+            Held::Span { args } => Some(span_layout(args)),
         }
     }
 
-    /// How many elements the place holds; `u64::MAX` for a lent one.
+    /// How many elements the place holds; `u64::MAX` for a lent one and for a
+    /// list a view reads, which holds none and reads every one.
     const fn capacity(self) -> u64 {
         match self {
-            Held::Frame => u64::MAX,
+            Held::Frame | Held::Span { .. } => u64::MAX,
             Held::Inline { capacity } => capacity as u64,
             #[cfg(feature = "alloc")]
             Held::Heap { capacity } => capacity as u64,
@@ -207,7 +242,7 @@ impl Held {
     /// Whether the place owns an allocation its drop releases.
     const fn allocates(self) -> bool {
         match self {
-            Held::Frame | Held::Inline { .. } => false,
+            Held::Frame | Held::Inline { .. } | Held::Span { .. } => false,
             #[cfg(feature = "alloc")]
             Held::Heap { .. } => true,
         }
@@ -537,11 +572,17 @@ impl CodecTable {
         while at < rows.len() {
             let row = &rows[at];
             check_row(rows, at, layout);
+            // A list a view reads holds none of its entries, so it owns
+            // nothing an entry would; its entries are still read through their
+            // table, as deep.
             let nested = match row.form {
-                Form::Nested { table, .. } | Form::List { entry: table, .. } => Some(table),
+                Form::Nested { table, .. } => Some((table, true)),
+                Form::List {
+                    entry: table, held, ..
+                } => Some((table, !matches!(held, Held::Span { .. }))),
                 _ => None,
             };
-            if let Some(table) = nested {
+            if let Some((table, holds)) = nested {
                 assert!(
                     table.depth < u16::MAX,
                     "a codec nests fewer tables than a depth counts"
@@ -549,7 +590,7 @@ impl CodecTable {
                 if table.depth + 1 > depth {
                     depth = table.depth + 1;
                 }
-                owns = owns || table.owns;
+                owns = owns || (holds && table.owns);
                 decodable = decodable && table.decodable;
             }
             match row.form {
@@ -853,10 +894,14 @@ const fn check_row(rows: &[CodecRow], at: usize, value: Layout) {
                 );
             }
         }
-        Form::Bytes { count, bound, .. } | Form::Text { count, bound, .. } => {
+        Form::Bytes { count, bound, held } | Form::Text { count, bound, held } => {
             assert!(
                 count_valid(count, bound, rows, at),
                 "a byte string's count is read before it, within its bound"
+            );
+            assert!(
+                !matches!(held, Held::Span { .. }),
+                "a byte string or a text is held as a run or a container, not as a list a view reads"
             );
         }
         Form::Nested { length, inputs, .. } => {
@@ -890,12 +935,15 @@ const fn check_row(rows: &[CodecRow], at: usize, value: Layout) {
                 !matches!(count, Count::Rest) || entry.least >= 1,
                 "a list read to the frame's end has entries of a byte or more"
             );
+            let shown = entry.layout.size() <= SHOWN_ENTRY_BYTES
+                && entry.layout.align() <= SHOWN_ENTRY_ALIGN;
             assert!(
-                held.capacity() >= bound.most
-                    || (entry.layout.size() <= SHOWN_ENTRY_BYTES
-                        && entry.layout.align() <= SHOWN_ENTRY_ALIGN),
+                held.capacity() >= bound.most || shown,
                 "a list held below its bound has entries the walker's frame holds"
             );
+            if let Held::Span { args } = held {
+                check_span(entry, bound, inputs, args, shown);
+            }
         }
     }
     if let Some(place) = row.whole_place() {
@@ -912,6 +960,36 @@ const fn check_row(rows: &[CodecRow], at: usize, value: Layout) {
     while d < row.derive.len() {
         check_derivation(rows, at, row.derive[d]);
         d += 1;
+    }
+}
+
+/// Check a list a view reads ([`Held::Span`]) of `entry`'s type within
+/// `bound`, each entry handed `inputs`, its walk starting with `args`
+/// values; `shown` where an entry fits the walker's frame.
+const fn check_span(entry: &CodecTable, bound: Bound, inputs: &[Bits], args: u8, shown: bool) {
+    assert!(
+        shown,
+        "a list a view reads has entries the walker's frame holds"
+    );
+    assert!(
+        entry.decodable,
+        "a list a view reads has entries a frame is read into"
+    );
+    assert!(
+        bound.most <= u32::MAX as u64,
+        "a list a view reads counts its entries in a u32"
+    );
+    assert!(
+        args as usize == inputs.len(),
+        "a list a view reads starts its walk with one value for each number its entries are handed"
+    );
+    let mut i = 0;
+    while i < inputs.len() {
+        assert!(
+            inputs[i].mask <= u8::MAX as u64,
+            "a list a view reads hands its entries numbers of a byte"
+        );
+        i += 1;
     }
 }
 

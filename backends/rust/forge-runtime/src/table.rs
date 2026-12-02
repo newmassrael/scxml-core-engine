@@ -57,9 +57,11 @@ pub use self::layout::{
     place_is, FrameBytes, FrameSlice, FrameText, LendsFor, Maybe, StatedContainer, StatedProfile,
     StatedScalar, StatesBytes, StatesList, StatesStr, TableLayout, TableType,
 };
+pub(crate) use self::rows::span_layout;
 pub use self::rows::{
     Bound, CodecRow, CodecTable, Count, Derivation, DerivedFrom, Form, Held, Order, Presence,
-    Scalar, TableForm, TableKey, KEPT_NUMBERS, SHOWN_ENTRY_ALIGN, SHOWN_ENTRY_BYTES,
+    Scalar, TableForm, TableKey, KEPT_NUMBERS, SHOWN_ENTRY_ALIGN, SHOWN_ENTRY_BYTES, SPAN_ARGS_AT,
+    SPAN_COUNT_AT,
 };
 
 use crate::chain::{close_chain, take_one, ChainEnd};
