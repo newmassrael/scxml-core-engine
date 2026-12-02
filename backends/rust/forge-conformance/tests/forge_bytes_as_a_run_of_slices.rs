@@ -99,7 +99,10 @@ fn parameters_in_slices_are_written_and_counted_as_their_concatenation() {
     assert_eq!(CodecZenohQueryWire::count_source(&rest), by_whole.len());
     let view = CodecZenohQueryView::decode(&mut SceCursor::new(&by_slices))
         .unwrap_or_else(|e| panic!("the query refuses its own frame {by_slices:02x?}: {e:?}"));
-    assert_eq!(view.parameters.map(|p| p.as_slice()), Some(whole));
+    assert_eq!(
+        view.parameters.as_option().map(|p| p.as_slice()),
+        Some(whole)
+    );
 }
 
 /// The payload of `codec_present_if_length_ref` as a run: the field holds at most

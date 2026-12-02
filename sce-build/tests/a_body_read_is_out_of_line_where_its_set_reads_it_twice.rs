@@ -1062,8 +1062,9 @@ fn a_list_names_its_entrys_one_walk_which_reads_by_the_entry_point_at_every_site
     );
 
     // The hot put and the cold delete name the one walk in their lists' type.
-    let field =
-        format!("pub extensions: Option<Bounded<ListView<'a, {walk}, 0>, {{ usize::MAX }}, 1>>,");
+    let field = format!(
+        "pub extensions: ::sce_forge_runtime::codec::Maybe<Bounded<ListView<'a, {walk}, 0>, {{ usize::MAX }}, 1>>,"
+    );
     let put = rust_with("codec_zenoh_msg_put", &options);
     let del = rust_with("codec_zenoh_msg_del", &options);
     for (name, code) in [("codec_zenoh_msg_put", &put), ("codec_zenoh_msg_del", &del)] {

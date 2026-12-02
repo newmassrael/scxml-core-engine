@@ -17149,15 +17149,16 @@ fn render_codec(
                         .into(),
                     );
                 }
-                // docs/adr/0180, D2: the value and its owned form hold a field
-                // that may be absent in the runtime's `Maybe`, whose presence a
-                // codec's table states; the view holds it in the `Option` its
-                // type is spelled by, which every key above names.
+                // docs/adr/0180, D2: the value, its owned form and its view hold
+                // a field that may be absent in the runtime's `Maybe`, whose
+                // presence a codec's table states. The decode reads it into a
+                // local of the `Option` every key above names and stores that.
                 if matches!(lang, crate::generator::Language::Rust) && f.present_if.is_some() {
                     obj.insert("rs_maybe".into(), true.into());
                     for (optional, held) in [
                         ("rs_type", "rs_maybe_type"),
                         ("rs_owned_type", "rs_maybe_owned_type"),
+                        ("view_rs_type", "view_maybe_type"),
                     ] {
                         let maybe = obj
                             .get(optional)

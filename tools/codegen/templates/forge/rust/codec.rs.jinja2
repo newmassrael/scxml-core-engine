@@ -962,10 +962,11 @@ static {{ s.name }}: {{ runtime_codec }}::ChainScanTable{% if s.admit %}<&'stati
 {% endif %}
 {% endfor %}
 #[allow(dead_code)]
+#[repr(C)]
 {{ codec_struct_derives_attr }}
 pub struct {{ struct_name }}View{{ view_lifetime }} {
 {% for field in fields %}
-    pub {{ field.id }}: {{ field.view_rs_type }},
+    pub {{ field.id }}: {{ field.view_maybe_type if field.view_maybe_type is defined else field.view_rs_type }},
 {% endfor %}
 {% if has_variant %}
     pub body: {{ struct_name }}ViewVariant{{ view_variant_lifetime }},

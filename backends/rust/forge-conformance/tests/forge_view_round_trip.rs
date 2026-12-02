@@ -806,3 +806,26 @@ fn a_view_does_not_grow_with_the_bound_of_its_lists() {
     assert!(size_of::<CodecTlvChainBasicView>() < size_of::<CodecTlvChainBasic>());
     assert!(size_of::<CodecNestedParentView>() < size_of::<CodecNestedParent>());
 }
+
+/// A view holds a field that may be absent as the value holds it, in the
+/// runtime's `Maybe`, and lays its fields out in the order the document
+/// declares them, so a table can state where each lies (docs/adr/0180, D2).
+#[test]
+fn a_view_holds_a_field_that_may_be_absent_in_the_runtimes_maybe() {
+    use core::mem::offset_of;
+    use sce_forge_runtime::codec::Maybe;
+    // has_list clear: neither the count nor the list is on the wire.
+    let absent = CodecRepeatPresentIfBasicView::decode(&mut SceCursor::new(&[0x00])).unwrap();
+    assert!(absent.num_elems.is_none());
+    assert!(absent.elems.is_none());
+    // has_list set, two entries.
+    let frame = [0x01, 0x02, 0xBE, 0xEF, 0xFA, 0xCE];
+    let present = CodecRepeatPresentIfBasicView::decode(&mut SceCursor::new(&frame)).unwrap();
+    assert_eq!(present.num_elems, Maybe::some(2));
+    assert_eq!(present.elems.as_option().map(|l| l.len()), Some(2));
+    // A one-byte carrier and a two-byte `Maybe` ahead of a list of a pointer's
+    // alignment: the compiler's own layout sorts the list ahead of them.
+    type View = CodecRepeatPresentIfBasicView<'static>;
+    assert!(offset_of!(View, carrier) < offset_of!(View, num_elems));
+    assert!(offset_of!(View, num_elems) < offset_of!(View, elems));
+}

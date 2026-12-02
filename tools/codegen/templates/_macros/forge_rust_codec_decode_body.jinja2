@@ -67,7 +67,8 @@
 {% endmacro %}
 {% set decode_variant_enum = struct_name ~ ('ViewVariant' if view_decode else ('VariantIn' if emit_owned else 'Variant')) %}
 {#- The value a view is: a struct literal of its fields, each the local its
-    statement read it into, or the expression a group is built by. A group's
+    statement read it into, a field that may be absent held as the runtime's
+    `Maybe` of it (docs/adr/0180, D2), or the expression a group is built by. A group's
     construction holds what the gates the reads found say of its elements, which
     a frame the reader refused need not, so a refused frame is the view's
     default; the verdict is the reader's. #}
@@ -85,6 +86,8 @@
             {{ field.id }}: {{ field.view_assign_expr }},
 {% elif field.assign_expr is defined %}
             {{ field.id }}: {{ field.assign_expr }},
+{% elif field.view_maybe_type is defined %}
+            {{ field.id }}: {{ field.id }}.into(),
 {% else %}
             {{ field.id }},
 {% endif %}

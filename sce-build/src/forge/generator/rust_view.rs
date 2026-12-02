@@ -1329,12 +1329,12 @@ pub(super) fn chain_advance(list: &ViewList, entry_binds: &ChainEntryBinds) -> V
 
 /// `into_builder` of a field a view holds as the codec holds it (a number, a
 /// string, bytes, an enum, an optional of those): copied across, a `gated` one
-/// from the `Option` the view holds it in to the `Maybe` the value holds it in
-/// (docs/adr/0180, D2). A byte string or a text the view holds is the frame's,
-/// held as the lent profile holds it, so it is copied as a number is.
+/// as the `Maybe` both hold it in (docs/adr/0180, D2), which is not `Copy`
+/// since it drops what it holds. A byte string or a text the view holds is the
+/// frame's, held as the lent profile holds it, so it is copied as a number is.
 pub(super) fn into_builder_plain(id: &str, gated: bool) -> String {
     if gated {
-        format!("_out.{id} = self.{id}.into();")
+        format!("_out.{id} = self.{id}.clone();")
     } else {
         format!("_out.{id} = self.{id};")
     }
@@ -1342,11 +1342,12 @@ pub(super) fn into_builder_plain(id: &str, gated: bool) -> String {
 
 /// `into_builder` of an embedded body: the body's view fills the body in the
 /// destination where it sits, a gated body installed as its default first, at
-/// whatever profile the destination holds it (docs/adr/0077 §7).
+/// whatever profile the destination holds it (docs/adr/0077 §7). A gated body is
+/// held in a `Maybe` in both (docs/adr/0180, D2).
 pub(super) fn into_builder_embed(id: &str, gated: bool) -> String {
     if gated {
         format!(
-            "match &self.{id} {{\n            \
+            "match self.{id}.as_option() {{\n            \
                  Some(_b) => _b.into_builder(_out.{id}.insert(Default::default()))?,\n            \
                  None => _out.{id} = {RUST_ABSENT},\n        \
              }}"
@@ -1372,7 +1373,7 @@ pub(super) fn into_builder_list(id: &str, gated: bool, lawful: bool) -> String {
     if gated {
         let body = fill("                    ", "_l");
         format!(
-            "match &self.{id} {{\n            \
+            "match self.{id}.as_option() {{\n            \
                  Some(_l) => _out.{id}.{RUST_INSTALL}.{}|_vec| {{\n                    \
                      {body}\n                    \
                      Ok(())\n                \
