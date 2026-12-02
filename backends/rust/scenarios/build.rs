@@ -38,6 +38,11 @@ fn main() {
     // First: a run of this process as the generator of an action is that
     // action and nothing else.
     serve_generator_runs();
+    // The level the machines are compiled at, which the stack test reads: it
+    // judges the build whose frames hold every temporary (docs/adr/0175, D7).
+    let opt_level = std::env::var("OPT_LEVEL")
+        .unwrap_or_else(|e| panic!("Cargo names the optimisation level of a build: {e}"));
+    println!("cargo:rustc-env=SCE_SCENARIOS_OPT_LEVEL={opt_level}");
     let trees = materialize_trees(&["rust-static-datamodel"])
         .unwrap_or_else(|e| panic!("the machines of sce-rust-scenarios are not written: {e}"));
     let modules = trees.modules_in(MOUNTED);

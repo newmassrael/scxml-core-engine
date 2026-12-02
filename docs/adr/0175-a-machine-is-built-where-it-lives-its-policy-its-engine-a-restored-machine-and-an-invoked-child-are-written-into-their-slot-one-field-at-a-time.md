@@ -98,7 +98,10 @@ slot the same way. A bare-metal program keeps `new_const` and `new_in_place` int
 
 A test replays every scenario of the record-list documents on a thread whose stack is smaller than the machine it
 replays (`size_of::<Engine<_>>()` less one page): any step that holds a copy of the machine overflows it. It is a test
-binary of its own, because an overflow aborts the process it happens in.
+binary of its own, because an overflow aborts the process it happens in. Its machines are compiled at the debug build's
+level, as a wasm32 module's are (the test profile of `sce-rust-scenarios`, and a test of the binary that refuses any
+other): at the test profile's level 1 the optimiser folds away the copies this decision is about, and the test passed
+while the wasm32 module overflowed its stack of one MiB on 14 of the record list's scenarios.
 
 ### D8. A dispatcher holds no content of its own
 

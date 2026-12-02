@@ -8,6 +8,12 @@
 // starts the child that holds it, overflows that stack. An overflow aborts the process
 // it happens in, not the thread, which is why this is a test binary of its own: in the
 // table's binary it would take every other row's verdict with it.
+//
+// The machines are compiled at the level a wasm32 module is (Cargo.toml, the test
+// profile of this package): a debug build gives every local and every temporary a slot
+// of its own, so a copy of a list at its bound, or of the machine, is a frame of that
+// size there, where an optimised build folds it away. A wasm32 module has a stack of
+// one MiB and no guard page, and a frame past it reads memory out of bounds.
 
 use sce_rust_runtime::Engine;
 use sce_rust_scenarios::integration::static_datamodel::record_list_parent_sm::RecordListParentPolicy;
@@ -41,6 +47,19 @@ fn replay_every_row_of(module: &str, stack: usize) {
             "`{name}` did not replay on a stack of {stack} bytes"
         );
     }
+}
+
+/// The replay below judges the build whose frames hold every temporary, or nothing:
+/// at a level that folds a copy away, a frame that holds one in a wasm32 module
+/// passes here.
+#[test]
+fn the_machines_replayed_here_are_compiled_unoptimised() {
+    assert_eq!(
+        env!("SCE_SCENARIOS_OPT_LEVEL"),
+        "0",
+        "the scenario replay is compiled at an optimisation level other than the debug \
+         build's; its machines' frames are not the ones a wasm32 module runs"
+    );
 }
 
 #[test]

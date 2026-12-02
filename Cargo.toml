@@ -132,3 +132,14 @@ opt-level = 1
 # authoring suite went 155s -> 70s on the same tree.
 [profile.dev.package.sce-build]
 opt-level = 1
+
+# The scenario replay's machines are compiled as the wasm32 lane compiles them,
+# the dev profile's level 0, in the test profile too: a debug build gives every
+# local and every temporary of a function a slot of its own, so a frame that
+# holds a copy of a list at its bound, or of the machine, is a frame of that
+# size there and not at level 1, where the optimiser folds the copy away. The
+# test that replays a machine on a stack smaller than itself (docs/adr/0175, D7)
+# judges what a wasm32 module runs only at this level, and refuses to pass at
+# any other (`a_machine_is_replayed_on_a_stack_smaller_than_itself`).
+[profile.test.package.sce-rust-scenarios]
+opt-level = 0
