@@ -211,6 +211,32 @@ fn a_name_a_language_reserves_is_refused_in_that_language_alone() {
     );
 }
 
+/// A name the interface writes itself, the receiver `self`, is no name of the
+/// document and is not judged as one: every operation is generated with it.
+/// A parameter of the document spelled so is refused where it meets it, as a
+/// word Rust reserves and as the implementation C11 passes by that name.
+#[test]
+fn the_interface_s_own_receiver_is_held_and_never_judged_as_the_document_s() {
+    let parameter = r#"  <sce:operation name="tx">
+    <sce:param name="self" type="uint8"/>
+  </sce:operation>"#;
+    let why = refusal(parameter, Language::Rust);
+    assert!(
+        why.contains(
+            "the parameter `self` of the operation `tx` is `self` in Rust, a word Rust reserves"
+        ),
+        "{why}"
+    );
+    let why = refusal(parameter, Language::C11);
+    assert!(
+        why.contains(
+            "the implementation and the parameter `self` of the operation `tx` are both \
+             `self` in C11"
+        ),
+        "{why}"
+    );
+}
+
 /// Two names of the document that the interface spells alike are refused in
 /// both languages; a name that meets one of the interface's own is refused
 /// where it meets it, so an operation `invariant` is C11's

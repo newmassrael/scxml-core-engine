@@ -102,6 +102,15 @@ impl<'m> Scope<'m> {
         self.taken.insert(name.to_string(), what);
         Ok(())
     }
+
+    /// Hold `name`, a name the interface itself writes in this scope (a
+    /// receiver, the world's parameter, the init), for `what`. A name of the
+    /// document that meets it is refused by [`Self::take`]; it is not judged as
+    /// a word the language reserves, since the interface writes it as the
+    /// language spells it: `self` is Rust's receiver.
+    fn hold(&mut self, name: &str, what: String) {
+        self.taken.insert(name.to_string(), what);
+    }
 }
 
 /// A name of the document as a function, a parameter or a field is spelled
@@ -432,7 +441,7 @@ pub(super) fn render_seam_rust(
         let what = format!("the world call `{}`", call.name);
         calls.take(&ident, what.clone())?;
         let mut params = Scope::new(m, Language::Rust);
-        params.take("self", "the world".to_string())?;
+        params.hold("self", "the world".to_string());
         let spelled = names.params(&l, &call.params, &mut params, &what)?;
         let returns = call
             .result
@@ -455,9 +464,9 @@ pub(super) fn render_seam_rust(
     let mut operation_items = Vec::new();
     let mut operations = Scope::new(m, Language::Rust);
     if let Some(init) = &m.init {
-        operations.take("init", "the init".to_string())?;
+        operations.hold("init", "the init".to_string());
         let mut params = Scope::new(m, Language::Rust);
-        params.take("world", "the world".to_string())?;
+        params.hold("world", "the world".to_string());
         let spelled = names.params(&l, &init.params, &mut params, "the init")?;
         let outcome = names.slot(&l, &init.result);
         let what = if m.state.is_empty() {
@@ -486,8 +495,8 @@ pub(super) fn render_seam_rust(
         let what = format!("the operation `{}`", op.name);
         operations.take(&ident, what.clone())?;
         let mut params = Scope::new(m, Language::Rust);
-        params.take("self", "the implementation".to_string())?;
-        params.take("world", "the world".to_string())?;
+        params.hold("self", "the implementation".to_string());
+        params.hold("world", "the world".to_string());
         let spelled = names.params(&l, &op.params, &mut params, &what)?;
         let returns = op
             .result
@@ -749,7 +758,7 @@ pub(super) fn render_seam_c11(
         let what = format!("the world call `{}`", call.name);
         global.take(&ident, what.clone())?;
         let mut params = Scope::new(m, Language::C11);
-        params.take("world", "the world".to_string())?;
+        params.hold("world", "the world".to_string());
         let spelled = names.params(&l, &call.params, &mut params, &what)?;
         let returns = call
             .result
@@ -773,8 +782,8 @@ pub(super) fn render_seam_c11(
         let ident = format!("{p}_init");
         global.take(&ident, "the init".to_string())?;
         let mut params = Scope::new(m, Language::C11);
-        params.take("self", "the implementation".to_string())?;
-        params.take("world", "the world".to_string())?;
+        params.hold("self", "the implementation".to_string());
+        params.hold("world", "the world".to_string());
         let spelled = names.params(&l, &init.params, &mut params, "the init")?;
         let what = if m.state.is_empty() {
             "The initialisation: its success with the implementation's state made in \
@@ -807,8 +816,8 @@ pub(super) fn render_seam_c11(
         let what = format!("the operation `{}`", op.name);
         global.take(&ident, what.clone())?;
         let mut params = Scope::new(m, Language::C11);
-        params.take("self", "the implementation".to_string())?;
-        params.take("world", "the world".to_string())?;
+        params.hold("self", "the implementation".to_string());
+        params.hold("world", "the world".to_string());
         let spelled = names.params(&l, &op.params, &mut params, &what)?;
         let returns = op
             .result
