@@ -63,6 +63,12 @@ const STATECHARTS: &[&str] = &[
     // (docs/adr/0044).
     "machines/revision_older.scxml",
     "machines/revision_newer.scxml",
+    // The machines of the simulation hosts' conformance kit (docs/adr/0178,
+    // D8), which every lane's host runs: read from the kit and not kept here
+    // as well, so the machine this host runs is the one the kit's fixtures
+    // were written of.
+    "../../../tests/forge/conformance/sim_host/sim_door.scxml",
+    "../../../tests/forge/conformance/sim_host/sim_spin.scxml",
 ];
 
 /// The algorithms and record schemas the statecharts import, the standard ones from

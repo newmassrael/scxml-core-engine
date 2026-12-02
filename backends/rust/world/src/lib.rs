@@ -87,6 +87,12 @@
 //! ⚠ Not modelled yet: a request's deadline and an ordering gap's timeout are
 //! observed when the world's time reaches them by another thing happening; a
 //! world that is otherwise quiet does not wake for them.
+//!
+//! Beside a world stands the simulation host of docs/adr/0178 ([`sim::Host`]):
+//! generated machines and the posters to their doors, run in one thread on a
+//! clock the host owns, each step chosen from a seed or named by a script, and
+//! every run written as a schedule that the C11 lane's host writes byte for
+//! byte of the same run.
 
 use std::any::Any;
 use std::collections::BTreeMap;
@@ -104,6 +110,8 @@ use sce_rust_runtime::{Engine, HostSendRequest, HostSendResponse, SceClock, Stat
 pub mod external;
 use external::{ExternalActor, ExternalMachine};
 
+pub mod sim;
+
 /// How many times a machine's queues and its endpoint are drained in a row
 /// before the world calls the machine a loop. A machine that answers itself
 /// without end is a defect to report, not a world to hang.
@@ -119,25 +127,29 @@ const SETTLE_TICKS: usize = 5;
 /// only has to be one every endpoint agrees on.
 const UNIX_ORIGIN_MS: u64 = 1_700_000_000_000;
 
-/// A deterministic generator (SplitMix64): the same seed draws the same
-/// sequence on every platform.
+/// A deterministic generator: the same seed draws the same sequence on every
+/// platform. Its draws are those of the simulation host's generator
+/// ([`sim::SplitMix64`]), which is the one SplitMix64 of this crate.
 #[derive(Debug, Clone)]
-pub struct Rng(u64);
+pub struct Rng(sim::SplitMix64);
 
 impl Rng {
     pub fn new(seed: u64) -> Self {
-        Self(seed)
+        Self(sim::SplitMix64::new(seed))
     }
 
     pub fn next_u64(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
+        self.0.draw()
     }
 
-    /// A number in `0..n`; `0` for an `n` of zero.
+    /// A number in `0..n`, the remainder of one draw; `0` for an `n` of zero.
+    ///
+    /// Not [`sim::SplitMix64::below`], which refuses the draws a remainder
+    /// favours: every world run and every test that drew from a seed drew
+    /// these numbers, and a failing run is replayed by its seed, so they stay
+    /// the numbers that seed gives. A world's choices of its network are the
+    /// rows `link` and `mesh` of docs/adr/0178, D2, whose hosts come in later
+    /// order steps of that record and draw as the simulation host draws.
     pub fn below(&mut self, n: u64) -> u64 {
         if n == 0 {
             0
