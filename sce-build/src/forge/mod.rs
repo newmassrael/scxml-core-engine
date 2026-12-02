@@ -101,7 +101,6 @@ pub(crate) mod schema_unit_type;
 pub mod seam;
 pub mod sensitivity;
 pub mod set_calls;
-pub mod shared_tables;
 pub mod sourcemap;
 pub mod standard_host;
 pub mod static_datamodel;

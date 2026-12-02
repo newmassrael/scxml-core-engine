@@ -1439,7 +1439,28 @@ pub(super) fn into_builder_member(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::forge::generator::field_table::tests::codec;
+    use crate::forge::model::ForgeDocument;
+    use crate::DocumentLabel;
+
+    /// The codec of the conformance resource `name`.
+    fn codec(name: &str) -> CodecModel {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../tests/forge/resources")
+            .join(format!("{name}.scxml"));
+        let loaded = crate::load_forge_source(&path, &[])
+            .unwrap_or_else(|e| panic!("{name} is readable: {e:?}"));
+        let spelled = path.to_string_lossy();
+        let parsed = crate::forge::parser::parse_forge_with_imports(
+            loaded.text(),
+            DocumentLabel::for_input_path(&spelled),
+        )
+        .unwrap_or_else(|e| panic!("{name} parses: {e:?}"))
+        .unwrap_or_else(|| panic!("{name} is a forge document"));
+        match parsed.document {
+            ForgeDocument::Codec(m) => m,
+            _ => panic!("{name} is a codec"),
+        }
+    }
 
     /// The field `id` of the codec of the conformance resource `name`.
     fn field_of(name: &str, id: &str) -> CodecField {

@@ -30,7 +30,6 @@ use crate::forge::body_reads::{BodyReadSites, HotCodecs, InlineDecode};
 use crate::forge::diagnostic::{Diagnostic, ToDiagnostics};
 use crate::forge::error::{ForgeError, Located, RelatedRole};
 use crate::forge::set_calls::SetCalls;
-use crate::forge::shared_tables::SharedTables;
 use crate::manifest::{
     ArtifactEntry, DeployInfo, LanguageVerdict, Manifest, ManifestKind, RejectedInfo,
 };
@@ -8157,45 +8156,7 @@ fn cmd_generate_with_imports(args: GenerateArgs, error_format: ErrorFormat) {
     } else {
         SetCalls::default()
     };
-    // docs/adr/0155 section 4: where the build names its hot roots, the cold
-    // codecs of a Rust set whose tables are the same rows name one table. The
-    // set is generated once more, in memory and as each of its documents is
-    // generated below, to read the table each prints.
-    // Each document is compiled with the options its generation below
-    // compiles it with, deploy capacities and source hash among them, so the
-    // census reads the rows each module prints.
-    let tables = if hot.is_some() && matches!(lang, Language::Rust) && !args.inline_decode {
-        let census = SetBodyReads {
-            sites: sites.clone(),
-            hot: hot.clone(),
-            tables: SharedTables::default(),
-            calls: calls.clone(),
-        };
-        let mut seen: BTreeSet<&str> = BTreeSet::new();
-        let compiled: Vec<(String, crate::ForgeCompileOptions)> = units
-            .iter()
-            .filter(|unit| seen.insert(unit.document.as_str()))
-            .map(|unit| {
-                let one = unit_args(&args, unit);
-                let options = forge_compile_options(
-                    &one,
-                    &census,
-                    run_drift_context(&one).header.source_hex(),
-                    error_format,
-                );
-                (unit.document.clone(), options)
-            })
-            .collect();
-        SharedTables::of_compiled(&compiled)
-    } else {
-        SharedTables::default()
-    };
-    let body_reads = SetBodyReads {
-        sites,
-        hot,
-        tables,
-        calls,
-    };
+    let body_reads = SetBodyReads { sites, hot, calls };
 
     let root = PathBuf::from(&args.output_dir);
     let mut set = GenerateReport {
@@ -8282,10 +8243,6 @@ fn cmd_generate_with_imports(args: GenerateArgs, error_format: ErrorFormat) {
 struct SetBodyReads {
     sites: BodyReadSites,
     hot: Option<HotCodecs>,
-    /// Where the table of each cold codec of the set is written
-    /// (docs/adr/0155 section 4): read from the set where the build names its
-    /// hot roots, and each codec's own otherwise.
-    tables: SharedTables,
     /// The documents of the set whose function another document of it calls
     /// (SCE_FORGE.md §4.12): read from the walk that found the set, for a
     /// Rust set, and none for a document generated alone.
@@ -8365,10 +8322,7 @@ fn run_drift_context(args: &GenerateArgs) -> DriftContext {
 }
 
 /// The options the forge document `args` generates is compiled with, in the
-/// set `set`, its files headed by `source_hash`: the one value both the
-/// generation of the document and the census of its set's tables
-/// (docs/adr/0155 section 4) compile it with, so the census reads the rows the
-/// generation prints.
+/// set `set`, its files headed by `source_hash`.
 fn forge_compile_options(
     args: &GenerateArgs,
     set: &SetBodyReads,
@@ -8398,7 +8352,6 @@ fn forge_compile_options(
         inline_encode: args.inline_encode,
         inline_decode,
         body_reads: set.sites.clone(),
-        shared_tables: set.tables.clone(),
         set_calls: set.calls.clone(),
         // docs/adr/0174, D1: the units the run names by their path, the same
         // for every document of its set.
