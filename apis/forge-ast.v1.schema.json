@@ -508,6 +508,13 @@
     "AlgorithmSignature": {
       "description": "Algorithm signature — parameters and return type. `return_type = None` denotes void (no `<sce:return type=...>`); a body without a terminal `<sce:return>` raises `algorithm/return-missing` only when `return_type` is Some.",
       "properties": {
+        "ensures": {
+          "description": "`<sce:ensure cond>` inside `<sce:signature>`, after the parameters and the return (docs/adr/0170, D1 and its amendment of order step 2, item 8): what the algorithm promises when it returns, over its parameters, `result` (the return) and `old(e)`. A contract the generated code does not execute (docs/adr/0115, D10): typed where the document is read ([`crate::forge::contract::check_algorithm`]) and judged by the checks that read contracts. The one form a seam's contract is written in.",
+          "items": {
+            "$ref": "#/definitions/ContractClause"
+          },
+          "type": "array"
+        },
         "may_fail": {
           "description": "`<sce:return may-fail=\"true\">`: the algorithm's integer arithmetic can fail — an overflow, a division by zero, a signed `MIN / -1` — and its callers receive the failure (SCE_FORGE.md §3.4.1, the integer arithmetic contract). `false` for an algorithm whose every such operation is proven safe ([`crate::forge::int_ranges`]).",
           "type": "boolean"
@@ -1852,6 +1859,18 @@
       },
       "required": [
         "id"
+      ],
+      "type": "object"
+    },
+    "ContractClause": {
+      "description": "One clause of a contract (docs/adr/0170, D1; docs/adr/0115, D10): a `<sce:require cond>` or an `<sce:ensure cond>` of a seam's operation, of its init, of a world call, or an algorithm's `<sce:ensure>`. `cond` is an expression of the forge expression language, extended in a postcondition by `old(e)`, and read in the scope its place gives it ([`crate::forge::contract`]).",
+      "properties": {
+        "cond": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "cond"
       ],
       "type": "object"
     },
@@ -5097,6 +5116,71 @@
             "name"
           ],
           "type": "object"
+        },
+        {
+          "description": "The boundary below which code is neither generated nor written in a document, and its contracts. See [`SeamModel`].",
+          "properties": {
+            "init": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/SeamInit"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The initialisation; `None` for a seam with no state to establish."
+            },
+            "kind": {
+              "enum": [
+                "seam"
+              ],
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "operations": {
+              "description": "The operations, in document order: at least one.",
+              "items": {
+                "$ref": "#/definitions/SeamOperation"
+              },
+              "type": "array"
+            },
+            "source_location": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/SourceLocation"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Post-preprocessor source position of the `<scxml sce:kind=\"seam\">` root element, where a refusal of the whole document anchors."
+            },
+            "state": {
+              "description": "The abstract state's fields, in document order; none for a seam that has no state.",
+              "items": {
+                "$ref": "#/definitions/SeamField"
+              },
+              "type": "array"
+            },
+            "world": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/SeamWorld"
+                }
+              ],
+              "description": "What the body may use below the seam."
+            }
+          },
+          "required": [
+            "kind",
+            "name",
+            "operations",
+            "world"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -5603,6 +5687,13 @@
           "description": "A recursive group of types — docs/adr/0164, D1: records and unions, each a member, that may name each other and the types the document imports. Its meaning is the least fixed point of the equations its members state, so a value of a member is a finite tree; a use of a member outside its document states its node bound (`record:<alias>[B]`, `union:<alias>[B, depth D]`). Read and checked on every backend; no backend lowers it yet, so generation refuses it by name (`generate/unsupported-feature`).",
           "enum": [
             "inductive"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "A seam: the boundary below which code is neither generated nor written in a document — docs/adr/0170, D1: its operations, its abstract state, the world below it (opaque handles, a world state, the calls the body may make) and the contract of each, every type of them bounded. Rust and C11 generate its interface (D2); every other backend reads and checks it and refuses to generate it by name (`generate/unsupported-feature`).",
+          "enum": [
+            "seam"
           ],
           "type": "string"
         }
@@ -8360,6 +8451,336 @@
       "required": [
         "name"
       ],
+      "type": "object"
+    },
+    "SeamCall": {
+      "description": "One `<sce:call>` of a seam's world (docs/adr/0170, D1): its precondition is an obligation of the body, its postcondition what the body may assume. Its contract reads its parameters, `result` and the world state's fields by their names.",
+      "properties": {
+        "ensures": {
+          "items": {
+            "$ref": "#/definitions/ContractClause"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "params": {
+          "items": {
+            "$ref": "#/definitions/SeamParam"
+          },
+          "type": "array"
+        },
+        "requires": {
+          "items": {
+            "$ref": "#/definitions/ContractClause"
+          },
+          "type": "array"
+        },
+        "result": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SeamType"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The result; `None` for a call that answers nothing."
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "SeamFailure": {
+      "description": "One `<sce:fails outcome>`: a variant of the result's enumeration the caller must handle (docs/adr/0170, D1).",
+      "properties": {
+        "outcome": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "outcome"
+      ],
+      "type": "object"
+    },
+    "SeamField": {
+      "description": "One `<sce:field name type initial>` of an abstract state or a world state.",
+      "properties": {
+        "initial": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/SeamLiteral"
+            }
+          ],
+          "description": "Its value before the first operation (docs/adr/0170, D1)."
+        },
+        "name": {
+          "type": "string"
+        },
+        "sce_type": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ValueType"
+            }
+          ],
+          "description": "Its type, one of the bounded types of a seam ([`SeamType::Value`])."
+        }
+      },
+      "required": [
+        "initial",
+        "name",
+        "sce_type"
+      ],
+      "type": "object"
+    },
+    "SeamHandle": {
+      "description": "One `<sce:handle name>` of a seam's world.",
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "SeamInit": {
+      "description": "The `<sce:init>` of a seam (docs/adr/0170, D1): an operation that makes the implementation's state, whose result is an enumeration whose variants but one are declared failures, the one its success stands for. Its contract reads its parameters, `result` and `world.<field>`.",
+      "properties": {
+        "ensures": {
+          "items": {
+            "$ref": "#/definitions/ContractClause"
+          },
+          "type": "array"
+        },
+        "fails": {
+          "items": {
+            "$ref": "#/definitions/SeamFailure"
+          },
+          "type": "array"
+        },
+        "params": {
+          "items": {
+            "$ref": "#/definitions/SeamParam"
+          },
+          "type": "array"
+        },
+        "requires": {
+          "items": {
+            "$ref": "#/definitions/ContractClause"
+          },
+          "type": "array"
+        },
+        "result": {
+          "$ref": "#/definitions/SeamType"
+        }
+      },
+      "required": [
+        "result"
+      ],
+      "type": "object"
+    },
+    "SeamLiteral": {
+      "description": "A literal of a bounded type, as an `initial` writes it (docs/adr/0170, amendment of order step 2, item 3): a truth value, an integer in its type's range, the name of a variant of its enumeration, the empty byte string, or the literals of a fixed array's elements. A byte string names no other constant: a contract only copies, slices and compares one, which is what lets a checker explore it over a small domain (Wolper, POPL 1986).",
+      "oneOf": [
+        {
+          "enum": [
+            "empty_bytes"
+          ],
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "bool": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "bool"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "int": {
+              "format": "int128",
+              "type": "integer"
+            }
+          },
+          "required": [
+            "int"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "variant": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "variant"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "array": {
+              "items": {
+                "$ref": "#/definitions/SeamLiteral"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "array"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "SeamOperation": {
+      "description": "One `<sce:operation>` of a seam (docs/adr/0170, D1). Its precondition reads its parameters and the abstract state's fields by their names; its postcondition those, `result`, `world.<field>` and `old(e)`. A field no postcondition names outside `old` is unchanged (the frame condition, Borgida, Mylopoulos and Reiter 1995).",
+      "properties": {
+        "ensures": {
+          "items": {
+            "$ref": "#/definitions/ContractClause"
+          },
+          "type": "array"
+        },
+        "fails": {
+          "items": {
+            "$ref": "#/definitions/SeamFailure"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "params": {
+          "items": {
+            "$ref": "#/definitions/SeamParam"
+          },
+          "type": "array"
+        },
+        "requires": {
+          "items": {
+            "$ref": "#/definitions/ContractClause"
+          },
+          "type": "array"
+        },
+        "result": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SeamType"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The result; `None` for an operation that answers nothing."
+        },
+        "returns_within_us": {
+          "description": "`<sce:returns within>`, in microseconds: the longest the operation takes to return, which a deployment may tighten and never loosen.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "SeamParam": {
+      "description": "One `<sce:param name type>` of a world call, the init or an operation.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "sce_type": {
+          "$ref": "#/definitions/SeamType"
+        }
+      },
+      "required": [
+        "name",
+        "sce_type"
+      ],
+      "type": "object"
+    },
+    "SeamType": {
+      "anyOf": [
+        {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ValueType"
+            }
+          ],
+          "description": "A bounded value type."
+        },
+        {
+          "description": "`handle:<name>`: a handle of the world's `<sce:handle name>`.",
+          "properties": {
+            "handle": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "handle"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "`optional<handle:<name>>`: such a handle, or none.",
+          "properties": {
+            "optional_handle": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "optional_handle"
+          ],
+          "type": "object"
+        }
+      ],
+      "description": "The type of a seam's field, parameter or result (docs/adr/0170, D1 and its amendment of order step 2, item 2): a bounded value type — `bool`, a fixed-width integer, `enum:<alias>`, `bytes[N]`, or `list<T>[N..N]` of the first three — or, in a world call's parameters and result alone, a handle the world gives and takes back. Serialized as the value type is, and a handle as `{\"handle\": name}` or `{\"optional_handle\": name}`."
+    },
+    "SeamWorld": {
+      "description": "The world below a seam (docs/adr/0170, D1): an environment whose contracts the body keeps and may assume (Abadi and Lamport, \"Conjoining specifications\", 1995).",
+      "properties": {
+        "calls": {
+          "description": "The calls a body may make, in document order.",
+          "items": {
+            "$ref": "#/definitions/SeamCall"
+          },
+          "type": "array"
+        },
+        "handles": {
+          "description": "The opaque handle types, each a value the world gives and takes back with no operation of its own.",
+          "items": {
+            "$ref": "#/definitions/SeamHandle"
+          },
+          "type": "array"
+        },
+        "state": {
+          "description": "The world state's fields, which the world's contracts speak of.",
+          "items": {
+            "$ref": "#/definitions/SeamField"
+          },
+          "type": "array"
+        }
+      },
       "type": "object"
     },
     "SessionRoleKind": {
