@@ -446,6 +446,11 @@ class Engine(Generic[S, E]):
         # inbox (ARCHITECTURE.md "Engine Threading").
         self._scheduler: Scheduler[E] = Scheduler()
         self._now_ms: int = 0
+        # docs/adr/0172: whether a turn is open — a call of the
+        # host into the machine (its start, an event it hands it, a move of the
+        # clock) — so the policy's sample of it is taken once, by the call that
+        # opened it (`_begin_turn`), and not again by one nested inside it.
+        self._in_turn: bool = False
         # Auto-generated sendid counter for `<send>` actions without an
         # explicit `id` attribute (§scxml-6.2 — implementations may
         # generate any unique id; we use a deterministic counter so
@@ -639,35 +644,73 @@ class Engine(Generic[S, E]):
         # handed a value for declared with that value in place of its own
         # (`StatePolicy.hand_values`), the early-bound state `<data>`, then
         # the top-level `<script>`, in the session established above.
-        self._policy.initialize_datamodel(self)
-        # §scxml-D-interpret: enter the document's initial transition, whose
-        # source is the `<scxml>` element, through the entry procedure every
-        # microstep uses. A target deep inside a compound enters the compounds
-        # between WITHOUT their defaults (test388), and the other regions of a
-        # `<parallel>` on the way get theirs (test413) — both are what
-        # computeEntrySet does with a target list, not cases of their own.
         #
-        # docs/adr/0115, D4: the entry into the initial configuration is the
-        # run's first step.
-        trace = self._trace
-        if trace is not None:
-            trace.begin(StepKind.START)
-        enter_states(
-            self._host,
-            [EntryTransition(None, tuple(self._policy.get_document_initial_targets()))],
-        )
-        if trace is not None:
-            self._trace_end(trace)
-        # §scxml-D-mainEventLoop — hand over to the outer loop. The macrostep
-        # completes on eventless transitions and internal events, then any
-        # `<invoke>` deferred during onentry runs, and only then is anything
-        # taken off the external queue — so an autoforward child is live for
-        # every event `<onentry>` queued on the way in. Also when the entry
-        # walk already ended the run: the loop stops at once, and stopping is
-        # where it runs §scxml-D-exitInterpreter (test236: a child that
-        # starts in its final still runs that final's `<onexit>` before the
-        # parent is told it is done).
-        self._run_main_event_loop()
+        # docs/adr/0172, D2 and D3: the start is one turn, from the datamodel's
+        # initialisation to the end of the macrostep it begins, and every guard
+        # and expression it runs reads the one sample it opened with.
+        opened = self._begin_turn()
+        try:
+            self._policy.initialize_datamodel(self)
+            # §scxml-D-interpret: enter the document's initial transition, whose
+            # source is the `<scxml>` element, through the entry procedure every
+            # microstep uses. A target deep inside a compound enters the compounds
+            # between WITHOUT their defaults (test388), and the other regions of a
+            # `<parallel>` on the way get theirs (test413) — both are what
+            # computeEntrySet does with a target list, not cases of their own.
+            #
+            # docs/adr/0115, D4: the entry into the initial configuration is the
+            # run's first step.
+            trace = self._trace
+            if trace is not None:
+                trace.begin(StepKind.START)
+            enter_states(
+                self._host,
+                [EntryTransition(None, tuple(self._policy.get_document_initial_targets()))],
+            )
+            if trace is not None:
+                self._trace_end(trace)
+            # §scxml-D-mainEventLoop — hand over to the outer loop. The macrostep
+            # completes on eventless transitions and internal events, then any
+            # `<invoke>` deferred during onentry runs, and only then is anything
+            # taken off the external queue — so an autoforward child is live for
+            # every event `<onentry>` queued on the way in. Also when the entry
+            # walk already ended the run: the loop stops at once, and stopping is
+            # where it runs §scxml-D-exitInterpreter (test236: a child that
+            # starts in its final still runs that final's `<onexit>` before the
+            # parent is told it is done).
+            self._run_main_event_loop()
+        finally:
+            self._end_turn(opened)
+
+    def _begin_turn(self) -> bool:
+        """Open a turn: hand the policy the turn's sample, the
+        clock's reading and each input as the host holds it now
+        (`StatePolicy.open_turn`, docs/adr/0172, D2 and D3), which every guard
+        and expression of the turn reads.
+
+        Returns whether this call is the one that opened it, which `_end_turn`
+        needs so a call nested inside a turn (a host act that hands the machine
+        an event) does not take a second sample or close the outer turn early.
+        The clock is this engine's virtual one, which only `advance_time` moves,
+        and it moves it before the turn it drives opens, so the reading is the
+        one every deadline of the turn is judged against."""
+        if self._in_turn:
+            return False
+        # Open before the policy samples, so a host answer that calls back into
+        # the engine is a call nested inside this turn and samples nothing; a
+        # sample that raises leaves no turn open behind it.
+        self._in_turn = True
+        try:
+            self._policy.open_turn(self._now_ms)
+        except BaseException:
+            self._in_turn = False
+            raise
+        return True
+
+    def _end_turn(self, opened: bool) -> None:
+        """Close a turn `_begin_turn` opened, and only by the call that opened it."""
+        if opened:
+            self._in_turn = False
 
     def enter_at(
         self, configuration: Sequence[S], current: S
@@ -1297,9 +1340,16 @@ class Engine(Generic[S, E]):
         """W3C SCXML 5.10.1 — enqueue an external event and process to stability.
 
         An owner-thread operation; another thread posts an
-        `InboxExternalEvent` to `inbox` instead."""
-        if self._raise_external(event, metadata):
-            self._run_main_event_loop()
+        `InboxExternalEvent` to `inbox` instead.
+
+        One turn (docs/adr/0172, D2): the macrostep the event begins reads the
+        sample the turn opened with."""
+        opened = self._begin_turn()
+        try:
+            if self._raise_external(event, metadata):
+                self._run_main_event_loop()
+        finally:
+            self._end_turn(opened)
 
     def _raise_external(self, event: E, metadata: Optional[EventMetadata]) -> bool:
         """The one body of raising an external event the host hands this
@@ -2908,61 +2958,67 @@ class Engine(Generic[S, E]):
         # kept is armed against the moment it was worked out for.
         self._start_restored_host_invokes()
         self._now_ms += ms
-        # §scxml-6.4 — propagate the time delta to every active
-        # child so its scheduler stays in lock-step with the parent's
-        # virtual clock. Done BEFORE draining the parent scheduler so
-        # any child-raised `<send target="#_parent">` lands in the
-        # parent's external queue on the same tick the parent processes
-        # its own schedules.
-        self._drive_active_children(ms)
-        # §scxml-6.2 — dispatch the due events one macrostep apart rather
-        # than appending them together. `<cancel>` drops an event that has
-        # not been delivered yet, and a step that jumped over several
-        # deadlines holds several: appending them all first makes every
-        # later one undroppable before the earlier one's transitions have
-        # run. On this virtual clock the host's step size alone decided it,
-        # so the same document reached a state it forbids at
-        # `advance_time(250)` and not at `advance_time(150)` (measured
-        # 2026-08-19).
-        while True:
-            entry = self._scheduler.pop_due(self._now_ms)
-            if entry is None:
-                break
-            if entry.host_send is not None:
-                # §scxml-6.2.4: the wait is over, so now the act happens.
-                # Everything the immediate send site does happens here
-                # instead — including reporting an act nobody performed,
-                # which that site cannot do for a deferred send because it
-                # returned long before the deadline.
-                self._perform_deferred_host_send(entry.host_send, entry.rests_on)
-            elif entry.host_invoke_deadline is not None:
-                self._expire_host_invoke(entry.host_invoke_deadline)
-            elif entry.route is not None:
-                # §scxml-6.2: to the target the send named when it was made.
-                self._deliver_routed(
-                    entry.event, entry.sendid, entry.data, entry.route, entry.rests_on
-                )
-            else:
-                # §scxml-C-1: scheduler drain is the SCXML processor's
-                # delayed-delivery path for a `<send>` this session addressed
-                # to itself — its origin and sender are send_to_self's, since
-                # waiting must not cost the event its sender.
-                metadata = self.sent_by_this_session(entry.sendid, entry.data, entry.name)
-                self._enqueue_external(
-                    EventWithMetadata(event=entry.event, metadata=metadata)
-                )
-            if not self._is_running or self._reached_final:
-                break
-            self._run_main_event_loop()
-            if not self._is_running or self._reached_final:
-                return
-        # §scxml-6.2 — `_drive_active_children` and the scheduler
-        # drain both append onto `_external_queue`; the parent's
-        # macrostep must run whenever either produced an event so the
-        # parent observes `done.invoke.<id>` and any child-raised
-        # `<send target="#_parent">` on the same tick (test347, test236).
-        if self._is_running and not self._reached_final:
-            self._run_main_event_loop()
+        # docs/adr/0172, D2 and D3: the move is one turn at the moment the clock
+        # moved to, whose sample every macrostep it runs reads.
+        opened = self._begin_turn()
+        try:
+            # §scxml-6.4 — propagate the time delta to every active
+            # child so its scheduler stays in lock-step with the parent's
+            # virtual clock. Done BEFORE draining the parent scheduler so
+            # any child-raised `<send target="#_parent">` lands in the
+            # parent's external queue on the same tick the parent processes
+            # its own schedules.
+            self._drive_active_children(ms)
+            # §scxml-6.2 — dispatch the due events one macrostep apart rather
+            # than appending them together. `<cancel>` drops an event that has
+            # not been delivered yet, and a step that jumped over several
+            # deadlines holds several: appending them all first makes every
+            # later one undroppable before the earlier one's transitions have
+            # run. On this virtual clock the host's step size alone decided it,
+            # so the same document reached a state it forbids at
+            # `advance_time(250)` and not at `advance_time(150)` (measured
+            # 2026-08-19).
+            while True:
+                entry = self._scheduler.pop_due(self._now_ms)
+                if entry is None:
+                    break
+                if entry.host_send is not None:
+                    # §scxml-6.2.4: the wait is over, so now the act happens.
+                    # Everything the immediate send site does happens here
+                    # instead — including reporting an act nobody performed,
+                    # which that site cannot do for a deferred send because it
+                    # returned long before the deadline.
+                    self._perform_deferred_host_send(entry.host_send, entry.rests_on)
+                elif entry.host_invoke_deadline is not None:
+                    self._expire_host_invoke(entry.host_invoke_deadline)
+                elif entry.route is not None:
+                    # §scxml-6.2: to the target the send named when it was made.
+                    self._deliver_routed(
+                        entry.event, entry.sendid, entry.data, entry.route, entry.rests_on
+                    )
+                else:
+                    # §scxml-C-1: scheduler drain is the SCXML processor's
+                    # delayed-delivery path for a `<send>` this session addressed
+                    # to itself — its origin and sender are send_to_self's, since
+                    # waiting must not cost the event its sender.
+                    metadata = self.sent_by_this_session(entry.sendid, entry.data, entry.name)
+                    self._enqueue_external(
+                        EventWithMetadata(event=entry.event, metadata=metadata)
+                    )
+                if not self._is_running or self._reached_final:
+                    break
+                self._run_main_event_loop()
+                if not self._is_running or self._reached_final:
+                    return
+            # §scxml-6.2 — `_drive_active_children` and the scheduler
+            # drain both append onto `_external_queue`; the parent's
+            # macrostep must run whenever either produced an event so the
+            # parent observes `done.invoke.<id>` and any child-raised
+            # `<send target="#_parent">` on the same tick (test347, test236).
+            if self._is_running and not self._reached_final:
+                self._run_main_event_loop()
+        finally:
+            self._end_turn(opened)
 
     def time_until_next_scheduled_ms(self) -> Optional[int]:
         """How far virtual time must move for this machine's next
