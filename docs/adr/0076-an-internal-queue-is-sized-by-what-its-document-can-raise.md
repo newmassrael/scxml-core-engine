@@ -9,6 +9,10 @@
   event the internal queue can hold starts a microstep that enqueues nothing (judged over every state below the
   transition's domain), no eventless microstep enqueues anything and no guard of a transition with an event can fail,
   since a dequeued internal event then adds nothing to the queue.
+- Amended by: ADR 0168 (stage 2, step 4, 2026-12-02): a `<final>`'s done events and `<donedata>` errors are counted
+  only in a microstep that can enter it; and where a dequeued internal event's microstep enqueues at most `r` more,
+  along chains of at most `L` internal events each raised by the one before that never lead back to an earlier one,
+  under the same conditions on the eventless microsteps and the guards, the depth is `R x (1 + D) x r^L`.
 - Amends: the per-document event-queue capacity (`<scxml sce:capacity>`, SCE Protocol-Synthesis
   RFC §synth-5-L item C3), ADR 0068 (the queues hold event numbers).
 - Evidence: the consumer's T2G client image, where each queue of a document that declares no
