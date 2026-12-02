@@ -1,0 +1,723 @@
+// SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+// SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+//
+//! The skeleton of a theorem's proof (docs/adr/0179, D2): the modules tlapm
+//! checks, printed from the theorem's declaration ([`super::theorems`]) and
+//! never edited.
+//!
+//! The proof is the textbook's. An invariant `Inv == TypeOK /\ C1 /\ .. /\ Cn`
+//! is proved by induction over steps (the rule INV1 of TLA; Lamport, The
+//! Temporal Logic of Actions, TOPLAS 1994): `Init => Inv` part by part,
+//! `Inv /\ [Next]_vars => Inv'` by the case split of `Next` into its actions
+//! and the stuttering step, and `Spec => []Inv` by the rule `PTL`; each
+//! property `P` the invariant implies is then `Spec => []P`. A refinement is
+//! proved by a step simulation under the mapping the model's instance states
+//! (Abadi and Lamport, The Existence of Refinement Mappings, 1991): the
+//! initial state is one of the promise's, and each step is a step of the
+//! promise or leaves its variables as they were.
+//!
+//! The step goal is split by the actions and the parts (Chaudhuri, Doligez,
+//! Lamport and Merz, IJCAR 2010): one module per action, so each is checked by
+//! a tlapm process of its own in bounded memory, and in it one step per part,
+//! a cell a back end discharges with the definitions of the action, the part
+//! and the type invariant, and the hints the manifest gives the cell. The
+//! case split is stated, never assumed: `QED BY .. DEF Next` is an obligation,
+//! so actions that are not `Next` prove nothing.
+//!
+//! - `<T>Base` extends the model, its assumptions and lemma modules and
+//!   `TLAPS`, and nothing else;
+//! - `<T>Step<A>` holds the theorem `Step<A>` that the action `A` keeps the
+//!   invariant;
+//! - `<T>RefStep<A>`, for a refinement, the theorem `RefStep<A>` that a step
+//!   of `A` is a step of the promise or leaves its variables;
+//! - `<T>` extends every other and proves `InitInv`, `StepInv`,
+//!   `InvImplies<P>`, `SpecInv` and `Spec<P>`, and for a refinement
+//!   `InitRef`, `StepRef` and `Refinement`.
+//!
+//! The run that shows the proof can fail (D4) is printed by
+//! [`print_without`]: the same modules over the invariant with one part taken
+//! out, which the base module defines as a list of bullets, and no cell of
+//! that part.
+
+use super::theorems::{Action, CellHints, Hint, Theorem};
+use super::tla_print::{bullets, unchanged, Junction};
+
+/// The modules of a skeleton, each by its name and its text, the base first
+/// and the top module last.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Skeleton {
+    pub modules: Vec<(String, String)>,
+}
+
+impl Skeleton {
+    /// The text of the module `name`.
+    pub fn text(&self, name: &str) -> Option<&str> {
+        self.modules
+            .iter()
+            .find(|(module, _)| module == name)
+            .map(|(_, text)| text.as_str())
+    }
+}
+
+/// The skeleton of `theorem`, a theorem of the model `model` whose
+/// variables, in the order the model declares them, are `variables`.
+pub fn print(model: &str, theorem: &Theorem, variables: &[String]) -> Skeleton {
+    Printer::new(model, theorem, variables, None).skeleton()
+}
+
+/// The skeleton of the run that takes `theorem.without` out of its
+/// invariant: the invariant is `theorem.reduced_invariant()`, which the base
+/// module defines, and the part has no cell.
+pub fn print_without(model: &str, theorem: &Theorem, variables: &[String]) -> Skeleton {
+    Printer::new(model, theorem, variables, Some(theorem.without.as_str())).skeleton()
+}
+
+/// The words of a proof's `BY` (or `USE`): its facts, then `DEF` and its
+/// definitions, each once in the order first given; `OBVIOUS` where a
+/// `BY` cites nothing.
+fn cited(verb: &str, facts: &[&str], defs: &[&str]) -> String {
+    let facts = once_each(facts);
+    let defs = once_each(defs);
+    match (facts.is_empty(), defs.is_empty()) {
+        (true, true) if verb == "BY" => "OBVIOUS".to_string(),
+        (true, true) => verb.to_string(),
+        (false, true) => format!("{verb} {}", facts.join(", ")),
+        (true, false) => format!("{verb} DEF {}", defs.join(", ")),
+        (false, false) => format!("{verb} {} DEF {}", facts.join(", "), defs.join(", ")),
+    }
+}
+
+fn once_each<'a>(names: &[&'a str]) -> Vec<&'a str> {
+    let mut kept: Vec<&str> = Vec::new();
+    for name in names {
+        if !kept.contains(name) {
+            kept.push(name);
+        }
+    }
+    kept
+}
+
+fn strs(names: &[String]) -> Vec<&str> {
+    names.iter().map(String::as_str).collect()
+}
+
+/// The labels `<1>1` to `<1>n`, as a step cites them.
+fn labels(count: usize) -> Vec<String> {
+    (1..=count).map(|at| format!("<1>{at}")).collect()
+}
+
+struct Printer<'a> {
+    model: &'a str,
+    theorem: &'a Theorem,
+    variables: &'a [String],
+    /// The invariant the proof is of: the theorem's, or the one with a part
+    /// taken out.
+    invariant: String,
+    /// The parts of that invariant, in order.
+    parts: Vec<&'a str>,
+    /// The part taken out, when one is.
+    without: Option<&'a str>,
+}
+
+impl<'a> Printer<'a> {
+    fn new(
+        model: &'a str,
+        theorem: &'a Theorem,
+        variables: &'a [String],
+        without: Option<&'a str>,
+    ) -> Self {
+        let parts: Vec<&str> = theorem
+            .invariant
+            .parts
+            .iter()
+            .map(String::as_str)
+            .filter(|part| Some(*part) != without)
+            .collect();
+        let invariant = match without {
+            Some(_) => theorem.reduced_invariant(),
+            None => theorem.invariant.name.clone(),
+        };
+        Self {
+            model,
+            theorem,
+            variables,
+            invariant,
+            parts,
+            without,
+        }
+    }
+
+    fn skeleton(&self) -> Skeleton {
+        let theorem = self.theorem;
+        let mut modules = vec![(theorem.base_module(), self.base())];
+        for action in &theorem.actions {
+            modules.push((theorem.step_module(&action.name), self.step(action)));
+        }
+        if theorem.refines.is_some() {
+            for action in &theorem.actions {
+                modules.push((
+                    theorem.refinement_module(&action.name),
+                    self.refinement_step(action),
+                ));
+            }
+        }
+        modules.push((theorem.module.clone(), self.top()));
+        Skeleton { modules }
+    }
+
+    fn open(&self, name: &str, extends: &[String]) -> String {
+        let what = match self.without {
+            Some(part) => format!(
+                "\n   with the part {part} taken out of {}, a run that must leave an\n   obligation unproved (D4)",
+                self.theorem.invariant.name
+            ),
+            None => String::new(),
+        };
+        format!(
+            "---- MODULE {name} ----\n\
+             (* Generated by sce-codegen formal theorems from the theorem {} of the\n   \
+             model {} (docs/adr/0179, D2){what}. Generated again, never edited:\n   \
+             a cell that needs more is given a lemma and a hint in the manifest. *)\n\
+             EXTENDS {}\n",
+            self.theorem.module,
+            self.model,
+            extends.join(", ")
+        )
+    }
+
+    /// The facts every proof cites: the assumptions the theorem names.
+    fn assumed(&self) -> Vec<&str> {
+        strs(&self.theorem.assumptions.facts)
+    }
+
+    /// The type invariant, then each part: the cells of a step.
+    fn cells(&self) -> Vec<&str> {
+        let mut cells = vec![self.theorem.type_invariant.as_str()];
+        cells.extend(self.parts.iter().copied());
+        cells
+    }
+
+    fn base(&self) -> String {
+        let theorem = self.theorem;
+        let mut extends = vec![self.model.to_string()];
+        extends.extend(theorem.written_modules());
+        extends.push("TLAPS".to_string());
+        let mut out = self.open(&theorem.base_module(), &extends);
+        if self.without.is_some() {
+            let head = format!("{} == ", self.invariant);
+            let items: Vec<String> = self.cells().iter().map(|c| c.to_string()).collect();
+            out.push('\n');
+            out.push_str(&head);
+            out.push_str(&bullets(Junction::And, &items, head.chars().count()));
+            out.push('\n');
+        }
+        out.push_str("====\n");
+        out
+    }
+
+    /// The hypotheses of a step of `action`: a new constant for each
+    /// parameter, in the set it ranges over, and the action of them.
+    fn hypotheses(action: &Action) -> (Vec<String>, String) {
+        let news: Vec<String> = action
+            .params
+            .iter()
+            .map(|p| format!("NEW {} \\in {}", p.name, p.set))
+            .collect();
+        let names: Vec<&str> = action.params.iter().map(|p| p.name.as_str()).collect();
+        let applied = if names.is_empty() {
+            action.name.clone()
+        } else {
+            format!("{}({})", action.name, names.join(", "))
+        };
+        (news, applied)
+    }
+
+    /// `ASSUME <before>, NEW .., A(..) PROVE <goal>`.
+    fn assume_step(before: &[&str], action: &Action, goal: &str) -> String {
+        let (news, applied) = Self::hypotheses(action);
+        let mut all: Vec<String> = before.iter().map(|b| b.to_string()).collect();
+        all.extend(news);
+        all.push(applied);
+        format!("ASSUME {} PROVE {goal}", all.join(", "))
+    }
+
+    /// One step of a case split by the actions: an `ASSUME` for an action
+    /// with parameters, a `CASE` for one without, proved by the action's
+    /// theorem.
+    fn case_of(label: &str, action: &Action, goal: &str, by: &str) -> String {
+        if action.params.is_empty() {
+            format!("{label}. CASE {}\n  BY {by}\n", action.name)
+        } else {
+            format!(
+                "{label}. {}\n  BY {by}\n",
+                Self::assume_step(&[], action, goal)
+            )
+        }
+    }
+
+    fn step(&self, action: &Action) -> String {
+        let theorem = self.theorem;
+        let inv = self.invariant.as_str();
+        let ty = theorem.type_invariant.as_str();
+        let empty = CellHints::default();
+        let hints = theorem.hints.actions.get(&action.name).unwrap_or(&empty);
+        let mut out = self.open(&theorem.step_module(&action.name), &[theorem.base_module()]);
+        out.push_str(&format!(
+            "\nTHEOREM {} == {}\n",
+            Theorem::step_theorem(&action.name),
+            Self::assume_step(&[inv], action, &format!("{inv}'"))
+        ));
+        let mut facts = self.assumed();
+        facts.extend(strs(&hints.facts));
+        let mut defs = vec![ty, inv];
+        defs.extend(strs(&hints.defs));
+        out.push_str(&format!("<1> {}\n", cited("USE", &facts, &defs)));
+        let cells = self.cells();
+        for (at, cell) in cells.iter().enumerate() {
+            let hint = hints.parts.get(*cell).cloned().unwrap_or_default();
+            let mut defs = vec![action.name.as_str(), *cell, ty];
+            defs.extend(strs(&hint.defs));
+            out.push_str(&format!(
+                "<1>{}. {cell}'\n  {}\n",
+                at + 1,
+                cited("BY", &strs(&hint.facts), &defs)
+            ));
+        }
+        out.push_str(&self.qed(cells.len(), inv));
+        out.push_str("====\n");
+        out
+    }
+
+    /// The last step of a proof by cells: each cell, and the invariant's
+    /// definition.
+    fn qed(&self, cells: usize, inv: &str) -> String {
+        format!(
+            "<1>{}. QED\n  BY {} DEF {inv}\n",
+            cells + 1,
+            labels(cells).join(", ")
+        )
+    }
+
+    fn refinement_step(&self, action: &Action) -> String {
+        let theorem = self.theorem;
+        let Some(refines) = &theorem.refines else {
+            return String::new();
+        };
+        let inv = self.invariant.as_str();
+        let ty = theorem.type_invariant.as_str();
+        let promise_next = format!("{}!{}", refines.instance, refines.next);
+        let promise_vars = format!("{}!{}", refines.instance, refines.vars);
+        let goal = format!("[{promise_next}]_{promise_vars}");
+        let hint = theorem
+            .hints
+            .refinement
+            .actions
+            .get(&action.name)
+            .cloned()
+            .unwrap_or_default();
+        let mut out = self.open(
+            &theorem.refinement_module(&action.name),
+            &[theorem.base_module()],
+        );
+        out.push_str(&format!(
+            "\nTHEOREM {} == {}\n",
+            Theorem::refinement_theorem(&action.name),
+            Self::assume_step(&[inv], action, &goal)
+        ));
+        out.push_str(&format!(
+            "<1> {}\n",
+            cited("USE", &self.assumed(), &[ty, inv])
+        ));
+        let mut defs = vec![
+            action.name.as_str(),
+            promise_next.as_str(),
+            promise_vars.as_str(),
+        ];
+        defs.extend(strs(&hint.defs));
+        out.push_str(&format!(
+            "<1>1. QED\n  {}\n",
+            cited("BY", &strs(&hint.facts), &defs)
+        ));
+        out.push_str("====\n");
+        out
+    }
+
+    /// A proof by a hint over the defaults: `BY` the assumptions and the
+    /// hint's facts, `DEF` `defs` and the hint's definitions.
+    fn by_hint(&self, hint: &Hint, defs: &[&str]) -> String {
+        let mut facts = self.assumed();
+        facts.extend(strs(&hint.facts));
+        let mut all = defs.to_vec();
+        all.extend(strs(&hint.defs));
+        cited("BY", &facts, &all)
+    }
+
+    fn top(&self) -> String {
+        let theorem = self.theorem;
+        let spec = &theorem.spec;
+        let inv = self.invariant.as_str();
+        let ty = theorem.type_invariant.as_str();
+        let mut extends: Vec<String> = theorem
+            .actions
+            .iter()
+            .map(|a| theorem.step_module(&a.name))
+            .collect();
+        if theorem.refines.is_some() {
+            extends.extend(
+                theorem
+                    .actions
+                    .iter()
+                    .map(|a| theorem.refinement_module(&a.name)),
+            );
+        }
+        let mut out = self.open(&theorem.module, &extends);
+        let stutter = unchanged(self.variables);
+        let mut every_part = vec![inv, ty];
+        every_part.extend(self.parts.iter().copied());
+
+        // Init => Inv, part by part.
+        let init_hints = &theorem.hints.init;
+        out.push_str(&format!(
+            "\nTHEOREM InitInv == {} => {inv}\n<1> SUFFICES ASSUME {} PROVE {inv}\n  OBVIOUS\n",
+            spec.init, spec.init
+        ));
+        let mut facts = self.assumed();
+        facts.extend(strs(&init_hints.facts));
+        let mut defs = vec![ty];
+        defs.extend(strs(&init_hints.defs));
+        out.push_str(&format!("<1> {}\n", cited("USE", &facts, &defs)));
+        let cells = self.cells();
+        for (at, cell) in cells.iter().enumerate() {
+            let hint = init_hints.parts.get(*cell).cloned().unwrap_or_default();
+            let mut defs = vec![spec.init.as_str(), *cell, ty];
+            defs.extend(strs(&hint.defs));
+            out.push_str(&format!(
+                "<1>{}. {cell}\n  {}\n",
+                at + 1,
+                cited("BY", &strs(&hint.facts), &defs)
+            ));
+        }
+        out.push_str(&self.qed(cells.len(), inv));
+
+        // Inv /\ [Next]_vars => Inv', by the actions and the stuttering step.
+        let step_goal = format!("{inv}'");
+        out.push_str(&format!(
+            "\nTHEOREM StepInv == {inv} /\\ [{next}]_{vars} => {inv}'\n\
+             <1> SUFFICES ASSUME {inv}, [{next}]_{vars} PROVE {inv}'\n  OBVIOUS\n",
+            next = spec.next,
+            vars = spec.vars
+        ));
+        out.push_str(&self.split(&step_goal, &stutter, Theorem::step_theorem, {
+            let mut defs = every_part.clone();
+            defs.extend(strs(&theorem.hints.stuttering.defs));
+            let mut facts = self.assumed();
+            facts.extend(strs(&theorem.hints.stuttering.facts));
+            cited("BY", &facts, &defs)
+        }));
+
+        // Inv => P, for each property.
+        for property in &theorem.implies {
+            let hint = theorem
+                .hints
+                .implies
+                .get(property)
+                .cloned()
+                .unwrap_or_default();
+            let mut defs = every_part.clone();
+            defs.push(property);
+            out.push_str(&format!(
+                "\nTHEOREM {} == {inv} => {property}\n  {}\n",
+                Theorem::implies_theorem(property),
+                self.by_hint(&hint, &defs)
+            ));
+        }
+
+        // Spec => []Inv, and Spec => []P, by PTL.
+        out.push_str(&format!(
+            "\nTHEOREM SpecInv == {} => []{inv}\n  BY InitInv, StepInv, PTL DEF {}\n",
+            spec.name, spec.name
+        ));
+        for property in &theorem.implies {
+            out.push_str(&format!(
+                "\nTHEOREM {} == {} => []{property}\n  BY SpecInv, {}, PTL\n",
+                Theorem::always_theorem(property),
+                spec.name,
+                Theorem::implies_theorem(property)
+            ));
+        }
+
+        if let Some(refines) = &theorem.refines {
+            let instance = &refines.instance;
+            let promise_init = format!("{instance}!{}", refines.init);
+            let promise_next = format!("{instance}!{}", refines.next);
+            let promise_vars = format!("{instance}!{}", refines.vars);
+            let promise_spec = format!("{instance}!{}", refines.spec);
+            let goal = format!("[{promise_next}]_{promise_vars}");
+            let hints = &theorem.hints.refinement;
+            out.push_str(&format!(
+                "\nTHEOREM InitRef == {} => {promise_init}\n  {}\n",
+                spec.init,
+                self.by_hint(&hints.init, &[spec.init.as_str(), promise_init.as_str()])
+            ));
+            out.push_str(&format!(
+                "\nTHEOREM StepRef == {inv} /\\ [{next}]_{vars} => {goal}\n\
+                 <1> SUFFICES ASSUME {inv}, [{next}]_{vars} PROVE {goal}\n  OBVIOUS\n",
+                next = spec.next,
+                vars = spec.vars
+            ));
+            out.push_str(&self.split(
+                &goal,
+                &stutter,
+                Theorem::refinement_theorem,
+                self.by_hint(&hints.stuttering, &[promise_vars.as_str()]),
+            ));
+            out.push_str(&format!(
+                "\nTHEOREM Refinement == {} => {promise_spec}\n  BY SpecInv, InitRef, StepRef, PTL DEF {}, {promise_spec}\n",
+                spec.name, spec.name
+            ));
+        }
+        out.push_str("====\n");
+        out
+    }
+
+    /// The case split of `[Next]_vars` toward `goal`: one step per action,
+    /// proved by its theorem (`theorem_of` names it), the stuttering step
+    /// `stutter` proved by `stuttering`, and `QED` by the definitions of
+    /// `Next` and `vars`.
+    fn split(
+        &self,
+        goal: &str,
+        stutter: &str,
+        theorem_of: fn(&str) -> String,
+        stuttering: String,
+    ) -> String {
+        let spec = &self.theorem.spec;
+        let mut out = String::new();
+        let actions = &self.theorem.actions;
+        for (at, action) in actions.iter().enumerate() {
+            out.push_str(&Self::case_of(
+                &format!("<1>{}", at + 1),
+                action,
+                goal,
+                &theorem_of(&action.name),
+            ));
+        }
+        let cases = actions.len() + 1;
+        out.push_str(&format!("<1>{cases}. CASE {stutter}\n  {stuttering}\n"));
+        out.push_str(&format!(
+            "<1>{}. QED\n  BY {} DEF {}, {}\n",
+            cases + 1,
+            labels(cases).join(", "),
+            spec.next,
+            spec.vars
+        ));
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn mutex() -> Theorem {
+        serde_json::from_value(json!({
+            "module": "MutexProof",
+            "spec": {"name": "Spec", "init": "Init", "next": "Next", "vars": "vars"},
+            "invariant": {"name": "Inv", "parts": ["Owner", "LockHeld"]},
+            "type_invariant": "TypeOK",
+            "actions": [
+                {"name": "Acquire", "params": [{"name": "p", "set": "Procs"}]},
+                {"name": "Release", "params": [{"name": "p", "set": "Procs"}]}
+            ],
+            "assumptions": {"module": "MutexAssumptions", "facts": ["Assumptions"]},
+            "implies": ["Exclusion"],
+            "without": "Owner",
+            "obligations": 0
+        }))
+        .expect("a theorem")
+    }
+
+    fn variables() -> Vec<String> {
+        vec!["pc".to_string(), "lock".to_string()]
+    }
+
+    const OPENING: &str = "(* Generated by sce-codegen formal theorems from the theorem MutexProof of the\n   model Mutex (docs/adr/0179, D2). Generated again, never edited:\n   a cell that needs more is given a lemma and a hint in the manifest. *)\n";
+
+    /// Turns red if a step module loses a cell, a cell loses the definitions
+    /// of its action, its part or the type invariant, or the module extends
+    /// more than the base.
+    #[test]
+    fn a_step_module_proves_each_part_of_the_invariant_kept_by_its_action() {
+        let skeleton = print("Mutex", &mutex(), &variables());
+        let names: Vec<&str> = skeleton.modules.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "MutexProofBase",
+                "MutexProofStepAcquire",
+                "MutexProofStepRelease",
+                "MutexProof"
+            ]
+        );
+        let expected = format!(
+            "---- MODULE MutexProofStepAcquire ----\n{OPENING}EXTENDS MutexProofBase\n\n\
+             THEOREM StepAcquire == ASSUME Inv, NEW p \\in Procs, Acquire(p) PROVE Inv'\n\
+             <1> USE Assumptions DEF TypeOK, Inv\n\
+             <1>1. TypeOK'\n  BY DEF Acquire, TypeOK\n\
+             <1>2. Owner'\n  BY DEF Acquire, Owner, TypeOK\n\
+             <1>3. LockHeld'\n  BY DEF Acquire, LockHeld, TypeOK\n\
+             <1>4. QED\n  BY <1>1, <1>2, <1>3 DEF Inv\n\
+             ====\n"
+        );
+        assert_eq!(
+            skeleton.text("MutexProofStepAcquire"),
+            Some(expected.as_str())
+        );
+        let base = format!(
+            "---- MODULE MutexProofBase ----\n{OPENING}EXTENDS Mutex, MutexAssumptions, TLAPS\n====\n"
+        );
+        assert_eq!(skeleton.text("MutexProofBase"), Some(base.as_str()));
+    }
+
+    /// Turns red if the top module assumes the case split instead of stating
+    /// it, leaves out the stuttering step, or proves a property without the
+    /// invariant and PTL.
+    #[test]
+    fn the_top_module_proves_the_induction_by_the_case_split_of_next() {
+        let skeleton = print("Mutex", &mutex(), &variables());
+        let expected = format!(
+            "---- MODULE MutexProof ----\n{OPENING}\
+             EXTENDS MutexProofStepAcquire, MutexProofStepRelease\n\n\
+             THEOREM InitInv == Init => Inv\n\
+             <1> SUFFICES ASSUME Init PROVE Inv\n  OBVIOUS\n\
+             <1> USE Assumptions DEF TypeOK\n\
+             <1>1. TypeOK\n  BY DEF Init, TypeOK\n\
+             <1>2. Owner\n  BY DEF Init, Owner, TypeOK\n\
+             <1>3. LockHeld\n  BY DEF Init, LockHeld, TypeOK\n\
+             <1>4. QED\n  BY <1>1, <1>2, <1>3 DEF Inv\n\n\
+             THEOREM StepInv == Inv /\\ [Next]_vars => Inv'\n\
+             <1> SUFFICES ASSUME Inv, [Next]_vars PROVE Inv'\n  OBVIOUS\n\
+             <1>1. ASSUME NEW p \\in Procs, Acquire(p) PROVE Inv'\n  BY StepAcquire\n\
+             <1>2. ASSUME NEW p \\in Procs, Release(p) PROVE Inv'\n  BY StepRelease\n\
+             <1>3. CASE UNCHANGED <<pc, lock>>\n  BY Assumptions DEF Inv, TypeOK, Owner, LockHeld\n\
+             <1>4. QED\n  BY <1>1, <1>2, <1>3 DEF Next, vars\n\n\
+             THEOREM InvImpliesExclusion == Inv => Exclusion\n  \
+             BY Assumptions DEF Inv, TypeOK, Owner, LockHeld, Exclusion\n\n\
+             THEOREM SpecInv == Spec => []Inv\n  BY InitInv, StepInv, PTL DEF Spec\n\n\
+             THEOREM SpecExclusion == Spec => []Exclusion\n  BY SpecInv, InvImpliesExclusion, PTL\n\
+             ====\n"
+        );
+        assert_eq!(skeleton.text("MutexProof"), Some(expected.as_str()));
+    }
+
+    /// Turns red if the run that takes a part out keeps a cell of that part,
+    /// proves the theorem's own invariant, or prints the reduced invariant
+    /// with its bullets out of line.
+    #[test]
+    fn the_run_without_a_part_proves_the_invariant_that_lacks_it() {
+        let skeleton = print_without("Mutex", &mutex(), &variables());
+        let base = skeleton.text("MutexProofBase").expect("a base");
+        assert!(
+            base.ends_with(
+                "\nInvWithoutOwner == /\\ TypeOK\n                   /\\ LockHeld\n====\n"
+            ),
+            "{base}"
+        );
+        let step = skeleton.text("MutexProofStepRelease").expect("a step");
+        assert!(step.contains(
+            "ASSUME InvWithoutOwner, NEW p \\in Procs, Release(p) PROVE InvWithoutOwner'"
+        ));
+        assert!(
+            !step.contains(". Owner'"),
+            "no cell of the part taken out: {step}"
+        );
+        assert!(
+            step.contains("<1>3. QED\n  BY <1>1, <1>2 DEF InvWithoutOwner\n"),
+            "{step}"
+        );
+        let top = skeleton.text("MutexProof").expect("a top");
+        assert!(top.contains("THEOREM InvImpliesExclusion == InvWithoutOwner => Exclusion"));
+        assert!(
+            !top.contains(" Inv "),
+            "the theorem's invariant is not the one proved: {top}"
+        );
+    }
+
+    /// Turns red if a refinement is printed without a module per action, or
+    /// its step is not a step of the promise under the mapping, or an action
+    /// without parameters is split by an ASSUME of nothing.
+    #[test]
+    fn a_refinement_is_proved_by_a_step_simulation_per_action() {
+        let mut theorem = mutex();
+        theorem.refines = Some(
+            serde_json::from_value(json!({
+                "instance": "P", "spec": "Spec", "init": "Init", "next": "Next", "vars": "vars"
+            }))
+            .expect("a refinement"),
+        );
+        theorem
+            .actions
+            .push(serde_json::from_value(json!({"name": "Tick"})).expect("an action"));
+        let skeleton = print("Mutex", &theorem, &variables());
+        let names: Vec<&str> = skeleton.modules.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "MutexProofBase",
+                "MutexProofStepAcquire",
+                "MutexProofStepRelease",
+                "MutexProofStepTick",
+                "MutexProofRefStepAcquire",
+                "MutexProofRefStepRelease",
+                "MutexProofRefStepTick",
+                "MutexProof"
+            ]
+        );
+        let step = skeleton.text("MutexProofRefStepAcquire").expect("a step");
+        assert!(step.contains(
+            "THEOREM RefStepAcquire == ASSUME Inv, NEW p \\in Procs, Acquire(p) PROVE [P!Next]_P!vars\n\
+             <1> USE Assumptions DEF TypeOK, Inv\n\
+             <1>1. QED\n  BY DEF Acquire, P!Next, P!vars\n"
+        ), "{step}");
+        let top = skeleton.text("MutexProof").expect("a top");
+        assert!(top.contains("<1>3. CASE Tick\n  BY StepTick\n"), "{top}");
+        assert!(top.contains("<1>3. CASE Tick\n  BY RefStepTick\n"), "{top}");
+        assert!(top.contains(
+            "THEOREM Refinement == Spec => P!Spec\n  BY SpecInv, InitRef, StepRef, PTL DEF Spec, P!Spec\n"
+        ));
+        assert!(
+            top.contains("THEOREM InitRef == Init => P!Init\n  BY Assumptions DEF Init, P!Init\n")
+        );
+    }
+
+    /// Turns red if a hint is dropped from the cell it is given to, or given
+    /// to another.
+    #[test]
+    fn a_hint_reaches_the_cell_it_is_given_to() {
+        let mut theorem = mutex();
+        theorem.hints = serde_json::from_value(json!({
+            "actions": {"Release": {"facts": ["L0"], "parts": {"Owner": {"facts": ["L1"], "defs": ["Helper"]}}}},
+            "implies": {"Exclusion": {"facts": ["L2"]}}
+        }))
+        .expect("hints");
+        let skeleton = print("Mutex", &theorem, &variables());
+        let release = skeleton.text("MutexProofStepRelease").expect("a step");
+        assert!(
+            release.contains("<1> USE Assumptions, L0 DEF TypeOK, Inv\n"),
+            "{release}"
+        );
+        assert!(
+            release.contains("<1>2. Owner'\n  BY L1 DEF Release, Owner, TypeOK, Helper\n"),
+            "{release}"
+        );
+        assert!(
+            release.contains("<1>3. LockHeld'\n  BY DEF Release, LockHeld, TypeOK\n"),
+            "{release}"
+        );
+        let acquire = skeleton.text("MutexProofStepAcquire").expect("a step");
+        assert!(!acquire.contains("L1"), "{acquire}");
+        let top = skeleton.text("MutexProof").expect("a top");
+        assert!(top.contains("BY Assumptions, L2 DEF Inv, TypeOK, Owner, LockHeld, Exclusion\n"));
+    }
+}
