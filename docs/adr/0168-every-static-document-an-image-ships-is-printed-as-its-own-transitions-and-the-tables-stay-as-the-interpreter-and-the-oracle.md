@@ -603,6 +603,56 @@ set below) and keeps the form stage 2 took: the run of `CompiledRun` and the who
   driven side by side. ADR 0076's bound already counts every transition a microstep takes, and a test holds it for
   two regions that raise on one event.
 
+##### Stage 3, as built (2026-12-02)
+
+Recorded as built, before its measurement; it states no verdict. It departs from the design above in nothing it
+fixes, and adds what the design left to the code.
+
+- **The plan.** `ConfiguredPlan::of` (`sce-build/src/effect_plan/configured.rs`) computes over the document's
+  tables, by Appendix D's procedures and each set a `u128`: what each atomic state asks for each event, in the order
+  asked and cut after the first candidate with no guard; every transition a selection can enable, with its exit
+  scope and its entry (`TransitionEntry`: nothing, fixed, or a `<history>`'s, its default and its part above the
+  parent); the ordered pairs of transitions two atomic states active together can enable for one event whose
+  domains meet, and which of the two wins; each `<history>`'s record mask and its restore steps; and
+  isInFinalState of each compound state and `<parallel>` as groups of bits, every group met. It refuses by name
+  (`RefusedConfiguration`, through `OutsideClass::Configuration`): `TooWide`, `HistoryBelowSource`,
+  `HistoryAmongTargets` and `UnfixedDefault`. A `<history>`'s default content is judged as content of its
+  parent's, by the function that judges the rest.
+- **Masks.** The generator prints each set as a literal of the integer it chose. An empty set prints nothing, so no
+  value is ever tested against a mask of zero.
+- **Selection.** One `match` on the event; each atomic state that answers it is one test of its bit and a labelled
+  block of its candidates, the first whose guard holds joining the run's `Enabled` set. The conflict relation is
+  printed as a `match` on the pair only when it has a pair.
+- **Exit and entry sets.** `sce_exit_set` tests the bit of each state with something to run, last first; before a
+  state's function runs, the states of the set after it are cleared, so the bit set is the engine's configuration at
+  that point, and the set is cleared whole after the last. `sce_enter_set` tests them first first; before a state's
+  function runs, the states of the set up to it are set. So a `<final>`'s entry asks `is_state_in_final_state` of
+  the `<parallel>` it may complete over the configuration the engine has there. The function a state's entry runs is
+  its `<onentry>`, its `<initial>` content when its bit is in the default set, its invocations deferred, and then,
+  when the `<history>`'s bit is owed, each history's default content (`sce_history_N`), as Appendix D's
+  enterStates orders them.
+- **History.** `sce_record` sets each record whose parent's bit is in the exit set from the configuration before the
+  first exit. A transition to a `<history>` whose record is empty takes its default entry and owes its content; one
+  with a record enters what `sce_restore_N` reads from it below the parent and the fixed part above.
+- **The current state** is the first active atomic state of the subtree of the first effective target of the last
+  transition with targets: the lowest bit of the configuration masked by that subtree and the atomic states. For a
+  restored `<history>` the mask is every state below its parent, whose first active atomic state lies in the subtree
+  of the first state recorded. A top-level `<final>` entered ends the run there and exits every active state.
+- **The snapshot** of a static data model's machine, `get_active_states` and the run's `is_active` and
+  `is_state_in_final_state` read the one bit set. The state type answers its bit by its discriminant and
+  isInFinalState by the plan's groups (`ConfiguredStates`).
+- **What does not change.** A document with neither a `<parallel>` nor a `<history>` is planned by
+  `EffectPlan::of`, unchanged, and every addition to the templates is under `configured`, so its printed text is
+  the same. No committed tree holds a document of the configured class.
+- **The proof.** `sce-build/tests/the_effect_plan_does_what_the_class_walker_does.rs` runs the plan as the printed
+  body runs it and holds it to the general walk for every configuration and records reachable from the start (up to
+  512 of them for one document), every event and every answer of the guards asked (a sample past ten guards), on
+  the journal, the done events raised (a `<parallel>`'s among them), the configuration, the records, the current
+  state and the end. `tests/integration/static_class/{regions_step_together,region_preempts_leaving,
+  parallel_completes,history_restores,history_in_region}` are driven in both forms, compared after every call on
+  their active states besides what stage 2 compares. ADR 0076's bound already sums every transition of a microstep;
+  two tests hold it for two regions raising on one event and for an internal event both regions take.
+
 ### 4. Backends
 
 The Rust backend is first, where the consumer measures. The C11 backend, which already prints its selection as code,
