@@ -122,41 +122,68 @@ for fixture in "${QUEUE_FIXTURES[@]}"; do
         --go-module-prefix "$GO_MODULE_PREFIX" >/dev/null
 done
 
+# Generate the documents named as ONE document set and lay out what it writes as
+# Go requires, one package to a directory. `orchestrate` compiles a set and
+# writes every file into one directory; each file is moved into the directory
+# its own `package` clause names, which is the document's snake-cased name and
+# the directory its importers' import line names below GO_MODULE_PREFIX
+# (`forge_unit_dir` in sce-build/src/forge/generator.rs). The file's name is
+# the generator's (sce-build/src/go_file_name.rs shifts one Go would read as a
+# build target), so it is never spelled here. A document of the set the run
+# wrote no package for is refused by name.
+generate_go_set() {
+    local stage="$OUT_DIR/.set-stage"
+    rm -rf "$stage"
+    mkdir -p "$stage"
+    local documents=()
+    local document
+    for document in "$@"; do
+        documents+=(--forge "$document")
+    done
+    "$SCE_CODEGEN" orchestrate \
+        "${documents[@]}" \
+        --language go \
+        --output-dir "$stage" \
+        --go-module-prefix "$GO_MODULE_PREFIX" >/dev/null
+    local written package
+    while IFS= read -r -d '' written; do
+        package="$(awk '$1 == "package" { print $2; exit }' "$written")"
+        if [[ -z "$package" ]]; then
+            echo "error: $written declares no package" >&2
+            exit 1
+        fi
+        mkdir -p "$OUT_DIR/$package"
+        mv "$written" "$OUT_DIR/$package/"
+    done < <(find "$stage" -maxdepth 1 -type f -name '*.go' -print0)
+    rm -rf "$stage"
+    local name
+    for document in "$@"; do
+        name="$(basename "$document" .scxml)"
+        if [[ ! -d "$OUT_DIR/$name" ]]; then
+            echo "error: the set wrote no package for $document" >&2
+            exit 1
+        fi
+    done
+}
+
 # The broadcast-log kind's fixtures (ADR 0062): three logs and the two elements
 # they store. A log is generated from its document SET and never alone, because a
 # slot is sized from the element document's largest encoded size, which only the
 # set compile reads (a single-document `generate` of a log is refused, naming
-# what is missing). `orchestrate` compiles the set and writes every file into one
-# directory, and a Go package is a directory, so the set is written to a staging
-# directory under the tree and each file is moved into the package that is named
-# like it, the layout `generate` gives the fixtures above. They assert no
-# numerical oracle value, so the catalog does not list them;
-# broadcast_log_generated_test.go compiles them against the runtime and uses the
-# logs.
+# what is missing). They assert no numerical oracle value, so the catalog does
+# not list them; broadcast_log_generated_test.go compiles them against the
+# runtime and uses the logs.
 BROADCAST_LOG_FIXTURES=(
     broadcast_log_conformance_event
     broadcast_log_conformance_record
     broadcast_log_conformance_literal
     broadcast_log_conformance_bounded
 )
-BROADCAST_LOG_STAGE="$OUT_DIR/.broadcast-log-stage"
-rm -rf "$BROADCAST_LOG_STAGE"
-mkdir -p "$BROADCAST_LOG_STAGE"
 broadcast_log_documents=()
 for fixture in "${BROADCAST_LOG_FIXTURES[@]}"; do
-    broadcast_log_documents+=(--forge "$RESOURCE_DIR/$fixture.scxml")
+    broadcast_log_documents+=("$RESOURCE_DIR/$fixture.scxml")
 done
-"$SCE_CODEGEN" orchestrate \
-    "${broadcast_log_documents[@]}" \
-    --language go \
-    --output-dir "$BROADCAST_LOG_STAGE" \
-    --go-module-prefix "$GO_MODULE_PREFIX" >/dev/null
-for fixture in "${BROADCAST_LOG_FIXTURES[@]}"; do
-    pkg_dir="$OUT_DIR/$fixture"
-    mkdir -p "$pkg_dir"
-    mv "$BROADCAST_LOG_STAGE/$fixture.go" "$pkg_dir/$fixture.go"
-done
-rm -rf "$BROADCAST_LOG_STAGE"
+generate_go_set "${broadcast_log_documents[@]}"
 
 # The logs over elements whose codec asks its caller for what its wire form does
 # not carry (ADR 0062, "Caller inputs are part of the element"): a flag input,
@@ -164,9 +191,8 @@ rm -rf "$BROADCAST_LOG_STAGE"
 # backend's conformance lane, so they are in
 # tests/forge/conformance/broadcast_log_context/ and not in the resources, whose
 # documents the generated trees' source hash reads. They are generated as one set,
-# like the logs above, and each file is moved into the package that is named like
-# it. broadcast_log_context_generated_test.go compiles them against the runtime and
-# uses the two logs.
+# like the logs above. broadcast_log_context_generated_test.go compiles them
+# against the runtime and uses the two logs.
 BROADCAST_LOG_CONTEXT_DIR="$REPO_ROOT/tests/forge/conformance/broadcast_log_context"
 BROADCAST_LOG_CONTEXT_FIXTURES=(
     broadcast_log_conformance_flagged_event
@@ -176,23 +202,22 @@ BROADCAST_LOG_CONTEXT_FIXTURES=(
     broadcast_log_conformance_choice
     broadcast_log_conformance_chosen
 )
-rm -rf "$BROADCAST_LOG_STAGE"
-mkdir -p "$BROADCAST_LOG_STAGE"
 broadcast_log_context_documents=()
 for fixture in "${BROADCAST_LOG_CONTEXT_FIXTURES[@]}"; do
-    broadcast_log_context_documents+=(--forge "$BROADCAST_LOG_CONTEXT_DIR/$fixture.scxml")
+    broadcast_log_context_documents+=("$BROADCAST_LOG_CONTEXT_DIR/$fixture.scxml")
 done
-"$SCE_CODEGEN" orchestrate \
-    "${broadcast_log_context_documents[@]}" \
-    --language go \
-    --output-dir "$BROADCAST_LOG_STAGE" \
-    --go-module-prefix "$GO_MODULE_PREFIX" >/dev/null
-for fixture in "${BROADCAST_LOG_CONTEXT_FIXTURES[@]}"; do
-    pkg_dir="$OUT_DIR/$fixture"
-    mkdir -p "$pkg_dir"
-    mv "$BROADCAST_LOG_STAGE/$fixture.go" "$pkg_dir/$fixture.go"
-done
-rm -rf "$BROADCAST_LOG_STAGE"
+generate_go_set "${broadcast_log_context_documents[@]}"
+
+# A log and its element named with endings Go reads as build targets (`_linux`,
+# `_arm`), which the generator writes to files named `<name>_.go`: the set the
+# layout above is held to, since a file name spelled from the document's would
+# miss both. Go-only, so they live beside this script.
+# broadcast_log_target_named_generated_test.go compiles both packages and uses the
+# log.
+TARGET_NAMED_DIR="$SCRIPT_DIR/target_named"
+generate_go_set \
+    "$TARGET_NAMED_DIR/broadcast_log_target_named_arm.scxml" \
+    "$TARGET_NAMED_DIR/broadcast_log_target_named_linux.scxml"
 
 # Render the test harness itself from the shared template.
 "$SCE_CODEGEN" generate-conformance \

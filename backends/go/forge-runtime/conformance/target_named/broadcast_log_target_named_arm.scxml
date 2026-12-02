@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The element of `broadcast_log_target_named_linux`: a codec whose name ends in a
+  GOARCH (`arm`). Go reads the end of a file's name as a build constraint, so the
+  generator writes it to `broadcast_log_target_named_arm_.go`
+  (sce-build/src/go_file_name.rs), and generate.sh lays each file a set writes in
+  the package its own `package` clause names rather than spelling the file name
+  from the document's. Go-only: no other backend reads a file's name.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       sce:kind="codec" sce:default-endian="little" name="broadcast_log_target_named_arm">
+  <datamodel>
+    <data id="sensor_id" sce:type="uint8" sce:byte="0" sce:bit-size="8"/>
+    <data id="value" sce:type="uint16" sce:byte="1" sce:bit-size="16"/>
+  </datamodel>
+</scxml>

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  A broadcast log whose name ends in a GOOS (`linux`), over an element whose name
+  ends in a GOARCH (`broadcast_log_target_named_arm`). A log is generated from its
+  document set, so generate.sh compiles the two together and lays out what the set
+  writes; broadcast_log_target_named_generated_test.go compiles both packages and
+  uses the log. One producer, wait-free, a retention of three.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       xmlns:sce="http://sce.dev/ext"
+       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+       xsi:schemaLocation="http://sce.dev/ext sce-forge.xsd"
+       sce:kind="broadcast-log"
+       name="broadcast_log_target_named_linux"
+       version="1.0">
+  <sce:element-type>broadcast_log_target_named_arm</sce:element-type>
+  <sce:producers>one</sce:producers>
+  <sce:progress>wait-free</sce:progress>
+  <sce:retention entries="3"/>
+</scxml>
