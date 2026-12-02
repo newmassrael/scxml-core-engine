@@ -69,7 +69,7 @@ pub mod toolchain;
 pub mod traces;
 pub mod verdicts;
 
-pub use error::FormalError;
+pub use error::{FormalError, MemoryLimit};
 
 /// A fresh directory under the system's temporary directory, removed when the
 /// value is dropped: TLC writes its state files beside the module it reads, so

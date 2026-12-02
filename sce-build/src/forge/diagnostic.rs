@@ -3270,6 +3270,16 @@ pub enum DiagnosticCode {
     /// replayed none of the suite's paths (docs/adr/0156, D16).
     #[serde(rename = "formal/no-paths")]
     FormalNoPaths,
+    /// A module of a theorem that takes a formula on trust (an `OMITTED`
+    /// step, an `AXIOM`, or an `ASSUME` outside the theorem's assumptions
+    /// module), which `sce-codegen formal theorems` refuses before tlapm runs
+    /// (docs/adr/0179, D4).
+    #[serde(rename = "formal/proof-unsound")]
+    FormalProofUnsound,
+    /// An obligation of a theorem tlapm did not prove: failed, not attempted,
+    /// left unfinished, or a proof missing or omitted (docs/adr/0179, D4).
+    #[serde(rename = "formal/proof-incomplete")]
+    FormalProofIncomplete,
     // ── Type parameters of a generic document (docs/adr/0166) ──
     /// A parameter declared by a document of a kind that takes none
     /// (docs/adr/0166, D1).
@@ -4845,6 +4855,8 @@ pub const ALL_DIAGNOSTIC_CODES: &[DiagnosticCode] = {
         FormalIsolation,
         FormalPropertyRefused,
         FormalNoPaths,
+        FormalProofUnsound,
+        FormalProofIncomplete,
         // ADR 0166, D1 to D3 and D6: a generic's declarations and arguments
         TypeParamKindNotParametric,
         TypeParamUnknownParameter,
@@ -5243,6 +5255,7 @@ impl DiagnosticCode {
             FormalIsolation => Some("ADR 0115 D11"),
             FormalPropertyRefused => Some("ADR 0115 D15"),
             FormalNoPaths => Some("ADR 0156 D16"),
+            FormalProofUnsound | FormalProofIncomplete => Some("ADR 0179 D4"),
 
             // ── Type parameters of a generic document (docs/adr/0166) ──
             TypeParamKindNotParametric | TypeParamUnknownParameter | TypeParamParameterUnused => {
@@ -6729,6 +6742,8 @@ impl DiagnosticCode {
             | FormalIsolation
             | FormalPropertyRefused
             | FormalNoPaths
+            | FormalProofUnsound
+            | FormalProofIncomplete
             | TypeParamKindNotParametric
             | TypeParamUnknownParameter
             | TypeParamParameterUnused
@@ -7425,6 +7440,8 @@ impl DiagnosticCode {
             FormalIsolation => "formal/isolation",
             FormalPropertyRefused => "formal/property-refused",
             FormalNoPaths => "formal/no-paths",
+            FormalProofUnsound => "formal/proof-unsound",
+            FormalProofIncomplete => "formal/proof-incomplete",
             TypeParamKindNotParametric => "type-param/kind-not-parametric",
             TypeParamUnknownParameter => "type-param/unknown-parameter",
             TypeParamParameterUnused => "type-param/parameter-unused",
@@ -22439,8 +22456,10 @@ mod tests {
                 "formal/tool-out-of-memory",
                 FormalError::OutOfMemory {
                     tool: "TLC".into(),
-                    heap_mb: 2458,
-                    direct_mb: 1229,
+                    limit: crate::formal::MemoryLimit::Jvm {
+                        heap_mb: 2458,
+                        direct_mb: 1229,
+                    },
                 },
                 r#"{"v":1,"id":"fnv1a:58884e64ff7b97f5","code":"formal/tool-out-of-memory","stage":"formal","spec":"ADR 0146 D1","message":"TLC ran out of the memory the judge gave it (2458 megabytes of heap, 1229 off the heap), so the run judged nothing: give the judge more with --memory","actual":"-Xmx2458m -XX:MaxDirectMemorySize=1229m"}"#,
             ),
@@ -22475,6 +22494,22 @@ mod tests {
                     why: vec!["the machine has no written transition, so no row is a goal".into()],
                 },
                 r#"{"v":1,"id":"fnv1a:0ae74e939c75149d","code":"formal/no-paths","stage":"formal","spec":"ADR 0156 D16","message":"turnstile_properties.scxml: no path is run: the machine has no written transition, so no row is a goal","actual":"turnstile_properties.scxml"}"#,
+            ),
+            (
+                "formal/proof-unsound",
+                FormalError::ProofUnsound {
+                    manifest: "docs/formal/models.json".into(),
+                    findings: vec!["MutexLemmas.tla:7: OMITTED".into()],
+                },
+                r#"{"v":1,"id":"fnv1a:fe332824c262ad92","code":"formal/proof-unsound","stage":"formal","spec":"ADR 0179 D4","message":"docs/formal/models.json: 1 thing(s) a proof takes on trust: MutexLemmas.tla:7: OMITTED","actual":"docs/formal/models.json"}"#,
+            ),
+            (
+                "formal/proof-incomplete",
+                FormalError::ProofIncomplete {
+                    manifest: "docs/formal/models.json".into(),
+                    failures: vec!["MutexProofStepAcquire, theorem StepAcquire, step <1>2 (line 12): failed".into()],
+                },
+                r#"{"v":1,"id":"fnv1a:0539e2f96d328ef3","code":"formal/proof-incomplete","stage":"formal","spec":"ADR 0179 D4","message":"docs/formal/models.json: 1 obligation(s) of a theorem are not proved: MutexProofStepAcquire, theorem StepAcquire, step <1>2 (line 12): failed","actual":"docs/formal/models.json"}"#,
             ),
         ]
     }
@@ -24002,6 +24037,10 @@ mod tests {
             // The repair is a machine with a row a path can take, an exploration
             // that reaches one, or a lane's runs recorded: no candidate list.
             | FormalNoPaths
+            // The repair is a proof that takes nothing on trust, or a lemma and
+            // a hint where a cell does not discharge: no candidate list.
+            | FormalProofUnsound
+            | FormalProofIncomplete
             // docs/adr/0166: the repair of each is the author's (which
             // parameter to declare, use or give an argument): no candidate list.
             | TypeParamKindNotParametric
@@ -24971,6 +25010,7 @@ mod tests {
                 | FormalToolOutOfMemory
                 | FormalNoTranslation | FormalIsolation | FormalPropertyRefused
                 | FormalNoPaths
+                | FormalProofUnsound | FormalProofIncomplete
                 | TypeParamKindNotParametric | TypeParamUnknownParameter
                 | TypeParamParameterUnused | TypeParamAlgorithmParamContract
                 | TypeParamArgumentMissing | TypeParamArgumentUnknown
@@ -25206,9 +25246,9 @@ mod tests {
         }
         assert_eq!(
             ALL_DIAGNOSTIC_CODES.len(),
-            628,
+            630,
             "ALL_DIAGNOSTIC_CODES has duplicates or missing entries — \
-             expected 628 distinct variants to match the DiagnosticCode \
+             expected 630 distinct variants to match the DiagnosticCode \
              enum. When a commit adds or removes a variant, update this \
              count in the same commit and follow the variant checklist: \
              SCE_ERROR_CONTRACT.md plus the acceptance-doc appendix \
@@ -26169,6 +26209,10 @@ pub fn anchor_carriage(code: DiagnosticCode, pipeline: Pipeline) -> AnchorCarria
             // a suite's replays are judged over files: no statechart this harness
             // drives.
             | FormalNoPaths
+            // The judge of theorems reads a models manifest and TLA+ modules,
+            // no statechart this harness drives.
+            | FormalProofUnsound
+            | FormalProofIncomplete
             // docs/adr/0166: a generic's declarations and an import's arguments,
             // read on forge documents; a statechart refuses a declaration at
             // its root, which no anchored statechart writes yet.
