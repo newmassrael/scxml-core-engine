@@ -7,6 +7,7 @@
   because ADR 0169, "Every document carries the proof obligations its generator derives ...", took that number, and
   revised to depend on it (section "Review", "Reconciled with ADR 0169").
 - Date: 2026-11-29
+- Amended 2026-12-02: ten decisions order step 2 needed, D1's example among them (section "Amended in order step 2").
 - The record ADR 0156 D7 calls for ("New record, which amends ADR 0115 D10 and D13"), in the division ADR 0169 and this
   record agreed on 2026-11-29: ADR 0169 decides what a seam means to a proof (D10, a seam's result is havoc within its
   contract; D11, a deployment is thin when every property it claims holds under havoc seams; D12, the contract is
@@ -427,3 +428,100 @@ and is renumbered 0170. Taken here: D5 is the completeness condition of the harn
 and its code is `formal/seam-harness-incomplete`; ADR 0169's fixed points of the contract are in D1 (type and range,
 declared failures, `<sce:returns within>` owned by the contract, `error.seam.contract` and `error.seam.timeout` at
 the boundary, the abstract state as the model's external resource); D6 lists the declared seams for ADR 0169 D14.
+
+## Amended in order step 2 (2026-12-02)
+
+Order step 2 met questions this record leaves open, and one place where its text and the language it names disagree.
+Each is decided here by the owner's standing rule for this line of records (the most long-term correct structure,
+textbook in its foundations, general, never a workaround), with the source each rests on.
+
+1. **D1's example is written in the language D1 names.** ADR 0115 D10's language has strict equality only (`==` is
+   refused as `expression/strict-equality`), names an enumeration's value as `<alias>.<variant>`, and binds every name a
+   document uses from another by `<sce:import>`. A result's type is therefore a type of the one type grammar
+   (`enum:<alias>`) and the enumeration is imported. D1's example reads, as `sce:std/link/link_tx.scxml`:
+
+   ```xml
+   <scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+          sce:kind="seam" name="link_tx" version="1.0">
+     <sce:import kind="enum" src="sce:std/link/tx_result.scxml" as="tx_result"/>
+     <sce:import kind="enum" src="sce:std/seam/init_outcome.scxml" as="init_outcome"/>
+     <sce:world>
+       <sce:handle name="frame_buffer"/>
+       <sce:world-state>
+         <sce:field name="sent" type="bytes[64]" initial=""/>
+       </sce:world-state>
+       <sce:call name="transmit" result="enum:tx_result">
+         <sce:param name="bytes" type="bytes[64]"/>
+         <sce:ensure cond="result === tx_result.sent ? sent === bytes : sent === old(sent)"/>
+       </sce:call>
+     </sce:world>
+     <sce:state>
+       <sce:field name="open" type="bool" initial="true"/>
+     </sce:state>
+     <sce:init result="enum:init_outcome">
+       <sce:fails outcome="refused"/>
+     </sce:init>
+     <sce:operation name="tx" result="enum:tx_result">
+       <sce:param name="frame" type="bytes[64]"/>
+       <sce:require cond="open"/>
+       <sce:ensure cond="result === tx_result.sent ? world.sent === frame : world.sent === old(world.sent)"/>
+     </sce:operation>
+   </scxml>
+   ```
+
+   A document's name is the stem of its file (every forge kind's), so the library's first seam is
+   `sce:std/link/link_tx.scxml`, named `link_tx` as D1's example names it, and its generated names are D2's
+   (`LinkTx`, `LinkTxWorld`, `link_tx_init`): one name per seam across a consumer's units. "`sce:std/link/tx`"
+   elsewhere in this record means this document, and the later link seams are `link_rx` and `link_lend`.
+2. **The bounded types and how each is written.** A field of the abstract state or of the world state, a parameter
+   and a result are of `bool`, a fixed-width integer, `enum:<alias>`, `bytes[N]`, or a fixed array of the first
+   three, written in the type grammar's own form for a list of exactly `N` elements, `list<T>[N..N]` (ADR 0086,
+   section 15). A handle is `handle:<name>` or `optional<handle:<name>>`, and stands only in a world call's
+   parameters and result: the world gives it and takes it back, and no contract reads it (D1). Any other type is
+   refused when the document is read, `validation/seam-type-unbounded` (exit 3), whose message lists the admitted
+   types. "A record of both" as an operation's result is not admitted by this step: no seam of order steps 2 to 4
+   returns one, and it is admitted, with the contract's access to its fields, by the step whose seam first does
+   (`link_lend`'s `take`, order step 5); until then it is refused by the same code.
+3. **An initial value is a literal of its field's type**, as D1's example writes them: `true` or `false`, a
+   decimal integer in the type's range, a variant's name, a list of `N` such literals separated by commas, and for
+   `bytes[N]` the empty byte string alone. A byte string is a value a contract only copies, slices and compares, so
+   it names no constant, as data independence requires of every value it explores over a small domain (Wolper, POPL
+   1986): a byte string literal and the reading of one byte (`b[i]`) are refused in a contract
+   (`expression/unsupported-construct`).
+4. **Names in a contract.** A world call's contract reads its parameters, `result` and the world state's fields by
+   their names, as D1's example does; an operation's contract reads its parameters, `result`, the abstract state's
+   fields by their names and the world state's as `world.<field>`; the init's reads its parameters, `result` and
+   `world.<field>`. A parameter or a field named `result`, `world` or `old`, two names of one scope alike, and a
+   handle and a field of one name are refused, `validation/seam-name-taken`. A copy is stated as an equality of
+   the value after with the value copied; the slice `slice(b, from, to)` is the bytes of `b` from `from` up to
+   `to`, counted from 0, and `len(b)` its length.
+5. **`old(e)`** is the value of `e` when the operation was called (Meyer, "Object-Oriented Software Construction",
+   2nd ed., 1997, the `old` of a postcondition; Leavens et al., JML's `\old`): admitted in a postcondition alone, of
+   one argument, never nested and never of `result`; refused elsewhere by `expression/unsupported-construct`. A
+   precondition is evaluated before the call, so `old` has nothing to name there.
+6. **Declared failures and the init's success.** `<sce:fails outcome>` names a variant of the result's enumeration,
+   and a result that is no enumeration declares none (`validation/seam-outcome-undeclared`). The init's result is an
+   enumeration whose variants but one are declared failures: that one is the success `Ok(Self)` stands for in D2,
+   and an init with none or more than one such variant is refused (`validation/seam-init-success`).
+7. **`<sce:returns within>`** is a duration as a timer writes one (`us`, `ms`, `s`, `m`), held as microseconds.
+8. **An algorithm's `<sce:ensure>`** is written inside `<sce:signature>`, after its parameters and its return, and
+   reads the parameters, `result` (the return) and `old(e)`. It is a contract the generated code does not
+   execute (ADR 0115 D10): it is typed when the document is read, carried by the model, and judged by the checks
+   that read contracts.
+9. **The lanes.** The interface of D2 is generated for Rust and C11, the languages of the checkers D4 names (Kani,
+   CBMC); every other backend reads and checks a seam document and refuses to generate it by name
+   (`generate/unsupported-feature`), as ADR 0164 D13 refuses an inductive document. The standard library holds
+   documents of such kinds, so the library is a promise to each backend for the kinds it generates: a standard
+   document is generated by the backends of its kind, and refused by name by every other.
+10. **The contract module's bounds.** `bytes[N]` is explored over a byte domain of two values (D4) and lengths up to
+    `min(N, MaxBytesLength)`, and a fixed-width integer over `IntValues` intersected with its type's range, both
+    constants of the run's configuration: `2^(N+1)` strings for `N = 64` is no state space TLC enumerates. The run
+    holds within those bounds, as ADR 0169 D10 says a havoc seam's verdict holds within what it explores, and the
+    bounds are the run's to raise (Jackson, "Software Abstractions", MIT Press 2006, the small scope hypothesis;
+    Andoni, Daniliuc, Khurshid and Marinov, "Evaluating the small scope hypothesis", 2003). The module is
+    `<Seam>.tla` (`LinkTx.tla`): its variables are `state` and `world`, records of the fields; `Init` is the
+    declared initial values with the init's postcondition on success; each operation is an action whose enabling
+    condition is its precondition, which chooses its result and the fields its postcondition names (outside
+    `old`) and leaves every other field `UNCHANGED` (the frame condition, Borgida, Mylopoulos and Reiter 1995). The
+    run checks no property and no deadlock: it is the reachable table D4 reads, written by TLC's `-dump dot` and
+    read by `formal::quantities::tlc_graph`.
