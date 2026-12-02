@@ -242,14 +242,19 @@ impl<'a> Printer<'a> {
     }
 
     /// One step of a case split by the actions: an `ASSUME` for an action
-    /// with parameters, a `CASE` for one without, proved by the action's
-    /// theorem.
+    /// with parameters, a `CASE` for one without, proved by the step's own
+    /// hypotheses and the action's theorem.
+    ///
+    /// The proof of a named step does not see that step's `ASSUME` or `CASE`
+    /// until it cites the step by its name (TLAPS 1.6 keeps the hypotheses of a
+    /// named step hidden in its own proof), so every step of the split cites
+    /// its label first.
     fn case_of(label: &str, action: &Action, goal: &str, by: &str) -> String {
         if action.params.is_empty() {
-            format!("{label}. CASE {}\n  BY {by}\n", action.name)
+            format!("{label}. CASE {}\n  BY {label}, {by}\n", action.name)
         } else {
             format!(
-                "{label}. {}\n  BY {by}\n",
+                "{label}. {}\n  BY {label}, {by}\n",
                 Self::assume_step(&[], action, goal)
             )
         }
@@ -345,11 +350,17 @@ impl<'a> Printer<'a> {
     /// A proof by a hint over the defaults: `BY` the assumptions and the
     /// hint's facts, `DEF` `defs` and the hint's definitions.
     fn by_hint(&self, hint: &Hint, defs: &[&str]) -> String {
+        let (facts, defs) = self.hinted(hint, defs);
+        cited("BY", &facts, &defs)
+    }
+
+    /// The facts and the definitions of [`Self::by_hint`]'s proof.
+    fn hinted<'h>(&'h self, hint: &'h Hint, defs: &[&'h str]) -> (Vec<&'h str>, Vec<&'h str>) {
         let mut facts = self.assumed();
         facts.extend(strs(&hint.facts));
         let mut all = defs.to_vec();
         all.extend(strs(&hint.defs));
-        cited("BY", &facts, &all)
+        (facts, all)
     }
 
     fn top(&self) -> String {
@@ -407,13 +418,12 @@ impl<'a> Printer<'a> {
             next = spec.next,
             vars = spec.vars
         ));
-        out.push_str(&self.split(&step_goal, &stutter, Theorem::step_theorem, {
-            let mut defs = every_part.clone();
-            defs.extend(strs(&theorem.hints.stuttering.defs));
-            let mut facts = self.assumed();
-            facts.extend(strs(&theorem.hints.stuttering.facts));
-            cited("BY", &facts, &defs)
-        }));
+        out.push_str(&self.split(
+            &step_goal,
+            &stutter,
+            Theorem::step_theorem,
+            self.hinted(&theorem.hints.stuttering, &every_part),
+        ));
 
         // Inv => P, for each property.
         for property in &theorem.implies {
@@ -469,7 +479,7 @@ impl<'a> Printer<'a> {
                 &goal,
                 &stutter,
                 Theorem::refinement_theorem,
-                self.by_hint(&hints.stuttering, &[promise_vars.as_str()]),
+                self.hinted(&hints.stuttering, &[promise_vars.as_str()]),
             ));
             out.push_str(&format!(
                 "\nTHEOREM Refinement == {} => {promise_spec}\n  BY SpecInv, InitRef, StepRef, PTL DEF {}, {promise_spec}\n",
@@ -482,14 +492,14 @@ impl<'a> Printer<'a> {
 
     /// The case split of `[Next]_vars` toward `goal`: one step per action,
     /// proved by its theorem (`theorem_of` names it), the stuttering step
-    /// `stutter` proved by `stuttering`, and `QED` by the definitions of
-    /// `Next` and `vars`.
+    /// `stutter` proved by its own hypothesis and the facts and definitions
+    /// `stuttering`, and `QED` by the definitions of `Next` and `vars`.
     fn split(
         &self,
         goal: &str,
         stutter: &str,
         theorem_of: fn(&str) -> String,
-        stuttering: String,
+        stuttering: (Vec<&str>, Vec<&str>),
     ) -> String {
         let spec = &self.theorem.spec;
         let mut out = String::new();
@@ -503,7 +513,14 @@ impl<'a> Printer<'a> {
             ));
         }
         let cases = actions.len() + 1;
-        out.push_str(&format!("<1>{cases}. CASE {stutter}\n  {stuttering}\n"));
+        let label = format!("<1>{cases}");
+        let (facts, defs) = stuttering;
+        let mut cites = vec![label.as_str()];
+        cites.extend(facts);
+        out.push_str(&format!(
+            "{label}. CASE {stutter}\n  {}\n",
+            cited("BY", &cites, &defs)
+        ));
         out.push_str(&format!(
             "<1>{}. QED\n  BY {} DEF {}, {}\n",
             cases + 1,
@@ -598,9 +615,9 @@ mod tests {
              <1>4. QED\n  BY <1>1, <1>2, <1>3 DEF Inv\n\n\
              THEOREM StepInv == Inv /\\ [Next]_vars => Inv'\n\
              <1> SUFFICES ASSUME Inv, [Next]_vars PROVE Inv'\n  OBVIOUS\n\
-             <1>1. ASSUME NEW p \\in Procs, Acquire(p) PROVE Inv'\n  BY StepAcquire\n\
-             <1>2. ASSUME NEW p \\in Procs, Release(p) PROVE Inv'\n  BY StepRelease\n\
-             <1>3. CASE UNCHANGED <<pc, lock>>\n  BY Assumptions DEF Inv, TypeOK, Owner, LockHeld\n\
+             <1>1. ASSUME NEW p \\in Procs, Acquire(p) PROVE Inv'\n  BY <1>1, StepAcquire\n\
+             <1>2. ASSUME NEW p \\in Procs, Release(p) PROVE Inv'\n  BY <1>2, StepRelease\n\
+             <1>3. CASE UNCHANGED <<pc, lock>>\n  BY <1>3, Assumptions DEF Inv, TypeOK, Owner, LockHeld\n\
              <1>4. QED\n  BY <1>1, <1>2, <1>3 DEF Next, vars\n\n\
              THEOREM InvImpliesExclusion == Inv => Exclusion\n  \
              BY Assumptions DEF Inv, TypeOK, Owner, LockHeld, Exclusion\n\n\
@@ -681,8 +698,18 @@ mod tests {
              <1>1. QED\n  BY DEF Acquire, P!Next, P!vars\n"
         ), "{step}");
         let top = skeleton.text("MutexProof").expect("a top");
-        assert!(top.contains("<1>3. CASE Tick\n  BY StepTick\n"), "{top}");
-        assert!(top.contains("<1>3. CASE Tick\n  BY RefStepTick\n"), "{top}");
+        assert!(
+            top.contains("<1>3. CASE Tick\n  BY <1>3, StepTick\n"),
+            "{top}"
+        );
+        assert!(
+            top.contains("<1>3. CASE Tick\n  BY <1>3, RefStepTick\n"),
+            "{top}"
+        );
+        assert!(
+            top.contains("<1>4. CASE UNCHANGED <<pc, lock>>\n  BY <1>4, Assumptions DEF P!vars\n"),
+            "{top}"
+        );
         assert!(top.contains(
             "THEOREM Refinement == Spec => P!Spec\n  BY SpecInv, InitRef, StepRef, PTL DEF Spec, P!Spec\n"
         ));
