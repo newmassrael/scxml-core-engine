@@ -48,6 +48,13 @@ impl<T: Any, const N: usize> Any for [T; N] {
     }
 }
 
+/// The marker a body generic over its world holds the world's type by.
+impl<T> Any for core::marker::PhantomData<T> {
+    fn any() -> Self {
+        core::marker::PhantomData
+    }
+}
+
 impl<T: Any> Any for Option<T> {
     fn any() -> Self {
         if kani::any() {

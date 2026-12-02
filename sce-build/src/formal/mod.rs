@@ -30,6 +30,8 @@
 //! - [`seam_model`]: the contract module of a seam, its promise as a TLA+
 //!   module whose reachable states TLC writes as a harness's table
 //!   (docs/adr/0170, D4).
+//! - [`seam_rule`]: the completeness condition of a seam's Rust body, read
+//!   of the crate as the toolchain expands it (docs/adr/0170, D5).
 //! - [`document_jani`]: the same document's second encoding, a JANI model
 //!   Storm reads, written from the same tables (ADR 0119, D2).
 //! - [`tla_value`]: the values of TLA+ as TLC prints them, read into one
@@ -86,6 +88,7 @@ pub mod quantities;
 pub mod replay;
 pub mod schedules;
 pub mod seam_model;
+pub mod seam_rule;
 pub mod storm;
 pub mod theorems;
 pub mod tla_lex;
