@@ -406,6 +406,12 @@ const UNFILTERABLE_GATES: &[&str] = &[
     // wherever it is written, so a filter over today's fixtures names the
     // documents already known to agree.
     "the_class_walker_runs_as_the_general_interpreter_does",
+    // Asks `git ls-files` for every tracked `*.scxml` and holds the effect
+    // plan of each document of the compiled class to the class walker over
+    // every pair of a state and an event. A document enters the class by its
+    // shape, wherever it is written, so a filter over today's fixtures names
+    // the documents already known to agree.
+    "the_effect_plan_does_what_the_class_walker_does",
     // Asks `git ls-files` for every decision record under `docs/adr/` and
     // refuses a number two records carry or a title that reads another
     // number. The record that breaks it is the next one written, and no lane
