@@ -45,13 +45,16 @@
 //! starts a microstep that enqueues nothing, no eventless microstep, which
 //! can follow it, enqueues anything, and no guard of a transition with an
 //! event can fail, its microstep and the eventless ones after it add nothing.
-//! A microstep is judged by the content it can run: the transition's own, and
-//! the `<onexit>`, `<onentry>`, `<initial>` and `<history>` default content
-//! of every state below the transition's domain, whether that microstep exits
-//! or enters it or not, which can only overcount; and the `done.state` events
-//! and the `<donedata>` errors of a `<final>` it can enter
-//! (`Tree::entered`), since a `<final>` raises them as it is entered and a
-//! microstep that only exits one raises neither.
+//! A microstep is judged by the content it can run: the transition's own; the
+//! `<onexit>` of every state below the transition's domain, any of which can
+//! be active and exited; and the `<onentry>`, `<initial>` and `<history>`
+//! default content, the `done.state` events and the `<donedata>` errors only
+//! of the states it can enter (`Tree::entered`: its targets and the states
+//! up to the domain, what lies below a target, which a default entry or a
+//! history's record can enter, and every region of a `<parallel>` among
+//! them). A state below the domain that the microstep only exits runs none of
+//! its entry content. Both sets hold Appendix D's exit and entry sets, so the
+//! count can only overcount.
 //!
 //! Where a dequeued event's microstep enqueues more, under the same two
 //! conditions on the eventless microsteps and the guards, the queue is still
@@ -1066,15 +1069,18 @@ impl<'m> Analysis<'m> {
     }
 
     /// What a microstep that takes `transition`, written in `source`, can put
-    /// on the internal queue: its content, the `<onexit>`, `<onentry>` and
-    /// `<initial>` content of every state below its domain
-    /// ([`Tree::transition_domain`]), which it can exit or enter, the default
-    /// content of a `<history>` of one of them or of the domain, and the
-    /// `done.state` events and the `<donedata>` errors of a `<final>` it can
-    /// enter ([`Tree::entered`]). Every state below the domain is counted,
-    /// entered or not, so the answer can only overcount. A transition with no
-    /// target exits and enters nothing. The events it names are gathered apart
-    /// from the document's and added to them.
+    /// on the internal queue, as Appendix D's microstep runs content: its
+    /// content; the `<onexit>` of every state below its domain
+    /// ([`Tree::transition_domain`]), any of which can be active and exited;
+    /// and, for the states it can enter ([`Tree::entered`]), their `<onentry>`
+    /// and `<initial>` content, the `done.state` events and the `<donedata>`
+    /// errors of a `<final>` among them, and the default content of a
+    /// `<history>` whose parent is among them or is the domain. A state below
+    /// the domain that it can only exit runs no entry content. Both sets hold
+    /// Appendix D's whatever the configuration, the records and the defaults
+    /// are, so the answer can only overcount. A transition with no target
+    /// exits and enters nothing. The events it names are gathered apart from
+    /// the document's and added to them.
     fn microstep_enqueues(
         &mut self,
         source: &str,
@@ -1114,31 +1120,43 @@ impl<'m> Analysis<'m> {
         let model = self.model;
         let tree = Tree::of(model);
         let domain = tree.transition_domain(source, &transition.targets);
+        // The exit set: any state below the domain can be active, and is
+        // exited with its `<onexit>`.
         let below = tree.below(domain);
         for id in &below {
             let Some(state) = model.states.get(*id) else {
                 continue;
             };
-            for block in state.on_entry_blocks.iter().chain(&state.on_exit_blocks) {
+            for block in &state.on_exit_blocks {
+                count = count.saturating_add(self.block(block)?);
+            }
+        }
+        // The entry set: only a state the microstep can enter runs its
+        // `<onentry>` and its `<initial>` content, and only a `<final>` it
+        // enters raises its `done.state` events and its `<donedata>` errors.
+        // A state it only exits runs none of them.
+        let entered = tree.entered(domain, &transition.targets);
+        for id in &entered {
+            let Some(state) = model.states.get(*id) else {
+                continue;
+            };
+            for block in &state.on_entry_blocks {
                 count = count.saturating_add(self.block(block)?);
             }
             count = count.saturating_add(self.block(&state.initial_transition_actions)?);
-        }
-        // A `<final>` raises its `done.state` events and its `<donedata>`
-        // errors as it is entered, and the microstep that only exits it raises
-        // neither.
-        for id in tree.entered(domain, &transition.targets) {
-            let Some(state) = model.states.get(id).filter(|state| state.is_final) else {
-                continue;
-            };
-            count = count.saturating_add(self.done_raised(state));
-            if let Some(data) = &state.donedata {
-                count = count.saturating_add(self.donedata(data));
+            if state.is_final {
+                count = count.saturating_add(self.done_raised(state));
+                if let Some(data) = &state.donedata {
+                    count = count.saturating_add(self.donedata(data));
+                }
             }
         }
+        // A `<history>`'s default content runs when the history is entered
+        // with no record: its parent is then entered, or is the domain the
+        // history is a target below.
         for history in model.history_states.values() {
             let parent = history.parent.as_str();
-            if domain == Some(parent) || below.contains(&parent) {
+            if domain == Some(parent) || entered.contains(&parent) {
                 count = count.saturating_add(self.block(&history.default_actions)?);
             }
         }
@@ -1319,6 +1337,51 @@ mod tests {
                 .expect("the state is added first")
                 .on_entry_blocks
                 .push(block);
+            self
+        }
+
+        fn exit(mut self, id: &str, block: Vec<Action>) -> Self {
+            self.model
+                .states
+                .get_mut(id)
+                .expect("the state is added first")
+                .on_exit_blocks
+                .push(block);
+            self
+        }
+
+        /// `id`'s `<initial>` transition runs `block`.
+        fn initial(mut self, id: &str, block: Vec<Action>) -> Self {
+            self.model
+                .states
+                .get_mut(id)
+                .expect("the state is added first")
+                .initial_transition_actions = block;
+            self
+        }
+
+        /// A `<history>` `id` of `parent`, of `kind` (`shallow` or `deep`),
+        /// whose default transition targets `default_target` and runs
+        /// `default_actions`.
+        fn history(
+            mut self,
+            id: &str,
+            parent: &str,
+            kind: &str,
+            default_target: &str,
+            default_actions: Vec<Action>,
+        ) -> Self {
+            self.model.history_states.insert(
+                id.to_string(),
+                crate::model::HistoryInfo {
+                    parent: parent.to_string(),
+                    history_type: kind.to_string(),
+                    default_target: default_target.to_string(),
+                    default_targets: vec![default_target.to_string()],
+                    default_actions,
+                    ..crate::model::HistoryInfo::default()
+                },
+            );
             self
         }
 
@@ -1692,8 +1755,8 @@ mod tests {
         assert_eq!(doc.bound(), chain(1, 1));
     }
 
-    /// A state below the domain of a transition on a raised event raises on
-    /// entry: the microstep can enqueue again, and nothing bounds the chain.
+    /// A state a transition on a raised event enters raises on entry: the
+    /// microstep can enqueue again, and nothing bounds the chain.
     #[test]
     fn a_raised_event_whose_microstep_can_raise_again_is_not_proven() {
         let doc = Doc::new()
@@ -1758,14 +1821,175 @@ mod tests {
         );
     }
 
+    /// A transition on a raised event that leaves the state whose `<onentry>`
+    /// raised it exits that state and does not enter it, so its microstep runs
+    /// none of that entry content: the event leads nowhere further, and the
+    /// queue holds the one the entry raised. The same transition back into
+    /// the state enters it again, and the event leads back to itself.
     #[test]
-    fn a_transition_on_a_raised_event_is_not_proven() {
-        let doc = Doc::new()
+    fn a_transition_on_a_raised_event_runs_the_entry_of_what_it_enters() {
+        let leaving = Doc::new()
             .state("a", None)
             .state("b", None)
             .entry("a", vec![raise("go")])
             .transition("a", on("go", "b", Vec::new()));
-        not_proven_because(&doc.bound(), "`go`");
+        assert_eq!(leaving.bound(), chain(1, 0));
+
+        let returning = Doc::new()
+            .state("a", None)
+            .state("b", None)
+            .entry("a", vec![raise("go")])
+            .transition("a", on("go", "a", Vec::new()));
+        not_proven_because(&returning.bound(), "`go`");
+    }
+
+    /// A microstep runs the `<onexit>` of what it exits, which may be any
+    /// state below its domain: `b`'s exit raises `y` in the microstep `x`
+    /// starts, and `y` leads nowhere further.
+    #[test]
+    fn the_exit_content_of_a_state_below_the_domain_is_counted() {
+        let doc = Doc::new()
+            .state("a", None)
+            .state("b", None)
+            .state("c", None)
+            .exit("b", vec![raise("y")])
+            .transition("a", on("go", "b", vec![raise("x")]))
+            .transition("b", on("x", "c", Vec::new()))
+            .transition("c", on("y", "", Vec::new()));
+        assert_eq!(
+            doc.bound(),
+            InternalQueueBound::Proven {
+                bound: 2,
+                case: ProvenCase::Cascade {
+                    per_microstep: 2,
+                    eventless_depth: 0,
+                    per_internal_event: 1,
+                    cascade_depth: 1,
+                },
+            }
+        );
+    }
+
+    /// A microstep into one region of a `<parallel>` enters every region,
+    /// so `r2a`'s entry raises `y` in it; `idle`, below the same domain,
+    /// is only exited, and its entry, which raised `x`, does not run again.
+    #[test]
+    fn a_microstep_into_a_parallel_enters_every_region_and_not_what_it_leaves() {
+        let doc = Doc::new()
+            .state("outer", None)
+            .state("idle", Some("outer"))
+            .parallel("p", Some("outer"))
+            .state("r1", Some("p"))
+            .state("r1a", Some("r1"))
+            .state("r2", Some("p"))
+            .state("r2a", Some("r2"))
+            .entry("idle", vec![raise("x")])
+            .entry("r2a", vec![raise("y")])
+            .transition("idle", on("x", "r1a", Vec::new()));
+        // `R`: the two entries and the `done.state.p` every `<parallel>` is
+        // counted for; `r`: `r2a`'s `y`, which no transition takes.
+        assert_eq!(
+            doc.bound(),
+            InternalQueueBound::Proven {
+                bound: 3,
+                case: ProvenCase::Cascade {
+                    per_microstep: 3,
+                    eventless_depth: 0,
+                    per_internal_event: 1,
+                    cascade_depth: 1,
+                },
+            }
+        );
+    }
+
+    /// A microstep that enters a compound state by default runs its
+    /// `<initial>` content: `b`'s raises `y`. `a`, which it exits, runs
+    /// no `<initial>` content again, so `a`'s `x` does not lead back to
+    /// itself.
+    #[test]
+    fn a_microstep_runs_the_initial_content_of_what_it_enters_alone() {
+        let doc = Doc::new()
+            .state("outer", None)
+            .state("a", Some("outer"))
+            .state("a1", Some("a"))
+            .state("b", Some("outer"))
+            .state("b1", Some("b"))
+            .initial("a", vec![raise("x")])
+            .initial("b", vec![raise("y")])
+            .transition("a1", on("x", "b", Vec::new()));
+        assert_eq!(
+            doc.bound(),
+            InternalQueueBound::Proven {
+                bound: 2,
+                case: ProvenCase::Cascade {
+                    per_microstep: 2,
+                    eventless_depth: 0,
+                    per_internal_event: 1,
+                    cascade_depth: 1,
+                },
+            }
+        );
+    }
+
+    /// A transition to a `<history>` enters what its record holds, or its
+    /// default: `room`, the default content's `y`, and any child of `room`
+    /// a shallow record can hold, `second`'s `z` among them, though the
+    /// default names `first`. `idle`, which it exits, does not run its
+    /// entry's `x` again. `R` is the three blocks, `r` is `y` and `z`.
+    #[test]
+    fn a_microstep_to_a_shallow_history_enters_what_its_record_can_hold() {
+        let doc = Doc::new()
+            .state("outer", None)
+            .state("idle", Some("outer"))
+            .state("room", Some("outer"))
+            .state("first", Some("room"))
+            .state("second", Some("room"))
+            .entry("idle", vec![raise("x")])
+            .entry("second", vec![raise("z")])
+            .history("room_h", "room", "shallow", "first", vec![raise("y")])
+            .transition("idle", on("x", "room_h", Vec::new()));
+        assert_eq!(
+            doc.bound(),
+            InternalQueueBound::Proven {
+                bound: 6,
+                case: ProvenCase::Cascade {
+                    per_microstep: 3,
+                    eventless_depth: 0,
+                    per_internal_event: 2,
+                    cascade_depth: 1,
+                },
+            }
+        );
+    }
+
+    /// A deep record can hold any state below the history's parent: `w2`,
+    /// below `wing`, whose default the history names, is among what the
+    /// microstep can enter, and `idle`, which it exits, is not.
+    #[test]
+    fn a_microstep_to_a_deep_history_enters_any_state_below_its_parent() {
+        let doc = Doc::new()
+            .state("outer", None)
+            .state("idle", Some("outer"))
+            .state("room", Some("outer"))
+            .state("wing", Some("room"))
+            .state("w1", Some("wing"))
+            .state("w2", Some("wing"))
+            .entry("idle", vec![raise("x")])
+            .entry("w2", vec![raise("z")])
+            .history("room_h", "room", "deep", "wing", vec![raise("y")])
+            .transition("idle", on("x", "room_h", Vec::new()));
+        assert_eq!(
+            doc.bound(),
+            InternalQueueBound::Proven {
+                bound: 6,
+                case: ProvenCase::Cascade {
+                    per_microstep: 3,
+                    eventless_depth: 0,
+                    per_internal_event: 2,
+                    cascade_depth: 1,
+                },
+            }
+        );
     }
 
     #[test]
@@ -2126,6 +2350,27 @@ mod tests {
             tree.entered(None, &["h".to_string()]),
             ["h_child", "h_parent"]
         );
+    }
+
+    /// A transition from a state to an ancestor of it exits and enters that
+    /// ancestor again, its domain lying above the ancestor. One from a state
+    /// to a state below it is given the domain above its source, as an
+    /// external transition's is: what it enters holds the source, which an
+    /// internal one, whose domain is the source, leaves active.
+    #[test]
+    fn a_transition_along_one_path_enters_what_lies_between_up_to_the_domain() {
+        let doc = Doc::new()
+            .state("top", None)
+            .state("c", Some("top"))
+            .state("s", Some("c"))
+            .state("t", Some("s"));
+        let tree = Tree::of(&doc.model);
+        let up = ["c".to_string()];
+        assert_eq!(tree.transition_domain("t", &up), Some("top"));
+        assert_eq!(tree.entered(Some("top"), &up), ["c", "s", "t"]);
+        let down = ["t".to_string()];
+        assert_eq!(tree.transition_domain("c", &down), Some("top"));
+        assert_eq!(tree.entered(Some("top"), &down), ["c", "s", "t"]);
     }
 
     /// A `<parallel>` completes once in a microstep; each region that is a

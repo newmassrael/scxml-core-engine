@@ -109,8 +109,16 @@ impl<'m> Tree<'m> {
     /// a target, which its default entry or a history's record can enter; and
     /// every state below a `<parallel>` among them, whose regions are entered
     /// together. Appendix D's entry set is among them whatever the defaults and
-    /// the records are, so what is counted over them can only overcount; what
-    /// the microstep exits and does not enter is not among them.
+    /// the records are: `computeEntrySet` enters each target's default
+    /// `<initial>` descendants, a `<history>` target's record (any child of its
+    /// parent, shallow, or any descendant, deep) or its default transition's
+    /// targets, which lie below the parent, and the states up to the domain
+    /// with every region of a `<parallel>` among them; a domain above the
+    /// real one (a transition whose targets lie below its source) only adds
+    /// the states between. So what is counted over them can only overcount;
+    /// what the microstep exits and does not enter is not among them. It is
+    /// the one answer to which states a microstep can enter, for every bound
+    /// that asks.
     pub(crate) fn entered(&self, domain: Option<&str>, targets: &[String]) -> Vec<&'m str> {
         let model = self.model;
         let mut entered: Vec<&'m str> = Vec::new();

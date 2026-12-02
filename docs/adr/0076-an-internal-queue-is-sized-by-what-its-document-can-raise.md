@@ -6,9 +6,9 @@
   `<send>`'s failed `<param>` each raise one `error.execution` and end their block, and the message is not sent
   (§scxml-4.9, §scxml-6.2), so a loop's count of such errors falls from its passes times its actions to one.
 - Amended by: ADR 0168 (stage 2, step 3, 2026-11-30): a depth is proven too where every transition that takes an
-  event the internal queue can hold starts a microstep that enqueues nothing (judged over every state below the
-  transition's domain), no eventless microstep enqueues anything and no guard of a transition with an event can fail,
-  since a dequeued internal event then adds nothing to the queue.
+  event the internal queue can hold starts a microstep that enqueues nothing (judged then over every state below the
+  transition's domain, and since 2026-12-03 as the last amendment says), no eventless microstep enqueues anything and
+  no guard of a transition with an event can fail, since a dequeued internal event then adds nothing to the queue.
 - Amended by: ADR 0168 (stage 2, step 4, 2026-12-02): a `<final>`'s done events and `<donedata>` errors are counted
   only in a microstep that can enter it; and where a dequeued internal event's microstep enqueues at most `r` more,
   along chains of at most `L` internal events each raised by the one before that never lead back to an earlier one,
@@ -19,6 +19,13 @@
   what the start of a macrostep raises; what its child sends `#_parent`, its `done.invoke` and an `autoforward` copy
   reach an external queue and are not counted. Any other `<invoke>`, and a `<finalize>` body, still leaves the depth
   unproven.
+- Amended (2026-12-03): a microstep is judged by the content Appendix D's microstep runs. Its transition's content
+  and the `<onexit>` of every state below its domain, any of which can be active and exited, count as before; the
+  `<onentry>`, `<initial>` and `<history>` default content counts only for the states it can enter, as the done
+  events and `<donedata>` errors already did: its targets and the states up to the domain, every state below a
+  target (a default entry, or what a `<history>`'s record holds: any child of its parent, shallow, or any state below
+  it, deep) and every region of a `<parallel>` among them. A state it only exits runs no entry content, so a
+  transition on a raised event that leaves the state whose `<onentry>` raised it no longer leads back to that event.
 - Amends: the per-document event-queue capacity (`<scxml sce:capacity>`, SCE Protocol-Synthesis
   RFC §synth-5-L item C3), ADR 0068 (the queues hold event numbers).
 - Evidence: the consumer's T2G client image, where each queue of a document that declares no

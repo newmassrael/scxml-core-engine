@@ -324,8 +324,9 @@ Recorded as built, before its measurement; it states no verdict.
   whose internal queue has no proven depth.
 - **The analysis widened.** ADR 0076 proved a depth only where no transition takes an event the internal queue can
   hold. It now proves one too where every transition that takes one starts a microstep that enqueues nothing (judged
-  over every state below the transition's domain), no eventless microstep enqueues anything and no guard of a
-  transition with an event can fail: the queue then holds what the microsteps before the first dequeue raised.
+  then over every state below the transition's domain; see step 4's depth analysis for the entry content), no
+  eventless microstep enqueues anything and no guard of a transition with an event can fail: the queue then holds
+  what the microsteps before the first dequeue raised.
 
 ##### Step 3, internal events and eventless transitions: measurement and verdict (2026-12-01)
 
@@ -397,11 +398,14 @@ Recorded as built, before its measurement; it states no verdict.
 - **The depth analysis.** ADR 0076's bound counts a `<final>`'s done events and `<donedata>` errors only in a
   microstep that can enter it (the states from a target up to the domain, every state below a target, and the
   regions of a `<parallel>` among them), so the transition that takes a done event and leaves its `<final>` enqueues
-  nothing. Where the microstep a dequeued internal event starts enqueues more, the queue is still bounded when what
-  those microsteps raise cannot lead back to an event before it: with `r` the most one dequeued event's microstep
-  enqueues (summed over every transition that takes it) and `L` the longest chain of internal events each raised by
-  the one before, the depth is `R x (1 + D) x r^L`, which for a chain of done events is `R x (1 + D)`. A chain that
-  can lead back is not proven. The eventless microsteps and the guards keep step 3's conditions.
+  nothing. Since 2026-12-03 the `<onentry>`, `<initial>` and `<history>` default content of a microstep is counted
+  over the same states, and only the `<onexit>` over every state below the domain, as Appendix D's microstep runs
+  them: a transition on a raised event that leaves the state whose `<onentry>` raised it enqueues nothing. Where the
+  microstep a dequeued internal event starts enqueues more, the queue is still bounded when what those microsteps
+  raise cannot lead back to an event before it: with `r` the most one dequeued event's microstep enqueues (summed
+  over every transition that takes it) and `L` the longest chain of internal events each raised by the one before,
+  the depth is `R x (1 + D) x r^L`, which for a chain of done events is `R x (1 + D)`. A chain that can lead back is
+  not proven. The eventless microsteps and the guards keep step 3's conditions.
 - **Still refused, by name.** `<donedata>` that can fail (`OutsideClass::DoneData`), content that can fail
   (`error.execution`), `<foreach>`, a raise or send of an error event, a send at once with no target, a send
   carrying data, a guard of an eventless transition that reads a payload, invocations (step 5), `<parallel>` and

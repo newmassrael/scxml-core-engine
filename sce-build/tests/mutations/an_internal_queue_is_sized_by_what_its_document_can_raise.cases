@@ -210,12 +210,28 @@ edit("sce-build/src/internal_queue_bound.rs",
                 1''')
 PY
 
-# A `<final>` a microstep only exits is counted as if entered: an overcount,
-# which keeps a done event's own transition from a depth.
-mutation_case "a final a microstep exits is counted as entered" <<'PY'
+# A state a microstep only exits is counted as if entered: an overcount, which
+# keeps a done event's own transition, and an internal event whose transition
+# leaves the state whose entry raised it, from a depth.
+mutation_case "a state a microstep exits is counted as entered" <<'PY'
 edit("sce-build/src/internal_queue_bound.rs",
-     r'''        for id in tree.entered(domain, &transition.targets) {''',
-     r'''        for id in below.iter().copied() {''')
+     r'''        let entered = tree.entered(domain, &transition.targets);''',
+     r'''        let entered = tree.below(domain);''')
+PY
+
+# Every state below a target is taken to be left out of the entry: a target's
+# default descendants and what a `<history>`'s record holds raise nothing.
+mutation_case "what lies below a target is not entered" <<'PY'
+edit("sce-build/src/bound_reading.rs",
+     r'''            subtrees.push(id.as_str());''',
+     r'''            let _ = id;''')
+PY
+
+# The default content of a `<history>` a microstep can enter is not counted.
+mutation_case "a history's default content is not counted" <<'PY'
+edit("sce-build/src/internal_queue_bound.rs",
+     r'''            if domain == Some(parent) || entered.contains(&parent) {''',
+     r'''            if (domain == Some(parent) || entered.contains(&parent)) && false {''')
 PY
 
 # The other regions of a `<parallel>` a microstep enters are not entered, so
@@ -234,12 +250,21 @@ edit("sce-build/src/internal_queue_bound.rs",
      r'''                if self.microstep_raises(id, eventless)? && false {''')
 PY
 
-# Only the transition's own content is judged: the states below its domain,
-# which it exits and enters, are not.
-mutation_case "the states a microstep exits and enters are not judged" <<'PY'
+# The states below the domain, which a microstep exits, are not judged: their
+# `<onexit>` content is taken to raise nothing.
+mutation_case "the states a microstep exits are not judged" <<'PY'
 edit("sce-build/src/internal_queue_bound.rs",
      r'''        let below = tree.below(domain);''',
      r'''        let below: Vec<&str> = Vec::new();''')
+PY
+
+# The states a microstep enters are not judged: their `<onentry>` and
+# `<initial>` content, their done events and a `<history>`'s default are
+# taken to raise nothing.
+mutation_case "the states a microstep enters are not judged" <<'PY'
+edit("sce-build/src/internal_queue_bound.rs",
+     r'''        let entered = tree.entered(domain, &transition.targets);''',
+     r'''        let entered: Vec<&str> = Vec::new();''')
 PY
 
 # The error events a counted site raises are not held, so a transition on
