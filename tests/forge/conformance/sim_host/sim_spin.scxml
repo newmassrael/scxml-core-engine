@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial -->
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael -->
+<!--
+  A machine of the simulation hosts' conformance kit (kit.json beside this
+  file; docs/adr/0178) that answers itself: each `spin` it takes sends it
+  another, so once a poster gives it the first it is never without a step to
+  take, and a host ends its run as a loop at the bound on a machine's own
+  steps.
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml"
+       version="1.0"
+       name="sim_spin"
+       initial="on"
+       datamodel="sce-static">
+  <state id="on">
+    <transition event="spin">
+      <send event="spin"/>
+    </transition>
+  </state>
+</scxml>

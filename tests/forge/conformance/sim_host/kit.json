@@ -1,0 +1,483 @@
+{
+  "about": "The conformance kit of the simulation hosts (docs/adr/0178, D8): every lane's host runs each deployment here under each run's seed or script and must write the run's schedule byte for byte (`schedule`, sce-sim-schedule.v1, laid out as docs/SCE_SIM_HOST.md section 7 fixes) and each machine's steps (`traces`: a JSON Lines file of the steps the machine's trace port was told, each on a line of its own as the run trace format of docs/adr/0115 D8 lays a step out). `generator` holds the vectors of SplitMix64, of a number below n and of pct's priorities and change points (docs/SCE_SIM_HOST.md sections 1 and 4); a 64-bit value is sixteen lowercase hexadecimal digits. A deployment lists its actors in the order the host numbers them, machines first, so a machine's actor number is the session a poster's input names; `capacity` is each machine's inbox, `start_ms` the instant the host's clock starts at, and each machine is the document beside this file it names, generated with the sce-static data model. A poster's inputs are events by name with no data, posted through the session's handle in the order listed. A run's `bounds` are those docs/SCE_SIM_HOST.md section 5 names (`steps`, `entries`, `time_ms`, `machine_steps`); one left out is none, and `machine_steps` is then 10000. A run gives a `strategy` or a `script`, a schedule whose entries the host replays. The schedule of a run under a strategy, replayed as a script under the run's bounds, must be written again with the strategy `{\"kind\": \"script\"}`, and with its end where that end is `quiescent`, `loop` or a bound of `steps` or `entries`, any other end being `script_end` (docs/SCE_SIM_HOST.md section 6), and each machine's trace the same. Every file a run names is under `fixtures/`, relative to this file.",
+  "version": 1,
+  "generator": {
+    "draws": [
+      {
+        "seed": "0000000000000000",
+        "draws": [
+          "e220a8397b1dcdaf",
+          "6e789e6aa1b965f4",
+          "06c45d188009454f",
+          "f88bb8a8724c81ec"
+        ]
+      },
+      {
+        "seed": "0000000000000001",
+        "draws": [
+          "910a2dec89025cc1",
+          "beeb8da1658eec67",
+          "f893a2eefb32555e",
+          "71c18690ee42c90b"
+        ]
+      },
+      {
+        "seed": "000000000000002a",
+        "draws": [
+          "bdd732262feb6e95",
+          "28efe333b266f103",
+          "47526757130f9f52",
+          "581ce1ff0e4ae394"
+        ]
+      },
+      {
+        "seed": "ffffffffffffffff",
+        "draws": [
+          "e4d971771b652c20",
+          "e99ff867dbf682c9",
+          "382ff84cb27281e9",
+          "6d1db36ccba982d2"
+        ]
+      },
+      {
+        "seed": "0123456789abcdef",
+        "draws": [
+          "157a3807a48faa9d",
+          "d573529b34a1d093",
+          "2f90b72e996dccbe",
+          "a2d419334c4667ec"
+        ]
+      }
+    ],
+    "below": [
+      {
+        "seed": "000000000000002a",
+        "n": "0000000000000002",
+        "values": [
+          "0000000000000001",
+          "0000000000000001",
+          "0000000000000000",
+          "0000000000000000",
+          "0000000000000000",
+          "0000000000000000"
+        ],
+        "draws": 6
+      },
+      {
+        "seed": "000000000000002a",
+        "n": "0000000000000003",
+        "values": [
+          "0000000000000001",
+          "0000000000000001",
+          "0000000000000000",
+          "0000000000000000",
+          "0000000000000001",
+          "0000000000000000"
+        ],
+        "draws": 6
+      },
+      {
+        "seed": "0000000000000007",
+        "n": "000000000000000a",
+        "values": [
+          "0000000000000007",
+          "0000000000000004",
+          "0000000000000006",
+          "0000000000000003",
+          "0000000000000004",
+          "0000000000000005"
+        ],
+        "draws": 6
+      },
+      {
+        "seed": "000000000000002a",
+        "n": "8000000000000001",
+        "values": [
+          "3dd732262feb6e94",
+          "5e4431fa3c80db05",
+          "4cf635ee9e9e2fa3",
+          "1e54d738297f77ad"
+        ],
+        "draws": 10
+      },
+      {
+        "seed": "0000000000000001",
+        "n": "0000000000000001",
+        "values": [
+          "0000000000000000",
+          "0000000000000000",
+          "0000000000000000"
+        ],
+        "draws": 0
+      }
+    ],
+    "pct": [
+      {
+        "seed": "0000000000000007",
+        "actors": 4,
+        "depth": 3,
+        "steps": 16,
+        "priorities": [
+          4,
+          5,
+          3,
+          6
+        ],
+        "change_points": [
+          12,
+          11
+        ],
+        "draws": 5
+      },
+      {
+        "seed": "000000000000002a",
+        "actors": 5,
+        "depth": 4,
+        "steps": 100,
+        "priorities": [
+          5,
+          6,
+          4,
+          8,
+          7
+        ],
+        "change_points": [
+          51,
+          63,
+          26
+        ],
+        "draws": 7
+      },
+      {
+        "seed": "0000000000000000",
+        "actors": 2,
+        "depth": 1,
+        "steps": 10,
+        "priorities": [
+          1,
+          2
+        ],
+        "change_points": [],
+        "draws": 1
+      }
+    ]
+  },
+  "deployments": [
+    {
+      "id": "two_machines_two_posters",
+      "capacity": 2,
+      "start_ms": 0,
+      "actors": [
+        {
+          "kind": "machine",
+          "document": "sim_door.scxml"
+        },
+        {
+          "kind": "machine",
+          "document": "sim_door.scxml"
+        },
+        {
+          "kind": "poster",
+          "inputs": [
+            {
+              "input": 0,
+              "session": 0,
+              "event": "go"
+            },
+            {
+              "input": 1,
+              "session": 1,
+              "event": "poke"
+            }
+          ]
+        },
+        {
+          "kind": "poster",
+          "inputs": [
+            {
+              "input": 2,
+              "session": 1,
+              "event": "go"
+            },
+            {
+              "input": 3,
+              "session": 0,
+              "event": "poke"
+            },
+            {
+              "input": 4,
+              "session": 0,
+              "event": "go"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "one_machine_that_answers_itself",
+      "capacity": 2,
+      "start_ms": 0,
+      "actors": [
+        {
+          "kind": "machine",
+          "document": "sim_spin.scxml"
+        },
+        {
+          "kind": "poster",
+          "inputs": [
+            {
+              "input": 0,
+              "session": 0,
+              "event": "spin"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "runs": [
+    {
+      "name": "uniform_seed_0",
+      "about": "Two posters race their posts to two machines; the last post of the second poster finds its session holding its capacity and the door refuses it as full.",
+      "deployment": "two_machines_two_posters",
+      "strategy": {
+        "kind": "uniform",
+        "seed": "0000000000000000"
+      },
+      "bounds": {},
+      "schedule": "fixtures/uniform_seed_0.schedule.json",
+      "traces": [
+        {
+          "actor": 0,
+          "steps": "fixtures/uniform_seed_0.actor0.steps.jsonl"
+        },
+        {
+          "actor": 1,
+          "steps": "fixtures/uniform_seed_0.actor1.steps.jsonl"
+        }
+      ]
+    },
+    {
+      "name": "uniform_seed_21",
+      "about": "The same deployment under another seed: a post decided while another post to its session is under way is offered the refusal as full the door did not give, and the draw takes it.",
+      "deployment": "two_machines_two_posters",
+      "strategy": {
+        "kind": "uniform",
+        "seed": "0000000000000015"
+      },
+      "bounds": {},
+      "schedule": "fixtures/uniform_seed_21.schedule.json",
+      "traces": [
+        {
+          "actor": 0,
+          "steps": "fixtures/uniform_seed_21.actor0.steps.jsonl"
+        },
+        {
+          "actor": 1,
+          "steps": "fixtures/uniform_seed_21.actor1.steps.jsonl"
+        }
+      ]
+    },
+    {
+      "name": "pct_seed_7",
+      "about": "The same deployment under pct(3, 16): the second poster holds the highest priority until the change points lower it.",
+      "deployment": "two_machines_two_posters",
+      "strategy": {
+        "kind": "pct",
+        "seed": "0000000000000007",
+        "depth": 3,
+        "steps": 16
+      },
+      "bounds": {},
+      "schedule": "fixtures/pct_seed_7.schedule.json",
+      "traces": [
+        {
+          "actor": 0,
+          "steps": "fixtures/pct_seed_7.actor0.steps.jsonl"
+        },
+        {
+          "actor": 1,
+          "steps": "fixtures/pct_seed_7.actor1.steps.jsonl"
+        }
+      ]
+    },
+    {
+      "name": "bound_of_four_steps",
+      "about": "The run of uniform_seed_0 ended at a bound of four actor steps, which it names.",
+      "deployment": "two_machines_two_posters",
+      "strategy": {
+        "kind": "uniform",
+        "seed": "0000000000000000"
+      },
+      "bounds": {
+        "steps": 4
+      },
+      "schedule": "fixtures/bound_of_four_steps.schedule.json",
+      "traces": [
+        {
+          "actor": 0,
+          "steps": "fixtures/bound_of_four_steps.actor0.steps.jsonl"
+        },
+        {
+          "actor": 1,
+          "steps": "fixtures/bound_of_four_steps.actor1.steps.jsonl"
+        }
+      ]
+    },
+    {
+      "name": "bound_of_fifteen_entries",
+      "about": "The run of uniform_seed_0 ended at a bound of fifteen entries, the last of them a time step, which it names.",
+      "deployment": "two_machines_two_posters",
+      "strategy": {
+        "kind": "uniform",
+        "seed": "0000000000000000"
+      },
+      "bounds": {
+        "entries": 15
+      },
+      "schedule": "fixtures/bound_of_fifteen_entries.schedule.json",
+      "traces": [
+        {
+          "actor": 0,
+          "steps": "fixtures/bound_of_fifteen_entries.actor0.steps.jsonl"
+        },
+        {
+          "actor": 1,
+          "steps": "fixtures/bound_of_fifteen_entries.actor1.steps.jsonl"
+        }
+      ]
+    },
+    {
+      "name": "bound_of_four_ms",
+      "about": "The run of uniform_seed_0 ended where its clock would move past a bound of four milliseconds to the delay its first machine armed, which it names.",
+      "deployment": "two_machines_two_posters",
+      "strategy": {
+        "kind": "uniform",
+        "seed": "0000000000000000"
+      },
+      "bounds": {
+        "time_ms": 4
+      },
+      "schedule": "fixtures/bound_of_four_ms.schedule.json",
+      "traces": [
+        {
+          "actor": 0,
+          "steps": "fixtures/bound_of_four_ms.actor0.steps.jsonl"
+        },
+        {
+          "actor": 1,
+          "steps": "fixtures/bound_of_four_ms.actor1.steps.jsonl"
+        }
+      ]
+    },
+    {
+      "name": "a_machine_that_answers_itself",
+      "about": "A machine whose every step sends itself the event it takes stays runnable, and the run ends as a loop at the bound on its own steps.",
+      "deployment": "one_machine_that_answers_itself",
+      "strategy": {
+        "kind": "uniform",
+        "seed": "0000000000000000"
+      },
+      "bounds": {
+        "machine_steps": 8
+      },
+      "schedule": "fixtures/a_machine_that_answers_itself.schedule.json",
+      "traces": [
+        {
+          "actor": 0,
+          "steps": "fixtures/a_machine_that_answers_itself.actor0.steps.jsonl"
+        }
+      ]
+    },
+    {
+      "name": "a_machine_step_before_any_post",
+      "about": "A script whose first entry is a step of a machine that has nothing to take is refused at that entry, by name.",
+      "deployment": "two_machines_two_posters",
+      "script": "fixtures/a_machine_step_before_any_post.script.json",
+      "bounds": {},
+      "schedule": "fixtures/a_machine_step_before_any_post.schedule.json",
+      "traces": [
+        {
+          "actor": 0,
+          "steps": "fixtures/a_machine_step_before_any_post.actor0.steps.jsonl"
+        },
+        {
+          "actor": 1,
+          "steps": "fixtures/a_machine_step_before_any_post.actor1.steps.jsonl"
+        }
+      ]
+    },
+    {
+      "name": "an_actor_the_deployment_has_not",
+      "about": "A script whose first entry is a step of a machine the deployment does not have is refused at that entry, by name.",
+      "deployment": "two_machines_two_posters",
+      "script": "fixtures/an_actor_the_deployment_has_not.script.json",
+      "bounds": {},
+      "schedule": "fixtures/an_actor_the_deployment_has_not.schedule.json",
+      "traces": [
+        {
+          "actor": 0,
+          "steps": "fixtures/an_actor_the_deployment_has_not.actor0.steps.jsonl"
+        },
+        {
+          "actor": 1,
+          "steps": "fixtures/an_actor_the_deployment_has_not.actor1.steps.jsonl"
+        }
+      ]
+    },
+    {
+      "name": "a_begin_through_the_other_door",
+      "about": "A script whose first entry begins the post a poster makes next, through the tree's directory where the poster posts through the session's handle, is refused at that entry, by name.",
+      "deployment": "two_machines_two_posters",
+      "script": "fixtures/a_begin_through_the_other_door.script.json",
+      "bounds": {},
+      "schedule": "fixtures/a_begin_through_the_other_door.schedule.json",
+      "traces": [
+        {
+          "actor": 0,
+          "steps": "fixtures/a_begin_through_the_other_door.actor0.steps.jsonl"
+        },
+        {
+          "actor": 1,
+          "steps": "fixtures/a_begin_through_the_other_door.actor1.steps.jsonl"
+        }
+      ]
+    },
+    {
+      "name": "a_refusal_as_full_the_door_did_not_offer",
+      "about": "A script that decides a post as refused as full where its session's inbox is empty and no other post to it is under way, so the promise allows only taking it, is refused at that entry, by name.",
+      "deployment": "two_machines_two_posters",
+      "script": "fixtures/a_refusal_as_full_the_door_did_not_offer.script.json",
+      "bounds": {},
+      "schedule": "fixtures/a_refusal_as_full_the_door_did_not_offer.schedule.json",
+      "traces": [
+        {
+          "actor": 0,
+          "steps": "fixtures/a_refusal_as_full_the_door_did_not_offer.actor0.steps.jsonl"
+        },
+        {
+          "actor": 1,
+          "steps": "fixtures/a_refusal_as_full_the_door_did_not_offer.actor1.steps.jsonl"
+        }
+      ]
+    },
+    {
+      "name": "time_before_anything_is_due",
+      "about": "A script whose first entry moves the clock while the posters have steps to take and nothing is due is refused at that entry, by name.",
+      "deployment": "two_machines_two_posters",
+      "script": "fixtures/time_before_anything_is_due.script.json",
+      "bounds": {},
+      "schedule": "fixtures/time_before_anything_is_due.schedule.json",
+      "traces": [
+        {
+          "actor": 0,
+          "steps": "fixtures/time_before_anything_is_due.actor0.steps.jsonl"
+        },
+        {
+          "actor": 1,
+          "steps": "fixtures/time_before_anything_is_due.actor1.steps.jsonl"
+        }
+      ]
+    }
+  ]
+}

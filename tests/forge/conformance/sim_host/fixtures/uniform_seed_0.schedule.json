@@ -1,0 +1,26 @@
+{
+  "format": "sce-sim-schedule",
+  "version": 1,
+  "deployment": "two_machines_two_posters",
+  "strategy": {"kind": "uniform", "seed": "0000000000000000"},
+  "entries": [
+    {"kind": "door", "actor": 3, "module": "InboxService", "action": "Begin", "args": {"session": 1, "input": 2, "door": "handle"}, "offered": {"actors": 2, "alternatives": 1}},
+    {"kind": "door", "actor": 2, "module": "InboxService", "action": "Begin", "args": {"session": 0, "input": 0, "door": "handle"}, "offered": {"actors": 2, "alternatives": 1}},
+    {"kind": "door", "actor": 3, "module": "InboxService", "action": "Post", "args": {"session": 1, "input": 2, "door": "handle", "outcome": "taken"}, "offered": {"actors": 2, "alternatives": 1}},
+    {"kind": "door", "actor": 2, "module": "InboxService", "action": "Post", "args": {"session": 0, "input": 0, "door": "handle", "outcome": "taken"}, "offered": {"actors": 3, "alternatives": 1}},
+    {"kind": "door", "actor": 3, "module": "InboxService", "action": "Begin", "args": {"session": 0, "input": 3, "door": "handle"}, "offered": {"actors": 4, "alternatives": 1}},
+    {"kind": "door", "actor": 2, "module": "InboxService", "action": "Begin", "args": {"session": 1, "input": 1, "door": "handle"}, "offered": {"actors": 4, "alternatives": 1}},
+    {"kind": "machine", "actor": 1, "module": "AppendixD", "action": "Macrostep", "args": {}, "offered": {"actors": 4, "alternatives": 1}, "told": [{"action": "Enter", "input": 2}]},
+    {"kind": "door", "actor": 3, "module": "InboxService", "action": "Post", "args": {"session": 0, "input": 3, "door": "handle", "outcome": "taken"}, "offered": {"actors": 3, "alternatives": 1}},
+    {"kind": "door", "actor": 3, "module": "InboxService", "action": "Begin", "args": {"session": 0, "input": 4, "door": "handle"}, "offered": {"actors": 3, "alternatives": 1}},
+    {"kind": "door", "actor": 3, "module": "InboxService", "action": "Post", "args": {"session": 0, "input": 4, "door": "handle", "outcome": "refused", "reason": "full"}, "offered": {"actors": 3, "alternatives": 1}},
+    {"kind": "door", "actor": 2, "module": "InboxService", "action": "Post", "args": {"session": 1, "input": 1, "door": "handle", "outcome": "taken"}, "offered": {"actors": 2, "alternatives": 1}},
+    {"kind": "machine", "actor": 0, "module": "AppendixD", "action": "Macrostep", "args": {}, "offered": {"actors": 2, "alternatives": 1}, "told": [{"action": "Enter", "input": 0}, {"action": "Enter", "input": 3}]},
+    {"kind": "machine", "actor": 1, "module": "AppendixD", "action": "Macrostep", "args": {}, "offered": {"actors": 2, "alternatives": 1}, "told": [{"action": "Enter", "input": 1}]},
+    {"kind": "machine", "actor": 0, "module": "AppendixD", "action": "Macrostep", "args": {}, "offered": {"actors": 1, "alternatives": 1}, "told": []},
+    {"kind": "time", "action": "Advance", "args": {"to_ms": 5}, "offered": {"actors": 0, "alternatives": 1}},
+    {"kind": "machine", "actor": 1, "module": "AppendixD", "action": "Macrostep", "args": {}, "offered": {"actors": 2, "alternatives": 1}, "told": [{"action": "Own"}]},
+    {"kind": "machine", "actor": 0, "module": "AppendixD", "action": "Macrostep", "args": {}, "offered": {"actors": 1, "alternatives": 1}, "told": [{"action": "Own"}]}
+  ],
+  "end": {"reason": "quiescent"}
+}

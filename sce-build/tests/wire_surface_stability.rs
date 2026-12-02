@@ -66,6 +66,7 @@ const JSON_SURFACES: &[&str] = &[
     "schemas/sce-formal-toolchain.v1.schema.json",
     "schemas/sce-formal-verdicts.v1.schema.json",
     "schemas/sce-formal-quantities.v1.schema.json",
+    "schemas/sce-sim-schedule.v1.schema.json",
 ];
 
 const XSD_SURFACES: &[&str] = &["schemas/sce-forge.xsd", "schemas/sce-forge-ext.xsd"];
@@ -352,6 +353,11 @@ const INSTANCE_VALIDATION: &[(&str, &str, &str)] = &[
         "a_record_validates_against_the_wire_schema",
         "sce-build/src/formal/verdicts.rs",
     ),
+    (
+        "schemas/sce-sim-schedule.v1.schema.json",
+        "every_schedule_the_kit_holds_validates_against_the_wire_schema",
+        "sce-build/tests/a_sim_schedule_is_held_to_its_wire_schema.rs",
+    ),
 ];
 
 /// Negative-case coverage: `(surface, test fn, file declaring it)`.
@@ -506,6 +512,11 @@ const NEGATIVE_VALIDATION: &[(&str, &str, &str)] = &[
         "schemas/sce-formal-verdicts.v1.schema.json",
         "the_verdicts_schema_rejects_what_the_judge_does_not_write",
         "sce-build/src/formal/verdicts.rs",
+    ),
+    (
+        "schemas/sce-sim-schedule.v1.schema.json",
+        "the_schedule_schema_rejects_what_no_host_writes",
+        "sce-build/tests/a_sim_schedule_is_held_to_its_wire_schema.rs",
     ),
 ];
 
@@ -716,6 +727,14 @@ const ATTRIBUTION_EXEMPT: &[(&str, &str, &str)] = &[
          run of SCE, so there is no SCE run to stamp; the judge that reads it \
          is named by the revision the repository pins.",
         "formal quantities manifest deliberately does",
+    ),
+    (
+        "schemas/sce-sim-schedule.v1.schema.json",
+        "compared byte for byte between the hosts of two lanes and between \
+         two runs of one seed; a stamp names the producer, which differs \
+         between the lanes, so two hosts that agree would write two \
+         schedules that differ.",
+        "sim schedule deliberately does",
     ),
 ];
 

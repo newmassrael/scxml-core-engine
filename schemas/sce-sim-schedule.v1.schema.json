@@ -1,0 +1,521 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/newmassrael/scxml-core-engine/blob/main/schemas/sce-sim-schedule.v1.schema.json",
+  "x-sce-schema-status": "pre-release",
+  "title": "SCE simulation schedule (wire schema v1)",
+  "description": "The schedule a lane's simulation host writes of every run it makes (docs/adr/0178, D3): the deployment it ran, where its choices came from (a seed under a strategy, or a script), one entry per step it took, each naming its kind, its actor, the promise or contract module whose action it is, the action and its arguments (D2), and how the run ended (D4). A schedule is also a script: a host replays its entries. Its text is laid out as docs/SCE_SIM_HOST.md section 7 fixes, so two lanes' schedules of one run are the same bytes, and the generator, the strategies and the order of draws are that document's. Authoritative producer is backends/c/sim/src/sim.c, the C11 host, held to the hosts' conformance kit (tests/forge/conformance/sim_host/kit.json). The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md for the shared policy.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "format",
+    "version",
+    "deployment",
+    "strategy",
+    "entries",
+    "end"
+  ],
+  "properties": {
+    "format": {
+      "const": "sce-sim-schedule"
+    },
+    "version": {
+      "description": "The version of this format. A reader that meets another refuses the file.",
+      "const": 1
+    },
+    "deployment": {
+      "description": "The id of the deployment the run ran: its documents, connectors and seams, and the order of its actors.",
+      "type": "string",
+      "minLength": 1
+    },
+    "strategy": {
+      "$ref": "#/definitions/Strategy"
+    },
+    "entries": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/Entry"
+      }
+    },
+    "end": {
+      "$ref": "#/definitions/End"
+    }
+  },
+  "definitions": {
+    "Seed": {
+      "description": "A 64-bit seed, as sixteen lowercase hexadecimal digits: a JSON number does not hold every 64-bit value.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{16}$"
+    },
+    "Count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "Strategy": {
+      "description": "Where the run's choices came from: a seed drawn under `uniform`, or under `pct` with its depth and its bound on steps (docs/SCE_SIM_HOST.md section 4), or a script, whose entries the run replayed.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "seed"
+          ],
+          "properties": {
+            "kind": {
+              "const": "uniform"
+            },
+            "seed": {
+              "$ref": "#/definitions/Seed"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "seed",
+            "depth",
+            "steps"
+          ],
+          "properties": {
+            "kind": {
+              "const": "pct"
+            },
+            "seed": {
+              "$ref": "#/definitions/Seed"
+            },
+            "depth": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "steps": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "const": "script"
+            }
+          }
+        }
+      ]
+    },
+    "Offered": {
+      "description": "What the step was chosen among: the actors runnable then (0 for time) and the alternatives of the actor that took it. A host writes it; a replay does not read it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "actors",
+        "alternatives"
+      ],
+      "properties": {
+        "actors": {
+          "$ref": "#/definitions/Count"
+        },
+        "alternatives": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "Told": {
+      "description": "What the door told the host during a machine's step, in order: an input the inbox held entered the external queue (`Enter`), an event of the machine's own entered it (`Own`), the machine's run ended (`End`). The actions of docs/formal/InboxService.tla of the same names; `Enter` there may take several at once.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "action",
+            "input"
+          ],
+          "properties": {
+            "action": {
+              "const": "Enter"
+            },
+            "input": {
+              "$ref": "#/definitions/Count"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "action"
+          ],
+          "properties": {
+            "action": {
+              "enum": [
+                "Own",
+                "End"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "DoorArgs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "session",
+        "input",
+        "door"
+      ],
+      "properties": {
+        "session": {
+          "description": "The actor number of the machine the input is posted to.",
+          "$ref": "#/definitions/Count"
+        },
+        "input": {
+          "description": "The input's number, as the deployment numbers it.",
+          "$ref": "#/definitions/Count"
+        },
+        "door": {
+          "description": "The door the post goes through (docs/adr/0147, D1): the handle of the session's own inbox, or the tree's directory by the session's id.",
+          "enum": [
+            "handle",
+            "addressed"
+          ]
+        },
+        "outcome": {
+          "enum": [
+            "taken",
+            "refused"
+          ]
+        },
+        "reason": {
+          "description": "Why the post was refused: InboxService.tla's `full`, `ended` or `unknown`.",
+          "enum": [
+            "full",
+            "ended",
+            "unknown"
+          ]
+        }
+      }
+    },
+    "Entry": {
+      "description": "One step of the run (docs/SCE_SIM_HOST.md sections 2 and 7).",
+      "oneOf": [
+        {
+          "description": "A machine's step: one drive of its engine at the external-event budget one.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "actor",
+            "module",
+            "action",
+            "args",
+            "offered",
+            "told"
+          ],
+          "properties": {
+            "kind": {
+              "const": "machine"
+            },
+            "actor": {
+              "$ref": "#/definitions/Count"
+            },
+            "module": {
+              "const": "AppendixD"
+            },
+            "action": {
+              "const": "Macrostep"
+            },
+            "args": {
+              "type": "object",
+              "additionalProperties": false,
+              "maxProperties": 0
+            },
+            "offered": {
+              "$ref": "#/definitions/Offered"
+            },
+            "told": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/Told"
+              }
+            }
+          }
+        },
+        {
+          "description": "A poster's door operation: the post of an input invoked (`Begin`) or decided (`Post`), actions of docs/formal/InboxService.tla (docs/adr/0178, D5). A `Post` names its outcome, and a refusal its reason; a `Begin` names neither.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "actor",
+            "module",
+            "action",
+            "args",
+            "offered"
+          ],
+          "properties": {
+            "kind": {
+              "const": "door"
+            },
+            "actor": {
+              "$ref": "#/definitions/Count"
+            },
+            "module": {
+              "const": "InboxService"
+            },
+            "action": {
+              "enum": [
+                "Begin",
+                "Post"
+              ]
+            },
+            "args": {
+              "$ref": "#/definitions/DoorArgs"
+            },
+            "offered": {
+              "$ref": "#/definitions/Offered"
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "action": {
+                    "const": "Begin"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "args": {
+                    "not": {
+                      "anyOf": [
+                        {
+                          "required": [
+                            "outcome"
+                          ]
+                        },
+                        {
+                          "required": [
+                            "reason"
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                }
+              },
+              "else": {
+                "properties": {
+                  "args": {
+                    "required": [
+                      "outcome"
+                    ],
+                    "oneOf": [
+                      {
+                        "properties": {
+                          "outcome": {
+                            "const": "taken"
+                          }
+                        },
+                        "not": {
+                          "required": [
+                            "reason"
+                          ]
+                        }
+                      },
+                      {
+                        "properties": {
+                          "outcome": {
+                            "const": "refused"
+                          }
+                        },
+                        "required": [
+                          "reason"
+                        ]
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "description": "Time: the clock moved to `to_ms`, the earliest due instant under a seed, or an instant no later than it under a script. The clock is the host's own, no actor's and no module's.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "action",
+            "args",
+            "offered"
+          ],
+          "properties": {
+            "kind": {
+              "const": "time"
+            },
+            "action": {
+              "const": "Advance"
+            },
+            "args": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "to_ms"
+              ],
+              "properties": {
+                "to_ms": {
+                  "$ref": "#/definitions/Count"
+                }
+              }
+            },
+            "offered": {
+              "$ref": "#/definitions/Offered"
+            }
+          }
+        },
+        {
+          "description": "The rows of docs/adr/0178 D2 whose hosts come in its later order steps: a link's delivery, loss, duplicate or reordering (LinkChannel.tla), a Mesh binding's network event, a world call's answer, a world's upcall and a host invocation's completion. Their modules, actions and arguments are fixed when each lands; no host writes them yet.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "actor",
+            "module",
+            "action",
+            "args",
+            "offered"
+          ],
+          "properties": {
+            "kind": {
+              "enum": [
+                "link",
+                "mesh",
+                "world_call",
+                "upcall",
+                "host_invocation"
+              ]
+            },
+            "actor": {
+              "$ref": "#/definitions/Count"
+            },
+            "module": {
+              "type": "string",
+              "minLength": 1
+            },
+            "action": {
+              "type": "string",
+              "minLength": 1
+            },
+            "args": {
+              "type": "object"
+            },
+            "offered": {
+              "$ref": "#/definitions/Offered"
+            }
+          }
+        }
+      ]
+    },
+    "End": {
+      "description": "How the run ended (docs/adr/0178, D3 and D4; docs/SCE_SIM_HOST.md section 5): no actor runnable and nothing due (`quiescent`); at a bound the test named, which is neither a pass nor a failure, or at the host's room for what one step tells (`told`, the step unwritten) (`bound`); a machine that kept itself runnable past the bound on its own steps (`loop`); a script entry not offered where it stood (`refused`, naming the entry and why); a script with no entry left (`script_end`); a machine that read the wall clock (`wall_clock`).",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "reason"
+          ],
+          "properties": {
+            "reason": {
+              "enum": [
+                "quiescent",
+                "script_end",
+                "wall_clock"
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "reason",
+            "bound",
+            "limit"
+          ],
+          "properties": {
+            "reason": {
+              "const": "bound"
+            },
+            "bound": {
+              "enum": [
+                "steps",
+                "entries",
+                "time_ms",
+                "told"
+              ]
+            },
+            "limit": {
+              "$ref": "#/definitions/Count"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "reason",
+            "actor",
+            "steps"
+          ],
+          "properties": {
+            "reason": {
+              "const": "loop"
+            },
+            "actor": {
+              "$ref": "#/definitions/Count"
+            },
+            "steps": {
+              "$ref": "#/definitions/Count"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "reason",
+            "entry",
+            "why"
+          ],
+          "properties": {
+            "reason": {
+              "const": "refused"
+            },
+            "entry": {
+              "$ref": "#/definitions/Count"
+            },
+            "why": {
+              "enum": [
+                "no_such_actor",
+                "actor_not_runnable",
+                "action_not_offered",
+                "outcome_not_offered",
+                "time_not_offered"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  }
+}

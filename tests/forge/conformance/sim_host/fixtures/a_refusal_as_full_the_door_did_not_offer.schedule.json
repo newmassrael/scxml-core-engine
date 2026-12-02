@@ -1,0 +1,10 @@
+{
+  "format": "sce-sim-schedule",
+  "version": 1,
+  "deployment": "two_machines_two_posters",
+  "strategy": {"kind": "script"},
+  "entries": [
+    {"kind": "door", "actor": 2, "module": "InboxService", "action": "Begin", "args": {"session": 0, "input": 0, "door": "handle"}, "offered": {"actors": 2, "alternatives": 1}}
+  ],
+  "end": {"reason": "refused", "entry": 1, "why": "outcome_not_offered"}
+}

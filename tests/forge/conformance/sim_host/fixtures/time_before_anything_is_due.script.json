@@ -1,0 +1,10 @@
+{
+  "format": "sce-sim-schedule",
+  "version": 1,
+  "deployment": "two_machines_two_posters",
+  "strategy": {"kind": "script"},
+  "entries": [
+    {"kind": "time", "action": "Advance", "args": {"to_ms": 5}, "offered": {"actors": 0, "alternatives": 1}}
+  ],
+  "end": {"reason": "script_end"}
+}
