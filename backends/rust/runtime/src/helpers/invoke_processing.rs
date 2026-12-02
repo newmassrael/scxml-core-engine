@@ -71,6 +71,18 @@ pub trait InvokingSession {
     /// [`EngineState::raise_external_with_meta`] does.
     fn raise_external_with_meta(&mut self, event: SessionEvent<Self>);
 
+    /// Raise `event`, an `error.*` event an invocation raised for this
+    /// session, with the `reason` and the `detail` it records, the event
+    /// built in this call's frame, as [`EngineState::raise_platform_error`]
+    /// builds it (docs/adr/0175, D8): the call the generated invocations raise
+    /// an error by.
+    fn raise_platform_error(
+        &mut self,
+        event: <Self::Policy as StatePolicy>::Event,
+        reason: crate::ErrorReason,
+        detail: &str,
+    );
+
     /// The clock a child started now reads, this session's own, as
     /// [`EngineState::clock`] answers.
     fn clock(&self) -> SceClock;
@@ -108,6 +120,10 @@ impl<P: StatePolicy> InvokingSession for EngineState<P> {
 
     fn raise_external_with_meta(&mut self, event: SessionEvent<Self>) {
         EngineState::<P>::raise_external_with_meta(self, event);
+    }
+
+    fn raise_platform_error(&mut self, event: P::Event, reason: crate::ErrorReason, detail: &str) {
+        EngineState::<P>::raise_platform_error(self, event, reason, detail);
     }
 
     fn clock(&self) -> SceClock {
