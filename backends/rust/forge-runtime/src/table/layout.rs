@@ -537,8 +537,8 @@ pub unsafe trait StatesList<Tag>: HoldsList<Tag> {
 /// [`Self::TABLE`] states the type: its offsets are the type's own
 /// (`core::mem::offset_of!`), the place at each offset has the type its row's
 /// form writes, and no field of the type is outside the table. The generated
-/// impl discharges the second with a `let` of type `fn(&Self) -> &P` per row
-/// and the third with an exhaustive destructure of `Self`; the size, the
+/// impl discharges the second with a call of [`place_is`] per row and the
+/// third with an exhaustive destructure of `Self`; the size, the
 /// alignment and the offsets are checked by [`CodecTable::new`] and
 /// [`Self::LAID_OUT`].
 ///
@@ -573,6 +573,16 @@ pub unsafe trait TableType: crate::__private::Sealed + Sized {
 /// A borrow of a frame of the lifetime `'f` is a valid value of every place of
 /// the type that its table writes as lent.
 pub unsafe trait TableLayout<'f>: TableType {}
+
+/// The check each row of a generated [`TableType::TABLE`] makes of its
+/// field's place: `place` reads the field of a value of `V`, and it is a
+/// `fn(&V) -> &P` only where the field is a `P`, the type the row's form
+/// writes. It does nothing when called; the check is that the call compiles.
+/// The place's type is a parameter here rather than the type of a binding, so
+/// no generated binding spells a function type around it, however deep it is
+/// (`clippy::type_complexity`).
+#[doc(hidden)]
+pub const fn place_is<V, P>(_place: fn(&V) -> &P) {}
 
 /// Check that `table` states a type of `size` bytes at `align`.
 const fn laid_out(table: &CodecTable, size: usize, align: usize) {

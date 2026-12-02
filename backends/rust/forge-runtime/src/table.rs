@@ -54,7 +54,7 @@ pub use self::entry::{
     ShownEntry, TableHook,
 };
 pub use self::layout::{
-    FrameBytes, FrameSlice, FrameText, LendsFor, Maybe, StatedContainer, StatedProfile,
+    place_is, FrameBytes, FrameSlice, FrameText, LendsFor, Maybe, StatedContainer, StatedProfile,
     StatedScalar, StatesBytes, StatesList, StatesStr, TableLayout, TableType,
 };
 pub use self::rows::{

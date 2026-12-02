@@ -5182,6 +5182,18 @@ mod tests {
             "{codec} is not read by the table of its value's layout"
         );
     }
+    // Each place a table states is checked by a call that names its type as a
+    // parameter, and not by a binding of a function type around it, which a
+    // deep place makes too complex a type to name (`clippy::type_complexity`).
+    for (file, code) in &files {
+        if code.contains("::sce_forge_runtime::table::TableType for") {
+            assert!(
+                code.contains("::sce_forge_runtime::table::place_is::<Self, ")
+                    && !code.contains("let _: fn(&Self) -> &"),
+                "{file} checks a place of its table by a binding of a function type"
+            );
+        }
+    }
     let code_of = |codec: &str| -> &str {
         files
             .iter()

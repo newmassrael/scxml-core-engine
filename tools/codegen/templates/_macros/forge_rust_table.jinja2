@@ -3,10 +3,13 @@
 {#- The table of a codec's value's layout (docs/adr/0180, D3): the rows the
     generator lowered from the codec's plan (`table.rows`), the sealed
     `TableType` that states them to the runtime's interpreter, and the
-    `TableLayout` a read of a frame asks besides. The `let`s of `TABLE` name
-    the type of each field's place (`table.places`), which its row's form
-    writes, and the destructure names every field, so a value that is not what
-    its table states is a build error where the table is made. `value_type` is
+    `TableLayout` a read of a frame asks besides. The calls of
+    `table::place_is` in `TABLE` name the type of each field's place
+    (`table.places`), which its row's form writes, as a parameter and not as
+    a binding of a function type, which a deep place makes too complex a type
+    to name (`clippy::type_complexity`); the destructure names every field, so
+    a value that is not what its table states is a build error where the table
+    is made. `value_type` is
     the value as the module names it, at the profile `S` where it takes one
     (`table.owned`). #}
 {%- macro layout(value_type, table, document) %}
@@ -24,14 +27,14 @@ impl{{ table.generics }} {{ value_type }}{{ table.args }} {
 impl{{ table.generics }} ::sce_forge_runtime::__private::Sealed for {{ value_type }}{{ table.args }} {}
 
 // SAFETY: each row's offset is its field's own (`offset_of!`), the place of
-// each field has the type its row's form writes, which the `let`s below name,
+// each field has the type its row's form writes, which the calls below name,
 // and every field is a row, which the destructure below names; the size and
 // the alignment are the type's own, which `CodecTable::new` and `LAID_OUT`
 // hold the table to.
 unsafe impl{{ table.generics }} ::sce_forge_runtime::table::TableType for {{ value_type }}{{ table.args }} {
     const TABLE: &'static ::sce_forge_runtime::table::CodecTable = {
 {% for place in table.places %}
-        let _: fn(&Self) -> &{{ place.ty }} = |v| &v.{{ place.id }};
+        ::sce_forge_runtime::table::place_is::<Self, {{ place.ty }}>(|v| &v.{{ place.id }});
 {% endfor %}
         let _: fn(&Self) = |v| {
             let Self { {% for place in table.places %}{{ place.id }}: _{% if not loop.last %}, {% endif %}{% endfor %} } = v;
