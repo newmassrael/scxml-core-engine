@@ -1771,6 +1771,12 @@ func (e *Engine[S, E]) beginTurn() bool {
 	}
 	e.turnNowMs = e.Clock().ElapsedMs()
 	e.inTurn = true
+	// docs/adr/0172, D2 and D3: the turn's sample is taken where its clock is
+	// read, from the same reading, so an input and `_x.now_ms` are as fixed for
+	// the turn as every deadline of it is.
+	if opener, ok := any(e.policy).(TurnOpener); ok {
+		opener.OpenTurn(e.turnNowMs)
+	}
 	return true
 }
 

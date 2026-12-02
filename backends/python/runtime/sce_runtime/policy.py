@@ -185,6 +185,17 @@ class StatePolicy(ABC, Generic[S, E]):
         default takes nothing: a statechart's transition has nothing to
         take."""
 
+    def open_turn(self, now_ms: int) -> None:
+        """docs/adr/0172, D2 and D3 — take the turn's sample as the engine
+        opens the turn: each input the host provides (`<data
+        sce:direction="in">`), asked once, and `now_ms`, the clock reading
+        every deadline of the turn is judged against, which `_x.now_ms`
+        reads. Every guard and expression of the turn reads that sample, so a
+        host act the turn performs cannot change what it reads. Called by the
+        call that opened the turn, never by a nested one. The default samples
+        nothing: a machine that declares no input and reads no instant has
+        nothing to sample."""
+
     @abstractmethod
     def execute_transition_content(
         self, state: S, transition_index: int, engine: "Engine[S, E]"

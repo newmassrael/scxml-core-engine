@@ -371,6 +371,21 @@ type TransitionTaker[S comparable, E comparable] interface {
 	TakeTransition(source S, transitionIndex int, engine *Engine[S, E])
 }
 
+// TurnOpener is a policy whose machine samples, as each turn opens, what the
+// turn reads of its host and of its clock (docs/adr/0172, D2 and D3): each input
+// its host provides (`<data sce:direction="in">`), asked once, and the instant
+// the turn opened at, which `_x.now_ms` reads. Every guard and expression of the
+// turn reads that sample, so a host act the turn performs cannot change what it
+// reads, and two guards of one turn never see two values. The engine hands it
+// the reading beginTurn took, by the call that opened the turn; a nested entry
+// point finds the sample taken. Every other policy samples nothing.
+type TurnOpener interface {
+	// OpenTurn takes the turn's sample. nowMs is the clock reading every
+	// deadline of the turn is judged against and every delay of it is measured
+	// from.
+	OpenTurn(nowMs int64)
+}
+
 // HistoryDefaultTargets implements Document.
 func (d PolicyDocument[S, E]) HistoryDefaultTargets(history HistoryID) []EntryTarget[S, HistoryID] {
 	return d.Policy.GetHistoryDefaultTargets(history)
