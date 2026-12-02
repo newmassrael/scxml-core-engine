@@ -145,6 +145,11 @@ sce_generated_tree_clear() {
 # any other tree; they are steps of their own because each runtime is a library
 # of its own, which no other step writes into.
 #
+# `link-runtime` follows them: the Link runtime's transmit side, the seam
+# `link_tx` and the enumerations it imports (docs/adr/0170, the amendment of
+# order step 3, item 12). The generator is not built from it either, so it is
+# set aside and settled as they are.
+#
 # The Rust test trees have no step: they are build outputs of the crates that
 # compile them (`build.rs`, docs/adr/0097 landing 1), and no checkout holds them.
 sce_regen_steps() {
@@ -155,6 +160,7 @@ sce_regen_steps() {
         runtime-python \
         runtime-swift \
         runtime-c \
+        link-runtime \
         kotlin-tests \
         kotlin-method-size \
         go-w3c \
@@ -227,6 +233,9 @@ sce_generated_trees() {
             ;;
         runtime-c)
             printf '%s\n' backends/c/runtime/include/sce/generated
+            ;;
+        link-runtime)
+            printf '%s\n' backends/rust/link-runtime/src/generated
             ;;
         kotlin-tests)
             printf '%s\n' \

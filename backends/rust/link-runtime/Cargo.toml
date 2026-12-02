@@ -9,7 +9,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
-description = "SCE Link trait surface for byte-stream link endpoints (SCE Protocol-Synthesis RFC §5.C). SCE owns the trait + StubLink test impl; per-OS impls (lwIP / tokio / QNX) live downstream as separate crates."
+description = "SCE Link surface for byte-stream link endpoints (SCE Protocol-Synthesis RFC §5.C): the receive side as the Link trait, the transmit side as the generated seam link_tx with its proved bodies and the Driver that runs them, and StubLink. Per-OS worlds (lwIP / tokio / QNX) live downstream as separate crates."
 
 [lib]
 name = "sce_link_runtime"
@@ -22,6 +22,12 @@ path = "src/lib.rs"
 default = ["std"]
 # When enabled, compiles the heap-backed `StubLink` test impl.
 std = []
+
+[dependencies]
+# The byte string of the seam `link_tx` (`LinkTxBytes64`, an Inline `SceBytes`),
+# which its generated interface names by this crate's own name. No allocator:
+# an Inline collection holds its bound in the value.
+sce-portable-bytes = { path = "../portable-bytes", default-features = false }
 
 [lints]
 workspace = true

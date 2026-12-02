@@ -4016,6 +4016,9 @@ dependencies = [
 [[package]]
 name = "sce-link-runtime"
 version = "0.1.0"
+dependencies = [
+ "sce-portable-bytes",
+]
 
 [[package]]
 name = "sce-mls-capi"
