@@ -20,6 +20,12 @@
 //! So every Go file name the generator derives from a document's name is made
 //! here, by [`go_file_name`], and nowhere else.
 //!
+//! The go tool also skips every file whose name begins with `_` or `.`
+//! (`go/build`'s `matchFile`), on every target: a document named `_draft`
+//! (or `.draft`, or `-draft`, which snake-casing writes as `_draft`) was a
+//! file no build read. That beginning is shifted as the ending is
+//! ([`GO_LEADING_SHIFT`]).
+//!
 //! The tokens are Go's own tables, `KnownOS` and `KnownArch` of
 //! `src/internal/syslist/syslist.go`, read from Go 1.24.2 ([`GO_SYSLIST_VERSION`];
 //! Go 1.25.10 holds the same two tables). Go never removes an entry ("Do not
@@ -83,6 +89,13 @@ pub const GO_KNOWN_ARCH: &[&str] = &[
     "wasm",
 ];
 
+/// What [`go_file_name`] writes before a stem whose file the go tool would
+/// skip. A digit: no name a document is written under in another backend (a
+/// Rust module, a Kotlin class, a C identifier) begins with one, so the stems
+/// the shift moves without need, those that begin `0_`, are names no document
+/// is given.
+pub const GO_LEADING_SHIFT: char = '0';
+
 /// What ends the stem of a Go test file: `go test` builds `<stem>_test.go` with
 /// the package's tests, and `go build` leaves it out.
 pub const GO_TEST_SUFFIX: &str = "_test";
@@ -110,6 +123,13 @@ pub fn go_reads_a_target_constraint(file_name: &str) -> bool {
         .is_some_and(|token| GO_KNOWN_OS.contains(token) || GO_KNOWN_ARCH.contains(token))
 }
 
+/// Whether the go tool skips `file_name` on every target: `go/build`'s
+/// `matchFile` leaves out a file whose name begins with `_` or `.` before it
+/// reads anything else of it.
+pub fn go_ignores_the_file(file_name: &str) -> bool {
+    file_name.starts_with(['_', '.'])
+}
+
 /// Whether the go tool reads `file_name` as a test of its package.
 pub fn go_reads_a_test_file(file_name: &str) -> bool {
     file_name.ends_with(&format!("{GO_TEST_SUFFIX}.go"))
@@ -131,7 +151,16 @@ pub fn go_reads_a_test_file(file_name: &str) -> bool {
 /// The escape is a SHIFT decided by the stem without its trailing underscores,
 /// as [`crate::forge::generator::go_local_spelling`]'s is: an author's own
 /// `codec_at_arm_` is `codec_at_arm__.go`, so no two stems meet in one name.
+///
+/// A name the go tool would skip, one that begins with `_` or `.` (or a stem
+/// that is empty, which leaves the suffix to begin the name), gets one
+/// [`GO_LEADING_SHIFT`] before the stem first: `_draft` is `0_draft.go`. That
+/// shift too is decided by the stem without its leading [`GO_LEADING_SHIFT`]s,
+/// so an author's own `0_draft` is `00_draft.go` and the two never meet; and
+/// the ending is then judged on the shifted stem, so `_arm` is `0_arm_.go`.
 pub fn go_file_name(stem: &str, suffix: &str) -> String {
+    let shifted = go_leading_shift(stem);
+    let stem = shifted.as_str();
     let named = |stem: &str| format!("{stem}{suffix}.go");
     let as_meant = |name: &str| {
         !go_reads_a_target_constraint(name)
@@ -141,6 +170,17 @@ pub fn go_file_name(stem: &str, suffix: &str) -> String {
         named(stem)
     } else {
         named(&format!("{stem}_"))
+    }
+}
+
+/// `stem` with one more [`GO_LEADING_SHIFT`] before it when, without its
+/// leading ones, it is empty or begins as a name the go tool skips.
+fn go_leading_shift(stem: &str) -> String {
+    let rest = stem.trim_start_matches(GO_LEADING_SHIFT);
+    if rest.is_empty() || go_ignores_the_file(rest) {
+        format!("{GO_LEADING_SHIFT}{stem}")
+    } else {
+        stem.to_string()
     }
 }
 
@@ -191,6 +231,11 @@ mod tests {
         assert!(!go_reads_a_target_constraint("x_test.go"));
         assert!(go_reads_a_test_file("x_test.go"));
         assert!(!go_reads_a_test_file("x_test_.go"));
+        assert!(go_ignores_the_file("_x.go"));
+        assert!(go_ignores_the_file(".x.go"));
+        assert!(go_ignores_the_file("_sm.go"));
+        assert!(!go_ignores_the_file("x_.go"));
+        assert!(!go_ignores_the_file("0_x.go"));
     }
 
     #[test]
@@ -227,6 +272,70 @@ mod tests {
         );
         assert_eq!(go_file_name("decode_test", ""), "decode_test_.go");
         assert_eq!(go_file_name("codec_at_arm_", ""), "codec_at_arm__.go");
+    }
+
+    /// Turns red where `go_file_name` leaves a stem's beginning as it is: the
+    /// go tool skips `_draft.go` on every target.
+    #[test]
+    fn a_name_the_go_tool_would_skip_is_shifted_at_its_start() {
+        assert_eq!(go_file_name("_draft", ""), "0_draft.go");
+        assert_eq!(go_file_name(".draft", ""), "0.draft.go");
+        assert_eq!(go_file_name("_draft", "_sm"), "0_draft_sm.go");
+        assert_eq!(go_file_name("_draft", GO_TEST_SUFFIX), "0_draft_test.go");
+        // An empty stem leaves the suffix to begin the name.
+        assert_eq!(go_file_name("", "_sm"), "0_sm.go");
+        assert_eq!(go_file_name("", ""), "0.go");
+        // The author's own `0_draft` is moved once more, so it meets nothing.
+        assert_eq!(go_file_name("0_draft", ""), "00_draft.go");
+        assert_eq!(go_file_name("0", ""), "00.go");
+        // A stem that begins `0` and then reads as Go builds it is kept.
+        assert_eq!(go_file_name("0x", ""), "0x.go");
+        // Both ends at once: the ending is judged on the shifted stem.
+        assert_eq!(go_file_name("_arm", ""), "0_arm_.go");
+        assert_eq!(go_file_name("_test", ""), "0_test_.go");
+    }
+
+    /// Every stem whose file the go tool would skip, beside the stems the
+    /// shift moves without need, with every suffix the generator writes, is a
+    /// name the go tool reads on every target, as a test exactly when it is
+    /// one; and no two stems meet in one name.
+    #[test]
+    fn every_beginning_the_go_tool_skips_is_kept_off_the_start_of_a_name() {
+        let suffixes = [
+            "",
+            GO_TEST_SUFFIX,
+            "_sm",
+            "_unsupported",
+            "_transition_function",
+        ];
+        let mut stems: Vec<String> = Vec::new();
+        for start in ["", "_", ".", "__", "0", "0_", "0.", "00_", "0x_", "x_"] {
+            for rest in ["", "draft", "arm", "draft_linux", "test", "_"] {
+                stems.push(format!("{start}{rest}"));
+            }
+        }
+        stems.sort();
+        stems.dedup();
+        for suffix in suffixes {
+            let mut seen: BTreeSet<String> = BTreeSet::new();
+            for stem in &stems {
+                let name = go_file_name(stem, suffix);
+                assert!(
+                    !go_ignores_the_file(&name),
+                    "{stem:?} with {suffix:?} is {name}, which the go tool skips"
+                );
+                assert!(
+                    !go_reads_a_target_constraint(&name),
+                    "{stem:?} with {suffix:?} is {name}, which Go builds on some targets only"
+                );
+                assert_eq!(
+                    go_reads_a_test_file(&name),
+                    suffix == GO_TEST_SUFFIX,
+                    "{stem:?} with {suffix:?} is {name}"
+                );
+                assert!(seen.insert(name.clone()), "two stems are both {name}");
+            }
+        }
     }
 
     /// Every stem that ends in a token Go reads, with every suffix the generator
