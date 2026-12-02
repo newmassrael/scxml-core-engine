@@ -12031,7 +12031,7 @@ identity it knows (at most 64; `repeat` is `last`, the default, or `refuse`).
   and `codec/chain-known-id-outside-identity`; a malformed value is
   `validation/attribute-rule-violated` or `validation/invalid-attribute`.
 
-## Appendix — `DiagnosticCode` index (630 codes)
+## Appendix — `DiagnosticCode` index (634 codes)
 
 This appendix is the **drift-guarded coverage target** for the
 `acceptance_doc_covers_every_code` test. Every slash-path string in
