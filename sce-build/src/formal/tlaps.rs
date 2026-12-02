@@ -168,7 +168,7 @@ impl Budget {
                 NonZeroUsize::new(workers.get().min(by_memory)).unwrap_or(NonZeroUsize::MIN)
             }
         };
-        let threads = NonZeroUsize::new(workers.get() / jobs.get()).unwrap_or(NonZeroUsize::MIN);
+        let threads = NonZeroUsize::new(workers.get() / jobs).unwrap_or(NonZeroUsize::MIN);
         let megabytes = match memory {
             ProcessMemory::Megabytes(megabytes) => megabytes,
             ProcessMemory::Auto => {
@@ -892,15 +892,14 @@ pub fn check(
     let finished: Mutex<BTreeMap<usize, Proved>> = Mutex::new(BTreeMap::new());
     std::thread::scope(|scope| {
         for _ in 0..budget.jobs.get().min(misses.len()) {
-            scope.spawn(|| loop {
-                let Some(&at) = misses.get(next.fetch_add(1, Ordering::Relaxed)) else {
-                    break;
-                };
-                let done = prover.prove(&jobs[at]);
-                finished
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .insert(at, done);
+            scope.spawn(|| {
+                while let Some(&at) = misses.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let done = prover.prove(&jobs[at]);
+                    finished
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .insert(at, done);
+                }
             });
         }
     });
