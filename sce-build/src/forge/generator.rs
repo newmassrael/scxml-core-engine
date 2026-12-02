@@ -6494,11 +6494,18 @@ data,\n                    \"{}\",\n                    {},\n                   
                 ),
                 None => opened,
             };
+            // docs/adr/0175, D8: each event's payload is made in a frame of its
+            // own, the maker `place::try_assign` calls out of line in a debug
+            // build, so the lift's frame holds no event's temporaries beside
+            // another's: a payload that holds a list at its bound is made on the
+            // stack once, where the event that carries it is lifted.
             lift_arms.push_str(&format!(
                 "            {machine_name}Event::{variant} => {{\n                \
+::sce_rust_runtime::place::try_assign(payload, || {{\n                \
 {opened}let fields = ::sce_rust_runtime::event_payload::PayloadFields::{decode}?;\n                \
-*payload = {enum_name}::{variant}({struct_name} {{\n{lift_fields}                \
-}});\n            }}\n"
+::core::result::Result::Ok::<_, ::sce_rust_runtime::event_payload::PayloadRefusal>(\
+{enum_name}::{variant}({struct_name} {{\n{lift_fields}                \
+}}))\n                }})?;\n            }}\n"
             ));
         }
         let inject_body = if no_std {
