@@ -31,6 +31,8 @@ sce_gate_tested --cwd backends/go/forge-runtime -- go test ./round_trip/ -count=
 # other step ran this package's tests.
 sce_gate_tested --cwd backends/go/forge-runtime -- go test ./algorithm/ -count=1 \
     || sce_gate_fail "Go forge runtime integer operations"
+sce_gate_tested --cwd backends/go/forge-runtime -- go test ./ranged/ -count=1 \
+    || sce_gate_fail "Go forge ranged input integer"
 
 # The queue kind's Go arm (SCE Protocol-Synthesis RFC §synth-5-P). Go has no
 # tool for the memory-model layer, so its evidence is the race detector over

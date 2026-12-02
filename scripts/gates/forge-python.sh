@@ -21,6 +21,8 @@ sce_gate_tested -- python3 tests/forge/conformance/gen_cases.py --check \
 sce_gate_tested --cwd backends/python/forge-runtime -- env PYTHONPATH=tests python3 -m unittest \
     tests.test_numerical_conformance tests.test_default_round_trip \
     || sce_gate_fail "Python forge conformance"
+sce_gate_tested --cwd backends/python/forge-runtime -- env PYTHONPATH=tests python3 -m unittest tests.test_ranged \
+    || sce_gate_fail "Python forge ranged input integer"
 
 # The queue kind's Python arm (SCE Protocol-Synthesis RFC §synth-5-P): the
 # contract scenarios and the runtime's properties, the modules the generator
