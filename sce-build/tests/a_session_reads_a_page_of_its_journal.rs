@@ -524,8 +524,16 @@ impl view::ViewSceHostJournalReadInvoker for Reads {
 }
 
 fn main() {
+    // docs/adr/0175, D6: a host that keeps a machine builds it in its heap
+    // slot, its policy written there, so no frame of this program holds a copy
+    // of either machine; a debug build gives every local and temporary of
+    // `main` a slot of its own, and two machines by value outgrow its stack.
+    //
     // The machine that says the facts, one of each schema.
-    let mut rooms = Engine::new(rooms::RoomsPolicy::new());
+    let mut rooms = Engine::new_boxed_with(|slot| {
+        Ok::<_, std::convert::Infallible>(rooms::RoomsPolicy::new_in_place(slot))
+    })
+    .unwrap_or_else(|never| match never {});
     let Ok(()) = rooms.initialize();
     rooms.raise_external_by_name("book", "");
     rooms.step();
@@ -602,7 +610,10 @@ fn main() {
     // the machine to `idle`. A completion the lift refused would be
     // `error.execution` and leave it reading.
     let starts: Arc<Mutex<Vec<(u64, String)>>> = Arc::default();
-    let mut engine = Engine::new(view::ViewPolicy::new());
+    let mut engine = Engine::new_boxed_with(|slot| {
+        Ok::<_, std::convert::Infallible>(view::ViewPolicy::new_in_place(slot))
+    })
+    .unwrap_or_else(|never| match never {});
     engine.register_sce_host_journal_read_invoker(Reads(Arc::clone(&starts)));
     let Ok(()) = engine.initialize();
     engine.raise_external_by_name("go", "");
