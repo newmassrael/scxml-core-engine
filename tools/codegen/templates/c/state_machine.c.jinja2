@@ -820,8 +820,12 @@ SCE_SM_FN static bool establish_script_session({{ csym_prefix }}{{ model.name }}
 SCE_SM_FN static SCE_C_UNUSED uint64_t sched_now_ms(const {{ csym_prefix }}{{ model.name }}_t *sm) {
     return sm->in_turn ? sm->turn_now_ms : sce_clock_read(&sm->clock);
 }
+{% endif %}
+{% if takes_turns %}
 
-/* Open a turn: take the single clock reading everything inside it uses.
+/* Open a turn: take the single clock reading everything inside it uses{% if turn_sample and turn_sample.inputs %},
+   and each input as the host holds it now, which every guard and expression of
+   the turn reads (docs/adr/0172, D2){% endif %}.
 
    Returns whether this call is the one that opened it, which `end_turn` needs
    so a nested entry point (`_tick` delegating to `_step`) does not close the
@@ -830,7 +834,14 @@ SCE_SM_FN static SCE_C_UNUSED bool begin_turn({{ csym_prefix }}{{ model.name }}_
     if (sm->in_turn) {
         return false;
     }
+{% if model.needs_event_scheduler %}
     sm->turn_now_ms = sce_clock_read(&sm->clock);
+{% endif %}
+{% if turn_sample and turn_sample.inputs %}
+{% for input in turn_sample.inputs %}
+    sm->sce_inputs.{{ input.name }} = sm->actions.{{ input.method }}(sm->actions.user_data){% if input.ranged %}.value{% endif %};
+{% endfor %}
+{% endif %}
     sm->in_turn = true;
     return true;
 }
@@ -841,6 +852,8 @@ SCE_SM_FN static SCE_C_UNUSED void end_turn({{ csym_prefix }}{{ model.name }}_t 
         sm->in_turn = false;
     }
 }
+{% endif %}
+{% if model.needs_event_scheduler %}
 
 SCE_SM_FN static SCE_C_UNUSED void scheduled_cancel({{ csym_prefix }}{{ model.name }}_t *sm, const char *send_id);
 /* W3C SCXML 6.2.4 + C.1: a delayed `<send>` the processor delivers itself —
@@ -5960,7 +5973,7 @@ SCE_SM_FN void {{ csym_prefix }}{{ model.name }}_step({{ csym_prefix }}{{ model.
         return;
     }
 {% endif %}
-{% if model.needs_event_scheduler %}
+{% if takes_turns %}
     /* §scxml-3.13: one host call, one reading. The macrostep below can enter a
        state whose `<onentry>` arms several `<send delay>`s, and they are one
        instant's worth of executable content however long the host takes to run
@@ -5971,7 +5984,7 @@ SCE_SM_FN void {{ csym_prefix }}{{ model.name }}_step({{ csym_prefix }}{{ model.
     if ({{ csym_prefix }}{{ model.name }}_is_in_final_state(sm) && sm->completion_callback != NULL) {
         sm->completion_callback(sm->completion_callback_user_data);
     }
-{% if model.needs_event_scheduler %}
+{% if takes_turns %}
     end_turn(sm, _turn_opened);
 {% endif %}
 }
@@ -6668,7 +6681,7 @@ SCE_SM_FN static sce_start_refusal_t {{ csym_prefix }}{{ model.name }}_init_cons
    the construction's clearing of the struct would erase — is in place before
    the first `<onentry>` runs. */
 SCE_SM_FN static void {{ csym_prefix }}{{ model.name }}_init_enter({{ csym_prefix }}{{ model.name }}_t *sm) {
-{% if model.needs_event_scheduler %}
+{% if takes_turns %}
     /* §scxml-3.13: entering the initial configuration is one turn, and the
        `<onentry>` handlers it runs arm their `<send delay>`s against one
        instant — see `sched_now_ms` for what reading the clock per `<send>`
@@ -6691,7 +6704,7 @@ SCE_SM_FN static void {{ csym_prefix }}{{ model.name }}_init_enter({{ csym_prefi
        started through `_init_with_parent` instead, which leaves the
        macrostep to the parent's invoke helper. */
     run_main_event_loop(sm);
-{% if model.needs_event_scheduler %}
+{% if takes_turns %}
     end_turn(sm, _turn_opened);
 {% endif %}
 }
@@ -8056,7 +8069,7 @@ SCE_SM_FN {{ init_rc }} {{ csym_prefix }}{{ model.name }}_init_with_parent({{ cs
     }
 {% endif %}
     sm->is_running = true;
-{% if model.needs_event_scheduler %}
+{% if takes_turns %}
     /* §scxml-3.13: the entry walk below is one turn — its `<onentry>` arms its
        `<send delay>`s against one instant, read from the parent's clock
        installed above. */
@@ -8078,7 +8091,7 @@ SCE_SM_FN {{ init_rc }} {{ csym_prefix }}{{ model.name }}_init_with_parent({{ cs
        its bound, as it drives a `sce-static` child after `_invoked_enter`:
        a child that addresses its parent is driven on until it ends or the
        bound is reached, which its parent decides and not this start. */
-{% if model.needs_event_scheduler %}
+{% if takes_turns %}
     end_turn(sm, _turn_opened);
 {% endif %}
     return {{ csym_prefix | upper }}{{ model.name | upper }}_START_OK;
@@ -8146,7 +8159,7 @@ SCE_SM_FN void {{ csym_prefix }}{{ model.name }}_invoked_begin({{ csym_prefix }}
 }
 
 SCE_SM_FN void {{ csym_prefix }}{{ model.name }}_invoked_enter({{ csym_prefix }}{{ model.name }}_t *sm) {
-{% if model.needs_event_scheduler %}
+{% if takes_turns %}
     /* §scxml-3.13: the entry walk is one turn, as `_init`'s is. */
     bool _turn_opened = begin_turn(sm);
 {% endif %}
@@ -8154,7 +8167,7 @@ SCE_SM_FN void {{ csym_prefix }}{{ model.name }}_invoked_enter({{ csym_prefix }}
        document's initial transition, entered by §scxml-D-enterStates. The
        macrostep that follows is the parent's to drive. */
     enter_initial_configuration(sm);
-{% if model.needs_event_scheduler %}
+{% if takes_turns %}
     end_turn(sm, _turn_opened);
 {% endif %}
 }

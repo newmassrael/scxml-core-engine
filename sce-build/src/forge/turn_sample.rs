@@ -53,6 +53,135 @@ pub fn rust_ranged_type(input: &Variable) -> Option<String> {
     ))
 }
 
+/// The least and the most value of the fixed-width integer `ty`; `None` for any
+/// other type, whose input declares no range (docs/adr/0172, D1a).
+fn integer_bounds(ty: &crate::forge::model::SceType) -> Option<(i128, i128, u32, bool)> {
+    use crate::forge::model::SceType;
+    let (bits, signed) = match ty {
+        SceType::Uint8 => (8, false),
+        SceType::Uint16 => (16, false),
+        SceType::Uint32 => (32, false),
+        SceType::Uint64 => (64, false),
+        SceType::Int8 => (8, true),
+        SceType::Int16 => (16, true),
+        SceType::Int32 => (32, true),
+        SceType::Int64 => (64, true),
+        _ => return None,
+    };
+    let (min, max) = if signed {
+        (-(1i128 << (bits - 1)), (1i128 << (bits - 1)) - 1)
+    } else {
+        (0, (1i128 << bits) - 1)
+    };
+    Some((min, max, bits, signed))
+}
+
+/// `value`, a bound of an input of the integer type `bits` wide and `signed` or not,
+/// as C and C++ spell a constant of that type: through the `<stdint.h>` macro of
+/// its width, the least value of a signed type as the expression it has to be, since
+/// no literal of the type spells it.
+fn c_family_bound(value: i128, bits: u32, signed: bool) -> String {
+    match (signed, value) {
+        (false, _) => format!("UINT{bits}_C({value})"),
+        (true, v) if v >= 0 => format!("INT{bits}_C({v})"),
+        (true, v) if v == -(1i128 << (bits - 1)) => {
+            format!("(-INT{bits}_C({}) - 1)", -(v + 1))
+        }
+        (true, v) => format!("(-INT{bits}_C({}))", -v),
+    }
+}
+
+/// The C++ type a host answers `input` in where it declares a range (docs/adr/0172,
+/// D1a and D4): the Forge runtime's ranged integer (`sce/forge/ranged.h`) of the
+/// type it is held in, with the range as its parameters, whose only constructors are
+/// a checked one and one for a constant that fails to compile outside the range.
+/// `None` for an input that declares no range, answered in the type it is held in.
+pub fn cpp_ranged_type(input: &Variable) -> Option<String> {
+    let range = input.input_range?;
+    let held = input.value_type.as_ref()?.scalar()?;
+    let (_, _, bits, signed) = integer_bounds(held)?;
+    Some(format!(
+        "::SCE::Forge::Ranged<{}, {}, {}>",
+        crate::forge::generator::cpp_type(held),
+        c_family_bound(range.min, bits, signed),
+        c_family_bound(range.max, bits, signed)
+    ))
+}
+
+/// The C type a host answers a ranged input in (docs/adr/0172, D1a and D4), and the
+/// declaration of it the machine's header carries before its host's table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct C11Ranged {
+    /// `<machine>_input_<id>_t`, a struct of the one member `value`.
+    pub ty: String,
+    /// The type, the bounds as `<MACHINE>_INPUT_<ID>_MIN` and `_MAX`, the checked
+    /// constructor `<machine>_input_<id>_from`, which answers false for a number
+    /// outside the range, and `<MACHINE>_INPUT_<ID>_OF`, which makes one of a
+    /// constant and fails to compile for a constant outside it.
+    pub def: String,
+}
+
+/// The C spelling of `input`'s range (docs/adr/0172, D1a) for the machine whose
+/// symbols begin with `symbol` (its suite prefix and its name): C has no type
+/// parameterised by a value, so each ranged input is a type of its own, which the
+/// machine's header declares. A bound that is the type's own is no test, so a
+/// comparison the compiler would call always true is not written. `None` for an
+/// input that declares no range.
+pub fn c11_ranged(input: &Variable, symbol: &str) -> Option<C11Ranged> {
+    let range = input.input_range?;
+    let held = input.value_type.as_ref()?.scalar()?;
+    let (type_min, type_max, bits, signed) = integer_bounds(held)?;
+    let base = crate::forge::generator::c_type(held);
+    let id = crate::filters::to_snake_case(input.id.clone());
+    let stem = format!("{symbol}_input_{id}");
+    let ty = format!("{stem}_t");
+    let upper = stem.to_ascii_uppercase();
+    let (min, max) = (
+        c_family_bound(range.min, bits, signed),
+        c_family_bound(range.max, bits, signed),
+    );
+    let tests = |value: &str| {
+        let mut tests = Vec::new();
+        if range.min > type_min {
+            tests.push(format!("({value}) >= {upper}_MIN"));
+        }
+        if range.max < type_max {
+            tests.push(format!("({value}) <= {upper}_MAX"));
+        }
+        tests
+    };
+    let held_in = tests("value");
+    let check = if held_in.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "    if (!({})) {{\n        return false;\n    }}\n",
+            held_in.join(" && ")
+        )
+    };
+    let literal = tests("LITERAL");
+    let literal = if literal.is_empty() {
+        "1".to_string()
+    } else {
+        literal.join(" && ")
+    };
+    let def = format!(
+        "/* docs/adr/0172, D1a: the input `{input_id}` as its host hands it, a {base} within\n   \
+         [{min}, {max}]. Made by `{stem}_from`, which answers false for a number outside\n   \
+         the range, or by `{upper}_OF` for a constant, which fails to compile outside it;\n   \
+         `value` is the number the machine reads. */\n\
+         #define {upper}_MIN {min}\n\
+         #define {upper}_MAX {max}\n\
+         typedef struct {stem} {{\n    {base} value;\n}} {ty};\n\
+         static inline bool {stem}_from({base} value, {ty} *out) {{\n\
+         {check}    out->value = value;\n    return true;\n}}\n\
+         #define {upper}_OF(LITERAL) \\\n    \
+         (({ty}){{.value = ((void)sizeof(char[({literal}) ? 1 : -1]), (LITERAL))}})\n",
+        input_id = input.id,
+    );
+    Some(C11Ranged { ty, def })
+}
+
 /// Whether an expression of `model` reads `_x.now_ms`.
 pub fn reads_instant(model: &SCXMLModel) -> bool {
     first_instant_read(model).is_some()
@@ -249,6 +378,71 @@ mod tests {
             Some("::sce_rust_runtime::RangedU8<0, 9>")
         );
         assert_eq!(answered(r#"sce:type="uint64""#), None);
+    }
+
+    /// docs/adr/0172, D1a: C++ answers a ranged input in the Forge runtime's ranged
+    /// integer and C in a type of its own per input, each bound spelled as a constant
+    /// of the input's width; a bound that is the type's own is no test of C's, and an
+    /// input that declares no range is answered in its own type on both.
+    #[test]
+    fn a_ranged_input_is_answered_in_c_and_cpp_by_its_range() {
+        let input = |written: &str| {
+            crate::parser::SCXMLParser::new()
+                .parse_string(
+                    &format!(
+                        r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+                                 version="1.0" datamodel="sce-static" initial="a">
+                             <datamodel><data id="lease_ms" {written} sce:direction="in"/></datamodel>
+                             <state id="a"><transition event="go" cond="lease_ms &gt; 0"/></state>
+                           </scxml>"#
+                    ),
+                    "t",
+                )
+                .expect("the document parses")
+        };
+        let model = input(r#"sce:type="uint64" sce:range-min="1000" sce:range-max="3600000""#);
+        let lease = inputs(&model).next().expect("the input");
+        assert_eq!(
+            cpp_ranged_type(lease).as_deref(),
+            Some("::SCE::Forge::Ranged<uint64_t, UINT64_C(1000), UINT64_C(3600000)>")
+        );
+        let c = c11_ranged(lease, "lease").expect("a ranged input");
+        assert_eq!(c.ty, "lease_input_lease_ms_t");
+        for held in [
+            "#define LEASE_INPUT_LEASE_MS_MIN UINT64_C(1000)",
+            "#define LEASE_INPUT_LEASE_MS_MAX UINT64_C(3600000)",
+            "typedef struct lease_input_lease_ms {\n    uint64_t value;\n} lease_input_lease_ms_t;",
+            "static inline bool lease_input_lease_ms_from(uint64_t value, lease_input_lease_ms_t *out) {",
+            "if (!((value) >= LEASE_INPUT_LEASE_MS_MIN && (value) <= LEASE_INPUT_LEASE_MS_MAX)) {",
+            "#define LEASE_INPUT_LEASE_MS_OF(LITERAL) \\\n",
+            "char[((LITERAL) >= LEASE_INPUT_LEASE_MS_MIN && (LITERAL) <= LEASE_INPUT_LEASE_MS_MAX) ? 1 : -1]",
+        ] {
+            assert!(c.def.contains(held), "no `{held}` in:\n{}", c.def);
+        }
+
+        // An unsigned input whose least value is its type's tests only its most.
+        let model = input(r#"sce:type="uint8" sce:range-max="9""#);
+        let c = c11_ranged(inputs(&model).next().expect("the input"), "m").expect("ranged");
+        assert!(
+            c.def.contains("if (!((value) <= M_INPUT_LEASE_MS_MAX)) {")
+                && !c.def.contains("(value) >= M_INPUT_LEASE_MS_MIN"),
+            "{}",
+            c.def
+        );
+        // The least value of a signed type is spelled as the expression it has to be.
+        let model = input(r#"sce:type="int64" sce:range-max="-1""#);
+        let signed = inputs(&model).next().expect("the input");
+        assert_eq!(
+            cpp_ranged_type(signed).as_deref(),
+            Some(
+                "::SCE::Forge::Ranged<int64_t, (-INT64_C(9223372036854775807) - 1), (-INT64_C(1))>"
+            )
+        );
+
+        let model = input(r#"sce:type="uint64""#);
+        let plain = inputs(&model).next().expect("the input");
+        assert_eq!(cpp_ranged_type(plain), None);
+        assert_eq!(c11_ranged(plain, "m"), None);
     }
 
     /// A document that reads no instant reads none, and samples only for its

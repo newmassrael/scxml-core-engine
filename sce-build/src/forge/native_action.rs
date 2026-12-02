@@ -1519,33 +1519,63 @@ struct HostInput {
     id: String,
     method: String,
     ty: String,
+    /// The declaration of [`Self::ty`] the interface carries before itself, for a
+    /// lane whose ranged input is a type of its own (C11, docs/adr/0172, D1a);
+    /// `None` for every other input.
+    ty_def: Option<String>,
 }
 
 /// The inputs `model` declares, as `lang`'s host interface answers each; none for
-/// a backend whose machine takes no sample of a turn yet, which refuses an input
-/// by name where it lowers the model
-/// ([`crate::forge::static_lowering::refuse_turn_sample`]).
-fn host_inputs(model: &SCXMLModel, machine_name: &str, lang: Language) -> Vec<HostInput> {
-    if lang != Language::Rust {
+/// a backend whose machine takes no sample of a turn yet
+/// ([`crate::forge::static_lowering::StaticTarget::turn_sample`]), which refuses an
+/// input by name where it lowers the model
+/// ([`crate::forge::static_lowering::refuse_turn_sample`]). `symbol` is what C's
+/// symbols of the machine begin with, its suite prefix and its name, which a ranged
+/// input's type of its own is named from.
+fn host_inputs(
+    model: &SCXMLModel,
+    machine_name: &str,
+    lang: Language,
+    symbol: &str,
+) -> Vec<HostInput> {
+    let Some(target) = crate::forge::static_lowering::target_for(lang) else {
+        return Vec::new();
+    };
+    if target.turn_sample().is_none() {
         return Vec::new();
     }
     crate::forge::turn_sample::inputs(model)
         .filter_map(|input| {
             let held = input.value_type.as_ref()?.scalar()?;
             // docs/adr/0172, D1a: an input that declares a range is answered in the
-            // runtime's ranged integer, so the host cannot hand a value past it.
-            let ty = match crate::forge::turn_sample::rust_ranged_type(input) {
+            // lane's ranged integer, so the host cannot hand a value past it.
+            let (ranged, ty_def) = match lang {
+                Language::Rust => (crate::forge::turn_sample::rust_ranged_type(input), None),
+                Language::Cpp => (crate::forge::turn_sample::cpp_ranged_type(input), None),
+                Language::C11 => match crate::forge::turn_sample::c11_ranged(input, symbol) {
+                    Some(ranged) => (Some(ranged.ty), Some(ranged.def)),
+                    None => (None, None),
+                },
+                Language::Kotlin | Language::Go | Language::Python | Language::Swift => {
+                    (None, None)
+                }
+            };
+            let ty = match ranged {
                 Some(ranged) => ranged,
                 None => match held {
-                    SceType::Enum(reference) => crate::forge::static_lowering::target_for(lang)?
-                        .enum_type(machine_name, &reference.alias)?,
-                    other => crate::forge::generator::rust_type(other).to_string(),
+                    SceType::Enum(reference) => target.enum_type(machine_name, &reference.alias)?,
+                    other => match lang {
+                        Language::Cpp => crate::forge::generator::cpp_type(other).to_string(),
+                        Language::C11 => crate::forge::generator::c_type(other).to_string(),
+                        _ => crate::forge::generator::rust_type(other).to_string(),
+                    },
                 },
             };
             Some(HostInput {
                 id: input.id.clone(),
                 method: method_name(lang, &input.id),
                 ty,
+                ty_def,
             })
         })
         .collect()
@@ -1656,7 +1686,12 @@ fn render_with_options(
     let child_hosts = lower_child_hosts(model, lang, nesting, &interface);
     // docs/adr/0172, D4: an input is answered by the host as an act is performed by
     // it, so a machine with an input has a host interface even with no act.
-    let inputs = host_inputs(model, machine_name, lang);
+    let inputs = host_inputs(
+        model,
+        machine_name,
+        lang,
+        &format!("{symbol_prefix}{machine_name}"),
+    );
     let mut calls = CallRendering {
         lang,
         machine_name,
@@ -2466,6 +2501,15 @@ fn build_interface(
                     method_name(lang, &child.operation)
                 ));
             }
+            // docs/adr/0172, D4: each input the host provides, asked once as each turn
+            // opens; reading it changes nothing of the host's.
+            for input in inputs {
+                methods.push_str(&format!(
+                    "    // The input `{}` as the host holds it now (docs/adr/0172, D2).\n    \
+                     virtual {} {}() const = 0;\n",
+                    input.id, input.ty, input.method
+                ));
+            }
             format!(
                 "{}struct {interface_name} {{\n    virtual ~{interface_name}() = default;\n\
                  {methods}}};\n",
@@ -2497,9 +2541,24 @@ fn build_interface(
                     method_name(lang, &child.operation)
                 ));
             }
+            // docs/adr/0172, D4: each input the host provides, asked once as each turn
+            // opens; reading it changes nothing of the host's. A ranged input's type of
+            // its own is declared before the table that answers it.
+            let mut ranged_defs = String::new();
+            for input in inputs {
+                methods.push_str(&format!(
+                    "    /* The input `{}` as the host holds it now (docs/adr/0172, D2). */\n    \
+                     {} (*{})(void *user_data);\n",
+                    input.id, input.ty, input.method
+                ));
+                if let Some(def) = &input.ty_def {
+                    ranged_defs.push_str(def);
+                    ranged_defs.push('\n');
+                }
+            }
             let tag = interface_name.trim_end_matches("_t");
             format!(
-                "/*\n{}\n   Every member must be non-NULL before the machine runs: an unset\n   \
+                "{ranged_defs}/*\n{}\n   Every member must be non-NULL before the machine runs: an unset\n   \
                  operation is an act the document declared and nobody performs,\n   \
                  which `_init_with_actions` refuses rather than discovers at the\n   \
                  first entry action. */\ntypedef struct {tag} {{\n{methods}    \
@@ -2880,7 +2939,7 @@ fn rust_recording_host(
     // (`engine.policy().actions()`), as a host keeps its row in a cell.
     let mut setters = String::new();
     for input in inputs {
-        let HostInput { id, method, ty } = input;
+        let HostInput { id, method, ty, .. } = input;
         let field = format!("input_{method}");
         fields.push_str(&format!("    {field}: ::core::cell::Cell<Option<{ty}>>,\n"));
         ctor_fields.push(format!("{field}: ::core::cell::Cell::new(None)"));
@@ -3297,6 +3356,7 @@ mod tests {
             id: "heard_ms".to_string(),
             method: "heard_ms".to_string(),
             ty: "u64".to_string(),
+            ty_def: None,
         }];
         let out = rust_recording_host("MActions", &BTreeMap::new(), &[], false, &inputs);
         for needle in [
@@ -3307,6 +3367,48 @@ mod tests {
         ] {
             assert!(out.contains(needle), "`{needle}` in:\n{out}");
         }
+    }
+
+    /// docs/adr/0172, D1a and D4: the C11 table and the C++ interface answer each input by
+    /// a member of its own, which changes nothing of the host's; a C11 input's type of its
+    /// own is declared before the table that names it.
+    #[test]
+    fn a_c11_table_and_a_cpp_interface_answer_each_input() {
+        let input = |method: &str, ty: &str, ty_def: Option<&str>| HostInput {
+            id: "heard_ms".to_string(),
+            method: method.to_string(),
+            ty: ty.to_string(),
+            ty_def: ty_def.map(str::to_string),
+        };
+        let ranged =
+            "typedef struct m_input_heard_ms {\n    uint64_t value;\n} m_input_heard_ms_t;\n";
+        let c = build_interface(
+            Language::C11,
+            "m_actions_t",
+            &BTreeMap::new(),
+            &[],
+            false,
+            &[input("heard_ms", "m_input_heard_ms_t", Some(ranged))],
+        );
+        let declared = c.find(ranged).expect("the input's type is declared");
+        let table = c.find("typedef struct m_actions {").expect("the table");
+        assert!(declared < table, "{c}");
+        assert!(
+            c.contains("    m_input_heard_ms_t (*heard_ms)(void *user_data);\n"),
+            "{c}"
+        );
+        let cpp = build_interface(
+            Language::Cpp,
+            "MActions",
+            &BTreeMap::new(),
+            &[],
+            false,
+            &[input("heardMs", "uint64_t", None)],
+        );
+        assert!(
+            cpp.contains("    virtual uint64_t heardMs() const = 0;\n"),
+            "{cpp}"
+        );
     }
 
     #[test]

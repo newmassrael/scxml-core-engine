@@ -507,6 +507,18 @@ const sce_answer_schema_t *{{ csym_prefix }}{{ model.name }}_answer_schemas(void
 /* ── W3C SCXML G.7: `<sce:action>` host dispatch ───────────────────── */
 {{ native_actions_defs }}
 {% endif %}
+{% if turn_sample and turn_sample.inputs %}
+/* docs/adr/0172, D2: each input as the host held it when the current turn
+   opened, taken once by `begin_turn` from the table above and read by every
+   guard and expression of the turn; a ranged input is held as its number. No
+   value before the first turn, which nothing reads. */
+typedef struct {{ csym_prefix }}{{ model.name }}_turn_inputs {
+{% for input in turn_sample.inputs %}
+    {{ input.ty }} {{ input.name }};
+{% endfor %}
+} {{ csym_prefix }}{{ model.name }}_turn_inputs_t;
+
+{% endif %}
 /* ── docs/adr/0086, section 8.1: the slot of `_event.data` ─────────── */
 /* The bytes, its NUL included, of every place this machine holds an event's
    data in and of every buffer it writes such data into: the largest data an
@@ -1156,6 +1168,11 @@ typedef struct {{ csym_prefix }}{{ model.name }} {
        one act too late (and `_init` zeroes the struct anyway). */
     {{ native_actions_interface }} actions;
 {% endif %}
+{% if turn_sample and turn_sample.inputs %}
+    /* docs/adr/0172, D2: the inputs the current turn reads, sampled from
+       `actions` as it opened (`begin_turn`). */
+    {{ csym_prefix }}{{ model.name }}_turn_inputs_t sce_inputs;
+{% endif %}
 {% if model.test_component %}
     /* docs/SCE_TEST_PROFILE.md §12.3: the runtime context of the test
        component this machine is, which its branches' guards read the round's
@@ -1210,9 +1227,16 @@ typedef struct {{ csym_prefix }}{{ model.name }} {
     sce_clock_t clock;
     /* §scxml-3.13: the reading `clock` gave when the current turn began, valid
        only while `in_turn`. See `_set_clock` in the .c for what reading the
-       clock per `<send>` instead did to two of them. */
+       clock per `<send>` instead did to two of them. It is the instant
+       `_x.now_ms` reads too (docs/adr/0172, D3). */
     uint64_t turn_now_ms;
+{% endif %}
+{% if takes_turns %}
+    /* Whether a turn is open (`begin_turn`): the clock's reading and the
+       inputs sampled as it opened hold until it closes. */
     bool in_turn;
+{% endif %}
+{% if model.needs_event_scheduler %}
     /* The entry `_tick` took off the scheduled queue, held here while it is
        delivered: the machine's storage, since an entry holds the slot
        (docs/adr/0086, section 8.5 (d)). */

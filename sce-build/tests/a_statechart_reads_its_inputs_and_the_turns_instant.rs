@@ -385,20 +385,28 @@ fn an_input_named_as_an_act_is_refused() {
     );
 }
 
-/// Every Rust source `generate` wrote into `dir`, joined.
-fn generated_rust(dir: &Path) -> String {
-    let mut text = String::new();
-    for entry in std::fs::read_dir(dir).expect("the output directory") {
-        let path = entry.expect("an entry").path();
-        if path.extension().is_some_and(|e| e == "rs") {
-            text.push_str(&std::fs::read_to_string(&path).expect("a generated source"));
-        }
-    }
-    text
+/// Every source `generate` wrote into `dir` whose extension is one of `extensions`,
+/// joined in the order of their names.
+fn generated_sources(dir: &Path, extensions: &[&str]) -> String {
+    let mut paths: Vec<PathBuf> = std::fs::read_dir(dir)
+        .expect("the output directory")
+        .map(|entry| entry.expect("an entry").path())
+        .filter(|path| {
+            path.extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| extensions.contains(&e))
+        })
+        .collect();
+    paths.sort();
+    paths
+        .iter()
+        .map(|path| std::fs::read_to_string(path).expect("a generated source"))
+        .collect()
 }
 
-/// `generate -l <lane>` of `doc`: whether it passed, what it printed, and the Rust it
-/// wrote (empty for any other lane).
+/// `generate -l <lane>` of `doc`: whether it passed, what it printed, and the source it
+/// wrote for the lanes this file reads the machine of, Rust, C11 and C++ (empty for any
+/// other lane).
 fn generate(lane: &str, doc: &str) -> (bool, String, String) {
     let out_dir = tempdir().expect("an output directory");
     let out_path = out_dir.path().to_str().expect("a utf-8 path").to_string();
@@ -407,12 +415,13 @@ fn generate(lane: &str, doc: &str) -> (bool, String, String) {
         args.extend(["--go-module-prefix", "example.test/generated"]);
     }
     let (ok, out) = run(&args, doc);
-    let rust = if lane == "rust" {
-        generated_rust(out_dir.path())
-    } else {
-        String::new()
+    let extensions: &[&str] = match lane {
+        "rust" => &["rs"],
+        "c11" => &["h", "c"],
+        "cpp" => &["h", "inl"],
+        _ => &[],
     };
-    (ok, out, rust)
+    (ok, out, generated_sources(out_dir.path(), extensions))
 }
 
 /// The lease with its input taken out and its guard reading the instant alone.
@@ -505,13 +514,15 @@ fn a_rust_machine_holds_only_the_sample_it_reads() {
     }
 }
 
-/// docs/adr/0172, D7: every generated lane but Rust refuses an input and a read of the
-/// instant by name, naming the record.
+/// docs/adr/0172, D7: every generated lane whose machine takes no sample of a turn yet,
+/// all but Rust, C11 and C++, refuses an input and a read of the instant by name,
+/// naming the record.
 #[test]
 fn every_other_lane_refuses_an_input_and_the_instant_by_name() {
+    use sce_build::generator::Language;
     for (doc, named) in [(input_only(), "heard_ms"), (instant_only(), "_x.now_ms")] {
-        for &language in sce_build::generator::Language::ALL {
-            if language == sce_build::generator::Language::Rust {
+        for &language in Language::ALL {
+            if matches!(language, Language::Rust | Language::C11 | Language::Cpp) {
                 continue;
             }
             let lane = language.canonical_name();
@@ -524,6 +535,181 @@ fn every_other_lane_refuses_an_input_and_the_instant_by_name() {
                 "{lane}:\n{out}"
             );
         }
+    }
+}
+
+/// A machine that reads its input in a guard and holds no timer, so it delays no send:
+/// the turn it samples in is opened for the input alone.
+fn input_without_a_timer() -> String {
+    r#"<?xml version="1.0"?>
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:sce="http://sce.dev/ext"
+       version="1.0" initial="a" datamodel="sce-static" name="probe">
+  <datamodel>
+    <data id="ready" sce:type="bool" sce:direction="in"/>
+  </datamodel>
+  <state id="a"><transition event="go" cond="ready" target="b"/></state>
+  <state id="b"><transition event="back" target="a"/></state>
+</scxml>
+"#
+    .to_string()
+}
+
+/// [`input_without_a_timer`] with its guard reading the instant in place of the input.
+fn instant_without_a_timer() -> String {
+    input_without_a_timer()
+        .replace(
+            r#"    <data id="ready" sce:type="bool" sce:direction="in"/>"#,
+            r#"    <data id="seen" sce:type="uint64" expr="0"/>"#,
+        )
+        .replace(r#"cond="ready""#, r#"cond="_x.now_ms &gt; seen""#)
+}
+
+/// How many times `needle` stands in `text`.
+fn count(text: &str, needle: &str) -> usize {
+    text.matches(needle).count()
+}
+
+/// docs/adr/0172, D2 to D4: the C11 machine's table of acts answers the input, the
+/// machine holds the turn's sample and takes it as `begin_turn` opens the turn, at the
+/// clock reading its scheduler holds, and every read of the input or the instant is a
+/// read of that sample.
+#[test]
+fn a_c11_machine_samples_its_inputs_and_the_instant_as_a_turn_opens() {
+    let (ok, out, c) = generate("c11", &well_formed());
+    assert!(ok, "C11 generates the machine:\n{out}");
+    for held in [
+        "uint64_t (*heard_ms)(void *user_data);",
+        "typedef struct probe_turn_inputs {\n    uint64_t v_heard_ms;\n} probe_turn_inputs_t;",
+        "probe_turn_inputs_t sce_inputs;",
+        "sm->turn_now_ms = sce_clock_read(&sm->clock);",
+        "sm->sce_inputs.v_heard_ms = sm->actions.heard_ms(sm->actions.user_data);",
+    ] {
+        assert!(c.contains(held), "no `{held}` in:\n{c}");
+    }
+    // The guard reads the sample, besides the line that takes it, and the instant is
+    // read by the guard besides the scheduler's clock and the line that takes it.
+    assert!(count(&c, "sm->sce_inputs.v_heard_ms") >= 2, "{c}");
+    assert!(count(&c, "sm->turn_now_ms") >= 3, "{c}");
+}
+
+/// docs/adr/0172, D1a and D4: a C11 host answers an input that declares a range in a type
+/// of its own, made only through its checked constructor or its constant macro, and the
+/// sample holds the number it carries; an input that declares none is answered in its
+/// own type.
+#[test]
+fn a_c11_host_answers_a_ranged_input_in_a_type_of_its_own() {
+    let ranged = lease_with(r#" sce:range-min="1" sce:range-max="9223372036854775807""#);
+    let (ok, out, c) = generate("c11", &ranged);
+    assert!(ok, "C11 generates the machine:\n{out}");
+    for held in [
+        "#define PROBE_INPUT_HEARD_MS_MIN UINT64_C(1)",
+        "#define PROBE_INPUT_HEARD_MS_MAX UINT64_C(9223372036854775807)",
+        "typedef struct probe_input_heard_ms {\n    uint64_t value;\n} probe_input_heard_ms_t;",
+        "static inline bool probe_input_heard_ms_from(uint64_t value, probe_input_heard_ms_t *out)",
+        "#define PROBE_INPUT_HEARD_MS_OF(LITERAL)",
+        "probe_input_heard_ms_t (*heard_ms)(void *user_data);",
+        "sm->sce_inputs.v_heard_ms = sm->actions.heard_ms(sm->actions.user_data).value;",
+        "    uint64_t v_heard_ms;\n",
+    ] {
+        assert!(c.contains(held), "no `{held}` in:\n{c}");
+    }
+    let (ok, out, c) = generate("c11", &well_formed());
+    assert!(ok, "C11 generates the machine:\n{out}");
+    assert!(
+        !c.contains("probe_input_heard_ms"),
+        "an input that declares no range is answered in its own type:\n{c}"
+    );
+}
+
+/// A C11 machine opens a turn to sample an input though it holds no scheduler, and reads
+/// no clock for it; one that reads the instant holds the scheduler's clock though it
+/// delays no send, which it is built with (`_init_with_clock`).
+#[test]
+fn a_c11_machine_opens_turns_for_the_sample_it_reads() {
+    let (ok, out, c) = generate("c11", &input_without_a_timer());
+    assert!(ok, "C11 generates the machine:\n{out}");
+    for held in [
+        "bool _turn_opened = begin_turn(sm);",
+        "    bool in_turn;\n",
+        "sm->sce_inputs.v_ready = sm->actions.ready(sm->actions.user_data);",
+    ] {
+        assert!(c.contains(held), "no `{held}` in:\n{c}");
+    }
+    for absent in ["turn_now_ms", "scheduled_queue"] {
+        assert!(!c.contains(absent), "`{absent}` in:\n{c}");
+    }
+
+    let (ok, out, c) = generate("c11", &instant_without_a_timer());
+    assert!(ok, "C11 generates the machine:\n{out}");
+    for held in [
+        "sm->turn_now_ms = sce_clock_read(&sm->clock);",
+        "_init_with_clock(",
+    ] {
+        assert!(c.contains(held), "no `{held}` in:\n{c}");
+    }
+    assert!(!c.contains("sce_inputs"), "{c}");
+}
+
+/// docs/adr/0172, D2 to D4: the C++ machine's host interface answers the input, its
+/// policy holds the turn's sample and takes it in `openTurn`, which the engine calls as
+/// it opens the turn, and every read of the input or the instant is a read of that
+/// sample.
+#[test]
+fn a_cpp_machine_samples_its_inputs_and_the_instant_as_a_turn_opens() {
+    let (ok, out, cpp) = generate("cpp", &well_formed());
+    assert!(ok, "C++ generates the machine:\n{out}");
+    for held in [
+        "virtual uint64_t heardMs() const = 0;",
+        "uint64_t sce_now_ms_ = 0;",
+        "uint64_t v_heard_ms = 0;",
+        "SceInputs sce_inputs_;",
+        "void openTurn(uint64_t nowMs) {",
+        "sce_now_ms_ = nowMs;",
+        "sce_inputs_.v_heard_ms = actions_->heardMs();",
+    ] {
+        assert!(cpp.contains(held), "no `{held}` in:\n{cpp}");
+    }
+    // The guard reads the sample, besides its declaration and the line that takes it.
+    assert!(count(&cpp, "sce_inputs_.v_heard_ms") >= 2, "{cpp}");
+    assert!(count(&cpp, "sce_now_ms_") >= 3, "{cpp}");
+    assert!(!cpp.contains("sce/forge/ranged.h"), "{cpp}");
+}
+
+/// docs/adr/0172, D1a: a C++ host answers an input that declares a range in the forge
+/// runtime's ranged integer, and the sample holds its number.
+#[test]
+fn a_cpp_host_answers_a_ranged_input_in_its_ranged_integer() {
+    let ranged = lease_with(r#" sce:range-min="1" sce:range-max="9223372036854775807""#);
+    let (ok, out, cpp) = generate("cpp", &ranged);
+    assert!(ok, "C++ generates the machine:\n{out}");
+    for held in [
+        "#include <sce/forge/ranged.h>",
+        "virtual ::SCE::Forge::Ranged<uint64_t, UINT64_C(1), UINT64_C(9223372036854775807)> heardMs() const = 0;",
+        "sce_inputs_.v_heard_ms = actions_->heardMs().get();",
+    ] {
+        assert!(cpp.contains(held), "no `{held}` in:\n{cpp}");
+    }
+}
+
+/// A C++ policy holds only the sample its machine reads: no instant for one that reads
+/// an input alone, and no input for one that reads the instant alone.
+#[test]
+fn a_cpp_policy_holds_only_the_sample_it_reads() {
+    let (ok, out, cpp) = generate("cpp", &input_only());
+    assert!(ok, "C++ generates the machine:\n{out}");
+    assert!(cpp.contains("void openTurn(uint64_t) {"), "{cpp}");
+    assert!(!cpp.contains("sce_now_ms_"), "{cpp}");
+
+    let (ok, out, cpp) = generate("cpp", &instant_only());
+    assert!(ok, "C++ generates the machine:\n{out}");
+    assert!(cpp.contains("sce_now_ms_ = nowMs;"), "{cpp}");
+    assert!(!cpp.contains("sce_inputs_"), "{cpp}");
+
+    let neither = instant_only().replace("_x.now_ms &lt; lease_ms", "lease_ms &gt; 0");
+    let (ok, out, cpp) = generate("cpp", &neither);
+    assert!(ok, "C++ generates the machine:\n{out}");
+    for absent in ["openTurn(", "sce_now_ms_", "sce_inputs_"] {
+        assert!(!cpp.contains(absent), "`{absent}` in:\n{cpp}");
     }
 }
 
