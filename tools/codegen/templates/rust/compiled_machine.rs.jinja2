@@ -95,6 +95,25 @@
     (`InvokingSession`), and the error events a send to an invocation that is
     not running raises, as the engine answers them.
 
+    A document with a `<parallel>` or a `<history>` (`compiled.configured`,
+    `sce_build::effect_plan::ConfiguredPlan`, spelled by
+    `rust_configured_machine`, docs/adr/0168, stage 3) keeps its configuration
+    in its run (`Configured`), a bit set of its states and one record for each
+    `<history>`, and is printed in the same shell: its selection asks each
+    active atomic state in document order and keeps each transition enabled
+    once (`Enabled`), its conflicts removed by the relation the generator
+    computed (`sce_conflict`); its microstep exits the union of the
+    transitions' exit scopes met by the configuration, the histories of the
+    states exited recorded first, in reverse document order, runs their
+    content in selection order, and enters the union of their entries in
+    document order, a `<history>` target's read from its record, each state's
+    bit set before its entry runs and cleared after its exit has run. Each
+    `<history>`'s default content is one function of the policy, run after its
+    parent's entry when the history was taken with nothing recorded. The
+    machine answers `get_active_states` and its snapshot from the bit set, and
+    the run answers `is_active` and `is_state_in_final_state`, which the
+    `<final>` entry body asks of the `<parallel>` it may complete.
+
     A host names the machine by the alias, whichever form it is, and the
     constant beside it says which.
 #}
@@ -107,14 +126,17 @@
 {% set done_data = compiled and compiled.done_data %}
 {% set invokes = compiled and compiled.invokes %}
 {% set autoforward = compiled and compiled.autoforward %}
-{% set run_time = (", ::sce_rust_runtime::CompiledClock<" ~ compiled_policy ~ ">" if timed else (", ::sce_rust_runtime::Untimed" if (macrostep or done_data) else "")) %}
-{% set run_queue = (", ::sce_rust_runtime::CompiledQueue<" ~ compiled_policy ~ ">" if macrostep else (", ::sce_rust_runtime::Unqueued" if done_data else "")) %}
-{% set run_done = (", <" ~ compiled_policy ~ " as ::sce_rust_runtime::StatePolicy>::DoneData" if (done_data or invokes) else "") %}
-{% set run_invokes = (", ::sce_rust_runtime::CompiledInvokes<" ~ compiled_policy ~ ">" if invokes else "") %}
-{% set compiled_run = "::sce_rust_runtime::CompiledRun<" ~ machine_name ~ "State, " ~ machine_name ~ "Event" ~ run_time ~ run_queue ~ run_done ~ run_invokes ~ ">" %}
+{% set configured = compiled and compiled.configured %}
+{% set run_time = (", ::sce_rust_runtime::CompiledClock<" ~ compiled_policy ~ ">" if timed else (", ::sce_rust_runtime::Untimed" if (macrostep or done_data or configured) else "")) %}
+{% set run_queue = (", ::sce_rust_runtime::CompiledQueue<" ~ compiled_policy ~ ">" if macrostep else (", ::sce_rust_runtime::Unqueued" if (done_data or configured) else "")) %}
+{% set run_done = (", <" ~ compiled_policy ~ " as ::sce_rust_runtime::StatePolicy>::DoneData" if (done_data or invokes) else (", ::sce_rust_runtime::NoDoneData" if configured else "")) %}
+{% set run_invokes = (", ::sce_rust_runtime::CompiledInvokes<" ~ compiled_policy ~ ">" if invokes else (", ::sce_rust_runtime::Uninvoked" if configured else "")) %}
+{% set run_configuration = (", ::sce_rust_runtime::Configured<" ~ machine_name ~ "State, " ~ configured.records ~ ">" if configured else "") %}
+{% set compiled_run = "::sce_rust_runtime::CompiledRun<" ~ machine_name ~ "State, " ~ machine_name ~ "Event" ~ run_time ~ run_queue ~ run_done ~ run_invokes ~ run_configuration ~ ">" %}
 {% set compiled_payload = "<" ~ compiled_policy ~ " as ::sce_rust_runtime::StatePolicy>::Payload" %}
-{% set engine_param = (", engine: &mut " ~ compiled_run if (timed or macrostep or done_data) else "") %}
-{% set engine_arg = ("&mut self.run" if (timed or macrostep or done_data) else "") %}
+{% set engine_param = (", engine: &mut " ~ compiled_run if (timed or macrostep or done_data or configured) else "") %}
+{% set engine_arg = ("&mut self.run" if (timed or macrostep or done_data or configured) else "") %}
+{% set configured_bits = (configured.bits if configured else "") %}
 
 // ======================================================================
 // The machine a host names (docs/adr/0159)
@@ -229,6 +251,23 @@ impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }}
     }
 
 {% endfor %}
+{% if configured %}
+{% for function in compiled.histories_content %}
+    fn sce_history_{{ function.number }}(&mut self{{ engine_param }}) {
+        'action_block: {
+{% with block_flow = namespace(ended=false) %}
+{% for action in model.history_states[function.id].default_actions %}
+{% if not block_flow.ended %}
+            {% with in_action_block=true %}{% include 'actions/' ~ action.type ~ '.rs.jinja2' %}{% endwith %}
+
+{% endif %}
+{% endfor %}
+{% endwith %}
+        }
+    }
+
+{% endfor %}
+{% endif %}
 }
 
 /// The machine printed as its own transition body (docs/adr/0159): the policy,
@@ -280,13 +319,38 @@ impl{{ policy_generics_decl }} {{ machine_name }}Policy{{ policy_generics_use }}
 /// `error_cascade_events` and `last_error_cascade_event` as `Engine` answers
 /// them.
 {% endif %}
+{% if configured %}
+///
+/// Its document has a `<parallel>` or a `<history>` (docs/adr/0168, stage 3):
+/// its run keeps the configuration, every active state, and what each
+/// `<history>` recorded, as the engine keeps them, and a selection takes
+/// every transition the active atomic states enable that no other preempts,
+/// in one microstep. It answers `get_active_states`, and through `Deref`
+/// `is_active` and `is_state_in_final_state`, as `Engine` answers them.
+{% endif %}
 pub struct {{ machine_name }}Compiled{{ policy_generics_decl }} {
     policy: {{ machine_name }}Policy{{ policy_generics_use }},
     run: {{ compiled_run }},
 }
 
 impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use }} {
-{% if invokes %}
+{% if configured %}
+    /// Held when a machine is built: the document of a compiled machine that
+    /// keeps its configuration is of the compiled class the runtime answers
+    /// from the tables (a `<parallel>` or a `<history>`, and selection rows)
+    /// and the policy (an internal queue of a proven depth, and invocations of
+    /// child sessions alone, none a host runs), and takes no reactive turn
+    /// (docs/adr/0148; docs/adr/0168, stage 3), so the generator's class and
+    /// the runtime's cannot part in silence.
+    const CLASS: () = assert!(
+        !<{{ compiled_policy }} as ::sce_rust_runtime::StatePolicy>::REACTIVE_TURN
+            && <{{ compiled_policy }} as ::sce_rust_runtime::StatePolicy>::TABLES.configured_class()
+            && <{{ compiled_policy }} as ::sce_rust_runtime::StatePolicy>::INTERNAL_QUEUE_BOUND.is_some()
+            && {% if not invokes %}!{% endif %}<{{ compiled_policy }} as ::sce_rust_runtime::StatePolicy>::HAS_INVOKE_SUPPORT
+            && !<{{ compiled_policy }} as ::sce_rust_runtime::StatePolicy>::HAS_HOST_INVOKES,
+        "the document of a compiled machine that keeps its configuration is of the compiled class (docs/adr/0168)"
+    );
+{% elif invokes %}
     /// Held when a machine is built: the document of a compiled machine that
     /// invokes is of the compiled class the runtime answers from the tables
     /// (the row walk) and the policy (an internal queue of a proven depth, and
@@ -379,7 +443,11 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
         self.sce_open_turn();
 {% endif %}
         self.run.start();
+{% if configured %}
+        self.sce_enter_initial();
+{% else %}
         self.sce_effect_{{ compiled.initial_effect }}();
+{% endif %}
 {% if invokes %}
         self.sce_run_loop(::core::option::Option::None);
 {% elif macrostep %}
@@ -563,12 +631,21 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
     }
 {% endif %}
 
+{% if configured %}
+    /// The selection for `event`, whose data the guards read as
+    /// `sce_event_data`: the transitions the active atomic states enable for
+    /// it, each told the observer, and their microstep; when none is enabled,
+    /// the event is counted as `untaken` says, the constant its caller states.
+    /// The null event a host delivers selects the eventless transitions, as the
+    /// engine selects for it.
+{% else %}
     /// The selection for `event`, whose data the guards read as
     /// `sce_event_data`: the first candidate of the state's cell for it whose
     /// guard holds, and its effect; when no transition takes it, the event is
     /// counted as `untaken` says, the constant its caller states. The null
     /// event a host delivers selects the eventless transitions, as the engine
     /// selects for it.
+{% endif %}
 {% if macrostep %}
     /// A transition taken spends one microstep of the macrostep's budget: an
     /// internal event's, as the engine counts it; an external event's is
@@ -576,6 +653,19 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
     /// (`CompiledRun::begin_macrostep`).
 {% endif %}
     fn sce_select(&mut self, event: {{ machine_name }}Event, sce_event_data: {{ compiled_event_data }}, untaken: ::sce_rust_runtime::compiled::Untaken) {
+{% if configured %}
+        let sce_enabled = self.sce_enabled(event, sce_event_data);
+        if sce_enabled.is_empty() {
+            self.run.untaken(event, untaken);
+            return;
+        }
+        self.sce_observe(sce_enabled.as_slice());
+{% if macrostep %}
+        self.run.count_microstep();
+{% endif %}
+        self.sce_microstep(sce_enabled.as_slice());
+    }
+{% else %}
         match self.run.get_current_state() {
 {% for state in compiled.states %}
 {% if state.cells %}
@@ -611,12 +701,17 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
         }
         self.run.untaken(event, untaken);
     }
+{% endif %}
 
     /// Stop the run: one that has not ended exits every active state, the
     /// atomic state first, as Appendix D's exitInterpreter exits them, and
     /// takes no event after. A run that ended was exited when it ended.
     pub fn stop(&mut self) {
         if self.run.is_running() {
+{% if configured %}
+            let sce_all = self.run.configuration_bits();
+            self.sce_exit_set(sce_all);
+{% else %}
             match self.run.get_current_state() {
 {% for state in compiled.states %}
 {% if state.stop_exits is not none %}
@@ -625,6 +720,7 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
 {% endfor %}
                 _ => {}
             }
+{% endif %}
         }
         self.run.exit();
     }
@@ -793,6 +889,22 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
     /// macrostep instead; whether one was enabled. A guard of an eventless
     /// transition reads no event's data.
     fn sce_eventless(&mut self) -> bool {
+{% if configured %}
+        let sce_none: ::sce_rust_runtime::CurrentEventData<'_, {{ compiled_policy }}> =
+            ::sce_rust_runtime::CurrentEventData::Queued(::core::default::Default::default());
+        let sce_event_data = <{{ compiled_policy }} as ::sce_rust_runtime::StatePolicy>::event_data(&sce_none);
+        let sce_enabled = self.sce_enabled({{ machine_name }}Event::Null, sce_event_data);
+        if sce_enabled.is_empty() {
+            return false;
+        }
+        if !self.run.refuse_spent_macrostep() {
+            self.sce_observe(sce_enabled.as_slice());
+            self.run.count_microstep();
+            self.sce_microstep(sce_enabled.as_slice());
+        }
+        true
+    }
+{% else %}
 {% if compiled.eventless_guarded %}
         let sce_none: ::sce_rust_runtime::CurrentEventData<'_, {{ compiled_policy }}> =
             ::sce_rust_runtime::CurrentEventData::Queued(::core::default::Default::default());
@@ -830,6 +942,10 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
     }
 {% endif %}
 {% endif %}
+{% endif %}
+{% if configured %}
+{% include 'compiled_configuration.rs.jinja2' %}
+{% else %}
 {% for effect in compiled.effects %}
 
     fn sce_effect_{{ loop.index0 }}(&mut self) {
@@ -878,6 +994,7 @@ impl{{ policy_generics_decl }} {{ machine_name }}Compiled{{ policy_generics_use 
 {% endfor %}
     }
 {% endfor %}
+{% endif %}
 }
 
 impl{{ policy_generics_decl }} ::core::ops::Deref for {{ machine_name }}Compiled{{ policy_generics_use }} {
@@ -893,6 +1010,9 @@ impl{{ policy_generics_decl }} ::core::ops::DerefMut for {{ machine_name }}Compi
         &mut self.run
     }
 }
+{% if configured %}
+{% include 'compiled_configuration_impls.rs.jinja2' %}
+{% endif %}
 {% else %}
 /// The form the machine a host names is printed in: `Engine` over the
 /// document's tables, since its document is not of the compiled class

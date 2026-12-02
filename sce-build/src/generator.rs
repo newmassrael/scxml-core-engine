@@ -3230,9 +3230,13 @@ fn rust_candidate_rows(
 /// queue, forwarding each external event to an `autoforward` child
 /// (`autoforward`), as the engine's main loop does (docs/adr/0168, stage 2,
 /// step 5).
+/// A document with a `<parallel>` or a `<history>` is planned by its
+/// configuration ([`Plan::Configured`](crate::effect_plan::Plan::Configured))
+/// and spelled by [`rust_configured_machine`] (docs/adr/0168, stage 3); one
+/// with neither is planned and spelled here as before it.
 fn rust_compiled_machine(model: &SCXMLModel, lowered: &SCXMLModel) -> Option<serde_json::Value> {
-    use crate::document_tables::{DocumentTables, TransitionOrigin};
-    use crate::effect_plan::{Effect, EffectPlan, PlanCell};
+    use crate::document_tables::DocumentTables;
+    use crate::effect_plan::{Effect, Plan, PlanCell};
 
     let tables = DocumentTables::of(model).ok()?;
     let events = rust_numbered_events(model);
@@ -3243,32 +3247,26 @@ fn rust_compiled_machine(model: &SCXMLModel, lowered: &SCXMLModel) -> Option<ser
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
     let selection = tables.selection(model, &names).ok()?;
     let null_event = u16::try_from(events.len()).ok()?;
-    let plan = EffectPlan::of(lowered, &tables, &selection, null_event).ok()?;
+    let plan = match Plan::of(lowered, &tables, &selection, null_event).ok()? {
+        Plan::Rows(plan) => plan,
+        Plan::Configured(plan) => {
+            return rust_configured_machine(lowered, &tables, &plan, &events, null_event);
+        }
+    };
 
     let id = |state: u16| tables.states[usize::from(state)].id.as_str();
-    let state_of = |state: u16| lowered.states.get(id(state));
-    // A `<final>` whose entry raises a done event or evaluates `<donedata>`
-    // does so in the function of its entry, after its `<onentry>`, as the
-    // engine's entry hook does (docs/adr/0168, stage 2, step 4).
-    let finishes = |state: u16| plan.final_entry(state).is_some();
-    let enters = |state: u16| {
-        finishes(state)
-            || state_of(state)
-                .is_some_and(|s| s.on_entry_blocks.iter().any(|block| !block.is_empty()))
+    let acts = CompiledActs {
+        lowered,
+        tables: &tables,
+        finals: &plan.finals,
+        invoking: &plan.invoking,
     };
-    // A state that invokes defers its invocations in its entry and cancels
-    // them in its exit, as the engine's hooks do (docs/adr/0168, stage 2,
-    // step 5).
-    let invokes = |state: u16| plan.invoking.contains(&state);
-    let exits = |state: u16| {
-        invokes(state)
-            || state_of(state)
-                .is_some_and(|s| s.on_exit_blocks.iter().any(|block| !block.is_empty()))
+    let enters = |state: u16| acts.enters(state);
+    let invokes = |state: u16| acts.invokes(state);
+    let initial = |state: u16| acts.initial(state);
+    let acting_exits = |states: &[u16]| -> Vec<u16> {
+        states.iter().copied().filter(|&s| acts.exits(s)).collect()
     };
-    let initial =
-        |state: u16| state_of(state).is_some_and(|s| !s.initial_transition_actions.is_empty());
-    let acting_exits =
-        |states: &[u16]| -> Vec<u16> { states.iter().copied().filter(|&s| exits(s)).collect() };
     // Each distinct exit chain and each distinct entry path is one function
     // the effects call (docs/adr/0168, decision 2): the code twin of the
     // tables' pool of entry paths. A chain with nothing to run is no function.
@@ -3406,65 +3404,7 @@ fn rust_compiled_machine(model: &SCXMLModel, lowered: &SCXMLModel) -> Option<ser
         .peekable();
     let eventless = eventless_candidates.peek().is_some();
     let eventless_guarded = eventless_candidates.any(|candidate| candidate.guarded);
-    // The policy's functions: one for each state's onentry, onexit and initial
-    // content that has a call, and for each written transition's guard and
-    // content.
-    let numbered = |pick: &dyn Fn(u16) -> bool| -> Vec<serde_json::Value> {
-        (0..tables.states.len())
-            .filter_map(|number| u16::try_from(number).ok())
-            .filter(|&number| pick(number))
-            .map(|number| serde_json::json!({ "number": number, "id": id(number) }))
-            .collect()
-    };
-    // Each state's entry function, with whether it ends in what a `<final>`'s
-    // entry does after its `<onentry>`.
-    let enter: Vec<serde_json::Value> = (0..tables.states.len())
-        .filter_map(|number| u16::try_from(number).ok())
-        .filter(|&number| enters(number))
-        .map(|number| {
-            serde_json::json!({
-                "number": number,
-                "id": id(number),
-                "final": finishes(number),
-            })
-        })
-        .collect();
-    let mut guards: Vec<serde_json::Value> = Vec::new();
-    let mut contents: Vec<serde_json::Value> = Vec::new();
-    for (number, row) in tables.transitions.iter().enumerate() {
-        let (TransitionOrigin::Written { index_in_source }, Some(source)) =
-            (row.origin, row.source)
-        else {
-            continue;
-        };
-        let function = || {
-            serde_json::json!({
-                "number": number,
-                "source": id(source),
-                "index": index_in_source,
-            })
-        };
-        let transition = u16::try_from(number).ok()?;
-        if crate::effect_plan::is_guarded(lowered, &tables, transition) {
-            guards.push(function());
-        }
-        if row.has_content {
-            contents.push(function());
-        }
-    }
-    // Each state's exit function, with whether it ends in the cancel of the
-    // invocations the state holds.
-    let exit: Vec<serde_json::Value> = (0..tables.states.len())
-        .filter_map(|number| u16::try_from(number).ok())
-        .filter(|&number| exits(number))
-        .map(|number| {
-            serde_json::json!({
-                "number": number,
-                "id": id(number),
-                "cancels": invokes(number),
-            })
-        })
-        .collect();
+    let functions = acts.functions()?;
     Some(serde_json::json!({
         "timed": plan.keeps_time,
         "macrostep": plan.macrostep,
@@ -3476,14 +3416,476 @@ fn rust_compiled_machine(model: &SCXMLModel, lowered: &SCXMLModel) -> Option<ser
         "states": states,
         "effects": effects,
         "initial_effect": initial_effect,
-        "enter": enter,
-        "exit": exit,
-        "initial": numbered(&initial),
-        "guards": guards,
-        "contents": contents,
+        "enter": functions.enter,
+        "exit": functions.exit,
+        "initial": functions.initial,
+        "guards": functions.guards,
+        "contents": functions.contents,
         "exit_chains": exit_chains.borrow().clone(),
         "entry_paths": entry_paths.borrow().clone(),
     }))
+}
+
+/// The machine of a document of the compiled class with a `<parallel>` or a
+/// `<history>` as the Rust template prints it (docs/adr/0168, stage 3): the
+/// plan of its configuration
+/// ([`ConfiguredPlan`](crate::effect_plan::ConfiguredPlan)), spelled by the ids
+/// and names the template declares, beside the policy's functions
+/// [`rust_compiled_machine`] spells for a plan of rows (`enter`, `exit`,
+/// `initial`, `guards`, `contents`) and one for each `<history>`'s default
+/// content (`histories_content`).
+///
+/// What the printed body does with the configuration is under `configured`.
+/// Every set of states, and every set of `<history>` elements, is a mask of the
+/// unsigned integer the run keeps it in (`bits`), written in hexadecimal, or
+/// `null` for the empty set, against which the template tests nothing:
+/// `selection`, each event's atomic states (`bit`) and the candidates each
+/// asks; `conflicts`, the pairs of
+/// [`ConfiguredPlan::conflicts`](crate::effect_plan::ConfiguredPlan::conflicts);
+/// `observed`, the row an observer is told of each transition; `contents`,
+/// the transitions with content; `scopes`, the exit scope of each transition
+/// that exits; `entries`, what each transition with targets enters, fixed or
+/// through a `<history>`; `initial`, the entry into the initial
+/// configuration; `record`, what each `<history>` records as its parent is
+/// exited; `restores`, what a record restores below its parent; `exits` and
+/// `enters`, the states with something to run as they are exited, in exit
+/// order, or entered, in entry order, each with the states exited after it
+/// (`after`) or entered up to it (`upto`); `top_finals`, the `<final>`s
+/// whose entry ends the run; and `in_final`, isInFinalState of each compound
+/// state and `<parallel>` that can be in a final state.
+fn rust_configured_machine(
+    lowered: &SCXMLModel,
+    tables: &crate::document_tables::DocumentTables,
+    plan: &crate::effect_plan::ConfiguredPlan,
+    events: &[&str],
+    null_event: u16,
+) -> Option<serde_json::Value> {
+    use crate::effect_plan::{PlanEntry, TransitionEntry};
+    use serde_json::Value;
+
+    let id = |state: u16| tables.states[usize::from(state)].id.as_str();
+    let acts = CompiledActs {
+        lowered,
+        tables,
+        finals: &plan.finals,
+        invoking: &plan.invoking,
+    };
+    let mask = |set: u128| -> Value {
+        if set == 0 {
+            Value::Null
+        } else {
+            Value::String(format!("{set:#x}"))
+        }
+    };
+    let bit = |number: u16| 1u128 << number;
+    // Every number up to `number`, included.
+    let upto = |number: u16| {
+        if number >= 127 {
+            u128::MAX
+        } else {
+            (1u128 << (number + 1)) - 1
+        }
+    };
+    let every_state = u16::try_from(tables.states.len())
+        .ok()
+        .and_then(|count| count.checked_sub(1))
+        .map_or(0, upto);
+    let entry_json = |entry: &PlanEntry| {
+        serde_json::json!({
+            "enter": mask(entry.enter),
+            "by_default": mask(entry.by_default),
+            "owed": mask(entry.owed),
+            "from": mask(entry.from),
+        })
+    };
+    let bits = match plan.width {
+        8 => "u8",
+        16 => "u16",
+        32 => "u32",
+        64 => "u64",
+        _ => "u128",
+    };
+    let numbers = |count: usize| (0..count).filter_map(|number| u16::try_from(number).ok());
+
+    // Each `<history>` whose default transition has content, run after its
+    // parent's entry when it is taken with nothing recorded.
+    let history_content = |history: u16| {
+        tables
+            .histories
+            .get(usize::from(history))
+            .and_then(|row| lowered.history_states.get(&row.id))
+            .is_some_and(|info| !info.default_actions.is_empty())
+    };
+    let histories_content: Vec<Value> = numbers(tables.histories.len())
+        .filter(|&history| history_content(history))
+        .map(|history| {
+            serde_json::json!({
+                "number": history,
+                "id": tables.histories[usize::from(history)].id,
+            })
+        })
+        .collect();
+
+    let selection: Vec<Value> = plan
+        .cells
+        .iter()
+        .map(|cell| {
+            let asks: Vec<Value> = cell
+                .asks
+                .iter()
+                .map(|ask| {
+                    let candidates: Vec<Value> = ask
+                        .candidates
+                        .iter()
+                        .map(|candidate| {
+                            serde_json::json!({
+                                "transition": candidate.transition,
+                                "guarded": candidate.guarded,
+                            })
+                        })
+                        .collect();
+                    serde_json::json!({ "bit": mask(bit(ask.state)), "candidates": candidates })
+                })
+                .collect();
+            // The null event's cell among them: a host may deliver the null
+            // event itself, and the engine selects for it what it selects for
+            // no event, the eventless transitions.
+            if cell.event == null_event {
+                serde_json::json!({ "null": true, "asks": asks })
+            } else {
+                serde_json::json!({ "event": events[usize::from(cell.event)], "asks": asks })
+            }
+        })
+        .collect();
+    let eventless = plan.cells.iter().any(|cell| cell.event == null_event);
+    let conflicts: Vec<Value> = plan
+        .conflicts
+        .iter()
+        .map(|pair| {
+            serde_json::json!({
+                "kept": pair.kept,
+                "candidate": pair.candidate,
+                "kept_wins": pair.kept_wins,
+            })
+        })
+        .collect();
+    let observed: Vec<Value> = plan
+        .transitions
+        .iter()
+        .map(|transition| {
+            serde_json::json!({
+                "transition": transition.transition,
+                "source": id(transition.source),
+                "index": transition.index_in_source,
+            })
+        })
+        .collect();
+    let contents: Vec<u16> = plan
+        .transitions
+        .iter()
+        .filter(|transition| transition.content)
+        .map(|transition| transition.transition)
+        .collect();
+    let scopes: Vec<Value> = plan
+        .transitions
+        .iter()
+        .filter(|transition| transition.exits != 0)
+        .map(|transition| {
+            serde_json::json!({
+                "transition": transition.transition,
+                "exits": mask(transition.exits),
+            })
+        })
+        .collect();
+    let mut restored: Vec<u16> = Vec::new();
+    let entries: Vec<Value> = plan
+        .transitions
+        .iter()
+        .filter_map(|transition| match &transition.entry {
+            TransitionEntry::Nothing => None,
+            TransitionEntry::Fixed(entry) => Some(serde_json::json!({
+                "transition": transition.transition,
+                "fixed": entry_json(entry),
+            })),
+            TransitionEntry::History {
+                history,
+                default,
+                above,
+            } => {
+                if !restored.contains(history) {
+                    restored.push(*history);
+                }
+                Some(serde_json::json!({
+                    "transition": transition.transition,
+                    "history": {
+                        "number": history,
+                        "default": entry_json(default),
+                        "above": entry_json(above),
+                    },
+                }))
+            }
+        })
+        .collect();
+    restored.sort_unstable();
+    let record: Vec<Value> = plan
+        .histories
+        .iter()
+        .filter(|history| history.records != 0)
+        .map(|history| {
+            serde_json::json!({
+                "number": history.history,
+                "parent": mask(bit(history.parent)),
+                "mask": mask(history.records),
+            })
+        })
+        .collect();
+    let restores: Vec<Value> = plan
+        .histories
+        .iter()
+        .filter(|history| restored.contains(&history.history))
+        .map(|history| {
+            let steps: Vec<Value> = history
+                .restore
+                .iter()
+                .map(|step| {
+                    serde_json::json!({
+                        "when": mask(step.when),
+                        "enter": mask(step.enter),
+                        "by_default": mask(step.by_default),
+                    })
+                })
+                .collect();
+            serde_json::json!({ "number": history.history, "steps": steps })
+        })
+        .collect();
+    // The states with something to run as they are exited, in exit order:
+    // last first.
+    let exits: Vec<Value> = numbers(tables.states.len())
+        .rev()
+        .filter(|&state| acts.exits(state))
+        .map(|state| {
+            serde_json::json!({
+                "number": state,
+                "bit": mask(bit(state)),
+                "after": mask(every_state & !upto(state)),
+            })
+        })
+        .collect();
+    // The states with something to run as they are entered, in entry order.
+    let enters: Vec<Value> = numbers(tables.states.len())
+        .filter_map(|state| {
+            let histories: Vec<Value> = numbers(tables.histories.len())
+                .filter(|&history| {
+                    tables.histories[usize::from(history)].parent == state
+                        && history_content(history)
+                })
+                .map(|history| serde_json::json!({ "number": history, "bit": mask(bit(history)) }))
+                .collect();
+            let acting = acts.enters(state)
+                || acts.initial(state)
+                || acts.invokes(state)
+                || !histories.is_empty();
+            acting.then(|| {
+                serde_json::json!({
+                    "number": state,
+                    "id": id(state),
+                    "bit": mask(bit(state)),
+                    "upto": mask(upto(state)),
+                    "enter": acts.enters(state),
+                    "initial": acts.initial(state),
+                    "invokes": acts.invokes(state),
+                    "histories": histories,
+                })
+            })
+        })
+        .collect();
+    let in_final: Vec<Value> = plan
+        .in_final
+        .iter()
+        .filter_map(|state| {
+            let groups: Vec<Value> = state
+                .groups
+                .as_ref()?
+                .iter()
+                .map(|&group| mask(group))
+                .collect();
+            Some(serde_json::json!({ "id": id(state.state), "groups": groups }))
+        })
+        .collect();
+    let functions = acts.functions()?;
+    Some(serde_json::json!({
+        "timed": plan.keeps_time,
+        "macrostep": plan.macrostep,
+        "done_data": plan.keeps_done_data,
+        "invokes": !plan.invoking.is_empty(),
+        "autoforward": plan.autoforward,
+        "eventless": eventless,
+        "enter": functions.enter,
+        "exit": functions.exit,
+        "initial": functions.initial,
+        "guards": functions.guards,
+        "contents": functions.contents,
+        "histories_content": histories_content,
+        "configured": {
+            "bits": bits,
+            "records": plan.histories.len(),
+            "capacity": plan.capacity,
+            "atomic": mask(plan.atomic),
+            "selection": selection,
+            "conflicts": conflicts,
+            "observed": observed,
+            "contents": contents,
+            "scopes": scopes,
+            "entries": entries,
+            "initial": entry_json(&plan.initial),
+            "record": record,
+            "restores": restores,
+            "exits": exits,
+            "enters": enters,
+            "top_finals": mask(plan.top_finals),
+            "in_final": in_final,
+        },
+    }))
+}
+
+/// What each state and each written transition of a machine printed as its
+/// own transition body has to run, read from the lowered model as the
+/// engine's hooks read it: one reading for both plans (docs/adr/0168, stages 2
+/// and 3), so the policy's functions of either are chosen alike.
+struct CompiledActs<'m> {
+    lowered: &'m SCXMLModel,
+    tables: &'m crate::document_tables::DocumentTables,
+    /// The plan's `<final>`s whose entry does more than their `<onentry>`.
+    finals: &'m [crate::effect_plan::PlanFinal],
+    /// The plan's states that invoke.
+    invoking: &'m [u16],
+}
+
+/// The policy's functions a printed body calls, as the template names them:
+/// one for each state's onentry, onexit and initial content that has a call,
+/// and for each written transition's guard and content.
+struct PolicyFunctions {
+    /// Each state's entry function, with whether it ends in what a `<final>`'s
+    /// entry does after its `<onentry>` (`final`).
+    enter: Vec<serde_json::Value>,
+    /// Each state's exit function, with whether it ends in the cancel of the
+    /// invocations the state holds (`cancels`).
+    exit: Vec<serde_json::Value>,
+    /// Each compound state's initial content.
+    initial: Vec<serde_json::Value>,
+    /// Each written transition's guard.
+    guards: Vec<serde_json::Value>,
+    /// Each written transition's content.
+    contents: Vec<serde_json::Value>,
+}
+
+impl<'m> CompiledActs<'m> {
+    fn id(&self, state: u16) -> &'m str {
+        self.tables.states[usize::from(state)].id.as_str()
+    }
+
+    fn state_of(&self, state: u16) -> Option<&'m crate::model::State> {
+        self.lowered.states.get(self.id(state))
+    }
+
+    /// A `<final>` whose entry raises a done event, evaluates `<donedata>` or
+    /// may complete a `<parallel>` does so in the function of its entry, after
+    /// its `<onentry>`, as the engine's entry hook does (docs/adr/0168, stage
+    /// 2, step 4).
+    fn finishes(&self, state: u16) -> bool {
+        self.finals
+            .iter()
+            .any(|plan_final| plan_final.state == state)
+    }
+
+    fn enters(&self, state: u16) -> bool {
+        self.finishes(state)
+            || self
+                .state_of(state)
+                .is_some_and(|s| s.on_entry_blocks.iter().any(|block| !block.is_empty()))
+    }
+
+    /// A state that invokes defers its invocations in its entry and cancels
+    /// them in its exit, as the engine's hooks do (docs/adr/0168, stage 2,
+    /// step 5).
+    fn invokes(&self, state: u16) -> bool {
+        self.invoking.contains(&state)
+    }
+
+    fn exits(&self, state: u16) -> bool {
+        self.invokes(state)
+            || self
+                .state_of(state)
+                .is_some_and(|s| s.on_exit_blocks.iter().any(|block| !block.is_empty()))
+    }
+
+    fn initial(&self, state: u16) -> bool {
+        self.state_of(state)
+            .is_some_and(|s| !s.initial_transition_actions.is_empty())
+    }
+
+    /// The policy's functions; `None` for tables of more transitions than a
+    /// `TransitionId` numbers.
+    fn functions(&self) -> Option<PolicyFunctions> {
+        use crate::document_tables::TransitionOrigin;
+
+        let states =
+            || (0..self.tables.states.len()).filter_map(|number| u16::try_from(number).ok());
+        let enter = states()
+            .filter(|&number| self.enters(number))
+            .map(|number| {
+                serde_json::json!({
+                    "number": number,
+                    "id": self.id(number),
+                    "final": self.finishes(number),
+                })
+            })
+            .collect();
+        let exit = states()
+            .filter(|&number| self.exits(number))
+            .map(|number| {
+                serde_json::json!({
+                    "number": number,
+                    "id": self.id(number),
+                    "cancels": self.invokes(number),
+                })
+            })
+            .collect();
+        let initial = states()
+            .filter(|&number| self.initial(number))
+            .map(|number| serde_json::json!({ "number": number, "id": self.id(number) }))
+            .collect();
+        let mut guards: Vec<serde_json::Value> = Vec::new();
+        let mut contents: Vec<serde_json::Value> = Vec::new();
+        for (number, row) in self.tables.transitions.iter().enumerate() {
+            let (TransitionOrigin::Written { index_in_source }, Some(source)) =
+                (row.origin, row.source)
+            else {
+                continue;
+            };
+            let function = || {
+                serde_json::json!({
+                    "number": number,
+                    "source": self.id(source),
+                    "index": index_in_source,
+                })
+            };
+            let transition = u16::try_from(number).ok()?;
+            if crate::effect_plan::is_guarded(self.lowered, self.tables, transition) {
+                guards.push(function());
+            }
+            if row.has_content {
+                contents.push(function());
+            }
+        }
+        Some(PolicyFunctions {
+            enter,
+            exit,
+            initial,
+            guards,
+            contents,
+        })
+    }
 }
 
 /// `text`, a condition or a statement of a Rust machine, with each test of
