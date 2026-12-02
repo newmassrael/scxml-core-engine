@@ -17015,6 +17015,41 @@ enum FormalCommand {
         #[arg(long, conflicts_with = "recorded")]
         coverage: bool,
     },
+    /// Choose the paths of one machine's model as its tests, with the pinned
+    /// TLC (docs/adr/0156, D16): every row of the machine's transition table a
+    /// goal, and a shortest path from the model to each goal no path chosen
+    /// already takes, within the exploration of the same machine and under
+    /// the assumptions its properties document names.
+    ///
+    /// The suite is written into a directory: `suite.json`
+    /// (`schemas/sce-formal-paths.v1.schema.json`) and each path as
+    /// `<name>.scenario.json` in the run trace form, which every lane's
+    /// harness replays as it replays a property's scenario. A row no path
+    /// takes is named with the bound of the exploration that cut it, or as
+    /// taken by no path of the whole space. A selection that comes back empty
+    /// (a machine with no row, or no row a path within the exploration takes)
+    /// is `formal/no-paths` (exit 1); a search TLC did not answer is
+    /// `formal/verdict` (exit 1), and no suite is written. TLC runs with one
+    /// worker, so each path is a shortest one and the same on every machine.
+    Paths {
+        /// The properties document (`sce:kind="properties"`) whose
+        /// assumptions the paths are drawn under.
+        #[arg(long)]
+        properties: PathBuf,
+        /// The exploration document (`sce:kind="exploration"`) of the same
+        /// machine, whose bounds the paths are drawn within.
+        #[arg(long)]
+        exploration: PathBuf,
+        /// The memory the judge is given, megabytes or `auto` (what this
+        /// process may use: its cgroup's limit, else the memory available):
+        /// TLC's heap and the store off it, one run at a time.
+        #[arg(long, default_value = "auto", value_parser = crate::formal::tlc::memory_spec)]
+        memory: crate::formal::tlc::Memory,
+        /// The directory the suite is written into; a scenario a suite written
+        /// there before chose, and this one does not, is removed.
+        #[arg(long)]
+        suite: PathBuf,
+    },
     /// Hold every JANI model a quantities manifest declares to the TLA+ model
     /// of its document, with the pinned TLC and Storm (docs/adr/0119, D4).
     ///
@@ -17319,6 +17354,33 @@ fn cmd_formal(judge: FormalCommand) {
                 leave(err);
             }
             out_line("every property holds as judged");
+        }
+        FormalCommand::Paths {
+            properties,
+            exploration,
+            memory,
+            suite,
+        } => {
+            use crate::formal::{paths, properties as judged};
+            let documents = match judged::read(&properties, &exploration) {
+                Ok(documents) => documents,
+                Err(judged::Unread::Document(refused)) => {
+                    current_error_format().emit_and_exit(&*refused, "")
+                }
+                Err(judged::Unread::Formal(err)) => leave(err),
+            };
+            let mut out = |line: &str| out_line(line);
+            let mut detail = |text: &str| eprintln!("{text}");
+            let mut report = models::Report {
+                out: &mut out,
+                detail: &mut detail,
+            };
+            let chosen =
+                paths::choose(&documents, memory, &mut report).unwrap_or_else(|err| leave(err));
+            if let Err(err) = paths::write_suite(&suite, &chosen) {
+                leave(err);
+            }
+            out_line(&chosen.suite.summary());
         }
         FormalCommand::Quantities {
             manifest,

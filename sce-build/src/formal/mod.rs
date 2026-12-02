@@ -3,7 +3,7 @@
 //
 //! The formal judges of ADR 0115, as one command of the code generator
 //! (docs/adr/0146): `sce-codegen formal models`, `proofs`, `traces`,
-//! `properties`, `toolchain` and `install`, run by any repository on a manifest
+//! `properties`, `paths`, `toolchain` and `install`, run by any repository on a manifest
 //! or the documents it is given, this one included.
 //!
 //! - [`toolchain`]: the tools the judges run, pinned by the judge and compiled
@@ -36,6 +36,10 @@
 //!   made is the run the model made (ADR 0115, D8's converse).
 //! - [`coverage`]: the machine altered in each way of a closed list, and the
 //!   properties that notice each alteration (ADR 0115, D15).
+//! - [`paths`]: the paths of one machine's model chosen as its tests, one
+//!   shortest path per row of its table not taken already, written as the
+//!   scenarios every lane replays, and a suite that runs none refused
+//!   (ADR 0156, D16).
 //! - [`traces`]: the judge of a traces manifest, every recorded run of the code
 //!   a behaviour of its model (ADR 0115, D4 and D8).
 //! - [`outside`]: the events a manifest states may come from outside a
@@ -53,6 +57,7 @@ pub mod inductive;
 pub mod isolation;
 pub mod models;
 pub mod outside;
+pub mod paths;
 pub mod proofs;
 pub mod properties;
 pub mod quantities;

@@ -113,11 +113,22 @@ fn same_step(model: &Step, lane: &Step) -> bool {
 /// file is a scenario or a run of one. Every problem, by its file; none when
 /// all hold.
 pub fn judge_dir(dir: &Path, lanes: &[&str]) -> Vec<String> {
+    match read_dir(dir) {
+        Ok((files, mut problems)) => {
+            problems.extend(judge_files(dir, &files, lanes));
+            problems
+        }
+        Err(unread) => vec![unread],
+    }
+}
+
+/// The JSON files of `dir`, the scenarios and the runs of them, each by its
+/// name with its text, and each problem reading one; or why `dir` cannot be
+/// read at all.
+pub fn read_dir(dir: &Path) -> Result<(BTreeMap<String, String>, Vec<String>), String> {
     let mut problems = Vec::new();
-    let entries = match std::fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(e) => return vec![format!("{} cannot be read: {e}", dir.display())],
-    };
+    let entries =
+        std::fs::read_dir(dir).map_err(|e| format!("{} cannot be read: {e}", dir.display()))?;
     let mut files: BTreeMap<String, String> = BTreeMap::new();
     for entry in entries {
         let path = match entry {
@@ -140,8 +151,16 @@ pub fn judge_dir(dir: &Path, lanes: &[&str]) -> Vec<String> {
             Err(e) => problems.push(format!("{name} cannot be read: {e}")),
         }
     }
+    Ok((files, problems))
+}
+
+/// Judge the scenarios among `files`, the JSON files of `dir` by their
+/// names, and every lane's run of each, as [`judge_dir`] does: every
+/// problem, by its file; none when all hold.
+pub fn judge_files(dir: &Path, files: &BTreeMap<String, String>, lanes: &[&str]) -> Vec<String> {
+    let mut problems = Vec::new();
     let mut read: BTreeMap<&str, RunTrace> = BTreeMap::new();
-    for (name, text) in &files {
+    for (name, text) in files {
         match RunTrace::from_json(text) {
             Ok(run) => {
                 read.insert(name.as_str(), run);

@@ -67,6 +67,7 @@ const JSON_SURFACES: &[&str] = &[
     "schemas/sce-formal-verdicts.v1.schema.json",
     "schemas/sce-formal-quantities.v1.schema.json",
     "schemas/sce-sim-schedule.v1.schema.json",
+    "schemas/sce-formal-paths.v1.schema.json",
 ];
 
 const XSD_SURFACES: &[&str] = &["schemas/sce-forge.xsd", "schemas/sce-forge-ext.xsd"];
@@ -358,6 +359,11 @@ const INSTANCE_VALIDATION: &[(&str, &str, &str)] = &[
         "every_schedule_the_kit_holds_validates_against_the_wire_schema",
         "sce-build/tests/a_sim_schedule_is_held_to_its_wire_schema.rs",
     ),
+    (
+        "schemas/sce-formal-paths.v1.schema.json",
+        "a_suite_validates_against_the_wire_schema",
+        "sce-build/src/formal/paths.rs",
+    ),
 ];
 
 /// Negative-case coverage: `(surface, test fn, file declaring it)`.
@@ -517,6 +523,11 @@ const NEGATIVE_VALIDATION: &[(&str, &str, &str)] = &[
         "schemas/sce-sim-schedule.v1.schema.json",
         "the_schedule_schema_rejects_what_no_host_writes",
         "sce-build/tests/a_sim_schedule_is_held_to_its_wire_schema.rs",
+    ),
+    (
+        "schemas/sce-formal-paths.v1.schema.json",
+        "the_paths_schema_rejects_what_the_generator_does_not_write",
+        "sce-build/src/formal/paths.rs",
     ),
 ];
 
@@ -735,6 +746,16 @@ const ATTRIBUTION_EXEMPT: &[(&str, &str, &str)] = &[
          between the lanes, so two hosts that agree would write two \
          schedules that differ.",
         "sim schedule deliberately does",
+    ),
+    (
+        "schemas/sce-formal-paths.v1.schema.json",
+        "a committed artifact: a generator stamp, or a digest of the generator \
+         that chose it, would move every suite kept beside its documents \
+         whenever a generator source moved though no path did. Its digests \
+         name the documents it was chosen for, and a generator that would \
+         choose other paths is found by choosing them again and holding the \
+         suite to the one kept.",
+        "formal paths suite deliberately does",
     ),
 ];
 

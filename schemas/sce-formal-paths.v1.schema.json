@@ -1,0 +1,184 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/newmassrael/scxml-core-engine/blob/main/schemas/sce-formal-paths.v1.schema.json",
+  "x-sce-schema-status": "pre-release",
+  "title": "SCE formal paths suite (wire schema v1)",
+  "description": "A suite of the paths of one machine's model, chosen as its tests (docs/adr/0156, D16), as `sce-codegen formal paths --suite` writes it into a directory beside each path's scenario (`<name>.scenario.json`, in the run trace form, tests/forge/conformance/run_trace.schema.json): each row of the machine's transition table a goal, and what became of it (taken by a path, shortest where the path was chosen by its own trap; or reached by no path, in the whole space or within the bounds of the exploration named), and each path with its length and the goals it meets. A suite is of exactly one machine, one properties document with its observers and one exploration, named by their digests; a suite whose digests are not those of the documents it is read for is none of them. It names no digest of the generator that chose it, and no generator stamp. Authoritative producer and reader is sce-build/src/formal/paths.rs. The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md.",
+  "type": "object",
+  "required": [
+    "record",
+    "v",
+    "digests",
+    "goals",
+    "paths"
+  ],
+  "additionalProperties": false,
+  "definitions": {
+    "digest": {
+      "description": "A lowercase hex sha256.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "goal": {
+      "description": "What a path is chosen to meet: a row of the transition table taken, a written transition by its source and its place among that source's own, from 0 (docs/SCE_TRANSITION_TABLE.md).",
+      "type": "object",
+      "required": [
+        "kind",
+        "source",
+        "index"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "const": "row"
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1
+        },
+        "index": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  },
+  "properties": {
+    "record": {
+      "const": "sce-formal-paths"
+    },
+    "v": {
+      "const": 1
+    },
+    "digests": {
+      "description": "What the suite is of: the machine (its document, with the features it is built with where the exploration names them, ADR 0057), the properties document with each observer's by its name, and the exploration.",
+      "type": "object",
+      "required": [
+        "machine",
+        "properties",
+        "exploration"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "machine": {
+          "$ref": "#/definitions/digest"
+        },
+        "properties": {
+          "$ref": "#/definitions/digest"
+        },
+        "exploration": {
+          "$ref": "#/definitions/digest"
+        }
+      }
+    },
+    "goals": {
+      "description": "Each goal, in the order of the transition table, and what became of it.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "goal",
+          "outcome"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "goal": {
+            "$ref": "#/definitions/goal"
+          },
+          "outcome": {
+            "oneOf": [
+              {
+                "description": "A path of the suite takes it: chosen by the goal's own trap where shortest, so no path takes it in fewer steps, or chosen for an earlier goal.",
+                "type": "object",
+                "required": [
+                  "kind",
+                  "path",
+                  "shortest"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "const": "taken"
+                  },
+                  "path": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "shortest": {
+                    "type": "boolean"
+                  }
+                }
+              },
+              {
+                "description": "No path takes it: every reachable state was explored, and no bound was reached.",
+                "type": "object",
+                "required": [
+                  "kind"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "const": "unreached-in-the-whole-space"
+                  }
+                }
+              },
+              {
+                "description": "No path within the exploration takes it, and these bounds were reached, so a path beyond them may.",
+                "type": "object",
+                "required": [
+                  "kind",
+                  "bounds"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "const": "unreached-within"
+                  },
+                  "bounds": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    "paths": {
+      "description": "Each path chosen, in the order it was chosen; its scenario is the file <name>.scenario.json beside the record.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "length",
+          "meets"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "length": {
+            "description": "Its steps of the interpreter and the inputs its environment gave: the count of the search's steps that reached its end.",
+            "type": "integer",
+            "minimum": 1
+          },
+          "meets": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/definitions/goal"
+            }
+          }
+        }
+      }
+    }
+  }
+}

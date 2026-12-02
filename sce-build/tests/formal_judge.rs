@@ -432,3 +432,77 @@ fn a_refinement_declared_otherwise_than_its_promise_is_refused_by_name_with_exit
         );
     }
 }
+
+/// docs/adr/0156, D16: a machine with no written transition has no row a path
+/// could take, so its selection comes back empty, and a suite of none is
+/// refused by name before any tool is admitted, with nothing written. Turns
+/// red if the empty selection is written as a suite, waits on TLC, or leaves
+/// through another code.
+#[test]
+fn the_paths_of_a_machine_with_no_row_are_refused_by_name_with_exit_1() {
+    let missing = repo_root().join("target/no-such-tla2tools.jar");
+    let properties = properties_fixture("still_properties.scxml");
+    let exploration = properties_fixture("still_exploration.scxml");
+    let suite = std::env::temp_dir().join(format!("sce-formal-paths-still-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&suite);
+    let (status, _, record) = formal(
+        &[
+            "paths",
+            "--properties",
+            shown(&properties),
+            "--exploration",
+            shown(&exploration),
+            "--suite",
+            shown(&suite),
+        ],
+        &missing,
+    );
+    let written = suite.exists();
+    let _ = std::fs::remove_dir_all(&suite);
+    assert_eq!(status, Some(1), "{record:?}");
+    let record = record.expect("a diagnostic record");
+    assert_eq!(record["code"], "formal/no-paths", "{record}");
+    assert_eq!(record["spec"], "ADR 0156 D16", "{record}");
+    assert!(
+        record["message"]
+            .as_str()
+            .is_some_and(|m| m.contains(sce_build::formal::paths::NO_ROW)),
+        "{record}"
+    );
+    assert!(!written, "a suite of no path is written");
+}
+
+/// docs/adr/0156, D16: the paths are chosen by TLC, so with none the chooser
+/// says so, chooses nothing and writes no suite. Turns red if a machine with
+/// rows is refused as one with none, or a suite is written without a search.
+#[test]
+fn the_paths_chooser_whose_tool_is_not_there_says_so_with_exit_15() {
+    let missing = repo_root().join("target/no-such-tla2tools.jar");
+    let properties = properties_fixture("turnstile_properties.scxml");
+    let exploration = properties_fixture("turnstile_exploration.scxml");
+    let suite =
+        std::env::temp_dir().join(format!("sce-formal-paths-turnstile-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&suite);
+    let (status, _, record) = formal(
+        &[
+            "paths",
+            "--properties",
+            shown(&properties),
+            "--exploration",
+            shown(&exploration),
+            "--suite",
+            shown(&suite),
+        ],
+        &missing,
+    );
+    let written = suite.exists();
+    let _ = std::fs::remove_dir_all(&suite);
+    assert_eq!(
+        status,
+        Some(15),
+        "no TLC is \"could not run\", not a verdict"
+    );
+    let record = record.expect("a diagnostic record");
+    assert_eq!(record["code"], "formal/tool-unavailable", "{record}");
+    assert!(!written, "a suite is written with no search");
+}
