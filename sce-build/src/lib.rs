@@ -8495,9 +8495,12 @@ fn validate_and_enrich_imports(
 
         // 1. Existence, and one read — the reading every import reader
         //    shares, reported here because this pass is the one that
-        //    speaks for an import.
+        //    speaks for an import. A file that is not there, or does not
+        //    read, is refused where every other reader of an import refuses
+        //    it: at the `<sce:import>` that names it, in `importing_doc`,
+        //    the one file of the two a consumer can open to fix it.
         let source = forge::import_source::ImportSource::read(base_dir, imp)
-            .map_err(|e| Located::new(e.into(), &src_label, None, None))?;
+            .map_err(|e| Located::new(e.into(), importing_doc, imp.line, None))?;
         let content = &source.content;
 
         // 2. Kind validation
