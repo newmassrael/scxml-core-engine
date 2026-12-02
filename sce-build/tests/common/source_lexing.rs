@@ -86,6 +86,10 @@ const TEMPLATE_DIRS: &[(&str, Syntax)] = &[
     ("/templates/python/", Syntax::Python),
     ("/templates/rust/", Syntax::Rust),
     ("/templates/swift/", Syntax::Swift),
+    // The page surface's JavaScript module and TypeScript declaration
+    // (docs/adr/0117, D7), whose comments and strings are C-family's: the
+    // generator loads them as such (sce-build/src/page_surface.rs).
+    ("/templates/surface/", Syntax::CFamily),
     // The TTCN-3 export of a test suite, which no backend emits
     // (docs/SCE_TEST_PROFILE.md §9.5).
     ("/templates/ttcn3/", Syntax::Ttcn3),
