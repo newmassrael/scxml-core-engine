@@ -4278,14 +4278,16 @@ enum Commands {
 
     /// The formal judges of every level (docs/adr/0115), run on a manifest
     /// it is given (docs/adr/0146): the TLA+ models a models manifest
-    /// declares, the Verus proofs a proofs manifest declares, the recorded
-    /// runs a traces manifest declares, the tools they run, and the
-    /// installation of those tools.
+    /// declares and the theorems it declares of them, the Verus proofs a
+    /// proofs manifest declares, the recorded runs a traces manifest
+    /// declares, the tools they run, and the installation of those tools.
     ///
     /// A judge prints one line per run and per problem of the declaration,
     /// and leaves through the exit statuses of `SCE_ERROR_CONTRACT.md` §6:
-    /// 1 with `formal/declaration` (the manifest is not as the tree is) or
-    /// `formal/verdict` (a run answered otherwise than declared), 15 with
+    /// 1 with `formal/declaration` (the manifest is not as the tree is),
+    /// `formal/verdict` (a run answered otherwise than declared),
+    /// `formal/proof-unsound` (a proof takes a formula on trust) or
+    /// `formal/proof-incomplete` (an obligation is not proved), 15 with
     /// `formal/tool-unavailable` (a pinned tool or its runtime is missing, or
     /// is not the one pinned) or `formal/tool-out-of-memory` (a tool ran out
     /// of the memory the judge gave it, `--memory`). A judge never fetches a
@@ -16922,6 +16924,42 @@ enum FormalCommand {
         #[arg(long)]
         record: bool,
     },
+    /// Prove every theorem a models manifest declares, with the pinned TLAPS
+    /// (docs/adr/0179, D4 and D5).
+    ///
+    /// Each theorem's proof is printed from its declaration, one module per
+    /// action, beside the modules of the manifest's directory. A module that
+    /// takes a formula on trust is refused before tlapm runs; every
+    /// obligation of every module must then be proved, the count proved must
+    /// be the one recorded, and the run with the declared part taken out of
+    /// the invariant must leave an obligation unproved.
+    Theorems {
+        /// The models manifest (`schemas/sce-formal-models.v1.schema.json`).
+        #[arg(long)]
+        manifest: PathBuf,
+        /// Prove one model's theorems, by the model's module, or one theorem,
+        /// by its own.
+        #[arg(long)]
+        only: Option<String>,
+        /// The tlapm processes run at once, a count or `auto` (as many as
+        /// there are processors, and memory for each); the processors are
+        /// divided among them as threads.
+        #[arg(long, default_value = "auto", value_parser = crate::formal::tlaps::jobs_spec)]
+        jobs: crate::formal::tlaps::Jobs,
+        /// The megabytes of data each tlapm process and each back end it
+        /// starts may use, or `auto` (what this process may use, divided
+        /// among the processes run at once).
+        #[arg(long, default_value = "auto", value_parser = crate::formal::tlaps::memory_spec)]
+        memory: crate::formal::tlaps::ProcessMemory,
+        /// Write the counts of proved obligations into the manifest, after a
+        /// change that moves a count on purpose; read the diff.
+        #[arg(long)]
+        record: bool,
+        /// Write each theorem's skeleton into this directory, and the run
+        /// without its part into a directory beside them, and prove nothing.
+        #[arg(long, value_name = "DIR", conflicts_with = "record")]
+        emit_skeleton: Option<PathBuf>,
+    },
     /// Verify every Rust file a proofs manifest declares, with the pinned Verus
     /// (docs/adr/0115, D10 and D13).
     ///
@@ -17243,6 +17281,31 @@ fn cmd_formal(judge: FormalCommand) {
                 record,
             };
             if let Err(err) = models::check(&manifest, &options, &mut report) {
+                leave(err);
+            }
+        }
+        FormalCommand::Theorems {
+            manifest,
+            only,
+            jobs,
+            memory,
+            record,
+            emit_skeleton,
+        } => {
+            use crate::formal::tlaps;
+            let mut out = |line: &str| out_line(line);
+            let mut detail = |text: &str| eprintln!("{text}");
+            let mut report = models::Report {
+                out: &mut out,
+                detail: &mut detail,
+            };
+            let options = tlaps::Options {
+                only: only.as_deref(),
+                budget: tlaps::Budget::of(jobs, memory),
+                record,
+                emit_skeleton: emit_skeleton.as_deref(),
+            };
+            if let Err(err) = tlaps::check(&manifest, &options, &mut report) {
                 leave(err);
             }
         }

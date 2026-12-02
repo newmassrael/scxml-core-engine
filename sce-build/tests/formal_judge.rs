@@ -433,6 +433,103 @@ fn a_refinement_declared_otherwise_than_its_promise_is_refused_by_name_with_exit
     }
 }
 
+fn theorems_fixture() -> PathBuf {
+    repo_root().join("sce-build/tests/fixtures/formal_theorems/formal")
+}
+
+/// A copy of the theorems fixture in a directory of its own named by
+/// `name`, each edit `(file, from, to)` made once in the file it names;
+/// the copy's manifest.
+fn theorems_copy(name: &str, edits: &[(&str, &str, &str)]) -> PathBuf {
+    let dir =
+        std::env::temp_dir().join(format!("sce-formal-theorems-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("a directory");
+    let mut made = 0;
+    for entry in std::fs::read_dir(theorems_fixture()).expect("the fixture") {
+        let path = entry.expect("an entry").path();
+        let file = path
+            .file_name()
+            .expect("a file name")
+            .to_string_lossy()
+            .into_owned();
+        let mut text = std::fs::read_to_string(&path).expect("the fixture's file");
+        for (in_file, from, to) in edits {
+            if *in_file == file {
+                assert!(text.contains(from), "{file} holds {from:?}");
+                text = text.replacen(from, to, 1);
+                made += 1;
+            }
+        }
+        std::fs::write(dir.join(&file), text).expect("written");
+    }
+    assert_eq!(made, edits.len(), "every edit names a file of the fixture");
+    dir.join("models.json")
+}
+
+/// An empty directory that stands for a home with no tool installed.
+fn empty_home(name: &str) -> PathBuf {
+    let home = std::env::temp_dir().join(format!(
+        "sce-formal-theorems-home-{name}-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir_all(&home).expect("a directory");
+    home
+}
+
+/// Run `sce-codegen --error-format=json formal theorems ...` with `HOME`
+/// naming `home` and the discharge cache under it, and answer its status, what
+/// it printed and its one diagnostic record.
+fn theorems(args: &[&str], home: &Path) -> (Option<i32>, String, Option<serde_json::Value>) {
+    let ran = Command::new(env!("CARGO_BIN_EXE_sce-codegen"))
+        .arg("--error-format=json")
+        .arg("formal")
+        .arg("theorems")
+        .args(args)
+        .env("HOME", home)
+        .env("SCE_DISCHARGE_CACHE", home.join("discharge"))
+        .output()
+        .expect("sce-codegen runs");
+    let stdout = String::from_utf8_lossy(&ran.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&ran.stderr);
+    let record = stderr
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .find(|value| value.get("code").is_some());
+    (ran.status.code(), stdout, record)
+}
+
+/// Turns red if the fixture's theorem, or a module its skeleton reads, is
+/// not as the tree is, or takes anything on trust.
+#[test]
+fn the_theorems_fixture_is_declared_whole_and_takes_nothing_on_trust() {
+    use sce_build::formal::{models, theorems as declared, tlaps_skeleton};
+    let manifest = theorems_fixture().join("models.json");
+    let text = std::fs::read_to_string(&manifest).expect("the fixture's manifest");
+    let parsed = models::parse(&text).expect("a manifest");
+    let formal = theorems_fixture();
+    assert_eq!(models::declared(&parsed, &formal), Vec::<String>::new());
+    let library = declared::Library::of(&formal);
+    let model = &parsed.models[0];
+    let theorem = &model.theorems[0];
+    let variables = library.variables_of(&model.module);
+    assert_eq!(variables, vec!["pc".to_string(), "lock".to_string()]);
+    for skeleton in [
+        tlaps_skeleton::print(&model.module, theorem, &variables),
+        tlaps_skeleton::print_without(&model.module, theorem, &variables),
+    ] {
+        let mut with = library.clone();
+        for (name, text) in &skeleton.modules {
+            with.add(name, text);
+        }
+        assert_eq!(
+            declared::taken_on_trust(theorem, &with),
+            Vec::<String>::new()
+        );
+    }
+}
+
 /// docs/adr/0156, D16: a machine with no written transition has no row a path
 /// could take, so its selection comes back empty, and a suite of none is
 /// refused by name before any tool is admitted, with nothing written. Turns
@@ -505,4 +602,336 @@ fn the_paths_chooser_whose_tool_is_not_there_says_so_with_exit_15() {
     let record = record.expect("a diagnostic record");
     assert_eq!(record["code"], "formal/tool-unavailable", "{record}");
     assert!(!written, "a suite is written with no search");
+}
+
+/// Turns red if the judge of theorems admits TLAPS before it has judged the
+/// declaration, or reads no TLAPS where the pin places it as could not run.
+#[test]
+fn the_theorems_judge_whose_tlaps_is_not_there_says_so_with_exit_15() {
+    let manifest = theorems_copy("unavailable", &[]);
+    let home = empty_home("unavailable");
+    let (status, stdout, record) = theorems(&["--manifest", shown(&manifest), "--record"], &home);
+    assert_eq!(status, Some(15), "{stdout}");
+    let record = record.expect("a diagnostic record");
+    assert_eq!(record["code"], "formal/tool-unavailable", "{record}");
+    assert!(
+        record["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("TLAPS")),
+        "{record}"
+    );
+}
+
+/// The fixture records no count of obligations (`0`, the place a count is
+/// written by `--record`). Turns red if a theorem with no recorded count is
+/// judged as if one were recorded.
+#[test]
+fn a_theorem_that_records_no_count_is_refused_with_exit_1() {
+    let manifest = theorems_copy("no-count", &[]);
+    let home = empty_home("no-count");
+    let (status, stdout, record) = theorems(&["--manifest", shown(&manifest)], &home);
+    assert_eq!(status, Some(1), "{stdout}");
+    let record = record.expect("a diagnostic record");
+    assert_eq!(record["code"], "formal/declaration", "{record}");
+    assert!(
+        stdout.contains("MutexProof: records no count of obligations"),
+        "{stdout}"
+    );
+}
+
+/// Turns red if a module a theorem reads takes a formula on trust and the
+/// judge does not refuse it, by its file and line, before it admits TLAPS:
+/// an `OMITTED` proof, an `AXIOM`, or an `ASSUME` outside the
+/// assumptions module.
+#[test]
+fn a_proof_taken_on_trust_is_refused_as_unsound_before_tlaps_runs() {
+    let end =
+        "\nExclusion == \\A p, q \\in Procs : (pc[p] = \"crit\" /\\ pc[q] = \"crit\") => p = q\n";
+    for (name, added, finding) in [
+        (
+            "omitted",
+            "THEOREM Free \\notin Procs OMITTED\n",
+            ": OMITTED",
+        ),
+        ("axiom", "AXIOM Free \\notin Procs\n", ": AXIOM"),
+        (
+            "assume",
+            "ASSUME Free \\notin Procs\n",
+            ": ASSUME outside the assumptions module MutexAssumptions",
+        ),
+    ] {
+        let edited = format!("{end}{added}");
+        let manifest = theorems_copy(name, &[("Mutex.tla", end, edited.as_str())]);
+        let home = empty_home(name);
+        let (status, stdout, record) =
+            theorems(&["--manifest", shown(&manifest), "--record"], &home);
+        assert_eq!(status, Some(1), "{name}: {stdout}");
+        let record = record.expect("a diagnostic record");
+        assert_eq!(record["code"], "formal/proof-unsound", "{name}: {record}");
+        assert!(
+            stdout.contains("FAIL Mutex.tla:") && stdout.contains(finding),
+            "{name}: {stdout}"
+        );
+    }
+}
+
+/// Turns red if a theorem that names an action no module defines is judged
+/// at all, rather than refused as a declaration before TLAPS is admitted.
+#[test]
+fn a_theorem_naming_an_undefined_action_is_refused_with_exit_1() {
+    let manifest = theorems_copy(
+        "undefined",
+        &[(
+            "models.json",
+            "{\"name\": \"Release\", \"params\"",
+            "{\"name\": \"Grab\", \"params\"",
+        )],
+    );
+    let home = empty_home("undefined");
+    let (status, stdout, record) = theorems(&["--manifest", shown(&manifest), "--record"], &home);
+    assert_eq!(status, Some(1), "{stdout}");
+    let record = record.expect("a diagnostic record");
+    assert_eq!(record["code"], "formal/declaration", "{record}");
+    assert!(
+        stdout.contains("the action Grab is defined by no module the theorem reads"),
+        "{stdout}"
+    );
+}
+
+/// Turns red if `--emit-skeleton` admits TLAPS, proves anything, or does
+/// not write every module of the skeleton and of the run without its part.
+#[test]
+fn the_skeleton_is_written_and_nothing_is_proved() {
+    let manifest = theorems_copy("emit", &[]);
+    let home = empty_home("emit");
+    let into = home.join("skeleton");
+    let (status, stdout, record) = theorems(
+        &[
+            "--manifest",
+            shown(&manifest),
+            "--emit-skeleton",
+            shown(&into),
+        ],
+        &home,
+    );
+    assert_eq!(status, Some(0), "{stdout} {record:?}");
+    for module in [
+        "MutexProofBase",
+        "MutexProofStepAcquire",
+        "MutexProofStepRelease",
+        "MutexProof",
+    ] {
+        let text = std::fs::read_to_string(into.join(format!("{module}.tla")))
+            .unwrap_or_else(|e| panic!("{module}: {e}"));
+        assert!(
+            text.contains(&format!("---- MODULE {module} ----")),
+            "{text}"
+        );
+        let without = std::fs::read_to_string(
+            into.join("MutexProofWithoutOwner")
+                .join(format!("{module}.tla")),
+        )
+        .unwrap_or_else(|e| panic!("{module} without Owner: {e}"));
+        assert!(without.contains("InvWithoutOwner"), "{without}");
+    }
+    assert!(!home.join("discharge").exists(), "nothing was proved");
+}
+
+/// The release of tlapm the pin names, its admitted program, and the
+/// directory of its library, which holds `TLAPS.tla`.
+fn pinned_tlaps() -> (PathBuf, PathBuf) {
+    use sce_build::formal::toolchain;
+    let pins = toolchain::pinned();
+    let tool = toolchain::admitted_tlaps(&pins.tlaps)
+        .expect("the pinned TLAPS: sce-codegen formal install");
+    let library = toolchain::tlaps_place(&pins.tlaps)
+        .expect("a home")
+        .join("lib")
+        .join("tlaps");
+    (tool, library)
+}
+
+/// The pinned Java's program and the pinned TLC's jar.
+fn pinned_tlc() -> (PathBuf, PathBuf) {
+    use sce_build::formal::toolchain;
+    let pins = toolchain::pinned();
+    let java = toolchain::java_program(
+        &toolchain::admitted_java(&pins.java).expect("the pinned Java: sce-codegen formal install"),
+    );
+    let jar =
+        toolchain::admitted_tlc(&pins.tlc).expect("the pinned TLC: sce-codegen formal install");
+    (java, jar)
+}
+
+/// The fixture's theorem is proved by the pinned TLAPS, its count recorded,
+/// and its part needed: the run without it leaves an obligation unproved; a
+/// second run reads every module of the whole theorem from the discharge
+/// cache. Turns red if the skeleton does not prove the invariant, the run
+/// without the part proves it too, or the cache keeps nothing.
+#[test]
+#[ignore = "needs the pinned TLAPS: sce-codegen formal install"]
+fn the_theorems_fixture_is_proved_and_needs_its_part() {
+    let _ = pinned_tlaps();
+    let manifest = theorems_copy("proved", &[]);
+    let cache = empty_home("proved-cache");
+    let home = PathBuf::from(std::env::var_os("HOME").expect("a home"));
+    let run = |args: &[&str]| {
+        let ran = Command::new(env!("CARGO_BIN_EXE_sce-codegen"))
+            .arg("formal")
+            .arg("theorems")
+            .args(args)
+            .env("HOME", &home)
+            .env("SCE_DISCHARGE_CACHE", &cache)
+            .output()
+            .expect("sce-codegen runs");
+        (
+            ran.status.code(),
+            format!(
+                "{}{}",
+                String::from_utf8_lossy(&ran.stdout),
+                String::from_utf8_lossy(&ran.stderr)
+            ),
+        )
+    };
+    let (status, printed) = run(&["--manifest", shown(&manifest), "--record"]);
+    assert_eq!(status, Some(0), "{printed}");
+    assert!(printed.contains("unproved, as they must be"), "{printed}");
+    let written: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&manifest).expect("the manifest"))
+            .expect("json");
+    let count = written["models"][0]["theorems"][0]["obligations"]
+        .as_u64()
+        .expect("a count");
+    assert!(count > 0, "{printed}");
+
+    let (status, printed) = run(&["--manifest", shown(&manifest)]);
+    assert_eq!(status, Some(0), "{printed}");
+    assert!(
+        printed.contains(&format!("every obligation proved, {count} as recorded")),
+        "{printed}"
+    );
+    assert!(printed.contains("(cached)"), "{printed}");
+}
+
+/// Every module of the fixture's skeletons, and of the run without its part,
+/// is parsed by SANY with `TLAPS.tla` beside it. Turns red if the printer
+/// writes a form SANY does not read, or reads otherwise than it is laid out.
+#[test]
+#[ignore = "needs the pinned Java, TLC and TLAPS: sce-codegen formal install"]
+fn every_printed_skeleton_is_parsed_by_sany() {
+    let (_, library) = pinned_tlaps();
+    let (java, jar) = pinned_tlc();
+    let manifest = theorems_copy("sany", &[]);
+    let home = empty_home("sany");
+    let into = home.join("skeleton");
+    let (status, stdout, _) = theorems(
+        &[
+            "--manifest",
+            shown(&manifest),
+            "--emit-skeleton",
+            shown(&into),
+        ],
+        &home,
+    );
+    assert_eq!(status, Some(0), "{stdout}");
+    let formal = theorems_fixture();
+    for dir in [into.clone(), into.join("MutexProofWithoutOwner")] {
+        for name in ["Mutex.tla", "MutexAssumptions.tla"] {
+            std::fs::copy(formal.join(name), dir.join(name)).expect("copied");
+        }
+        std::fs::copy(library.join("TLAPS.tla"), dir.join("TLAPS.tla")).expect("TLAPS.tla");
+        for module in [
+            "MutexProofBase",
+            "MutexProofStepAcquire",
+            "MutexProofStepRelease",
+            "MutexProof",
+        ] {
+            let ran = Command::new(&java)
+                .arg("-cp")
+                .arg(&jar)
+                .arg("tla2sany.SANY")
+                .arg(format!("{module}.tla"))
+                .current_dir(&dir)
+                .output()
+                .expect("SANY runs");
+            let printed = format!(
+                "{}{}",
+                String::from_utf8_lossy(&ran.stdout),
+                String::from_utf8_lossy(&ran.stderr)
+            );
+            assert!(ran.status.success(), "{}: {printed}", dir.display());
+            assert!(
+                !printed.contains("*** Errors") && !printed.contains("Fatal errors"),
+                "{module} in {}: {printed}",
+                dir.display()
+            );
+        }
+    }
+}
+
+/// Each printed form of `tla_print` is the formula it means, by TLC over
+/// every value of its parts: bullet lists of each junction, with an item of
+/// several lines, an `IF` chain with a condition of several lines, and
+/// `UNCHANGED` of a flat tuple. Turns red if a form is laid out so that TLA+
+/// reads it as another formula.
+#[test]
+#[ignore = "needs the pinned Java and TLC: sce-codegen formal install"]
+fn every_printed_form_is_the_formula_it_means() {
+    use sce_build::formal::tla_print::{bullets, if_chain, unchanged, Junction};
+    let (java, jar) = pinned_tlc();
+    let items = |items: &[&str]| items.iter().map(|i| i.to_string()).collect::<Vec<_>>();
+    let conj = bullets(Junction::And, &items(&["a", "\\/ b\n\\/ c"]), 8);
+    let disj = bullets(Junction::Or, &items(&["/\\ a\n/\\ b", "c"]), 8);
+    let none = bullets(Junction::And, &[], 8);
+    let choice = if_chain(
+        &[
+            ("a".to_string(), "1".to_string()),
+            ("/\\ b\n/\\ c".to_string(), "2".to_string()),
+        ],
+        "3",
+        10,
+    );
+    let same = unchanged(&items(&["a", "b"]));
+    let module = format!(
+        "---- MODULE PrintedForms ----\n\
+         EXTENDS Naturals\n\
+         VARIABLES a, b, c\n\
+         vars == <<a, b, c>>\n\
+         Init == a \\in BOOLEAN /\\ b \\in BOOLEAN /\\ c \\in BOOLEAN\n\
+         Next == a' \\in BOOLEAN /\\ b' \\in BOOLEAN /\\ c' \\in BOOLEAN\n\
+         Conj == {conj}\n\
+         Disj == {disj}\n\
+         None == {none}\n\
+         Choice == {choice}\n\
+         Same == {same}\n\
+         Agrees == /\\ Conj = (a /\\ (b \\/ c))\n\
+         \x20         /\\ Disj = ((a /\\ b) \\/ c)\n\
+         \x20         /\\ None = TRUE\n\
+         \x20         /\\ Choice = (IF a THEN 1 ELSE IF b /\\ c THEN 2 ELSE 3)\n\
+         Unchanging == [][Same <=> (a' = a /\\ b' = b)]_vars\n\
+         ====\n"
+    );
+    let dir = empty_home("printed-forms");
+    std::fs::write(dir.join("PrintedForms.tla"), &module).expect("written");
+    std::fs::write(
+        dir.join("PrintedForms.cfg"),
+        "INIT Init\nNEXT Next\nINVARIANT Agrees\nPROPERTY Unchanging\n",
+    )
+    .expect("written");
+    let ran = Command::new(&java)
+        .arg("-cp")
+        .arg(&jar)
+        .arg("tlc2.TLC")
+        .args(["-workers", "1", "-metadir"])
+        .arg(dir.join("states"))
+        .args(["-config", "PrintedForms.cfg", "PrintedForms.tla"])
+        .current_dir(&dir)
+        .output()
+        .expect("TLC runs");
+    let printed = String::from_utf8_lossy(&ran.stdout);
+    assert!(ran.status.success(), "{module}\n{printed}");
+    assert!(
+        printed.contains("No error has been found"),
+        "{module}\n{printed}"
+    );
 }
