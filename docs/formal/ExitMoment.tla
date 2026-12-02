@@ -50,6 +50,36 @@ CONSTANTS
     \* each comes only when the machine is settled
     \* @type: Bool;
     ArriveSettled,
+    \* the tables, each given by the configuration as the definition
+    \* of this module that writes it (States <- DocStates)
+    \* @type: Set(Str);
+    States,
+    \* @type: Str -> Str;
+    Kind,
+    \* @type: Str -> Str;
+    Parent,
+    \* @type: Seq(Str);
+    DocumentOrder,
+    \* @type: Str -> Str;
+    HistoryType,
+    \* @type: Seq($row);
+    Transitions,
+    \* @type: Str -> Seq(Str);
+    OnEntry,
+    \* @type: Str -> Seq(Str);
+    OnExit,
+    \* @type: $data;
+    Data0,
+    \* @type: Str;
+    BindData,
+    \* @type: Str -> Seq(Str);
+    EventName,
+    \* @type: $event;
+    NoEvent,
+    \* @type: Str -> $event;
+    Done,
+    \* @type: $structure;
+    Structure,
     \* @type: Bool;
     ExitOrder,
     \* @type: Bool;
