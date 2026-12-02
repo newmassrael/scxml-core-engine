@@ -302,7 +302,30 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
     // The state space Storm exported into the judge's own scratch (ADR 0119, D4.1).
     ("src/formal/storm.rs", Why::Operator, &[("build", 1)]),
     // The recorded runs of each lane beside the scenarios the operator names (D15).
-    ("src/formal/replay.rs", Why::Operator, &[("judge_dir", 2)]),
+    ("src/formal/replay.rs", Why::Operator, &[("read_dir", 2)]),
+    // The directory a paths run writes its suite into, read to remove each scenario a suite
+    // written there before chose and this one does not.
+    ("src/formal/paths.rs", Why::Output, &[("write_suite", 2)]),
+    // The modules beside the promise module the operator names that it extends or
+    // instantiates.
+    (
+        "src/formal/properties/refinement.rs",
+        Why::Operator,
+        &[("read_promise", 1)],
+    ),
+    // A record of a discharged obligation, read back from the store the judge writes them to.
+    ("src/formal/discharge.rs", Why::Output, &[("get", 1)]),
+    // The name of the machine a record says its obligation was discharged on.
+    ("src/formal/discharge.rs", Why::Host, &[("host_name", 1)]),
+    // The proofs manifest the operator names.
+    ("src/formal/tlaps.rs", Why::Operator, &[("check", 1)]),
+    // The standard modules of the pinned Apalache, which a proof of a module that extends
+    // them is given.
+    (
+        "src/formal/tlaps.rs",
+        Why::Installation,
+        &[("apalache_modules", 1)],
+    ),
     // The configurations the inductive runs of the operator's manifest name, beside it.
     ("src/formal/inductive.rs", Why::Operator, &[("declared", 2)]),
     // The tools the judge pins (docs/adr/0146, D3), and the Java runtime TLC and Apalache run on,
@@ -372,8 +395,9 @@ const NOT_A_DOCUMENTS: &[(&str, Why, Functions)] = &[
             ("judge_history_files", 1),
             // The verdicts a formal properties run is told were recorded (`--recorded`):
             // the operator's record of a judgement, not a document a document names. It
-            // is read where the command's errors leave it (`leave`, nested in the arm).
-            ("leave", 1),
+            // is read inside the judge the arm hands to `judged`, the nested function
+            // every formal judge's report goes through, so the scan finds it there.
+            ("judged", 1),
             // The replay scenario a command is named: the operator's own
             // argument, as `cmd_scenarios` reads it. (The document a command is
             // named is read through `confine`, so a plan run can answer for a
