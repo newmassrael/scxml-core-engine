@@ -23654,7 +23654,14 @@ mod tests {
             // the classes any one of which entails it, as `type-mismatch`'s is
             // the declared type of a place. Declaring a class and changing the
             // use are both repairs, so neither is a `Fix` (docs/adr/0166, D4).
-            | TypeParamClassNotHeld => ExpectedIsMetadata,
+            | TypeParamClassNotHeld
+            // `validation/seam-type-unbounded`: `expected` is the types a seam
+            // takes, as `expression/type-mismatch`'s is the declared type of a
+            // place; several are patterns (`enum:<alias>`, `bytes[N]`) and no
+            // literal to put in place of `actual`. Which type the value is
+            // meant to be is the author's, so it is not a `Fix`
+            // (docs/adr/0170, D1).
+            | ValidationSeamTypeUnbounded => ExpectedIsMetadata,
 
             // ── Deterministic fix or no fix; expected=None ────
             XmlParse
@@ -24603,10 +24610,9 @@ mod tests {
             | InductiveUninhabited
             | InductiveMemberNameTaken
             | InductiveBoundBelowLeastValue => NeutralOrDeterministic,
-            // docs/adr/0170, D1: each repair is the author's choice of a type, a
-            // name or a variant, and none is offered.
-            ValidationSeamTypeUnbounded
-            | ValidationSeamNameTaken
+            // docs/adr/0170, D1: each repair is the author's choice of a name or
+            // a variant, and none is offered.
+            ValidationSeamNameTaken
             | ValidationSeamOutcomeUndeclared
             | ValidationSeamInitSuccess => NeutralOrDeterministic,
         }
