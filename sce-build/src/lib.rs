@@ -8887,13 +8887,16 @@ fn validate_and_enrich_imports(
                             None,
                         )
                     })?;
-                ctx.include_stmt = forge::extern_unit::guarded(
+                let guarded = forge::extern_unit::guarded(
                     &ctx.include_stmt,
+                    &ctx.namespace,
                     *language,
                     doc.name(),
                     path,
                     digest,
                 );
+                ctx.include_stmt = guarded.include_stmt;
+                ctx.extern_check = guarded.extern_check;
             }
             // RFC §synth-5-B variant primitive + recursive max-bytes enrichment:
             // codec imports carry their *full recursive* max_frame_bytes

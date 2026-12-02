@@ -28,6 +28,13 @@ import (
 {% else %}
 import "github.com/newmassrael/sce-forge-runtime/observer"
 {% endif %}
+{# docs/adr/0174: the check that holds each unit the build names by its path
+   to the document this one was generated against, a declaration of its own
+   after the block, which holds nothing but import specs. #}
+{% for imp in all_imports if imp.extern_check %}
+
+{{ imp.extern_check }}
+{% endfor %}
 
 {% if has_event_domain %}
 // Event domain "{{ event_domain }}" is declared by the consuming module

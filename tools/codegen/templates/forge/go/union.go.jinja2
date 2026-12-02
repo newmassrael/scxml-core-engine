@@ -31,6 +31,12 @@ import (
 	{{ imp }}
 {% endfor %}
 )
+{# docs/adr/0174: the check that holds each unit the build names by its path
+   to the document this one was generated against, after the block. #}
+{% for check in extern_checks %}
+
+{{ check }}
+{% endfor %}
 
 // Revision is the revision of the union: its tag enum's, `{{ tag_enum_name }}`'s (a union declares none of its own).
 const Revision uint32 = {{ schema_revision }}
