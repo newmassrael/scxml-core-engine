@@ -345,7 +345,8 @@ names every seam document of the tree and each implementation of it. The first s
 whose bodies `PassThroughLinkTx`, `CopyingLinkTx` and `BlockingLinkTx` the Link runtime gives
 (`backends/rust/link-runtime/src/link_tx_bodies.rs`); no gate runs the judge yet.
 
-What a check says (a promise, a property, a contract, what a run must answer) is changed by a commit of its own with its
+What a check says (a promise, a property, a contract, what a run must answer, a seam document an implementation is held
+to, an implementation of `seams.json` and a change of its body it must refuse) is changed by a commit of its own with its
 reason; `sce-codegen formal isolation <base>..<head>` refuses another (ADR 0115 D11), in the gate `formal-isolation`,
 which a push's plan and the lane `formal-isolation.yml` hand the ranges they judge.
 

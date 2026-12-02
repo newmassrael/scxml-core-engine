@@ -4146,6 +4146,19 @@ def self_test(repo_root: Path) -> int:
                         "file, so the case below read nothing")
     for path in proved + included:
         check(f"formal-isolation-sees-{path}", [path], want_has=["formal-isolation"])
+    # A seam document an implementation of docs/formal/seams.json is held to is
+    # held whole, as a promise is (docs/adr/0170, D6), so it selects the judge
+    # too. Read from the manifest for the reason the proved files are.
+    seams_manifest = repo_root / "docs" / "formal" / "seams.json"
+    declared_seams = json.loads(seams_manifest.read_text(encoding="utf-8")).get(
+        "implementations", [])
+    seam_documents = sorted({implementation.get("seam") for implementation in declared_seams})
+    if not seam_documents:
+        cases += 1
+        failures.append("formal-isolation: docs/formal/seams.json declares no "
+                        "implementation, so the case below read nothing")
+    for path in seam_documents:
+        check(f"formal-isolation-sees-{path}", [path], want_has=["formal-isolation"])
     check("formal-isolation-sees-a-model", ["docs/formal/EngineInbox.tla"],
           want_has=["formal-isolation"])
     # A ledger-only edit needs the citation gates, not the C++ build.
