@@ -182,17 +182,20 @@ fixtures::{{ m.enum_document | to_snake_case }}::{{ m.enum_document | to_pascal_
 {% elif m.enum_document %}
                         {{ m.name | to_snake_case }}: {{ lift(m, 'r["' ~ m.name ~ '"]') }},
 {% elif m.list %}
-                        {{ m.name | to_snake_case }}: r["{{ m.name }}"]
-                            .as_array()
-                            .expect("a record's values are an array")
-                            .iter()
-                            .map(|s| {
+{#- A record's list is built through the runtime's one fallible collect,
+    which refuses a value past its bound or past a capacity and never drops
+    an entry; a codec's list has no `FromIterator`, which could do neither. #}
+                        {{ m.name | to_snake_case }}: ::sce_forge_runtime::storage::try_collect_list(
+                            r["{{ m.name }}"]
+                                .as_array()
+                                .expect("a record's values are an array"),
+                            |s| {
                                 ::sce_forge_runtime::codec::SceStr::from_view(
                                     s.as_str().expect("a list value is a string"),
                                 )
-                                .expect("a case value fits its bound")
-                            })
-                            .collect(),
+                            },
+                        )
+                        .expect("a case value fits its bound"),
 {% elif m.optional %}
                         {{ m.name | to_snake_case }}: r["{{ m.name }}"].as_str().map(|s| {
                             ::sce_forge_runtime::codec::SceStr::from_view(s)
