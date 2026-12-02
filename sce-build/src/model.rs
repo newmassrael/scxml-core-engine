@@ -5785,7 +5785,7 @@ impl ContentBlockMut<'_> {
     /// The actions written directly in the block, to rewrite.
     pub fn actions(&mut self) -> &mut Vec<Action> {
         match &mut self.content {
-            BlockContentMut::Actions(actions) => &mut **actions,
+            BlockContentMut::Actions(actions) => actions,
             BlockContentMut::Transition(transition) => &mut transition.actions,
         }
     }
