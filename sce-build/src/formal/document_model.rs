@@ -2819,8 +2819,14 @@ Agrees ==
     /\\ ParentsEnterFirst = Ref!ParentsEnterFirst
 
 \\* The flat module's behaviours are Appendix D's with every part in, and it
-\\* agrees with the reference at every state.
-Refines == Promise!Spec /\\ Agrees /\\ [][Agrees']_vars
+\\* agrees with the reference at every state. Agrees is a predicate of the
+\\* state alone, so []Agrees is Agrees /\\ [][Agrees']_vars: a step that leaves
+\\* vars as they are keeps it, and every other step reaches a state where it
+\\* holds. It is written as the predicate of every state because TLC
+\\* evaluates a primed expression without the cache its unprimed evaluation
+\\* fills, so Agrees' would run the reference's folds again at every step:
+\\* the reason AppendixD.tla's LiveSpec reads StepEnabled and not ENABLED.
+Refines == Promise!Spec /\\ []Agrees
 ";
 
 /// `name` as the rest of a variant's tag: each ASCII letter and digit as
@@ -3291,7 +3297,7 @@ mod tests {
         );
         assert!(text.contains(&promise), "{text}");
         assert!(
-            text.contains("\nRefines == Promise!Spec /\\ Agrees /\\ [][Agrees']_vars\n"),
+            text.contains("\nRefines == Promise!Spec /\\ []Agrees\n"),
             "{text}"
         );
         assert!(text.starts_with("---- MODULE doc ----\n"), "{text}");
@@ -3517,9 +3523,9 @@ mod tests {
             "@typeAlias: call =\n          Call_arrive(UNIT)\n        | Call_close(UNIT)\n        | Call_mark(UNIT)\n        | Call_note(UNIT)\n        | Call_open(UNIT);",
         ] {
             assert!(
-                written.text.contains(expected),
+                written.flat.contains(expected),
                 "missing {expected:?} in\n{}",
-                written.text
+                written.flat
             );
         }
         let blocks = &written.tables.blocks;

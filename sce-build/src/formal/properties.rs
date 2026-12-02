@@ -2335,16 +2335,16 @@ mod tests {
         let alarmed = write(&read_door("door_alarm_exploration.scxml").expect("the documents"))
             .expect("a module");
         assert!(
-            alarmed.machine.text.contains(TAMPER),
+            alarmed.machine.flat.contains(TAMPER),
             "{}",
-            alarmed.machine.text
+            alarmed.machine.flat
         );
         let plain =
             write(&read_door("door_exploration.scxml").expect("the documents")).expect("a module");
         assert!(
-            !plain.machine.text.contains(TAMPER),
+            !plain.machine.flat.contains(TAMPER),
             "{}",
-            plain.machine.text
+            plain.machine.flat
         );
     }
 

@@ -4319,6 +4319,11 @@ enum Commands {
     /// Write a document's model over Appendix D as a TLA+ module on stdout
     /// (docs/adr/0115, D7).
     ///
+    /// A document's model is two modules, and each run writes one: the
+    /// module, or with `--flat` its flat module. A module is the text of the
+    /// file TLC and Apalache read it from, named after it (`<module>.tla`,
+    /// `<module>Flat.tla`), so stdout holds one module, never two.
+    ///
     /// The flat module (`<module>Flat`, which `--flat` writes) extends
     /// `docs/formal/DocumentTables.tla` and `docs/formal/Effects.tla`, writes
     /// the tables the generated code is printed from, in the code's numbering
