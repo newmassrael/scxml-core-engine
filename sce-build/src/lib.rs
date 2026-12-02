@@ -5676,6 +5676,20 @@ pub fn compile_forge_from_parsed(
         ));
     }
 
+    // docs/adr/0170, D2: a backend that does not generate the interface of a
+    // seam holds the seam to its rules and refuses it by name before it reads
+    // the document's imports, which it would resolve for an interface it does
+    // not write (as a backend that serves no decimal does, above).
+    if let forge::model::ForgeDocument::Seam(m) = &parsed.document {
+        if !forge::codegen_matrix::SEAM_BACKENDS.contains(&language) {
+            forge::seam::check(parsed, base_dir, label.diagnostic_label)?;
+            return Err(Located::in_file(
+                forge::error::ForgeError::from(forge::seam::document_ungenerated(m)),
+                label.diagnostic_label,
+            ));
+        }
+    }
+
     let template_base = locate_template_base().map_err(|missing| {
         Located::in_file(
             forge::error::ForgeError::from(forge::error::GenerateError::from(missing)),
