@@ -54,12 +54,15 @@
 //!   a behaviour of its model (ADR 0115, D4 and D8).
 //! - [`outside`]: the events a manifest states may come from outside a
 //!   document's generated model, read and given to TLC once for every judge.
+//! - [`discharge`]: the discharge cache of ADR 0169, D6: what a discharger
+//!   concluded, kept under the digest of its inputs (ADR 0179, D5).
 //! - [`error`]: the `formal/*` diagnostics a judge leaves through
 //!   (`SCE_ERROR_CONTRACT.md` §6).
 
 pub mod apalache;
 pub mod behaviour;
 pub mod coverage;
+pub mod discharge;
 pub mod document_jani;
 pub mod document_model;
 pub mod error;
