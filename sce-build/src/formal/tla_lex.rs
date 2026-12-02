@@ -322,7 +322,7 @@ pub fn read(text: &str) -> Module {
                 module.extends.extend(listed_names(&outer[at + 1..]));
             }
             Token::Word(w) if w == "INSTANCE" => {
-                if let Some(name) = word(outer.get(at + 1)) {
+                if let Some(name) = word(outer.get(at + 1).copied()) {
                     module.instances.push(name.to_string());
                 }
             }
@@ -334,13 +334,16 @@ pub fn read(text: &str) -> Module {
             }
             Token::Symbol(s) if s == "==" && let_depth == 0 => {
                 if let Some((name, arity, named_at)) = defined_before(&outer, at) {
-                    let introduced = named_at.checked_sub(1).and_then(|b| word(outer.get(b)));
+                    let introduced = named_at
+                        .checked_sub(1)
+                        .and_then(|b| word(outer.get(b).copied()));
                     if introduced.is_some_and(|w| NAMING_A_FACT.contains(&w)) {
                         module.facts.insert(name);
                     } else {
-                        if let (Some("INSTANCE"), Some(instantiated)) =
-                            (word(outer.get(at + 1)), word(outer.get(at + 2)))
-                        {
+                        if let (Some("INSTANCE"), Some(instantiated)) = (
+                            word(outer.get(at + 1).copied()),
+                            word(outer.get(at + 2).copied()),
+                        ) {
                             module
                                 .instantiated
                                 .insert(name.clone(), instantiated.to_string());
