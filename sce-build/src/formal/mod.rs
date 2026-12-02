@@ -16,6 +16,8 @@
 //! - [`theorems`]: the theorems a models manifest declares, each proved by
 //!   TLAPS for every size, and what the judge refuses of them before tlapm
 //!   runs (ADR 0179, D3 and D4).
+//! - [`tlaps_skeleton`]: the skeleton of a theorem's proof, one module per
+//!   action, printed from its declaration (ADR 0179, D2).
 //! - [`proofs`]: the judge of a proofs manifest, by Verus (ADR 0115, D10 and D13).
 //! - [`isolation`]: the judge of what changes a check, commit by commit over
 //!   the ranges it is given (ADR 0115, D11).
@@ -75,6 +77,7 @@ pub mod theorems;
 pub mod tla_lex;
 pub mod tla_print;
 pub mod tla_value;
+pub mod tlaps_skeleton;
 pub mod tlc;
 pub mod toolchain;
 pub mod traces;
