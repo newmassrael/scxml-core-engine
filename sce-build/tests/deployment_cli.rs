@@ -4,7 +4,9 @@
 //! `sce-codegen deployment` on the binary a build runs (docs/adr/0077 §7): one
 //! file named by the deployment, holding what its deploy input gives each field;
 //! checkable with `--assert-unchanged`, so a changed capacity is drift; and a
-//! gate that is not one refused before anything is written.
+//! gate that is not one refused before anything is written; and the build lists
+//! of the tree it serves, given as `generate` takes them, make it state itself
+//! to the tree's tables.
 //!
 //! What the file holds and what it refuses is held by `forge_conformance`, on the
 //! library. These cases hold the command's side of it.
@@ -34,12 +36,15 @@ fn deploy_input(dir: &Path, frags: u32) -> PathBuf {
     path
 }
 
-fn deployment(deploy: &Path, out: &Path, extra: &[&str], gates: &[&str]) -> Output {
+/// A run of the command: `extra` before it, `lists` and `gates` among its
+/// own flags.
+fn deployment(deploy: &Path, out: &Path, extra: &[&str], lists: &[&str], gates: &[&str]) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_sce-codegen"));
     command
         .args(["--error-format", "json"])
         .args(extra)
         .arg("deployment")
+        .args(lists)
         .arg("--deploy")
         .arg(deploy)
         .args(["--name", "Narrow"])
@@ -61,7 +66,7 @@ fn the_file_holds_its_deploy_input_and_is_checkable_for_drift() {
     let dir = scratch("deployment-drift");
     let deploy = deploy_input(&dir, 2);
     let out = dir.join("tree");
-    let run = deployment(&deploy, &out, &[], &[]);
+    let run = deployment(&deploy, &out, &[], &[], &[]);
     assert!(
         run.status.success(),
         "{}",
@@ -74,14 +79,14 @@ fn the_file_holds_its_deploy_input_and_is_checkable_for_drift() {
         "{text}"
     );
 
-    let check = deployment(&deploy, &out, &["--assert-unchanged"], &[]);
+    let check = deployment(&deploy, &out, &["--assert-unchanged"], &[], &[]);
     assert!(
         check.status.success(),
         "a fresh file is unchanged: {}",
         String::from_utf8_lossy(&check.stderr)
     );
     deploy_input(&dir, 3);
-    let check = deployment(&deploy, &out, &["--assert-unchanged"], &[]);
+    let check = deployment(&deploy, &out, &["--assert-unchanged"], &[], &[]);
     assert!(!check.status.success(), "a changed capacity is drift");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -93,7 +98,7 @@ fn a_gate_that_is_not_one_is_refused() {
     let dir = scratch("deployment-gate");
     let deploy = deploy_input(&dir, 2);
     let out = dir.join("tree");
-    let run = deployment(&deploy, &out, &[], &["codec_repeat_basic"]);
+    let run = deployment(&deploy, &out, &[], &[], &["codec_repeat_basic"]);
     assert!(!run.status.success());
     assert!(
         String::from_utf8_lossy(&run.stderr).contains("a gate is `<codec>=<cfg predicate>`"),
@@ -101,5 +106,62 @@ fn a_gate_that_is_not_one_is_refused() {
         String::from_utf8_lossy(&run.stderr)
     );
     assert!(!out.join("narrow.rs").exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A deployment given the build lists of its tree (`--inline-decode-for`)
+/// states itself to the tree's tables (docs/adr/0180, D2): its name, that it
+/// lends nothing, and the container of each list it holds. One given none
+/// states nothing and holds no `unsafe` impl. A list that names no codec of
+/// the set is refused, as `generate` refuses it, and nothing is written.
+#[test]
+fn a_deployment_given_its_trees_build_lists_states_itself_to_its_tables() {
+    let dir = scratch("deployment-lists");
+    let deploy = deploy_input(&dir, 2);
+
+    let plain = dir.join("plain");
+    let run = deployment(&deploy, &plain, &[], &[], &[]);
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let text = std::fs::read_to_string(plain.join("narrow.rs")).expect("the deployment's file");
+    assert!(!text.contains("unsafe impl"), "{text}");
+
+    let tables = dir.join("tables");
+    let run = deployment(&deploy, &tables, &[], &["--inline-decode-for="], &[]);
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let text = std::fs::read_to_string(tables.join("narrow.rs")).expect("the deployment's file");
+    for stated in [
+        "unsafe impl ::sce_forge_runtime::table::StatedProfile for Narrow",
+        "unsafe impl<'f> ::sce_forge_runtime::table::LendsFor<'f> for Narrow",
+        "::sce_forge_runtime::table::StatesList<",
+    ] {
+        assert!(text.contains(stated), "{stated} is not in {text}");
+    }
+
+    let refused = dir.join("refused");
+    let run = deployment(
+        &deploy,
+        &refused,
+        &[],
+        &["--inline-decode-for=codec_repeat_untitled"],
+        &[],
+    );
+    assert!(
+        !run.status.success(),
+        "a hot root that is no codec of the set is refused"
+    );
+    assert!(
+        String::from_utf8_lossy(&run.stderr).contains("codegen/inline-decode-codec-not-in-set"),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(!refused.join("narrow.rs").exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
