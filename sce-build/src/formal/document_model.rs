@@ -1769,6 +1769,17 @@ impl<'m> Writer<'m> {
         }
         written_rows.push_str(">>");
         define(&mut text, "Transitions", "Seq($row)", &written_rows);
+        // What Appendix D reads beside the tables, derived from them once:
+        // TLC evaluates this definition before it explores, and one of the
+        // instantiated semantics again wherever it is read.
+        define(
+            &mut text,
+            "Structure",
+            "$structure",
+            &format!(
+                "StructureOf({states}, {prefix}Parent, {prefix}Order, {prefix}Transitions, Root)"
+            ),
+        );
         define(
             &mut text,
             "OnEntry",
@@ -2608,9 +2619,10 @@ fn case_text(arms: &[(String, String)]) -> String {
     text
 }
 
-/// The constants of Appendix D a document's module gives by a table, each
-/// with the name of the definition that gives it, after the prefix.
-pub(super) const TABLES: [(&str, &str); 15] = [
+/// The constants of Appendix D a document's module gives by a table, or by
+/// the structure it derives from its tables (`Structure`), each with the
+/// name of the definition that gives it, after the prefix.
+pub(super) const TABLES: [(&str, &str); 16] = [
     ("States", "States"),
     ("Kind", "Kind"),
     ("Parent", "Parent"),
@@ -2626,6 +2638,7 @@ pub(super) const TABLES: [(&str, &str); 15] = [
     ("EventName", "EventName"),
     ("NoEvent", "NoEvent"),
     ("Done", "Done"),
+    ("Structure", "Structure"),
 ];
 
 /// Each constant of Appendix D a table gives, as a substitution of an
@@ -3668,6 +3681,43 @@ mod tests {
         assert!(
             text.contains("\nDocNoEvent == Variant(\"Ev_\", UNIT)\n"),
             "{text}"
+        );
+    }
+
+    /// Appendix D reads the structure of the tables (the ancestors, the rows
+    /// of each state, its initial and default row) as a constant a module
+    /// defines from its own tables, which TLC evaluates once, where a
+    /// definition of the instantiated semantics is evaluated again wherever
+    /// it is read. Turns red if the definition is dropped from the tables,
+    /// is derived from other tables than its own, or is not given.
+    #[test]
+    fn a_documents_module_defines_its_structure_once_and_gives_it() {
+        let text = written(BARE, Options::default());
+        assert!(
+            text.contains(
+                "\\* @type: $structure;\nDocStructure == \
+                 StructureOf(DocStates, DocParent, DocOrder, DocTransitions, Root)\n"
+            ),
+            "{text}"
+        );
+        assert!(text.contains("    Structure <- DocStructure"), "{text}");
+        let observer =
+            observer_tables(&model_of(BARE), "Obs1", &[]).expect("the tables of an observer");
+        assert!(
+            observer.text.contains(
+                "\nObs1Structure == StructureOf(Obs1States, Obs1Parent, Obs1Order, \
+                 Obs1Transitions, Root)\n"
+            ),
+            "{}",
+            observer.text
+        );
+        let (_, semantics) = SEMANTICS_MODULES[0];
+        assert!(semantics.contains("\nPathOf == Structure.path\n"));
+        assert!(
+            semantics.contains(
+                "/\\ Structure = StructureOf(States, Parent, DocumentOrder, Transitions, Root)"
+            ),
+            "Appendix D holds the structure it is given to be its tables' own"
         );
     }
 
