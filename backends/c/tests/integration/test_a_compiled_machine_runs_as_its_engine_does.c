@@ -37,7 +37,8 @@
 // `<donedata>` of a top-level and a nested `<final>`, guards that read a typed
 // payload and a delivery whose payload the door refuses, and, on a clock the
 // host owns, delayed sends and their cancels and two leases, which read the
-// instant and an input their host holds as each turn opens.
+// instant and an input their host holds as each turn opens; and parents that
+// start, hear, cancel and are told the end of the children they invoke.
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -331,6 +332,9 @@ DOCUMENT_FORMS(payload_scout)
 DOCUMENT_FORMS(payload_scout_answered)
 DOCUMENT_FORMS(lease_keeper)
 DOCUMENT_FORMS(lease_ranged)
+DOCUMENT_FORMS(invoke_done)
+DOCUMENT_FORMS(invoke_order)
+DOCUMENT_FORMS(invoke_cancel)
 PRINTED_MACHINE_OBSERVER(flat_lifecycle)
 PRINTED_MACHINE_OBSERVER(nested_lifecycle)
 PRINTED_MACHINE_OBSERVER(reactive_session)
@@ -824,6 +828,62 @@ static payload_scout_answered_actions_t payload_scout_answered_host(calls_t *cal
 
 HOSTED_STARTS(payload_scout_answered, PAYLOAD_SCOUT_ANSWERED)
 
+RECORDING_ACT(invoke_done, heard_ready)
+RECORDING_ACT(invoke_done, first_done)
+RECORDING_ACT(invoke_done, later_done)
+
+static invoke_done_actions_t invoke_done_host(calls_t *calls) {
+    invoke_done_actions_t host;
+    memset(&host, 0, sizeof host);
+    host.heard_ready = invoke_done_record_heard_ready;
+    host.first_done = invoke_done_record_first_done;
+    host.later_done = invoke_done_record_later_done;
+    host.user_data = calls;
+    return host;
+}
+
+HOSTED_STARTS(invoke_done, INVOKE_DONE)
+
+RECORDING_ACT(invoke_order, heard_a)
+RECORDING_ACT(invoke_order, heard_b)
+RECORDING_ACT(invoke_order, heard_c)
+RECORDING_ACT(invoke_order, b_done)
+RECORDING_ACT(invoke_order, c_done)
+
+static invoke_order_actions_t invoke_order_host(calls_t *calls) {
+    invoke_order_actions_t host;
+    memset(&host, 0, sizeof host);
+    host.heard_a = invoke_order_record_heard_a;
+    host.heard_b = invoke_order_record_heard_b;
+    host.heard_c = invoke_order_record_heard_c;
+    host.b_done = invoke_order_record_b_done;
+    host.c_done = invoke_order_record_c_done;
+    host.user_data = calls;
+    return host;
+}
+
+HOSTED_STARTS(invoke_order, INVOKE_ORDER)
+
+RECORDING_ACT(invoke_cancel, heard_started)
+RECORDING_ACT(invoke_cancel, heard_left)
+RECORDING_ACT(invoke_cancel, abandoned)
+RECORDING_ACT(invoke_cancel, heard_passer)
+RECORDING_ACT(invoke_cancel, passed)
+
+static invoke_cancel_actions_t invoke_cancel_host(calls_t *calls) {
+    invoke_cancel_actions_t host;
+    memset(&host, 0, sizeof host);
+    host.heard_started = invoke_cancel_record_heard_started;
+    host.heard_left = invoke_cancel_record_heard_left;
+    host.abandoned = invoke_cancel_record_abandoned;
+    host.heard_passer = invoke_cancel_record_heard_passer;
+    host.passed = invoke_cancel_record_passed;
+    host.user_data = calls;
+    return host;
+}
+
+HOSTED_STARTS(invoke_cancel, INVOKE_CANCEL)
+
 // The row a lease's host keeps, one for each form: the instant its peer was
 // last heard, which a receipt moves with no call into the machine, and the log
 // of the calls the machine made of it, each read of an input among them
@@ -944,6 +1004,9 @@ static const char *const payload_scout_events[] = {"scout.start", "found", "shut
 static const char *const payload_scout_answered_events[] = {"scout.start", "reset"};
 static const char *const lease_keeper_events[] = {"heard", "lease.check", "close"};
 static const char *const lease_ranged_events[] = {"lease.check", "close"};
+static const char *const invoke_done_events[] = {"go", "stop"};
+static const char *const invoke_order_events[] = {"go", "reset"};
+static const char *const invoke_cancel_events[] = {"go", "pass", "abandon"};
 
 static const document_t documents[] = {
     DOCUMENT(flat_lifecycle, FLAT_LIFECYCLE, flat_lifecycle_events),
@@ -971,6 +1034,9 @@ static const document_t documents[] = {
     PAYLOAD_DOCUMENT(payload_scout_answered, PAYLOAD_SCOUT_ANSWERED, payload_scout_answered_events, scout_deliveries),
     LEASE_DOCUMENT(lease_keeper, LEASE_KEEPER, lease_keeper_events),
     LEASE_DOCUMENT(lease_ranged, LEASE_RANGED, lease_ranged_events),
+    DOCUMENT(invoke_done, INVOKE_DONE, invoke_done_events),
+    DOCUMENT(invoke_order, INVOKE_ORDER, invoke_order_events),
+    DOCUMENT(invoke_cancel, INVOKE_CANCEL, invoke_cancel_events),
 };
 
 // ── Holding the two forms to each other ────────────────────────────────────

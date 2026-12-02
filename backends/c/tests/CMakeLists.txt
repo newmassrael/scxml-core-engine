@@ -593,16 +593,18 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
     # printed as a walk over the tables' machine (docs/adr/0168, stages 2 and
     # 3), whose content is host calls, raised events, typed assignments,
     # <donedata> and delayed sends on a clock the host owns, inputs their host
-    # holds, and guards that read typed payloads.
-    foreach(_walked IN ITEMS
-            reactive_session
-            eventless_chain eventless_raise eventless_after_raise eventless_budget
-            raise_in_turn raise_at_end done_chain done_in_order
-            regions_step_together region_preempts_leaving parallel_completes
-            history_restores history_in_region done_top_data done_nested_data
-            fragment_slot keep_alive settle_timer lease_keeper lease_ranged)
-        sce_generate_static_integration_c_test(${_walked} "${SCE_C_INTEGRATION_GENERATED_DIR}"
-            SCXML_FILE "${CMAKE_SOURCE_DIR}/tests/integration/static_class/${_walked}.scxml"
+    # holds, guards that read typed payloads, and children they invoke.
+    set(_compiled_documents
+        reactive_session
+        eventless_chain eventless_raise eventless_after_raise eventless_budget
+        raise_in_turn raise_at_end done_chain done_in_order
+        regions_step_together region_preempts_leaving parallel_completes
+        history_restores history_in_region done_top_data done_nested_data
+        fragment_slot keep_alive settle_timer lease_keeper lease_ranged
+        invoke_done invoke_order invoke_cancel)
+    foreach(_document IN LISTS _compiled_documents)
+        sce_generate_static_integration_c_test(${_document} "${SCE_C_INTEGRATION_GENERATED_DIR}"
+            SCXML_FILE "${CMAKE_SOURCE_DIR}/tests/integration/static_class/${_document}.scxml"
         )
     endforeach()
     # The two scouts import the schema of the payload their guards read.
@@ -613,33 +615,22 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
         )
     endforeach()
 
+    # Each document's generation, and its machine's own switch of the
+    # transition observer: a child a document invokes is a machine of its own,
+    # which the program observes nothing of, so the switch is each document's
+    # and not the build's (`SCE_TRANSITION_OBSERVER`).
+    set(_differential_sources)
+    set(_differential_observers)
+    foreach(_document IN LISTS _compiled_documents ITEMS
+            flat_lifecycle nested_lifecycle payload_scout payload_scout_answered)
+        list(APPEND _differential_sources ${INTEGRATION_C_TEST_${_document}_SOURCES})
+        string(TOUPPER "${_document}" _document_upper)
+        list(APPEND _differential_observers "${_document_upper}_TRANSITION_OBSERVER=1")
+    endforeach()
+
     add_executable(sce_c_integration_a_compiled_machine_runs_as_its_engine_does
         integration/test_a_compiled_machine_runs_as_its_engine_does.c
-        ${INTEGRATION_C_TEST_reactive_session_SOURCES}
-        ${INTEGRATION_C_TEST_flat_lifecycle_SOURCES}
-        ${INTEGRATION_C_TEST_nested_lifecycle_SOURCES}
-        ${INTEGRATION_C_TEST_eventless_chain_SOURCES}
-        ${INTEGRATION_C_TEST_eventless_raise_SOURCES}
-        ${INTEGRATION_C_TEST_eventless_after_raise_SOURCES}
-        ${INTEGRATION_C_TEST_eventless_budget_SOURCES}
-        ${INTEGRATION_C_TEST_raise_in_turn_SOURCES}
-        ${INTEGRATION_C_TEST_raise_at_end_SOURCES}
-        ${INTEGRATION_C_TEST_done_chain_SOURCES}
-        ${INTEGRATION_C_TEST_done_in_order_SOURCES}
-        ${INTEGRATION_C_TEST_regions_step_together_SOURCES}
-        ${INTEGRATION_C_TEST_region_preempts_leaving_SOURCES}
-        ${INTEGRATION_C_TEST_parallel_completes_SOURCES}
-        ${INTEGRATION_C_TEST_history_restores_SOURCES}
-        ${INTEGRATION_C_TEST_history_in_region_SOURCES}
-        ${INTEGRATION_C_TEST_done_top_data_SOURCES}
-        ${INTEGRATION_C_TEST_done_nested_data_SOURCES}
-        ${INTEGRATION_C_TEST_fragment_slot_SOURCES}
-        ${INTEGRATION_C_TEST_keep_alive_SOURCES}
-        ${INTEGRATION_C_TEST_settle_timer_SOURCES}
-        ${INTEGRATION_C_TEST_payload_scout_SOURCES}
-        ${INTEGRATION_C_TEST_payload_scout_answered_SOURCES}
-        ${INTEGRATION_C_TEST_lease_keeper_SOURCES}
-        ${INTEGRATION_C_TEST_lease_ranged_SOURCES}
+        ${_differential_sources}
     )
     sce_c_link_runtime(sce_c_integration_a_compiled_machine_runs_as_its_engine_does)
     target_include_directories(sce_c_integration_a_compiled_machine_runs_as_its_engine_does PRIVATE
@@ -648,7 +639,7 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
     # Both forms tell the host the transitions they take, so the program holds
     # the printed machine to the rows the tables' machine takes.
     target_compile_definitions(sce_c_integration_a_compiled_machine_runs_as_its_engine_does PRIVATE
-        SCE_TRANSITION_OBSERVER=1
+        ${_differential_observers}
     )
     set_target_properties(sce_c_integration_a_compiled_machine_runs_as_its_engine_does PROPERTIES
         C_STANDARD 11
