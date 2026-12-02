@@ -461,7 +461,7 @@ impl<L, const MAX: usize, const MIN: usize> Bounded<L, MAX, MIN> {
     /// Fill the list in place: `fill` is handed it cleared, and the count it
     /// leaves is checked against the bounds, fewer than `MIN` being a frame cut
     /// short. A decode builds a list here rather than in a local it then moves,
-    /// since a `heapless::Vec` moves by copying its whole capacity.
+    /// since an inline list moves by copying its whole capacity.
     ///
     /// On `Err` the list holds `MIN` default entries, so it is still inside its
     /// bounds, whatever `fill` left; on `CapacityExceeded` it keeps the entries

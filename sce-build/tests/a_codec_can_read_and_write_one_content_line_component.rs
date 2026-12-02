@@ -643,7 +643,7 @@ fn rust_generates_the_codec_and_it_reads_and_writes_through_the_runtime_alone() 
         "pub struct ProbeEventIn<S: ProbeEventStorage> {",
         "type Str = ::sce_forge_runtime::codec::SceString<256, ::sce_forge_runtime::portable::Inline>;",
         "type Str = ::sce_forge_runtime::codec::SceString<32, ::sce_forge_runtime::portable::Inline>;",
-        "heapless::Vec<T, 64>",
+        "type List<T> = ::sce_forge_runtime::codec::BoundedList<T, 64, ::sce_forge_runtime::portable::Inline>",
         "pub type ProbeEvent = ProbeEventIn<::sce_forge_runtime::codec::DefaultStorage>;",
         "Option<u32>",
         "Option<bool>",

@@ -69,7 +69,10 @@ fn the_file_holds_its_deploy_input_and_is_checkable_for_drift() {
     );
     let text = std::fs::read_to_string(out.join("narrow.rs")).expect("the deployment's file");
     assert!(text.contains("pub struct Narrow;"), "{text}");
-    assert!(text.contains("heapless::Vec<T, 2>"), "{text}");
+    assert!(
+        text.contains("BoundedList<T, 2, ::sce_forge_runtime::portable::Inline>"),
+        "{text}"
+    );
 
     let check = deployment(&deploy, &out, &["--assert-unchanged"], &[]);
     assert!(
