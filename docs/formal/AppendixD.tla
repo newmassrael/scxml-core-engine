@@ -103,18 +103,18 @@
 (***************************************************************************)
 
 (*
-  @typeAlias: condition = [holds: Bool, raise: Seq($event), cut: Bool];
-  @typeAlias: effect = [data: $data, raise: Seq($event), send: Seq($event),
-                        delay: Seq($event), call: Seq($call), ended: Bool, cut: Bool];
-  @typeAlias: machine = [conf: Set(Str), hist: Str -> Set(Str), data: $data,
+  @typeAlias: condition = {holds: Bool, raise: Seq($event), cut: Bool};
+  @typeAlias: effect = {data: $data, raise: Seq($event), send: Seq($event),
+                        delay: Seq($event), call: Seq($call), ended: Bool, cut: Bool};
+  @typeAlias: machine = {conf: Set(Str), hist: Str -> Set(Str), data: $data,
                          intq: Seq($event), extq: Seq($event), delayed: Seq($event),
-                         event: $event, phase: Str, calls: Seq($call), cut: Bool];
-  @typeAlias: told = [exited: Seq(Str), fired: Seq(Int), entered: Seq(Str), called: Seq($call)];
-  @typeAlias: result = [m: $machine, told: $told];
-  @typeAlias: selection = [ts: Seq(Int), raise: Seq($event), cut: Bool];
-  @typeAlias: resolved = [states: Set(Str), path: Set(Str), content: Str -> Str];
-  @typeAlias: entry = [enter: Set(Str), defaultEntry: Set(Str), historyContent: Str -> Str,
-                       roots: Set(Str), path: Set(Str)];
+                         event: $event, phase: Str, calls: Seq($call), cut: Bool};
+  @typeAlias: told = {exited: Seq(Str), fired: Seq(Int), entered: Seq(Str), called: Seq($call)};
+  @typeAlias: result = {m: $machine, told: $told};
+  @typeAlias: selection = {ts: Seq(Int), raise: Seq($event), cut: Bool};
+  @typeAlias: resolved = {states: Set(Str), path: Set(Str), content: Str -> Str};
+  @typeAlias: entry = {enter: Set(Str), defaultEntry: Set(Str), historyContent: Str -> Str,
+                       roots: Set(Str), path: Set(Str)};
 *)
 AppendixDTypes == TRUE
 
@@ -346,7 +346,7 @@ TransitionsOf(s) == RowsBySource[s]
 \* The first row of kind k whose source is s, or 0.
 \* @type: (Str, Str) => Int;
 RowOf(s, k) ==
-    LET \* @type: ([seen: Int, found: Int], $row) => [seen: Int, found: Int];
+    LET \* @type: ({seen: Int, found: Int}, $row) => {seen: Int, found: Int};
         Look(acc, row) ==
             [seen |-> acc.seen + 1,
              found |-> IF acc.found = 0 /\ row.kind = k /\ row.source = s
@@ -461,15 +461,15 @@ ConditionOf(t, m) ==
 \* event e enables, or 0, with the errors the conditions it tested raised, in
 \* the order tested, and whether one computed Beyond. A condition is tested
 \* only where the row's descriptors match.
-\* @type: (Seq(Str), $event, $machine) => [t: Int, raise: Seq($event), cut: Bool];
+\* @type: (Seq(Str), $event, $machine) => {t: Int, raise: Seq($event), cut: Bool};
 FirstEnabled(ss, e, m) ==
-    LET \* @type: ([t: Int, raise: Seq($event), cut: Bool], Int) => [t: Int, raise: Seq($event), cut: Bool];
+    LET \* @type: ({t: Int, raise: Seq($event), cut: Bool}, Int) => {t: Int, raise: Seq($event), cut: Bool};
         Try(acc, t) ==
             IF acc.t # 0 \/ ~EventMatches(t, e) THEN acc
             ELSE LET c == ConditionOf(t, m)
                  IN [t |-> IF c.holds THEN t ELSE 0,
                      raise |-> acc.raise \o c.raise, cut |-> acc.cut \/ c.cut]
-        \* @type: ([t: Int, raise: Seq($event), cut: Bool], Str) => [t: Int, raise: Seq($event), cut: Bool];
+        \* @type: ({t: Int, raise: Seq($event), cut: Bool}, Str) => {t: Int, raise: Seq($event), cut: Bool};
         InState(acc, s) == ApaFoldSeqLeft(Try, acc, TransitionsOf(s))
     IN ApaFoldSeqLeft(InState, [t |-> 0, raise |-> <<>>, cut |-> FALSE], ss)
 
@@ -482,7 +482,7 @@ FirstEnabled(ss, e, m) ==
 \* chain of defaults.
 \* @type: (Seq(Str), $machine) => $resolved;
 Resolve(ts, m) ==
-    LET \* @type: ([todo: Set(Str), states: Set(Str), path: Set(Str), content: Str -> Str], Str) => [todo: Set(Str), states: Set(Str), path: Set(Str), content: Str -> Str];
+    LET \* @type: ({todo: Set(Str), states: Set(Str), path: Set(Str), content: Str -> Str}, Str) => {todo: Set(Str), states: Set(Str), path: Set(Str), content: Str -> Str};
         Unfold(acc, h) ==
             IF h \notin acc.todo THEN acc
             ELSE IF m.hist[h] # {}
@@ -496,7 +496,7 @@ Resolve(ts, m) ==
                         !.states = @ \cup (Range(d.target) \ Histories),
                         !.path = @ \cup UNION {Range(ProperAncestors(v, Parent[h])) : v \in Range(d.target)},
                         !.content[Parent[h]] = d.content]
-        \* @type: ([todo: Set(Str), states: Set(Str), path: Set(Str), content: Str -> Str], Str) => [todo: Set(Str), states: Set(Str), path: Set(Str), content: Str -> Str];
+        \* @type: ({todo: Set(Str), states: Set(Str), path: Set(Str), content: Str -> Str}, Str) => {todo: Set(Str), states: Set(Str), path: Set(Str), content: Str -> Str};
         Pass(acc, x) == ApaFoldSeqLeft(Unfold, acc, HistoryOrder)
         unresolved == [todo |-> Range(ts) \cap Histories, states |-> Range(ts) \ Histories,
                   path |-> {}, content |-> [s \in States |-> NoContent]]
@@ -599,7 +599,7 @@ ExitEach(order, m) ==
 
 \* §scxml-D-exitStates: the history of each exited state is recorded from the
 \* configuration before any is exited; then each runs its <onexit> and leaves.
-\* @type: (Seq(Int), $machine) => [m: $machine, exited: Seq(Str)];
+\* @type: (Seq(Int), $machine) => {m: $machine, exited: Seq(Str)};
 ExitStates(ts, m) ==
     LET toExit == ComputeExitSet(ts, m)
         exitSeq == ExitSequence(toExit)
@@ -693,7 +693,7 @@ EnteredFinal(s, m) ==
 \* then runs its <onentry> handlers, its initial transition's content where
 \* it is entered by default, and the content of a history's default
 \* transition run at it.
-\* @type: (Seq(Int), $machine) => [m: $machine, entered: Seq(Str)];
+\* @type: (Seq(Int), $machine) => {m: $machine, entered: Seq(Str)};
 EnterStates(ts, m) ==
     LET entry == ComputeEntrySet(ts, m)
         entrySeq == EntrySequence(entry.enter)

@@ -13,8 +13,8 @@
 (***************************************************************************)
 
 (*
-  @typeAlias: row = [source: Str, kind: Str, events: Set(Seq(Str)), cond: Str,
-                     target: Seq(Str), type: Str, content: Str];
+  @typeAlias: row = {source: Str, kind: Str, events: Set(Seq(Str)), cond: Str,
+                     target: Seq(Str), type: Str, content: Str};
 *)
 DocumentTablesTypes == TRUE
 

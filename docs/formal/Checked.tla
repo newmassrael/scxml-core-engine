@@ -90,7 +90,10 @@ DifferenceLeavesTLC(a, b) == (b < 0 /\ a > TLCMax + b) \/ (b > 0 /\ a < TLCMin +
 Magnitude(a) == IF a < 0 THEN -a ELSE a
 
 \* Whether a * b leaves TLC's range, without forming the product: a positive
-\* product past TLCMax, or a negative one past -(TLCMax + 1).
+\* product past TLCMax, or a negative one past -(TLCMax + 1). Nor is the
+\* bound of a negative one formed, the floor of (TLCMax + 1) by one
+\* magnitude, which of a magnitude 1 is TLCMax + 1: the 1 it may add is taken
+\* from the other magnitude instead.
 \* @type: (Int, Int) => Bool;
 ProductLeavesTLC(a, b) ==
     IF a = 0 \/ b = 0 THEN FALSE
@@ -100,7 +103,7 @@ ProductLeavesTLC(a, b) ==
              magnitudeB == Magnitude(b)
          IN IF (a > 0) = (b > 0)
             THEN magnitudeA > TLCMax \div magnitudeB
-            ELSE magnitudeA > TLCMax \div magnitudeB + (IF TLCMax % magnitudeB = magnitudeB - 1 THEN 1 ELSE 0)
+            ELSE magnitudeA - (IF TLCMax % magnitudeB = magnitudeB - 1 THEN 1 ELSE 0) > TLCMax \div magnitudeB
 
 \* The exact result e, which the caller formed within the checker's range,
 \* held to the width: Ok where it is in the width, else the failure.
@@ -280,9 +283,9 @@ Ushr(w, x, n) ==
 \* by repeated floor halving, and the sign (0 or 1) the halving ends at, so
 \* every integer of a width of at most 64 bits is the digits with the sign
 \* repeated above them.
-\* @type: Int => [digits: Seq(Int), sign: Int];
+\* @type: Int => {digits: Seq(Int), sign: Int};
 Digits(x) ==
-    LET \* @type: ([rest: Int, digits: Seq(Int)], Int) => [rest: Int, digits: Seq(Int)];
+    LET \* @type: ({rest: Int, digits: Seq(Int)}, Int) => {rest: Int, digits: Seq(Int)};
         TakeDigit(acc, i) == [rest |-> acc.rest \div 2, digits |-> Append(acc.digits, acc.rest % 2)]
         halved == Repeat(TakeDigit, 64, [rest |-> x, digits |-> <<>>])
     IN [digits |-> halved.digits, sign |-> IF halved.rest < 0 THEN 1 ELSE 0]
