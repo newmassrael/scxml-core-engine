@@ -945,6 +945,20 @@ fn siblings(code: &str) -> impl Iterator<Item = &str> + '_ {
         })
 }
 
+/// The value type of the codec `name` at an owning profile, relative to its
+/// module, read from its unit `code`: `{Name}In<Heap>` where the value takes a
+/// profile, whose form at the default profile borrows the frame's bytes and
+/// text (docs/adr/0077 §7), and the codec's name where it takes none, which
+/// borrows nothing.
+fn owning_value(code: &str, name: &str) -> String {
+    let ty = sce_build::filters::to_pascal_case(name.to_string());
+    if code.contains(&format!("pub struct {ty}In<")) {
+        format!("{ty}In<::sce_forge_runtime::codec::Heap>")
+    } else {
+        ty
+    }
+}
+
 /// Write the two forms of docs/adr/0180, D8 under `dir`: `trees_printed.rs`
 /// and `trees_tables.rs`, each the modules of its form that the codecs `laid_out`
 /// lays out and every module they name, read from `codes`; and one line for each
@@ -1001,8 +1015,12 @@ fn write_table_forms(
         differential.push_str(&format!(
             "table_differential!({name}, printed::{name}::{value}, printed::{name}::{ty}Wire, tables::{name}::{value}, &{pool:?}, vec![{seeds}]);\n"
         ));
+        let owning = codes
+            .get(name.as_str())
+            .map(|code| owning_value(code, name))
+            .unwrap_or_else(|| panic!("the table form writes no unit of {name}"));
         round_trip.push_str(&format!(
-            "table_round_trip!({name}, tables::{name}::{value}, &{pool:?}, vec![{seeds}]);\n"
+            "table_round_trip!({name}, tables::{name}::{value}, tables::{name}::{owning}, &{pool:?}, vec![{seeds}]);\n"
         ));
     }
     write("differential.rs", differential);
