@@ -79,6 +79,7 @@ pub mod apalache;
 pub mod behaviour;
 pub mod coverage;
 pub mod discharge;
+mod document_index;
 pub mod document_jani;
 pub mod document_model;
 pub mod error;
