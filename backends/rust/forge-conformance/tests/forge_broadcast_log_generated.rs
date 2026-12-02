@@ -553,7 +553,10 @@ use log_modules::broadcast_log_conformance_flagged_event::BroadcastLogConformanc
 use sce_forge_runtime::broadcast_log::Read as RuntimeRead;
 
 fn flagged_event(sensor_id: u8, value: Option<u16>) -> FlaggedEvent {
-    FlaggedEvent { sensor_id, value }
+    FlaggedEvent {
+        sensor_id,
+        value: value.into(),
+    }
 }
 
 fn small(payload: u8) -> Choice {
