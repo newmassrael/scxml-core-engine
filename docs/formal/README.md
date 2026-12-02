@@ -316,8 +316,12 @@ symbolic run is a unit of its own in `--shard`, named `<configuration> [symbolic
 is a failure, never a search of a guessed length. Apalache types the value a configuration gives a constant by the
 value alone, and an empty set or sequence types no element: such a constant (`Outside = {}`) is given to it as the
 predicate it starts from (`--cinit`), written by the judge in a module that extends the one checked, where the
-constant's own type types it; every other constant, a model value among them, stays in the configuration. The three W3C models are run so: what TLC enumerates, Apalache
-solves, and the two must agree.
+constant's own type types it. A constant the configuration gives by a definition (`Kind <- DocKind`) is given in that
+predicate too (`Kind = DocKind`), and since a definition may read any constant and the predicate reads only what it
+assigns, a configuration that gives one gives there every constant whose value holds no model value. A model value is
+named by no module, so a constant that holds one stays in the configuration, and one beside a definition is refused by
+name (`formal/declaration`). The three W3C models are run so: what TLC enumerates, Apalache solves, and the two must
+agree.
 
 The semantics is the judge's: every judge that runs TLC or Apalache (models, traces, quantities, properties) stages its
 own copy of each module of it (`AppendixD.tla` and the modules its tables and values are written in, `DocumentTables`,

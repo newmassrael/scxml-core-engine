@@ -18,9 +18,18 @@
 //! there, so it cannot be the value of a constant the module types. Such a
 //! constant is given as the predicate over the constants Apalache starts from
 //! (`--cinit`), written in a module that extends the one checked, where the
-//! constant's own type types the value; every other constant is given by the
-//! configuration as TLC reads it, a model value among them, which no module
-//! can name.
+//! constant's own type types the value.
+//!
+//! A constant the configuration gives by a definition of the module
+//! (`Kind <- DocKind`) is given in that predicate too, as `Kind = DocKind`:
+//! Apalache writes a definition out wherever it is used, and a constant is
+//! read by its name. A definition may read any constant, and the predicate
+//! may read only what it assigns itself, so where a configuration gives a
+//! definition the predicate assigns every constant whose value holds no model
+//! value. A model value is named by no module, so a constant whose value holds
+//! one is given by the configuration as TLC reads it, and a configuration
+//! that gives one beside a definition is refused by name, as is a value that
+//! holds one and that the configuration cannot type.
 //!
 //! It runs on the pinned Java runtime (docs/adr/0146, D3). The release's
 //! launcher, `bin/apalache-mc`, runs the `java` its search path finds first and
@@ -90,10 +99,15 @@ const CONSTANTS_MODULE_SUFFIX: &str = "_Constants";
 static ASSIGNMENT: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(\w+)\s*=\s*(.+)$").expect("a valid expression"));
 
-/// Whether `value`, as a TLC configuration writes it, holds an empty set or
-/// an empty sequence outside its strings: a value Apalache cannot type from
-/// the configuration, since nothing there types its elements.
-fn leaves_type_open(value: &str) -> bool {
+/// A constant a configuration's CONSTANTS give by a definition of the module,
+/// its name and the definition's.
+static DEFINED: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(\w+)\s*<-\s*(\w+)$").expect("a valid expression"));
+
+/// `value` as a TLC configuration writes it, each of its strings written as
+/// ` 0 `: what is written outside the strings, where a string is neither a
+/// name nor a brace.
+fn outside_strings(value: &str) -> String {
     let mut bare = String::with_capacity(value.len());
     let mut in_string = false;
     let mut escaped = false;
@@ -105,43 +119,149 @@ fn leaves_type_open(value: &str) -> bool {
                 escaped = true;
             } else if c == '"' {
                 in_string = false;
+                bare.push_str(" 0 ");
             }
         } else if c == '"' {
             in_string = true;
-        } else if !c.is_whitespace() {
+        } else {
             bare.push(c);
         }
     }
+    bare
+}
+
+/// Whether `value`, as a TLC configuration writes it, holds an empty set or
+/// an empty sequence outside its strings: a value Apalache cannot type from
+/// the configuration, since nothing there types its elements.
+fn leaves_type_open(value: &str) -> bool {
+    let bare: String = outside_strings(value)
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
     bare.contains("{}") || bare.contains("<<>>")
 }
 
+/// Whether `value`, as a TLC configuration writes it, holds a model value: a
+/// name outside its strings other than TRUE and FALSE, which the
+/// configuration reads as a value of its own and no module can name.
+fn holds_model_value(value: &str) -> bool {
+    outside_strings(value)
+        .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .any(|word| {
+            word.starts_with(|c: char| c.is_alphabetic() || c == '_')
+                && word != "TRUE"
+                && word != "FALSE"
+        })
+}
+
+/// The text of group `at` of `found`, a group of [`ASSIGNMENT`] or of
+/// [`DEFINED`], each of which takes part in every match.
+fn group<'h>(found: &regex::Captures<'h>, at: usize) -> &'h str {
+    found.get(at).map_or("", |matched| matched.as_str())
+}
+
+/// One line of a CONSTANTS section, as a run reads it.
+enum Given<'a> {
+    /// `name = value`, a value the configuration writes.
+    Value(&'a str, &'a str),
+    /// `name <- definition`, a definition of the module.
+    Definition(&'a str, &'a str),
+    /// Anything else, kept as it is written.
+    Other,
+}
+
 /// The CONSTANTS section `constants` split in two: the section Apalache is
-/// given with the configuration, and each assignment whose value Apalache
-/// cannot type from the configuration (`leaves_type_open`), as `name =
-/// value`, which it is given as the predicate it starts from.
-fn split_constants(constants: &str) -> (String, Vec<String>) {
+/// given with the configuration, and each constant it is given in the
+/// predicate it starts from, as `name = value`. That predicate takes each
+/// constant given by a definition, as `name = definition`; where there is
+/// one, it takes every constant whose value holds no model value
+/// (`holds_model_value`), since a definition may read any constant and the
+/// predicate reads only what it assigns; and where there is none, it takes
+/// each value Apalache cannot type from the configuration
+/// (`leaves_type_open`). Refused, by the names of the constants: a value
+/// that holds a model value beside a definition, which the predicate may
+/// read and cannot assign, and a value that holds a model value and that the
+/// configuration cannot type, which neither can give.
+fn split_constants(constants: &str) -> Result<(String, Vec<String>), String> {
+    let lines: Vec<(&str, bool, Given<'_>)> = constants
+        .lines()
+        .map(|line| {
+            let code = line.split("\\*").next().unwrap_or("").trim();
+            let (head, rest) = match code
+                .strip_prefix("CONSTANTS")
+                .or_else(|| code.strip_prefix("CONSTANT"))
+            {
+                Some(rest) => (true, rest.trim()),
+                None => (false, code),
+            };
+            let given = if let Some(assigned) = ASSIGNMENT.captures(rest) {
+                Given::Value(group(&assigned, 1), group(&assigned, 2).trim())
+            } else if let Some(defined) = DEFINED.captures(rest) {
+                Given::Definition(group(&defined, 1), group(&defined, 2))
+            } else {
+                Given::Other
+            };
+            (line, head, given)
+        })
+        .collect();
+    let definitions: Vec<&str> = lines
+        .iter()
+        .filter_map(|(_, _, given)| match given {
+            Given::Definition(name, _) => Some(*name),
+            _ => None,
+        })
+        .collect();
     let mut kept = Vec::new();
     let mut moved = Vec::new();
-    for line in constants.lines() {
-        let code = line.split("\\*").next().unwrap_or("").trim();
-        let (head, rest) = match code
-            .strip_prefix("CONSTANTS")
-            .or_else(|| code.strip_prefix("CONSTANT"))
-        {
-            Some(rest) => (true, rest.trim()),
-            None => (false, code),
+    let mut read_unassigned = Vec::new();
+    let mut untyped = Vec::new();
+    for (line, head, given) in &lines {
+        let assignment = match given {
+            Given::Definition(name, definition) => Some(format!("{name} = {definition}")),
+            Given::Value(name, value) => {
+                let (model, open) = (holds_model_value(value), leaves_type_open(value));
+                if model && open {
+                    untyped.push(*name);
+                }
+                if model && !definitions.is_empty() {
+                    read_unassigned.push(*name);
+                }
+                let moves = if definitions.is_empty() { open } else { !model };
+                moves.then(|| format!("{name} = {value}"))
+            }
+            Given::Other => None,
         };
-        if let Some(assigned) = ASSIGNMENT.captures(rest) {
-            let value = assigned[2].trim();
-            if leaves_type_open(value) {
-                if head {
+        match assignment {
+            Some(assignment) => {
+                if *head {
                     kept.push("CONSTANTS".to_string());
                 }
-                moved.push(format!("{} = {value}", &assigned[1]));
-                continue;
+                moved.push(assignment);
             }
+            None => kept.push(line.to_string()),
         }
-        kept.push(line.to_string());
+    }
+    let mut problems = Vec::new();
+    if !read_unassigned.is_empty() {
+        problems.push(format!(
+            "the configuration gives {} by a definition, which Apalache is given in the \
+             predicate it starts from ({CONSTANTS_PREDICATE}) and which may read any \
+             constant, and gives {} a value that holds a model value, which no module can \
+             name and so the predicate cannot assign: give each a value of no model value",
+            definitions.join(", "),
+            read_unassigned.join(", ")
+        ));
+    }
+    if !untyped.is_empty() {
+        problems.push(format!(
+            "the configuration gives {} a value that holds a model value, which no module \
+             can name, and an empty set or sequence, which Apalache cannot type from the \
+             configuration",
+            untyped.join(", ")
+        ));
+    }
+    if !problems.is_empty() {
+        return Err(problems.join("; "));
     }
     // A section left with its head alone gives nothing, and is no section.
     let gives = kept.iter().any(|line| {
@@ -149,11 +269,11 @@ fn split_constants(constants: &str) -> (String, Vec<String>) {
         !code.is_empty() && code != "CONSTANTS" && code != "CONSTANT"
     });
     if !gives {
-        return (String::new(), moved);
+        return Ok((String::new(), moved));
     }
     let mut section = kept.join("\n");
     section.push('\n');
-    (section, moved)
+    Ok((section, moved))
 }
 
 /// The module that extends `module` with [`CONSTANTS_PREDICATE`], the
@@ -260,9 +380,13 @@ fn runtime_refused(output: &str) -> bool {
 /// with no step is no counterexample to an invariant, and a state the start
 /// predicate allows that no execution reaches may have none.
 pub fn run(run: &Run<'_>) -> Result<Answer, FormalError> {
+    let (constants, moved) =
+        split_constants(run.constants).map_err(|problem| FormalError::Declaration {
+            manifest: format!("the configuration of {}", run.module),
+            problems: vec![problem],
+        })?;
     let work = WorkDir::new("apalache")?;
     let mut staged = run.extra.to_vec();
-    let (constants, moved) = split_constants(run.constants);
     let starts_from_constants = !moved.is_empty();
     let module = if starts_from_constants {
         let (name, text) = constants_module(run.module, &moved);
@@ -325,7 +449,7 @@ mod tests {
             invariants: &[],
             length: 1,
         };
-        let (constants, moved) = split_constants(run.constants);
+        let (constants, moved) = split_constants(run.constants).expect("no model value");
         assert!(moved.is_empty());
         assert_eq!(
             config(run.init, run.next, &constants),
@@ -333,32 +457,121 @@ mod tests {
         );
     }
 
-    /// A value with an empty set or an empty sequence is given as the
-    /// predicate Apalache starts from, and every other value by the
-    /// configuration, a model value among them. Turns red if `Outside = {}`
-    /// stays in the configuration, where Apalache types it `Set(a)` and
-    /// refuses it, if a value is moved for braces in a string, or if a section
-    /// whose every assignment moved keeps its head alone.
+    /// Where no constant is given by a definition, a value with an empty set
+    /// or an empty sequence is given as the predicate Apalache starts from,
+    /// and every other value by the configuration, a model value among them.
+    /// Turns red if `Outside = {}` stays in the configuration, where Apalache
+    /// types it `Set(a)` and refuses it, if a value is moved for braces in a
+    /// string or for a set of strings, or if a section whose every assignment
+    /// moved keeps its head alone.
     #[test]
     fn a_value_the_configuration_cannot_type_is_given_as_the_starting_predicate() {
         let (constants, moved) = split_constants(
             "CONSTANTS\nRoot = \"{}\"\nOutside = {}\nMaxOutside = 0\nNone = << >>\n\
-             Hosts = {h1, h2}\nEvents <- Given\nNested = {{}, {1}} \\* sets\n",
-        );
+             Hosts = {h1, h2}\nNested = {{}, {1}} \\* sets\n",
+        )
+        .expect("no definition is given");
         assert_eq!(
             constants,
-            "CONSTANTS\nRoot = \"{}\"\nMaxOutside = 0\nHosts = {h1, h2}\nEvents <- Given\n"
+            "CONSTANTS\nRoot = \"{}\"\nMaxOutside = 0\nHosts = {h1, h2}\n"
         );
         assert_eq!(
             moved,
             ["Outside = {}", "None = << >>", "Nested = {{}, {1}}"]
         );
-        let (constants, moved) = split_constants("CONSTANT Outside = {}\n");
+        let (constants, moved) =
+            split_constants("CONSTANT Outside = {}\n").expect("typed by cinit");
         assert_eq!(constants, "");
         assert_eq!(moved, ["Outside = {}"]);
-        assert_eq!(split_constants(""), (String::new(), Vec::new()));
+        assert_eq!(split_constants(""), Ok((String::new(), Vec::new())));
         assert!(!leaves_type_open("\"<<>>\\\"{}\""));
+        assert!(!leaves_type_open("{\"x\"}"));
         assert!(leaves_type_open("<<1, <<>>>>"));
+    }
+
+    /// Where a configuration gives a constant by a definition, the predicate
+    /// Apalache starts from takes it as an equation, and with it every
+    /// constant whose value holds no model value, typed by the configuration
+    /// or not. Turns red if a definition stays in the configuration, where
+    /// Apalache writes it out at every use, if a constant a definition may
+    /// read (`Root`) stays there, or if a value Apalache can type moves where
+    /// no definition is given.
+    #[test]
+    fn a_definition_takes_every_constant_it_may_read_into_the_starting_predicate() {
+        let (constants, moved) = split_constants(
+            "CONSTANTS\n    Root = \"scxml\"\n    Kind <- DocKind\n    Outside = {}\n    \
+             MaxOutside = 0\n    ExitOrder = TRUE \\* a part\n",
+        )
+        .expect("nothing the predicate reads holds a model value");
+        assert_eq!(constants, "");
+        assert_eq!(
+            moved,
+            [
+                "Root = \"scxml\"",
+                "Kind = DocKind",
+                "Outside = {}",
+                "MaxOutside = 0",
+                "ExitOrder = TRUE"
+            ]
+        );
+        let (constants, moved) =
+            split_constants("CONSTANTS\n    Root = r\n    Capacity = 3\n").expect("no definition");
+        assert_eq!(constants, "CONSTANTS\n    Root = r\n    Capacity = 3\n");
+        assert!(moved.is_empty(), "{moved:?}");
+    }
+
+    /// Turns red if a configuration that gives a definition beside a model
+    /// value, which the predicate may read and cannot assign, or a model value
+    /// Apalache cannot type, is run rather than refused by the names of its
+    /// constants, or if a string or a boolean is read as a model value.
+    #[test]
+    fn a_model_value_the_predicate_cannot_assign_is_refused_by_name() {
+        let refused =
+            split_constants("CONSTANTS\nKind <- DocKind\nRoot = r\nHosts = {h1}\nN = 2\n")
+                .expect_err("Root and Hosts hold model values");
+        assert!(refused.contains("gives Kind by a definition"), "{refused}");
+        assert!(
+            refused.contains("gives Root, Hosts a value that holds a model value"),
+            "{refused}"
+        );
+        let refused =
+            split_constants("CONSTANTS\nPairs = <<{}, h1>>\n").expect_err("an untyped model value");
+        assert!(
+            refused.contains("gives Pairs a value that holds a model value"),
+            "{refused}"
+        );
+        assert!(holds_model_value("{p1, p3}"));
+        assert!(holds_model_value("_x"));
+        assert!(!holds_model_value("\"r\""));
+        assert!(!holds_model_value("<<TRUE, FALSE, -1, 20>>"));
+        assert!(!holds_model_value("\"a \\\" b\""));
+    }
+
+    /// Turns red if a run whose configuration is refused reaches Apalache, or
+    /// is refused otherwise than as a declaration of the configuration of the
+    /// module it checks.
+    #[test]
+    fn a_run_whose_predicate_would_read_a_model_value_is_refused_before_it_runs() {
+        let refused = run(&Run {
+            tool: Path::new("/nonexistent/apalache-mc"),
+            java_home: Path::new("/nonexistent/jre"),
+            sources: Path::new("/nonexistent"),
+            extra: &[],
+            module: "M",
+            constants: "CONSTANTS\n    Kind <- DocKind\n    Root = r\n",
+            init: "Init",
+            next: "Next",
+            invariants: &[],
+            length: 1,
+        });
+        match refused {
+            Err(FormalError::Declaration { manifest, problems }) => {
+                assert_eq!(manifest, "the configuration of M");
+                assert_eq!(problems.len(), 1, "{problems:?}");
+                assert!(problems[0].contains("gives Root a value"), "{problems:?}");
+            }
+            other => panic!("expected the configuration refused, got {other:?}"),
+        }
     }
 
     /// Turns red if the predicate is not the conjunction of what moved, or its
