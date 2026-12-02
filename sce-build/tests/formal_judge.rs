@@ -329,17 +329,28 @@ fn model(args: &[&str]) -> (Option<i32>, String, Option<serde_json::Value>) {
 /// `sce-codegen model --features` writes the model of the variant the
 /// features select, as `generate --features` generates it (ADR 0057 §6), and
 /// a document with feature conditions has no model without them, refused
-/// naming the features they name. Turns red if the selection is not given the
-/// projection (the transition only `alarm` keeps would be in both models or
-/// in neither), or if the refusal loses what there is to choose.
+/// naming the features they name. The tables are the flat module's, which
+/// `--flat` writes; the module written without it extends that one. Turns
+/// red if the selection is not given the projection (the transition only
+/// `alarm` keeps would be in both models or in neither), if the module
+/// stops extending its flat module, or if the refusal loses what there is to
+/// choose.
 #[test]
 fn the_model_of_a_variant_is_written_with_the_features_that_select_it() {
     let door = properties_fixture("door.scxml");
     let tamper = r#"{<<"tamper">>}"#;
-    let (status, alarmed, record) = model(&[shown(&door), "--features=alarm"]);
+    let (status, alarmed, record) = model(&[shown(&door), "--features=alarm", "--flat"]);
     assert_eq!(status, Some(0), "{record:?}");
     assert!(alarmed.contains(tamper), "{alarmed}");
-    let (status, plain, record) = model(&[shown(&door), "--features="]);
+    let (status, module, record) = model(&[shown(&door), "--features=alarm"]);
+    assert_eq!(status, Some(0), "{record:?}");
+    assert!(
+        module
+            .lines()
+            .any(|line| line.starts_with("EXTENDS ") && line.ends_with("Flat")),
+        "{module}"
+    );
+    let (status, plain, record) = model(&[shown(&door), "--features=", "--flat"]);
     assert_eq!(status, Some(0), "{record:?}");
     assert!(plain.contains("---- MODULE"), "{plain}");
     assert!(!plain.contains(tamper), "{plain}");
