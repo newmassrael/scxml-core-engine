@@ -32,6 +32,9 @@
     # document and holds it to the committed one, so that document is read too.
     "extra": ["docs/formal/**", "sce-build/src/formal/**",
               "sce-build/tests/fixtures/formal_consumer/**",
+              # The fixture of the judge of theorems (docs/adr/0179), whose
+              # runs are judged as any models manifest's.
+              "sce-build/tests/fixtures/formal_theorems/**",
               # The machine whose properties the gate judges, each form held and
               # each broken on purpose (docs/adr/0115, D15).
               "sce-build/tests/fixtures/formal_properties/**",

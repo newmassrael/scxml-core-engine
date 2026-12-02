@@ -14,7 +14,10 @@
 # also on the fixture shaped like a consumer
 # (sce-build/tests/fixtures/formal_consumer), so a path the judge assumes of this
 # repository fails here first (D6). The judge's own checks are its unit tests,
-# which the Rust lanes run.
+# which the Rust lanes run. The fixture of the judge of theorems
+# (sce-build/tests/fixtures/formal_theorems, docs/adr/0179) is judged here as a
+# models manifest, its runs under TLC; its theorem is proved by TLAPS, which the
+# host image does not carry, so no gate proves it yet.
 #
 # Runs in the host image. The pinned Java runtime, TLC and Apalache are fetched
 # by `sce-codegen formal install` below and admitted by their digests, or found
@@ -207,6 +210,7 @@ paths_are_committed() {
 
 if [[ "$FIRST_PART" == 1 ]]; then
     judge sce-build/tests/fixtures/formal_consumer/formal/models.json
+    judge sce-build/tests/fixtures/formal_theorems/formal/models.json
     RECORDED="$(mktemp)"
     SCENARIOS="$(mktemp -d)"
     PROPERTIES_FLAGS=(--record "$RECORDED" --scenarios "$SCENARIOS")
