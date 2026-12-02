@@ -734,6 +734,13 @@ RUNNER_WRAPPERS=(RUSTC_WRAPPER CMAKE_C_COMPILER_LAUNCHER CMAKE_CXX_COMPILER_LAUN
 # runner) the caller's own uid owns what it writes. `safe.directory` would
 # answer git and leave the write refused.
 #
+# The user's name follows the uid, as USER and LOGNAME: root under a rootless
+# daemon, else the caller's own name. The image's passwd holds its base
+# system's accounts, not the caller's (a hosted runner's uid 1001 is in none
+# of them), so these are the only name such a uid has inside, and a tool that
+# asks for the user's name refuses to start without one (Bazel: "$USER is not
+# set, and unable to look up name of current user", embed-vendor, 2026-12-02).
+#
 # Docker missing, or an image that can be neither pulled nor built, is 3, could
 # not run: the machine cannot measure the gate, and a landing unit asks bx for
 # docker so it is placed where it can. Docker's own failures (125, 126, 127)
@@ -744,6 +751,7 @@ gate_in_container() {
     local slug="$1" containerfile="$2" tag rc=0 cache target common security
     local release sysroot wrapper="" name bin rel toolchain cargo_home lock container_env=""
     local -a user mounts inner wrapper_env=() handed=()
+    local user_name
     if ! command -v docker >/dev/null 2>&1; then
         printf '\nERROR gate: %s runs in the image %s builds, and docker is not on PATH here.\n' \
             "$slug" "$containerfile" >&2
@@ -768,9 +776,12 @@ gate_in_container() {
     security="$(docker info --format '{{.SecurityOptions}}' 2>/dev/null || true)"
     if [[ "$security" == *name=rootless* ]]; then
         user=(--user 0:0)
+        user_name=root
     else
         user=(--user "$(id -u):$(id -g)")
+        user_name="$(id -un)"
     fi
+    handed+=(-e "USER=$user_name" -e "LOGNAME=$user_name")
     cache="${XDG_CACHE_HOME:-$HOME/.cache}/sce-gate-containers/$slug"
     # Everything kept here is produced again by a run (the image's home, the
     # Cargo home over the host's registry, the target), so it is a cache.
