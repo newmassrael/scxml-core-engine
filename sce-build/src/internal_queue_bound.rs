@@ -153,9 +153,21 @@
 //!   engine evaluates is not proven: any expression can fail, in its data
 //!   bindings, its `<donedata>` and every guard.
 //! - `invoke_methods.rs.jinja2`, `invoke_macros.rs.jinja2`,
-//!   `param_macros.rs.jinja2`: std only. A document with an `<invoke>` is not
-//!   proven: an invocation raises its errors when it starts, after the
-//!   macrostep, and its `<finalize>` runs before the event it forwards.
+//!   `param_macros.rs.jinja2`: std only. A local `<invoke type="scxml">`
+//!   raises `error.execution` as it starts, at the end of the macrostep that
+//!   entered its state: one for each argument the static lowering did not prove
+//!   computed (the child still starts), and one when its child runs a script
+//!   engine whose start fails. Counted with what the start of a macrostep can
+//!   raise before its first microstep, since the main event loop takes them
+//!   before it looks at the external queue (docs/adr/0168, stage 2, step 5).
+//!   An `idlocation` the static lowering wrote is a write the variable is
+//!   proven to hold, and raises nothing; one a script engine evaluates is
+//!   counted with the entry of its state. What the child sends `#_parent`, its
+//!   `done.invoke` and an `autoforward` copy reach an external queue and are
+//!   not counted. Any other invocation is not proven: a hybrid one, a host-run
+//!   one, a Mesh request or peer and one of an unsupported type raise their
+//!   errors in ways this bound does not count, and a `<finalize>` body runs
+//!   before the event it forwards.
 //!
 //! The engine's own callers, all std only:
 //!
@@ -420,12 +432,11 @@ impl<'m> Analysis<'m> {
                     .to_string(),
             );
         }
-        if let Some((id, _)) = model.states.iter().find(|(_, s)| !s.invokes.is_empty()) {
-            return Err(format!(
-                "the state `{id}` holds an <invoke>, which raises its errors when it starts, \
-                 after the macrostep, and whose <finalize> runs before the event it forwards"
-            ));
-        }
+        // What the invocations raise as they start, at the end of the
+        // macrostep that entered their states, and the idlocations a script
+        // engine writes as their states are entered (docs/adr/0168, stage 2,
+        // step 5).
+        let invocations = self.invocations()?;
         if self.raises_execution {
             for (id, state) in &model.states {
                 if state
@@ -463,6 +474,7 @@ impl<'m> Analysis<'m> {
         }
         per_microstep = per_microstep.saturating_add(self.done_events());
         per_microstep = per_microstep.saturating_add(self.selection_errors());
+        per_microstep = per_microstep.saturating_add(invocations);
 
         if per_microstep == 0 {
             return Ok(InternalQueueBound::Proven {
@@ -527,6 +539,57 @@ impl<'m> Analysis<'m> {
         } else {
             0
         }
+    }
+
+    /// What the document's invocations can raise on the internal queue: for
+    /// each local `<invoke type="scxml">`, an `error.execution` for each
+    /// argument the static lowering did not prove computed and one when its
+    /// child runs a script engine, raised as it starts, and one for an
+    /// `idlocation` a script engine writes, raised as its state is entered.
+    /// Every invocation of a microstep's entry set starts once the macrostep is
+    /// complete, so the sum over all of them is an overcount of what one start
+    /// raises, never an undercount. Any other invocation is not proven.
+    fn invocations(&mut self) -> Result<usize, String> {
+        let model = self.model;
+        let mut count = 0usize;
+        for (id, state) in &model.states {
+            for invoke in &state.invokes {
+                let crate::model::Invoke::Scxml(info) = invoke else {
+                    return Err(format!(
+                        "the state `{id}` holds an <invoke> that is no local child session \
+                         (a hybrid, host-run, Mesh or unsupported one), which raises its errors \
+                         when it starts, after the macrostep, in ways this bound does not count"
+                    ));
+                };
+                if info.remote_mesh_target.is_some() {
+                    return Err(format!(
+                        "the state `{id}` invokes a Mesh peer, whose start this bound does \
+                         not count"
+                    ));
+                }
+                if !info.finalize_content.trim().is_empty() {
+                    return Err(format!(
+                        "the state `{id}` holds an <invoke> whose <finalize> runs before the \
+                         event it forwards"
+                    ));
+                }
+                let common = &info.common;
+                let failing = common
+                    .base
+                    .params
+                    .iter()
+                    .filter(|param| param.native_fails)
+                    .count()
+                    + usize::from(common.child_needs_script_engine)
+                    + usize::from(
+                        !common.base.idlocation.is_empty() && common.native_idlocation.is_empty(),
+                    );
+                if failing > 0 {
+                    count = count.saturating_add(failing.saturating_mul(self.execution_error()));
+                }
+            }
+        }
+        Ok(count)
     }
 
     /// One error of a `<send>`, `error.execution` or `error.communication`,
@@ -2504,5 +2567,87 @@ mod tests {
             added.native_code
         );
         assert_ne!(bound.depth(), Some(0), "{bound:?}");
+    }
+
+    /// `a` invokes `job`, a local child session, handing it `args`.
+    fn invoking(args: Vec<Param>) -> Doc {
+        let mut doc = Doc::new()
+            .state("a", None)
+            .state("b", None)
+            .transition("a", on("go", "b", Vec::new()));
+        doc.model
+            .states
+            .get_mut("a")
+            .expect("the state is added first")
+            .invokes
+            .push(crate::model::Invoke::Scxml(crate::model::ScxmlInvokeInfo {
+                common: crate::model::InvokeSessionCommon {
+                    base: crate::model::InvokeBase {
+                        invoke_id: "job".to_string(),
+                        params: args,
+                        ..crate::model::InvokeBase::default()
+                    },
+                    ..crate::model::InvokeSessionCommon::default()
+                },
+                ..crate::model::ScxmlInvokeInfo::default()
+            }));
+        doc
+    }
+
+    /// A local child session whose start raises nothing puts nothing on the
+    /// internal queue: what its child sends and its `done.invoke` reach the
+    /// external queue (docs/adr/0168, stage 2, step 5).
+    #[test]
+    fn an_invocation_whose_start_raises_nothing_raises_nothing() {
+        let doc = invoking(Vec::new()).names("error.execution");
+        assert_eq!(doc.bound().depth(), Some(0));
+    }
+
+    /// An argument the static lowering did not prove computed raises
+    /// `error.execution` as the child starts, counted with what the start of a
+    /// macrostep raises; one it proved raises nothing.
+    #[test]
+    fn a_failing_argument_of_an_invocation_is_counted_as_it_starts() {
+        let argument = |native_fails: bool| Param {
+            name: "n".to_string(),
+            expr: "big + 1".to_string(),
+            native_seed: "self.big.checked_add(1)".to_string(),
+            native_fails,
+            ..Param::default()
+        };
+        let doc = invoking(vec![argument(true), argument(true), argument(false)])
+            .names("error.execution");
+        assert_eq!(doc.bound(), chain(2, 0));
+        // A document that names no `error.execution` has no member to raise.
+        assert_eq!(invoking(vec![argument(true)]).bound().depth(), Some(0));
+    }
+
+    /// An invocation that is no local child session is not proven.
+    #[test]
+    fn an_invocation_of_another_kind_is_not_proven() {
+        let mut doc = invoking(Vec::new());
+        let invokes = &mut doc
+            .model
+            .states
+            .get_mut("a")
+            .expect("the state is added first")
+            .invokes;
+        invokes.clear();
+        invokes.push(crate::model::Invoke::Hybrid(
+            crate::model::HybridInvokeInfo::default(),
+        ));
+        not_proven_because(&doc.bound(), "no local child session");
+        let mut peer = invoking(Vec::new());
+        if let Some(crate::model::Invoke::Scxml(info)) = peer
+            .model
+            .states
+            .get_mut("a")
+            .expect("the state is added first")
+            .invokes
+            .first_mut()
+        {
+            info.remote_mesh_target = Some("peer".to_string());
+        }
+        not_proven_because(&peer.bound(), "Mesh peer");
     }
 }

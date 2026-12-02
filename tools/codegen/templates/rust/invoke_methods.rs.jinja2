@@ -24,10 +24,13 @@
     events the child sent `#_parent` while it ran are raised on this session,
     and a child that reached its final state raises `done.invoke` once. One body
     for every drive, so a save at any boundary of this session finds the
-    child's buffer empty.
+    child's buffer empty. The session it is handed is the engine's state or,
+    in a machine printed as its own transition body, its run, which answers the
+    engine's names for the queue the child's events reach (`InvokingSession`,
+    docs/adr/0168, stage 2, step 5).
 #}
 {% macro settle_child_fn(invoke_info, slot) %}
-    fn settle_{{ slot }}(&mut self, engine: &mut sce_rust_runtime::EngineState<Self>) {
+    fn settle_{{ slot }}<H: sce_rust_runtime::helpers::invoke_processing::InvokingSession<Policy = Self>>(&mut self, engine: &mut H) {
         let Some(child) = self.{{ slot }}.as_mut() else {
             return;
         };
@@ -518,7 +521,16 @@
 {% endfor %}
     // W3C SCXML 6.4: Execute pending invokes at macrostep end
     // 1:1 port of C++ executePendingInvokes() in entry_exit_actions.jinja2
+{% if model.invokes | host_invoker %}
+    // A host-run invocation is started by the engine itself, so the session
+    // this start is handed is the engine's state.
     fn do_execute_pending_invokes(&mut self, engine: &mut sce_rust_runtime::EngineState<Self>) {
+{% else %}
+    // The session is the engine's state or, in a machine printed as its own
+    // transition body, its run (docs/adr/0168, stage 2, step 5), which answers
+    // everything a child's start asks by the engine's names.
+    fn do_execute_pending_invokes<H: sce_rust_runtime::helpers::invoke_processing::InvokingSession<Policy = Self>>(&mut self, engine: &mut H) {
+{% endif %}
         if self.pending_invokes.is_empty() {
             return;
         }
@@ -924,8 +936,9 @@
         }
     }
 
-    // W3C SCXML 6.4: Tick child state machines (propagate scheduler ticks)
-    fn do_tick_children(&mut self, engine: &mut sce_rust_runtime::EngineState<Self>) {
+    // W3C SCXML 6.4: Tick child state machines (propagate scheduler ticks).
+    // The session is the engine's state or a compiled machine's run.
+    fn do_tick_children<H: sce_rust_runtime::helpers::invoke_processing::InvokingSession<Policy = Self>>(&mut self, engine: &mut H) {
 {% for invoke_info in model.invokes | scxml %}
 {{ child_tick(invoke_info, "child_" ~ invoke_info.field_suffix) }}
 {% endfor %}
@@ -977,11 +990,13 @@
 {% if autoforward_invokes %}
     // W3C SCXML 6.4.1: Forward external events to children with autoforward=true
     // 1:1 port of C++ forwardToAutoforwardChildren() in entry_exit_actions.jinja2
-    fn do_forward_to_autoforward_children(
+    // The session, the engine's state or a compiled machine's run, is not
+    // asked: the copy reaches the child's own queue.
+    fn do_forward_to_autoforward_children<H: ?Sized>(
         &mut self,
         event_name: &str,
         metadata: &sce_rust_runtime::EventMetadata,
-        _engine: &mut sce_rust_runtime::EngineState<Self>,
+        _engine: &mut H,
     ) {
 {% for invoke_info in autoforward_invokes %}
         // Check if child {{ invoke_info.invoke_id }} has autoforward enabled and is active

@@ -3222,6 +3222,14 @@ fn rust_candidate_rows(
 /// a machine one of whose top-level `<final>`s carries `<donedata>` keeps the
 /// run's done data in its run (`done_data`), which its content is handed too
 /// (docs/adr/0168, stage 2, step 4).
+/// A state that invokes ([`EffectPlan::invoking`](crate::effect_plan::EffectPlan::invoking))
+/// defers its invocations in its entry, after its `<initial>` content (`invokes`
+/// of an entry), and cancels them in its exit function, after its `<onexit>`
+/// (`cancels`); a machine with one (`invokes`) starts them once each
+/// macrostep is complete, takes what its children send off its run's external
+/// queue, forwarding each external event to an `autoforward` child
+/// (`autoforward`), as the engine's main loop does (docs/adr/0168, stage 2,
+/// step 5).
 fn rust_compiled_machine(model: &SCXMLModel, lowered: &SCXMLModel) -> Option<serde_json::Value> {
     use crate::document_tables::{DocumentTables, TransitionOrigin};
     use crate::effect_plan::{Effect, EffectPlan, PlanCell};
@@ -3248,8 +3256,14 @@ fn rust_compiled_machine(model: &SCXMLModel, lowered: &SCXMLModel) -> Option<ser
             || state_of(state)
                 .is_some_and(|s| s.on_entry_blocks.iter().any(|block| !block.is_empty()))
     };
+    // A state that invokes defers its invocations in its entry and cancels
+    // them in its exit, as the engine's hooks do (docs/adr/0168, stage 2,
+    // step 5).
+    let invokes = |state: u16| plan.invoking.contains(&state);
     let exits = |state: u16| {
-        state_of(state).is_some_and(|s| s.on_exit_blocks.iter().any(|block| !block.is_empty()))
+        invokes(state)
+            || state_of(state)
+                .is_some_and(|s| s.on_exit_blocks.iter().any(|block| !block.is_empty()))
     };
     let initial =
         |state: u16| state_of(state).is_some_and(|s| !s.initial_transition_actions.is_empty());
@@ -3279,12 +3293,18 @@ fn rust_compiled_machine(model: &SCXMLModel, lowered: &SCXMLModel) -> Option<ser
         let entries: Vec<serde_json::Value> = effect
             .entries
             .iter()
-            .filter(|step| enters(step.state) || (step.by_default && initial(step.state)))
+            .filter(|step| {
+                enters(step.state)
+                    || (step.by_default && initial(step.state))
+                    || invokes(step.state)
+            })
             .map(|step| {
                 serde_json::json!({
                     "state": step.state,
+                    "id": id(step.state),
                     "enter": enters(step.state),
                     "initial": step.by_default && initial(step.state),
+                    "invokes": invokes(step.state),
                 })
             })
             .collect();
@@ -3432,17 +3452,32 @@ fn rust_compiled_machine(model: &SCXMLModel, lowered: &SCXMLModel) -> Option<ser
             contents.push(function());
         }
     }
+    // Each state's exit function, with whether it ends in the cancel of the
+    // invocations the state holds.
+    let exit: Vec<serde_json::Value> = (0..tables.states.len())
+        .filter_map(|number| u16::try_from(number).ok())
+        .filter(|&number| exits(number))
+        .map(|number| {
+            serde_json::json!({
+                "number": number,
+                "id": id(number),
+                "cancels": invokes(number),
+            })
+        })
+        .collect();
     Some(serde_json::json!({
         "timed": plan.keeps_time,
         "macrostep": plan.macrostep,
         "done_data": plan.keeps_done_data,
+        "invokes": !plan.invoking.is_empty(),
+        "autoforward": plan.autoforward,
         "eventless": eventless,
         "eventless_guarded": eventless_guarded,
         "states": states,
         "effects": effects,
         "initial_effect": initial_effect,
         "enter": enter,
-        "exit": numbered(&exits),
+        "exit": exit,
         "initial": numbered(&initial),
         "guards": guards,
         "contents": contents,

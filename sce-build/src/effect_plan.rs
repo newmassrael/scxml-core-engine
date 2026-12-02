@@ -29,6 +29,12 @@
 //! the atomic state the machine is in afterwards and whether the run ends
 //! there.
 //!
+//! A state may invoke (docs/adr/0168, stage 2, step 5): a local `<invoke
+//! type="scxml">` whose start can raise nothing is of the class, its start
+//! deferred by the state's entry to the macrostep's end and cancelled by its
+//! exit, as the engine's hooks do, and its child hosted by an `Engine` of its
+//! own document in both forms of its parent.
+//!
 //! The ONE producer of that body, beside [`crate::transition_function`]. It is
 //! made from the rows the Rust template writes, [`DocumentTables`] with its
 //! entry paths and candidate rows, by the rule the runtime's row walk reads
@@ -37,9 +43,13 @@
 //! the two to each other over every pair of every document of the class. The
 //! template prints the plan and derives nothing of its own.
 
+use std::collections::BTreeSet;
+
 use crate::document_tables::{DocumentTables, PathStep, Selection, StateKind, TransitionOrigin};
 use crate::internal_queue_bound::InternalQueueBound;
-use crate::model::{Action, Datamodel, DoneData, DoneDataContent, SCXMLModel, State, Transition};
+use crate::model::{
+    Action, Datamodel, DoneData, DoneDataContent, Invoke, SCXMLModel, State, Transition,
+};
 
 /// The machine of a document of the compiled class, as its printed body takes
 /// each event.
@@ -81,6 +91,66 @@ pub struct EffectPlan {
     /// host and for a parent that lifts it onto `done.invoke.<id>`, in the
     /// slot of the policy's own type the engine keeps it in.
     pub keeps_done_data: bool,
+    /// Every state that invokes, by `StateId`, in document order
+    /// (docs/adr/0168, stage 2, step 5): its entry defers the start of its
+    /// invocations to the end of the macrostep, after its `<onentry>` and its
+    /// `<initial>` content, and its exit cancels them after its `<onexit>`, as
+    /// the engine's entry and exit hooks do. A machine with one keeps time and
+    /// completes macrosteps: a child reads its parent's clock and is ticked by
+    /// it, and starts once the macrostep that entered its state is complete.
+    pub invoking: Vec<u16>,
+    /// Whether one of those invocations forwards to its child a copy of every
+    /// external event the machine takes (`autoforward`).
+    pub autoforward: bool,
+}
+
+/// Why an `<invoke>` keeps its document out of the compiled class
+/// (docs/adr/0168, stage 2, step 5): the printed body starts an invocation by
+/// the policy's own start, which both forms share, so what it refuses is an
+/// invocation whose start can raise an error on the internal queue, which the
+/// printed body does not account for at a macrostep's end, or one the engine
+/// alone serves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefusedInvocation {
+    /// A host runs it: a type the host declared, or a Mesh request. The
+    /// engine starts, ends and expires it, and its `done.invoke` is accepted
+    /// only through the engine.
+    HostRun,
+    /// Its `type` names no processor the platform implements: its whole
+    /// effect is `error.execution` at the macrostep's end.
+    Unsupported,
+    /// Its child is chosen by a value computed as it starts, which can name no
+    /// document and raise `error.execution`.
+    Computed,
+    /// Its child is a Mesh peer: no local session.
+    MeshPeer,
+    /// Its child runs a script engine, whose start can fail and raise
+    /// `error.execution`.
+    ScriptChild,
+    /// An argument whose value the static lowering does not prove computed,
+    /// which raises `error.execution` as the child starts.
+    FailingArgument,
+    /// An `idlocation` the static lowering did not write, which a script
+    /// engine evaluates.
+    UnloweredIdlocation,
+    /// A `<finalize>` with a body, which a script engine runs before an
+    /// event from the child is taken.
+    Finalize,
+}
+
+impl std::fmt::Display for RefusedInvocation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::HostRun => "a host runs it",
+            Self::Unsupported => "its type names no processor this platform implements",
+            Self::Computed => "its child is chosen by a value computed as it starts",
+            Self::MeshPeer => "its child is a Mesh peer",
+            Self::ScriptChild => "its child runs a script engine, whose start can fail",
+            Self::FailingArgument => "an argument it hands its child can fail",
+            Self::UnloweredIdlocation => "a script engine writes its idlocation",
+            Self::Finalize => "it has a <finalize> body",
+        })
+    }
 }
 
 /// A `<final>` whose entry does more than its `<onentry>`.
@@ -173,11 +243,16 @@ pub enum OutsideClass {
     /// document raises for itself is not bounded by the analysis.
     #[error("no depth is proven for its internal queue (docs/adr/0076)")]
     InternalQueue,
-    /// A state invokes.
-    #[error("state `{state}` invokes (docs/adr/0148)")]
+    /// A state invokes in a form the printed body does not start
+    /// (docs/adr/0168, stage 2, step 5).
+    #[error("state `{state}` has <invoke id=\"{invoke}\">, and {form} (docs/adr/0168)")]
     Invocation {
         /// The state.
         state: String,
+        /// The `<invoke>`'s id.
+        invoke: String,
+        /// What keeps it out.
+        form: RefusedInvocation,
     },
     /// The document needs a script engine.
     #[error("it needs a script engine")]
@@ -260,7 +335,8 @@ impl EffectPlan {
     /// [`DocumentTables::compiled_class`] of the runtime answers (the row
     /// walk), and its model's part is the policy's (an internal queue of a
     /// proven depth, the `done.state` events of a `<final>` below a state
-    /// among what it holds, and no invocation) and what a printed body can run
+    /// among what it holds, and invocations whose start raises nothing,
+    /// [`refused_invocation`]) and what a printed body can run
     /// with no engine
     /// ([`admitted`]): every executable content one that cannot fail and
     /// reaches nothing but the machine's own variables, its host's calls without
@@ -346,14 +422,36 @@ impl EffectPlan {
         let keeps_done_data = finals
             .iter()
             .any(|plan_final| plan_final.donedata && plan_final.done_of.is_none());
+        // docs/adr/0168, stage 2, step 5: the states whose entry defers an
+        // invocation and whose exit cancels it, in document order.
+        let invoking: Vec<u16> = tables
+            .states
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| {
+                model
+                    .states
+                    .get(&row.id)
+                    .is_some_and(|state| !state.invokes.is_empty())
+            })
+            .filter_map(|(number, _)| u16::try_from(number).ok())
+            .collect();
+        let autoforward = model
+            .states
+            .values()
+            .flat_map(|state| &state.invokes)
+            .any(Invoke::autoforward);
+        let invokes = !invoking.is_empty();
         Ok(Self {
             initial,
             states,
             effects,
-            keeps_time: keeps_time(model),
-            macrostep: eventless || internal_depth > 0,
+            keeps_time: keeps_time(model) || invokes,
+            macrostep: eventless || internal_depth > 0 || invokes,
             finals,
             keeps_done_data,
+            invoking,
+            autoforward,
         })
     }
 
@@ -553,12 +651,21 @@ fn judge_model(model: &SCXMLModel) -> Result<usize, OutsideClass> {
     {
         return Err(OutsideClass::EventBinding);
     }
+    // The invocations a `<send>` of the printed body may name as its target
+    // (docs/adr/0168, stage 2, step 5).
+    let invoked = invoked_sessions(model);
     let mut states: Vec<&State> = model.states.values().collect();
     states.sort_by_key(|state| state.document_order);
     for state in states {
         let id = || state.id.clone();
-        if !state.invokes.is_empty() {
-            return Err(OutsideClass::Invocation { state: id() });
+        for invoke in &state.invokes {
+            if let Some(form) = refused_invocation(invoke) {
+                return Err(OutsideClass::Invocation {
+                    state: id(),
+                    invoke: invoke.base().invoke_id.clone(),
+                    form,
+                });
+            }
         }
         if !state.datamodel.is_empty() {
             return Err(OutsideClass::StateData { state: id() });
@@ -585,7 +692,7 @@ fn judge_model(model: &SCXMLModel) -> Result<usize, OutsideClass> {
         };
         // Content that can fail is refused first: its lowered code raises
         // through the engine, which is no reading of the event.
-        if !content().all(admitted) {
+        if !content().all(|action| admitted(action, &invoked)) {
             return Err(OutsideClass::Content { state: id() });
         }
         if content().any(binds_the_event) {
@@ -643,7 +750,13 @@ fn judge_model(model: &SCXMLModel) -> Result<usize, OutsideClass> {
 /// - a `<raise>` of a named event that is no error event, put on the
 ///   machine's own internal queue;
 /// - a `<send>` at once of such an event to `#_internal`, carrying no data and
-///   computing no argument, which raises it as `<raise>` does.
+///   computing no argument, which raises it as `<raise>` does;
+/// - a `<send>` at once of a named event to `#_<id>`, one of `invoked`, the
+///   document's invocations a printed body starts, carrying no data and
+///   computing no argument: delivered to the child, or, where the child is not
+///   running, `error.communication` raised on the internal queue, which the
+///   run of a machine that invokes answers as the engine does
+///   (docs/adr/0168, stage 2, step 5).
 ///
 /// Anything that can fail raises `error.execution` on the internal queue, and
 /// a `<foreach>`, a send at once with no target, which reaches the external
@@ -651,7 +764,7 @@ fn judge_model(model: &SCXMLModel) -> Result<usize, OutsideClass> {
 /// and cuts off while an error is answered (`Engine::raise`), are not run by
 /// the printed body yet: each is refused, and its document is printed over
 /// its tables.
-fn admitted(action: &Action) -> bool {
+fn admitted(action: &Action, invoked: &BTreeSet<&str>) -> bool {
     match action.action_type.as_str() {
         "native_action" => action.params.is_empty(),
         "assign" => !action.native_code.is_empty() && !action.native_fails,
@@ -662,11 +775,15 @@ fn admitted(action: &Action) -> bool {
                 && action.nested_blocks().iter().all(|block| {
                     !block.cond_fails
                         && !block.cond_is_pure_in
-                        && block.actions.iter().all(admitted)
+                        && block.actions.iter().all(|nested| admitted(nested, invoked))
                 })
         }
         "raise" => raised_for_itself(&action.event),
-        "send" => delayed_to_itself(action) || raised_by_a_send(action),
+        "send" => {
+            delayed_to_itself(action)
+                || raised_by_a_send(action)
+                || sent_to_an_invocation(action, invoked)
+        }
         "cancel" => {
             !action.native_sendid_fails
                 && (!action.sendid.is_empty() || !action.native_sendid.is_empty())
@@ -764,6 +881,93 @@ fn raised_by_a_send(action: &Action) -> bool {
         && action.native_event.is_empty()
         && action.native_target.is_empty()
         && crate::scxml_self_send::sends_to_internal_queue(action)
+        && !action.send_type_host_served
+        && !action.send_type_unsupported
+        && !action.target_unsupported
+        && !crate::forge::journal::is_journal_send(action)
+        && action.params.is_empty()
+        && action.namelist.trim().is_empty()
+        && action.content.is_empty()
+        && action.contentexpr.is_empty()
+        && action.native_content_value.is_empty()
+        && action.idlocation.is_empty()
+        && action.native_idlocation.is_empty()
+}
+
+/// The ids of `model`'s invocations of a local child session, which a
+/// `<send>` names as `#_<id>`: every `<invoke type="scxml">` whose child is
+/// no Mesh peer (docs/adr/0168, stage 2, step 5).
+fn invoked_sessions(model: &SCXMLModel) -> BTreeSet<&str> {
+    model
+        .states
+        .values()
+        .flat_map(|state| &state.invokes)
+        .filter_map(|invoke| match invoke {
+            Invoke::Scxml(info) if info.remote_mesh_target.is_none() => {
+                Some(info.common.base.invoke_id.as_str())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// What keeps `invoke` out of the compiled class, or `None` for one the
+/// printed body starts (docs/adr/0168, stage 2, step 5): a local `<invoke
+/// type="scxml">` whose start can raise nothing on the internal queue. Its
+/// child needs no script engine, whose start can fail; every argument it hands
+/// the child is one the static lowering proved computed; its `idlocation`, if
+/// it has one, is the statement the static lowering wrote, which writes an id
+/// the variable is proven to hold; and it has no `<finalize>` body (the static
+/// data model runs none). `autoforward` keeps nothing out: the copy reaches
+/// the child's own queue. Its start, its cancel and the events its child sends
+/// are the policy's own code in both forms, and the child is hosted by an
+/// `Engine` of its document in both.
+fn refused_invocation(invoke: &Invoke) -> Option<RefusedInvocation> {
+    let info = match invoke {
+        Invoke::Scxml(info) => info,
+        Invoke::Hybrid(_) => return Some(RefusedInvocation::Computed),
+        Invoke::MeshRpc(_) => return Some(RefusedInvocation::HostRun),
+        Invoke::Unsupported(info) if info.host_served => return Some(RefusedInvocation::HostRun),
+        Invoke::Unsupported(_) => return Some(RefusedInvocation::Unsupported),
+    };
+    let common = &info.common;
+    if info.remote_mesh_target.is_some() {
+        Some(RefusedInvocation::MeshPeer)
+    } else if common.child_needs_script_engine {
+        Some(RefusedInvocation::ScriptChild)
+    } else if common.base.params.iter().any(|param| param.native_fails) {
+        Some(RefusedInvocation::FailingArgument)
+    } else if !common.base.idlocation.is_empty() && common.native_idlocation.is_empty() {
+        Some(RefusedInvocation::UnloweredIdlocation)
+    } else if !info.finalize_content.trim().is_empty() {
+        Some(RefusedInvocation::Finalize)
+    } else {
+        None
+    }
+}
+
+/// Whether `action` is a `<send>` at once of a named event to `#_<id>`, where
+/// `<id>` is one of `invoked`, carrying no data and computing none of its
+/// arguments: what the printed body delivers to the child by the policy's own
+/// code, as the engine's content does, or answers with `error.communication`
+/// where the child is not running (docs/adr/0168, stage 2, step 5). A delayed
+/// one waits in the engine's queue of routed sends, which a printed body keeps
+/// none of.
+fn sent_to_an_invocation(action: &Action, invoked: &BTreeSet<&str>) -> bool {
+    !action.delays()
+        && !action.delay_invalid
+        && !action.event.is_empty()
+        && action.eventexpr.is_empty()
+        && action.native_event.is_empty()
+        && action.targetexpr.is_empty()
+        && action.native_target.is_empty()
+        && action
+            .target
+            .strip_prefix("#_")
+            .is_some_and(|id| invoked.contains(id))
+        && (action.send_type.is_empty()
+            || action.send_type == crate::host_processor_analyzer::SCXML_EVENT_PROCESSOR_TYPE)
+        && action.typeexpr.is_empty()
         && !action.send_type_host_served
         && !action.send_type_unsupported
         && !action.target_unsupported
@@ -1320,6 +1524,151 @@ mod tests {
                 state: "done".to_string()
             }
         );
+    }
+
+    /// StateIds: idle 0, busy 1. `busy` invokes `job`, forwarding it every
+    /// external event, and sends its child `ping`; `job` ends on `ping`, which
+    /// its parent hears as `done.invoke.job`.
+    const INVOKING: &str = r##"
+        <state id="idle"><transition event="go" target="busy"/></state>
+        <state id="busy">
+            <invoke type="scxml" id="job" autoforward="true">
+                <content>
+                    <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
+                           datamodel="null" initial="work">
+                        <state id="work"><transition event="ping" target="end"/></state>
+                        <final id="end"/>
+                    </scxml>
+                </content>
+            </invoke>
+            <transition event="poke"><send event="ping" target="#_job"/></transition>
+            <transition event="done.invoke.job" target="idle"/>
+        </state>"##;
+
+    /// The model of `INVOKING` with its `<invoke>` changed by `change`, as the
+    /// static lowering or the parser would have left it.
+    fn invoking_with(change: impl Fn(&mut crate::model::ScxmlInvokeInfo)) -> SCXMLModel {
+        let mut model = model_of(INVOKING);
+        for invoke in model
+            .states
+            .values_mut()
+            .flat_map(|state| state.invokes.iter_mut())
+        {
+            if let Invoke::Scxml(info) = invoke {
+                change(info);
+            }
+        }
+        model
+    }
+
+    #[test]
+    fn an_invocation_whose_start_raises_nothing_is_of_the_class() {
+        let model = model_of(INVOKING);
+        let plan = plan_of(&model).expect("of the class");
+        assert_eq!(plan.invoking, [1], "busy's entry defers, its exit cancels");
+        assert!(plan.autoforward);
+        assert!(
+            plan.keeps_time,
+            "a child reads its parent's clock and is ticked by it"
+        );
+        assert!(
+            plan.macrostep,
+            "a child starts once the macrostep that entered its state is complete"
+        );
+        // Taking the child's done event leaves `busy`, whose exit cancels it.
+        let done = effect(&plan, 1, event(&model, "done.invoke.job"), 0);
+        assert_eq!((done.exits.as_slice(), done.next), (&[1u16][..], 0));
+        // The send to the child is the content of the transition that makes it.
+        assert!(effect(&plan, 1, event(&model, "poke"), 0).content.is_some());
+        // No invocation, no autoforward, nothing forced.
+        let plain = plan_of(&model_of(NESTED)).expect("of the class");
+        assert!(plain.invoking.is_empty() && !plain.autoforward);
+    }
+
+    #[test]
+    fn an_invocation_whose_start_can_raise_keeps_its_document_out() {
+        let refused = |model: &SCXMLModel, form: RefusedInvocation| {
+            assert_eq!(
+                plan_of(model).expect_err("outside the class"),
+                OutsideClass::Invocation {
+                    state: "busy".to_string(),
+                    invoke: "job".to_string(),
+                    form,
+                }
+            );
+        };
+        refused(
+            &invoking_with(|info| info.common.child_needs_script_engine = true),
+            RefusedInvocation::ScriptChild,
+        );
+        refused(
+            &invoking_with(|info| {
+                info.common.base.params.push(crate::model::Param {
+                    name: "n".to_string(),
+                    expr: "big + 1".to_string(),
+                    native_seed: "self.big.checked_add(1)?".to_string(),
+                    native_fails: true,
+                    ..crate::model::Param::default()
+                })
+            }),
+            RefusedInvocation::FailingArgument,
+        );
+        refused(
+            &invoking_with(|info| info.common.base.idlocation = "where".to_string()),
+            RefusedInvocation::UnloweredIdlocation,
+        );
+        refused(
+            &invoking_with(|info| info.finalize_content = "seen = 1".to_string()),
+            RefusedInvocation::Finalize,
+        );
+        refused(
+            &invoking_with(|info| info.remote_mesh_target = Some("peer".to_string())),
+            RefusedInvocation::MeshPeer,
+        );
+        // An argument the lowering proved computed, and an idlocation it wrote,
+        // keep nothing out.
+        let admitted = invoking_with(|info| {
+            info.common.base.params.push(crate::model::Param {
+                name: "n".to_string(),
+                expr: "1".to_string(),
+                native_seed: "1".to_string(),
+                ..crate::model::Param::default()
+            });
+            info.common.base.idlocation = "where".to_string();
+            info.common.native_idlocation = "self.write_where(&generated_invoke_id)".to_string();
+        });
+        assert!(plan_of(&admitted).is_ok());
+        // A type no processor implements starts no session.
+        assert_eq!(
+            plan_of(&model_of(
+                r#"<state id="idle"><invoke type="x-sce-nothing" id="none"/></state>"#
+            ))
+            .expect_err("outside the class"),
+            OutsideClass::Invocation {
+                state: "idle".to_string(),
+                invoke: "none".to_string(),
+                form: RefusedInvocation::Unsupported,
+            }
+        );
+    }
+
+    #[test]
+    fn a_send_to_an_invocation_is_of_the_class_only_at_once_and_bare() {
+        for send in [
+            r##"<send event="ping" target="#_job" delay="10ms"/>"##,
+            r##"<send event="ping" target="#_job"><param name="n" expr="1"/></send>"##,
+            r##"<send event="ping" target="#_nobody"/>"##,
+        ] {
+            let model =
+                model_of(&INVOKING.replace(r##"<send event="ping" target="#_job"/>"##, send));
+            assert_eq!(
+                plan_of(&model).expect_err("outside the class"),
+                OutsideClass::Content {
+                    state: "busy".to_string()
+                },
+                "{send}"
+            );
+        }
     }
 
     #[test]
