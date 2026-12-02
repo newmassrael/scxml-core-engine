@@ -11694,7 +11694,7 @@ fn discover_stateful_member_methods(
         // - Procedure: execute(handler, args) → ProcedureRunResult
         // - Observer:  update(args) → ()
         // - Timer:     fire() → ()
-        // - Link (RFC §synth-5-C): rx() → Option<RxFrame>, tx(TxFrame) → Result<(), LinkError>
+        // - Link (RFC §synth-5-C): rx() → Option<RxFrame>, tx(&[u8]) → Result<(), LinkError>
         // - Worker (RFC §synth-5-D): inbox.try_push(T) → bool, inbox.try_pop() → Option<T>
         //   (the worker codegen emits the producer/consumer split; method names
         //   firm up alongside the template's `Producer<T,N>`/`Consumer<T,N>`
@@ -14661,8 +14661,10 @@ mod tests {
     /// SCE Protocol-Synthesis RFC §synth-5-C: link kind happy path. A
     /// well-formed `<sce:kind="link">` document with udp class +
     /// framer ref and no events → Rust generator emits a
-    /// `<Pascal><L: Link>` wrapper struct that routes RX/TX through
-    /// the `sce-link-runtime::Link` trait. Asserts presence of the
+    /// `<Pascal><T: LinkTx<W>, W: LinkTxWorld + Link>` wrapper struct that
+    /// routes RX through the world's `Link` and TX through the
+    /// `sce-link-runtime::Driver` of a body of the seam `link_tx`
+    /// (docs/adr/0170, the amendment of order step 3, item 12). Asserts presence of the
     /// load-bearing tokens (struct decl + impl block + trait import +
     /// LINK_CLASS / FRAMER_REF / BACKPRESSURE constants) so codegen
     /// drift fails the build. A link that declares events is generated
@@ -14690,17 +14692,20 @@ mod tests {
         // `sce_link_runtime` import is the contract anchor — a drift
         // here means the generated code lost its trait surface.
         assert!(
-            body.contains("use sce_link_runtime::{Link, LinkError, RxFrame, TxFrame}"),
+            body.contains(
+                "use sce_link_runtime::{Driver, Link, LinkError, LinkTx, LinkTxWorld, RxFrame}"
+            ),
             "generated link must import the trait surface; full source:\n{body}",
         );
 
-        // Pascal-cased wrapper with `<L: Link>` parameterization.
+        // Pascal-cased wrapper over a body of `link_tx` and its world.
         assert!(
-            body.contains("pub struct UdpScout<L: Link>"),
-            "wrapper must be parameterized over an `impl Link`; full source:\n{body}",
+            body.contains("pub struct UdpScout<T: LinkTx<W>, W: LinkTxWorld + Link> {")
+                && body.contains("    driver: Driver<T, W>,"),
+            "wrapper must hold a driver of a body over its world; full source:\n{body}",
         );
         assert!(
-            body.contains("impl<L: Link> UdpScout<L>"),
+            body.contains("impl<T: LinkTx<W>, W: LinkTxWorld + Link> UdpScout<T, W>"),
             "wrapper must have an inherent impl block; full source:\n{body}",
         );
 
@@ -14724,8 +14729,9 @@ mod tests {
             "rx() must delegate to the driver; full source:\n{body}",
         );
         assert!(
-            body.contains("self.driver.tx(TxFrame::new(bytes))"),
-            "tx() must wrap the slice in TxFrame; full source:\n{body}",
+            body.contains("self.driver.tx(bytes)"),
+            "tx() must hand the slice to the driver, which makes it the seam's bytes; \
+             full source:\n{body}",
         );
     }
 

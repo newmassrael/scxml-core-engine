@@ -32178,7 +32178,7 @@ fn render_link_rust(
 
 /// Item C10 codegen self-check for the §synth-5-C listener-pair Sibling
 /// emission invariant on the Rust backend (RFC §synth-5-C lines 849-856).
-/// The Rust template emits `pub struct {pascal}EstablishedSession<L: Link>`
+/// The Rust template emits `pub struct {pascal}EstablishedSession<T: LinkTx<W>, W: LinkTxWorld + Link>`
 /// inside the `{% if is_listener_with_sibling %}` block. If the
 /// rendered output is missing that exact suffix, fire
 /// `link/listener-link-not-paired-with-established-sibling`.
