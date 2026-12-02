@@ -1,0 +1,126 @@
+{
+  "about": "How a simulation schedule (schemas/sce-sim-schedule.v1.schema.json; docs/SCE_SIM_HOST.md) is read as a behaviour of the promise docs/formal/InboxService.tla (docs/adr/0178, D7), and as the inbox history (tests/forge/conformance/inbox_history.schema.json) that `sce-codegen check-inbox-history` holds linearizable to that promise (docs/adr/0147, D3). Each row names the entries it reads, by `kind` and `action` or by what a machine step `told`, the action of the promise each is, with its arguments as members of the entry, and the operation of the history it is. A machine's actor number is its session; a poster's actor number is its place among the history's posters, which lists them in actor order. The history reads the clock as a count of readings, one at each door entry and two at each told action, in the order of the schedule: a door entry is one reading of its post (`Begin` its invocation, `Post` its return), and a told action is a call of the owner invoked and returned within its machine's step. Time entries read no clock and are no action of the promise. A post begun and not decided when the run ends is a pending call, and is left out of the history, which a pending call constrains nothing in. An own event's item is past every input's: the count of the deployment's inputs, plus the number of own events told before it in the run. The schedule's `end` is no action of the promise.",
+  "version": 1,
+  "schedule": "sce-sim-schedule",
+  "promise": "InboxService",
+  "history": {
+    "format": "tests/forge/conformance/inbox_history.schema.json",
+    "version": 2,
+    "sessions": "the actor numbers of the deployment's machines",
+    "closes": false,
+    "capacity": "the capacity the deployment gives each machine's inbox"
+  },
+  "rows": [
+    {
+      "entry": {
+        "kind": "door",
+        "action": "Begin"
+      },
+      "promise": {
+        "action": "Begin",
+        "input": "args.input"
+      },
+      "history": {
+        "side": "posters",
+        "poster": "actor",
+        "call": "post",
+        "reading": "invoked",
+        "input": "args.input"
+      }
+    },
+    {
+      "entry": {
+        "kind": "door",
+        "action": "Post"
+      },
+      "promise": {
+        "action": "Post",
+        "input": "args.input",
+        "outcome": "args.outcome",
+        "reason": "args.reason"
+      },
+      "history": {
+        "side": "posters",
+        "poster": "actor",
+        "call": "post",
+        "reading": "returned",
+        "session": "args.session",
+        "input": "args.input",
+        "door": "args.door",
+        "outcome": "args.outcome",
+        "reason": "args.reason"
+      }
+    },
+    {
+      "entry": {
+        "kind": "machine",
+        "told": "Enter"
+      },
+      "promise": {
+        "action": "Enter",
+        "session": "actor",
+        "input": "told.input"
+      },
+      "history": {
+        "side": "owner",
+        "call": "enqueue",
+        "session": "actor",
+        "item": "told.input",
+        "source": "posted",
+        "readings": [
+          "invoked",
+          "returned"
+        ]
+      }
+    },
+    {
+      "entry": {
+        "kind": "machine",
+        "told": "Own"
+      },
+      "promise": {
+        "action": "Own",
+        "session": "actor"
+      },
+      "history": {
+        "side": "owner",
+        "call": "enqueue",
+        "session": "actor",
+        "item": "own",
+        "source": "own",
+        "readings": [
+          "invoked",
+          "returned"
+        ]
+      }
+    },
+    {
+      "entry": {
+        "kind": "machine",
+        "told": "End"
+      },
+      "promise": {
+        "action": "End",
+        "session": "actor"
+      },
+      "history": {
+        "side": "owner",
+        "call": "end",
+        "session": "actor",
+        "readings": [
+          "invoked",
+          "returned"
+        ]
+      }
+    },
+    {
+      "entry": {
+        "kind": "time",
+        "action": "Advance"
+      },
+      "promise": null,
+      "history": null
+    }
+  ],
+  "enter": "The promise's `Enter` may take several inputs of several sessions at once; a run of told `Enter`s of one machine step, with no other told action between them, is one `Enter` of the promise, and an `Enter` told before an `Own` of the same step is the drain the `Own` makes (its `entered'` is every arrival before it)."
+}
