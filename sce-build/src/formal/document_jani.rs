@@ -51,6 +51,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{json, Map, Value as Json};
 
+use super::document_flat::{ACTIVE, RECORDED};
 use super::document_index::Doc;
 use super::document_model::{self, Arithmetic, Comparison, ModelTables, Term, Ty};
 use super::tla_value::{State, Value};
@@ -245,6 +246,33 @@ impl Encoding {
             .map_or(0, |&row| i64::try_from(row).unwrap_or(0))
     }
 
+    /// The characteristic function of `states` over the states a
+    /// configuration may hold (the flat module's `FlatStates`, docs/adr/0156,
+    /// D17): how the TLA+ module holds the configuration and each history's
+    /// value.
+    fn held(&self, states: &BTreeSet<usize>) -> Value {
+        Value::function(
+            (0..self.order.len())
+                .filter(|s| !self.histories.contains(s))
+                .map(|s| {
+                    (
+                        Value::string(&self.order[s]),
+                        Value::Bool(states.contains(&s)),
+                    )
+                })
+                .collect(),
+        )
+    }
+
+    /// The configuration `ids` as the TLA+ module holds it: the
+    /// characteristic function of the states of those ids.
+    pub fn active(&self, ids: &[String]) -> Value {
+        let states = (0..self.order.len())
+            .filter(|&s| ids.contains(&self.order[s]))
+            .collect();
+        self.held(&states)
+    }
+
     /// The state of the TLA+ module that the state of the JANI model whose
     /// variables have `valuation` stands for, over the module's variables.
     pub fn state(&self, valuation: &Map<String, Json>) -> Result<State, String> {
@@ -278,18 +306,17 @@ impl Encoding {
         }
         let name = |state: usize| Value::string(&self.order[state]);
         let names = |states: &[usize]| Value::Seq(states.iter().map(|&s| name(s)).collect());
-        let set = |states: &BTreeSet<usize>| Value::Set(states.iter().map(|&s| name(s)).collect());
         let event = |event: &Event| document_model::event_state(&event.join("."));
         let queue = |events: &[Event]| Value::Seq(events.iter().map(event).collect());
         let empty = BTreeSet::new();
         let mut state = State::new();
-        state.insert("configuration".to_string(), set(&c.configuration));
+        state.insert(ACTIVE.to_string(), self.held(&c.configuration));
         state.insert(
-            "historyValue".to_string(),
+            RECORDED.to_string(),
             Value::function(
                 self.histories
                     .iter()
-                    .map(|&h| (name(h), set(c.history.get(&h).unwrap_or(&empty))))
+                    .map(|&h| (name(h), self.held(c.history.get(&h).unwrap_or(&empty))))
                     .collect(),
             ),
         );
@@ -1352,7 +1379,9 @@ mod tests {
     }
 
     /// Turns red if a state of the model is read otherwise than as the TLA+
-    /// module's state it stands for, over the module's own variables.
+    /// module's state it stands for, over the module's own variables: the
+    /// configuration and the history values as their characteristic
+    /// functions over the states, as the flat module holds them.
     #[test]
     fn a_state_reads_as_the_modules_state() {
         let environment = Environment {
@@ -1365,8 +1394,8 @@ mod tests {
             .state(&valuation(&[(CONTROL, json!(3))]))
             .expect("a state");
         let parsed = super::super::tla_value::parse_state(
-            r#"/\ configuration = {"pass"}
-               /\ historyValue = <<>>
+            r#"/\ active = [a |-> FALSE, pass |-> TRUE, fail |-> FALSE]
+               /\ recorded = <<>>
                /\ datamodel = <<>>
                /\ internalQueue = <<>>
                /\ externalQueue = <<>>

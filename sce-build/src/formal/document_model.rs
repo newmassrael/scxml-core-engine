@@ -2,11 +2,15 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 //
 //! A document's model over Appendix D (docs/adr/0115, D7): the module
-//! `sce-codegen model` writes, which extends the words a document's tables are
-//! written in (`docs/formal/DocumentTables.tla`) and the values its blocks
-//! compute with (`docs/formal/Effects.tla`), writes its tables, and
-//! instantiates `docs/formal/AppendixD.tla` with them, each constant of the
-//! semantics given by a definition of the document's own (docs/adr/0156, D17).
+//! `sce-codegen model` writes, which extends the document's flat module
+//! (`super::document_flat`), derives what Appendix D reads beside the tables,
+//! and instantiates `docs/formal/AppendixD.tla` with the tables, each constant
+//! of the semantics given by a definition of the document's own (docs/adr/0156,
+//! D17). The flat module extends the words a document's tables are written in
+//! (`docs/formal/DocumentTables.tla`) and the values its blocks compute with
+//! (`docs/formal/Effects.tla`), writes the tables, and is Appendix D evaluated
+//! over them ahead of the checker; the module checks each of its steps against
+//! Appendix D's.
 //!
 //! An event is a variant of Variants.tla: its tag is its name written as an
 //! identifier (`event_tag`) and its value the data it carries, `UNIT` where
@@ -39,14 +43,16 @@ use crate::forge::error::{ForgeError, Located, SourceLocation};
 use crate::model::{Action, Datamodel, SCXMLModel};
 use crate::parser::SCXMLParser;
 
+use super::document_flat;
 use super::FormalError;
 
 /// The module every document's model instantiates: Appendix D, once.
 pub const SEMANTICS: &str = "AppendixD";
 
-/// The modules every document's model extends before it instantiates
-/// [`SEMANTICS`]: the words its tables are written in, and the values its
-/// blocks compute with, which extends the rest of the value modules.
+/// The modules every document's flat module extends, which its module
+/// extends in turn before it instantiates [`SEMANTICS`]: the words its tables
+/// are written in, and the values its blocks compute with, which extends the
+/// rest of the value modules.
 pub const EXTENDED: [&str; 2] = ["DocumentTables", "Effects"];
 
 /// The modules of the semantics, each by its name and its text, compiled in:
@@ -208,13 +214,28 @@ pub struct Options<'a> {
     pub events: &'a [String],
 }
 
-/// A document's model: the module's name, its text, and the tables and
-/// operators the text gives Appendix D, as values.
+/// A document's model: the module's name, its text, the text of its flat
+/// module, which the module extends, and the tables and operators the text
+/// gives Appendix D, as values.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DocumentModel {
     pub module: String,
     pub text: String,
+    /// Appendix D evaluated over the document's tables ahead of the checker
+    /// (docs/adr/0156, D17): the module Apalache reads, whose every step the
+    /// document's module checks is AppendixD.tla's (`Refines`).
+    pub flat: String,
     pub tables: ModelTables,
+}
+
+/// What the name of a document's flat module adds to its module's name.
+pub const FLAT_SUFFIX: &str = "Flat";
+
+impl DocumentModel {
+    /// The name of the flat module, which the module extends.
+    pub fn flat_module(&self) -> String {
+        format!("{}{FLAT_SUFFIX}", self.module)
+    }
 }
 
 /// A construct with no translation into the model, by kind. The list is
@@ -478,13 +499,14 @@ pub(super) fn write_with_facts(
     for name in options.events {
         writer.named_event("the events the environment gives", name);
     }
-    let text = writer.module(module, document, options.w3c_verdict);
+    let (text, flat) = writer.module(module, document, options.w3c_verdict);
     if writer.refusals.is_empty() {
         let facts = Facts::of(&writer);
         Ok((
             DocumentModel {
                 module: module.to_string(),
                 text,
+                flat,
                 tables: std::mem::take(&mut writer.values),
             },
             facts,
@@ -528,10 +550,10 @@ pub(super) fn observer_tables(
     writer.whole_document();
     writer.state_ids();
     let data0 = writer.data();
-    let text = writer.tables(prefix, &data0);
+    let tables = writer.tables(prefix, &data0);
     if writer.refusals.is_empty() {
         Ok(ObserverTables {
-            text,
+            text: format!("{}{}", tables.written, tables.derived),
             facts: Facts::of(&writer),
             integers: writer.integers,
         })
@@ -895,6 +917,9 @@ pub struct ModelTables {
     pub guards: BTreeMap<String, Term>,
     /// `DocExecute`: each block by its name.
     pub blocks: BTreeMap<String, Effect>,
+    /// The name of every event of `DocEventName`, the event of no name (the
+    /// empty name) among them, in the order of the names.
+    pub events: Vec<String>,
 }
 
 /// The handlers of a state, `<onentry>` or `<onexit>`.
@@ -911,6 +936,21 @@ impl Handler {
             Handler::Exit => "onexit",
         }
     }
+}
+
+/// A document's tables as the definitions of its modules
+/// ([`Writer::tables`]): the tables as the document writes them, which its
+/// flat module holds, and what Appendix D derives from them, which its module
+/// gives the semantics. An observer's module writes the two in that order.
+struct TableText {
+    /// Its states, their order, kinds and parents, its histories' types, its
+    /// rows, its handlers, its datamodel when it starts and the block that
+    /// binds it, the table of its events' names, its event of no name, its
+    /// done events, its conditions and its blocks.
+    written: String,
+    /// What Appendix D reads beside the tables, derived from them once
+    /// (`Structure`).
+    derived: String,
 }
 
 /// The largest integer TLC holds, which a literal of the model may not pass.
@@ -1516,12 +1556,16 @@ impl<'m> Writer<'m> {
         order.extend(own.map(|(_, history)| history.clone()));
     }
 
-    /// The text of the module: the words of its tables and the value modules
-    /// extended, the type aliases of its data, its events and its calls, the
-    /// constants and the variables of Appendix D the document does not give
-    /// by a table, its tables, and Appendix D instantiated with them
-    /// (docs/adr/0156, D17).
-    fn module(&mut self, module: &str, document: &str, w3c_verdict: bool) -> String {
+    /// The text of the module and of its flat module (docs/adr/0156, D17).
+    /// The flat module extends the words of the tables and the value modules,
+    /// and holds the type aliases of the document's data, its events and its
+    /// calls, the constants a run gives, the tables as the document writes
+    /// them, and Appendix D evaluated over them (`super::document_flat`). The
+    /// module extends the flat module, derives what Appendix D reads beside
+    /// the tables, instantiates Appendix D over them by substitution as the
+    /// reference and as the promise, and checks that each step of the flat
+    /// module is the reference's (`Refines`).
+    fn module(&mut self, module: &str, document: &str, w3c_verdict: bool) -> (String, String) {
         self.whole_document();
         self.state_ids();
         let data0 = self.data();
@@ -1540,6 +1584,27 @@ impl<'m> Writer<'m> {
         // Before the head: the events and the calls the aliases name are
         // found while the tables are written.
         let tables = self.tables(DOCUMENT_PREFIX, &data0);
+        let flat_module = format!("{module}{FLAT_SUFFIX}");
+        let flat = if self.refusals.is_empty() {
+            let aliases = self.aliases();
+            let head = document_flat::Head {
+                module: &flat_module,
+                machine: module,
+                document,
+                aliases: &aliases,
+                tables: &tables.written,
+                w3c_verdict,
+            };
+            match document_flat::write(&self.values, &head) {
+                Ok(flat) => flat,
+                Err(why) => {
+                    self.refuse("the document", Construct::Tables(why));
+                    String::new()
+                }
+            }
+        } else {
+            String::new()
+        };
 
         let mut text = String::new();
         let line = |text: &mut String, content: &str| {
@@ -1548,36 +1613,33 @@ impl<'m> Writer<'m> {
         };
         line(&mut text, &format!("---- MODULE {module} ----"));
         for comment in [
-            format!("\\* The document {document} as the tables of {SEMANTICS}"),
-            "\\* (docs/adr/0115, D7), written by `sce-codegen model`: regenerate it, never"
+            format!("\\* The document {document} checked against {SEMANTICS} (docs/adr/0115,"),
+            "\\* D7), written by `sce-codegen model`: regenerate it, never edit it. The"
                 .to_string(),
-            "\\* edit it. Row r of DocTransitions is the transition the generated code".to_string(),
-            "\\* numbers r - 1 (sce-build/src/document_tables.rs): the written".to_string(),
-            "\\* transitions by state in document order, then the initial transition of"
-                .to_string(),
-            "\\* each compound state, the default transition of each <history>, and the"
-                .to_string(),
-            "\\* document's own. A block of executable content is named by where it is".to_string(),
-            "\\* written, and a condition by its expression. An event is a variant whose"
-                .to_string(),
-            "\\* tag is its name written as an identifier (docs/adr/0156, D17).".to_string(),
+            format!("\\* module {flat_module} holds the document's tables and {SEMANTICS}"),
+            "\\* evaluated over them (docs/adr/0156, D17); this one derives what the".to_string(),
+            "\\* semantics reads beside the tables, instantiates it over them as the".to_string(),
+            "\\* reference and as the promise, and checks that each step of the flat".to_string(),
+            "\\* module is the reference's (Refines).".to_string(),
         ] {
             line(&mut text, &comment);
         }
-        line(&mut text, &format!("EXTENDS {}", EXTENDED.join(", ")));
+        line(&mut text, &format!("EXTENDS {flat_module}"));
         line(&mut text, "");
-        text.push_str(&self.aliases());
-        text.push_str(&module_parameters());
-        line(&mut text, "");
-        text.push_str(&tables);
+        text.push_str(&tables.derived);
+        text.push_str(REFERENCE_OPERATORS);
         line(
             &mut text,
-            "\\* Appendix D over the tables (docs/adr/0156, D17).",
+            "\\* Appendix D over the tables (docs/adr/0156, D17): the reference each step",
         );
-        line(&mut text, &format!("INSTANCE {SEMANTICS} WITH"));
-        push_substitutions(&mut text, &operator_substitutions(DOCUMENT_PREFIX));
+        line(&mut text, "\\* of the flat module is checked against.");
+        line(
+            &mut text,
+            &format!("{REFERENCE} == INSTANCE {SEMANTICS} WITH"),
+        );
+        push_substitutions(&mut text, &reference_substitutions());
         line(&mut text, "");
-        line(&mut text, "ASSUME TablesHold");
+        line(&mut text, &format!("ASSUME {REFERENCE}!TablesHold"));
         line(&mut text, "");
         line(
             &mut text,
@@ -1588,7 +1650,7 @@ impl<'m> Writer<'m> {
             "\\* out must break, beside the invariant it names.",
         );
         line(&mut text, &format!("Promise == INSTANCE {SEMANTICS} WITH"));
-        let mut promised = operator_substitutions(DOCUMENT_PREFIX);
+        let mut promised = reference_substitutions();
         promised.extend(
             PARTS
                 .iter()
@@ -1596,18 +1658,10 @@ impl<'m> Writer<'m> {
                 .map(|part| format!("{part} <- TRUE")),
         );
         push_substitutions(&mut text, &promised);
-        line(&mut text, "Refines == Promise!Spec");
-        if w3c_verdict {
-            line(&mut text, "");
-            line(
-                &mut text,
-                "\\* The test's verdict: the session never ends in fail, and it ends in pass.",
-            );
-            line(&mut text, "NeverFails == outcome # \"fail\"");
-            line(&mut text, "Passes == <>(outcome = \"pass\")");
-        }
+        line(&mut text, "");
+        text.push_str(AGREEMENT);
         line(&mut text, "====");
-        text
+        (text, flat)
     }
 
     /// The type aliases the module's annotations and Appendix D's read
@@ -1654,17 +1708,20 @@ impl<'m> Writer<'m> {
 
     /// The document's tables as Appendix D takes them, each a definition
     /// named `prefix` and the constant it gives (`DocStates` for `States`
-    /// under the prefix `Doc`), each followed by an empty line: its states,
-    /// their order, kinds and parents, its histories' types, its transitions
-    /// by row, the blocks of its handlers, `data0` its datamodel when it
-    /// starts and the block that binds it, its conditions and blocks, the
-    /// table of its events' names, its event of no name and the done event
-    /// of each state. A module of the document and a module that carries a
-    /// second document beside it (an observer, `super::properties`) write the
-    /// same tables under two prefixes; the document's alone carry their types,
-    /// which its aliases name. Each table is gathered as a value too
-    /// ([`ModelTables`]) as it is written.
-    fn tables(&mut self, prefix: &str, data0: &str) -> String {
+    /// under the prefix `Doc`), each followed by an empty line, in two
+    /// parts ([`TableText`]): its states, their order, kinds and parents,
+    /// its histories' types, its transitions by row, the blocks of its
+    /// handlers, `data0` its datamodel when it starts and the block that
+    /// binds it, the table of its events' names, its event of no name, the
+    /// done event of each state, and its conditions and blocks; then what
+    /// Appendix D derives from them once (`Structure`). A module of the
+    /// document and a module that carries a second document beside it (an
+    /// observer, `super::properties`) write the same tables under two
+    /// prefixes; the document's alone carry their types, which its aliases
+    /// name, and its conditions and blocks read the configuration as its
+    /// characteristic function, as its flat module holds it. Each table is
+    /// gathered as a value too ([`ModelTables`]) as it is written.
+    fn tables(&mut self, prefix: &str, data0: &str) -> TableText {
         let order = self.document_order();
         self.values.kinds = self.kind_values(&order);
         self.values.parents = self.parent_values(&order);
@@ -1697,6 +1754,7 @@ impl<'m> Writer<'m> {
             self.events.insert(name);
         }
         self.events.insert(String::new());
+        self.values.events = self.events.iter().cloned().collect();
         let tags: Vec<String> = self
             .events
             .iter()
@@ -1711,6 +1769,7 @@ impl<'m> Writer<'m> {
         let typed = self.role == Role::Machine;
 
         let mut text = String::new();
+        let mut derived = String::new();
         let define = |text: &mut String, name: &str, ty: &str, value: &str| {
             if typed {
                 text.push_str(&format!("\\* @type: {ty};\n"));
@@ -1773,7 +1832,7 @@ impl<'m> Writer<'m> {
         // TLC evaluates this definition before it explores, and one of the
         // instantiated semantics again wherever it is read.
         define(
-            &mut text,
+            &mut derived,
             "Structure",
             "$structure",
             &format!(
@@ -1817,7 +1876,7 @@ impl<'m> Writer<'m> {
             &function("s", &states, &done, &no_event),
         );
         let condition = "{holds: Bool, raise: Seq($event), cut: Bool}";
-        let guard_type = format!("(Str, $data, $event, Set(Str)) => {condition}");
+        let guard_type = format!("(Str, $data, $event, Str -> Bool) => {condition}");
         if self.guards.is_empty() {
             text.push_str("\\* No transition of the document has a condition.\n");
             define(
@@ -1847,7 +1906,7 @@ impl<'m> Writer<'m> {
         }
         let effect = "{data: $data, raise: Seq($event), send: Seq($event), delay: Seq($event), \
                       call: Seq($call), ended: Bool, cut: Bool}";
-        let execute_type = format!("(Str, $data, $event, Set(Str)) => {effect}");
+        let execute_type = format!("(Str, $data, $event, Str -> Bool) => {effect}");
         if self.blocks.is_empty() {
             text.push_str("\\* The document has no executable content.\n");
             define(
@@ -1870,7 +1929,10 @@ impl<'m> Writer<'m> {
                 &case_text(&arms),
             );
         }
-        text
+        TableText {
+            written: text,
+            derived,
+        }
     }
 
     /// The kind of every state and `<history>` of `order`.
@@ -2622,11 +2684,11 @@ fn case_text(arms: &[(String, String)]) -> String {
 /// The constants of Appendix D a document's module gives by a table, or by
 /// the structure it derives from its tables (`Structure`), each with the
 /// name of the definition that gives it, after the prefix, and its type.
-/// A document's module declares each as a constant of its own, which its
-/// configuration gives by the definition (`Kind <- DocKind`), and Appendix
-/// D's instance reads by name: Apalache inlines a definition at every use, a
-/// table substituted into the instance among them, and the module it
-/// inlines so grows past any memory, while a constant is one name.
+/// Each instance of Appendix D in the module substitutes each by its
+/// definition (`Kind <- DocKind`): TLC evaluates a definition of no
+/// argument and no variable once, where a definition a configuration gives a
+/// constant by (`Kind <- DocKind` in a `.cfg`) is evaluated again wherever
+/// it is read. Apalache reads the flat module, which reads no table.
 pub(super) const TABLES: [(&str, &str, &str); 14] = [
     ("States", "States", "Set(Str)"),
     ("Kind", "Kind", "Str -> Str"),
@@ -2688,66 +2750,78 @@ pub(super) fn push_substitutions(text: &mut String, substitutions: &[String]) {
     }
 }
 
-/// The constants and the variables of Appendix D a document's module
-/// declares and gives it by name, each with its type: the scxml element, the
-/// environment and the parts, which a configuration gives, and the state of
-/// the interpreter.
-fn module_parameters() -> String {
-    let mut text = String::from(
-        "CONSTANTS\n    \
-         \\* the <scxml> element, which is no state\n    \
-         \\* @type: Str;\n    \
-         Root,\n    \
-         \\* the events that may come from outside\n    \
-         \\* @type: Set($event);\n    \
-         Outside,\n    \
-         \\* the most of them that come\n    \
-         \\* @type: Int;\n    \
-         MaxOutside,\n    \
-         \\* each comes only when the machine is settled\n    \
-         \\* @type: Bool;\n    \
-         ArriveSettled,\n",
-    );
-    let (first, first_definition, _) = TABLES[0];
-    text.push_str(&format!(
-        "    \\* the tables, each given by the configuration as the definition\n    \
-         \\* of this module that writes it ({first} <- {DOCUMENT_PREFIX}{first_definition})\n"
-    ));
-    for (constant, _, ty) in TABLES.iter() {
-        text.push_str(&format!("    \\* @type: {ty};\n    {constant},\n"));
-    }
-    let last = PARTS.len() - 1;
-    for (at, part) in PARTS.iter().enumerate() {
-        let comma = if at == last { "" } else { "," };
-        text.push_str(&format!("    \\* @type: Bool;\n    {part}{comma}\n"));
-    }
-    text.push_str(
-        "\nVARIABLES\n    \
-         \\* @type: Set(Str);\n    \
-         configuration,\n    \
-         \\* @type: Str -> Set(Str);\n    \
-         historyValue,\n    \
-         \\* @type: $data;\n    \
-         datamodel,\n    \
-         \\* @type: Seq($event);\n    \
-         internalQueue,\n    \
-         \\* @type: Seq($event);\n    \
-         externalQueue,\n    \
-         \\* @type: Seq($event);\n    \
-         delayed,\n    \
-         \\* @type: $event;\n    \
-         currentEvent,\n    \
-         \\* @type: Str;\n    \
-         phase,\n    \
-         \\* @type: {exited: Seq(Str), fired: Seq(Int), entered: Seq(Str), called: Seq($call)};\n    \
-         told,\n    \
-         \\* @type: Int;\n    \
-         arrived,\n    \
-         \\* @type: Str;\n    \
-         outcome\n",
-    );
-    text
+/// The instance of Appendix D a document's module checks its flat module's
+/// steps against, and the prefix of the operators it gives it.
+pub(super) const REFERENCE: &str = "Ref";
+
+/// The substitutions of each instance of Appendix D in a document's module:
+/// each table by the module's definition (`Kind <- DocKind`), and each
+/// operator by the reference's (`Guard <- RefGuard`), which reads the
+/// configuration as the set Appendix D holds.
+fn reference_substitutions() -> Vec<String> {
+    let mut substitutions = table_assignments(DOCUMENT_PREFIX);
+    substitutions.extend(operator_substitutions(REFERENCE));
+    substitutions
 }
+
+/// Appendix D's `Guard` and `Execute` over the document's, which read the
+/// configuration as the flat module holds it.
+const REFERENCE_OPERATORS: &str = "\\* Appendix D's Guard and Execute, which read the configuration as a set,
+\\* over the document's, which read it as the flat module holds it.
+\\* @type: (Str, $data, $event, Set(Str)) => {holds: Bool, raise: Seq($event), cut: Bool};
+RefGuard(cond, data, event, conf) ==
+    DocGuard(cond, data, event, [s \\in FlatStates |-> s \\in conf])
+
+\\* @type: (Str, $data, $event, Set(Str)) => {data: $data, raise: Seq($event), send: Seq($event), delay: Seq($event), call: Seq($call), ended: Bool, cut: Bool};
+RefExecute(block, data, event, conf) ==
+    DocExecute(block, data, event, [s \\in FlatStates |-> s \\in conf])
+
+";
+
+/// What a document's module checks of its flat module at every state a run
+/// reaches: each step's guard, its result where the guard holds, the cut,
+/// and the predicates of the state are the reference's, the flat module's
+/// lifted from the characteristic functions it holds to the sets Appendix D
+/// holds. The flat module is Appendix D evaluated over the tables ahead of
+/// the checker (Jones, Gomard and Sestoft 1993); this is the validation of
+/// that translation (Pnueli, Siegel and Singerman, TACAS 1998).
+const AGREEMENT: &str =
+    "\\* A machine and a step's result of the flat module as AppendixD.tla holds
+\\* them: the configuration and the history values as the sets their
+\\* characteristic functions are.
+LiftMachine(m) ==
+    [m EXCEPT !.conf = {s \\in FlatStates : m.conf[s]},
+              !.hist = [h \\in FlatHistories |-> {s \\in FlatStates : m.hist[h][s]}]]
+
+LiftResult(r) == [r EXCEPT !.m = LiftMachine(r.m)]
+
+\\* Each step of the flat module is the reference's: the same guards, the same
+\\* results where a guard holds, the same cut, and the same predicates of the
+\\* state (translation validation: Pnueli, Siegel and Singerman, TACAS 1998).
+Agrees ==
+    /\\ CanStart = Ref!CanStart
+    /\\ CanEventless = Ref!CanEventless
+    /\\ CanInternal = Ref!CanInternal
+    /\\ CanExternal = Ref!CanExternal
+    /\\ CanStop = Ref!CanStop
+    /\\ CutHere = Ref!CutHere
+    /\\ CanStart => LiftResult(StartResult) = Ref!StartResult
+    /\\ CanEventless => LiftResult(EventlessResult) = Ref!EventlessResult
+    /\\ CanInternal => LiftResult(InternalResult) = Ref!InternalResult
+    /\\ CanExternal => LiftResult(ExternalResult) = Ref!ExternalResult
+    /\\ CanStop => LiftResult(StopResult) = Ref!StopResult
+    /\\ CanStop => StopOutcome = Ref!StopOutcome
+    /\\ Settled = Ref!Settled
+    /\\ MacrostepDone(Machine) = Ref!MacrostepDone(Ref!Machine)
+    /\\ StepEnabled = Ref!StepEnabled
+    /\\ LegalConfiguration = Ref!LegalConfiguration
+    /\\ ChildrenExitFirst = Ref!ChildrenExitFirst
+    /\\ ParentsEnterFirst = Ref!ParentsEnterFirst
+
+\\* The flat module's behaviours are Appendix D's with every part in, and it
+\\* agrees with the reference at every state.
+Refines == Promise!Spec /\\ Agrees /\\ [][Agrees']_vars
+";
 
 /// `name` as the rest of a variant's tag: each ASCII letter and digit as
 /// itself, `_` as `__`, and every other byte as `_` and its two lowercase
@@ -2839,7 +2913,7 @@ pub(super) fn tokens_value(name: &str) -> String {
 }
 
 /// The done event of the state `id`, as Appendix D's enterStates raises it.
-fn done_event(id: &str) -> String {
+pub(super) fn done_event(id: &str) -> String {
     format!("done.state.{id}")
 }
 
@@ -2854,10 +2928,16 @@ mod tests {
         model
     }
 
+    /// The document's module and its flat module, the document's first: the
+    /// text a test reads what either module writes in.
     fn written(text: &str, options: Options<'_>) -> String {
-        write(&model_of(text), "doc.scxml", options)
-            .expect("a model")
-            .text
+        let model = write(&model_of(text), "doc.scxml", options).expect("a model");
+        format!("{}{}", model.text, model.flat)
+    }
+
+    /// The document's model, its two modules apart.
+    fn modelled(text: &str) -> DocumentModel {
+        write(&model_of(text), "doc.scxml", Options::default()).expect("a model")
     }
 
     fn refusals(text: &str, options: Options<'_>) -> Vec<String> {
@@ -3188,24 +3268,32 @@ mod tests {
     }
 
     /// Turns red if the promise every model makes stops being Appendix D with
-    /// every part in, in the lines a module written by hand states it in.
+    /// every part in over the module's tables and the reference's operators,
+    /// or the refinement it is checked by stops asking that the flat module
+    /// agrees with the reference at every state.
     #[test]
     fn every_model_promises_appendix_d_with_every_part_in() {
-        let text = written(BARE, Options::default());
+        let model = modelled(BARE);
+        let text = &model.text;
         let mut promise = "Promise == INSTANCE AppendixD WITH\n".to_string();
+        for (constant, definition, _) in TABLES {
+            promise.push_str(&format!("    {constant} <- Doc{definition},\n"));
+        }
         for (operator, definition) in OPERATORS {
-            promise.push_str(&format!("    {operator} <- Doc{definition},\n"));
+            promise.push_str(&format!("    {operator} <- Ref{definition},\n"));
         }
         for part in PARTS {
             promise.push_str(&format!("    {part} <- TRUE,\n"));
         }
         promise.push_str(
             "    BoundInBytes <- TRUE,\n    AdditionChecked <- TRUE,\n    TruncatedQuotient <- TRUE,\n    \
-             PutInPlace <- TRUE,\n    WalkInPutOrder <- TRUE,\n    FailureEndsBlock <- TRUE\n\
-             Refines == Promise!Spec\n",
+             PutInPlace <- TRUE,\n    WalkInPutOrder <- TRUE,\n    FailureEndsBlock <- TRUE\n",
         );
         assert!(text.contains(&promise), "{text}");
-        assert!(text.contains("    ExitOneByOne <- TRUE,\n"), "{text}");
+        assert!(
+            text.contains("\nRefines == Promise!Spec /\\ Agrees /\\ [][Agrees']_vars\n"),
+            "{text}"
+        );
         assert!(text.starts_with("---- MODULE doc ----\n"), "{text}");
         assert!(text.ends_with("====\n"), "{text}");
     }
@@ -3642,12 +3730,16 @@ mod tests {
             .collect()
     }
 
-    /// Every constant of Appendix D is given by an operator of the document,
-    /// or by name by a constant the document's module declares (a table
-    /// among them) or a value module does; and the document's module declares
-    /// the variables Appendix D does. Turns red if a constant is added to the
-    /// semantics and no module of a document gives it (`ExitOneByOne` out of
-    /// `PARTS`), or a table is dropped from `TABLES`.
+    /// Every constant of Appendix D is given by an operator of the reference
+    /// or a table of the document, each substituted, or by name by a constant
+    /// the flat module declares (the document's module declares none) or a
+    /// value module does; and the flat module declares Appendix D's variables
+    /// but the configuration and the history values, which it defines from
+    /// its own.
+    /// Turns red if a constant is added to the semantics and no module of a
+    /// document gives it (`ExitOneByOne` out of `PARTS`), a table is dropped
+    /// from `TABLES`, or a variable of the semantics is neither declared nor
+    /// defined.
     #[test]
     fn every_constant_of_appendix_d_is_given_by_a_table_or_by_name() {
         let (_, semantics) = SEMANTICS_MODULES[0];
@@ -3665,89 +3757,105 @@ mod tests {
                 .map(str::to_string),
         );
         assert_eq!(constants, given);
-        let module = written(BARE, Options::default());
-        let declared = declared_in(&module, "CONSTANTS");
+        let model = modelled(BARE);
+        assert_eq!(declared_in(&model.text, "CONSTANTS"), BTreeSet::new());
         let mut by_name: BTreeSet<String> = ["Root", "Outside", "MaxOutside", "ArriveSettled"]
             .into_iter()
             .map(str::to_string)
             .collect();
-        by_name.extend(TABLES.iter().map(|(constant, _, _)| constant.to_string()));
         by_name.extend(PARTS.iter().map(|part| part.to_string()));
-        assert_eq!(declared, by_name);
-        assert_eq!(
-            declared_in(&module, "VARIABLES"),
-            declared_in(semantics, "VARIABLES")
-        );
+        assert_eq!(declared_in(&model.flat, "CONSTANTS"), by_name);
+        let mut variables = declared_in(semantics, "VARIABLES");
+        for (mapped, held) in [
+            ("configuration", document_flat::ACTIVE),
+            ("historyValue", document_flat::RECORDED),
+        ] {
+            assert!(variables.remove(mapped), "{mapped}");
+            variables.insert(held.to_string());
+            assert!(
+                model.flat.contains(&format!("\n{mapped} == ")),
+                "{mapped} is no definition of\n{}",
+                model.flat
+            );
+        }
+        assert_eq!(declared_in(&model.flat, "VARIABLES"), variables);
         for (module, _) in SEMANTICS_MODULES {
             assert!(TAKEN_MODULE_NAMES.contains(&module), "{module}");
         }
     }
 
-    /// Turns red if a document's module stops instantiating Appendix D with
-    /// its operators and its tables by name, stops declaring a table as a
-    /// constant of its type, stops assuming what Appendix D asks of them, or
-    /// extends Appendix D again.
+    /// Turns red if a document's module stops extending its flat module,
+    /// instantiating Appendix D as the reference over its tables and the
+    /// reference's operators, or assuming what Appendix D asks of the tables,
+    /// or if it extends Appendix D again; or if a table stops being typed, or
+    /// the flat module stops writing the aliases and the operators the
+    /// tables are typed by.
     #[test]
     fn a_documents_module_instantiates_appendix_d_with_its_tables() {
-        let text = written(BARE, Options::default());
-        let mut instance = "\nINSTANCE AppendixD WITH\n".to_string();
-        push_substitutions(&mut instance, &operator_substitutions(DOCUMENT_PREFIX));
-        instance.push_str("\nASSUME TablesHold\n");
+        let model = modelled(BARE);
+        let text = &model.text;
+        let mut instance = "\nRef == INSTANCE AppendixD WITH\n".to_string();
+        push_substitutions(&mut instance, &reference_substitutions());
+        instance.push_str("\nASSUME Ref!TablesHold\n");
         assert!(text.contains(&instance), "{text}");
-        for (constant, _, ty) in TABLES {
-            assert!(
-                text.contains(&format!("    \\* @type: {ty};\n    {constant},\n")),
-                "{constant} is no constant of type {ty}:\n{text}"
-            );
-        }
+        assert_eq!(model.flat_module(), "docFlat");
+        assert!(text.contains("\nEXTENDS docFlat\n"), "{text}");
+        assert!(!text.contains("EXTENDS AppendixD"), "{text}");
         assert!(
             text.contains(
-                "    ArriveSettled,\n    \\* the tables, each given by the configuration as \
-                 the definition\n    \\* of this module that writes it (States <- DocStates)\n"
+                "RefGuard(cond, data, event, conf) ==\n    \
+                 DocGuard(cond, data, event, [s \\in FlatStates |-> s \\in conf])\n"
             ),
             "{text}"
         );
+        let flat = &model.flat;
         assert!(
-            text.contains("\nEXTENDS DocumentTables, Effects\n"),
-            "{text}"
+            flat.contains(
+                "\\* @type: Str -> $event;\nDocDone == [s \\in DocStates |->\n    \
+                 CASE s = \"a\" -> Variant(\"Ev_done_2estate_2ea\", UNIT)\n"
+            ),
+            "the flat module holds the tables as the document writes them:\n{flat}"
         );
-        assert!(!text.contains("EXTENDS AppendixD"), "{text}");
         assert!(
-            text.contains("    \\* @type: Bool;\n    ExitOneByOne\n\nVARIABLES\n"),
-            "{text}"
+            flat.contains("\nEXTENDS DocumentTables, Effects\n"),
+            "{flat}"
         );
         assert!(
-            text.contains(
+            flat.contains(
                 "@typeAlias: event =\n          Ev_(UNIT)\n        | Ev_done_2estate_2ea(UNIT)\n        \
                  | Ev_done_2estate_2efail(UNIT)\n        | Ev_done_2estate_2epass(UNIT)\n        \
                  | Ev_go(UNIT);"
             ),
-            "{text}"
+            "{flat}"
         );
         assert!(
-            text.contains(
-                "\\* @type: Str -> $event;\nDocDone == [s \\in DocStates |->\n    \
-                 CASE s = \"a\" -> Variant(\"Ev_done_2estate_2ea\", UNIT)\n"
-            ),
-            "{text}"
+            flat.contains("\nDocNoEvent == Variant(\"Ev_\", UNIT)\n"),
+            "{flat}"
         );
         assert!(
-            text.contains("\nDocNoEvent == Variant(\"Ev_\", UNIT)\n"),
-            "{text}"
+            flat.contains("\\* @type: (Str, $data, $event, Str -> Bool) => {holds: Bool, "),
+            "the flat module's conditions read the configuration as it holds it:\n{flat}"
         );
+        for (_, definition, ty) in TABLES {
+            let typed = format!("\\* @type: {ty};\nDoc{definition} ==");
+            assert!(
+                text.contains(&typed) || flat.contains(&typed),
+                "Doc{definition} is not typed {ty}:\n{text}\n{flat}"
+            );
+        }
     }
 
-    /// Each table of Appendix D is a constant of a document's module, which
-    /// an instance of Appendix D reads by name, and no definition substituted
-    /// into the instance: Apalache inlines a definition at every use, and a
-    /// table substituted into Appendix D is written again wherever Appendix D
-    /// reads it. Turns red if any instance of Appendix D in a document's
-    /// module substitutes a table (`Kind <- DocKind`), or if a table is no
-    /// constant the module declares.
+    /// TLC evaluates a definition of no argument and no variable once, and a
+    /// definition a configuration gives a constant by again wherever it is
+    /// read: each instance of Appendix D in a document's module substitutes
+    /// every table by its definition and each operator by the reference's,
+    /// and the module declares no table. Turns red if an instance reads a
+    /// table by name, or gives Appendix D the flat module's operators, which
+    /// read the configuration otherwise than Appendix D does.
     #[test]
-    fn no_instance_of_appendix_d_in_a_documents_module_substitutes_a_table() {
-        let text = written(BARE, Options::default());
-        let tables: BTreeSet<&str> = TABLES.iter().map(|(constant, _, _)| *constant).collect();
+    fn every_instance_of_appendix_d_substitutes_every_table() {
+        let model = modelled(BARE);
+        let text = &model.text;
         let lines: Vec<&str> = text.split('\n').collect();
         let mut instances = 0;
         for (at, line) in lines.iter().enumerate() {
@@ -3755,28 +3863,33 @@ mod tests {
                 continue;
             }
             instances += 1;
-            let substituted: Vec<&str> = lines[at + 1..]
+            let substituted: BTreeMap<&str, &str> = lines[at + 1..]
                 .iter()
                 .take_while(|line| line.starts_with("    "))
-                .filter_map(|line| line.trim().split_once(" <- ").map(|(name, _)| name))
+                .filter_map(|line| line.trim().trim_end_matches(',').split_once(" <- "))
                 .collect();
-            for operator in ["Guard", "Execute"] {
-                assert!(
-                    substituted.contains(&operator),
-                    "{line} gives no {operator}:\n{text}"
+            for (constant, definition, _) in TABLES {
+                assert_eq!(
+                    substituted.get(constant).copied(),
+                    Some(format!("Doc{definition}").as_str()),
+                    "{line}:\n{text}"
                 );
             }
-            for constant in &substituted {
-                assert!(
-                    !tables.contains(constant),
-                    "{line} substitutes the table {constant}:\n{text}"
+            for (operator, definition) in OPERATORS {
+                assert_eq!(
+                    substituted.get(operator).copied(),
+                    Some(format!("Ref{definition}").as_str()),
+                    "{line}:\n{text}"
                 );
             }
         }
-        assert_eq!(instances, 2, "the semantics and its promise:\n{text}");
-        let declared = declared_in(&text, "CONSTANTS");
-        for table in tables {
-            assert!(declared.contains(table), "{table} is no constant:\n{text}");
+        assert_eq!(instances, 2, "the reference and the promise:\n{text}");
+        let declared = declared_in(text, "CONSTANTS");
+        for (constant, _, _) in TABLES {
+            assert!(
+                !declared.contains(constant),
+                "{constant} is a constant:\n{text}"
+            );
         }
     }
 
@@ -3784,13 +3897,16 @@ mod tests {
     /// of each state, its initial and default row) as a constant a module
     /// defines from its own tables, which TLC evaluates once, where a
     /// definition of the instantiated semantics is evaluated again wherever
-    /// it is read; a document's module declares it as a constant, which its
-    /// configuration gives by that definition. Turns red if the definition is
-    /// dropped from the tables, is derived from other tables than its own, or
-    /// is not given.
+    /// it is read; each instance of Appendix D in a document's module is
+    /// given it by that definition, which the flat module, Appendix D
+    /// evaluated ahead of the checker, never reads. Turns red if the
+    /// definition is dropped from the tables, is derived from other tables
+    /// than its own, is not given, or is written in the flat module.
     #[test]
     fn a_documents_module_defines_its_structure_once_and_gives_it() {
-        let text = written(BARE, Options::default());
+        let model = modelled(BARE);
+        let text = &model.text;
+        assert!(!model.flat.contains("StructureOf("), "{}", model.flat);
         assert!(
             text.contains(
                 "\\* @type: $structure;\nDocStructure == \
@@ -3799,12 +3915,8 @@ mod tests {
             "{text}"
         );
         assert!(
-            text.contains("    \\* @type: $structure;\n    Structure,\n"),
-            "{text}"
-        );
-        assert!(
-            table_assignments(DOCUMENT_PREFIX).contains(&"Structure <- DocStructure".to_string()),
-            "a configuration gives the structure by the module's definition"
+            text.contains("\n    Structure <- DocStructure,\n"),
+            "each instance of Appendix D is given the structure by the module's definition:\n{text}"
         );
         let observer =
             observer_tables(&model_of(BARE), "Obs1", &[]).expect("the tables of an observer");
@@ -4003,9 +4115,13 @@ mod tests {
     }
 
     /// Turns red if the assignments of two blocks are written as LET
-    /// definitions of one name, or a definition of a document's module takes
-    /// a name the semantics defines: Apalache refuses either in the
-    /// specification it flattens.
+    /// definitions of one name, two definitions of a document's two modules
+    /// share a name, or a definition of either takes a name a value module
+    /// defines: Apalache refuses either in the specification it flattens
+    /// from the flat module, and TLC a module two of whose definitions share
+    /// a name. The flat module defines AppendixD.tla's operators by their
+    /// names and extends no module of the semantics but the value modules;
+    /// the document's module reads Appendix D under instances alone.
     #[test]
     fn every_definition_of_a_documents_module_has_a_name_of_its_own() {
         let two_blocks = PARALLEL.replace(
@@ -4013,8 +4129,10 @@ mod tests {
             r#"<state id="a1"><onentry><assign location="n" expr="n + 1"/><assign location="ok" expr="!ok"/></onentry></state>"#,
         );
         assert_ne!(two_blocks, PARALLEL);
-        let text = written(&two_blocks, Options::default());
-        let names = definitions_of(&code_of_module(&text));
+        let model =
+            write(&model_of(&two_blocks), "doc.scxml", Options::default()).expect("a model");
+        let flat = definitions_of(&code_of_module(&model.flat));
+        let own = definitions_of(&code_of_module(&model.text));
         for assigned in [
             "DocAssigned1",
             "DocAssigned2",
@@ -4022,21 +4140,38 @@ mod tests {
             "DocAssigned4",
         ] {
             assert!(
-                names.iter().any(|name| name == assigned),
-                "{assigned} in\n{text}"
+                flat.iter().any(|name| name == assigned),
+                "{assigned} in\n{}",
+                model.flat
             );
         }
         let mut seen = BTreeSet::new();
-        let twice: Vec<&String> = names.iter().filter(|name| !seen.insert(*name)).collect();
-        assert!(twice.is_empty(), "{twice:?} in\n{text}");
-        let semantics: BTreeSet<String> = SEMANTICS_MODULES
+        let twice: Vec<&String> = flat
+            .iter()
+            .chain(&own)
+            .filter(|name| !seen.insert(*name))
+            .collect();
+        assert!(
+            twice.is_empty(),
+            "{twice:?} in\n{}\n{}",
+            model.flat,
+            model.text
+        );
+        let values: BTreeSet<String> = SEMANTICS_MODULES[1..]
             .iter()
             .flat_map(|(_, module)| definitions_of(&code_of_module(module)))
             .collect();
-        let taken: Vec<&String> = names
+        let taken: Vec<&String> = flat
             .iter()
-            .filter(|name| semantics.contains(*name))
+            .chain(&own)
+            .filter(|name| values.contains(*name))
             .collect();
-        assert!(taken.is_empty(), "{taken:?} in\n{text}");
+        assert!(taken.is_empty(), "{taken:?}");
+        let (_, semantics) = SEMANTICS_MODULES[0];
+        let appendix: BTreeSet<String> = definitions_of(&code_of_module(semantics))
+            .into_iter()
+            .collect();
+        let shadowed: Vec<&String> = own.iter().filter(|name| appendix.contains(*name)).collect();
+        assert!(shadowed.is_empty(), "{shadowed:?} in\n{}", model.text);
     }
 }

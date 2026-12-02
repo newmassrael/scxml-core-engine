@@ -39,6 +39,7 @@ use regex::Regex;
 use serde::Deserialize;
 use serde_json::Value as Json;
 
+use super::document_flat::ACTIVE;
 use super::document_jani::{self, Action, Encoding, Environment, JaniModel, NO_OUTCOME};
 use super::document_model;
 use super::models::{self, files_with, listed, unknown_keys, Report};
@@ -238,8 +239,7 @@ pub fn declared(manifest: &Manifest, dir: &Path) -> Vec<String> {
             ),
             Ok(config) => {
                 if !decl.outside.is_empty() {
-                    let module_text =
-                        std::fs::read_to_string(dir.join(format!("{}.tla", decl.module))).ok();
+                    let module_text = super::outside::module_text(dir, &decl.module);
                     let found = super::outside::problems(
                         &decl.outside,
                         &decl.module,
@@ -462,7 +462,6 @@ pub enum Replayed {
 /// module of `super::traces` constrains the TLA+ module's step (`TraceStep`).
 fn says(step: &Step, state: &State, encoding: &Encoding) -> bool {
     let names = |names: &[String]| Value::strings(names.iter().map(String::as_str));
-    let set = |names: &[String]| Value::Set(names.iter().map(|name| Value::string(name)).collect());
     let rows = |fired: &[Fired]| {
         Value::Seq(
             fired
@@ -480,19 +479,18 @@ fn says(step: &Step, state: &State, encoding: &Encoding) -> bool {
     };
     let told = state.get("told");
     let told_field = |name: &str| told.and_then(|told| told.field(name));
-    let configuration = state.get("configuration");
+    let configuration = state.get(ACTIVE);
+    let holds = |said: &[String]| configuration == Some(&encoding.active(said));
     match step {
         Step::Start {
             entered,
             configuration: said,
-        } => told_field("entered") == Some(&names(entered)) && configuration == Some(&set(said)),
-        Step::Eventless(said) => {
-            told == Some(&told_of(said)) && configuration == Some(&set(&said.configuration))
-        }
+        } => told_field("entered") == Some(&names(entered)) && holds(said),
+        Step::Eventless(said) => told == Some(&told_of(said)) && holds(&said.configuration),
         Step::Internal { event, microstep } | Step::External { event, microstep } => {
             state.get("currentEvent") == Some(&document_model::event_state(event))
                 && told == Some(&told_of(microstep))
-                && configuration == Some(&set(&microstep.configuration))
+                && holds(&microstep.configuration)
         }
         Step::Stop { exited, outcome } => {
             told_field("exited") == Some(&names(exited))

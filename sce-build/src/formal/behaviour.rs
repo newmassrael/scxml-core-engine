@@ -12,9 +12,11 @@
 //! the machine waiting for ever (`State n: Stuttering`). The properties module
 //! names each kind of step by an action of its own (`PStart`, ..., `PArrive`,
 //! `PDueAny`), so the action says which step of Appendix D a state was
-//! reached by, and its variables say what the step did: `told`,
-//! `configuration`, `currentEvent` and `outcome` as a lane's trace port
-//! tells them, and the external queue an event from the environment joined.
+//! reached by, and its variables say what the step did: `told`, `active`
+//! (the configuration, as the characteristic function the machine's flat
+//! module holds it as, docs/adr/0156, D17), `currentEvent` and `outcome` as
+//! a lane's trace port tells them, and the external queue an event from the
+//! environment joined.
 //!
 //! The run is written in the run trace format, with the events the
 //! environment put on the queue as its inputs and the cycle it ends in, if any
@@ -25,6 +27,7 @@
 
 use std::collections::BTreeMap;
 
+use super::document_flat::ACTIVE;
 use crate::run_trace::{Fired, Input, InputKind, Microstep, RunTrace, Step};
 
 /// The lane a scenario names: the model made the run, and no lane did.
@@ -313,18 +316,36 @@ impl Reading<'_> {
             .ok_or_else(|| self.refuse(&format!("`told.{field}` is no sequence of states"), found))
     }
 
+    /// The configuration: each state `active` maps to TRUE, in the order TLC
+    /// prints them. TLC prints a function of strings as a record, or as its
+    /// pairs; the function of no state as the empty sequence.
     fn configuration(&self) -> Result<Vec<String>, String> {
-        let configuration = self.value("configuration")?;
-        match &configuration {
-            Value::Set(items) => items
+        let active = self.value(ACTIVE)?;
+        let refused = || self.refuse("`active` is no function of the states to booleans", &active);
+        let pairs: Vec<(String, &Value)> = match &active {
+            Value::Record(fields) => fields
                 .iter()
-                .map(|item| match item {
-                    Value::Str(state) => Ok(state.clone()),
-                    _ => Err(self.refuse("`configuration` is no set of states", &configuration)),
-                })
+                .map(|(state, held)| (state.clone(), held))
                 .collect(),
-            _ => Err(self.refuse("`configuration` is no set of states", &configuration)),
+            Value::Function(pairs) => pairs
+                .iter()
+                .map(|(state, held)| match state {
+                    Value::Str(state) => Ok((state.clone(), held)),
+                    _ => Err(refused()),
+                })
+                .collect::<Result<_, _>>()?,
+            Value::Seq(items) if items.is_empty() => Vec::new(),
+            _ => return Err(refused()),
+        };
+        let mut configuration = Vec::new();
+        for (state, held) in pairs {
+            match held {
+                Value::Bool(true) => configuration.push(state),
+                Value::Bool(false) => {}
+                _ => return Err(refused()),
+            }
         }
+        Ok(configuration)
     }
 
     /// What the step's microstep did: the rows it took, as a run trace names
@@ -626,16 +647,39 @@ impl Cursor<'_> {
 mod tests {
     use super::*;
 
+    /// The turnstile's states, the domain of `active`.
+    const STATES: [&str; 2] = ["locked", "unlocked"];
+
+    /// `active` as TLC prints it where the states `held` are active: a
+    /// function of strings, as a record.
+    fn active(held: &[&str]) -> String {
+        let pairs: Vec<String> = STATES
+            .iter()
+            .map(|state| {
+                format!(
+                    "{state} |-> {}",
+                    if held.contains(state) {
+                        "TRUE"
+                    } else {
+                        "FALSE"
+                    }
+                )
+            })
+            .collect();
+        format!("[{}]", pairs.join(", "))
+    }
+
     /// One state as TLC prints it, with the variables a scenario reads.
-    fn state(header: &str, told: &str, configuration: &str, event: &str, queue: &str) -> String {
+    fn state(header: &str, told: &str, held: &[&str], event: &str, queue: &str) -> String {
         format!(
             "State {header}\n\
+             /\\ active = {}\n\
              /\\ arrived = 0\n\
-             /\\ configuration = {configuration}\n\
              /\\ currentEvent = {event}\n\
              /\\ externalQueue = {queue}\n\
              /\\ outcome = \"<none>\"\n\
-             /\\ told = {told}\n\n"
+             /\\ told = {told}\n\n",
+            active(held)
         )
     }
 
@@ -671,21 +715,21 @@ mod tests {
         text.push_str(&state(
             "1: <Initial predicate>",
             NO_TOLD,
-            "{}",
+            &[],
             NO_EVENT,
             "<<>>",
         ));
         text.push_str(&state(
             "2: <PStart line 40, col 1 to line 40, col 48 of module turnstileProperties>",
             "[exited |-> <<>>, fired |-> <<5>>, entered |-> <<\"locked\">>]",
-            "{\"locked\"}",
+            &["locked"],
             NO_EVENT,
             "<<>>",
         ));
         text.push_str(&state(
             "3: <PArrive line 50, col 1 to line 50, col 80 of module turnstileProperties>",
             NO_TOLD,
-            "{\"locked\"}",
+            &["locked"],
             NO_EVENT,
             "<<[Ev_coin |-> \"U_OF_UNIT\"]>>",
         ));
@@ -693,14 +737,14 @@ mod tests {
         text.push_str(&state(
             "4: <PExternal line 44, col 1 to line 44, col 54 of module turnstileProperties>",
             "[ exited |-> <<\"locked\">>,\n  fired |-> <<1>>,\n  entered |-> <<\"unlocked\">> ]",
-            "{\"unlocked\"}",
+            &["unlocked"],
             "[Ev_coin |-> \"U_OF_UNIT\"]",
             "<<>>",
         ));
         text.push_str(&state(
             "5: <PDueAny line 52, col 1 to line 52, col 40 of module turnstileProperties>",
             "[exited |-> <<\"locked\">>, fired |-> <<1>>, entered |-> <<\"unlocked\">>]",
-            "{\"unlocked\"}",
+            &["unlocked"],
             "[Ev_coin |-> \"U_OF_UNIT\"]",
             "<<[Ev_relock |-> \"U_OF_UNIT\"]>>",
         ));
@@ -880,5 +924,36 @@ mod tests {
         for refused in ["<<1, 2", "[a 1]", "\"open", "<<1>> 2", ""] {
             assert!(value(refused).is_err(), "{refused:?}");
         }
+    }
+
+    /// The configuration is read from `active`, as TLC prints a function of
+    /// strings: a record, or its pairs. Turns red if a state the function maps
+    /// to FALSE is read as active, or a value that is no function of the
+    /// states to booleans (the set the configuration once was) is read at all.
+    #[test]
+    fn the_configuration_is_read_from_its_characteristic_function() {
+        let configuration = |active: &str| {
+            let text = format!(
+                "Error: Invariant G is violated.\nError: The behavior up to this point is:\n\
+                 State 1: <Initial predicate>\n/\\ active = {active}\n\n"
+            );
+            let behaviour = read(&text).expect("a behaviour");
+            let reading = Reading {
+                state: &behaviour.states[0],
+                place: 1,
+            };
+            reading.configuration()
+        };
+        assert_eq!(
+            configuration("[locked |-> FALSE, unlocked |-> TRUE]"),
+            Ok(vec!["unlocked".to_string()])
+        );
+        assert_eq!(
+            configuration("(\"locked\" :> TRUE @@ \"unlocked\" :> TRUE)"),
+            Ok(vec!["locked".to_string(), "unlocked".to_string()])
+        );
+        assert_eq!(configuration("<<>>"), Ok(Vec::new()));
+        assert!(configuration("{\"locked\"}").is_err());
+        assert!(configuration("[locked |-> 1]").is_err());
     }
 }

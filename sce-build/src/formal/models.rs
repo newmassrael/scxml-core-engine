@@ -597,7 +597,7 @@ pub fn declared(manifest: &Manifest, formal: &Path) -> Vec<String> {
         }
         problems.extend(inductive::declared(model, formal));
         problems.extend(symbolic::declared(model, formal));
-        let module_text = std::fs::read_to_string(formal.join(format!("{name}.tla"))).ok();
+        let module_text = super::outside::module_text(formal, name);
         inductive_configs.extend(inductive::configs(model).map(str::to_string));
         if model.promise.is_some() != model.refines.is_some() {
             problems.push(format!(
