@@ -30,6 +30,21 @@ response's own, so a frame that holds the arm or the whole value is refused by `
 value is the caller's in both reply entry points, behind a pointer, so the frames hold only what the code keeps
 (docs/adr/0077 §7, note of 2026-11-05).
 
+Two more entry points are read for the calls they reach, not for their frames:
+
+| entry point | codec | profile |
+|---|---|---|
+| `sce_codec_frame_chain_try_into_owned` | `codec_chain_has_envelope` | `Owner`, this crate's deployment: every list at 4 entries, every byte string at 16 bytes |
+| `sce_codec_frame_paired_try_into_owned` | `codec_repeat_unconditional_count` | `Inline` |
+
+Each takes a lent value into an owned one, which walks a list by value and, where an entry does not fit, stops and
+drops the entries it did not reach. A walk whose drop indexes its slots puts the bounds-check panic in every such
+projection (docs/adr/0180, D2), so the script refuses a projection that reaches `core::panicking::panic_bounds_check`
+or a slice's index failure (`worst_case_stack.py --refuse-callee`). It trusts that reading only once it has found the
+call in `sce_codec_frame_control_index`, which indexes a slice its caller gives the length of. The chain codec's owned
+value is held at `Owner` because `Inline` holds an extension's byte body at the bound the protocol states, which no
+32-bit target has room for.
+
 The `nostd-mcu` gate runs it. `scripts/codec_frame_probe.sh --at <rev>` stages the goldens committed at `<rev>`
 instead and prints their frames without refusing, which records the shape an earlier commit took against the
 runtime of the tree.

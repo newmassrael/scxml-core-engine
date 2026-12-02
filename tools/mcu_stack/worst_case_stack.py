@@ -33,6 +33,14 @@ rather than guessed at:
 A call that ends in a panic is not a path the machine runs on: the callees named by
 `--ignore-callee` (the panic entry points) are not followed.
 
+Whether a path reaches a panic at all is a question of its own, which the stack walk cannot
+answer since it passes panics over: `--refuse-callee` names the callees no path from a root
+may call (a slice's bounds check, say), checked before an ignored callee is passed over, and a
+call to one fails the run with exit 4, naming its caller. That walk follows every direct call
+and every call a `--dyn` caller states, and not into a panic entry point (a bounds check made
+on the way to a panic is the panic's); an indirect call no `--dyn` caller states fails it with
+exit 3, unless `--indirect` says the call is the host's.
+
 Input is `objdump -d -r -C --no-show-raw-insn` of the object or archive, from binutils for
 ARM or from LLVM, whose text forms agree on everything read here.
 """
@@ -226,6 +234,37 @@ class Analysis:
     def ignored_callee(self, name):
         return any(p.search(name) for p in self.ignored)
 
+    def refused_calls(self, roots, refused):
+        """The calls a root reaches whose callee a pattern of `refused` names, as sorted
+        (root, caller, callee), and the functions it reaches whose indirect calls have no
+        stated callee, as sorted (root, function).
+
+        A refused callee is looked for before an ignored one is passed over, so a panic entry
+        point the stack walk ignores is still found; the walk does not go into an ignored
+        callee, whose own calls are the panic's. An indirect call is followed into what a
+        `--dyn` caller states; one with nothing stated is the host's where `--indirect` is
+        given, and otherwise cannot be read, and is returned."""
+        patterns = [re.compile(p) for p in refused]
+        found, unfollowed = set(), set()
+        for root in roots:
+            seen, pending = {root}, [root]
+            while pending:
+                name = pending.pop()
+                function = self.functions.get(name)
+                if function is None:
+                    # A library routine this object does not define.
+                    continue
+                dyn_callees = self.dyn_callees(name) if function.indirect_calls else []
+                if function.indirect_calls and not dyn_callees and self.indirect is None:
+                    unfollowed.add((root, name))
+                for callee in list(dict.fromkeys(function.callees)) + dyn_callees:
+                    if any(p.search(callee) for p in patterns):
+                        found.add((root, name, callee))
+                    elif not self.ignored_callee(callee) and callee not in seen:
+                        seen.add(callee)
+                        pending.append(callee)
+        return sorted(found), sorted(unfollowed)
+
     def worst(self, name, stack, budgets):
         """(bytes, chain) of the deepest path from `name`, given the functions on the path
         so far and the levels each recursive function has left."""
@@ -364,6 +403,10 @@ def main(argv):
                              "host's, so --indirect does not stand for one left unstated")
     parser.add_argument("--ignore-callee", action="append", default=list(DEFAULT_IGNORED_CALLEES),
                         help="a regex of callees not followed (panic entry points)")
+    parser.add_argument("--refuse-callee", action="append", default=[],
+                        help="a regex of a callee no path from a root may call (repeatable), a "
+                             "panic entry point --ignore-callee passes over among them: a call "
+                             "to one fails the run with exit 4, naming its caller")
     parser.add_argument("--min-functions", type=int, default=50,
                         help="fewer functions than this means the disassembly was not read")
     parser.add_argument("--root-frame-max", type=int, default=None,
@@ -403,6 +446,20 @@ def main(argv):
         parse_dispatch(args.dyn),
         args.dyn_complete,
     )
+    if args.refuse_callee:
+        found, unfollowed = analysis.refused_calls(roots, args.refuse_callee)
+        for root, caller, callee in found:
+            print(f"worst_case_stack: {caller}, reached from {root}, calls {callee}, which "
+                  f"--refuse-callee refuses", file=sys.stderr)
+        for root, name in unfollowed:
+            print(f"worst_case_stack: {name}, reached from {root}, makes an indirect call no "
+                  f"--dyn caller states, so what it calls cannot be read for a refused callee",
+                  file=sys.stderr)
+        if found:
+            return 4
+        if unfollowed:
+            return 3
+        print(f"refused-callees none roots={len(roots)} patterns={len(args.refuse_callee)}")
     worst_bytes, worst_root, worst_chain = -1, None, []
     for root in sorted(roots):
         try:

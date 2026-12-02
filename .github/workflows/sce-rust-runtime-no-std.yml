@@ -35,9 +35,9 @@ name: sce-rust-runtime no_std MCU target build
 # `tests/integration/static_class/` (docs/adr/0168), so those documents trigger it.
 #
 # It also reads the stack frame of four codecs' lent `decode_into`, and of a
-# reply's encode, on thumbv7em (`backends/rust/probes/nostd-codec-frame`,
-# `scripts/codec_frame_probe.sh`): the committed goldens it reads, the runtime
-# and the probe trigger it.
+# reply's encode, on thumbv7em, and the calls two owned projections reach
+# (`backends/rust/probes/nostd-codec-frame`, `scripts/codec_frame_probe.sh`):
+# the committed goldens it reads, the runtime and the probe trigger it.
 
 on:
   push:

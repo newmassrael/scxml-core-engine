@@ -31,6 +31,15 @@
 //! read fills a list through, and `insert` and `set`. A write that took the
 //! list through its own frame, on the way in or out, holds a whole list there.
 //!
+//! Two more entry points take a lent value into an owned one
+//! (`try_into_owned_in`), the chain codec's and the paired one's, and are read
+//! for the calls they reach rather than for their frames: the projection walks
+//! a list by value and stops part way where an entry does not fit, and the
+//! walk's drop of the entries it did not reach must hold no bounds check
+//! (docs/adr/0180, D2). The script refuses a projection that reaches the
+//! bounds-check panic, after a control that indexes a slice has shown the
+//! reading finds one.
+//!
 //! The entry points are `#[no_mangle] extern "C"` so that neither the linker
 //! nor LTO removes them and their names reach the disassembly unmangled.
 
@@ -40,7 +49,10 @@
 use core::ffi::c_void;
 use core::mem::size_of;
 
-use sce_forge_runtime::codec::{CodecError, HoldsList, Lent, Maybe, SceCursor, SceSink, SliceSink};
+use sce_forge_runtime::codec::{
+    CodecError, Copying, HoldsBytes, HoldsList, Lent, Maybe, SceBytes, SceCursor, SceSink,
+    SliceSink,
+};
 
 // The committed goldens, staged here by `scripts/codec_frame_probe.sh`. Each
 // names the codecs it holds as siblings (`use super::<codec>`), so all of them
@@ -80,11 +92,14 @@ pub mod codec_zenoh_reply;
 #[path = "codec_zenoh_response.rs"]
 pub mod codec_zenoh_response;
 
-use codec_chain_has_envelope::{CodecChainHasEnvelope, CodecChainHasEnvelopeExtensionsField};
+use codec_chain_has_envelope::{
+    CodecChainHasEnvelope, CodecChainHasEnvelopeExtensionsField, CodecChainHasEnvelopeOwned,
+};
 use codec_chain_has_marker::{CodecChainHasMarker, CodecChainHasMarkerExtensionsField};
 use codec_repeat_elem::CodecRepeatElem;
 use codec_repeat_unconditional_count::{
     CodecRepeatUnconditionalCount, CodecRepeatUnconditionalCountLinksField,
+    CodecRepeatUnconditionalCountOwned,
 };
 use codec_zenoh_err::CodecZenohErrExtensionsField;
 use codec_zenoh_ext_entry::CodecZenohExtEntryIn;
@@ -154,6 +169,36 @@ type Response = CodecZenohResponseIn<KitProfile>;
 type ResponseList = <KitProfile as HoldsList<CodecZenohResponseExtensionsField>>::List<
     CodecZenohExtEntryIn<KitProfile>,
 >;
+
+/// The entries [`Owner`] holds of every list, the chain codec's bound.
+const OWNED_ENTRIES: usize = 4;
+
+/// The bytes [`Owner`] holds of every byte string.
+const OWNED_BYTES: usize = 16;
+
+/// A deployment of the probe's own that an owned value of the chain codec is
+/// held at: every list inline at [`OWNED_ENTRIES`] and every byte string
+/// inline at [`OWNED_BYTES`]. `Inline` holds an extension's byte body at the
+/// bound the protocol states, which no 32-bit target has room for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Owner;
+
+/// The list [`Owner`] holds every list in.
+type OwnedList<T> =
+    sce_forge_runtime::codec::BoundedList<T, OWNED_ENTRIES, sce_forge_runtime::portable::Inline>;
+
+impl<Tag> HoldsList<Tag> for Owner {
+    type List<T>
+        = OwnedList<T>
+    where
+        T: Default + core::fmt::Debug + Clone + PartialEq;
+}
+
+impl<Tag> HoldsBytes<Tag> for Owner {
+    type Bytes = SceBytes<OWNED_BYTES, sce_forge_runtime::portable::Inline>;
+}
+
+impl Copying for Owner {}
 
 /// One inline chain list's length in bytes, as the length of this symbol.
 #[no_mangle]
@@ -340,4 +385,74 @@ pub unsafe extern "C" fn sce_codec_frame_maybe_insert(out: *mut c_void) -> usize
 pub unsafe extern "C" fn sce_codec_frame_maybe_set(out: *mut c_void) {
     let out = &mut *out.cast::<GatedList>();
     out.set(Default::default());
+}
+
+/// Take the lent `codec_chain_has_envelope` value at `value` into an owned one
+/// at [`Owner`], written to `out`: `try_collect_list` walks the chain's list
+/// by value, and where an entry's projection fails or the owned list is full
+/// it stops and drops the entries it did not reach. Answers 0, or 1 where the
+/// projection refused the value.
+///
+/// # Safety
+///
+/// `value` points at a value of `CodecChainHasEnvelope<'static>` whose
+/// borrowed bytes are readable, which the call takes: the caller neither uses
+/// nor drops it after. `out` points at writable room for a
+/// `CodecChainHasEnvelopeOwned<Owner>` that holds no value.
+#[no_mangle]
+pub unsafe extern "C" fn sce_codec_frame_chain_try_into_owned(
+    value: *const c_void,
+    out: *mut c_void,
+) -> i32 {
+    let lent = core::ptr::read(value.cast::<CodecChainHasEnvelope<'static>>());
+    match lent.try_into_owned_in::<Owner>() {
+        Ok(owned) => {
+            out.cast::<CodecChainHasEnvelopeOwned<Owner>>().write(owned);
+            0
+        }
+        Err(_) => 1,
+    }
+}
+
+/// Take the lent `codec_repeat_unconditional_count` value at `value` into an
+/// owned one at the inline profile, written to `out`, as
+/// [`sce_codec_frame_chain_try_into_owned`] does: each of its lists is walked
+/// by value into the owned one (`try_collect_bounded`).
+///
+/// # Safety
+///
+/// As [`sce_codec_frame_chain_try_into_owned`], `value` pointing at a value
+/// of `CodecRepeatUnconditionalCount<'static>` and `out` at room for a
+/// `CodecRepeatUnconditionalCountOwned<Inline>`.
+#[no_mangle]
+pub unsafe extern "C" fn sce_codec_frame_paired_try_into_owned(
+    value: *const c_void,
+    out: *mut c_void,
+) -> i32 {
+    let lent = core::ptr::read(value.cast::<CodecRepeatUnconditionalCount<'static>>());
+    match lent.try_into_owned_in::<sce_forge_runtime::codec::Inline>() {
+        Ok(owned) => {
+            out.cast::<CodecRepeatUnconditionalCountOwned<sce_forge_runtime::codec::Inline>>()
+                .write(owned);
+            0
+        }
+        Err(_) => 1,
+    }
+}
+
+/// The control of the projections' reading: an index into a slice whose
+/// length the caller gives, which nothing in the call bounds, so the bounds
+/// check stays and calls its panic. The script trusts the reading of the
+/// projections only where it finds that call here.
+///
+/// # Safety
+///
+/// `bytes` points at `len` readable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn sce_codec_frame_control_index(
+    bytes: *const u8,
+    len: usize,
+    at: usize,
+) -> u8 {
+    core::slice::from_raw_parts(bytes, len)[at]
 }

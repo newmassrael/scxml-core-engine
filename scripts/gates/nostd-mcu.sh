@@ -622,13 +622,17 @@ printf '  [nostd-mcu] compiled documents:        bodies save %d byte(s) of one m
 # reply whose variant's arm holds a body) and encodes the reply, and the script
 # refuses a frame on any of their chains that is not shorter than one inline
 # list, a length the probe computes for the target (docs/adr/0077 §7, note of
-# 2026-11-05). The same script with `--at <rev>` records the frames of an
-# earlier commit's goldens.
-sce_gate_step "codec frames (no whole inline list in a lent decode's or an encode's frame)"
+# 2026-11-05). It also refuses an owned projection of the chain codec or the
+# paired one that reaches the bounds-check panic, which a list's walk by value
+# whose drop indexes its slots puts there (docs/adr/0180, D2), once a control
+# has shown the reading finds that call. The same script with `--at <rev>`
+# records the frames of an earlier commit's goldens.
+sce_gate_step "codec frames and projections (no whole inline list in a frame, no bounds check in an owned projection)"
 scripts/codec_frame_probe.sh \
-    || sce_gate_fail "a codec decode's or encode's frame holds a whole inline list"
+    || sce_gate_fail "a codec decode's or encode's frame holds a whole inline list, or an owned projection reaches a bounds check"
 
 # The stack tool's own cases: a trait object's call is followed into every
-# implementation it may reach, which is what the stack above rests on.
+# implementation it may reach, which is what the stack above rests on, and a
+# refused callee is found below a root, a panic entry point among them.
 python3 -m unittest discover -s tools/mcu_stack/tests -q \
     || sce_gate_fail "worst-case stack tool cases"

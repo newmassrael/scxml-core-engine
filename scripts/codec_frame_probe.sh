@@ -26,6 +26,16 @@
 # number: each `SCE_CODEC_FRAME_<SHAPE>_LIST` symbol is that many bytes, read
 # with `nm --print-size`.
 #
+# Two more entry points take a lent value into an owned one, the chain codec's
+# and the paired one's (`sce_codec_frame_<shape>_try_into_owned`). Each walks
+# a list by value and, where an entry does not fit, stops and drops the
+# entries it did not reach; a walk whose drop indexes its slots puts the
+# bounds-check panic in every such projection (docs/adr/0180, D2). The script
+# reads every call they reach with the same reader (`--refuse-callee`) and
+# refuses one that reaches `core::panicking::panic_bounds_check` or a slice's
+# index failure, once a control that indexes a slice
+# (`sce_codec_frame_control_index`) has shown the reading finds that call.
+#
 # The disassembler is binutils for ARM (`arm-none-eabi-objdump`) when the
 # machine has it, else LLVM's `llvm-objdump` from the `llvm-tools` the Rust
 # release is declared with, and the symbol reader the `nm` beside it (`arm-none-eabi-nm`,
@@ -33,10 +43,13 @@
 #
 # Usage (from the repository root):
 #   scripts/codec_frame_probe.sh            measure the goldens of the tree, and
-#                                           refuse a frame that holds a list
+#                                           refuse a frame that holds a list or
+#                                           a projection that reaches a bounds
+#                                           check
 #   scripts/codec_frame_probe.sh --at REV   measure the goldens committed at REV
-#                                           and print the frames without refusing
-#                                           (the shape an earlier commit took)
+#                                           and print what it finds without
+#                                           refusing (the shape an earlier
+#                                           commit took)
 #
 # The runtime is the tree's in both, which builds an earlier commit's goldens:
 # what the runtime gained for the in-place decode only adds to it.
@@ -78,6 +91,15 @@ CODECS=(
 # list they write.
 ENTRIES=(chain:decode_into placed:decode_into paired:decode_into reply:decode_into reply:encode
          maybe:fill maybe:insert maybe:set)
+# The shapes whose owned projection is read for the calls it reaches, each
+# `sce_codec_frame_<shape>_try_into_owned`, and the callees none may reach:
+# the bounds-check panic and a slice's index failures, whatever the release
+# names them.
+PROJECTIONS=(chain paired)
+REFUSED=(
+    --refuse-callee '^core::panicking::panic_bounds_check'
+    --refuse-callee '^core::slice::index::\w*fail'
+)
 
 AT=""
 while (( $# > 0 )); do
@@ -203,12 +225,54 @@ for entry in "${ENTRIES[@]}"; do
     done < <(sed -n '2,$p' "$report" | sed '/^worst-case-stack /,$d' | sed '/^ *[0-9][0-9]*  /,$d')
 done
 
-if (( refused )); then
+# The control first: an index the call does not bound must be read as a call
+# of the bounds-check panic, or a projection read as clear proves nothing.
+control_rc=0
+python3 tools/mcu_stack/worst_case_stack.py "$WORK/disassembly" \
+    --root sce_codec_frame_control_index --min-functions 3 "${REFUSED[@]}" \
+    >"$WORK/control.report" 2>"$WORK/control.err" || control_rc=$?
+if (( control_rc != 4 )); then
+    echo "codec_frame_probe: the control's index is not read as a bounds check (exit $control_rc): the reading of the projections is blind" >&2
+    cat "$WORK/control.err" >&2
+    exit 1
+fi
+
+panicking=0
+for shape in "${PROJECTIONS[@]}"; do
+    root="sce_codec_frame_${shape}_try_into_owned"
+    rc=0
+    python3 tools/mcu_stack/worst_case_stack.py "$WORK/disassembly" \
+        --root "$root" --min-functions 3 "${REFUSED[@]}" \
+        >"$WORK/$root.report" 2>"$WORK/$root.err" || rc=$?
+    case "$rc" in
+        0)
+            printf '  %-6s %-36s reaches no bounds check\n' "$shape" "$root"
+            ;;
+        4)
+            printf '  [codec-projection] %s: %s reaches a bounds check:\n' "$shape" "$root" >&2
+            cat "$WORK/$root.err" >&2
+            panicking=1
+            ;;
+        *)
+            echo "codec_frame_probe: $root: the calls could not be read:" >&2
+            cat "$WORK/$root.err" >&2
+            exit 1
+            ;;
+    esac
+done
+
+if (( refused || panicking )); then
     if [[ -n "$AT" ]]; then
-        echo "codec_frame_probe: a frame at $AT holds a whole list (recorded)"
+        echo "codec_frame_probe: at $AT a frame holds a whole list or a projection reaches a bounds check (recorded)"
         exit 0
     fi
-    echo "codec_frame_probe: a decode's or an encode's frame holds a whole list; it is built in a local and moved" >&2
+    if (( refused )); then
+        echo "codec_frame_probe: a decode's or an encode's frame holds a whole list; it is built in a local and moved" >&2
+    fi
+    if (( panicking )); then
+        echo "codec_frame_probe: an owned projection reaches a bounds check; a list's walk by value drops what it did not reach with no index" >&2
+    fi
     exit 1
 fi
 echo "codec_frame_probe: no frame of the four decodes, the encode and the writes of a gated list holds a whole list"
+echo "codec_frame_probe: no owned projection reaches a bounds check"
