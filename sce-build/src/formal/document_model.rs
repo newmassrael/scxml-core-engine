@@ -3552,8 +3552,8 @@ mod tests {
             written(&duties, Options::default()),
             written(&notices, Options::default())
         );
-        let refused =
-            observer_tables(&model_of(HOST_CALLS), "Obs1").expect_err("an observer calls nothing");
+        let refused = observer_tables(&model_of(HOST_CALLS), "Obs1", &[])
+            .expect_err("an observer calls nothing");
         assert!(
             refused.iter().any(|r| r.to_string()
                 == "the <onentry> of state `a`: an <sce:action>, and an observer calls no host: \
