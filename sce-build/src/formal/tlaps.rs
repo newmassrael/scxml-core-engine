@@ -28,8 +28,10 @@
 //!
 //! A module whose every obligation was proved is a discharge of the cache of
 //! ADR 0169 D6 ([`super::discharge`]), keyed by its text, the text of every
-//! module it reads, the pinned release of tlapm, the form its output is read
-//! in, this reader's version and the options that change what tlapm proves.
+//! module it reads, the pinned source of tlapm and the digest of every input
+//! its build reads ([`super::toolchain::TlapsBuild::digest`]), the form its
+//! output is read in, this reader's version and the options that change what
+//! tlapm proves.
 //! A module whose key is in the cache is not run again, and its record's
 //! statuses are counted as a run's are. The memory a process is given and the
 //! threads it runs are no part of the key: neither changes what tlapm proves,
@@ -577,14 +579,21 @@ impl Prover<'_> {
 }
 
 /// The key of `module` as `library` holds it and every module it reads:
-/// the tool, the form its output is read in, this reader, the options of
-/// the proving run, the module's text and the text of each module it reads,
-/// by name.
-fn key_of(pin: &TlapsPin, library: &Library, module: &str, apalache: Option<&str>) -> Key {
+/// the tool, `built` (the digest of every input its build read), the form its
+/// output is read in, this reader, the options of the proving run, the
+/// module's text and the text of each module it reads, by name.
+fn key_of(
+    pin: &TlapsPin,
+    built: &str,
+    library: &Library,
+    module: &str,
+    apalache: Option<&str>,
+) -> Key {
     let runs = runs(pin.output);
     let mut inputs = KeyInputs::of(Discharger::Tlaps)
         .field("tool.version", pin.version.as_bytes())
         .field("tool.sha256", pin.sha256.as_bytes())
+        .field("tool.build", built.as_bytes())
         .field("tool.output", pin.output.name().as_bytes())
         .field("reader", READER.as_bytes())
         .field("summary", runs.summary.join(" ").as_bytes())
@@ -745,6 +754,7 @@ pub fn check(
 
     let pins = toolchain::pinned();
     let tool = toolchain::admitted_tlaps(&pins.tlaps)?;
+    let built = pins.tlaps_build().digest();
     let store = match Store::local() {
         Ok(store) => Some(store),
         Err(err) => {
@@ -792,6 +802,7 @@ pub fn check(
                 }
                 let key = key_of(
                     &pins.tlaps,
+                    &built,
                     &with,
                     &module,
                     needs_apalache.then_some(pins.apalache.sha256.as_str()),
@@ -1460,17 +1471,25 @@ mod tests {
     #[test]
     fn a_key_moves_with_what_the_module_reads_and_nothing_else() {
         let base = "---- MODULE Base ----\nVARIABLE x\n====\n";
-        let key = key_of(&pin("1.6.0"), &library(base), "Top", None);
-        assert_eq!(key, key_of(&pin("1.6.0"), &library(base), "Top", None));
+        let key = key_of(&pin("1.6.0"), "b", &library(base), "Top", None);
+        assert_eq!(key, key_of(&pin("1.6.0"), "b", &library(base), "Top", None));
         let mut other = library(base);
         other.add("Other", "---- MODULE Other ----\nVARIABLE y\n====\n");
-        assert_eq!(key, key_of(&pin("1.6.0"), &other, "Top", None));
+        assert_eq!(key, key_of(&pin("1.6.0"), "b", &other, "Top", None));
         let edited = "---- MODULE Base ----\nVARIABLE y\n====\n";
-        assert_ne!(key, key_of(&pin("1.6.0"), &library(edited), "Top", None));
-        assert_ne!(key, key_of(&pin("1.5.0"), &library(base), "Top", None));
         assert_ne!(
             key,
-            key_of(&pin("1.6.0"), &library(base), "Top", Some("apalache"))
+            key_of(&pin("1.6.0"), "b", &library(edited), "Top", None)
+        );
+        assert_ne!(key, key_of(&pin("1.5.0"), "b", &library(base), "Top", None));
+        assert_ne!(
+            key,
+            key_of(&pin("1.6.0"), "c", &library(base), "Top", None),
+            "a key moves with the inputs of tlapm's build"
+        );
+        assert_ne!(
+            key,
+            key_of(&pin("1.6.0"), "b", &library(base), "Top", Some("apalache"))
         );
     }
 

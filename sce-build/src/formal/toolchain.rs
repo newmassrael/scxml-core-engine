@@ -1079,6 +1079,46 @@ mod tests {
         );
     }
 
+    /// Turns red if the digest a key of a proof names (`formal::tlaps`) does
+    /// not move with one of the inputs of TLAPS's build, or moves with a pin
+    /// the build does not read.
+    #[test]
+    fn the_digest_of_the_tlaps_build_moves_with_each_of_its_inputs() {
+        let pins = pinned();
+        let digest = pins.tlaps_build().digest();
+        assert_eq!(digest, pins.tlaps_build().digest());
+        assert_eq!(digest.len(), 64);
+        let edits: [(&str, fn(&mut Toolchain)); 8] = [
+            ("the source's commit", |t| t.tlaps.commit = "f".repeat(40)),
+            ("the source's digest", |t| t.tlaps.sha256 = "f".repeat(64)),
+            ("opam", |t| t.opam.sha256 = "f".repeat(64)),
+            ("the opam repository", |t| {
+                t.opam_repository.version = "f".repeat(40)
+            }),
+            ("Isabelle", |t| t.isabelle.url.push('x')),
+            ("Z3", |t| t.z3.version.push('x')),
+            ("LS4", |t| t.ls4.sha256 = "f".repeat(64)),
+            ("SANY, the pinned TLC", |t| t.tlc.sha256 = "f".repeat(64)),
+        ];
+        for (input, edit) in edits {
+            let mut moved = pins.clone();
+            edit(&mut moved);
+            assert_ne!(moved.tlaps_build().digest(), digest, "{input}");
+        }
+        let switched = TlapsBuild {
+            switch: "opam-version: \"2.0\"\n",
+            ..pins.tlaps_build()
+        };
+        assert_ne!(switched.digest(), digest, "the switch's export");
+        let mut kani = pins.clone();
+        kani.kani.sha256 = "f".repeat(64);
+        assert_eq!(
+            kani.tlaps_build().digest(),
+            digest,
+            "a pin the build does not read"
+        );
+    }
+
     #[test]
     fn every_pin_is_one_line_of_strings_as_the_installer_and_bx_read_it() {
         let pins: serde_json::Value =
