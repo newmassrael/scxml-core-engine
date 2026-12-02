@@ -1,0 +1,308 @@
+# ADR 0177 — A tensor graph is a document whose meaning is one exact integer function, fixed by the TOSA integer profile, and every backend is held to that function bit for bit
+
+- Status: Proposed (2026-12-02) under the owner's standing rule (the most long-term correct structure, textbook in its
+  foundations, cost ignored; decided, not asked). Q1, a licence question, was the owner's and is answered in
+  "Answers (2026-12-02)".
+- Date: 2026-12-02
+- Written for: the owner's request of 2026-12-02 to represent a trained neural network exactly in SCE, to read what
+  it decides, and to compress it mathematically, starting with the admission of the kind.
+- Amends, each on the landing that moves it:
+  - `SCE_FORGE.md` §10, Axis 1: the row "ML inference operator graph | borderline" becomes the record of this
+    admission, and an "Application" entry is added beside the others (D1);
+  - `SCE_FORGE.md` §3.2 (a document-level kind, inline-eligible when it keeps no state, D8) and §8 (a row of the kind
+    summary);
+  - `docs/SCE_ACCEPTED_SUBSET.md`: a section for the kind and the appendix rows of its codes (D10);
+  - `apis/forge-ast.v1.schema.json`, `pre-release` in `SCE_WIRE_CONTRACTS.md`, changed additively (D5).
+- Related: ADR 0091 (an external tool SCE did not write judges SCE's output), ADR 0115 (the levels of formal
+  judgement; level 6 is a function's contract proved by Verus), ADR 0118 (a document's cost from its plan, proposed),
+  ADR 0133 (a statement is total exactly where the build proves it), ADR 0162 (an exact number type admitted with a
+  Verus-proved crate, Rust first), ADR 0166 (a document's parameters), ADR 0169 (every document carries the proof
+  obligations its generator derives), ADR 0174 (an input referenced by its path and held to its digest, proposed).
+
+## Context
+
+Read from the tree at `bbbcdc205f6`.
+
+- **The kind catalog already names the case and leaves it open.** `SCE_FORGE.md` §10, Axis 1 lists "ML inference
+  operator graph" as **borderline**: "Computation is deterministic, but operator catalogs are vendor-dependent (cuDNN,
+  Metal Performance Shaders) — would require closed-set guarantees". The same axis excludes "approximate computation
+  (anything that admits 'within tolerance' rather than byte-exact equality)". §10 also fixes the procedure: a
+  candidate is admitted only on 3 of 3 axes, and the default for a borderline case is "reject and document the gating
+  condition". This record supplies the closed set and the exact semantics the row asks for.
+- **The nearest kinds are scalar.** `transform` (§4.2) computes one expression per output field; `interpolation`
+  (§4.9) holds a table of values and calls a runtime template that is piecewise linear over a grid; `filter` (§4.8)
+  keeps a window. None has a tensor type or an operator graph, and the type grammar (§3.3) holds scalars, `list<T>`,
+  records, maps, unions and, since ADR 0162, decimals.
+- **The repository already holds every judge this kind needs, for other kinds.** The cross-language numerical harness
+  (§6.6) holds every backend to one oracle; ADR 0091 holds SCE's output to a tool SCE did not write; ADR 0115 level 6
+  proves a function's contract in Verus (twelve modules in `docs/formal/proofs.json`, the decimal arithmetic of ADR
+  0162 among them); ADR 0133 makes a statement total only where the build proves it; ADR 0169 makes every proof
+  obligation a document's own, discharged under a content-addressed cache.
+- **A public specification of exactly this exists.** The Tensor Operator Set Architecture, TOSA 1.1.0 (Arm, published
+  at <https://arm.github.io/tosa-specification/releases/v1.1.0/>), defines a closed set of tensor operators, their
+  argument checks and their arithmetic in pseudocode, in two profiles:
+  - **PRO-INT** ("Integer operations, primarily 8- and 32-bit values", status Complete). Its compliance (TOSA 1.1.0,
+    1.11.2) requires that "individual integer operations within the graph must match exactly", and graph compliance
+    (1.11.1) requires, for a graph whose result is `tosa_valid`, an `exact_tensor_match` of every output.
+  - **PRO-FP** ("FP16 and FP32 operations", Complete). Its compliance (1.11.3) requires that "individual
+    floating-point operations within the graph must meet the accuracy bounds defined in each operator definition",
+    that is, a tolerance in units of the last place.
+  - Extensions of PRO-INT with status Complete: EXT-INT16, EXT-INT4 (4-bit weights), EXT-DOUBLEROUND. Experimental,
+    with "backwards compatibility not guaranteed": EXT-INT64, EXT-VARIABLE, EXT-CONTROLFLOW, EXT-DYNAMIC, EXT-SHAPE,
+    EXT-INEXACTROUND and four operator extensions (ARGMIN, AVGPOOL2D-V2, MATMUL-T, MAXPOOL2D-V2).
+  - A graph executed on given inputs has one of three results (1.11.1): `tosa_valid` (defined), `tosa_error` (an
+    illegal graph) or `tosa_unpredictable` (a `REQUIRE` failed; the implementation may return anything).
+- **The specification's licence is not an open-source licence.** The "TOSA Specification License" allows the text to
+  be disseminated with a copy of the licence, and grants a royalty-free licence to design and sell products, "on
+  condition that you agree" and "conditional on implementing the Specification in products in its entirety", not
+  extending "to any portion or function of a product that is not itself fully compliant with the Specification".
+  That bears on an implementation of a subset of it (Q1).
+
+## The textbook structure
+
+1. **Meaning first** (denotational semantics, Scott and Strachey). A document denotes a mathematical object, here a
+   total function from input tensors to output tensors; every backend is an implementation of that function and is
+   judged against it, never against another backend. This is how SCE already treats a statechart: the W3C
+   Recommendation is the meaning, Appendix D the algorithm, each engine an implementation held to it.
+2. **An external normative specification, mirrored and cited.** The statechart side cites the W3C Recommendation
+   through a ledger (`docs/spec/scxml`); the tensor side cites TOSA the same way. A specification the project did
+   not write is the closed set Axis 1 asks for, and its pseudocode is the meaning SCE implements.
+3. **Exactness is a property of the number system, chosen once.** Integer arithmetic of fixed width with a defined
+   rounding is exact and associative where it does not overflow; binary floating point is neither. PRO-INT is
+   therefore the profile whose compliance is bit-exact, and the only one Axis 1 admits.
+4. **Over the integer profile every question about one graph is decidable.** A PRO-INT graph over a bounded input
+   domain is a function on a finite set, expressible in quantifier-free bit-vector arithmetic, so every property of
+   it is decidable. Where every multiplication has a constant operand (a `CONV2D` or `MATMUL` whose weights are
+   `CONST`) and every division is by a constant (`RESCALE`), the graph is moreover definable in Presburger
+   arithmetic: on each region where its comparisons (`CLAMP`, `MAXIMUM`, `ARGMAX`) take fixed branches it is a
+   quasi-affine map over a Z-polyhedron, the object of the polyhedral model (integer sets and maps, Verdoolaege's
+   isl; counting by Barvinok's algorithm). Later records build the explanation, verification and compression of a
+   graph on this fact; this record fixes the semantics that makes it true.
+5. **Total where proved** (ADR 0133). A `tosa_unpredictable` result is a partial function; a document admitted by
+   the build has none reachable on its declared input domain, and the build proves it or refuses the document.
+
+## Decision
+
+### D1. The kind `tensor-graph` is admitted, 3 of 3
+
+| Axis | Pass/Fail | Reason |
+|---|---|---|
+| Domain alignment | PASS | The operator set is TOSA's, closed and vendor-neutral (D3), and its semantics is PRO-INT's, whose compliance is bit-exact (D2). Nothing in the contract is "within tolerance" and nothing is per-vendor: a vendor's accelerator is one more implementation held to the same function. |
+| Futamura projection compatibility | PASS | The graph, every shape, every weight and every quantization parameter are known at build time; only the input tensors are runtime. It is the strongest case among the kinds: the whole computation is specialisable. |
+| Cross-domain reuse | PASS | Sensor pipelines (anomaly and event detection), robotics control (a learned policy or controller), embedded telemetry (keyword spotting, classification at the sensor), game networking and simulation (agent policies), and signal processing that is not learned at all (a fixed integer convolution is a filter bank). "ML inference" and "robotics control" are both in §10's reference domains. |
+
+The name is `tensor-graph` because it names what the document is, TOSA's "operator graph" (TOSA 1.1.0, 2.2) over
+tensors, as `broadcast-log` names its sequential specification. `network` is refused as a name because SCE's
+vocabulary already uses it for networking (`link`, Mesh, network protocols); `neural-network` because the kind
+holds any integer tensor program, learned or not.
+
+### D2. A tensor graph denotes one total function over the PRO-INT semantics
+
+- The meaning of a document is the function TOSA's `tosa_execute_graph` computes for it, for the operators and data
+  types of PRO-INT and of the Complete extensions EXT-INT16, EXT-INT4 and EXT-DOUBLEROUND, at TOSA level "No level"
+  (TOSA 1.1.0, 1.8).
+- An implementation conforms when, for every input in the document's declared domain (D7), its outputs are an
+  `exact_tensor_match` of that function's. This is TOSA's own compliance condition, read for every input of the
+  domain rather than for a sample.
+- **The function is total on the domain.** For every input in the domain the result is `tosa_valid`: no `REQUIRE`
+  fails and no `ERROR_IF` holds. The build derives one proof obligation per `REQUIRE` and per `ERROR_IF` of every
+  operator instance (ADR 0169) and discharges it over the domain; a document with an obligation it cannot discharge
+  is refused (`tensor-graph/unpredictable-reachable`, with a witness input when one is found), as ADR 0133 refuses a
+  statement it cannot prove total. An accumulator that could leave its width is such an obligation.
+- **PRO-FP is not admitted.** Its compliance is a tolerance (TOSA 1.1.0, 1.11.3), which Axis 1 excludes; a document
+  that declares it, or names a floating-point data type, is refused (`tensor-graph/profile-not-admitted`). A model
+  trained in floating point enters SCE quantized to PRO-INT by a host-side tool; the relation between the two is a
+  later record's (Order of work, step 9). The gating condition for revisiting: a floating-point semantics of TOSA's
+  own whose compliance is exact (an operation order and a rounding fixed for every operator, with tolerance zero).
+- **Experimental extensions are not admitted**, each refused by name (`tensor-graph/extension-not-admitted`):
+  a contract whose author does not guarantee its compatibility cannot be the meaning of a document SCE keeps. The
+  gating condition: the extension's status becoming Complete in a TOSA release the ledger mirrors (D3).
+
+### D3. TOSA is mirrored as a ledger and cited as `§tosa-<id>`
+
+- A Mnemosyne workspace `docs/spec/tosa` mirrors TOSA 1.1.0, pinned by URL, tag (`v1.1.0`) and the SHA-256 of the
+  fetched release, as `docs/spec/scxml` pins the W3C Recommendation; the licence travels with the mirror, as the
+  licence requires of any dissemination.
+- The workspace owns the namespace `tosa`. Code that implements an operator cites its section in the token form
+  (for `RESCALE`, the token of TOSA 1.1.0 section 2.13.2), bound to the section with `add_section_binding`; the ledger gate then holds every
+  cite to a section that exists and every normative section to an implementation, as it does for `§scxml-`.
+- A new TOSA release is a new pin, moved deliberately: the conformance of every admitted operator is judged again
+  against it before the pin moves.
+
+### D4. The accepted set grows toward all of PRO-INT, and the end state is a compliant implementation
+
+- `docs/SCE_ACCEPTED_SUBSET.md` lists the operators the build lowers; every other TOSA operator is refused by name
+  (`tensor-graph/operator-not-admitted`, its fix the admitted candidates), never lowered approximately.
+- The first set is what a quantized multilayer perceptron needs: `CONST`, `MATMUL`, `ADD`, `RESCALE`, `CLAMP`,
+  `RESHAPE`, `ARGMAX`, `IDENTITY`. Convolution, pooling, `TABLE`, `GATHER` and the rest follow, operator by
+  operator, each with its conformance fixtures.
+- **The end state is every operator and data type of PRO-INT and its Complete extensions**, so that SCE is a
+  PRO-INT-compliant implementation in TOSA's own sense (1.11.2) and passes TOSA's conformance tests.
+- **The kind claims conformance, and enters a release, only at that end state** (Q1's answer). Until every operator
+  and data type of PRO-INT and its Complete extensions passes TOSA's conformance tests, it is developed on main
+  operator by operator and described as in development wherever it is listed; nothing says it conforms. TOSA defines
+  an implementation as one that implements at least one profile (1.7), so a claim made before then would be false
+  by TOSA's own definition, whatever the licence says.
+
+### D5. The document form
+
+A tensor graph is a document of its own, `<scxml sce:kind="tensor-graph">`:
+
+- **Inputs and outputs** are `<data>` elements with `sce:direction`, typed `sce:type="tensor"` with
+  `sce:dtype` (a PRO-INT data type), `sce:shape` (static) and, where the type is quantized, its zero point.
+- **The graph** is one `<sce:graph>` of `<sce:op>` elements in static single assignment form: each op names its
+  TOSA operator, its inputs by the names of earlier values, its attributes by TOSA's attribute names, and defines one
+  value (or a tuple, where TOSA's operator does). A name defined twice (`tensor-graph/value-redefined`), a use before
+  definition or a cycle (`tensor-graph/graph-not-acyclic`) and a shape TOSA's `ERROR_IF` rejects
+  (`tensor-graph/shape-mismatch`) are refused when the document is read. Shapes are static: EXT-DYNAMIC and
+  EXT-SHAPE are experimental and refused by D2.
+- **Constants** (`CONST` tensors: weights, biases, multipliers, shifts, tables) are written in the document as text,
+  as `interpolation` writes its table, or referenced by path with the SHA-256 of the file's bytes, which the compiler
+  compares, in the manner of ADR 0174; a mismatch is `tensor-graph/constant-digest-mismatch`. The file's byte layout
+  is TOSA's tensor layout for the declared type and shape, so nothing is reinterpreted.
+- The forge AST gains the kind's nodes additively (`apis/forge-ast.v1.schema.json`, `pre-release`).
+
+### D6. Memory between activations is the holder of `previous(x)`, not TOSA's variables
+
+A tensor graph that keeps state between activations (a recurrent cell, a running feature) does so with the
+mechanism `transform` already defines (`SCE_FORGE.md` §4.2): an input or output declared with `sce:initial` is read
+one activation ago through `previous(x)`, kept by a holder beside the function. The function itself stays pure, so
+D2's totality and every later analysis are of a function, and the state is a Mealy machine's state with the function
+as its transition. TOSA's variable operators (EXT-VARIABLE) are experimental and refused by D2.
+
+### D7. Every input has a declared domain, and the domain is part of the meaning
+
+- Each input declares the set of values it may take: by default the whole range of its data type, narrowed by
+  `<sce:requires>` to per-element intervals or linear constraints over the elements.
+- The domain is what D2's totality is proved over, and what every later analysis (regions, verification,
+  compression) is relative to. A value outside it is not silently computed: the generated function checks the domain
+  at its entry, totally, and reports a refusal the caller must handle, as an integer operation that leaves its width
+  fails by name (`SCE_FORGE.md` §3.4.1).
+
+### D8. A tensor graph without memory is inline-eligible
+
+A document that declares no `previous` keeps no state between calls, so it may be declared in place on a `<data>`
+of a statechart, as `transform`, `lookup`, `condition` and `codec` may (§3.2). One that keeps memory is
+declared as a document of its own and imported, and in place is refused with the existing
+`validation/kind-not-inline-eligible`.
+
+### D9. Three judges, none of which is another backend
+
+1. **The cross-language numerical harness** (§6.6): every admitted operator has fixtures, and every backend that
+   lowers the kind is held to one oracle.
+2. **The TOSA reference model**, a tool SCE did not write, as ADR 0091 holds the test profile to a TTCN-3 tool: the
+   oracle of (1) is checked against it, and every conformance fixture is run through it.
+3. **A proof of the reference evaluator.** The kind's Rust reference evaluator (a `no_std` crate) is proved in
+   Verus against a specification transcribed from TOSA's pseudocode, operator by operator (ADR 0115 level 6, as ADR
+   0162 proves `sce-decimal`); the transcription cites each `§tosa-` section it restates.
+
+The kind is built on Rust first, under the owner's scope rule of 2026-11-22; every other backend refuses it by name
+(`codegen/generic-kind-backend-emit-missing`) until it lowers it and passes (1).
+
+### D10. The codes
+
+A new family `tensor-graph/`, each code added to `DiagnosticCode` with its row in the appendix of
+`docs/SCE_ACCEPTED_SUBSET.md` (`acceptance_doc_covers_every_code`) under `SCE_ERROR_CONTRACT.md`:
+
+| Code | When |
+|---|---|
+| `tensor-graph/profile-not-admitted` | PRO-FP, or a floating-point data type (D2) |
+| `tensor-graph/extension-not-admitted` | an experimental extension (D2) |
+| `tensor-graph/operator-not-admitted` | a TOSA operator outside the accepted set (D4) |
+| `tensor-graph/value-redefined` | a value name defined twice (D5) |
+| `tensor-graph/graph-not-acyclic` | a use before definition, or a cycle (D5) |
+| `tensor-graph/shape-mismatch` | an operator's `ERROR_IF` on shapes or attributes holds (D5) |
+| `tensor-graph/constant-digest-mismatch` | a referenced constant's bytes do not hash to the declared digest (D5) |
+| `tensor-graph/unpredictable-reachable` | a `REQUIRE` or `ERROR_IF` obligation is not discharged over the domain (D2) |
+
+## Not in scope
+
+Each of these is a later record, built on D2's semantics and named in "Order of work":
+
+- reading a graph's decisions: the path of an input, its region and quasi-affine map, the atlas of all regions;
+- contracts over a graph (safety, monotonicity, robustness, relations between two graphs) and their certificates;
+- compression: rewrites proved exact over PRO-INT, rewrites exact on the declared domain, constant-weight
+  specialisation, and the approximate transforms whose relation to the original is proved;
+- backends beyond the language lanes: SIMD, GPU, accelerators with a public instruction set, export to a vendor's
+  compiler with on-device comparison, hardware description;
+- the composition of a tensor graph with a supervising statechart, and the placement rule that keeps the two on
+  separate hardware;
+- quantization of a floating-point model, and names for directions in a graph's activations (an approximate layer).
+
+## Consequences
+
+- SCE gains a kind whose meaning it did not have to invent and cannot drift from: TOSA's pseudocode is the
+  specification, the reference model a second judge, and the ledger holds every cite to a section that exists.
+- Every backend of the kind computes the same bits on every input of the domain, and that is a proved property of
+  the reference evaluator plus a tested property of each lowering, not an observation.
+- A graph SCE accepts is total on its domain; an overflow or a failed `REQUIRE` is found when the document is built,
+  with a witness, never at run time.
+- The decidability of D2's semantics is what makes the later records possible: exact explanation, exact verification
+  and exact compression are questions over a finite, integer function.
+- Floating-point models are not documents until quantized. That is the price of Axis 1 and it is paid deliberately.
+- The kind adds a ledger, a crate, a family of codes and a section of the accepted subset; the build's own size grows
+  by an operator's pseudocode for each operator admitted.
+
+## Alternatives rejected
+
+- **An operator set SCE writes itself.** It would be a second semantics with no external judge, and no accelerator's
+  compiler would read it. Axis 1's "closed set" would be closed by fiat rather than by a specification others
+  implement.
+- **ONNX as the semantics.** ONNX defines its quantized operators, but no compliance condition that makes an integer
+  graph's outputs bit-exact across implementations. It stays an import format.
+- **TensorFlow Lite as the semantics.** Its integer behaviour is defined by its reference kernels, an implementation,
+  not a specification, and moves with its releases. It stays an import format.
+- **PRO-FP, or IEEE 754 with a fixed order of operations.** The first is a tolerance by TOSA's definition; the second
+  would be an SCE semantics no external specification states, which is the first alternative again.
+- **Extending `transform` with tensor types.** A transform is one scalar expression per output; a graph of tensor
+  operators with shape rules and per-operator obligations is a different abstract data type, and serving both would
+  need the bolt-on validator §10 names as a category error, as `queue` was not extended into `broadcast-log`.
+- **A graph as a statechart, one state per activation pattern.** The number of patterns is exponential in the
+  number of comparisons; the patterns are a derived object of the function (a later record's atlas), not the
+  document's form.
+- **The names `network` and `neural-network`** (D1).
+
+## Order of work
+
+1. This record.
+2. The ledger `docs/spec/tosa` (D3): the mirror of 1.1.0 with its licence, its sections imported, its namespace and
+   gates.
+3. The reference evaluator crate and its Verus specification, for the first operator set (D4, D9.3), with the TOSA
+   reference model run over its fixtures (D9.2).
+4. The grammar: `sce-forge-ext.xsd`, the parser, the AST export, the codes and their acceptance rows, the kind
+   catalog's entry with an example document (D5, D10).
+5. The obligations of D2 derived per operator instance and discharged over D7's domain (ADR 0169).
+6. The Rust lowering, its fixtures in the numerical harness, and the amendments of `SCE_FORGE.md` §3.2, §8 and §10.
+7. The remaining PRO-INT operators, one at a time, toward D4's end state, which is the release (D4).
+8. Later records, in dependency order: reading a graph's decisions; contracts and certificates; compression;
+   further backends; composition with a supervising statechart; quantization and its refinement record.
+
+## Answers (2026-12-02)
+
+- **Q1.** The TOSA Specification License grants its rights "conditional on implementing the Specification in products
+  in its entirety", not extending to a portion "not itself fully compliant", and SCE builds PRO-INT one operator at a
+  time. Asked to choose, the owner took the recommendation that the condition does not stop the work: development
+  proceeds in public on main, and the end state of D4 is the condition of a claim and of a release.
+  - The licence's first grant is to "use and copy the Specification solely for the purpose of designing and having
+    designed products that fully complies with the Specification". Building the operator set toward full PRO-INT
+    compliance is that designing.
+  - What the licence protects is Arm's intellectual property embodied in the Specification. SCE copies no text of it
+    into code; the code it writes computes the arithmetic the pseudocode defines. The mirror of D3 is a dissemination
+    the licence allows with a copy of the licence.
+  - Implementations of part of TOSA are published in the open, Arm's among them (the TOSA dialect and its lowerings
+    in LLVM).
+  - This reading of the licence is the main session's, not counsel's; the owner accepted it as the basis of the work.
+  - D4 records the answer: the kind claims conformance and enters a release only when PRO-INT is complete and passes
+    TOSA's conformance tests.
+
+## Sources
+
+- TOSA 1.1.0 specification, Arm: <https://arm.github.io/tosa-specification/releases/v1.1.0/> (1.7 Profiles, 1.8
+  Levels, 1.11 Compliance, 1.13 Integer Behavior, 2.2 Operator Graphs, Appendix B profile tables, the TOSA
+  Specification License).
+- D. Scott and C. Strachey, "Toward a Mathematical Semantics for Computer Languages", 1971.
+- M. Presburger, "Über die Vollständigkeit eines gewissen Systems der Arithmetik ganzer Zahlen", 1929.
+- S. Verdoolaege, "isl: An Integer Set Library for the Polyhedral Model", ICMS 2010.
+- A. Barvinok, "A polynomial time algorithm for counting integral points in polyhedra when the dimension is fixed",
+  Mathematics of Operations Research, 1994.
+- A. Lattuada et al., "Verus: Verifying Rust Programs using Linear Ghost Types", OOPSLA 2023.
