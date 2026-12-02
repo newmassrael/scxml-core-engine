@@ -29,7 +29,12 @@
 //! Its first discharger is TLAPS ([`super::tlaps`]): a module of a theorem's
 //! proof, keyed by its text, the texts of every module it reads, the pinned
 //! release of tlapm, the options that change what it proves and the reader of
-//! its output.
+//! its output. Its second is Kani ([`super::seams`]): an implementation of a
+//! seam whose every harness held, keyed by the seam and the documents it
+//! imports, the generated harness, every tracked file of the packages its
+//! crate is built from, the lock file, the pinned release and the versions of
+//! the rule and of the reader of Kani's output (docs/adr/0170, the amendment of
+//! order step 3, item 10).
 //!
 //! What is built is a machine's own namespace (`local`), written and read by
 //! the judges run on it. ADR 0169 D6's namespace of the integrator, whose
@@ -74,6 +79,8 @@ const DOMAIN: &[u8] = b"sce-discharge-key\0v1\0";
 pub enum Discharger {
     /// TLAPS, on one module of a theorem's proof.
     Tlaps,
+    /// Kani, on the harnesses of one implementation of a seam.
+    Kani,
 }
 
 impl Discharger {
@@ -81,6 +88,7 @@ impl Discharger {
     pub fn name(self) -> &'static str {
         match self {
             Discharger::Tlaps => "tlaps",
+            Discharger::Kani => "kani",
         }
     }
 }
@@ -457,6 +465,36 @@ mod tests {
         );
         assert_ne!(one, of(&[("a", "xy"), ("b", "Z")]));
         assert_eq!(one.as_str().len(), 64);
+    }
+
+    /// Turns red if two dischargers given the same inputs share a key, if a
+    /// record of Kani leaves the schema, or if it is read back as another
+    /// discharger's.
+    #[test]
+    fn each_discharger_keys_apart_and_keeps_its_own_records() {
+        let tlaps = KeyInputs::of(Discharger::Tlaps).field("x", b"1").key();
+        let kani = KeyInputs::of(Discharger::Kani).field("x", b"1").key();
+        assert_ne!(tlaps, kani, "the discharger's name is input");
+        let mut kept = record();
+        kept.discharger = Discharger::Kani;
+        kept.key = kani.as_str().to_string();
+        kept.subject = "CopyingLinkTx of stdlib/link/link_tx.scxml".to_string();
+        let instance = serde_json::to_value(&kept).expect("the record is JSON");
+        assert_eq!(instance["discharger"], serde_json::json!("kani"));
+        let schema = schema();
+        let validator = jsonschema::JSONSchema::options()
+            .with_draft(jsonschema::Draft::Draft7)
+            .compile(&schema)
+            .expect("the discharge record schema compiles");
+        assert!(
+            validator.validate(&instance).is_ok(),
+            "the schema must know the discharger Kani"
+        );
+        let dir = WorkDir::new("test-discharge-kani").expect("a working directory");
+        let store = Store::at(dir.path());
+        store.put(&kept).expect("kept");
+        assert_eq!(store.get(&kani, Discharger::Kani), Some(kept));
+        assert_eq!(store.get(&kani, Discharger::Tlaps), None);
     }
 
     /// Turns red if a record kept is not read back as it was, or a record of

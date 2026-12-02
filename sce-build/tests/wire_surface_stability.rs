@@ -62,6 +62,7 @@ const JSON_SURFACES: &[&str] = &[
     "schemas/sce-mesh-checkpoint.v1.schema.json",
     "schemas/sce-formal-models.v1.schema.json",
     "schemas/sce-formal-proofs.v1.schema.json",
+    "schemas/sce-formal-seams.v1.schema.json",
     "schemas/sce-formal-traces.v1.schema.json",
     "schemas/sce-formal-toolchain.v1.schema.json",
     "schemas/sce-formal-verdicts.v1.schema.json",
@@ -336,6 +337,11 @@ const INSTANCE_VALIDATION: &[(&str, &str, &str)] = &[
         "sce-build/tests/formal_surfaces_are_held_to_their_wire_schemas.rs",
     ),
     (
+        "schemas/sce-formal-seams.v1.schema.json",
+        "a_seams_manifest_validates_against_the_wire_schema",
+        "sce-build/src/formal/seams.rs",
+    ),
+    (
         "schemas/sce-formal-traces.v1.schema.json",
         "this_repositorys_traces_manifest_validates_against_the_wire_schema",
         "sce-build/tests/formal_surfaces_are_held_to_their_wire_schemas.rs",
@@ -504,6 +510,11 @@ const NEGATIVE_VALIDATION: &[(&str, &str, &str)] = &[
         "schemas/sce-formal-proofs.v1.schema.json",
         "the_proofs_schema_rejects_what_the_judge_refuses",
         "sce-build/tests/formal_surfaces_are_held_to_their_wire_schemas.rs",
+    ),
+    (
+        "schemas/sce-formal-seams.v1.schema.json",
+        "the_seams_schema_rejects_what_the_judge_refuses",
+        "sce-build/src/formal/seams.rs",
     ),
     (
         "schemas/sce-formal-traces.v1.schema.json",
@@ -728,6 +739,13 @@ const ATTRIBUTION_EXEMPT: &[(&str, &str, &str)] = &[
          run of SCE, so there is no SCE run to stamp; the judge that reads it \
          is named by the revision the repository pins.",
         "formal proofs manifest deliberately does",
+    ),
+    (
+        "schemas/sce-formal-seams.v1.schema.json",
+        "written by hand by the repository that owns the bodies, never by a \
+         run of SCE, so there is no SCE run to stamp; the judge that reads it \
+         is named by the revision the repository pins.",
+        "formal seams manifest deliberately does",
     ),
     (
         "schemas/sce-formal-traces.v1.schema.json",

@@ -1,0 +1,105 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/newmassrael/scxml-core-engine/blob/main/schemas/sce-formal-seams.v1.schema.json",
+  "x-sce-schema-status": "pre-release",
+  "title": "SCE formal seams manifest (wire schema v1)",
+  "description": "What a repository declares of the implementations of its seams (docs/adr/0170, D6, and the amendment of order step 3, item 2): for each, the seam document, the lane, the crate, the implementing type, the file of its body, the module the seam's Rust unit is, and the changes of the body the judge must refuse. Read by `sce-codegen formal seams` (sce-build/src/formal/seams.rs) from the root of the Git work tree that holds it, which refuses a key it does not know, a manifest of another `v`, the lane `c11` until order step 4 of docs/adr/0170, and a mutant whose text is not in the body once, every problem at once, as `formal/declaration`. Written by the repository, this one included (docs/formal/seams.json), and never by SCE; the tools the judge runs are pinned by the judge (docs/adr/0146, D3), never here. The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md.",
+  "type": "object",
+  "required": [
+    "v",
+    "implementations"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "v": {
+      "const": 1
+    },
+    "implementations": {
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/implementation"
+      }
+    }
+  },
+  "definitions": {
+    "implementation": {
+      "type": "object",
+      "required": [
+        "seam",
+        "lane",
+        "crate",
+        "type",
+        "file",
+        "interface",
+        "mutants"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "seam": {
+          "type": "string",
+          "pattern": "^\\S+$",
+          "description": "The seam document (sce:kind=\"seam\"), from the work tree's root."
+        },
+        "lane": {
+          "enum": [
+            "rust"
+          ],
+          "description": "The lane of the body. The lane c11 is order step 4's, and until then a declaration of it is refused."
+        },
+        "crate": {
+          "type": "string",
+          "pattern": "^\\S+$",
+          "description": "The directory of the package the body is of, from the work tree's root: it holds the package's Cargo.toml."
+        },
+        "type": {
+          "type": "string",
+          "pattern": "^\\S+$",
+          "description": "The implementing type as the body's module writes it, `W` naming the world where the type is generic over it."
+        },
+        "file": {
+          "type": "string",
+          "pattern": "^\\S+\\.rs$",
+          "description": "The file of the body, from the work tree's root: a module of the crate's library, under its src, but its main.rs and its bin."
+        },
+        "interface": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*(::[A-Za-z_][A-Za-z0-9_]*)+$",
+          "description": "The path of the module the seam's Rust unit is, as the body's crate names it (crate::generated::link_tx); its siblings are the units of the seam's enumerations."
+        },
+        "mutants": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/definitions/mutant"
+          },
+          "description": "The changes of the body the judge must refuse, by the rule of docs/adr/0170 D5, by a harness that fails or by a cover not satisfied. At least one, since a proof no change can fail shows nothing."
+        }
+      }
+    },
+    "mutant": {
+      "type": "object",
+      "required": [
+        "breaks",
+        "from",
+        "to"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "breaks": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What a user relies on that the change breaks."
+        },
+        "from": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A text of the body's file, there exactly once."
+        },
+        "to": {
+          "type": "string",
+          "description": "What the text is changed to; another text than it."
+        }
+      }
+    }
+  }
+}
