@@ -280,7 +280,7 @@ pub enum CacheOp {
     CleanOnNextHandOff,
 }
 
-/// One legal edge of the slot-lifecycle FSM. Spec §synth-5-E lines 1144-1159.
+/// One legal edge of the slot-lifecycle FSM. Spec §synth-5-E lines 1141-1156.
 #[derive(Debug, Clone, Copy)]
 pub struct Transition {
     /// Source state.
@@ -315,7 +315,7 @@ pub struct Transition {
 }
 
 /// The eleven legal transitions, verbatim from spec §synth-5-E lines
-/// 1144-1159. Every emitted slot operation maps to one entry; the
+/// 1141-1156. Every emitted slot operation maps to one entry; the
 /// FSM is total per spec line 1159 ("every emitted operation that
 /// touches a slot maps to a transition").
 pub const TRANSITIONS: [Transition; 11] = [
@@ -324,7 +324,7 @@ pub const TRANSITIONS: [Transition; 11] = [
         to: SlotState::CpuMut,
         trigger: "pool_acquire_for_encode()",
         op_name: "pool_acquire_for_encode",
-        spec_line: 1144,
+        spec_line: 1141,
         cache_op: CacheOp::None,
         author_callable: true,
     },
@@ -333,7 +333,7 @@ pub const TRANSITIONS: [Transition; 11] = [
         to: SlotState::DmaArmedTx,
         trigger: "link_arm_tx(slot)",
         op_name: "link_arm_tx",
-        spec_line: 1145,
+        spec_line: 1142,
         cache_op: CacheOp::CleanIfMaintain,
         author_callable: true,
     },
@@ -342,7 +342,7 @@ pub const TRANSITIONS: [Transition; 11] = [
         to: SlotState::DmaBusyTx,
         trigger: "DMA controller signal",
         op_name: "dma_start_tx",
-        spec_line: 1147,
+        spec_line: 1144,
         cache_op: CacheOp::None,
         author_callable: false,
     },
@@ -351,7 +351,7 @@ pub const TRANSITIONS: [Transition; 11] = [
         to: SlotState::Free,
         trigger: "TX-complete IRQ; pool_return(slot)",
         op_name: "tx_complete",
-        spec_line: 1148,
+        spec_line: 1145,
         cache_op: CacheOp::None,
         author_callable: false,
     },
@@ -360,7 +360,7 @@ pub const TRANSITIONS: [Transition; 11] = [
         to: SlotState::DmaArmedRx,
         trigger: "link_arm_rx(slot)",
         op_name: "link_arm_rx",
-        spec_line: 1149,
+        spec_line: 1146,
         cache_op: CacheOp::InvalidateIfMaintain {
             gated_speculative: true,
         },
@@ -371,7 +371,7 @@ pub const TRANSITIONS: [Transition; 11] = [
         to: SlotState::DmaBusyRx,
         trigger: "peripheral start",
         op_name: "dma_start_rx",
-        spec_line: 1152,
+        spec_line: 1149,
         cache_op: CacheOp::None,
         author_callable: false,
     },
@@ -380,7 +380,7 @@ pub const TRANSITIONS: [Transition; 11] = [
         to: SlotState::CpuRef,
         trigger: "RX-complete IRQ",
         op_name: "rx_complete",
-        spec_line: 1153,
+        spec_line: 1150,
         cache_op: CacheOp::InvalidateIfMaintain {
             gated_speculative: false,
         },
@@ -391,7 +391,7 @@ pub const TRANSITIONS: [Transition; 11] = [
         to: SlotState::Free,
         trigger: "handler complete; pool_return(slot)",
         op_name: "pool_return",
-        spec_line: 1155,
+        spec_line: 1152,
         cache_op: CacheOp::None,
         author_callable: true,
     },
@@ -400,7 +400,7 @@ pub const TRANSITIONS: [Transition; 11] = [
         to: SlotState::CpuMut,
         trigger: "in-place mutate",
         op_name: "mutate_in_place",
-        spec_line: 1156,
+        spec_line: 1153,
         cache_op: CacheOp::CleanOnNextHandOff,
         author_callable: false,
     },
@@ -409,7 +409,7 @@ pub const TRANSITIONS: [Transition; 11] = [
         to: SlotState::Free,
         trigger: "abort encode (error path)",
         op_name: "pool_return",
-        spec_line: 1158,
+        spec_line: 1155,
         cache_op: CacheOp::None,
         author_callable: true,
     },
@@ -418,7 +418,7 @@ pub const TRANSITIONS: [Transition; 11] = [
         to: SlotState::CpuMut,
         trigger: "un-arm before DMA start (error path)",
         op_name: "un_arm_tx",
-        spec_line: 1159,
+        spec_line: 1156,
         cache_op: CacheOp::None,
         author_callable: false,
     },
@@ -493,7 +493,7 @@ mod tests {
     fn transitions_count_matches_spec() {
         assert_eq!(
             TRANSITION_COUNT, 11,
-            "spec §5.E lines 1144-1159 declare eleven legal transitions"
+            "spec §5.E lines 1141-1156 declare eleven legal transitions"
         );
     }
 
