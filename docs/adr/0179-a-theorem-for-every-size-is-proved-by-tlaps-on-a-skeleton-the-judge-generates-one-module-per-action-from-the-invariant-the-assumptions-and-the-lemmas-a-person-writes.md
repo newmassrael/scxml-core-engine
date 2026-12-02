@@ -277,12 +277,18 @@ Nix, Dolstra 2006, as ADR 0146 D3 says of the others):
 | Isabelle | Isabelle2025 for Linux on x64 | the back end whose TLA+ heaps the build makes; the commit's own `deps/isabelle/dune.mk` checks the same digest |
 | Z3 | 5.4.1, x64 for glibc 2.39 | the SMT back end |
 | LS4 | 1.0, its tagged source | the back end of temporal logic |
+| the TLA+ Community Modules | the jar of release `202611191749` of tlaplus/CommunityModules | tlapm installs them into its standard library; the commit's `library/dune` fetches the latest release, which moves with every release, so the dated release whose jar the first consumer's build was given is pinned and given for it |
 | SANY | the pinned TLC's jar, 1.7.4 | the commit's makefile fetches the rolling `v1.8.0` jar of TLA+, whose digest moved between 2026-11-28 and 2026-12-02; the toolchain's one SANY is given instead, and the judge never runs tlapm with `--parser sany` |
 
 **How it is built** (`install_tool.sh tlaps`, run by `formal install --tool tlaps` and by `bx.toml`'s table): as tlapm's
 own build documents it (its `DEVELOPING.md` and its workflow `ci.yml`): opam installs the exported switch from the
-pinned repository, then `make release` builds tlapm and its back ends, installs them relocatably, checks the basic
-proofs and the relocation of the installation, and packs the release, which is unpacked into the place. The makefiles
+pinned repository; the package is built by the build its opam file states (`dune build -p tlapm @install`: tlapm, its
+back ends and its standard library, and none of the tests or the optional language server, whose packages are no
+dependency of the package and are not in the switch); then `make -o build release` installs it relocatably, checks the
+basic proofs and the relocation of the installation, and packs the release, which is unpacked into the place. `-o
+build` keeps `make release` from running its prerequisite `build`, the developer's `dune build` of every target,
+tests included, which needs the test packages; the first build here failed on exactly that (ounit2, patdiff and
+eio_main not found). The makefiles
 fetch the back ends by `wget`; the build is given a `wget` that answers each URL from the bytes a pin admitted and
 refuses a URL no pin names, so the build fetches nothing itself. It runs in a home of its own under the installer's
 scratch (`HOME`, opam's root, dune's cache and the XDG directories), and opam asks the system for no package, so nothing
@@ -293,7 +299,9 @@ A pin of TLAPS's form `1.6.0-pre+<the commit's first twelve hex digits>` names t
 **What is refused, by name** (`formal/tool-unavailable`, and nothing is put where the judge looks): a pin that names no
 commit of 40 lowercase hex digits, before anything is fetched; a source or an input whose bytes are not of the pinned
 digest; a source or repository archive that records another commit; a fetch of the build no pin names; a build that
-failed (with the end of its log); a release without `bin/tlapm`, `TLAPS.tla`, Zenon, Z3, LS4 or the heap of TLA+.
+failed (with the end of its log, and the whole log kept beside the place as `tlaps-<commit>.build.log`, since dune
+prints each rule's output when the rule ends and the failing step is rarely last); a release without `bin/tlapm`,
+`TLAPS.tla`, the Community Modules, Zenon, Z3, LS4 or the heap of TLA+.
 
 **What moves with it.** The discharge key of D5 names the digest of every input of the build
 (`TlapsBuild::digest`), so a record proved by another build of the same commit is not read back. The output is read

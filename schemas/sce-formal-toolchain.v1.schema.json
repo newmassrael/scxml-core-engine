@@ -3,7 +3,7 @@
   "$id": "https://github.com/newmassrael/scxml-core-engine/blob/main/schemas/sce-formal-toolchain.v1.schema.json",
   "x-sce-schema-status": "pre-release",
   "title": "SCE formal toolchain (wire schema v1)",
-  "description": "The tools the formal judges run (TLC, Verus, Apalache, Storm, TLAPS, Kani and CBMC), the Java runtime TLC and Apalache run on, and the inputs of TLAPS's build (opam, the opam repository at one commit, and the back ends Isabelle, Z3 and LS4), each with its release, where it is fetched from and the sha256 of what is fetched (docs/adr/0146, D3; TLAPS by the commit of its source, docs/adr/0179). Kept in sce-build/src/formal/toolchain.json, compiled into sce-codegen and printed by `sce-codegen formal toolchain`, so a consumer's cache key or installer reads the pins of the revision it builds. Authoritative reader is sce-build/src/formal/toolchain.rs. The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md.",
+  "description": "The tools the formal judges run (TLC, Verus, Apalache, Storm, TLAPS, Kani and CBMC), the Java runtime TLC and Apalache run on, and the inputs of TLAPS's build (opam, the opam repository at one commit, the back ends Isabelle, Z3 and LS4, and the TLA+ Community Modules its standard library ships), each with its release, where it is fetched from and the sha256 of what is fetched (docs/adr/0146, D3; TLAPS by the commit of its source, docs/adr/0179). Kept in sce-build/src/formal/toolchain.json, compiled into sce-codegen and printed by `sce-codegen formal toolchain`, so a consumer's cache key or installer reads the pins of the revision it builds. Authoritative reader is sce-build/src/formal/toolchain.rs. The stability status of this surface lives in this header alone; see SCE_WIRE_CONTRACTS.md.",
   "type": "object",
   "required": [
     "tlc",
@@ -17,6 +17,7 @@
     "isabelle",
     "z3",
     "ls4",
+    "community_modules",
     "kani",
     "cbmc"
   ],
@@ -174,7 +175,7 @@
           "toolchain"
         ]
       },
-      "description": "TLAPS, the TLA+ proof system (docs/adr/0146, D3), pinned by its source (docs/adr/0179): commit is the full hash of one commit of tlaplus/tlapm, url GitHub's archive of that commit and sha256 its digest; the installer holds the archive to the commit it records as well as to its digest, and builds it by tlapm's own release build from the inputs pinned beside it (opam, opam_repository, isabelle, z3, ls4, and tlc as its SANY). The judge runs its bin/tlaps, and reads what it proved by the one reader of the form its output names (docs/adr/0179, D5)."
+      "description": "TLAPS, the TLA+ proof system (docs/adr/0146, D3), pinned by its source (docs/adr/0179): commit is the full hash of one commit of tlaplus/tlapm, url GitHub's archive of that commit and sha256 its digest; the installer holds the archive to the commit it records as well as to its digest, and builds it by tlapm's own release build from the inputs pinned beside it (opam, opam_repository, isabelle, z3, ls4, community_modules, and tlc as its SANY). The judge runs its bin/tlaps, and reads what it proved by the one reader of the form its output names (docs/adr/0179, D5)."
     },
     "opam": {
       "allOf": [
@@ -316,6 +317,33 @@
         ]
       },
       "description": "LS4, the back end of temporal logic tlapm's build compiles (docs/adr/0179): the archive of its tagged source, at the URL the pinned commit's deps/ls4/Makefile fetches, which the build is given from this pin."
+    },
+    "community_modules": {
+      "allOf": [
+        {
+          "$ref": "#/definitions/pin"
+        }
+      ],
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "toolchain"
+            ]
+          },
+          {
+            "required": [
+              "output"
+            ]
+          },
+          {
+            "required": [
+              "commit"
+            ]
+          }
+        ]
+      },
+      "description": "The TLA+ Community Modules, which tlapm's build installs into its standard library (docs/adr/0179): the jar of one dated release of tlaplus/CommunityModules. The pinned commit's library/dune fetches the rolling latest release, which no digest pins, so the build is given this pin's jar for that URL."
     },
     "kani": {
       "allOf": [

@@ -10,6 +10,7 @@
   "isabelle": {"version": "2025", "url": "https://isabelle.in.tum.de/website-Isabelle2025/dist/Isabelle2025_linux.tar.gz", "sha256": "3d1d66de371823fe31aa8ae66638f73575bac244f00b31aee1dcb62f38147c56"},
   "z3": {"version": "5.4.1", "url": "https://github.com/Z3Prover/z3/releases/download/z3-5.4.1/z3-5.4.1-x64-glibc-2.39.zip", "sha256": "b548bac48ef2452b4e09ea2945cf4b011d5f43fcf39e4799df268ee7e0769d85"},
   "ls4": {"version": "1.0", "url": "https://github.com/quickbeam123/ls4/archive/v1.0.zip", "sha256": "2d3fff1637497971cf00287df1a6cbb572769a61d10a86e0d11d34d39a017b1d"},
+  "community_modules": {"version": "202611191749", "url": "https://github.com/tlaplus/CommunityModules/releases/download/202611191749/CommunityModules.jar", "sha256": "803b892e570a90f2402a277cbf80439bf6334b3dd1c9b51cf52220821db851be"},
   "kani": {"version": "0.68.0", "toolchain": "nightly-2026-08-21", "url": "https://github.com/model-checking/kani/releases/download/kani-0.68.0/kani-0.68.0-x86_64-unknown-linux-gnu.tar.gz", "sha256": "32e2b484d73ede0bbf64a2cf0879c4259422497d8aec4ee67d448de9ae7843d3"},
   "cbmc": {"version": "6.11.0", "url": "https://github.com/diffblue/cbmc/releases/download/cbmc-6.11.0/ubuntu-24.04-cbmc-6.11.0-Linux.deb", "sha256": "b3721aa541038384d7801ea3aeabbcddc3e8845ac8f1cbff637cf8dec7481ac8"}
 }

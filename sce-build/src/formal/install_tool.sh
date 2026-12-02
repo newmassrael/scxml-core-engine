@@ -233,6 +233,13 @@ EOF
 # runs tlapm with its own parser, never `--parser sany`.
 TLAPM_SANY_URL="https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar"
 
+# The URL tlapm's build fetches the TLA+ Community Modules from (library/dune),
+# which it installs into its standard library: the asset of the latest release
+# of tlaplus/CommunityModules, which moves with every release, so no digest pins
+# it. The build is given the jar of the dated release the pin community_modules
+# names for it.
+TLAPM_COMMUNITY_MODULES_URL="https://github.com/tlaplus/CommunityModules/releases/latest/download/CommunityModules.jar"
+
 # The program `wget` tlapm's build runs with: its makefiles fetch the back ends
 # by wget, and this answers each URL from a table of the URL asked and the file a
 # pin admitted for it, and refuses a URL no pin names. So the build fetches
@@ -411,6 +418,7 @@ case "$tool" in
         fetch_pinned z3 "$inputs/z3"
         fetch_pinned ls4 "$inputs/ls4"
         fetch_pinned tlc "$inputs/tla2tools.jar"
+        fetch_pinned community_modules "$inputs/CommunityModules.jar"
         repository_commit="$(field_of "$(pin_of opam_repository)" version)"
         recorded="$(recorded_commit "$inputs/opam-repository.tar.gz" "$scratch/repository.tar")"
         [[ "$recorded" == "$repository_commit" ]] ||
@@ -432,30 +440,46 @@ case "$tool" in
             printf '%s\t%s\n' "$(field_of "$(pin_of z3)" url)" "$inputs/z3"
             printf '%s\t%s\n' "$(field_of "$(pin_of ls4)" url)" "$inputs/ls4"
             printf '%s\t%s\n' "$TLAPM_SANY_URL" "$inputs/tla2tools.jar"
+            printf '%s\t%s\n' "$TLAPM_COMMUNITY_MODULES_URL" "$inputs/CommunityModules.jar"
         } >"$fetcher/table"
         fetcher_program >"$fetcher/wget"
         chmod 0755 "$fetcher/wget"
 
         # The build, in a home of its own: opam's root, dune's cache and
         # Isabelle's user directory are under it, and opam asks the system for
-        # no package. The switch is the exported one; `make release` builds tlapm
-        # and its back ends, installs them relocatably, checks the installation's
-        # basic proofs and its relocation, and packs it as a release.
+        # no package. The switch is the exported one. The package is built by the
+        # build its opam file states (`dune build -p tlapm @install`: tlapm, its
+        # back ends and its standard library, and none of the tests or the
+        # optional language server, whose packages are no dependency of the
+        # package). `make release` then installs it relocatably, checks the
+        # installation's basic proofs and its relocation, and packs it as a
+        # release; `-o build` keeps it from running its own `build`, the
+        # developer's `dune build` of every target, tests included.
         home="$scratch/home"
         mkdir "$home"
         isolated=(env HOME="$home" OPAMROOT="$home/.opam" XDG_CACHE_HOME="$home/.cache"
             XDG_CONFIG_HOME="$home/.config" XDG_DATA_HOME="$home/.local/share"
             OPAMYES=1 OPAMCOLOR=never OPAMNODEPEXTS=1 DUNE_CACHE=disabled)
         opam="$inputs/opam"
+        # The build's log is kept beside the place when the build fails: the
+        # scratch is removed on exit, and the step that failed is rarely in the
+        # last lines, since dune prints each rule's output when the rule ends.
         log="$scratch/build.log"
+        kept_log="$parent/tlaps-$commit.build.log"
+        rm -f "$kept_log"
         {
             "${isolated[@]}" "$opam" init --bare --no-setup --disable-sandboxing pinned "$repository" &&
                 "${isolated[@]}" "$opam" switch create tlapm --empty &&
                 "${isolated[@]}" "$opam" switch import --switch tlapm "$switch_export" &&
                 (cd "$source_dir" && "${isolated[@]}" PATH="$fetcher:$PATH" \
-                    "$opam" exec --switch tlapm -- make release RELEASE_VERSION="$version")
-        } >"$log" 2>&1 ||
-            die "tlapm $commit was not built: $(tail -n 20 "$log")"
+                    "$opam" exec --switch tlapm -- \
+                    dune build -p tlapm --promote-install-files=false @install) &&
+                (cd "$source_dir" && "${isolated[@]}" PATH="$fetcher:$PATH" \
+                    "$opam" exec --switch tlapm -- make -o build release RELEASE_VERSION="$version")
+        } >"$log" 2>&1 || {
+            cp "$log" "$kept_log"
+            die "tlapm $commit was not built; its whole log is at $kept_log: $(tail -n 20 "$log")"
+        }
 
         release="$source_dir/_build/tlapm-$version-$(uname -m)-linux-gnu.tar.gz"
         [[ -f "$release" ]] || die "the build of tlapm $commit made no $release"
@@ -463,7 +487,8 @@ case "$tool" in
         mkdir "$released"
         tar -xzf "$release" -C "$released" || die "tar could not unpack $release"
         built="$released/tlapm"
-        for needed in bin/tlapm lib/tlapm/stdlib/TLAPS.tla lib/tlapm/backends/bin/zenon \
+        for needed in bin/tlapm lib/tlapm/stdlib/TLAPS.tla \
+            lib/tlapm/stdlib/CommunityModules.jar lib/tlapm/backends/bin/zenon \
             lib/tlapm/backends/bin/z3 lib/tlapm/backends/bin/ls4 \
             lib/tlapm/backends/Isabelle-install/heaps/TLA+; do
             [[ -e "$built/$needed" ]] || die "the release tlapm $commit built holds no tlapm/$needed"

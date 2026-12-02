@@ -168,14 +168,22 @@ pub const TLAPM_SWITCH: &str = include_str!("tlapm-switch.export");
 const TLAPM_SWITCH_FILE: &str = "tlapm-switch.export";
 
 /// The installer's names of the inputs of TLAPS's build in the pins.
-const TLAPS_INPUTS: [&str; 5] = ["opam", "opam_repository", "isabelle", "z3", "ls4"];
+const TLAPS_INPUTS: [&str; 6] = [
+    "opam",
+    "opam_repository",
+    "isabelle",
+    "z3",
+    "ls4",
+    "community_modules",
+];
 
 /// Everything TLAPS's build reads (docs/adr/0179, "tlapm is pinned by its
 /// source"): the source of the commit `tlaps` names; `opam`, which installs the
 /// packages of `switch` from `opam_repository`; and the back ends tlapm's
 /// makefiles fetch, given to them from their pins: Isabelle, Z3, LS4, and SANY,
 /// which is the pinned TLC's jar, since what tlapm's build asks for is a rolling
-/// asset no digest pins.
+/// asset no digest pins; and the TLA+ Community Modules its standard library
+/// ships, a dated release given for the latest one the build asks for.
 #[derive(Debug, Clone, Copy)]
 pub struct TlapsBuild<'a> {
     pub tlaps: &'a TlapsPin,
@@ -184,20 +192,22 @@ pub struct TlapsBuild<'a> {
     pub isabelle: &'a TlapsInputPin,
     pub z3: &'a TlapsInputPin,
     pub ls4: &'a TlapsInputPin,
+    pub community_modules: &'a TlapsInputPin,
     pub sany: &'a TlcPin,
     pub switch: &'a str,
 }
 
 impl<'a> TlapsBuild<'a> {
     /// The inputs fetched by a pin of their own, by their names in the pins.
-    fn inputs(&self) -> [(&'static str, &'a TlapsInputPin); 5] {
-        let [opam, opam_repository, isabelle, z3, ls4] = TLAPS_INPUTS;
+    fn inputs(&self) -> [(&'static str, &'a TlapsInputPin); 6] {
+        let [opam, opam_repository, isabelle, z3, ls4, community_modules] = TLAPS_INPUTS;
         [
             (opam, self.opam),
             (opam_repository, self.opam_repository),
             (isabelle, self.isabelle),
             (z3, self.z3),
             (ls4, self.ls4),
+            (community_modules, self.community_modules),
         ]
     }
 
@@ -300,6 +310,7 @@ pub struct Toolchain {
     pub isabelle: TlapsInputPin,
     pub z3: TlapsInputPin,
     pub ls4: TlapsInputPin,
+    pub community_modules: TlapsInputPin,
     pub kani: KaniPin,
     pub cbmc: CbmcPin,
 }
@@ -314,6 +325,7 @@ impl Toolchain {
             isabelle: &self.isabelle,
             z3: &self.z3,
             ls4: &self.ls4,
+            community_modules: &self.community_modules,
             sany: &self.tlc,
             switch: TLAPM_SWITCH,
         }
@@ -788,9 +800,10 @@ pub fn install_storm(pin: &StormPin, place: &Path) -> Result<Installed, FormalEr
 /// Build the pinned TLAPS into `place` (`tlaps_place`), unless it is there:
 /// the source of the commit its pin names, admitted by its digest and held to
 /// that commit, built as tlapm's own build documents it (its OCaml packages by
-/// opam, then `make release`) from `build`'s inputs alone, each admitted by
-/// its digest, in a home of its own. `make release` checks the installation's
-/// basic proofs and its relocation. `bin/tlaps` is `tlapm` run with the back
+/// opam, the package by the build its opam file states, then `make release`)
+/// from `build`'s inputs alone, each admitted by its digest, in a home of its
+/// own. `make release` checks the installation's basic proofs and its
+/// relocation. `bin/tlaps` is `tlapm` run with the back
 /// ends of its build. A pin that names no full commit is refused before
 /// anything is fetched.
 pub fn install_tlaps(build: &TlapsBuild<'_>, place: &Path) -> Result<Installed, FormalError> {
@@ -872,6 +885,11 @@ mod tests {
             ("isabelle", &pins.isabelle.sha256, &pins.isabelle.url),
             ("z3", &pins.z3.sha256, &pins.z3.url),
             ("ls4", &pins.ls4.sha256, &pins.ls4.url),
+            (
+                "community_modules",
+                &pins.community_modules.sha256,
+                &pins.community_modules.url,
+            ),
             ("kani", &pins.kani.sha256, &pins.kani.url),
             ("cbmc", &pins.cbmc.sha256, &pins.cbmc.url),
         ] {
@@ -966,6 +984,15 @@ mod tests {
             format!(
                 "https://github.com/quickbeam123/ls4/archive/v{}.zip",
                 pins.ls4.version
+            )
+        );
+        // The Community Modules are a dated release, given for the latest one
+        // the pinned commit's library/dune asks for.
+        assert_eq!(
+            pins.community_modules.url,
+            format!(
+                "https://github.com/tlaplus/CommunityModules/releases/download/{}/CommunityModules.jar",
+                pins.community_modules.version
             )
         );
         assert!(
@@ -1091,7 +1118,7 @@ mod tests {
         /// One input of the build, by the name a failure gives it, and how
         /// the test moves it.
         type Moved = (&'static str, fn(&mut Toolchain));
-        let edits: [Moved; 8] = [
+        let edits: [Moved; 9] = [
             ("the source's commit", |t| t.tlaps.commit = "f".repeat(40)),
             ("the source's digest", |t| t.tlaps.sha256 = "f".repeat(64)),
             ("opam", |t| t.opam.sha256 = "f".repeat(64)),
@@ -1101,6 +1128,9 @@ mod tests {
             ("Isabelle", |t| t.isabelle.url.push('x')),
             ("Z3", |t| t.z3.version.push('x')),
             ("LS4", |t| t.ls4.sha256 = "f".repeat(64)),
+            ("the Community Modules", |t| {
+                t.community_modules.sha256 = "f".repeat(64)
+            }),
             ("SANY, the pinned TLC", |t| t.tlc.sha256 = "f".repeat(64)),
         ];
         for (input, edit) in edits {
@@ -1497,12 +1527,15 @@ mod tests {
         url.rsplit('/').next().unwrap_or(url)
     }
 
-    /// A makefile whose `release` is shaped as tlapm's: it fetches each back end
-    /// by wget from the URL its own makefiles ask (Isabelle into
-    /// `_build_cache`, SANY from the rolling asset), and `extra` too where it is
-    /// given, and packs a tree as tlapm's release lays it out into
+    /// A makefile whose `release` is shaped as tlapm's: it depends on `build`,
+    /// the developer's build of every target, which fails here, so a release
+    /// built without `-o build` is red; it fetches each back end by wget from
+    /// the URL its own makefiles ask (Isabelle into `_build_cache`, SANY from
+    /// the rolling asset), and `extra` too where it is given, and packs a tree
+    /// as tlapm's release lays it out into
     /// `_build/tlapm-$(RELEASE_VERSION)-<cpu>-linux-gnu.tar.gz`, with the bytes it was
-    /// given and the home it was built in.
+    /// given (the Community Modules as `OPAM`'s `dune build` fetched them) and
+    /// the home it was built in.
     #[cfg(target_os = "linux")]
     fn release_makefile(isabelle: &str, z3: &str, ls4: &str, extra: Option<&str>) -> String {
         let tree = "_build/tlapm";
@@ -1526,6 +1559,7 @@ mod tests {
             format!("printf '#!/bin/sh\\necho \"tlapm $$*\"\\n' >{tree}/bin/tlapm"),
             format!("chmod 0755 {tree}/bin/tlapm"),
             format!("printf 'THEOREM TRUE\\n' >{tree}/lib/tlapm/stdlib/TLAPS.tla"),
+            format!("cp CommunityModules.jar {tree}/lib/tlapm/stdlib/CommunityModules.jar"),
             format!("printf 'zenon\\n' >{backends}/bin/zenon"),
             format!("cp {} {backends}/bin/z3", saved_as(z3)),
             format!("cp {} {backends}/bin/ls4", saved_as(ls4)),
@@ -1538,12 +1572,18 @@ mod tests {
             "cd _build && tar -czf tlapm-$(RELEASE_VERSION)-$$(uname -m)-linux-gnu.tar.gz tlapm"
                 .to_string(),
         ]);
-        format!("release:\n\t{}\n", recipe.join("\n\t"))
+        format!(
+            "build:\n\tfalse\n\nrelease: build\n\t{}\n\n.PHONY: build release\n",
+            recipe.join("\n\t")
+        )
     }
 
     /// An opam shaped as the installer runs it: `init` of the repository it is
     /// given, with its root in the home it is given; `switch`, which reads the
-    /// export it imports; and `exec`, which runs the command after `--`.
+    /// export it imports; and `exec`, which runs the command after `--`, but
+    /// for `dune`, which it answers as the package's build does where that is
+    /// the build the package's opam file states: it fetches the Community
+    /// Modules from the URL tlapm's library/dune asks.
     #[cfg(target_os = "linux")]
     const OPAM: &str = r#"#!/bin/sh
 case "$1" in
@@ -1562,6 +1602,12 @@ exec)
     shift
     while [ "$1" != -- ]; do shift; done
     shift
+    if [ "$1" = dune ]; then
+        shift
+        [ "$*" = "build -p tlapm --promote-install-files=false @install" ] || exit 7
+        exec wget --progress=dot:giga \
+            https://github.com/tlaplus/CommunityModules/releases/latest/download/CommunityModules.jar
+    fi
     exec "$@"
     ;;
 *) exit 2 ;;
@@ -1577,6 +1623,7 @@ esac
         isabelle: TlapsInputPin,
         z3: TlapsInputPin,
         ls4: TlapsInputPin,
+        community_modules: TlapsInputPin,
         sany: TlcPin,
     }
 
@@ -1590,6 +1637,7 @@ esac
                 isabelle: &self.isabelle,
                 z3: &self.z3,
                 ls4: &self.ls4,
+                community_modules: &self.community_modules,
                 sany: &self.sany,
                 switch: TLAPM_SWITCH,
             }
@@ -1608,7 +1656,8 @@ esac
 
     /// Everything a build of TLAPS reads, made under `dir`: a tlapm source whose
     /// release build asks for `extra` as well where it is given, an opam, an opam
-    /// repository, and the back ends, Isabelle, Z3, LS4 and SANY.
+    /// repository, the back ends, Isabelle, Z3, LS4 and SANY, and the Community
+    /// Modules.
     #[cfg(target_os = "linux")]
     fn sources(dir: &Path, extra: Option<&str>) -> Sources {
         let inputs = dir.join("inputs");
@@ -1621,6 +1670,8 @@ esac
         let isabelle = input_pin(&file("Isabelle0_linux.tar.gz", b"isabelle"), "0");
         let z3 = input_pin(&file("z3-0.zip", b"z3"), "0");
         let ls4 = input_pin(&file("v0.zip", b"ls4"), "0");
+        let community_modules =
+            input_pin(&file("CommunityModules-0.jar", b"community modules"), "0");
         let sany = file("tla2tools-0.jar", b"sany");
         let sany = TlcPin {
             version: "0".to_string(),
@@ -1654,6 +1705,7 @@ esac
             isabelle,
             z3,
             ls4,
+            community_modules,
             sany,
         }
     }
@@ -1694,6 +1746,11 @@ esac
             "tlapm --toolbox 0 0 M.tla\n"
         );
         assert!(tlaps_library(&place).join("TLAPS.tla").is_file());
+        assert_eq!(
+            std::fs::read(tlaps_library(&place).join("CommunityModules.jar")).expect("built"),
+            b"community modules",
+            "the standard library holds the Community Modules the pin admitted"
+        );
         let backends = place.join("lib").join("tlapm").join("backends");
         for (installed, given) in [
             (backends.join("bin").join("z3"), &b"z3"[..]),
