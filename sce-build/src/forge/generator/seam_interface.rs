@@ -286,6 +286,31 @@ impl RustNames {
         }
     }
 
+    /// The trait of the world's calls, `<Seam>World`.
+    pub(super) fn world_trait(&self) -> String {
+        format!("{}World", self.pascal)
+    }
+
+    /// The trait of the operations, `<Seam>`.
+    pub(super) fn operations_trait(&self) -> String {
+        self.pascal.clone()
+    }
+
+    /// The abstract state's struct, `<Seam>State`.
+    pub(super) fn state_type(&self) -> String {
+        format!("{}State", self.pascal)
+    }
+
+    /// The trait of the abstraction, `<Seam>Abstraction`.
+    pub(super) fn abstraction_trait(&self) -> String {
+        format!("{}Abstraction", self.pascal)
+    }
+
+    /// The associated type of the world's trait a handle named `handle` is.
+    pub(super) fn handle(&self, handle: &str) -> String {
+        filters::to_pascal_case(handle.to_string())
+    }
+
     /// The alias of a byte string of at most `bound` bytes, held in place.
     pub(super) fn bytes(&self, bound: u32) -> String {
         format!("{}Bytes{bound}", self.pascal)
@@ -309,13 +334,10 @@ impl RustNames {
     pub(super) fn slot(&self, l: &LangCtx, ty: &SeamType) -> String {
         match ty {
             SeamType::Value(value) => self.value(l, value),
-            SeamType::Handle { handle } => {
-                format!("Self::{}", filters::to_pascal_case(handle.clone()))
+            SeamType::Handle { handle } => format!("Self::{}", self.handle(handle)),
+            SeamType::OptionalHandle { optional_handle } => {
+                format!("Option<Self::{}>", self.handle(optional_handle))
             }
-            SeamType::OptionalHandle { optional_handle } => format!(
-                "Option<Self::{}>",
-                filters::to_pascal_case(optional_handle.clone())
-            ),
         }
     }
 
@@ -374,6 +396,67 @@ impl RustNames {
     }
 }
 
+/// The names of the Rust unit of a seam that a reader of a body of it reads
+/// the body by (docs/adr/0170, the amendment of order step 3, item 8): each
+/// spelled here as the unit spells it, so the unit and its reader spell it once.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SeamRustNames {
+    /// `<Seam>`, the trait whose impl holds the operations.
+    pub operations_trait: String,
+    /// `<Seam>World`.
+    pub world_trait: String,
+    /// `<Seam>Abstraction`.
+    pub abstraction_trait: String,
+    /// The methods of the operations' trait: `init` where the seam has one,
+    /// then each operation.
+    pub operations: Vec<String>,
+    /// The methods of the world's trait, one per call.
+    pub world_calls: Vec<String>,
+    /// The associated types of the world's trait, one per handle.
+    pub handles: Vec<String>,
+    /// The aliases of the seam's byte strings, `<Seam>Bytes<N>`.
+    pub byte_strings: Vec<String>,
+    /// The types of the seam's enumerations, each by its last segment.
+    pub enumerations: Vec<String>,
+}
+
+/// The names of the Rust unit of `m` a reader of a body reads it by.
+pub(crate) fn seam_rust_names(m: &SeamModel, imports: &[ImportContext]) -> SeamRustNames {
+    let l = LangCtx::new(Language::Rust, imports);
+    let names = RustNames::of(m);
+    SeamRustNames {
+        operations_trait: names.operations_trait(),
+        world_trait: names.world_trait(),
+        abstraction_trait: names.abstraction_trait(),
+        operations: m
+            .init
+            .iter()
+            .map(|_| "init".to_string())
+            .chain(m.operations.iter().map(|op| snake(&op.name)))
+            .collect(),
+        world_calls: m.world.calls.iter().map(|call| snake(&call.name)).collect(),
+        handles: m
+            .world
+            .handles
+            .iter()
+            .map(|h| names.handle(&h.name))
+            .collect(),
+        byte_strings: byte_bounds(m).into_iter().map(|b| names.bytes(b)).collect(),
+        enumerations: m
+            .enum_aliases()
+            .into_iter()
+            .map(|alias| {
+                let qualified = l.enum_type(alias);
+                qualified
+                    .rsplit("::")
+                    .next()
+                    .unwrap_or(qualified)
+                    .to_string()
+            })
+            .collect(),
+    }
+}
+
 /// An item of a trait: its documentation lines and its declaration.
 fn item(doc: Vec<String>, decl: String) -> serde_json::Value {
     serde_json::json!({ "doc": doc, "decl": decl })
@@ -395,10 +478,10 @@ pub(super) fn render_seam_rust(
 ) -> Result<String, ForgeError> {
     let l = LangCtx::new(Language::Rust, imports);
     let names = RustNames::of(m);
-    let world_trait = format!("{}World", names.pascal);
-    let operations_trait = names.pascal.clone();
-    let state_type = format!("{}State", names.pascal);
-    let abstraction_trait = format!("{}Abstraction", names.pascal);
+    let world_trait = names.world_trait();
+    let operations_trait = names.operations_trait();
+    let state_type = names.state_type();
+    let abstraction_trait = names.abstraction_trait();
     let bounds = byte_bounds(m);
 
     let mut module = Scope::new(m, Language::Rust);
@@ -420,7 +503,7 @@ pub(super) fn render_seam_rust(
     let mut world_items = Vec::new();
     let mut handle_types = Scope::new(m, Language::Rust);
     for handle in &m.world.handles {
-        let ident = filters::to_pascal_case(handle.name.clone());
+        let ident = names.handle(&handle.name);
         handle_types.take(&ident, format!("the handle `{}`", handle.name))?;
         world_items.push(item(
             rust_doc(&[vec![

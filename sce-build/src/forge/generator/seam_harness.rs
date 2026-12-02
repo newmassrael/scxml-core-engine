@@ -509,10 +509,10 @@ pub(super) fn render_seam_harness_rust(
 ) -> Result<String, ForgeError> {
     let l = LangCtx::new(Language::Rust, imports);
     let names = RustNames::of(m);
-    let world_trait = format!("{}World", names.pascal);
-    let operations_trait = names.pascal.clone();
-    let state_type = format!("{}State", names.pascal);
-    let abstraction_trait = format!("{}Abstraction", names.pascal);
+    let world_trait = names.world_trait();
+    let operations_trait = names.operations_trait();
+    let state_type = names.state_type();
+    let abstraction_trait = names.abstraction_trait();
     let translator = Translator { m, l: &l, enums };
 
     // The module's names: the seam's unit's, brought in whole, the units of its
@@ -574,7 +574,7 @@ pub(super) fn render_seam_harness_rust(
     // The handles, each a type of the harness's own.
     let mut handles = Vec::with_capacity(m.world.handles.len());
     for handle in &m.world.handles {
-        let assoc = filters::to_pascal_case(handle.name.clone());
+        let assoc = names.handle(&handle.name);
         let ident = format!("{assoc}Handle");
         module.take(
             &ident,
