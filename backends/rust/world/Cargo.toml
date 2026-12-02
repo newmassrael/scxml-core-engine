@@ -28,8 +28,10 @@ publish = false
 # host core leaves open for exactly this.
 
 [dependencies]
-# `std`, where `HostSendRequest` lives; no `http-send`.
-sce-rust-runtime = { path = "../runtime", default-features = false, features = ["std"] }
+# `std`, where `HostSendRequest` lives; no `http-send`. `inbox-port`: what
+# entered a machine's external queue during a step of the simulation host
+# (`sim`, docs/adr/0178), which its schedule writes as what the step told.
+sce-rust-runtime = { path = "../runtime", default-features = false, features = ["std", "inbox-port"] }
 # The WebSocket binding is what `todo_peer_wss`, one copy of the to-do list as a process of
 # its own on real sockets, is served by; the simulated world does not use it.
 sce-rust-mesh = { path = "../mesh", features = ["wss"] }
@@ -45,6 +47,10 @@ tokio = { version = "1", default-features = false, features = ["net", "rt", "syn
 # the one convention every such test follows (`SCE_REQUIRE_TOOLS`).
 [dev-dependencies]
 sce-build = { path = "../../../sce-build" }
+# The trace port, which tells the test of the simulation host each step a machine
+# took, so it holds the steps to the hosts' conformance kit
+# (a_simulation_host_runs_a_deployment_from_a_seed_or_a_script).
+sce-rust-runtime = { path = "../runtime", default-features = false, features = ["std", "inbox-port", "trace-port"] }
 # The host of a copy that does not trust the host beside it: what it admits and what it signs
 # (a_shared_calendar_holds_against_a_host_that_forges).
 sce-rust-trust = { path = "../trust" }
