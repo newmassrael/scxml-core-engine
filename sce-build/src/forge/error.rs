@@ -7244,17 +7244,23 @@ fn extern_unused_message(document: &str, imported: &[String]) -> String {
 }
 
 /// The message of [`GenerateError::CodegenInlineDecodeCodecNotInSet`]: the
-/// name as given, and the codecs the set holds, which are the names a build can
-/// give.
-fn inline_decode_codec_message(codec: &str, set: &[String]) -> String {
+/// name as given, the list it was given in, and the codecs the set holds,
+/// which are the names a build can give.
+fn inline_decode_codec_message(
+    codec: &str,
+    set: &[String],
+    list: &crate::forge::body_reads::BuildCodecList,
+) -> String {
     let held = if set.is_empty() {
         "it holds no codec".to_string()
     } else {
         format!("its codecs are {}", set.join(", "))
     };
     format!(
-        "the build names the codec '{codec}' for its body reads to be inlined \
-         (--inline-decode-for), and no codec of the set being generated is named so: {held}"
+        "the build names the codec '{codec}' {} ({}), and no codec of the set being \
+         generated is named so: {held}",
+        list.purpose(),
+        list.flag()
     )
 }
 
@@ -7736,35 +7742,47 @@ pub enum GenerateError {
     },
 
     /// A codec a build names for its body reads to be inlined
-    /// (`generate --inline-decode-for`, docs/adr/0139) that is no codec of the
-    /// set being generated. Producer:
-    /// [`crate::forge::body_reads::BodyReadSites::hot_codecs`], before any
+    /// (`generate --inline-decode-for`, docs/adr/0139), or to be kept printed
+    /// off its hot path (`generate --printed`, docs/adr/0180, D1), that is no
+    /// codec of the set being generated. Producer:
+    /// [`crate::forge::body_reads::BodyReadSites::build_lists`], before any
     /// document of the set is generated. Refused rather than ignored, since a
-    /// name misspelt would leave the hot read it meant out of line with no word
-    /// said. `codec` is the name as given; `set` the name of every codec of
-    /// the set, in order. No document holds the name, so the record carries no
+    /// name misspelt would leave the hot read it meant out of line, or the codec
+    /// it meant a table, with no word said. `codec` is the name as given;
+    /// `set` the name of every codec of the set, in order; `list` the list the
+    /// name was given in. No document holds the name, so the record carries no
     /// location.
-    #[error("{}", inline_decode_codec_message(.codec, .set))]
-    CodegenInlineDecodeCodecNotInSet { codec: String, set: Vec<String> },
+    #[error("{}", inline_decode_codec_message(.codec, .set, .list))]
+    CodegenInlineDecodeCodecNotInSet {
+        codec: String,
+        set: Vec<String>,
+        list: crate::forge::body_reads::BuildCodecList,
+    },
 
     /// A name a build gives for a codec's body reads to be inlined
-    /// (`generate --inline-decode-for`, docs/adr/0140) that names two codecs
-    /// of the set being generated: the stem of one codec's document and an
-    /// alias an import gives another, or one alias two imports give two
-    /// codecs. Producer:
-    /// [`crate::forge::body_reads::BodyReadSites::hot_codecs`], before any
+    /// (`generate --inline-decode-for`, docs/adr/0140), or for a codec to be
+    /// kept printed off its hot path (`generate --printed`, docs/adr/0180,
+    /// D1), that names two codecs of the set being generated: the stem of one
+    /// codec's document and an alias an import gives another, or one alias two
+    /// imports give two codecs. Producer:
+    /// [`crate::forge::body_reads::BodyReadSites::build_lists`], before any
     /// document of the set is generated. Refused rather than resolved to
-    /// either, since the hot path the build measured reads one of them and
-    /// the other would be inlined with no word said. `name` is the name as
-    /// given; `codecs` the stems of the codecs it names, in order. No document
-    /// holds the name, so the record carries no location.
+    /// either, since the build measured one of them and the other would change
+    /// form with no word said. `name` is the name as given; `codecs` the stems
+    /// of the codecs it names, in order; `list` the list the name was given in.
+    /// No document holds the name, so the record carries no location.
     #[error(
-        "the build names '{name}' for its body reads to be inlined (--inline-decode-for), \
-         and it names more than one codec of the set being generated: {}; name the \
-         codec by its document's stem",
+        "the build names '{name}' {} ({}), and it names more than one codec of the set \
+         being generated: {}; name the codec by its document's stem",
+        .list.purpose(),
+        .list.flag(),
         .codecs.join(", ")
     )]
-    CodegenInlineDecodeCodecAmbiguous { name: String, codecs: Vec<String> },
+    CodegenInlineDecodeCodecAmbiguous {
+        name: String,
+        codecs: Vec<String>,
+        list: crate::forge::body_reads::BuildCodecList,
+    },
 
     /// SCE Protocol-Synthesis RFC §synth-5-P (`queue/storage-runtime-missing`)
     /// — a queue document whose storage mode the target language's forge

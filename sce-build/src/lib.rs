@@ -5054,7 +5054,7 @@ pub struct ForgeCompileOptions {
     /// Rust only: also generate each codec's view, `{Codec}View`
     /// (`generate --views`, ADR 0049).
     ///
-    /// A decoded `{Codec}<'a>` holds each bounded list as a `heapless::Vec`
+    /// A decoded `{Codec}<'a>` holds each bounded list inline, in a `BoundedList`
     /// sized for its declared maximum, so it is as large as its lists can be
     /// whatever the wire held. A view holds a list as the bytes its entries
     /// occupy and how many there are, and reads the entries by walking them,
@@ -5151,8 +5151,11 @@ pub struct ForgeCompileOptions {
     pub set_calls: forge::set_calls::SetCalls,
     /// Rust only: how a set whose build names its hot roots
     /// ([`Self::inline_decode`]) generates the codecs outside their closure
-    /// (docs/adr/0155 section 1): by the tables of their fields (the default),
-    /// or printed, as what the tables are measured against. Like
+    /// that it does not keep printed (docs/adr/0180, D1): as tables of their
+    /// values' layouts (the default), or printed, as what the tables are
+    /// measured against. The two lists themselves, the hot roots and the codecs
+    /// kept printed, are [`forge::body_reads::HotCodecs`], handed in
+    /// [`Self::inline_decode`]. Like
     /// [`Self::body_reads`] it is a property of a SET, and every document of
     /// the set, and the census of its tables, is generated with the same value.
     pub cold_codecs: forge::body_reads::ColdCodecs,

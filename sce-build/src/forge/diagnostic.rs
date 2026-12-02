@@ -13925,7 +13925,11 @@ fn generate_fields(e: &GenerateError) -> DiagnosticPayload {
         // change of that argument, which no `Fix` of a document spells. The
         // name keys the record; the set's codecs do not, so a set that gains a
         // codec keeps the id.
-        GenerateError::CodegenInlineDecodeCodecNotInSet { codec, set: _ } => DiagnosticPayload {
+        GenerateError::CodegenInlineDecodeCodecNotInSet {
+            codec,
+            set: _,
+            list: _,
+        } => DiagnosticPayload {
             code: DiagnosticCode::CodegenInlineDecodeCodecNotInSet,
             stage: Stage::Generate,
             expected: None,
@@ -13936,7 +13940,11 @@ fn generate_fields(e: &GenerateError) -> DiagnosticPayload {
         // docs/adr/0140: as the name no codec holds, the name is a build's
         // argument and the record carries no `actual` and no `fix`; the name
         // keys it, and the codecs it names do not.
-        GenerateError::CodegenInlineDecodeCodecAmbiguous { name, codecs: _ } => DiagnosticPayload {
+        GenerateError::CodegenInlineDecodeCodecAmbiguous {
+            name,
+            codecs: _,
+            list: _,
+        } => DiagnosticPayload {
             code: DiagnosticCode::CodegenInlineDecodeCodecAmbiguous,
             stage: Stage::Generate,
             expected: None,
@@ -19077,6 +19085,7 @@ mod tests {
                 GenerateError::CodegenInlineDecodeCodecNotInSet {
                     codec: "push_bdy".into(),
                     set: vec!["frame_header".into(), "push".into(), "push_body".into()],
+                    list: crate::forge::body_reads::BuildCodecList::HotRoots,
                 }
                 .into(),
                 r#"{"v":1,"id":"fnv1a:09c8535d3075d277","code":"codegen/inline-decode-codec-not-in-set","stage":"generate","spec":"ADR 0139","message":"the build names the codec 'push_bdy' for its body reads to be inlined (--inline-decode-for), and no codec of the set being generated is named so: its codecs are frame_header, push, push_body"}"#,
@@ -19088,6 +19097,7 @@ mod tests {
                 GenerateError::CodegenInlineDecodeCodecAmbiguous {
                     name: "ext_entry".into(),
                     codecs: vec!["ext_entry".into(), "ext_entry_v2".into()],
+                    list: crate::forge::body_reads::BuildCodecList::HotRoots,
                 }
                 .into(),
                 r#"{"v":1,"id":"fnv1a:8eeb08b0dbe192b7","code":"codegen/inline-decode-codec-ambiguous","stage":"generate","spec":"ADR 0140","message":"the build names 'ext_entry' for its body reads to be inlined (--inline-decode-for), and it names more than one codec of the set being generated: ext_entry, ext_entry_v2; name the codec by its document's stem"}"#,
