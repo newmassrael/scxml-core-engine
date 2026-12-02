@@ -19,10 +19,12 @@
     # generator it runs is built with the libxml2 the image carries.
     "container": "tools/ci-images/host/Containerfile",
     "needs": ["docker"],
-    # A commit that changes what a check says changes a file of docs/formal or a
-    # file docs/formal/proofs.json declares proved, so those select it; a commit
-    # that changes neither changes no check. The self-test holds every proved file
-    # the manifest declares to these globs (`formal-isolation-sees-every-proved-file`).
+    # A commit that changes what a check says changes a file of docs/formal, a
+    # file docs/formal/proofs.json declares proved, or a seam document an
+    # implementation of docs/formal/seams.json is held to, so those select it; a
+    # commit that changes none changes no check. The self-test holds every proved
+    # file and every seam document the manifests declare to these globs
+    # (`formal-isolation-sees-every-proved-file`).
     # The judge's own source selects it too; a commit may change a judge beside a
     # check no more than any other file.
     "extra": ["docs/formal/**", "sce-build/src/formal/**",
@@ -36,7 +38,8 @@
               "backends/rust/decimal/src/**",
               "backends/rust/view-reference/src/lib.rs",
               "backends/rust/view-reference/src/lifted.rs",
-              "backends/rust/formal-spec/**"],
+              "backends/rust/formal-spec/**",
+              "stdlib/link/link_tx.scxml"],
     # Not timed yet: git reads each commit of the push and its parent's
     # manifests, a second or two for the pushes this repository makes; the
     # generator it runs is `codegen-build`'s cost. Its first run reads it

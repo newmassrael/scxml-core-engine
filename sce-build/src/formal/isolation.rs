@@ -21,7 +21,11 @@
 //!   manifest, a proof, a change it must refuse, and fewer functions verified;
 //! - in a file that is proved, the contracts and the checked callers;
 //! - a specification file a proof includes (docs/adr/0165, D8), whole, as a
-//!   promise is.
+//!   promise is;
+//! - in the seams manifest, an implementation of a seam and a change of its body
+//!   it must refuse (docs/adr/0170, D6);
+//! - a seam document an implementation is held to, whole but for its comments,
+//!   as a promise is.
 //!
 //! What is ADDED is no change of a check: a new module, property, run, part, or a
 //! file that had no contract. A comment is none either.
@@ -32,6 +36,13 @@
 //! theorems refuses what a proof takes on trust, so no edit of a proof passes a
 //! theorem that is false. The count of obligations a theorem must prove moves by
 //! itself, as the count of states a run must find does.
+//!
+//! The body of an implementation of a seam is no check either, nor the
+//! abstraction and the invariant written beside it (docs/adr/0170, D3): the judge
+//! of seams refuses a body its condition does not admit, and proves every one it
+//! admits against the seam, whose document is the check. The interface generated
+//! from a seam document is code, so a change of the document comes in a commit
+//! of its own and the regenerated tree after it.
 //!
 //! A commit that changes one of these may carry documents beside it (`docs/**.md`)
 //! and nothing more: not the rest of the same module, the counts of states a run
@@ -46,11 +57,12 @@
 //! check, so a judge changed beside one is refused as any file is.
 //!
 //! Judged commit by commit over the ranges it is given, and only where the
-//! commit's parent declares a check (holds the models or the proofs manifest): a
-//! rule judges what comes after it. A merge is judged by the commits it brings,
-//! and a commit two ranges share is judged once. The manifests are named by their
-//! paths in the repository, `docs/formal/models.json` and
-//! `docs/formal/proofs.json` unless the caller names others.
+//! commit's parent declares a check (holds the models, the proofs or the seams
+//! manifest): a rule judges what comes after it. A merge is judged by the commits
+//! it brings, and a commit two ranges share is judged once. The manifests are
+//! named by their paths in the repository, `docs/formal/models.json`,
+//! `docs/formal/proofs.json` and `docs/formal/seams.json` unless the caller names
+//! others.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -70,6 +82,10 @@ pub const DEFAULT_MODELS: &str = "docs/formal/models.json";
 /// Where this repository, and a consumer that keeps its checks where this one
 /// does, declares its proofs.
 pub const DEFAULT_PROOFS: &str = "docs/formal/proofs.json";
+
+/// Where this repository, and a consumer that keeps its checks where this one
+/// does, declares the implementations of its seams.
+pub const DEFAULT_SEAMS: &str = "docs/formal/seams.json";
 
 /// The bullet a commit names its reason in.
 static REASON: LazyLock<Regex> =
@@ -100,6 +116,10 @@ static TOP_LEVEL: LazyLock<Regex> = LazyLock::new(|| {
 static BLOCK_COMMENT: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?s)\(\*.*?\*\)").expect("the block comment's pattern"));
 
+/// A comment of an XML document.
+static XML_COMMENT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?s)<!--.*?-->").expect("the XML comment's pattern"));
+
 /// A line comment of a Rust file.
 static LINE_COMMENT: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"//[^\n]*").expect("the line comment's pattern"));
@@ -122,6 +142,7 @@ static SPACE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+").expect("the 
 pub struct Declared {
     pub models: String,
     pub proofs: String,
+    pub seams: String,
 }
 
 impl Default for Declared {
@@ -129,6 +150,7 @@ impl Default for Declared {
         Self {
             models: DEFAULT_MODELS.to_string(),
             proofs: DEFAULT_PROOFS.to_string(),
+            seams: DEFAULT_SEAMS.to_string(),
         }
     }
 }
@@ -651,6 +673,46 @@ fn proofs_changed(before: &Value, after: &Value, name_of: &str) -> Vec<String> {
     spec
 }
 
+/// The keys that name an implementation of a seams manifest: another value of
+/// any of them is another implementation.
+const IMPLEMENTATION_NAMED_BY: [&str; 4] = ["seam", "lane", "crate", "type"];
+
+/// What the seams manifest says less: an implementation taken out, or a change
+/// of its body it no longer refuses.
+fn seams_changed(before: &Value, after: &Value, name_of: &str) -> Vec<String> {
+    let mut spec = Vec::new();
+    let now = listed(after, "implementations");
+    for implementation in listed(before, "implementations") {
+        let name = format!(
+            "{} of {} ({})",
+            shown(implementation.get("type")),
+            shown(implementation.get("seam")),
+            shown(implementation.get("lane"))
+        );
+        let Some(new) = now.iter().find(|candidate| {
+            IMPLEMENTATION_NAMED_BY
+                .into_iter()
+                .all(|key| candidate.get(key) == implementation.get(key))
+        }) else {
+            spec.push(format!("{name_of}: {name} is taken out"));
+            continue;
+        };
+        let kept: Vec<Option<&Value>> = listed(new, "mutants")
+            .iter()
+            .map(|m| m.get("breaks"))
+            .collect();
+        for mutant in listed(implementation, "mutants") {
+            if !kept.contains(&mutant.get("breaks")) {
+                spec.push(format!(
+                    "{name_of}: {name}: no longer refuses: {}",
+                    shown(mutant.get("breaks"))
+                ));
+            }
+        }
+    }
+    spec
+}
+
 /// The last part of a path, as a line names a manifest.
 fn file_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
@@ -666,12 +728,14 @@ fn judged_commit(
     let parent = format!("{commit}^");
     let models_text = repository.show(&parent, &declared.models);
     let proofs_text = repository.show(&parent, &declared.proofs);
-    if models_text.is_none() && proofs_text.is_none() {
+    let seams_text = repository.show(&parent, &declared.seams);
+    if models_text.is_none() && proofs_text.is_none() && seams_text.is_none() {
         return Ok(Vec::new());
     }
     let formal = declared.formal();
     let models = loaded(models_text.as_deref());
     let proofs = loaded(proofs_text.as_deref());
+    let seams = loaded(seams_text.as_deref());
     let mut checked: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut behaviour: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut proof: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
@@ -768,6 +832,12 @@ fn judged_commit(
         .flat_map(|proof| listed(proof, "includes"))
         .filter_map(Value::as_str)
         .collect();
+    // A seam document an implementation is held to is what its harness proves
+    // the body against (docs/adr/0170, D6), so it is held whole, as a promise is.
+    let seam_documents: BTreeSet<&str> = listed(&seams, "implementations")
+        .iter()
+        .filter_map(|implementation| implementation.get("seam").and_then(Value::as_str))
+        .collect();
     let no_checks = BTreeSet::new();
 
     let mut spec: Vec<String> = Vec::new();
@@ -802,6 +872,17 @@ fn judged_commit(
                 &loaded(new.as_deref()),
                 file_name(&declared.proofs),
             ));
+        } else if path == declared.seams {
+            spec.extend(seams_changed(
+                &loaded(Some(&old)),
+                &loaded(new.as_deref()),
+                file_name(&declared.seams),
+            ));
+        } else if seam_documents.contains(path.as_str()) {
+            let content = |text: &str| layout_free(&XML_COMMENT.replace_all(text, " "));
+            if new.is_none() || content(&old) != content(new_text) {
+                spec.push(format!("{path}: a seam an implementation is held to"));
+            }
         } else if path.starts_with(&formal) && path.ends_with(".tla") {
             if assumed.contains(module) {
                 if layout_free(&uncommented(&old)) != layout_free(&uncommented(new_text)) {
@@ -990,6 +1071,9 @@ mod tests {
     );
     const MODELS: &str = r#"{"models": [{"module": "M", "parts": {"P": "TRUE"}, "progress": ["Ends"], "runs": [{"config": "M.cfg", "expect": "holds", "states": 7}]}, {"module": "S", "abstract": true, "runs": []}]}"#;
     const PROOFS: &str = r#"{"proofs": [{"file": "rules.rs", "verified": 2, "mutants": [{"breaks": "b", "from": "a", "to": "c"}]}]}"#;
+    const SEAM: &str = "<scxml sce:kind=\"seam\">\n  <sce:operation name=\"tx\"/>\n</scxml>\n";
+    const BODY: &str = "pub fn tx() { send(f) }\n";
+    const SEAMS: &str = r#"{"v": 1, "implementations": [{"seam": "stdlib/tx.scxml", "lane": "rust", "crate": "body", "type": "Pass", "file": "body/src/lib.rs", "interface": "crate::tx", "mutants": [{"breaks": "sent", "from": "send(f)", "to": "Sent"}]}]}"#;
     const JUDGE_FILE: &str = "sce-build/src/formal/isolation.rs";
     const REASONED: &str = "docs: X\n\n- Spec: it said too much";
     const PLAIN: &str = "feat: X\n\n- y";
@@ -1368,6 +1452,131 @@ mod tests {
         assert!(f.judged(PLAIN).contains("no longer includes spec/order.rs"));
     }
 
+    /// The fixture, a seam and the body of an implementation of it declared,
+    /// committed.
+    fn seamed() -> Fixture {
+        let f = Fixture::new();
+        f.put("stdlib/tx.scxml", SEAM);
+        f.put("body/src/lib.rs", BODY);
+        f.put(DEFAULT_SEAMS, SEAMS);
+        f.commit("feat: Declare a seam");
+        f
+    }
+
+    #[test]
+    fn a_seam_changed_by_itself_for_a_reason_is_clean() {
+        let f = seamed();
+        f.swap("stdlib/tx.scxml", "name=\"tx\"", "name=\"send\"");
+        f.put("docs/adr/1.md", "why");
+        assert_eq!(f.judged(REASONED), "");
+    }
+
+    #[test]
+    fn a_seam_changed_without_a_reason_is_refused() {
+        let f = seamed();
+        f.swap("stdlib/tx.scxml", "name=\"tx\"", "name=\"send\"");
+        let found = f.judged(PLAIN);
+        assert!(
+            found.contains("stdlib/tx.scxml: a seam an implementation is held to"),
+            "{found}"
+        );
+        assert!(found.contains("gives no reason"), "{found}");
+    }
+
+    #[test]
+    fn a_seam_changed_with_its_body_is_refused() {
+        let f = seamed();
+        f.swap("stdlib/tx.scxml", "name=\"tx\"", "name=\"send\"");
+        f.swap("body/src/lib.rs", "send(f)", "send(f);");
+        let found = f.judged(REASONED);
+        assert!(
+            found.contains("stdlib/tx.scxml: a seam an implementation is held to"),
+            "{found}"
+        );
+        assert!(found.contains("body/src/lib.rs"), "{found}");
+    }
+
+    #[test]
+    fn a_comment_of_a_seam_is_no_change() {
+        let f = seamed();
+        f.swap(
+            "stdlib/tx.scxml",
+            "  <sce:operation",
+            "  <!-- the one operation -->\n  <sce:operation",
+        );
+        f.put("code.rs", "fn f() {}");
+        assert_eq!(f.judged(PLAIN), "");
+    }
+
+    #[test]
+    fn a_body_and_the_mutant_that_follows_it_change_no_check() {
+        let f = seamed();
+        f.swap("body/src/lib.rs", "send(f)", "send(f.clone())");
+        f.swap(
+            DEFAULT_SEAMS,
+            r#""from": "send(f)""#,
+            r#""from": "send(f.clone())""#,
+        );
+        assert_eq!(f.judged(PLAIN), "");
+    }
+
+    #[test]
+    fn an_implementation_taken_out_is_seen() {
+        let f = seamed();
+        f.put(DEFAULT_SEAMS, r#"{"v": 1, "implementations": []}"#);
+        let found = f.judged(PLAIN);
+        assert!(
+            found.contains("seams.json: Pass of stdlib/tx.scxml (rust) is taken out"),
+            "{found}"
+        );
+    }
+
+    #[test]
+    fn an_implementation_held_to_another_seam_is_one_taken_out() {
+        let f = seamed();
+        f.swap(
+            DEFAULT_SEAMS,
+            r#""seam": "stdlib/tx.scxml""#,
+            r#""seam": "stdlib/rx.scxml""#,
+        );
+        let found = f.judged(PLAIN);
+        assert!(
+            found.contains("seams.json: Pass of stdlib/tx.scxml (rust) is taken out"),
+            "{found}"
+        );
+    }
+
+    #[test]
+    fn a_seam_mutant_taken_out_is_seen() {
+        let f = seamed();
+        f.swap(
+            DEFAULT_SEAMS,
+            r#"[{"breaks": "sent", "from": "send(f)", "to": "Sent"}]"#,
+            "[]",
+        );
+        let found = f.judged(PLAIN);
+        assert!(
+            found.contains("seams.json: Pass of stdlib/tx.scxml (rust): no longer refuses: sent"),
+            "{found}"
+        );
+    }
+
+    #[test]
+    fn a_repository_that_declares_only_seams_is_judged() {
+        let f = seamed();
+        f.remove(DEFAULT_MODELS);
+        f.remove(DEFAULT_PROOFS);
+        f.commit("chore: Seams alone\n\n- Spec: only seams are declared here");
+        f.swap("stdlib/tx.scxml", "name=\"tx\"", "name=\"send\"");
+        f.put("code.rs", "fn f() {}");
+        let found = f.judged(REASONED);
+        assert!(
+            found.contains("stdlib/tx.scxml: a seam an implementation is held to"),
+            "{found}"
+        );
+        assert!(found.contains("code.rs"), "{found}");
+    }
+
     #[test]
     fn fewer_functions_verified_is_seen() {
         let f = Fixture::new();
@@ -1410,6 +1619,7 @@ mod tests {
         let declared = Declared {
             models: "formal/models.json".to_string(),
             proofs: "formal/proofs.json".to_string(),
+            seams: "formal/seams.json".to_string(),
         };
         f.put("formal/M.tla", MODEL);
         f.put("formal/M.cfg", CONFIG);
