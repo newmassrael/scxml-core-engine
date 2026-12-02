@@ -1603,6 +1603,11 @@ pub(crate) fn forge_import_identity(
         // Every imported kind lives in its own sibling package
         // (`com.sce.generated.<snake>`); the wildcard import brings the
         // class (stateful) or free functions (stateless) into scope.
+        //
+        // A document whose unit the build names by its package (docs/adr/0174,
+        // D1) is imported from that same package, the one its own generation
+        // declares whatever the build (`crate::forge::extern_unit::check`
+        // refuses any other), and no sibling of it is written.
         Language::Kotlin => ImportIdentity {
             include_stmt: format!("import {}.*", kotlin_forge_package(&snake)),
             type_name: pascal.clone(),
@@ -5616,6 +5621,16 @@ fn render_union_kotlin(
         &tag.document_name,
         &filters::to_pascal_case(tag.document_name.clone()),
     );
+    // docs/adr/0174, D2: the unit names the tag's enum and the cases' records
+    // by their packages and imports none of them, so of an import whose unit
+    // the build names by its path it writes the check alone: the import of the
+    // name the unit declares its digest by.
+    let mut checks: Vec<String> = Vec::new();
+    for import in std::iter::once(tag).chain(unit.cases.iter().filter_map(|(_, record)| *record)) {
+        if !import.extern_check.is_empty() && !checks.contains(&import.extern_check) {
+            checks.push(import.extern_check.clone());
+        }
+    }
     // Two variants whose Pascal spellings are one would be two classes of one
     // name: refused by name rather than left to the compiler.
     let mut spelled: std::collections::BTreeMap<String, &str> = std::collections::BTreeMap::new();
@@ -5657,6 +5672,7 @@ fn render_union_kotlin(
         kotlin_qualified(&m.name, &union_type).into(),
     );
     ctx.insert("kind_type".into(), kind_type.into());
+    ctx.insert("extern_checks".into(), serde_json::json!(checks));
     ctx.insert("cases".into(), serde_json::json!(cases));
     l.render(env, "union", ctx)
 }
