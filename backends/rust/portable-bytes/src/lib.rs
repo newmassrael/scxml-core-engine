@@ -170,6 +170,8 @@ mod list_storage {
         fn held(&self) -> &[T];
         /// The elements, in order, each to change in place.
         fn held_mut(&mut self) -> &mut [T];
+        /// How many elements the storage has slots for, held or not.
+        fn room(&self) -> usize;
         /// Append `value`, refused where the storage holds no more, or where it
         /// holds `bound`.
         fn push_within(&mut self, value: T, bound: usize) -> Result<(), CapacityExceeded>;
@@ -227,6 +229,10 @@ mod list_storage {
     }
 
     impl<T, const N: usize> ElementStore<T> for InlineElements<T, N> {
+        fn room(&self) -> usize {
+            N
+        }
+
         fn empty() -> Self {
             let () = Self::STATED;
             Self {
@@ -474,6 +480,10 @@ mod list_storage {
 
     #[cfg(feature = "alloc")]
     impl<T> ElementStore<T> for HeapElements<T> {
+        fn room(&self) -> usize {
+            self.cap
+        }
+
         fn empty() -> Self {
             let () = Self::STATED;
             Self {
@@ -674,6 +684,13 @@ impl<T: Eq, const N: usize, S: ListStorage> Eq for BoundedList<T, N, S> {}
 impl<T, const N: usize, S: ListStorage> BoundedList<T, N, S> {
     /// The bound the type declares.
     pub const CAPACITY: usize = N;
+
+    /// How many elements the list holds before its storage grows, never more
+    /// than `N`: `N` in [`Inline`] storage, whose slots are in the value, and
+    /// the slots allocated so far in `Heap` storage.
+    pub fn capacity(&self) -> usize {
+        self.0.room().min(N)
+    }
 
     /// The empty list.
     pub fn new() -> Self {
@@ -1613,6 +1630,23 @@ mod tests {
         inline.reserve(1);
         assert_eq!(inline.push(5), Err(CapacityExceeded));
         assert_eq!(inline, &[1u8, 2, 3, 4]);
+    }
+
+    // A list's capacity is its bound in inline storage, whose slots are in the
+    // value, and in heap storage the slots it has allocated, never past the
+    // bound: an element of no size has room without end, and the bound cuts it.
+    #[test]
+    fn a_list_holds_its_capacity_before_its_storage_grows() {
+        assert_eq!(BoundedList::<u8, 4, Inline>::new().capacity(), 4);
+        #[cfg(feature = "alloc")]
+        {
+            let mut owned = BoundedList::<i64, 16, Heap>::new();
+            assert_eq!(owned.capacity(), 0);
+            owned.reserve(4);
+            assert_eq!(owned.capacity(), owned.0.capacity());
+            assert!((4..=16).contains(&owned.capacity()));
+            assert_eq!(BoundedList::<(), 16, Heap>::new().capacity(), 16);
+        }
     }
 
     // A byte string widens into a larger bound by type, and an append past its
