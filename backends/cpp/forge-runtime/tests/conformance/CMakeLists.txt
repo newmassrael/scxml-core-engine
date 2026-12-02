@@ -414,6 +414,17 @@ target_include_directories(bounded_runtime_test PRIVATE "${RUNTIME_INCLUDE_DIR}"
 target_compile_options(bounded_runtime_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
 add_test(NAME bounded_runtime COMMAND bounded_runtime_test)
 
+# The runtime's ranged integer on its own (sce/forge/ranged.h, docs/adr/0172 D1a),
+# at C++17 and under the same blanket -Werror: that no number becomes one unchecked
+# is asserted at compile time, and what `from` admits at each edge of a range at run
+# time. What a generated host answers through it is judged by the scenario of
+# `static_lease` (tests/integration/static_scenarios/hosts/static_lease.h).
+add_executable(ranged_runtime_test "${CMAKE_CURRENT_SOURCE_DIR}/ranged_runtime_test.cpp")
+set_target_properties(ranged_runtime_test PROPERTIES CXX_STANDARD 17)
+target_include_directories(ranged_runtime_test PRIVATE "${RUNTIME_INCLUDE_DIR}")
+target_compile_options(ranged_runtime_test PRIVATE -Wall -Wextra -Wpedantic -Werror)
+add_test(NAME ranged_runtime COMMAND ranged_runtime_test)
+
 # The runtime's lawful list on its own (sce/forge/law.h, docs/adr/0065 section 6
 # R8, docs/adr/0081 step 4), at C++17 and under the same blanket -Werror: what
 # converts to what is asserted at compile time, what `make` admits, the start a
