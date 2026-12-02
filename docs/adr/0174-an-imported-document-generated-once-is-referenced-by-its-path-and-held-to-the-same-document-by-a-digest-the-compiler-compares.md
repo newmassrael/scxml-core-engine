@@ -6,9 +6,22 @@
 - Landed: steps 2 to 4 (2026-11-30). Every unit of an importable document carries its digest on all
   seven lanes (`forge::document_digest`); Rust takes `--extern` on `generate` and `check`, a tree's
   `[extern]` and `ForgeCompileOptions::externs`, and C11 and C++ name a header; Go, Kotlin, Python and
-  Swift, and a statechart's imports, refuse the mapping by name. The assertion's message names the
-  document, the path and the digest expected: a constant evaluation's message cannot print the
-  constant at the path. Step 5 is open.
+  Swift, and a statechart's imports, refused the mapping by name until step 5. The assertion's message names
+  the document, the path and the digest expected: a constant evaluation's message cannot print the
+  constant at the path.
+- Landed: step 5 (2026-12-02). Every lane names an extern unit by its path, and no lane refuses the mapping;
+  each holds the importer to the digest with the strongest check its language makes before the program runs.
+  Go imports the package at its import path and writes, after its import block, a blank function whose index
+  `x[q.SceDocumentDigest^0x...]` into a one-element array is out of range unless the two digests agree, so
+  `go build` stops there. Python imports the module, absolute or relative, and raises `ImportError` naming both
+  digests as the importer is imported, the earliest moment Python meets both units. Kotlin and Swift compare no
+  two constants as they compile, so each unit also declares its digest by a name that carries it
+  (`SCE_DOCUMENT_DIGEST_<digits>`, `public enum SceDocumentDigest_<Document>_<digits> {}`) and the importer
+  imports that name, which a unit of another revision does not declare: the build stops at an unresolved
+  import. A Kotlin unit's package is its document's whatever the build, so the Kotlin path is that package and
+  any other is refused; a Swift path is the module the unit is compiled into, imported whole. A statechart's
+  imports still refuse the mapping by name: the static lowering writes their import lines and names no unit by
+  a path, and step 5 is a step of the lanes, not of the lowering. That refusal is open.
 - Date: 2026-11-30
 - Related: ADR 0094 (a generated file's source hash covers the documents it is generated from), the import identity
   (`forge_import_identity` in `sce-build/src/forge/generator.rs`, the one producer of each lane's import line).
@@ -39,8 +52,13 @@ wherever it would have referred to the sibling copy, and writes no copy of the u
   line the identity producer writes for that document names the path in place of `super::<snake>`.
 - **C11 and C++**: `<path>` is the header to include, `what_am_i=codecs/what_am_i.h`. The include names it, and the
   types keep their generated names.
-- **Every other lane** refuses `--extern` by name (`generate/unsupported-feature`, naming this record) until its
-  landing: a Kotlin package, a Go import path, a Python module and a Swift module each get their own spelling then.
+- **Go**: `<path>` is the package's import path, `what_am_i=example.com/generated/kinds`, imported under the
+  document's name where its last element is another.
+- **Python**: `<path>` is the module, absolute or relative, `what_am_i=kinds.what_am_i`.
+- **Kotlin**: `<path>` is the package the document's unit is generated in, `what_am_i=com.sce.generated.what_am_i`,
+  which is fixed by the document whatever the build; the mapping says the unit there is not written again.
+- **Swift**: `<path>` is the module the unit is compiled into, `what_am_i=Kinds`, which the importer imports whole.
+- Until step 5 each of those four lanes refused `--extern` by name (`generate/unsupported-feature`).
 - The same mapping can be written once for a committed tree, as an `[extern]` table of its `tools/codegen/trees/*.toml`,
   and in `ForgeCompileOptions` for a library caller. The identity producer is the one place that reads it, so no
   lane builds an import line of its own.
@@ -57,6 +75,11 @@ against a closed set that is not the one the importer was checked against. So:
   document it was generated against: `const _: () = assert!(<path>::SCE_DOCUMENT_DIGEST == 0x...);` in Rust, and
   `_Static_assert` in C11. A unit built against another revision does not compile, and the message names the
   document and both digests.
+- A lane without an assertion of constants uses the strongest check it has before the program runs: Go an array
+  index that is out of range unless the digests agree, Python an `ImportError` raised as the importer is
+  imported, Kotlin and Swift the import of a name the unit declares its digest by
+  (`SCE_DOCUMENT_DIGEST_<digits>`, `SceDocumentDigest_<Document>_<digits>`), which a unit of another revision
+  does not declare.
 - The check is the compiler's, at the consumer's build, where both units meet. The generator cannot read the other
   crate, and a check at generation would hold nothing once one side is regenerated alone.
 
@@ -66,8 +89,9 @@ against a closed set that is not the one the importer was checked against. So:
   imported by type, and naming one is refused (`generate/extern-not-importable`).
 - **A name no document of the build imports** is refused (`generate/extern-unused`), so a stale mapping is found and
   does not quietly do nothing.
-- **A path the lane cannot spell** (a Rust path that does not parse as one, a header that is not a relative path) is
-  refused where it is given (`generate/extern-path-malformed`).
+- **A path the lane cannot spell** (a Rust path that does not parse as one, a header that is not a relative path, a
+  Go import path or a Python module path that is not one, a Kotlin package other than the document's, a Swift module
+  that is not one identifier) is refused where it is given (`generate/extern-path-malformed`).
 - New codes are added to the accepted subset's appendix.
 
 ### D4. The extern unit is the generated one

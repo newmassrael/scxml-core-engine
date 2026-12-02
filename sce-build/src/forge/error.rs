@@ -7608,7 +7608,10 @@ pub enum GenerateError {
 
     /// docs/adr/0174, D3: a build names, as where the unit of a document lives,
     /// a path the lane cannot spell: a Rust path that does not parse as one, a
-    /// header that is not a relative path. Refused where it is given
+    /// header that is not a relative path, a Go import path or a Python module
+    /// path that is not one, a Kotlin package other than the one the
+    /// document's unit is generated in, a Swift module that is not one
+    /// identifier. Refused where it is given
     /// ([`crate::forge::extern_unit::check`]). `why` says what is wrong with
     /// `path`; `language` is the lane's wire name.
     #[error(

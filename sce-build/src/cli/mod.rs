@@ -2159,16 +2159,21 @@ struct GenerateArgs {
     /// Where the unit of a document the generated documents import lives
     /// already, in the language generated (docs/adr/0174): `<document>=<path>`,
     /// given once per document: a Rust module path such as
-    /// `what_am_i=::codecs::what_am_i`, or the header a C11 or C++ unit
+    /// `what_am_i=::codecs::what_am_i`; the header a C11 or C++ unit
     /// includes, relative to the include path, such as
-    /// `what_am_i=codecs/what_am_i.h`. Every import line of the document
-    /// names the path in place of a sibling, no copy of its unit is written
-    /// (with `--with-imports`, it is not generated), and the importer asserts,
-    /// where the compiler meets both units, that the unit there was generated
+    /// `what_am_i=codecs/what_am_i.h`; a Go import path such as
+    /// `what_am_i=example.com/generated/kinds`; a Python module, absolute or
+    /// relative, such as `what_am_i=kinds.what_am_i`; the Kotlin package the
+    /// document's unit is generated in, `what_am_i=com.sce.generated.what_am_i`;
+    /// or the Swift module the unit is compiled into, such as `what_am_i=Kinds`.
+    /// Every import line of the document names the path in place of a sibling,
+    /// no copy of its unit is written (with `--with-imports`, it is not
+    /// generated), and the importer is held, where the compiler meets both
+    /// units (on Python, as it is imported), to the unit there being generated
     /// from the document it read (its `SCE_DOCUMENT_DIGEST`). Only an enum, an
     /// event schema or an algorithm is named so, and only one a document of
-    /// the run imports, at any depth; a lane that cannot name a unit by a path
-    /// yet refuses the flag by name, and so does a statechart.
+    /// the run imports, at any depth; a path the lane cannot spell is refused,
+    /// and a statechart refuses the flag by name.
     #[arg(
         long = "extern",
         value_name = "DOCUMENT=PATH",
@@ -2953,8 +2958,8 @@ struct CheckArgs {
     go_module_prefix: Option<String>,
     /// Where the unit of a document the checked document imports lives
     /// already, mirroring `generate --extern` (docs/adr/0174):
-    /// `<document>=<path>`, given once per document. A backend that cannot
-    /// name a unit by its path refuses it by name, as `generate` does.
+    /// `<document>=<path>`, given once per document. A path the backend cannot
+    /// spell is refused, as `generate` refuses it.
     ///
     /// Single-document runs only: `orchestrate`, the document-set route's
     /// producer, takes no mapping.
@@ -7182,8 +7187,8 @@ fn cmd_check(args: CheckArgs, error_format: ErrorFormat) {
     let mut verdicts: Vec<LanguageVerdict> = Vec::new();
 
     // docs/adr/0174: the mapping held to what the document reaches, as
-    // `generate` holds it before any backend is asked; a backend that cannot
-    // name a unit by its path refuses it where its imports are resolved.
+    // `generate` holds it before any backend is asked; a path a backend cannot
+    // spell is refused where its imports are resolved.
     if !externs.is_empty() {
         let units = reach_named_documents(
             &[scxml_path.to_string()],
