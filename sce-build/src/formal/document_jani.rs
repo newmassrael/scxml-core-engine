@@ -1582,7 +1582,7 @@ mod tests {
                /\ internalQueue = <<>>
                /\ externalQueue = <<>>
                /\ delayed = <<>>
-               /\ currentEvent = <<"go">>
+               /\ currentEvent = [Ev_go |-> "U_OF_UNIT"]
                /\ phase = "exit"
                /\ told = [exited |-> <<"a">>, fired |-> <<1>>, entered |-> <<"pass">>]
                /\ arrived = 1

@@ -199,7 +199,7 @@ pub fn parse(text: &str) -> Result<Manifest, String> {
 }
 
 static SECTION: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^(CONSTANTS?|INVARIANTS?|PROPERT(?:Y|IES)|SPECIFICATION|CHECK_DEADLOCK|SYMMETRY|VIEW|(?:ACTION_)?CONSTRAINTS?)\b")
+    Regex::new(r"^(CONSTANTS?|INIT|NEXT|INVARIANTS?|PROPERT(?:Y|IES)|SPECIFICATION|CHECK_DEADLOCK|SYMMETRY|VIEW|(?:ACTION_)?CONSTRAINTS?|ALIAS|POSTCONDITION)\b")
         .expect("a valid expression")
 });
 static REDUCES: LazyLock<Regex> = LazyLock::new(|| {
@@ -1648,7 +1648,7 @@ mod tests {
         let f = Fixture::new();
         f.put(
             "M.tla",
-            "---- MODULE M ----\nDocTransitions == <<\n    Transition(\"a\", {<<\"go\">>}, NoCond, <<\"b\">>, NoContent)\n>>\n====\n",
+            "---- MODULE M ----\nDocTransitions == <<\n    Transition(\"a\", {<<\"go\">>}, NoCond, <<\"b\">>, NoContent)\n>>\nDocEventTags == {\"Ev_\", \"Ev_go\"}\n====\n",
         );
         let mut manifest = f.manifest();
         manifest["models"][0]["runs"][0]["outside"] = json!(["go"]);
@@ -1808,10 +1808,15 @@ mod tests {
         assert!(f.finds(&manifest, "S: an abstract module has no step"));
     }
 
+    /// Turns red if a section of the configuration other than its CONSTANTS,
+    /// a start or a step among them, is kept for Apalache, which is given its
+    /// start and step by the run alone.
     #[test]
     fn a_symbolic_check_is_fixed_at_the_constants_alone() {
         let text = "\\* a comment\nSPECIFICATION Spec\nCONSTANTS\n    A = 1 \\* the size\n    B = {p1, p2}\n\nINVARIANTS\n    Safe\nCHECK_DEADLOCK FALSE\n";
         assert_eq!(constants_config(text), "CONSTANTS\nA = 1\nB = {p1, p2}\n");
+        let stepped = "CONSTANTS\n    A = 1\nINIT TraceInit\nNEXT TraceNext\nALIAS Shown\n";
+        assert_eq!(constants_config(stepped), "CONSTANTS\nA = 1\n");
     }
 
     #[test]
