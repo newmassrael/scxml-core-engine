@@ -487,6 +487,26 @@ impl Driven {
     }
 }
 
+/// A configuration the walk of `drive` reached: the run's state, whether
+/// it ended there and, for a document with a `<parallel>` or a `<history>`,
+/// every active state, with the shortest path of events from the start that
+/// reaches it.
+struct Reached<S, I> {
+    state: S,
+    ended: bool,
+    configuration: Option<Vec<S>>,
+    path: Vec<I>,
+}
+
+impl<S: PartialEq, I> Reached<S, I> {
+    /// Whether `seen` stands where this was reached.
+    fn is<E, C>(&self, seen: &Seen<S, E, C>) -> bool {
+        self.state == seen.state
+            && self.ended == seen.ended
+            && self.configuration == seen.configuration
+    }
+}
+
 /// Drive the two forms of `name` over `events`, what a host hands them:
 /// every reachable pair of a state and an input, then the seeded runs.
 fn drive<M1, M2, S, E, C, I>(
@@ -503,10 +523,9 @@ where
 {
     let mut driven = Driven::default();
 
-    // Every state the run reaches, with whether it ended there and, for a
-    // document with a `<parallel>` or a `<history>`, every active state, each
-    // by its shortest path of events from the start.
-    let mut reached: Vec<(S, bool, Option<Vec<S>>, Vec<I>)> = Vec::new();
+    // Every configuration the run reaches, each by its shortest path of
+    // events from the start.
+    let mut reached: Vec<Reached<S, I>> = Vec::new();
     {
         let mut pair = Pair::new(engine_form, compiled_form);
         // An event told a machine that has not started is unseen by both.
@@ -514,11 +533,16 @@ where
             pair.tell(first, &|| format!("{name}: before the start"));
         }
         let start = pair.initialize(&|| name.to_string());
-        reached.push((start.state, start.ended, start.configuration, Vec::new()));
+        reached.push(Reached {
+            state: start.state,
+            ended: start.ended,
+            configuration: start.configuration,
+            path: Vec::new(),
+        });
     }
     let mut next = 0;
     while next < reached.len() {
-        let path = reached[next].3.clone();
+        let path = reached[next].path.clone();
         next += 1;
         for &event in events {
             let mut pair = Pair::new(engine_form, compiled_form);
@@ -529,12 +553,15 @@ where
             }
             let seen = pair.tell(event, &what);
             driven.pairs += 1;
-            if !reached.iter().any(|(state, ended, configuration, _)| {
-                *state == seen.state && *ended == seen.ended && *configuration == seen.configuration
-            }) {
+            if !reached.iter().any(|at| at.is(&seen)) {
                 let mut longer = path.clone();
                 longer.push(event);
-                reached.push((seen.state, seen.ended, seen.configuration, longer));
+                reached.push(Reached {
+                    state: seen.state,
+                    ended: seen.ended,
+                    configuration: seen.configuration,
+                    path: longer,
+                });
             }
             pair.stop(&what);
             // A machine told an event after it stopped looks at it no more.
