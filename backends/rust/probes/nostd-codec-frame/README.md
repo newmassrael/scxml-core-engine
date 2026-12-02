@@ -18,6 +18,9 @@ length of a list is this crate's number: `SCE_CODEC_FRAME_<SHAPE>_LIST` is a sym
 | `sce_codec_frame_paired_decode_into` | `codec_repeat_unconditional_count` | two lists of one count (R5) |
 | `sce_codec_frame_reply_decode_into` | `codec_zenoh_response` | a lent reply decode: a variant whose arm holds a body with a chain and a variant |
 | `sce_codec_frame_reply_encode` | `codec_zenoh_response` | the encode of that value, read by reference into a `SliceSink` |
+| `sce_codec_frame_maybe_fill` | `codec_zenoh_response` | a gated list filled where none is held (`Maybe::get_or_insert_with`), as a read fills one |
+| `sce_codec_frame_maybe_insert` | `codec_zenoh_response` | a gated list replaced by an empty one (`Maybe::insert`), as a projection writes one |
+| `sce_codec_frame_maybe_set` | `codec_zenoh_response` | the same through `Maybe::set` |
 
 The three group shapes decode at `Lent<'static>`, whose lists are `Inline` at the bound each document states. A
 response's chains have no bound in the protocol, so `Inline` holds none, and the reply is decoded and encoded at

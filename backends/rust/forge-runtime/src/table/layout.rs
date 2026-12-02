@@ -46,6 +46,7 @@ impl<T> Maybe<T> {
     pub const VALUE_OFFSET: usize = core::mem::offset_of!(Self, value);
 
     /// No value.
+    #[inline]
     pub const fn none() -> Self {
         Self {
             present: false,
@@ -54,6 +55,7 @@ impl<T> Maybe<T> {
     }
 
     /// `value`.
+    #[inline]
     pub const fn some(value: T) -> Self {
         Self {
             present: true,
@@ -62,16 +64,19 @@ impl<T> Maybe<T> {
     }
 
     /// Whether it holds a value.
+    #[inline]
     pub const fn is_some(&self) -> bool {
         self.present
     }
 
     /// Whether it holds none.
+    #[inline]
     pub const fn is_none(&self) -> bool {
         !self.present
     }
 
     /// The value, read as an `Option`.
+    #[inline]
     pub fn as_option(&self) -> Option<&T> {
         if self.present {
             // SAFETY: the value is initialised where the flag is set.
@@ -82,6 +87,7 @@ impl<T> Maybe<T> {
     }
 
     /// The value, written as an `Option`.
+    #[inline]
     pub fn as_option_mut(&mut self) -> Option<&mut T> {
         if self.present {
             // SAFETY: the value is initialised where the flag is set.
@@ -92,6 +98,7 @@ impl<T> Maybe<T> {
     }
 
     /// The value, taken as an `Option`.
+    #[inline]
     pub fn into_option(self) -> Option<T> {
         let held = ManuallyDrop::new(self);
         if held.present {
@@ -103,16 +110,24 @@ impl<T> Maybe<T> {
         }
     }
 
-    /// Hold `value`, the value held before dropped.
+    /// Hold `value`, the value held before dropped where it is held.
+    ///
+    /// Every write of a `Maybe` writes into its own place and drops a value
+    /// where it lies, as `Option`'s does once inlined, and is inlined as
+    /// `Option`'s is: a generated read fills a gated list through it, and a
+    /// frame that held the value on its way in or out would hold a whole list
+    /// (`scripts/codec_frame_probe.sh`).
+    #[inline]
     pub fn set(&mut self, value: T) {
-        drop(self.take());
-        self.value = MaybeUninit::new(value);
+        self.clear();
+        self.value.write(value);
         self.present = true;
     }
 
     /// Hold `value`, the value held before dropped, and lend it, as
     /// `Option::insert` does: what a read builds a gated field in place
     /// through.
+    #[inline]
     pub fn insert(&mut self, value: T) -> &mut T {
         self.set(value);
         // SAFETY: `set` initialised the value and set the flag.
@@ -120,10 +135,12 @@ impl<T> Maybe<T> {
     }
 
     /// The value held, or `make()` held where none is, lent, as
-    /// `Option::get_or_insert_with` does.
+    /// `Option::get_or_insert_with` does: `make()` is written into the
+    /// place, as [`Self::set`] writes.
+    #[inline]
     pub fn get_or_insert_with(&mut self, make: impl FnOnce() -> T) -> &mut T {
         if !self.present {
-            self.value = MaybeUninit::new(make());
+            self.value.write(make());
             self.present = true;
         }
         // SAFETY: the value is initialised where the flag is set, which it now
@@ -132,6 +149,7 @@ impl<T> Maybe<T> {
     }
 
     /// The value, taken, none left.
+    #[inline]
     pub fn take(&mut self) -> Option<T> {
         if self.present {
             self.present = false;
@@ -142,14 +160,24 @@ impl<T> Maybe<T> {
             None
         }
     }
+
+    /// Drop the value held, where it is held, none left.
+    #[inline]
+    fn clear(&mut self) {
+        if self.present {
+            // The flag is cleared first, so a drop that unwinds leaves none.
+            self.present = false;
+            // SAFETY: the value was initialised where the flag was set, and the
+            // flag is cleared, so it is dropped once.
+            unsafe { self.value.assume_init_drop() }
+        }
+    }
 }
 
 impl<T> Drop for Maybe<T> {
+    #[inline]
     fn drop(&mut self) {
-        if self.present {
-            // SAFETY: the value is initialised where the flag is set.
-            unsafe { self.value.assume_init_drop() }
-        }
+        self.clear();
     }
 }
 
@@ -590,4 +618,72 @@ const fn laid_out(table: &CodecTable, size: usize, align: usize) {
         table.layout().size() == size && table.layout().align() == align,
         "a codec's table states its type's size and alignment"
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Maybe;
+    use core::cell::Cell;
+
+    /// A value as long as a short list that says where it is dropped.
+    struct Placed<'c> {
+        dropped_at: &'c Cell<usize>,
+        _entries: [u8; 64],
+    }
+
+    impl Drop for Placed<'_> {
+        fn drop(&mut self) {
+            self.dropped_at.set(self as *const Self as usize);
+        }
+    }
+
+    /// Where `held` holds its value.
+    fn place(held: &Maybe<Placed<'_>>) -> usize {
+        held.as_option()
+            .map_or(0, |value| value as *const Placed<'_> as usize)
+    }
+
+    /// A `Maybe` drops the value a write replaces where it holds it, and never
+    /// moves it out first: a frame that took it out would hold a whole list.
+    /// `get_or_insert_with` makes nothing where a value is held.
+    #[test]
+    fn a_maybe_drops_the_value_it_replaces_where_it_holds_it() {
+        let dropped_at = Cell::new(0);
+        let make = || Placed {
+            dropped_at: &dropped_at,
+            _entries: [0; 64],
+        };
+        let mut held = Maybe::some(make());
+        let at = place(&held);
+        held.set(make());
+        assert_eq!(
+            dropped_at.get(),
+            at,
+            "set moved the value it replaced out of its place"
+        );
+        let at = place(&held);
+        held.insert(make());
+        assert_eq!(
+            dropped_at.get(),
+            at,
+            "insert moved the value it replaced out of its place"
+        );
+        let at = place(&held);
+        let made = Cell::new(false);
+        held.get_or_insert_with(|| {
+            made.set(true);
+            make()
+        });
+        assert!(
+            !made.get(),
+            "get_or_insert_with made a value where one was held"
+        );
+        assert_eq!(place(&held), at);
+        drop(held);
+        assert_eq!(
+            dropped_at.get(),
+            at,
+            "the Maybe did not drop its value where it held it"
+        );
+    }
 }

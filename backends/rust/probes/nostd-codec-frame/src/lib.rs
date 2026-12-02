@@ -26,6 +26,11 @@
 //! anything. A reply's arm holds a list as long as the response's own, so a
 //! frame that holds the arm, or the value, is refused by the same length.
 //!
+//! Three more write a gated list where a value holds it (`maybe`), through the
+//! three `Maybe` writes generated code calls on one: `get_or_insert_with` a
+//! read fills a list through, and `insert` and `set`. A write that took the
+//! list through its own frame, on the way in or out, holds a whole list there.
+//!
 //! The entry points are `#[no_mangle] extern "C"` so that neither the linker
 //! nor LTO removes them and their names reach the disassembly unmangled.
 
@@ -35,7 +40,7 @@
 use core::ffi::c_void;
 use core::mem::size_of;
 
-use sce_forge_runtime::codec::{CodecError, HoldsList, Lent, SceCursor, SceSink, SliceSink};
+use sce_forge_runtime::codec::{CodecError, HoldsList, Lent, Maybe, SceCursor, SceSink, SliceSink};
 
 // The committed goldens, staged here by `scripts/codec_frame_probe.sh`. Each
 // names the codecs it holds as siblings (`use super::<codec>`), so all of them
@@ -165,6 +170,17 @@ pub static SCE_CODEC_FRAME_PLACED_LIST: [u8; size_of::<PlacedList>()] =
 pub static SCE_CODEC_FRAME_PAIRED_LIST: [u8; size_of::<PairedList>()] =
     [0; size_of::<PairedList>()];
 
+/// A gated extension chain as a response holds it: the place a lent reply
+/// decode fills, and the `maybe` entry points write.
+type GatedList = Maybe<ResponseList>;
+
+/// One inline list a gated list holds, as the length of this symbol: the
+/// ceiling of each write of a gated list.
+#[no_mangle]
+#[used]
+pub static SCE_CODEC_FRAME_MAYBE_LIST: [u8; size_of::<ResponseList>()] =
+    [0; size_of::<ResponseList>()];
+
 /// One inline extension chain of a reply, as the length of this symbol: the
 /// ceiling of the reply's decode and of its encode alike.
 #[no_mangle]
@@ -286,4 +302,40 @@ pub unsafe extern "C" fn sce_codec_frame_reply_encode(
         Ok(()) => sink.position() as isize,
         Err(_) => -1,
     }
+}
+
+/// Fill the gated list at `out` where it holds none, as a generated read
+/// does (`get_or_insert_with(Default::default)`), and answer its length.
+///
+/// # Safety
+///
+/// `out` points at a gated list of a response at the deployment [`Kit`].
+#[no_mangle]
+pub unsafe extern "C" fn sce_codec_frame_maybe_fill(out: *mut c_void) -> usize {
+    let out = &mut *out.cast::<GatedList>();
+    out.get_or_insert_with(Default::default).len()
+}
+
+/// Hold an empty list in the gated list at `out`, the list it held dropped,
+/// as a generated projection does (`insert(Default::default())`), and answer
+/// its length.
+///
+/// # Safety
+///
+/// As [`sce_codec_frame_maybe_fill`].
+#[no_mangle]
+pub unsafe extern "C" fn sce_codec_frame_maybe_insert(out: *mut c_void) -> usize {
+    let out = &mut *out.cast::<GatedList>();
+    out.insert(Default::default()).len()
+}
+
+/// Hold an empty list in the gated list at `out`, the list it held dropped.
+///
+/// # Safety
+///
+/// As [`sce_codec_frame_maybe_fill`].
+#[no_mangle]
+pub unsafe extern "C" fn sce_codec_frame_maybe_set(out: *mut c_void) {
+    let out = &mut *out.cast::<GatedList>();
+    out.set(Default::default());
 }

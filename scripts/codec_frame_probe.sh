@@ -19,7 +19,7 @@
 # staticlib for thumbv7em-none-eabihf at the client's profile (opt-level s,
 # lto), disassembles it, and reads each entry point's frame from its prologue
 # (`push`, `vpush`, `sub sp`) with `tools/mcu_stack/worst_case_stack.py`, the
-# reader the MCU footprint gate uses. For each of the five entry points it
+# reader the MCU footprint gate uses. For each of the eight entry points it
 # prints its own frame, the worst-case stack of the chain below it, and every
 # frame on that chain, and it refuses any of those frames that is not shorter
 # than one inline list of the codec. The length of a list is the probe's own
@@ -73,8 +73,11 @@ CODECS=(
 # Each entry point as `<shape>:<operation>`, read from the probe's
 # `sce_codec_frame_<shape>_<operation>` and held to its
 # `SCE_CODEC_FRAME_<SHAPE>_LIST`: the three group shapes' lent decodes, and a
-# reply's lent decode and its encode, which share the reply's list.
-ENTRIES=(chain:decode_into placed:decode_into paired:decode_into reply:decode_into reply:encode)
+# reply's lent decode and its encode, which share the reply's list, and the
+# three writes of a gated list (`Maybe`) generated code makes, held to the
+# list they write.
+ENTRIES=(chain:decode_into placed:decode_into paired:decode_into reply:decode_into reply:encode
+         maybe:fill maybe:insert maybe:set)
 
 AT=""
 while (( $# > 0 )); do
@@ -208,4 +211,4 @@ if (( refused )); then
     echo "codec_frame_probe: a decode's or an encode's frame holds a whole list; it is built in a local and moved" >&2
     exit 1
 fi
-echo "codec_frame_probe: no frame of the four decodes and the encode holds a whole list"
+echo "codec_frame_probe: no frame of the four decodes, the encode and the writes of a gated list holds a whole list"
