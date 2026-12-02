@@ -17251,6 +17251,22 @@ fn cmd_formal(judge: FormalCommand) {
         current_error_format().emit_and_exit(&err, "")
     }
 
+    /// Run a judge with the one report every judge of `formal` is given:
+    /// its lines leave by the error format asked for
+    /// (`crate::formal::models::reported`, SCE_ERROR_CONTRACT.md §10.2).
+    fn judged<T, E>(judge: impl FnOnce(&mut models::Report<'_>) -> Result<T, E>) -> Result<T, E> {
+        let form = match current_error_format() {
+            ErrorFormat::Human => models::ReportForm::Human,
+            ErrorFormat::Json => models::ReportForm::Records,
+        };
+        models::reported(
+            form,
+            &mut |line: &str| out_line(line),
+            &mut |line: &str| eprintln!("{line}"),
+            judge,
+        )
+    }
+
     match judge {
         FormalCommand::Models {
             manifest,
@@ -17268,19 +17284,13 @@ fn cmd_formal(judge: FormalCommand) {
                             .to_string(),
                 });
             }
-            let mut out = |line: &str| out_line(line);
-            let mut detail = |text: &str| eprintln!("{text}");
-            let mut report = models::Report {
-                out: &mut out,
-                detail: &mut detail,
-            };
             let options = models::Options {
                 only: only.as_deref(),
                 shard,
                 resources: crate::formal::tlc::Resources { workers, memory },
                 record,
             };
-            if let Err(err) = models::check(&manifest, &options, &mut report) {
+            if let Err(err) = judged(|report| models::check(&manifest, &options, report)) {
                 leave(err);
             }
         }
@@ -17293,30 +17303,18 @@ fn cmd_formal(judge: FormalCommand) {
             emit_skeleton,
         } => {
             use crate::formal::tlaps;
-            let mut out = |line: &str| out_line(line);
-            let mut detail = |text: &str| eprintln!("{text}");
-            let mut report = models::Report {
-                out: &mut out,
-                detail: &mut detail,
-            };
             let options = tlaps::Options {
                 only: only.as_deref(),
                 budget: tlaps::Budget::of(jobs, memory),
                 record,
                 emit_skeleton: emit_skeleton.as_deref(),
             };
-            if let Err(err) = tlaps::check(&manifest, &options, &mut report) {
+            if let Err(err) = judged(|report| tlaps::check(&manifest, &options, report)) {
                 leave(err);
             }
         }
         FormalCommand::Proofs { manifest } => {
-            let mut out = |line: &str| out_line(line);
-            let mut detail = |text: &str| eprintln!("{text}");
-            let mut report = models::Report {
-                out: &mut out,
-                detail: &mut detail,
-            };
-            if let Err(err) = crate::formal::proofs::check(&manifest, &mut report) {
+            if let Err(err) = judged(|report| crate::formal::proofs::check(&manifest, report)) {
                 leave(err);
             }
         }
@@ -17325,17 +17323,13 @@ fn cmd_formal(judge: FormalCommand) {
             workers,
             memory,
         } => {
-            let mut out = |line: &str| out_line(line);
-            let mut detail = |text: &str| eprintln!("{text}");
-            let mut report = models::Report {
-                out: &mut out,
-                detail: &mut detail,
-            };
-            if let Err(err) = crate::formal::traces::check(
-                &manifest,
-                crate::formal::tlc::Resources { workers, memory },
-                &mut report,
-            ) {
+            if let Err(err) = judged(|report| {
+                crate::formal::traces::check(
+                    &manifest,
+                    crate::formal::tlc::Resources { workers, memory },
+                    report,
+                )
+            }) {
                 leave(err);
             }
         }
@@ -17349,74 +17343,72 @@ fn cmd_formal(judge: FormalCommand) {
             scenarios,
             coverage,
         } => {
-            use crate::formal::{properties as judged, verdicts};
-            let documents = match judged::read(&properties, &exploration) {
+            use crate::formal::{properties as judged_properties, verdicts};
+            let documents = match judged_properties::read(&properties, &exploration) {
                 Ok(documents) => documents,
-                Err(judged::Unread::Document(refused)) => {
+                Err(judged_properties::Unread::Document(refused)) => {
                     current_error_format().emit_and_exit(&*refused, "")
                 }
-                Err(judged::Unread::Formal(err)) => leave(err),
+                Err(judged_properties::Unread::Formal(err)) => leave(err),
             };
-            let mut out = |line: &str| out_line(line);
-            let mut detail = |text: &str| eprintln!("{text}");
-            let mut report = models::Report {
-                out: &mut out,
-                detail: &mut detail,
-            };
-            let judgement = match &recorded {
-                Some(path) => {
-                    let shown = path.display().to_string();
-                    let text = std::fs::read_to_string(path).unwrap_or_else(|e| {
-                        leave(FormalError::Declaration {
-                            manifest: shown.clone(),
-                            problems: vec![format!("cannot be read: {e}")],
-                        })
-                    });
-                    match verdicts::read_record(&text, &verdicts::Digests::of(&documents)) {
-                        Ok(judgement) => {
-                            verdicts::report(&judgement, &mut report);
-                            judgement
-                        }
-                        Err(problems) => leave(FormalError::Declaration {
-                            manifest: shown,
-                            problems,
-                        }),
+            let judging = judged(|report| -> Result<(), FormalError> {
+                let judgement = match &recorded {
+                    Some(path) => {
+                        let shown = path.display().to_string();
+                        let text = std::fs::read_to_string(path).map_err(|e| {
+                            FormalError::Declaration {
+                                manifest: shown.clone(),
+                                problems: vec![format!("cannot be read: {e}")],
+                            }
+                        })?;
+                        let judgement =
+                            verdicts::read_record(&text, &verdicts::Digests::of(&documents))
+                                .map_err(|problems| FormalError::Declaration {
+                                    manifest: shown,
+                                    problems,
+                                })?;
+                        verdicts::report(&judgement, report);
+                        judgement
                     }
+                    None => verdicts::judge(
+                        &documents,
+                        crate::formal::tlc::Resources { workers, memory },
+                        verdicts::Asked { coverage },
+                        report,
+                    )?,
+                };
+                if let Some(dir) = &scenarios {
+                    std::fs::create_dir_all(dir)
+                        .and_then(|()| {
+                            judgement
+                                .scenarios()
+                                .into_iter()
+                                .try_for_each(|(name, run)| {
+                                    std::fs::write(dir.join(name), run.to_json())
+                                })
+                        })
+                        .map_err(|e| FormalError::ToolUnavailable {
+                            tool: "the scenarios' directory".to_string(),
+                            detail: format!("cannot write into {}: {e}", dir.display()),
+                        })?;
                 }
-                None => verdicts::judge(
-                    &documents,
-                    crate::formal::tlc::Resources { workers, memory },
-                    verdicts::Asked { coverage },
-                    &mut report,
-                )
-                .unwrap_or_else(|err| leave(err)),
-            };
-            if let Some(dir) = &scenarios {
-                let written = std::fs::create_dir_all(dir).and_then(|()| {
-                    judgement
-                        .scenarios()
-                        .into_iter()
-                        .try_for_each(|(name, run)| std::fs::write(dir.join(name), run.to_json()))
-                });
-                if let Err(e) = written {
-                    leave(FormalError::ToolUnavailable {
-                        tool: "the scenarios' directory".to_string(),
-                        detail: format!("cannot write into {}: {e}", dir.display()),
-                    });
+                if let Some(path) = &record {
+                    std::fs::write(path, judgement.to_text()).map_err(|e| {
+                        FormalError::ToolUnavailable {
+                            tool: "the record's file".to_string(),
+                            detail: format!("cannot write {}: {e}", path.display()),
+                        }
+                    })?;
                 }
-            }
-            if let Some(path) = &record {
-                std::fs::write(path, judgement.to_text()).unwrap_or_else(|e| {
-                    leave(FormalError::ToolUnavailable {
-                        tool: "the record's file".to_string(),
-                        detail: format!("cannot write {}: {e}", path.display()),
-                    })
-                });
-            }
-            if let Some(err) = judgement.failure(&properties.display().to_string()) {
+                if let Some(err) = judgement.failure(&properties.display().to_string()) {
+                    return Err(err);
+                }
+                (report.out)("every property holds as judged");
+                Ok(())
+            });
+            if let Err(err) = judging {
                 leave(err);
             }
-            out_line("every property holds as judged");
         }
         FormalCommand::Paths {
             properties,
@@ -17450,17 +17442,13 @@ fn cmd_formal(judge: FormalCommand) {
             workers,
             memory,
         } => {
-            let mut out = |line: &str| out_line(line);
-            let mut detail = |text: &str| eprintln!("{text}");
-            let mut report = models::Report {
-                out: &mut out,
-                detail: &mut detail,
-            };
-            if let Err(err) = crate::formal::quantities::check(
-                &manifest,
-                crate::formal::tlc::Resources { workers, memory },
-                &mut report,
-            ) {
+            if let Err(err) = judged(|report| {
+                crate::formal::quantities::check(
+                    &manifest,
+                    crate::formal::tlc::Resources { workers, memory },
+                    report,
+                )
+            }) {
                 leave(err);
             }
         }
@@ -17470,17 +17458,11 @@ fn cmd_formal(judge: FormalCommand) {
             proofs: proofs_path,
         } => {
             use crate::formal::isolation;
-            let mut out = |line: &str| out_line(line);
-            let mut detail = |text: &str| eprintln!("{text}");
-            let mut report = models::Report {
-                out: &mut out,
-                detail: &mut detail,
-            };
             let declared = isolation::Declared {
                 models: models_path,
                 proofs: proofs_path,
             };
-            match isolation::check(Path::new("."), &declared, &ranges, &mut report) {
+            match judged(|report| isolation::check(Path::new("."), &declared, &ranges, report)) {
                 Ok(()) => {}
                 Err(isolation::Failure::Refused(err)) => leave(err),
                 Err(isolation::Failure::Unreadable(detail)) => cli_exit(CliError::Usage {
