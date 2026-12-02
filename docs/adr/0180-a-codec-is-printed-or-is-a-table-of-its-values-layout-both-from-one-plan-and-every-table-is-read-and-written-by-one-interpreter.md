@@ -4,6 +4,16 @@
   ignored, decided rather than asked. Each step is accepted on the criteria of section "Acceptance", which are fixed
   here, before any measurement of this record, in the form of ADR 0168 and ADR 0171: a step that passes them is
   accepted with no further acceptance step; a step that fails one is followed first by the record that repairs it.
+- Step 2 built (2026-12-02): the runtime's `CodecTable` and row forms, `Maybe`, `FrameBytes`, `FrameText`,
+  `FrameSlice`, the sealed `TableLayout`, `TableHook`, `ErasedSink`, the one `decode` and `encode` with `read`,
+  `read_hooked`, `read_in_place`, `write` and `measure`, and the stated layouts of `sce-portable-bytes`' storages,
+  which its typed collections now write through the same functions (`sce_portable_bytes::raw`). Where the text
+  left a shape open the code reads it this way: `decode` is also handed the inputs a nested body or a list's entries
+  are given; an owned table's key carries its profile, one codec at two profiles being two layouts; `write` answers a
+  sink's own refusal as the `CodecError` it converts to; `CodecTable::new` computes the depth, the fewest bytes,
+  whether the value owns an allocation and whether a frame is read into it, rather than being told them; an entry of
+  a list held below its bound and past its capacity is read into the walker's spare place of `SHOWN_ENTRY_BYTES`
+  and dropped there. The pad, chain and variant rows come with steps 3 and 5.
 - Date: 2026-12-02
 - Supersedes: ADR 0155 (a cold codec is a table of its fields, read and written by one walker), which is the Rust
   backend's alone, so it is superseded whole rather than amended for one backend. Its decisions 2 and 3 (a value
