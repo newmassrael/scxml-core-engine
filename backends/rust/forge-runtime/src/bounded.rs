@@ -531,6 +531,18 @@ impl<'a, T, const N: usize, const MAX: usize, const MIN: usize> From<&'a [T; N]>
     }
 }
 
+impl<'a, T, const N: usize, const MAX: usize, const MIN: usize> From<&'a [T; N]>
+    for Bounded<crate::table::FrameSlice<'a, T>, MAX, MIN>
+{
+    /// An array of `N` entries lent as a run (docs/adr/0180, D2), admitted as
+    /// a slice of it is: a byte string of a fixed length at the lent profile
+    /// costs no check.
+    fn from(entries: &'a [T; N]) -> Self {
+        let Bounded(entries) = Bounded::<&'a [T], MAX, MIN>::from(entries);
+        Self(crate::table::FrameSlice::new(entries))
+    }
+}
+
 impl<T, const N: usize, const MAX: usize> From<heapless::Vec<T, N>>
     for Bounded<heapless::Vec<T, N>, MAX>
 {
@@ -1090,6 +1102,14 @@ impl<'f, const MAX: usize, const MIN: usize> Bytes<'f, MAX, MIN> {
     {
         S::store_bytes(self.0).map(Bounded)
     }
+
+    /// These bytes of a frame as the lent profile holds them
+    /// ([`crate::table::FrameBytes`], docs/adr/0180, D2), for the frame's
+    /// lifetime: a view's field put in the value it fills. The bounds carry
+    /// over and nothing is checked.
+    pub fn into_lent(self) -> Bounded<crate::table::FrameBytes<'f>, MAX, MIN> {
+        Bounded(crate::table::FrameSlice::new(self.0))
+    }
 }
 
 impl<'f, const MAX: usize, const MIN: usize> Text<'f, MAX, MIN> {
@@ -1100,6 +1120,12 @@ impl<'f, const MAX: usize, const MIN: usize> Text<'f, MAX, MIN> {
         S: crate::storage::StoresStr<'f, Tag>,
     {
         S::store_str(self.0).map(Bounded)
+    }
+
+    /// This text of a frame as the lent profile holds it, as the bytes'
+    /// [`Bounded::into_lent`] does.
+    pub fn into_lent(self) -> Bounded<crate::table::FrameText<'f>, MAX, MIN> {
+        Bounded(crate::table::FrameText::new(self.0))
     }
 }
 
@@ -2011,5 +2037,21 @@ mod tests {
         let bytes = Bytes::<'_, 4>::new(whole).expect("four bytes");
         assert!(gathered.same_bytes(&bytes));
         assert!(bytes.same_bytes(&gathered));
+    }
+
+    #[test]
+    fn bytes_and_text_lent_to_the_lent_profile_read_as_what_they_borrow() {
+        let frame: &[u8] = &[1, 2, 3];
+        let bytes = Bytes::<'_, 4, 1>::new(frame)
+            .expect("three bytes")
+            .into_lent();
+        assert_eq!(bytes, frame);
+        assert_eq!(bytes.as_slice().as_ptr(), frame.as_ptr());
+        assert_eq!(bytes.len(), 3);
+        let text = Text::<'_, 4>::new("ab").expect("two bytes").into_lent();
+        assert_eq!(text, "ab");
+        assert_eq!(text.as_str(), "ab");
+        let id: Bounded<crate::table::FrameBytes<'_>, 2, 2> = (&[7u8, 8]).into();
+        assert_eq!(id, [7, 8]);
     }
 }

@@ -27,6 +27,10 @@
    growing profile, `{Name}In<Lent<'_, Heap>>`, as a type (`eager_ty`) and as a
    path to its functions (`eager`). #}
 {% set pascal = f.name | to_pascal_case %}
+{# A positional codec's value holds its byte strings and texts as the lent
+   profile does (docs/adr/0180, D2), which a case's slice and text are made
+   into; a CBOR codec's borrowed value holds the slice itself. #}
+{% set lent = not f.cbor and not f.content_line %}
 {% if f.grows %}
 {% set eager_ty = pascal ~ "In<::sce_forge_runtime::codec::Lent<'_, ::sce_forge_runtime::codec::Heap>>" %}
 {% set eager = pascal ~ "In::<::sce_forge_runtime::codec::Lent<'_, ::sce_forge_runtime::codec::Heap>>" %}
@@ -80,10 +84,18 @@
                     .unwrap_or_else(|| panic!("{{ f.name }} case {i}: {{ field.name }} is outside its bound"))
             }),
 {% elif field.bounded and field.type == "bytes" %}
+{% if lent %}
+            {{ field.name | to_snake_case }}: ::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::codec::FrameBytes::new(input_{{ field.name | to_snake_case }}.as_slice()))
+{% else %}
             {{ field.name | to_snake_case }}: ::sce_forge_runtime::codec::Bounded::new(input_{{ field.name | to_snake_case }}.as_slice())
+{% endif %}
                 .unwrap_or_else(|| panic!("{{ f.name }} case {i}: {{ field.name }} is outside its bound")),
 {% elif field.bounded %}
+{% if lent %}
+            {{ field.name | to_snake_case }}: ::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::codec::FrameText::new(input_{{ field.name | to_snake_case }}))
+{% else %}
             {{ field.name | to_snake_case }}: ::sce_forge_runtime::codec::Bounded::new(input_{{ field.name | to_snake_case }})
+{% endif %}
                 .unwrap_or_else(|| panic!("{{ f.name }} case {i}: {{ field.name }} is outside its bound")),
 {% elif field.type == "bytes" and field.optional %}
             {{ field.name | to_snake_case }}: input_{{ field.name | to_snake_case }}.as_deref(),
