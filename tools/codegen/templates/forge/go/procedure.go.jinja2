@@ -44,6 +44,13 @@ import (
 {% endif %}
 	"github.com/newmassrael/sce-forge-runtime/forge"
 )
+{# docs/adr/0174: the check that holds each unit the build names by its path
+   to the document this one was generated against, a declaration of its own
+   after the block, which holds nothing but import specs. #}
+{% for imp in all_imports if imp.extern_check %}
+
+{{ imp.extern_check }}
+{% endfor %}
 
 // ── State and Event constants ───────────────────────────────────
 

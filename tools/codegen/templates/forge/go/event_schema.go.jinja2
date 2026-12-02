@@ -22,6 +22,12 @@ import (
 {% endfor %}
 )
 {% endif %}
+{# docs/adr/0174: the check that holds each unit the build names by its path
+   to the document this one was generated against, after the block. #}
+{% for check in extern_checks %}
+
+{{ check }}
+{% endfor %}
 
 {% if document_digest %}
 // SceDocumentDigest is the digest of the document this unit is generated from

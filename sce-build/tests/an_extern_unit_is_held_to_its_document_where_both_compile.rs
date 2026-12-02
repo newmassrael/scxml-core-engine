@@ -376,12 +376,7 @@ fn a_lane_that_names_no_unit_by_its_path_refuses_the_flag_by_name() {
     let refused = Command::new(codegen())
         .args(["--error-format", "json", "generate"])
         .arg(&algorithm_path)
-        .args([
-            "--language",
-            "go",
-            "--go-module-prefix",
-            "example.com/generated",
-        ])
+        .args(["--language", "swift"])
         .args(["--output-dir", out.as_str(), "--extern", EXTERN])
         .output()
         .expect("run sce-codegen");

@@ -386,6 +386,15 @@ pub struct ImportContext {
     /// [`forge_import_identity`] beside the import line, so no line of the unit
     /// spells the path itself. Empty on every other lane.
     pub module: String,
+    /// The check that holds the unit of an import the build names by its path
+    /// to the document this one was generated against (docs/adr/0174, D2), on
+    /// a lane whose import block holds nothing but imports: Go's, whose
+    /// `import ( ... )` takes import specs alone, so the check is a
+    /// declaration a template writes after the block. Written by
+    /// [`crate::forge::extern_unit::guarded`]. Empty for an import the build
+    /// names no path for, and on every other lane, whose check stands beside
+    /// the import line in [`Self::include_stmt`].
+    pub extern_check: String,
     /// For stateless kinds: the qualified function call expression that replaces
     /// the alias in expressions. E.g., for C++ transform import:
     /// `"SCE::Generated::TransformTemperature::computeTemperature"`.
@@ -1625,8 +1634,6 @@ pub(crate) fn forge_import_identity(
         // `None` here is an internal invariant violation — the explicit
         // message carries the bug's location.
         Language::Go => {
-            let prefix = normalized_go_prefix(options)
-                .expect("resolve_imports must validate go_module_prefix before reaching Go arm");
             // A STATELESS import is reached through the package qualifier in
             // the body of the importing function (`snake.Func(…)`), where an
             // author's local of that name would hide it, so the package is
@@ -1637,12 +1644,24 @@ pub(crate) fn forge_import_identity(
             // author chooses: it keeps the package's name.
             // The path below the module is the package directory
             // `forge_unit_dir` places the imported unit in: the document's
-            // snake-cased name.
+            // snake-cased name. A document whose unit the build names by its
+            // import path (docs/adr/0174, D1) is imported from there, and no
+            // sibling of it is written: the package there is the one the
+            // document's own generation writes, so it declares the same name.
+            let path = match crate::forge::extern_unit::path_of(&options.externs, canonical) {
+                Some(path) => path.to_string(),
+                None => {
+                    let prefix = normalized_go_prefix(options).expect(
+                        "resolve_imports must validate go_module_prefix before reaching Go arm",
+                    );
+                    format!("{prefix}/{snake}")
+                }
+            };
             let (include_stmt, qualifier) = if is_stateful {
-                (format!("\t\"{prefix}/{snake}\""), snake.clone())
+                (go_package_import(&path, &snake), snake.clone())
             } else {
                 let alias = go_package_alias(&snake);
-                (format!("\t{alias} \"{prefix}/{snake}\""), alias)
+                (format!("\t{alias} \"{path}\""), alias)
             };
             ImportIdentity {
                 include_stmt,
@@ -1694,6 +1713,20 @@ fn c_family_include(options: &crate::ForgeCompileOptions, canonical: &str, snake
     match crate::forge::extern_unit::path_of(&options.externs, canonical) {
         Some(header) => format!("#include \"{header}\""),
         None => format!("#include \"{snake}.h\""),
+    }
+}
+
+/// The Go import spec of the package at `path`, the unit of an imported
+/// document, under `name`, the name every reference to the package is
+/// qualified by: bare when the path's last element is that name, as the
+/// sibling's `<module>/<snake>` is, and under the name otherwise, since a
+/// path the build names (docs/adr/0174, D1) may end in any element while the
+/// package keeps the name its own generation gave it.
+fn go_package_import(path: &str, name: &str) -> String {
+    if path.rsplit('/').next() == Some(name) {
+        format!("\t\"{path}\"")
+    } else {
+        format!("\t{name} \"{path}\"")
     }
 }
 
@@ -1920,6 +1953,7 @@ fn resolve_single_import(
         member_type: id.member_type,
         namespace: id.namespace,
         module: id.module,
+        extern_check: String::new(),
         qualified_call: String::new(),
         param_types: Vec::new(),
         ret_type: None,
@@ -3613,6 +3647,17 @@ fn render_lookup(
         "lookup_enum_imports".into(),
         serde_json::json!(lookup_enum_imports),
     );
+    // docs/adr/0174, D2: the check of each of those enums whose unit the build
+    // names by its path, which the Go table writes after its import block.
+    let lookup_enum_checks: Vec<String> = imports
+        .iter()
+        .filter(|i| i.kind == "enum" && !i.extern_check.is_empty())
+        .map(|i| i.extern_check.clone())
+        .collect();
+    ctx.insert(
+        "lookup_enum_checks".into(),
+        serde_json::json!(lookup_enum_checks),
+    );
     ctx.insert("keys_literal".into(), serde_json::json!(keys_literal));
     ctx.insert("values_literal".into(), serde_json::json!(values_literal));
     ctx.insert("n".into(), m.entries.len().into());
@@ -5012,6 +5057,14 @@ fn render_event_schema(
         .iter()
         .map(|i| i.include_stmt.clone())
         .collect();
+    // docs/adr/0174, D2: the check of each import above whose unit the build
+    // names by its path, which a Go unit writes after its import block
+    // ([`ImportContext::extern_check`]); empty on every other lane.
+    let extern_checks: Vec<String> = type_imports
+        .iter()
+        .filter(|i| !i.extern_check.is_empty())
+        .map(|i| i.extern_check.clone())
+        .collect();
 
     let mut ctx = l.base_context(&m.name);
     ctx.insert("payload_struct_name".into(), payload_struct_name.into());
@@ -5286,6 +5339,7 @@ fn render_event_schema(
         serde_json::json!(kotlin_type_imports),
     );
     ctx.insert("go_type_imports".into(), serde_json::json!(go_type_imports));
+    ctx.insert("extern_checks".into(), serde_json::json!(extern_checks));
     ctx.insert(
         "python_type_imports".into(),
         serde_json::json!(python_type_imports),
@@ -5783,6 +5837,12 @@ fn render_union_go(
         std::collections::BTreeMap::new();
     let mut cases = Vec::with_capacity(unit.cases.len());
     let mut uses: Vec<String> = vec![tag.include_stmt.trim().to_string()];
+    // docs/adr/0174, D2: the check of each import a line above names whose
+    // unit the build names by its path, written after the import block.
+    let mut checks: Vec<String> = Vec::new();
+    if !tag.extern_check.is_empty() {
+        checks.push(tag.extern_check.clone());
+    }
     for (variant, record) in &unit.cases {
         let variant = variant.as_str();
         let ident = go_case_ident(variant);
@@ -5810,6 +5870,9 @@ fn render_union_go(
             if !uses.contains(&line) {
                 uses.push(line);
             }
+            if !import.extern_check.is_empty() && !checks.contains(&import.extern_check) {
+                checks.push(import.extern_check.clone());
+            }
         }
         cases.push(serde_json::json!({
             "variant": variant,
@@ -5834,6 +5897,7 @@ fn render_union_go(
     ctx.insert("kind_method".into(), GO_UNION_KIND.into());
     ctx.insert("tag_member".into(), GO_UNION_TAG.into());
     ctx.insert("go_type_imports".into(), serde_json::json!(uses));
+    ctx.insert("extern_checks".into(), serde_json::json!(checks));
     ctx.insert("cases".into(), serde_json::json!(cases));
     l.render(env, "union", ctx)
 }
@@ -56011,6 +56075,7 @@ mod tests {
             member_type: String::new(),
             namespace: String::new(),
             module: String::new(),
+            extern_check: String::new(),
             qualified_call: String::new(),
             param_types: Vec::new(),
             ret_type: None,
@@ -56967,6 +57032,7 @@ mod tests {
                 member_type: String::new(),
                 namespace: String::new(),
                 module: String::new(),
+                extern_check: String::new(),
                 qualified_call: String::new(),
                 param_types: Vec::new(),
                 ret_type: None,
@@ -57052,6 +57118,7 @@ mod tests {
                 member_type: String::new(),
                 namespace: String::new(),
                 module: String::new(),
+                extern_check: String::new(),
                 qualified_call: String::new(),
                 param_types: Vec::new(),
                 ret_type: None,

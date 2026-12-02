@@ -34,9 +34,9 @@ use crate::import_closure::{Role, Unit, UnitKind};
 pub const RECORD: &str = "docs/adr/0174";
 
 /// The lanes whose import line names an extern unit by its path. Every other lane refuses a
-/// mapping ([`check`]) until its landing gives its own spelling: a Kotlin package, a Go
-/// import path, a Python module and a Swift module each have one of their own.
-pub const LANES: &[Language] = &[Language::Rust, Language::C11, Language::Cpp];
+/// mapping ([`check`]) until its landing gives its own spelling: a Kotlin package, a
+/// Python module and a Swift module each have one of their own.
+pub const LANES: &[Language] = &[Language::Rust, Language::C11, Language::Cpp, Language::Go];
 
 /// One `--extern <document>=<path>`, split at its first `=`.
 pub fn parse_flag(text: &str) -> Result<(String, String), String> {
@@ -186,20 +186,46 @@ pub fn written_elsewhere(externs: &BTreeMap<String, String>, unit: &Unit) -> boo
         && path_of(externs, &unit.name).is_some()
 }
 
-/// The import line `statement` of the document `document`, whose unit is the one at `path`,
-/// with the assertion that holds the unit there to the document this one was generated
-/// against: its digest, `digest`, is the constant the unit carries. A unit generated from
-/// another revision of the document does not compile against this one, and the message names
-/// the document, the path and the digest expected.
-pub fn guarded(statement: &str, lang: Language, document: &str, path: &str, digest: u64) -> String {
+/// What an importer writes for an imported document whose unit lives at a path the build
+/// names: the import line, and the check that holds the unit there to the document the
+/// importer was generated against ([`guarded`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Guarded {
+    /// The import line, followed by the check on a lane where the check may stand beside
+    /// it: an item after a Rust `use`, a static assertion after a C or C++ `#include`.
+    pub include_stmt: String,
+    /// The check on a lane whose import block holds nothing but imports, written after the
+    /// block: a Go declaration, after `import ( ... )`. Empty on every other lane.
+    pub extern_check: String,
+}
+
+/// The import line `statement` of the document `document`, whose unit is the one at `path`
+/// and is named `qualifier` where the importer reads it, with the check that holds the unit
+/// there to the document this one was generated against: its digest, `digest`, is the
+/// constant the unit carries. A unit generated from another revision of the document does
+/// not compile against this one. Where the compiler can say why, its message names the
+/// document, the path and the digest expected; where it can only point at a line (Go), a
+/// comment on that line says it.
+pub fn guarded(
+    statement: &str,
+    qualifier: &str,
+    lang: Language,
+    document: &str,
+    path: &str,
+    digest: u64,
+) -> Guarded {
     let expected = super::document_digest::literal(digest);
+    let beside = |include_stmt: String| Guarded {
+        include_stmt,
+        extern_check: String::new(),
+    };
     match lang {
-        Language::Rust => format!(
+        Language::Rust => beside(format!(
             "{statement}\nconst _: () = assert!(\n    {path}::SCE_DOCUMENT_DIGEST == {expected},\n    \
              \"{path} is not the unit of {document} this unit was generated against: its \
              SCE_DOCUMENT_DIGEST is not {expected}; generate both from one revision of \
              {document} ({RECORD})\"\n);"
-        ),
+        )),
         Language::C11 | Language::Cpp => {
             let name = super::document_digest::c_macro(document);
             let assertion = if matches!(lang, Language::C11) {
@@ -207,13 +233,30 @@ pub fn guarded(statement: &str, lang: Language, document: &str, path: &str, dige
             } else {
                 "static_assert"
             };
-            format!(
+            beside(format!(
                 "{statement}\n{assertion}({name} == {expected}ULL, \"{path} is not the unit of \
                  {document} this unit was generated against: its {name} is not {expected}; \
                  generate both from one revision of {document} ({RECORD})\");"
-            )
+            ))
         }
-        Language::Go | Language::Kotlin | Language::Python | Language::Swift => statement.to_string(),
+        // Go has no assertion of a constant, but an index of an array is checked as it
+        // compiles: the exclusive or of the two digests is zero, the one index `[1]struct{}`
+        // has, only where they are one. A blank function is never called, so the check costs
+        // the program nothing, as the generated-code checks of `stringer` do.
+        Language::Go => Guarded {
+            include_stmt: statement.to_string(),
+            extern_check: format!(
+                "// {path} is the unit of {document} this unit was generated against only while\n\
+                 // its SceDocumentDigest is {expected}: the index below is out of range\n\
+                 // otherwise, and the build stops here. Generate both from one revision of\n\
+                 // {document} ({RECORD}).\n\
+                 func _() {{\n\
+                 \tvar x [1]struct{{}}\n\
+                 \t_ = x[{qualifier}.SceDocumentDigest^{expected}]\n\
+                 }}"
+            ),
+        },
+        Language::Kotlin | Language::Python | Language::Swift => beside(statement.to_string()),
     }
 }
 
@@ -222,7 +265,8 @@ fn path_fault(lang: Language, path: &str) -> Option<&'static str> {
     match lang {
         Language::Rust => rust_path_fault(path),
         Language::C11 | Language::Cpp => header_fault(path),
-        Language::Go | Language::Kotlin | Language::Python | Language::Swift => None,
+        Language::Go => go_import_path_fault(path),
+        Language::Kotlin | Language::Python | Language::Swift => None,
     }
 }
 
@@ -301,6 +345,33 @@ fn header_fault(path: &str) -> Option<&'static str> {
     }
     if path.split('/').any(str::is_empty) {
         return Some("a component between `/` is empty");
+    }
+    None
+}
+
+/// Why `path` is not a Go import path: elements between `/`, none empty, none `.` or `..`,
+/// none ending in a dot, each of letters, digits and `-._~+` (the import path rule of
+/// `golang.org/x/mod/module`).
+fn go_import_path_fault(path: &str) -> Option<&'static str> {
+    if path.is_empty() {
+        return Some("it names no package");
+    }
+    for element in path.split('/') {
+        if element.is_empty() {
+            return Some("an element between `/` is empty");
+        }
+        if element == "." || element == ".." {
+            return Some("an element is `.` or `..`, which no import path holds");
+        }
+        if element.ends_with('.') {
+            return Some("an element ends in a dot");
+        }
+        if !element
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_' | '~' | '+'))
+        {
+            return Some("an element holds a character other than a letter, a digit or `-._~+`");
+        }
     }
     None
 }
@@ -393,19 +464,16 @@ mod tests {
     #[test]
     fn a_lane_that_spells_no_path_refuses_the_mapping_by_name() {
         let named = externs(&[("what_am_i", "::codecs::what_am_i")]);
-        for lang in [
-            Language::Go,
-            Language::Kotlin,
-            Language::Python,
-            Language::Swift,
-        ] {
+        for lang in [Language::Kotlin, Language::Python, Language::Swift] {
             let Err(GenerateError::UnsupportedFeature { detail, .. }) = check(&named, lang) else {
                 panic!("the {lang:?} lane takes a mapping it cannot spell");
             };
             assert!(detail.contains(RECORD), "{detail}");
         }
         assert!(check(&named, Language::Rust).is_ok());
-        assert!(check(&BTreeMap::new(), Language::Go).is_ok());
+        assert!(check(&BTreeMap::new(), Language::Kotlin).is_ok());
+        let package = externs(&[("what_am_i", "example.com/kinds/what_am_i")]);
+        assert!(check(&package, Language::Go).is_ok());
         let header = externs(&[("what_am_i", "codecs/what_am_i.h")]);
         assert!(check(&header, Language::C11).is_ok());
         assert!(check(&header, Language::Cpp).is_ok());
@@ -440,11 +508,14 @@ mod tests {
     fn a_c_import_is_held_to_the_digest_of_its_document() {
         let c = guarded(
             "#include \"codecs/what_am_i.h\"",
+            "what_am_i",
             Language::C11,
             "what_am_i",
             "codecs/what_am_i.h",
             0xab,
         );
+        assert_eq!(c.extern_check, "");
+        let c = c.include_stmt;
         assert!(
             c.starts_with(
                 "#include \"codecs/what_am_i.h\"\n_Static_assert(SCE_DOCUMENT_DIGEST_WHAT_AM_I \
@@ -454,16 +525,81 @@ mod tests {
         );
         let cpp = guarded(
             "#include \"codecs/what_am_i.h\"",
+            "SCE::Generated::WhatAmI",
             Language::Cpp,
             "what_am_i",
             "codecs/what_am_i.h",
             0xab,
-        );
+        )
+        .include_stmt;
         assert!(
             cpp.contains(
                 "\nstatic_assert(SCE_DOCUMENT_DIGEST_WHAT_AM_I == 0x00000000000000abULL, "
             ),
             "{cpp}"
+        );
+    }
+
+    #[test]
+    fn a_go_path_is_elements_between_slashes() {
+        for good in [
+            "example.com/kinds/what_am_i",
+            "what_am_i",
+            "example.com/v2/what-am_i~x+y",
+            "gopkg.in/kinds.v1",
+        ] {
+            assert_eq!(go_import_path_fault(good), None, "{good}");
+        }
+        for bad in [
+            "",
+            "/kinds/what_am_i",
+            "kinds/",
+            "kinds//what_am_i",
+            "kinds/./what_am_i",
+            "kinds/../what_am_i",
+            "kinds./what_am_i",
+            "kinds/what am i",
+            "kinds/what\"am_i",
+            "::kinds::what_am_i",
+        ] {
+            assert!(go_import_path_fault(bad).is_some(), "{bad}");
+        }
+        let malformed = externs(&[("what_am_i", "kinds//what_am_i")]);
+        assert!(matches!(
+            check(&malformed, Language::Go),
+            Err(GenerateError::ExternPathMalformed { .. })
+        ));
+    }
+
+    #[test]
+    fn a_go_import_is_held_to_the_digest_of_its_document_after_its_block() {
+        let guard = guarded(
+            "\tsce_what_am_i \"example.com/kinds/what_am_i\"",
+            "sce_what_am_i",
+            Language::Go,
+            "what_am_i",
+            "example.com/kinds/what_am_i",
+            0xab,
+        );
+        // The import spec alone stays in the block, which holds nothing else.
+        assert_eq!(
+            guard.include_stmt,
+            "\tsce_what_am_i \"example.com/kinds/what_am_i\""
+        );
+        assert!(
+            guard.extern_check.ends_with(
+                "func _() {\n\tvar x [1]struct{}\n\t_ = x[sce_what_am_i.SceDocumentDigest^\
+                 0x00000000000000ab]\n}"
+            ),
+            "{}",
+            guard.extern_check
+        );
+        assert!(
+            guard
+                .extern_check
+                .contains("Generate both from one revision of\n// what_am_i (docs/adr/0174)"),
+            "{}",
+            guard.extern_check
         );
     }
 
@@ -569,11 +705,14 @@ mod tests {
     fn a_rust_import_is_held_to_the_digest_of_its_document() {
         let line = guarded(
             "use ::codecs::what_am_i;",
+            "what_am_i",
             Language::Rust,
             "what_am_i",
             "::codecs::what_am_i",
             0xab,
         );
+        assert_eq!(line.extern_check, "");
+        let line = line.include_stmt;
         assert!(line.starts_with("use ::codecs::what_am_i;\n"), "{line}");
         assert!(
             line.contains("::codecs::what_am_i::SCE_DOCUMENT_DIGEST == 0x00000000000000ab"),
