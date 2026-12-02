@@ -11457,6 +11457,13 @@ mod tests {
     /// eventless transition, and one whose `<final>` is a child of a compound
     /// state. Red if the class stops taking any of them, or the walk stops being
     /// printed over the tables' machine's loop.
+    ///
+    /// The raise is a transition's content, which the microstep of the event it
+    /// raises does not run again. A raise in the `<onentry>` of the state that
+    /// event's transition leaves is counted again for that microstep, since the
+    /// queue bound counts the entry content of every state below a transition's
+    /// domain (`InternalQueueBound`, docs/adr/0076): the event then leads back
+    /// to itself, no depth is proven, and the class refuses the document.
     #[test]
     fn c11_prints_a_document_of_the_class_as_a_walk_over_its_tables_machine() {
         let walked = [
@@ -11464,10 +11471,10 @@ mod tests {
                 "a raise",
                 r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" initial="a" datamodel="null">
   <state id="a">
-    <onentry><raise event="go"/></onentry>
-    <transition event="go" target="b"/>
+    <transition event="start" target="b"><raise event="go"/></transition>
   </state>
-  <state id="b"/>
+  <state id="b"><transition event="go" target="c"/></state>
+  <state id="c"/>
 </scxml>"#,
                 "case BRAKE_EVENT_GO:",
             ),
