@@ -46,7 +46,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{Expr, ExprKind, Stmt};
-use crate::model::{Action, Invoke, SCXMLModel, State};
+use crate::model::{Action, ContentBlock, Invoke, SCXMLModel, State};
 
 /// How much of a document has been read into a scope.
 ///
@@ -147,8 +147,9 @@ impl DocumentScope {
                 scope.declare_chunk(&script.content);
             }
         }
+        let blocks = model.content_blocks();
         for state in model.states.values() {
-            scope.absorb_state(state, stage);
+            scope.absorb_state(state, &blocks, stage);
         }
         scope
     }
@@ -235,7 +236,11 @@ impl DocumentScope {
         )
     }
 
-    fn absorb_state(&mut self, state: &State, stage: ScopeStage) {
+    /// The names `state` declares and, from `stage` on, writes: in its
+    /// transitions' content and in that of its eventless sites among `blocks`,
+    /// a `<history>`'s default transition at the history's parent
+    /// ([`SCXMLModel::content_blocks`]).
+    fn absorb_state(&mut self, state: &State, blocks: &[ContentBlock<'_>], stage: ScopeStage) {
         for var in &state.datamodel {
             self.declare(&var.id);
         }
@@ -247,20 +252,13 @@ impl DocumentScope {
                 self.absorb_action(action, stage);
             }
         }
-        for block in state
-            .on_entry_blocks
+        for block in blocks
             .iter()
-            .chain(state.on_exit_blocks.iter())
+            .filter(|block| block.state == state.id && block.site.is_eventless())
         {
-            for action in block {
+            for action in block.actions() {
                 self.absorb_action(action, stage);
             }
-        }
-        for action in &state.initial_transition_actions {
-            self.absorb_action(action, stage);
-        }
-        for action in &state.initial_history_default_actions {
-            self.absorb_action(action, stage);
         }
         if stage < ScopeStage::Everything {
             return;

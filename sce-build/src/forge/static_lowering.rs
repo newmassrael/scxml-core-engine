@@ -11156,25 +11156,14 @@ pub fn lower(
     for state in model.states.values_mut() {
         let plain_ctx = lowering_ctx(&scope, target, machine, &no_payload, &enums, &map_units);
         let plain_renames = renames(&names, None, target);
-        for block in state
-            .on_entry_blocks
-            .iter_mut()
-            .chain(state.on_exit_blocks.iter_mut())
-        {
-            lower_actions(block, &plain_ctx, &plain_renames, &rewrites)?;
+        // The state's eventless content, which no event's payload is in scope
+        // of: its `<onentry>`s, `<onexit>`s, `<initial>` and the default
+        // transition of each `<history>` it holds.
+        for mut block in crate::model::state_content_blocks_mut(state, &mut model.history_states) {
+            if block.site.is_eventless() {
+                lower_actions(block.actions(), &plain_ctx, &plain_renames, &rewrites)?;
+            }
         }
-        lower_actions(
-            &mut state.initial_transition_actions,
-            &plain_ctx,
-            &plain_renames,
-            &rewrites,
-        )?;
-        lower_actions(
-            &mut state.initial_history_default_actions,
-            &plain_ctx,
-            &plain_renames,
-            &rewrites,
-        )?;
         // An invoke the host runs evaluates its request when it starts, at
         // the state's entry, where no event's payload is in scope. The names of
         // its `namelist` are params like any other: one list, folded in first.
@@ -15661,19 +15650,12 @@ impl StaticTarget for CppTarget {
         })
     }
     fn unsupported(&self, model: &SCXMLModel, _scope: &StaticScope) -> Option<String> {
+        // Every block of content, a `<history>`'s default transition at the
+        // history's parent, as each state is read.
+        let blocks = model.content_blocks();
         for state in model.states.values() {
-            let blocks = state
-                .on_entry_blocks
-                .iter()
-                .chain(&state.on_exit_blocks)
-                .map(Vec::as_slice)
-                .chain([
-                    state.initial_transition_actions.as_slice(),
-                    state.initial_history_default_actions.as_slice(),
-                ])
-                .chain(state.transitions.iter().map(|t| t.actions.as_slice()));
-            for block in blocks {
-                if let Some(found) = Self::unlowered_action(block) {
+            for block in blocks.iter().filter(|block| block.state == state.id) {
+                if let Some(found) = Self::unlowered_action(block.actions()) {
                     return Some(found);
                 }
             }
@@ -17541,19 +17523,12 @@ impl StaticTarget for GoTarget<'_> {
                 field.id
             ));
         }
+        // Every block of content, a `<history>`'s default transition at the
+        // history's parent, as each state is read.
+        let blocks = model.content_blocks();
         for state in model.states.values() {
-            let blocks = state
-                .on_entry_blocks
-                .iter()
-                .chain(&state.on_exit_blocks)
-                .map(Vec::as_slice)
-                .chain([
-                    state.initial_transition_actions.as_slice(),
-                    state.initial_history_default_actions.as_slice(),
-                ])
-                .chain(state.transitions.iter().map(|t| t.actions.as_slice()));
-            for block in blocks {
-                if let Some(found) = Self::unlowered_action(block) {
+            for block in blocks.iter().filter(|block| block.state == state.id) {
+                if let Some(found) = Self::unlowered_action(block.actions()) {
                     return Some(found);
                 }
             }
@@ -19039,19 +19014,12 @@ impl StaticTarget for PythonTarget {
                 field.id
             ));
         }
+        // Every block of content, a `<history>`'s default transition at the
+        // history's parent, as each state is read.
+        let blocks = model.content_blocks();
         for state in model.states.values() {
-            let blocks = state
-                .on_entry_blocks
-                .iter()
-                .chain(&state.on_exit_blocks)
-                .map(Vec::as_slice)
-                .chain([
-                    state.initial_transition_actions.as_slice(),
-                    state.initial_history_default_actions.as_slice(),
-                ])
-                .chain(state.transitions.iter().map(|t| t.actions.as_slice()));
-            for block in blocks {
-                if let Some(found) = Self::unlowered_action(block) {
+            for block in blocks.iter().filter(|block| block.state == state.id) {
+                if let Some(found) = Self::unlowered_action(block.actions()) {
                     return Some(found);
                 }
             }
@@ -22068,19 +22036,12 @@ impl StaticTarget for CTarget {
         if !model.global_scripts.is_empty() {
             return Some("a <script>".to_string());
         }
+        // Every block of content, a `<history>`'s default transition at the
+        // history's parent, as each state is read.
+        let blocks = model.content_blocks();
         for state in model.states.values() {
-            let blocks = state
-                .on_entry_blocks
-                .iter()
-                .chain(&state.on_exit_blocks)
-                .map(Vec::as_slice)
-                .chain([
-                    state.initial_transition_actions.as_slice(),
-                    state.initial_history_default_actions.as_slice(),
-                ])
-                .chain(state.transitions.iter().map(|t| t.actions.as_slice()));
-            for block in blocks {
-                if let Some(found) = Self::unlowered_action(block) {
+            for block in blocks.iter().filter(|block| block.state == state.id) {
+                if let Some(found) = Self::unlowered_action(block.actions()) {
                     return Some(found);
                 }
             }
@@ -25344,19 +25305,12 @@ impl StaticTarget for SwiftTarget {
         // holds at any depth passes through, each being a document of its own; the gate
         // asks nothing of it again (docs/adr/0086, section 7.3). A field that may be
         // absent is `T?` over whatever its element is held in, a byte string included.
+        // Every block of content, a `<history>`'s default transition at the
+        // history's parent, as each state is read.
+        let blocks = model.content_blocks();
         for state in model.states.values() {
-            let blocks = state
-                .on_entry_blocks
-                .iter()
-                .chain(&state.on_exit_blocks)
-                .map(Vec::as_slice)
-                .chain([
-                    state.initial_transition_actions.as_slice(),
-                    state.initial_history_default_actions.as_slice(),
-                ])
-                .chain(state.transitions.iter().map(|t| t.actions.as_slice()));
-            for block in blocks {
-                if let Some(found) = Self::unlowered_action(block) {
+            for block in blocks.iter().filter(|block| block.state == state.id) {
+                if let Some(found) = Self::unlowered_action(block.actions()) {
                     return Some(found);
                 }
             }
@@ -26724,13 +26678,8 @@ fn max_if_ordinal(model: &SCXMLModel) -> u32 {
             }
         });
     };
-    for state in model.states.values() {
-        for block in state.executable_blocks() {
-            block.iter().for_each(&mut note);
-        }
-    }
-    for history in model.history_states.values() {
-        history.default_actions.iter().for_each(&mut note);
+    for block in model.content_blocks() {
+        block.actions().iter().for_each(&mut note);
     }
     largest
 }
@@ -26747,13 +26696,8 @@ fn rendered_templates(model: &SCXMLModel) -> BTreeSet<String> {
             }
         });
     };
-    for state in model.states.values() {
-        for block in state.executable_blocks() {
-            block.iter().for_each(&mut note);
-        }
-    }
-    for history in model.history_states.values() {
-        history.default_actions.iter().for_each(&mut note);
+    for block in model.content_blocks() {
+        block.actions().iter().for_each(&mut note);
     }
     aliases
 }

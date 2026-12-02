@@ -2191,27 +2191,15 @@ fn first_unlowerable_native_cond(model: &SCXMLModel, language: &str) -> Option<U
             .map(|(_, owner)| (cond.to_string(), (*owner).to_string()))
     }
 
-    let mut states: Vec<&crate::model::State> = model.states.values().collect();
-    states.sort_by_key(|s| s.document_order);
-    for state in states {
-        for transition in &state.transitions {
+    // Every block of content, a `<history>`'s default transition at the
+    // history's parent, and the guard of each transition.
+    for block in model.content_blocks_in_document_order() {
+        if let Some(transition) = block.transition() {
             if let Some((cond, owner)) = unlowerable(&transition.cond, language) {
                 return Some((cond, owner, transition.source_location.clone()));
             }
-            if let Some(hit) = scan_actions(&transition.actions, language) {
-                return Some(hit);
-            }
         }
-        for block in state
-            .on_entry_blocks
-            .iter()
-            .chain(state.on_exit_blocks.iter())
-        {
-            if let Some(hit) = scan_actions(block, language) {
-                return Some(hit);
-            }
-        }
-        if let Some(hit) = scan_actions(&state.initial_transition_actions, language) {
+        if let Some(hit) = scan_actions(block.actions(), language) {
             return Some(hit);
         }
     }
@@ -2431,22 +2419,11 @@ fn first_silently_folded_cond(model: &SCXMLModel) -> Option<UnlowerableCond> {
         None
     }
 
-    let mut states: Vec<&crate::model::State> = model.states.values().collect();
-    states.sort_by_key(|s| s.document_order);
-    for state in states {
-        for transition in &state.transitions {
-            if let Some(hit) = scan_actions(&transition.actions, model) {
-                return Some(hit);
-            }
-        }
-        for block in state
-            .on_entry_blocks
-            .iter()
-            .chain(state.on_exit_blocks.iter())
-        {
-            if let Some(hit) = scan_actions(block, model) {
-                return Some(hit);
-            }
+    // Every block of content, the `<initial>`'s and each `<history>`'s
+    // default transition's included.
+    for block in model.content_blocks_in_document_order() {
+        if let Some(hit) = scan_actions(block.actions(), model) {
+            return Some(hit);
         }
     }
     None
@@ -2529,24 +2506,10 @@ fn first_unlowerable_native_script(
         None
     }
 
-    let mut states: Vec<&crate::model::State> = model.states.values().collect();
-    states.sort_by_key(|s| s.document_order);
-    for state in states {
-        for transition in &state.transitions {
-            if let Some(hit) = scan(&transition.actions, language) {
-                return Some(hit);
-            }
-        }
-        for block in state
-            .on_entry_blocks
-            .iter()
-            .chain(state.on_exit_blocks.iter())
-        {
-            if let Some(hit) = scan(block, language) {
-                return Some(hit);
-            }
-        }
-        if let Some(hit) = scan(&state.initial_transition_actions, language) {
+    // Every block of content, a `<history>`'s default transition at the
+    // history's parent.
+    for block in model.content_blocks_in_document_order() {
+        if let Some(hit) = scan(block.actions(), language) {
             return Some(hit);
         }
     }
@@ -6197,7 +6160,8 @@ fn swift_host_invoke_unlowered(
 /// (`native_action::guard_payload`), and Swift has none. Named with the argument and
 /// where the document wrote the action.
 fn first_swift_unlowered_host_argument(
-    state: &crate::model::State,
+    blocks: &[crate::model::ContentBlock<'_>],
+    state: &str,
 ) -> Option<(String, Option<crate::forge::error::SourceLocation>)> {
     fn walk(
         actions: &[crate::model::Action],
@@ -6227,19 +6191,10 @@ fn first_swift_unlowered_host_argument(
         }
         None
     }
-    let blocks = state
-        .on_entry_blocks
+    blocks
         .iter()
-        .chain(state.on_exit_blocks.iter())
-        .map(Vec::as_slice)
-        .chain(std::iter::once(state.initial_transition_actions.as_slice()))
-        .chain(
-            state
-                .transitions
-                .iter()
-                .map(|transition| transition.actions.as_slice()),
-        );
-    blocks.into_iter().find_map(walk)
+        .filter(|block| block.state == state)
+        .find_map(|block| walk(block.actions()))
 }
 
 /// What of an `<invoke srcexpr>` the Swift templates do not lower yet, in the words the
@@ -6423,6 +6378,7 @@ fn reject_swift_unsupported_features(model: &SCXMLModel) -> Result<(), GenerateE
         crate::model::Datamodel::SceStatic => (true, false),
         crate::model::Datamodel::EcmaScript => (false, true),
     };
+    let blocks = model.content_blocks();
     let mut states: Vec<&crate::model::State> = model.states.values().collect();
     states.sort_by_key(|state| state.document_order);
     for state in states {
@@ -6443,7 +6399,7 @@ fn reject_swift_unsupported_features(model: &SCXMLModel) -> Result<(), GenerateE
         if is_static {
             // The host call is rendered before the static lowering judges the rest, so an
             // argument it cannot spell is named here, where a renderer has not run.
-            if let Some((what, at)) = first_swift_unlowered_host_argument(state) {
+            if let Some((what, at)) = first_swift_unlowered_host_argument(&blocks, &state.id) {
                 return Err(swift_unsupported(what, at));
             }
             continue;
@@ -6479,14 +6435,19 @@ fn reject_swift_unsupported_features(model: &SCXMLModel) -> Result<(), GenerateE
                 ));
             }
         }
-        let blocks = state
-            .on_entry_blocks
-            .iter()
-            .chain(state.on_exit_blocks.iter())
-            .map(Vec::as_slice)
-            .chain(std::iter::once(state.initial_transition_actions.as_slice()));
-        for block in blocks {
-            if let Some((what, at)) = first_unlowered_swift_action(block, is_ecma) {
+        // The state's own eventless content; a `<history>`'s default
+        // transition is refused whole below.
+        let own = blocks.iter().filter(|block| {
+            block.state == state.id
+                && matches!(
+                    block.site,
+                    crate::model::ContentSite::Entry(_)
+                        | crate::model::ContentSite::Exit(_)
+                        | crate::model::ContentSite::Initial
+                )
+        });
+        for block in own {
+            if let Some((what, at)) = first_unlowered_swift_action(block.actions(), is_ecma) {
                 return Err(swift_unsupported(
                     format!("{what} in state '{}'", state.id),
                     at.or_else(|| state.source_location.clone()),
@@ -6943,20 +6904,20 @@ fn reject_python_unsupported_features(model: &SCXMLModel) -> Result<(), Generate
         Ok(())
     }
     let static_model = model.datamodel == crate::model::Datamodel::SceStatic;
-    for (state_id, state) in &model.states {
-        for block in &state.on_entry_blocks {
-            check_actions(block, &format!("onentry of `{state_id}`"), static_model)?;
-        }
-        for block in &state.on_exit_blocks {
-            check_actions(block, &format!("onexit of `{state_id}`"), static_model)?;
-        }
-        for transition in &state.transitions {
-            check_actions(
-                &transition.actions,
-                &format!("transition from `{state_id}`"),
-                static_model,
-            )?;
-        }
+    // Every block of content, the `<initial>`'s and each `<history>`'s
+    // default transition's included.
+    for block in model.content_blocks() {
+        let state_id = block.state;
+        let context = match block.site {
+            crate::model::ContentSite::Entry(_) => format!("onentry of `{state_id}`"),
+            crate::model::ContentSite::Exit(_) => format!("onexit of `{state_id}`"),
+            crate::model::ContentSite::Initial => format!("initial transition of `{state_id}`"),
+            crate::model::ContentSite::HistoryDefault(history) => {
+                format!("default transition of history `{history}` of `{state_id}`")
+            }
+            crate::model::ContentSite::Transition(_) => format!("transition from `{state_id}`"),
+        };
+        check_actions(block.actions(), &context, static_model)?;
     }
     Ok(())
 }

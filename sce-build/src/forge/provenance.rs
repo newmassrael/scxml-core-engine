@@ -93,24 +93,16 @@ pub fn validate_emission_provenance(
                 return Err(emit(scxml_path, "<transition>", &pinned));
             }
         }
+    }
 
-        // 4. Per-action provenance — flat first-level walk over the
-        //    state's executable-content blocks (on_entry, on_exit,
-        //    initial transition actions, and per-transition actions).
-        //    Nested if/foreach bodies hold their own per-action
-        //    records; the walker recurses through them too so the
-        //    populate gap is caught wherever it occurs.
-        for block in state
-            .on_entry_blocks
-            .iter()
-            .chain(state.on_exit_blocks.iter())
-        {
-            check_action_block(block, state_id, scxml_path)?;
-        }
-        check_action_block(&state.initial_transition_actions, state_id, scxml_path)?;
-        for trans in &state.transitions {
-            check_action_block(&trans.actions, state_id, scxml_path)?;
-        }
+    // 4. Per-action provenance — flat first-level walk over every block of
+    //    executable content (on_entry, on_exit, initial transition actions,
+    //    each history's default transition, and per-transition actions).
+    //    Nested if/foreach bodies hold their own per-action records; the
+    //    walker recurses through them too so the populate gap is caught
+    //    wherever it occurs.
+    for block in model.content_blocks() {
+        check_action_block(block.actions(), block.state, scxml_path)?;
     }
 
     // 5. Global script actions — top-level `<script>` elements live

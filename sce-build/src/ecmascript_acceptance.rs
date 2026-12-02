@@ -44,7 +44,9 @@ use std::ops::Range;
 use crate::attribute_spelling::AttributeSpelling;
 use crate::ecmascript::{DocumentScope, ExprError, Refusal};
 use crate::forge::error::{AsWritten, SourceLocation};
-use crate::model::{Action, DoneDataContent, Invoke, Param, SCXMLModel, State, Variable};
+use crate::model::{
+    Action, ContentBlock, DoneDataContent, Invoke, Param, SCXMLModel, State, Variable,
+};
 
 /// The four roles an authored expression can have, one per frontend
 /// entry point.
@@ -246,10 +248,11 @@ pub fn sites(model: &SCXMLModel) -> Vec<ExpressionSite> {
         );
     }
 
+    let blocks = model.content_blocks();
     let mut states: Vec<&State> = model.states.values().collect();
     states.sort_by_key(|s| s.document_order);
     for state in states {
-        check_state(state, &mut into);
+        check_state(state, &blocks, &mut into);
     }
     into.out
 }
@@ -367,7 +370,11 @@ struct Collector {
     out: Vec<ExpressionSite>,
 }
 
-fn check_state(state: &State, into: &mut Collector) {
+/// The expressions of `state`: its data, its transitions, the content of its
+/// eventless sites among `blocks`, a `<history>`'s default transition at the
+/// history's parent ([`SCXMLModel::content_blocks`]), its invocations and its
+/// done data.
+fn check_state(state: &State, blocks: &[ContentBlock<'_>], into: &mut Collector) {
     for var in &state.datamodel {
         check_variable(var, into);
     }
@@ -383,20 +390,13 @@ fn check_state(state: &State, into: &mut Collector) {
             check_action(action, into);
         }
     }
-    for block in state
-        .on_entry_blocks
+    for block in blocks
         .iter()
-        .chain(state.on_exit_blocks.iter())
+        .filter(|block| block.state == state.id && block.site.is_eventless())
     {
-        for action in block {
+        for action in block.actions() {
             check_action(action, into);
         }
-    }
-    for action in &state.initial_transition_actions {
-        check_action(action, into);
-    }
-    for action in &state.initial_history_default_actions {
-        check_action(action, into);
     }
     for invoke in &state.invokes {
         check_invoke(invoke, into);

@@ -3723,7 +3723,6 @@ pub struct State {
     pub initial_transition_actions: Vec<Action>,
     pub initial_history_id: String,
     pub initial_history_default_target: String,
-    pub initial_history_default_actions: Vec<Action>,
     /// SCE Protocol-Synthesis RFC §synth-5-O source traceability: post-preprocessor source
     /// position of the `<state>` / `<final>` / `<parallel>` element.
     /// Populated by [`crate::parser::SCXMLParser::parse_states`].
@@ -5695,50 +5694,295 @@ pub enum PartitionRole {
     SinglePartition,
 }
 
+/// Where a block of executable content sits among the elements of its state:
+/// what runs it, and so whether an event of its own is in scope when it runs.
+///
+/// A `<history>`'s default transition is content of the history's parent
+/// (§scxml-3.10.2): it runs when the history is taken with nothing recorded,
+/// after the parent's `<onentry>` and its `<initial>` content and before
+/// any state below the parent is entered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContentSite<'a> {
+    /// An `<onentry>` of the state, by its place among the state's.
+    Entry(usize),
+    /// An `<onexit>` of the state, by its place among the state's.
+    Exit(usize),
+    /// The transition of the state's `<initial>` element.
+    Initial,
+    /// The default transition of the `<history>` of this id, a child of the
+    /// state.
+    HistoryDefault(&'a str),
+    /// A `<transition>` of the state, by its index in [`State::transitions`].
+    Transition(usize),
+}
+
+impl ContentSite<'_> {
+    /// Whether the content runs with no event of its own: every site but a
+    /// `<transition>`, whose content runs with the event that enabled it.
+    pub fn is_eventless(self) -> bool {
+        !matches!(self, ContentSite::Transition(_))
+    }
+}
+
+/// What a [`ContentSite`] holds: the actions of a block, or a `<transition>`
+/// whole, whose content is its `actions` and whose event and condition say
+/// what that content runs under.
+#[derive(Debug, Clone, Copy)]
+pub enum BlockContent<'a> {
+    Actions(&'a [Action]),
+    Transition(&'a Transition),
+}
+
+/// One block of a document's executable content: the state it belongs to,
+/// where in that state it sits, and what it holds
+/// ([`SCXMLModel::content_blocks`]).
+#[derive(Debug, Clone, Copy)]
+pub struct ContentBlock<'a> {
+    /// The id of the state the content belongs to: for a `<history>`'s
+    /// default transition, the history's parent.
+    pub state: &'a str,
+    pub site: ContentSite<'a>,
+    pub content: BlockContent<'a>,
+}
+
+impl<'a> ContentBlock<'a> {
+    /// The actions written directly in the block, in document order; what
+    /// each nests is reached through [`Action::walk`].
+    pub fn actions(&self) -> &'a [Action] {
+        match self.content {
+            BlockContent::Actions(actions) => actions,
+            BlockContent::Transition(transition) => transition.actions.as_slice(),
+        }
+    }
+
+    /// The `<transition>` whose content this is; `None` at every other site.
+    pub fn transition(&self) -> Option<&'a Transition> {
+        match self.content {
+            BlockContent::Actions(_) => None,
+            BlockContent::Transition(transition) => Some(transition),
+        }
+    }
+}
+
+/// [`BlockContent`], for a pass that rewrites what it finds.
+#[derive(Debug)]
+pub enum BlockContentMut<'a> {
+    Actions(&'a mut Vec<Action>),
+    Transition(&'a mut Transition),
+}
+
+/// [`ContentBlock`], for a pass that rewrites what it finds
+/// ([`SCXMLModel::content_blocks_mut`]).
+#[derive(Debug)]
+pub struct ContentBlockMut<'a> {
+    /// The id of the state the content belongs to, as [`ContentBlock::state`].
+    pub state: &'a str,
+    pub site: ContentSite<'a>,
+    pub content: BlockContentMut<'a>,
+}
+
+impl ContentBlockMut<'_> {
+    /// The actions written directly in the block, to rewrite.
+    pub fn actions(&mut self) -> &mut Vec<Action> {
+        match &mut self.content {
+            BlockContentMut::Actions(actions) => &mut **actions,
+            BlockContentMut::Transition(transition) => &mut transition.actions,
+        }
+    }
+}
+
+/// [`SCXMLModel::content_blocks`] over the two maps it reads, for a pass that
+/// holds other fields of the model while it walks.
+pub fn content_blocks<'a>(
+    states: &'a BTreeMap<String, State>,
+    histories: &'a BTreeMap<String, HistoryInfo>,
+) -> Vec<ContentBlock<'a>> {
+    let mut owed: BTreeMap<&'a str, Vec<ContentBlock<'a>>> = BTreeMap::new();
+    for (id, history) in histories {
+        let parent = history.parent.as_str();
+        owed.entry(parent).or_default().push(ContentBlock {
+            state: parent,
+            site: ContentSite::HistoryDefault(id.as_str()),
+            content: BlockContent::Actions(history.default_actions.as_slice()),
+        });
+    }
+    let mut blocks = Vec::new();
+    for (id, state) in states {
+        let id = id.as_str();
+        for (index, actions) in state.on_entry_blocks.iter().enumerate() {
+            blocks.push(ContentBlock {
+                state: id,
+                site: ContentSite::Entry(index),
+                content: BlockContent::Actions(actions.as_slice()),
+            });
+        }
+        for (index, actions) in state.on_exit_blocks.iter().enumerate() {
+            blocks.push(ContentBlock {
+                state: id,
+                site: ContentSite::Exit(index),
+                content: BlockContent::Actions(actions.as_slice()),
+            });
+        }
+        blocks.push(ContentBlock {
+            state: id,
+            site: ContentSite::Initial,
+            content: BlockContent::Actions(state.initial_transition_actions.as_slice()),
+        });
+        blocks.extend(owed.remove(&id).unwrap_or_default());
+        for (index, transition) in state.transitions.iter().enumerate() {
+            blocks.push(ContentBlock {
+                state: id,
+                site: ContentSite::Transition(index),
+                content: BlockContent::Transition(transition),
+            });
+        }
+    }
+    blocks.extend(owed.into_values().flatten());
+    blocks
+}
+
+/// [`SCXMLModel::content_blocks_mut`] over the two maps it rewrites, for a
+/// pass that holds other fields of the model while it walks. The same blocks
+/// in the same order as [`content_blocks`], which sits beside it so that a
+/// block added to one is added to both.
+pub fn content_blocks_mut<'a>(
+    states: &'a mut BTreeMap<String, State>,
+    histories: &'a mut BTreeMap<String, HistoryInfo>,
+) -> Vec<ContentBlockMut<'a>> {
+    let mut owed: BTreeMap<&'a str, Vec<ContentBlockMut<'a>>> = BTreeMap::new();
+    for (id, history) in histories {
+        let HistoryInfo {
+            parent,
+            default_actions,
+            ..
+        } = history;
+        let parent: &'a str = parent.as_str();
+        owed.entry(parent)
+            .or_default()
+            .push(history_default_mut(parent, id, default_actions));
+    }
+    let mut blocks = Vec::new();
+    for (id, state) in states {
+        let id = id.as_str();
+        let held = owed.remove(&id).unwrap_or_default();
+        let (_, parts) = StateBlocksMut::of(state);
+        blocks.extend(parts.blocks(id, held));
+    }
+    blocks.extend(owed.into_values().flatten());
+    blocks
+}
+
+/// The blocks of one state, `state`, the default transition of each
+/// `<history>` it holds among them, in the order
+/// [`SCXMLModel::content_blocks`] gives them: for a pass that rewrites a
+/// state's content beside the rest of the state.
+pub fn state_content_blocks_mut<'a>(
+    state: &'a mut State,
+    histories: &'a mut BTreeMap<String, HistoryInfo>,
+) -> Vec<ContentBlockMut<'a>> {
+    let (id, parts) = StateBlocksMut::of(state);
+    let held: Vec<ContentBlockMut<'a>> = histories
+        .iter_mut()
+        .filter(|(_, history)| history.parent == id)
+        .map(|(history_id, history)| {
+            history_default_mut(id, history_id, &mut history.default_actions)
+        })
+        .collect();
+    parts.blocks(id, held)
+}
+
+/// The block of the default transition of the `<history>` `id`, whose
+/// parent is `state`.
+fn history_default_mut<'a>(
+    state: &'a str,
+    id: &'a str,
+    default_actions: &'a mut Vec<Action>,
+) -> ContentBlockMut<'a> {
+    ContentBlockMut {
+        state,
+        site: ContentSite::HistoryDefault(id),
+        content: BlockContentMut::Actions(default_actions),
+    }
+}
+
+/// The fields of a state that hold its executable content, borrowed apart from
+/// its id so that a block can name the state it belongs to.
+struct StateBlocksMut<'a> {
+    on_entry_blocks: &'a mut Vec<Vec<Action>>,
+    on_exit_blocks: &'a mut Vec<Vec<Action>>,
+    initial_transition_actions: &'a mut Vec<Action>,
+    transitions: &'a mut Vec<Transition>,
+}
+
+impl<'a> StateBlocksMut<'a> {
+    /// `state`'s id and the fields that hold its content.
+    fn of(state: &'a mut State) -> (&'a str, Self) {
+        let State {
+            id,
+            on_entry_blocks,
+            on_exit_blocks,
+            initial_transition_actions,
+            transitions,
+            ..
+        } = state;
+        let id: &'a str = id.as_str();
+        (
+            id,
+            Self {
+                on_entry_blocks,
+                on_exit_blocks,
+                initial_transition_actions,
+                transitions,
+            },
+        )
+    }
+
+    /// The blocks of the state whose id is `id`, with `histories`, the
+    /// blocks of the default transitions of the `<history>`s it holds, in
+    /// their place.
+    fn blocks(self, id: &'a str, histories: Vec<ContentBlockMut<'a>>) -> Vec<ContentBlockMut<'a>> {
+        let Self {
+            on_entry_blocks,
+            on_exit_blocks,
+            initial_transition_actions,
+            transitions,
+        } = self;
+        let mut blocks = Vec::new();
+        for (index, actions) in on_entry_blocks.iter_mut().enumerate() {
+            blocks.push(ContentBlockMut {
+                state: id,
+                site: ContentSite::Entry(index),
+                content: BlockContentMut::Actions(actions),
+            });
+        }
+        for (index, actions) in on_exit_blocks.iter_mut().enumerate() {
+            blocks.push(ContentBlockMut {
+                state: id,
+                site: ContentSite::Exit(index),
+                content: BlockContentMut::Actions(actions),
+            });
+        }
+        blocks.push(ContentBlockMut {
+            state: id,
+            site: ContentSite::Initial,
+            content: BlockContentMut::Actions(initial_transition_actions),
+        });
+        blocks.extend(histories);
+        for (index, transition) in transitions.iter_mut().enumerate() {
+            blocks.push(ContentBlockMut {
+                state: id,
+                site: ContentSite::Transition(index),
+                content: BlockContentMut::Transition(transition),
+            });
+        }
+        blocks
+    }
+}
+
 /// Maximum recursion depth for resolving nested initial states to leaf states.
 pub(crate) const MAX_STATE_DEPTH: usize = 20;
 
 impl State {
-    /// Every block of executable content this state holds DIRECTLY: each
-    /// transition's actions, `<onentry>` / `<onexit>`, the `<initial>`
-    /// transition's, and its history default's.
-    ///
-    /// The state-level half of what [`Action::nested_blocks`] is for the
-    /// action level — one definition of where executable content sits, so
-    /// an analyzer asking "which actions does this state carry" walks this
-    /// and [`Action::walk`] instead of listing the fields itself. Several
-    /// older analyzers still list them; a block added here reaches every
-    /// reader that uses it and none that does not.
-    ///
-    /// `<finalize>` is absent: the model keeps it as unparsed text
-    /// (`finalize_content`), so there is no action to walk.
-    pub fn executable_blocks(&self) -> Vec<&[Action]> {
-        let mut blocks: Vec<&[Action]> = Vec::new();
-        blocks.extend(self.on_entry_blocks.iter().map(Vec::as_slice));
-        blocks.extend(self.on_exit_blocks.iter().map(Vec::as_slice));
-        blocks.extend(self.transitions.iter().map(|t| t.actions.as_slice()));
-        blocks.push(self.initial_transition_actions.as_slice());
-        blocks.push(self.initial_history_default_actions.as_slice());
-        blocks
-    }
-
-    /// [`Self::executable_blocks`], for a pass that rewrites what it finds.
-    /// The same blocks in the same order: a block added to one is added to
-    /// both here, where the two are side by side.
-    pub fn executable_blocks_mut(&mut self) -> Vec<&mut [Action]> {
-        let mut blocks: Vec<&mut [Action]> = Vec::new();
-        blocks.extend(self.on_entry_blocks.iter_mut().map(Vec::as_mut_slice));
-        blocks.extend(self.on_exit_blocks.iter_mut().map(Vec::as_mut_slice));
-        blocks.extend(
-            self.transitions
-                .iter_mut()
-                .map(|t| t.actions.as_mut_slice()),
-        );
-        blocks.push(self.initial_transition_actions.as_mut_slice());
-        blocks.push(self.initial_history_default_actions.as_mut_slice());
-        blocks
-    }
-
     /// True iff the state declares any [`Invoke::Scxml`] (a W3C static
     /// SCXML-session invoke). Equivalent to iterating `invokes` and matching
     /// on the variant; kept as a method so call sites read at the intent
@@ -5903,35 +6147,63 @@ impl SCXMLModel {
             .collect()
     }
 
+    /// Every block of executable content the document holds, each once:
+    /// state by state in id order, each state's `<onentry>`s, its
+    /// `<onexit>`s, its `<initial>` content, the default transition of each
+    /// `<history>` it holds by the history's id, then its transitions in
+    /// document order. A history whose parent is no state comes after every
+    /// state, so no content is left out of the walk.
+    ///
+    /// The one definition of where a document's executable content sits, as
+    /// [`Action::nested_blocks`] is of what an action nests: a pass that asks
+    /// which actions the document carries walks this and [`Action::walk`]
+    /// rather than listing the fields itself, and a site added here reaches
+    /// every pass. A history's default transition is held once, in
+    /// [`Self::history_states`], whether the history is its parent's initial
+    /// child or a transition's target.
+    ///
+    /// `<finalize>` is absent: the model keeps it as unparsed text
+    /// (`finalize_content`), so there is no action to walk.
+    pub fn content_blocks(&self) -> Vec<ContentBlock<'_>> {
+        content_blocks(&self.states, &self.history_states)
+    }
+
+    /// [`Self::content_blocks`] in the order the states that hold them are
+    /// written ([`State::document_order`]), each state's blocks in the order
+    /// [`Self::content_blocks`] gives them: for a pass that reports the first
+    /// block it refuses, which a reader looks for from the top of the document.
+    pub fn content_blocks_in_document_order(&self) -> Vec<ContentBlock<'_>> {
+        let mut blocks = self.content_blocks();
+        blocks.sort_by_key(|block| {
+            self.states
+                .get(block.state)
+                .map_or(u32::MAX, |state| state.document_order)
+        });
+        blocks
+    }
+
+    /// [`Self::content_blocks`], for a pass that rewrites what it finds.
+    pub fn content_blocks_mut(&mut self) -> Vec<ContentBlockMut<'_>> {
+        content_blocks_mut(&mut self.states, &mut self.history_states)
+    }
+
     /// Every `<send>` written in the document, each with the state whose
     /// executable content carries it — wherever that content sits, nested in
     /// an `<if>` or a `<foreach>` included, and in a `<history>`'s default
-    /// transition, which belongs to the history's parent.
+    /// transition, which belongs to the history's parent
+    /// ([`Self::content_blocks`]).
     ///
     /// One definition of "which sends does this document make", so the
     /// analyzers that ask it (a send to the parent, a delayed send a saved
     /// state cannot carry) read the same walk instead of each listing the
-    /// places a send can be. The parser copies a history's default actions into
-    /// `initial_history_default_actions` of the state whose `initial` names it,
-    /// so one written site can come back twice, from the same state.
+    /// places a send can be. Each written send comes back once.
     pub fn sends(&self) -> Vec<(&str, &Action)> {
         let mut sends = Vec::new();
-        for (state_id, state) in &self.states {
-            for block in state.executable_blocks() {
-                for action in block {
-                    action.walk(&mut |a| {
-                        if a.action_type == "send" {
-                            sends.push((state_id.as_str(), a));
-                        }
-                    });
-                }
-            }
-        }
-        for history in self.history_states.values() {
-            for action in &history.default_actions {
+        for block in self.content_blocks() {
+            for action in block.actions() {
                 action.walk(&mut |a| {
                     if a.action_type == "send" {
-                        sends.push((history.parent.as_str(), a));
+                        sends.push((block.state, a));
                     }
                 });
             }
@@ -6154,17 +6426,7 @@ impl SCXMLModel {
             for transition in &mut state.transitions {
                 visit_optional(&mut transition.source_location, visit);
                 visit_marker_locations(&mut transition.unresolved, visit);
-                visit_action_locations(&mut transition.actions, visit);
             }
-            for block in state
-                .on_entry_blocks
-                .iter_mut()
-                .chain(state.on_exit_blocks.iter_mut())
-            {
-                visit_action_locations(block, visit);
-            }
-            visit_action_locations(&mut state.initial_transition_actions, visit);
-            visit_action_locations(&mut state.initial_history_default_actions, visit);
             for variable in &mut state.datamodel {
                 visit_optional(&mut variable.source_location, visit);
             }
@@ -6177,6 +6439,12 @@ impl SCXMLModel {
                     visit_optional(&mut param.source_location, visit);
                 }
             }
+        }
+        for history in self.history_states.values_mut() {
+            visit_optional(&mut history.source_location, visit);
+        }
+        for mut block in self.content_blocks_mut() {
+            visit_action_locations(block.actions(), visit);
         }
     }
 
@@ -6944,6 +7212,13 @@ mod artifact_coordinates {
     </onentry>
     <invoke type="scxml" src="child.scxml"><param name="q" expr="x"/></invoke>
     <transition event="go" target="f"><log expr="'t'"/></transition>
+    <transition event="back" target="h"/>
+  </state>
+  <state id="b" initial="b1">
+    <history id="h">
+      <transition target="b1"><log expr="'h'"/></transition>
+    </history>
+    <state id="b1"/>
   </state>
   <final id="f"><donedata><param name="r" expr="x"/></donedata></final>
 </wrap>
@@ -7064,6 +7339,119 @@ mod artifact_coordinates {
 /// docs/adr/0038, decision 3: a parent hands the caller's opt-in to the children
 /// it builds with a host, and only to a child that states a duty (a child with
 /// none has no such parameter to receive it), so the parse says which children do.
+#[cfg(test)]
+mod content_walk {
+    use super::{state_content_blocks_mut, ContentSite, SCXMLModel};
+
+    const DOCUMENT: &str = r#"<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0"
+        datamodel="ecmascript" initial="idle">
+  <state id="idle">
+    <transition event="resume" target="memory"><log expr="'t'"/></transition>
+  </state>
+  <state id="work" initial="w1">
+    <onentry><log expr="'entry'"/></onentry>
+    <onexit><log expr="'exit'"/></onexit>
+    <history id="memory">
+      <transition target="w1"><log expr="'default'"/></transition>
+    </history>
+    <state id="w1"/>
+  </state>
+</scxml>"#;
+
+    fn parsed() -> SCXMLModel {
+        crate::parser::SCXMLParser::new()
+            .parse_string(DOCUMENT, "walk")
+            .expect("the statechart parses")
+    }
+
+    /// Turns red if the walk leaves out the content of a `<history>`'s
+    /// default transition when no `initial` names the history, holds it
+    /// twice, or places it elsewhere than at the history's parent, after the
+    /// parent's `<onentry>`, `<onexit>` and `<initial>`.
+    #[test]
+    fn a_history_default_transition_is_its_parents_content_once() {
+        let model = parsed();
+        let blocks = model.content_blocks();
+        let work: Vec<ContentSite<'_>> = blocks
+            .iter()
+            .filter(|block| block.state == "work")
+            .map(|block| block.site)
+            .collect();
+        assert_eq!(
+            work,
+            [
+                ContentSite::Entry(0),
+                ContentSite::Exit(0),
+                ContentSite::Initial,
+                ContentSite::HistoryDefault("memory"),
+            ]
+        );
+        let defaults: Vec<_> = blocks
+            .iter()
+            .filter(|block| matches!(block.site, ContentSite::HistoryDefault(_)))
+            .collect();
+        assert_eq!(defaults.len(), 1);
+        assert_eq!(defaults[0].actions()[0].expr, "'default'");
+        assert!(defaults[0].transition().is_none());
+    }
+
+    /// Turns red if the walk that rewrites gives other blocks, or another
+    /// order, than the walk that reads, for the document or for one state.
+    #[test]
+    fn the_walk_that_rewrites_is_the_walk_that_reads() {
+        let mut model = parsed();
+        let read: Vec<(String, String)> = model
+            .content_blocks()
+            .iter()
+            .map(|block| (block.state.to_string(), format!("{:?}", block.site)))
+            .collect();
+        let written: Vec<(String, String)> = model
+            .content_blocks_mut()
+            .iter()
+            .map(|block| (block.state.to_string(), format!("{:?}", block.site)))
+            .collect();
+        assert_eq!(read, written);
+
+        let of_work: Vec<String> = read
+            .iter()
+            .filter(|(state, _)| state == "work")
+            .map(|(_, site)| site.clone())
+            .collect();
+        let SCXMLModel {
+            states,
+            history_states,
+            ..
+        } = &mut model;
+        let work = states.get_mut("work").expect("the state is held");
+        let one_state: Vec<String> = state_content_blocks_mut(work, history_states)
+            .iter()
+            .map(|block| format!("{:?}", block.site))
+            .collect();
+        assert_eq!(of_work, one_state);
+
+        for mut block in model.content_blocks_mut() {
+            if matches!(block.site, ContentSite::HistoryDefault(_)) {
+                block.actions().clear();
+            }
+        }
+        assert!(model.history_states["memory"].default_actions.is_empty());
+    }
+
+    /// Turns red if the walk in document order leaves the order the states
+    /// are written in.
+    #[test]
+    fn the_walk_in_document_order_reads_the_states_as_written() {
+        let model = parsed();
+        let mut states: Vec<&str> = Vec::new();
+        for block in model.content_blocks_in_document_order() {
+            if states.last() != Some(&block.state) {
+                states.push(block.state);
+            }
+        }
+        assert_eq!(states, ["idle", "work", "w1"]);
+    }
+}
+
 #[cfg(test)]
 mod child_duties {
     use super::{Invoke, SCXMLModel};

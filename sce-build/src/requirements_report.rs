@@ -494,10 +494,8 @@ pub(crate) fn walk_nodes(model: &SCXMLModel) -> Vec<AnnotatedNode<'_>> {
             &state.initial_transition_actions,
         );
         // From `history_states`, the one place every history's default
-        // actions live. `State::initial_history_default_actions` is a
-        // copy the parser makes only when the history is its parent's
-        // initial child; walking it would miss a history reached by a
-        // transition, and walking both would report one node twice.
+        // actions live, whether the history is its parent's initial child
+        // or a transition's target.
         for (history, info) in model
             .history_states
             .iter()

@@ -728,22 +728,11 @@ fn first_unlowered_composed_use(
         }
     }
     // Every block of executable content, a `<history>`'s default transition
-    // included, in the order the states are written.
-    let mut states: Vec<_> = scxml.states.values().collect();
-    states.sort_by_key(|s| s.document_order);
-    let blocks: Vec<_> = states
-        .into_iter()
-        .flat_map(|state| state.executable_blocks())
-        .chain(
-            scxml
-                .history_states
-                .values()
-                .map(|history| history.default_actions.as_slice()),
-        )
-        .collect();
+    // included at the history's parent, in the order the states are written.
+    let blocks = scxml.content_blocks_in_document_order();
     let mut sent = None;
     let mut copied = None;
-    for action in blocks.iter().copied().flatten() {
+    for action in blocks.iter().flat_map(|block| block.actions()) {
         action.walk(&mut |a| {
             // A `<send>` carries the event's data in its params, which a
             // lowering that sends a composed value writes. A composed field of
@@ -2528,51 +2517,13 @@ pub fn check_send_side(
         // validator cost.
         return Ok(());
     }
-    for state in scxml.states.values() {
-        // Transition actions — `<send>` / `<raise>` inside transition
-        // bodies are the primary site authors target.
-        for transition in &state.transitions {
-            walk_actions(
-                &transition.actions,
-                imported_schemas,
-                imported_enums,
-                &scxml.name,
-                diag_label,
-            )?;
-        }
-        // Onentry / onexit handler bodies — each block is a
-        // document-ordered sequence of executable-content actions
-        // (§scxml-3.8, §3.9).
-        for block in &state.on_entry_blocks {
-            walk_actions(
-                block,
-                imported_schemas,
-                imported_enums,
-                &scxml.name,
-                diag_label,
-            )?;
-        }
-        for block in &state.on_exit_blocks {
-            walk_actions(
-                block,
-                imported_schemas,
-                imported_enums,
-                &scxml.name,
-                diag_label,
-            )?;
-        }
-        // Initial-transition + history-default action sequences (W3C
-        // SCXML §3.11) carry the same executable-content shape as the
-        // transition bodies above.
+    // Every block of executable content: transition bodies, the primary site
+    // authors target, `<onentry>` / `<onexit>` handlers (§scxml-3.8, §3.9),
+    // and the content of an `<initial>` and of each `<history>`'s default
+    // transition, which carry the same shape.
+    for block in scxml.content_blocks() {
         walk_actions(
-            &state.initial_transition_actions,
-            imported_schemas,
-            imported_enums,
-            &scxml.name,
-            diag_label,
-        )?;
-        walk_actions(
-            &state.initial_history_default_actions,
+            block.actions(),
             imported_schemas,
             imported_enums,
             &scxml.name,

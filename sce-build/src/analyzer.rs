@@ -449,37 +449,27 @@ fn analyze_model_features(model: &mut SCXMLModel) {
     model.needs_event_origintype = false;
     model.needs_event_invokeid = false;
 
-    // Temporarily take states out of model to avoid borrow conflict:
-    // analyze_action needs &mut model (for events/flags) but never accesses model.states.
+    // Temporarily take the states and the histories out of model to avoid a
+    // borrow conflict: analyze_action needs &mut model (for events/flags) but
+    // never accesses model.states or model.history_states.
     let states = std::mem::take(&mut model.states);
-    for state in states.values() {
-        for trans in &state.transitions {
-            if !trans.cond.is_empty() {
-                model.needs_guard_helper = Some(true);
-            }
-            for action in &trans.actions {
-                analyze_action(action, model);
-            }
-        }
-        for block in state
-            .on_entry_blocks
-            .iter()
-            .chain(state.on_exit_blocks.iter())
-        {
-            for action in block {
-                analyze_action(action, model);
-            }
-        }
-        // §scxml-3.3: Analyze initial transition actions
-        for action in &state.initial_transition_actions {
-            analyze_action(action, model);
-        }
-        // §scxml-3.11: Analyze history default actions
-        for action in &state.initial_history_default_actions {
+    let histories = std::mem::take(&mut model.history_states);
+    if states
+        .values()
+        .flat_map(|state| &state.transitions)
+        .any(|trans| !trans.cond.is_empty())
+    {
+        model.needs_guard_helper = Some(true);
+    }
+    // §scxml-3.11: every block of executable content, the `<initial>`'s and
+    // each `<history>`'s default transition's included.
+    for block in crate::model::content_blocks(&states, &histories) {
+        for action in block.actions() {
             analyze_action(action, model);
         }
     }
     model.states = states;
+    model.history_states = histories;
 
     // §scxml-5.2: Analyze document-level global scripts
     // Same pattern: take out to avoid borrow conflict with analyze_action(&mut model)

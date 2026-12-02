@@ -14,7 +14,7 @@
 use crate::mesh::deploy::{BindingConfig, DeployConfig};
 use crate::mesh::error::TopologyError;
 use crate::mesh::target::TargetId;
-use crate::model::{Invoke, Param, SCXMLModel};
+use crate::model::{ContentSite, Invoke, Param, SCXMLModel};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -941,7 +941,9 @@ pub struct TargetResolution {
 // ── Common action traversal ──────────────────────────────────
 
 /// Visit every `<send>` action in the model, providing state ID and action ref.
-/// Single traversal point for entry/exit blocks, transitions, and initial actions.
+/// Single traversal point for entry/exit blocks, transitions, initial actions
+/// and each `<history>`'s default transition, read through the model's one
+/// walk of its content ([`SCXMLModel::content_blocks`]).
 ///
 /// Public because being the single traversal point is the point:
 /// [`crate::mesh::review`] has to count the sends this pipeline injects
@@ -951,36 +953,27 @@ pub fn for_each_send_action<F>(model: &SCXMLModel, mut visitor: F)
 where
     F: FnMut(&str, SendSite<'_>, &crate::model::Action),
 {
-    for (state_id, state) in &model.states {
-        let mut visit_actions = |site: SendSite<'_>, actions: &[crate::model::Action]| {
-            for action in actions {
-                if action.action_type == "send" {
-                    visitor(state_id, site, action);
-                }
-            }
+    for block in model.content_blocks() {
+        let site = match (block.site, block.transition()) {
+            (ContentSite::Entry(_), _) => SendSite::OnEntry,
+            (ContentSite::Exit(_), _) => SendSite::OnExit,
+            (ContentSite::Initial, _) => SendSite::InitialTransition,
+            (ContentSite::HistoryDefault(history), _) => SendSite::HistoryDefault { history },
+            (ContentSite::Transition(_), Some(transition)) => SendSite::Transition {
+                event: &transition.event,
+            },
+            // A transition site holds its transition.
+            (ContentSite::Transition(_), None) => continue,
         };
-        for block in &state.on_entry_blocks {
-            visit_actions(SendSite::OnEntry, block);
+        for action in block.actions() {
+            if action.action_type == "send" {
+                visitor(block.state, site, action);
+            }
         }
-        for block in &state.on_exit_blocks {
-            visit_actions(SendSite::OnExit, block);
-        }
-        for transition in &state.transitions {
-            visit_actions(
-                SendSite::Transition {
-                    event: &transition.event,
-                },
-                &transition.actions,
-            );
-        }
-        visit_actions(
-            SendSite::InitialTransition,
-            &state.initial_transition_actions,
-        );
     }
 }
 
-/// Which of a state's four action lists a `<send>` was found in.
+/// Which of a state's action lists a `<send>` was found in.
 ///
 /// Carried by [`for_each_send_action`] because a caller that reports a
 /// send to a person needs to say when it fires, and the state id alone
@@ -999,6 +992,9 @@ pub enum SendSite<'a> {
     Transition { event: &'a str },
     /// The state's `<initial>` transition.
     InitialTransition,
+    /// The default transition of the `<history>` of this id, a child of the
+    /// state.
+    HistoryDefault { history: &'a str },
 }
 
 impl SendSite<'_> {
@@ -1013,6 +1009,9 @@ impl SendSite<'_> {
             Self::Transition { event: "" } => "on an eventless transition".to_string(),
             Self::Transition { event } => format!("on {event}"),
             Self::InitialTransition => "on the initial transition".to_string(),
+            Self::HistoryDefault { history } => {
+                format!("on the default transition of history {history}")
+            }
         }
     }
 }
@@ -1178,17 +1177,8 @@ fn collect_response_suffixes(
             }
         }
     };
-    for state in model.states.values() {
-        for block in &state.on_entry_blocks {
-            scan(block);
-        }
-        for block in &state.on_exit_blocks {
-            scan(block);
-        }
-        for transition in &state.transitions {
-            scan(&transition.actions);
-        }
-        scan(&state.initial_transition_actions);
+    for block in model.content_blocks() {
+        scan(block.actions());
     }
     suffixes
 }

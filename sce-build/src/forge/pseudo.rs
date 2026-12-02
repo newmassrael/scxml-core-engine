@@ -135,7 +135,7 @@
 //!        line in the body, same keyword, value to end of line)
 //!         [history <h> default <s>] [unhandled <e>...]:
 //!       req <id>
-//!       on entry: / on exit: / on initial: / on history-default:
+//!       on entry: / on exit: / on initial:
 //!         <action>...
 //!       [on <event> ]-> <target> [<type>] [when <cond>] [native-guard <g>]
 //!         <action>...
@@ -3574,17 +3574,6 @@ fn render_scxml_state(
             out.line_of(vec![Part::Word(Word::OnInitial), Part::Glued(":".into())]);
             out.nested(|out| {
                 for a in &s.initial_transition_actions {
-                    render_scxml_action(a, out);
-                }
-            });
-        }
-        if !s.initial_history_default_actions.is_empty() {
-            out.line_of(vec![
-                Part::Word(Word::OnHistoryDefault),
-                Part::Glued(":".into()),
-            ]);
-            out.nested(|out| {
-                for a in &s.initial_history_default_actions {
                     render_scxml_action(a, out);
                 }
             });

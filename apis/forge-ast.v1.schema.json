@@ -8509,12 +8509,6 @@
           },
           "type": "array"
         },
-        "initial_history_default_actions": {
-          "items": {
-            "$ref": "#/definitions/Action"
-          },
-          "type": "array"
-        },
         "initial_history_default_target": {
           "type": "string"
         },
@@ -8656,7 +8650,6 @@
         "id",
         "initial",
         "initial_children",
-        "initial_history_default_actions",
         "initial_history_default_target",
         "initial_history_id",
         "initial_transition_actions",

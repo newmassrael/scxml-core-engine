@@ -193,6 +193,7 @@ pub fn reads_instant(model: &SCXMLModel) -> bool {
 /// document that reads no instant.
 pub fn first_instant_read(model: &SCXMLModel) -> Option<Option<SourceLocation>> {
     let reads = crate::forge::expr::reads_turn_instant;
+    let blocks = model.content_blocks();
     let mut states: Vec<_> = model.states.values().collect();
     states.sort_by_key(|state| state.document_order);
     for var in model
@@ -216,17 +217,13 @@ pub fn first_instant_read(model: &SCXMLModel) -> Option<Option<SourceLocation>> 
                 return Some(at);
             }
         }
-        let blocks = state
-            .on_entry_blocks
+        // The state's eventless content, a `<history>`'s default transition at
+        // the history's parent.
+        for block in blocks
             .iter()
-            .chain(&state.on_exit_blocks)
-            .map(Vec::as_slice)
-            .chain([
-                state.initial_transition_actions.as_slice(),
-                state.initial_history_default_actions.as_slice(),
-            ]);
-        for block in blocks {
-            if let Some(at) = first_in_actions(block) {
+            .filter(|block| block.state == state.id && block.site.is_eventless())
+        {
+            if let Some(at) = first_in_actions(block.actions()) {
                 return Some(at);
             }
         }

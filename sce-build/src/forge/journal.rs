@@ -45,7 +45,7 @@ use crate::forge::standard_host::HostLane;
 use crate::forge::value_type::ValueType;
 use crate::generator::Language;
 use crate::host_processor_analyzer::{visit_actions_mut, walk_model_actions};
-use crate::model::{Action, Datamodel, SCXMLModel};
+use crate::model::{Action, ContentSite, Datamodel, SCXMLModel};
 use crate::scxml_semantic::ScxmlSemanticError;
 
 /// The `type` of a send that says a fact into the session's journal.
@@ -366,53 +366,35 @@ pub fn refuse_journal_values_written_elsewhere(
     if held.is_empty() {
         return Ok(());
     }
-    let mut states: Vec<_> = model.states.values().collect();
-    states.sort_by_key(|state| state.document_order);
-    for state in states {
-        for transition in &state.transitions {
-            if applies_a_fact(model, &transition.event) {
-                continue;
+    // Every block of content, in the order the states are written, a
+    // `<history>`'s default transition at the history's parent.
+    for block in model.content_blocks_in_document_order() {
+        let state = block.state;
+        let site = match (block.site, block.transition()) {
+            (ContentSite::Transition(_), Some(transition)) => {
+                if applies_a_fact(model, &transition.event) {
+                    continue;
+                }
+                if transition.event.trim().is_empty() {
+                    format!("a transition of state '{state}' that takes no event")
+                } else {
+                    format!(
+                        "the transition of state '{state}' on '{}', which is no event of an \
+                         imported schema named exactly",
+                        transition.event.trim()
+                    )
+                }
             }
-            let site = if transition.event.trim().is_empty() {
-                format!("a transition of state '{}' that takes no event", state.id)
-            } else {
-                format!(
-                    "the transition of state '{}' on '{}', which is no event of an imported \
-                     schema named exactly",
-                    state.id,
-                    transition.event.trim()
-                )
-            };
-            unwritten(&transition.actions, &held, &site, diag_label)?;
-        }
-        for block in &state.on_entry_blocks {
-            unwritten(
-                block,
-                &held,
-                &format!("the <onentry> of state '{}'", state.id),
-                diag_label,
-            )?;
-        }
-        for block in &state.on_exit_blocks {
-            unwritten(
-                block,
-                &held,
-                &format!("the <onexit> of state '{}'", state.id),
-                diag_label,
-            )?;
-        }
-        unwritten(
-            &state.initial_transition_actions,
-            &held,
-            &format!("the initial transition of state '{}'", state.id),
-            diag_label,
-        )?;
-        unwritten(
-            &state.initial_history_default_actions,
-            &held,
-            &format!("the history default of state '{}'", state.id),
-            diag_label,
-        )?;
+            // A transition site holds its transition.
+            (ContentSite::Transition(_), None) => continue,
+            (ContentSite::Entry(_), _) => format!("the <onentry> of state '{state}'"),
+            (ContentSite::Exit(_), _) => format!("the <onexit> of state '{state}'"),
+            (ContentSite::Initial, _) => format!("the initial transition of state '{state}'"),
+            (ContentSite::HistoryDefault(history), _) => {
+                format!("the default transition of <history> '{history}' of state '{state}'")
+            }
+        };
+        unwritten(block.actions(), &held, &site, diag_label)?;
     }
     Ok(())
 }

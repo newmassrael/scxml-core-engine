@@ -3728,8 +3728,6 @@ fn parse_scxml_state(
             s.on_exit_blocks.push(parse_action_list(&sub)?);
         } else if l.text == "on initial:" {
             s.initial_transition_actions = parse_action_list(&sub)?;
-        } else if l.text == "on history-default:" {
-            s.initial_history_default_actions = parse_action_list(&sub)?;
         } else if l.text == "done:" {
             s.donedata = Some(parse_scxml_donedata(&sub)?);
         } else {
