@@ -4061,30 +4061,11 @@ enum Commands {
     /// the same one: `--gate serial_envelope='feature = "serial"'`. A capacity
     /// for a codec, or a gate, that names no codec of the set is refused, as is
     /// a capacity no form can hold.
-    Deployment {
-        /// The codec documents of the set, as the tree is generated from them.
-        /// Imports are resolved from beside each, as `generate` resolves them.
-        #[arg(required = true)]
-        scxml: Vec<String>,
-        /// The deploy input whose `codecs:` block gives the capacities.
-        #[arg(long)]
-        deploy: String,
-        /// The type the file declares, in upper camel case. The file is named
-        /// by it.
-        #[arg(long)]
-        name: String,
-        /// `<codec>=<cfg predicate>`: the `cfg` the build compiles that codec's
-        /// module under. Repeat for each such codec.
-        #[arg(long = "gate", value_name = "CODEC=PREDICATE")]
-        gate: Vec<String>,
-        /// Directory the file is written to: the directory of the tree's modules.
-        #[arg(short, long, default_value = ".")]
-        output_dir: String,
-        /// Directories searched to resolve `<xi:include>` and `<sce:use>`
-        /// fragments by name — same semantics as `generate --include-dir`.
-        #[arg(short = 'I', long = "include-dir", value_name = "DIR")]
-        include_dir: Vec<String>,
-    },
+    ///
+    /// A tree generated with `--inline-decode-for` is served by a deployment
+    /// given the same `--inline-decode-for` and `--printed`: the profile then
+    /// states itself to the tables of the tree's codecs (docs/adr/0180, D2).
+    Deployment(DeploymentArgs),
     /// Print a `datamodel="sce-static"` statechart as the
     /// `datamodel="ecmascript"` document the Interpreter runs.
     ///
@@ -5330,22 +5311,7 @@ pub fn main() {
             trace,
             include_dir,
         } => cmd_check_trace(&suite, &trace, &include_dir, error_format),
-        Commands::Deployment {
-            scxml,
-            deploy,
-            name,
-            gate,
-            output_dir,
-            include_dir,
-        } => cmd_deployment(
-            &scxml,
-            &deploy,
-            name,
-            &gate,
-            &output_dir,
-            &include_dir,
-            error_format,
-        ),
+        Commands::Deployment(args) => cmd_deployment(args, error_format),
         Commands::Lower {
             scxml,
             include_dir,
@@ -5534,7 +5500,7 @@ fn assert_unchanged_refusal(command: &Commands) -> Option<String> {
         | Commands::Orchestrate(_)
         | Commands::GenerateW3c(_)
         | Commands::GenerateConformance { .. }
-        | Commands::Deployment { .. }
+        | Commands::Deployment(_)
         | Commands::Diagram { .. }
         | Commands::ExportTtcn3 { .. }
         | Commands::Surface { .. } => None,
@@ -15498,22 +15464,72 @@ fn cmd_codec_roles(scxml_paths: &[String], include_dirs: &[String], error_format
     out_bytes(out.as_bytes());
 }
 
+/// CLI arguments for the `deployment` subcommand, in an `Args` struct (as
+/// `ListFixturesArgs` is) so `cmd_deployment` takes one parameter, free of a
+/// `too_many_arguments` allow.
+#[derive(clap::Args)]
+struct DeploymentArgs {
+    /// The codec documents of the set, as the tree is generated from them.
+    /// Imports are resolved from beside each, as `generate` resolves them.
+    #[arg(required = true)]
+    scxml: Vec<String>,
+    /// The deploy input whose `codecs:` block gives the capacities.
+    #[arg(long)]
+    deploy: String,
+    /// The type the file declares, in upper camel case. The file is named
+    /// by it.
+    #[arg(long)]
+    name: String,
+    /// `<codec>=<cfg predicate>`: the `cfg` the build compiles that codec's
+    /// module under. Repeat for each such codec.
+    #[arg(long = "gate", value_name = "CODEC=PREDICATE")]
+    gate: Vec<String>,
+    /// Directory the file is written to: the directory of the tree's modules.
+    #[arg(short, long, default_value = ".")]
+    output_dir: String,
+    /// Directories searched to resolve `<xi:include>` and `<sce:use>`
+    /// fragments by name — same semantics as `generate --include-dir`.
+    #[arg(short = 'I', long = "include-dir", value_name = "DIR")]
+    include_dir: Vec<String>,
+    /// The codecs the tree's build names hot, as `generate
+    /// --inline-decode-for` names them and checked against the set as it
+    /// checks them. A tree generated with that list states the layout of each
+    /// codec it does not keep printed, and asks the profile that holds one to
+    /// state itself to the runtime's interpreter (docs/adr/0180, D2, D3): the
+    /// deployment given the same list does. Given with no codec it is the list
+    /// that names none, as it is to `generate`.
+    #[arg(long, value_name = "CODEC", value_delimiter = ',', num_args = 0..=1)]
+    inline_decode_for: Option<Vec<String>>,
+    /// With `--inline-decode-for`: the codecs the tree's build keeps printed,
+    /// as `generate --printed` names them and checked as it checks them, so
+    /// one list of flags serves both runs.
+    #[arg(
+        long,
+        value_name = "CODEC",
+        value_delimiter = ',',
+        requires = "inline_decode_for"
+    )]
+    printed: Vec<String>,
+}
+
 // ── Subcommand: deployment ─────────────────────────────────────
 //
 // A Rust deployment's file (docs/adr/0077 §7), from the codec set the tree is
 // generated from and the deploy input that gives its capacities. It carries the
 // §synth-6.2.6 header over both, since either changes what it holds.
 
-fn cmd_deployment(
-    scxml_paths: &[String],
-    deploy_path: &str,
-    name: String,
-    gates: &[String],
-    output_dir: &str,
-    include_dirs: &[String],
-    error_format: ErrorFormat,
-) {
-    let deploy = load_deploy_config(deploy_path, error_format);
+fn cmd_deployment(args: DeploymentArgs, error_format: ErrorFormat) {
+    let DeploymentArgs {
+        scxml: scxml_paths,
+        deploy: deploy_path,
+        name,
+        gate: gates,
+        output_dir,
+        include_dir,
+        inline_decode_for,
+        printed,
+    } = args;
+    let deploy = load_deploy_config(&deploy_path, error_format);
     let gates = gates
         .iter()
         .map(|gate| match gate.split_once('=') {
@@ -15533,12 +15549,40 @@ fn cmd_deployment(
         capacities: deploy.codec_capacities(),
         storage: deploy.codec_storage,
         gates,
-        source: deploy_path.to_string(),
+        source: deploy_path.clone(),
+    };
+    let include_dirs: Vec<PathBuf> = include_dir.iter().map(PathBuf::from).collect();
+    // The build lists of the tree the deployment serves, read off the set the
+    // tree is generated from and checked as `generate` checks them: a tree
+    // whose build gives them states its codecs' layouts, and the deployment
+    // then states itself to their tables (docs/adr/0180, D2).
+    let inline_decode = match &inline_decode_for {
+        None => InlineDecode::None,
+        Some(roots) => {
+            let units = reach_named_documents(&scxml_paths, &include_dirs, None, error_format);
+            let set: Vec<String> = units.iter().map(|unit| unit.document.clone()).collect();
+            let sites = BodyReadSites::of_documents(&set, &include_dirs, |_| false);
+            let named = |names: &[String]| -> Vec<String> {
+                names
+                    .iter()
+                    .filter(|name| !name.is_empty())
+                    .cloned()
+                    .collect()
+            };
+            InlineDecode::Codecs(
+                sites
+                    .build_lists(named(roots), named(&printed))
+                    .unwrap_or_else(|refusal| {
+                        error_format.emit_and_exit(&refusal, "Forge codegen error: ")
+                    }),
+            )
+        }
     };
     let documents: Vec<PathBuf> = scxml_paths.iter().map(PathBuf::from).collect();
     let document_refs: Vec<&Path> = documents.iter().map(PathBuf::as_path).collect();
     let options = crate::ForgeCompileOptions {
-        include_dirs: include_dirs.iter().map(PathBuf::from).collect(),
+        include_dirs,
+        inline_decode,
         ..Default::default()
     };
     let output = crate::compile_rust_deployment(&document_refs, &deployment, &options)
@@ -15552,14 +15596,14 @@ fn cmd_deployment(
         });
     let drift = document_set_drift_context(
         None,
-        Some(deploy_path),
+        Some(deploy_path.as_str()),
         &options.include_dirs,
         &document_refs,
     );
-    let dir = Path::new(output_dir);
+    let dir = Path::new(&output_dir);
     ensure_output_dir(dir).unwrap_or_else(|e| {
         cli_exit(CliError::CreateOutputDir {
-            path: output_dir.to_string(),
+            path: output_dir.clone(),
             source: e,
         })
     });
