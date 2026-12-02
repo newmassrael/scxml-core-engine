@@ -368,8 +368,8 @@ TraceNext ==
 /// The type of a step of the trace module ([`tla_step`]), in Apalache's
 /// notation, so a run of no step, an empty sequence of rows and a tuple of a
 /// source and a position are each read as the one shape they are.
-const STEP_TYPE: &str = "[kind: Str, event: $event, fired: Seq(<<Str, Int>>), exited: Seq(Str), \
-                         entered: Seq(Str), configuration: Set(Str), outcome: Str]";
+const STEP_TYPE: &str = "{kind: Str, event: $event, fired: Seq(<<Str, Int>>), exited: Seq(Str), \
+                         entered: Seq(Str), configuration: Set(Str), outcome: Str}";
 
 /// What TLC made of one trace module.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1258,6 +1258,11 @@ mod tests {
         assert!(
             module.contains("VARIABLE\n    \\* @type: Int;\n    traceCursor\n"),
             "{module}"
+        );
+        // A step's record is a row, as type system 1.2 reads a record.
+        assert!(
+            STEP_TYPE.starts_with("{kind: Str, ") && !STEP_TYPE.contains('['),
+            "{STEP_TYPE}"
         );
     }
 
