@@ -100,16 +100,27 @@ pub trait CodecZenohOamFrom<'f>: CodecZenohOamStorage + super::codec_zenoh_ext_e
 
 impl<'f, S: CodecZenohOamStorage + super::codec_zenoh_ext_entry::CodecZenohExtEntryFrom<'f> + super::codec_zenoh_ext_zbuf::CodecZenohExtZbufFrom<'f>> CodecZenohOamFrom<'f> for S {}
 
+/// What a table of `CodecZenohOamIn`, or of a codec it holds, asks of a
+/// storage profile beside CodecZenohOamStorage: that the profile and the
+/// container of each field state their layouts (docs/adr/0180, D2). A read or
+/// a write through a table asks it where it is; the profile holds every codec
+/// its build keeps printed without it.
+#[allow(dead_code)]
+pub trait CodecZenohOamStated: CodecZenohOamStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesList<CodecZenohOamExtensionsField> + super::codec_zenoh_ext_entry::CodecZenohExtEntryStated + super::codec_zenoh_ext_zbuf::CodecZenohExtZbufStated {}
+
+impl<S: CodecZenohOamStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesList<CodecZenohOamExtensionsField> + super::codec_zenoh_ext_entry::CodecZenohExtEntryStated + super::codec_zenoh_ext_zbuf::CodecZenohExtZbufStated> CodecZenohOamStated for S {}
+
 // `CodecZenohOamIn<S>` is the one value this codec has, at the storage
 // profile `S` (docs/adr/0077 §7). `CodecZenohOam<'a>` is it on `Lent`, which
 // borrows bytes and text from the frame, and `CodecZenohOamOwned<S>` names it
 // at a profile that holds them.
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct CodecZenohOamIn<S: CodecZenohOamStorage> {
     pub header: u8,
     pub id: u16,
-    pub extensions: Option<::sce_forge_runtime::codec::Bounded<<S as ::sce_forge_runtime::codec::HoldsList<CodecZenohOamExtensionsField>>::List<CodecZenohExtEntryOwned<S>>, { usize::MAX }, 1>>,
+    pub extensions: ::sce_forge_runtime::codec::Maybe<::sce_forge_runtime::codec::Bounded<<S as ::sce_forge_runtime::codec::HoldsList<CodecZenohOamExtensionsField>>::List<CodecZenohExtEntryOwned<S>>, { usize::MAX }, 1>>,
     pub body: CodecZenohOamVariantIn<S>,
 }
 
@@ -226,7 +237,7 @@ impl<S: CodecZenohOamStorage> CodecZenohOamIn<S> {
     /// and the errors of [`Self::decode`], with each bounded list and embedded
     /// body built in the field where it will live.
     ///
-    /// `decode` returns its value, and a `heapless::Vec` moves by copying its
+    /// `decode` returns its value, and an inline list moves by copying its
     /// whole declared capacity, so every hop a decoded list takes on the way
     /// up (the struct literal, `Ok(..)`, a variant wrapper, the caller's own
     /// binding) copies the declared maximum however few entries the wire held.
@@ -268,7 +279,7 @@ impl<S: CodecZenohOamStorage> CodecZenohOamIn<S> {
                 ::sce_forge_runtime::codec::read_chain_into::<CodecZenohOamExtensionsChain, _, 0>(cursor, _vec, [], &mut [])
             }));
         } else {
-            _out.extensions = None;
+            _out.extensions = Default::default();
         }
         // Dispatch on the tag field; each arm reads its body codec from the
         // reader where `_out.body` holds it, so no arm body is returned up
@@ -552,7 +563,7 @@ impl<S: CodecZenohOamStorage> CodecZenohOamEnvelopeSource for CodecZenohOamOwned
         self.id
     }
     fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntrySource> + Clone, { usize::MAX }, 1>> {
-        self.extensions.as_ref().map(|_l| _l.list_iter())
+        self.extensions.as_option().map(|_l| _l.list_iter())
     }
 }
 
@@ -1052,7 +1063,7 @@ impl<'a> CodecZenohOamView<'a> {
                     }
                     Ok(())
                 })?,
-            None => _out.extensions = None,
+            None => _out.extensions = Default::default(),
         }
         match &self.body {
             CodecZenohOamViewVariant::CodecZenohExtUnit(_b) => {
@@ -1242,7 +1253,7 @@ impl<'a, D> CodecZenohOamIn<::sce_forge_runtime::codec::Lent<'a, D>> where D: Co
         Ok(CodecZenohOamOwned {
             header: self.header,
             id: self.id,
-            extensions: self.extensions.map(|_v| ::sce_forge_runtime::codec::try_collect_bounded(_v, |_e| _e.try_into_owned_in::<S>())).transpose()?,
+            extensions: self.extensions.into_option().map(|_v| ::sce_forge_runtime::codec::try_collect_bounded(_v, |_e| _e.try_into_owned_in::<S>())).transpose()?.into(),
             body: self.body.try_into_owned_in::<S>()?,
         })
     }
@@ -1282,9 +1293,9 @@ impl<S: CodecZenohOamStorage> CodecZenohOamOwned<S> {
     pub fn try_as_borrowed_into<'o>(&'o self, _out: &mut CodecZenohOamIn<::sce_forge_runtime::codec::Lent<'o, S>>) -> Result<(), CodecError> {
         _out.header = self.header;
         _out.id = self.id;
-        match &self.extensions {
+        match self.extensions.as_option() {
             Some(_l) => _out.extensions.insert(Default::default()).refill(|_d| ::sce_forge_runtime::codec::try_project_bounded_into(_d, _l.inner(), |_e| Ok(_e.as_borrowed())))?,
-            None => _out.extensions = None,
+            None => _out.extensions = Default::default(),
         }
         self.body.as_borrowed_into(&mut _out.body);
         Ok(())

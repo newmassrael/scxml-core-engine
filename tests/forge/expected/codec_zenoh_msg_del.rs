@@ -56,16 +56,27 @@ pub trait CodecZenohMsgDelFrom<'f>: CodecZenohMsgDelStorage + super::codec_zenoh
 
 impl<'f, S: CodecZenohMsgDelStorage + super::codec_zenoh_timestamp::CodecZenohTimestampFrom<'f> + super::codec_zenoh_ext_entry::CodecZenohExtEntryFrom<'f>> CodecZenohMsgDelFrom<'f> for S {}
 
+/// What a table of `CodecZenohMsgDelIn`, or of a codec it holds, asks of a
+/// storage profile beside CodecZenohMsgDelStorage: that the profile and the
+/// container of each field state their layouts (docs/adr/0180, D2). A read or
+/// a write through a table asks it where it is; the profile holds every codec
+/// its build keeps printed without it.
+#[allow(dead_code)]
+pub trait CodecZenohMsgDelStated: CodecZenohMsgDelStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesList<CodecZenohMsgDelExtensionsField> + super::codec_zenoh_timestamp::CodecZenohTimestampStated + super::codec_zenoh_ext_entry::CodecZenohExtEntryStated {}
+
+impl<S: CodecZenohMsgDelStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesList<CodecZenohMsgDelExtensionsField> + super::codec_zenoh_timestamp::CodecZenohTimestampStated + super::codec_zenoh_ext_entry::CodecZenohExtEntryStated> CodecZenohMsgDelStated for S {}
+
 // `CodecZenohMsgDelIn<S>` is the one value this codec has, at the storage
 // profile `S` (docs/adr/0077 §7). `CodecZenohMsgDel<'a>` is it on `Lent`, which
 // borrows bytes and text from the frame, and `CodecZenohMsgDelOwned<S>` names it
 // at a profile that holds them.
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct CodecZenohMsgDelIn<S: CodecZenohMsgDelStorage> {
     pub header: u8,
-    pub timestamp: Option<CodecZenohTimestampOwned<S>>,
-    pub extensions: Option<::sce_forge_runtime::codec::Bounded<<S as ::sce_forge_runtime::codec::HoldsList<CodecZenohMsgDelExtensionsField>>::List<CodecZenohExtEntryOwned<S>>, { usize::MAX }, 1>>,
+    pub timestamp: ::sce_forge_runtime::codec::Maybe<CodecZenohTimestampOwned<S>>,
+    pub extensions: ::sce_forge_runtime::codec::Maybe<::sce_forge_runtime::codec::Bounded<<S as ::sce_forge_runtime::codec::HoldsList<CodecZenohMsgDelExtensionsField>>::List<CodecZenohExtEntryOwned<S>>, { usize::MAX }, 1>>,
 }
 
 // No eager form at the default profile: `Lent<'a>` holds each list as `Inline`
@@ -141,7 +152,7 @@ impl<S: CodecZenohMsgDelStorage> CodecZenohMsgDelIn<S> {
     /// and the errors of [`Self::decode`], with each bounded list and embedded
     /// body built in the field where it will live.
     ///
-    /// `decode` returns its value, and a `heapless::Vec` moves by copying its
+    /// `decode` returns its value, and an inline list moves by copying its
     /// whole declared capacity, so every hop a decoded list takes on the way
     /// up (the struct literal, `Ok(..)`, a variant wrapper, the caller's own
     /// binding) copies the declared maximum however few entries the wire held.
@@ -184,14 +195,14 @@ impl<S: CodecZenohMsgDelStorage> CodecZenohMsgDelIn<S> {
         if (header & 0x20u8) != 0 {
             CodecZenohTimestampOwned::<S>::read_into(cursor, _out.timestamp.get_or_insert_with(CodecZenohTimestampOwned::<S>::default));
         } else {
-            _out.timestamp = None;
+            _out.timestamp = Default::default();
         }
         if (header & 0x80u8) != 0 {
             cursor.hold_with(|cursor| _out.extensions.get_or_insert_with(Default::default).refill(|_vec| {
                 ::sce_forge_runtime::codec::read_chain_into::<CodecZenohMsgDelExtensionsChain, _, 0>(cursor, _vec, [], &mut [])
             }));
         } else {
-            _out.extensions = None;
+            _out.extensions = Default::default();
         }
         _out.header = header;
 
@@ -360,10 +371,10 @@ impl<S: CodecZenohMsgDelStorage> CodecZenohMsgDelSource for CodecZenohMsgDelOwne
         self.header
     }
     fn timestamp(&self) -> Option<&impl super::codec_zenoh_timestamp::CodecZenohTimestampSource> {
-        self.timestamp.as_ref()
+        self.timestamp.as_option()
     }
     fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntrySource> + Clone, { usize::MAX }, 1>> {
-        self.extensions.as_ref().map(|_l| _l.list_iter())
+        self.extensions.as_option().map(|_l| _l.list_iter())
     }
 }
 
@@ -619,7 +630,7 @@ impl<'a> CodecZenohMsgDelView<'a> {
         if (header & 0x20u8) != 0 {
             timestamp = Some(CodecZenohTimestampView::read_with(cursor, _hook));
         } else {
-            timestamp = None;
+            timestamp = Default::default();
         }
         #[allow(clippy::needless_late_init)]
         let extensions: Option<Bounded<ListView<'a, super::codec_zenoh_ext_entry::CodecZenohExtEntryWalk, 0>, { usize::MAX }, 1>>;
@@ -664,7 +675,7 @@ impl<'a> CodecZenohMsgDelView<'a> {
         _out.header = self.header;
         match &self.timestamp {
             Some(_b) => _b.into_builder(_out.timestamp.insert(Default::default()))?,
-            None => _out.timestamp = None,
+            None => _out.timestamp = Default::default(),
         }
         match &self.extensions {
             Some(_l) => _out.extensions.insert(Default::default()).refill(|_vec| {
@@ -676,7 +687,7 @@ impl<'a> CodecZenohMsgDelView<'a> {
                     }
                     Ok(())
                 })?,
-            None => _out.extensions = None,
+            None => _out.extensions = Default::default(),
         }
         Ok(())
     }
@@ -772,8 +783,8 @@ impl<'a, D> CodecZenohMsgDelIn<::sce_forge_runtime::codec::Lent<'a, D>> where D:
     pub fn try_into_owned_in<S: CodecZenohMsgDelFrom<'a>>(self) -> Result<CodecZenohMsgDelOwned<S>, CodecError> {
         Ok(CodecZenohMsgDelOwned {
             header: self.header,
-            timestamp: self.timestamp.map(|_v| _v.try_into_owned_in::<S>()).transpose()?,
-            extensions: self.extensions.map(|_v| ::sce_forge_runtime::codec::try_collect_bounded(_v, |_e| _e.try_into_owned_in::<S>())).transpose()?,
+            timestamp: self.timestamp.into_option().map(|_v| _v.try_into_owned_in::<S>()).transpose()?.into(),
+            extensions: self.extensions.into_option().map(|_v| ::sce_forge_runtime::codec::try_collect_bounded(_v, |_e| _e.try_into_owned_in::<S>())).transpose()?.into(),
         })
     }
 
@@ -811,13 +822,13 @@ impl<S: CodecZenohMsgDelStorage> CodecZenohMsgDelOwned<S> {
     /// and is not to be read.
     pub fn try_as_borrowed_into<'o>(&'o self, _out: &mut CodecZenohMsgDelIn<::sce_forge_runtime::codec::Lent<'o, S>>) -> Result<(), CodecError> {
         _out.header = self.header;
-        match &self.timestamp {
+        match self.timestamp.as_option() {
             Some(_v) => _v.as_borrowed_into(_out.timestamp.insert(Default::default())),
-            None => _out.timestamp = None,
+            None => _out.timestamp = Default::default(),
         }
-        match &self.extensions {
+        match self.extensions.as_option() {
             Some(_l) => _out.extensions.insert(Default::default()).refill(|_d| ::sce_forge_runtime::codec::try_project_bounded_into(_d, _l.inner(), |_e| Ok(_e.as_borrowed())))?,
-            None => _out.extensions = None,
+            None => _out.extensions = Default::default(),
         }
         Ok(())
     }

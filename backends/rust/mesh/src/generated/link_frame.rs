@@ -235,6 +235,29 @@ impl<
 {
 }
 
+/// What a table of `LinkFrameIn`, or of a codec it holds, asks of a
+/// storage profile beside LinkFrameStorage: that the profile and the
+/// container of each field state their layouts (docs/adr/0180, D2). A read or
+/// a write through a table asks it where it is; the profile holds every codec
+/// its build keeps printed without it.
+#[allow(dead_code)]
+pub trait LinkFrameStated:
+    LinkFrameStorage
+    + ::sce_forge_runtime::table::StatedProfile
+    + ::sce_forge_runtime::table::StatesBytes<LinkFrameEnvelopeField>
+    + ::sce_forge_runtime::table::StatesStr<LinkFrameMemberField>
+{
+}
+
+impl<
+        S: LinkFrameStorage
+            + ::sce_forge_runtime::table::StatedProfile
+            + ::sce_forge_runtime::table::StatesBytes<LinkFrameEnvelopeField>
+            + ::sce_forge_runtime::table::StatesStr<LinkFrameMemberField>,
+    > LinkFrameStated for S
+{
+}
+
 // Same pub-API policy as the view above: the owned form and its projections are
 // cross-crate surface, and which of them a given in-repo fixture calls says
 // nothing about their value.

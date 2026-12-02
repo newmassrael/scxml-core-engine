@@ -87,11 +87,22 @@ pub trait CodecVariantTagExceptPlainFrom<'f>: CodecVariantTagExceptPlainStorage 
 
 impl<'f, S: CodecVariantTagExceptPlainStorage + super::codec_variant_tag_except_timestamp::CodecVariantTagExceptTimestampFrom<'f>> CodecVariantTagExceptPlainFrom<'f> for S {}
 
+/// What a table of `CodecVariantTagExceptPlainIn`, or of a codec it holds, asks of a
+/// storage profile beside CodecVariantTagExceptPlainStorage: that the profile and the
+/// container of each field state their layouts (docs/adr/0180, D2). A read or
+/// a write through a table asks it where it is; the profile holds every codec
+/// its build keeps printed without it.
+#[allow(dead_code)]
+pub trait CodecVariantTagExceptPlainStated: CodecVariantTagExceptPlainStorage + ::sce_forge_runtime::table::StatedProfile + super::codec_variant_tag_except_timestamp::CodecVariantTagExceptTimestampStated {}
+
+impl<S: CodecVariantTagExceptPlainStorage + ::sce_forge_runtime::table::StatedProfile + super::codec_variant_tag_except_timestamp::CodecVariantTagExceptTimestampStated> CodecVariantTagExceptPlainStated for S {}
+
 // `CodecVariantTagExceptPlainIn<S>` is the one value this codec has, at the storage
 // profile `S` (docs/adr/0077 §7). `CodecVariantTagExceptPlain<'a>` is it on `Lent`, which
 // borrows bytes and text from the frame, and `CodecVariantTagExceptPlainOwned<S>` names it
 // at a profile that holds them.
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct CodecVariantTagExceptPlainIn<S: CodecVariantTagExceptPlainStorage> {
     pub header: u8,
@@ -182,7 +193,7 @@ impl<S: CodecVariantTagExceptPlainStorage> CodecVariantTagExceptPlainIn<S> {
     /// and the errors of [`Self::decode`], with each bounded list and embedded
     /// body built in the field where it will live.
     ///
-    /// `decode` returns its value, and a `heapless::Vec` moves by copying its
+    /// `decode` returns its value, and an inline list moves by copying its
     /// whole declared capacity, so every hop a decoded list takes on the way
     /// up (the struct literal, `Ok(..)`, a variant wrapper, the caller's own
     /// binding) copies the declared maximum however few entries the wire held.

@@ -30,6 +30,7 @@ impl ::sce_forge_runtime::codec::HoldsBytes<CodecPresentIfTailPayloadField> for 
     type Bytes = ::sce_forge_runtime::codec::SceBytes<64, ::sce_forge_runtime::portable::Inline>;
 }
 
+
 /// What `CodecPresentIfTailIn` and the codecs it holds ask of a storage profile.
 #[allow(dead_code)]
 pub trait CodecPresentIfTailStorage: ::core::fmt::Debug + Clone + PartialEq + ::sce_forge_runtime::codec::HoldsBytes<CodecPresentIfTailPayloadField> {}
@@ -51,15 +52,26 @@ pub trait CodecPresentIfTailFrom<'f>: CodecPresentIfTailStorage + ::sce_forge_ru
 
 impl<'f, S: CodecPresentIfTailStorage + ::sce_forge_runtime::codec::StoresBytes<'f, CodecPresentIfTailPayloadField>> CodecPresentIfTailFrom<'f> for S {}
 
+/// What a table of `CodecPresentIfTailIn`, or of a codec it holds, asks of a
+/// storage profile beside CodecPresentIfTailStorage: that the profile and the
+/// container of each field state their layouts (docs/adr/0180, D2). A read or
+/// a write through a table asks it where it is; the profile holds every codec
+/// its build keeps printed without it.
+#[allow(dead_code)]
+pub trait CodecPresentIfTailStated: CodecPresentIfTailStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesBytes<CodecPresentIfTailPayloadField> {}
+
+impl<S: CodecPresentIfTailStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesBytes<CodecPresentIfTailPayloadField>> CodecPresentIfTailStated for S {}
+
 // `CodecPresentIfTailIn<S>` is the one value this codec has, at the storage
 // profile `S` (docs/adr/0077 §7). `CodecPresentIfTail<'a>` is it on `Lent`, which
 // borrows bytes and text from the frame, and `CodecPresentIfTailOwned<S>` names it
 // at a profile that holds them.
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct CodecPresentIfTailIn<S: CodecPresentIfTailStorage> {
     pub flags: u8,
-    pub payload: Option<::sce_forge_runtime::codec::Bounded<<S as ::sce_forge_runtime::codec::HoldsBytes<CodecPresentIfTailPayloadField>>::Bytes, 64>>,
+    pub payload: ::sce_forge_runtime::codec::Maybe<::sce_forge_runtime::codec::Bounded<<S as ::sce_forge_runtime::codec::HoldsBytes<CodecPresentIfTailPayloadField>>::Bytes, 64>>,
 }
 
 /// The eager form: bytes and text borrowed from the frame, lists held inline.
@@ -106,7 +118,7 @@ impl<S: CodecPresentIfTailStorage> CodecPresentIfTailIn<S> {
     /// and the errors of [`Self::decode`], with each bounded list and embedded
     /// body built in the field where it will live.
     ///
-    /// `decode` returns its value, and a `heapless::Vec` moves by copying its
+    /// `decode` returns its value, and an inline list moves by copying its
     /// whole declared capacity, so every hop a decoded list takes on the way
     /// up (the struct literal, `Ok(..)`, a variant wrapper, the caller's own
     /// binding) copies the declared maximum however few entries the wire held.
@@ -158,7 +170,7 @@ impl<S: CodecPresentIfTailStorage> CodecPresentIfTailIn<S> {
         let payload = cursor.settle(payload.map(|_v| ::sce_forge_runtime::codec::Bounded::new(_v).ok_or(CodecError::LengthOutOfRange)).transpose());
         let payload = cursor.hold(payload.map(|_v| _v.store::<S, CodecPresentIfTailPayloadField>()).transpose());
         _out.flags = flags;
-        _out.payload = payload;
+        _out.payload = payload.into();
 
     }
 
@@ -269,7 +281,7 @@ impl<S: CodecPresentIfTailStorage> CodecPresentIfTailSource for CodecPresentIfTa
         self.flags
     }
     fn payload(&self) -> Option<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 64>> {
-        self.payload.as_ref().map(::sce_forge_runtime::codec::Bounded::as_bytes)
+        self.payload.as_option().map(::sce_forge_runtime::codec::Bounded::as_bytes)
     }
 }
 
@@ -396,7 +408,7 @@ impl<'a, D> CodecPresentIfTailIn<::sce_forge_runtime::codec::Lent<'a, D>> where 
     pub fn try_into_owned_in<S: CodecPresentIfTailFrom<'a>>(self) -> Result<CodecPresentIfTailOwned<S>, CodecError> {
         Ok(CodecPresentIfTailOwned {
             flags: self.flags,
-            payload: self.payload.map(|_v| _v.store::<S, CodecPresentIfTailPayloadField>()).transpose()?,
+            payload: self.payload.into_option().map(|_v| _v.store::<S, CodecPresentIfTailPayloadField>()).transpose()?.into(),
         })
     }
 
@@ -432,7 +444,7 @@ impl<S: CodecPresentIfTailStorage> CodecPresentIfTailOwned<S> {
     /// and is not to be read.
     pub fn as_borrowed_into<'o>(&'o self, _out: &mut CodecPresentIfTailIn<::sce_forge_runtime::codec::Lent<'o, S>>) {
         _out.flags = self.flags;
-        _out.payload = self.payload.as_ref().map(::sce_forge_runtime::codec::Bounded::as_bytes);
+        _out.payload = self.payload.as_option().map(::sce_forge_runtime::codec::Bounded::lent_bytes).into();
         
     }
 

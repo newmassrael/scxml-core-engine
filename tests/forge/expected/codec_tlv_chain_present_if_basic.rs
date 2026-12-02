@@ -28,8 +28,9 @@ use super::codec_tlv_entry::CodecTlvEntryOwned;
 pub struct CodecTlvChainPresentIfBasicEntriesField;
 
 impl ::sce_forge_runtime::codec::HoldsList<CodecTlvChainPresentIfBasicEntriesField> for ::sce_forge_runtime::codec::Inline {
-    type List<T> = ::sce_forge_runtime::heapless::Vec<T, 4> where T: Default + ::core::fmt::Debug + Clone + PartialEq;
+    type List<T> = ::sce_forge_runtime::codec::BoundedList<T, 4, ::sce_forge_runtime::portable::Inline> where T: Default + ::core::fmt::Debug + Clone + PartialEq;
 }
+
 
 /// What `CodecTlvChainPresentIfBasicIn` and the codecs it holds ask of a storage profile.
 #[allow(dead_code)]
@@ -52,15 +53,26 @@ pub trait CodecTlvChainPresentIfBasicFrom<'f>: CodecTlvChainPresentIfBasicStorag
 
 impl<'f, S: CodecTlvChainPresentIfBasicStorage + super::codec_tlv_entry::CodecTlvEntryFrom<'f>> CodecTlvChainPresentIfBasicFrom<'f> for S {}
 
+/// What a table of `CodecTlvChainPresentIfBasicIn`, or of a codec it holds, asks of a
+/// storage profile beside CodecTlvChainPresentIfBasicStorage: that the profile and the
+/// container of each field state their layouts (docs/adr/0180, D2). A read or
+/// a write through a table asks it where it is; the profile holds every codec
+/// its build keeps printed without it.
+#[allow(dead_code)]
+pub trait CodecTlvChainPresentIfBasicStated: CodecTlvChainPresentIfBasicStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesList<CodecTlvChainPresentIfBasicEntriesField> + super::codec_tlv_entry::CodecTlvEntryStated {}
+
+impl<S: CodecTlvChainPresentIfBasicStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesList<CodecTlvChainPresentIfBasicEntriesField> + super::codec_tlv_entry::CodecTlvEntryStated> CodecTlvChainPresentIfBasicStated for S {}
+
 // `CodecTlvChainPresentIfBasicIn<S>` is the one value this codec has, at the storage
 // profile `S` (docs/adr/0077 §7). `CodecTlvChainPresentIfBasic<'a>` is it on `Lent`, which
 // borrows bytes and text from the frame, and `CodecTlvChainPresentIfBasicOwned<S>` names it
 // at a profile that holds them.
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct CodecTlvChainPresentIfBasicIn<S: CodecTlvChainPresentIfBasicStorage> {
     pub carrier: u8,
-    pub entries: Option<::sce_forge_runtime::codec::Bounded<<S as ::sce_forge_runtime::codec::HoldsList<CodecTlvChainPresentIfBasicEntriesField>>::List<CodecTlvEntryOwned<S>>, 4>>,
+    pub entries: ::sce_forge_runtime::codec::Maybe<::sce_forge_runtime::codec::Bounded<<S as ::sce_forge_runtime::codec::HoldsList<CodecTlvChainPresentIfBasicEntriesField>>::List<CodecTlvEntryOwned<S>>, 4>>,
 }
 
 /// The eager form: bytes and text borrowed from the frame, lists held inline.
@@ -128,7 +140,7 @@ impl<S: CodecTlvChainPresentIfBasicStorage> CodecTlvChainPresentIfBasicIn<S> {
     /// and the errors of [`Self::decode`], with each bounded list and embedded
     /// body built in the field where it will live.
     ///
-    /// `decode` returns its value, and a `heapless::Vec` moves by copying its
+    /// `decode` returns its value, and an inline list moves by copying its
     /// whole declared capacity, so every hop a decoded list takes on the way
     /// up (the struct literal, `Ok(..)`, a variant wrapper, the caller's own
     /// binding) copies the declared maximum however few entries the wire held.
@@ -173,7 +185,7 @@ impl<S: CodecTlvChainPresentIfBasicStorage> CodecTlvChainPresentIfBasicIn<S> {
                 ::sce_forge_runtime::codec::read_chain_into::<CodecTlvChainPresentIfBasicEntriesChain, _, 0>(cursor, _vec, [], &mut [])
             }));
         } else {
-            _out.entries = None;
+            _out.entries = Default::default();
         }
         _out.carrier = carrier;
 
@@ -286,7 +298,7 @@ impl<S: CodecTlvChainPresentIfBasicStorage> CodecTlvChainPresentIfBasicSource fo
         self.carrier
     }
     fn entries(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_tlv_entry::CodecTlvEntrySource> + Clone, 4>> {
-        self.entries.as_ref().map(|_l| _l.list_iter())
+        self.entries.as_option().map(|_l| _l.list_iter())
     }
 }
 
@@ -416,7 +428,7 @@ impl<'a, D> CodecTlvChainPresentIfBasicIn<::sce_forge_runtime::codec::Lent<'a, D
     pub fn try_into_owned_in<S: CodecTlvChainPresentIfBasicFrom<'a>>(self) -> Result<CodecTlvChainPresentIfBasicOwned<S>, CodecError> {
         Ok(CodecTlvChainPresentIfBasicOwned {
             carrier: self.carrier,
-            entries: self.entries.map(|_v| ::sce_forge_runtime::codec::try_collect_bounded(_v, |_e| _e.try_into_owned_in::<S>())).transpose()?,
+            entries: self.entries.into_option().map(|_v| ::sce_forge_runtime::codec::try_collect_bounded(_v, |_e| _e.try_into_owned_in::<S>())).transpose()?.into(),
         })
     }
 
@@ -456,9 +468,9 @@ impl<S: CodecTlvChainPresentIfBasicStorage> CodecTlvChainPresentIfBasicOwned<S> 
     /// and is not to be read.
     pub fn try_as_borrowed_into<'o>(&'o self, _out: &mut CodecTlvChainPresentIfBasicIn<::sce_forge_runtime::codec::Lent<'o, S>>) -> Result<(), CodecError> {
         _out.carrier = self.carrier;
-        match &self.entries {
+        match self.entries.as_option() {
             Some(_l) => _out.entries.insert(Default::default()).refill(|_d| ::sce_forge_runtime::codec::try_project_bounded_into(_d, _l.inner(), |_e| Ok(_e.as_borrowed())))?,
-            None => _out.entries = None,
+            None => _out.entries = Default::default(),
         }
         Ok(())
     }

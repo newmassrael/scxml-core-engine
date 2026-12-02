@@ -101,17 +101,28 @@ pub trait CodecZenohRequestFrom<'f>: CodecZenohRequestStorage + super::codec_zen
 
 impl<'f, S: CodecZenohRequestStorage + super::codec_zenoh_wireexpr::CodecZenohWireexprFrom<'f> + super::codec_zenoh_ext_entry::CodecZenohExtEntryFrom<'f> + super::codec_zenoh_msg_put::CodecZenohMsgPutFrom<'f> + super::codec_zenoh_msg_del::CodecZenohMsgDelFrom<'f> + super::codec_zenoh_query::CodecZenohQueryFrom<'f>> CodecZenohRequestFrom<'f> for S {}
 
+/// What a table of `CodecZenohRequestIn`, or of a codec it holds, asks of a
+/// storage profile beside CodecZenohRequestStorage: that the profile and the
+/// container of each field state their layouts (docs/adr/0180, D2). A read or
+/// a write through a table asks it where it is; the profile holds every codec
+/// its build keeps printed without it.
+#[allow(dead_code)]
+pub trait CodecZenohRequestStated: CodecZenohRequestStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesList<CodecZenohRequestExtensionsField> + super::codec_zenoh_wireexpr::CodecZenohWireexprStated + super::codec_zenoh_ext_entry::CodecZenohExtEntryStated + super::codec_zenoh_msg_put::CodecZenohMsgPutStated + super::codec_zenoh_msg_del::CodecZenohMsgDelStated + super::codec_zenoh_query::CodecZenohQueryStated {}
+
+impl<S: CodecZenohRequestStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesList<CodecZenohRequestExtensionsField> + super::codec_zenoh_wireexpr::CodecZenohWireexprStated + super::codec_zenoh_ext_entry::CodecZenohExtEntryStated + super::codec_zenoh_msg_put::CodecZenohMsgPutStated + super::codec_zenoh_msg_del::CodecZenohMsgDelStated + super::codec_zenoh_query::CodecZenohQueryStated> CodecZenohRequestStated for S {}
+
 // `CodecZenohRequestIn<S>` is the one value this codec has, at the storage
 // profile `S` (docs/adr/0077 §7). `CodecZenohRequest<'a>` is it on `Lent`, which
 // borrows bytes and text from the frame, and `CodecZenohRequestOwned<S>` names it
 // at a profile that holds them.
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct CodecZenohRequestIn<S: CodecZenohRequestStorage> {
     pub header: u8,
     pub rid: u64,
     pub keyexpr: CodecZenohWireexprOwned<S>,
-    pub extensions: Option<::sce_forge_runtime::codec::Bounded<<S as ::sce_forge_runtime::codec::HoldsList<CodecZenohRequestExtensionsField>>::List<CodecZenohExtEntryOwned<S>>, { usize::MAX }, 1>>,
+    pub extensions: ::sce_forge_runtime::codec::Maybe<::sce_forge_runtime::codec::Bounded<<S as ::sce_forge_runtime::codec::HoldsList<CodecZenohRequestExtensionsField>>::List<CodecZenohExtEntryOwned<S>>, { usize::MAX }, 1>>,
     pub body: CodecZenohRequestVariantIn<S>,
 }
 
@@ -229,7 +240,7 @@ impl<S: CodecZenohRequestStorage> CodecZenohRequestIn<S> {
     /// and the errors of [`Self::decode`], with each bounded list and embedded
     /// body built in the field where it will live.
     ///
-    /// `decode` returns its value, and a `heapless::Vec` moves by copying its
+    /// `decode` returns its value, and an inline list moves by copying its
     /// whole declared capacity, so every hop a decoded list takes on the way
     /// up (the struct literal, `Ok(..)`, a variant wrapper, the caller's own
     /// binding) copies the declared maximum however few entries the wire held.
@@ -271,7 +282,7 @@ impl<S: CodecZenohRequestStorage> CodecZenohRequestIn<S> {
                 ::sce_forge_runtime::codec::read_chain_into::<CodecZenohRequestExtensionsChain, _, 0>(cursor, _vec, [], &mut [])
             }));
         } else {
-            _out.extensions = None;
+            _out.extensions = Default::default();
         }
         let _peek = cursor.peek_u8();
         // Dispatch on the tag field; each arm reads its body codec from the
@@ -609,7 +620,7 @@ impl<S: CodecZenohRequestStorage> CodecZenohRequestEnvelopeSource for CodecZenoh
         &self.keyexpr
     }
     fn extensions(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_zenoh_ext_entry::CodecZenohExtEntrySource> + Clone, { usize::MAX }, 1>> {
-        self.extensions.as_ref().map(|_l| _l.list_iter())
+        self.extensions.as_option().map(|_l| _l.list_iter())
     }
 }
 
@@ -1130,7 +1141,7 @@ impl<'a> CodecZenohRequestView<'a> {
                     }
                     Ok(())
                 })?,
-            None => _out.extensions = None,
+            None => _out.extensions = Default::default(),
         }
         match &self.body {
             CodecZenohRequestViewVariant::CodecZenohMsgPut(_b) => {
@@ -1325,7 +1336,7 @@ impl<'a, D> CodecZenohRequestIn<::sce_forge_runtime::codec::Lent<'a, D>> where D
             header: self.header,
             rid: self.rid,
             keyexpr: self.keyexpr.try_into_owned_in::<S>()?,
-            extensions: self.extensions.map(|_v| ::sce_forge_runtime::codec::try_collect_bounded(_v, |_e| _e.try_into_owned_in::<S>())).transpose()?,
+            extensions: self.extensions.into_option().map(|_v| ::sce_forge_runtime::codec::try_collect_bounded(_v, |_e| _e.try_into_owned_in::<S>())).transpose()?.into(),
             body: self.body.try_into_owned_in::<S>()?,
         })
     }
@@ -1366,9 +1377,9 @@ impl<S: CodecZenohRequestStorage> CodecZenohRequestOwned<S> {
         _out.header = self.header;
         _out.rid = self.rid;
         self.keyexpr.as_borrowed_into(&mut _out.keyexpr);
-        match &self.extensions {
+        match self.extensions.as_option() {
             Some(_l) => _out.extensions.insert(Default::default()).refill(|_d| ::sce_forge_runtime::codec::try_project_bounded_into(_d, _l.inner(), |_e| Ok(_e.as_borrowed())))?,
-            None => _out.extensions = None,
+            None => _out.extensions = Default::default(),
         }
         self.body.try_as_borrowed_into(&mut _out.body)?;
         Ok(())

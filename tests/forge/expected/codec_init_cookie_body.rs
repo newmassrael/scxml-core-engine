@@ -30,6 +30,7 @@ impl ::sce_forge_runtime::codec::HoldsBytes<CodecInitCookieBodyCookieField> for 
     type Bytes = ::sce_forge_runtime::codec::SceBytes<64, ::sce_forge_runtime::portable::Inline>;
 }
 
+
 /// What `CodecInitCookieBodyIn` and the codecs it holds ask of a storage profile.
 #[allow(dead_code)]
 pub trait CodecInitCookieBodyStorage: ::core::fmt::Debug + Clone + PartialEq + ::sce_forge_runtime::codec::HoldsBytes<CodecInitCookieBodyCookieField> {}
@@ -51,16 +52,27 @@ pub trait CodecInitCookieBodyFrom<'f>: CodecInitCookieBodyStorage + ::sce_forge_
 
 impl<'f, S: CodecInitCookieBodyStorage + ::sce_forge_runtime::codec::StoresBytes<'f, CodecInitCookieBodyCookieField>> CodecInitCookieBodyFrom<'f> for S {}
 
+/// What a table of `CodecInitCookieBodyIn`, or of a codec it holds, asks of a
+/// storage profile beside CodecInitCookieBodyStorage: that the profile and the
+/// container of each field state their layouts (docs/adr/0180, D2). A read or
+/// a write through a table asks it where it is; the profile holds every codec
+/// its build keeps printed without it.
+#[allow(dead_code)]
+pub trait CodecInitCookieBodyStated: CodecInitCookieBodyStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesBytes<CodecInitCookieBodyCookieField> {}
+
+impl<S: CodecInitCookieBodyStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesBytes<CodecInitCookieBodyCookieField>> CodecInitCookieBodyStated for S {}
+
 // `CodecInitCookieBodyIn<S>` is the one value this codec has, at the storage
 // profile `S` (docs/adr/0077 §7). `CodecInitCookieBody<'a>` is it on `Lent`, which
 // borrows bytes and text from the frame, and `CodecInitCookieBodyOwned<S>` names it
 // at a profile that holds them.
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct CodecInitCookieBodyIn<S: CodecInitCookieBodyStorage> {
     pub version: u8,
-    pub cookie_size: Option<u16>,
-    pub cookie: Option<::sce_forge_runtime::codec::Bounded<<S as ::sce_forge_runtime::codec::HoldsBytes<CodecInitCookieBodyCookieField>>::Bytes, 64>>,
+    pub cookie_size: ::sce_forge_runtime::codec::Maybe<u16>,
+    pub cookie: ::sce_forge_runtime::codec::Maybe<::sce_forge_runtime::codec::Bounded<<S as ::sce_forge_runtime::codec::HoldsBytes<CodecInitCookieBodyCookieField>>::Bytes, 64>>,
 }
 
 /// The eager form: bytes and text borrowed from the frame, lists held inline.
@@ -108,7 +120,7 @@ impl<S: CodecInitCookieBodyStorage> CodecInitCookieBodyIn<S> {
     /// and the errors of [`Self::decode`], with each bounded list and embedded
     /// body built in the field where it will live.
     ///
-    /// `decode` returns its value, and a `heapless::Vec` moves by copying its
+    /// `decode` returns its value, and an inline list moves by copying its
     /// whole declared capacity, so every hop a decoded list takes on the way
     /// up (the struct literal, `Ok(..)`, a variant wrapper, the caller's own
     /// binding) copies the declared maximum however few entries the wire held.
@@ -171,8 +183,8 @@ impl<S: CodecInitCookieBodyStorage> CodecInitCookieBodyIn<S> {
         let cookie = cursor.settle(cookie.map(|_v| ::sce_forge_runtime::codec::Bounded::new(_v).ok_or(CodecError::LengthOutOfRange)).transpose());
         let cookie = cursor.hold(cookie.map(|_v| _v.store::<S, CodecInitCookieBodyCookieField>()).transpose());
         _out.version = version;
-        _out.cookie_size = cookie_size;
-        _out.cookie = cookie;
+        _out.cookie_size = cookie_size.into();
+        _out.cookie = cookie.into();
 
     }
 
@@ -265,7 +277,7 @@ impl<S: CodecInitCookieBodyStorage> CodecInitCookieBodySource for CodecInitCooki
         self.version
     }
     fn cookie(&self) -> Option<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 64>> {
-        self.cookie.as_ref().map(::sce_forge_runtime::codec::Bounded::as_bytes)
+        self.cookie.as_option().map(::sce_forge_runtime::codec::Bounded::as_bytes)
     }
 }
 
@@ -408,7 +420,7 @@ impl<'a, D> CodecInitCookieBodyIn<::sce_forge_runtime::codec::Lent<'a, D>> where
         Ok(CodecInitCookieBodyOwned {
             version: self.version,
             cookie_size: self.cookie_size,
-            cookie: self.cookie.map(|_v| _v.store::<S, CodecInitCookieBodyCookieField>()).transpose()?,
+            cookie: self.cookie.into_option().map(|_v| _v.store::<S, CodecInitCookieBodyCookieField>()).transpose()?.into(),
         })
     }
 
@@ -444,8 +456,8 @@ impl<S: CodecInitCookieBodyStorage> CodecInitCookieBodyOwned<S> {
     /// and is not to be read.
     pub fn as_borrowed_into<'o>(&'o self, _out: &mut CodecInitCookieBodyIn<::sce_forge_runtime::codec::Lent<'o, S>>) {
         _out.version = self.version;
-        _out.cookie_size = self.cookie_size;
-        _out.cookie = self.cookie.as_ref().map(::sce_forge_runtime::codec::Bounded::as_bytes);
+        _out.cookie_size = self.cookie_size.clone();
+        _out.cookie = self.cookie.as_option().map(::sce_forge_runtime::codec::Bounded::lent_bytes).into();
         
     }
 

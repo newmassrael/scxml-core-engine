@@ -30,6 +30,7 @@ impl ::sce_forge_runtime::codec::HoldsBytes<CodecExtEncodingInfoSchemaField> for
     type Bytes = ::sce_forge_runtime::codec::SceBytes<64, ::sce_forge_runtime::portable::Inline>;
 }
 
+
 /// What `CodecExtEncodingInfoIn` and the codecs it holds ask of a storage profile.
 #[allow(dead_code)]
 pub trait CodecExtEncodingInfoStorage: ::core::fmt::Debug + Clone + PartialEq + ::sce_forge_runtime::codec::HoldsBytes<CodecExtEncodingInfoSchemaField> {}
@@ -51,6 +52,16 @@ pub trait CodecExtEncodingInfoFrom<'f>: CodecExtEncodingInfoStorage + ::sce_forg
 
 impl<'f, S: CodecExtEncodingInfoStorage + ::sce_forge_runtime::codec::StoresBytes<'f, CodecExtEncodingInfoSchemaField>> CodecExtEncodingInfoFrom<'f> for S {}
 
+/// What a table of `CodecExtEncodingInfoIn`, or of a codec it holds, asks of a
+/// storage profile beside CodecExtEncodingInfoStorage: that the profile and the
+/// container of each field state their layouts (docs/adr/0180, D2). A read or
+/// a write through a table asks it where it is; the profile holds every codec
+/// its build keeps printed without it.
+#[allow(dead_code)]
+pub trait CodecExtEncodingInfoStated: CodecExtEncodingInfoStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesBytes<CodecExtEncodingInfoSchemaField> {}
+
+impl<S: CodecExtEncodingInfoStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesBytes<CodecExtEncodingInfoSchemaField>> CodecExtEncodingInfoStated for S {}
+
 /// The group `CodecExtEncodingInfoCombinedIdHasSchema` as `CodecExtEncodingInfoOwned` holds it, in the storage
 /// profile `S`.
 #[allow(dead_code)]
@@ -61,6 +72,7 @@ pub type CodecExtEncodingInfoCombinedIdHasSchemaOwned<S> = CodecExtEncodingInfoC
 // borrows bytes and text from the frame, and `CodecExtEncodingInfoOwned<S>` names it
 // at a profile that holds them.
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct CodecExtEncodingInfoIn<S: CodecExtEncodingInfoStorage> {
     pub combined_id: u32,
@@ -111,7 +123,7 @@ impl<S: CodecExtEncodingInfoStorage> CodecExtEncodingInfoIn<S> {
     /// and the errors of [`Self::decode`], with each bounded list and embedded
     /// body built in the field where it will live.
     ///
-    /// `decode` returns its value, and a `heapless::Vec` moves by copying its
+    /// `decode` returns its value, and an inline list moves by copying its
     /// whole declared capacity, so every hop a decoded list takes on the way
     /// up (the struct literal, `Ok(..)`, a variant wrapper, the caller's own
     /// binding) copies the declared maximum however few entries the wire held.
@@ -492,7 +504,7 @@ impl<S: CodecExtEncodingInfoStorage> CodecExtEncodingInfoOwned<S> {
         match &self.combined_id_has_schema {
             CodecExtEncodingInfoCombinedIdHasSchema::HasSchema { schema } => {
                 let mut _o_schema: ::sce_forge_runtime::codec::Bounded<<::sce_forge_runtime::codec::Lent<'o, S> as ::sce_forge_runtime::codec::HoldsBytes<CodecExtEncodingInfoSchemaField>>::Bytes, 64> = Default::default();
-                _o_schema = schema.as_bytes();
+                _o_schema = schema.lent_bytes();
                 _out.combined_id_has_schema = CodecExtEncodingInfoCombinedIdHasSchema::HasSchema { schema: _o_schema };
             }
             CodecExtEncodingInfoCombinedIdHasSchema::NotHasSchema { schema_size } => {

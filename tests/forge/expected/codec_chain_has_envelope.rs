@@ -29,8 +29,9 @@ use super::codec_chain_has_slice::CodecChainHasSliceOwned;
 pub struct CodecChainHasEnvelopeExtensionsField;
 
 impl ::sce_forge_runtime::codec::HoldsList<CodecChainHasEnvelopeExtensionsField> for ::sce_forge_runtime::codec::Inline {
-    type List<T> = ::sce_forge_runtime::heapless::Vec<T, 4> where T: Default + ::core::fmt::Debug + Clone + PartialEq;
+    type List<T> = ::sce_forge_runtime::codec::BoundedList<T, 4, ::sce_forge_runtime::portable::Inline> where T: Default + ::core::fmt::Debug + Clone + PartialEq;
 }
+
 
 /// The field `payload` of `CodecChainHasEnvelope`, which a storage profile
 /// answers for by this type.
@@ -41,14 +42,16 @@ impl ::sce_forge_runtime::codec::HoldsBytes<CodecChainHasEnvelopePayloadField> f
     type Bytes = ::sce_forge_runtime::codec::SceBytes<256, ::sce_forge_runtime::portable::Inline>;
 }
 
+
 /// The field `slices` of `CodecChainHasEnvelope`, which a storage profile
 /// answers for by this type.
 #[allow(dead_code)]
 pub struct CodecChainHasEnvelopeSlicesField;
 
 impl ::sce_forge_runtime::codec::HoldsList<CodecChainHasEnvelopeSlicesField> for ::sce_forge_runtime::codec::Inline {
-    type List<T> = ::sce_forge_runtime::heapless::Vec<T, 4> where T: Default + ::core::fmt::Debug + Clone + PartialEq;
+    type List<T> = ::sce_forge_runtime::codec::BoundedList<T, 4, ::sce_forge_runtime::portable::Inline> where T: Default + ::core::fmt::Debug + Clone + PartialEq;
 }
+
 
 /// What `CodecChainHasEnvelopeIn` and the codecs it holds ask of a storage profile.
 #[allow(dead_code)]
@@ -71,6 +74,16 @@ pub trait CodecChainHasEnvelopeFrom<'f>: CodecChainHasEnvelopeStorage + ::sce_fo
 
 impl<'f, S: CodecChainHasEnvelopeStorage + ::sce_forge_runtime::codec::StoresBytes<'f, CodecChainHasEnvelopePayloadField> + super::codec_zenoh_ext_entry::CodecZenohExtEntryFrom<'f> + super::codec_chain_has_slice::CodecChainHasSliceFrom<'f>> CodecChainHasEnvelopeFrom<'f> for S {}
 
+/// What a table of `CodecChainHasEnvelopeIn`, or of a codec it holds, asks of a
+/// storage profile beside CodecChainHasEnvelopeStorage: that the profile and the
+/// container of each field state their layouts (docs/adr/0180, D2). A read or
+/// a write through a table asks it where it is; the profile holds every codec
+/// its build keeps printed without it.
+#[allow(dead_code)]
+pub trait CodecChainHasEnvelopeStated: CodecChainHasEnvelopeStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesList<CodecChainHasEnvelopeExtensionsField> + ::sce_forge_runtime::table::StatesBytes<CodecChainHasEnvelopePayloadField> + ::sce_forge_runtime::table::StatesList<CodecChainHasEnvelopeSlicesField> + super::codec_zenoh_ext_entry::CodecZenohExtEntryStated + super::codec_chain_has_slice::CodecChainHasSliceStated {}
+
+impl<S: CodecChainHasEnvelopeStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesList<CodecChainHasEnvelopeExtensionsField> + ::sce_forge_runtime::table::StatesBytes<CodecChainHasEnvelopePayloadField> + ::sce_forge_runtime::table::StatesList<CodecChainHasEnvelopeSlicesField> + super::codec_zenoh_ext_entry::CodecZenohExtEntryStated + super::codec_chain_has_slice::CodecChainHasSliceStated> CodecChainHasEnvelopeStated for S {}
+
 /// The group `CodecChainHasEnvelopeExtensionsHas0x2` as `CodecChainHasEnvelopeOwned` holds it, in the storage
 /// profile `S`.
 #[allow(dead_code)]
@@ -81,12 +94,13 @@ pub type CodecChainHasEnvelopeExtensionsHas0x2Owned<S> = CodecChainHasEnvelopeEx
 // borrows bytes and text from the frame, and `CodecChainHasEnvelopeOwned<S>` names it
 // at a profile that holds them.
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct CodecChainHasEnvelopeIn<S: CodecChainHasEnvelopeStorage> {
     pub header: u8,
     pub extensions_has_0x2: CodecChainHasEnvelopeExtensionsHas0x2Owned<S>,
-    pub payload_len: Option<u64>,
-    pub slice_count: Option<u32>,
+    pub payload_len: ::sce_forge_runtime::codec::Maybe<u64>,
+    pub slice_count: ::sce_forge_runtime::codec::Maybe<u32>,
 }
 
 /// The eager form: bytes and text borrowed from the frame, lists held inline.
@@ -171,7 +185,7 @@ impl<S: CodecChainHasEnvelopeStorage> CodecChainHasEnvelopeIn<S> {
     /// and the errors of [`Self::decode`], with each bounded list and embedded
     /// body built in the field where it will live.
     ///
-    /// `decode` returns its value, and a `heapless::Vec` moves by copying its
+    /// `decode` returns its value, and an inline list moves by copying its
     /// whole declared capacity, so every hop a decoded list takes on the way
     /// up (the struct literal, `Ok(..)`, a variant wrapper, the caller's own
     /// binding) copies the declared maximum however few entries the wire held.
@@ -299,8 +313,8 @@ impl<S: CodecChainHasEnvelopeStorage> CodecChainHasEnvelopeIn<S> {
         if let CodecChainHasEnvelopeExtensionsHas0x2::NotHas0x2 { payload: _p_payload, .. } = &mut _out.extensions_has_0x2 {
             *_p_payload = payload.unwrap_or_default();
         }
-        _out.payload_len = payload_len;
-        _out.slice_count = slice_count;
+        _out.payload_len = payload_len.into();
+        _out.slice_count = slice_count.into();
 
     }
 
@@ -673,12 +687,12 @@ impl<S: CodecChainHasEnvelopeStorage> CodecChainHasEnvelopeOwned<S> {
             CodecChainHasEnvelopeExtensionsHas0x2::NotHas0x2 { extensions, payload } => {
                 let _o_extensions = match extensions { Some(_l) => Some(::sce_forge_runtime::codec::Chain::new({ let mut _v = ::sce_forge_runtime::codec::SceList::empty(); ::sce_forge_runtime::codec::try_project_bounded_into(&mut _v, _l.inner(), |_e| Ok(_e.as_borrowed()))?; _v }).expect("the projection keeps each entry's identifier")), None => None };
                 let mut _o_payload: ::sce_forge_runtime::codec::Bounded<<::sce_forge_runtime::codec::Lent<'o, S> as ::sce_forge_runtime::codec::HoldsBytes<CodecChainHasEnvelopePayloadField>>::Bytes, 256> = Default::default();
-                _o_payload = payload.as_bytes();
+                _o_payload = payload.lent_bytes();
                 _out.extensions_has_0x2 = CodecChainHasEnvelopeExtensionsHas0x2::NotHas0x2 { extensions: _o_extensions, payload: _o_payload };
             }
         }
-        _out.payload_len = self.payload_len;
-        _out.slice_count = self.slice_count;
+        _out.payload_len = self.payload_len.clone();
+        _out.slice_count = self.slice_count.clone();
         Ok(())
     }
 

@@ -31,6 +31,7 @@ impl ::sce_forge_runtime::codec::HoldsBytes<CodecZenohDeclExtKeyexprInnerSuffixF
     type Bytes = ::sce_forge_runtime::codec::SceBytes<65535, ::sce_forge_runtime::portable::Inline>;
 }
 
+
 /// What `CodecZenohDeclExtKeyexprInnerIn` and the codecs it holds ask of a storage profile.
 #[allow(dead_code)]
 pub trait CodecZenohDeclExtKeyexprInnerStorage: ::core::fmt::Debug + Clone + PartialEq + ::sce_forge_runtime::codec::HoldsBytes<CodecZenohDeclExtKeyexprInnerSuffixField> {}
@@ -52,16 +53,27 @@ pub trait CodecZenohDeclExtKeyexprInnerFrom<'f>: CodecZenohDeclExtKeyexprInnerSt
 
 impl<'f, S: CodecZenohDeclExtKeyexprInnerStorage + ::sce_forge_runtime::codec::StoresBytes<'f, CodecZenohDeclExtKeyexprInnerSuffixField>> CodecZenohDeclExtKeyexprInnerFrom<'f> for S {}
 
+/// What a table of `CodecZenohDeclExtKeyexprInnerIn`, or of a codec it holds, asks of a
+/// storage profile beside CodecZenohDeclExtKeyexprInnerStorage: that the profile and the
+/// container of each field state their layouts (docs/adr/0180, D2). A read or
+/// a write through a table asks it where it is; the profile holds every codec
+/// its build keeps printed without it.
+#[allow(dead_code)]
+pub trait CodecZenohDeclExtKeyexprInnerStated: CodecZenohDeclExtKeyexprInnerStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesBytes<CodecZenohDeclExtKeyexprInnerSuffixField> {}
+
+impl<S: CodecZenohDeclExtKeyexprInnerStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesBytes<CodecZenohDeclExtKeyexprInnerSuffixField>> CodecZenohDeclExtKeyexprInnerStated for S {}
+
 // `CodecZenohDeclExtKeyexprInnerIn<S>` is the one value this codec has, at the storage
 // profile `S` (docs/adr/0077 §7). `CodecZenohDeclExtKeyexprInner<'a>` is it on `Lent`, which
 // borrows bytes and text from the frame, and `CodecZenohDeclExtKeyexprInnerOwned<S>` names it
 // at a profile that holds them.
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct CodecZenohDeclExtKeyexprInnerIn<S: CodecZenohDeclExtKeyexprInnerStorage> {
     pub inner_header: u8,
     pub id: u64,
-    pub suffix: Option<::sce_forge_runtime::codec::Bounded<<S as ::sce_forge_runtime::codec::HoldsBytes<CodecZenohDeclExtKeyexprInnerSuffixField>>::Bytes, 65535>>,
+    pub suffix: ::sce_forge_runtime::codec::Maybe<::sce_forge_runtime::codec::Bounded<<S as ::sce_forge_runtime::codec::HoldsBytes<CodecZenohDeclExtKeyexprInnerSuffixField>>::Bytes, 65535>>,
 }
 
 /// The eager form: bytes and text borrowed from the frame, lists held inline.
@@ -109,7 +121,7 @@ impl<S: CodecZenohDeclExtKeyexprInnerStorage> CodecZenohDeclExtKeyexprInnerIn<S>
     /// and the errors of [`Self::decode`], with each bounded list and embedded
     /// body built in the field where it will live.
     ///
-    /// `decode` returns its value, and a `heapless::Vec` moves by copying its
+    /// `decode` returns its value, and an inline list moves by copying its
     /// whole declared capacity, so every hop a decoded list takes on the way
     /// up (the struct literal, `Ok(..)`, a variant wrapper, the caller's own
     /// binding) copies the declared maximum however few entries the wire held.
@@ -164,7 +176,7 @@ impl<S: CodecZenohDeclExtKeyexprInnerStorage> CodecZenohDeclExtKeyexprInnerIn<S>
         let suffix = cursor.hold(suffix.map(|_v| _v.store::<S, CodecZenohDeclExtKeyexprInnerSuffixField>()).transpose());
         _out.inner_header = inner_header;
         _out.id = id;
-        _out.suffix = suffix;
+        _out.suffix = suffix.into();
 
     }
 
@@ -327,7 +339,7 @@ impl<S: CodecZenohDeclExtKeyexprInnerStorage> CodecZenohDeclExtKeyexprInnerSourc
         self.id
     }
     fn suffix(&self) -> Option<::sce_forge_runtime::codec::Bounded<impl ::sce_forge_runtime::codec::ByteRun, 65535>> {
-        self.suffix.as_ref().map(::sce_forge_runtime::codec::Bounded::as_bytes)
+        self.suffix.as_option().map(::sce_forge_runtime::codec::Bounded::as_bytes)
     }
 }
 
@@ -479,7 +491,7 @@ impl<'a> CodecZenohDeclExtKeyexprInner<'a> {
     pub fn into_builder<D>(&self, _out: &mut CodecZenohDeclExtKeyexprInnerIn<::sce_forge_runtime::codec::Lent<'a, D>>) -> Result<(), CodecError> where D: CodecZenohDeclExtKeyexprInnerLentStorage {
         _out.inner_header = self.inner_header;
         _out.id = self.id;
-        _out.suffix = self.suffix;
+        _out.suffix = self.suffix.clone();
         Ok(())
     }
 }
@@ -538,7 +550,7 @@ impl<'a, D> CodecZenohDeclExtKeyexprInnerIn<::sce_forge_runtime::codec::Lent<'a,
         Ok(CodecZenohDeclExtKeyexprInnerOwned {
             inner_header: self.inner_header,
             id: self.id,
-            suffix: self.suffix.map(|_v| _v.store::<S, CodecZenohDeclExtKeyexprInnerSuffixField>()).transpose()?,
+            suffix: self.suffix.into_option().map(|_v| _v.store::<S, CodecZenohDeclExtKeyexprInnerSuffixField>()).transpose()?.into(),
         })
     }
 
@@ -575,7 +587,7 @@ impl<S: CodecZenohDeclExtKeyexprInnerStorage> CodecZenohDeclExtKeyexprInnerOwned
     pub fn as_borrowed_into<'o>(&'o self, _out: &mut CodecZenohDeclExtKeyexprInnerIn<::sce_forge_runtime::codec::Lent<'o, S>>) {
         _out.inner_header = self.inner_header;
         _out.id = self.id;
-        _out.suffix = self.suffix.as_ref().map(::sce_forge_runtime::codec::Bounded::as_bytes);
+        _out.suffix = self.suffix.as_option().map(::sce_forge_runtime::codec::Bounded::lent_bytes).into();
         
     }
 

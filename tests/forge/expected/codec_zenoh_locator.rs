@@ -31,6 +31,7 @@ impl ::sce_forge_runtime::codec::HoldsStr<CodecZenohLocatorLocatorField> for ::s
     type Str = ::sce_forge_runtime::codec::SceString<255, ::sce_forge_runtime::portable::Inline>;
 }
 
+
 /// What `CodecZenohLocatorIn` and the codecs it holds ask of a storage profile.
 #[allow(dead_code)]
 pub trait CodecZenohLocatorStorage: ::core::fmt::Debug + Clone + PartialEq + ::sce_forge_runtime::codec::HoldsStr<CodecZenohLocatorLocatorField> {}
@@ -52,11 +53,22 @@ pub trait CodecZenohLocatorFrom<'f>: CodecZenohLocatorStorage + ::sce_forge_runt
 
 impl<'f, S: CodecZenohLocatorStorage + ::sce_forge_runtime::codec::StoresStr<'f, CodecZenohLocatorLocatorField>> CodecZenohLocatorFrom<'f> for S {}
 
+/// What a table of `CodecZenohLocatorIn`, or of a codec it holds, asks of a
+/// storage profile beside CodecZenohLocatorStorage: that the profile and the
+/// container of each field state their layouts (docs/adr/0180, D2). A read or
+/// a write through a table asks it where it is; the profile holds every codec
+/// its build keeps printed without it.
+#[allow(dead_code)]
+pub trait CodecZenohLocatorStated: CodecZenohLocatorStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesStr<CodecZenohLocatorLocatorField> {}
+
+impl<S: CodecZenohLocatorStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesStr<CodecZenohLocatorLocatorField>> CodecZenohLocatorStated for S {}
+
 // `CodecZenohLocatorIn<S>` is the one value this codec has, at the storage
 // profile `S` (docs/adr/0077 §7). `CodecZenohLocator<'a>` is it on `Lent`, which
 // borrows bytes and text from the frame, and `CodecZenohLocatorOwned<S>` names it
 // at a profile that holds them.
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct CodecZenohLocatorIn<S: CodecZenohLocatorStorage> {
     pub locator_len: u64,
@@ -107,7 +119,7 @@ impl<S: CodecZenohLocatorStorage> CodecZenohLocatorIn<S> {
     /// and the errors of [`Self::decode`], with each bounded list and embedded
     /// body built in the field where it will live.
     ///
-    /// `decode` returns its value, and a `heapless::Vec` moves by copying its
+    /// `decode` returns its value, and an inline list moves by copying its
     /// whole declared capacity, so every hop a decoded list takes on the way
     /// up (the struct literal, `Ok(..)`, a variant wrapper, the caller's own
     /// binding) copies the declared maximum however few entries the wire held.
@@ -487,7 +499,7 @@ impl<S: CodecZenohLocatorStorage> CodecZenohLocatorOwned<S> {
     /// and is not to be read.
     pub fn as_borrowed_into<'o>(&'o self, _out: &mut CodecZenohLocatorIn<::sce_forge_runtime::codec::Lent<'o, S>>) {
         _out.locator_len = self.locator_len;
-        _out.locator = self.locator.as_text();
+        _out.locator = self.locator.lent_text();
         
     }
 

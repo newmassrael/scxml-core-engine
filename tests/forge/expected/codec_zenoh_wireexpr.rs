@@ -31,6 +31,7 @@ impl ::sce_forge_runtime::codec::HoldsStr<CodecZenohWireexprSuffixField> for ::s
     type Str = ::sce_forge_runtime::codec::SceString<65535, ::sce_forge_runtime::portable::Inline>;
 }
 
+
 /// What `CodecZenohWireexprIn` and the codecs it holds ask of a storage profile.
 #[allow(dead_code)]
 pub trait CodecZenohWireexprStorage: ::core::fmt::Debug + Clone + PartialEq + ::sce_forge_runtime::codec::HoldsStr<CodecZenohWireexprSuffixField> {}
@@ -52,16 +53,27 @@ pub trait CodecZenohWireexprFrom<'f>: CodecZenohWireexprStorage + ::sce_forge_ru
 
 impl<'f, S: CodecZenohWireexprStorage + ::sce_forge_runtime::codec::StoresStr<'f, CodecZenohWireexprSuffixField>> CodecZenohWireexprFrom<'f> for S {}
 
+/// What a table of `CodecZenohWireexprIn`, or of a codec it holds, asks of a
+/// storage profile beside CodecZenohWireexprStorage: that the profile and the
+/// container of each field state their layouts (docs/adr/0180, D2). A read or
+/// a write through a table asks it where it is; the profile holds every codec
+/// its build keeps printed without it.
+#[allow(dead_code)]
+pub trait CodecZenohWireexprStated: CodecZenohWireexprStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesStr<CodecZenohWireexprSuffixField> {}
+
+impl<S: CodecZenohWireexprStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesStr<CodecZenohWireexprSuffixField>> CodecZenohWireexprStated for S {}
+
 // `CodecZenohWireexprIn<S>` is the one value this codec has, at the storage
 // profile `S` (docs/adr/0077 §7). `CodecZenohWireexpr<'a>` is it on `Lent`, which
 // borrows bytes and text from the frame, and `CodecZenohWireexprOwned<S>` names it
 // at a profile that holds them.
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct CodecZenohWireexprIn<S: CodecZenohWireexprStorage> {
     pub id: u64,
-    pub suffix_len: Option<u64>,
-    pub suffix: Option<::sce_forge_runtime::codec::Bounded<<S as ::sce_forge_runtime::codec::HoldsStr<CodecZenohWireexprSuffixField>>::Str, 65535>>,
+    pub suffix_len: ::sce_forge_runtime::codec::Maybe<u64>,
+    pub suffix: ::sce_forge_runtime::codec::Maybe<::sce_forge_runtime::codec::Bounded<<S as ::sce_forge_runtime::codec::HoldsStr<CodecZenohWireexprSuffixField>>::Str, 65535>>,
 }
 
 /// The eager form: bytes and text borrowed from the frame, lists held inline.
@@ -109,7 +121,7 @@ impl<S: CodecZenohWireexprStorage> CodecZenohWireexprIn<S> {
     /// and the errors of [`Self::decode`], with each bounded list and embedded
     /// body built in the field where it will live.
     ///
-    /// `decode` returns its value, and a `heapless::Vec` moves by copying its
+    /// `decode` returns its value, and an inline list moves by copying its
     /// whole declared capacity, so every hop a decoded list takes on the way
     /// up (the struct literal, `Ok(..)`, a variant wrapper, the caller's own
     /// binding) copies the declared maximum however few entries the wire held.
@@ -171,8 +183,8 @@ impl<S: CodecZenohWireexprStorage> CodecZenohWireexprIn<S> {
         let suffix = cursor.settle(suffix.map(|_v| ::sce_forge_runtime::codec::Bounded::new(_v).ok_or(CodecError::LengthOutOfRange)).transpose());
         let suffix = cursor.hold(suffix.map(|_v| _v.store::<S, CodecZenohWireexprSuffixField>()).transpose());
         _out.id = id;
-        _out.suffix_len = suffix_len;
-        _out.suffix = suffix;
+        _out.suffix_len = suffix_len.into();
+        _out.suffix = suffix.into();
 
     }
 
@@ -273,7 +285,7 @@ impl<S: CodecZenohWireexprStorage> CodecZenohWireexprSource for CodecZenohWireex
         self.id
     }
     fn suffix(&self) -> Option<::sce_forge_runtime::codec::Text<'_, 65535>> {
-        self.suffix.as_ref().map(::sce_forge_runtime::codec::Bounded::as_text)
+        self.suffix.as_option().map(::sce_forge_runtime::codec::Bounded::as_text)
     }
 }
 
@@ -425,8 +437,8 @@ impl<'a> CodecZenohWireexpr<'a> {
     // value at any `D` is filled field by field (docs/adr/0077 §7).
     pub fn into_builder<D>(&self, _out: &mut CodecZenohWireexprIn<::sce_forge_runtime::codec::Lent<'a, D>>) -> Result<(), CodecError> where D: CodecZenohWireexprLentStorage {
         _out.id = self.id;
-        _out.suffix_len = self.suffix_len;
-        _out.suffix = self.suffix;
+        _out.suffix_len = self.suffix_len.clone();
+        _out.suffix = self.suffix.clone();
         Ok(())
     }
 }
@@ -485,7 +497,7 @@ impl<'a, D> CodecZenohWireexprIn<::sce_forge_runtime::codec::Lent<'a, D>> where 
         Ok(CodecZenohWireexprOwned {
             id: self.id,
             suffix_len: self.suffix_len,
-            suffix: self.suffix.map(|_v| _v.store::<S, CodecZenohWireexprSuffixField>()).transpose()?,
+            suffix: self.suffix.into_option().map(|_v| _v.store::<S, CodecZenohWireexprSuffixField>()).transpose()?.into(),
         })
     }
 
@@ -521,8 +533,8 @@ impl<S: CodecZenohWireexprStorage> CodecZenohWireexprOwned<S> {
     /// and is not to be read.
     pub fn as_borrowed_into<'o>(&'o self, _out: &mut CodecZenohWireexprIn<::sce_forge_runtime::codec::Lent<'o, S>>) {
         _out.id = self.id;
-        _out.suffix_len = self.suffix_len;
-        _out.suffix = self.suffix.as_ref().map(::sce_forge_runtime::codec::Bounded::as_text);
+        _out.suffix_len = self.suffix_len.clone();
+        _out.suffix = self.suffix.as_option().map(::sce_forge_runtime::codec::Bounded::lent_text).into();
         
     }
 

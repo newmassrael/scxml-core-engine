@@ -29,8 +29,9 @@ use super::codec_chain_flag_entry::CodecChainFlagEntry;
 pub struct CodecChainFlagCarrierEntriesField;
 
 impl ::sce_forge_runtime::codec::HoldsList<CodecChainFlagCarrierEntriesField> for ::sce_forge_runtime::codec::Inline {
-    type List<T> = ::sce_forge_runtime::heapless::Vec<T, 4> where T: Default + ::core::fmt::Debug + Clone + PartialEq;
+    type List<T> = ::sce_forge_runtime::codec::BoundedList<T, 4, ::sce_forge_runtime::portable::Inline> where T: Default + ::core::fmt::Debug + Clone + PartialEq;
 }
+
 
 /// What `CodecChainFlagCarrierIn` and the codecs it holds ask of a storage profile.
 #[allow(dead_code)]
@@ -53,11 +54,22 @@ pub trait CodecChainFlagCarrierFrom<'f>: CodecChainFlagCarrierStorage {}
 
 impl<'f, S: CodecChainFlagCarrierStorage> CodecChainFlagCarrierFrom<'f> for S {}
 
+/// What a table of `CodecChainFlagCarrierIn`, or of a codec it holds, asks of a
+/// storage profile beside CodecChainFlagCarrierStorage: that the profile and the
+/// container of each field state their layouts (docs/adr/0180, D2). A read or
+/// a write through a table asks it where it is; the profile holds every codec
+/// its build keeps printed without it.
+#[allow(dead_code)]
+pub trait CodecChainFlagCarrierStated: CodecChainFlagCarrierStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesList<CodecChainFlagCarrierEntriesField> {}
+
+impl<S: CodecChainFlagCarrierStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesList<CodecChainFlagCarrierEntriesField>> CodecChainFlagCarrierStated for S {}
+
 // `CodecChainFlagCarrierIn<S>` is the one value this codec has, at the storage
 // profile `S` (docs/adr/0077 §7). `CodecChainFlagCarrier<'a>` is it on `Lent`, which
 // borrows bytes and text from the frame, and `CodecChainFlagCarrierOwned<S>` names it
 // at a profile that holds them.
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct CodecChainFlagCarrierIn<S: CodecChainFlagCarrierStorage> {
     pub head: u8,
@@ -133,7 +145,7 @@ impl<S: CodecChainFlagCarrierStorage> CodecChainFlagCarrierIn<S> {
     /// and the errors of [`Self::decode`], with each bounded list and embedded
     /// body built in the field where it will live.
     ///
-    /// `decode` returns its value, and a `heapless::Vec` moves by copying its
+    /// `decode` returns its value, and an inline list moves by copying its
     /// whole declared capacity, so every hop a decoded list takes on the way
     /// up (the struct literal, `Ok(..)`, a variant wrapper, the caller's own
     /// binding) copies the declared maximum however few entries the wire held.

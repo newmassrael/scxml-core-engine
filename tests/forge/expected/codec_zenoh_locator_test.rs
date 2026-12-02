@@ -5,7 +5,7 @@
 fn test_vector_codec_zenoh_locator_l39() {
     let actual = CodecZenohLocator {
         locator_len: 0x0u64,
-        locator: ::sce_forge_runtime::codec::Bounded::new("").expect("<sce:test-vector> at SCXML L39: `locator` within its bound"),
+        locator: ::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::codec::FrameText::new("")).expect("<sce:test-vector> at SCXML L39: `locator` within its bound"),
     };
     let encoded = actual.encode_to_vec();
     let expected: &[u8] = &[0x00u8];
@@ -64,7 +64,7 @@ fn test_vector_codec_zenoh_locator_l39() {
 fn test_vector_codec_zenoh_locator_l43() {
     let actual = CodecZenohLocator {
         locator_len: 0x3u64,
-        locator: ::sce_forge_runtime::codec::Bounded::new("abc").expect("<sce:test-vector> at SCXML L43: `locator` within its bound"),
+        locator: ::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::codec::FrameText::new("abc")).expect("<sce:test-vector> at SCXML L43: `locator` within its bound"),
     };
     let encoded = actual.encode_to_vec();
     let expected: &[u8] = &[0x03u8, 0x61u8, 0x62u8, 0x63u8];
@@ -123,7 +123,7 @@ fn test_vector_codec_zenoh_locator_l43() {
 fn test_vector_codec_zenoh_locator_l47() {
     let actual = CodecZenohLocator {
         locator_len: 0x12u64,
-        locator: ::sce_forge_runtime::codec::Bounded::new("tcp/127.0.0.1:7447").expect("<sce:test-vector> at SCXML L47: `locator` within its bound"),
+        locator: ::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::codec::FrameText::new("tcp/127.0.0.1:7447")).expect("<sce:test-vector> at SCXML L47: `locator` within its bound"),
     };
     let encoded = actual.encode_to_vec();
     let expected: &[u8] = &[0x12u8, 0x74u8, 0x63u8, 0x70u8, 0x2fu8, 0x31u8, 0x32u8, 0x37u8, 0x2eu8, 0x30u8, 0x2eu8, 0x30u8, 0x2eu8, 0x31u8, 0x3au8, 0x37u8, 0x34u8, 0x34u8, 0x37u8];
@@ -182,7 +182,7 @@ fn test_vector_codec_zenoh_locator_l47() {
 fn test_vector_codec_zenoh_locator_l51() {
     let actual = CodecZenohLocator {
         locator_len: 0x6u64,
-        locator: ::sce_forge_runtime::codec::Bounded::new("héllo").expect("<sce:test-vector> at SCXML L51: `locator` within its bound"),
+        locator: ::sce_forge_runtime::codec::Bounded::new(::sce_forge_runtime::codec::FrameText::new("héllo")).expect("<sce:test-vector> at SCXML L51: `locator` within its bound"),
     };
     let encoded = actual.encode_to_vec();
     let expected: &[u8] = &[0x06u8, 0x68u8, 0xc3u8, 0xa9u8, 0x6cu8, 0x6cu8, 0x6fu8];

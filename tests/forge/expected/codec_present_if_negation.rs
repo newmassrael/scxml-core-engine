@@ -22,10 +22,11 @@ use sce_forge_runtime::codec::VecSink;
 // subset of fixtures, so unused-but-pub fields/methods would otherwise
 // trigger dead_code on every codec build.
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Default, Debug, Clone, PartialEq)]
 pub struct CodecPresentIfNegation {
     pub flags: u8,
-    pub seq: Option<u16>,
+    pub seq: ::sce_forge_runtime::codec::Maybe<u16>,
 }
 
 #[allow(dead_code)]
@@ -55,7 +56,7 @@ impl CodecPresentIfNegation {
     /// and the errors of [`Self::decode`], with each bounded list and embedded
     /// body built in the field where it will live.
     ///
-    /// `decode` returns its value, and a `heapless::Vec` moves by copying its
+    /// `decode` returns its value, and an inline list moves by copying its
     /// whole declared capacity, so every hop a decoded list takes on the way
     /// up (the struct literal, `Ok(..)`, a variant wrapper, the caller's own
     /// binding) copies the declared maximum however few entries the wire held.
@@ -102,7 +103,7 @@ impl CodecPresentIfNegation {
             None
         };
         _out.flags = flags;
-        _out.seq = seq;
+        _out.seq = seq.into();
 
     }
 
@@ -213,7 +214,7 @@ impl CodecPresentIfNegationSource for CodecPresentIfNegation {
         self.flags
     }
     fn seq(&self) -> Option<u16> {
-        self.seq
+        self.seq.as_option().copied()
     }
 }
 

@@ -22,11 +22,12 @@ use sce_forge_runtime::codec::VecSink;
 // subset of fixtures, so unused-but-pub fields/methods would otherwise
 // trigger dead_code on every codec build.
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Default, Debug, Clone, PartialEq)]
 pub struct CodecChainPrevEntry {
     pub header: u8,
     pub after_marker: CodecChainPrevEntryAfterMarker,
-    pub tag: Option<u8>,
+    pub tag: ::sce_forge_runtime::codec::Maybe<u8>,
 }
 
 #[allow(dead_code)]
@@ -56,7 +57,7 @@ impl CodecChainPrevEntry {
     /// and the errors of [`Self::decode`], with each bounded list and embedded
     /// body built in the field where it will live.
     ///
-    /// `decode` returns its value, and a `heapless::Vec` moves by copying its
+    /// `decode` returns its value, and an inline list moves by copying its
     /// whole declared capacity, so every hop a decoded list takes on the way
     /// up (the struct literal, `Ok(..)`, a variant wrapper, the caller's own
     /// binding) copies the declared maximum however few entries the wire held.
@@ -125,7 +126,7 @@ impl CodecChainPrevEntry {
         if cursor.clean() {
             _out.after_marker = if (after_marker & 0x01u8) != 0 { CodecChainPrevEntryAfterMarker::AfterMarker { long_value: long_value.unwrap_or_default() } } else { CodecChainPrevEntryAfterMarker::NotAfterMarker { short_value: short_value.unwrap_or_default() } };
         }
-        _out.tag = tag;
+        _out.tag = tag.into();
 
     }
 
@@ -300,7 +301,7 @@ impl CodecChainPrevEntrySource for CodecChainPrevEntry {
         self.header
     }
     fn tag(&self) -> Option<u8> {
-        self.tag
+        self.tag.as_option().copied()
     }
 }
 

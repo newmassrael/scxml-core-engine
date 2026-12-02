@@ -31,8 +31,9 @@ use super::codec_nested_body::CodecNestedBodyOwned;
 pub struct CodecNestedParentBodyListField;
 
 impl ::sce_forge_runtime::codec::HoldsList<CodecNestedParentBodyListField> for ::sce_forge_runtime::codec::Inline {
-    type List<T> = ::sce_forge_runtime::heapless::Vec<T, 4> where T: Default + ::core::fmt::Debug + Clone + PartialEq;
+    type List<T> = ::sce_forge_runtime::codec::BoundedList<T, 4, ::sce_forge_runtime::portable::Inline> where T: Default + ::core::fmt::Debug + Clone + PartialEq;
 }
+
 
 /// What `CodecNestedParentIn` and the codecs it holds ask of a storage profile.
 #[allow(dead_code)]
@@ -55,17 +56,28 @@ pub trait CodecNestedParentFrom<'f>: CodecNestedParentStorage + super::codec_nes
 
 impl<'f, S: CodecNestedParentStorage + super::codec_nested_body::CodecNestedBodyFrom<'f>> CodecNestedParentFrom<'f> for S {}
 
+/// What a table of `CodecNestedParentIn`, or of a codec it holds, asks of a
+/// storage profile beside CodecNestedParentStorage: that the profile and the
+/// container of each field state their layouts (docs/adr/0180, D2). A read or
+/// a write through a table asks it where it is; the profile holds every codec
+/// its build keeps printed without it.
+#[allow(dead_code)]
+pub trait CodecNestedParentStated: CodecNestedParentStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesList<CodecNestedParentBodyListField> + super::codec_nested_body::CodecNestedBodyStated {}
+
+impl<S: CodecNestedParentStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesList<CodecNestedParentBodyListField> + super::codec_nested_body::CodecNestedBodyStated> CodecNestedParentStated for S {}
+
 // `CodecNestedParentIn<S>` is the one value this codec has, at the storage
 // profile `S` (docs/adr/0077 §7). `CodecNestedParent<'a>` is it on `Lent`, which
 // borrows bytes and text from the frame, and `CodecNestedParentOwned<S>` names it
 // at a profile that holds them.
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct CodecNestedParentIn<S: CodecNestedParentStorage> {
     pub hdr: u8,
     pub m: u8,
     pub required_body: CodecNestedBodyOwned<S>,
-    pub optional_body: Option<CodecNestedBodyOwned<S>>,
+    pub optional_body: ::sce_forge_runtime::codec::Maybe<CodecNestedBodyOwned<S>>,
     pub body_list: ::sce_forge_runtime::codec::Bounded<<S as ::sce_forge_runtime::codec::HoldsList<CodecNestedParentBodyListField>>::List<CodecNestedBodyOwned<S>>, 4>,
 }
 
@@ -116,7 +128,7 @@ impl<S: CodecNestedParentStorage> CodecNestedParentIn<S> {
     /// and the errors of [`Self::decode`], with each bounded list and embedded
     /// body built in the field where it will live.
     ///
-    /// `decode` returns its value, and a `heapless::Vec` moves by copying its
+    /// `decode` returns its value, and an inline list moves by copying its
     /// whole declared capacity, so every hop a decoded list takes on the way
     /// up (the struct literal, `Ok(..)`, a variant wrapper, the caller's own
     /// binding) copies the declared maximum however few entries the wire held.
@@ -164,7 +176,7 @@ impl<S: CodecNestedParentStorage> CodecNestedParentIn<S> {
         if (hdr & 0x01u8) != 0 {
             CodecNestedBodyOwned::<S>::read_into(cursor, _out.optional_body.get_or_insert_with(CodecNestedBodyOwned::<S>::default));
         } else {
-            _out.optional_body = None;
+            _out.optional_body = Default::default();
         }
         if m > 4 {
                 cursor.fail(CodecError::TooManyElements);
@@ -316,7 +328,7 @@ impl<S: CodecNestedParentStorage> CodecNestedParentSource for CodecNestedParentO
         &self.required_body
     }
     fn optional_body(&self) -> Option<&impl super::codec_nested_body::CodecNestedBodySource> {
-        self.optional_body.as_ref()
+        self.optional_body.as_option()
     }
     fn body_list(&self) -> ::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_nested_body::CodecNestedBodySource> + Clone, 4> {
         self.body_list.list_iter()
@@ -553,7 +565,7 @@ impl<'a> CodecNestedParentView<'a> {
         if (hdr & 0x01u8) != 0 {
             optional_body = Some(CodecNestedBodyView::read_with(cursor, _hook));
         } else {
-            optional_body = None;
+            optional_body = Default::default();
         }
         #[allow(clippy::needless_late_init)]
         let body_list: Bounded<ListView<'a, super::codec_nested_body::CodecNestedBodyWalk, 0>, 4>;
@@ -613,7 +625,7 @@ impl<'a> CodecNestedParentView<'a> {
         self.required_body.into_builder(&mut _out.required_body)?;
         match &self.optional_body {
             Some(_b) => _b.into_builder(_out.optional_body.insert(Default::default()))?,
-            None => _out.optional_body = None,
+            None => _out.optional_body = Default::default(),
         }
         _out.body_list.refill(|_vec| {
             for _e in self.body_list.iter() {
@@ -711,7 +723,7 @@ impl<'a, D> CodecNestedParentIn<::sce_forge_runtime::codec::Lent<'a, D>> where D
             hdr: self.hdr,
             m: self.m,
             required_body: self.required_body.try_into_owned_in::<S>()?,
-            optional_body: self.optional_body.map(|_v| _v.try_into_owned_in::<S>()).transpose()?,
+            optional_body: self.optional_body.into_option().map(|_v| _v.try_into_owned_in::<S>()).transpose()?.into(),
             body_list: ::sce_forge_runtime::codec::try_collect_bounded(self.body_list, |_e| _e.try_into_owned_in::<S>())?,
         })
     }
@@ -754,9 +766,9 @@ impl<S: CodecNestedParentStorage> CodecNestedParentOwned<S> {
         _out.hdr = self.hdr;
         _out.m = self.m;
         self.required_body.try_as_borrowed_into(&mut _out.required_body)?;
-        match &self.optional_body {
+        match self.optional_body.as_option() {
             Some(_v) => _v.try_as_borrowed_into(_out.optional_body.insert(Default::default()))?,
-            None => _out.optional_body = None,
+            None => _out.optional_body = Default::default(),
         }
         _out.body_list.refill(|_d| ::sce_forge_runtime::codec::try_project_bounded_into(_d, self.body_list.inner(), |_e| _e.try_as_borrowed()))?;
         Ok(())

@@ -32,8 +32,9 @@ use super::codec_repeat_elem::CodecRepeatElemView;
 pub struct CodecRepeatPresentIfBasicElemsField;
 
 impl ::sce_forge_runtime::codec::HoldsList<CodecRepeatPresentIfBasicElemsField> for ::sce_forge_runtime::codec::Inline {
-    type List<T> = ::sce_forge_runtime::heapless::Vec<T, 32> where T: Default + ::core::fmt::Debug + Clone + PartialEq;
+    type List<T> = ::sce_forge_runtime::codec::BoundedList<T, 32, ::sce_forge_runtime::portable::Inline> where T: Default + ::core::fmt::Debug + Clone + PartialEq;
 }
+
 
 /// What `CodecRepeatPresentIfBasicIn` and the codecs it holds ask of a storage profile.
 #[allow(dead_code)]
@@ -56,16 +57,27 @@ pub trait CodecRepeatPresentIfBasicFrom<'f>: CodecRepeatPresentIfBasicStorage {}
 
 impl<'f, S: CodecRepeatPresentIfBasicStorage> CodecRepeatPresentIfBasicFrom<'f> for S {}
 
+/// What a table of `CodecRepeatPresentIfBasicIn`, or of a codec it holds, asks of a
+/// storage profile beside CodecRepeatPresentIfBasicStorage: that the profile and the
+/// container of each field state their layouts (docs/adr/0180, D2). A read or
+/// a write through a table asks it where it is; the profile holds every codec
+/// its build keeps printed without it.
+#[allow(dead_code)]
+pub trait CodecRepeatPresentIfBasicStated: CodecRepeatPresentIfBasicStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesList<CodecRepeatPresentIfBasicElemsField> {}
+
+impl<S: CodecRepeatPresentIfBasicStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesList<CodecRepeatPresentIfBasicElemsField>> CodecRepeatPresentIfBasicStated for S {}
+
 // `CodecRepeatPresentIfBasicIn<S>` is the one value this codec has, at the storage
 // profile `S` (docs/adr/0077 §7). `CodecRepeatPresentIfBasic<'a>` is it on `Lent`, which
 // borrows bytes and text from the frame, and `CodecRepeatPresentIfBasicOwned<S>` names it
 // at a profile that holds them.
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct CodecRepeatPresentIfBasicIn<S: CodecRepeatPresentIfBasicStorage> {
     pub carrier: u8,
-    pub num_elems: Option<u8>,
-    pub elems: Option<::sce_forge_runtime::codec::Bounded<<S as ::sce_forge_runtime::codec::HoldsList<CodecRepeatPresentIfBasicElemsField>>::List<CodecRepeatElem>, 32>>,
+    pub num_elems: ::sce_forge_runtime::codec::Maybe<u8>,
+    pub elems: ::sce_forge_runtime::codec::Maybe<::sce_forge_runtime::codec::Bounded<<S as ::sce_forge_runtime::codec::HoldsList<CodecRepeatPresentIfBasicElemsField>>::List<CodecRepeatElem>, 32>>,
 }
 
 /// The eager form: bytes and text borrowed from the frame, lists held inline.
@@ -113,7 +125,7 @@ impl<S: CodecRepeatPresentIfBasicStorage> CodecRepeatPresentIfBasicIn<S> {
     /// and the errors of [`Self::decode`], with each bounded list and embedded
     /// body built in the field where it will live.
     ///
-    /// `decode` returns its value, and a `heapless::Vec` moves by copying its
+    /// `decode` returns its value, and an inline list moves by copying its
     /// whole declared capacity, so every hop a decoded list takes on the way
     /// up (the struct literal, `Ok(..)`, a variant wrapper, the caller's own
     /// binding) copies the declared maximum however few entries the wire held.
@@ -176,10 +188,10 @@ impl<S: CodecRepeatPresentIfBasicStorage> CodecRepeatPresentIfBasicIn<S> {
                 Ok(())
             }));
         } else {
-            _out.elems = None;
+            _out.elems = Default::default();
         }
         _out.carrier = carrier;
-        _out.num_elems = num_elems;
+        _out.num_elems = num_elems.into();
 
     }
 
@@ -290,7 +302,7 @@ impl<S: CodecRepeatPresentIfBasicStorage> CodecRepeatPresentIfBasicSource for Co
         self.carrier
     }
     fn elems(&self) -> Option<::sce_forge_runtime::codec::BoundedIter<impl Iterator<Item = impl super::codec_repeat_elem::CodecRepeatElemSource> + Clone, 32>> {
-        self.elems.as_ref().map(|_l| _l.list_iter())
+        self.elems.as_option().map(|_l| _l.list_iter())
     }
 }
 
@@ -565,7 +577,7 @@ impl<'a> CodecRepeatPresentIfBasicView<'a> {
     #[allow(clippy::wrong_self_convention)]
     pub fn into_builder<D>(&self, _out: &mut CodecRepeatPresentIfBasicIn<::sce_forge_runtime::codec::Lent<'a, D>>) -> Result<(), CodecError> where D: CodecRepeatPresentIfBasicLentStorage {
         _out.carrier = self.carrier;
-        _out.num_elems = self.num_elems;
+        _out.num_elems = self.num_elems.into();
         match &self.elems {
             Some(_l) => _out.elems.insert(Default::default()).refill(|_vec| {
                     for _e in _l.iter() {
@@ -576,7 +588,7 @@ impl<'a> CodecRepeatPresentIfBasicView<'a> {
                     }
                     Ok(())
                 })?,
-            None => _out.elems = None,
+            None => _out.elems = Default::default(),
         }
         Ok(())
     }
@@ -664,7 +676,7 @@ impl<'a, D> CodecRepeatPresentIfBasicIn<::sce_forge_runtime::codec::Lent<'a, D>>
         Ok(CodecRepeatPresentIfBasicOwned {
             carrier: self.carrier,
             num_elems: self.num_elems,
-            elems: self.elems.map(|_v| ::sce_forge_runtime::codec::try_collect_bounded(_v, Ok)).transpose()?,
+            elems: self.elems.into_option().map(|_v| ::sce_forge_runtime::codec::try_collect_bounded(_v, Ok)).transpose()?.into(),
         })
     }
 
@@ -704,10 +716,10 @@ impl<S: CodecRepeatPresentIfBasicStorage> CodecRepeatPresentIfBasicOwned<S> {
     /// and is not to be read.
     pub fn try_as_borrowed_into<'o>(&'o self, _out: &mut CodecRepeatPresentIfBasicIn<::sce_forge_runtime::codec::Lent<'o, S>>) -> Result<(), CodecError> {
         _out.carrier = self.carrier;
-        _out.num_elems = self.num_elems;
-        match &self.elems {
+        _out.num_elems = self.num_elems.clone();
+        match self.elems.as_option() {
             Some(_l) => _out.elems.insert(Default::default()).refill(|_d| ::sce_forge_runtime::codec::try_project_bounded_into(_d, _l.inner(), |_e| Ok(_e.clone())))?,
-            None => _out.elems = None,
+            None => _out.elems = Default::default(),
         }
         Ok(())
     }

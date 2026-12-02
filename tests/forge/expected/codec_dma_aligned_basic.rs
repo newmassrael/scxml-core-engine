@@ -46,6 +46,7 @@ impl ::sce_forge_runtime::codec::HoldsBytes<CodecDmaAlignedBasicAlignedPayloadFi
     type Bytes = ::sce_forge_runtime::codec::SceBytes<64, ::sce_forge_runtime::portable::Inline>;
 }
 
+
 /// What `CodecDmaAlignedBasicIn` and the codecs it holds ask of a storage profile.
 #[allow(dead_code)]
 pub trait CodecDmaAlignedBasicStorage: ::core::fmt::Debug + Clone + PartialEq + ::sce_forge_runtime::codec::HoldsBytes<CodecDmaAlignedBasicAlignedPayloadField> {}
@@ -67,11 +68,22 @@ pub trait CodecDmaAlignedBasicFrom<'f>: CodecDmaAlignedBasicStorage + ::sce_forg
 
 impl<'f, S: CodecDmaAlignedBasicStorage + ::sce_forge_runtime::codec::StoresBytes<'f, CodecDmaAlignedBasicAlignedPayloadField>> CodecDmaAlignedBasicFrom<'f> for S {}
 
+/// What a table of `CodecDmaAlignedBasicIn`, or of a codec it holds, asks of a
+/// storage profile beside CodecDmaAlignedBasicStorage: that the profile and the
+/// container of each field state their layouts (docs/adr/0180, D2). A read or
+/// a write through a table asks it where it is; the profile holds every codec
+/// its build keeps printed without it.
+#[allow(dead_code)]
+pub trait CodecDmaAlignedBasicStated: CodecDmaAlignedBasicStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesBytes<CodecDmaAlignedBasicAlignedPayloadField> {}
+
+impl<S: CodecDmaAlignedBasicStorage + ::sce_forge_runtime::table::StatedProfile + ::sce_forge_runtime::table::StatesBytes<CodecDmaAlignedBasicAlignedPayloadField>> CodecDmaAlignedBasicStated for S {}
+
 // `CodecDmaAlignedBasicIn<S>` is the one value this codec has, at the storage
 // profile `S` (docs/adr/0077 §7). `CodecDmaAlignedBasic<'a>` is it on `Lent`, which
 // borrows bytes and text from the frame, and `CodecDmaAlignedBasicOwned<S>` names it
 // at a profile that holds them.
 #[allow(dead_code)]
+#[repr(C)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct CodecDmaAlignedBasicIn<S: CodecDmaAlignedBasicStorage> {
     pub msg_id: u8,
@@ -122,7 +134,7 @@ impl<S: CodecDmaAlignedBasicStorage> CodecDmaAlignedBasicIn<S> {
     /// and the errors of [`Self::decode`], with each bounded list and embedded
     /// body built in the field where it will live.
     ///
-    /// `decode` returns its value, and a `heapless::Vec` moves by copying its
+    /// `decode` returns its value, and an inline list moves by copying its
     /// whole declared capacity, so every hop a decoded list takes on the way
     /// up (the struct literal, `Ok(..)`, a variant wrapper, the caller's own
     /// binding) copies the declared maximum however few entries the wire held.
@@ -455,7 +467,7 @@ impl<S: CodecDmaAlignedBasicStorage> CodecDmaAlignedBasicOwned<S> {
     pub fn as_borrowed_into<'o>(&'o self, _out: &mut CodecDmaAlignedBasicIn<::sce_forge_runtime::codec::Lent<'o, S>>) {
         _out.msg_id = self.msg_id;
         _out.reserved = self.reserved;
-        _out.aligned_payload = self.aligned_payload.as_bytes();
+        _out.aligned_payload = self.aligned_payload.lent_bytes();
         
     }
 
