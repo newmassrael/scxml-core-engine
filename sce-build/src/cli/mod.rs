@@ -17202,9 +17202,9 @@ enum FormalCommand {
     ///
     /// What a check says is read out of each commit's parent: a promise, a
     /// property a holding run checks and what only it is made of, the checks
-    /// of a configuration, what the models and proofs manifests declare, and
-    /// the contracts of a proved file. A commit whose parent declares no check
-    /// is not judged. Refused with `formal/isolation` (exit 1); a range git
+    /// of a configuration, what the models, proofs and seams manifests declare,
+    /// the contracts of a proved file, and a seam document an implementation is
+    /// held to. A commit whose parent declares no check is not judged. Refused with `formal/isolation` (exit 1); a range git
     /// cannot read is no verdict (`cli/usage`, exit 20).
     Isolation {
         /// The commits to judge, each `<base>..<head>`; a commit two ranges
@@ -17217,6 +17217,9 @@ enum FormalCommand {
         /// The proofs manifest, by its path in the repository.
         #[arg(long, default_value = crate::formal::isolation::DEFAULT_PROOFS)]
         proofs: String,
+        /// The seams manifest, by its path in the repository.
+        #[arg(long, default_value = crate::formal::isolation::DEFAULT_SEAMS)]
+        seams: String,
     },
     /// Print the tools the judges run, as `sce-build/src/formal/toolchain.json`
     /// pins them (`schemas/sce-formal-toolchain.v1.schema.json`).
@@ -17576,11 +17579,13 @@ fn cmd_formal(judge: FormalCommand) {
             ranges,
             models: models_path,
             proofs: proofs_path,
+            seams: seams_path,
         } => {
             use crate::formal::isolation;
             let declared = isolation::Declared {
                 models: models_path,
                 proofs: proofs_path,
+                seams: seams_path,
             };
             match judged(|report| isolation::check(Path::new("."), &declared, &ranges, report)) {
                 Ok(()) => {}
