@@ -5,10 +5,15 @@
 // does (docs/adr/0168, decision 6 and step 8) - C11 AOT.
 //
 // A document of the compiled class is printed twice in its `_sm.c`: the
-// general interpreter over its tables (`<machine>_t`), and a function per
-// effect the plan of its effects names (`<machine>_compiled_t`), which a host
-// reaches through `<machine>_machine_t` because `<MACHINE>_FORM` is
-// `SCE_MACHINE_FORM_COMPILED`. This drives both forms of each document side by
+// general interpreter over its tables (`<machine>_t`), and its own
+// transitions (`<machine>_compiled_t`), which a host reaches through
+// `<machine>_machine_t` because `<MACHINE>_FORM` is
+// `SCE_MACHINE_FORM_COMPILED`. The printed form is a machine of its own, a
+// function per effect the plan of its effects names, for a document of the
+// reactive class, and otherwise a walk of the transitions its plan names over
+// the struct and inside the main event loop of the tables' machine: a plan of
+// rows (raised events, eventless transitions, done events) or a plan of a
+// configuration (a <parallel>, a <history>). This drives both forms of each document side by
 // side, the tables' machine as the oracle: from every configuration the
 // tables' machine reaches, by the shortest path of events that reaches it, every
 // event; then eight seeded runs of events, stops and new starts. After every
@@ -21,7 +26,14 @@
 // Fixtures: tests/integration/static_class/reactive_session.scxml, whose
 // content is `<sce:action>` calls, and the content-free
 // integration_resources/flat_lifecycle and nested_lifecycle, which reach a
-// wildcard, a prefix descriptor and an internal transition.
+// wildcard, a prefix descriptor and an internal transition, all three printed
+// as machines of their own; and, printed as walks, the documents of
+// tests/integration/static_class whose content is `<sce:action>` calls,
+// `<raise>`, an internal `<send>` and an `<assign>` of a typed variable:
+// eventless chains and their budget, events raised in turn and at the end,
+// done events in order and in a chain, regions that step together and one
+// that preempts a transition leaving its `<parallel>`, a `<parallel>` that
+// completes, and a shallow and deep `<history>`, one of them in a region.
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -29,9 +41,22 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "done_chain_sm.h"
+#include "done_in_order_sm.h"
+#include "eventless_after_raise_sm.h"
+#include "eventless_budget_sm.h"
+#include "eventless_chain_sm.h"
+#include "eventless_raise_sm.h"
 #include "flat_lifecycle_sm.h"
+#include "history_in_region_sm.h"
+#include "history_restores_sm.h"
 #include "nested_lifecycle_sm.h"
+#include "parallel_completes_sm.h"
+#include "raise_at_end_sm.h"
+#include "raise_in_turn_sm.h"
 #include "reactive_session_sm.h"
+#include "region_preempts_leaving_sm.h"
+#include "regions_step_together_sm.h"
 
 // ── What one call of a form did ────────────────────────────────────────────
 
@@ -176,9 +201,13 @@ typedef struct {
         return known;                                                                                                  \
     }                                                                                                                  \
     void P##_observe_transition(const P##_t *sm, P##_state_t source, uint32_t index) {                                 \
-        (void)sm;                                                                                                      \
-        transition_told(&table_observed, (int)source, index);                                                          \
-    }                                                                                                                  \
+        transition_told(sm == &P##_tables_sm ? &table_observed : &compiled_observed, (int)source, index);              \
+    }
+
+// The observer a machine of its own tells. A walk runs over the struct of the
+// tables' machine and tells its observer, which tells the two forms apart by
+// the machine it is handed.
+#define PRINTED_MACHINE_OBSERVER(P)                                                                                    \
     void P##_compiled_observe_transition(const P##_compiled_t *sm, P##_state_t source, uint32_t index) {               \
         (void)sm;                                                                                                      \
         transition_told(&compiled_observed, (int)source, index);                                                       \
@@ -228,82 +257,330 @@ typedef struct {
 DOCUMENT_FORMS(flat_lifecycle)
 DOCUMENT_FORMS(nested_lifecycle)
 DOCUMENT_FORMS(reactive_session)
+DOCUMENT_FORMS(eventless_chain)
+DOCUMENT_FORMS(eventless_raise)
+DOCUMENT_FORMS(eventless_after_raise)
+DOCUMENT_FORMS(eventless_budget)
+DOCUMENT_FORMS(raise_in_turn)
+DOCUMENT_FORMS(raise_at_end)
+DOCUMENT_FORMS(done_chain)
+DOCUMENT_FORMS(done_in_order)
+DOCUMENT_FORMS(regions_step_together)
+DOCUMENT_FORMS(region_preempts_leaving)
+DOCUMENT_FORMS(parallel_completes)
+DOCUMENT_FORMS(history_restores)
+DOCUMENT_FORMS(history_in_region)
+PRINTED_MACHINE_OBSERVER(flat_lifecycle)
+PRINTED_MACHINE_OBSERVER(nested_lifecycle)
+PRINTED_MACHINE_OBSERVER(reactive_session)
 
-static bool flat_lifecycle_via_tables_start(void) {
-    return flat_lifecycle_init(&flat_lifecycle_tables_sm) == FLAT_LIFECYCLE_START_OK;
-}
+// The starts of a document with no host: each form started bare.
+#define BARE_STARTS(P, UPPER)                                                                                          \
+    static bool P##_via_tables_start(void) {                                                                           \
+        return P##_init(&P##_tables_sm) == UPPER##_START_OK;                                                           \
+    }                                                                                                                  \
+    static bool P##_via_compiled_start(void) {                                                                         \
+        return P##_machine_init(&P##_compiled_sm) == UPPER##_START_OK;                                                 \
+    }
 
-static bool flat_lifecycle_via_compiled_start(void) {
-    return flat_lifecycle_machine_init(&flat_lifecycle_compiled_sm) == FLAT_LIFECYCLE_START_OK;
-}
+// The starts of a document whose content calls its host: each form started
+// with the host `P##_host` builds over that form's log of calls.
+#define HOSTED_STARTS(P, UPPER)                                                                                        \
+    static bool P##_via_tables_start(void) {                                                                           \
+        const P##_actions_t host = P##_host(&table_calls);                                                             \
+        return P##_init_with_actions(&P##_tables_sm, &host) == UPPER##_START_OK;                                       \
+    }                                                                                                                  \
+    static bool P##_via_compiled_start(void) {                                                                         \
+        const P##_actions_t host = P##_host(&compiled_calls);                                                          \
+        return P##_machine_init_with_actions(&P##_compiled_sm, &host) == UPPER##_START_OK;                             \
+    }
 
-static bool nested_lifecycle_via_tables_start(void) {
-    return nested_lifecycle_init(&nested_lifecycle_tables_sm) == NESTED_LIFECYCLE_START_OK;
-}
+BARE_STARTS(flat_lifecycle, FLAT_LIFECYCLE)
+BARE_STARTS(nested_lifecycle, NESTED_LIFECYCLE)
+BARE_STARTS(eventless_budget, EVENTLESS_BUDGET)
 
-static bool nested_lifecycle_via_compiled_start(void) {
-    return nested_lifecycle_machine_init(&nested_lifecycle_compiled_sm) == NESTED_LIFECYCLE_START_OK;
-}
-
-// The host of reactive_session: every act records its name in the log its
-// `user_data` names, one log for each form.
-#define RECORDING_ACT(act)                                                                                             \
-    static void record_##act(void *user_data) {                                                                        \
+// The host of a document whose content calls its host: every act records its
+// name in the log its `user_data` names, one log for each form.
+#define RECORDING_ACT(P, act)                                                                                          \
+    static void P##_record_##act(void *user_data) {                                                                    \
         call_made((calls_t *)user_data, #act);                                                                         \
     }
 
-RECORDING_ACT(note_idle)
-RECORDING_ACT(dial)
-RECORDING_ACT(arm_timer)
-RECORDING_ACT(disarm_timer)
-RECORDING_ACT(report_timeout)
-RECORDING_ACT(send_init)
-RECORDING_ACT(send_open)
-RECORDING_ACT(left_confirming)
-RECORDING_ACT(start_lease)
-RECORDING_ACT(note_established)
-RECORDING_ACT(stop_lease)
-RECORDING_ACT(note_ping)
-RECORDING_ACT(send_close)
-RECORDING_ACT(start_send)
-RECORDING_ACT(stop_send)
-RECORDING_ACT(note_closed)
-RECORDING_ACT(release)
+RECORDING_ACT(reactive_session, note_idle)
+RECORDING_ACT(reactive_session, dial)
+RECORDING_ACT(reactive_session, arm_timer)
+RECORDING_ACT(reactive_session, disarm_timer)
+RECORDING_ACT(reactive_session, report_timeout)
+RECORDING_ACT(reactive_session, send_init)
+RECORDING_ACT(reactive_session, send_open)
+RECORDING_ACT(reactive_session, left_confirming)
+RECORDING_ACT(reactive_session, start_lease)
+RECORDING_ACT(reactive_session, note_established)
+RECORDING_ACT(reactive_session, stop_lease)
+RECORDING_ACT(reactive_session, note_ping)
+RECORDING_ACT(reactive_session, send_close)
+RECORDING_ACT(reactive_session, start_send)
+RECORDING_ACT(reactive_session, stop_send)
+RECORDING_ACT(reactive_session, note_closed)
+RECORDING_ACT(reactive_session, release)
 
 static reactive_session_actions_t reactive_session_host(calls_t *calls) {
     reactive_session_actions_t host;
     memset(&host, 0, sizeof host);
-    host.note_idle = record_note_idle;
-    host.dial = record_dial;
-    host.arm_timer = record_arm_timer;
-    host.disarm_timer = record_disarm_timer;
-    host.report_timeout = record_report_timeout;
-    host.send_init = record_send_init;
-    host.send_open = record_send_open;
-    host.left_confirming = record_left_confirming;
-    host.start_lease = record_start_lease;
-    host.note_established = record_note_established;
-    host.stop_lease = record_stop_lease;
-    host.note_ping = record_note_ping;
-    host.send_close = record_send_close;
-    host.start_send = record_start_send;
-    host.stop_send = record_stop_send;
-    host.note_closed = record_note_closed;
-    host.release = record_release;
+    host.note_idle = reactive_session_record_note_idle;
+    host.dial = reactive_session_record_dial;
+    host.arm_timer = reactive_session_record_arm_timer;
+    host.disarm_timer = reactive_session_record_disarm_timer;
+    host.report_timeout = reactive_session_record_report_timeout;
+    host.send_init = reactive_session_record_send_init;
+    host.send_open = reactive_session_record_send_open;
+    host.left_confirming = reactive_session_record_left_confirming;
+    host.start_lease = reactive_session_record_start_lease;
+    host.note_established = reactive_session_record_note_established;
+    host.stop_lease = reactive_session_record_stop_lease;
+    host.note_ping = reactive_session_record_note_ping;
+    host.send_close = reactive_session_record_send_close;
+    host.start_send = reactive_session_record_start_send;
+    host.stop_send = reactive_session_record_stop_send;
+    host.note_closed = reactive_session_record_note_closed;
+    host.release = reactive_session_record_release;
     host.user_data = calls;
     return host;
 }
 
-static bool reactive_session_via_tables_start(void) {
-    const reactive_session_actions_t host = reactive_session_host(&table_calls);
-    return reactive_session_init_with_actions(&reactive_session_tables_sm, &host) == REACTIVE_SESSION_START_OK;
+HOSTED_STARTS(reactive_session, REACTIVE_SESSION)
+
+RECORDING_ACT(eventless_chain, booted)
+RECORDING_ACT(eventless_chain, note_go)
+RECORDING_ACT(eventless_chain, enter_first)
+RECORDING_ACT(eventless_chain, enter_second)
+RECORDING_ACT(eventless_chain, leave_second)
+RECORDING_ACT(eventless_chain, enter_rest)
+
+static eventless_chain_actions_t eventless_chain_host(calls_t *calls) {
+    eventless_chain_actions_t host;
+    memset(&host, 0, sizeof host);
+    host.booted = eventless_chain_record_booted;
+    host.note_go = eventless_chain_record_note_go;
+    host.enter_first = eventless_chain_record_enter_first;
+    host.enter_second = eventless_chain_record_enter_second;
+    host.leave_second = eventless_chain_record_leave_second;
+    host.enter_rest = eventless_chain_record_enter_rest;
+    host.user_data = calls;
+    return host;
 }
 
-static bool reactive_session_via_compiled_start(void) {
-    const reactive_session_actions_t host = reactive_session_host(&compiled_calls);
-    return reactive_session_machine_init_with_actions(&reactive_session_compiled_sm, &host) ==
-           REACTIVE_SESSION_START_OK;
+HOSTED_STARTS(eventless_chain, EVENTLESS_CHAIN)
+
+RECORDING_ACT(eventless_raise, enter_busy)
+RECORDING_ACT(eventless_raise, raised_note)
+RECORDING_ACT(eventless_raise, enter_settled)
+
+static eventless_raise_actions_t eventless_raise_host(calls_t *calls) {
+    eventless_raise_actions_t host;
+    memset(&host, 0, sizeof host);
+    host.enter_busy = eventless_raise_record_enter_busy;
+    host.raised_note = eventless_raise_record_raised_note;
+    host.enter_settled = eventless_raise_record_enter_settled;
+    host.user_data = calls;
+    return host;
 }
+
+HOSTED_STARTS(eventless_raise, EVENTLESS_RAISE)
+
+RECORDING_ACT(eventless_after_raise, enter_waiting)
+RECORDING_ACT(eventless_after_raise, armed)
+RECORDING_ACT(eventless_after_raise, enter_primed)
+
+static eventless_after_raise_actions_t eventless_after_raise_host(calls_t *calls) {
+    eventless_after_raise_actions_t host;
+    memset(&host, 0, sizeof host);
+    host.enter_waiting = eventless_after_raise_record_enter_waiting;
+    host.armed = eventless_after_raise_record_armed;
+    host.enter_primed = eventless_after_raise_record_enter_primed;
+    host.user_data = calls;
+    return host;
+}
+
+HOSTED_STARTS(eventless_after_raise, EVENTLESS_AFTER_RAISE)
+
+RECORDING_ACT(raise_in_turn, raised_both)
+RECORDING_ACT(raise_in_turn, took_first)
+RECORDING_ACT(raise_in_turn, took_second_first)
+RECORDING_ACT(raise_in_turn, took_second)
+
+static raise_in_turn_actions_t raise_in_turn_host(calls_t *calls) {
+    raise_in_turn_actions_t host;
+    memset(&host, 0, sizeof host);
+    host.raised_both = raise_in_turn_record_raised_both;
+    host.took_first = raise_in_turn_record_took_first;
+    host.took_second_first = raise_in_turn_record_took_second_first;
+    host.took_second = raise_in_turn_record_took_second;
+    host.user_data = calls;
+    return host;
+}
+
+HOSTED_STARTS(raise_in_turn, RAISE_IN_TURN)
+
+RECORDING_ACT(raise_at_end, finished)
+RECORDING_ACT(raise_at_end, took_leftover)
+
+static raise_at_end_actions_t raise_at_end_host(calls_t *calls) {
+    raise_at_end_actions_t host;
+    memset(&host, 0, sizeof host);
+    host.finished = raise_at_end_record_finished;
+    host.took_leftover = raise_at_end_record_took_leftover;
+    host.user_data = calls;
+    return host;
+}
+
+HOSTED_STARTS(raise_at_end, RAISE_AT_END)
+
+RECORDING_ACT(done_chain, inner_reported)
+RECORDING_ACT(done_chain, outer_reported)
+RECORDING_ACT(done_chain, inner_finished)
+RECORDING_ACT(done_chain, outer_finished)
+RECORDING_ACT(done_chain, entered_after)
+
+static done_chain_actions_t done_chain_host(calls_t *calls) {
+    done_chain_actions_t host;
+    memset(&host, 0, sizeof host);
+    host.inner_reported = done_chain_record_inner_reported;
+    host.outer_reported = done_chain_record_outer_reported;
+    host.inner_finished = done_chain_record_inner_finished;
+    host.outer_finished = done_chain_record_outer_finished;
+    host.entered_after = done_chain_record_entered_after;
+    host.user_data = calls;
+    return host;
+}
+
+HOSTED_STARTS(done_chain, DONE_CHAIN)
+
+RECORDING_ACT(done_in_order, took_content)
+RECORDING_ACT(done_in_order, took_entry)
+RECORDING_ACT(done_in_order, work_done)
+RECORDING_ACT(done_in_order, finishing)
+RECORDING_ACT(done_in_order, entered_finished)
+
+static done_in_order_actions_t done_in_order_host(calls_t *calls) {
+    done_in_order_actions_t host;
+    memset(&host, 0, sizeof host);
+    host.took_content = done_in_order_record_took_content;
+    host.took_entry = done_in_order_record_took_entry;
+    host.work_done = done_in_order_record_work_done;
+    host.finishing = done_in_order_record_finishing;
+    host.entered_finished = done_in_order_record_entered_finished;
+    host.user_data = calls;
+    return host;
+}
+
+HOSTED_STARTS(done_in_order, DONE_IN_ORDER)
+
+RECORDING_ACT(regions_step_together, entered_both)
+RECORDING_ACT(regions_step_together, left_both)
+RECORDING_ACT(regions_step_together, heard_left)
+RECORDING_ACT(regions_step_together, heard_right)
+RECORDING_ACT(regions_step_together, left_a_exited)
+RECORDING_ACT(regions_step_together, left_stepped)
+RECORDING_ACT(regions_step_together, left_b_entered)
+RECORDING_ACT(regions_step_together, right_a_exited)
+RECORDING_ACT(regions_step_together, right_stepped)
+RECORDING_ACT(regions_step_together, right_b_entered)
+
+static regions_step_together_actions_t regions_step_together_host(calls_t *calls) {
+    regions_step_together_actions_t host;
+    memset(&host, 0, sizeof host);
+    host.entered_both = regions_step_together_record_entered_both;
+    host.left_both = regions_step_together_record_left_both;
+    host.heard_left = regions_step_together_record_heard_left;
+    host.heard_right = regions_step_together_record_heard_right;
+    host.left_a_exited = regions_step_together_record_left_a_exited;
+    host.left_stepped = regions_step_together_record_left_stepped;
+    host.left_b_entered = regions_step_together_record_left_b_entered;
+    host.right_a_exited = regions_step_together_record_right_a_exited;
+    host.right_stepped = regions_step_together_record_right_stepped;
+    host.right_b_entered = regions_step_together_record_right_b_entered;
+    host.user_data = calls;
+    return host;
+}
+
+HOSTED_STARTS(regions_step_together, REGIONS_STEP_TOGETHER)
+
+RECORDING_ACT(region_preempts_leaving, left_both_on_split)
+RECORDING_ACT(region_preempts_leaving, left_both_on_quit)
+RECORDING_ACT(region_preempts_leaving, left_split)
+RECORDING_ACT(region_preempts_leaving, right_quit)
+RECORDING_ACT(region_preempts_leaving, entered_out)
+
+static region_preempts_leaving_actions_t region_preempts_leaving_host(calls_t *calls) {
+    region_preempts_leaving_actions_t host;
+    memset(&host, 0, sizeof host);
+    host.left_both_on_split = region_preempts_leaving_record_left_both_on_split;
+    host.left_both_on_quit = region_preempts_leaving_record_left_both_on_quit;
+    host.left_split = region_preempts_leaving_record_left_split;
+    host.right_quit = region_preempts_leaving_record_right_quit;
+    host.entered_out = region_preempts_leaving_record_entered_out;
+    host.user_data = calls;
+    return host;
+}
+
+HOSTED_STARTS(region_preempts_leaving, REGION_PREEMPTS_LEAVING)
+
+RECORDING_ACT(parallel_completes, left_reported)
+RECORDING_ACT(parallel_completes, both_reported)
+RECORDING_ACT(parallel_completes, left_finished)
+RECORDING_ACT(parallel_completes, right_finished)
+RECORDING_ACT(parallel_completes, entered_after)
+RECORDING_ACT(parallel_completes, ended)
+
+static parallel_completes_actions_t parallel_completes_host(calls_t *calls) {
+    parallel_completes_actions_t host;
+    memset(&host, 0, sizeof host);
+    host.left_reported = parallel_completes_record_left_reported;
+    host.both_reported = parallel_completes_record_both_reported;
+    host.left_finished = parallel_completes_record_left_finished;
+    host.right_finished = parallel_completes_record_right_finished;
+    host.entered_after = parallel_completes_record_entered_after;
+    host.ended = parallel_completes_record_ended;
+    host.user_data = calls;
+    return host;
+}
+
+HOSTED_STARTS(parallel_completes, PARALLEL_COMPLETES)
+
+RECORDING_ACT(history_restores, entered_one_end)
+RECORDING_ACT(history_restores, entered_phase_two)
+RECORDING_ACT(history_restores, entered_two_start)
+RECORDING_ACT(history_restores, entered_two_end)
+
+static history_restores_actions_t history_restores_host(calls_t *calls) {
+    history_restores_actions_t host;
+    memset(&host, 0, sizeof host);
+    host.entered_one_end = history_restores_record_entered_one_end;
+    host.entered_phase_two = history_restores_record_entered_phase_two;
+    host.entered_two_start = history_restores_record_entered_two_start;
+    host.entered_two_end = history_restores_record_entered_two_end;
+    host.user_data = calls;
+    return host;
+}
+
+HOSTED_STARTS(history_restores, HISTORY_RESTORES)
+
+RECORDING_ACT(history_in_region, left_remembered_nothing)
+RECORDING_ACT(history_in_region, entered_left_two)
+RECORDING_ACT(history_in_region, entered_right)
+
+static history_in_region_actions_t history_in_region_host(calls_t *calls) {
+    history_in_region_actions_t host;
+    memset(&host, 0, sizeof host);
+    host.left_remembered_nothing = history_in_region_record_left_remembered_nothing;
+    host.entered_left_two = history_in_region_record_entered_left_two;
+    host.entered_right = history_in_region_record_entered_right;
+    host.user_data = calls;
+    return host;
+}
+
+HOSTED_STARTS(history_in_region, HISTORY_IN_REGION)
 
 static const char *const flat_lifecycle_events[] = {"start", "ping", "pause", "tick", "resume", "stop"};
 static const char *const nested_lifecycle_events[] = {"abort",  "pause",      "reset",       "done",
@@ -311,10 +588,37 @@ static const char *const nested_lifecycle_events[] = {"abort",  "pause",      "r
 static const char *const reactive_session_events[] = {"open", "ping",      "close",   "timeout", "retry",
                                                       "ack",  "confirmed", "restart", "data",    "drained"};
 
+static const char *const eventless_chain_events[] = {"go", "again", "stop"};
+static const char *const eventless_raise_events[] = {"go", "stop"};
+static const char *const eventless_after_raise_events[] = {"go", "arm", "stop"};
+static const char *const eventless_budget_events[] = {"spin", "reset", "stop"};
+static const char *const raise_in_turn_events[] = {"go", "first", "second", "stop"};
+static const char *const raise_at_end_events[] = {"finish", "leftover", "back"};
+static const char *const done_chain_events[] = {"go", "finish", "back"};
+static const char *const done_in_order_events[] = {"go", "finish", "from_content", "from_entry", "stop"};
+static const char *const regions_step_together_events[] = {"go", "step", "back", "left_moved", "right_moved", "stop"};
+static const char *const region_preempts_leaving_events[] = {"split", "quit", "back"};
+static const char *const parallel_completes_events[] = {"go", "finish_left", "finish_right", "quit"};
+static const char *const history_restores_events[] = {"go", "next", "pause", "resume_shallow", "resume_deep"};
+static const char *const history_in_region_events[] = {"go", "flip", "turn", "away", "resume"};
+
 static const document_t documents[] = {
     DOCUMENT(flat_lifecycle, FLAT_LIFECYCLE, flat_lifecycle_events),
     DOCUMENT(nested_lifecycle, NESTED_LIFECYCLE, nested_lifecycle_events),
     DOCUMENT(reactive_session, REACTIVE_SESSION, reactive_session_events),
+    DOCUMENT(eventless_chain, EVENTLESS_CHAIN, eventless_chain_events),
+    DOCUMENT(eventless_raise, EVENTLESS_RAISE, eventless_raise_events),
+    DOCUMENT(eventless_after_raise, EVENTLESS_AFTER_RAISE, eventless_after_raise_events),
+    DOCUMENT(eventless_budget, EVENTLESS_BUDGET, eventless_budget_events),
+    DOCUMENT(raise_in_turn, RAISE_IN_TURN, raise_in_turn_events),
+    DOCUMENT(raise_at_end, RAISE_AT_END, raise_at_end_events),
+    DOCUMENT(done_chain, DONE_CHAIN, done_chain_events),
+    DOCUMENT(done_in_order, DONE_IN_ORDER, done_in_order_events),
+    DOCUMENT(regions_step_together, REGIONS_STEP_TOGETHER, regions_step_together_events),
+    DOCUMENT(region_preempts_leaving, REGION_PREEMPTS_LEAVING, region_preempts_leaving_events),
+    DOCUMENT(parallel_completes, PARALLEL_COMPLETES, parallel_completes_events),
+    DOCUMENT(history_restores, HISTORY_RESTORES, history_restores_events),
+    DOCUMENT(history_in_region, HISTORY_IN_REGION, history_in_region_events),
 };
 
 // ── Holding the two forms to each other ────────────────────────────────────

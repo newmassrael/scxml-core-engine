@@ -588,16 +588,39 @@ if(SCE_C_RUNTIME_POSIX AND SCE_ENABLE_LUA)
     # `<machine>_machine_t`. The program drives both forms of each document side
     # by side and holds them to the same host calls, observed transitions,
     # active states and counts: the session document whose every effect is a
-    # host call, and the two lifecycles above, whose generations it shares.
-    sce_generate_static_integration_c_test(reactive_session "${SCE_C_INTEGRATION_GENERATED_DIR}"
-        SCXML_FILE "${CMAKE_SOURCE_DIR}/tests/integration/static_class/reactive_session.scxml"
-    )
+    # host call, and the two lifecycles above, whose generations it shares,
+    # each printed as a machine of its own; and the documents of the class
+    # printed as a walk over the tables' machine (docs/adr/0168, stages 2 and
+    # 3), whose content is host calls, raised events and typed assignments.
+    foreach(_walked IN ITEMS
+            reactive_session
+            eventless_chain eventless_raise eventless_after_raise eventless_budget
+            raise_in_turn raise_at_end done_chain done_in_order
+            regions_step_together region_preempts_leaving parallel_completes
+            history_restores history_in_region)
+        sce_generate_static_integration_c_test(${_walked} "${SCE_C_INTEGRATION_GENERATED_DIR}"
+            SCXML_FILE "${CMAKE_SOURCE_DIR}/tests/integration/static_class/${_walked}.scxml"
+        )
+    endforeach()
 
     add_executable(sce_c_integration_a_compiled_machine_runs_as_its_engine_does
         integration/test_a_compiled_machine_runs_as_its_engine_does.c
         ${INTEGRATION_C_TEST_reactive_session_SOURCES}
         ${INTEGRATION_C_TEST_flat_lifecycle_SOURCES}
         ${INTEGRATION_C_TEST_nested_lifecycle_SOURCES}
+        ${INTEGRATION_C_TEST_eventless_chain_SOURCES}
+        ${INTEGRATION_C_TEST_eventless_raise_SOURCES}
+        ${INTEGRATION_C_TEST_eventless_after_raise_SOURCES}
+        ${INTEGRATION_C_TEST_eventless_budget_SOURCES}
+        ${INTEGRATION_C_TEST_raise_in_turn_SOURCES}
+        ${INTEGRATION_C_TEST_raise_at_end_SOURCES}
+        ${INTEGRATION_C_TEST_done_chain_SOURCES}
+        ${INTEGRATION_C_TEST_done_in_order_SOURCES}
+        ${INTEGRATION_C_TEST_regions_step_together_SOURCES}
+        ${INTEGRATION_C_TEST_region_preempts_leaving_SOURCES}
+        ${INTEGRATION_C_TEST_parallel_completes_SOURCES}
+        ${INTEGRATION_C_TEST_history_restores_SOURCES}
+        ${INTEGRATION_C_TEST_history_in_region_SOURCES}
     )
     sce_c_link_runtime(sce_c_integration_a_compiled_machine_runs_as_its_engine_does)
     target_include_directories(sce_c_integration_a_compiled_machine_runs_as_its_engine_does PRIVATE
