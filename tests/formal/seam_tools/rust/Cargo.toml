@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial
+# SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
+#
+# The Rust half of the fixture that confirms, on the pinned Kani, each feature
+# the harnesses of a seam use (docs/adr/0170, D4 and D5, order step 2). The
+# commands that run it, and what each must print, are in ../README.md.
+#
+# Detached from the parent workspace, as the probes under backends/rust/probes
+# are: Kani and the nightly it was built against compile it, run by hand, and
+# no workspace build reaches it.
+
+[package]
+name = "sce-seam-tools-probe"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "The fixture that confirms on the pinned Kani each feature a seam's harness uses (docs/adr/0170)"
+license = "AGPL-3.0-only WITH AdditionRef-SCE-Linking-Exception OR LicenseRef-SCE-Commercial"
+
+[lib]
+path = "src/lib.rs"
+
+# `cfg(kani)` is set by Kani alone, so a compiler that does not know it is
+# told it is expected.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
+
+[workspace]

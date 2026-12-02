@@ -1,0 +1,3 @@
+# What a run of the fixture leaves (../README.md).
+/target
+Cargo.lock
