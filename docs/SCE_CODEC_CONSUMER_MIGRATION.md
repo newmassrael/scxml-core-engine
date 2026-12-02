@@ -4897,3 +4897,49 @@ own unsigned type is compared as before.
 - A decode refuses the same frames as before. The generated code no longer writes `_n > 4294967295ULL`, which was
   always false where `size_t` is 32 bits and an error under `-Werror=type-limits`; a build that turned that warning
   off for SCE's headers may turn it back on.
+
+## A Rust cold codec is a table of its value's layout (ADR 0180, step 3)
+
+Landing: the commits that add this section; the Rust goldens and generated trees are regenerated after them. Every
+positional Rust codec changes the type of its value, so a consumer regenerates. A build that gives no
+`--inline-decode-for` reads and writes every codec as before, by its printed body; a build that gives one reads and
+writes each codec outside the hot closure through the runtime's one interpreter over the table of its value's layout.
+What a codec reads, refuses and writes does not change in either.
+
+- **The generator prints no ADR 0155 field table**: the cold codecs' generated tables and their `TableOut` and
+  `TableSource` impls are gone, with the census of a set's shared tables; a codec off the hot path is printed until
+  a table of ADR 0180 reads its forms. A consumer that called a cold codec's table by hand calls the codec's own
+  methods, which every build keeps.
+- **A positional codec's value and its owned form are `#[repr(C)]`**, and a gated field is a
+  `sce_forge_runtime::table::Maybe<T>` in place of an `Option<T>`: `Maybe::some(v)`, `Maybe::none()`,
+  `is_some`, `as_option`, `as_option_mut`, `into_option`, `set` and `take` read and write it as an
+  `Option`, and `Debug` shows it as one. A view, the parts a sender fills and a gate group's members keep
+  `Option`. Code that wrote `value.id = Some(7)` writes `value.id = Maybe::some(7)` or `value.id.set(7)`; code
+  that matched `value.id` matches `value.id.as_option()`.
+- **The lent profile holds a byte string and a text as the frame's runs**: `Lent<'f, D>` answers
+  `table::FrameBytes<'f>` and `table::FrameText<'f>`, which deref to `[u8]` and `str`, in place of a slice and a
+  `&str`; a lent value made by hand takes them by `FrameBytes::new(bytes)` and `FrameText::new(text)`.
+- **The inline profile holds a list in `sce_portable_bytes::BoundedList<T, N, Inline>`**, the type the borrowed
+  value already spells, so an owned value and its borrowed form hold one list type.
+- **`--printed <codec,..>` (Rust, with `--inline-decode-for`) names the codecs a build keeps printed off its hot
+  path**, checked against the set as the hot roots are. `--inline-decode-for=` with no codec names an empty hot set:
+  every codec is then a table where its forms allow.
+- **In a build that states layouts, a codec's `{Codec}Storage` and `{Codec}From<'f>` ask more of a profile**:
+  `table::StatedProfile`, and `StatesBytes`, `StatesStr` or `StatesList` for each variable field's tag, and
+  `table::LendsFor<'f>` for a frame of `'f`. The runtime's `Heap`, `Inline` and `Lent` state themselves, and
+  a deployment generated for the tree states its own. A profile written by hand implements `StatedProfile` and
+  `LendsFor`, both `unsafe` to implement, under the safety conditions their docs give.
+- **A table is two traits**: `table::TableType`, which has no lifetime and through which a value is written and
+  counted (`table::write`, `table::measure`), and `table::TableLayout<'f>`, through which a frame of `'f` is
+  read. Both are sealed: only generated code implements them. A consumer calls the codec's own methods, which are
+  one call of an entry point each.
+- **A codec no table states stays printed and its unit says why** in a comment above its impls, `is printed, not
+  read and written through a table of its value's layout`, followed by the reason: an encoding that is not
+  positional, flag inputs its caller hands it, a gate that decides a group, a chain, a variant, a field of bits within
+  a byte, a list held to a law, or a codec it holds whose value states no layout.
+- **`sce-codegen deployment` takes `--inline-decode-for` and `--printed`** with the `generate` that wrote the tree
+  it serves, and checks them against the same set. Given them, the deployment's file holds the `unsafe impl`s of
+  `StatedProfile` and `LendsFor` and of `StatesList` for each list it caps; given neither, it is as before.
+- **A tree generated with `--inline-decode-for` holds `unsafe`**: each table's impl is an `unsafe impl`. A crate
+  that includes such a tree and writes `#![forbid(unsafe_code)]` does not compile; it writes
+  `#![deny(unsafe_code)]` and allows `unsafe_code` on the module that holds the tree.
