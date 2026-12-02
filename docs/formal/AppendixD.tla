@@ -422,10 +422,10 @@ Kept(m) == [m EXCEPT !.calls = <<>>, !.cut = FALSE]
 \* @type: (Str, $machine) => $machine;
 RunBlock(b, m) ==
     IF b = NoContent THEN m
-    ELSE LET r == Execute(b, m.data, m.event, m.conf)
-         IN [m EXCEPT !.data = r.data, !.intq = @ \o r.raise,
-                      !.extq = @ \o r.send, !.delayed = @ \o r.delay,
-                      !.calls = @ \o r.call, !.cut = @ \/ r.cut]
+    ELSE LET blockEffect == Execute(b, m.data, m.event, m.conf)
+         IN [m EXCEPT !.data = blockEffect.data, !.intq = @ \o blockEffect.raise,
+                      !.extq = @ \o blockEffect.send, !.delayed = @ \o blockEffect.delay,
+                      !.calls = @ \o blockEffect.call, !.cut = @ \/ blockEffect.cut]
 
 \* Each block of bs in turn, each a separate executeContent.
 \* @type: (Seq(Str), $machine) => $machine;
@@ -498,9 +498,9 @@ Resolve(ts, m) ==
                         !.content[Parent[h]] = d.content]
         \* @type: ([todo: Set(Str), states: Set(Str), path: Set(Str), content: Str -> Str], Str) => [todo: Set(Str), states: Set(Str), path: Set(Str), content: Str -> Str];
         Pass(acc, x) == ApaFoldSeqLeft(Unfold, acc, HistoryOrder)
-        start == [todo |-> Range(ts) \cap Histories, states |-> Range(ts) \ Histories,
+        unresolved == [todo |-> Range(ts) \cap Histories, states |-> Range(ts) \ Histories,
                   path |-> {}, content |-> [s \in States |-> NoContent]]
-        resolved == ApaFoldSeqLeft(Pass, start, HistoryOrder)
+        resolved == ApaFoldSeqLeft(Pass, unresolved, HistoryOrder)
     IN [states |-> resolved.states, path |-> resolved.path, content |-> resolved.content]
 
 \* §scxml-D-getEffectiveTargetStates
@@ -593,8 +593,8 @@ Recorded(h, conf) ==
 ExitEach(order, m) ==
     LET \* @type: ($machine, Str) => $machine;
         Leave(acc, s) ==
-            LET ran == RunBlocks(OnExit[s], acc)
-            IN IF ExitOneByOne THEN [ran EXCEPT !.conf = @ \ {s}] ELSE ran
+            LET afterOnExit == RunBlocks(OnExit[s], acc)
+            IN IF ExitOneByOne THEN [afterOnExit EXCEPT !.conf = @ \ {s}] ELSE afterOnExit
     IN ApaFoldSeqLeft(Leave, m, order)
 
 \* §scxml-D-exitStates: the history of each exited state is recorded from the
@@ -602,11 +602,11 @@ ExitEach(order, m) ==
 \* @type: (Seq(Int), $machine) => [m: $machine, exited: Seq(Str)];
 ExitStates(ts, m) ==
     LET toExit == ComputeExitSet(ts, m)
-        order == ExitSequence(toExit)
+        exitSeq == ExitSequence(toExit)
         hist == [h \in Histories |->
                    IF RecordHistory /\ Parent[h] \in toExit THEN Recorded(h, m.conf) ELSE m.hist[h]]
-        ran == ExitEach(order, [m EXCEPT !.hist = hist])
-    IN [m |-> [ran EXCEPT !.conf = @ \ toExit], exited |-> order]
+        exitedAll == ExitEach(exitSeq, [m EXCEPT !.hist = hist])
+    IN [m |-> [exitedAll EXCEPT !.conf = @ \ toExit], exited |-> exitSeq]
 
 \* The content written by the later of two, state by state.
 \* @type: (Str -> Str, Str -> Str) => Str -> Str;
@@ -626,13 +626,13 @@ Overlay(old, new) == [s \in DOMAIN old |-> IF new[s] # NoContent THEN new[s] ELS
 ComputeEntrySet(ts, m) ==
     LET \* @type: ($entry, Int) => $entry;
         FromTransition(acc, t) ==
-            LET r == Resolve(Transitions[t].target, m)
+            LET targetsResolved == Resolve(Transitions[t].target, m)
                 up == IF EnterAncestors
-                      THEN UNION {Range(ProperAncestors(s, TransitionDomain(t, m))) : s \in r.states}
+                      THEN UNION {Range(ProperAncestors(s, TransitionDomain(t, m))) : s \in targetsResolved.states}
                       ELSE {}
-            IN [acc EXCEPT !.roots = @ \cup r.states,
-                           !.path = (@ \cup r.path) \cup up,
-                           !.historyContent = Overlay(@, r.content)]
+            IN [acc EXCEPT !.roots = @ \cup targetsResolved.states,
+                           !.path = (@ \cup targetsResolved.path) \cup up,
+                           !.historyContent = Overlay(@, targetsResolved.content)]
         \* @type: ($entry, Str) => $entry;
         Visit(acc, x) ==
             IF IsHistory(x) THEN acc
@@ -645,17 +645,17 @@ ComputeEntrySet(ts, m) ==
                  IN IF ~descended /\ x \notin acc.path THEN acc
                     ELSE IF descended /\ IsCompound(x)
                     THEN LET initial == Transitions[InitialOf[x]]
-                             r == Resolve(initial.target, m)
+                             initialResolved == Resolve(initial.target, m)
                              between == UNION {Range(ProperAncestors(s, x)) : s \in Range(initial.target)}
                          IN [acc EXCEPT !.enter = @ \cup {x},
                                         !.defaultEntry = @ \cup {x},
-                                        !.roots = @ \cup r.states,
-                                        !.path = (@ \cup r.path) \cup between,
-                                        !.historyContent = Overlay(@, r.content)]
+                                        !.roots = @ \cup initialResolved.states,
+                                        !.path = (@ \cup initialResolved.path) \cup between,
+                                        !.historyContent = Overlay(@, initialResolved.content)]
                     ELSE [acc EXCEPT !.enter = @ \cup {x}]
-        start == [enter |-> {}, defaultEntry |-> {},
+        noEntry == [enter |-> {}, defaultEntry |-> {},
                   historyContent |-> [s \in States |-> NoContent], roots |-> {}, path |-> {}]
-    IN ApaFoldSeqLeft(Visit, ApaFoldSeqLeft(FromTransition, start, ts), DocumentOrder)
+    IN ApaFoldSeqLeft(Visit, ApaFoldSeqLeft(FromTransition, noEntry, ts), DocumentOrder)
 
 \* §scxml-D-isInFinalState, of every state at once in conf: one fold over
 \* the reversed document order, which decides each child before its parent.
@@ -681,13 +681,13 @@ EnteredFinal(s, m) ==
     IF Parent[s] = Root THEN [m EXCEPT !.phase = "exit"]
     ELSE LET p == Parent[s]
              gp == Parent[p]
-             m1 == IF DoneCompound THEN [m EXCEPT !.intq = Append(@, Done[p])] ELSE m
+             withDone == IF DoneCompound THEN [m EXCEPT !.intq = Append(@, Done[p])] ELSE m
          IN IF /\ gp # Root
                /\ DoneParallel
                /\ IsParallel(gp)
-               /\ \A c \in ChildrenOf[gp] : InFinalState(c, m1.conf)
-            THEN [m1 EXCEPT !.intq = Append(@, Done[gp])]
-            ELSE m1
+               /\ \A c \in ChildrenOf[gp] : InFinalState(c, withDone.conf)
+            THEN [withDone EXCEPT !.intq = Append(@, Done[gp])]
+            ELSE withDone
 
 \* §scxml-D-enterStates: each state in entry order joins the configuration,
 \* then runs its <onentry> handlers, its initial transition's content where
@@ -696,16 +696,16 @@ EnteredFinal(s, m) ==
 \* @type: (Seq(Int), $machine) => [m: $machine, entered: Seq(Str)];
 EnterStates(ts, m) ==
     LET entry == ComputeEntrySet(ts, m)
-        order == EntrySequence(entry.enter)
+        entrySeq == EntrySequence(entry.enter)
         \* @type: ($machine, Str) => $machine;
         EnterOne(acc, s) ==
-            LET m1 == RunBlocks(OnEntry[s], [acc EXCEPT !.conf = @ \cup {s}])
+            LET afterOnEntry == RunBlocks(OnEntry[s], [acc EXCEPT !.conf = @ \cup {s}])
                 m2 == IF s \in entry.defaultEntry
-                      THEN RunBlock(Transitions[InitialOf[s]].content, m1)
-                      ELSE m1
+                      THEN RunBlock(Transitions[InitialOf[s]].content, afterOnEntry)
+                      ELSE afterOnEntry
                 m3 == RunBlock(entry.historyContent[s], m2)
             IN IF IsFinal(s) THEN EnteredFinal(s, m3) ELSE m3
-    IN [m |-> ApaFoldSeqLeft(EnterOne, m, order), entered |-> order]
+    IN [m |-> ApaFoldSeqLeft(EnterOne, m, entrySeq), entered |-> entrySeq]
 
 \* §scxml-D-microstepProcedure: exit, §scxml-D-executeTransitionContent, enter.
 \* The calls are those of the onexit blocks, the transitions' content and the
@@ -715,37 +715,37 @@ Microstep(ts, m) ==
     LET exited == ExitStates(ts, m)
         \* @type: ($machine, Int) => $machine;
         Fire(acc, t) == RunBlock(Transitions[t].content, acc)
-        ran == ApaFoldSeqLeft(Fire, exited.m, ts)
-        entered == EnterStates(ts, ran)
-    IN [m |-> entered.m,
-        told |-> [exited |-> exited.exited, fired |-> ts, entered |-> entered.entered,
-                  called |-> entered.m.calls]]
+        afterContent == ApaFoldSeqLeft(Fire, exited.m, ts)
+        enteredStep == EnterStates(ts, afterContent)
+    IN [m |-> enteredStep.m,
+        told |-> [exited |-> exited.exited, fired |-> ts, entered |-> enteredStep.entered,
+                  called |-> enteredStep.m.calls]]
 
 \* The event m.event, dequeued: the errors its selection raised queued, and
 \* the microstep of what it enables, or none.
 \* @type: $machine => $result;
 TakeEvent(m) ==
-    LET sel == SelectTransitions(m.event, m)
-        raised == [m EXCEPT !.intq = @ \o sel.raise, !.cut = @ \/ sel.cut]
-    IN IF sel.ts = <<>> THEN [m |-> raised, told |-> NoTold] ELSE Microstep(sel.ts, raised)
+    LET takenSel == SelectTransitions(m.event, m)
+        takenRaised == [m EXCEPT !.intq = @ \o takenSel.raise, !.cut = @ \/ takenSel.cut]
+    IN IF takenSel.ts = <<>> THEN [m |-> takenRaised, told |-> NoTold] ELSE Microstep(takenSel.ts, takenRaised)
 
 \* §scxml-D-mainEventLoop, the macrostep: the errors the eventless selection
 \* raised are queued; then an eventless microstep, else an internal event.
 \* @type: $machine => $result;
 NextInMacrostep(m) ==
-    LET sel == SelectEventlessTransitions(m)
-        raised == [m EXCEPT !.intq = @ \o sel.raise, !.cut = @ \/ sel.cut]
-    IN IF sel.ts # <<>> THEN Microstep(sel.ts, raised)
-       ELSE IF raised.intq # <<>>
-       THEN TakeEvent([raised EXCEPT !.intq = Tail(@), !.event = Head(raised.intq)])
-       ELSE [m |-> raised, told |-> NoTold]
+    LET eventlessSel == SelectEventlessTransitions(m)
+        eventlessRaised == [m EXCEPT !.intq = @ \o eventlessSel.raise, !.cut = @ \/ eventlessSel.cut]
+    IN IF eventlessSel.ts # <<>> THEN Microstep(eventlessSel.ts, eventlessRaised)
+       ELSE IF eventlessRaised.intq # <<>>
+       THEN TakeEvent([eventlessRaised EXCEPT !.intq = Tail(@), !.event = Head(eventlessRaised.intq)])
+       ELSE [m |-> eventlessRaised, told |-> NoTold]
 
 \* The macrostep of m is done: no eventless transition is enabled and nothing
 \* is on its internal queue, nor raised by testing for one.
 \* @type: $machine => Bool;
 MacrostepDone(m) ==
-    LET sel == SelectEventlessTransitions(m)
-    IN sel.ts = <<>> /\ m.intq \o sel.raise = <<>>
+    LET doneSel == SelectEventlessTransitions(m)
+    IN doneSel.ts = <<>> /\ m.intq \o doneSel.raise = <<>>
 
 \* The machine is settled: running, its macrostep done, and nothing from
 \* outside waiting on its external queue. Where ArriveSettled holds, the
@@ -790,10 +790,10 @@ Init ==
 \* @type: $machine => $result;
 StartFrom(m) ==
     LET bound == RunBlock(BindData, [m EXCEPT !.phase = "loop"])
-        entered == EnterStates(<<InitialOf[Root]>>, bound)
-    IN [m |-> entered.m,
-        told |-> [NoTold EXCEPT !.fired = <<InitialOf[Root]>>, !.entered = entered.entered,
-                                !.called = entered.m.calls]]
+        enteredStart == EnterStates(<<InitialOf[Root]>>, bound)
+    IN [m |-> enteredStart.m,
+        told |-> [NoTold EXCEPT !.fired = <<InitialOf[Root]>>, !.entered = enteredStart.entered,
+                                !.called = enteredStart.m.calls]]
 
 \* @type: Bool;
 CanStart == phase = "start"
@@ -835,10 +835,10 @@ ExternalResult == TakeEvent([Machine EXCEPT !.extq = Tail(@), !.event = Head(ext
 CanStop == phase = "exit"
 \* @type: $result;
 StopResult ==
-    LET order == ExitSequence(configuration)
-        ran == ExitEach(order, Machine)
-    IN [m |-> [ran EXCEPT !.conf = {}, !.phase = "end"],
-        told |-> [NoTold EXCEPT !.exited = order, !.called = ran.calls]]
+    LET stopSeq == ExitSequence(configuration)
+        stopped == ExitEach(stopSeq, Machine)
+    IN [m |-> [stopped EXCEPT !.conf = {}, !.phase = "end"],
+        told |-> [NoTold EXCEPT !.exited = stopSeq, !.called = stopped.calls]]
 \* @type: Str;
 StopOutcome ==
     LET \* @type: (Str, Str) => Str;
