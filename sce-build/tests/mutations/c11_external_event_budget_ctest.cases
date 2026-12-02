@@ -35,25 +35,25 @@
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_ctest --test-dir build -R '^c11_integration_external_chain_is_bounded$'
-mutation_targets tools/codegen/templates/c/state_machine.c.jinja2 backends/c/runtime/include/sce/types.h
+mutation_targets tools/codegen/templates/c/state_machine.c.jinja2 tools/codegen/templates/c/main_event_loop.jinja2 backends/c/runtime/include/sce/types.h
 mutation_oracles backends/c/tests/integration/test_external_chain_is_bounded.c
 
 # ── The refusal itself ──────────────────────────────────────────────
 
 mutation_case "the drain has no budget at all" <<'PY'
-edit("tools/codegen/templates/c/state_machine.c.jinja2",
+edit("tools/codegen/templates/c/main_event_loop.jinja2",
      "        if (taken >= external_event_budget(sm)) {\n            record_truncated_event_chain(sm, sm->external_queue",
      "        if (taken == UINT32_MAX) {\n            record_truncated_event_chain(sm, sm->external_queue")
 PY
 
 mutation_case "the budget is one event more than it says" <<'PY'
-edit("tools/codegen/templates/c/state_machine.c.jinja2",
+edit("tools/codegen/templates/c/main_event_loop.jinja2",
      "        if (taken >= external_event_budget(sm)) {\n            record_truncated_event_chain(sm, sm->external_queue",
      "        if (taken > external_event_budget(sm)) {\n            record_truncated_event_chain(sm, sm->external_queue")
 PY
 
 mutation_case "the budget is one event fewer than it says" <<'PY'
-edit("tools/codegen/templates/c/state_machine.c.jinja2",
+edit("tools/codegen/templates/c/main_event_loop.jinja2",
      "        if (taken >= external_event_budget(sm)) {\n            record_truncated_event_chain(sm, sm->external_queue",
      "        if (taken + 1u >= external_event_budget(sm)) {\n            record_truncated_event_chain(sm, sm->external_queue")
 PY
@@ -65,7 +65,7 @@ PY
 # can see it: it stops a link short of its end and never finishes.
 
 mutation_case "the drain swallows the event it refused" <<'PY'
-edit("tools/codegen/templates/c/state_machine.c.jinja2",
+edit("tools/codegen/templates/c/main_event_loop.jinja2",
      "            record_truncated_event_chain(sm, sm->external_queue.buf[sm->external_queue.head].event, true);\n            break;",
      "            record_truncated_event_chain(sm, sm->external_queue.buf[sm->external_queue.head].event, true);\n            event_queue_drop(sm, &sm->external_queue);\n            break;")
 PY
@@ -87,7 +87,7 @@ PY
 # ── The budget is the invocation's own, from a clean start ──────────
 
 mutation_case "an invocation starts with one event already spent" <<'PY'
-edit("tools/codegen/templates/c/state_machine.c.jinja2",
+edit("tools/codegen/templates/c/main_event_loop.jinja2",
      "    uint32_t taken = 0u;\n    while (true) {",
      "    uint32_t taken = 1u;\n    while (true) {")
 PY
@@ -99,7 +99,7 @@ PY
 # each handler has armed another due at the same reading, and never returns.
 
 mutation_case "the scheduler's same-instant pops have no budget" <<'PY'
-edit("tools/codegen/templates/c/state_machine.c.jinja2",
+edit("tools/codegen/templates/c/main_event_loop.jinja2",
      "            if (popped_due_at_reading >= external_event_budget(sm)) {",
      "            if (popped_due_at_reading == UINT32_MAX) {")
 PY
@@ -110,7 +110,7 @@ PY
 # bound on pops at the reading would refuse a legitimate time-driven chain.
 
 mutation_case "the same-instant bound counts entries that came due earlier" <<'PY'
-edit("tools/codegen/templates/c/state_machine.c.jinja2",
+edit("tools/codegen/templates/c/main_event_loop.jinja2",
      "        if (sm->scheduled_queue.count != 0u && sm->scheduled_queue.buf[0].fire_time_ms == now_ms) {",
      "        if (sm->scheduled_queue.count != 0u && sm->scheduled_queue.buf[0].fire_time_ms <= now_ms) {")
 PY

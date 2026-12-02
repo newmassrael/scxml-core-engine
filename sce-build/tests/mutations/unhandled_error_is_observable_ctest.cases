@@ -21,7 +21,7 @@
 # INCONCLUSIVE with the anchor quoted, never as a pass.
 
 mutation_ctest --test-dir build -R '^(IntegrationTests|c11_integration_unhandled_error_is_observable)$'
-mutation_targets sce/include/static/StaticExecutionEngine.h sce/include/core/EventMatchingHelper.h tools/codegen/templates/c/state_machine.c.jinja2
+mutation_targets sce/include/static/StaticExecutionEngine.h sce/include/core/EventMatchingHelper.h tools/codegen/templates/c/main_event_loop.jinja2
 mutation_oracles tests/integration/UnhandledErrorIsObservableAotTest.cpp tests/integration/UnhandledErrorIsObservableTest.cpp backends/c/tests/integration/test_unhandled_error_is_observable.c
 
 # ── C++: the count itself ──────────────────────────────────────────
@@ -113,7 +113,7 @@ PY
 # fact was lost here; the mutation puts the branch back to doing nothing.
 
 mutation_case "the c11 template records nothing for an unanswered error" <<'PY'
-edit("tools/codegen/templates/c/state_machine.c.jinja2",
+edit("tools/codegen/templates/c/main_event_loop.jinja2",
      """        else if (event_is_error(evt.event)) {
             sm->unhandled_error_events++;
             sm->last_unhandled_error = evt.event;
@@ -134,7 +134,7 @@ PY
 # refuses, which is a different fixture's claim.
 
 mutation_case "the c11 template treats any unmatched internal event as an error" <<'PY'
-edit("tools/codegen/templates/c/state_machine.c.jinja2",
+edit("tools/codegen/templates/c/main_event_loop.jinja2",
      """        else if (event_is_error(evt.event)) {
             sm->unhandled_error_events++;""",
      """        else if (true) {
@@ -144,7 +144,7 @@ PY
 # ── C11: naming the error ──────────────────────────────────────────
 
 mutation_case "the c11 template counts the error but never names it" <<'PY'
-edit("tools/codegen/templates/c/state_machine.c.jinja2",
+edit("tools/codegen/templates/c/main_event_loop.jinja2",
      """        else if (event_is_error(evt.event)) {
             sm->unhandled_error_events++;
             sm->last_unhandled_error = evt.event;
@@ -160,7 +160,7 @@ PY
 # alongside a transition that DID fire, which is the `guarded` run.
 
 mutation_case "the c11 template records alongside a selected transition" <<'PY'
-edit("tools/codegen/templates/c/state_machine.c.jinja2",
+edit("tools/codegen/templates/c/main_event_loop.jinja2",
      """        else if (event_is_error(evt.event)) {
             sm->unhandled_error_events++;""",
      """        if (event_is_error(evt.event)) {
