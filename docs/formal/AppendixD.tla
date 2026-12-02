@@ -1,9 +1,10 @@
 ---- MODULE AppendixD ----
 (***************************************************************************)
 (* The algorithm of the SCXML recommendation's Appendix D (docs/adr/0115,  *)
-(* D7), once, over the tables of one document. Each operator is the        *)
-(* procedure or function of the same name, cited by its section, and runs  *)
-(* as the recommendation's text runs it: interpret, mainEventLoop with its *)
+(* D7), once, over the tables of one document, read by TLC and by Apalache *)
+(* alike (docs/adr/0156, D17). Each operator is the procedure or function  *)
+(* of the same name, cited by its section, and computes what the           *)
+(* recommendation's text computes: interpret, mainEventLoop with its       *)
 (* macrostep of microsteps, selectEventlessTransitions, selectTransitions, *)
 (* removeConflictingTransitions, exitStates, computeExitSet,               *)
 (* executeTransitionContent, enterStates, computeEntrySet,                 *)
@@ -13,12 +14,43 @@
 (* and restored, the done events of a compound state, of a parallel state  *)
 (* and of the top level, and exitInterpreter.                              *)
 (*                                                                         *)
-(* A document brings tables, as sce-codegen model writes them: its states  *)
-(* with their kind, parent and document order, its history kinds, and its  *)
-(* transitions by row (source, event descriptors, condition, targets,      *)
-(* type, content), the initial transitions and the default transition of   *)
-(* each history being rows too. A module of one document EXTENDS this one  *)
-(* and gives each constant by substitution.                                *)
+(* No operator is recursive: each recursion of the recommendation is a     *)
+(* fold of Apalache.tla over a sequence the tables fix (ApaFoldSeqLeft,    *)
+(* Repeat), whose definitions TLC evaluates. The ancestors of every state  *)
+(* are one fold over the document order, parents before children. The set *)
+(* a microstep enters is computed in closed form, by one fold over the     *)
+(* document order that decides each state from its parent's decision, an  *)
+(* attribute evaluated in preorder (Knuth, "Semantics of context-free      *)
+(* languages", Mathematical Systems Theory 2, 1968): a state is entered    *)
+(* where a target, a history's value or default, or an initial target of a *)
+(* compound state it descends into reaches it, where it lies between one   *)
+(* of those and the state they are entered under, or where it is a child   *)
+(* of an entered parallel state none of whose descendants is otherwise     *)
+(* entered. That is the set the recommendation's recursion adds, given     *)
+(* what TablesHold states of the tables and given that no two transitions  *)
+(* of one microstep conflict, which removeConflictingTransitions makes so. *)
+(*                                                                         *)
+(* A document brings tables, written in the words of DocumentTables.tla:   *)
+(* its states with their kind, parent and document order, its history     *)
+(* kinds, its transitions by row (source, event descriptors, condition,    *)
+(* targets, type, content), the initial transitions and the default        *)
+(* transition of each history being rows too, the blocks of each state's  *)
+(* <onentry> and <onexit> handlers, its datamodel and the block that binds *)
+(* it, its conditions (Guard) and blocks (Execute), the table of its       *)
+(* events' names (EventName), its event of no name (NoEvent) and the done  *)
+(* event of each state (Done). A module of one document extends            *)
+(* DocumentTables.tla and Effects.tla, writes its tables, and instantiates *)
+(* this module with them: INSTANCE AppendixD WITH Guard <- DocGuard,       *)
+(* Execute <- DocExecute, and the rest. Its types are the document's: the  *)
+(* aliases $data, $event and $call, which the document's module defines.   *)
+(*                                                                         *)
+(* An event is a variant of Variants.tla, its tag the event's name as the  *)
+(* document's table of names gives it and its value its data, UNIT where   *)
+(* it carries none; NameMatch reads its tokens through EventName. A        *)
+(* condition answers whether it holds, the errors it raised and whether it *)
+(* computed Beyond; a block answers an Effect of Effects.tla. Both are     *)
+(* handed the configuration at the moment they run, as In() reads it       *)
+(* there, and the event being processed, as _event reads it.               *)
 (*                                                                         *)
 (* The parts, each a constant that is TRUE in the recommendation, and each *)
 (* taken out by a run of a document's module that must find what it        *)
@@ -37,105 +69,304 @@
 (*                    parallel state                                       *)
 (*   RunToCompletion  an external event is taken only when the macrostep   *)
 (*                    is done                                              *)
+(*   ExitOneByOne     exitStates and exitInterpreter remove each state     *)
+(*                    from the configuration right after its own <onexit>, *)
+(*                    else the exit set after every <onexit> has run       *)
+(* and the parts of the value modules, which a document's model takes out  *)
+(* as these are (Values.tla, Checked.tla, Map.tla, Effects.tla).           *)
 (*                                                                         *)
 (* One step is a microstep, the taking of an event that enables nothing,   *)
 (* the start or the exit of the interpreter, or a step of the environment. *)
 (* told is a history variable: what the last step exited, which rows it    *)
 (* took and what it entered, in order, as a trace of a run tells it, and   *)
 (* the calls of the host its blocks made, in the order they ran (called),  *)
-(* which no step reads.                                                    *)
+(* which no step reads. A step of the interpreter that would compute       *)
+(* Beyond is not taken (CutHere): TLC cannot hold what it computes.        *)
 (*                                                                         *)
-(* Taken as given: a condition is a function of the datamodel, the current *)
-(* event and the configuration, and a block of executable content is a     *)
-(* function of the datamodel and the current event, both named by the      *)
-(* document (Guard, Execute) over a finite domain it names, so a block     *)
-(* that fails raises what the document says it raises; the datamodel is    *)
-(* bound early; a delayed send is due at any moment after it is made,      *)
-(* since time is D15's, and no send is cancelled; an event from outside is *)
-(* any of Outside, at most MaxOutside of them; or, where ArriveSettled     *)
-(* holds, any number of them, each given only when the machine is Settled  *)
-(* (running, its macrostep done and its external queue empty), which is    *)
-(* then also the only moment a delayed send comes due, so time does not    *)
-(* pass within a macrostep and arrived stays 0 (docs/adr/0115, D15, the    *)
-(* environment that waits); a call of the host, an <sce:action>, is an     *)
-(* output with no answer, which the host performs (docs/adr/0156, D17).    *)
-(* Not modelled, and refused by name where a document has one: invoke,     *)
-(* finalize and autoforward, the cancel event of a parent session, late    *)
-(* binding, a send to another session, and In() inside executable content. *)
+(* Taken as given: a condition and a block are functions of the datamodel, *)
+(* the current event and the configuration, named by the document (Guard,  *)
+(* Execute) over a finite domain it names, so a block that fails raises   *)
+(* what the document says it raises; the datamodel is bound early, every   *)
+(* <data> in document order before the first state is entered (BindData);  *)
+(* a delayed send is due at any moment after it is made, since time is    *)
+(* D15's, and no send is cancelled; an event from outside is any of        *)
+(* Outside, at most MaxOutside of them; or, where ArriveSettled holds, any *)
+(* number of them, each given only when the machine is Settled (running,   *)
+(* its macrostep done and its external queue empty), which is then also    *)
+(* the only moment a delayed send comes due, so time does not pass within  *)
+(* a macrostep and arrived stays 0 (docs/adr/0115, D15, the environment    *)
+(* that waits); a call of the host, an <sce:action>, is an output with no  *)
+(* answer, which the host performs (docs/adr/0156, D17). Not modelled, and *)
+(* refused by name where a document has one: invoke, finalize and          *)
+(* autoforward, the cancel event of a parent session, late binding, and a  *)
+(* send to another session.                                                *)
 (***************************************************************************)
-EXTENDS Naturals, Sequences, FiniteSets
+
+(*
+  @typeAlias: condition = [holds: Bool, raise: Seq($event), cut: Bool];
+  @typeAlias: effect = [data: $data, raise: Seq($event), send: Seq($event),
+                        delay: Seq($event), call: Seq($call), ended: Bool, cut: Bool];
+  @typeAlias: machine = [conf: Set(Str), hist: Str -> Set(Str), data: $data,
+                         intq: Seq($event), extq: Seq($event), delayed: Seq($event),
+                         event: $event, phase: Str, calls: Seq($call), cut: Bool];
+  @typeAlias: told = [exited: Seq(Str), fired: Seq(Int), entered: Seq(Str), called: Seq($call)];
+  @typeAlias: result = [m: $machine, told: $told];
+  @typeAlias: selection = [ts: Seq(Int), raise: Seq($event), cut: Bool];
+  @typeAlias: resolved = [states: Set(Str), path: Set(Str), content: Str -> Str];
+  @typeAlias: entry = [enter: Set(Str), defaultEntry: Set(Str), historyContent: Str -> Str,
+                       roots: Set(Str), path: Set(Str)];
+*)
+AppendixDTypes == TRUE
 
 CONSTANTS
-    States,             \* the <state>, <parallel>, <final> and <history> ids
-    Root,               \* the <scxml> element, not one of States
-    Kind,               \* [States -> {"state", "parallel", "final", "history"}]
-    Parent,             \* [States -> States \cup {Root}]
-    DocumentOrder,      \* every state once, in document order
-    HistoryType,        \* [the history states -> {"shallow", "deep"}]
-    Transitions,        \* the rows, in document order
-    OnEntry, OnExit,    \* [States -> the block of each, or NoContent]
-    Data0,              \* the datamodel as the document initializes it
-    Guard(_, _, _, _),  \* Guard(cond, datamodel, event, configuration)
-    Execute(_, _, _),   \* Execute(block, datamodel, event): an Effect
-    Outside,            \* the events that may come from outside
-    MaxOutside,         \* the most of them that come
-    ArriveSettled,      \* each comes only when the machine is Settled
-    ExitOrder, EntryOrder, RemoveConflicts, EnterAncestors, FillParallel,
-    RecordHistory, DeepHistory, DoneCompound, DoneParallel, RunToCompletion
+    \* the <state>, <parallel>, <final> and <history> ids
+    \* @type: Set(Str);
+    States,
+    \* the <scxml> element, not one of States
+    \* @type: Str;
+    Root,
+    \* [States -> {"state", "parallel", "final", "history"}]
+    \* @type: Str -> Str;
+    Kind,
+    \* [States -> States \cup {Root}]
+    \* @type: Str -> Str;
+    Parent,
+    \* every state once, in document order
+    \* @type: Seq(Str);
+    DocumentOrder,
+    \* [the history states -> {"shallow", "deep"}]
+    \* @type: Str -> Str;
+    HistoryType,
+    \* the rows, in document order
+    \* @type: Seq($row);
+    Transitions,
+    \* [States -> the block of each <onentry> handler, in document order]
+    \* @type: Str -> Seq(Str);
+    OnEntry,
+    \* [States -> the block of each <onexit> handler, in document order]
+    \* @type: Str -> Seq(Str);
+    OnExit,
+    \* the datamodel the session starts with
+    \* @type: $data;
+    Data0,
+    \* the block that binds each <data> whose value is computed, in document
+    \* order, or NoContent
+    \* @type: Str;
+    BindData,
+    \* Guard(cond, datamodel, event, configuration): a condition's answer
+    \* @type: (Str, $data, $event, Set(Str)) => $condition;
+    Guard(_, _, _, _),
+    \* Execute(block, datamodel, event, configuration): an Effect
+    \* @type: (Str, $data, $event, Set(Str)) => $effect;
+    Execute(_, _, _, _),
+    \* [the tag of each event -> the sequence of its name's tokens]
+    \* @type: Str -> Seq(Str);
+    EventName,
+    \* the event of no name, which selects the eventless transitions
+    \* @type: $event;
+    NoEvent,
+    \* [States -> done.state.<id>]
+    \* @type: Str -> $event;
+    Done,
+    \* the events that may come from outside
+    \* @type: Set($event);
+    Outside,
+    \* the most of them that come
+    \* @type: Int;
+    MaxOutside,
+    \* each comes only when the machine is Settled
+    \* @type: Bool;
+    ArriveSettled,
+    \* @type: Bool;
+    CutToTLC,
+    \* @type: Bool;
+    BoundInBytes,
+    \* @type: Bool;
+    AdditionChecked,
+    \* @type: Bool;
+    TruncatedQuotient,
+    \* @type: Bool;
+    PutInPlace,
+    \* @type: Bool;
+    WalkInPutOrder,
+    \* @type: Bool;
+    FailureEndsBlock,
+    \* @type: Bool;
+    ExitOrder,
+    \* @type: Bool;
+    EntryOrder,
+    \* @type: Bool;
+    RemoveConflicts,
+    \* @type: Bool;
+    EnterAncestors,
+    \* @type: Bool;
+    FillParallel,
+    \* @type: Bool;
+    RecordHistory,
+    \* @type: Bool;
+    DeepHistory,
+    \* @type: Bool;
+    DoneCompound,
+    \* @type: Bool;
+    DoneParallel,
+    \* @type: Bool;
+    RunToCompletion,
+    \* @type: Bool;
+    ExitOneByOne
+
+LOCAL INSTANCE DocumentTables
+LOCAL INSTANCE Effects
 
 VARIABLES
-    configuration,      \* the active states
-    historyValue,       \* [the history states -> the states recorded, or {}]
+    \* the active states
+    \* @type: Set(Str);
+    configuration,
+    \* [the history states -> the states recorded, or {}]
+    \* @type: Str -> Set(Str);
+    historyValue,
+    \* @type: $data;
     datamodel,
+    \* @type: Seq($event);
     internalQueue,
+    \* @type: Seq($event);
     externalQueue,
-    delayed,            \* the delayed sends not yet due, in the order made
-    currentEvent,       \* datamodel["_event"]: the event being processed
-    phase,              \* "start", "loop" (running), "exit", "end"
-    told,               \* what the last step did, in order
-    arrived,            \* how many events have come from outside
-    outcome             \* the top-level final state the session ended in
+    \* the delayed sends not yet due, in the order made
+    \* @type: Seq($event);
+    delayed,
+    \* datamodel["_event"]: the event being processed
+    \* @type: $event;
+    currentEvent,
+    \* "start", "loop" (running), "exit", "end"
+    \* @type: Str;
+    phase,
+    \* what the last step did, in order
+    \* @type: $told;
+    told,
+    \* how many events have come from outside
+    \* @type: Int;
+    arrived,
+    \* the top-level final state the session ended in
+    \* @type: Str;
+    outcome
 
 vars == <<configuration, historyValue, datamodel, internalQueue, externalQueue,
           delayed, currentEvent, phase, told, arrived, outcome>>
 
-\* What getProperAncestors(s, null) is given, and the outcome before the end.
-\* It is no XML name, so it is no document's state.
-None == "<none>"
-NoCond == ""
-NoContent == ""
-\* An event's name is the sequence of its tokens; the empty one is no event,
-\* and selects the eventless transitions.
-NoEvent == <<>>
-
-\* The rows of a document's transition table, as the generator writes them.
-Transition(source, events, cond, target, content) ==
-    [source |-> source, kind |-> "transition", events |-> events, cond |-> cond,
-     target |-> target, type |-> "external", content |-> content]
-InternalTransition(source, events, cond, target, content) ==
-    [Transition(source, events, cond, target, content) EXCEPT !.type = "internal"]
-\* The <initial> transition of a compound state, or of the document when the
-\* source is Root (§scxml-D-interpret converts each initial attribute to one).
-Initial(source, target, content) ==
-    [Transition(source, {}, NoCond, target, content) EXCEPT !.kind = "initial"]
-HistoryDefault(history, target, content) ==
-    [Transition(history, {}, NoCond, target, content) EXCEPT !.kind = "default"]
-
-\* What a block of executable content does: the datamodel after it, the
-\* events it raises, sends to the external queue, and sends with a delay, and
-\* the calls of the host it makes, each sequence in the order made. A call of
-\* the host (an <sce:action>, docs/SCE_ACCEPTED_SUBSET.md section 2.11) is an
-\* output with no answer (docs/adr/0156, D17): it changes no value and puts
-\* nothing on a queue, and is the record [action |-> name, args |-> values],
-\* the values of its <sce:arg>s in the document's order. D17's order step 3
-\* writes it as Variant(action, args), with the events.
-Effect(data, raised, sent, later, calls) ==
-    [data |-> data, raise |-> raised, send |-> sent, delay |-> later, call |-> calls]
-
+\* @type: Set(Str);
 Histories == {s \in States : Kind[s] = "history"}
-Rows == 1..Len(Transitions)
 
-ASSUME
+\* @type: Set(Int);
+Rows == DOMAIN Transitions
+
+\* The numbers of the rows, in order.
+\* @type: Seq(Int);
+RowSeq ==
+    LET \* @type: (Seq(Int), $row) => Seq(Int);
+        Number(numbers, row) == Append(numbers, Len(numbers) + 1)
+    IN ApaFoldSeqLeft(Number, <<>>, Transitions)
+
+\* §scxml-D-getChildStates: the <state>, <final> and <parallel> children.
+\* @type: Str -> Set(Str);
+ChildrenOf == [s \in States \cup {Root} |->
+                 {c \in States : Parent[c] = s /\ Kind[c] # "history"}]
+
+\* @type: Str => Bool;
+IsHistory(s) == Kind[s] = "history"
+\* @type: Str => Bool;
+IsFinal(s) == Kind[s] = "final"
+\* @type: Str => Bool;
+IsParallel(s) == Kind[s] = "parallel"
+\* @type: Str => Bool;
+IsCompound(s) == Kind[s] = "state" /\ ChildrenOf[s] # {}
+\* @type: Str => Bool;
+IsAtomic(s) == IsFinal(s) \/ (Kind[s] = "state" /\ ChildrenOf[s] = {})
+\* @type: Str => Bool;
+IsCompoundOrScxml(s) == s = Root \/ IsCompound(s)
+
+\* The proper ancestors of each state, its parent first and the scxml element
+\* last: one fold over the document order, which holds a parent before its
+\* children.
+\* @type: Str -> Seq(Str);
+PathOf ==
+    LET \* @type: (Str -> Seq(Str), Str) => Str -> Seq(Str);
+        Descend(path, s) == [path EXCEPT ![s] = <<Parent[s]>> \o path[Parent[s]]]
+    IN ApaFoldSeqLeft(Descend, [s \in States \cup {Root} |-> <<>>], DocumentOrder)
+
+\* @type: Str -> Set(Str);
+AncestorsOf == [s \in States \cup {Root} |-> Range(PathOf[s])]
+
+\* §scxml-D-isDescendant
+\* @type: (Str, Str) => Bool;
+IsDescendant(s1, s2) == s2 \in AncestorsOf[s1]
+
+\* §scxml-D-getProperAncestors: in ancestry order, up to and including the
+\* scxml element when stop is None, else up to stop and without it; nothing
+\* when stop is s, its parent's descendant, or no ancestor of it.
+\* @type: (Str, Str) => Seq(Str);
+ProperAncestors(s, stop) ==
+    LET \* @type: Str => Bool;
+        Below(a) == IsDescendant(a, stop)
+    IN IF stop = None THEN PathOf[s]
+       ELSE IF IsDescendant(s, stop) THEN SelectSeq(PathOf[s], Below)
+       ELSE <<>>
+
+\* @type: Seq(a) => Seq(a);
+Reverse(sq) ==
+    LET \* @type: (Seq(a), a) => Seq(a);
+        Prepend(reversed, x) == <<x>> \o reversed
+    IN ApaFoldSeqLeft(Prepend, <<>>, sq)
+
+\* A set of states in document order, which is entryOrder; exitOrder is its
+\* reverse (§scxml-D-enterStates, §scxml-D-exitStates).
+\* @type: Set(Str) => Seq(Str);
+InDocumentOrder(S) ==
+    LET \* @type: Str => Bool;
+        Member(x) == x \in S
+    IN SelectSeq(DocumentOrder, Member)
+
+\* @type: Set(Str) => Seq(Str);
+EntrySequence(S) == IF EntryOrder THEN InDocumentOrder(S) ELSE Reverse(InDocumentOrder(S))
+\* @type: Set(Str) => Seq(Str);
+ExitSequence(S) == IF ExitOrder THEN Reverse(InDocumentOrder(S)) ELSE InDocumentOrder(S)
+
+\* @type: Seq(Str);
+HistoryOrder == InDocumentOrder(Histories)
+
+\* s.transition.sort(documentOrder), of each state.
+\* @type: Str -> Seq(Int);
+RowsBySource ==
+    [s \in States \cup {Root} |->
+        LET \* @type: Int => Bool;
+            Written(r) == Transitions[r].source = s /\ Transitions[r].kind = "transition"
+        IN SelectSeq(RowSeq, Written)]
+
+\* @type: Str => Seq(Int);
+TransitionsOf(s) == RowsBySource[s]
+
+\* The first row of kind k whose source is s, or 0.
+\* @type: (Str, Str) => Int;
+RowOf(s, k) ==
+    LET \* @type: ([seen: Int, found: Int], $row) => [seen: Int, found: Int];
+        Look(acc, row) ==
+            [seen |-> acc.seen + 1,
+             found |-> IF acc.found = 0 /\ row.kind = k /\ row.source = s
+                       THEN acc.seen + 1 ELSE acc.found]
+    IN ApaFoldSeqLeft(Look, [seen |-> 0, found |-> 0], Transitions).found
+
+\* @type: Set(Str);
+Compounds == {x \in States : IsCompound(x)}
+
+\* @type: Str -> Int;
+InitialOf == [s \in Compounds \cup {Root} |-> RowOf(s, "initial")]
+\* @type: Str -> Int;
+DefaultOf == [h \in Histories |-> RowOf(h, "default")]
+
+\* What a module that instantiates this one assumes of the tables it gives:
+\* well formed, every compound state and the document with an initial
+\* transition, every history with a default one, no row whose targets are
+\* one another's ancestors, and the empty name of NoEvent.
+\* @type: Bool;
+TablesHold ==
     /\ Root \notin States
     /\ None \notin States \cup {Root}
     /\ DOMAIN Kind = States
@@ -143,131 +374,149 @@ ASSUME
     /\ DOMAIN Parent = States
     /\ \A s \in States : Parent[s] \in States \cup {Root}
     /\ Len(DocumentOrder) = Cardinality(States)
-    /\ \A s \in States : \E i \in 1..Len(DocumentOrder) : DocumentOrder[i] = s
+    /\ Range(DocumentOrder) = States
+    /\ \A i \in DOMAIN DocumentOrder :
+           \/ Parent[DocumentOrder[i]] = Root
+           \/ \E j \in DOMAIN DocumentOrder : j < i /\ DocumentOrder[j] = Parent[DocumentOrder[i]]
     /\ DOMAIN HistoryType = Histories
+    /\ DOMAIN OnEntry = States
+    /\ DOMAIN OnExit = States
+    /\ DOMAIN Done = States
     /\ \A r \in Rows : Transitions[r].source \in States \cup {Root}
-
-Range(sq) == {sq[i] : i \in DOMAIN sq}
-Reverse(sq) == [i \in 1..Len(sq) |-> sq[Len(sq) - i + 1]]
-
-\* §scxml-D-getChildStates: the <state>, <final> and <parallel> children.
-ChildrenOf == [s \in States \cup {Root} |->
-                 {c \in States : Parent[c] = s /\ Kind[c] # "history"}]
-
-IsHistory(s) == Kind[s] = "history"
-IsFinal(s) == Kind[s] = "final"
-IsParallel(s) == Kind[s] = "parallel"
-IsCompound(s) == Kind[s] = "state" /\ ChildrenOf[s] # {}
-IsAtomic(s) == IsFinal(s) \/ (Kind[s] = "state" /\ ChildrenOf[s] = {})
-IsCompoundOrScxml(s) == s = Root \/ IsCompound(s)
-
-RECURSIVE Ancestry(_)
-Ancestry(s) == IF s = Root THEN {} ELSE {Parent[s]} \cup Ancestry(Parent[s])
-AncestorsOf == [s \in States \cup {Root} |-> Ancestry(s)]
-
-\* §scxml-D-isDescendant
-IsDescendant(s1, s2) == s2 \in AncestorsOf[s1]
-
-RECURSIVE Climb(_, _)
-Climb(s, stop) ==
-    IF s = Root \/ Parent[s] = stop THEN <<>> ELSE <<Parent[s]>> \o Climb(Parent[s], stop)
-
-\* §scxml-D-getProperAncestors: in ancestry order, up to and including the
-\* scxml element when stop is None, else up to stop and without it; nothing
-\* when stop is s, its parent, or a descendant of it.
-ProperAncestors(s, stop) ==
-    IF stop = None \/ IsDescendant(s, stop) THEN Climb(s, stop) ELSE <<>>
-
-\* A set of states in document order, which is entryOrder; exitOrder is its
-\* reverse (§scxml-D-enterStates, §scxml-D-exitStates).
-InDocumentOrder(S) == SelectSeq(DocumentOrder, LAMBDA x : x \in S)
-EntrySequence(S) == IF EntryOrder THEN InDocumentOrder(S) ELSE Reverse(InDocumentOrder(S))
-ExitSequence(S) == IF ExitOrder THEN Reverse(InDocumentOrder(S)) ELSE InDocumentOrder(S)
-
-RowSeq == [r \in Rows |-> r]
-\* s.transition.sort(documentOrder)
-TransitionsOf(s) ==
-    SelectSeq(RowSeq, LAMBDA r : Transitions[r].source = s /\ Transitions[r].kind = "transition")
-InitialOf == [s \in {x \in States : IsCompound(x)} \cup {Root} |->
-                CHOOSE r \in Rows : Transitions[r].kind = "initial" /\ Transitions[r].source = s]
-DefaultOf == [h \in Histories |->
-                CHOOSE r \in Rows : Transitions[r].kind = "default" /\ Transitions[r].source = h]
+    /\ \A s \in Compounds \cup {Root} : InitialOf[s] # 0
+    /\ \A h \in Histories : DefaultOf[h] # 0
+    /\ \A r \in Rows : \A i, j \in DOMAIN Transitions[r].target :
+           i # j => ~IsDescendant(Transitions[r].target[i], Transitions[r].target[j])
+    /\ VariantTag(NoEvent) \in DOMAIN EventName
+    /\ EventName[VariantTag(NoEvent)] = <<>>
 
 \* The global variables of the algorithm as one value, which each procedure
 \* below takes and gives (§scxml-D-GlobalVariables); running is phase = "loop".
 \* calls is no variable: the calls of the host the step has made so far, in
-\* the order made, which each step starts without and tells.
+\* the order made, which each step starts without and tells; cut, whether it
+\* computed Beyond, is no variable either.
+\* @type: $machine;
 Machine == [conf |-> configuration, hist |-> historyValue, data |-> datamodel,
             intq |-> internalQueue, extq |-> externalQueue, delayed |-> delayed,
-            event |-> currentEvent, phase |-> phase, calls |-> <<>>]
+            event |-> currentEvent, phase |-> phase, calls |-> <<>>, cut |-> FALSE]
+
+\* @type: $told;
 NoTold == [exited |-> <<>>, fired |-> <<>>, entered |-> <<>>, called |-> <<>>]
 
-\* The global variables at §scxml-D-interpret, before enterStates, as the one
-\* value Machine is: what Init gives the variables, and the record a
-\* statechart taken a macrostep at a time beside the machine starts from (an
-\* observer, docs/adr/0115, D15). It has every field Machine has.
+\* The global variables at §scxml-D-interpret, before the datamodel is bound,
+\* as the one value Machine is: what Init gives the variables, and the
+\* record a statechart taken a macrostep at a time beside the machine starts
+\* from (an observer, docs/adr/0115, D15). It has every field Machine has.
+\* @type: $machine;
 Unstarted == [conf |-> {}, hist |-> [h \in Histories |-> {}], data |-> Data0,
               intq |-> <<>>, extq |-> <<>>, delayed |-> <<>>,
-              event |-> NoEvent, phase |-> "start", calls |-> <<>>]
+              event |-> NoEvent, phase |-> "start", calls |-> <<>>, cut |-> FALSE]
 
 \* m as the variables keep it: the calls a step made are told, never kept.
-Kept(m) == [m EXCEPT !.calls = <<>>]
+\* @type: $machine => $machine;
+Kept(m) == [m EXCEPT !.calls = <<>>, !.cut = FALSE]
 
-\* executeContent of one block: the queues take what it raises and sends, and
-\* the step's calls the calls it makes, in the order it makes them.
+\* executeContent of one block: it reads the datamodel, the event and the
+\* configuration at this moment; the queues take what it raises and sends,
+\* and the step's calls the calls it makes, in the order it makes them.
+\* @type: (Str, $machine) => $machine;
 RunBlock(b, m) ==
     IF b = NoContent THEN m
-    ELSE LET r == Execute(b, m.data, m.event)
+    ELSE LET r == Execute(b, m.data, m.event, m.conf)
          IN [m EXCEPT !.data = r.data, !.intq = @ \o r.raise,
                       !.extq = @ \o r.send, !.delayed = @ \o r.delay,
-                      !.calls = @ \o r.call]
+                      !.calls = @ \o r.call, !.cut = @ \/ r.cut]
 
-RECURSIVE RunBlocks(_, _)
-RunBlocks(bs, m) == IF bs = <<>> THEN m ELSE RunBlocks(Tail(bs), RunBlock(Head(bs), m))
+\* Each block of bs in turn, each a separate executeContent.
+\* @type: (Seq(Str), $machine) => $machine;
+RunBlocks(bs, m) ==
+    LET \* @type: ($machine, Str) => $machine;
+        Run(acc, b) == RunBlock(b, acc)
+    IN ApaFoldSeqLeft(Run, m, bs)
 
 \* §scxml-3.12.1: a descriptor matches a name whose tokens it is, or a prefix
 \* of them; "*" matches every name. A descriptor that ends in ".*" is written
-\* without it.
-NameMatch(descriptors, name) ==
-    \E d \in descriptors : d = <<"*">> \/ (Len(d) <= Len(name) /\ SubSeq(name, 1, Len(d)) = d)
+\* without it. An event's name is read through the table of names.
+\* @type: (Set(Seq(Str)), $event) => Bool;
+NameMatch(descriptors, e) ==
+    LET name == EventName[VariantTag(e)]
+    IN \E d \in descriptors : d = <<"*">> \/ (Len(d) <= Len(name) /\ SubSeq(name, 1, Len(d)) = d)
 
-ConditionMatch(t, m) ==
-    Transitions[t].cond = NoCond \/ Guard(Transitions[t].cond, m.data, m.event, m.conf)
-
-EnabledBy(t, e, m) ==
+\* Whether the row t is one the event e may select: an eventless transition
+\* where e is NoEvent, else one whose descriptors match e.
+\* @type: (Int, $event) => Bool;
+EventMatches(t, e) ==
     IF e = NoEvent
-    THEN Transitions[t].events = {} /\ ConditionMatch(t, m)
-    ELSE Transitions[t].events # {} /\ NameMatch(Transitions[t].events, e) /\ ConditionMatch(t, m)
+    THEN Transitions[t].events = {}
+    ELSE Transitions[t].events # {} /\ NameMatch(Transitions[t].events, e)
 
-\* The first transition, in document order, of the first state of ss that has
-\* one enabled by e, or 0.
-RECURSIVE FirstEnabled(_, _, _)
+\* conditionMatch: what the condition of the row t answers in m; a row with
+\* none holds.
+\* @type: (Int, $machine) => $condition;
+ConditionOf(t, m) ==
+    IF Transitions[t].cond = NoCond THEN Holds(TRUE)
+    ELSE Guard(Transitions[t].cond, m.data, m.event, m.conf)
+
+\* The first transition, in document order, of the first state of ss that the
+\* event e enables, or 0, with the errors the conditions it tested raised, in
+\* the order tested, and whether one computed Beyond. A condition is tested
+\* only where the row's descriptors match.
+\* @type: (Seq(Str), $event, $machine) => [t: Int, raise: Seq($event), cut: Bool];
 FirstEnabled(ss, e, m) ==
-    IF ss = <<>> THEN 0
-    ELSE LET here == SelectSeq(TransitionsOf(Head(ss)), LAMBDA t : EnabledBy(t, e, m))
-         IN IF here # <<>> THEN Head(here) ELSE FirstEnabled(Tail(ss), e, m)
+    LET \* @type: ([t: Int, raise: Seq($event), cut: Bool], Int) => [t: Int, raise: Seq($event), cut: Bool];
+        Try(acc, t) ==
+            IF acc.t # 0 \/ ~EventMatches(t, e) THEN acc
+            ELSE LET c == ConditionOf(t, m)
+                 IN [t |-> IF c.holds THEN t ELSE 0,
+                     raise |-> acc.raise \o c.raise, cut |-> acc.cut \/ c.cut]
+        \* @type: ([t: Int, raise: Seq($event), cut: Bool], Str) => [t: Int, raise: Seq($event), cut: Bool];
+        InState(acc, s) == ApaFoldSeqLeft(Try, acc, TransitionsOf(s))
+    IN ApaFoldSeqLeft(InState, [t |-> 0, raise |-> <<>>, cut |-> FALSE], ss)
 
-\* OrderedSet.add of each of xs, in order.
-RECURSIVE OrderedUnion(_, _)
-OrderedUnion(acc, xs) ==
-    IF xs = <<>> THEN acc
-    ELSE OrderedUnion(IF Head(xs) \in Range(acc) THEN acc ELSE Append(acc, Head(xs)), Tail(xs))
+\* The states the targets ts stand for (§scxml-D-getEffectiveTargetStates): a
+\* history by its value, or by its default transition's targets where it has
+\* none; with what entering a history adds (§scxml-D-addDescendantStatesToEnter):
+\* the states between each state it stands for and its parent, and the
+\* content of a default transition, by the parent it runs at. Each pass
+\* expands every history reached, so as many passes as histories follow any
+\* chain of defaults.
+\* @type: (Seq(Str), $machine) => $resolved;
+Resolve(ts, m) ==
+    LET \* @type: ([todo: Set(Str), states: Set(Str), path: Set(Str), content: Str -> Str], Str) => [todo: Set(Str), states: Set(Str), path: Set(Str), content: Str -> Str];
+        Unfold(acc, h) ==
+            IF h \notin acc.todo THEN acc
+            ELSE IF m.hist[h] # {}
+            THEN [acc EXCEPT
+                     !.todo = @ \ {h},
+                     !.states = @ \cup m.hist[h],
+                     !.path = @ \cup UNION {Range(ProperAncestors(v, Parent[h])) : v \in m.hist[h]}]
+            ELSE LET d == Transitions[DefaultOf[h]]
+                 IN [acc EXCEPT
+                        !.todo = (@ \ {h}) \cup (Range(d.target) \cap Histories),
+                        !.states = @ \cup (Range(d.target) \ Histories),
+                        !.path = @ \cup UNION {Range(ProperAncestors(v, Parent[h])) : v \in Range(d.target)},
+                        !.content[Parent[h]] = d.content]
+        \* @type: ([todo: Set(Str), states: Set(Str), path: Set(Str), content: Str -> Str], Str) => [todo: Set(Str), states: Set(Str), path: Set(Str), content: Str -> Str];
+        Pass(acc, x) == ApaFoldSeqLeft(Unfold, acc, HistoryOrder)
+        start == [todo |-> Range(ts) \cap Histories, states |-> Range(ts) \ Histories,
+                  path |-> {}, content |-> [s \in States |-> NoContent]]
+        resolved == ApaFoldSeqLeft(Pass, start, HistoryOrder)
+    IN [states |-> resolved.states, path |-> resolved.path, content |-> resolved.content]
 
 \* §scxml-D-getEffectiveTargetStates
-RECURSIVE EffectiveTargets(_, _)
-EffectiveTargets(targets, m) ==
-    UNION {IF IsHistory(s)
-           THEN IF m.hist[s] # {} THEN m.hist[s]
-                ELSE EffectiveTargets(Transitions[DefaultOf[s]].target, m)
-           ELSE {s} : s \in Range(targets)}
+\* @type: (Seq(Str), $machine) => Set(Str);
+EffectiveTargets(targets, m) == Resolve(targets, m).states
 
 \* §scxml-D-findLCCA
+\* @type: (Str, Set(Str)) => Str;
 FindLCCA(source, targets) ==
-    Head(SelectSeq(ProperAncestors(source, None),
-                   LAMBDA a : IsCompoundOrScxml(a) /\ \A s \in targets : IsDescendant(s, a)))
+    LET \* @type: Str => Bool;
+        Common(a) == IsCompoundOrScxml(a) /\ \A s \in targets : IsDescendant(s, a)
+    IN Head(SelectSeq(ProperAncestors(source, None), Common))
 
 \* §scxml-D-getTransitionDomain. The document's <initial> transition has the
 \* scxml element as its only ancestor, which is so its domain.
+\* @type: (Int, $machine) => Str;
 TransitionDomain(t, m) ==
     LET row == Transitions[t]
         tstates == EffectiveTargets(row.target, m)
@@ -280,192 +529,232 @@ TransitionDomain(t, m) ==
        ELSE FindLCCA(row.source, tstates)
 
 \* §scxml-D-computeExitSet
+\* @type: (Seq(Int), $machine) => Set(Str);
 ComputeExitSet(ts, m) ==
     UNION {{s \in m.conf : IsDescendant(s, TransitionDomain(ts[i], m))} :
-           i \in {j \in 1..Len(ts) : Transitions[ts[j]].target # <<>>}}
+           i \in {j \in DOMAIN ts : Transitions[ts[j]].target # <<>>}}
 
+\* @type: (Int, Int, $machine) => Bool;
 Conflict(t1, t2, m) == ComputeExitSet(<<t1>>, m) \cap ComputeExitSet(<<t2>>, m) # {}
 
-\* t1 is preempted by a conflicting t2 whose source it does not descend from;
-\* else it preempts every conflicting t2, which all are then its ancestors'.
-RECURSIVE Filtered(_, _, _)
-Filtered(kept, rest, m) ==
-    IF rest = <<>> THEN kept
-    ELSE LET t1 == Head(rest)
-             against == SelectSeq(kept, LAMBDA t2 : Conflict(t1, t2, m))
-             preempted == \E i \in 1..Len(against) :
-                              ~IsDescendant(Transitions[t1].source, Transitions[against[i]].source)
-             filtered == IF preempted THEN kept
-                         ELSE Append(SelectSeq(kept, LAMBDA t2 : ~Conflict(t1, t2, m)), t1)
-         IN Filtered(filtered, Tail(rest), m)
-
-\* §scxml-D-removeConflictingTransitions
-RemoveConflictingTransitions(ts, m) == IF RemoveConflicts THEN Filtered(<<>>, ts, m) ELSE ts
+\* §scxml-D-removeConflictingTransitions: t1 is preempted by a conflicting
+\* t2 whose source it does not descend from; else it preempts every
+\* conflicting t2, which all are then its ancestors'.
+\* @type: (Seq(Int), $machine) => Seq(Int);
+RemoveConflictingTransitions(ts, m) ==
+    LET \* @type: (Seq(Int), Int) => Seq(Int);
+        Keep(kept, t1) ==
+            LET \* @type: Int => Bool;
+                Against(t2) == Conflict(t1, t2, m)
+                \* @type: Int => Bool;
+                Apart(t2) == ~Conflict(t1, t2, m)
+                against == SelectSeq(kept, Against)
+                preempted == \E i \in DOMAIN against :
+                                 ~IsDescendant(Transitions[t1].source, Transitions[against[i]].source)
+            IN IF preempted THEN kept ELSE Append(SelectSeq(kept, Apart), t1)
+    IN IF RemoveConflicts THEN ApaFoldSeqLeft(Keep, <<>>, ts) ELSE ts
 
 \* For each atomic state in document order, the first enabled transition of it
-\* and then of its ancestors in ancestry order.
+\* and then of its ancestors in ancestry order, each once, with the errors the
+\* conditions tested raised.
+\* @type: ($event, $machine) => $selection;
 Select(e, m) ==
     LET atomic == InDocumentOrder({s \in m.conf : IsAtomic(s)})
-        picked == [i \in 1..Len(atomic) |->
-                     FirstEnabled(<<atomic[i]>> \o ProperAncestors(atomic[i], None), e, m)]
-    IN RemoveConflictingTransitions(OrderedUnion(<<>>, SelectSeq(picked, LAMBDA t : t # 0)), m)
+        \* @type: ($selection, Str) => $selection;
+        Pick(acc, a) ==
+            LET found == FirstEnabled(<<a>> \o ProperAncestors(a, None), e, m)
+            IN [ts |-> IF found.t # 0 /\ found.t \notin Range(acc.ts)
+                       THEN Append(acc.ts, found.t) ELSE acc.ts,
+                raise |-> acc.raise \o found.raise,
+                cut |-> acc.cut \/ found.cut]
+        picked == ApaFoldSeqLeft(Pick, [ts |-> <<>>, raise |-> <<>>, cut |-> FALSE], atomic)
+    IN [picked EXCEPT !.ts = RemoveConflictingTransitions(@, m)]
 
 \* §scxml-D-selectEventlessTransitions
+\* @type: $machine => $selection;
 SelectEventlessTransitions(m) == Select(NoEvent, m)
 
 \* §scxml-D-selectTransitions
+\* @type: ($event, $machine) => $selection;
 SelectTransitions(e, m) == Select(e, m)
 
 \* The history value of h when its parent is exited from configuration conf.
+\* @type: (Str, Set(Str)) => Set(Str);
 Recorded(h, conf) ==
     IF HistoryType[h] = "deep" /\ DeepHistory
     THEN {s \in conf : IsAtomic(s) /\ IsDescendant(s, Parent[h])}
     ELSE {s \in conf : Parent[s] = Parent[h]}
 
+\* Each state of order in turn runs its <onexit> handlers and leaves the
+\* configuration right after them (§scxml-D-exitStates,
+\* §scxml-D-exitInterpreter), so a block of a parent's <onexit> reads In()
+\* of a child that has left as false.
+\* @type: (Seq(Str), $machine) => $machine;
+ExitEach(order, m) ==
+    LET \* @type: ($machine, Str) => $machine;
+        Leave(acc, s) ==
+            LET ran == RunBlocks(OnExit[s], acc)
+            IN IF ExitOneByOne THEN [ran EXCEPT !.conf = @ \ {s}] ELSE ran
+    IN ApaFoldSeqLeft(Leave, m, order)
+
 \* §scxml-D-exitStates: the history of each exited state is recorded from the
-\* configuration before any is exited; then each runs its onexit and leaves.
+\* configuration before any is exited; then each runs its <onexit> and leaves.
+\* @type: (Seq(Int), $machine) => [m: $machine, exited: Seq(Str)];
 ExitStates(ts, m) ==
     LET toExit == ComputeExitSet(ts, m)
         order == ExitSequence(toExit)
         hist == [h \in Histories |->
                    IF RecordHistory /\ Parent[h] \in toExit THEN Recorded(h, m.conf) ELSE m.hist[h]]
-        ran == RunBlocks([i \in 1..Len(order) |-> OnExit[order[i]]], [m EXCEPT !.hist = hist])
+        ran == ExitEach(order, [m EXCEPT !.hist = hist])
     IN [m |-> [ran EXCEPT !.conf = @ \ toExit], exited |-> order]
 
-\* The entry of a microstep is accumulated in a record: statesToEnter (enter),
-\* statesForDefaultEntry (defaultEntry) and defaultHistoryContent
-\* (historyContent, by the parent of the history).
-RECURSIVE AddEach(_, _, _), AddAncestorsOf(_, _, _, _), AddDescendantsOf(_, _, _),
-          FillChildren(_, _, _), AddDescendants(_, _, _)
+\* The content written by the later of two, state by state.
+\* @type: (Str -> Str, Str -> Str) => Str -> Str;
+Overlay(old, new) == [s \in DOMAIN old |-> IF new[s] # NoContent THEN new[s] ELSE old[s]]
 
-AddEach(ancestors, acc, m) ==
-    IF ancestors = <<>> THEN acc
-    ELSE LET anc == Head(ancestors)
-             added == [acc EXCEPT !.enter = @ \cup {anc}]
-             filled == IF anc # Root /\ IsParallel(anc) /\ FillParallel
-                       THEN FillChildren(InDocumentOrder(ChildrenOf[anc]), added, m)
-                       ELSE added
-         IN AddEach(Tail(ancestors), filled, m)
-
-\* §scxml-D-addAncestorStatesToEnter
-AddAncestors(s, ancestor, acc, m) == AddEach(ProperAncestors(s, ancestor), acc, m)
-
-AddAncestorsOf(ss, ancestor, acc, m) ==
-    IF ss = <<>> THEN acc
-    ELSE AddAncestorsOf(Tail(ss), ancestor, AddAncestors(Head(ss), ancestor, acc, m), m)
-
-AddDescendantsOf(ss, acc, m) ==
-    IF ss = <<>> THEN acc ELSE AddDescendantsOf(Tail(ss), AddDescendants(Head(ss), acc, m), m)
-
-\* The children of a parallel state, in document order, each that has no
-\* descendant to enter yet.
-FillChildren(cs, acc, m) ==
-    IF cs = <<>> THEN acc
-    ELSE LET c == Head(cs)
-             acc1 == IF \E s \in acc.enter : IsDescendant(s, c) THEN acc ELSE AddDescendants(c, acc, m)
-         IN FillChildren(Tail(cs), acc1, m)
-
-\* §scxml-D-addDescendantStatesToEnter. A history value is taken in document
-\* order; what is entered does not depend on the order it is added in.
-AddDescendants(s, acc, m) ==
-    IF IsHistory(s)
-    THEN IF m.hist[s] # {}
-         THEN LET vs == InDocumentOrder(m.hist[s])
-              IN AddAncestorsOf(vs, Parent[s], AddDescendantsOf(vs, acc, m), m)
-         ELSE LET d == Transitions[DefaultOf[s]]
-                  noted == [acc EXCEPT !.historyContent[Parent[s]] = d.content]
-              IN AddAncestorsOf(d.target, Parent[s], AddDescendantsOf(d.target, noted, m), m)
-    ELSE LET added == [acc EXCEPT !.enter = @ \cup {s}]
-         IN IF IsCompound(s)
-            THEN LET i == Transitions[InitialOf[s]]
-                     dflt == [added EXCEPT !.defaultEntry = @ \cup {s}]
-                 IN AddAncestorsOf(i.target, s, AddDescendantsOf(i.target, dflt, m), m)
-            ELSE IF IsParallel(s) /\ FillParallel
-            THEN FillChildren(InDocumentOrder(ChildrenOf[s]), added, m)
-            ELSE added
-
-RECURSIVE EntryFor(_, _, _)
-EntryFor(ts, acc, m) ==
-    IF ts = <<>> THEN acc
-    ELSE LET row == Transitions[Head(ts)]
-             down == AddDescendantsOf(row.target, acc, m)
-             up == IF EnterAncestors
-                   THEN AddAncestorsOf(InDocumentOrder(EffectiveTargets(row.target, m)),
-                                       TransitionDomain(Head(ts), m), down, m)
-                   ELSE down
-         IN EntryFor(Tail(ts), up, m)
-
-\* §scxml-D-computeEntrySet
+\* §scxml-D-computeEntrySet, with §scxml-D-addDescendantStatesToEnter and
+\* §scxml-D-addAncestorStatesToEnter, in closed form. Each transition gives
+\* the states its targets stand for (roots), and the states between them and
+\* its domain where EnterAncestors (path); then one fold over the document
+\* order decides each state, its parent decided before it. A state is
+\* entered where it is a root or on a path; or where it is a child of an
+\* entered parallel state and no root and no state on a path is it or below
+\* it (FillParallel), when it is descended into as a root is. A compound
+\* state descended into is entered by default: its initial transition's
+\* targets become roots, and the states between them and it a path.
+\* @type: (Seq(Int), $machine) => $entry;
 ComputeEntrySet(ts, m) ==
-    EntryFor(ts, [enter |-> {}, defaultEntry |-> {},
-                  historyContent |-> [s \in States |-> NoContent]], m)
+    LET \* @type: ($entry, Int) => $entry;
+        FromTransition(acc, t) ==
+            LET r == Resolve(Transitions[t].target, m)
+                up == IF EnterAncestors
+                      THEN UNION {Range(ProperAncestors(s, TransitionDomain(t, m))) : s \in r.states}
+                      ELSE {}
+            IN [acc EXCEPT !.roots = @ \cup r.states,
+                           !.path = (@ \cup r.path) \cup up,
+                           !.historyContent = Overlay(@, r.content)]
+        \* @type: ($entry, Str) => $entry;
+        Visit(acc, x) ==
+            IF IsHistory(x) THEN acc
+            ELSE LET filled == /\ FillParallel
+                               /\ Parent[x] # Root
+                               /\ IsParallel(Parent[x])
+                               /\ Parent[x] \in acc.enter
+                               /\ ~\E f \in acc.roots \cup acc.path : f = x \/ IsDescendant(f, x)
+                     descended == x \in acc.roots \/ filled
+                 IN IF ~descended /\ x \notin acc.path THEN acc
+                    ELSE IF descended /\ IsCompound(x)
+                    THEN LET initial == Transitions[InitialOf[x]]
+                             r == Resolve(initial.target, m)
+                             between == UNION {Range(ProperAncestors(s, x)) : s \in Range(initial.target)}
+                         IN [acc EXCEPT !.enter = @ \cup {x},
+                                        !.defaultEntry = @ \cup {x},
+                                        !.roots = @ \cup r.states,
+                                        !.path = (@ \cup r.path) \cup between,
+                                        !.historyContent = Overlay(@, r.content)]
+                    ELSE [acc EXCEPT !.enter = @ \cup {x}]
+        start == [enter |-> {}, defaultEntry |-> {},
+                  historyContent |-> [s \in States |-> NoContent], roots |-> {}, path |-> {}]
+    IN ApaFoldSeqLeft(Visit, ApaFoldSeqLeft(FromTransition, start, ts), DocumentOrder)
+
+\* §scxml-D-isInFinalState, of every state at once in conf: one fold over
+\* the reversed document order, which decides each child before its parent.
+\* @type: Set(Str) => (Str -> Bool);
+InFinal(conf) ==
+    LET \* @type: (Str -> Bool, Str) => Str -> Bool;
+        Decide(fin, x) ==
+            [fin EXCEPT ![x] =
+                IF IsCompound(x) THEN \E c \in ChildrenOf[x] : IsFinal(c) /\ c \in conf
+                ELSE IF IsParallel(x) THEN \A c \in ChildrenOf[x] : fin[c]
+                ELSE FALSE]
+    IN ApaFoldSeqLeft(Decide, [x \in States |-> FALSE], Reverse(DocumentOrder))
 
 \* §scxml-D-isInFinalState
-RECURSIVE InFinalState(_, _)
-InFinalState(s, conf) ==
-    IF IsCompound(s) THEN \E c \in ChildrenOf[s] : IsFinal(c) /\ c \in conf
-    ELSE IF IsParallel(s) THEN \A c \in ChildrenOf[s] : InFinalState(c, conf)
-    ELSE FALSE
-
-DoneEvent(s) == <<"done", "state", s>>
+\* @type: (Str, Set(Str)) => Bool;
+InFinalState(s, conf) == InFinal(conf)[s]
 
 \* The end of enterStates for a final state s: the top level stops running;
 \* else done.state of its parent, and of the parallel state above it once
 \* every region of that state is in a final state.
+\* @type: (Str, $machine) => $machine;
 EnteredFinal(s, m) ==
     IF Parent[s] = Root THEN [m EXCEPT !.phase = "exit"]
     ELSE LET p == Parent[s]
              gp == Parent[p]
-             m1 == IF DoneCompound THEN [m EXCEPT !.intq = Append(@, DoneEvent(p))] ELSE m
+             m1 == IF DoneCompound THEN [m EXCEPT !.intq = Append(@, Done[p])] ELSE m
          IN IF /\ gp # Root
                /\ DoneParallel
                /\ IsParallel(gp)
                /\ \A c \in ChildrenOf[gp] : InFinalState(c, m1.conf)
-            THEN [m1 EXCEPT !.intq = Append(@, DoneEvent(gp))]
+            THEN [m1 EXCEPT !.intq = Append(@, Done[gp])]
             ELSE m1
 
-RECURSIVE EnterEach(_, _, _)
-EnterEach(order, entry, m) ==
-    IF order = <<>> THEN m
-    ELSE LET s == Head(order)
-             m1 == RunBlock(OnEntry[s], [m EXCEPT !.conf = @ \cup {s}])
-             m2 == IF s \in entry.defaultEntry
-                   THEN RunBlock(Transitions[InitialOf[s]].content, m1)
-                   ELSE m1
-             m3 == RunBlock(entry.historyContent[s], m2)
-             m4 == IF IsFinal(s) THEN EnteredFinal(s, m3) ELSE m3
-         IN EnterEach(Tail(order), entry, m4)
-
-\* §scxml-D-enterStates
+\* §scxml-D-enterStates: each state in entry order joins the configuration,
+\* then runs its <onentry> handlers, its initial transition's content where
+\* it is entered by default, and the content of a history's default
+\* transition run at it.
+\* @type: (Seq(Int), $machine) => [m: $machine, entered: Seq(Str)];
 EnterStates(ts, m) ==
     LET entry == ComputeEntrySet(ts, m)
         order == EntrySequence(entry.enter)
-    IN [m |-> EnterEach(order, entry, m), entered |-> order]
+        \* @type: ($machine, Str) => $machine;
+        EnterOne(acc, s) ==
+            LET m1 == RunBlocks(OnEntry[s], [acc EXCEPT !.conf = @ \cup {s}])
+                m2 == IF s \in entry.defaultEntry
+                      THEN RunBlock(Transitions[InitialOf[s]].content, m1)
+                      ELSE m1
+                m3 == RunBlock(entry.historyContent[s], m2)
+            IN IF IsFinal(s) THEN EnteredFinal(s, m3) ELSE m3
+    IN [m |-> ApaFoldSeqLeft(EnterOne, m, order), entered |-> order]
 
 \* §scxml-D-microstepProcedure: exit, §scxml-D-executeTransitionContent, enter.
 \* The calls are those of the onexit blocks, the transitions' content and the
 \* entry's blocks, in the order they ran.
+\* @type: (Seq(Int), $machine) => $result;
 Microstep(ts, m) ==
     LET exited == ExitStates(ts, m)
-        ran == RunBlocks([i \in 1..Len(ts) |-> Transitions[ts[i]].content], exited.m)
+        \* @type: ($machine, Int) => $machine;
+        Fire(acc, t) == RunBlock(Transitions[t].content, acc)
+        ran == ApaFoldSeqLeft(Fire, exited.m, ts)
         entered == EnterStates(ts, ran)
     IN [m |-> entered.m,
         told |-> [exited |-> exited.exited, fired |-> ts, entered |-> entered.entered,
                   called |-> entered.m.calls]]
 
-\* The event m.event, dequeued: the microstep of what it enables, or none.
+\* The event m.event, dequeued: the errors its selection raised queued, and
+\* the microstep of what it enables, or none.
+\* @type: $machine => $result;
 TakeEvent(m) ==
-    LET ts == SelectTransitions(m.event, m)
-    IN IF ts = <<>> THEN [m |-> m, told |-> NoTold] ELSE Microstep(ts, m)
+    LET sel == SelectTransitions(m.event, m)
+        raised == [m EXCEPT !.intq = @ \o sel.raise, !.cut = @ \/ sel.cut]
+    IN IF sel.ts = <<>> THEN [m |-> raised, told |-> NoTold] ELSE Microstep(sel.ts, raised)
 
-MacrostepDone(m) == SelectEventlessTransitions(m) = <<>> /\ m.intq = <<>>
+\* §scxml-D-mainEventLoop, the macrostep: the errors the eventless selection
+\* raised are queued; then an eventless microstep, else an internal event.
+\* @type: $machine => $result;
+NextInMacrostep(m) ==
+    LET sel == SelectEventlessTransitions(m)
+        raised == [m EXCEPT !.intq = @ \o sel.raise, !.cut = @ \/ sel.cut]
+    IN IF sel.ts # <<>> THEN Microstep(sel.ts, raised)
+       ELSE IF raised.intq # <<>>
+       THEN TakeEvent([raised EXCEPT !.intq = Tail(@), !.event = Head(raised.intq)])
+       ELSE [m |-> raised, told |-> NoTold]
+
+\* The macrostep of m is done: no eventless transition is enabled and nothing
+\* is on its internal queue, nor raised by testing for one.
+\* @type: $machine => Bool;
+MacrostepDone(m) ==
+    LET sel == SelectEventlessTransitions(m)
+    IN sel.ts = <<>> /\ m.intq \o sel.raise = <<>>
 
 \* The machine is settled: running, its macrostep done, and nothing from
 \* outside waiting on its external queue. Where ArriveSettled holds, the
 \* environment gives an event and a delayed send comes due only then
 \* (docs/adr/0115, D15).
+\* @type: Bool;
 Settled == phase = "loop" /\ MacrostepDone(Machine) /\ externalQueue = <<>>
 
+\* @type: $result => Bool;
 Becomes(r) ==
     /\ configuration' = r.m.conf
     /\ historyValue' = r.m.hist
@@ -477,7 +766,8 @@ Becomes(r) ==
     /\ phase' = r.m.phase
     /\ told' = r.told
 
-\* §scxml-D-interpret, before enterStates.
+\* §scxml-D-interpret, before the datamodel is bound.
+\* @type: Bool;
 Init ==
     /\ configuration = Unstarted.conf
     /\ historyValue = Unstarted.hist
@@ -495,58 +785,100 @@ Init ==
 \* current state, and its result, a function of the current state; the
 \* action is the one taking the other.
 
-\* §scxml-D-interpret: running, then enterStates on the document's initial
-\* transition.
-CanStart == phase = "start"
-StartResult ==
-    LET entered == EnterStates(<<InitialOf[Root]>>, [Machine EXCEPT !.phase = "loop"])
+\* §scxml-D-interpret from m: every <data> bound, running, then enterStates on
+\* the document's initial transition.
+\* @type: $machine => $result;
+StartFrom(m) ==
+    LET bound == RunBlock(BindData, [m EXCEPT !.phase = "loop"])
+        entered == EnterStates(<<InitialOf[Root]>>, bound)
     IN [m |-> entered.m,
         told |-> [NoTold EXCEPT !.fired = <<InitialOf[Root]>>, !.entered = entered.entered,
                                 !.called = entered.m.calls]]
 
-\* §scxml-D-mainEventLoop, the macrostep: an eventless microstep first.
-CanEventless == phase = "loop" /\ SelectEventlessTransitions(Machine) # <<>>
-EventlessResult == Microstep(SelectEventlessTransitions(Machine), Machine)
+\* @type: Bool;
+CanStart == phase = "start"
+\* @type: $result;
+StartResult == StartFrom(Machine)
 
-\* §scxml-D-mainEventLoop, the macrostep: else an internal event.
+\* @type: $selection;
+EventlessSelection == SelectEventlessTransitions(Machine)
+
+\* §scxml-D-mainEventLoop, the macrostep: an eventless microstep first.
+\* @type: Bool;
+CanEventless == phase = "loop" /\ EventlessSelection.ts # <<>>
+\* @type: $result;
+EventlessResult == NextInMacrostep(Machine)
+
+\* §scxml-D-mainEventLoop, the macrostep: else an internal event, the errors
+\* the eventless selection raised among them.
+\* @type: Bool;
 CanInternal ==
     /\ phase = "loop"
-    /\ SelectEventlessTransitions(Machine) = <<>>
-    /\ internalQueue # <<>>
-InternalResult == TakeEvent([Machine EXCEPT !.intq = Tail(@), !.event = Head(internalQueue)])
+    /\ EventlessSelection.ts = <<>>
+    /\ internalQueue \o EventlessSelection.raise # <<>>
+\* @type: $result;
+InternalResult == NextInMacrostep(Machine)
 
 \* §scxml-D-mainEventLoop: an external event once the macrostep is done.
+\* @type: Bool;
 CanExternal ==
     /\ phase = "loop"
     /\ externalQueue # <<>>
     /\ RunToCompletion => MacrostepDone(Machine)
+\* @type: $result;
 ExternalResult == TakeEvent([Machine EXCEPT !.extq = Tail(@), !.event = Head(externalQueue)])
 
-\* §scxml-D-exitInterpreter: every state exited in exit order; the top-level
-\* final state, then the only one active, is the session's done event.
+\* §scxml-D-exitInterpreter: every state exited in exit order, each leaving
+\* right after its own <onexit>; the top-level final state, then the only
+\* one active, is the session's done event.
+\* @type: Bool;
 CanStop == phase = "exit"
+\* @type: $result;
 StopResult ==
     LET order == ExitSequence(configuration)
-        ran == RunBlocks([i \in 1..Len(order) |-> OnExit[order[i]]], Machine)
+        ran == ExitEach(order, Machine)
     IN [m |-> [ran EXCEPT !.conf = {}, !.phase = "end"],
         told |-> [NoTold EXCEPT !.exited = order, !.called = ran.calls]]
+\* @type: Str;
 StopOutcome ==
-    LET top == {s \in configuration : IsFinal(s) /\ Parent[s] = Root}
-    IN IF top = {} THEN None ELSE CHOOSE s \in top : TRUE
+    LET \* @type: (Str, Str) => Str;
+        Top(found, s) ==
+            IF found = None /\ s \in configuration /\ IsFinal(s) /\ Parent[s] = Root
+            THEN s ELSE found
+    IN ApaFoldSeqLeft(Top, None, DocumentOrder)
 
-Start == CanStart /\ Becomes(StartResult) /\ UNCHANGED <<arrived, outcome>>
-Eventless == CanEventless /\ Becomes(EventlessResult) /\ UNCHANGED <<arrived, outcome>>
-Internal == CanInternal /\ Becomes(InternalResult) /\ UNCHANGED <<arrived, outcome>>
-External == CanExternal /\ Becomes(ExternalResult) /\ UNCHANGED <<arrived, outcome>>
-Stop == CanStop /\ Becomes(StopResult) /\ outcome' = StopOutcome /\ UNCHANGED arrived
+\* The step Appendix D would take next computes Beyond (Checked.tla): what it
+\* computes is past TLC's range, so no step of the interpreter is taken. Never
+\* where CutToTLC is false.
+\* @type: Bool;
+CutHere ==
+    \/ CanStart /\ StartResult.m.cut
+    \/ phase = "loop" /\ EventlessSelection.cut
+    \/ CanEventless /\ EventlessResult.m.cut
+    \/ CanInternal /\ InternalResult.m.cut
+    \/ CanExternal /\ ExternalResult.m.cut
+    \/ CanStop /\ StopResult.m.cut
+
+\* @type: Bool;
+Start == CanStart /\ ~CutHere /\ Becomes(StartResult) /\ UNCHANGED <<arrived, outcome>>
+\* @type: Bool;
+Eventless == CanEventless /\ ~CutHere /\ Becomes(EventlessResult) /\ UNCHANGED <<arrived, outcome>>
+\* @type: Bool;
+Internal == CanInternal /\ ~CutHere /\ Becomes(InternalResult) /\ UNCHANGED <<arrived, outcome>>
+\* @type: Bool;
+External == CanExternal /\ ~CutHere /\ Becomes(ExternalResult) /\ UNCHANGED <<arrived, outcome>>
+\* @type: Bool;
+Stop ==
+    CanStop /\ ~CutHere /\ Becomes(StopResult) /\ outcome' = StopOutcome /\ UNCHANGED arrived
 
 \* The environment: the i-th delayed send comes due, onto the external queue;
 \* only to a settled machine where ArriveSettled holds.
+\* @type: Int => Bool;
 Due(i) ==
     /\ phase = "loop"
     /\ ArriveSettled => Settled
     /\ externalQueue' = Append(externalQueue, delayed[i])
-    /\ delayed' = [j \in 1..Len(delayed) - 1 |-> IF j < i THEN delayed[j] ELSE delayed[j + 1]]
+    /\ delayed' = SubSeq(delayed, 1, i - 1) \o SubSeq(delayed, i + 1, Len(delayed))
     /\ told' = NoTold
     /\ UNCHANGED <<configuration, historyValue, datamodel, internalQueue, currentEvent,
                    phase, arrived, outcome>>
@@ -554,6 +886,7 @@ Due(i) ==
 \* The environment: the event e comes from outside, while fewer than
 \* MaxOutside have; where ArriveSettled holds, to a settled machine, and
 \* uncounted.
+\* @type: $event => Bool;
 Arrive(e) ==
     /\ phase = "loop"
     /\ IF ArriveSettled THEN Settled ELSE arrived < MaxOutside
@@ -564,21 +897,28 @@ Arrive(e) ==
                    currentEvent, phase, outcome>>
 
 \* What the interpreter does, as against its environment.
+\* @type: Bool;
 Step == Start \/ Eventless \/ Internal \/ External \/ Stop
 
+\* @type: Bool;
 Next ==
     \/ Step
-    \/ \E i \in 1..Len(delayed) : Due(i)
+    \/ \E i \in DOMAIN delayed : Due(i)
     \/ \E e \in Outside : Arrive(e)
 
+\* @type: Bool;
 Spec == Init /\ [][Next]_vars
 
 \* Whether the result r of a step moves the state; no step of the interpreter
 \* moves arrived. The calls it made move told alone.
+\* @type: $result => Bool;
 Moves(r) == Kept(r.m) # Machine \/ r.told # told
 
 \* ENABLED <<Step>>_vars, as a predicate of the current state: a guard holds and
-\* its result moves the state.
+\* its result moves the state. A step withheld by CutHere is enabled all the
+\* same, so a behaviour that stops at a cut is unfair and drops out of
+\* LiveSpec.
+\* @type: Bool;
 StepEnabled ==
     \/ CanStart /\ Moves(StartResult)
     \/ CanEventless /\ Moves(EventlessResult)
@@ -590,19 +930,26 @@ StepEnabled ==
 \* WF_vars(Step) by its definition, []<>~ENABLED <<Step>>_vars \/ []<><<Step>>_vars
 \* (Lamport, Specifying Systems, 8.4), with StepEnabled for the enabledness:
 \* TLC evaluates ENABLED without the caching of its other evaluation, and
-\* through the recursions of the algorithm that does not end in time.
+\* through the folds of the algorithm that does not end in time.
+\* @type: Bool;
 LiveSpec == Spec /\ ([]<>(~StepEnabled) \/ []<><<Step>>_vars)
 
 \* A legal configuration: the scxml element and each active compound state
 \* have exactly one active child, an active parallel state has every child
 \* active, the parent of an active state is active, and no pseudo state is.
+\* @type: Bool;
 OneChildOfScxml == configuration # {} => Cardinality(ChildrenOf[Root] \cap configuration) = 1
+\* @type: Bool;
 OneChildOfCompound ==
     \A s \in configuration : IsCompound(s) => Cardinality(ChildrenOf[s] \cap configuration) = 1
+\* @type: Bool;
 EveryChildOfParallel == \A s \in configuration : IsParallel(s) => ChildrenOf[s] \subseteq configuration
+\* @type: Bool;
 AncestorsClosed == \A s \in configuration : Parent[s] = Root \/ Parent[s] \in configuration
+\* @type: Bool;
 NoPseudoState == \A s \in configuration : ~IsHistory(s)
 
+\* @type: Bool;
 LegalConfiguration ==
     /\ OneChildOfScxml
     /\ OneChildOfCompound
@@ -612,8 +959,10 @@ LegalConfiguration ==
 
 \* exitOrder and entryOrder as a trace shows them: no state is exited after
 \* one of its ancestors, and none is entered before one of its ancestors.
+\* @type: Bool;
 ChildrenExitFirst ==
-    \A i, j \in 1..Len(told.exited) : i < j => ~IsDescendant(told.exited[j], told.exited[i])
+    \A i, j \in DOMAIN told.exited : i < j => ~IsDescendant(told.exited[j], told.exited[i])
+\* @type: Bool;
 ParentsEnterFirst ==
-    \A i, j \in 1..Len(told.entered) : i < j => ~IsDescendant(told.entered[i], told.entered[j])
+    \A i, j \in DOMAIN told.entered : i < j => ~IsDescendant(told.entered[i], told.entered[j])
 ====
