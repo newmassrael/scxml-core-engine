@@ -14,6 +14,20 @@
   whether the value owns an allocation and whether a frame is read into it, rather than being told them; an entry of
   a list held below its bound and past its capacity is read into the walker's spare place of `SHOWN_ENTRY_BYTES`
   and dropped there. The pad, chain and variant rows come with steps 3 and 5.
+- Step 3 built (2026-12-02): the generator lowers a positional codec's plan to the rows of its owned type's table
+  (`rust_table`), lays out every positional value and owned form `#[repr(C)]` with each gated field a `Maybe`, holds
+  the lent profile's byte strings and texts as `FrameBytes` and `FrameText` and the inline profile's lists as
+  `BoundedList`, and prints the sealed impls carrying the table, to whose entry points a codec off the hot path routes
+  its reads and writes; `forge_table_differential` and `forge_table_round_trip` hold each table codec of the
+  catalog to its printed form (D8). Where the text left a shape open the code reads it this way: the trait is two,
+  `TableType`, which has no lifetime and through which a value is written and counted, and `TableLayout<'f>`, through
+  which a frame of `'f` is read; a profile states its lists for each entry type (`StatesList`) as it states its byte
+  strings and texts, and `LendsFor<'f>` says which frames it reads; each row's place is checked by a `let` of
+  function-pointer type, and the fields' exhaustiveness by a destructure, inside the impl's table; a codec whose forms
+  no table states stays printed and its unit says why; a build names what it keeps printed with `--printed`, and a
+  deployment takes the build's lists, stating its profile only where its tree states layouts; ADR 0155's printing is
+  retired in this step, ahead of step 7, its cold codecs printed until their tables land. No row is a pad, a chain or
+  a variant yet: a codec that needs one stays printed until step 5.
 - Date: 2026-12-02
 - Supersedes: ADR 0155 (a cold codec is a table of its fields, read and written by one walker), which is the Rust
   backend's alone, so it is superseded whole rather than amended for one backend. Its decisions 2 and 3 (a value
