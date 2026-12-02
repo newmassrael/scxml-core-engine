@@ -37,6 +37,13 @@
 //! macrostep's budget the engine keeps. Every other document's run holds
 //! [`Unqueued`], which is of no size.
 //!
+//! A document a `<final>` of which carries `<donedata>` evaluates it as the
+//! `<final>` is entered (docs/adr/0168, stage 2, step 4): a `<final>` below a
+//! state hands it to the `done.state` event it raises on the internal queue,
+//! and a child of the `<scxml>` element keeps it as the run's done data, in
+//! the slot of the policy's own type the engine keeps it in, which the run
+//! answers by the engine's name.
+//!
 //! The generated machine derefs to a [`CompiledRun`], as an `Engine` derefs
 //! to its [`EngineState`], so a host reads both by the same names. The methods
 //! marked hidden are the printed body's own and are not a host's to call.
@@ -46,6 +53,7 @@
 use core::time::Duration;
 
 use crate::clock::SceClock;
+use crate::donedata_storage::{DoneDataStorage, NoDoneData};
 #[cfg(feature = "std")]
 use crate::engine::ScheduledAct;
 use crate::engine::{
@@ -96,8 +104,11 @@ pub enum MachineForm {
 /// delayed send and samples no turn, and [`CompiledClock`] for one that does.
 /// `Q` is what it keeps of the macrostep: [`Unqueued`], of no size, for a
 /// document of the reactive class (docs/adr/0148), and [`CompiledQueue`] for
-/// one that takes eventless transitions or raises events for itself.
-pub struct CompiledRun<S, E, T = Untimed, Q = Unqueued> {
+/// one that takes eventless transitions or raises events for itself. `D` is
+/// where it keeps the done data of a top-level `<final>`: the policy's
+/// [`DoneData`](StatePolicy::DoneData), [`NoDoneData`], of no size, for a
+/// document none of whose top-level `<final>`s carries `<donedata>`.
+pub struct CompiledRun<S, E, T = Untimed, Q = Unqueued, D = NoDoneData> {
     /// The atomic state the machine is in: the default state before it starts,
     /// and the top-level `<final>` it ended in once it has ended.
     current: S,
@@ -121,9 +132,12 @@ pub struct CompiledRun<S, E, T = Untimed, Q = Unqueued> {
     time: T,
     /// What the run keeps of the macrostep.
     macrostep: Q,
+    /// The payload of the `<donedata>` of the top-level `<final>` the run
+    /// entered last, as `EngineState` keeps it.
+    donedata_at_final: D,
 }
 
-impl<S: Copy, E: Copy, T: RunClock, Q: RunQueue> CompiledRun<S, E, T, Q> {
+impl<S: Copy, E: Copy, T: RunClock, Q: RunQueue, D: DoneDataStorage> CompiledRun<S, E, T, Q, D> {
     /// A run that has not started, naming `default_state` as its state, as an
     /// engine that has not started names its tables' default state.
     pub const fn new(default_state: S) -> Self {
@@ -143,6 +157,7 @@ impl<S: Copy, E: Copy, T: RunClock, Q: RunQueue> CompiledRun<S, E, T, Q> {
             transition_observer: None,
             time: T::NEW,
             macrostep: Q::NEW,
+            donedata_at_final: D::EMPTY,
         }
     }
 
@@ -169,6 +184,28 @@ impl<S: Copy, E: Copy, T: RunClock, Q: RunQueue> CompiledRun<S, E, T, Q> {
     /// before it starts.
     pub fn terminal_state(&self) -> Option<S> {
         self.ended_in
+    }
+
+    /// The payload of the `<donedata>` of the top-level `<final>` the run
+    /// entered last, or the empty string when none was kept, as
+    /// [`EngineState::donedata_at_final`] answers: what a host reads of a run
+    /// that ended, and what a parent lifts onto `done.invoke.<id>`. A start
+    /// keeps it, as `Engine::initialize` keeps it.
+    ///
+    /// [`EngineState::donedata_at_final`]: crate::EngineState::donedata_at_final
+    pub fn donedata_at_final(&self) -> &str {
+        self.donedata_at_final.read()
+    }
+
+    /// Keep `data`, the payload of the `<donedata>` of the top-level `<final>`
+    /// being entered, as [`EngineState::stash_donedata_at_final`] keeps it: the
+    /// call the entry of such a `<final>` makes, whose content is handed the
+    /// run as the engine it calls. The printed body's.
+    ///
+    /// [`EngineState::stash_donedata_at_final`]: crate::EngineState::stash_donedata_at_final
+    #[doc(hidden)]
+    pub fn stash_donedata_at_final(&mut self, data: crate::SceString) {
+        self.donedata_at_final.stash(data);
     }
 
     /// How many external events the running machine was told that took no
@@ -583,7 +620,7 @@ impl<P: StatePolicy> CompiledClock<P> {
     }
 }
 
-impl<S, E, P: StatePolicy, Q> CompiledRun<S, E, CompiledClock<P>, Q> {
+impl<S, E, P: StatePolicy, Q, D> CompiledRun<S, E, CompiledClock<P>, Q, D> {
     /// Where this machine reads "now" from, as
     /// [`EngineState::clock`](crate::EngineState::clock) answers.
     pub fn clock(&self) -> SceClock {
@@ -791,7 +828,7 @@ impl<P: StatePolicy> RunQueue for CompiledQueue<P> {
     }
 }
 
-impl<S: Copy, E: Copy, T, P> CompiledRun<S, E, T, CompiledQueue<P>>
+impl<S: Copy, E: Copy, T, P, D> CompiledRun<S, E, T, CompiledQueue<P>, D>
 where
     P: StatePolicy<State = S, Event = E>,
 {
