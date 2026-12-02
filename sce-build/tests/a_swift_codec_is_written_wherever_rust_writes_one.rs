@@ -32,11 +32,17 @@ const CODEC_ROOTS: &[&str] = &[
 ];
 
 /// The codecs of the repository Rust writes and Swift does not, by path from `sce-build`, each
-/// with what its refusal names, in order: the CBOR map of every constructor of the language, which
+/// with what its refusal names as its `Debug` form prints it (a quote inside the detail escaped),
+/// in order: the CBOR map of every constructor of the language, which
 /// Rust, the reference, prints and Swift does not yet (docs/adr/0101, Landing order steps 4a and
 /// 4g), the maps of one record a record signed by name is held to (docs/adr/0109, D9), whose
-/// record entry Swift does not print yet either, and a field aligned to a DMA burst, which only an MCU-class backend writes
-/// (`codegen/mcu-class-kind-on-non-mcu-language`).
+/// record entry Swift does not print yet either; a chain that states which entries it admits,
+/// accepted on Rust alone and refused by name on every other backend (docs/adr/0173,
+/// docs/SCE_ACCEPTED_SUBSET.md section 2.24); a field aligned to a DMA burst, which only an
+/// MCU-class backend writes (`codegen/mcu-class-kind-on-non-mcu-language`); and a variant whose
+/// tag leaves flags out, the dispatch at an arm that imports one and the chain that imports one,
+/// which the other codec backends print and Swift refuses by name until its step of the landing
+/// order (docs/adr/0100, "Landing order" step 11).
 const REFUSED: &[(&str, &str)] = &[
     (
         "../tests/forge/conformance/codec_cbor_composed/codec_cbor_composed.scxml",
@@ -54,8 +60,29 @@ const REFUSED: &[(&str, &str)] = &[
          does not lower in a CBOR codec yet",
     ),
     (
+        "../tests/forge/resources/codec_chain_admit.scxml",
+        r#"the <sce:tlv-chain id='extensions' unknown-mandatory=\"refuse\">, which states which entries the chain admits, has no Swift lowering yet"#,
+    ),
+    (
         "../tests/forge/resources/codec_dma_aligned_basic.scxml",
         "CodegenMcuClassKindOnNonMcuLanguage",
+    ),
+    (
+        "../tests/forge/resources/codec_variant_dispatch_at_arm.scxml",
+        "the arm value=0x2, whose import 'codec_variant_tag_except_by_enc' carries a \
+         <sce:variant-dispatch>, has no Swift lowering yet",
+    ),
+    (
+        "../tests/forge/resources/codec_variant_tag_except.scxml",
+        r#"a <sce:variant tag=\"header\" tag-except=\"header.Z\"> has no Swift lowering yet"#,
+    ),
+    (
+        "../tests/forge/resources/codec_variant_tag_except_chain.scxml",
+        "the codec `codec_variant_tag_except_plain` it imports is one the Swift backend refuses",
+    ),
+    (
+        "../tests/forge/resources/codec_variant_tag_except_plain.scxml",
+        r#"a <sce:variant tag=\"header\" tag-except=\"header.Z\"> has no Swift lowering yet"#,
     ),
 ];
 
