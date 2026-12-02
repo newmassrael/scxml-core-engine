@@ -17,9 +17,11 @@
 #
 # Runs in the host image. The pinned Java runtime and TLC are fetched by
 # `sce-codegen formal install` below and admitted by their digests, or found in
-# the image's home; so is the pinned Apalache, whose standard module `Apalache`
-# TLC is given for a model beside the traces that extends it. The judge itself
-# never fetches, and never runs the JDK the image carries for the Kotlin lanes.
+# the image's home; so is the pinned Apalache, whose standard modules
+# `Apalache` and `Variants` TLC is given for a model beside the traces that
+# extends them, and which accepts each run again at the length TLC found it
+# (docs/adr/0156, D17). The judge itself never fetches, and never runs the JDK
+# the image carries for the Kotlin lanes.
 # Without a pinned tool or its runtime the judge exits 15
 # (`formal/tool-unavailable`), which is "could not run" and no verdict about
 # the runs.

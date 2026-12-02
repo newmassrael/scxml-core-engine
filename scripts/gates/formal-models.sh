@@ -23,8 +23,9 @@
 # by `sce-codegen formal install` below and admitted by their digests, or found
 # in the image's home; the judge itself never fetches, and never runs the JDK the
 # image carries for the Kotlin lanes (Apalache is built for Java 21). Apalache
-# checks the inductive invariants a manifest states (docs/adr/0115, D3), and
-# gives TLC the standard module `Apalache` a model extends. Without the pinned
+# checks the inductive invariants a manifest states (docs/adr/0115, D3) and
+# the symbolic runs it names (docs/adr/0156, D17), and gives TLC the standard
+# modules `Apalache` and `Variants` a model extends. Without the pinned
 # runtime, TLC or Apalache the judge exits 15 (`formal/tool-unavailable`), which
 # is "could not run" and no verdict about the models.
 #

@@ -278,7 +278,7 @@ impl Encoding {
         let name = |state: usize| Value::string(&self.order[state]);
         let names = |states: &[usize]| Value::Seq(states.iter().map(|&s| name(s)).collect());
         let set = |states: &BTreeSet<usize>| Value::Set(states.iter().map(|&s| name(s)).collect());
-        let event = |event: &Event| Value::strings(event.iter().map(String::as_str));
+        let event = |event: &Event| document_model::event_state(&event.join("."));
         let queue = |events: &[Event]| Value::Seq(events.iter().map(event).collect());
         let empty = BTreeSet::new();
         let mut state = State::new();
@@ -426,7 +426,8 @@ struct IndexedRow {
 /// The tables, indexed: each state by its place in the document order, the
 /// `<scxml>` element one past the last (`Root`), and AppendixD.tla's `None` one
 /// past that. The operators are AppendixD.tla's of the same names, with every
-/// part in.
+/// part in, or the recommendation's procedures where AppendixD.tla computes
+/// the same set another way (the entry set, in closed form).
 struct Doc<'t> {
     tables: &'t ModelTables,
     ids: Vec<String>,
@@ -595,7 +596,8 @@ impl<'t> Doc<'t> {
             .is_some_and(|ancestors| ancestors.contains(&s2))
     }
 
-    /// `Climb`.
+    /// The ancestors of `s` below `stop`, nearest first: AppendixD.tla's
+    /// `ProperAncestors`, which it reads off the path of `s` (`PathOf`).
     fn climb(&self, mut s: usize, stop: usize) -> Vec<usize> {
         let mut found = Vec::new();
         while s != self.root && self.parent[s] != stop {
@@ -614,7 +616,7 @@ impl<'t> Doc<'t> {
         }
     }
 
-    /// The event the done event of `s` is (`DoneEvent`).
+    /// The event the done event of `s` is (the table `Done`).
     fn done_event(&self, s: usize) -> Event {
         vec!["done".to_string(), "state".to_string(), self.ids[s].clone()]
     }
@@ -642,7 +644,8 @@ impl<'t> Doc<'t> {
         })
     }
 
-    /// `EnabledBy`, asking the condition last.
+    /// Whether the row `t` is enabled by `event`, as `FirstEnabled` tests each
+    /// row (`NameMatch`, then `ConditionOf`), asking the condition last.
     fn enabled_by(&self, t: usize, event: &[String], oracle: &mut Oracle) -> bool {
         let row = self.row(t);
         let named = if event.is_empty() {
@@ -739,7 +742,7 @@ impl<'t> Doc<'t> {
             .is_disjoint(&self.exit_set(&[t2], m))
     }
 
-    /// `RemoveConflictingTransitions` (`Filtered`).
+    /// `RemoveConflictingTransitions` (its fold, `Keep`).
     fn remove_conflicting(&self, ts: &[usize], m: &Machine) -> Vec<usize> {
         let mut kept: Vec<usize> = Vec::new();
         for &t1 in ts {
@@ -788,7 +791,8 @@ impl<'t> Doc<'t> {
 
     /// `ExitStates`: the history of each exited state recorded from the
     /// configuration before any is exited, then each runs its onexit and
-    /// leaves. What was exited, in exit order.
+    /// leaves the configuration right after it (`ExitOneByOne`). What was
+    /// exited, in exit order.
     fn exit_states(&self, ts: &[usize], m: &mut Machine) -> Vec<usize> {
         let to_exit = self.exit_set(ts, m);
         let order: Vec<usize> = to_exit.iter().rev().copied().collect();
@@ -800,12 +804,13 @@ impl<'t> Doc<'t> {
         }
         for &s in &order {
             self.run_block(self.on_exit[s].as_deref(), m);
+            m.conf.remove(&s);
         }
-        m.conf.retain(|s| !to_exit.contains(s));
         order
     }
 
-    /// `AddEach`.
+    /// Each of `ancestors` entered, as the recommendation's
+    /// addAncestorStatesToEnter adds them, a parallel one with its children.
     fn add_each(&self, ancestors: &[usize], acc: &mut Entry, m: &Machine) {
         for &ancestor in ancestors {
             acc.enter.insert(ancestor);
@@ -815,7 +820,7 @@ impl<'t> Doc<'t> {
         }
     }
 
-    /// `AddAncestorsOf`.
+    /// addAncestorStatesToEnter for each of `ss`, up to `ancestor`.
     fn add_ancestors_of(&self, ss: &[usize], ancestor: usize, acc: &mut Entry, m: &Machine) {
         for &s in ss {
             let up = self.proper_ancestors(s, ancestor);
@@ -823,14 +828,16 @@ impl<'t> Doc<'t> {
         }
     }
 
-    /// `AddDescendantsOf`.
+    /// addDescendantStatesToEnter for each of `ss`.
     fn add_descendants_of(&self, ss: &[usize], acc: &mut Entry, m: &Machine) {
         for &s in ss {
             self.add_descendants(s, acc, m);
         }
     }
 
-    /// `FillChildren`.
+    /// The children `cs` of an entered parallel state that nothing entered
+    /// yet descends into, each entered as addDescendantStatesToEnter fills
+    /// them.
     fn fill_children(&self, cs: &[usize], acc: &mut Entry, m: &Machine) {
         for &c in cs {
             if !acc.enter.iter().any(|&s| self.is_descendant(s, c)) {
@@ -839,7 +846,7 @@ impl<'t> Doc<'t> {
         }
     }
 
-    /// `AddDescendants`.
+    /// The recommendation's addDescendantStatesToEnter.
     fn add_descendants(&self, s: usize, acc: &mut Entry, m: &Machine) {
         if self.is_history(s) {
             let up = self.parent[s];
@@ -907,7 +914,9 @@ impl<'t> Doc<'t> {
         }
     }
 
-    /// `EnterStates` (`ComputeEntrySet`, then `EnterEach` in entry order).
+    /// `EnterStates`: the entry set by the recursion of the recommendation's
+    /// computeEntrySet, which AppendixD.tla computes in closed form
+    /// (`ComputeEntrySet`), then each state entered in entry order.
     /// What was entered, in entry order.
     fn enter_states(&self, ts: &[usize], m: &mut Machine) -> Vec<usize> {
         let mut acc = Entry::default();
@@ -1034,8 +1043,8 @@ impl<'t> Doc<'t> {
                 let order: Vec<usize> = m.conf.iter().rev().copied().collect();
                 for &s in &order {
                     self.run_block(self.on_exit[s].as_deref(), &mut m);
+                    m.conf.remove(&s);
                 }
-                m.conf.clear();
                 m.phase = Phase::End;
                 Some(Moved {
                     action: Action::Stop,

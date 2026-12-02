@@ -39,6 +39,9 @@ this file says what is here and how to read it.
 | `CheckpointService`, `CheckpointWrite` | ADR 0115 D12, the composition: `OpenInstances` and `EventJournal` over the one write in which a session's state, its outbox, its journal and a member's records are made durable together, and the time a lease is judged by |
 | `Compare` | ADR 0151 D2 and ADR 0165 D9, the one comparison of every value: an integer by its number, a text by its code points with a prefix first, and every value of parts by one combinator, the first part that differs deciding; its laws (a total order, equal exactly when one value) checked over small domains of six kinds. The same comparison is proved by Verus of every value (`proofs.json`, `backends/rust/portable-bytes/src/compare/scalar.rs`) |
 | `AppendixD`, `W3CTest388`, `W3CTest570`, `W3CTest403c` | ADR 0115 D7, the SCXML recommendation's Appendix D over a document's tables, and three documents of the W3C corpus over it: history recorded and restored, the done events of a parallel state's regions and of the state, the removal of conflicting transitions. A call of the host (an `<sce:action>`) is an output with no answer (ADR 0156 D17): the fifth sequence of a block's `Effect`, appended in the order the blocks ran to what the step told (`told.called`), which a run trace does not state yet |
+| `DocumentTables`, `Values`, `Checked`, `Map`, `Effects` | ADR 0156 D17, what a document's tables and blocks are written in: the words of the tables (no parameter), a value (an integer, a boolean, a text bounded in its bytes, a record, a list, an absent value), the checked integer operations (addition, subtraction and product refused past the bounds of a 64-bit integer, a quotient truncated toward zero), a map that keeps the order its keys were put in, and a block of statements as an `Effect` that carries the datamodel and ends at its first failure. Each extends the one before; `Values` extends Apalache's `Apalache` and `Variants` |
+| `ValuesLaws`, `CheckedLaws`, `MapLaws`, `EffectsLaws` | ADR 0156 D17, the laws of each value module over small domains, one invariant per part, each run with its part taken out refused |
+| `ExitMoment` | ADR 0156 D17 and amendment 9, written by hand: a parent's `onexit` that reads the configuration and the event, run after its child has left the configuration; refused when `ExitOneByOne` is taken out (the parent then reads its child as still in) |
 `AppendixD` is declared `abstract`: it is the semantics a document's model instantiates, and is run only by those. A
 document's module extends it with its tables and promises Appendix D with every part in (`Refines`). Its holding runs
 keep that promise by construction; what shows a part is the run that takes it out, which must break an invariant of the
@@ -272,8 +275,11 @@ What each says, and what is **bounded**:
     queue, then its inbox); a proof over sequences for every count costs more upkeep than Apalache at a larger count.
 
 A model is written in the fragment both tools read. Apalache types every definition, so a model extends the standard
-module `Apalache` where a sequence is built from a set (`MkSeq`) or a sequence variable is given a value (`Gen`), and
-TLC reads that module from the pinned Apalache. Each constant and variable carries Apalache's type in a comment
+module `Apalache` where a sequence is built from a set (`MkSeq`), a sequence variable is given a value (`Gen`) or a
+recursion is written as a fold (`ApaFoldSeqLeft`, `ApaFoldSet`: Apalache reads no `RECURSIVE`), and the standard
+module `Variants` where a value is one of several shapes (an event: `Variant`, `VariantTag`, `VariantGetOrElse`); TLC
+reads both from the pinned Apalache, and `sce-codegen formal install` refuses a place that holds the release without
+them. Each constant and variable carries Apalache's type in a comment
 (`@type:`), which TLC reads as a comment.
 
 ## Running them
@@ -290,8 +296,18 @@ one command of the code generator (docs/adr/0146), which another repository runs
 pins, as this one does; `sce-build/tests/fixtures/formal_consumer` is a manifest shaped like a consumer's, judged by the
 same gate. The judge's own checks are the unit tests of `sce-build/src/formal`.
 
+A model's `symbolic` names configurations of runs that hold whose every reachable state Apalache checks again, at
+the run's parameters, for the invariants the configuration names (docs/adr/0156, D17). Apalache searches every
+behaviour of at most `states - 1` steps, `states` being the count TLC recorded for the run (`--record`): no state is
+farther from the initial ones than that, so the bounded search covers every reachable state (a completeness threshold
+at the reachability diameter; Biere, Cimatti, Clarke and Zhu, TACAS 1999; Kroening and Strichman, VMCAI 2003). A
+symbolic run is a unit of its own in `--shard`, named `<configuration> [symbolic]`, and a run with no recorded count
+is a failure, never a search of a guessed length. The three W3C models are run so: what TLC enumerates, Apalache
+solves, and the two must agree.
+
 The semantics is the judge's: every judge that runs TLC or Apalache (models, traces, quantities, properties) stages its
-own copy of each module of it (`AppendixD.tla`, compiled in as `document_model::SEMANTICS_MODULES`)
+own copy of each module of it (`AppendixD.tla` and the modules its tables and values are written in, `DocumentTables`,
+`Values`, `Checked`, `Map` and `Effects`, compiled in as `document_model::SEMANTICS_MODULES`)
 into every run, so a manifest's directory needs no copy, and a module of a manifest may refine `AppendixD` with none
 beside it. A copy that is there must be the judge's byte for byte, as this directory's are: one that differs is refused
 by name (`formal/declaration`), since a run would read the judge's and a reader of the directory the other.
@@ -371,20 +387,28 @@ The recorded runs are `traces.json`'s, judged by `sce-codegen formal traces --ma
 lane's trace port wrote: each step the interpreter took (`start`, `eventless`, `internal`, `external`, `stop`) with
 the event, the rows fired, the states exited and entered in order, and the configuration. The judge writes a module
 that holds the run as a sequence and constrains the model's next-state relation to it (trace validation), and TLC
-accepts the run or names the first step no behaviour explains. The environment's steps, an event from outside and a
+accepts the run or names the first step no behaviour explains. A run TLC accepts is accepted again by Apalache: the
+same module searched to the length of the behaviour TLC printed, the run accepted only where Apalache finds a behaviour
+that reaches its end (the invariant that the run is not finished is violated), so the trace module is held to the
+fragment both tools read. The environment's steps, an event from outside and a
 delayed send that comes due, are not in a run and may come between any two steps. Every kind of step a run holds has an
 altered run, one field given another value, which must be refused at that step: a trace that says too little is
 accepted though the run was wrong.
 
 The events that may come from outside a generated document's model are its `Outside`, a set of event values, each
-the sequence of its name's tokens, which a configuration cannot write. A run of `traces.json` (and of `models.json`,
-and a model of `quantities.json`) states them instead as `outside`, each as the document spells its name
-(`"outside": ["session.open", "go"]`); the judge writes beside the staged sources a module `<configuration>_Outside`
-that extends the model and defines `OutsideEvents` as the model writes event values
+the variant tagged by its name (`Variant("Ev_session_2eopen", UNIT)`, the name's bytes kept where they are a letter or
+a digit and written in hex after `_` where not), which a configuration cannot write. A run of `traces.json` (and of
+`models.json`, and a model of `quantities.json`) states them instead as `outside`, each as the document spells its
+name (`"outside": ["session.open", "go"]`); the judge writes beside the staged sources a module
+`<configuration>_Outside` that extends the model and defines `OutsideEvents` as the model writes event values
 (`sce-build/src/formal/outside.rs`, with the generator's own printer), checks the run over it, and stages the
 configuration with `Outside <- OutsideEvents` in its `CONSTANTS`. `MaxOutside` stays as the configuration gives it.
-A name no transition of the model is selected by, a module that is no document's generated model (it has no
-`DocTransitions`), and a configuration that gives `Outside` as well are refused (`formal/declaration`).
+Appendix D reads an event's name from the model's table of names (`DocEventTags`, `DocEventName`), which holds every
+event the document raises or sends and every event the model was written to take from outside: such a model is
+written with `sce-codegen model <document> --outside <name>`, once per name. A name no transition of the model is
+selected by, a name the model's table does not hold, a module that is no document's generated model (it has no
+`DocTransitions`, or no `DocEventTags`), and a configuration that gives `Outside` as well are refused
+(`formal/declaration`).
 
 Each lane records its runs with the command below, and the same tests hold each run to its recorded file:
 

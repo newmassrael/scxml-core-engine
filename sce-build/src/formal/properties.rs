@@ -54,46 +54,14 @@ use crate::model::SCXMLModel;
 use crate::run_trace::Fired;
 
 use super::document_model::{
-    self, tla_string, Binding, DocumentModel, Facts, Scope, Term, Tla, Ty, Typed, DOCUMENT_PREFIX,
-    SEMANTICS,
+    self, event_value, push_substitutions, table_substitutions, tla_string, Binding, DocumentModel,
+    Facts, Scope, Term, Tla, Ty, Typed, CUT_TO_TLC, DOCUMENT_PREFIX, PARTS, SEMANTICS, VALUE_PARTS,
 };
 use super::FormalError;
 
 mod refinement;
 
 pub use refinement::{Clause, ReadPromise, Refinement};
-
-/// The parts of Appendix D, each in, as every judgement of a document's
-/// properties runs it: the semantics is the recommendation's, and only a
-/// model of the semantics takes a part out.
-const PARTS: [&str; 10] = [
-    "ExitOrder",
-    "EntryOrder",
-    "RemoveConflicts",
-    "EnterAncestors",
-    "FillParallel",
-    "RecordHistory",
-    "DeepHistory",
-    "DoneCompound",
-    "DoneParallel",
-    "RunToCompletion",
-];
-
-/// The constants of Appendix D a document's model gives by its tables, each
-/// with the name of the definition that gives it, after the prefix.
-const TABLES: [(&str, &str); 11] = [
-    ("States", "States"),
-    ("Kind", "Kind"),
-    ("Parent", "Parent"),
-    ("DocumentOrder", "Order"),
-    ("HistoryType", "HistoryType"),
-    ("Transitions", "Transitions"),
-    ("OnEntry", "OnEntry"),
-    ("OnExit", "OnExit"),
-    ("Data0", "Data0"),
-    ("Guard", "Guard"),
-    ("Execute", "Execute"),
-];
 
 /// The value of `Root` in every run, as in the W3C models: no XML name of a
 /// state can be it.
@@ -526,13 +494,12 @@ impl Capacity {
 impl PropertiesModule {
     /// The configuration of a run of `spec` checking `check`.
     pub fn config(&self, spec: Spec, check: Check<'_>) -> String {
+        // The machine's module gives Appendix D its tables itself
+        // (docs/adr/0156, D17): a run gives the rest of its constants, and
+        // every part of the semantics and of the value modules in, as the
+        // semantics is the recommendation's.
         let mut text = format!("SPECIFICATION {}\nCONSTANTS\n", spec.name());
         text.push_str(&format!("    Root = {ROOT}\n"));
-        for (constant, definition) in TABLES {
-            text.push_str(&format!(
-                "    {constant} <- {DOCUMENT_PREFIX}{definition}\n"
-            ));
-        }
         if self.arrives_settled {
             // docs/adr/0115, D15: the environment waits for the machine to
             // settle, and no count of arrivals is named.
@@ -544,9 +511,10 @@ impl PropertiesModule {
                 "    Outside <- PropOutside\n    MaxOutside <- PropMaxOutside\n    ArriveSettled = FALSE\n",
             );
         }
-        for part in PARTS {
+        for part in PARTS.iter().chain(VALUE_PARTS.iter()) {
             text.push_str(&format!("    {part} = TRUE\n"));
         }
+        text.push_str(&format!("    {CUT_TO_TLC} = TRUE\n"));
         match check {
             Check::Invariant(name) => text.push_str(&format!("INVARIANT\n    {name}\n")),
             Check::Property(name) => text.push_str(&format!("PROPERTY\n    {name}\n")),
@@ -582,10 +550,16 @@ pub fn write(documents: &Documents) -> Result<PropertiesModule, FormalError> {
 /// any (docs/adr/0156, D16): the module paths are chosen over.
 pub fn write_meeting(documents: &Documents, met: &[Met]) -> Result<PropertiesModule, FormalError> {
     let machine_label = documents.machine.path.display().to_string();
+    let exploration = &documents.exploration.model;
+    // The events the exploration lets come from outside are events of the
+    // machine's table of names, which `NameMatch` reads them by.
     let (machine, facts) = document_model::write_with_facts(
         &documents.machine.model,
         &machine_label,
-        document_model::Options::default(),
+        document_model::Options {
+            events: &exploration.outside,
+            ..document_model::Options::default()
+        },
     )?;
     let mut writer = Writer {
         refusals: Vec::new(),
@@ -593,7 +567,6 @@ pub fn write_meeting(documents: &Documents, met: &[Met]) -> Result<PropertiesMod
         integers: false,
     };
 
-    let exploration = &documents.exploration.model;
     let properties = &documents.properties.model;
     let mut problems = Vec::new();
     // docs/adr/0115, D15: where the environment waits for the machine to
@@ -643,7 +616,7 @@ pub fn write_meeting(documents: &Documents, met: &[Met]) -> Result<PropertiesMod
     for (at, observer) in documents.observers.iter().enumerate() {
         let number = at + 1;
         let prefix = format!("Obs{number}");
-        match document_model::observer_tables(&observer.document.model, &prefix) {
+        match document_model::observer_tables(&observer.document.model, &prefix, &facts.events) {
             Ok(tables) => {
                 writer.integers |= tables.integers;
                 observer_text.push_str(&format!(
@@ -903,6 +876,7 @@ fn empty_facts() -> Facts {
         states: Vec::new(),
         data: Vec::new(),
         rows: Vec::new(),
+        events: Vec::new(),
     }
 }
 
@@ -911,50 +885,33 @@ fn printable(text: &str) -> bool {
     text.chars().all(|c| (' '..='~').contains(&c))
 }
 
-/// `name` as the sequence of its tokens, as Appendix D holds an event's name.
-fn event_name(name: &str) -> String {
-    let tokens: Vec<String> = name.split('.').map(tla_string).collect();
-    format!("<<{}>>", tokens.join(", "))
-}
-
 /// The observer numbered `number`, whose tables are named `prefix`: the
 /// semantics instantiated over them, its start, and the event of an
 /// observation taken to completion. An observer's macrostep is one step of
 /// the module, so each is a function of its machine record, as Appendix D's
-/// procedures are.
+/// procedures are: it starts as Appendix D starts (`StartFrom`), and takes
+/// the steps of a macrostep (`NextInMacrostep`) until the macrostep is done.
 fn observer_machine(number: usize, prefix: &str) -> String {
     let instance = format!("Observer{number}");
     let mut text = format!("{instance} == INSTANCE {SEMANTICS} WITH\n");
     let mut substitutions: Vec<String> = vec!["Root <- Root".to_string()];
-    for (constant, definition) in TABLES {
-        substitutions.push(format!("{constant} <- {prefix}{definition}"));
-    }
+    substitutions.extend(table_substitutions(prefix));
     substitutions.push("Outside <- {}".to_string());
     substitutions.push("MaxOutside <- 0".to_string());
     substitutions.push("ArriveSettled <- FALSE".to_string());
     for part in PARTS {
         substitutions.push(format!("{part} <- TRUE"));
     }
-    let last = substitutions.len() - 1;
-    for (at, substitution) in substitutions.iter().enumerate() {
-        let comma = if at == last { "" } else { "," };
-        text.push_str(&format!("    {substitution}{comma}\n"));
-    }
+    push_substitutions(&mut text, &substitutions);
     text.push('\n');
     text.push_str(&format!(
         "RECURSIVE {prefix}Settle(_)\n\
          {prefix}Settle(m) ==\n    \
-         IF m.phase # \"loop\" THEN m\n    \
-         ELSE IF {instance}!SelectEventlessTransitions(m) # <<>>\n         \
-         THEN {prefix}Settle({instance}!Microstep({instance}!SelectEventlessTransitions(m), m).m)\n    \
-         ELSE IF m.intq # <<>>\n         \
-         THEN {prefix}Settle({instance}!TakeEvent([m EXCEPT !.intq = Tail(@), !.event = Head(m.intq)]).m)\n    \
-         ELSE m\n\n\
-         {prefix}Start ==\n    \
-         LET m0 == [{instance}!Unstarted EXCEPT !.phase = \"loop\"]\n    \
-         IN {prefix}Settle({instance}!EnterStates(<<{instance}!InitialOf[Root]>>, m0).m)\n\n\
+         IF m.phase # \"loop\" \\/ {instance}!MacrostepDone(m) THEN m\n    \
+         ELSE {prefix}Settle({instance}!NextInMacrostep(m).m)\n\n\
+         {prefix}Start == {prefix}Settle({instance}!StartFrom({instance}!Unstarted).m)\n\n\
          {prefix}Take(m, e) ==\n    \
-         IF e = NoEvent \\/ m.phase # \"loop\" THEN m\n    \
+         IF e = {DOCUMENT_PREFIX}NoEvent \\/ m.phase # \"loop\" THEN m\n    \
          ELSE {prefix}Settle({instance}!TakeEvent([m EXCEPT !.event = e]).m)\n\n"
     ));
     text
@@ -1085,7 +1042,7 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
         .iter()
         .map(|n| format!("Obs{n}Take(os[{n}], e)"))
         .collect();
-    let outside: Vec<String> = parts.outside.iter().map(|name| event_name(name)).collect();
+    let outside: Vec<String> = parts.outside.iter().map(|name| event_value(name)).collect();
     if parts.settled {
         text.push_str(&format!(
             "\\* The events that may come from outside. The environment waits for the\n\
@@ -1126,7 +1083,7 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
     text.push_str(&format!(
         "VARIABLES {history}\n\n\
          pvars == <<vars, {history}>>\n\n\
-         NoObservation == [made |-> FALSE, event |-> NoEvent, conf |-> {{}}, data |-> Data0]\n\n\
+         NoObservation == [made |-> FALSE, event |-> {DOCUMENT_PREFIX}NoEvent, conf |-> {{}}, data |-> {DOCUMENT_PREFIX}Data0]\n\n\
          ObserversAtStart == <<{}>>\n\n\
          ObserversTaking(os, e) == <<{}>>\n\n",
         starts.join(", "),
@@ -1159,7 +1116,7 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
          AtRest == phase = \"exit\" \\/ (phase = \"loop\" /\\ MacrostepDone(Machine))\n\n\
          \\* The event the macrostep a step of the interpreter is in took: the one it\n\
          \\* takes from the external queue, none when the interpreter starts.\n\
-         Taking == IF CanStart THEN NoEvent ELSE IF CanExternal THEN Head(externalQueue) ELSE taking\n\n\
+         Taking == IF CanStart THEN {DOCUMENT_PREFIX}NoEvent ELSE IF CanExternal THEN Head(externalQueue) ELSE taking\n\n\
          Observe ==\n    \
          IF AtRest'\n    \
          THEN /\\ before' = [observation |-> obs, observers |-> observers]\n         \
@@ -1179,7 +1136,7 @@ fn module_text(parts: &ModuleParts<'_>) -> String {
     text.push_str(&format!(
         "PInit ==\n    \
          /\\ Init\n    \
-         /\\ taking = NoEvent\n    \
+         /\\ taking = {DOCUMENT_PREFIX}NoEvent\n    \
          /\\ obs = NoObservation\n    \
          /\\ observers = ObserversAtStart\n    \
          /\\ before = [observation |-> NoObservation, observers |-> ObserversAtStart]{met_at_start}\n{guessed}\n\
@@ -1855,7 +1812,7 @@ impl Scope for PropertyScope<'_> {
                  dots"
             ));
         }
-        Ok(reads(Tla::atom(event_name(text)), Ty::Name))
+        Ok(reads(Tla::atom(event_value(text)), Ty::Name))
     }
 
     fn needs_integers(&mut self) {
@@ -2503,7 +2460,7 @@ mod tests {
             "{config}"
         );
         for expected in [
-            "PropOutside == {<<\"coin\">>, <<\"push\">>}\n",
+            "PropOutside == {Variant(\"Ev_coin\", UNIT), Variant(\"Ev_push\", UNIT)}\n",
             "PropDelayedCapacity == 2 \\* no sce:scheduler-capacity declared: a bound of the search\n",
             "PropQueueCapacity == 2 \\* no sce:capacity declared: a bound of the search\n",
             "InCapacity == Len(delayed) <= PropDelayedCapacity /\\ Len(externalQueue) <= PropQueueCapacity\n",
@@ -2638,8 +2595,8 @@ mod tests {
             "Guarantee3 ==\n    BoundReached \\/ ((obs.made /\\ (\"unlocked\" \\in obs.conf)) ~> (obs.made /\\ (\"locked\" \\in obs.conf)))\n",
             "Guarantee4 ==\n    (obs.made /\\ (\"unlocked\" \\in obs.conf))\n",
             "Guarantee5 ==\n    obs.made => ((~(\"unlocked\" \\in obs.conf)) \\/ (\"paid\" \\in observers[1].conf))\n",
-            "Assumed(e) == (e # <<\"kick\">>)\n",
-            "PropOutside == {<<\"coin\">>, <<\"push\">>}\n",
+            "Assumed(e) == (e # Variant(\"Ev_kick\", UNIT))\n",
+            "PropOutside == {Variant(\"Ev_coin\", UNIT), Variant(\"Ev_push\", UNIT)}\n",
             "PropMaxOutside == 3\n",
             "Guarantee4Unseen == ~Guarantee4\n",
             "====\n",
@@ -2746,10 +2703,14 @@ mod tests {
         let text = &written.text;
         for expected in [
             "Obs1States == {",
-            "Obs1Guard(cond, data, event, conf) == FALSE\n",
+            "Obs1Guard(cond, data, event, conf) == Holds(FALSE)\n",
             "Observer1 == INSTANCE AppendixD WITH\n    Root <- Root,\n    States <- Obs1States,\n",
-            "    RunToCompletion <- TRUE\n",
+            "    RunToCompletion <- TRUE,\n    ExitOneByOne <- TRUE\n",
+            "    EventName <- Obs1EventName,\n",
             "RECURSIVE Obs1Settle(_)\n",
+            "    IF m.phase # \"loop\" \\/ Observer1!MacrostepDone(m) THEN m\n",
+            "    ELSE Obs1Settle(Observer1!NextInMacrostep(m).m)\n",
+            "    IF e = DocNoEvent \\/ m.phase # \"loop\" THEN m\n",
             "Obs1Take(m, e) ==\n",
             "ObserversAtStart == <<Obs1Start>>\n",
             "ObserversTaking(os, e) == <<Obs1Take(os[1], e)>>\n",
@@ -2806,9 +2767,7 @@ mod tests {
         let written = write(&documents(EVERY_FORM, true, EXPLORATION)).expect("a module");
         let text = &written.text;
         assert!(
-            text.contains(
-                "Obs1Start ==\n    LET m0 == [Observer1!Unstarted EXCEPT !.phase = \"loop\"]\n"
-            ),
+            text.contains("Obs1Start == Obs1Settle(Observer1!StartFrom(Observer1!Unstarted).m)\n"),
             "{text}"
         );
         assert!(
@@ -2827,7 +2786,10 @@ mod tests {
             "the control: Machine is read as the record it is: {machine:?}"
         );
         assert_eq!(fields(&unstarted), fields(&machine));
-        for (field, variable) in machine.iter().filter(|(field, _)| field != "calls") {
+        for (field, variable) in machine
+            .iter()
+            .filter(|(field, _)| field != "calls" && field != "cut")
+        {
             let given = format!("    /\\ {variable} = Unstarted.{field}\n");
             assert!(semantics.contains(&given), "Init does not say {given:?}");
         }
@@ -3006,10 +2968,11 @@ mod tests {
         let config = written.config(Spec::Live, Check::Property("Guarantee3"));
         for expected in [
             "SPECIFICATION PLiveSpec\nCONSTANTS\n    Root = \"scxml\"\n",
-            "    States <- DocStates\n",
-            "    DocumentOrder <- DocOrder\n",
             "    Outside <- PropOutside\n    MaxOutside <- PropMaxOutside\n",
             "    RunToCompletion = TRUE\n",
+            "    ExitOneByOne = TRUE\n",
+            "    FailureEndsBlock = TRUE\n",
+            "    CutToTLC = TRUE\n",
             "PROPERTY\n    Guarantee3\nCHECK_DEADLOCK FALSE\n",
         ] {
             assert!(
@@ -3017,6 +2980,10 @@ mod tests {
                 "missing {expected:?} in\n{config}"
             );
         }
+        assert!(
+            !config.contains("<- Doc"),
+            "the machine's module gives its tables itself:\n{config}"
+        );
         let (name, possible) = written.possible_module("Guarantee4");
         assert_eq!(name, "turnstilePropertiesPossible");
         assert!(

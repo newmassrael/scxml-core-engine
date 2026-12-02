@@ -6,13 +6,16 @@
 //! a run of TLC is given for it, which the traces, models and quantities
 //! judges share.
 //!
-//! A model holds an event as the sequence of its name's tokens
+//! A model holds an event as the variant of its name's tag
 //! (`document_model::event_value`), which a TLC configuration cannot write, so
 //! a manifest names each event as the document spells it (`session.open`) and
 //! the judge writes, beside the staged sources, a module that extends the
 //! model and defines the set as the model writes event values, and a
 //! configuration that gives the model's `Outside` that set. `MaxOutside` stays
-//! as the configuration gives it.
+//! as the configuration gives it. Appendix D reads an event's name in the
+//! model's table of names (`DocEventName`), which a module written beside the
+//! model cannot extend, so an event from outside is one the model was written
+//! to hold (`sce-codegen model --outside`).
 
 use super::document_model::{self, DOCUMENT_PREFIX};
 
@@ -32,9 +35,10 @@ pub struct Staged {
 /// What is wrong with `outside`, stated of `module` (whose text is
 /// `module_text`, or none where it cannot be read) under the configuration
 /// `config_name` whose text is `config_text`, each as one line: a name with
-/// an empty token, a name no transition of the model is selected by, a
-/// module that is no document's generated model, and a configuration that
-/// gives `Outside` too, so the events would be stated in two places.
+/// an empty token, a name no transition of the model is selected by, a name
+/// the model's table of names does not hold, a module that is no document's
+/// generated model, and a configuration that gives `Outside` too, so the
+/// events would be stated in two places.
 pub fn problems(
     outside: &[String],
     module: &str,
@@ -56,6 +60,13 @@ pub fn problems(
              document's generated model"
         ));
     }
+    let names = module_text.and_then(document_model::written_event_names);
+    if descriptors.is_some() && names.is_none() {
+        problems.push(format!(
+            "{module}.tla holds no {DOCUMENT_PREFIX}EventTags, the table of the names its events \
+             have: write the model again with this generator"
+        ));
+    }
     for event in outside {
         if event.split('.').any(str::is_empty) {
             problems.push(format!(
@@ -69,7 +80,14 @@ pub fn problems(
                     "the event {event:?} from outside is no event {module} knows: no transition \
                      of it is selected by it"
                 ));
+                continue;
             }
+        }
+        if names.as_ref().is_some_and(|names| !names.contains(event)) {
+            problems.push(format!(
+                "the event {event:?} from outside is not in the table of names of {module}: \
+                 write the model with `sce-codegen model --outside {event}`"
+            ));
         }
     }
     problems
@@ -148,13 +166,17 @@ mod tests {
 
     /// A model as `sce-codegen model` writes its transitions.
     const MODEL: &str = "---- MODULE M ----\n\
-        EXTENDS AppendixD\n\
+        EXTENDS DocumentTables, Effects\n\
         \n\
         DocTransitions == <<\n\
         \x20   Transition(\"idle\", {<<\"session\", \"open\">>}, NoCond, <<\"busy\">>, NoContent),\n\
         \x20   InternalTransition(\"busy\", {<<\"go\">>, <<\"done\", \"state\", \"x\">>}, NoCond, <<>>, NoContent),\n\
         \x20   Initial(Root, <<\"idle\">>, NoContent)\n\
         >>\n\
+        \n\
+        \\* @type: Set(Str);\n\
+        DocEventTags == {\"Ev_\", \"Ev_done_2estate_2ex\", \"Ev_go\", \"Ev_go_2eon\",\n\
+        \x20                \"Ev_session_2eopen\"}\n\
         ====\n";
 
     const CONFIG: &str = "SPECIFICATION Spec\nCONSTANTS\n    Root = \"scxml\"\n    MaxOutside = 2\nCHECK_DEADLOCK FALSE\n";
@@ -164,18 +186,18 @@ mod tests {
     }
 
     /// Turns red if the set is written otherwise than the model writes an
-    /// event's value (a dotted name split into its tokens), or the module does
-    /// not extend the model it is of.
+    /// event's value (the variant of its name's tag), or the module does not
+    /// extend the model it is of.
     #[test]
     fn the_events_are_written_as_the_model_writes_them() {
         let staged = stage("M", "M_two.cfg", CONFIG, &events(&["session.open", "go"]));
         assert_eq!(staged.module, "M_two_Outside");
         assert_eq!(staged.file.0, "M_two_Outside.tla");
         assert!(
-            staged
-                .file
-                .1
-                .contains("\nOutsideEvents == {<<\"session\", \"open\">>, <<\"go\">>}\n"),
+            staged.file.1.contains(
+                "\nOutsideEvents == {Variant(\"Ev_session_2eopen\", UNIT), \
+                     Variant(\"Ev_go\", UNIT)}\n"
+            ),
             "{}",
             staged.file.1
         );
@@ -186,7 +208,7 @@ mod tests {
         assert!(staged.file.1.contains("\nEXTENDS M\n"), "{}", staged.file.1);
         assert_eq!(
             document_model::event_value("session.open"),
-            "<<\"session\", \"open\">>"
+            "Variant(\"Ev_session_2eopen\", UNIT)"
         );
     }
 
@@ -207,9 +229,10 @@ mod tests {
         );
     }
 
-    /// Turns red if a name the model does not know, an empty token, a module
-    /// that is no generated model, or a configuration that gives Outside as
-    /// well passes.
+    /// Turns red if a name the model does not know, a name its table of names
+    /// does not hold, an empty token, a module that is no generated model or
+    /// holds no table of names, or a configuration that gives Outside as well
+    /// passes.
     #[test]
     fn the_events_are_ones_the_model_knows_and_stated_once() {
         let known = events(&["session.open", "go", "go.on", "done.state.x"]);
@@ -223,6 +246,21 @@ mod tests {
                 "the event \"session.close\" from outside is no event M knows: no transition of it \
                  is selected by it",
                 "the event \"a..b\" from outside has an empty token",
+            ]
+        );
+        assert_eq!(
+            problems(&events(&["go.off"]), "M", Some(MODEL), "M.cfg", CONFIG),
+            [
+                "the event \"go.off\" from outside is not in the table of names of M: write the \
+                 model with `sce-codegen model --outside go.off`"
+            ]
+        );
+        let untabled = MODEL.replace("DocEventTags", "OtherTags");
+        assert_eq!(
+            problems(&events(&["go"]), "M", Some(&untabled), "M.cfg", CONFIG),
+            [
+                "M.tla holds no DocEventTags, the table of the names its events have: write the \
+                 model again with this generator"
             ]
         );
         let giving = CONFIG.replace("    MaxOutside = 2", "    Outside = {}\n    MaxOutside = 2");

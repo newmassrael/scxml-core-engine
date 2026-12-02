@@ -414,10 +414,23 @@ fn strings(value: &Value) -> Option<Vec<String>> {
     }
 }
 
-/// An event's name, which Appendix D holds as the sequence of its tokens.
+/// An event's name, read from the variant Appendix D holds it as
+/// (`document_model::event_value`): a function of its one tag, which TLC
+/// prints as a record (`[Ev_coin |-> "U_OF_UNIT"]`), or as its one pair. None
+/// for a value that is no event's, and for `NoEvent`, the event of no name.
 fn event_name(value: &Value) -> Option<String> {
-    let tokens = strings(value)?;
-    (!tokens.is_empty() && tokens.iter().all(|token| !token.is_empty())).then(|| tokens.join("."))
+    let tag = match value {
+        Value::Record(fields) => match fields.as_slice() {
+            [(tag, _)] => tag.as_str(),
+            _ => return None,
+        },
+        Value::Function(pairs) => match pairs.as_slice() {
+            [(Value::Str(tag), _)] => tag.as_str(),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    super::document_model::event_of_tag(tag).filter(|name| !name.is_empty())
 }
 
 /// A value as TLC prints it, or why it is none this reader reads.
@@ -628,6 +641,9 @@ mod tests {
 
     const NO_TOLD: &str = "[exited |-> <<>>, fired |-> <<>>, entered |-> <<>>]";
 
+    /// Appendix D's `NoEvent`, as TLC prints the variant of the empty tag.
+    const NO_EVENT: &str = "[Ev_ |-> \"U_OF_UNIT\"]";
+
     /// The rows of the turnstile of the fixture: `locked`'s coin, then
     /// `unlocked`'s coin, push and relock, then the document's own.
     fn rows() -> Vec<Option<Fired>> {
@@ -656,37 +672,37 @@ mod tests {
             "1: <Initial predicate>",
             NO_TOLD,
             "{}",
-            "<<>>",
+            NO_EVENT,
             "<<>>",
         ));
         text.push_str(&state(
             "2: <PStart line 40, col 1 to line 40, col 48 of module turnstileProperties>",
             "[exited |-> <<>>, fired |-> <<5>>, entered |-> <<\"locked\">>]",
             "{\"locked\"}",
-            "<<>>",
+            NO_EVENT,
             "<<>>",
         ));
         text.push_str(&state(
             "3: <PArrive line 50, col 1 to line 50, col 80 of module turnstileProperties>",
             NO_TOLD,
             "{\"locked\"}",
-            "<<>>",
-            "<<<<\"coin\">>>>",
+            NO_EVENT,
+            "<<[Ev_coin |-> \"U_OF_UNIT\"]>>",
         ));
         // A value TLC breaks over lines, as it does a long one.
         text.push_str(&state(
             "4: <PExternal line 44, col 1 to line 44, col 54 of module turnstileProperties>",
             "[ exited |-> <<\"locked\">>,\n  fired |-> <<1>>,\n  entered |-> <<\"unlocked\">> ]",
             "{\"unlocked\"}",
-            "<<\"coin\">>",
+            "[Ev_coin |-> \"U_OF_UNIT\"]",
             "<<>>",
         ));
         text.push_str(&state(
             "5: <PDueAny line 52, col 1 to line 52, col 40 of module turnstileProperties>",
             "[exited |-> <<\"locked\">>, fired |-> <<1>>, entered |-> <<\"unlocked\">>]",
             "{\"unlocked\"}",
-            "<<\"coin\">>",
-            "<<<<\"relock\">>>>",
+            "[Ev_coin |-> \"U_OF_UNIT\"]",
+            "<<[Ev_relock |-> \"U_OF_UNIT\"]>>",
         ));
         text.push_str("6 states generated, 5 distinct states found, 0 states left on queue.\n");
         text
@@ -808,6 +824,25 @@ mod tests {
         assert!(read("Model checking completed. No error has been found.").is_err());
         let skipped = invariant_report().replace("State 3:", "State 4:");
         assert!(read(&skipped).is_err(), "a state skipped is no behaviour");
+    }
+
+    /// An event is read from the variant TLC prints, as a record of its one
+    /// tag or as its one pair, and the event of no name is no event. Turns red
+    /// if the tag is not read back as the name it was written from, or a
+    /// value of another shape, the sequence of tokens an event once was among
+    /// them, is read as an event.
+    #[test]
+    fn an_event_is_read_from_the_variant_tlc_prints() {
+        let read = |text: &str| event_name(&value(text).expect("a value"));
+        assert_eq!(
+            read("[Ev_session_2eopen |-> \"U_OF_UNIT\"]").as_deref(),
+            Some("session.open")
+        );
+        assert_eq!(read("(\"Ev_go\" :> [n |-> 7])").as_deref(), Some("go"));
+        assert_eq!(read(NO_EVENT), None);
+        assert_eq!(read("<<\"coin\">>"), None);
+        assert_eq!(read("[Call_log |-> \"U_OF_UNIT\"]"), None);
+        assert_eq!(read("[Ev_a |-> 1, Ev_b |-> 2]"), None);
     }
 
     /// Turns red if a value TLC prints is read as another.

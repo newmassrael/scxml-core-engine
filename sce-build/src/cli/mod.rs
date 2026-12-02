@@ -4319,11 +4319,12 @@ enum Commands {
     /// Write a document's model over Appendix D as a TLA+ module on stdout
     /// (docs/adr/0115, D7).
     ///
-    /// The module extends `docs/formal/AppendixD.tla` and gives each of its
-    /// constants from the tables the generated code is printed from, in the
-    /// code's numbering of the transitions, and each condition and block of
-    /// executable content as an operator over the integers and booleans the
-    /// document's data start as. A construct with no translation into that
+    /// The module extends `docs/formal/DocumentTables.tla` and
+    /// `docs/formal/Effects.tla` and instantiates `docs/formal/AppendixD.tla`
+    /// with the tables the generated code is printed from, in the code's
+    /// numbering of the transitions, and each condition and block of
+    /// executable content as an operator over the datamodel, the event and the
+    /// configuration (docs/adr/0156, D17). A construct with no translation into that
     /// domain is refused by name, every one of the document at once, with
     /// `formal/no-translation` (exit 7), and no module is written: never a
     /// model of part of the document.
@@ -4344,9 +4345,11 @@ enum Commands {
         /// document the module refuses is refused the same.
         #[arg(long)]
         jani: bool,
-        /// With `--jani`: an event that may come from outside, as the
-        /// configuration's `Outside` gives it; one flag per event.
-        #[arg(long, requires = "jani")]
+        /// An event that may come from outside, one flag per event: the
+        /// module's table of names holds it, so a manifest's `outside` may
+        /// name it (docs/adr/0156, D17), and with `--jani` the configuration's
+        /// `Outside` gives it.
+        #[arg(long)]
         outside: Vec<String>,
         /// With `--jani`: the most events that come from outside, the
         /// configuration's `MaxOutside`; none when not given.
@@ -5240,8 +5243,11 @@ pub fn main() {
             cmd_model(
                 &scxml,
                 selected_features(features).as_deref(),
-                module.as_deref(),
-                w3c_verdict,
+                crate::formal::document_model::Options {
+                    module: module.as_deref(),
+                    w3c_verdict,
+                    events: &outside,
+                },
                 jani.as_ref(),
                 error_format,
             )
@@ -17695,8 +17701,7 @@ fn cmd_formal(judge: FormalCommand) {
 fn cmd_model(
     scxml: &str,
     features: Option<&[String]>,
-    module: Option<&str>,
-    w3c_verdict: bool,
+    options: crate::formal::document_model::Options<'_>,
     jani: Option<&crate::formal::document_jani::Environment>,
     error_format: ErrorFormat,
 ) {
@@ -17704,10 +17709,6 @@ fn cmd_model(
     // where it is given, so the tables are the ones its code is printed from.
     let model = crate::formal::document_model::read_document(scxml, features)
         .unwrap_or_else(|e| error_format.emit_and_exit(&e, "SCXML parse error: "));
-    let options = crate::formal::document_model::Options {
-        module,
-        w3c_verdict,
-    };
     let written = match jani {
         Some(environment) => {
             crate::formal::document_jani::write(&model, scxml, options, environment)

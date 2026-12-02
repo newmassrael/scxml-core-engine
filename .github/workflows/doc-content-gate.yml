@@ -56,6 +56,11 @@ on:
       # The semantics a document's model extends, which the generator compiles
       # in for the judges that stage it (docs/adr/0115, D15).
       - 'docs/formal/AppendixD.tla'
+      - 'docs/formal/Checked.tla'
+      - 'docs/formal/DocumentTables.tla'
+      - 'docs/formal/Effects.tla'
+      - 'docs/formal/Map.tla'
+      - 'docs/formal/Values.tla'
       # The library suite compiles the module its tests include by path.
       - 'sce-build/tests/common/**'
       - 'SCE_ERROR_CONTRACT.md'
@@ -95,6 +100,11 @@ on:
       # The semantics a document's model extends, which the generator compiles
       # in for the judges that stage it (docs/adr/0115, D15).
       - 'docs/formal/AppendixD.tla'
+      - 'docs/formal/Checked.tla'
+      - 'docs/formal/DocumentTables.tla'
+      - 'docs/formal/Effects.tla'
+      - 'docs/formal/Map.tla'
+      - 'docs/formal/Values.tla'
       # The library suite compiles the module its tests include by path.
       - 'sce-build/tests/common/**'
       - 'SCE_ERROR_CONTRACT.md'

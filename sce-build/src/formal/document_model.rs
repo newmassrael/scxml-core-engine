@@ -2,8 +2,17 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 newmassrael
 //
 //! A document's model over Appendix D (docs/adr/0115, D7): the module
-//! `sce-codegen model` writes, which extends `docs/formal/AppendixD.tla` and
-//! gives each of its constants by a definition of the document's own.
+//! `sce-codegen model` writes, which extends the words a document's tables are
+//! written in (`docs/formal/DocumentTables.tla`) and the values its blocks
+//! compute with (`docs/formal/Effects.tla`), writes its tables, and
+//! instantiates `docs/formal/AppendixD.tla` with them, each constant of the
+//! semantics given by a definition of the document's own (docs/adr/0156, D17).
+//!
+//! An event is a variant of Variants.tla: its tag is its name written as an
+//! identifier (`event_tag`) and its value the data it carries, `UNIT` where
+//! it carries none, as every event of the documents translated here does. The
+//! module's table of names (`DocEventName`) gives the tokens of each event's
+//! name, which Appendix D's `NameMatch` reads.
 //!
 //! The tables are the ones the generated code is printed from
 //! ([`DocumentTables::of`]), in the code's numbering: row `r` of
@@ -32,25 +41,90 @@ use crate::parser::SCXMLParser;
 
 use super::FormalError;
 
-/// The module every document's model extends: Appendix D, once.
+/// The module every document's model instantiates: Appendix D, once.
 pub const SEMANTICS: &str = "AppendixD";
+
+/// The modules every document's model extends before it instantiates
+/// [`SEMANTICS`]: the words its tables are written in, and the values its
+/// blocks compute with, which extends the rest of the value modules.
+pub const EXTENDED: [&str; 2] = ["DocumentTables", "Effects"];
 
 /// The modules of the semantics, each by its name and its text, compiled in:
 /// the semantics the models this module writes extend is the generator's, so
 /// a judge that runs one stages the modules it was written against, wherever
-/// it runs. The one list of them, which the modules ADR 0156 D17 writes once
-/// beside Appendix D join as they land.
-pub const SEMANTICS_MODULES: [(&str, &str); 1] =
-    [(SEMANTICS, checkout_file!("docs/formal/AppendixD.tla"))];
+/// it runs. Appendix D first, then the words of the tables and the value
+/// modules in the order each extends the one before (docs/adr/0156, D17).
+pub const SEMANTICS_MODULES: [(&str, &str); 6] = [
+    (SEMANTICS, checkout_file!("docs/formal/AppendixD.tla")),
+    (
+        "DocumentTables",
+        checkout_file!("docs/formal/DocumentTables.tla"),
+    ),
+    ("Values", checkout_file!("docs/formal/Values.tla")),
+    ("Checked", checkout_file!("docs/formal/Checked.tla")),
+    ("Map", checkout_file!("docs/formal/Map.tla")),
+    ("Effects", checkout_file!("docs/formal/Effects.tla")),
+];
+
+/// The parts of Appendix D, each a constant a model of the semantics takes
+/// out by giving it FALSE, and each TRUE in the recommendation: a document's
+/// module declares them, and its configuration gives them.
+pub const PARTS: [&str; 11] = [
+    "ExitOrder",
+    "EntryOrder",
+    "RemoveConflicts",
+    "EnterAncestors",
+    "FillParallel",
+    "RecordHistory",
+    "DeepHistory",
+    "DoneCompound",
+    "DoneParallel",
+    "RunToCompletion",
+    "ExitOneByOne",
+];
+
+/// The parts of the value modules (Values.tla, Checked.tla, Map.tla,
+/// Effects.tla), each TRUE in what they formalise: the value modules declare
+/// them, and a document's configuration gives them.
+pub const VALUE_PARTS: [&str; 6] = [
+    "BoundInBytes",
+    "AdditionChecked",
+    "TruncatedQuotient",
+    "PutInPlace",
+    "WalkInPutOrder",
+    "FailureEndsBlock",
+];
+
+/// The constant of the value modules that withholds a step computing a value
+/// TLC cannot hold (Checked.tla's `Beyond`): TRUE in every run of TLC.
+pub const CUT_TO_TLC: &str = "CutToTLC";
+
+/// The prefix of the tag of every event's variant: the tag of the event of
+/// no name (`NoEvent`) is the prefix alone.
+pub const EVENT_TAG: &str = "Ev_";
+
+/// The prefix of the tag of every call's variant (docs/adr/0156, D17).
+pub const CALL_TAG: &str = "Call_";
+
+/// The value of a variant that carries none, Variants.tla's `UNIT`, as TLC
+/// prints it.
+pub const UNIT_VALUE: &str = "U_OF_UNIT";
 
 /// The prefix of the definitions a document's own module gives the constants
 /// of [`SEMANTICS`] by (`DocStates` for `States`).
 pub const DOCUMENT_PREFIX: &str = "Doc";
 
 /// The modules a document's model may not be named as: the semantics, and the
-/// standard modules TLC finds before any module beside it.
-pub(super) const TAKEN_MODULE_NAMES: [&str; 6] = [
+/// standard modules TLC and Apalache find before any module beside it.
+pub(super) const TAKEN_MODULE_NAMES: [&str; 13] = [
     SEMANTICS,
+    "DocumentTables",
+    "Values",
+    "Checked",
+    "Map",
+    "Effects",
+    "Apalache",
+    "Variants",
     "Naturals",
     "Integers",
     "Sequences",
@@ -127,6 +201,11 @@ pub struct Options<'a> {
     /// the module: `NeverFails`, the session never ends in the top-level
     /// final state `fail`, and `Passes`, it ends in `pass`.
     pub w3c_verdict: bool,
+    /// The names of the events the environment may give beside those the
+    /// document writes (an exploration's events from outside, docs/adr/0115,
+    /// D15), which the module's table of names holds too: `NameMatch` reads
+    /// an event's name there.
+    pub events: &'a [String],
 }
 
 /// A document's model: the module's name, its text, and the tables and
@@ -349,6 +428,9 @@ pub(super) struct Facts {
     /// (docs/adr/0089); `None` for an initial or a default transition, which
     /// no microstep takes on an event or on none.
     pub(super) rows: Vec<Option<(String, u32)>>,
+    /// The name of every event of the module's table of names, the event of
+    /// no name among them (the empty name).
+    pub(super) events: Vec<String>,
 }
 
 impl Facts {
@@ -368,6 +450,7 @@ impl Facts {
                     _ => None,
                 })
                 .collect(),
+            events: writer.events.iter().cloned().collect(),
         }
     }
 }
@@ -392,6 +475,9 @@ pub(super) fn write_with_facts(
     let mut writer = Writer::new(model, &tables, Role::Machine);
     let module = options.module.unwrap_or(&model.name);
     writer.module_name(module);
+    for name in options.events {
+        writer.named_event("the events the environment gives", name);
+    }
     let text = writer.module(module, document, options.w3c_verdict);
     if writer.refusals.is_empty() {
         let facts = Facts::of(&writer);
@@ -423,10 +509,13 @@ pub(super) struct ObserverTables {
 /// The tables of the observer `model` under `prefix`, or every construct of
 /// it with no translation. An observer is a statechart as a machine is and is
 /// translated by the same rules, but for one: it is read by nothing but the
-/// properties, so it sends nothing, and a `<send>` of it is refused.
+/// properties, so it sends nothing, and a `<send>` of it is refused. It takes
+/// each event the machine takes, so its table of names holds `taken`, the
+/// names of the machine's, beside its own.
 pub(super) fn observer_tables(
     model: &SCXMLModel,
     prefix: &str,
+    taken: &[String],
 ) -> Result<ObserverTables, Vec<Refusal>> {
     let tables = DocumentTables::of(model).map_err(|why| {
         vec![Refusal {
@@ -435,6 +524,7 @@ pub(super) fn observer_tables(
         }]
     })?;
     let mut writer = Writer::new(model, &tables, Role::Observer);
+    writer.events.extend(taken.iter().cloned());
     writer.whole_document();
     writer.state_ids();
     let data0 = writer.data();
@@ -463,12 +553,22 @@ enum Role {
 pub enum Ty {
     Int,
     Bool,
-    /// An event's name, the sequence of its tokens: what a property compares
+    /// An event, the variant of its name: what a property compares
     /// `_event.name` with (docs/adr/0115, D15). No `<data>` holds one.
     Name,
 }
 
 impl Ty {
+    /// The type of a value of this type, as Apalache's type system (Snowcat)
+    /// writes it.
+    fn snowcat(self) -> &'static str {
+        match self {
+            Ty::Int => "Int",
+            Ty::Bool => "Bool",
+            Ty::Name => "$event",
+        }
+    }
+
     pub(super) fn word(self) -> &'static str {
         match self {
             Ty::Int => "an integer",
@@ -720,7 +820,7 @@ pub struct Row {
 }
 
 /// One call of the host an `<sce:action>` makes, as Appendix D's `Effect`
-/// holds it (`[action |-> name, args |-> <<>>]`, docs/adr/0156, D17): the
+/// holds it (`Variant("Call_<name>", UNIT)`, docs/adr/0156, D17): the
 /// operation by its name. A call with arguments is refused until D17's
 /// `sce-static` step translates them ([`HOST_ARGUMENT`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -831,6 +931,13 @@ struct Writer<'m> {
     guards: Vec<(String, String)>,
     /// Each block's name and its `Effect`, in the order the module names them.
     blocks: Vec<(String, String)>,
+    /// The name of every event of the module's table of names: each the
+    /// document raises, sends or names by a descriptor's prefix, the done
+    /// event of each state, the event of no name, and each the environment
+    /// gives (`Options::events`).
+    events: BTreeSet<String>,
+    /// The name of every operation of the host the document calls.
+    calls: BTreeSet<String>,
     /// Whether an expression needs the integers below zero (`Integers`).
     integers: bool,
     role: Role,
@@ -848,6 +955,8 @@ impl<'m> Writer<'m> {
             inputs: Vec::new(),
             guards: Vec::new(),
             blocks: Vec::new(),
+            events: BTreeSet::new(),
+            calls: BTreeSet::new(),
             integers: false,
             role,
             values: ModelTables::default(),
@@ -876,16 +985,23 @@ impl<'m> Writer<'m> {
         tla_string(text)
     }
 
-    /// An event's name as the sequence of its tokens ([`event_value`]), each
-    /// token refused where a TLA+ string cannot hold it, and the name where a
-    /// token of it is empty.
-    fn event_name(&mut self, place: &str, name: &str) -> String {
+    /// An event's name, put among the names of the module's table: each token
+    /// refused where a TLA+ string cannot hold it, and the name where a token
+    /// of it is empty.
+    fn named_event(&mut self, place: &str, name: &str) {
         if name.split('.').any(str::is_empty) {
             self.refuse(place, Construct::EventName(name.to_string()));
         }
         for token in name.split('.') {
             self.string(place, token);
         }
+        self.events.insert(name.to_string());
+    }
+
+    /// The event `name` a block raises or sends, as its value
+    /// ([`event_value`]), its name put among the names of the table.
+    fn event(&mut self, place: &str, name: &str) -> String {
+        self.named_event(place, name);
         event_value(name)
     }
 
@@ -897,7 +1013,10 @@ impl<'m> Writer<'m> {
             .split_whitespace()
             .map(|token| match EventDescriptor::parse(token) {
                 EventDescriptor::Any => "<<\"*\">>".to_string(),
-                EventDescriptor::Prefix(prefix) => self.event_name(place, prefix),
+                EventDescriptor::Prefix(prefix) => {
+                    self.named_event(place, prefix);
+                    tokens_value(prefix)
+                }
             })
             .collect();
         format!("{{{}}}", written.join(", "))
@@ -1082,8 +1201,7 @@ impl<'m> Writer<'m> {
         if let Some(expr) = self.parsed(place, cond) {
             match self.expression(&expr, true) {
                 Ok(guard) if guard.ty == Ty::Bool => {
-                    self.guards
-                        .push((key.clone(), guard.term.tla("data").alone()));
+                    self.guards.push((key.clone(), guard.term.tla("data").text));
                     self.values.guards.insert(key.clone(), guard.term);
                 }
                 Ok(guard) => self.refuse(
@@ -1133,7 +1251,7 @@ impl<'m> Writer<'m> {
                     }
                 }
                 "raise" => {
-                    raised.push(self.event_name(place, &action.event));
+                    raised.push(self.event(place, &action.event));
                     made.raised.push(event_tokens(&action.event));
                 }
                 "send" if self.role == Role::Observer => {
@@ -1199,8 +1317,8 @@ impl<'m> Writer<'m> {
     }
 
     /// One `<sce:action>` as the call of the host it makes
-    /// (docs/adr/0156, D17), or none. An argument-less call is its operation's
-    /// name; a duty and a notice are one call, since what the host owes the
+    /// (docs/adr/0156, D17), or none. An argument-less call is the variant of
+    /// its operation's name, carrying no value; a duty and a notice are one call, since what the host owes the
     /// machine is no value of the model. An action with arguments is refused
     /// by each argument: an argument the model holds no value of by that
     /// expression's own refusal (`_event.data.<field>`, the arguments a
@@ -1209,14 +1327,11 @@ impl<'m> Writer<'m> {
     /// `sce-static` document writes one, and the model refuses that document
     /// whole, so no refusal of its own (no `Construct` variant) is needed.
     fn host_call(&mut self, place: &str, action: &Action) -> Option<(String, Call)> {
-        let name = self.string(place, &action.native_action_name);
+        let name = &action.native_action_name;
+        self.string(place, name);
         if action.params.is_empty() {
-            return Some((
-                format!("[action |-> {name}, args |-> <<>>]"),
-                Call {
-                    name: action.native_action_name.clone(),
-                },
-            ));
+            self.calls.insert(name.clone());
+            return Some((call_value(name), Call { name: name.clone() }));
         }
         for param in &action.params {
             let Some(expr) = self.parsed(place, &param.expr) else {
@@ -1329,7 +1444,7 @@ impl<'m> Writer<'m> {
             return None;
         }
         Some((
-            self.event_name(place, &action.event),
+            self.event(place, &action.event),
             !action.delay.trim().is_empty(),
         ))
     }
@@ -1391,7 +1506,11 @@ impl<'m> Writer<'m> {
         order.extend(own.map(|(_, history)| history.clone()));
     }
 
-    /// The text of the module.
+    /// The text of the module: the words of its tables and the value modules
+    /// extended, the type aliases of its data, its events and its calls, the
+    /// constants and the variables of Appendix D the document does not give
+    /// by a table, its tables, and Appendix D instantiated with them
+    /// (docs/adr/0156, D17).
     fn module(&mut self, module: &str, document: &str, w3c_verdict: bool) -> String {
         self.whole_document();
         self.state_ids();
@@ -1408,7 +1527,7 @@ impl<'m> Writer<'m> {
                 }
             }
         }
-        // Before the head: a condition that needs the integers below zero is
+        // Before the head: the events and the calls the aliases name are
         // found while the tables are written.
         let tables = self.tables(DOCUMENT_PREFIX, &data0);
 
@@ -1429,17 +1548,27 @@ impl<'m> Writer<'m> {
             "\\* each compound state, the default transition of each <history>, and the"
                 .to_string(),
             "\\* document's own. A block of executable content is named by where it is".to_string(),
-            "\\* written, and a condition by its expression.".to_string(),
+            "\\* written, and a condition by its expression. An event is a variant whose"
+                .to_string(),
+            "\\* tag is its name written as an identifier (docs/adr/0156, D17).".to_string(),
         ] {
             line(&mut text, &comment);
         }
-        if self.integers {
-            line(&mut text, &format!("EXTENDS {SEMANTICS}, Integers"));
-        } else {
-            line(&mut text, &format!("EXTENDS {SEMANTICS}"));
-        }
+        line(&mut text, &format!("EXTENDS {}", EXTENDED.join(", ")));
+        line(&mut text, "");
+        text.push_str(&self.aliases());
+        text.push_str(&module_parameters());
         line(&mut text, "");
         text.push_str(&tables);
+        line(
+            &mut text,
+            "\\* Appendix D over the tables (docs/adr/0156, D17).",
+        );
+        line(&mut text, &format!("INSTANCE {SEMANTICS} WITH"));
+        push_substitutions(&mut text, &table_substitutions(DOCUMENT_PREFIX));
+        line(&mut text, "");
+        line(&mut text, "ASSUME TablesHold");
+        line(&mut text, "");
         line(
             &mut text,
             "\\* Appendix D with every part in, over the same tables: what each part taken",
@@ -1449,19 +1578,14 @@ impl<'m> Writer<'m> {
             "\\* out must break, beside the invariant it names.",
         );
         line(&mut text, &format!("Promise == INSTANCE {SEMANTICS} WITH"));
-        line(
-            &mut text,
-            "    ExitOrder <- TRUE, EntryOrder <- TRUE, RemoveConflicts <- TRUE,",
+        let mut promised = table_substitutions(DOCUMENT_PREFIX);
+        promised.extend(
+            PARTS
+                .iter()
+                .chain(VALUE_PARTS.iter())
+                .map(|part| format!("{part} <- TRUE")),
         );
-        line(
-            &mut text,
-            "    EnterAncestors <- TRUE, FillParallel <- TRUE, RecordHistory <- TRUE,",
-        );
-        line(
-            &mut text,
-            "    DeepHistory <- TRUE, DoneCompound <- TRUE, DoneParallel <- TRUE,",
-        );
-        line(&mut text, "    RunToCompletion <- TRUE");
+        push_substitutions(&mut text, &promised);
         line(&mut text, "Refines == Promise!Spec");
         if w3c_verdict {
             line(&mut text, "");
@@ -1476,15 +1600,60 @@ impl<'m> Writer<'m> {
         text
     }
 
+    /// The type aliases the module's annotations and Appendix D's read
+    /// (Apalache's type system, Snowcat): `$data`, the record of the
+    /// document's `<data>` (a function of no field where it has none);
+    /// `$event`, a variant of every event of its table of names; and
+    /// `$call`, a variant of every call of the host it makes (a string where
+    /// it makes none, so the empty sequences of calls have a type).
+    fn aliases(&self) -> String {
+        let data = if self.variables.is_empty() {
+            "Str -> Int".to_string()
+        } else {
+            let fields: Vec<String> = self
+                .variables
+                .iter()
+                .map(|(id, ty)| format!("{id}: {}", ty.snowcat()))
+                .collect();
+            format!("[{}]", fields.join(", "))
+        };
+        let events: Vec<String> = self
+            .events
+            .iter()
+            .map(|name| format!("{}(UNIT)", event_tag(name)))
+            .collect();
+        let calls: Vec<String> = self
+            .calls
+            .iter()
+            .map(|name| format!("{}(UNIT)", call_tag(name)))
+            .collect();
+        let variant = |alternatives: &[String], none: &str| {
+            if alternatives.is_empty() {
+                none.to_string()
+            } else {
+                alternatives.join("\n        | ")
+            }
+        };
+        format!(
+            "(*\n  @typeAlias: data = {data};\n  @typeAlias: event =\n          {};\n  \
+             @typeAlias: call =\n          {};\n*)\n{DOCUMENT_PREFIX}Types == TRUE\n\n",
+            variant(&events, "Str"),
+            variant(&calls, "Str"),
+        )
+    }
+
     /// The document's tables as Appendix D takes them, each a definition
     /// named `prefix` and the constant it gives (`DocStates` for `States`
     /// under the prefix `Doc`), each followed by an empty line: its states,
     /// their order, kinds and parents, its histories' types, its transitions
-    /// by row, its handlers, `data0` its datamodel when it starts, and its
-    /// conditions and blocks. A module of the document and a module that
-    /// carries a second document beside it (an observer, `super::properties`)
-    /// write the same tables under two prefixes. Each table is gathered as a
-    /// value too ([`ModelTables`]) as it is written.
+    /// by row, the blocks of its handlers, `data0` its datamodel when it
+    /// starts and the block that binds it, its conditions and blocks, the
+    /// table of its events' names, its event of no name and the done event
+    /// of each state. A module of the document and a module that carries a
+    /// second document beside it (an observer, `super::properties`) write the
+    /// same tables under two prefixes; the document's alone carry their types,
+    /// which its aliases name. Each table is gathered as a value too
+    /// ([`ModelTables`]) as it is written.
     fn tables(&mut self, prefix: &str, data0: &str) -> String {
         let order = self.document_order();
         self.values.kinds = self.kind_values(&order);
@@ -1505,126 +1674,181 @@ impl<'m> Writer<'m> {
         let on_entry = self.handlers(&order, Handler::Entry);
         let on_exit = self.handlers(&order, Handler::Exit);
         let states = format!("{prefix}States");
+        let no_event = format!("{prefix}NoEvent");
+        // Appendix D's enterStates raises the done event of every state that
+        // enters a final child; each one is an event of the table.
+        let mut done: Vec<(String, String)> = Vec::new();
+        for id in &order {
+            if self.values.kinds.get(id) == Some(&Kind::History) {
+                continue;
+            }
+            let name = done_event(id);
+            done.push((id.clone(), event_value(&name)));
+            self.events.insert(name);
+        }
+        self.events.insert(String::new());
+        let tags: Vec<String> = self
+            .events
+            .iter()
+            .map(|name| tla_string(&event_tag(name)))
+            .collect();
+        let names: Vec<(String, String)> = self
+            .events
+            .iter()
+            .filter(|name| !name.is_empty())
+            .map(|name| (event_tag(name), tokens_value(name)))
+            .collect();
+        let typed = self.role == Role::Machine;
 
         let mut text = String::new();
-        let line = |text: &mut String, content: &str| {
-            text.push_str(content);
-            text.push('\n');
+        let define = |text: &mut String, name: &str, ty: &str, value: &str| {
+            if typed {
+                text.push_str(&format!("\\* @type: {ty};\n"));
+            }
+            let space = if value.starts_with('\n') { "" } else { " " };
+            text.push_str(&format!("{prefix}{name} =={space}{value}\n\n"));
         };
-        line(
+        define(
             &mut text,
-            &wrapped(&format!("{states} == {{"), &quoted_order, "}"),
+            "States",
+            "Set(Str)",
+            &wrapped(&format!("{states} == {{"), &quoted_order, "}")
+                [format!("{states} == ").len()..],
         );
-        line(&mut text, "");
-        line(
+        define(
             &mut text,
-            &wrapped(&format!("{prefix}Order == <<"), &quoted_order, ">>"),
+            "Order",
+            "Seq(Str)",
+            &wrapped(&format!("{prefix}Order == <<"), &quoted_order, ">>")
+                [format!("{prefix}Order == ").len()..],
         );
-        line(&mut text, "");
-        line(
+        define(
             &mut text,
-            &format!(
-                "{prefix}Kind == {}",
-                function("s", &states, &kinds, "\"state\"")
-            ),
+            "Kind",
+            "Str -> Str",
+            &function("s", &states, &kinds, "\"state\""),
         );
-        line(&mut text, "");
-        line(
+        define(
             &mut text,
-            &format!(
-                "{prefix}Parent == {}",
-                function("s", &states, &parents, "Root")
-            ),
+            "Parent",
+            "Str -> Str",
+            &function("s", &states, &parents, "Root"),
         );
-        line(&mut text, "");
         let history_ids: Vec<String> = self
             .tables
             .histories
             .iter()
             .map(|row| tla_string(&row.id))
             .collect();
-        line(
+        define(
             &mut text,
-            &format!(
-                "{prefix}HistoryType == {}",
-                function(
-                    "h",
-                    &format!("{{{}}}", history_ids.join(", ")),
-                    &history_types,
-                    "\"shallow\""
-                )
+            "HistoryType",
+            "Str -> Str",
+            &function(
+                "h",
+                &format!("{{{}}}", history_ids.join(", ")),
+                &history_types,
+                "\"shallow\"",
             ),
         );
-        line(&mut text, "");
-        line(&mut text, &format!("{prefix}Transitions == <<"));
         let last = rows.len().saturating_sub(1);
+        let mut written_rows = "<<\n".to_string();
         for (at, row) in rows.iter().enumerate() {
             let comma = if at == last { "" } else { "," };
-            line(&mut text, &format!("    {row}{comma}"));
+            written_rows.push_str(&format!("    {row}{comma}\n"));
         }
-        line(&mut text, ">>");
-        line(&mut text, "");
-        line(
+        written_rows.push_str(">>");
+        define(&mut text, "Transitions", "Seq($row)", &written_rows);
+        define(
             &mut text,
-            &format!(
-                "{prefix}OnEntry == {}",
-                function("s", &states, &on_entry, "NoContent")
-            ),
+            "OnEntry",
+            "Str -> Seq(Str)",
+            &function("s", &states, &on_entry, "<<>>"),
         );
-        line(&mut text, "");
-        line(
+        define(
             &mut text,
-            &format!(
-                "{prefix}OnExit == {}",
-                function("s", &states, &on_exit, "NoContent")
-            ),
+            "OnExit",
+            "Str -> Seq(Str)",
+            &function("s", &states, &on_exit, "<<>>"),
         );
-        line(&mut text, "");
-        line(&mut text, &format!("{prefix}Data0 == {data0}"));
-        line(&mut text, "");
+        define(&mut text, "Data0", "$data", data0);
+        // Early binding: every <data> is bound when the document starts. The model starts with each value written (`data0`), so no
+        // block binds one.
+        define(&mut text, "BindData", "Str", "NoContent");
+        define(
+            &mut text,
+            "EventTags",
+            "Set(Str)",
+            &wrapped(&format!("{prefix}EventTags == {{"), &tags, "}")
+                [format!("{prefix}EventTags == ").len()..],
+        );
+        define(
+            &mut text,
+            "EventName",
+            "Str -> Seq(Str)",
+            &function("t", &format!("{prefix}EventTags"), &names, "<<>>"),
+        );
+        define(&mut text, "NoEvent", "$event", &event_value(""));
+        define(
+            &mut text,
+            "Done",
+            "Str -> $event",
+            &function("s", &states, &done, &no_event),
+        );
+        let condition = "[holds: Bool, raise: Seq($event), cut: Bool]";
+        let guard_type = format!("(Str, $data, $event, Set(Str)) => {condition}");
         if self.guards.is_empty() {
-            line(
+            text.push_str("\\* No transition of the document has a condition.\n");
+            define(
                 &mut text,
-                "\\* No transition of the document has a condition.",
-            );
-            line(
-                &mut text,
-                &format!("{prefix}Guard(cond, data, event, conf) == FALSE"),
+                "Guard(cond, data, event, conf)",
+                &guard_type,
+                "Holds(FALSE)",
             );
         } else {
-            line(
-                &mut text,
-                &format!("{prefix}Guard(cond, data, event, conf) =="),
-            );
-            let arms: Vec<(String, String)> = self
+            let mut arms: Vec<(String, String)> = self
                 .guards
                 .iter()
-                .map(|(key, guard)| (format!("cond = {}", tla_string(key)), guard.clone()))
+                .map(|(key, guard)| {
+                    (
+                        format!("cond = {}", tla_string(key)),
+                        format!("Holds({guard})"),
+                    )
+                })
                 .collect();
-            push_case(&mut text, &arms);
-        }
-        line(&mut text, "");
-        if self.blocks.is_empty() {
-            line(&mut text, "\\* The document has no executable content.");
-            line(
+            arms.push(("OTHER".to_string(), "Holds(FALSE)".to_string()));
+            define(
                 &mut text,
-                &format!(
-                    "{prefix}Execute(block, data, event) == Effect(data, <<>>, <<>>, <<>>, <<>>)"
-                ),
+                "Guard(cond, data, event, conf)",
+                &guard_type,
+                &case_text(&arms),
+            );
+        }
+        let effect = "[data: $data, raise: Seq($event), send: Seq($event), delay: Seq($event), \
+                      call: Seq($call), ended: Bool, cut: Bool]";
+        let execute_type = format!("(Str, $data, $event, Set(Str)) => {effect}");
+        if self.blocks.is_empty() {
+            text.push_str("\\* The document has no executable content.\n");
+            define(
+                &mut text,
+                "Execute(block, data, event, conf)",
+                &execute_type,
+                "Unchanged(data)",
             );
         } else {
-            line(
-                &mut text,
-                &format!("{prefix}Execute(block, data, event) =="),
-            );
-            let arms: Vec<(String, String)> = self
+            let mut arms: Vec<(String, String)> = self
                 .blocks
                 .iter()
                 .map(|(name, effect)| (format!("block = {}", tla_string(name)), effect.clone()))
                 .collect();
-            push_case(&mut text, &arms);
+            arms.push(("OTHER".to_string(), "Unchanged(data)".to_string()));
+            define(
+                &mut text,
+                "Execute(block, data, event, conf)",
+                &execute_type,
+                &case_text(&arms),
+            );
         }
-        line(&mut text, "");
         text
     }
 
@@ -1711,9 +1935,11 @@ impl<'m> Writer<'m> {
             .collect()
     }
 
-    /// `OnEntry` or `OnExit`: each state with a block of that kind, its
-    /// handlers in document order as one block: no action the model translates
-    /// can fail, so no handler stops before the next one runs.
+    /// `OnEntry` or `OnExit`: each state with a block of that kind, as the
+    /// sequence of its blocks Appendix D runs one after another, its handlers
+    /// in document order written as one block: no action the model translates
+    /// can fail, so no handler stops before the next one runs, and one block
+    /// does what the handlers one after another do.
     fn handlers(&mut self, order: &[String], handler: Handler) -> Vec<(String, String)> {
         let model = self.model;
         let kind = handler.element();
@@ -1732,7 +1958,7 @@ impl<'m> Writer<'m> {
             }
             let place = format!("the <{kind}> of state `{id}`");
             if let Some(name) = self.block(&place, format!("{kind} {id}"), &actions) {
-                found.push((id.clone(), tla_string(&name)));
+                found.push((id.clone(), format!("<<{}>>", tla_string(&name))));
                 let handled = match handler {
                     Handler::Entry => &mut self.values.on_entry,
                     Handler::Exit => &mut self.values.on_exit,
@@ -2104,15 +2330,6 @@ pub(super) fn event_tokens(name: &str) -> Vec<String> {
     name.split('.').map(str::to_string).collect()
 }
 
-/// An event's name as a model writes the value of it: the sequence of its
-/// tokens, each a TLA+ string (`<<"session", "open">>` for `session.open`).
-/// The one printer of an event's value, which a module this generator writes
-/// and a module a judge writes beside it both use.
-pub(super) fn event_value(name: &str) -> String {
-    let tokens: Vec<String> = name.split('.').map(tla_string).collect();
-    format!("<<{}>>", tokens.join(", "))
-}
-
 /// The descriptors of the written transitions of a module this generator
 /// wrote, read back from its text: each descriptor of each row of
 /// `DocTransitions`, as the sequence of tokens Appendix D's `NameMatch` reads
@@ -2153,6 +2370,35 @@ pub(super) fn written_descriptors(module_text: &str) -> Option<Vec<Vec<String>>>
         }
     }
     None
+}
+
+/// The names of the events a module this generator wrote holds in its table
+/// of names, read back from its text: each tag of `DocEventTags` as the name
+/// [`event_tag`] wrote it from (the empty name for `NoEvent`). None where the
+/// text holds no such table, or a tag that is no event's.
+pub(super) fn written_event_names(module_text: &str) -> Option<BTreeSet<String>> {
+    let head = format!("{DOCUMENT_PREFIX}EventTags ==");
+    let mut lines = module_text
+        .lines()
+        .skip_while(|line| !line.starts_with(&head));
+    let mut written = lines.next()?[head.len()..].to_string();
+    for line in lines {
+        if written.trim_end().ends_with('}') {
+            break;
+        }
+        written.push(' ');
+        written.push_str(line.trim());
+    }
+    let super::tla_value::Value::Set(tags) = super::tla_value::parse_value(written.trim()).ok()?
+    else {
+        return None;
+    };
+    tags.iter()
+        .map(|tag| match tag {
+            super::tla_value::Value::Str(tag) => event_of_tag(tag),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The set of descriptors of a written row, `rest` being the row after its
@@ -2337,12 +2583,204 @@ fn function(bound: &str, domain: &str, entries: &[(String, String)], default: &s
     text
 }
 
-/// The arms of a `CASE` of an operator's body, each `(test, value)`.
-fn push_case(text: &mut String, arms: &[(String, String)]) {
+/// The arms of a `CASE` of an operator's body, each `(test, value)`, on lines
+/// of their own after the definition's head.
+fn case_text(arms: &[(String, String)]) -> String {
+    let mut text = String::new();
     for (at, (test, value)) in arms.iter().enumerate() {
-        let lead = if at == 0 { "    CASE " } else { "      [] " };
-        text.push_str(&format!("{lead}{test} -> {value}\n"));
+        let lead = if at == 0 {
+            "\n    CASE "
+        } else {
+            "\n      [] "
+        };
+        text.push_str(&format!("{lead}{test} -> {value}"));
     }
+    text
+}
+
+/// The constants of Appendix D a document's module gives by a table, each
+/// with the name of the definition that gives it, after the prefix.
+pub(super) const TABLES: [(&str, &str); 15] = [
+    ("States", "States"),
+    ("Kind", "Kind"),
+    ("Parent", "Parent"),
+    ("DocumentOrder", "Order"),
+    ("HistoryType", "HistoryType"),
+    ("Transitions", "Transitions"),
+    ("OnEntry", "OnEntry"),
+    ("OnExit", "OnExit"),
+    ("Data0", "Data0"),
+    ("BindData", "BindData"),
+    ("Guard", "Guard"),
+    ("Execute", "Execute"),
+    ("EventName", "EventName"),
+    ("NoEvent", "NoEvent"),
+    ("Done", "Done"),
+];
+
+/// Each constant of Appendix D a table gives, as a substitution of an
+/// instance of it: `States <- DocStates` under the prefix `Doc`.
+pub(super) fn table_substitutions(prefix: &str) -> Vec<String> {
+    TABLES
+        .iter()
+        .map(|(constant, definition)| format!("{constant} <- {prefix}{definition}"))
+        .collect()
+}
+
+/// The substitutions of an instance, one a line and separated by commas.
+pub(super) fn push_substitutions(text: &mut String, substitutions: &[String]) {
+    let last = substitutions.len().saturating_sub(1);
+    for (at, substitution) in substitutions.iter().enumerate() {
+        let comma = if at == last { "" } else { "," };
+        text.push_str(&format!("    {substitution}{comma}\n"));
+    }
+}
+
+/// The constants and the variables of Appendix D a document's module
+/// declares and gives it by name, each with its type: the scxml element, the
+/// environment and the parts, which a configuration gives, and the state of
+/// the interpreter.
+fn module_parameters() -> String {
+    let mut text = String::from(
+        "CONSTANTS\n    \
+         \\* the <scxml> element, which is no state\n    \
+         \\* @type: Str;\n    \
+         Root,\n    \
+         \\* the events that may come from outside\n    \
+         \\* @type: Set($event);\n    \
+         Outside,\n    \
+         \\* the most of them that come\n    \
+         \\* @type: Int;\n    \
+         MaxOutside,\n    \
+         \\* each comes only when the machine is settled\n    \
+         \\* @type: Bool;\n    \
+         ArriveSettled,\n",
+    );
+    let last = PARTS.len() - 1;
+    for (at, part) in PARTS.iter().enumerate() {
+        let comma = if at == last { "" } else { "," };
+        text.push_str(&format!("    \\* @type: Bool;\n    {part}{comma}\n"));
+    }
+    text.push_str(
+        "\nVARIABLES\n    \
+         \\* @type: Set(Str);\n    \
+         configuration,\n    \
+         \\* @type: Str -> Set(Str);\n    \
+         historyValue,\n    \
+         \\* @type: $data;\n    \
+         datamodel,\n    \
+         \\* @type: Seq($event);\n    \
+         internalQueue,\n    \
+         \\* @type: Seq($event);\n    \
+         externalQueue,\n    \
+         \\* @type: Seq($event);\n    \
+         delayed,\n    \
+         \\* @type: $event;\n    \
+         currentEvent,\n    \
+         \\* @type: Str;\n    \
+         phase,\n    \
+         \\* @type: [exited: Seq(Str), fired: Seq(Int), entered: Seq(Str), called: Seq($call)];\n    \
+         told,\n    \
+         \\* @type: Int;\n    \
+         arrived,\n    \
+         \\* @type: Str;\n    \
+         outcome\n",
+    );
+    text
+}
+
+/// `name` as the rest of a variant's tag: each ASCII letter and digit as
+/// itself, `_` as `__`, and every other byte as `_` and its two lowercase
+/// hexadecimal digits. No two names are written alike, and what is written is
+/// an identifier's tail.
+fn tag_text(name: &str) -> String {
+    let mut text = String::with_capacity(name.len());
+    for byte in name.bytes() {
+        match byte {
+            b'_' => text.push_str("__"),
+            _ if byte.is_ascii_alphanumeric() => text.push(char::from(byte)),
+            _ => text.push_str(&format!("_{byte:02x}")),
+        }
+    }
+    text
+}
+
+/// The tag of the variant of the event `name` (docs/adr/0156, D17):
+/// `Ev_session_2eopen` for `session.open`, and `Ev_` for the event of no
+/// name, Appendix D's `NoEvent`.
+pub(super) fn event_tag(name: &str) -> String {
+    format!("{EVENT_TAG}{}", tag_text(name))
+}
+
+/// The tag of the variant of a call of the host's operation `name`.
+pub(super) fn call_tag(name: &str) -> String {
+    format!("{CALL_TAG}{}", tag_text(name))
+}
+
+/// The event whose variant `tag` is, read back as [`event_tag`] writes it;
+/// none for a tag that is no event's, the empty name for `NoEvent`.
+pub(super) fn event_of_tag(tag: &str) -> Option<String> {
+    let rest = tag.strip_prefix(EVENT_TAG)?.as_bytes();
+    let mut bytes = Vec::with_capacity(rest.len());
+    let mut at = 0;
+    while at < rest.len() {
+        match rest[at] {
+            b'_' if rest.get(at + 1) == Some(&b'_') => {
+                bytes.push(b'_');
+                at += 2;
+            }
+            b'_' => {
+                let digits = std::str::from_utf8(rest.get(at + 1..at + 3)?).ok()?;
+                if !digits
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                {
+                    return None;
+                }
+                bytes.push(u8::from_str_radix(digits, 16).ok()?);
+                at += 3;
+            }
+            byte if byte.is_ascii_alphanumeric() => {
+                bytes.push(byte);
+                at += 1;
+            }
+            _ => return None,
+        }
+    }
+    String::from_utf8(bytes).ok()
+}
+
+/// An event as a model writes its value: the variant of its tag, carrying no
+/// data (`Variant("Ev_session_2eopen", UNIT)` for `session.open`). The one
+/// printer of an event's value, which a module this generator writes and a
+/// module a judge writes beside it both use.
+pub(super) fn event_value(name: &str) -> String {
+    format!("Variant({}, UNIT)", tla_string(&event_tag(name)))
+}
+
+/// An event as TLC prints its value in a state: the function of its one tag,
+/// a record (`[Ev_session_2eopen |-> "U_OF_UNIT"]`).
+pub(super) fn event_state(name: &str) -> super::tla_value::Value {
+    let tag = event_tag(name);
+    super::tla_value::Value::record([(tag.as_str(), super::tla_value::Value::string(UNIT_VALUE))])
+}
+
+/// A call of the host's operation `name` as a model writes it.
+fn call_value(name: &str) -> String {
+    format!("Variant({}, UNIT)", tla_string(&call_tag(name)))
+}
+
+/// An event's name as the sequence of its tokens, each a TLA+ string
+/// (`<<"session", "open">>` for `session.open`): what the table of names
+/// gives, and a descriptor of a transition is written as.
+pub(super) fn tokens_value(name: &str) -> String {
+    let tokens: Vec<String> = name.split('.').map(tla_string).collect();
+    format!("<<{}>>", tokens.join(", "))
+}
+
+/// The done event of the state `id`, as Appendix D's enterStates raises it.
+fn done_event(id: &str) -> String {
+    format!("done.state.{id}")
 }
 
 #[cfg(test)]
@@ -2457,13 +2895,16 @@ mod tests {
         let text = written(HISTORY, Options::default());
         for expected in [
             "DocData0 == [Var1 |-> 0]",
-            "DocGuard(cond, data, event, conf) ==\n    CASE cond = \"Var1 == 1\" -> data.Var1 = 1\n",
-            "block = \"states.s0.transitions[0]\" -> Effect(data, <<>>, <<>>, <<<<\"timeout\">>>>, <<>>)",
+            "DocGuard(cond, data, event, conf) ==\n    CASE cond = \"Var1 == 1\" -> Holds(data.Var1 = 1)\n",
+            "\n      [] OTHER -> Holds(FALSE)\n",
+            "block = \"states.s0.transitions[0]\" -> Effect(data, <<>>, <<>>, <<Variant(\"Ev_timeout\", UNIT)>>, <<>>)",
             "block = \"onentry s0\" -> Effect([data EXCEPT !.Var1 = data.Var1 + 1], <<>>, <<>>, <<>>, <<>>)",
-            "block = \"onentry s011\" -> Effect(data, <<<<\"entering\", \"s011\">>>>, <<>>, <<>>, <<>>)",
-            "DocOnEntry == [s \\in DocStates |->\n    CASE s = \"s0\" -> \"onentry s0\"\n",
-            "DocOnExit == [s \\in DocStates |-> NoContent]",
-            "EXTENDS AppendixD\n",
+            "block = \"onentry s011\" -> Effect(data, <<Variant(\"Ev_entering_2es011\", UNIT)>>, <<>>, <<>>, <<>>)",
+            "\n      [] OTHER -> Unchanged(data)\n",
+            "DocOnEntry == [s \\in DocStates |->\n    CASE s = \"s0\" -> <<\"onentry s0\">>\n",
+            "DocOnExit == [s \\in DocStates |-> <<>>]",
+            "DocBindData == NoContent\n",
+            "EXTENDS DocumentTables, Effects\n",
         ] {
             assert!(text.contains(expected), "missing {expected:?} in\n{text}");
         }
@@ -2495,11 +2936,12 @@ mod tests {
     fn assignments_are_threaded_and_internal_transitions_kept() {
         let text = written(PARALLEL, Options::default());
         for expected in [
-            "EXTENDS AppendixD, Integers\n",
+            "EXTENDS DocumentTables, Effects\n",
+            "@typeAlias: data = [n: Int, ok: Bool];",
             "DocData0 == [n |-> 0, ok |-> TRUE]",
             r#"    InternalTransition("a", {<<"go">>}, NoCond, <<"a2">>, "states.a.transitions[0]"),"#,
             r#"    Transition("b", {<<"done", "state", "a">>, <<"error">>}, "ok || n == 0", <<"end">>, NoContent),"#,
-            "CASE cond = \"ok || n == 0\" -> (data.ok \\/ (data.n = 0))",
+            "CASE cond = \"ok || n == 0\" -> Holds(data.ok \\/ (data.n = 0))",
             "(LET d1 == [data EXCEPT !.n = data.n - 1]\n",
             "d2 == [d1 EXCEPT !.ok = ((d1.n < 0) /\\ (~d1.ok))]\n",
             "IN Effect(d2, <<>>, <<>>, <<>>, <<>>))",
@@ -2605,9 +3047,11 @@ mod tests {
         let text = written(BARE, Options::default());
         for expected in [
             "DocData0 == [v \\in {} |-> 0]",
-            "DocGuard(cond, data, event, conf) == FALSE",
-            "DocExecute(block, data, event) == Effect(data, <<>>, <<>>, <<>>, <<>>)",
+            "DocGuard(cond, data, event, conf) == Holds(FALSE)",
+            "DocExecute(block, data, event, conf) == Unchanged(data)",
             "DocHistoryType == [h \\in {} |-> \"shallow\"]",
+            "@typeAlias: data = Str -> Int;",
+            "@typeAlias: call =\n          Str;",
         ] {
             assert!(text.contains(expected), "missing {expected:?} in\n{text}");
         }
@@ -2646,8 +3090,11 @@ mod tests {
             r#"    Transition("s1", {<<"request">>}, NoCond, <<"s2">>, NoContent),"#,
             r#"    Transition("s2", {<<"request">>}, NoCond, <<"fail">>, NoContent),"#,
             r#"    Transition("s2", {<<"*">>}, NoCond, <<"pass">>, NoContent),"#,
-            r#"block = "onentry s1" -> Effect(data, <<<<"request", "new">>>>, <<>>, <<>>, <<>>)"#,
-            r#"block = "onentry s2" -> Effect(data, <<<<"other", "thing">>>>, <<>>, <<>>, <<>>)"#,
+            r#"block = "onentry s1" -> Effect(data, <<Variant("Ev_request_2enew", UNIT)>>, <<>>, <<>>, <<>>)"#,
+            r#"block = "onentry s2" -> Effect(data, <<Variant("Ev_other_2ething", UNIT)>>, <<>>, <<>>, <<>>)"#,
+            r#"CASE t = "Ev_done_2estate_2efail" -> <<"done", "state", "fail">>"#,
+            r#"[] t = "Ev_request_2enew" -> <<"request", "new">>"#,
+            r#"[] t = "Ev_request" -> <<"request">>"#,
         ] {
             assert!(
                 text.contains(expected),
@@ -2662,8 +3109,8 @@ mod tests {
     #[test]
     fn the_w3c_verdict_is_written_only_when_asked_and_only_of_its_finals() {
         let verdict = Options {
-            module: None,
             w3c_verdict: true,
+            ..Options::default()
         };
         let asked = written(BARE, verdict);
         assert!(
@@ -2685,8 +3132,20 @@ mod tests {
     #[test]
     fn every_model_promises_appendix_d_with_every_part_in() {
         let text = written(BARE, Options::default());
-        let promise = "Promise == INSTANCE AppendixD WITH\n    ExitOrder <- TRUE, EntryOrder <- TRUE, RemoveConflicts <- TRUE,\n    EnterAncestors <- TRUE, FillParallel <- TRUE, RecordHistory <- TRUE,\n    DeepHistory <- TRUE, DoneCompound <- TRUE, DoneParallel <- TRUE,\n    RunToCompletion <- TRUE\nRefines == Promise!Spec\n";
-        assert!(text.contains(promise), "{text}");
+        let mut promise = "Promise == INSTANCE AppendixD WITH\n".to_string();
+        for (constant, definition) in TABLES {
+            promise.push_str(&format!("    {constant} <- Doc{definition},\n"));
+        }
+        for part in PARTS {
+            promise.push_str(&format!("    {part} <- TRUE,\n"));
+        }
+        promise.push_str(
+            "    BoundInBytes <- TRUE,\n    AdditionChecked <- TRUE,\n    TruncatedQuotient <- TRUE,\n    \
+             PutInPlace <- TRUE,\n    WalkInPutOrder <- TRUE,\n    FailureEndsBlock <- TRUE\n\
+             Refines == Promise!Spec\n",
+        );
+        assert!(text.contains(&promise), "{text}");
+        assert!(text.contains("    ExitOneByOne <- TRUE,\n"), "{text}");
         assert!(text.starts_with("---- MODULE doc ----\n"), "{text}");
         assert!(text.ends_with("====\n"), "{text}");
     }
@@ -2702,14 +3161,14 @@ mod tests {
         }
         let named = Options {
             module: Some("Naturals"),
-            w3c_verdict: false,
+            ..Options::default()
         };
         assert!(refusals(BARE, named)
             .iter()
             .any(|r| r.starts_with("the module: `Naturals`")));
         let renamed = Options {
             module: Some("W3CTestBare"),
-            w3c_verdict: false,
+            ..Options::default()
         };
         assert!(written(BARE, renamed).starts_with("---- MODULE W3CTestBare ----\n"));
     }
@@ -2745,13 +3204,15 @@ mod tests {
     /// (docs/adr/0115, D15).
     #[test]
     fn an_observer_is_written_under_its_prefix_and_sends_nothing() {
-        let tables = observer_tables(&model_of(BARE), "Obs1").expect("the tables of an observer");
+        let tables =
+            observer_tables(&model_of(BARE), "Obs1", &[]).expect("the tables of an observer");
         for expected in [
             "Obs1States == {\"a\", \"pass\", \"fail\"}\n",
             "Obs1Kind == [s \\in Obs1States |->\n",
             "Obs1Transitions == <<\n",
-            "Obs1Guard(cond, data, event, conf) == FALSE\n",
-            "Obs1Execute(block, data, event) == Effect(data, <<>>, <<>>, <<>>, <<>>)\n",
+            "Obs1Guard(cond, data, event, conf) == Holds(FALSE)\n",
+            "Obs1Execute(block, data, event, conf) == Unchanged(data)\n",
+            "Obs1NoEvent == Variant(\"Ev_\", UNIT)\n",
         ] {
             assert!(
                 tables.text.contains(expected),
@@ -2760,10 +3221,16 @@ mod tests {
             );
         }
         assert!(!tables.text.contains("DocStates"), "{}", tables.text);
+        assert!(
+            !tables.text.contains("@type"),
+            "an observer's tables are typed by no alias of their own: {}",
+            tables.text
+        );
         let mut states = tables.facts.states.clone();
         states.sort();
         assert_eq!(states, ["a", "fail", "pass"]);
-        let refused = observer_tables(&model_of(HISTORY), "Obs1").expect_err("a send is refused");
+        let refused =
+            observer_tables(&model_of(HISTORY), "Obs1", &[]).expect_err("a send is refused");
         assert!(
             refused.iter().any(|r| r.to_string()
                 == "transition 0 of state `s0`: a <send>, and an observer sends nothing: it is \
@@ -2894,11 +3361,12 @@ mod tests {
         let written = write(&model_of(HOST_CALLS), "doc.scxml", Options::default())
             .expect("a model of a document whose content is host calls");
         for expected in [
-            r#"block = "onentry a" -> Effect(data, <<>>, <<>>, <<>>, <<[action |-> "open", args |-> <<>>]>>)"#,
-            r#"block = "onexit a" -> Effect(data, <<>>, <<>>, <<>>, <<[action |-> "close", args |-> <<>>]>>)"#,
-            r#"block = "onentry b" -> Effect(data, <<>>, <<>>, <<>>, <<[action |-> "arrive", args |-> <<>>]>>)"#,
-            r#"block = "states.a.transitions[0]" -> Effect([data EXCEPT !.n = data.n + 1], <<>>, <<>>, <<>>, <<[action |-> "note", args |-> <<>>], [action |-> "mark", args |-> <<>>]>>)"#,
-            "DocOnExit == [s \\in DocStates |->\n    CASE s = \"a\" -> \"onexit a\"\n",
+            r#"block = "onentry a" -> Effect(data, <<>>, <<>>, <<>>, <<Variant("Call_open", UNIT)>>)"#,
+            r#"block = "onexit a" -> Effect(data, <<>>, <<>>, <<>>, <<Variant("Call_close", UNIT)>>)"#,
+            r#"block = "onentry b" -> Effect(data, <<>>, <<>>, <<>>, <<Variant("Call_arrive", UNIT)>>)"#,
+            r#"block = "states.a.transitions[0]" -> Effect([data EXCEPT !.n = data.n + 1], <<>>, <<>>, <<>>, <<Variant("Call_note", UNIT), Variant("Call_mark", UNIT)>>)"#,
+            "DocOnExit == [s \\in DocStates |->\n    CASE s = \"a\" -> <<\"onexit a\">>\n",
+            "@typeAlias: call =\n          Call_arrive(UNIT)\n        | Call_close(UNIT)\n        | Call_mark(UNIT)\n        | Call_note(UNIT)\n        | Call_open(UNIT);",
         ] {
             assert!(
                 written.text.contains(expected),
@@ -3091,6 +3559,194 @@ mod tests {
                 == "the <onentry> of state `a`: an <sce:action>, and an observer calls no host: \
                     it is read by the properties alone"),
             "{refused:?}"
+        );
+    }
+    /// The names a block of declarations of a module declares: each line of
+    /// the block after its head that is no comment, up to the first empty
+    /// line, by the name it starts with.
+    fn declared_in(module: &str, head: &str) -> BTreeSet<String> {
+        module
+            .split('\n')
+            .skip_while(|line| *line != head)
+            .skip(1)
+            .take_while(|line| !line.trim().is_empty())
+            .map(str::trim)
+            .filter(|line| !line.starts_with("\\*"))
+            .map(|line| {
+                line.split(|c: char| c == '(' || c == ',')
+                    .next()
+                    .unwrap_or(line)
+                    .trim()
+                    .to_string()
+            })
+            .collect()
+    }
+
+    /// Every constant of Appendix D is given by a table of the document, or by
+    /// name by a constant the document's module declares or a value module
+    /// does; and the document's module declares the variables Appendix D
+    /// does. Turns red if a constant is added to the semantics and no module
+    /// of a document gives it (`ExitOneByOne` out of `PARTS`), or a table is
+    /// dropped from `TABLES`.
+    #[test]
+    fn every_constant_of_appendix_d_is_given_by_a_table_or_by_name() {
+        let (_, semantics) = SEMANTICS_MODULES[0];
+        let constants = declared_in(semantics, "CONSTANTS");
+        let mut given: BTreeSet<String> = TABLES
+            .iter()
+            .map(|(constant, _)| constant.to_string())
+            .collect();
+        given.extend(
+            ["Root", "Outside", "MaxOutside", "ArriveSettled", CUT_TO_TLC]
+                .into_iter()
+                .chain(PARTS)
+                .chain(VALUE_PARTS)
+                .map(str::to_string),
+        );
+        assert_eq!(constants, given);
+        let module = written(BARE, Options::default());
+        let declared = declared_in(&module, "CONSTANTS");
+        let mut by_name: BTreeSet<String> = ["Root", "Outside", "MaxOutside", "ArriveSettled"]
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        by_name.extend(PARTS.iter().map(|part| part.to_string()));
+        assert_eq!(declared, by_name);
+        assert_eq!(
+            declared_in(&module, "VARIABLES"),
+            declared_in(semantics, "VARIABLES")
+        );
+        for (module, _) in SEMANTICS_MODULES {
+            assert!(TAKEN_MODULE_NAMES.contains(&module), "{module}");
+        }
+    }
+
+    /// Turns red if a document's module stops instantiating Appendix D with
+    /// its tables, stops assuming what Appendix D asks of them, or extends
+    /// Appendix D again.
+    #[test]
+    fn a_documents_module_instantiates_appendix_d_with_its_tables() {
+        let text = written(BARE, Options::default());
+        let mut instance = "\nINSTANCE AppendixD WITH\n".to_string();
+        push_substitutions(&mut instance, &table_substitutions(DOCUMENT_PREFIX));
+        instance.push_str("\nASSUME TablesHold\n");
+        assert!(text.contains(&instance), "{text}");
+        assert!(
+            text.contains("\nEXTENDS DocumentTables, Effects\n"),
+            "{text}"
+        );
+        assert!(!text.contains("EXTENDS AppendixD"), "{text}");
+        assert!(
+            text.contains("    \\* @type: Bool;\n    ExitOneByOne\n\nVARIABLES\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains(
+                "@typeAlias: event =\n          Ev_(UNIT)\n        | Ev_done_2estate_2ea(UNIT)\n        \
+                 | Ev_done_2estate_2efail(UNIT)\n        | Ev_done_2estate_2epass(UNIT)\n        \
+                 | Ev_go(UNIT);"
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains(
+                "\\* @type: Str -> $event;\nDocDone == [s \\in DocStates |->\n    \
+                 CASE s = \"a\" -> Variant(\"Ev_done_2estate_2ea\", UNIT)\n"
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains("\nDocNoEvent == Variant(\"Ev_\", UNIT)\n"),
+            "{text}"
+        );
+    }
+
+    /// An event is the variant of its name (docs/adr/0156, D17), whose tag is
+    /// an identifier no other name is written as, and which reads back as the
+    /// name. Turns red if `_` is written as itself (`a_2e` and `a.` would
+    /// share a tag), a byte is written otherwise than by its two lowercase
+    /// hexadecimal digits, or a tag reads back as another name.
+    #[test]
+    fn an_event_is_a_variant_whose_tag_reads_back_as_its_name() {
+        assert_eq!(event_tag("session.open"), "Ev_session_2eopen");
+        assert_eq!(event_tag("a_b"), "Ev_a__b");
+        assert_eq!(event_tag(""), "Ev_");
+        assert_ne!(event_tag("a_2e"), event_tag("a."));
+        for name in [
+            "",
+            "go",
+            "session.open",
+            "a_b",
+            "x.y_z",
+            "error.execution",
+            "a-b:c",
+        ] {
+            assert_eq!(event_of_tag(&event_tag(name)).as_deref(), Some(name));
+        }
+        assert_eq!(event_of_tag("Call_go"), None);
+        assert_eq!(event_of_tag("Ev_a_zz"), None);
+        assert_eq!(event_of_tag("Ev_a_2"), None);
+        assert_eq!(event_value("go"), "Variant(\"Ev_go\", UNIT)");
+        assert_eq!(call_tag("open"), "Call_open");
+        assert_eq!(
+            event_state("go"),
+            super::super::tla_value::Value::record([(
+                "Ev_go",
+                super::super::tla_value::Value::string(UNIT_VALUE)
+            )])
+        );
+    }
+
+    /// The module's table of names holds every event the document raises,
+    /// sends, names by a descriptor's prefix or ends a state with, the event
+    /// of no name, and every event the environment is said to give; a name
+    /// given with an empty token is refused by name. Turns red if the names
+    /// the environment gives are not put in the table, are put there
+    /// unchecked, or are not read back from the text as they were written.
+    #[test]
+    fn the_table_of_names_holds_every_event_of_the_document_and_its_environment() {
+        let given = ["request.old".to_string()];
+        let text = written(
+            PREFIXED,
+            Options {
+                events: &given,
+                ..Options::default()
+            },
+        );
+        for expected in [
+            r#"[] t = "Ev_request_2eold" -> <<"request", "old">>"#,
+            r#"DocEventTags == {"Ev_", "#,
+            "      [] OTHER -> <<>>]",
+        ] {
+            assert!(text.contains(expected), "missing {expected:?} in\n{text}");
+        }
+        assert!(
+            !written(PREFIXED, Options::default()).contains("Ev_request_2eold"),
+            "a name nobody gives is in the table"
+        );
+        let read = written_event_names(&text).expect("a table of names");
+        assert!(
+            read.contains("request.old") && read.contains(""),
+            "{read:?}"
+        );
+        assert!(
+            !written_event_names(&written(PREFIXED, Options::default()))
+                .expect("a table of names")
+                .contains("request.old"),
+            "a name nobody gives is read back"
+        );
+        assert_eq!(written_event_names("---- MODULE H ----\n====\n"), None);
+        let bad = ["a..b".to_string()];
+        let found = refusals(
+            PREFIXED,
+            Options {
+                events: &bad,
+                ..Options::default()
+            },
+        );
+        assert_eq!(
+            found,
+            ["the events the environment gives: the event `a..b` has an empty token"]
         );
     }
 }

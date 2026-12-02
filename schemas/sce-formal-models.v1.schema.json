@@ -97,6 +97,15 @@
             "$ref": "#/definitions/theorem"
           },
           "description": "Theorems of the model, each an invariant proved by TLAPS for every size on a skeleton the judge generates, one module per action (docs/adr/0179, D2 and D3); judged by `sce-codegen formal theorems`."
+        },
+        "symbolic": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "\\.cfg$"
+          },
+          "description": "The holding runs, each by its configuration, whose invariants Apalache checks too at the same parameters, over every execution of at most as many steps as the run records distinct states, less one, which reaches every state TLC reached (docs/adr/0156, D17)."
         }
       }
     },
