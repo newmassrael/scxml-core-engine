@@ -907,8 +907,8 @@ mod tests {
             other => panic!("expected formal/no-paths, got {other:?}"),
         }
         assert_eq!(
-            refused.diagnostic_payload().code,
-            DiagnosticCode::FormalNoPaths
+            refused.diagnostic_payload().code.as_str(),
+            DiagnosticCode::FormalNoPaths.as_str()
         );
         assert_eq!(refused.exit_code(), FormalError::EXIT_ANSWER_NO);
     }
